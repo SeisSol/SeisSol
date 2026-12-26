@@ -25,15 +25,17 @@
 
 namespace seissol::dr::friction_law {
 
+/// Rate-and-state friction with fast velocity weakening, once for the host and the device: while
+/// the fault slips, the state variable (without a unit) approaches its steady state, in which the
+/// friction coefficient falls towards muW above the slip rate srW. `TPMethod` is the thermal
+/// pressurization (NoTP, ThermalPressurization).
 template <typename Cfg, typename TPMethod>
 class FastVelocityWeakeningLaw
     : public RateAndState<Cfg, FastVelocityWeakeningLaw<Cfg, TPMethod>, TPMethod> {
   public:
   using real = Real<Cfg>;
 
-  /**
-   * Copies all parameters from the DynamicRupture LTS to the local attributes
-   */
+  /// Points `data` at the variables of the layer that only this law has.
   static void copyLawStorageToLocal(FrictionLawData<Cfg>* data,
                                     DynamicRupture::Layer& layerData,
                                     seissol::initializer::AllocationPlace place) {
@@ -65,6 +67,8 @@ class FastVelocityWeakeningLaw
    * Assume \f$V\f$ is constant through the time interval, then the analytic solution is:
    * \f[ \Psi(t) = \Psi_0 \exp\left( -\frac{V}{L} t \right) + \Psi_{ss} \left( 1 - \exp\left(
    * - \frac{V}{L} t\right) \right).\f]
+   * @param parameters the parameters of the law at the points of the face
+   * @param pointIndex the index of the point in the face
    * @param stateVarReference \f$ \Psi_0 \f$
    * @param timeIncrement \f$ t \f$
    * @param localSlipRate \f$ V \f$
@@ -132,6 +136,8 @@ class FastVelocityWeakeningLaw
     return localA * rs::arsinhexp(cLin * slipRate, cExpLog, rs::computeCExp(cExpLog));
   }
 
+  /// What the friction coefficient, a asinh(cLin V exp(cExpLog)), takes at the points of a range
+  /// besides the slip rate V; cExp is exp(cExpLog) (see rs::computeCExp).
   template <common::RangeType Type>
   struct MuDetails {
     PointValues<Cfg, Type> a{};
@@ -166,8 +172,9 @@ class FastVelocityWeakeningLaw
    * Computes the friction coefficient from the state variable and slip rate
    * \f[\mu = a \cdot \sinh^{-1} \left( \frac{V}{2V_0} \cdot \exp
    * \left(\frac{\Psi}{a}\right)\right). \f]
+   * @param pointIndex the index of the point in the face
    * @param localSlipRateMagnitude \f$ V \f$
-   * @param localStateVariable \f$ \Psi \f$
+   * @param details what getMuDetails() has computed from the state variable \f$ \Psi \f$
    * @return \f$ \mu \f$
    */
   /// generic over the scalar: a dual slip rate carries the derivative out with the value

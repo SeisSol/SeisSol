@@ -21,13 +21,10 @@
 #include <utility>
 
 namespace seissol::dr::factory {
-/**
- * This struct stores all ingredients, needed for Dynamic Rupture:
- * storage: holds all the data, like parameters (e.g. friction coefficients) or results (e.g.
- * sliprate) initializer: reads the parameter file and stores default values in storage frictionLaw:
- * evaluates friction during the actual simulation output: manages, when we need to write which
- * quantity to which output
- */
+/// The parts of the friction law of a run, as AbstractFactory::produce() makes them: the storage of
+/// the fault faces with the variables of the friction law, the initializer that fills it from the
+/// fault files, the friction solvers on the host and the device, and what the outputs of the fault
+/// evaluate.
 struct DynamicRuptureTuple {
   std::unique_ptr<seissol::DynamicRupture> storage;
   std::unique_ptr<seissol::dr::initializer::BaseDRInitializer> initializer;

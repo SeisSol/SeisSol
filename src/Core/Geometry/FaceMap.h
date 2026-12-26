@@ -18,6 +18,7 @@ class Node;
 
 namespace seissol {
 
+/// From the tags of the faces in a mesh file to the types of the faces.
 using FaceMap = SegmentMap<uint32_t, FaceType>;
 
 FaceMap parseFaceMap(const YAML::Node& node);

@@ -44,8 +44,10 @@ struct ImpedancesAndEta {
 };
 
 /**
- * Stores the impedance matrices for an element and its neighbor for a poroelastic material.
- * This generalizes equation (4.51) from Carsten's thesis
+ * The impedances of both sides of a face as matrices, for the materials that need them: anisotropic
+ * and poroelastic ones. `impedance` (plus side) and `impedanceNeig` (minus side) hold the
+ * admittances, which turn a traction into a velocity; `eta` is the inverse of their sum. This
+ * generalizes equation (4.51) from Carsten Uphoff's dissertation.
  */
 template <typename Cfg>
 struct ImpedanceMatrices {
@@ -86,20 +88,27 @@ struct ThreadPointValue {
   }
 };
 
+/// The stresses of a face (Pa) in its coordinates: normal, along both tangents, and the pore
+/// pressure. A friction law takes those that the waves cause while the fault holds, and the sum of
+/// the stress sources in this form. On the host, for all points of the face; on the device, for the
+/// point of the thread (see ThreadPointValue).
 template <typename Cfg, Executor Executor>
 struct FaultStresses;
 
+/// The tractions that a friction law leaves (Pa), in the coordinates of the face, for the points
+/// that FaultStresses has. The normal one differs from that of FaultStresses only if the impedance
+/// couples the fault-normal and the tangential directions, as in anisotropic materials: it starts
+/// as the trial value (see common::initializeTractionResults), and a friction law only has to
+/// overwrite it if it changes the normal stress.
 template <typename Cfg, Executor Executor>
 struct TractionResults;
 
+/// Sums up what a friction law imposes on both sides of a face over the time points of a step, each
+/// with its weight: per quantity in the coordinates of the face, for the points of FaultStresses.
 template <typename Cfg, Executor Executor>
 struct ImposedState;
 
-/**
- * Struct that contains all input stresses
- * normalStress in direction of the face normal, traction1, traction2 in the direction of the
- * respective tangential vectors
- */
+/// The stresses at all points of a face, on the host.
 template <typename Cfg>
 struct FaultStresses<Cfg, Executor::Host> {
   using real = Real<Cfg>;
@@ -110,17 +119,7 @@ struct FaultStresses<Cfg, Executor::Host> {
   alignas(Alignment) real fluidPressure[misc::NumPaddedPoints<Cfg>]{};
 };
 
-/**
- * Struct that contains all traction results
- * normalStress in direction of the face normal, traction1, traction2 in the direction of the
- * respective tangential vectors.
- *
- * normalStress is the fault-normal traction *after* the friction solve. It differs from
- * FaultStresses::normalStress only if the impedance couples the fault-normal and the tangential
- * directions, which is the case for anisotropic materials. It is therefore seeded with the trial
- * value by common::initializeTractionResults, and a friction law only has to overwrite it if it
- * actually changes the normal stress.
- */
+/// The tractions after the friction solve at all points of a face, on the host.
 template <typename Cfg>
 struct TractionResults<Cfg, Executor::Host> {
   using real = Real<Cfg>;
@@ -130,9 +129,7 @@ struct TractionResults<Cfg, Executor::Host> {
   alignas(Alignment) real traction2[misc::NumPaddedPoints<Cfg>]{};
 };
 
-/**
- * Accumulator for the imposed state. Used after every internal timestep.
- */
+/// The states to impose at all points of a face, on the host.
 template <typename Cfg>
 struct ImposedState<Cfg, Executor::Host> {
   using real = Real<Cfg>;
@@ -141,11 +138,7 @@ struct ImposedState<Cfg, Executor::Host> {
   alignas(Alignment) real minus[misc::NumQuantities<Cfg>][misc::NumPaddedPoints<Cfg>]{};
 };
 
-/**
- * Struct that contains all input stresses
- * normalStress in direction of the face normal, traction1, traction2 in the direction of the
- * respective tangential vectors
- */
+/// The stresses at the point of a thread, on the device.
 template <typename Cfg>
 struct FaultStresses<Cfg, Executor::Device> {
   using real = Real<Cfg>;
@@ -156,12 +149,7 @@ struct FaultStresses<Cfg, Executor::Device> {
   ThreadPointValue<real> fluidPressure{};
 };
 
-/**
- * Struct that contains all traction results
- * normalStress in direction of the face normal, traction1, traction2 in the direction of the
- * respective tangential vectors. See TractionResults<Cfg, Executor::Host> for the semantics of
- * normalStress.
- */
+/// The tractions after the friction solve at the point of a thread, on the device.
 template <typename Cfg>
 struct TractionResults<Cfg, Executor::Device> {
   using real = Real<Cfg>;
@@ -171,9 +159,7 @@ struct TractionResults<Cfg, Executor::Device> {
   ThreadPointValue<real> traction2{};
 };
 
-/**
- * Accumulator for the imposed state. Used after every internal timestep.
- */
+/// The states to impose at the point of a thread, on the device.
 template <typename Cfg>
 struct ImposedState<Cfg, Executor::Device> {
   using real = Real<Cfg>;
@@ -186,11 +172,15 @@ struct ImposedState<Cfg, Executor::Device> {
 
 namespace seissol {
 
+/// Which fault face of the mesh (see MeshReader::getFault()) a face of the storage is, in which
+/// copy of the cells, and which side of its two cells it is. A face between two ranks lies on both
+/// of them; the outputs and the energies count it where its plus side is (plusSideOnThisRank).
 struct DRFaceInformation {
   std::size_t meshFace{};
   std::size_t copy{};
   std::uint8_t plusSide{};
   std::uint8_t minusSide{};
+  /// how the minus side sees the face (see dr::misc::NumFaceRelations); always 1
   std::uint8_t faceRelation{};
   bool plusSideOnThisRank{};
   //! whether one side of the face is a ghost cell, i.e. the face waits for the halo exchange (set
@@ -198,6 +188,9 @@ struct DRFaceInformation {
   bool readsGhost{};
 };
 
+/// What the interpolation to the points of a face, and the energies, need of it: the transposed
+/// rotation of the unknowns into the coordinates of the face (dataTinvT), the matrices that average
+/// the tractions of both sides to the one at the fault, and twice its area (m^2).
 template <typename Cfg>
 struct DRGodunovData {
   Real<Cfg> dataTinvT[seissol::tensor::TinvT<Cfg>::size()]{};
@@ -215,15 +208,23 @@ struct DRGodunovData {
   double doubledSurfaceArea{};
 };
 
+/// What the friction solver sums up at each point of a face for the energies of the fault (see
+/// FaultEnergies), if the run needs them (DRParameters::isFrictionEnergyRequired).
 template <typename Cfg>
 struct DREnergyOutput {
+  /// the jump of the velocities across the fault, integrated over time (m): along the normal and
+  /// both tangents of the face
   Real<Cfg> slip[seissol::tensor::slipInterpolated<Cfg>::size()]{};
-  // Sums over the whole simulation of increments that do not change sign, of the slip rate
-  // magnitude and of the frictional power; in single precision, the small ones after the slip has
-  // stopped would fall below the rounding of the sums and be lost, which biases the seismic moment
-  // and the potency low
+  // The next two are sums over the whole simulation of increments that do not change sign, of the
+  // slip rate magnitude and of the frictional power; in single precision, the small ones after the
+  // slip has stopped would fall below the rounding of the sums and be lost, which biases the
+  // seismic moment and the potency low
+  /// the magnitude of the slip rate, integrated over time (m)
   double accumulatedSlip[seissol::dr::misc::NumPaddedPoints<Cfg>]{};
+  /// the work of the friction (J), the quadrature weight and the area of the face included
   double frictionalEnergy[seissol::dr::misc::NumPaddedPoints<Cfg>]{};
+  /// the time since the slip rate fell below the threshold of the abort criteria (s): zero while
+  /// it is above, infinite before the rupture
   Real<Cfg> timeSinceSlipRateBelowThreshold[seissol::dr::misc::NumPaddedPoints<Cfg>]{};
 
   static std::vector<seissol::io::datatype::StructDatatype::MemberInfo> datatypeLayout() {

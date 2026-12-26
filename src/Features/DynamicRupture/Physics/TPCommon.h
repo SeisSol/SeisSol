@@ -64,7 +64,7 @@ class InverseFourierCoefficients {
 };
 
 /**
- * Stores the heat generation (without tauV) \f$\exp\left(\hat{l}^2/2\right) / \sqrt{2 \pi}\f$.
+ * Stores the heat generation (without tauV) \f$\exp\left(-\hat{l}^2/2\right) / \sqrt{2 \pi}\f$.
  */
 template <typename RealT>
 class GaussianHeatSource {

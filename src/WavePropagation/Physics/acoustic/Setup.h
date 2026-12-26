@@ -113,7 +113,7 @@ struct MaterialSetup<AcousticMaterial> : public MaterialSetupDefaults<AcousticMa
       chi(0, 0) = 1.0;
 
       const auto matRT = matR.transpose();
-      // Deliberately partialPivLu and not a rank-revealing factorization; cf. ElasticSetup.h
+      // Deliberately partialPivLu and not a rank-revealing factorization; cf. elastic/Setup.h
       const auto matRlu = matRT.partialPivLu();
       const auto godunov = matRlu.solve(chi * matRT).eval();
 

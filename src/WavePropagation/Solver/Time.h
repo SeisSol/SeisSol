@@ -24,6 +24,9 @@
 
 namespace seissol::kernels {
 
+/// Evaluates the evolution of the unknowns of a cell that the SpacetimeKernel of the same solver
+/// computes: at a point in time, its derivatives, or its integral, as the coefficients of the time
+/// basis of the solver say (see kernels::timeBasis()).
 template <typename Cfg>
 class TimeKernel : public Kernel<Cfg> {
   public:
@@ -51,9 +54,9 @@ class TimeKernel : public Kernel<Cfg> {
 
     @param coeffs The time basis coefficients.
     @param timeDerivatives A batch pointer to the input space-time data.
-    @param timeEvaluated A batch pointer to the returned time-evaluated data.
+    @param timeIntegratedDofs A batch pointer to the returned time-evaluated data.
     @param numElements The number of elements to process (indicates the number of elements in
-    timeDerivatives and timeEvaluated)
+    timeDerivatives and timeIntegratedDofs)
     @param runtime The stream to place the operations on.
   */
   virtual void evaluateBatched(const real* coeffs,

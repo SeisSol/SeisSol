@@ -147,6 +147,8 @@ std::optional<double> hsaQueuePriorityOf(HaloType halo, bool faces = false);
  */
 enum class StreamPriorityMode { None, Rate, Copy, RateCopy, List };
 
+/// The priorities of the streams of the clusters, as SEISSOL_STREAM_PRIORITIES asks for them (see
+/// streamPrioritiesFromString() and streamPriorityOf()).
 struct StreamPriorities {
   StreamPriorityMode mode{StreamPriorityMode::None};
 
@@ -179,6 +181,7 @@ std::optional<double> streamPriorityOf(const StreamPriorities& priorities,
                                        std::size_t cluster,
                                        bool faces = false);
 
+/// Owns a stream of the device; without a device, it is null.
 class ManagedStream {
   public:
   ManagedStream();
@@ -379,6 +382,9 @@ class StreamRuntime {
             [&](void* stream, size_t branch) { std::invoke(handler, stream, branches[branch]); });
   }
 
+  /// Calls the handler for each of `count` branches that do not depend on each other, with the
+  /// stream for the work of the branch, and its index. The work enqueued afterwards waits for all
+  /// of them.
   template <typename F>
   void envMany(size_t count, const F& handler) {
     if (count == 0) {
@@ -879,6 +885,9 @@ class StreamRuntime {
 #endif
 };
 
+/// Memory of the device for `count` values, for the work that gets enqueued on the stream of the
+/// runtime while the handle lives (see StreamRuntime::memoryHandle()): it is allocated and freed in
+/// the order of the stream. Without a device, it is memory of the host.
 template <typename T>
 class StreamMemoryHandle {
   public:

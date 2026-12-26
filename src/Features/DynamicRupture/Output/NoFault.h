@@ -11,6 +11,7 @@
 #include "Features/DynamicRupture/Output/ReceiverBasedOutput.h"
 
 namespace seissol::dr::output {
+/// The output of faults without a friction law; it takes their strength as zero.
 class NoFault : public ReceiverOutputImpl<NoFault> {
   public:
   template <typename Cfg>

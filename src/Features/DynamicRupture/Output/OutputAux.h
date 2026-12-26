@@ -95,6 +95,8 @@ double
 
 void projectPointToFace(CoordinateT& point, const ExtTriangle& face, const CoordinateT& faceNormal);
 
+/// The distance of `point` from the plane of `face`: positive if `faceNormal`, which may have any
+/// length, points from the point to the plane, and negative otherwise.
 double getDistanceFromPointToFace(const CoordinateT& point,
                                   const ExtTriangle& face,
                                   const CoordinateT& faceNormal);

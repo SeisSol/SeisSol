@@ -29,13 +29,14 @@ class Plasticity {
   public:
   using real = Real<Cfg>;
 
+  /// The share of the stress beyond the yield that a step releases (not a time), with the
+  /// relaxation time `tV`: 1 - exp(-timestep / tV), and one for tV = 0.
   static constexpr double computeRelaxTime(double tV, double timestep) {
     return (tV > 0.0) ? -std::expm1(-timestep / tV) : 1.0;
   }
 
-  /** Returns 1 if there was plastic yielding otherwise 0. The relaxation of a step of the time
-   * tV turns the stress beyond the yield down by 1 - `oneMinusIntegratingFactor`, see
-   * computeRelaxTime.
+  /** Returns 1 if there was plastic yielding otherwise 0. The step releases the share
+   * `oneMinusIntegratingFactor` of the stress beyond the yield, see computeRelaxTime().
    */
   static std::size_t computePlasticity(real oneMinusIntegratingFactor,
                                        const GlobalData<Cfg>* global,
@@ -43,6 +44,8 @@ class Plasticity {
                                        real degreesOfFreedom[tensor::Q<Cfg>::size()],
                                        real* pstrain);
 
+  /// The same on the device, for the cells of the batch in `table`; enqueued on `runtime`. It adds
+  /// the number of cells that yield to `yieldCounter`, which is in the memory of the device.
   static void computePlasticityBatched(real timeStepWidth,
                                        real tV,
                                        const GlobalData<Cfg>* global,
@@ -52,7 +55,7 @@ class Plasticity {
                                        unsigned* isAdjustableVector,
                                        seissol::parallel::runtime::StreamRuntime& runtime);
 
-  // check, yield
+  /// The cost of the check of a cell, and what a cell that yields costs on top of it.
   static std::pair<PerformanceEstimate, PerformanceEstimate> metrics();
 };
 

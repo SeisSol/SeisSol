@@ -24,33 +24,23 @@ struct TimeCommon {
   using real = Real<Cfg>;
 
   /**
-   * Either copies pointers to the DOFs in the time buffer or integrates the DOFs via time
-   derivatives.
-   *   Evaluation depends on bit 0-3  of the LTS setup.
-   *   0 -> copy buffer; 1 -> integrate via time derivatives
-   *     Example:
-
-   *     [     4 unused     | copy or int bits  ]
-   *     [ -    -    -    - |  0    1    1    0 ]
-   *     [ 7    6    5    4 |  3    2    1    0 ]
+   * Provides the time integrals of the neighbors at the regular faces of a cell, over the time step
+   * of the cell: the one that the neighbor holds, if it provides one (see
+   * LtsSetup::neighborBuffer()), or else that of its derivatives. Faces whose neighbor computes in
+   * another configuration are left to ConfigBoundary.
    *
-   *   0 - 0: time integrated DOFs of cell 0 are copied from the buffer.
-   *   1 - 1: DOFs of cell 1 are integrated in time via time derivatives.
-   *   2 - 1: DOFs of cell 2 are integrated in time via time derivaitves.
-   *   3 - 0: time itnegrated DOFs of cell 3 are copied from the buffer.
-   *
+   * @param time the kernel that integrates the derivatives
    * @param cellInformation the face types, the configurations of the face neighbors and the LTS
-   *setup (the bitmask above) of the cell; faces whose neighbor computes in another configuration
-   *are left to ConfigBoundary.
-   * @param timeCoeffs GTS time integration basis coefficients
-   * @param subtimeCoeffs LTS time integration basis coefficients (for neighbor.cluster >
-   local.cluster)
-   * @param timeDofs pointers to time integrated buffers or time derivatives of the four neighboring
-   *cells, in the reals and the layout the cell computes in.
-   * @param integrationBuffer memory where the time integration goes if derived from derivatives.
-   *Ensure thread safety!
-   * @param timeIntegrated pointers to the time integrated DOFs of the four neighboring cells
-   *(either local integration buffer or integration buffer of input).
+   * setup of the cell
+   * @param timeCoeffs time integration basis coefficients for the neighbors with the same time step
+   * @param subtimeCoeffs time integration basis coefficients for the neighbors with a larger time
+   * step: for the part of it that the step of the cell covers
+   * @param timeDofs pointers to the time integrals or the time derivatives of the four neighboring
+   * cells (see LTS::FaceNeighbors)
+   * @param integrationBuffer memory for the integrals of the derivatives: a buffer per face, which
+   * no other thread may use at the same time
+   * @param timeIntegrated output: pointers to the time integrals of the four neighboring cells, in
+   * `timeDofs` or in `integrationBuffer`; the entries of the other faces are left as they are
    **/
   static void computeIntegrals(Time<Cfg>& time,
                                const CellLocalInformation& cellInformation,
@@ -60,6 +50,8 @@ struct TimeCommon {
                                const std::array<real*, Cell::NumFaces>& integrationBuffer,
                                std::array<real*, Cell::NumFaces>& timeIntegrated);
 
+  /// The integrals that computeIntegrals() computes, on the device: those of the derivatives of the
+  /// neighbors in the batches of `table` (see recording::NeighIntegrationRecorder).
   static void computeBatchedIntegrals(Time<Cfg>& time,
                                       const real* timeCoeffs,
                                       const real* subtimeCoeffs,

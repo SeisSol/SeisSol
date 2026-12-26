@@ -31,6 +31,9 @@ static std::vector<std::size_t> arrayTotalExtent() {
 template <typename T>
 std::shared_ptr<Datatype> inferDatatype();
 
+/// The rule by which inferDatatype(), the function to call, finds the Datatype of `T`. There are
+/// specializations for numbers, arrays, std::array, std::pair, std::tuple, and structs with a
+/// static function `datatypeLayout()` that lists their members; any other type is opaque.
 template <typename T, typename = void>
 struct InferDatatypeStruct {
   static auto type() { return OpaqueDatatype(sizeof(T)); }

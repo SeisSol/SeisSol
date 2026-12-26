@@ -16,6 +16,9 @@
 
 namespace seissol::dr::friction_law::gpu {
 
+/// The memory of the device that a friction solver there needs: a copy of its FrictionLawData, the
+/// matrices of the global data, and the tables of the thermal pressurization.
+/// allocateAuxiliaryMemory() sets them up.
 template <typename Cfg>
 class FrictionSolverDetails : public FrictionSolverInterface<Cfg> {
   public:

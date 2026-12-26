@@ -18,8 +18,13 @@
 
 namespace seissol::io::reader {
 
+/// Sends values that have an ID each from the ranks that have them to those that need them, such as
+/// the data of a checkpoint to the cells of a run. setup() settles who sends what to whom; then
+/// each call of distribute() sends one variable.
 class Distributor {
   public:
+  /// Values on their way. They are in the target after complete(), which has to be called once;
+  /// until then, the target and the distributor have to stay in place.
   class DistributionInstance {
 public:
     explicit DistributionInstance(const std::function<void()>& completion);
@@ -41,6 +46,8 @@ private:
   Distributor(Distributor&&) = delete;
   auto operator=(Distributor&&) -> Distributor& = delete;
 
+  /// Settles which rank sends what, given the IDs of the values this rank has, and of those it
+  /// needs. Collective. An ID that no rank has ends the program.
   void setup(const std::vector<std::size_t>& sourceIds, const std::vector<std::size_t>& targetIds);
 
   template <typename T>
@@ -67,7 +74,11 @@ private:
     return distributeRaw(target, source, datatype, datatypeTarget, transform);
   }
 
-  // distributes data. Note that in-place operations are supported.
+  /// Starts to send the values at `source`, one per source ID, to `target`, one per target ID. The
+  /// source is copied before the call returns, so it may be the target as well.
+  /// `transform(target, source)` converts a value in complete(), on several threads at once;
+  /// without it, both types have to be the same. All ranks have to start the same variables in the
+  /// same order.
   DistributionInstance
       distributeRaw(void* target,
                     const void* source,

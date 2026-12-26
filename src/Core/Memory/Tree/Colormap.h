@@ -105,11 +105,13 @@ class LayerSet {
 
 /**
   Defines an ordering for different storage layers in a Storage structure,
-  in a hierarchitcal fashion; with a convenience type (instead of bare tuples).
+  in a hierarchical fashion; with a convenience type (instead of bare tuples).
  */
 template <typename ConvenienceType, typename... Definitions>
 class ColorMap {
   private:
+  /// Nests the definitions into one LayerSet, in which the value of the first one changes fastest
+  /// with the color.
   template <typename Head, typename... Rest>
   struct NestTypes {
     using Type = LayerSet<Head, typename NestTypes<Rest...>::Type>;

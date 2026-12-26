@@ -24,6 +24,9 @@
 
 namespace seissol::kernels::solver::stp {
 
+/// The space-time predictor, for materials with a stiff source term: the unknowns over the time
+/// step as polynomials in space and time. Their coefficients follow from small systems in time,
+/// solved one degree and quantity after the other, with the stiff rows of the source term implicit.
 template <typename Cfg>
 class Spacetime : public SpacetimeKernel<Cfg> {
   public:
@@ -57,6 +60,7 @@ class Spacetime : public SpacetimeKernel<Cfg> {
 #endif
 };
 
+/// Evaluates the polynomials that Spacetime computes in time (see numerical::LegendreBasis).
 template <typename Cfg>
 class Time : public TimeKernel<Cfg> {
   public:

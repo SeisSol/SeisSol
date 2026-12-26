@@ -18,35 +18,46 @@
 
 namespace seissol {
 
+/// A cell of the mesh on this rank, with its faces numbered as in MeshTools::FACE2NODES.
 struct Element {
-  // global cell ID
+  /// the id of the cell in the whole mesh, i.e. its position in the mesh file
   size_t globalId{};
+  /// the position of the cell in MeshReader::getElements()
   size_t localId{};
   std::array<size_t, Cell::NumVertices> vertices{};
+  /// the local ids of the cells behind the faces; empty at the boundary of the domain, and where
+  /// the cell is on another rank
   std::array<OptionalSize, Cell::NumFaces> neighbors;
+  /// the numbers of the faces in the cells behind them
   std::array<int8_t, Cell::NumFaces> neighborSides{};
   std::array<int8_t, Cell::NumFaces> sideOrientations{};
-  /** Domain boundary condition, or 0 for inner elements and MPI boundaries */
+  /// the types of the faces
   std::array<FaceType, Cell::NumFaces> boundaries{};
+  /// the ranks of the cells behind the faces; this rank at the boundary of the domain
   std::array<int, Cell::NumFaces> neighborRanks{};
+  /// the positions of the faces to other ranks in MPINeighbor::elements
   std::array<size_t, Cell::NumFaces> mpiIndices{};
-  /** Material of the element */
+  /// the mesh group of the cell
   int group{};
+  /// the tags of the faces in the mesh file, of all faces and not only of those of a fault
   std::array<int, Cell::NumFaces> faultTags{};
   std::size_t clusterId{};
+  /// the largest time step the cell allows, in s
   double timestep{};
 };
 
+/// A vertex of the cells on this rank.
 struct Vertex {
   CoordinateT coords{};
-  /** Elements sharing this neighbor */
+  /// the local ids of the cells on this rank with the vertex
   std::vector<size_t> elements;
 };
 
+/// A face that a cell of this rank shares with a cell of another rank.
 struct MPINeighborElement {
   /** Local number of the local element */
   size_t localElement{};
-  /** Global number neighbor element */
+  /** Position of the face in MPINeighbor::elements, the same on both ranks */
   size_t neighborElement{};
   /** Side of the local element */
   int8_t localSide{};
@@ -54,27 +65,33 @@ struct MPINeighborElement {
   int8_t neighborSide{};
 };
 
+/// A face of a fault with at least one of its two cells on this rank. The id and the side of the
+/// neighbor are those of the cell on the minus side, the others those of the cell on the plus side;
+/// which is which follows from the reference point (see MeshReader::extractFaultInformation()).
 struct Fault {
   size_t globalId{};
   size_t neighborGlobalId{};
 
-  /** Normal of the fault face */
+  /** Unit normal of the fault face, from the plus to the minus side */
   CoordinateT normal{};
 
-  /** Rotation matrix */
+  /** Unit tangents of the fault face, orthogonal to each other */
   CoordinateT tangent1{};
   CoordinateT tangent2{};
 
-  /** The element which contains this fault */
+  /** The local ids of the cells; empty for a cell on another rank */
   OptionalSize element;
   OptionalSize neighborElement;
 
+  /** The tag of the face in the mesh file */
   int tag{};
   int8_t neighborSide{};
   /** The side of the element */
   int8_t side{};
 };
 
+/// The faces that the cells of this rank share with those of another one, in the same order on both
+/// ranks.
 struct MPINeighbor {
   /** Local ID of the MPI neighbor */
   size_t localID{};

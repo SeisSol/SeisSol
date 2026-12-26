@@ -242,6 +242,8 @@ std::optional<NodalSet> identifyNodalSet3D(std::size_t order,
 template <std::size_t Dim>
 DenseMatrix nodalToModal(std::size_t order, NodalSet set);
 
+/// What a projection matrix is for (see build() and Table): what the source is given by, and how it
+/// gets to the target points.
 struct Spec {
   //! Convergence order of the source representation.
   std::size_t order{1};
@@ -263,6 +265,7 @@ struct Spec {
  * @param map Maps the reference simplex of the target onto the source reference cell. For volume
  *        output this is the subcell map; for face output the subcell map composed with the
  *        face embedding.
+ * @param spec What the source is given by, and how it gets to the target points.
  *
  * The number of columns is projection::modalSize(To, order) for Source::Modal and
  * projection::nodalSize(To, order, spec.nodalSet) for Source::Nodal, i.e. the nodal-to-modal
@@ -288,8 +291,11 @@ class Table {
 
   /**
    * @param subcells One map per subcell (cf. io::instance::geometry::subdivideMaps).
+   * @param referenceTargetPoints, targetDegree The target points and their polynomial degree, as
+   *        for build().
    * @param leadingDimension The padded point count of the target tensor; obtain it from the
    *        generated metadata as tensor::X::size(...) / tensor::X::Shape[...][1] .
+   * @param spec As for build(), except for its order, which is not used.
    * @param minOrder, maxOrder Inclusive range of convergence orders to generate.
    */
   Table(const std::vector<AffineMap<From, To>>& subcells,

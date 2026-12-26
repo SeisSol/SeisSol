@@ -20,8 +20,11 @@
 #include <vector>
 namespace seissol::data {
 
+/// The types that the values of a DataTable can have.
 enum class DataType : std::uint8_t { F32, F64, I32, I64 };
 
+/// The DataType of the C++ type `T`, as `Type`. Only the types with a specialization have one; any
+/// other does not compile.
 template <typename T>
 struct DataTypeTraits {
   static_assert(sizeof(T) == 0, "Unsupported type for a data table.");
@@ -44,6 +47,7 @@ struct DataTypeTraits<std::int64_t> {
   static constexpr DataType Type = DataType::I64;
 };
 
+/// What a model does with a column of a DataTable: it reads the column, supplies it, or both.
 enum class Direction : std::uint8_t { In, Out, InOut };
 
 /// The address arithmetic behind a bound column, for consumers that cannot go
@@ -148,21 +152,27 @@ struct StateInput {
   }
 };
 
+/// The coefficients per cell that a DataTable knows by a name (see DataTable::bindBlock()).
 struct BlockEntry {
   std::string name;
   BlockInput input;
 };
 
+/// The state per point that a DataTable knows by a name (see DataTable::bindState()).
 struct StateEntry {
   std::string name;
   StateInput input;
 };
 
+/// The matrix that a DataTable knows by a name (see DataTable::bindMatrix()).
 struct MatrixEntry {
   std::string name;
   MatrixInput input;
 };
 
+/// A column of a DataTable: a value of the type `datatype` per point, which `accessor` copies to an
+/// address, and `setter` takes from one (null in a column that was bound read-only). A reader may
+/// call both from several threads at once, for different points.
 struct DataEntry {
   std::string name;
   Direction direction;
@@ -279,6 +289,10 @@ class InstanceId {
   std::uint64_t value_;
 };
 
+/// The points at which a DataReader evaluates a model, with a column for every quantity that the
+/// model reads (such as x, y, z and group) or supplies. The table refers to the memory that gets
+/// bound to it, and copies nothing but constants (see bindConstant()): the memory has to outlive
+/// its use.
 class DataTable {
   public:
   explicit DataTable(std::size_t numPoints) : numPoints_(numPoints) {}
@@ -293,7 +307,7 @@ class DataTable {
                 stateEntries_.size()};
   }
 
-  // View-on-existing-storage
+  /// A column in memory: point p is base[p * stride + offset].
   template <typename T>
   void bindView(
       std::string name, Direction dir, T* base, std::size_t stride = 1, std::size_t offset = 0) {
@@ -409,7 +423,7 @@ class DataTable {
     constants_.push_back(std::move(held));
   }
 
-  // View-on-existing-storage
+  /// The same as bindView(), read only.
   template <typename T>
   void bindViewConst(std::string name,
                      Direction dir,
@@ -430,7 +444,7 @@ class DataTable {
                                         nullptr});
   }
 
-  // View-on-existing-struct
+  /// A column in an array of structs: point p is base[p].*member.
   template <typename S, typename T>
   void bindMemberView(std::string name, Direction dir, S* base, T S::* member) {
     const auto accessor = [=](std::size_t idx, void* out) {
@@ -451,7 +465,7 @@ class DataTable {
                                         nullptr});
   }
 
-  // View-on-existing-struct
+  /// The same as bindMemberView(), read only.
   template <typename S, typename T>
   void bindMemberViewConst(std::string name, Direction dir, const S* base, T S::* member) {
     const auto accessor = [=](std::size_t idx, void* out) {
@@ -468,9 +482,8 @@ class DataTable {
                                         nullptr});
   }
 
-  // Lazy/computed (only called when reading)
-  // signature (let's enforce it only once C++20 drops): (std::size_t index) -> returnType (i.e.
-  // float/int)
+  /// A column computed whenever it gets read: `fn(p)` returns the value of point p, of one of the
+  /// types that a DataType names. It has to be safe to call from several threads at once.
   template <typename F>
   void bindComputed(std::string name, F&& fn) {
     using ReturnT = std::invoke_result_t<F, std::size_t>;

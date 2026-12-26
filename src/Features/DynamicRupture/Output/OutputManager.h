@@ -38,6 +38,10 @@ struct FaultWriterSettings {
   std::uint32_t compress{0};
 };
 
+/// The outputs on the faults of a run: of their whole surface, at synchronization points
+/// (elementwise), and of receivers on them (PickpointOutput). The calls follow in this order:
+/// setOutputs(), setInputParam(), setLtsData(), init(), and startPickpointOutput() before the first
+/// time step. The manager keeps references to the run, its mesh and storages, and the parameters.
 class OutputManager {
   public:
   ~OutputManager();
@@ -47,9 +51,9 @@ class OutputManager {
   OutputManager(OutputManager&&) = delete;
 
   OutputManager() = delete;
-  /// The outputs of the fault in the run `run`, which the friction law evaluates with `impl`, under
-  /// the parameters `drParameters`; the elementwise output gets written as `writer` says, from the
-  /// DOFs `dofSync` brings up to date.
+  /// The outputs of the fault in the run `run`, which `concreteImpl` evaluates for the friction law
+  /// of `drParameters`; the elementwise output gets written as `writer` says, from the DOFs
+  /// `dofSync` brings up to date.
   OutputManager(std::unique_ptr<ReceiverOutput> concreteImpl,
                 RunContext& run,
                 const seissol::initializer::parameters::DRParameters& drParameters,
@@ -62,13 +66,16 @@ class OutputManager {
                  const std::vector<
                      std::pair<std::string, seissol::initializer::parameters::PickpointParameters>>&
                      pickpoints);
-  /// Reads the receivers of the outputs in `userMesher`, for the run `setup`.
+  /// Prepares the outputs for the faults of the mesh `userMesher` and for the run `setup`; init()
+  /// reads and places their receivers.
   void setInputParam(seissol::geometry::MeshReader& userMesher, const FaultOutputSetup& setup);
   void setLtsData(LTS::Storage& userWpStorage,
                   LTS::Backmap& userWpBackmap,
                   DynamicRupture::Storage& userDrStorage);
   void setBackupTimeStamp(const std::string& stamp) { this->backupTimeStamp_ = stamp; }
 
+  /// Builds the receivers of all outputs, and registers the outputs with the output manager of the
+  /// run. Collective.
   void init();
   void initFaceToLtsMap();
 

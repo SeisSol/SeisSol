@@ -11,6 +11,8 @@
 #include "Features/DynamicRupture/Output/ReceiverBasedOutput.h"
 
 namespace seissol::dr::output {
+/// The output of linear slip weakening, also with the proxy of thermal pressurization: the strength
+/// comes from the friction coefficient, the effective normal stress and the cohesion.
 class LinearSlipWeakening : public ReceiverOutputImpl<LinearSlipWeakening> {
   public:
   template <typename Cfg>

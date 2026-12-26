@@ -42,13 +42,13 @@ enum class ScratchpadSharing {
   PerLayer
 };
 
-/*
-Assigns the given value to the target object, initializing the memory in the process.
+/**
+  Assigns the given value to the target object, initializing the memory in the process.
 
-NOTE: std::copy (or the likes) do not work here, since they do not initialize the _vptr for virtual
-function calls (rather, they leave it undefined), since they do merely assign `value` to `target`.
-*/
-
+  NOTE: std::copy (or the likes) do not work here, since they do not initialize the _vptr for
+  virtual function calls (rather, they leave it undefined), since they do merely assign `value` to
+  `target`.
+ */
 template <typename T>
 void initAssign(T& target, const T& value) {
   if constexpr (std::is_trivially_copyable_v<T>) {
@@ -230,6 +230,8 @@ class Storage {
 
   void setName(const std::string& name) { this->name_ = name; }
 
+  /// Enqueues copies of all that host and device hold separately, to the memory of `place`, on the
+  /// stream.
   void synchronizeTo(AllocationPlace place, void* stream) {
     for (const auto& container : memoryContainer_) {
       container.synchronizeTo(place, stream);
@@ -241,6 +243,7 @@ class Storage {
     }
   }
 
+  /// Sets the color map, and makes a layer for each of its colors.
   void setLayerCount(const LTSColorMap& map) {
     this->map_ = map;
     const auto layerCount = map.size();
@@ -250,6 +253,9 @@ class Storage {
     }
   }
 
+  /// Sets up the layers (see setLayerCount()) for all that was added (see add()). Only then can the
+  /// sizes of buckets and scratchpads be set (see Layer::setEntrySize()), and the memory be
+  /// allocated.
   void fixate() {
     memoryContainer_.resize(memoryInfo_.size());
     std::size_t id = 0;
@@ -373,6 +379,9 @@ class Storage {
 
   [[nodiscard]] std::size_t getNumberOfVariables() const { return memoryInfo_.size(); }
 
+  /// Adds the variable, bucket or scratchpad `StorageT`, before fixate(). The layers of the halo
+  /// types in `mask` do without it. A variable holds `count` values of its type for each cell; if
+  /// it is `constant`, synchronizeTo() does not copy it back to the host.
   template <typename StorageT>
   void add(LayerMask mask,
            size_t alignment,
@@ -464,11 +473,11 @@ class Storage {
     touchDevice(MemoryType::Bucket);
   }
 
-  // Allocates the scratchpads and distributes them to the leaves.
-  //
-  // The leaves are grouped into slots: the leaves of a slot share their scratchpads, which are
-  // therefore as large as the largest demand in the slot. Leaves of the same slot must not be
-  // updated concurrently; leaves of different slots may.
+  /// Allocates the scratchpads and distributes them to the leaves.
+  ///
+  /// The leaves are grouped into slots: the leaves of a slot share their scratchpads, which are
+  /// therefore as large as the largest demand in the slot. Leaves of the same slot must not be
+  /// updated concurrently; leaves of different slots may.
   void allocateScratchPads(ScratchpadSharing sharing = ScratchpadSharing::Shared) {
     const auto varCount = memoryInfo_.size();
 
@@ -607,8 +616,8 @@ class Storage {
     return maxClusterSize;
   }
 
-  // helper class for the `leaves` function below; so that we can use the function like `for (auto x
-  // : leaves())`
+  /// The layers of a storage that a filter selects, for a range-based for loop (see leaves()); it
+  /// refers to the storage.
   class IteratorWrapper {
 private:
     Storage& node_;
@@ -628,8 +637,7 @@ public:
     }
   };
 
-  // helper class for the `leaves` (const) function below; so that we can use the function like `for
-  // (auto x : leaves())`
+  /// The layers of a constant storage that a filter selects (see IteratorWrapper).
   class IteratorWrapperConst {
 private:
     const Storage& node_;
@@ -648,6 +656,7 @@ public:
     }
   };
 
+  /// The number of cells in all layers but those of the halo types in `layerMask`.
   [[nodiscard]] std::size_t size(LayerMask layerMask = LayerMask()) const {
     std::size_t numCells = 0;
     for (const auto& leaf : leaves(layerMask)) {
@@ -666,6 +675,7 @@ public:
     return IteratorWrapperConst(*this, std::forward<F>(filter));
   }
 
+  /// All layers but those of the halo types in `mask`.
   IteratorWrapper leaves(LayerMask mask = LayerMask()) {
     return filter([mask](const Layer& layer) {
       return !mask.test(static_cast<int>(layer.getIdentifier().halo));

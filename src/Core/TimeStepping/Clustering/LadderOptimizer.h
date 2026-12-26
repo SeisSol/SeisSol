@@ -17,9 +17,10 @@
 
 namespace seissol::initializer {
 
+/// The bounds that optimalLadder() keeps to.
 struct LadderConstraints {
-  /// Coarsest update factor any cluster may have. Bounded from above by the largest cell
-  /// timestep, and in practice also by the synchronization interval.
+  /// Coarsest update factor any cluster may have. The lattice search takes the largest cell
+  /// timestep over that of the finest cluster, up to a hard bound.
   std::size_t maxIndex{1};
   /// Upper bound on the number of clusters.
   std::size_t maxClusterCount{64};
@@ -27,6 +28,8 @@ struct LadderConstraints {
   std::uint64_t maxRatio{0};
 };
 
+/// The cheapest ladder that optimalLadder() found, with its cost by the ClusterCostModel per second
+/// of simulated time, without the demotions of the smoothing.
 struct LadderCandidate {
   /// Normalized ratios, ready to hand to ClusterLadder. Never contains a 1.
   std::vector<std::uint64_t> ratios;

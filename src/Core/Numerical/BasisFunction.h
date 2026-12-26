@@ -30,7 +30,7 @@ namespace seissol::basis_function {
 /**
  * Functor to sample Basis functions for a given point in the reference
  * tetrahedron.
- * @param T the type to calculate internally.
+ * @tparam T the type to calculate internally.
  */
 template <class T>
 class BasisFunctionGenerator {
@@ -38,9 +38,8 @@ class BasisFunctionGenerator {
   T xi_, eta_, zeta_;
 
   /**
-   * Function to sample a Jacobi Polynomial.
+   * Function to sample the Jacobi Polynomial P_n^(a,b) at the point x.
    * Source : https://github.com/pjabardo/Jacobi.jl/blob/master/src/jac_poly.jl
-   * @param x Sampling point
    */
   static T sampleJacobiPolynomial(T x, std::uint32_t n, std::uint32_t a, std::uint32_t b) {
     return seissol::functions::jacobiP(n, a, b, x);
@@ -75,7 +74,7 @@ class BasisFunctionGenerator {
 /**
  * Functor to sample Basis function derivatives for a given point in the reference
  * tetrahedron.
- * @param T the type to calculate internally.
+ * @tparam T the type to calculate internally.
  */
 template <class T>
 class BasisFunctionDerivativeGenerator {
@@ -112,8 +111,8 @@ inline std::uint32_t basisFunctionsForOrder(std::uint32_t order) {
 }
 
 /**
- * This class represents a vector Basis functions sampled at a specific point.
- * @param T denotes the type to calculate internally.
+ * The basis functions of a cell, sampled at one point of the reference tetrahedron.
+ * @tparam T denotes the type to calculate internally.
  */
 template <class T>
 class SampledBasisFunctions {
@@ -129,7 +128,7 @@ class SampledBasisFunctions {
    * Constructor to generate the sampled basis functions of given order
    * and at a given point in the reference tetrahedron.
    * @param order The order of the computation. It determines how many Basis
-   * functions are generated. @see getBasisFunctionsPerOrder
+   * functions are generated. @see basisFunctionsForOrder
    * @param eta The eta coordinate in the reference tetrahedron.
    * @param zeta The zeta coordinate in the reference tetrahedron.
    * @param xi The xi coordinate in the reference tetrahedron.
@@ -173,8 +172,9 @@ class SampledBasisFunctions {
 //------------------------------------------------------------------------------
 
 /**
- * This class represents the derivatives of vector Basis functions sampled at a specific point.
- * @param T denotes the type to calculate internally.
+ * The derivatives of the basis functions of a cell along the three axes, sampled at one point of
+ * the reference tetrahedron.
+ * @tparam T denotes the type to calculate internally.
  */
 template <class T>
 class SampledBasisFunctionDerivatives {
@@ -190,10 +190,10 @@ class SampledBasisFunctionDerivatives {
   public:
   SampledBasisFunctionDerivatives() = default;
   /**
-   * Constructor to generate the sampled basis functions of given order
-   * and at a given point in the reference tetrahedron.
+   * Constructor to generate the sampled derivatives of the basis functions of given
+   * order and at a given point in the reference tetrahedron.
    * @param order The order of the computation. It determines how many Basis
-   * functions are generated. @see getBasisFunctionsPerOrder
+   * functions are generated. @see basisFunctionsForOrder
    * @param eta The eta coordinate in the reference tetrahedron.
    * @param zeta The zeta coordinate in the reference tetrahedron.
    * @param xi The xi coordinate in the reference tetrahedron.
@@ -219,11 +219,9 @@ class SampledBasisFunctionDerivatives {
 
   /**
    * After a call to the constructor data contains the sampled derivatives
-   * w.r.t. xi, eta, zeta on the reference triangle. Use this function to
-   * transform the derivatives to derivatives w.r.t. to x, y, z in a physical
-   * tetrahedron.
-   * @param coords coords[i] contains the 3 coordinates of the ith vertex of the
-   * physical tetrahedron.
+   * w.r.t. xi, eta, zeta on the reference tetrahedron. Use this function, once,
+   * to transform them to derivatives w.r.t. x, y, z in the physical tetrahedron
+   * of `transform`, at the point (xi, eta, zeta) of the constructor.
    */
   void transformToGlobalCoordinates(const seissol::geometry::CellTransform& transform,
                                     T xi,
@@ -245,7 +243,7 @@ class SampledBasisFunctionDerivatives {
   }
 
   /**
-   * Returns the amount of Basis functions this class represents.
+   * Returns the number of samples, i.e. three for each basis function.
    */
   [[nodiscard]] auto size() const { return data_.size(); }
 
@@ -259,6 +257,7 @@ class SampledBasisFunctionDerivatives {
 
 //==============================================================================
 
+/// Evaluates the Legendre polynomials on [0, 1] at the point `tau`, each by its degree.
 template <class T>
 class TimeBasisFunctionGenerator {
   private:
@@ -274,6 +273,7 @@ class TimeBasisFunctionGenerator {
   T operator()(std::uint32_t i) const { return functions::dubinerP<1>({i}, {tau_}); }
 };
 
+/// The Legendre polynomials on [0, 1] with a degree below `order`, sampled at the point `tau`.
 template <class T>
 class SampledTimeBasisFunctions {
   private:

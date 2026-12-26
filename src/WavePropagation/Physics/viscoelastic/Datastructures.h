@@ -32,6 +32,12 @@
 
 namespace seissol::model {
 
+/**
+ * An isotropic elastic solid with attenuation: a generalized Maxwell body of `MechanismsP`
+ * relaxation mechanisms, each with six memory variables. initialize() fits the mechanisms (`omega`
+ * [rad/s], `theta`) to the quality factors `qp` and `qs` around a central frequency; `lambda` and
+ * `mu` are the moduli at this frequency before, and the unrelaxed ones afterwards.
+ */
 template <std::size_t MechanismsP>
 struct ViscoElasticMaterial : public ElasticMaterial {
   static constexpr std::size_t NumberPerMechanism = 6;
@@ -103,6 +109,8 @@ struct ViscoElasticMaterial : public ElasticMaterial {
   static const std::unordered_map<std::string, double ViscoElasticMaterial::*> ParameterMap;
 
   ViscoElasticMaterial() = default;
+  /// The values are rho, mu and lambda and, for each mechanism, omega and the three entries of
+  /// theta, i.e. those of a material after initialize(); the quality factors are not known then.
   explicit ViscoElasticMaterial(const std::vector<double>& materialValues)
       : ElasticMaterial(materialValues) {
     for (std::size_t mech = 0; mech < Mechanisms; ++mech) {
@@ -111,9 +119,7 @@ struct ViscoElasticMaterial : public ElasticMaterial {
         this->theta[mech][i] = materialValues.at(4 + i + 4 * mech);
       }
     }
-    // This constructor is used to initialize a ViscoElasticMaterial
-    // from the values in Fortran. Qp and Qs are not part of the
-    // material in Fortran, so we set these to NaN.
+    // The values contain neither Qp nor Qs, so we set these to NaN.
     qp = std::numeric_limits<double>::signaling_NaN();
     qs = std::numeric_limits<double>::signaling_NaN();
   }

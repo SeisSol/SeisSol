@@ -12,6 +12,8 @@
 
 namespace seissol::initializer {
 
+/// One constraint: the work of a cell, i.e. its cost times its updates per step of the largest time
+/// cluster.
 class ExponentialWeights : public VertexWeightModel {
   protected:
   std::size_t evaluateNumberOfConstraints() final { return 1; }
@@ -19,6 +21,8 @@ class ExponentialWeights : public VertexWeightModel {
   void setAllowedImbalances() final;
 };
 
+/// Two constraints: the work of a cell as in ExponentialWeights, and the number of cells, which
+/// stands for the memory.
 class ExponentialBalancedWeights : public VertexWeightModel {
   protected:
   std::size_t evaluateNumberOfConstraints() final { return 2; }
@@ -26,6 +30,8 @@ class ExponentialBalancedWeights : public VertexWeightModel {
   void setAllowedImbalances() final;
 };
 
+/// One constraint per time cluster: a cell weighs its cost in that of its cluster and nothing in
+/// the others, so that each cluster gets spread evenly over the ranks.
 class EncodedBalancedWeights : public VertexWeightModel {
   protected:
   std::size_t evaluateNumberOfConstraints() final;

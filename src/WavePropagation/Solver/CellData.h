@@ -20,13 +20,13 @@
 
 #include <cstdint>
 
-/**
- * The data of the cells of the wave propagation, and of their faces, in the storages of the cells
- * and of the boundary faces (see WavePropagation/Solver/Storage.h, BoundaryStorage.h).
- */
+// The data of the cells of the wave propagation, and of their faces, in the storages of the cells
+// and of the boundary faces (see WavePropagation/Solver/Storage.h, BoundaryStorage.h).
 namespace seissol {
 
-// data for the cell local integration
+/// What the predictor and the local integration of a cell read besides its unknowns, as
+/// initializer::initializeCellLocalMatrices() sets it up. The kernels of the device find the
+/// members by their offsets from the address of the struct.
 template <typename Cfg>
 struct alignas(Alignment) LocalIntegrationData {
   // star matrices
@@ -39,7 +39,10 @@ struct alignas(Alignment) LocalIntegrationData {
   seissol::kernels::SolverOf<Cfg>::LocalData specific;
 };
 
-// data for the neighboring boundary integration
+/// What the neighbor integration of a cell reads besides the time integrals of its neighbors, set
+/// up and read as LocalIntegrationData. At the faces of the boundary conditions of
+/// kernels::LocalBoundary, the local integration takes the flux solvers, for the state behind the
+/// face.
 template <typename Cfg>
 struct alignas(Alignment) NeighboringIntegrationData {
   // flux solver for the contribution of the neighboring elements
@@ -49,6 +52,10 @@ struct alignas(Alignment) NeighboringIntegrationData {
   seissol::kernels::SolverOf<Cfg>::NeighborData specific;
 };
 
+/// What a face of a fault takes from the dynamic rupture, on the host or on the device: the state
+/// that the friction law imposes on the side of the cell (`godunov`) and its flux solver, both in
+/// the storage of the faults, and the side of the cell and the relation of the face, which select
+/// the kernel of the flux. Set for the faces of faults only.
 template <typename Cfg>
 struct CellDRMapping {
   std::int8_t side{};
@@ -57,6 +64,10 @@ struct CellDRMapping {
   Real<Cfg>* fluxSolver{nullptr};
 };
 
+/// What a face keeps for its boundary condition, if that needs data of its own (see
+/// BoundarySetup::requiresFaceData()): its nodes, the rotation from its face-aligned coordinates
+/// into the global ones (`dataT`) and back (`dataTinv`), the terms of a Dirichlet condition in the
+/// face-aligned coordinates, and the constants of a free surface with gravity.
 // The tensors start aligned, as the generated kernels may read them: dirichletOffset, for one, with
 // the fused simulations first, which a kernel of libxsmm loads aligned.
 template <typename Cfg>
@@ -68,9 +79,13 @@ struct BoundaryFaceInformation {
   alignas(Alignment) Real<Cfg> dataTinv[seissol::tensor::Tinv<Cfg>::size()]{};
   alignas(Alignment) Real<Cfg> dirichletOffset[seissol::tensor::dirichletOffset<Cfg>::size()]{};
   alignas(Alignment) Real<Cfg> dirichletMap[seissol::tensor::dirichletMap<Cfg>::size()]{};
+  // of a free surface with gravity, for the kernels of the device: 1 / sqrt(rho * lambda), rho * g,
+  // and rho
   Real<Cfg> fsgData[3]{};
 };
 
+/// Where a face finds the members of its BoundaryFaceInformation, on the host or on the device;
+/// null if its boundary condition keeps none.
 template <typename Cfg>
 struct CellBoundaryMapping {
   Real<Cfg>* nodes{nullptr};

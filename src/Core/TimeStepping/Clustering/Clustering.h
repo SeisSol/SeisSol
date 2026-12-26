@@ -21,6 +21,10 @@
 
 namespace seissol::initializer {
 
+/// What a Clustering starts from besides the LtsParameters: the rates of the parameter file, what a
+/// time step of a cell costs (relative to each other: a base, and more for each face of dynamic
+/// rupture and of a free surface with gravity), and how to read the boundary tags. The `faceMap`
+/// has to outlive the Clustering.
 struct ClusteringConfig {
   std::vector<std::uint64_t> rate;
   std::uint64_t vertexWeightElement{};
@@ -70,7 +74,7 @@ class Clustering {
 
   /// The arrays are those PUMLReader::read read with the cells of either mesh. vertexOrders is the
   /// canonical vertex order of every cell, the one the simulation uses later (see
-  /// geometry::canonicalVertexOrders); the time steps are computed in it.
+  /// geometry::canonicalVertexOrders); the time steps are computed in it. Collective.
   const ClusteringResult& compute(const geometry::PumlMesh& meshTopology,
                                   const geometry::PumlCellArrays& topologyArrays,
                                   const geometry::PumlMesh& meshGeometry,

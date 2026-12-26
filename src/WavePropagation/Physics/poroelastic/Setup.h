@@ -248,7 +248,7 @@ struct MaterialSetup<PoroElasticMaterial> : public MaterialSetupDefaults<PoroEla
       // makes the invariant testable and the flux solver assembly consistent across equation sets.
       const auto matRT = matR.transpose();
 
-      // Deliberately partialPivLu and not a rank-revealing factorization; cf. ElasticSetup.h
+      // Deliberately partialPivLu and not a rank-revealing factorization; cf. elastic/Setup.h
       const auto matRlu = matRT.partialPivLu();
       const auto godunovMinus = matRlu.solve(chiMinus * matRT).eval();
 

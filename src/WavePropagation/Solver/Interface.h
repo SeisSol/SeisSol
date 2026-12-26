@@ -16,13 +16,17 @@
 #include "WavePropagation/Solver/LinearCK/GravitationalFreeSurfaceBC.h"
 
 namespace seissol::kernels {
-/// The thread-local scratch data of the integration of a cell of the configuration `Cfg`.
+/// The thread-local scratch data of the integration of a cell of the configuration `Cfg`, by which
+/// the predictor hands over to the local integration.
 template <typename Cfg>
 struct LocalTmp {
   using real = Real<Cfg>;
 
+  /// the time integral of the memory variables, if a solver keeps them apart from the unknowns
   alignas(Alignment) real timeIntegratedAne[zeroGuard(kernels::size<tensor::Iane<Cfg>>())]{};
   GravitationalFreeSurfaceBc<Cfg> gravitationalFreeSurfaceBc;
+  /// per face of a free surface with gravity, its displacement along the normal at the nodes,
+  /// integrated over the time step (not an average)
   alignas(Alignment) std::array<
       real,
       tensor::averageNormalDisplacement<Cfg>::size()> nodalAvgDisplacements[Cell::NumFaces]{};

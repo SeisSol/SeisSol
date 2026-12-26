@@ -23,6 +23,10 @@
 #endif
 
 namespace seissol::kernels::solver::linearckanelastic {
+/// The predictor of the anelastic solver: the time derivatives of the quantities and the memory
+/// variables, and the integrals of their Taylor series. It provides the derivatives of the
+/// quantities only; the integral of the memory variables goes to the local integration in
+/// LocalTmp::timeIntegratedAne, on the device in LTS::IDofsAneScratch.
 template <typename Cfg>
 class Spacetime : public SpacetimeKernel<Cfg> {
   public:
@@ -57,6 +61,8 @@ class Spacetime : public SpacetimeKernel<Cfg> {
 #endif
 };
 
+/// Evaluates the Taylor series of the time derivatives that Spacetime provides, those of the
+/// quantities without the memory variables.
 template <typename Cfg>
 class Time : public TimeKernel<Cfg> {
   public:

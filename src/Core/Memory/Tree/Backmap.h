@@ -19,7 +19,7 @@ namespace seissol::initializer {
 
 /**
   A position in the Storage structure; identified by the layer color and the cell position inside
-  that layer. (and the global ID as extra info)
+  that layer. (and, as extra info, its index among the cells of all layers)
  */
 struct StoragePosition {
   std::size_t color{std::numeric_limits<std::size_t>::max()};
@@ -38,8 +38,8 @@ struct StoragePosition {
       : color(color), cell(cell), global(global) {}
 
   /**
-    A undefined storage position; e.g. for use when there is no cell present but a position needs to
-    be stored. Will most likely cause a segfault when used; prefer using optionals to
+    An undefined storage position; e.g. for use when there is no cell present but a position needs
+    to be stored. Will most likely cause a segfault when used; prefer using optionals to
     StoragePositions instead where possible.
   */
   static const StoragePosition NullPosition;
@@ -99,6 +99,9 @@ class StorageBackmap {
 
   [[nodiscard]] std::size_t copyCount() const { return copyCount_; }
 
+  /// Stores the cell `index` of the layer `color` as a position of `cell` in the copy `copy`, and
+  /// returns which duplicate it is. `zeroPosition` and `layerData` point to a variable that all
+  /// layers hold: to its first value in the storage and in the layer.
   template <typename TRef>
   std::size_t addElement(std::size_t color,
                          const TRef* zeroPosition,

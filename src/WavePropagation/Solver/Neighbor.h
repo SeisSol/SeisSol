@@ -21,6 +21,9 @@
 
 namespace seissol::kernels {
 
+/// The neighbor integration of the cells of the configuration `Cfg`, the second part of the
+/// corrector: the fluxes from their neighbors, and those from the dynamic rupture. Each solver
+/// implements it; the threads of a cluster call the same object at once.
 template <typename Cfg>
 class NeighborKernel : public Kernel<Cfg> {
   public:
@@ -43,17 +46,26 @@ class NeighborKernel : public Kernel<Cfg> {
    * cell)
    * @param timeIntegrated The time-integrated DoFs of neighboring cells (usually ONLY for regular
    * faces; DR is handled via the data object normally)
-   * @param faceNeighborsPrefetch The current time step width
+   * @param faceNeighborsPrefetch Per face, the data of the flux that is computed next, for the
+   * kernels to prefetch
    */
   virtual void
       computeNeighborsIntegral(LTS::Ref<Cfg>& data,
                                const std::array<real*, Cell::NumFaces>& timeIntegrated,
                                const std::array<real*, Cell::NumFaces>& faceNeighborsPrefetch) = 0;
 
+  /**
+   * @brief As computeNeighborsIntegral(), on the device, for the cells of the batches in `table`
+   * (see recording::NeighIntegrationRecorder).
+   *
+   * The time integrals of the neighbors have to be computed before (see
+   * TimeCommon::computeBatchedIntegrals() and ConfigBoundary::computeBatchedIntegrals()).
+   */
   virtual void
       computeBatchedNeighborsIntegral(recording::ConditionalTable& table,
                                       seissol::parallel::runtime::StreamRuntime& runtime) = 0;
 
+  /// The work for a cell: for its regular faces, and for its faces of dynamic rupture.
   [[nodiscard]] virtual std::pair<PerformanceEstimate, PerformanceEstimate>
       metrics(const std::array<FaceType, Cell::NumFaces>& faceTypes,
               const std::array<std::array<uint8_t, 2>, Cell::NumFaces>& neighboringIndices,

@@ -25,6 +25,9 @@ constexpr bool isEncodedConstant() {
 template <typename T>
 concept EncodedConstantC = isEncodedConstant<T>();
 
+/// A logical expression of the constants of the enumeration `T`, as their bits. Unlike the results
+/// of the operators below, it can be negated and combined further; its operators change it in
+/// place.
 template <class T, std::enable_if_t<isEncodedConstant<T>()>>
 class Condition {
   public:
@@ -56,7 +59,7 @@ class Condition {
 
 /** Implements "OR" operation.
  *
- * You won't be able negate the condition after this.
+ * You won't be able to negate the condition after this.
  * Use Condition class to perform more sophisticated logical operations.
  *
  * NOTE: The function was designed to handle simple condition encodings

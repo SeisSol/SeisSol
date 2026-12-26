@@ -220,7 +220,7 @@ struct MaterialSetup<AnisotropicMaterial> : public MaterialSetupDefaults<Anisotr
     // Scaling the null-space columns to the magnitude of the stiffness block brings cond(matR) down
     // from ~2e17 to ~4e7 and restores full numerical rank. The Godunov matrices are unaffected:
     // R * chi * R^-1 is invariant under a diagonal rescaling of the columns, since a diagonal
-    // matrix commutes with the 0/1 selector chi. ElasticSetup.h scales these columns likewise, by
+    // matrix commutes with the 0/1 selector chi. elastic/Setup.h scales these columns likewise, by
     // lambda + 2 mu.
     const double nullSpaceScale = localA.cwiseAbs().maxCoeff();
     Matrix63 nullSpaceEigenvectors = Matrix63::Zero();
@@ -256,7 +256,7 @@ struct MaterialSetup<AnisotropicMaterial> : public MaterialSetupDefaults<Anisotr
       chi(2, 2) = 1.0;
 
       const auto matRT = matR.transpose();
-      // Deliberately partialPivLu and not a rank-revealing factorization; cf. ElasticSetup.h
+      // Deliberately partialPivLu and not a rank-revealing factorization; cf. elastic/Setup.h
       const auto matRlu = matRT.partialPivLu();
       const auto godunov = matRlu.solve(chi * matRT).eval();
 

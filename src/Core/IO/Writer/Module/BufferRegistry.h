@@ -17,6 +17,7 @@
 
 namespace seissol::io::writer::module {
 
+/// The buffer added for a pointer: its size in bytes, and its id in ASYNC.
 struct BufferPointer {
   std::size_t size{0};
   int id{-1};

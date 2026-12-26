@@ -61,6 +61,7 @@ class InitialFieldOf : public Base {
   }
 };
 
+/// The field that is zero everywhere and at all times.
 class ZeroField : public InitialFieldOf<ZeroField> {
   public:
   template <typename RealT>

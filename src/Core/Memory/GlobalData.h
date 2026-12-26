@@ -15,24 +15,23 @@
 namespace seissol::initializer {
 
 namespace matrixmanip {
-/**
- * Where the pool is read from.
- *
- * On the host there is nothing to do: the image is in the binary already, and
- * a table built on it needs neither an allocation nor a copy. On the device it
- * is one allocation and one copy for the whole image, whatever it contains.
- * */
+/// Reads the pool of the global data (see GlobalData) from its image in the binary, which takes
+/// neither an allocation nor a copy.
 struct OnHost {
   template <typename Cfg>
   static GlobalData<Cfg> pool(memory::ManagedAllocator& allocator, memory::Memkind memkind);
 };
 
+/// Reads the pool of the global data from a copy of its image, in memory of the given kind that
+/// belongs to the allocator: one allocation and one copy, whatever the pool contains.
 struct OnDevice {
   template <typename Cfg>
   static GlobalData<Cfg> pool(memory::ManagedAllocator& allocator, memory::Memkind memkind);
 };
 } // namespace matrixmanip
 
+/// Sets up the global data of a configuration on the pool that the policy gives
+/// (matrixmanip::OnHost or matrixmanip::OnDevice).
 template <typename MatrixManipPolicyT>
 struct GlobalDataInitializer {
   template <typename Cfg>

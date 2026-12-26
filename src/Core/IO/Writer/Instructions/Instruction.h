@@ -15,10 +15,12 @@
 
 namespace seissol::io::writer::instructions {
 
+/// One write of a write plan. It reaches the executor as YAML, by serialize() and deserialize().
 class WriteInstruction {
   public:
   virtual ~WriteInstruction() = default;
   virtual YAML::Node serialize() = 0;
+  /// Null for a kind of write that is not known.
   static std::shared_ptr<WriteInstruction> deserialize(YAML::Node node);
 
   virtual std::vector<std::shared_ptr<DataSource>> dataSources() = 0;

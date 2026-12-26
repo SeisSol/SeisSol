@@ -17,7 +17,8 @@
 
 namespace seissol::sourceterm {
 
-// named like the compound type of NRF files that rconv writes with it
+/// The units of the members of Subfault, as texts. It is named like the compound type of NRF files
+/// that rconv writes with it; SeisSol does not read it.
 // NOLINTNEXTLINE(readability-identifier-naming)
 struct Subfault_units {
   char* tinit;
@@ -29,6 +30,9 @@ struct Subfault_units {
   char* normal;
 };
 
+/// A point source of an NRF file: its onset and its sampling interval [s], its shear modulus [Pa]
+/// (zero for the one of the cell), its area [m^2], two tangents and the normal of the fault. The
+/// compound type of the file has this layout, since it is read and written as it is.
 using Subfault = struct Subfault {
   double tinit{};
   double timestep{};
@@ -41,9 +45,13 @@ using Subfault = struct Subfault {
 
 using Offsets = std::array<unsigned, 3U>;
 
+/// The content of an NRF file, by point source: its position [m] and its slip rates [m/s] along
+/// tan1, tan2 and the normal of its subfault.
 struct NRF {
   std::vector<Eigen::Vector3d> centres;
   std::vector<Subfault> subfaults;
+  /// where the samples of a source start in each of the `sliprates`; they end where those of the
+  /// next one start, so that there is one entry more than sources
   std::vector<Offsets> sroffsets;
   std::array<std::vector<double>, 3U> sliprates;
   [[nodiscard]] std::size_t size() const { return centres.size(); }

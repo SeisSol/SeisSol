@@ -48,7 +48,8 @@ class DataCollectorUntyped {
   auto operator=(DataCollectorUntyped&&) -> DataCollectorUntyped& = default;
   DataCollectorUntyped(DataCollectorUntyped&&) = default;
 
-  // gathers and sends data to the device to the host
+  /// Gathers the data from the device, in the order of `stream`, into the memory where get(index)
+  /// finds it once the stream has got that far.
   void gatherToHost(void* stream);
 
   /**
@@ -67,7 +68,8 @@ class DataCollectorUntyped {
    */
   [[nodiscard]] const void* get(size_t set, size_t index, const void* gathered) const;
 
-  // sends and scatters data from the host to the device
+  /// Scatters the data where get(index) finds it to its addresses on the device, in the order of
+  /// `stream`.
   void scatterFromHost(void* stream);
 
   void* get(size_t index) { return get(0, index); }
@@ -106,7 +108,7 @@ class DataCollectorUntyped {
   void* copiedDataDevice_{nullptr};
 };
 
-// wrapper class; typed version
+/// A DataCollectorUntyped of blocks of `elemCount` values of the type `T` each.
 template <typename T>
 class DataCollector : DataCollectorUntyped {
   public:

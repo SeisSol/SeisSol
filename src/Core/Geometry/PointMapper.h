@@ -91,9 +91,9 @@ class CellPlanes {
   double onFace_{0};
 };
 
-/** Finds the tetrahedrons that contain the points.
- *  In "contained" we save if the point source is contained in the mesh.
- *  Returns a vector if the point source is contained in the mesh.
+/** Finds the tetrahedrons that contain the points, which have to be the same on every rank.
+ *  Returns for each point whether this rank takes it; meshIds has the local id of its cell then,
+ * and nothing of use otherwise. No two ranks take the same point. Collective.
  *  The tolerance parameter exists to mitigate numerical errors. Making it too large should have no
  * effect on finding the right cell; but might let points outside the mesh as a whole be found to be
  * inside. However, having it too small could make some points not being assigned to cells properly.
@@ -109,7 +109,7 @@ std::vector<bool> findUniqueMeshIds(const Eigen::Vector3d* points,
 /**
  * @brief Decides which rank takes each of several points that more than one of them may have: the
  * one that ranks it by the smallest key, and of several ones with that key, the one with the
- * smallest id.
+ * smallest id. Collective.
  *
  * @param keys what this rank ranks each point by; infinity where it does not have the point
  * @param ids what this rank takes each point for (e.g. a cell), by a number that no other rank has

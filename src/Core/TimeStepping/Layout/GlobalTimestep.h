@@ -18,6 +18,8 @@
 #include <vector>
 
 namespace seissol::initializer {
+/// The time steps in seconds that the cells of this rank may take at most, and the smallest and the
+/// largest of those of all ranks.
 struct GlobalTimestep {
   std::vector<double> cellTimeStepWidths;
   double globalMinTimeStep{std::numeric_limits<double>::max()};

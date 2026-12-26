@@ -19,6 +19,9 @@ class Grid;
 } // namespace asagi
 
 namespace seissol::asagi {
+/// Whether ASAGI splits the data that a rank holds between its NUMA domains
+/// (`SEISSOL_ASAGI_NUMA_MODE`). With `Cache`, a domain also looks for the data of other ranks in
+/// the caches of the other domains, before it asks those ranks.
 enum class NumaCacheMode { Off, On, Cache };
 
 class AsagiModule;

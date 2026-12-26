@@ -34,6 +34,12 @@
 
 namespace seissol::model {
 
+/**
+ * The operators of a material, from which the set-up of the cells and the solvers make theirs: the
+ * coefficient matrices, the source term, the Godunov state at a face, the material in the
+ * coordinates of a face, and the face types that it supports. Specialized for each material in
+ * WavePropagation/Physics/\<material\>/Setup.h, on top of MaterialSetupDefaults.
+ */
 template <typename MaterialT, typename = void>
 struct MaterialSetup;
 
@@ -266,17 +272,18 @@ MaterialT neighborAs(const NeighborT& neighbor) {
   }
 }
 
-// Tmaterial is the material the state is set up for, whose quantities of the tractions and the
-// velocities at a free surface (FreeSurfaceTractions, FreeSurfaceVelocities) pose the Riemann
-// problem there; `fluid` treats it as a fluid instead (e.g. an elastic material without shear
-// modulus), with a pressure and a normal velocity.
+/// The transposed Godunov state at a free surface, from the eigenvectors `matR` of the Riemann
+/// problem. Tmaterial is the material the state is set up for, whose quantities of the tractions
+/// and the velocities at a free surface (FreeSurfaceTractions, FreeSurfaceVelocities) pose the
+/// Riemann problem there; `fluid` treats it as a fluid instead (e.g. an elastic material without
+/// shear modulus), with a pressure and a normal velocity.
 template <typename Tmaterial, typename T, typename Tmatrix>
 void getTransposedFreeSurfaceGodunovState(bool fluid, T& qGodLocal, T& qGodNeighbor, Tmatrix& matR);
 
-/*
+/**
  * Calculates the so called Bond matrix. Anisotropic materials are characterized by
  * 21 different material parameters. Due to the directional dependence of anisotropic
- * materials the parameters are not independet of the choice of the coordinate system.
+ * materials the parameters are not independent of the choice of the coordinate system.
  * The Bond matrix transforms materials from one orthogonal coordinate system to
  * another one.
  * c.f. 10.1111/j.1365-246X.2007.03381.x
@@ -374,9 +381,8 @@ void getFaceGodunovState(const std::array<double, 36>& rotation,
 
 /**
  * What a material setup looks like when the material has nothing special to
- * say. Specialisations derive from this and override only what they actually
- * do differently; before, every one of them had to spell out all of it, and
- * most of the bodies were empty.
+ * say. The specialisations of MaterialSetup derive from this and override only
+ * what they actually do differently.
  */
 template <typename MaterialT>
 struct MaterialSetupDefaults {

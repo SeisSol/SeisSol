@@ -16,7 +16,7 @@
 
 namespace seissol::transformations {
 /**
- * Inverse of Tensor1RotationMatrix().
+ * Inverse of tensor1RotationMatrix().
  **/
 template <typename RealT>
 void inverseTensor1RotationMatrix(const CoordinateT& iNormal,
@@ -27,10 +27,11 @@ void inverseTensor1RotationMatrix(const CoordinateT& iNormal,
                                   std::uint32_t col = 0);
 
 /**
- * Returns a column-major matrix that rotates a first-order tensor
- * (u_x, u_y, u_y) into a new coordinate system aligned with normal
- * and tangents.
- * u' = T*u
+ * Writes a column-major matrix that rotates a first-order tensor
+ * (u_n, u_s, u_t) from the coordinate system aligned with normal
+ * and tangents into the global one, (u_x, u_y, u_z).
+ * u = T*u'
+ * It takes the 3x3 entries of oT from (row, col) on; the others stay as they are.
  **/
 template <typename RealT>
 void tensor1RotationMatrix(const CoordinateT& iNormal,
@@ -41,7 +42,7 @@ void tensor1RotationMatrix(const CoordinateT& iNormal,
                            std::uint32_t col = 0);
 
 /**
- * Inverse of SymmetricTensor2RotationMatrix().
+ * Inverse of symmetricTensor2RotationMatrix().
  **/
 template <typename RealT>
 void inverseSymmetricTensor2RotationMatrix(const CoordinateT& iNormal,
@@ -52,10 +53,12 @@ void inverseSymmetricTensor2RotationMatrix(const CoordinateT& iNormal,
                                            std::uint32_t col = 0);
 
 /**
- * Returns a column-major matrix that rotates a symmetric second-order
- * tensor, given as vector (u_xx, u_yy, u_zz, u_xy, u_yz, u_xz),
- * into a new coordinate system aligned with normal and tangents.
- * u' = T*u
+ * Writes a column-major matrix that rotates a symmetric second-order
+ * tensor, given as vector (u_nn, u_ss, u_tt, u_ns, u_st, u_nt),
+ * from the coordinate system aligned with normal and tangents into the
+ * global one, (u_xx, u_yy, u_zz, u_xy, u_yz, u_xz).
+ * u = T*u'
+ * It takes the 6x6 entries from (row, col) on; the others stay as they are.
  **/
 template <typename RealT>
 void symmetricTensor2RotationMatrix(const CoordinateT& iNormal,

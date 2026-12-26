@@ -18,6 +18,9 @@ namespace seissol::kernels::solver::linearckanelastic {
 
 // TODO: maybe at some point remove the zeroGuards
 
+/// How the memory variables of a cell act on its quantities and relax: the source term `E` (memory
+/// variable, mechanism, quantity), the relaxation frequency of each mechanism (`w`), and their
+/// negatives on the diagonal of a matrix (`W`).
 template <typename Cfg>
 struct AnelasticLocalData {
   // named like the tensors they hold, among which W and w are two
@@ -28,6 +31,8 @@ struct AnelasticLocalData {
   Real<Cfg> W[zeroGuard(kernels::size<tensor::W<Cfg>>())]{};
 };
 
+/// The relaxation frequencies of the cell itself, not of its neighbors, for its neighbor
+/// integration on the host; the one on the device reads those of AnelasticLocalData.
 template <typename Cfg>
 struct AnelasticNeighborData {
   Real<Cfg> w[zeroGuard(kernels::size<tensor::w<Cfg>>())]{};
