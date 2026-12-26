@@ -202,6 +202,8 @@ struct DatasetLayout {
   std::size_t rounds{1};
   //! Whether this rank has anything to contribute at all.
   bool empty{false};
+  //! Whether no rank has anything to contribute; the same on every rank.
+  bool globallyEmpty{false};
 
   static DatasetLayout
       of(const async::ExecInfo& info, const std::shared_ptr<DataSource>& source, MPI_Comm comm);
@@ -296,8 +298,10 @@ DatasetLayout DatasetLayout::of(const async::ExecInfo& info,
   // 0; the other ranks take part in the collective write with nothing. Otherwise every rank would
   // send its own copy of the same entries along -- for the few numbers a step of a time series adds
   // to its metadata, thousands of copies.
-  layout.empty = std::ranges::any_of(layout.blockSizes, [](hsize_t size) { return size == 0; }) ||
-                 (!distributedDim.has_value() && rank != 0);
+  const auto isZero = [](hsize_t size) { return size == 0; };
+  layout.empty =
+      std::ranges::any_of(layout.blockSizes, isZero) || (!distributedDim.has_value() && rank != 0);
+  layout.globallyEmpty = std::ranges::any_of(layout.globalSizes, isZero);
 
   // Rounds split the leading dimension: a block is contiguous along it in memory, so a round is
   // one run of bytes rather than a gather.
@@ -524,7 +528,12 @@ void Hdf5File::writeData(const async::ExecInfo& info,
 
   std::size_t written = 0;
 
-  for (std::size_t round = 0; round < layout.rounds; ++round) {
+  // Without an entry on any rank -- the free surface output of a mesh that has no free surface,
+  // say -- there is nothing to write. A contiguous dataset has no address in the file then, and
+  // the collective write of HDF5 1.10 fails on it.
+  const std::size_t rounds = layout.globallyEmpty ? 0 : layout.rounds;
+
+  for (std::size_t round = 0; round < rounds; ++round) {
     if (dimensionCount > 0) {
       writeStart[0] = layout.starts[0] + written;
       if (layout.appendedDim.value_or(dimensionCount) == 0) {

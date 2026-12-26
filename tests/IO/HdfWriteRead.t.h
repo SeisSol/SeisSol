@@ -591,4 +591,49 @@ TEST_CASE("IO/Xdmf: the XML describes the payload that was written" * doctest::t
   hdf5.closeFile();
 }
 
+// ---------------------------------------------------------------------------
+// Both: an output without a single cell, as the free surface output of a mesh that has none
+// ---------------------------------------------------------------------------
+
+TEST_CASE("IO: an output without cells is a file without cells" * doctest::test_suite("io")) {
+  const unit_test::io::TempDir dir;
+  const auto shape = instance::geometry::Shape::Triangle;
+  const auto noCell = [](double* /*target*/, std::size_t /*index*/) {
+    FAIL("there is no cell to ask for");
+  };
+
+  instance::mesh::XdmfWriter xdmf("surface", 0, shape, 0, false, 0);
+  xdmf.addPointProjector(noCell);
+  xdmf.addCellData<double>("v1", {}, false, noCell);
+  const auto xdmfPlan = xdmf.makeWriter();
+
+  instance::mesh::VtkHdfWriter vtk("surface", 0, shape, 0, false, 0);
+  vtk.addPointProjector(noCell);
+  vtk.addCellData<double>("v1", {}, false, noCell);
+  const auto vtkPlan = vtk.makeWriter();
+
+  for (std::size_t step = 0; step < 2; ++step) {
+    const auto time = static_cast<double>(step);
+    auto xdmfWrite = xdmfPlan(dir.prefix(), step, time);
+    unit_test::io::runPlan(xdmfWrite, MPI_COMM_SELF);
+    auto vtkWrite = vtkPlan(dir.prefix(), step, time);
+    unit_test::io::runPlan(vtkWrite, MPI_COMM_SELF);
+  }
+
+  reader::file::Hdf5Reader hdf5(MPI_COMM_SELF);
+  hdf5.openFile(dir.prefix() + "-surface-data.h5");
+  CHECK(hdf5.dataCount("dataset0") == 0);
+  CHECK(hdf5.dataCount("dataset1") == 0);
+  hdf5.closeFile();
+
+  hdf5.openFile(dir.prefix() + "-surface-1.vtkhdf");
+  hdf5.openGroup("VTKHDF");
+  CHECK(hdf5.readData<std::int64_t>("NumberOfCells").at(0) == 0);
+  CHECK(hdf5.dataCount("Points") == 0);
+  // the closing entry of the offsets is there without a cell as well
+  CHECK(hdf5.dataCount("Offsets") == 1);
+  hdf5.closeGroup();
+  hdf5.closeFile();
+}
+
 } // namespace seissol::unit_test
