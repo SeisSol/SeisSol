@@ -33,6 +33,7 @@ add_library(seissol-io OBJECT
     Writer/File/AppendWriter.cpp
     Writer/File/BinaryWriter.cpp
     Writer/File/Hdf5Writer.cpp
+    Writer/File/RunFiles.cpp
     Writer/Instructions/Binary.cpp
     Writer/Instructions/Data.cpp
     Writer/Instructions/FileAppend.cpp
