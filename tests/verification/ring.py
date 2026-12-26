@@ -371,26 +371,29 @@ class Ring:
         def numbers(values):
             return "[" + ", ".join(repr(float(value)) for value in values) + "]"
 
+        layers = [self.polynomials(side) for side in (0, 1)]
+        # both layers take the same number of directions, so that one map adds up either's
+        names = [
+            [f"{axis}{index:02d}" for axis in "xyz"]
+            for index in range(len(layers[0][0]))
+        ]
+        # easi sorts the inputs of a map by their names
+        inputs = sorted(name for group in names for name in group)
+        # (the layer is chosen inside of the !EvalModel, not around it: up to easi 1.5.1, an
+        # !EvalModel that gets some of the points only writes behind the end of its values)
         lines = [
             "# The initial state of a ring, written by ring.py",
             "!Switch",
-            "[v1, v2, v3]: !Any",
-            "  components:",
+            "[v1, v2, v3]: !EvalModel",
+            f"  parameters: [{', '.join(inputs)}]",
+            "  model: !Any",
+            "    components:",
         ]
-        for side in (0, 1):
-            directions, coefficients = self.polynomials(side)
-            names = [
-                [f"{axis}{index:02d}" for axis in "xyz"]
-                for index in range(len(directions))
-            ]
-            # easi sorts the inputs of a map by their names
-            inputs = sorted(name for group in names for name in group)
+        for side, (directions, coefficients) in enumerate(layers):
             lines += [
-                "  - !GroupFilter",
-                f"    groups: {side + 1}",
-                "    components: !EvalModel",
-                f"      parameters: [{', '.join(inputs)}]",
-                "      model: !Switch",
+                "    - !GroupFilter",
+                f"      groups: {side + 1}",
+                "      components: !Switch",
             ]
             for group, (x, z), polynomials in zip(names, directions, coefficients):
                 lines += [
@@ -406,13 +409,13 @@ class Ring:
                     f"              {name}: {numbers(polynomial[::-1])}"
                     for name, polynomial in zip(group, polynomials)
                 ]
-            lines += ["      components: !AffineMap", "        matrix:"]
-            lines += [
-                f"          v{component}: {numbers(name[0] == axis for name in inputs)}"
-                for component, axis in enumerate("xyz", 1)
-            ]
-            lines.append("        translation:")
-            lines += [f"          v{component}: 0.0" for component in (1, 2, 3)]
+        lines += ["  components: !AffineMap", "    matrix:"]
+        lines += [
+            f"      v{component}: {numbers(name[0] == axis for name in inputs)}"
+            for component, axis in enumerate("xyz", 1)
+        ]
+        lines.append("    translation:")
+        lines += [f"      v{component}: 0.0" for component in (1, 2, 3)]
         components = ("xx", "yy", "zz", "xy", "yz", "xz")
         rest = [f"{tensor}_{name}" for tensor in ("s", "eps") for name in components]
         rest += ["pprime", "alpha", "breakage"]
