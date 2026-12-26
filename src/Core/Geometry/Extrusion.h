@@ -44,6 +44,8 @@ struct ExtrudedMesh {
  * @param geometry the mesh of the geometry; generated, and not partitioned yet
  * @param topology the mesh of the topology, with the same cells; `geometry` itself if they agree
  * @param arrays the arrays of the cells of `geometry`
+ * @param faceMap which kind of boundary the tag of a face stands for
+ * @param parameters the thickness of the layer, and the cells it is made of
  *
  * It stops the run if the mesh has no absorbing boundary, or if the layer would fold over itself.
  * Collective.
