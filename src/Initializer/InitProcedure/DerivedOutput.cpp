@@ -486,7 +486,7 @@ DerivedProgram::DerivedProgram(expr::Program program,
                                const std::vector<DerivedSource>& sources,
                                const DerivedPoints& points)
     : program_(std::move(program)), pointsPerSubcell_(points.pointsPerSubcell()),
-      pointsPerElement_(points.pointsPerElement()) {
+      pointsPerElement_(points.pointsPerElement()), variants_(points.variants()) {
   if (pointsPerElement_ == 0) {
     throw std::invalid_argument("derived output: there are no output points");
   }
@@ -554,7 +554,6 @@ DerivedProgram::DerivedProgram(expr::Program program,
 
   // One matrix per representation and derivative, with values per variant; one block per
   // quantity.
-  const std::size_t variants = points.variants();
   std::array<expr::MatrixId, MatrixKinds> matrixIds{};
   matrixIds.fill(expr::NoMatrix);
   for (std::size_t key = 0; key < MatrixKinds; ++key) {
@@ -565,7 +564,7 @@ DerivedProgram::DerivedProgram(expr::Program program,
     matrixIds[key] = program_.internMatrix(
         matrixName(key), expr::MatrixShape{pointsPerElement_, cols, pointsPerElement_});
     Matrix matrix{matrixName(key), {}, cols};
-    for (std::size_t variant = 0; variant < variants; ++variant) {
+    for (std::size_t variant = 0; variant < variants_; ++variant) {
       matrix.values.push_back(points.matrix(variant, representationOf(key), derivativeOf(key)));
     }
     matrices_.push_back(std::move(matrix));
@@ -594,7 +593,7 @@ DerivedProgram::DerivedProgram(expr::Program program,
       }
     }
     matrices_.push_back(Matrix{
-        GeometryMatrix, std::vector<std::vector<double>>(variants, values), GeometryColumns});
+        GeometryMatrix, std::vector<std::vector<double>>(variants_, values), GeometryColumns});
     for (std::size_t axis = 0; axis < 3; ++axis) {
       geometryBlocks[axis] =
           program_.internBlock(GeometryPrefix + AxisNames[axis], GeometryColumns);
@@ -685,9 +684,7 @@ const DerivedProgram::Matrix& DerivedProgram::matrixNamed(const std::string& nam
   return *found;
 }
 
-std::size_t DerivedProgram::variantCount() const {
-  return matrices_.empty() ? 1 : matrices_.front().values.size();
-}
+std::size_t DerivedProgram::variantCount() const { return variants_; }
 
 std::vector<const std::vector<double>*> DerivedProgram::matrixValues(std::size_t variant) const {
   std::vector<const std::vector<double>*> values;

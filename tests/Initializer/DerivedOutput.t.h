@@ -1233,6 +1233,22 @@ TEST_CASE("DerivedOutput: the displacement is read on faces, and without derivat
   CHECK(derived.matrixBases(0) != derived.matrixBases(3));
 }
 
+TEST_CASE("DerivedOutput: a program has the variants of its points, whatever it reads") {
+  // the elements of every side ask for the matrices of theirs, also where there are none
+  const std::string quantity = MaterialT::Quantities[0];
+  for (const std::string& input : {std::string("dt"), quantity}) {
+    CAPTURE(input);
+    const auto program = expr::compileSderivModule(
+        "in " + input + "\nout def a = state s = 0 next s + " + input + "\n");
+    const DerivedProgram onFaces(program, surfaceSources(), SurfacePoints(surfaceGeometry(1, 0)));
+    REQUIRE(onFaces.variantCount() == Cell::NumFaces);
+    for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
+      CHECK(onFaces.matrixValues(side).size() == (input == "dt" ? 0 : 1));
+    }
+    CHECK(DerivedProgram(program, sources(), refinedGeometry(1)).variantCount() == 1);
+  }
+}
+
 TEST_CASE("DerivedOutput: the strain and rotation cost less than by hand" * doctest::skip(true)) {
   // A measurement, not a check: run with --no-skip. Both evaluate the full strain and rotation
   // set at every output point of every cell, as the writer pulls it.

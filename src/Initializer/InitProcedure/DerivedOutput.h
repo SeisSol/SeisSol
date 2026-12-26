@@ -266,7 +266,8 @@ class DerivedProgram {
   void bindMatrices(reader::scripting::DataTable& table,
                     const std::vector<const void*>& bases) const;
 
-  /// The variants of the matrices: one per side of a face, or one.
+  /// The variants of the matrices: one per side of a face, or one; also of a program that reads no
+  /// matrix, but the time, say.
   [[nodiscard]] std::size_t variantCount() const;
 
   /// The values of the matrices of `variant`, in the order of Program::matrices(), which
@@ -295,6 +296,7 @@ class DerivedProgram {
   expr::Program program_;
   std::size_t pointsPerSubcell_{0};
   std::size_t pointsPerElement_{0};
+  std::size_t variants_{1};
   std::vector<std::size_t> usedSources_;
   std::vector<Matrix> matrices_;
   bool readsJacobian_{false};
