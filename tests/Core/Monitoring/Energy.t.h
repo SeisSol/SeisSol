@@ -432,28 +432,37 @@ TEST_CASE("Energy from the power meters of NVIDIA Grace" * doctest::test_suite("
     CPU_ZERO(&cpus.set);
     CPU_SET(last, &cpus.set);
 
-    const auto threads = [] {
+    // the threads that are not among some others
+    const auto threadsBut = [](const std::set<pid_t>& others) {
       std::set<pid_t> ids;
       for (const auto& entry : std::filesystem::directory_iterator("/proc/self/task")) {
-        ids.insert(std::stoi(entry.path().filename().string()));
+        const auto thread = std::stoi(entry.path().filename().string());
+        if (!others.contains(thread)) {
+          ids.insert(thread);
+        }
       }
       return ids;
     };
-    const auto before = threads();
+    const auto before = threadsBut({});
     monitoring::Counters counters;
     monitoring::EnergyMeter meter;
     meter.setup(counters, true, root.str(), cpus);
-    std::size_t count = 0;
-    for (const auto thread : threads()) {
+    // the first process of a node has the sensors
+    const std::size_t expected = seissol::Mpi::mpi.sharedMemMpiRank() == 0 ? 2 : 0;
+    // The thread that opened them has been joined. The kernel lists it for a moment after that.
+    const auto deadline = Clock::now() + std::chrono::seconds(10);
+    auto started = threadsBut(before);
+    while (started.size() > expected && Clock::now() < deadline) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      started = threadsBut(before);
+    }
+    CHECK(started.size() == expected);
+    for (const auto thread : started) {
       cpu_set_t mask;
       CPU_ZERO(&mask);
-      if (!before.contains(thread) && sched_getaffinity(thread, sizeof(cpu_set_t), &mask) == 0) {
-        CHECK(CPU_EQUAL(&mask, &cpus.set));
-        ++count;
-      }
+      REQUIRE(sched_getaffinity(thread, sizeof(cpu_set_t), &mask) == 0);
+      CHECK(CPU_EQUAL(&mask, &cpus.set));
     }
-    // the first process of a node has the sensors
-    CHECK(count == (seissol::Mpi::mpi.sharedMemMpiRank() == 0 ? 2 : 0));
     // not so the thread that sets it up
     cpu_set_t now;
     CPU_ZERO(&now);
