@@ -3850,6 +3850,41 @@ seissol_add_comparison(
     TOLERANCE 0
     LABELS "bitwise;mpi;dr;damage")
 
+# The same with a friction that has a memory of its own: fast velocity weakening with thermal
+# pressurization. Its state and its pore pressure follow the slip rate, which in turn depends on
+# what the damaged cells at the fault still hold.
+foreach (ranks 1 4)
+  if (ranks EQUAL 1)
+    set(suffix)
+    set(options)
+  else()
+    set(suffix "-mpi${ranks}")
+    set(options RANKS ${ranks})
+  endif()
+  seissol_add_minitest(
+      NAME damage-rupture-rs-fvw-tp${suffix}
+      MESH fault48
+      PARAMETERS rupture.par
+      MATERIAL material-damage-rupture.yaml
+      STEPS 128
+      ${options}
+      REQUIRE equations=damage
+      SET "DynamicRupture.FL=103" "DynamicRupture.ModelFileName='fault-rs-fvw-tp-weakening.yaml'"
+          ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_FAULT1D_TP_OUTPUT}
+          "Output.RFileName='receiver-damage-rupture.dat'" "equations.numflux='rusanov'"
+      FILES fault-rs-fvw-tp-weakening.yaml faultreceiver.dat receiver-damage-rupture.dat
+      NO_SNAPSHOT
+      ACTIVITY "SRs|SRd:1" "P_f:1e6" "alpha:0.4"
+      AT_MOST "alpha:0.95" "v1|v2|v3:20"
+      LABELS "smoke;mpi;dr;damage")
+endforeach()
+seissol_add_comparison(
+    NAME bitwise-damage-rupture-rs-fvw-tp-mpi4
+    REFERENCE damage-rupture-rs-fvw-tp
+    CANDIDATE damage-rupture-rs-fvw-tp-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi;dr;damage")
+
 # The same two on fault1d-curved, whose fault bends with its cells (CURVILINEAR, the companion
 # damage-<o>-<p>-curved): the background of the fault file is turned into the frame of each point of
 # the fault, and the held one is formed in that frame from the strain of the material, so that the

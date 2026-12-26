@@ -438,8 +438,8 @@ What is supported
 | A material that varies inside a cell      | yes, with ``MATERIAL_NODAL``, except for the     |
 |                                           | density (see below)                              |
 +-------------------------------------------+--------------------------------------------------+
-| Curved cells                              | yes, with ``CURVILINEAR``, on the host, faults   |
-|                                           | included (see below)                             |
+| Curved cells                              | yes, with ``CURVILINEAR``, faults included (see  |
+|                                           | below)                                           |
 +-------------------------------------------+--------------------------------------------------+
 
 Seven of those entries deserve their reason.
@@ -460,7 +460,10 @@ it as well. In the elastic limit the matrix is the isotropic one of the face,
 and the rupture reproduces the linear elastic one on the same mesh and with the
 same clustering to better than 0.2 percent in rupture time, peak slip rate and
 final slip. A rupture through a solid that it damages comes out the same bit for
-bit on one rank and on four (``bitwise-damage-rupture-mpi4``).
+bit on one rank and on four, with linear slip weakening
+(``bitwise-damage-rupture-mpi4``) as well as with a friction that has a memory
+of its own, rate and state with thermal pressurization
+(``bitwise-damage-rupture-rs-fvw-tp-mpi4``).
 
 A scenario that states the fault background twice will count it twice. The
 friction law compares the fault file's initial stress plus the interpolated
