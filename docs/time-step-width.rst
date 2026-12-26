@@ -67,6 +67,12 @@ The Rusanov flux treats all waves as if they had the speed :math:`v`, and hence 
 ``godunov-shearcentered`` on all faces, 0.5 is too much for many meshes. Next to a fault only, which is what it is
 meant for, it was stable up to 0.55.
 
+The default stays 5 % below the limit of :math:`v \Delta t G = 2`, and it needs that reserve. Right above the limit,
+waves grow at once, at 2.002 already by a thousandth per step (order 2, acoustic medium). And the rule does not know
+everything. The largest wave speed of an anisotropic cell is the one among 200 directions, which is up to 0.7 % too
+low for olivine. And at 1.99, the limit for the relaxation (see :ref:`attenuation`) would be too high for a fluid with
+a quality factor of 10 at order 3.
+
 :math:`G` depends on the four heights of the cell alone. SeisSol interpolates it in a table over all shapes,
 which makes it up to 1 % too large, but never too small. For a regular tetrahedron, it is
 :math:`5 / r`, :math:`8.4 / r`, :math:`11.8 / r`, :math:`16.9 / r`, :math:`21.7 / r`, :math:`28.5 / r` and
