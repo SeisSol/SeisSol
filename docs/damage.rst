@@ -190,6 +190,34 @@ plane of :math:`\mathbf{1}` and :math:`\epsilon` -- its Hessian there has the
 determinant :math:`\mu_0^2 (3 - \xi^2)` times the left-hand side. A candidate
 that is not positive stands in as one.
 
+The direction that bears the least damage is the isotropic extension,
+:math:`\xi = \sqrt{3}`. There, the shear modulus of the solid branch vanishes at
+the first, and the bulk modulus at the second of
+
+.. math::
+
+   \frac{2\mu_0}{\gamma_R (\sqrt{3} + 2\xi_0)}
+   \qquad \text{and} \qquad
+   \frac{3\lambda_0 + 2\mu_0}{2 \gamma_R (\sqrt{3} + \xi_0)},
+
+and :math:`\alpha_{cr}` is the smaller of the two, or one. For rock, that is the
+first: the second is smaller only for a :math:`\lambda_0` below some
+:math:`0.4\,\mu_0`. So with
+
+.. math::
+
+   \gamma_R \leq \frac{2\mu_0}{\sqrt{3} + 2\xi_0},
+
+which is :math:`0.6\,\mu_0` for :math:`\xi_0 = 0.8`, the critical damage is one in
+every direction, and the solid branch carries waves however the strain turns.
+With a larger modulus the direction matters. For :math:`\lambda_0 = \mu_0` and
+:math:`\xi_0 = 0.8`, the solid branch bears a :math:`\gamma_R \alpha / \mu_0` of
+1.16 at the onset, 0.86 at :math:`\xi = 0` and 0.60 in isotropic extension. A
+rupture turns the strain next to its fault within a fraction of a second, so
+that a cell which has saturated before may have a damage above the critical one
+of the new direction. Its velocities grow until they overflow. A smaller modulus
+avoids that.
+
 Momentum and the strain rate are as usual --
 :math:`\rho \partial_t v = \nabla \cdot \sigma` and
 :math:`\partial_t \epsilon = \tfrac{1}{2}(\nabla v + \nabla v^{T})` -- so
