@@ -35,6 +35,8 @@
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
 #include "WavePropagation/Solver/CellData.h"
+
+#include <Device/device.h>
 #endif
 
 #ifndef ACL_DEVICE
@@ -88,6 +90,15 @@ void Local<Cfg>::computeIntegral(real* timeIntegratedDoFs,
   for (std::size_t i = 0; i < tensor::Q<Cfg>::size(); ++i) {
     dofs[i] += update[i];
   }
+
+  // and what the nodes gain beyond the polynomials, where each of them stops on its own
+  if (data.template get<LTS::LocalIntegration>().specific.stopsAtPoints) {
+    real* deviation = data.template get<LTS::InternalDeviation>();
+#pragma omp simd
+    for (std::size_t i = 0; i < tensor::internalDeviation<Cfg>::size(); ++i) {
+      deviation[i] += tmp.deviationIntegral[i];
+    }
+  }
 }
 
 template <typename Cfg>
@@ -111,6 +122,20 @@ void Local<Cfg>::computeBatchedIntegral(
         kernels::operand<tensor::Q>(inner_keys::Wp::Id::Dofs),
         kernels::operand<tensor::sourceI>(inner_keys::Wp::Id::SourceIntegral));
     kernels::runBatched<Cfg>(krnl, runtime);
+
+    // and what the nodes gain beyond the polynomials, where each of them stops on its own
+    auto& entry = dataTable[key];
+    if (auto* deviation = entry.get<real*>(inner_keys::Wp::Id::InternalDeviation);
+        deviation != nullptr) {
+      static_assert(tensor::deviationI<Cfg>::size() == tensor::internalDeviation<Cfg>::size());
+      auto** gained = entry.get<real*>(inner_keys::Wp::Id::DeviationIntegral)->getDeviceDataPtr();
+      ::device::DeviceInstance::instance().algorithms().accumulateBatchedData(
+          const_cast<const real**>(gained),
+          deviation->getDeviceDataPtr(),
+          tensor::internalDeviation<Cfg>::size(),
+          deviation->getSize(),
+          runtime.stream());
+    }
   }
 
   // the trace of what the cell transports on every face, a batch per face (kernels::FusesFaces)
@@ -151,7 +176,8 @@ PerformanceEstimate
   }
 
   std::uint64_t reals = 0;
-  // the transported tensor and the source integral in, the state in and out, the traces out
+  // the transported tensor and the source integral in, the state in and out, the traces out (not
+  // what the nodes keep, which few runs do)
   reals += tensor::I<Cfg>::size() + tensor::sourceI<Cfg>::size() + 2 * tensor::Q<Cfg>::size();
   reals += Cell::NumFaces * Solver<Cfg>::FaceTraceSize;
 

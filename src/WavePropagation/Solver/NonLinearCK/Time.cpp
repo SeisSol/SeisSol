@@ -119,6 +119,7 @@ void Spacetime<Cfg>::setGlobalData(const CompoundGlobalData<Cfg>& global) {
   transportPrototype_.bindGlobals(*global.onHost);
   derivativePrototype_.bindGlobals(*global.onHost);
   stepPrototype_.bindGlobals(*global.onHost);
+  pointStepPrototype_.bindGlobals(*global.onHost);
   faceDerivativesPrototype_.bindGlobals(*global.onHost);
 
 #ifdef ACL_DEVICE
@@ -126,6 +127,7 @@ void Spacetime<Cfg>::setGlobalData(const CompoundGlobalData<Cfg>& global) {
   deviceTransportPrototype_.bindGlobals(*global.onDevice);
   deviceDerivativePrototype_.bindGlobals(*global.onDevice);
   deviceStepPrototype_.bindGlobals(*global.onDevice);
+  devicePointStepPrototype_.bindGlobals(*global.onDevice);
   deviceFaceDerivativesPrototype_.bindGlobals(*global.onDevice);
 #endif
 }
@@ -157,7 +159,7 @@ void Spacetime<Cfg>::computeAder(const StepCoefficients<Cfg>& coeffs,
 
   const StepScalars<Cfg> scalars{coeffs, timeStepWidth};
   // Runs a kernel of the predictor, which takes of all this what it asks for.
-  const auto run = [&](auto krnl) {
+  const auto run = [&](auto krnl, const auto&... further) {
     kernels::bindOperands<Cfg>(
         krnl,
         kernels::heldBy(data.template get<LTS::LocalIntegration>()),
@@ -172,7 +174,8 @@ void Spacetime<Cfg>::computeAder(const StepCoefficients<Cfg>& coeffs,
                      ? dofs
                      : derivativesBuffer + yateto::computeFamilySize<tensor::dQ<Cfg>>(1, order);
         }),
-        kernels::laidOutAs<ExpansionLayout<Cfg>>(derivativesBuffer));
+        kernels::laidOutAs<ExpansionLayout<Cfg>>(derivativesBuffer),
+        further...);
     krnl.execute();
   };
 
@@ -186,8 +189,16 @@ void Spacetime<Cfg>::computeAder(const StepCoefficients<Cfg>& coeffs,
   // the cell, with the tangent at each point (NodalParameters).
   run(derivativePrototype_);
   // Everything nonlinear, in one kernel, with the rule the step samples with. It writes the
-  // expansion of what the cell carries beyond its state, too.
-  run(stepPrototype_);
+  // expansion of what the cell carries beyond its state, too. (There is a kernel for either rule
+  // for what stops growing at the bound of the damage, see DamageStop. Where every node stops on
+  // its own, the step also needs what the nodes hold beyond the polynomials.)
+  if (data.template get<LTS::LocalIntegration>().specific.stopsAtPoints) {
+    run(pointStepPrototype_,
+        kernels::operand<tensor::internalDeviation>(data.template get<LTS::InternalDeviation>()),
+        kernels::operand<tensor::deviationI>(tmp.deviationIntegral));
+  } else {
+    run(stepPrototype_);
+  }
 }
 
 template <typename Cfg>
@@ -212,7 +223,7 @@ void Spacetime<Cfg>::computeBatchedAder(
   // The kernels and their operands are those of the host; but the zeroth coefficient of the
   // expansion of the state is where the others are, and the recursion puts the state there, as the
   // one of the linear solver does on the device.
-  const auto run = [&](auto krnl) {
+  const auto run = [&](auto krnl, const auto&... further) {
     kernels::bindOperandsBatched<Cfg>(
         krnl,
         entry,
@@ -222,12 +233,19 @@ void Spacetime<Cfg>::computeBatchedAder(
         kernels::operand<tensor::I>(inner_keys::Wp::Id::Idofs),
         kernels::operand<tensor::transport>(inner_keys::Wp::Id::Transport),
         kernels::operand<tensor::sourceI>(inner_keys::Wp::Id::SourceIntegral),
-        kernels::laidOutAs<ExpansionLayout<Cfg>>(inner_keys::Wp::Id::Derivatives));
+        kernels::laidOutAs<ExpansionLayout<Cfg>>(inner_keys::Wp::Id::Derivatives),
+        further...);
     kernels::runBatched<Cfg>(krnl, runtime);
   };
   run(deviceTransportPrototype_);
   run(deviceDerivativePrototype_);
-  run(deviceStepPrototype_);
+  if (entry.get<real*>(inner_keys::Wp::Id::InternalDeviation) != nullptr) {
+    run(devicePointStepPrototype_,
+        kernels::operand<tensor::internalDeviation>(inner_keys::Wp::Id::InternalDeviation),
+        kernels::operand<tensor::deviationI>(inner_keys::Wp::Id::DeviationIntegral));
+  } else {
+    run(deviceStepPrototype_);
+  }
 #else
   logError() << "No GPU implementation provided";
 #endif
@@ -278,6 +296,7 @@ PerformanceEstimate Spacetime<Cfg>::faceDerivativesMetrics() const {
 template <typename Cfg>
 PerformanceEstimate Spacetime<Cfg>::metrics() const {
   auto estimate = PerformanceEstimate::fromKernel<kernel::derivative<Cfg>>();
+  // (of the cells that stop as a whole, the default)
   estimate += PerformanceEstimate::fromKernel<kernel::damageStep<Cfg>>();
   estimate += PerformanceEstimate::fromKernel<kernel::damageTransport<Cfg>>();
 

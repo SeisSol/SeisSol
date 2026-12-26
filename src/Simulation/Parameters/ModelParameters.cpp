@@ -282,7 +282,15 @@ WavePropagationParameters readWavePropagationParameters(ParameterReader* baseRea
       {
           {"critical", DamageSaturation::Critical},
           {"one", DamageSaturation::One},
+          {"convex", DamageSaturation::Convex},
       });
+  damage.stop = reader->readWithDefaultStringEnum<DamageStop>("damagestop",
+                                                              defaults.damage.stop,
+                                                              {
+                                                                  {"cell", DamageStop::Cell},
+                                                                  {"point", DamageStop::Point},
+                                                                  {"limiter", DamageStop::Limiter},
+                                                              });
   if (isDamaged) {
     if (damage.betaAlpha <= 0.0) {
       logError() << "The betaAlpha parameter is the width of the step from damage to"
@@ -302,6 +310,22 @@ WavePropagationParameters readWavePropagationParameters(ParameterReader* baseRea
                    << "is zero. A fully broken cell then has no stress and no wave speed;"
                    << "set ab0 to mu0 and ab2 to lambda0 / 2 for a branch that carries the"
                    << "same waves as the solid one.";
+    }
+    if (damage.stop != DamageStop::Cell && damage.saturation == DamageSaturation::Critical) {
+      // A point that has reached the critical damage of its strain direction follows that bound: it
+      // grows again wherever a small strain raises it, but does not heal where it falls. Even a
+      // uniform state at rest does not stay at rest that way.
+      logError() << "Points that stop on their own (damagestop = 'point' or 'limiter') need a bound"
+                 << "that does not move with their strain. Set damagesaturation = 'convex', the"
+                 << "smallest critical damage of all strain directions, or 'one' with a breakage"
+                 << "that is quick against the damage.";
+    }
+    if (damage.stop != DamageStop::Cell && damage.saturation == DamageSaturation::One &&
+        damage.breakageRate == 0.0) {
+      logWarning() << "The damage grows up to one without a breakage to take over at the critical"
+                   << "damage. Where gammaR is large enough for that to be below one, the solid"
+                   << "carries no waves past it, and the velocities overflow."
+                   << "damagesaturation = 'convex' stops the damage before that.";
     }
   }
 

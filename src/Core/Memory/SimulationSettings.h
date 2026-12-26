@@ -24,6 +24,10 @@ struct SimulationSettings {
   // samples rather than one material for itself
   bool materialNodal{false};
 
+  // whether the points at which a cell evaluates its material have memory for internal variables of
+  // their own, next to the polynomials of the cell
+  bool internalAtPoints{false};
+
   // whether any cell of this rank is weight-adjusted, so that every cell has a flux buffer: the
   // cells that are and the ones that are not then share their clusters
   bool weightAdjusted{false};

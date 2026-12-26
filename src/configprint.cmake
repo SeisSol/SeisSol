@@ -213,7 +213,7 @@ foreach(_solver IN LISTS SEISSOL_SOLVERS)
     "};\n\n")
   set(_solver_of_${_type} ${_solver})
   if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/WavePropagation/Solver/${_type}/Storage.h")
-    string(APPEND _solver_storages "  kernels::solver::${_solver}::addStorage(storage);\n")
+    string(APPEND _solver_storages "  kernels::solver::${_solver}::addStorage(storage, settings);\n")
     string(APPEND _solver_scratchpads
       "  if constexpr (Cfg::Solver == SolverType::${_type}) {\n"
       "    kernels::solver::${_solver}::setScratchpadSizes<Cfg>(layer);\n"
@@ -285,14 +285,17 @@ file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/SolverStorage.h" CONTENT
 
 #include \"Core/Common/Typedefs.h\"
 #include \"Core/Memory/Descriptor/LTS.h\"
+#include \"Core/Memory/SimulationSettings.h\"
 #include \"Core/Memory/Tree/Layer.h\"
 // IWYU pragma: begin_exports
 ${_solver_storage_includes}// IWYU pragma: end_exports
 
 namespace seissol::LTS {
 
-/// Adds the variables that the solvers keep for themselves to the storage of the cells `storage`.
-inline void addSolverStorage([[maybe_unused]] Storage& storage) {
+/// Adds the variables that the solvers keep for themselves to the storage of the cells `storage`,
+/// as a run with the settings `settings` needs them.
+inline void addSolverStorage([[maybe_unused]] Storage& storage,
+                             [[maybe_unused]] const SimulationSettings& settings) {
 ${_solver_storages}}
 
 /// Sets the sizes of the scratchpads that the solver of the configuration `Cfg` keeps for itself,

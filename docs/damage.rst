@@ -124,11 +124,10 @@ transition is. With the drive :math:`D = \gamma_R (1 - B)\, I_2\, (\xi + \xi_0)`
      0 & \text{otherwise,}
    \end{cases}
 
-and a point grows where :math:`\xi + \xi_0 > 0` while the largest damage at the
-nodes of its cell is below the :math:`\alpha_{cr}` of the point (with
-``damagesaturation = one``: below one) and the largest breakage there below one.
-Both are sources rather than fluxes: they do not propagate, they are made where
-the strain is. :math:`\gamma_R` is part of the drive, which is why the three rates
+and a point grows where :math:`\xi + \xi_0 > 0` until its cell reaches the bound of
+the damage or a breakage of one (see :ref:`damage-saturation`). Both are sources
+rather than fluxes: they do not propagate, they are made where the strain is.
+:math:`\gamma_R` is part of the drive, which is why the three rates
 :math:`C_d`, :math:`C_h` and :math:`C_B` are given per pascal and second.
 
 The onset enters as :math:`\xi + \xi_0`, so ``xi0`` is the onset ratio
@@ -138,36 +137,25 @@ ratio is negative; their :math:`-0.8` is ``xi0 = 0.8`` here. With a positive
 :math:`2\mu_0 - \gamma_R \alpha (2\xi_0 + \xi)`, wherever
 :math:`\xi > -2\xi_0`.
 
-The damage saturates at that critical value rather than at one. One is where
-the variable runs out of room; the critical damage is where the solid branch
-stops describing anything, and it is the smaller of the two. Past it the
+Momentum and the strain rate are as usual --
+:math:`\rho \partial_t v = \nabla \cdot \sigma` and
+:math:`\partial_t \epsilon = \tfrac{1}{2}(\nabla v + \nabla v^{T})` -- so
+what makes the system nonlinear is entirely the constitutive relation and the
+two sources.
+
+.. _damage-saturation:
+
+Where the damage stops growing
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The damage saturates at the critical value :math:`\alpha_{cr}` rather than at one.
+One is where the variable runs out of room; the critical damage is where the solid
+branch stops describing anything, and it is the smaller of the two. Past it the
 tangent of the stress need no longer be positive, and a medium there carries no
 waves -- a uniform state then grows roundoff at a rate that does not depend on
 the timestep, because what it has lost is well-posedness rather than accuracy.
 For a mild :math:`\gamma_R` the critical damage is one and the two bounds
 coincide.
-
-It is the largest damage of the cell that is compared with the bound, because a
-single point past it is enough to lose the well-posedness. The mean of the cell
-would not do: the damage varies inside a cell next to a fault or at the front of
-a wave, and the mean is far below the bound when the first point passes it. Nor
-would the damage of the point alone: the cell carries polynomials, so what grows
-at one of its nodes moves the damage at the others along, those that have reached
-the bound included. With either of the two, a rupture that damages the cells
-beside it until they saturate runs until its velocities overflow, and on a finer
-mesh it does so earlier.
-
-With ``damagesaturation = one`` the bound of the damage is one, which is where
-the implementation of Niu et al. stopped the sources. The damage then runs past
-:math:`\alpha_{cr}`, and the breakage that grows out of it there, at the rate
-the sigmoid gives past its midpoint, is what keeps the blend of the two branches
-carrying waves. That holds where the breakage is quick against the damage, as
-with :math:`C_B = 100\, C_d`; where it is slow, the damage passes the critical
-damage long before the breakage takes over, and the run loses well-posedness
-as above. Under the default rule the breakage stops with the damage at
-:math:`\alpha_{cr}`: a cell whose damage saturates there keeps the breakage it
-has, and if the direction of its strain later lowers :math:`\alpha_{cr}` below
-its damage, nothing takes over.
 
 The critical damage depends on the direction of the strain alone:
 
@@ -216,13 +204,74 @@ With a larger modulus the direction matters. For :math:`\lambda_0 = \mu_0` and
 rupture turns the strain next to its fault within a fraction of a second, so
 that a cell which has saturated before may have a damage above the critical one
 of the new direction. Its velocities grow until they overflow. A smaller modulus
-avoids that.
+avoids that, and so does a bound that holds for every direction.
 
-Momentum and the strain rate are as usual --
-:math:`\rho \partial_t v = \nabla \cdot \sigma` and
-:math:`\partial_t \epsilon = \tfrac{1}{2}(\nabla v + \nabla v^{T})` -- so
-what makes the system nonlinear is entirely the constitutive relation and the
-two sources.
+``damagesaturation`` chooses the bound of the damage:
+
+``critical``, the default
+    The critical damage of the momentary strain at the point. It moves with the
+    strain: a point grows on where it rises, and keeps its damage where it falls.
+    So a strain that turns can leave a cell past it, as above.
+
+``convex``
+    The smallest critical damage of all directions, the one of the isotropic
+    extension, which is a number of the material. The solid branch carries waves
+    below it, however the strain turns. A rock that is sheared or compressed
+    stops at less damage than it would bear at that moment.
+
+``one``
+    One, which is where the implementation of Niu et al. stopped the sources. The
+    damage then runs past :math:`\alpha_{cr}`, and the breakage that grows out of
+    it there, at the rate the sigmoid gives past its midpoint, is what keeps the
+    blend of the two branches carrying waves. That holds where the breakage is
+    quick against the damage, as with :math:`C_B = 100\, C_d`; where it is slow,
+    the damage passes the critical damage long before the breakage takes over, and
+    the run loses well-posedness as above. Under the other two, the breakage stops
+    with the damage: a cell that saturates keeps the breakage it has.
+
+With a modulus that is mild in the sense above, the three are the same.
+
+``damagestop`` chooses what stops there:
+
+``cell``, the default
+    The whole cell, as soon as the largest damage at its nodes has reached the
+    bound of a point, or the largest breakage one. A single point past the
+    critical damage is enough to lose the well-posedness, and the damage of the
+    points does not grow by itself: the cell carries polynomials, so what grows at
+    one of its nodes moves the damage at the others along, those that have reached
+    the bound included. (The mean of the cell would be no measure either. The
+    damage varies inside a cell next to a fault or at the front of a wave, and the
+    mean is far below the bound when the first point passes it.) The price is the
+    growth of the points that are not there yet: the cell keeps the distribution
+    that it has when its first point arrives. Where the damage varies strongly,
+    as next to a fault, neighboring cells therefore end with different means, and a
+    finer mesh, whose cells vary less, ends with more damage.
+
+``point``
+    Every node on its own, exactly at its bound. As no polynomial follows a field
+    that has stopped at some nodes and grows at others, every node keeps its own
+    damage and breakage next to the polynomials, and the stress in the step is
+    that of the nodes. The polynomials are the projection of the damage at the
+    nodes, drawn towards the mean of the cell by as much as it takes for them to
+    stay between zero and the bound at every node. They are what a cell shows to
+    everything else: the outputs, the energies and the faults. Between the nodes,
+    they can still pass the bound, by up to a fifth at order 3.
+
+``limiter``
+    Every node on its own as well, but the cell keeps only the limited polynomials.
+    What the limiter takes off the nodes at the bound grows again in the next
+    step, while what it adds to the others stays there. So in a cell that is loaded
+    in a part of it only, the damage fills up the other part with time.
+
+``point`` and ``limiter`` take two more numbers for every node of a cell, which is
+about 1 KB per cell at order 4 in double precision, and some ten percent more time
+for the step of a damaged cell.
+
+A node that stops on its own needs a bound that does not move with its strain.
+Under ``critical``, the nodes of a cell follow their bound, each at its own time,
+and even a uniform state at rest does not stay uniform: its velocities grow, slowly
+but without end. The program therefore takes ``point`` and ``limiter`` with
+``convex`` or ``one`` only.
 
 Material parameters
 -------------------
@@ -269,13 +318,16 @@ Per model, from the ``[equations]`` section of the :ref:`parameter file
 +------------------------------------------+----------------------+------------------------+------------------+
 | Boundaries hold the background stress    | ``heldbackground``   |                        | :math:`0`        |
 +------------------------------------------+----------------------+------------------------+------------------+
-| Where damage and breakage stop growing   | ``damagesaturation`` |                        | ``critical``     |
+| Bound of the damage                      | ``damagesaturation`` |                        | ``critical``     |
++------------------------------------------+----------------------+------------------------+------------------+
+| What stops growing there                 | ``damagestop``       |                        | ``cell``         |
 +------------------------------------------+----------------------+------------------------+------------------+
 
 The defaults reproduce a run with damage but without breakage or healing,
 which is the configuration the model is usually first compared against. Such a
 run has a definite end: the damage grows to the critical damage of the cell's
-strain direction and stops there, because there is no breakage to take over.
+strain direction and stops there, because there is no breakage to take over. The
+last two are described in :ref:`damage-saturation`.
 
 ``betaalpha`` divides and must be positive; the two rates must not be
 negative. A positive breakage rate with every granular coefficient at zero is
@@ -704,7 +756,9 @@ The two variables grow explicitly in time, by their rate at the state of the
 moment, and the bound only decides whether they go on. So a damage that grows by
 a tenth within one timestep can pass the bound by as much. That takes a rate far
 beyond those of rock, but the timestep does not know of it: such a run needs a
-smaller one than its CFL number gives.
+smaller one than its CFL number gives. (With ``damagestop = point`` or
+``limiter``, a node takes no more in a step than it has room for, and ends at the
+bound itself.)
 
 Single precision holds the moduli, of order :math:`10^{10}`, and their squares,
 but not their cubes. Two places would form those in the moduli themselves: the

@@ -619,16 +619,22 @@ class NonLinearCK(ADERDGBase):
         """
         return self.order + 1
 
+    #: The step kernels of the material by their names, each with the keywords
+    #: its stepStatements() and finishStatements() take: a material whose
+    #: response follows one of several rules has a kernel for each of them.
+    StepKernels = {"damageStep": {}}
+
     def addStepTensors(self):
-        """Tensors the step kernel needs. Filled in by the material."""
+        """Tensors the step kernels need. Filled in by the material."""
 
     def finishStatements(self):
         """What the step leaves behind once all nodes are done. Filled in by
         the material."""
         return []
 
-    def addStep(self, generator, target, prefix):
-        """One kernel for the whole nonlinear part of a timestep.
+    def addStep(self, generator, target, prefix, name, variant):
+        """One kernel for the whole nonlinear part of a timestep: the one of
+        StepKernels with the name `name` and the keywords `variant`.
 
         The time nodes are written out rather than looped over: how many there
         are is fixed at generation time, and writing them out lets one set of
@@ -697,10 +703,10 @@ class NonLinearCK(ADERDGBase):
                     <= self.db.evalAtNodes[self.t("lk")]
                     * state["kc"].subslice("c", start, stop),
                 ]
-            statements += self.stepStatements(q, weights[q], width)
+            statements += self.stepStatements(q, weights[q], width, **variant)
 
-        statements += self.finishStatements()
-        generator.add(f"{prefix}damageStep", statements, target=target)
+        statements += self.finishStatements(**variant)
+        generator.add(f"{prefix}{name}", statements, target=target)
 
     def nodalColumnsAfterFirst(self):
         """The columns of the state the step reads at the points at the time
@@ -1158,7 +1164,8 @@ class NonLinearCK(ADERDGBase):
                 statements,
                 target=target,
             )
-            self.addStep(generator, target, name_prefix)
+            for name, variant in self.StepKernels.items():
+                self.addStep(generator, target, name_prefix, name, variant)
 
     # The face traces (see ADERDGBase._configureTraces). A cell writes the
     # trace of what it transports on each of its faces, in its own
