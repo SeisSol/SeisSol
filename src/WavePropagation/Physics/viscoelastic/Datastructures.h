@@ -199,8 +199,10 @@ struct ViscoElasticMaterial : public ElasticMaterial {
    * energy output would then report a negative viscous dissipation.
    */
   [[nodiscard]] bool attenuationWellPosed() const {
+    // a fluid has no shear modulus, and hence none that relaxes
+    const bool solid = mu != 0.0;
     for (std::size_t mech = 0; mech < Mechanisms; ++mech) {
-      if (getDeltaMu(mech) <= 0 || getDeltaBulk(mech) <= 0 || omega[mech] <= 0) {
+      if ((solid && getDeltaMu(mech) <= 0) || getDeltaBulk(mech) <= 0 || omega[mech] <= 0) {
         return false;
       }
       // theta[0] must be the sum of the other two; a violation means theta was
@@ -210,12 +212,20 @@ struct ViscoElasticMaterial : public ElasticMaterial {
         return false;
       }
     }
-    return getMuRelaxed() > 0 && getBulkRelaxed() > 0;
+    return (!solid || getMuRelaxed() > 0) && getBulkRelaxed() > 0;
+  }
+
+  /// The quality factor of the P waves for which a compression loses nothing: a P wave loses
+  /// (lambda + 2 mu) / Qp, of which the shear in it takes 4/3 mu / Qs. From there on, the
+  /// compression would gain energy. (for the moduli at the central frequency, i.e. before the fit)
+  [[nodiscard]] double losslessCompressionQp() const {
+    return mu == 0.0 ? std::numeric_limits<double>::infinity() : 0.75 * (lambda + 2 * mu) / mu * qs;
   }
 
   [[nodiscard]] MaterialType getMaterialType() const override { return Type; }
 
   void initialize(const initializer::parameters::WavePropagationParameters& parameters) override {
+    [[maybe_unused]] const double qpLimit = losslessCompressionQp();
     physics::fitAttenuation<Mechanisms>(*this, parameters.freqCentral, parameters.freqRatio);
 
     if constexpr (Mechanisms > 0) {
@@ -226,9 +236,15 @@ struct ViscoElasticMaterial : public ElasticMaterial {
           logWarning() << "The attenuation fit produced at least one mechanism that is not"
                        << "positive definite, or non-positive relaxed moduli. The fit may still"
                        << "reproduce the target Q, but it is thermodynamically inconsistent:"
-                       << "the reported viscous dissipation can become negative. Consider a"
-                       << "different central frequency or frequency ratio. Further occurrences"
-                       << "are not reported.";
+                       << "the reported viscous dissipation can become negative. Further"
+                       << "occurrences are not reported.";
+          if (qp > 0.9 * qpLimit) {
+            logWarning() << "Here, Qp =" << qp << "is too large for Qs =" << qs
+                         << "since a compression gains energy from Qp = 3/4 (vp/vs)^2 Qs ="
+                         << qpLimit << "on. Stay some percent below that.";
+          } else {
+            logWarning() << "Consider a different central frequency or frequency ratio.";
+          }
         }
       }
     }
