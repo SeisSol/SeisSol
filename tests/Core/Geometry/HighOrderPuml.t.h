@@ -109,6 +109,19 @@ TEST_CASE("PUMLReader reads straight-sided cells of a higher order as cells of t
       seissol::Mpi::mpi.allreduce<std::uint64_t>(reader->getElements().size(), MPI_SUM);
   CHECK(cells == 48);
 
+  // the nodes go along where the vertices are displaced and scaled, so that the cells stay
+  // straight; and the time steps are those of the larger cells, with the material of the place
+  // where they are now (which changes at y = 0.5, so that plane stays)
+  seissolParameters.mesh.transform.displacement << 1, -0.4375, 3;
+  seissolParameters.mesh.transform.scaling *= 8;
+  const auto scaled = vertexorderinvariancetest::readMesh(
+      "Testing/cube2-o2-straight.h5", "None", seissolParameters);
+  REQUIRE(scaled->getElements().size() == reader->getElements().size());
+  for (std::size_t cell = 0; cell < scaled->getElements().size(); ++cell) {
+    CHECK(scaled->getElements()[cell].timestep ==
+          doctest::Approx(8 * reader->getElements()[cell].timestep));
+  }
+
   std::cout.clear();
 }
 

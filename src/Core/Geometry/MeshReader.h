@@ -90,15 +90,9 @@ class MeshReader {
   virtual bool inlineTimestepCompute() const { return false; }
   virtual bool inlineClusterCompute() const { return false; }
 
-  void displaceMesh(const Eigen::Vector3d& displacement);
-
   /// Sets the time steps of the cells, for a reader that does not compute them while reading (see
   /// inlineTimestepCompute()); the cells all go into cluster 0 then (global time stepping).
   void setTimesteps(const std::vector<double>& cellTimesteps);
-
-  // scalingMatrix is stored column-major, i.e.
-  // scalingMatrix_ij = scalingMatrix[j][i]
-  void scaleMesh(const Eigen::Matrix3d& scalingMatrix);
 
   /**
    * Reconstruct the fault information from the boundary conditions

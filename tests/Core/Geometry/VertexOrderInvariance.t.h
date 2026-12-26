@@ -86,7 +86,8 @@ inline std::unique_ptr<seissol::geometry::PUMLReader>
       tpath(file),
       FaceMap,
       seissol::initializer::parameters::BoundaryFormat::I32,
-      seissol::initializer::parameters::TopologyFormat::Geometric);
+      seissol::initializer::parameters::TopologyFormat::Geometric,
+      parameters.mesh.transform);
   seissol::initializer::clusterAndPartition(*reader, clustering, weightModel, partitioningLib);
   return reader;
 }
