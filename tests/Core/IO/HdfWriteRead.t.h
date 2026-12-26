@@ -20,7 +20,9 @@
 #include "WriterHarness.t.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <hdf5.h>
@@ -608,12 +610,12 @@ TEST_CASE("IO/Xdmf: the XML describes the payload that was written" * doctest::t
   // the payload the XML points at has to exist and hold what was announced
   reader::file::Hdf5Reader hdf5(MPI_COMM_SELF);
   hdf5.openFile(dir.prefix() + "-volume-data.h5");
-  // dataset0 is the topology, dataset1 the geometry: one row per point, three coordinates each
-  CHECK(hdf5.dataCount("dataset0") == Cells);
-  CHECK(hdf5.dataRowSize("dataset0") == pointsPerCell);
-  CHECK(hdf5.dataCount("dataset1") == Cells * pointsPerCell);
-  CHECK(hdf5.dataRowSize("dataset1") == 3);
-  const auto geometry = hdf5.readData<double>("dataset1");
+  // the mesh is named as in a mesh file: one row per cell, and one per point with its coordinates
+  CHECK(hdf5.dataCount("connect") == Cells);
+  CHECK(hdf5.dataRowSize("connect") == pointsPerCell);
+  CHECK(hdf5.dataCount("geometry") == Cells * pointsPerCell);
+  CHECK(hdf5.dataRowSize("geometry") == 3);
+  const auto geometry = hdf5.readData<double>("geometry");
   REQUIRE(geometry.size() == Cells * pointsPerCell * 3);
   for (std::size_t cell = 0; cell < Cells; ++cell) {
     for (std::size_t vertex = 0; vertex < 4; ++vertex) {
@@ -624,6 +626,109 @@ TEST_CASE("IO/Xdmf: the XML describes the payload that was written" * doctest::t
     }
   }
   hdf5.closeFile();
+}
+
+TEST_CASE("IO/Xdmf: every dataset has a name of its own, taken from the data" *
+          doctest::test_suite("io")) {
+  constexpr std::size_t Cells = 2;
+  constexpr std::size_t Steps = 2;
+
+  struct Field {
+    std::string name;
+    //! in the Xdmf file
+    std::string shown;
+    //! the name of the file or the HDF5 dataset
+    std::string dataset;
+  };
+  const std::vector<Field> fields{
+      {.name = "v1", .shown = "v1", .dataset = "v1"},
+      {.name = "s_xx", .shown = "s_xx", .dataset = "s_xx"},
+      {.name = "global-id", .shown = "global-id", .dataset = "global-id"},
+      // the same name again, and one that some file systems take for the same
+      {.name = "v1", .shown = "v1.2", .dataset = "v1.2"},
+      {.name = "V1", .shown = "V1", .dataset = "V1.3"},
+      // a name that looks like the replacement of another one
+      {.name = "v1.2", .shown = "v1.2.2", .dataset = "v1_2"},
+      // characters with a meaning in a path, or in the reference to the data
+      {.name = "p/q", .shown = "p/q", .dataset = "p_q"},
+      {.name = "p:q r", .shown = "p:q r", .dataset = "p_q_r"},
+      {.name = "p q", .shown = "p q", .dataset = "p_q.2"},
+      // the names of the mesh
+      {.name = "connect", .shown = "connect", .dataset = "connect.2"},
+      {.name = "Geometry", .shown = "Geometry", .dataset = "Geometry.2"},
+      // the names of the datatypes in the HDF5 file, which are v1_Type and w_Type_Type here
+      {.name = "v1_Type", .shown = "v1_Type", .dataset = "v1_Type.2"},
+      {.name = "w_Type", .shown = "w_Type", .dataset = "w_Type"},
+      {.name = "w", .shown = "w", .dataset = "w.2"},
+      {.name = "", .shown = "", .dataset = "_"},
+  };
+  const auto value = [](std::size_t field, std::size_t step, std::size_t cell) {
+    return static_cast<double>(100 * field + 10 * step + cell);
+  };
+
+  for (const bool binary : {true, false}) {
+    CAPTURE(binary);
+    const unit_test::io::TempDir dir;
+    instance::mesh::XdmfWriter xdmf(
+        "volume", Cells, instance::geometry::Shape::Tetrahedron, 0, binary, 0);
+    xdmf.addPointProjector(projectTestCell);
+    std::size_t current = 0;
+    for (std::size_t i = 0; i < fields.size(); ++i) {
+      xdmf.addCellData<double>(
+          fields[i].name, {}, false, [&current, &value, i](double* target, std::size_t index) {
+            target[0] = value(i, current, index);
+          });
+    }
+    const auto writer = xdmf.makeWriter();
+    for (std::size_t step = 0; step < Steps; ++step) {
+      current = step;
+      auto plan = writer(dir.prefix(), step, static_cast<double>(step));
+      unit_test::io::runPlan(plan, MPI_COMM_SELF);
+    }
+
+    const auto xml = readFile(dir.prefix() + "-volume.xdmf");
+    const auto dataPath = dir.prefix() + "-volume-data";
+    // what a reference to a dataset is made of, besides its name
+    auto front = ">" + std::filesystem::path(dataPath).filename().string();
+    front += binary ? "-" : ".h5:/";
+    const std::string back = binary ? ".bin<" : "<";
+    const auto isReferenced = [&](const std::string& dataset) {
+      auto reference = front;
+      reference += dataset;
+      reference += back;
+      return xml.find(reference) != std::string::npos;
+    };
+    CHECK(isReferenced("connect"));
+    CHECK(isReferenced("geometry"));
+
+    for (std::size_t i = 0; i < fields.size(); ++i) {
+      const auto& field = fields[i];
+      CAPTURE(field.name);
+      CAPTURE(field.dataset);
+      CHECK(xml.find("Name=\"" + field.shown + "\"") != std::string::npos);
+      CHECK(isReferenced(field.dataset));
+
+      std::vector<double> expected;
+      for (std::size_t step = 0; step < Steps; ++step) {
+        for (std::size_t cell = 0; cell < Cells; ++cell) {
+          expected.push_back(value(i, step, cell));
+        }
+      }
+      if (binary) {
+        const auto content = readFile(dataPath + "-" + field.dataset + ".bin");
+        REQUIRE(content.size() == expected.size() * sizeof(double));
+        std::vector<double> written(expected.size());
+        std::memcpy(written.data(), content.data(), content.size());
+        CHECK(written == expected);
+      } else {
+        reader::file::Hdf5Reader hdf5(MPI_COMM_SELF);
+        hdf5.openFile(dataPath + ".h5");
+        CHECK(hdf5.dataCount(field.dataset) == Steps);
+        CHECK(hdf5.readData<double>(field.dataset) == expected);
+        hdf5.closeFile();
+      }
+    }
+  }
 }
 
 } // namespace seissol::unit_test

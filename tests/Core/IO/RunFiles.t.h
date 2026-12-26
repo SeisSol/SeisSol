@@ -225,8 +225,15 @@ TEST_CASE("IO/RunFiles: a resumed Xdmf output describes its own files" *
   CHECK(xml.find("step-4") != std::string::npos);
   CHECK(xml.find("step-2") == std::string::npos);
 
-  // every file of the output was kept from the run before
-  CHECK(backupsOf(dir.path, "out-volume").size() >= 2);
+  // every file of the output was kept from the run before, with its extension
+  CHECK(backupsOf(dir.path, "out-volume").size() == 4);
+  CHECK(backupsOf(dir.path, "out-volume.bak_").size() == 1);
+  for (const auto* const dataset : {"connect", "geometry", "v1"}) {
+    CAPTURE(dataset);
+    const auto backups = backupsOf(dir.path, "out-volume-data-" + std::string(dataset) + ".bak_");
+    REQUIRE(backups.size() == 1);
+    CHECK(backups[0].ends_with(".bin"));
+  }
 }
 
 TEST_CASE("IO/RunFiles: a binary write that does not append starts the file over" *

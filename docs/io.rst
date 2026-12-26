@@ -98,6 +98,33 @@ be switched off, see :ref:`SEISSOL_IO_VERTEXFILTER <env_vars>`. From degree one
 on the points are Lagrange nodes, which neighboring cells deliberately do not
 share, and nothing is merged.
 
+.. _xdmf_files:
+
+Files of an Xdmf output
+~~~~~~~~~~~~~~~~~~~~~~~
+
+An output written as Xdmf is one ``.xdmf`` file that describes the steps, e.g.
+``<prefix>-volume.xdmf``, and the data beside it. Every field is stored on its
+own, under its name, with all steps of the run:
+
+* with ``xdmfWriterBackend = 'posix'``, as a raw binary file, e.g.
+  ``<prefix>-volume-data-v1.bin``
+* with ``xdmfWriterBackend = 'hdf5'``, as a dataset of a common file, e.g. ``/v1``
+  in ``<prefix>-volume-data.h5``
+
+The mesh is called ``connect`` and ``geometry``, as in a mesh file. To look at a
+single field somewhere else, the ``.xdmf`` file, the two files of the mesh and
+the one of the field are enough with the ``posix`` backend, as long as only this
+field is selected in the reader.
+
+ParaView offers several readers for these files. Take the *XDMF Reader*: the
+*Xdmf3* ones leave out all fields that change over time.
+
+In these names, all characters but letters, digits, ``-`` and ``_`` become ``_``.
+Should two fields of an output get the same name, or names that differ in upper
+and lower case only, the later one is given a suffix, e.g. ``v1.2``. The
+``.xdmf`` file tells which data belongs to which field.
+
 Files of a run
 ~~~~~~~~~~~~~~
 
@@ -130,12 +157,11 @@ File groupings
 ~~~~~~~~~~~~~~
 
 A mesh output written as VTKHDF (with a ``vtkorder``) puts all of its steps into
-one file by default; one written as Xdmf writes one self-contained file per
-output step. The groupings are:
+one file by default; one written as Xdmf always does, see :ref:`xdmf_files`. The
+groupings are:
 
 ``snapshot``
-  One file per step, each complete in itself. The only one of an output written
-  as Xdmf.
+  One file per step, each complete in itself.
 
 ``incremental``
   The data that does not change -- the points and the connectivity -- is written
@@ -151,8 +177,8 @@ output step. The groupings are:
 ``outputtimeseries`` in the ``output`` section picks one for all three mesh
 outputs at once. ``wavefieldtimeseries`` and ``surfacetimeseries`` in the same
 section, and ``timeseries`` in the ``elementwise`` section, override it for one
-of them. An output written as Xdmf that is given another grouping than
-``snapshot`` says so and falls back to it, rather than ending the run over a
+of them. An output written as Xdmf has no such choice. Given another grouping
+than ``snapshot``, it says so and goes on, rather than ending the run over a
 setting that a different parameter -- ``vtkorder`` -- decides.
 
 Point output
