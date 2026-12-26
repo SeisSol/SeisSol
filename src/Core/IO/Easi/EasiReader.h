@@ -58,6 +58,9 @@ class EasiReader : public DataReader {
       */
   void call(const DataTable& table) override;
 
+  /// The most points that easi gets at once.
+  [[nodiscard]] static std::size_t batchSize();
+
   private:
   std::unique_ptr<easi::Component> components_;
   std::unique_ptr<easi::AsagiReader> asagiReader_;

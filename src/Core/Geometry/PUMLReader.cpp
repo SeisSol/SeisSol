@@ -69,9 +69,9 @@ static_assert(PumlTopologyInternal::dimension() == seissol::Cell::Dim);
 static_assert(PumlTopologyInternal::cellfaces() == seissol::Cell::NumFaces);
 static_assert(PumlTopologyInternal::cellvertices() == seissol::Cell::NumVertices);
 
-void logassertI(bool condition, const std::string& file, int line) {
+void logassertI(bool condition, const char* file, int line) {
   if (!condition) {
-    logError() << "Assertion failure in" << file << "at" << line;
+    logError() << "Assertion failure in" << std::string(file) << "at" << line;
   }
 }
 
@@ -985,9 +985,6 @@ void PUMLReader::getMesh(const PumlMesh& meshTopology,
   const auto variants = meshGeometry.data(partitionArrays.variants);
   const auto vertexOrders = meshGeometry.data(partitionArrays.vertexOrders);
 
-  // List of shared local face ids
-  std::unordered_map<int, std::vector<PUML::LocalId>> neighborInfo;
-
   bool isMeshCorrect = true;
 
   // Canonical local vertex numbering, as decided before the partitioning. Mapped for every cell
@@ -997,6 +994,7 @@ void PUMLReader::getMesh(const PumlMesh& meshTopology,
   const auto recomputedOrders = canonicalVertexOrders(meshTopology, meshGeometry);
 #endif
   std::vector<std::array<std::uint8_t, Cell::NumFaces>> pumlFaceMaps(cells.size());
+#pragma omp parallel for schedule(static)
   for (std::size_t i = 0; i < cells.size(); i++) {
     VertexOrder vertexOrder{};
     std::copy_n(vertexOrders.entity(i), Cell::NumVertices, vertexOrder.begin());
@@ -1006,6 +1004,7 @@ void PUMLReader::getMesh(const PumlMesh& meshTopology,
 
   // Compute everything local
   elements_.resize(cells.size());
+#pragma omp parallel for schedule(static) reduction(&& : isMeshCorrect)
   for (std::size_t i = 0; i < cells.size(); i++) {
     elements_[i].globalId = cellIdsAsInFile[i];
     elements_[i].localId = i;
@@ -1040,7 +1039,7 @@ void PUMLReader::getMesh(const PumlMesh& meshTopology,
       const auto faceTag = boundaryTags.tag(i, j);
       const bool isLocallyCorrect = checkMeshCorrectnessLocally<PumlTopology>(
           faces[faceids[j]], neighbors, j, faceTag, cellIdsAsInFile[i], faceMap);
-      isMeshCorrect &= isLocallyCorrect;
+      isMeshCorrect = isMeshCorrect && isLocallyCorrect;
       const auto side = pumlToSeisSol[j];
 
       if (neighbors[j] == PUML::InvalidLocalId) {
@@ -1050,9 +1049,7 @@ void PUMLReader::getMesh(const PumlMesh& meshTopology,
           // Boundary sides
           elements_[i].neighborRanks[side] = rank;
         } else {
-          // MPI Boundary
-          neighborInfo[faces[faceids[j]].shared()[0]].push_back(faceids[j]);
-
+          // MPI Boundary (see neighborInfo below)
           elements_[i].neighborRanks[side] = faces[faceids[j]].shared()[0];
         }
       } else {
@@ -1096,6 +1093,22 @@ void PUMLReader::getMesh(const PumlMesh& meshTopology,
   if (!isMeshCorrect) {
     logError() << "Found at least one broken face in the mesh, see errors above for a more "
                   "detailled analysis.";
+  }
+
+  // List of shared local face ids
+  std::unordered_map<int, std::vector<PUML::LocalId>> neighborInfo;
+  for (std::size_t i = 0; i < cells.size(); i++) {
+    const auto& neighborRanks = elements_[i].neighborRanks;
+    if (std::ranges::all_of(neighborRanks, [&](auto neighbor) { return neighbor == rank; })) {
+      continue;
+    }
+    const auto faceids = PUML::Downward::faces(meshTopology, cells[i]);
+    for (std::size_t j = 0; j < Cell::NumFaces; j++) {
+      const auto neighborRank = neighborRanks[pumlFaceMaps[i][j]];
+      if (neighborRank != rank) {
+        neighborInfo[neighborRank].push_back(faceids[j]);
+      }
+    }
   }
 
   // Exchange ghost layer information and generate neighbor list
@@ -1217,14 +1230,10 @@ void PUMLReader::getMesh(const PumlMesh& meshTopology,
 
   // Set vertices
   vertices_.resize(verticesGeometry.size());
-  std::vector<PUML::LocalId> preElements;
+#pragma omp parallel for schedule(static)
   for (std::size_t i = 0; i < verticesGeometry.size(); i++) {
     std::copy_n(
         verticesGeometry[i].coordinate(), vertices_[i].coords.size(), vertices_[i].coords.begin());
-
-    PUML::Upward::cells(meshGeometry, verticesGeometry[i], preElements);
-    vertices_[i].elements.resize(preElements.size());
-    std::ranges::copy(preElements, vertices_[i].elements.begin());
   }
 
   // the neighborSide needs to be _inferred_ here.

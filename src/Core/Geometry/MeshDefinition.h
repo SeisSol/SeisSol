@@ -49,8 +49,6 @@ struct Element {
 
 struct Vertex {
   CoordinateT coords{};
-  /** Elements sharing this neighbor */
-  std::vector<size_t> elements;
 };
 
 struct MPINeighborElement {

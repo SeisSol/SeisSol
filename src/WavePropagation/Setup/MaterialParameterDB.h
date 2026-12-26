@@ -48,6 +48,9 @@ class ElementAverageGenerator : public QueryGenerator {
   public:
   ElementAverageGenerator(CellToVertexArray cellToVertex, std::size_t convergenceOrder);
   [[nodiscard]] data::DataTable generate() const override;
+  /// The points of the cells [firstCell, firstCell + cellCount) only.
+  [[nodiscard]] data::DataTable generate(std::size_t firstCell, std::size_t cellCount) const;
+  [[nodiscard]] std::size_t cellCount() const { return cellToVertex_.size; }
   [[nodiscard]] const std::vector<double>& getQuadratureWeights() const {
     return quadratureWeights_;
   };

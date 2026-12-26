@@ -104,6 +104,7 @@ void closeWeightAdjusted(geometry::MeshReader& meshReader,
   std::vector<std::uint8_t> weightAdjusted(elements.size());
   std::size_t count = 0;
   std::size_t forced = 0;
+#pragma omp parallel for schedule(static) reduction(+ : count, forced)
   for (std::size_t cell = 0; cell < elements.size(); ++cell) {
     const auto& element = elements[cell];
     const auto config = runConfigs.configOfCell(element.group, element.variant);
@@ -146,6 +147,7 @@ void closeVariants(geometry::MeshReader& meshReader, const parameters::RunConfig
   // the neighbours of the cells whose material varies inside them: through the regular faces,
   // periodic ones among them; a fault face is the next step, the other faces have no neighbour
   std::size_t promoted = 0;
+#pragma omp parallel for schedule(static) reduction(+ : promoted)
   for (std::size_t cell = 0; cell < elements.size(); ++cell) {
     auto variant = elements[cell].variant;
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
@@ -168,6 +170,7 @@ void closeVariants(geometry::MeshReader& meshReader, const parameters::RunConfig
   bool changed = true;
   while (changed) {
     changed = false;
+#pragma omp parallel for schedule(static) reduction(|| : changed) reduction(+ : promoted)
     for (std::size_t cell = 0; cell < elements.size(); ++cell) {
       auto variant = elements[cell].variant;
       for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
