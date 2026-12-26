@@ -14,6 +14,7 @@
 #include "Core/Common/Real.h"
 #include "Core/Common/Unit.h"
 #include "Core/Kernels/GlobalDataStore.h"
+#include "Core/Kernels/Operands.h"
 #include "Core/Memory/HostData.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Memory/Typedefs.h"
@@ -33,7 +34,6 @@
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Physics/anisotropic/Impedance.h"
 #include "WavePropagation/Solver/SolverSelector.h"
-#include "WavePropagation/Solver/StarOperands.h"
 
 #include <Eigen/Dense>
 #include <algorithm>
@@ -184,15 +184,15 @@ std::array<double, Cfg::NumSimulations>
 
   dynamicRupture::kernel::evaluateAndRotateTraceAtInterpolationPoints<Cfg> krnl;
   krnl.bindGlobals(global);
-  kernels::bindFaultRotation<Cfg>(krnl, godunovData.dataTinvT);
-
-  krnl.QInterpolated = qInterpolatedPlus;
-  krnl.faceTraceNeighbor = tracePlus;
-  krnl.execute(0);
-
-  krnl.QInterpolated = qInterpolatedMinus;
-  krnl.faceTraceNeighbor = traceMinus;
-  krnl.execute(1);
+  const auto toPoints = [&](std::size_t side, const real* trace, real* qInterpolated) {
+    kernels::bindOperands<Cfg>(krnl,
+                               kernels::heldBy(godunovData),
+                               kernels::operand<tensor::faceTraceNeighbor>(trace),
+                               kernels::operand<tensor::QInterpolated>(qInterpolated));
+    krnl.execute(side);
+  };
+  toPoints(0, tracePlus, qInterpolatedPlus);
+  toPoints(1, traceMinus, qInterpolatedMinus);
 
   constexpr auto Variant = configIdOf<Cfg>();
   if constexpr (dr::NodalImpedance<Cfg>) {

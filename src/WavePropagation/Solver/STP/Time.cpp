@@ -11,6 +11,7 @@
 #include "Config.h"
 #include "Core/Common/Marker.h"
 #include "Core/Kernels/Common.h"
+#include "Core/Kernels/Operands.h"
 #include "Core/Memory/Batch/ConditionalTable.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Typedefs.h"
@@ -20,11 +21,9 @@
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Datastructures.h"
-#include "WavePropagation/Solver/FaceTraces.h"
 #include "WavePropagation/Solver/Interface.h"
 #include "WavePropagation/Solver/STP/Setup.h"
 #include "WavePropagation/Solver/SolverSelector.h"
-#include "WavePropagation/Solver/StarOperands.h"
 #include "WavePropagation/Solver/Storage.h"
 
 #include <Eigen/Dense>
@@ -36,23 +35,17 @@
 
 #ifdef ACL_DEVICE
 #include "Core/Common/Offset.h"
-#include "Core/Memory/Batch/BatchData.h"
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
 #include "Core/Parallel/Runtime/HostRuntime.h"
 #include "Core/Parallel/Trace.h"
 #include "WavePropagation/Solver/CellData.h"
-
-#include <type_traits>
+#include "WavePropagation/Solver/FaceTraces.h"
 #endif
 
 #ifndef ACL_DEVICE
 #include <utils/logger.h>
 #endif
-
-GENERATE_HAS_MEMBER(ET)
-GENERATE_HAS_MEMBER(sourceMatrix)
-GENERATE_HAS_MEMBER(volumeFused)
 
 namespace seissol::kernels::solver::stp {
 
@@ -72,62 +65,42 @@ void Spacetime<Cfg>::executeSTP(
     double timeStepWidth, LTS::Ref<Cfg>& data, real* timeIntegrated, real* stp, real* volumeFused) {
   assert((reinterpret_cast<uintptr_t>(stp)) % Vectorsize == 0);
   std::fill(stp, stp + tensor::spaceTimePredictor<Cfg>::size(), 0);
-  kernel::spaceTimePredictor<Cfg> krnl = krnlPrototype_;
 
-  // the timestep scales the operator, and the kernel applies it: a cell that carries coefficients
-  // rather than matrices has nothing to scale beforehand
-  kernels::bindStarOperands<Cfg>(krnl, data.template get<LTS::LocalIntegration>());
-  kernels::bindSourceDeviationOperands(krnl, data.template get<LTS::LocalIntegration>());
-
-  for (std::size_t i = 0; i < model::MaterialOf<Cfg>::StiffSourceRows.size(); ++i) {
-    krnl.G(i) = data.template get<LTS::LocalIntegration>().specific.G[i] * timeStepWidth;
-  }
-
-  krnl.Q = const_cast<real*>(data.template get<LTS::Dofs>());
-  krnl.I = timeIntegrated;
-  krnl.timestep = timeStepWidth;
-  krnl.spaceTimePredictor = stp;
-  // where the predictor solves its time system exactly, it hands the corrector of the cell its
-  // volume term, the field at the end of the step less the one at its start
-  set_volumeFused(krnl, volumeFused);
-
-  // The matrix Zinv depends on the timestep
-  // If the timestep is not as expected e.g. when approaching a sync point
-  // we have to recalculate it
-
+  // The inverses of the time systems depend on the timestep. The cell keeps those of its usual one;
+  // for another one, e.g. when approaching a sync point, we have to recalculate them.
+  const auto& localIntegration = data.template get<LTS::LocalIntegration>();
+  const auto& specific = localIntegration.specific;
+  const real* zinv = specific.Zinv;
+  alignas(Alignment) real zinvOfTimestep[kernels::familySize<tensor::Zinv<Cfg>>()];
   // beware of float comparison errors with the timestep
-
   const auto defaultTimestep =
-      std::abs((data.template get<LTS::LocalIntegration>().specific.typicalTimeStepWidth -
-                timeStepWidth) /
-               timeStepWidth) < 1e-7;
-
-  // the members of the Zinv family are stored back to back
-  const auto zinvOffset = [](std::size_t i) {
-    return yateto::computeFamilySize<tensor::Zinv<Cfg>>(1, i);
-  };
-
+      std::abs((specific.typicalTimeStepWidth - timeStepWidth) / timeStepWidth) < 1e-7;
   if (!defaultTimestep) {
-    const auto sourceMatrix = init::ET<Cfg>::view::create(
-        data.template get<LTS::LocalIntegration>().specific.sourceMatrix);
-    alignas(Alignment) real zinvData[kernels::familySize<tensor::Zinv<Cfg>>()];
+    const auto sourceMatrix = init::ET<Cfg>::view::create(specific.sourceMatrix);
     model::ZInvInitializer<Cfg,
                            seissol::model::MaterialOf<Cfg>,
                            0,
                            seissol::model::MaterialOf<Cfg>::NumQuantities,
-                           decltype(sourceMatrix)>(zinvData, sourceMatrix, timeStepWidth);
-    for (std::size_t i = 0; i < seissol::model::MaterialOf<Cfg>::NumQuantities; i++) {
-      krnl.Zinv(i) = zinvData + zinvOffset(i);
-    }
-    // krnl.execute has to be run here: zinvData is only allocated locally
-    krnl.execute();
-  } else {
-    const real* zinvData = data.template get<LTS::LocalIntegration>().specific.Zinv;
-    for (std::size_t i = 0; i < seissol::model::MaterialOf<Cfg>::NumQuantities; i++) {
-      krnl.Zinv(i) = zinvData + zinvOffset(i);
-    }
-    krnl.execute();
+                           decltype(sourceMatrix)>(zinvOfTimestep, sourceMatrix, timeStepWidth);
+    zinv = zinvOfTimestep;
   }
+
+  kernel::spaceTimePredictor<Cfg> krnl = krnlPrototype_;
+  kernels::bindOperands<Cfg>(
+      krnl,
+      kernels::operand<tensor::Q>(data.template get<LTS::Dofs>()),
+      kernels::operand<tensor::I>(timeIntegrated),
+      kernels::operand<tensor::spaceTimePredictor>(stp),
+      // where the predictor solves its time system exactly, it hands the corrector of the cell its
+      // volume term, the field at the end of the step less the one at its start
+      kernels::operand<tensor::volumeFused>(volumeFused),
+      // the timestep scales the operator, and the kernel applies it: a cell that carries
+      // coefficients rather than matrices has nothing to scale beforehand
+      kernels::operand<tensor::timestep>(timeStepWidth),
+      kernels::operand<tensor::G>([&](std::size_t row) { return specific.G[row] * timeStepWidth; }),
+      kernels::operand<tensor::Zinv>(zinv),
+      kernels::heldBy(localIntegration));
+  krnl.execute();
 }
 
 template <typename Cfg>
@@ -156,8 +129,9 @@ void Spacetime<Cfg>::computeFaceDerivatives(const real* timeDerivativesOrSTP,
                                             std::size_t face,
                                             real* faceDerivatives) {
   kernel::faceDerivatives<Cfg> krnl = faceDerivativesKrnlPrototype_;
-  krnl.spaceTimePredictor = timeDerivativesOrSTP;
-  kernels::bindFaceDerivatives<Cfg>(krnl, faceDerivatives);
+  kernels::bindOperands<Cfg>(krnl,
+                             kernels::operand<tensor::spaceTimePredictor>(timeDerivativesOrSTP),
+                             kernels::operand<tensor::faceDerivatives>(faceDerivatives));
   krnl.execute(face);
 }
 
@@ -171,14 +145,14 @@ void Spacetime<Cfg>::computeBatchedFaceDerivatives(
       deviceFaceDerivativesKrnlPrototype_,
       *KernelNames::FaceTrace,
       *ComputationKind::WithDerivatives,
-      inner_keys::Wp::Id::FaceBuffer,
       dataTable,
       runtime,
       [](auto& krnl, auto& entry, std::size_t /*face*/) {
-        krnl.spaceTimePredictor = const_cast<const real**>(
-            entry.template get<real*>(inner_keys::Wp::Id::Derivatives)->getDeviceDataPtr());
-        kernels::bindFaceDerivativesBatched<Cfg>(
-            krnl, entry.template get<real*>(inner_keys::Wp::Id::FaceBuffer)->getDeviceDataPtr());
+        kernels::bindOperandsBatched<Cfg>(
+            krnl,
+            entry,
+            kernels::operand<tensor::spaceTimePredictor>(inner_keys::Wp::Id::Derivatives),
+            kernels::operand<tensor::faceDerivatives>(inner_keys::Wp::Id::FaceBuffer));
       });
 #else
   logError() << "No GPU implementation provided";
@@ -238,9 +212,6 @@ void Spacetime<Cfg>::computeBatchedAder(
     auto& entry = dataTable[timeVolumeKernelKey];
 
     const auto numElements = entry.get<real*>(inner_keys::Wp::Id::Dofs)->getSize();
-    const auto data = [&](auto id) { return entry.template get<real*>(id)->getBatchData(); };
-    const auto predictors = data(inner_keys::Wp::Id::Derivatives);
-    const auto localIntegration = data(inner_keys::Wp::Id::LocalIntegrationData);
 
     // checking the first cell should suffice; if we always work on the same cluster.
     // (which we currently always do)
@@ -268,112 +239,60 @@ void Spacetime<Cfg>::computeBatchedAder(
       });
     }
 
-    // what a kernel of the predictor reads and writes, by its part in it
-    const auto bindPredictor = [&](auto& krnl) {
-      krnl.timestep = timeStepWidth;
-      SEISSOL_BIND_BATCH(krnl, spaceTimePredictor, predictors, 0);
-    };
-    const auto bindField = [&](auto& krnl) {
-      SEISSOL_BIND_BATCH(krnl, Q, data(inner_keys::Wp::Id::Dofs), 0);
-    };
-    // the time system
-    const auto bindSystem = [&](auto& krnl) {
-      SEISSOL_ARRAY_OFFSET_ASSERT(LocalIntegrationData<Cfg>, specific.G);
-      for (std::size_t i = 0; i < model::MaterialOf<Cfg>::StiffSourceRows.size(); ++i) {
-        SEISSOL_BIND_BATCH(krnl,
-                           Gt,
-                           localIntegration,
-                           SEISSOL_ARRAY_OFFSET(LocalIntegrationData<Cfg>, specific.G, i),
-                           i);
-      }
-      SEISSOL_OFFSET_ASSERT(LocalIntegrationData<Cfg>, specific.Zinv);
-      const auto zinv = defaultTimestep ? localIntegration : data(inner_keys::Wp::Id::ZinvExtra);
-      const std::size_t zinvOffset =
-          defaultTimestep ? SEISSOL_OFFSET(LocalIntegrationData<Cfg>, specific.Zinv) : 0;
-      for (std::size_t i = 0; i < seissol::model::MaterialOf<Cfg>::NumQuantities; ++i) {
-        // Zinv is one flat family, so its members are not spaced by the size of a single entry
-        SEISSOL_BIND_BATCH(
-            krnl, Zinv, zinv, zinvOffset + yateto::computeFamilySize<tensor::Zinv<Cfg>>(1, i), i);
-      }
-    };
-    // the operator, in whichever shape the cells carry it
-    const auto bindOperator = [&](auto& krnl) {
-      kernels::bindStarOperandsBatched<Cfg>(krnl, localIntegration);
-      kernels::bindSourceDeviationOperandsBatched<Cfg>(krnl, localIntegration);
-    };
-    const auto bindIntegral = [&](auto& krnl) {
-      SEISSOL_BIND_BATCH(krnl, I, data(inner_keys::Wp::Id::Idofs), 0);
-    };
-
-    const auto execute = [&](auto& krnl) {
-      static_assert(std::decay_t<decltype(krnl)>::TmpMaxMemRequiredInBytes == 0);
-      krnl.numElements = numElements;
-      // (a kernel forgets its stream once it has run)
-      krnl.streamPtr = runtime.stream();
-      krnl.execute();
+    // Runs a kernel of the predictor, which takes of all this what it asks for. The inverses of the
+    // time systems lie one after the other, those of the usual timestep in the data of the cells.
+    SEISSOL_OFFSET_ASSERT(LocalIntegrationData<Cfg>, specific.Zinv);
+    const auto zinv =
+        defaultTimestep
+            ? kernels::placeIn<Cfg>(entry,
+                                    inner_keys::Wp::Id::LocalIntegrationData,
+                                    SEISSOL_OFFSET(LocalIntegrationData<Cfg>, specific.Zinv))
+            : kernels::placeIn<Cfg>(entry, inner_keys::Wp::Id::ZinvExtra);
+    const auto run = [&](auto& krnl, const auto&... ownOperands) {
+      kernels::bindOperandsBatched<Cfg>(
+          krnl,
+          entry,
+          ownOperands...,
+          kernels::operand<tensor::spaceTimePredictor>(inner_keys::Wp::Id::Derivatives),
+          // the field at the start of the step, to which the last kernel adds the volume term of
+          // the corrector once the time system is solved, except where the cells may be curved
+          // (see CurvedSplit); the device has no volume kernel
+          kernels::operand<tensor::Q>(inner_keys::Wp::Id::Dofs),
+          kernels::operand<tensor::I>(inner_keys::Wp::Id::Idofs),
+          kernels::operand<tensor::Zinv>(zinv),
+          kernels::operand<tensor::timestep>(timeStepWidth),
+          kernels::heldBy<LocalIntegrationData<Cfg>>(inner_keys::Wp::Id::LocalIntegrationData));
+      kernels::runBatched<Cfg>(krnl, runtime);
     };
 
     auto predictor = devicePredictor_;
     if constexpr (requires { predictor.whole; }) {
       // TODO: integrate into the following kernel
       device::DeviceInstance::instance().algorithms().setToValue(
-          predictors.table,
+          entry.get<real*>(inner_keys::Wp::Id::Derivatives)->getDeviceDataPtr(),
           static_cast<real>(0.0),
           tensor::spaceTimePredictor<Cfg>::size(),
           numElements,
           runtime.stream());
 
-      // it adds the volume term of the corrector to the field at the start of the step once it has
-      // solved the time system; the device has no volume kernel
-      bindPredictor(predictor.whole);
-      bindField(predictor.whole);
-      bindSystem(predictor.whole);
-      bindOperator(predictor.whole);
-      bindIntegral(predictor.whole);
-      if constexpr (requires { predictor.whole.ET; }) {
-        // in single precision, that volume term is the one of the time integral
-        SEISSOL_OFFSET_ASSERT(LocalIntegrationData<Cfg>, specific.sourceMatrix);
-        SEISSOL_BIND_BATCH(predictor.whole,
-                           ET,
-                           localIntegration,
-                           SEISSOL_OFFSET(LocalIntegrationData<Cfg>, specific.sourceMatrix));
-      }
-      execute(predictor.whole);
+      run(predictor.whole);
     } else {
       using Chain = DevicePredictor<Cfg>;
-      bindPredictor(predictor.start);
-      bindField(predictor.start);
-      bindSystem(predictor.start);
-      execute(predictor.start);
-
-      predictor.levelOperator.timestep = timeStepWidth;
-      bindField(predictor.levelOperator);
-      bindOperator(predictor.levelOperator);
-      bindPredictor(predictor.system);
-      bindSystem(predictor.system);
+      static_assert(Chain::LevelSize == tensor::predictorLevel<Cfg>::size());
       const auto atStart =
           init::wHat<Cfg>::view::create(const_cast<real*>(init::wHat<Cfg>::Values));
-      static_assert(Chain::LevelSize == tensor::predictorLevel<Cfg>::size());
+
+      run(predictor.start);
       for (std::size_t i = 0; i < Chain::Steps; ++i) {
         for (std::size_t level = 0; level < Chain::Levels; ++level) {
-          predictor.levelOperator.timeBasisAtStart = atStart(level);
-          SEISSOL_BIND_BATCH(
-              predictor.levelOperator, predictorLevel, predictors, level * Chain::LevelSize);
-          execute(predictor.levelOperator);
+          run(predictor.levelOperator,
+              kernels::operand<tensor::timeBasisAtStart>(atStart(level)),
+              kernels::operand<tensor::predictorLevel>(kernels::placeIn<Cfg>(
+                  entry, inner_keys::Wp::Id::Derivatives, level * Chain::LevelSize)));
         }
-        execute(predictor.system);
+        run(predictor.system);
       }
-
-      bindPredictor(predictor.finish);
-      bindIntegral(predictor.finish);
-      if constexpr (!Curvilinear<Cfg>) {
-        // the volume term of the corrector, as above; that of a cell that may be curved goes
-        // through its weight (see CurvedSplit)
-        bindField(predictor.finish);
-        kernels::bindStarOperandsBatched<Cfg>(predictor.finish, localIntegration);
-        kernels::bindSourceOperandsBatched<Cfg>(predictor.finish, localIntegration);
-      }
-      execute(predictor.finish);
+      run(predictor.finish);
     }
   }
 #else
@@ -386,9 +305,10 @@ void Time<Cfg>::evaluate(const TimeCoefficients<Cfg>& coeffs,
                          const real* timeDerivatives,
                          real* timeEvaluated) {
   kernel::evaluateDOFSAtTimeSTP<Cfg> krnl;
-  krnl.spaceTimePredictor = timeDerivatives;
-  krnl.QAtTimeSTP = timeEvaluated;
-  krnl.timeBasisFunctionsAtPoint = coeffs.data();
+  kernels::bindOperands<Cfg>(krnl,
+                             kernels::operand<tensor::spaceTimePredictor>(timeDerivatives),
+                             kernels::operand<tensor::QAtTimeSTP>(timeEvaluated),
+                             kernels::operand<tensor::timeBasisFunctionsAtPoint>(coeffs.data()));
   krnl.execute();
 }
 
@@ -397,11 +317,10 @@ void Time<Cfg>::evaluateTrace(const TimeCoefficients<Cfg>& coeffs,
                               const real* faceDerivatives,
                               real* faceTrace) {
   kernel::faceDerivativesAtTime<Cfg> krnl;
-  krnl.faceTraceNeighbor = faceTrace;
-  kernels::bindFaceDerivatives<Cfg>(krnl, faceDerivatives);
-  for (std::size_t i = 0; i < Cfg::ConvergenceOrder; ++i) {
-    krnl.power(i) = coeffs.state[i];
-  }
+  kernels::bindOperands<Cfg>(krnl,
+                             kernels::operand<tensor::faceTraceNeighbor>(faceTrace),
+                             kernels::operand<tensor::faceDerivatives>(faceDerivatives),
+                             kernels::operand<tensor::power>(coeffs.state));
   krnl.execute();
 }
 
@@ -417,11 +336,10 @@ void Time<Cfg>::evaluateTraceBatched(
 
   kernel::gpu_faceDerivativesAtTime<Cfg> krnl;
   krnl.numElements = numElements;
-  krnl.faceTraceNeighbor = faceTraces;
-  kernels::bindFaceDerivativesBatched<Cfg>(krnl, faceDerivatives);
-  for (std::size_t i = 0; i < Cfg::ConvergenceOrder; ++i) {
-    krnl.power(i) = coeffs.state[i];
-  }
+  kernels::bindOperands<Cfg>(krnl,
+                             kernels::operand<tensor::faceTraceNeighbor>(faceTraces),
+                             kernels::operand<tensor::faceDerivatives>(faceDerivatives),
+                             kernels::operand<tensor::power>(coeffs.state));
   krnl.streamPtr = runtime.stream();
   krnl.execute();
 #else

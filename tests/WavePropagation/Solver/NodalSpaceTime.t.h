@@ -26,6 +26,7 @@
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
 #include "Core/Geometry/CellTransform.h"
+#include "Core/Kernels/Operands.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/pool.h"
@@ -40,7 +41,6 @@
 #include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
 #include "WavePropagation/Solver/STP/Setup.h"
-#include "WavePropagation/Solver/StarOperands.h"
 
 #include <Eigen/Dense>
 #include <array>
@@ -198,22 +198,24 @@ TEST_CASE_TEMPLATE_DEFINE("Space time predictor at the material samples" *
 
       kernel::spaceTimePredictor<Cfg> krnl;
       krnl.bindGlobals(seissol::Pool<Cfg>::host());
-      kernels::bindStarOperands<Cfg>(krnl, localIntegration);
-      kernels::bindSourceDeviationOperands(krnl, localIntegration);
       for (std::size_t quantity = 0; quantity < NQ; ++quantity) {
         auto zinv = init::Zinv<Cfg>::template view<0>::create(zMatrix[quantity].data());
         seissol::model::calcZinv<Cfg>(
             zinv, sourceView, quantity, seissol::model::isStiffRow<Material>(quantity), Dt);
-        krnl.Zinv(quantity) = zMatrix[quantity].data();
       }
-      for (std::size_t i = 0; i < Material::StiffSourceRows.size(); ++i) {
-        const auto& row = Material::StiffSourceRows[i];
-        krnl.G(i) = sourceView(row.quantity, row.target) * Dt;
-      }
-      krnl.Q = dofs.data();
-      krnl.I = integrated.data();
-      krnl.timestep = Dt;
-      krnl.spaceTimePredictor = stp.data();
+      kernels::bindOperands<Cfg>(krnl,
+                                 kernels::heldBy(localIntegration),
+                                 kernels::operand<tensor::Zinv>([&](std::size_t quantity) {
+                                   return zMatrix[quantity].data();
+                                 }),
+                                 kernels::operand<tensor::G>([&](std::size_t i) {
+                                   const auto& row = Material::StiffSourceRows[i];
+                                   return sourceView(row.quantity, row.target) * Dt;
+                                 }),
+                                 kernels::operand<tensor::Q>(dofs.data()),
+                                 kernels::operand<tensor::I>(integrated.data()),
+                                 kernels::operand<tensor::timestep>(Dt),
+                                 kernels::operand<tensor::spaceTimePredictor>(stp.data()));
       krnl.execute();
 
       // The residual of the system, with the operator assembled where the build
@@ -276,6 +278,7 @@ TEST_CASE_TEMPLATE_DEFINE("Space time predictor at the material samples" *
         // every member of a family has a layout of its own
         const auto addDirection = [&](auto tag) {
           constexpr std::size_t Dim = decltype(tag)::value;
+          // (changed for fused simulations only) NOLINTNEXTLINE(misc-const-correctness)
           Eigen::MatrixXd stiffness =
               denseOf(init::kDivMT<Cfg>::template view<Dim>::create(
                           const_cast<real*>(init::kDivMT<Cfg>::Values[Dim])),

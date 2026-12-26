@@ -67,28 +67,6 @@ void accumulateFaceTrace(Real<Cfg>* buffer, const Real<Cfg>* trace) {
   }
 }
 
-/// Hands a kernel the traces of the time derivatives of a cell of the configuration `Cfg` on a
-/// face, at `faceDerivatives`: one trace per derivative, each with the modes it reaches, one after
-/// the other (SpacetimeKernel::computeFaceDerivatives); for a predictor without derivatives, its
-/// one trace.
-template <typename Cfg, typename KernelT, typename PtrT>
-void bindFaceDerivatives(KernelT& krnl, PtrT* faceDerivatives) {
-  for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::faceDerivatives<Cfg>>(); ++i) {
-    krnl.faceDerivatives(i) =
-        faceDerivatives + yateto::computeFamilySize<tensor::faceDerivatives<Cfg>>(1, i);
-  }
-}
-
-/// The same for a batch, where the traces of a member are an offset into what each pointer holds.
-template <typename Cfg, typename KernelT, typename PtrT>
-void bindFaceDerivativesBatched(KernelT& krnl, PtrT** faceDerivatives) {
-  for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::faceDerivatives<Cfg>>(); ++i) {
-    krnl.faceDerivatives(i) = faceDerivatives;
-    krnl.extraOffset_faceDerivatives(i) =
-        yateto::computeFamilySize<tensor::faceDerivatives<Cfg>>(1, i);
-  }
-}
-
 /// Applies the corrector of every face of a cell that takes one (appliesFaceCorrector) into
 /// `target`, the operand its kernel adds to, e.g. operand<tensor::Q>(update): the cell's own trace
 /// of the face against `neighborTraces`, the trace the neighbor wrote there over the cell's
@@ -174,33 +152,22 @@ constexpr bool FusesFaces = [] {
 #ifdef ACL_DEVICE
 namespace internal {
 /// Runs the member `face` of the kernel family of `prototype` on every batch the recorders noted
-/// under `kernelName` and `kind` for that face, once `bind(krnl, entry, face)` has handed it the
-/// batch; `counted` is a pointer array of the batch. The batches run one after the other on the
-/// stream of `runtime`.
-template <typename Cfg, typename KernelT, typename CountedT, typename BindT>
+/// under `kernelName` and `kind` for that face, once `bind(krnl, batch, face)` has handed it its
+/// operands (bindOperandsBatched). The batches run one after the other on the stream of `runtime`.
+template <typename Cfg, typename KernelT, typename BindT>
 void runFaceBatches(const KernelT& prototype,
                     std::size_t kernelName,
                     std::size_t kind,
-                    CountedT counted,
                     recording::ConditionalTable& table,
                     parallel::runtime::StreamRuntime& runtime,
                     const BindT& bind) {
-  using namespace seissol::recording;
-  using real = Real<Cfg>;
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-    const ConditionalKey key(kernelName, kind, face);
-    if (!table.contains(key)) {
-      continue;
+    const recording::ConditionalKey key(kernelName, kind, face);
+    if (table.contains(key)) {
+      KernelT krnl = prototype;
+      bind(krnl, table[key], face);
+      runBatched<Cfg>(krnl, runtime, face);
     }
-    auto& entry = table[key];
-    KernelT krnl = prototype;
-    krnl.numElements = entry.template get<real*>(counted)->getSize();
-    auto tmpMem = runtime.memoryHandle<real>(
-        (KernelT::TmpMaxMemRequiredInBytes * krnl.numElements) / sizeof(real));
-    krnl.linearAllocator.initialize(tmpMem.get());
-    bind(krnl, entry, face);
-    krnl.streamPtr = runtime.stream();
-    krnl.execute(face);
   }
 }
 
@@ -224,8 +191,7 @@ void writeFaceTracesBatched(const KernelT& prototype,
       krnl,
       table[key],
       operand<tensor::I>(inner_keys::Wp::Id::Idofs),
-      operand<tensor::faceTraces>(perFace(inner_keys::Wp::Id::FaceTrace)),
-      operand<tensor::faceTracesBlock>(perFace(inner_keys::Wp::Id::FaceTrace)));
+      operand<tensor::faceTraces, tensor::faceTracesBlock>(perFace(inner_keys::Wp::Id::FaceTrace)));
   runBatched<Cfg>(krnl, runtime);
 }
 

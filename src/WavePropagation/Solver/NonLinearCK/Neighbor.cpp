@@ -12,6 +12,7 @@
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Marker.h"
+#include "Core/Kernels/Operands.h"
 #include "Core/Memory/Batch/ConditionalTable.h"
 #include "Core/Memory/CellLocalInformation.h"
 #include "Core/Memory/Descriptor/LTS.h"
@@ -23,8 +24,8 @@
 #include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
 #include "WavePropagation/Solver/CoupledCorrector.h"
+#include "WavePropagation/Solver/FaultFluxes.h"
 #include "WavePropagation/Solver/NonLinearCK/Solver.h"
-#include "WavePropagation/Solver/StarOperands.h"
 #include "WavePropagation/Solver/Storage.h"
 
 #include <array>
@@ -35,13 +36,9 @@
 #include <yateto.h>
 
 #ifdef ACL_DEVICE
-#include "Core/Common/Offset.h"
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
 #include "WavePropagation/Solver/FaceTraces.h"
-#include "WavePropagation/Solver/NonLinearCK/Data.h"
-
-#include <iterator>
 #endif
 
 #ifndef ACL_DEVICE
@@ -78,24 +75,19 @@ void Neighbor<Cfg>::computeNeighborsIntegral(
   assert(reinterpret_cast<uintptr_t>(data.template get<LTS::Dofs>()) % Vectorsize == 0);
 
   const auto& cellInformation = data.template get<LTS::CellInformation>();
-  const auto& cellDrMapping = data.template get<LTS::DRMapping>();
   const auto& localIntegration = data.template get<LTS::LocalIntegration>();
   const auto& neighboringIntegration = data.template get<LTS::NeighboringIntegration>();
 
   // added to the DOFs once, for the reason given in LinearCK's Local::computeIntegral
   alignas(Alignment) real update[tensor::Q<Cfg>::size()]{};
+  const auto target = kernels::operand<tensor::Q>(update);
 
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
     if (cellInformation.faceTypes[face] == FaceType::DynamicRupture) {
       // What crosses a rupture face is not a state, so the pair of a regular face is zero here and
       // running it would buy nothing. What does cross is the flux the friction law imposed, and
       // this is where it is lifted from the points of the face back onto the cell.
-      assert(reinterpret_cast<uintptr_t>(cellDrMapping[face].godunov) % Vectorsize == 0);
-      dynamicRupture::kernel::nodalFlux<Cfg> drKrnl = drPrototype_;
-      kernels::bindFaultFluxOperands<Cfg>(drKrnl, cellDrMapping[face].fluxSolver);
-      drKrnl.QInterpolated = cellDrMapping[face].godunov;
-      drKrnl.Q = update;
-      drKrnl.execute(cellDrMapping[face].side, cellDrMapping[face].faceRelation);
+      kernels::applyFaultFlux<Cfg>(drPrototype_, target, data, face);
       continue;
     }
 
@@ -106,26 +98,21 @@ void Neighbor<Cfg>::computeNeighborsIntegral(
 
     // The flux of the face, from the two traces: a face without a neighbour reads a trace of zeros
     // there (LTS::ZeroFaceTrace), so that its own pair, into which its ghost rule is folded, is all
-    // it applies, scaled with its own bound.
+    // it applies, scaled with its own bound. The cell keeps the constant part of the flux, or what
+    // the face is at its points, where the cell may be curved (CurvedParameters); the data of the
+    // neighbor, the two parts of the dissipation.
     kernel::faceCorrector<Cfg> krnl = correctorPrototype_;
-    krnl.Q = update;
-    krnl.faceTrace = data.template get<LTS::FaceTraces>()[face];
-    krnl.faceTraceNeighbor = neighborTraces[face];
-    if constexpr (requires { krnl.curvedFaceNormal; }) {
-      // where the cell may be curved, the flux at the points of the face (CurvedParameters)
-      krnl.curvedFaceNormal = localIntegration.specific.curvedFaceNormal[face];
-      krnl.curvedFaceScale = localIntegration.specific.curvedFaceScale[face];
-      krnl.curvedFaceKind = localIntegration.specific.curvedFaceKind[face];
-    } else {
-      krnl.fluxConstant = localIntegration.nApNm1[face];
-      krnl.fluxDissipation = neighboringIntegration.nAmNm1[face];
-      krnl.fluxDissipationShear = neighboringIntegration.specific.nAmNm1Shear[face];
-    }
+    kernels::bindOperands<Cfg>(
+        krnl,
+        target,
+        kernels::operand<tensor::faceTrace>(data.template get<LTS::FaceTraces>()[face]),
+        kernels::operand<tensor::faceTraceNeighbor>(neighborTraces[face]),
+        kernels::heldBy(localIntegration, face),
+        kernels::heldBy(neighboringIntegration, face));
     krnl.execute(face);
   }
   if (coupledTraces != nullptr) {
-    coupledCorrector_.apply(
-        data, *coupledTraces, timeStepWidth, kernels::operand<tensor::Q>(update));
+    coupledCorrector_.apply(data, *coupledTraces, timeStepWidth, target);
   }
 
   real* dofs = data.template get<LTS::Dofs>();
@@ -133,9 +120,10 @@ void Neighbor<Cfg>::computeNeighborsIntegral(
     // a cell that may be curved lifts its faces without its Jacobian determinant, which the
     // inverse of its mass matrix weighed with it applies, to what all of them lifted at once
     kernel::damageWeightAdjust<Cfg> weight = weightAdjustPrototype_;
-    weight.curvedUpdate = update;
-    weight.Q = dofs;
-    weight.curvedWeight = localIntegration.specific.curvedWeight;
+    kernels::bindOperands<Cfg>(weight,
+                               kernels::heldBy(localIntegration),
+                               kernels::operand<tensor::curvedUpdate>(update),
+                               kernels::operand<tensor::Q>(dofs));
     weight.execute();
   } else {
 #pragma omp simd
@@ -151,16 +139,7 @@ void Neighbor<Cfg>::computeBatchedNeighborsIntegral(
     SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime,
     SEISSOL_GPU_PARAM double timeStepWidth) {
 #ifdef ACL_DEVICE
-  static_assert(std::size(dynamicRupture::kernel::gpu_nodalFlux<Cfg>::ExecutePtrs) ==
-                *seissol::recording::DrFaceRelations::Count);
-
   using namespace seissol::recording;
-  using LocalData = LocalIntegrationData<Cfg>;
-  using NeighborData = NeighboringIntegrationData<Cfg>;
-  SEISSOL_ARRAY_OFFSET_ASSERT(LocalData, nApNm1);
-  SEISSOL_ARRAY_OFFSET_ASSERT(NeighborData, nAmNm1);
-  SEISSOL_OFFSET_ASSERT(NeighborData, specific);
-  SEISSOL_ARRAY_OFFSET_ASSERT(NonLinearNeighborData<Cfg>, nAmNm1Shear);
 
   // Where a cell may be curved, its faces lift into a field of its own (FluxTarget, see
   // SolverBatches::liftedField), as on the host.
@@ -177,123 +156,45 @@ void Neighbor<Cfg>::computeBatchedNeighborsIntegral(
   }
 
   // The flux of every face that takes a corrector, from the two traces of the face, into the
-  // state: a batch per face (kernels::FusesFaces), with the operands of the face
-  // where the integration data of the cell (the constant part) and of the neighbor (the two parts
-  // of the dissipation) keep them, as on the host.
+  // state: a batch per face (kernels::FusesFaces), as on the host.
+  const auto target = kernels::operand<tensor::Q>(inner_keys::Wp::Id::FluxTarget);
   kernels::internal::runFaceBatches<Cfg>(
       deviceCorrectorPrototype_,
       *KernelNames::FaceCorrector,
       *ComputationKind::None,
-      inner_keys::Wp::Id::FluxTarget,
       table,
       runtime,
-      [](auto& krnl, auto& entry, std::size_t face) {
-        const auto pointers = [&](auto id) {
-          return const_cast<const real**>(entry.template get<real*>(id)->getDeviceDataPtr());
-        };
-        krnl.Q = entry.template get<real*>(inner_keys::Wp::Id::FluxTarget)->getDeviceDataPtr();
-        krnl.faceTrace = pointers(inner_keys::Wp::Id::FaceTrace);
-        krnl.faceTraceNeighbor = pointers(inner_keys::Wp::Id::FaceTraceNeighbor);
-        if constexpr (requires { krnl.curvedFaceNormal; }) {
-          // where the cell may be curved, the flux at the points of the face, as on the host
-          using SpecificData = NonLinearLocalData<Cfg>;
-          SEISSOL_OFFSET_ASSERT(LocalData, specific);
-          SEISSOL_ARRAY_OFFSET_ASSERT(SpecificData, curvedFaceNormal);
-          SEISSOL_ARRAY_OFFSET_ASSERT(SpecificData, curvedFaceScale);
-          SEISSOL_ARRAY_OFFSET_ASSERT(SpecificData, curvedFaceKind);
-          const auto specific = SEISSOL_OFFSET(LocalData, specific);
-          krnl.curvedFaceNormal = pointers(inner_keys::Wp::Id::LocalIntegrationData);
-          krnl.extraOffset_curvedFaceNormal =
-              specific + SEISSOL_ARRAY_OFFSET(SpecificData, curvedFaceNormal, face);
-          krnl.curvedFaceScale = pointers(inner_keys::Wp::Id::LocalIntegrationData);
-          krnl.extraOffset_curvedFaceScale =
-              specific + SEISSOL_ARRAY_OFFSET(SpecificData, curvedFaceScale, face);
-          krnl.curvedFaceKind = pointers(inner_keys::Wp::Id::LocalIntegrationData);
-          krnl.extraOffset_curvedFaceKind =
-              specific + SEISSOL_ARRAY_OFFSET(SpecificData, curvedFaceKind, face);
-        } else {
-          krnl.fluxConstant = pointers(inner_keys::Wp::Id::LocalIntegrationData);
-          krnl.extraOffset_fluxConstant = SEISSOL_ARRAY_OFFSET(LocalData, nApNm1, face);
-          krnl.fluxDissipation = pointers(inner_keys::Wp::Id::NeighborIntegrationData);
-          krnl.extraOffset_fluxDissipation = SEISSOL_ARRAY_OFFSET(NeighborData, nAmNm1, face);
-          krnl.fluxDissipationShear = pointers(inner_keys::Wp::Id::NeighborIntegrationData);
-          krnl.extraOffset_fluxDissipationShear =
-              SEISSOL_OFFSET(NeighborData, specific) +
-              SEISSOL_ARRAY_OFFSET(NonLinearNeighborData<Cfg>, nAmNm1Shear, face);
-        }
+      [&](auto& krnl, auto& entry, std::size_t face) {
+        kernels::bindOperandsBatched<Cfg>(
+            krnl,
+            entry,
+            target,
+            kernels::operand<tensor::faceTrace>(inner_keys::Wp::Id::FaceTrace),
+            kernels::operand<tensor::faceTraceNeighbor>(inner_keys::Wp::Id::FaceTraceNeighbor),
+            kernels::heldBy<LocalIntegrationData<Cfg>>(inner_keys::Wp::Id::LocalIntegrationData,
+                                                       face),
+            kernels::heldBy<NeighboringIntegrationData<Cfg>>(
+                inner_keys::Wp::Id::NeighborIntegrationData, face));
       });
 
   // the faces towards another medium, which are in batches of their own
-  coupledCorrector_.applyBatched(
-      table, runtime, timeStepWidth, kernels::operand<tensor::Q>(inner_keys::Wp::Id::FluxTarget));
+  coupledCorrector_.applyBatched(table, runtime, timeStepWidth, target);
 
-  // the flux the fault imposes on its faces, as the linear solvers lift it; the face relations of
-  // one face are different cells
-  dynamicRupture::kernel::gpu_nodalFlux<Cfg> drKrnl = deviceDrPrototype_;
-  for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-    // the side is the minor index here, cf. the NeighIntegrationRecorder
-    const auto keyOf = [&](std::size_t i) {
-      return ConditionalKey(
-          *KernelNames::NeighborFlux, *FaceKinds::DynamicRupture, face, face + Cell::NumFaces * i);
-    };
-    runtime.envMany(
-        *DrFaceRelations::PerFace,
-        [&](void* stream, size_t i) {
-          const auto faceRelation = face + Cell::NumFaces * i;
-          const ConditionalKey key = keyOf(i);
-          if (table.contains(key)) {
-            auto& entry = table[key];
-            const auto numElements = entry.get<real*>(inner_keys::Wp::Id::Dofs)->getSize();
-            drKrnl.numElements = numElements;
-            kernels::bindFaultFluxOperandsBatched<Cfg>(
-                drKrnl,
-                const_cast<const real**>(
-                    entry.get<real*>(inner_keys::Wp::Id::FluxSolver)->getDeviceDataPtr()));
-            drKrnl.QInterpolated = const_cast<const real**>(
-                entry.get<real*>(inner_keys::Wp::Id::Godunov)->getDeviceDataPtr());
-            drKrnl.Q = entry.get<real*>(inner_keys::Wp::Id::FluxTarget)->getDeviceDataPtr();
-
-            real* tmpMem = nullptr;
-            if constexpr (dynamicRupture::kernel::gpu_nodalFlux<Cfg>::TmpMaxMemRequiredInBytes >
-                          0) {
-              tmpMem = reinterpret_cast<real*>(device_.api().allocMemAsync(
-                  dynamicRupture::kernel::gpu_nodalFlux<Cfg>::TmpMaxMemRequiredInBytes *
-                      numElements,
-                  stream));
-              drKrnl.linearAllocator.initialize(tmpMem);
-            }
-            drKrnl.streamPtr = stream;
-            (drKrnl.*dynamicRupture::kernel::gpu_nodalFlux<Cfg>::ExecutePtrs[faceRelation])();
-            if (tmpMem != nullptr) {
-              device_.api().freeMemAsync(reinterpret_cast<void*>(tmpMem), stream);
-            }
-          }
-        },
-        [&](size_t i) { return table.contains(keyOf(i)); });
-  }
+  // the flux the fault imposes on its faces, as the linear solvers lift it
+  kernels::applyFaultFluxesBatched<Cfg>(deviceDrPrototype_, target, table, runtime);
 
   if constexpr (CurvedParameters<Cfg>) {
     // the inverse of the mass matrix weighed with the Jacobian determinant, to what all the faces
     // of a cell that may be curved lifted at once, as on the host
     if (table.contains(cellsKey)) {
-      auto& entry = table[cellsKey];
-      SEISSOL_OFFSET_ASSERT(LocalData, specific);
-      SEISSOL_OFFSET_ASSERT(NonLinearLocalData<Cfg>, curvedWeight);
       kernel::gpu_damageWeightAdjust<Cfg> weight = deviceWeightAdjustPrototype_;
-      weight.numElements = entry.template get<real*>(inner_keys::Wp::Id::Dofs)->getSize();
-      weight.curvedUpdate = const_cast<const real**>(
-          entry.template get<real*>(inner_keys::Wp::Id::FluxTarget)->getDeviceDataPtr());
-      weight.Q = entry.template get<real*>(inner_keys::Wp::Id::Dofs)->getDeviceDataPtr();
-      weight.curvedWeight = const_cast<const real**>(
-          entry.template get<real*>(inner_keys::Wp::Id::LocalIntegrationData)->getDeviceDataPtr());
-      weight.extraOffset_curvedWeight = SEISSOL_OFFSET(LocalData, specific) +
-                                        SEISSOL_OFFSET(NonLinearLocalData<Cfg>, curvedWeight);
-      auto tmpMem = runtime.memoryHandle<real>(
-          (kernel::gpu_damageWeightAdjust<Cfg>::TmpMaxMemRequiredInBytes * weight.numElements) /
-          sizeof(real));
-      weight.linearAllocator.initialize(tmpMem.get());
-      weight.streamPtr = runtime.stream();
-      weight.execute();
+      kernels::bindOperandsBatched<Cfg>(
+          weight,
+          table[cellsKey],
+          kernels::heldBy<LocalIntegrationData<Cfg>>(inner_keys::Wp::Id::LocalIntegrationData),
+          kernels::operand<tensor::curvedUpdate>(inner_keys::Wp::Id::FluxTarget),
+          kernels::operand<tensor::Q>(inner_keys::Wp::Id::Dofs));
+      kernels::runBatched<Cfg>(weight, runtime);
     }
   }
 #else

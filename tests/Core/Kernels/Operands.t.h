@@ -11,6 +11,7 @@
 #include "Core/Common/Real.h"
 #include "Core/Kernels/OperandOf.h"
 #include "Core/Kernels/Operands.h"
+#include "Core/Memory/Batch/BatchData.h"
 
 #include <array>
 #include <cstddef>
@@ -129,7 +130,6 @@ struct ReversedLayout {
   }
 };
 
-#ifdef ACL_DEVICE
 /// One of the device, which finds the star matrices through a table with a pointer for every cell,
 /// and the field by the number of the cell.
 struct BatchKernel {
@@ -144,16 +144,21 @@ struct BatchKernel {
   template <typename VisitorT>
   void visitOperands(VisitorT& visit) {
     visit(KernelOperand<FieldTensor, Access::Write>{},
-          yateto::BatchMember{field, fieldOffset, &fieldStride, nullptr});
+          yateto::BatchMember<double*>{
+              .data = field, .extraOffset = fieldOffset, .stride = &fieldStride, .slot = nullptr});
     visit(KernelOperand<IntervalTensor, Access::Value>{}, interval);
     for (unsigned dim = 0; dim < star.size(); ++dim) {
       visit(KernelOperand<StarTensor, Access::Read>{},
-            yateto::BatchMember{star[dim], starOffset[dim], nullptr, nullptr},
+            yateto::BatchMember<const double**>{.data = star[dim],
+                                                .extraOffset = starOffset[dim],
+                                                .stride = nullptr,
+                                                .slot = nullptr},
             dim);
     }
   }
 };
 
+#ifdef ACL_DEVICE
 /// One of the device that takes the traces of the four faces of a cell at once.
 struct BatchTracesKernel {
   std::array<const double**, Cell::NumFaces> trace{};
@@ -262,6 +267,38 @@ TEST_CASE("A record has an operand for the indices it asks for" * doctest::test_
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
     CHECK(krnl.flux[face][0] == record.flux[face][0]);
     CHECK(krnl.flux[face][1] == record.flux[face][1]);
+  }
+}
+
+TEST_CASE("A kernel takes what a batch has through its table, or by the number of the cell" *
+          doctest::test_suite("kernel")) {
+  using namespace operandstest;
+  constexpr std::size_t Distance = 14;
+  constexpr std::size_t Cells = 5;
+  std::vector<double> cells(Cells * Distance);
+  std::array<double*, Cells> pointers{};
+  for (std::size_t cell = 0; cell < Cells; ++cell) {
+    pointers[cell] = &cells[cell * Distance];
+  }
+  const recording::BatchData<double> data{.table = pointers.data(),
+                                          .array = cells.data(),
+                                          .distance = Distance,
+                                          .first = cells.data(),
+                                          .size = pointers.size()};
+
+  // the star matrices lie one after the other in what a cell has, and the field behind them
+  BatchKernel krnl{};
+  kernels::bindOperands<Handmade>(
+      krnl,
+      kernels::operand<Star>(data),
+      kernels::operand<Field>(kernels::BatchPlace<double>{.data = data, .offset = 9}),
+      kernels::operand<Interval>(0.25));
+  for (const auto* star : krnl.star) {
+    CHECK(star == const_cast<const double**>(pointers.data()));
+  }
+  CHECK(krnl.starOffset == std::array{0, 2, 6});
+  for (std::size_t cell = 0; cell < pointers.size(); ++cell) {
+    CHECK(krnl.field + cell * krnl.fieldStride + krnl.fieldOffset == pointers[cell] + 9);
   }
 }
 

@@ -39,6 +39,10 @@ struct STPLocalData {
   [[nodiscard]] const auto& at(OperandOf<Cfg, tensor::ET> /*operand*/) const {
     return sourceMatrix;
   }
+  // the stiff source rows, for the kernels of the device, which scale them by the timestep
+  [[nodiscard]] const Real<Cfg>* at(OperandOf<Cfg, tensor::Gt> /*operand*/, std::size_t row) const {
+    return &G[row];
+  }
 };
 
 } // namespace seissol::kernels::solver::stp

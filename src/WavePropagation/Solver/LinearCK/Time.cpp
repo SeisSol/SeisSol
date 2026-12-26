@@ -208,7 +208,6 @@ void Spacetime<Cfg>::computeBatchedFaceDerivatives(
       deviceFaceDerivativesKrnlPrototype_,
       *KernelNames::FaceTrace,
       *ComputationKind::WithDerivatives,
-      inner_keys::Wp::Id::FaceBuffer,
       dataTable,
       runtime,
       [](auto& krnl, auto& entry, std::size_t /*face*/) {

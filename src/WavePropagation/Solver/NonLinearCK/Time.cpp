@@ -9,9 +9,9 @@
 
 #include "Alignment.h"
 #include "Config.h"
-#include "Core/Common/Constants.h"
 #include "Core/Common/Marker.h"
 #include "Core/Common/Real.h"
+#include "Core/Kernels/Operands.h"
 #include "Core/Memory/Batch/ConditionalTable.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Typedefs.h"
@@ -20,7 +20,6 @@
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/pool.h"
 #include "GeneratedCode/tensor.h"
-#include "WavePropagation/Solver/FaceTraces.h"
 #include "WavePropagation/Solver/Interface.h"
 #include "WavePropagation/Solver/NonLinearCK/Data.h"
 #include "WavePropagation/Solver/NonLinearCK/Solver.h"
@@ -38,7 +37,10 @@
 #include <yateto/InitTools.h>
 
 #ifdef ACL_DEVICE
-#include "Core/Common/Offset.h"
+#include "Core/Memory/Batch/ConditionalKey.h"
+#include "Core/Memory/Batch/EncodedConstants.h"
+#include "WavePropagation/Solver/CellData.h"
+#include "WavePropagation/Solver/FaceTraces.h"
 #endif
 
 namespace seissol::kernels::solver::nonlinearck {
@@ -60,6 +62,51 @@ template <typename Cfg>
 constexpr std::size_t stepNodes() {
   return tensor::evaluate<Cfg>::index(0, 1);
 }
+
+/// What the kernels of a step take that is the same for all cells. Where they sample is a question
+/// about the step rather than about a cell, so the rule comes with the step (CompoundStep): the
+/// nodes, their weights, and the coefficients that evaluate the expansions at each of them. How far
+/// the internal variables have traveled by each node follows from where the nodes are, which the
+/// kernel knows; how wide the step those nodes span is, it does not.
+template <typename Cfg>
+struct StepScalars {
+  const StepCoefficients<Cfg>& coeffs;
+  double timeStepWidth;
+
+  template <template <typename> class TensorT>
+  using Is = kernels::OperandOf<Cfg, TensorT>;
+
+  [[nodiscard]] auto at(Is<tensor::invariantFloor> /*operand*/) const {
+    return invariantFloor<Real<Cfg>>();
+  }
+  [[nodiscard]] auto at(Is<tensor::power> /*operand*/, std::size_t order) const {
+    return coeffs.integral.state[order];
+  }
+  [[nodiscard]] auto
+      at(Is<tensor::evaluate> /*operand*/, std::size_t node, std::size_t order) const {
+    return coeffs.quadrature.coefficients[node].state[order];
+  }
+  [[nodiscard]] auto at(Is<tensor::weight> /*operand*/, std::size_t node) const {
+    return coeffs.quadrature.weights[node];
+  }
+  [[nodiscard]] auto at(Is<tensor::stepWidth> /*operand*/) const { return timeStepWidth; }
+};
+
+/// Where the two expansions of a cell are in what it keeps of a step (its derivatives): the one of
+/// the state, and behind it the one of what the cell carries beyond its state. Both are what a
+/// neighbour on a coarser cluster reads, through the traces of computeFaceDerivatives.
+template <typename Cfg>
+struct ExpansionLayout {
+  static constexpr std::size_t offsetOf(kernels::OperandOf<Cfg, tensor::dQ> /*operand*/,
+                                        std::size_t order) {
+    return yateto::computeFamilySize<tensor::dQ<Cfg>>(1, order);
+  }
+  static constexpr std::size_t offsetOf(kernels::OperandOf<Cfg, tensor::transportDer> /*operand*/,
+                                        std::size_t coefficient) {
+    return yateto::computeFamilySize<tensor::dQ<Cfg>>() +
+           yateto::computeFamilySize<tensor::transportDer<Cfg>>(1, coefficient);
+  }
+};
 
 } // namespace
 
@@ -95,8 +142,7 @@ void Spacetime<Cfg>::computeAder(const StepCoefficients<Cfg>& coeffs,
   assert(reinterpret_cast<uintptr_t>(timeIntegrated) % Vectorsize == 0);
   assert(timeDerivatives == nullptr ||
          reinterpret_cast<uintptr_t>(timeDerivatives) % Vectorsize == 0);
-  const auto& quadrature = coeffs.quadrature;
-  assert(quadrature.nodes.size() == stepNodes<Cfg>());
+  assert(coeffs.quadrature.nodes.size() == stepNodes<Cfg>());
 
   alignas(PagesizeStack) real temporaryBuffer[Solver<Cfg>::DerivativesSize];
   auto* derivativesBuffer = (timeDerivatives != nullptr) ? timeDerivatives : temporaryBuffer;
@@ -104,102 +150,44 @@ void Spacetime<Cfg>::computeAder(const StepCoefficients<Cfg>& coeffs,
   // The recursion reads the state where the cell keeps it, so the slot the expansion reserves for
   // its zeroth coefficient stays empty here. Whoever reads the expansion back reaches that slot
   // like any other -- so the state goes there, as the linear solver puts it there.
+  real* dofs = data.template get<LTS::Dofs>();
   if (timeDerivatives != nullptr) {
-    std::copy_n(data.template get<LTS::Dofs>(), tensor::dQ<Cfg>::size(0), derivativesBuffer);
+    std::copy_n(dofs, tensor::dQ<Cfg>::size(0), derivativesBuffer);
   }
 
-  const auto& localIntegration = data.template get<LTS::LocalIntegration>();
-  const auto& local = localIntegration.specific;
+  const StepScalars<Cfg> scalars{coeffs, timeStepWidth};
+  // Runs a kernel of the predictor, which takes of all this what it asks for.
+  const auto run = [&](auto krnl) {
+    kernels::bindOperands<Cfg>(
+        krnl,
+        kernels::heldBy(data.template get<LTS::LocalIntegration>()),
+        kernels::heldBy(scalars),
+        kernels::operand<tensor::Q>(dofs),
+        kernels::operand<tensor::I>(timeIntegrated),
+        kernels::operand<tensor::transport>(tmp.transport),
+        kernels::operand<tensor::sourceI>(tmp.sourceIntegral),
+        // the state is the coefficient of the order zero
+        kernels::operand<tensor::dQ>([&](std::size_t order) {
+          return order == 0
+                     ? dofs
+                     : derivativesBuffer + yateto::computeFamilySize<tensor::dQ<Cfg>>(1, order);
+        }),
+        kernels::laidOutAs<ExpansionLayout<Cfg>>(derivativesBuffer));
+    krnl.execute();
+  };
 
-  // What the recursion transports by, at the cell mean of this step. The geometry it is built from
-  // is what the cell keeps.
-  // (Where the material varies inside the cell, the recursion applies the tangent at the points
-  // itself, and the operator is the one of the geometry and the density alone.)
-  kernel::damageTransport<Cfg> assemble = transportPrototype_;
-  if constexpr (requires { assemble.Q; }) {
-    assemble.Q = data.template get<LTS::Dofs>();
-    assemble.epsInit = local.epsInit;
-    assemble.invariantFloor = invariantFloor<real>();
-  }
-  assemble.materialParameters = local.parameters;
-  for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::star<Cfg>>(); ++i) {
-    assemble.star(i) = localIntegration.starMatrices[i];
-    assemble.transport(i) = tmp.transport[i];
-  }
-  assemble.execute();
-
+  // What the recursion transports by, at the cell mean of this step, from the geometry the cell
+  // keeps. (Where the material varies inside the cell, the recursion applies the tangent at the
+  // points itself, and the operator is the one of the geometry and the density alone.)
+  run(transportPrototype_);
   // The expansion of the state, and with it the columns of the transported tensor that the state
-  // couples through.
-  kernel::derivative<Cfg> derivative = derivativePrototype_;
-  if constexpr (requires { derivative.transport; }) {
-    for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::transport<Cfg>>(); ++i) {
-      derivative.transport(i) = tmp.transport[i];
-    }
-  }
-  // where the cell may be curved, the operator is applied at the points, with the metric there
-  // and the density of the cell (CurvedParameters)
-  if constexpr (requires { derivative.curvedGradients; }) {
-    for (std::size_t i = 0; i < Cell::Dim; ++i) {
-      derivative.curvedGradients(i) = local.curvedGradients[i];
-    }
-    derivative.materialParameters = local.parameters;
-  }
-  // where the material varies inside the cell, the tangent at each point (NodalParameters)
-  if constexpr (requires { derivative.materialParametersNodal; }) {
-    derivative.materialParametersNodal = local.parametersNodal;
-    derivative.epsInitNodal = local.epsInitNodal;
-    derivative.invariantFloor = invariantFloor<real>();
-  }
-  derivative.dQ(0) = const_cast<real*>(data.template get<LTS::Dofs>());
-  for (std::size_t i = 1; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
-    derivative.dQ(i) = derivativesBuffer + yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
-  }
-  derivative.I = timeIntegrated;
-  for (std::size_t der = 0; der < Cfg::ConvergenceOrder; ++der) {
-    derivative.power(der) = coeffs.integral.state[der];
-  }
-  derivative.execute();
-
-  // Everything nonlinear, in one kernel. Where it samples is a question about the step rather
-  // than about this cell, so the rule comes with the step (CompoundStep): the nodes, their
-  // weights, and the coefficients that evaluate the expansions at each of them.
-  kernel::damageStep<Cfg> step = stepPrototype_;
-  step.dQ(0) = data.template get<LTS::Dofs>();
-  for (std::size_t i = 1; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
-    step.dQ(i) = derivativesBuffer + yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
-  }
-  for (std::size_t q = 0; q < quadrature.nodes.size(); ++q) {
-    for (std::size_t i = 0; i < Cfg::ConvergenceOrder; ++i) {
-      step.evaluate(q, i) = quadrature.coefficients[q].state[i];
-    }
-    step.weight(q) = quadrature.weights[q];
-  }
-  // How far the internal variables have traveled by each node follows from where the nodes are,
-  // which the kernel knows; how wide the step those nodes span is, it does not.
-  step.stepWidth = timeStepWidth;
-
-  step.I = timeIntegrated;
-  step.sourceI = tmp.sourceIntegral;
-  if constexpr (requires { step.epsInit; }) {
-    step.epsInit = local.epsInit;
-  }
-  // where the material varies inside the cell, the response reads it per point (NodalParameters)
-  if constexpr (requires { step.materialParametersNodal; }) {
-    step.materialParametersNodal = local.parametersNodal;
-    step.epsInitNodal = local.epsInitNodal;
-  }
-
-  // The expansion of what the cell carries beyond its state sits behind the expansion of the
-  // state, in the same buffer: both are what a neighbour on a coarser cluster reads (through the
-  // traces of computeFaceDerivatives), and both are written here.
-  for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::transportDer<Cfg>>(); ++i) {
-    step.transportDer(i) = derivativesBuffer + yateto::computeFamilySize<tensor::dQ<Cfg>>() +
-                           yateto::computeFamilySize<tensor::transportDer<Cfg>>(1, i);
-  }
-
-  step.materialParameters = local.parameters;
-  step.invariantFloor = invariantFloor<real>();
-  step.execute();
+  // couples through. Where the cell may be curved, the operator is applied at the points, with the
+  // metric there and the density of the cell (CurvedParameters); where the material varies inside
+  // the cell, with the tangent at each point (NodalParameters).
+  run(derivativePrototype_);
+  // Everything nonlinear, in one kernel, with the rule the step samples with. It writes the
+  // expansion of what the cell carries beyond its state, too.
+  run(stepPrototype_);
 }
 
 template <typename Cfg>
@@ -218,147 +206,28 @@ void Spacetime<Cfg>::computeBatchedAder(
   if (!dataTable.contains(key)) {
     return;
   }
+  assert(coeffs.quadrature.nodes.size() == stepNodes<Cfg>());
   auto& entry = dataTable[key];
-  const auto pointers = [&](auto id) { return entry.get<real*>(id)->getDeviceDataPtr(); };
-  const auto constPointers = [&](auto id) { return const_cast<const real**>(pointers(id)); };
-
-  const auto numElements = entry.get<real*>(inner_keys::Wp::Id::Dofs)->getSize();
-  const auto** localIntegrationPtrs = constPointers(inner_keys::Wp::Id::LocalIntegrationData);
-  auto** transportPtrs = pointers(inner_keys::Wp::Id::Transport);
-  auto** derivativesPtrs = pointers(inner_keys::Wp::Id::Derivatives);
-
-  // The per-cell inputs of the step sit in the part of the local integration data of a cell the
-  // solver keeps for itself: the same pointer, an offset further in.
-  constexpr auto SpecificOffset = offsetof(LocalIntegrationData<Cfg>, specific);
-  constexpr auto EpsInitOffset = SpecificOffset + offsetof(NonLinearLocalData<Cfg>, epsInit);
-  constexpr auto ParametersOffset = SpecificOffset + offsetof(NonLinearLocalData<Cfg>, parameters);
-  static_assert(EpsInitOffset % sizeof(real) == 0 && ParametersOffset % sizeof(real) == 0,
-                "The per-cell inputs of the step are not aligned to the real size.");
-  SEISSOL_ARRAY_OFFSET_ASSERT(LocalIntegrationData<Cfg>, starMatrices);
-
-  kernel::gpu_damageTransport<Cfg> assemble = deviceTransportPrototype_;
-  kernel::gpu_derivative<Cfg> derivative = deviceDerivativePrototype_;
-  kernel::gpu_damageStep<Cfg> step = deviceStepPrototype_;
-  assemble.numElements = numElements;
-  derivative.numElements = numElements;
-  step.numElements = numElements;
-
-  const auto maxTmpMem = yateto::getMaxTmpMemRequired(assemble, derivative, step);
-  auto tmpMem = runtime.memoryHandle<real>((maxTmpMem * numElements) / sizeof(real));
-
-  // What the recursion transports by, at the cell mean of this step, from the geometry the cell
-  // keeps.
-  // (where the material varies inside the cell, of the geometry and the density alone, as on the
-  // host)
-  if constexpr (requires { assemble.Q; }) {
-    assemble.Q = constPointers(inner_keys::Wp::Id::Dofs);
-    assemble.epsInit = localIntegrationPtrs;
-    assemble.extraOffset_epsInit = EpsInitOffset / sizeof(real);
-    assemble.invariantFloor = invariantFloor<real>();
-  }
-  assemble.materialParameters = localIntegrationPtrs;
-  assemble.extraOffset_materialParameters = ParametersOffset / sizeof(real);
-  for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::star<Cfg>>(); ++i) {
-    assemble.star(i) = localIntegrationPtrs;
-    assemble.extraOffset_star(i) = SEISSOL_ARRAY_OFFSET(LocalIntegrationData<Cfg>, starMatrices, i);
-    assemble.transport(i) = transportPtrs;
-    assemble.extraOffset_transport(i) = yateto::computeFamilySize<tensor::transport<Cfg>>(1, i);
-  }
-  assemble.linearAllocator.initialize(tmpMem.get());
-  assemble.streamPtr = runtime.stream();
-  assemble.execute();
-
-  // The expansion of the state, the zeroth coefficient of which the kernel takes from the state
-  // into the expansion, as the linear solver does on the device.
-  derivative.I = pointers(inner_keys::Wp::Id::Idofs);
-  derivative.Q = constPointers(inner_keys::Wp::Id::Dofs);
-  if constexpr (requires { derivative.transport; }) {
-    for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::transport<Cfg>>(); ++i) {
-      derivative.transport(i) = const_cast<const real**>(transportPtrs);
-      derivative.extraOffset_transport(i) = yateto::computeFamilySize<tensor::transport<Cfg>>(1, i);
-    }
-  }
-  // where the cell may be curved, the operator is applied at the points, with the metric there
-  // and the density of the cell, as on the host
-  if constexpr (requires { derivative.curvedGradients; }) {
-    SEISSOL_ARRAY_OFFSET_ASSERT(NonLinearLocalData<Cfg>, curvedGradients);
-    for (std::size_t i = 0; i < Cell::Dim; ++i) {
-      derivative.curvedGradients(i) = localIntegrationPtrs;
-      derivative.extraOffset_curvedGradients(i) =
-          SpecificOffset / sizeof(real) +
-          SEISSOL_ARRAY_OFFSET(NonLinearLocalData<Cfg>, curvedGradients, i);
-    }
-    derivative.materialParameters = localIntegrationPtrs;
-    derivative.extraOffset_materialParameters = ParametersOffset / sizeof(real);
-  }
-  for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
-    derivative.dQ(i) = derivativesPtrs;
-    derivative.extraOffset_dQ(i) = yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
-  }
-  for (std::size_t der = 0; der < Cfg::ConvergenceOrder; ++der) {
-    derivative.power(der) = coeffs.integral.state[der];
-  }
-  // where the material varies inside the cell, the tangent at each point, as on the host
-  if constexpr (requires { derivative.materialParametersNodal; }) {
-    constexpr auto NodalOffset =
-        SpecificOffset + offsetof(NonLinearLocalData<Cfg>, parametersNodal);
-    constexpr auto EpsInitNodalOffset =
-        SpecificOffset + offsetof(NonLinearLocalData<Cfg>, epsInitNodal);
-    derivative.materialParametersNodal = localIntegrationPtrs;
-    derivative.extraOffset_materialParametersNodal = NodalOffset / sizeof(real);
-    derivative.epsInitNodal = localIntegrationPtrs;
-    derivative.extraOffset_epsInitNodal = EpsInitNodalOffset / sizeof(real);
-    derivative.invariantFloor = invariantFloor<real>();
-  }
-  derivative.linearAllocator.initialize(tmpMem.get());
-  derivative.streamPtr = runtime.stream();
-  derivative.execute();
-
-  // Everything nonlinear, with the rule the step samples with (CompoundStep), as on the host.
-  const auto& quadrature = coeffs.quadrature;
-  assert(quadrature.nodes.size() == stepNodes<Cfg>());
-  for (std::size_t q = 0; q < quadrature.nodes.size(); ++q) {
-    for (std::size_t i = 0; i < Cfg::ConvergenceOrder; ++i) {
-      step.evaluate(q, i) = quadrature.coefficients[q].state[i];
-    }
-    step.weight(q) = quadrature.weights[q];
-  }
-  step.stepWidth = timeStepWidth;
-  for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
-    step.dQ(i) = const_cast<const real**>(derivativesPtrs);
-    step.extraOffset_dQ(i) = yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
-  }
-  // the expansion of what the cell carries beyond its state, behind the one of the state in the
-  // same buffer, as on the host
-  for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::transportDer<Cfg>>(); ++i) {
-    step.transportDer(i) = derivativesPtrs;
-    step.extraOffset_transportDer(i) = yateto::computeFamilySize<tensor::dQ<Cfg>>() +
-                                       yateto::computeFamilySize<tensor::transportDer<Cfg>>(1, i);
-  }
-  step.I = pointers(inner_keys::Wp::Id::Idofs);
-  step.sourceI = pointers(inner_keys::Wp::Id::SourceIntegral);
-  if constexpr (requires { step.epsInit; }) {
-    step.epsInit = localIntegrationPtrs;
-    step.extraOffset_epsInit = EpsInitOffset / sizeof(real);
-  }
-  if constexpr (requires { step.materialParametersNodal; }) {
-    constexpr auto NodalOffset =
-        SpecificOffset + offsetof(NonLinearLocalData<Cfg>, parametersNodal);
-    constexpr auto EpsInitNodalOffset =
-        SpecificOffset + offsetof(NonLinearLocalData<Cfg>, epsInitNodal);
-    static_assert(NodalOffset % sizeof(real) == 0 && EpsInitNodalOffset % sizeof(real) == 0,
-                  "The material per point has to sit on a multiple of a real in the local data.");
-    step.materialParametersNodal = localIntegrationPtrs;
-    step.extraOffset_materialParametersNodal = NodalOffset / sizeof(real);
-    step.epsInitNodal = localIntegrationPtrs;
-    step.extraOffset_epsInitNodal = EpsInitNodalOffset / sizeof(real);
-  }
-  step.materialParameters = localIntegrationPtrs;
-  step.extraOffset_materialParameters = ParametersOffset / sizeof(real);
-  step.invariantFloor = invariantFloor<real>();
-  step.linearAllocator.initialize(tmpMem.get());
-  step.streamPtr = runtime.stream();
-  step.execute();
+  const StepScalars<Cfg> scalars{coeffs, timeStepWidth};
+  // The kernels and their operands are those of the host; but the zeroth coefficient of the
+  // expansion of the state is where the others are, and the recursion puts the state there, as the
+  // one of the linear solver does on the device.
+  const auto run = [&](auto krnl) {
+    kernels::bindOperandsBatched<Cfg>(
+        krnl,
+        entry,
+        kernels::heldBy<LocalIntegrationData<Cfg>>(inner_keys::Wp::Id::LocalIntegrationData),
+        kernels::heldBy(scalars),
+        kernels::operand<tensor::Q>(inner_keys::Wp::Id::Dofs),
+        kernels::operand<tensor::I>(inner_keys::Wp::Id::Idofs),
+        kernels::operand<tensor::transport>(inner_keys::Wp::Id::Transport),
+        kernels::operand<tensor::sourceI>(inner_keys::Wp::Id::SourceIntegral),
+        kernels::laidOutAs<ExpansionLayout<Cfg>>(inner_keys::Wp::Id::Derivatives));
+    kernels::runBatched<Cfg>(krnl, runtime);
+  };
+  run(deviceTransportPrototype_);
+  run(deviceDerivativePrototype_);
+  run(deviceStepPrototype_);
 #else
   logError() << "No GPU implementation provided";
 #endif
@@ -369,14 +238,9 @@ void Spacetime<Cfg>::computeFaceDerivatives(const real* timeDerivativesOrSTP,
                                             std::size_t face,
                                             real* faceDerivatives) {
   kernel::faceDerivatives<Cfg> krnl = faceDerivativesPrototype_;
-  for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
-    krnl.dQ(i) = timeDerivativesOrSTP + yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
-  }
-  for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::transportDer<Cfg>>(); ++i) {
-    krnl.transportDer(i) = timeDerivativesOrSTP + yateto::computeFamilySize<tensor::dQ<Cfg>>() +
-                           yateto::computeFamilySize<tensor::transportDer<Cfg>>(1, i);
-  }
-  kernels::bindFaceDerivatives<Cfg>(krnl, faceDerivatives);
+  kernels::bindOperands<Cfg>(krnl,
+                             kernels::laidOutAs<ExpansionLayout<Cfg>>(timeDerivativesOrSTP),
+                             kernels::operand<tensor::faceDerivatives>(faceDerivatives));
   krnl.execute(face);
 }
 
@@ -391,25 +255,14 @@ void Spacetime<Cfg>::computeBatchedFaceDerivatives(
       deviceFaceDerivativesPrototype_,
       *KernelNames::FaceTrace,
       *ComputationKind::WithDerivatives,
-      inner_keys::Wp::Id::FaceBuffer,
       dataTable,
       runtime,
       [](auto& krnl, auto& entry, std::size_t /*face*/) {
-        auto** derivatives = const_cast<const real**>(
-            entry.template get<real*>(inner_keys::Wp::Id::Derivatives)->getDeviceDataPtr());
-        for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
-          krnl.dQ(i) = derivatives;
-          krnl.extraOffset_dQ(i) = yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
-        }
-        // the expansion of what the cell carries beyond its state, behind the one of the state
-        for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::transportDer<Cfg>>(); ++i) {
-          krnl.transportDer(i) = derivatives;
-          krnl.extraOffset_transportDer(i) =
-              yateto::computeFamilySize<tensor::dQ<Cfg>>() +
-              yateto::computeFamilySize<tensor::transportDer<Cfg>>(1, i);
-        }
-        kernels::bindFaceDerivativesBatched<Cfg>(
-            krnl, entry.template get<real*>(inner_keys::Wp::Id::FaceBuffer)->getDeviceDataPtr());
+        kernels::bindOperandsBatched<Cfg>(
+            krnl,
+            entry,
+            kernels::laidOutAs<ExpansionLayout<Cfg>>(inner_keys::Wp::Id::Derivatives),
+            kernels::operand<tensor::faceDerivatives>(inner_keys::Wp::Id::FaceBuffer));
       });
 #else
   logError() << "No GPU implementation provided";
@@ -454,24 +307,22 @@ void Time<Cfg>::evaluate(const TimeCoefficients<Cfg>& coeffs,
 
   // The columns the transported tensor shares with the state: the Taylor sum the linear solver
   // evaluates, over its own expansion and its own basis.
+  const auto expansion = kernels::laidOutAs<ExpansionLayout<Cfg>>(timeDerivatives);
   kernel::derivativeTaylorExpansion<Cfg> krnl;
-  krnl.I = timeEvaluated;
-  for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
-    krnl.dQ(i) = timeDerivatives + yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
-    krnl.power(i) = coeffs.state[i];
-  }
+  kernels::bindOperands<Cfg>(krnl,
+                             kernels::operand<tensor::I>(timeEvaluated),
+                             expansion,
+                             kernels::operand<tensor::power>(coeffs.state));
   krnl.execute();
 
   // And the columns that are not: out of the expansion projected for them, with the coefficients
   // of the basis it was projected into. Reconstructing them rather than rebuilding the stress is
   // the point -- the stress of a cell is a question about that cell's material.
   kernel::carriedTaylorExpansion<Cfg> carried;
-  carried.I = timeEvaluated;
-  for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::transportDer<Cfg>>(); ++i) {
-    carried.transportDer(i) = timeDerivatives + yateto::computeFamilySize<tensor::dQ<Cfg>>() +
-                              yateto::computeFamilySize<tensor::transportDer<Cfg>>(1, i);
-    carried.extraPower(i) = coeffs.extra[i];
-  }
+  kernels::bindOperands<Cfg>(carried,
+                             kernels::operand<tensor::I>(timeEvaluated),
+                             expansion,
+                             kernels::operand<tensor::extraPower>(coeffs.extra));
   carried.execute();
 }
 
@@ -480,12 +331,11 @@ void Time<Cfg>::evaluateTrace(const TimeCoefficients<Cfg>& coeffs,
                               const real* faceDerivatives,
                               real* faceTrace) {
   kernel::faceDerivativesAtTime<Cfg> krnl;
-  krnl.faceTraceNeighbor = faceTrace;
-  kernels::bindFaceDerivatives<Cfg>(krnl, faceDerivatives);
-  for (std::size_t i = 0; i < Cfg::ConvergenceOrder; ++i) {
-    krnl.power(i) = coeffs.state[i];
-    krnl.extraPower(i) = coeffs.extra[i];
-  }
+  kernels::bindOperands<Cfg>(krnl,
+                             kernels::operand<tensor::faceTraceNeighbor>(faceTrace),
+                             kernels::operand<tensor::faceDerivatives>(faceDerivatives),
+                             kernels::operand<tensor::power>(coeffs.state),
+                             kernels::operand<tensor::extraPower>(coeffs.extra));
   krnl.execute();
 }
 
@@ -501,12 +351,11 @@ void Time<Cfg>::evaluateTraceBatched(
 
   kernel::gpu_faceDerivativesAtTime<Cfg> krnl;
   krnl.numElements = numElements;
-  krnl.faceTraceNeighbor = faceTraces;
-  kernels::bindFaceDerivativesBatched<Cfg>(krnl, faceDerivatives);
-  for (std::size_t i = 0; i < Cfg::ConvergenceOrder; ++i) {
-    krnl.power(i) = coeffs.state[i];
-    krnl.extraPower(i) = coeffs.extra[i];
-  }
+  kernels::bindOperands<Cfg>(krnl,
+                             kernels::operand<tensor::faceTraceNeighbor>(faceTraces),
+                             kernels::operand<tensor::faceDerivatives>(faceDerivatives),
+                             kernels::operand<tensor::power>(coeffs.state),
+                             kernels::operand<tensor::extraPower>(coeffs.extra));
   krnl.streamPtr = runtime.stream();
   krnl.execute();
 #else
@@ -528,25 +377,20 @@ void Time<Cfg>::stateToTransport(const real* dofs,
 
   kernel::stateToTransport<Cfg> krnl;
   krnl.bindGlobals(seissol::Pool<Cfg>::host());
-  krnl.Q = dofs;
-  krnl.I = transported;
-  if constexpr (requires { krnl.epsInit; }) {
-    krnl.epsInit = local.epsInit;
-  }
-  if constexpr (requires { krnl.materialParametersNodal; }) {
-    krnl.materialParametersNodal = local.parametersNodal;
-    krnl.epsInitNodal = local.epsInitNodal;
-  }
-  krnl.materialParameters = local.parameters;
-  krnl.invariantFloor = invariantFloor<real>();
+  kernels::bindOperands<Cfg>(krnl,
+                             kernels::heldBy(local),
+                             kernels::operand<tensor::Q>(dofs),
+                             kernels::operand<tensor::I>(transported),
+                             kernels::operand<tensor::invariantFloor>(invariantFloor<real>()));
   krnl.execute();
 }
 
 template <typename Cfg>
 void Solver<Cfg>::accumulateFaceTrace(Real<Cfg>* buffer, const Real<Cfg>* trace) {
   kernel::accumulateFaceTrace<Cfg> krnl;
-  krnl.faceTraceAccumulated = buffer;
-  krnl.faceTrace = trace;
+  kernels::bindOperands<Cfg>(krnl,
+                             kernels::operand<tensor::faceTraceAccumulated>(buffer),
+                             kernels::operand<tensor::faceTrace>(trace));
   krnl.execute();
 }
 
@@ -559,8 +403,9 @@ void Solver<Cfg>::accumulateFaceTracesBatched(SEISSOL_GPU_PARAM Real<Cfg>** buff
   static_assert(kernel::gpu_accumulateFaceTrace<Cfg>::TmpMaxMemRequiredInBytes == 0);
   kernel::gpu_accumulateFaceTrace<Cfg> krnl;
   krnl.numElements = count;
-  krnl.faceTraceAccumulated = buffers;
-  krnl.faceTrace = traces;
+  kernels::bindOperands<Cfg>(krnl,
+                             kernels::operand<tensor::faceTraceAccumulated>(buffers),
+                             kernels::operand<tensor::faceTrace>(traces));
   krnl.streamPtr = stream;
   krnl.execute();
 #else

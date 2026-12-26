@@ -12,7 +12,7 @@
 #include "Config.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Marker.h"
-#include "Core/Kernels/Common.h"
+#include "Core/Kernels/Operands.h"
 #include "Core/Memory/Batch/ConditionalTable.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/Monitoring/Metric.h"
@@ -22,9 +22,9 @@
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Solver/SolverSelector.h"
-#include "WavePropagation/Solver/StarOperands.h"
 
 #include <cassert>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <iterator>
@@ -35,17 +35,11 @@
 #ifdef ACL_DEVICE
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
-#include "WavePropagation/Solver/FaceTraces.h"
-
-#include <Device/device.h>
-#include <cstddef>
 #endif
 
 #ifndef ACL_DEVICE
 #include <utils/logger.h>
 #endif
-
-GENERATE_HAS_MEMBER(faceTraceNeighbor)
 
 namespace seissol::kernels {
 
@@ -92,18 +86,18 @@ void DynamicRupture<Cfg>::spaceTimeInterpolation(
   alignas(PagesizeStack) real traceMinus[tensor::faceTraceNeighbor<Cfg>::size()];
 
   dynamicRupture::kernel::evaluateAndRotateTraceAtInterpolationPoints<Cfg> krnl = krnlPrototype_;
-  kernels::bindFaultRotation<Cfg>(krnl, godunovData->dataTinvT);
+  const auto toPoints = [&](std::size_t side, const real* trace, real* qInterpolated) {
+    kernels::bindOperands<Cfg>(krnl,
+                               kernels::heldBy(*godunovData),
+                               kernels::operand<tensor::faceTraceNeighbor>(trace),
+                               kernels::operand<tensor::QInterpolated>(qInterpolated));
+    krnl.execute(side);
+  };
   for (std::size_t timeInterval = 0; timeInterval < dr::misc::TimeSteps<Cfg>; ++timeInterval) {
     timeKernel_.evaluateTrace(coeffs[timeInterval], timeDerivativePlus, tracePlus);
     timeKernel_.evaluateTrace(coeffs[timeInterval], timeDerivativeMinus, traceMinus);
-
-    krnl.QInterpolated = &qInterpolatedPlus[timeInterval][0];
-    krnl.faceTraceNeighbor = tracePlus;
-    krnl.execute(0);
-
-    krnl.QInterpolated = &qInterpolatedMinus[timeInterval][0];
-    krnl.faceTraceNeighbor = traceMinus;
-    krnl.execute(1);
+    toPoints(0, tracePlus, qInterpolatedPlus[timeInterval]);
+    toPoints(1, traceMinus, qInterpolatedMinus[timeInterval]);
   }
 }
 
@@ -125,52 +119,33 @@ void DynamicRupture<Cfg>::batchedSpaceTimeInterpolation(
   runtime.envMany(
       dr::misc::NumFaceRelations,
       [&](void* stream, std::size_t side) {
-        const ConditionalKey key = keyOf(side);
-        auto& entry = table[key];
-        const auto numElements = entry.get<real*>(inner_keys::Dr::Id::QInterpolated)->getSize();
-
+        // the coefficients that evaluate a derivative at a point in time, those of the first point
+        // first
+        const auto coefficientsOf = [&](std::size_t index) -> const auto& {
+          return coeffs[index / Cfg::ConvergenceOrder];
+        };
         auto krnl = gpuCombinedKrnlPrototype_;
-        auto* tmpMem =
-            reinterpret_cast<real*>(device::DeviceInstance::instance().api().allocMemAsync(
-                krnl.TmpMaxMemRequiredInBytes * numElements, stream));
-        krnl.linearAllocator.initialize(tmpMem);
-        krnl.streamPtr = stream;
-        krnl.numElements = numElements;
-
-        std::size_t offsetQDR = 0;
-        for (std::size_t s = 0; s < dr::misc::TimeSteps<Cfg>; ++s) {
-          krnl.QDR(s) = entry.get<real*>(inner_keys::Dr::Id::QInterpolated)->getDeviceDataPtr();
-          krnl.extraOffset_QDR(s) = offsetQDR;
-          offsetQDR += tensor::QDR<Cfg>::size(s);
-        }
-
-        kernels::bindFaceDerivativesBatched<Cfg>(
+        kernels::bindOperandsBatched<Cfg>(
             krnl,
-            const_cast<const real**>(
-                entry.get<real*>(inner_keys::Dr::Id::FaceDerivatives)->getDeviceDataPtr()));
-
-        for (std::size_t s = 0; s < dr::misc::TimeSteps<Cfg>; ++s) {
-          for (std::size_t p = 0; p < Cfg::ConvergenceOrder; ++p) {
-            krnl.coeffDR(s * Cfg::ConvergenceOrder + p) = coeffs[s].state[p];
+            table[keyOf(side)],
+            kernels::operand<tensor::QDR>(inner_keys::Dr::Id::QInterpolated),
+            kernels::operand<tensor::faceDerivatives>(inner_keys::Dr::Id::FaceDerivatives),
+            kernels::operand<tensor::TinvT, tensor::TinvTPoints>(inner_keys::Dr::Id::TinvT),
+            // where the kernel forms the trace at a point in time apart
+            kernels::operand<tensor::faceTraceNeighbor>(inner_keys::Dr::Id::Trace),
+            kernels::operand<tensor::coeffDR>([&](std::size_t index) {
+              return coefficientsOf(index).state[index % Cfg::ConvergenceOrder];
+            }),
             // a predictor that carries a second expansion in a basis of its own (NonLinearCK): what
             // a face reads at a point in time is both, and the kernel sums them
-            if constexpr (requires { krnl.extraCoeffDR(0); }) {
-              krnl.extraCoeffDR(s * Cfg::ConvergenceOrder + p) = coeffs[s].extra[p];
-            }
-          }
-        }
-
-        // where the kernel forms the trace at a point in time apart
-        set_faceTraceNeighbor(krnl,
-                              entry.get<real*>(inner_keys::Dr::Id::Trace)->getDeviceDataPtr());
-
-        kernels::bindFaultRotation<Cfg>(
-            krnl,
-            const_cast<const real**>(
-                entry.get<real*>(inner_keys::Dr::Id::TinvT)->getDeviceDataPtr()));
-        krnl.execute(side);
-        device::DeviceInstance::instance().api().freeMemAsync(reinterpret_cast<void*>(tmpMem),
-                                                              stream);
+            kernels::operand<tensor::extraCoeffDR>([&](std::size_t index) {
+              if constexpr (requires { coeffs[0].extra; }) {
+                return coefficientsOf(index).extra[index % Cfg::ConvergenceOrder];
+              } else {
+                return real{0};
+              }
+            }));
+        kernels::runBatched<Cfg>(krnl, stream, side);
       },
       [&](std::size_t side) { return table.contains(keyOf(side)); });
 #else

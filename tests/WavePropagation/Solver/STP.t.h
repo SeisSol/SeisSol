@@ -10,6 +10,7 @@
 #include "Core/Common/Typedefs.h"
 #include "Core/Geometry/CellTransform.h"
 #include "Core/Kernels/Common.h"
+#include "Core/Kernels/Operands.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/pool.h"
@@ -26,7 +27,6 @@
 #include "WavePropagation/Solver/Interface.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
 #include "WavePropagation/Solver/STP/Setup.h"
-#include "WavePropagation/Solver/StarOperands.h"
 
 #include <algorithm>
 #include <array>
@@ -113,7 +113,7 @@ class SpaceTimePredictorTestFixture {
     setStarMatrix(atData, btData, ctData, gradZeta, starMatrices2_);
 
     // The three matrices above state the system the predictor has to solve; what a cell hands the
-    // kernel is whatever the build has it carry (kernels::bindStarOperands): the matrices, or the
+    // kernel is whatever the build has it carry (LocalIntegrationData::at): the matrices, or the
     // rows of the inverse Jacobian and the coefficients of the material (FactoredStar).
     if constexpr (FactoredStar<Cfg>) {
       // at every point the operator is formed at, where a cell may be curved
@@ -209,26 +209,22 @@ class SpaceTimePredictorTestFixture {
     // the predictor reads the operator the way a cell carries it, and scales it by the timestep
     // itself. A material that does not vary asks nothing of the source beyond what the cell
     // carries, so that operand stays zero.
-    kernels::bindStarOperands<Cfg>(krnl, localIntegration_);
-    kernels::bindSourceDeviationOperands(krnl, localIntegration_);
-
-    for (size_t i = 0; i < seissol::model::PoroElasticMaterial::NumQuantities; i++) {
-      krnl.Zinv(i) = zMatrix_[i];
-    }
-
     auto sourceView = init::ET<Cfg>::view::create(sourceMatrix_);
-    for (std::size_t i = 0; i < model::PoroElasticMaterial::StiffSourceRows.size(); ++i) {
-      const auto& row = model::PoroElasticMaterial::StiffSourceRows[i];
-      krnl.G(i) = sourceView(row.quantity, row.target) * Dt;
-    }
-
-    krnl.Q = qData;
-    krnl.I = timeIntegrated;
-    krnl.timestep = Dt;
-    krnl.spaceTimePredictor = stp;
-    // where the predictor hands the corrector its volume term, it writes it here
     kernels::LocalTmp<Cfg> tmp(0.0);
-    bindVolumeFused(krnl, tmp);
+    kernels::bindOperands<Cfg>(
+        krnl,
+        kernels::heldBy(localIntegration_),
+        kernels::operand<tensor::Zinv>(zMatrix_),
+        kernels::operand<tensor::G>([&](std::size_t i) {
+          const auto& row = model::PoroElasticMaterial::StiffSourceRows[i];
+          return sourceView(row.quantity, row.target) * Dt;
+        }),
+        kernels::operand<tensor::Q>(qData),
+        kernels::operand<tensor::I>(timeIntegrated),
+        kernels::operand<tensor::timestep>(Dt),
+        kernels::operand<tensor::spaceTimePredictor>(stp),
+        // where the predictor hands the corrector its volume term, it writes it here
+        kernels::operand<tensor::volumeFused>(tmp.volumeFused));
     krnl.execute();
   }
 

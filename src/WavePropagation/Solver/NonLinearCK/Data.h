@@ -12,9 +12,11 @@
 #include "Core/Common/Constants.h"
 #include "Core/Common/Real.h"
 #include "Core/Kernels/Common.h"
+#include "Core/Kernels/OperandOf.h"
 #include "GeneratedCode/tensor.h"
 
 #include <array>
+#include <cstddef>
 
 namespace seissol::kernels::solver::nonlinearck {
 
@@ -73,6 +75,34 @@ struct NonLinearLocalData {
   // NOLINTNEXTLINE
   alignas(Alignment) Real<Cfg> curvedFaceKind[Cell::NumFaces][zeroGuard(
       kernels::size<tensor::curvedFaceKind<Cfg>>())]{};
+
+  template <template <typename> class... TensorT>
+  using Is = OperandOf<Cfg, TensorT...>;
+
+  [[nodiscard]] const auto& at(Is<tensor::epsInit> /*operand*/) const { return epsInit; }
+  [[nodiscard]] const auto& at(Is<tensor::materialParameters> /*operand*/) const {
+    return parameters;
+  }
+  [[nodiscard]] const auto& at(Is<tensor::materialParametersNodal> /*operand*/) const {
+    return parametersNodal;
+  }
+  [[nodiscard]] const auto& at(Is<tensor::epsInitNodal> /*operand*/) const { return epsInitNodal; }
+  [[nodiscard]] const auto& at(Is<tensor::curvedGradients> /*operand*/, std::size_t dim) const {
+    return curvedGradients[dim];
+  }
+  [[nodiscard]] const auto& at(Is<tensor::curvedCofactor> /*operand*/, std::size_t dim) const {
+    return curvedCofactor[dim];
+  }
+  [[nodiscard]] const auto& at(Is<tensor::curvedWeight> /*operand*/) const { return curvedWeight; }
+  [[nodiscard]] const auto& at(Is<tensor::curvedFaceNormal> /*operand*/, std::size_t face) const {
+    return curvedFaceNormal[face];
+  }
+  [[nodiscard]] const auto& at(Is<tensor::curvedFaceScale> /*operand*/, std::size_t face) const {
+    return curvedFaceScale[face];
+  }
+  [[nodiscard]] const auto& at(Is<tensor::curvedFaceKind> /*operand*/, std::size_t face) const {
+    return curvedFaceKind[face];
+  }
 };
 
 /// The same, for the far side of each of the four faces, and the second half of the dissipation of
@@ -84,6 +114,11 @@ struct NonLinearNeighborData {
   // NOLINTNEXTLINE
   alignas(Alignment) Real<Cfg> nAmNm1Shear[Cell::NumFaces][zeroGuard(
       kernels::size<tensor::fluxDissipationShear<Cfg>>())]{};
+
+  [[nodiscard]] const auto& at(OperandOf<Cfg, tensor::fluxDissipationShear> /*operand*/,
+                               std::size_t face) const {
+    return nAmNm1Shear[face];
+  }
 };
 
 } // namespace seissol::kernels::solver::nonlinearck

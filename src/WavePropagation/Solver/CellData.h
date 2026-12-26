@@ -234,9 +234,10 @@ struct alignas(Alignment) LocalIntegrationData {
   // the three shapes the cell carries it: the rotation of the face together with the scalars at its
   // points; the normal and the matrix at its points; or the matrix with the rotation folded in,
   // which where a condition folds its map into it is the operator of that one, whatever the shape
-  // of the others
-  [[nodiscard]] const auto& at(Is<tensor::AplusT, tensor::faceAplusT> /*operand*/,
-                               std::size_t face) const {
+  // of the others (of a flux that is nonlinear in the state, the part that is not: NonLinearCK)
+  [[nodiscard]] const auto&
+      at(Is<tensor::AplusT, tensor::faceAplusT, tensor::fluxConstant> /*operand*/,
+         std::size_t face) const {
     return nApNm1[face];
   }
   [[nodiscard]] const auto& at(Is<tensor::T, tensor::faceT> /*operand*/, std::size_t face) const
@@ -288,7 +289,7 @@ struct alignas(Alignment) LocalIntegrationData {
     requires requires(const SolverData& data, OperandT operand, IndexT... index) {
       data.at(operand, index...);
     }
-  [[nodiscard]] const auto& at(OperandT operand, IndexT... index) const {
+  [[nodiscard]] decltype(auto) at(OperandT operand, IndexT... index) const {
     return specific.at(operand, index...);
   }
 };
@@ -301,15 +302,28 @@ struct alignas(Alignment) NeighboringIntegrationData {
   Real<Cfg> nAmNm1[4][seissol::tensor::AminusT<Cfg>::size()]{};
 
   // solver-specific data
-  seissol::kernels::SolverOf<Cfg>::NeighborData specific;
+  using SolverData = seissol::kernels::SolverOf<Cfg>::NeighborData;
+  SolverData specific;
 
   // (as the operator of the state outside of a face, or in the place of the one of the cell's own
-  // trace, see kernels::applyFaceCorrectors)
-  [[nodiscard]] const auto&
-      at(kernels::OperandOf<Cfg, tensor::AminusT, tensor::AplusT, tensor::faceAplusT>
-         /*operand*/,
-         std::size_t face) const {
+  // trace, see kernels::applyFaceCorrectors; for NonLinearCK, what it scales the jump of the
+  // compressional family with)
+  [[nodiscard]] const auto& at(kernels::OperandOf<Cfg,
+                                                  tensor::AminusT,
+                                                  tensor::AplusT,
+                                                  tensor::faceAplusT,
+                                                  tensor::fluxDissipation> /*operand*/,
+                               std::size_t face) const {
     return nAmNm1[face];
+  }
+
+  // what the solver adds
+  template <typename OperandT, typename... IndexT>
+    requires requires(const SolverData& data, OperandT operand, IndexT... index) {
+      data.at(operand, index...);
+    }
+  [[nodiscard]] decltype(auto) at(OperandT operand, IndexT... index) const {
+    return specific.at(operand, index...);
   }
 };
 
