@@ -442,6 +442,7 @@ The friction acts on the effective normal stress :math:`\sigma_n + p`, where :ma
 The waves change both of them.
 
 The initial stress and every nucleation have to give their pore pressure next to their stress or traction, as ``p`` and as ``nuc_p``, ``nuc2_p`` and so on.
+Faults away from the porous cells of a run need none.
 The stress or traction is the total one:
 
 .. code-block:: YAML
