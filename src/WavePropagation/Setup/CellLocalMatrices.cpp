@@ -301,7 +301,7 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
 
       if constexpr (FactoredStar<Cfg>) {
         // the rows of the inverse Jacobian and the coefficients of the material, which the
-        // kernels scale the fixed structures of the operator by (see kernels::bindStarOperands)
+        // kernels scale the fixed structures of the operator by (see LocalIntegrationData::at)
         if constexpr (Curvilinear<Cfg>) {
           // a curved cell has its metric at every point the operator is formed at, and its
           // weight and its volume term take the Jacobian determinant there

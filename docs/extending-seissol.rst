@@ -73,12 +73,30 @@ own, ``src/WavePropagation/Solver/<kind of solver>/``, named after its kind (e.g
    (``WavePropagation/Solver/SolverBatches.h``): what its time and volume integrals, the fluxes into
    its cells and the analytical boundary take besides.
 
-On a device, a kernel takes a batch of cells, and finds the data of a cell through tables of pointers.
-A kernel that runs over all cells of a layer, in the order of the layer, needs none for what a cell
-holds itself: its operands can be stated by the number of the cell (``overLayer`` in
-``codegen/kernels/aderdg/aderdg.py``), which the generator does where the device code generator can
-(TensorForge from version 8 of the interface of yateto on). ``SEISSOL_BIND_BATCH``
-(``Core/Memory/Batch/BatchData.h``) hands a kernel whichever of the two it takes.
+Which tensors a generated kernel asks for depends on the material, the order, and on how a cell
+carries its material. So a kernel lists its operands itself, and the solver only says where they are
+(``Core/Kernels/Operands.h``):
+
+.. code-block:: cpp
+
+   kernels::bindOperands<Cfg>(krnl,
+                              kernels::operand<tensor::Q>(data.template get<LTS::Dofs>()),
+                              kernels::operand<tensor::I>(timeIntegrated),
+                              kernels::heldBy(data.template get<LTS::LocalIntegration>()));
+
+A record of a storage has a function ``at`` for every tensor it holds (e.g. ``LocalIntegrationData``
+in ``WavePropagation/Solver/CellData.h``), so a new term of a kernel needs its data in the record and
+an ``at`` next to it, but no change where the kernel runs. An operand that no source has does not
+compile, and a source may have more than a kernel asks for.
+
+On a device, a kernel takes a batch of cells: ``kernels::bindOperandsBatched`` takes the variables of
+the batch in the place of the addresses, and ``kernels::runBatched`` runs the kernel. A kernel finds
+the data of a cell through tables of pointers. One that runs over all cells of a layer, in the order
+of the layer, needs none for what a cell holds itself: its operands can be stated by the number of
+the cell (``overLayer`` in ``codegen/kernels/aderdg/aderdg.py``), which the generator does where the
+device code generator can (TensorForge from version 8 of the interface of yateto on). The two
+functions hand a kernel whichever of the two it takes, as ``SEISSOL_BIND_BATCH``
+(``Core/Memory/Batch/BatchData.h``) does for a single operand.
 
 Its sources go into ``WavePropagation/CMakeLists.txt``, with a compile definition
 ``SEISSOL_KERNELS_<SOLVER>``, and its generated kernels into ``codegen``; its name and kind go into

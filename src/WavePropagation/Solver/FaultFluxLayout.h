@@ -11,6 +11,7 @@
 #include "Alignment.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
+#include "Core/Kernels/OperandOf.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
@@ -67,6 +68,18 @@ struct FaultFluxLayout {
       PointwiseFaultFlux<Cfg>
           ? CoefficientsOffset + PointwiseFaultFluxCount<Cfg> * CoefficientStride
           : tensor::fluxSolver<Cfg>::size();
+
+  /// Where the operands of the lift start (see kernels::laidOutAs).
+  static constexpr std::size_t offsetOf(OperandOf<Cfg, tensor::fluxSolver> /*operand*/) {
+    return 0;
+  }
+  static constexpr std::size_t offsetOf(OperandOf<Cfg, tensor::T, tensor::TPoints> /*operand*/) {
+    return RotationOffset;
+  }
+  static constexpr std::size_t offsetOf(OperandOf<Cfg, tensor::faultFluxCoefficients> /*operand*/,
+                                        std::size_t coefficient) {
+    return coefficientOffset(coefficient);
+  }
 };
 
 } // namespace seissol::kernels

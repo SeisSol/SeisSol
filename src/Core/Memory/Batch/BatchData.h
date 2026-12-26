@@ -26,6 +26,10 @@ struct BatchData {
   DataType* array{nullptr};
   /// from the variable of a cell to that of the next one, in entries
   std::size_t distance{0};
+  /// the variable of the first cell, wherever those of the others are
+  DataType* first{nullptr};
+  /// how many cells the batch has; 0 where that is not known here
+  std::size_t size{0};
 
   /// The array, for a kernel that takes no table.
   [[nodiscard]] DataType* requireArray() const {

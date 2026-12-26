@@ -9,6 +9,7 @@
 
 #include "Core/Common/Real.h"
 #include "Core/Kernels/Common.h"
+#include "Core/Kernels/OperandOf.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Datastructures.h"
 
@@ -33,6 +34,11 @@ struct STPLocalData {
   // preferrably double; will be compared closely against the "default" timestep width almost all
   // the time
   double typicalTimeStepWidth{};
+
+  // the source term of the medium, for the volume term of the corrector
+  [[nodiscard]] const auto& at(OperandOf<Cfg, tensor::ET> /*operand*/) const {
+    return sourceMatrix;
+  }
 };
 
 } // namespace seissol::kernels::solver::stp

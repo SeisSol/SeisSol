@@ -36,7 +36,7 @@ struct OperatorLayout {
   static constexpr bool FactoredStar = Cfg::FactoredStar && Tables::SolverNumCoefficients > 0;
 
   /// How many scalars the operator of a cell is linear in. The generator states it, since this is
-  /// needed where a solver's declaration cannot be instantiated; StarOperands.h checks the two
+  /// needed where a solver's declaration cannot be instantiated; MaterialOperators.h checks the two
   /// against each other.
   static constexpr std::size_t StarCoefficientCount = Tables::SolverNumCoefficients;
 

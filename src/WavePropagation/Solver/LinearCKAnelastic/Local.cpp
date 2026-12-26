@@ -213,11 +213,8 @@ void Local<Cfg>::computeBatchedIntegral(
     const auto numElements = entry.get<real*>(inner_keys::Wp::Id::Dofs)->getSize();
 
     kernel::gpu_local<Cfg> localKrnl = deviceLocalKernelPrototype_;
-    // the kernels below run one after the other, on the same temporary memory
     auto tmpMem = runtime.memoryHandle<real>(
-        (std::max(yateto::getMaxTmpMemRequired(localKrnl), boundary_.batchedTmpMemRequired()) *
-         numElements) /
-        sizeof(real));
+        (yateto::getMaxTmpMemRequired(localKrnl) * numElements) / sizeof(real));
 
     // the trace of the time integral on every face, which the corrector of the cell reads together
     // with the one its neighbor writes there
@@ -230,7 +227,7 @@ void Local<Cfg>::computeBatchedIntegral(
     // or the flux buffer of a weight-adjusted cell.
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
       boundary_.applyBatched(
-          face, dataTable, timeStepWidth, this->gravitationalAcceleration_, tmpMem.get(), runtime);
+          face, dataTable, timeStepWidth, this->gravitationalAcceleration_, runtime);
     }
 
     localKrnl.numElements = numElements;
@@ -298,11 +295,10 @@ void Local<Cfg>::evaluateBatchedTimeDependentBc(
           runtime.stream());
 
       // as for the other device kernels of the local integral
-      const auto auxTmpMemSize = std::max(boundary_.analyticalTmpMemRequired(),
-                                          yateto::getMaxTmpMemRequired(deviceFoldKrnlPrototype_));
-      auto auxTmpMem = runtime.memoryHandle<real>((auxTmpMemSize * numElements) / sizeof(real));
+      auto auxTmpMem = runtime.memoryHandle<real>(
+          (yateto::getMaxTmpMemRequired(deviceFoldKrnlPrototype_) * numElements) / sizeof(real));
 
-      boundary_.applyAnalyticalFlux(face, entry, numElements, auxTmpMem.get(), runtime);
+      boundary_.applyAnalyticalFlux(face, entry, runtime);
 
       auto foldKrnl = deviceFoldKrnlPrototype_;
       foldKrnl.Qext = const_cast<const real**>(

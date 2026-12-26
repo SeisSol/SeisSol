@@ -21,7 +21,6 @@
 #include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/CoupledCorrector.h"
 #include "WavePropagation/Solver/Neighbor.h"
-#include "WavePropagation/Solver/StarOperands.h"
 #include "WavePropagation/Solver/WeightAdjustment.h"
 #ifdef ACL_DEVICE
 #include <Device/device.h>

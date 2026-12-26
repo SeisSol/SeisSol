@@ -95,25 +95,10 @@ struct Wp {
     static constexpr BatchVariable<InitialLoadTag> InitialLoad{};
     struct NodalAvgDisplacementsTag {};
     static constexpr BatchVariable<NodalAvgDisplacementsTag> NodalAvgDisplacements{};
-    struct TTag {};
-    static constexpr BatchVariable<TTag> T{};
-    struct TinvTag {};
-    static constexpr BatchVariable<TinvTag> Tinv{};
-    struct FSGDataTag {};
-    static constexpr BatchVariable<FSGDataTag> FSGData{};
-    struct RhosTag {};
-    static constexpr BatchVariable<RhosTag> Rhos{};
-    struct DirichletOffsetTag {};
-    static constexpr BatchVariable<DirichletOffsetTag> DirichletOffset{};
-    // the state outside of a face that may be curved, as an affine map of the one of the cell at
-    // the points of the face, and the normal of a displaced surface at its nodes with the weights
-    // of the normal stress there
-    struct ExteriorStateTag {};
-    static constexpr BatchVariable<ExteriorStateTag> ExteriorState{};
-    struct SurfaceNormalTag {};
-    static constexpr BatchVariable<SurfaceNormalTag> SurfaceNormal{};
-    struct SurfaceStressTag {};
-    static constexpr BatchVariable<SurfaceStressTag> SurfaceStress{};
+    // what the face of a boundary condition keeps of it (GravitationalFreeSurfaceFace,
+    // DirichletFace)
+    struct BoundaryFaceTag {};
+    static constexpr BatchVariable<BoundaryFaceTag> BoundaryFace{};
     struct ZinvExtraTag {};
     static constexpr BatchVariable<ZinvExtraTag> ZinvExtra{};
     struct IdofsAneTag {};

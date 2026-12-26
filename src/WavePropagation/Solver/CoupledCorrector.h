@@ -12,6 +12,7 @@
 #include "Core/Common/Constants.h"
 #include "Core/Common/Marker.h"
 #include "Core/Common/Real.h"
+#include "Core/Kernels/Operands.h"
 #include "Core/Memory/Batch/ConditionalTable.h"
 #include "Core/Memory/CellLocalInformation.h"
 #include "Core/Memory/Descriptor/LTS.h"
@@ -19,6 +20,7 @@
 #include "Core/Monitoring/Metric.h"
 #include "Core/Parallel/Runtime/Stream.h"
 #include "GeneratedCode/kernel.h"
+#include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
 #include "WavePropagation/Solver/Storage.h"
@@ -72,13 +74,13 @@ class CoupledCorrector {
   void bindGlobals(const GlobalData<Cfg>& global) { prototype_.bindGlobals(global); }
 
   /// Lifts the flux of the faces of a cell whose neighbor has its trace in `coupledTraces` (null
-  /// for the other faces), over the interval of the length `interval` of the cell; `bindTarget`
-  /// hands the kernel what the faces of the cell lift into.
-  template <typename BindT>
+  /// for the other faces), over the interval of the length `interval` of the cell, into `target`,
+  /// the operand the kernel adds to, e.g. operand<tensor::Q>(update).
+  template <typename TargetT>
   void apply(LTS::Ref<Cfg>& data,
              const std::array<const real*, Cell::NumFaces>& coupledTraces,
              double interval,
-             const BindT& bindTarget) const {
+             const TargetT& target) const {
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
       if (coupledTraces[face] == nullptr) {
         continue;
@@ -93,90 +95,59 @@ class CoupledCorrector {
             coupledTraces[face],
             data.template get<LTS::Coupling>()[face],
             interval,
-            bindTarget);
+            target);
     }
   }
 
   /// The same for the face `face` alone, towards a neighbor of the family `family`: from the trace
   /// `faceTrace` of the cell, the one of the neighbor `coupledTrace` and what the face keeps
   /// (`coupling`, see CouplingLayout).
-  template <typename BindT>
+  template <typename TargetT>
   void apply(std::size_t face,
              std::size_t family,
              const real* faceTrace,
              const real* coupledTrace,
              const real* coupling,
              double interval,
-             const BindT& bindTarget) const {
-    using Layout = CouplingLayout<Cfg>;
+             const TargetT& target) const {
     assert(coupling != nullptr);
     KernelT krnl = prototype_;
-    bindTarget(krnl);
-    krnl.faceTrace = faceTrace;
-    krnl.coupledTrace(family) = coupledTrace;
-    for (std::size_t d = 0; d < Cell::Dim; ++d) {
-      krnl.faceNormal(d) = coupling + Layout::NormalOffset + d * Layout::NormalStride;
-    }
-    krnl.couplingOwn = coupling + Layout::OwnOffset;
-    krnl.couplingNeighbor(family) = coupling + Layout::NeighborOffset;
-    if constexpr (HasBackground<KernelT>) {
-      if (Layout::background(family)) {
-        krnl.couplingBackground = coupling + Layout::backgroundOffset(family);
-        krnl.interval = static_cast<real>(interval);
-      }
-    }
+    bindOperands<Cfg>(krnl,
+                      target,
+                      operand<tensor::faceTrace>(faceTrace),
+                      // (the kernel towards a family reads the member of that one alone)
+                      operand<tensor::coupledTrace>([&](std::size_t) { return coupledTrace; }),
+                      operand<tensor::interval>(interval),
+                      laidOutAs<CouplingLayout<Cfg>>(coupling, family));
     krnl.execute(face, family);
   }
 
   /// The same as apply for the cells of a layer, by the batches the recorder noted
-  /// (recording::NeighIntegrationRecorder); `bindTarget` hands the kernel what the cells of a batch
-  /// lift into from its entry.
-  template <typename BindT>
+  /// (recording::NeighIntegrationRecorder), with a variable of these for `target`.
+  template <typename TargetT>
   void applyBatched(SEISSOL_GPU_PARAM recording::ConditionalTable& table,
                     SEISSOL_GPU_PARAM parallel::runtime::StreamRuntime& runtime,
                     SEISSOL_GPU_PARAM double interval,
-                    SEISSOL_GPU_PARAM const BindT& bindTarget) const {
+                    SEISSOL_GPU_PARAM const TargetT& target) const {
 #ifdef ACL_DEVICE
     using namespace seissol::recording;
-    using Layout = CouplingLayout<Cfg>;
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
       for (std::size_t family = 0; family < model::FamilyCount; ++family) {
         const auto key = configboundary::correctorKey(face, family);
         if (!table.contains(key)) {
           continue;
         }
-        auto& entry = table[key];
-        const auto pointers = [&](auto id) {
-          return const_cast<const real**>(entry.template get<real*>(id)->getDeviceDataPtr());
-        };
-        const auto numElements =
-            entry.template get<real*>(inner_keys::Wp::Id::FluxTarget)->getSize();
         DeviceKernelT krnl = devicePrototype_;
-        krnl.numElements = numElements;
-        bindTarget(krnl, entry);
-        krnl.faceTrace = pointers(inner_keys::Wp::Id::FaceTrace);
-        krnl.coupledTrace(family) = pointers(inner_keys::Wp::Id::FaceTraceNeighbor);
-        const auto** coupling = pointers(inner_keys::Wp::Id::Coupling);
-        for (std::size_t d = 0; d < Cell::Dim; ++d) {
-          krnl.faceNormal(d) = coupling;
-          krnl.extraOffset_faceNormal(d) = Layout::NormalOffset + d * Layout::NormalStride;
-        }
-        krnl.couplingOwn = coupling;
-        krnl.extraOffset_couplingOwn = Layout::OwnOffset;
-        krnl.couplingNeighbor(family) = coupling;
-        krnl.extraOffset_couplingNeighbor(family) = Layout::NeighborOffset;
-        if constexpr (HasBackground<DeviceKernelT>) {
-          if (Layout::background(family)) {
-            krnl.couplingBackground = coupling;
-            krnl.extraOffset_couplingBackground = Layout::backgroundOffset(family);
-            krnl.interval = static_cast<real>(interval);
-          }
-        }
-        auto tmpMem = runtime.memoryHandle<real>(
-            (DeviceKernelT::TmpMaxMemRequiredInBytes * numElements) / sizeof(real));
-        krnl.linearAllocator.initialize(tmpMem.get());
-        krnl.streamPtr = runtime.stream();
-        krnl.execute(face, family);
+        bindOperandsBatched<Cfg>(
+            krnl,
+            table[key],
+            target,
+            operand<tensor::faceTrace>(inner_keys::Wp::Id::FaceTrace),
+            operand<tensor::coupledTrace>(
+                [](std::size_t) { return inner_keys::Wp::Id::FaceTraceNeighbor; }),
+            operand<tensor::interval>(interval),
+            laidOutAs<CouplingLayout<Cfg>>(inner_keys::Wp::Id::Coupling, family));
+        runBatched<Cfg>(krnl, runtime, face, family);
       }
     }
 #endif
@@ -188,10 +159,6 @@ class CoupledCorrector {
   }
 
   private:
-  /// Whether some face of the cells takes the background stress of a damaged solid off.
-  template <typename Kernel>
-  static constexpr bool HasBackground = requires(Kernel& krnl) { krnl.couplingBackground; };
-
   KernelT prototype_;
 #ifdef ACL_DEVICE
   DeviceKernelT devicePrototype_;
@@ -204,16 +171,16 @@ class CoupledCorrector<false, Cfg> {
   using real = Real<Cfg>;
 
   void setGlobalData(const CompoundGlobalData<Cfg>& /*global*/) {}
-  template <typename BindT>
+  template <typename TargetT>
   void apply(LTS::Ref<Cfg>& /*data*/,
              const std::array<const real*, Cell::NumFaces>& /*coupledTraces*/,
              double /*interval*/,
-             const BindT& /*bindTarget*/) const {}
-  template <typename BindT>
+             const TargetT& /*target*/) const {}
+  template <typename TargetT>
   void applyBatched(recording::ConditionalTable& /*table*/,
                     parallel::runtime::StreamRuntime& /*runtime*/,
                     double /*interval*/,
-                    const BindT& /*bindTarget*/) const {}
+                    const TargetT& /*target*/) const {}
   [[nodiscard]] static PerformanceEstimate metrics(std::size_t /*face*/, std::size_t /*family*/) {
     return {};
   }

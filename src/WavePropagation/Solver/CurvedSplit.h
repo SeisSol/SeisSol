@@ -8,29 +8,23 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_SOLVER_CURVEDSPLIT_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_CURVEDSPLIT_H_
 
-#include "Core/Common/Constants.h"
 #include "Core/Common/Marker.h"
 #include "Core/Common/Real.h"
+#include "Core/Kernels/Operands.h"
 #include "Core/Memory/Batch/ConditionalTable.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/Monitoring/Metric.h"
 #include "Core/Parallel/Runtime/Stream.h"
 #include "GeneratedCode/kernel.h"
+#include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/CellData.h"
-#include "WavePropagation/Solver/StarOperands.h"
 #include "WavePropagation/Solver/Storage.h"
 
-#include <cstddef>
-
 #ifdef ACL_DEVICE
-#include "Core/Common/Offset.h"
-#include "Core/Memory/Batch/BatchData.h"
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
-
-#include <yateto.h>
 #endif
 
 namespace seissol::kernels {
@@ -94,17 +88,12 @@ class CurvedSplit {
              real* fluxBuffer,
              real* field) const {
     KernelT krnl = prototype_;
-    krnl.I = timeIntegrated;
-    krnl.fluxBuffer = fluxBuffer;
-    for (std::size_t dim = 0; dim < Cell::Dim; ++dim) {
-      krnl.referenceGradients(dim) = localIntegration.referenceGradients[dim];
-    }
-    krnl.jacobian = localIntegration.jacobian;
-    // the solver of the anelastic media applies its source term by itself
-    if constexpr (requires { krnl.Q; }) {
-      krnl.Q = field;
-      kernels::bindSourceOperands(krnl, localIntegration);
-    }
+    bindOperands<Cfg>(krnl,
+                      operand<tensor::I>(timeIntegrated),
+                      operand<tensor::fluxBuffer>(fluxBuffer),
+                      // (the solver of the anelastic media applies its source term by itself)
+                      operand<tensor::Q>(field),
+                      heldBy(localIntegration));
     krnl.execute();
   }
 
@@ -114,40 +103,18 @@ class CurvedSplit {
                     SEISSOL_GPU_PARAM parallel::runtime::StreamRuntime& runtime) const {
 #ifdef ACL_DEVICE
     using namespace seissol::recording;
-    using Data = LocalIntegrationData<Cfg>;
     const ConditionalKey key(KernelNames::Time || KernelNames::Volume);
-    if (!table.contains(key)) {
-      return;
+    if (table.contains(key)) {
+      DeviceKernelT krnl = devicePrototype_;
+      bindOperandsBatched<Cfg>(
+          krnl,
+          table[key],
+          operand<tensor::I>(inner_keys::Wp::Id::Idofs),
+          operand<tensor::fluxBuffer>(inner_keys::Wp::Id::FluxTarget),
+          operand<tensor::Q>(inner_keys::Wp::Id::Dofs),
+          heldBy<LocalIntegrationData<Cfg>>(inner_keys::Wp::Id::LocalIntegrationData));
+      runBatched<Cfg>(krnl, runtime);
     }
-    auto& entry = table[key];
-    const auto data = [&](auto id) { return entry.template get<real*>(id)->getBatchData(); };
-    const auto numElements = entry.template get<real*>(inner_keys::Wp::Id::Dofs)->getSize();
-
-    DeviceKernelT krnl = devicePrototype_;
-    krnl.numElements = numElements;
-    SEISSOL_BIND_BATCH(krnl, I, data(inner_keys::Wp::Id::Idofs), 0);
-    SEISSOL_BIND_BATCH(krnl, fluxBuffer, data(inner_keys::Wp::Id::FluxTarget), 0);
-    const auto localIntegration = data(inner_keys::Wp::Id::LocalIntegrationData);
-    SEISSOL_ARRAY_OFFSET_ASSERT(Data, referenceGradients);
-    SEISSOL_OFFSET_ASSERT(Data, jacobian);
-    for (std::size_t dim = 0; dim < Cell::Dim; ++dim) {
-      SEISSOL_BIND_BATCH(krnl,
-                         referenceGradients,
-                         localIntegration,
-                         SEISSOL_ARRAY_OFFSET(Data, referenceGradients, dim),
-                         dim);
-    }
-    SEISSOL_BIND_BATCH(krnl, jacobian, localIntegration, SEISSOL_OFFSET(Data, jacobian));
-    if constexpr (requires { krnl.Q; }) {
-      SEISSOL_BIND_BATCH(krnl, Q, data(inner_keys::Wp::Id::Dofs), 0);
-      kernels::bindSourceOperandsBatched<Cfg>(krnl, localIntegration);
-    }
-
-    auto tmpMem = runtime.memoryHandle<real>((yateto::getMaxTmpMemRequired(krnl) * numElements) /
-                                             sizeof(real));
-    krnl.linearAllocator.initialize(tmpMem.get());
-    krnl.streamPtr = runtime.stream();
-    krnl.execute();
 #endif
   }
 

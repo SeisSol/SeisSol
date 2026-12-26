@@ -14,11 +14,13 @@
 #include "GeneratedCode/quantities.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/Datastructures.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Physics/Quantities.h"
 #include "WavePropagation/Solver/Setup.h" // IWYU pragma: export
 #include "WavePropagation/Solver/SolverSelector.h"
 
 #include <Eigen/Dense>
+#include <algorithm>
 #include <array>
 #include <complex>
 #include <cstddef>
@@ -48,24 +50,40 @@ constexpr bool kindsMatch(const std::array<QuantityGroup, N>& groups,
   }
 }
 
+/// True if the solver of the configuration `Cfg` declares the coefficients that the codegen factors
+/// the operator of a cell into (see FactoredStar), entry for entry.
+template <typename Cfg>
+constexpr bool coefficientsMatch() {
+  if constexpr (FactoredStar<Cfg>) {
+    using Setup = SolverSetup<kernels::SolverOf<Cfg>, MaterialOf<Cfg>>;
+    return Setup::NumCoefficients == StarCoefficientCount<Cfg> &&
+           std::ranges::equal(Setup::CoefficientOrigins,
+                              generated::OperatorTables<Cfg>::SolverCoefficientOrigins);
+  } else {
+    return true;
+  }
+}
+
 } // namespace detail
 
-// The codegen and the material headers declare their groups independently --
-// the generator cannot read C++, and the material headers are not generated.
+// The codegen and the material headers declare their groups and their coefficients
+// independently -- the generator cannot read C++, and the material headers are not generated.
 // This is what keeps the two from drifting apart: a disagreement becomes a
 // compile error rather than a rotation matrix with blocks in the wrong places.
 // the argument is a type, which the check takes for an expression in template arguments
 // NOLINTBEGIN(bugprone-macro-parentheses)
-#define SEISSOL_CHECK_GROUPS(Cfg)                                                                  \
+#define SEISSOL_CHECK_LAYOUT(Cfg)                                                                  \
   static_assert(detail::kindsMatch(MaterialOf<Cfg>::RotationGroups<kernels::SolverOf<Cfg>>,        \
                                    generated::Quantities<Cfg>::RotationGroupKinds),                \
                 "the material's quantity groups disagree with the generated layout");              \
   static_assert(detail::kindsMatch(MaterialOf<Cfg>::InverseRotationGroups<kernels::SolverOf<Cfg>>, \
                                    generated::Quantities<Cfg>::InverseRotationGroupKinds),         \
-                "the material's inverse quantity groups disagree with the generated layout");
+                "the material's inverse quantity groups disagree with the generated layout");      \
+  static_assert(detail::coefficientsMatch<Cfg>(),                                                  \
+                "the solver's coefficients disagree with the generated layout");
 // NOLINTEND(bugprone-macro-parentheses)
-SEISSOL_FOR_EACH_CONFIG(SEISSOL_CHECK_GROUPS)
-#undef SEISSOL_CHECK_GROUPS
+SEISSOL_FOR_EACH_CONFIG(SEISSOL_CHECK_LAYOUT)
+#undef SEISSOL_CHECK_LAYOUT
 
 /// The operators of a material as the solver of the configuration `Cfg` lays them out.
 template <typename Cfg, typename Tmaterial, typename Tmatrix>

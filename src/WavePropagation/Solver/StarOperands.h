@@ -12,61 +12,20 @@
 #include "Core/Common/Offset.h"
 #include "Core/Common/Real.h"
 #include "Core/Memory/Batch/BatchData.h"
-#include "GeneratedCode/coefficients.h"
 #include "GeneratedCode/tensor.h"
-#include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/FaultFluxLayout.h"
-#include "WavePropagation/Solver/Setup.h"
 
 #include <cstddef>
 #include <yateto.h>
 
 namespace seissol::kernels {
 
-namespace internal {
-/// Whether the coefficients the generator works out for the operator of the configuration `Cfg`
-/// (GeneratedCode/coefficients.h, for the one configuration of a build that factors the star)
-/// agree entry for entry with the declaration of its solver.
-template <typename Cfg>
-constexpr bool originsAgree() {
-  // a build that does not factor the star carries no coefficients, and the generator emits an
-  // empty table for it
-  if (generated::OperatorTables<Cfg>::SolverCoefficientOrigins.empty()) {
-    return true;
-  }
-  using Setup = model::SolverSetup<SolverOf<Cfg>, model::MaterialOf<Cfg>>;
-  constexpr auto Declared = Setup::CoefficientOrigins;
-  if (Declared.size() != generated::OperatorTables<Cfg>::SolverCoefficientOrigins.size()) {
-    return false;
-  }
-  for (std::size_t i = 0; i < Declared.size(); ++i) {
-    if (Declared[i] != generated::OperatorTables<Cfg>::SolverCoefficientOrigins[i]) {
-      return false;
-    }
-  }
-  return true;
-}
-
-/// Checks the coefficients of the factored star of the configuration `Cfg` against its solver.
-template <typename Cfg>
-constexpr void checkFactoredStar() {
-  if constexpr (FactoredStar<Cfg>) {
-    using Setup = model::SolverSetup<SolverOf<Cfg>, model::MaterialOf<Cfg>>;
-    static_assert(StarCoefficientCount<Cfg> == Setup::NumCoefficients,
-                  "the generated coefficient count and the solver's declaration disagree");
-    static_assert(originsAgree<Cfg>(),
-                  "the generated coefficient origins and the solver's declaration disagree");
-  }
-}
-} // namespace internal
-
 /// Hands a kernel the operator of a cell of the configuration `Cfg`, in whichever of the two shapes
 /// the cell carries it.
 template <typename Cfg, typename KernelT, typename LocalIntegrationT>
 void bindStarOperands(KernelT& krnl, const LocalIntegrationT& localIntegration) {
-  internal::checkFactoredStar<Cfg>();
   if constexpr (NodalMaterial<Cfg>) {
     for (std::size_t a = 0; a < StarCoefficientCount<Cfg>; ++a) {
       krnl.nodalCoefficients(a) = localIntegration.materialCoefficients[a];
@@ -83,20 +42,6 @@ void bindStarOperands(KernelT& krnl, const LocalIntegrationT& localIntegration) 
     for (std::size_t dim = 0; dim < yateto::numFamilyMembers<tensor::star<Cfg>>(); ++dim) {
       krnl.star(dim) = localIntegration.starMatrices[dim];
     }
-  }
-}
-
-/// Hands the kernel that applies the inverse weight of the medium (kernel::weightAdjust) what the
-/// material of the cell says at its sample points: the coefficients of its operator, of which the
-/// weight reads the material's own; and where a cell may be curved, the 1 / J the weight carries
-/// at those points on top (see initializer::CurvedCell::setWeightScale).
-template <typename KernelT, typename Cfg, template <typename> class LocalIntegrationT>
-void bindWeightOperands(KernelT& krnl, const LocalIntegrationT<Cfg>& localIntegration) {
-  for (std::size_t a = 0; a < StarCoefficientCount<Cfg>; ++a) {
-    krnl.nodalCoefficients(a) = localIntegration.materialCoefficients[a];
-  }
-  if constexpr (Curvilinear<Cfg>) {
-    krnl.weightScale = localIntegration.weightScale;
   }
 }
 
@@ -128,7 +73,6 @@ void bindStarOperandsBatched(KernelT& krnl,
                              const recording::BatchData<Real<Cfg>>& localIntegration) {
   using real = Real<Cfg>;
   using Data = LocalIntegrationData<Cfg>;
-  internal::checkFactoredStar<Cfg>();
   if constexpr (NodalMaterial<Cfg>) {
     SEISSOL_ARRAY_OFFSET_ASSERT(Data, materialCoefficients);
     SEISSOL_ARRAY_OFFSET_ASSERT(Data, referenceGradients);
@@ -169,23 +113,6 @@ void bindStarOperandsBatched(KernelT& krnl,
   }
 }
 
-/// The same as bindWeightOperands for a batch, where the operands are offsets into the cells
-/// rather than pointers.
-template <typename Cfg, typename KernelT>
-void bindWeightOperandsBatched(KernelT& krnl, const Real<Cfg>** localIntegrationPtrs) {
-  using real = Real<Cfg>;
-  using Data = LocalIntegrationData<Cfg>;
-  SEISSOL_ARRAY_OFFSET_ASSERT(Data, materialCoefficients);
-  for (std::size_t a = 0; a < StarCoefficientCount<Cfg>; ++a) {
-    krnl.nodalCoefficients(a) = localIntegrationPtrs;
-    krnl.extraOffset_nodalCoefficients(a) = SEISSOL_ARRAY_OFFSET(Data, materialCoefficients, a);
-  }
-  if constexpr (Curvilinear<Cfg>) {
-    krnl.weightScale = localIntegrationPtrs;
-    krnl.extraOffset_weightScale = SEISSOL_OFFSET(Data, weightScale);
-  }
-}
-
 /// The source term of a batch, where it is formed at the sample points.
 template <typename Cfg, typename KernelT>
 void bindSourceOperandsBatched(KernelT& krnl,
@@ -218,63 +145,6 @@ void bindSourceDeviationOperandsBatched(KernelT& krnl,
                          localIntegration,
                          SEISSOL_ARRAY_OFFSET(Data, sourceDeviation, a),
                          a);
-    }
-  }
-}
-
-namespace internal {
-/// Where the scalars of one flux coefficient of one face start in the data of a cell, in reals.
-template <typename DataT, typename RealT>
-constexpr std::size_t fluxCoefficientOffset(std::size_t face, std::size_t coefficient) {
-  using real = RealT;
-  constexpr std::size_t PerCoefficient = sizeof(DataT::fluxCoefficients[0][0]) / sizeof(real);
-  return SEISSOL_ARRAY_OFFSET(DataT, fluxCoefficients, face) + coefficient * PerCoefficient;
-}
-} // namespace internal
-
-/// What the correctors of the four faces of a cell apply to the jumps of their traces, for a batch
-/// of the kernel that takes the four at once (see bindCorrectorOperands), from the cell's own data:
-/// each face the rotation of the face and its scalars, the normal and the matrices at its points,
-/// or the matrix of the cell's own side.
-template <typename Cfg, typename KernelT>
-void bindFaceCorrectorOperandsBatched(KernelT& krnl,
-                                      const recording::BatchData<Real<Cfg>>& localIntegration) {
-  using real = Real<Cfg>;
-  using Data = LocalIntegrationData<Cfg>;
-  for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-    if constexpr (NodalFlux<Cfg>) {
-      SEISSOL_ARRAY_OFFSET_ASSERT(Data, faceRotation);
-      SEISSOL_ARRAY_OFFSET_ASSERT(Data, fluxCoefficients);
-      SEISSOL_BIND_BATCH(
-          krnl, faceT, localIntegration, SEISSOL_ARRAY_OFFSET(Data, faceRotation, face), face);
-      for (std::size_t coefficient = 0; coefficient < FluxCoefficientCount<Cfg>; ++coefficient) {
-        const auto offset = internal::fluxCoefficientOffset<Data, real>(face, coefficient);
-        SEISSOL_BIND_BATCH(krnl, faceFluxCoefficients, localIntegration, offset, face, coefficient);
-      }
-    } else if constexpr (InterfaceFlux<Cfg>) {
-      SEISSOL_ARRAY_OFFSET_ASSERT(Data, faceNormal);
-      SEISSOL_ARRAY_OFFSET_ASSERT(Data, interfaceFlux);
-      for (std::size_t d = 0; d < Cell::Dim; ++d) {
-        const auto offset = SEISSOL_ARRAY_OFFSET(Data, faceNormal, face) + d * FluxFaceNodes<Cfg>;
-        SEISSOL_BIND_BATCH(krnl, faceNormals, localIntegration, offset, face, d);
-      }
-      SEISSOL_BIND_BATCH(krnl,
-                         faceInterfaceFlux,
-                         localIntegration,
-                         SEISSOL_ARRAY_OFFSET(Data, interfaceFlux, face),
-                         face);
-      if constexpr (InterfaceSkin<Cfg>) {
-        SEISSOL_ARRAY_OFFSET_ASSERT(Data, interfaceSkin);
-        SEISSOL_BIND_BATCH(krnl,
-                           faceInterfaceSkin,
-                           localIntegration,
-                           SEISSOL_ARRAY_OFFSET(Data, interfaceSkin, face),
-                           face);
-      }
-    } else {
-      SEISSOL_ARRAY_OFFSET_ASSERT(Data, nApNm1);
-      SEISSOL_BIND_BATCH(
-          krnl, faceAplusT, localIntegration, SEISSOL_ARRAY_OFFSET(Data, nApNm1, face), face);
     }
   }
 }

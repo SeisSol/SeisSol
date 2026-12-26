@@ -310,10 +310,13 @@ void checkCorrector() {
       alignas(Alignment) FaceTraceT<Cfg> trace{};
       writeFaceTrace<Cfg>(dofs.data(), side, trace.data());
       alignas(Alignment) std::array<real, Lifted::Tensor::size()> update{};
-      corrector.apply(
-          side, Family, trace.data(), across.data(), coupling.data(), Interval, [&](auto& krnl) {
-            Lifted::bind(krnl, update.data());
-          });
+      corrector.apply(side,
+                      Family,
+                      trace.data(),
+                      across.data(),
+                      coupling.data(),
+                      Interval,
+                      liftTarget<Cfg>(update.data()));
 
       for (std::size_t simulation = 0; simulation < Cfg::NumSimulations; ++simulation) {
         const auto field = facecorrectortest::fieldOf<Cfg>(
@@ -430,10 +433,13 @@ void checkRest() {
     // over an interval of no length, the face leaves the background in the traces
     const auto lift = [&](double interval) -> Eigen::MatrixXd {
       alignas(Alignment) std::array<real, Lifted::Tensor::size()> update{};
-      corrector.apply(
-          side, Family, trace.data(), across.data(), coupling.data(), interval, [&](auto& krnl) {
-            Lifted::bind(krnl, update.data());
-          });
+      corrector.apply(side,
+                      Family,
+                      trace.data(),
+                      across.data(),
+                      coupling.data(),
+                      interval,
+                      liftTarget<Cfg>(update.data()));
       return weightadjusted::fieldOf<Cfg>(Lifted::Init::view::create(update.data()), 0);
     };
     const auto got = lift(Interval);

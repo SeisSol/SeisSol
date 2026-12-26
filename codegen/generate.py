@@ -538,6 +538,38 @@ def main():
         "traceToFace",
         "volumeFused",
         "w",
+        # what a cell or a face carries of its medium and of its flux, and what
+        # the kernels of a boundary condition take; which of these a
+        # configuration has, it says itself (see LocalIntegrationData::at)
+        "TPoints",
+        "dt",
+        "faultFluxCoefficients",
+        "fluxCoefficients",
+        "fluxSolver",
+        "g2m",
+        "interval",
+        "invImp",
+        "jacobian",
+        "materialCoefficients",
+        "nodalCoefficients",
+        "power",
+        "referenceGradients",
+        "rho",
+        "rhoG",
+        "sourceCoefficients",
+        "sourceDeviation",
+        "weightScale",
+        # and what the four faces of a cell have of these for the kernels of a
+        # device that take them at once
+        "faceAplusT",
+        "faceFluxCoefficients",
+        "faceInterfaceFlux",
+        "faceInterfaceSkin",
+        "faceNormals",
+        "faceT",
+        "faceTraces",
+        "faceTracesBlock",
+        "faceTracesNeighbor",
         # only the solver whose flux is nonlinear in its state (NonLinearCK):
         # what it transports beyond its state, its material as the kernels
         # read it, and the pair of the flux of a face

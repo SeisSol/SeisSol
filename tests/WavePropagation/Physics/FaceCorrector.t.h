@@ -46,6 +46,7 @@
 #include "Core/Common/Constants.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
+#include "Core/Kernels/Operands.h"
 #include "FaceTraces.h"
 #include "GeneratedCode/coefficients.h"
 #include "GeneratedCode/init.h"
@@ -559,9 +560,10 @@ void compareFoldedBoundary() {
     if constexpr (appliesFoldApart<Cfg>(FaceType::Dirichlet)) {
       kernel::foldedBoundaryFlux<Cfg> foldedFlux{};
       foldedFlux.bindGlobals(seissol::Pool<Cfg>::host());
-      bindLiftTarget(foldedFlux, update.data());
-      foldedFlux.I = dofs.data();
-      foldedFlux.AplusT = localData.nApNm1[face];
+      kernels::bindOperands<Cfg>(foldedFlux,
+                                 liftTarget<Cfg>(update.data()),
+                                 kernels::operand<tensor::I>(dofs.data()),
+                                 kernels::heldBy(localData, face));
       foldedFlux.execute(face);
     }
 

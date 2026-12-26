@@ -90,12 +90,11 @@ void Neighbor<Cfg>::computeNeighborsIntegral(
       WeightAdjustable<Cfg> && data.template get<LTS::CellInformation>().weightAdjusted;
   real* fluxTarget = weightAdjusted ? data.template get<LTS::FluxBuffer>() : qext;
 
-  kernel::faceCorrector<Cfg> correctorKrnl = correctorKrnlPrototype_;
-  correctorKrnl.Qext = fluxTarget;
-  kernels::applyFaceCorrectors<Cfg>(correctorKrnl, neighborTraces, data, coupledTraces);
+  const auto target = kernels::operand<tensor::Qext>(fluxTarget);
+  kernels::applyFaceCorrectors<Cfg>(
+      correctorKrnlPrototype_, target, neighborTraces, data, coupledTraces);
   if (coupledTraces != nullptr) {
-    coupledCorrector_.apply(
-        data, *coupledTraces, timeStepWidth, [&](auto& krnl) { krnl.Qext = fluxTarget; });
+    coupledCorrector_.apply(data, *coupledTraces, timeStepWidth, target);
   }
 
   // the flux the fault supplies on its faces
@@ -112,7 +111,7 @@ void Neighbor<Cfg>::computeNeighborsIntegral(
   }
 
   if (weightAdjusted) {
-    weightAdjustment_.apply(data, [&](auto& krnl) { krnl.Qext = qext; });
+    weightAdjustment_.apply(data, kernels::operand<tensor::Qext>(qext));
   }
 
   kernel::neighbor<Cfg> nKrnl = nKrnlPrototype_;
@@ -180,17 +179,9 @@ void Neighbor<Cfg>::computeBatchedNeighborsIntegral(
   }
 
   // the corrector of every face, into what the faces of the cells lift into (FluxTarget)
-  coupledCorrector_.applyBatched(table, runtime, timeStepWidth, [](auto& krnl, auto& entry) {
-    krnl.Qext = entry.template get<real*>(inner_keys::Wp::Id::FluxTarget)->getDeviceDataPtr();
-  });
-  kernels::applyFaceCorrectorsBatched<Cfg>(
-      deviceCorrectorsKrnlPrototype_, table, runtime, [](auto& krnl, auto& entry) {
-        SEISSOL_BIND_BATCH(
-            krnl,
-            Qext,
-            entry.template get<real*>(inner_keys::Wp::Id::FluxTarget)->getBatchData(),
-            0);
-      });
+  const auto target = kernels::operand<tensor::Qext>(inner_keys::Wp::Id::FluxTarget);
+  coupledCorrector_.applyBatched(table, runtime, timeStepWidth, target);
+  kernels::applyFaceCorrectorsBatched<Cfg>(deviceCorrectorsKrnlPrototype_, target, table, runtime);
 
   // the flux the fault supplies on its faces; the face relations of one face are different cells
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
@@ -244,9 +235,8 @@ void Neighbor<Cfg>::computeBatchedNeighborsIntegral(
 
   // the weight-adjusted cells have all of their fluxes in their buffers now, and add the weight
   // applied to them to their extended fields, which are cleared above (WeightAdjustable)
-  weightAdjustment_.applyBatched(table, runtime, [](auto& krnl, auto& entry) {
-    krnl.Qext = entry.template get<real*>(inner_keys::Wp::Id::DofsExt)->getDeviceDataPtr();
-  });
+  weightAdjustment_.applyBatched(
+      table, runtime, kernels::operand<tensor::Qext>(inner_keys::Wp::Id::DofsExt));
 
   const ConditionalKey key(KernelNames::Time || KernelNames::Volume);
   if (table.contains(key)) {

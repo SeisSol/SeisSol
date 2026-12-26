@@ -125,7 +125,7 @@ void Neighbor<Cfg>::computeNeighborsIntegral(
   }
   if (coupledTraces != nullptr) {
     coupledCorrector_.apply(
-        data, *coupledTraces, timeStepWidth, [&](auto& krnl) { krnl.Q = update; });
+        data, *coupledTraces, timeStepWidth, kernels::operand<tensor::Q>(update));
   }
 
   real* dofs = data.template get<LTS::Dofs>();
@@ -224,9 +224,8 @@ void Neighbor<Cfg>::computeBatchedNeighborsIntegral(
       });
 
   // the faces towards another medium, which are in batches of their own
-  coupledCorrector_.applyBatched(table, runtime, timeStepWidth, [](auto& krnl, auto& entry) {
-    krnl.Q = entry.template get<real*>(inner_keys::Wp::Id::FluxTarget)->getDeviceDataPtr();
-  });
+  coupledCorrector_.applyBatched(
+      table, runtime, timeStepWidth, kernels::operand<tensor::Q>(inner_keys::Wp::Id::FluxTarget));
 
   // the flux the fault imposes on its faces, as the linear solvers lift it; the face relations of
   // one face are different cells

@@ -11,17 +11,16 @@
 #include "Alignment.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
+#include "Core/Common/Typedefs.h"
+#include "Core/Kernels/Operands.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/pool.h"
 #include "GeneratedCode/tensor.h"
-#include "WavePropagation/Solver/FaceTraces.h"
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
-#include <type_traits>
-#include <utility>
 
 namespace seissol::unit_test {
 
@@ -31,24 +30,14 @@ template <typename Cfg>
 struct alignas(Alignment) FaceTraceT
     : public std::array<Real<Cfg>, tensor::faceTrace<Cfg>::size()> {};
 
-namespace facecorrector {
-/// Whether a kernel lifts into the extended field of a solver that keeps the memory variables
-/// apart, rather than into the field.
-template <typename KernelT, typename = void>
-struct LiftsIntoExtended : std::false_type {};
-
-template <typename KernelT>
-struct LiftsIntoExtended<KernelT, std::void_t<decltype(std::declval<KernelT>().Qext)>>
-    : std::true_type {};
-} // namespace facecorrector
-
-/// Hands a kernel what its faces lift into: the field, or the extended field.
-template <typename KernelT, typename RealT>
-void bindLiftTarget(KernelT& krnl, RealT* target) {
-  if constexpr (facecorrector::LiftsIntoExtended<KernelT>::value) {
-    krnl.Qext = target;
+/// `target` as the operand that the kernels of the faces of a cell of the configuration `Cfg` add
+/// to: the field, or the extended field of the solver that keeps the memory variables apart.
+template <typename Cfg>
+auto liftTarget(Real<Cfg>* target) {
+  if constexpr (Cfg::Solver == SolverType::LinearCKAnelastic) {
+    return kernels::operand<tensor::Qext>(target);
   } else {
-    krnl.Q = target;
+    return kernels::operand<tensor::Q>(target);
   }
 }
 
@@ -104,10 +93,11 @@ void applyFaceCorrector(const Real<Cfg>* ownTrace,
                         Real<Cfg>* target) {
   kernel::faceCorrector<Cfg> krnl{};
   krnl.bindGlobals(seissol::Pool<Cfg>::host());
-  bindLiftTarget(krnl, target);
-  krnl.faceTrace = ownTrace;
-  krnl.faceTraceNeighbor = neighborTrace;
-  kernels::bindCorrectorOperands(krnl, local, face);
+  kernels::bindOperands<Cfg>(krnl,
+                             liftTarget<Cfg>(target),
+                             kernels::operand<tensor::faceTrace>(ownTrace),
+                             kernels::operand<tensor::faceTraceNeighbor>(neighborTrace),
+                             kernels::heldBy(local, face));
   krnl.execute(face);
 }
 

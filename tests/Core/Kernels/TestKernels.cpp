@@ -8,3 +8,4 @@
 #include <doctest.h>
 
 #include "Common.t.h"
+#include "Operands.t.h"

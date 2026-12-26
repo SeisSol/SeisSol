@@ -13,6 +13,7 @@
 #include "Core/Common/Constants.h"
 #include "Core/Common/Real.h"
 #include "Core/Common/TensorTraits.h"
+#include "Core/Kernels/OperandOf.h"
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/ConditionalTable.h"
 #include "Core/Memory/CellLocalInformation.h"
@@ -177,6 +178,27 @@ struct CouplingLayout {
   static constexpr std::size_t size(std::size_t family) {
     return backgroundOffset(family) +
            (background(family) ? kernels::size<tensor::couplingBackground<Cfg>>() : 0);
+  }
+
+  /// Where the operands of the corrector of a face towards a neighbor of the family `family` start
+  /// (see kernels::laidOutAs).
+  static constexpr std::size_t offsetOf(OperandOf<Cfg, tensor::faceNormal> /*operand*/,
+                                        std::size_t /*family*/,
+                                        std::size_t d) {
+    return NormalOffset + d * NormalStride;
+  }
+  static constexpr std::size_t offsetOf(OperandOf<Cfg, tensor::couplingOwn> /*operand*/,
+                                        std::size_t /*family*/) {
+    return OwnOffset;
+  }
+  static constexpr std::size_t offsetOf(OperandOf<Cfg, tensor::couplingNeighbor> /*operand*/,
+                                        std::size_t /*family*/,
+                                        std::size_t /*member*/) {
+    return NeighborOffset;
+  }
+  static constexpr std::size_t offsetOf(OperandOf<Cfg, tensor::couplingBackground> /*operand*/,
+                                        std::size_t family) {
+    return backgroundOffset(family);
   }
 };
 
