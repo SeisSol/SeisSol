@@ -94,12 +94,12 @@ class SlowVelocityWeakeningLaw
         pointIndex, ltsFace, stateVarReference, timeIncrement, dualCast<StateScalar>(slipRate));
 
     const S localStateVariable = dualCast<real>(stateVariable);
-    const S localA = S(this->a_[ltsFace][pointIndex]);
-    const S localSl0 = S(this->sl0_[ltsFace][pointIndex]);
-    const S log1 = log(S(this->drParameters_.rsSr0) * localStateVariable / localSl0);
+    const real localA = this->a_[ltsFace][pointIndex];
+    const real localSl0 = this->sl0_[ltsFace][pointIndex];
+    const S log1 = log(this->drParameters_.rsSr0 * localStateVariable / localSl0);
     const S cExpLog =
-        (S(this->f0_[ltsFace][pointIndex]) + S(this->b_[ltsFace][pointIndex]) * log1) / localA;
-    const S cLin = S(static_cast<real>(0.5) / this->drParameters_.rsSr0);
+        (this->f0_[ltsFace][pointIndex] + this->b_[ltsFace][pointIndex] * log1) / localA;
+    const real cLin = static_cast<real>(0.5) / this->drParameters_.rsSr0;
     return localA * rs::arsinhexp(cLin * slipRate, cExpLog, rs::computeCExp(cExpLog));
   }
 
@@ -114,8 +114,8 @@ class SlowVelocityWeakeningLaw
   /// generic over the scalar: a dual slip rate carries the derivative out with the value
   template <typename S>
   S updateMu(std::uint32_t pointIndex, S localSlipRateMagnitude, const MuDetails& details) {
-    const S lx = S(details.cLin[pointIndex]) * localSlipRateMagnitude;
-    return S(details.a[pointIndex]) *
+    const S lx = details.cLin[pointIndex] * localSlipRateMagnitude;
+    return details.a[pointIndex] *
            rs::arsinhexp(lx, S(details.cExpLog[pointIndex]), S(details.cExp[pointIndex]));
   }
 
