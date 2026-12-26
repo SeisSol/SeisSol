@@ -1314,6 +1314,83 @@ seissol_add_minitest(
                 "equations.ConfigMap='2:elastic-o6-f64'"
     EXPECT_FAILURE "There is no data for the ID")
 
+# A run that lowers the order of the cells which resolve a frequency in the lower one, too. That is
+# the case for 16 Hz in the stiffer half of mat48 (its cells all have a longest edge of 87 m, in
+# which the order 4 resolves waves of 3464 m/s up to 18.9 Hz, and those of 2449 m/s in the other half
+# up to 13.4 Hz), so that the run has the bits of one that gives the halves their orders itself; on
+# any number of ranks. (The state is one from easi, as a planar wave is set up from the material of
+# one cell per rank.) At a fault, the cells of both halves keep the order; here, only they do.
+set(SEISSOL_LOWER_ORDERS
+    MATERIAL material-interaction-solid-solid.yaml
+    REQUIRE configuration=elastic-o6-f64 configurations=elastic-o4-f64
+    NO_SNAPSHOT)
+set(SEISSOL_LOWER_ORDERS_WAVE
+    ${SEISSOL_LOWER_ORDERS}
+    MESH mat48
+    PARAMETERS wave.par
+    FILES inicondition-x.yaml
+    STEPS 20
+    SET "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+        "IniCondition.filename='inicondition-x.yaml'")
+set(SEISSOL_BY_FREQUENCY "equations.LowerOrders=4" "equations.LowerOrderFrequency=16.0")
+seissol_add_minitest(
+    NAME lower-orders-by-group
+    ${SEISSOL_LOWER_ORDERS_WAVE} "equations.ConfigMap='1:elastic-o4-f64'"
+    ACTIVITY "v1:1e-12"
+    LABELS "smoke;interaction")
+foreach (ranks 1 4)
+  seissol_add_minitest(
+      NAME lower-orders-mpi${ranks}
+      ${SEISSOL_LOWER_ORDERS_WAVE} ${SEISSOL_BY_FREQUENCY}
+      RANKS ${ranks}
+      ACTIVITY "v1:1e-12"
+      LABELS "smoke;interaction;mpi")
+  seissol_add_comparison(
+      NAME bitwise-lower-orders-mpi${ranks}
+      REFERENCE lower-orders-by-group
+      CANDIDATE lower-orders-mpi${ranks}
+      TOLERANCE 0
+      LABELS "bitwise;interaction;mpi")
+  seissol_add_minitest(
+      NAME lower-orders-fault-mpi${ranks}
+      MESH matfault48
+      PARAMETERS rupture.par
+      FILES fault-lsw.yaml faultreceiver.dat
+      STEPS 64
+      ${SEISSOL_LOWER_ORDERS}
+      SET ${SEISSOL_BY_FREQUENCY} "equations.LowerOrderFaultWavelengths=0"
+          "DynamicRupture.FL=16" "DynamicRupture.ModelFileName='fault-lsw.yaml'"
+      RANKS ${ranks}
+      ACTIVITY "SRs|SRd:1e-6"
+      LABELS "dr;interaction;mpi")
+endforeach()
+seissol_add_comparison(
+    NAME bitwise-lower-orders-fault-mpi4
+    REFERENCE lower-orders-fault-mpi1
+    CANDIDATE lower-orders-fault-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;dr;interaction;mpi")
+# an order that the build has for none of the cells, and one without a frequency, are errors
+seissol_add_minitest(
+    NAME reject-lower-orders-missing
+    MESH mat48
+    PARAMETERS wave.par
+    STEPS 1
+    ${SEISSOL_LOWER_ORDERS}
+    SET "equations.LowerOrders='4 3'" "equations.LowerOrderFrequency=16.0"
+    REQUIRE "configurations!=elastic-o3-f64"
+    EXPECT_FAILURE "No configuration of the run can be lowered to the order 3"
+    LABELS "smoke;interaction")
+seissol_add_minitest(
+    NAME reject-lower-orders-frequency
+    MESH mat48
+    PARAMETERS wave.par
+    STEPS 1
+    ${SEISSOL_LOWER_ORDERS}
+    SET "equations.LowerOrders=4"
+    EXPECT_FAILURE "The field lowerorderfrequency is required"
+    LABELS "smoke;interaction")
+
 # A fault between a solid and a fluid has no friction law: the run ends at its start with a message
 # that names the two.
 seissol_add_minitest(

@@ -24,8 +24,10 @@
 #include "Core/TimeStepping/LtsParameters.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Setup/LowerOrders.h"
 #include "WavePropagation/Setup/MaterialParameterDB.h"
 #include "WavePropagation/Setup/MaterialPoints.h"
+#include "WavePropagation/Setup/Resolution.h"
 #include "WavePropagation/Setup/WeightAdjusted.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
 #include "WavePropagation/WavePropagationParameters.h"
@@ -37,9 +39,11 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iomanip>
 #include <limits>
 #include <memory>
 #include <mpi.h>
+#include <sstream>
 #include <string>
 #include <type_traits>
 #include <utils/logger.h>
@@ -63,6 +67,8 @@ struct TimestepReport {
   std::size_t pointsPerCell{1};
   double maxContrast{1.0};
   double minMeanTimestep{std::numeric_limits<double>::max()};
+  // the speed of the slowest waves in each cell, over all these points
+  std::vector<double> slowestWaves;
 };
 
 /**
@@ -156,6 +162,7 @@ void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
       // the wave speed bounds the cell from above, the material time step from below
       double pWaveVel = 0.0;
       double pWaveVelSum = 0.0;
+      double& slowestWave = report.slowestWaves[cells[i]];
       double materialMaxTimestep = std::numeric_limits<double>::max();
       ImpedanceSpread spread;
       ImpedanceJump<Cfg> jump(faceBasis);
@@ -169,6 +176,7 @@ void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
           const auto pointWaveVel = material.getMaxWaveSpeed();
           pWaveVel = std::max(pWaveVel, pointWaveVel);
           pWaveVelSum += pointWaveVel;
+          slowestWave = std::min(slowestWave, slowestWaveSpeed(material));
           materialMaxTimestep = std::min(materialMaxTimestep, material.maximumTimestep());
           if (set < operatorSets) {
             spread.add(material);
@@ -271,6 +279,42 @@ void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
   }
 }
 
+/// Logs which frequencies the cells of each configuration resolve, given the cells of this rank in
+/// each and the speeds of the slowest waves in them. Collective.
+void reportResolution(const CellToVertexArray& cells,
+                      const std::vector<ConfigId>& configs,
+                      const std::vector<std::vector<std::size_t>>& configCells,
+                      const std::vector<double>& slowestWaves) {
+  logInfo()
+      << "Frequencies (in Hz) that the cells resolve, i.e. at which waves lose at most 5 % of "
+         "their amplitude over 50 wavelengths, in all, 99 %, 90 % and half of the volume:";
+  for (const auto config : configs) {
+    const auto& ofConfig = configCells[config];
+    std::vector<double> frequencies(ofConfig.size());
+    std::vector<double> volumes(ofConfig.size());
+#pragma omp parallel for schedule(static)
+    for (std::size_t i = 0; i < ofConfig.size(); ++i) {
+      const auto cell = ofConfig[i];
+      frequencies[i] = resolvedFrequency(
+          configValue(config).convergenceOrder, slowestWaves[cell], longestEdge(cells, cell));
+      const auto vertices = cells.elementCoordinates(cell);
+      volumes[i] = std::abs((vertices[1] - vertices[0])
+                                .cross(vertices[2] - vertices[0])
+                                .dot(vertices[3] - vertices[0])) /
+                   6;
+    }
+    const auto resolved = resolvedByVolume(frequencies, volumes);
+    if (resolved[0] > 0) {
+      std::ostringstream text;
+      text << std::setprecision(3);
+      for (std::size_t i = 0; i < resolved.size(); ++i) {
+        text << (i == 0 ? "" : ", ") << resolved[i];
+      }
+      logInfo() << configName(configValue(config)).c_str() << ":" << text.str().c_str();
+    }
+  }
+}
+
 } // namespace
 
 GlobalTimestep computeTimesteps(const CellToVertexArray& cellToVertex,
@@ -286,23 +330,30 @@ GlobalTimestep computeTimesteps(const CellToVertexArray& cellToVertex,
   timestep.curved.assign(cellToVertex.size, 0);
   timestep.variants.assign(cellToVertex.size, 0);
   TimestepReport report;
+  report.slowestWaves.assign(cellToVertex.size, std::numeric_limits<double>::infinity());
 
-  // every cell with the material and the order of the configuration of its mesh group; the
-  // material file is queried for the cells of each configuration separately, since another
-  // material need not be defined in their groups. The copies of a cell, which hold the simulations
-  // of the run, step together, and so a cell takes the smallest time step that the materials of
-  // the simulations allow, and is weight-adjusted where one of them asks for it.
+  // the cells that a lower order than that of their mesh group is enough for
+  const auto lowerOrders =
+      runConfigs.lowerOrders.orders.empty()
+          ? std::vector<std::uint8_t>(cellToVertex.size, 0)
+          : chooseLowerOrders(cellToVertex, runConfigs, materialFileNames, models);
+
+  // every cell with the material and the order of the configuration of its mesh group, or with the
+  // lower order; the material file is queried for the cells of each configuration separately, since
+  // another material need not be defined in their groups. The copies of a cell, which hold the
+  // simulations of the run, step together, and so a cell takes the smallest time step that the
+  // materials of the simulations allow, and is weight-adjusted where one of them asks for it.
+  std::vector<std::vector<std::size_t>> configCells(builtConfigCount());
+  for (std::size_t cell = 0; cell < cellToVertex.size; ++cell) {
+    const auto config =
+        runConfigs.configOfCell(cellToVertex.elementGroups(cell), 0, lowerOrders[cell]);
+    configCells[config].push_back(cell);
+  }
   const auto configs = runConfigs.configs();
   const parameters::SimulationFiles materialFiles(materialFileNames);
   std::ranges::fill(timestep.cellTimeStepWidths, std::numeric_limits<double>::infinity());
   for (const auto config : configs) {
-    std::vector<std::size_t> cells;
-    for (std::size_t cell = 0; cell < cellToVertex.size; ++cell) {
-      if (configs.size() == 1 ||
-          runConfigs.configOfGroup(cellToVertex.elementGroups(cell)) == config) {
-        cells.push_back(cell);
-      }
-    }
+    const auto& cells = configCells[config];
     if (cells.empty()) {
       continue;
     }
@@ -347,6 +398,11 @@ GlobalTimestep computeTimesteps(const CellToVertexArray& cellToVertex,
                              report);
     });
   }
+  for (std::size_t cell = 0; cell < cellToVertex.size; ++cell) {
+    timestep.variants[cell] |= static_cast<std::uint8_t>(lowerOrders[cell] << 3U);
+  }
+
+  reportResolution(cellToVertex, configs, configCells, report.slowestWaves);
 
   const auto minmaxCellPosition = std::ranges::minmax_element(timestep.cellTimeStepWidths);
 

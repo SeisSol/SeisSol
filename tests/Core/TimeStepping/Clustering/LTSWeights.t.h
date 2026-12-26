@@ -7,6 +7,7 @@
 
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/ConfigRegistry.h"
+#include "Core/Common/ConfigValue.h"
 #include "Core/Common/Constants.h"
 #include "Core/Geometry/CellToVertexArray.h"
 #include "Core/Geometry/FaceMap.h"
@@ -29,6 +30,7 @@
 #include "WavePropagation/Setup/Timesteps.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <iostream>
@@ -342,6 +344,135 @@ TEST_CASE("A cell takes the smallest time step of the materials of the simulatio
   }
   // otherwise, any of them would do
   CHECK(materialsDiffer);
+}
+
+TEST_CASE("The clustering knows what lies behind the faces of the cells" *
+          doctest::test_suite("initializer")) {
+  // the choice of the orders asks for the cells at a fault, and for means over the neighbors
+  using namespace seissol::initializer;
+
+  const auto faceMap = defaultFaceMap();
+  const ClusteringConfig config{.rate = {2},
+                                .vertexWeightElement = 1,
+                                .vertexWeightDynamicRupture = 1,
+                                .vertexWeightFreeSurfaceWithGravity = 1,
+                                .faceMap = &faceMap,
+                                .configCostFactors = {},
+                                .ruptureFaceCostFactors = {},
+                                .weightAdjustedCostShares = {},
+                                .ltsUnsupportedMaterial = {}};
+  seissol::initializer::parameters::SeisSolParameters seissolParameters{};
+  seissolParameters.timeStepping.lts = seissol::initializer::parameters::LtsParameters(
+      {2},
+      1.0,
+      0.01,
+      false,
+      100,
+      false,
+      1.0,
+      seissol::initializer::parameters::AutoMergeCostBaseline::MaxWiggleFactor,
+      seissol::initializer::parameters::LtsWeightsTypes::ExponentialWeights);
+  seissolParameters.timeStepping.cfl = 1;
+  seissolParameters.timeStepping.maxTimestepWidth = 5000.0;
+  seissolParameters.model.materialFileNames = {tpath("Testing/material.yaml")};
+  seissolParameters.plasticity.enabled = false;
+
+  std::size_t neighbors = 0;
+  Clustering clustering(config,
+                        seissolParameters.runConfigs,
+                        seissolParameters.timeStepping.lts,
+                        [&](const CellToVertexArray& cells) {
+                          REQUIRE(cells.atFault);
+                          REQUIRE(cells.averageOverNeighbors);
+                          std::vector<double> values(cells.size);
+                          for (std::size_t cell = 0; cell < cells.size; ++cell) {
+                            values[cell] = 1.0 / (3.0 + static_cast<double>(cell));
+                            // mesh.h5 has none
+                            CHECK_FALSE(cells.atFault(cell));
+                          }
+                          // two cells are neighbors where they have three vertices in common
+                          auto expected = values;
+                          for (std::size_t cell = 0; cell < cells.size; ++cell) {
+                            const auto vertices = cells.elementCoordinates(cell);
+                            double count = 1;
+                            for (std::size_t other = 0; other < cells.size; ++other) {
+                              const auto others = cells.elementCoordinates(other);
+                              const auto common =
+                                  std::ranges::count_if(vertices, [&](const auto& vertex) {
+                                    return std::ranges::any_of(others, [&](const auto& point) {
+                                      return (vertex - point).norm() < 1e-10;
+                                    });
+                                  });
+                              if (common == 3) {
+                                expected[cell] += values[other];
+                                ++count;
+                              }
+                            }
+                            expected[cell] /= count;
+                            neighbors += static_cast<std::size_t>(count) - 1;
+                          }
+                          cells.averageOverNeighbors(values);
+                          for (std::size_t cell = 0; cell < cells.size; ++cell) {
+                            CAPTURE(cell);
+                            CHECK(values[cell] == doctest::Approx(expected[cell]).epsilon(1e-14));
+                          }
+                          return timestepsOf(cells, seissolParameters);
+                        });
+  ExponentialWeights weightModel;
+  std::cout.setstate(std::ios_base::failbit);
+  auto pumlReader =
+      seissol::geometry::PUMLReader(tpath("Testing/mesh.h5"),
+                                    faceMap,
+                                    seissol::initializer::parameters::BoundaryFormat::I32,
+                                    seissol::initializer::parameters::TopologyFormat::Geometric);
+  seissol::initializer::clusterAndPartition(pumlReader, clustering, weightModel, "Default");
+  std::cout.clear();
+  CHECK(neighbors > 0);
+}
+
+TEST_CASE("A cell in a lower order takes the time step of that order" *
+          doctest::test_suite("initializer")) {
+  using namespace seissol::initializer;
+  const std::vector<std::array<std::array<double, 3>, 4>> vertices{
+      {{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}}},
+      {{{0, 0.6, 0}, {2, 0.6, 0}, {0, 3, 0}, {0, 0.6, 4}}},
+  };
+  const std::vector<int> groups{1, 1};
+  const auto cells = CellToVertexArray::fromVectors(vertices, groups);
+
+  for (ConfigId id = 0; id < builtConfigCount(); ++id) {
+    seissol::initializer::parameters::SeisSolParameters seissolParameters{};
+    seissolParameters.timeStepping.cfl = 1;
+    seissolParameters.timeStepping.maxTimestepWidth = 5000.0;
+    seissolParameters.model.materialFileNames = {tpath("Testing/material.yaml")};
+    seissolParameters.plasticity.enabled = false;
+    auto& runConfigs = seissolParameters.runConfigs;
+    runConfigs.config = id;
+    for (std::size_t order = 1; order < configValue(id).convergenceOrder; ++order) {
+      runConfigs.lowerOrders.orders = {order};
+      // (waves that every order resolves in these cells)
+      runConfigs.lowerOrders.frequency = 1e-10;
+      const auto lower = runConfigs.lowerConfigs(id);
+      if (lower.empty()) {
+        continue;
+      }
+      CAPTURE(configName(configValue(id)));
+      CAPTURE(order);
+      std::cout.setstate(std::ios_base::failbit);
+      const auto lowered = timestepsOf(cells, seissolParameters);
+      auto ofOrder = seissolParameters;
+      ofOrder.runConfigs = {};
+      ofOrder.runConfigs.config = lower.front();
+      const auto expected = timestepsOf(cells, ofOrder);
+      std::cout.clear();
+      CHECK(lowered.cellTimeStepWidths == expected.cellTimeStepWidths);
+      REQUIRE(lowered.variants.size() == vertices.size());
+      for (std::size_t cell = 0; cell < vertices.size(); ++cell) {
+        CHECK((lowered.variants[cell] & 7U) == expected.variants[cell]);
+        CHECK((lowered.variants[cell] >> 3U) == order);
+      }
+    }
+  }
 }
 
 TEST_CASE("Cost function for LTS" * doctest::test_suite("initializer")) {

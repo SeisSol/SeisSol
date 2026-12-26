@@ -45,6 +45,9 @@ struct Element {
   std::uint8_t variant{0};
   /** Whether the material varies inside the cell, decided where its time step is */
   bool materialVaries{false};
+  /** The order the cell computes in instead of the one of the configuration of its mesh group, or
+   * zero; decided where its time step is (see parameters::LowerOrders) */
+  std::uint8_t lowerOrder{0};
 };
 
 struct Vertex {

@@ -216,6 +216,13 @@ Between two solids, the plane is a fault in further cases
 ``reject-fault-*``
    A run with a fault that no friction law holds for ends with a message.
 
+A run can also choose the orders of its cells itself, by a frequency that they have to resolve
+(:ref:`lower_orders`). ``bitwise-lower-orders-*`` do that with a frequency that only the stiffer
+half of the mesh resolves in the lower order: the receivers have the bits of a run that gives the
+halves their orders, on one rank and on four. Where the plane is a fault, the cells next to it keep
+their order in both halves, and four ranks compute the bits of one
+(``bitwise-lower-orders-fault-mpi4``).
+
 Companions
 ----------
 

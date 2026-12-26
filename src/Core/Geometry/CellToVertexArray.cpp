@@ -10,6 +10,7 @@
 #include "CellToVertexArray.h"
 
 #include "Config.h"
+#include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Constants.h"
 #include "Core/Geometry/CellGeometry.h"
 #include "Core/Geometry/CellTransform.h"
@@ -19,6 +20,7 @@
 #include "Core/Geometry/PUMLReader.h"
 
 #include <Eigen/Dense>
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstddef>
@@ -57,7 +59,7 @@ CellToVertexArray
   const auto& elements = meshReader.getElements();
   const auto& vertices = meshReader.getVertices();
 
-  return CellToVertexArray(
+  auto array = CellToVertexArray(
       elements.size(),
       [&](size_t index) {
         std::array<Eigen::Vector3d, 4> verts;
@@ -73,6 +75,11 @@ CellToVertexArray
         return seissol::geometry::cellTransformOf(index, meshReader);
       })
                                      : CellToTransformFunction{});
+  array.atFault = [&](size_t index) {
+    const auto& boundaries = elements[index].boundaries;
+    return std::ranges::find(boundaries, FaceType::DynamicRupture) != boundaries.end();
+  };
+  return array;
 }
 
 #ifdef USE_HDF

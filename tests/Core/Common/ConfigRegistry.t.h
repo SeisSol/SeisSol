@@ -20,11 +20,13 @@
 #include "WavePropagation/Physics/Datastructures.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace seissol::unit_test {
 
@@ -200,6 +202,57 @@ TEST_CASE("The companions of a configuration and the configuration of a cell" *
       CHECK(baseConfig(all[i]) == base);
       for (std::size_t j = 0; j < i; ++j) {
         CHECK(all[i] != all[j]);
+      }
+    }
+  }
+}
+
+TEST_CASE("A cell finds the configurations of the lower orders of a run" *
+          doctest::test_suite("common")) {
+  for (ConfigId id = 0; id < builtConfigCount(); ++id) {
+    const auto& value = configValue(id);
+    CAPTURE(configName(value));
+    CHECK(findOrder(id, value.convergenceOrder) == id);
+
+    // the run names the orders from the highest to the lowest, and higher ones as well
+    initializer::parameters::RunConfigs runConfigs;
+    runConfigs.config = id;
+    CHECK(runConfigs.lowerConfigs(id).empty());
+    std::vector<ConfigId> expected;
+    for (std::size_t order = 12; order > 0; --order) {
+      const auto found = findOrder(id, order);
+      if (!found.has_value()) {
+        continue;
+      }
+      auto ofOrder = value;
+      ofOrder.convergenceOrder = order;
+      CHECK(configValue(found.value()) == ofOrder);
+      runConfigs.lowerOrders.orders.push_back(order);
+      // one without a companion that the configuration has cannot take all of its cells
+      const bool complete = std::ranges::all_of(
+          std::array{OperatorVariant::Nodal, OperatorVariant::Curved}, [&](auto variant) {
+            return findCompanion(found.value(), variant).has_value() ||
+                   !findCompanion(id, variant).has_value();
+          });
+      if (order < value.convergenceOrder && complete) {
+        expected.insert(expected.begin(), found.value());
+      }
+    }
+    CHECK(runConfigs.lowerConfigs(id) == expected);
+
+    // the cells of a lower order take the companion they need of that one
+    const auto all = runConfigs.configsWithCompanions();
+    const auto chosen = runConfigs.configs();
+    CHECK(chosen.front() == id);
+    CHECK(chosen.size() == expected.size() + 1);
+    for (const auto lower : expected) {
+      const auto order = static_cast<std::uint8_t>(configValue(lower).convergenceOrder);
+      CHECK(runConfigs.configOfCell(0, 0, order) == lower);
+      CHECK(std::ranges::find(chosen, lower) != chosen.end());
+      for (const auto variant : {OperatorVariant::Nodal, OperatorVariant::Curved}) {
+        const auto cell = runConfigs.configOfCell(0, static_cast<std::uint8_t>(variant), order);
+        CHECK(cell == variantConfig(baseConfig(lower), std::max(variant, value.variant)));
+        CHECK(std::ranges::find(all, cell) != all.end());
       }
     }
   }

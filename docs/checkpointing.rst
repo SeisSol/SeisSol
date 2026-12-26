@@ -68,7 +68,7 @@ The following restart configurations (besides restarting with the same configura
 * viscoelastic to isotropic/anisotropic elastic (_not_ the other way round)
 
 The checkpoint names the configuration that it was written in. SeisSol prints a warning if the restarted run computes in another one.
-A run whose cells compute in several configurations (see :ref:`several_configurations`) restarts in the same ones only, and each cell in the one that it had.
+A run whose cells compute in several configurations (see :ref:`several_configurations`) restarts in the same ones only, and each cell in the one that it had; so the parameters that choose the orders of the cells (see :ref:`lower_orders`) have to stay the same, too.
 The companions of a configuration (``MATERIAL_NODAL``, ``CURVILINEAR``) do not count as others here: they hold their cells as the configuration does, and so a cell may restart in another one of them.
 
 For the friction laws, the following is the case:

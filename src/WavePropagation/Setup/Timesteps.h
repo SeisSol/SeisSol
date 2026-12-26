@@ -24,7 +24,8 @@ namespace seissol::initializer {
 /// files `materialFileNames` of the simulations of the run (which `models` opens), sampled as
 /// `wavePropagation` says (inside the cells as well where it samples them there, and where the
 /// plastic strain lives where the run has `plasticity`), and the order of the configuration of each
-/// cell; and which cells are weight-adjusted (see WeightAdjustable).
+/// cell, or the lower one it computes in instead (see chooseLowerOrders); and which cells are
+/// weight-adjusted (see WeightAdjustable).
 GlobalTimestep computeTimesteps(const CellToVertexArray& cellToVertex,
                                 const parameters::RunConfigs& runConfigs,
                                 const parameters::WavePropagationParameters& wavePropagation,

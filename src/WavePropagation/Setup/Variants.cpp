@@ -30,12 +30,14 @@ namespace seissol::initializer {
 
 namespace {
 
-/// What the neighbour of the cell `cell` across its face `face` has: its mesh group, its variant
-/// and whether its material varies, from the cells of this rank or from the ghost metadata.
+/// What the neighbour of the cell `cell` across its face `face` has: its mesh group, its variant,
+/// its lower order and whether its material varies, from the cells of this rank or from the ghost
+/// metadata.
 struct Neighbor {
   bool exists{false};
   int group{0};
   std::uint8_t variant{0};
+  std::uint8_t lowerOrder{0};
   bool materialVaries{false};
 };
 
@@ -46,6 +48,7 @@ Neighbor neighborOf(const geometry::MeshReader& meshReader, std::size_t cell, st
     return {.exists = true,
             .group = neighbor.group,
             .variant = neighbor.variant,
+            .lowerOrder = neighbor.lowerOrder,
             .materialVaries = neighbor.materialVaries};
   }
   const auto rank = element.neighborRanks[face];
@@ -54,6 +57,7 @@ Neighbor neighborOf(const geometry::MeshReader& meshReader, std::size_t cell, st
     return {.exists = true,
             .group = ghost.group,
             .variant = static_cast<std::uint8_t>(ghost.variant),
+            .lowerOrder = static_cast<std::uint8_t>(ghost.lowerOrder),
             .materialVaries = ghost.materialVaries != 0};
   }
   return {};
@@ -62,6 +66,7 @@ Neighbor neighborOf(const geometry::MeshReader& meshReader, std::size_t cell, st
 /// The variant that a cell of the group `group` with the variant `variant` needs next to its
 /// neighbour `neighbor` across a fault: the higher one of both, and next to a cell of its own
 /// configuration also that of the companion which the run chose for the group of the neighbour.
+/// (The cells at a fault keep the orders of their groups, see chooseLowerOrders.)
 std::uint8_t variantAtFault(int group,
                             std::uint8_t variant,
                             const Neighbor& neighbor,
@@ -82,7 +87,8 @@ void reportGeometryOrder(const geometry::MeshReader& meshReader,
   auto lowestOrder = None;
   for (const auto& element : meshReader.getElements()) {
     if (element.variant == static_cast<std::uint8_t>(OperatorVariant::Curved)) {
-      const auto config = runConfigs.configOfCell(element.group, element.variant);
+      const auto config =
+          runConfigs.configOfCell(element.group, element.variant, element.lowerOrder);
       lowestOrder = std::min<std::uint64_t>(lowestOrder, configValue(config).convergenceOrder);
     }
   }
@@ -107,7 +113,7 @@ void closeWeightAdjusted(geometry::MeshReader& meshReader,
 #pragma omp parallel for schedule(static) reduction(+ : count, forced)
   for (std::size_t cell = 0; cell < elements.size(); ++cell) {
     const auto& element = elements[cell];
-    const auto config = runConfigs.configOfCell(element.group, element.variant);
+    const auto config = runConfigs.configOfCell(element.group, element.variant, element.lowerOrder);
     bool adjusted = kernels::alwaysWeightAdjusted(config);
     for (std::size_t face = 0; face < Cell::NumFaces && !adjusted; ++face) {
       // (a fault supplies the flux of a cell itself, whatever the medium on its other side)
@@ -116,8 +122,10 @@ void closeWeightAdjusted(geometry::MeshReader& meshReader,
       }
       const auto neighbor = neighborOf(meshReader, cell, face);
       adjusted =
-          neighbor.exists && kernels::weightAdjustedTowards(
-                                 config, runConfigs.configOfCell(neighbor.group, neighbor.variant));
+          neighbor.exists &&
+          kernels::weightAdjustedTowards(
+              config,
+              runConfigs.configOfCell(neighbor.group, neighbor.variant, neighbor.lowerOrder));
     }
     forced += adjusted ? 1 : 0;
     adjusted = adjusted || element.weightAdjusted;
