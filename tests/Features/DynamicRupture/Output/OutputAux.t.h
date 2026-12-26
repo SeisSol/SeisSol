@@ -148,7 +148,23 @@ TEST_CASE("getNearestFacePoint" * doctest::test_suite("dynamicrupture")) {
 
 TEST_CASE("getClosestInternalStroudGp" * doctest::test_suite("dynamicrupture")) {
   SUBCASE("Interior stays") { CHECK(getClosestInternalStroudGp(15, 4) == 15); }
-  SUBCASE("Edge moves inward") { CHECK(getClosestInternalStroudGp(3, 4) == 9); }
+  SUBCASE("Edge moves inward") {
+    CHECK(getClosestInternalStroudGp(3, 4) == 9);
+    CHECK(getClosestInternalStroudGp(12, 4) == 13);
+    CHECK(getClosestInternalStroudGp(17, 4) == 16);
+    CHECK(getClosestInternalStroudGp(32, 4) == 26);
+  }
+  SUBCASE("Corner moves inward in both directions") {
+    CHECK(getClosestInternalStroudGp(0, 4) == 7);
+    CHECK(getClosestInternalStroudGp(5, 4) == 10);
+    CHECK(getClosestInternalStroudGp(30, 4) == 25);
+    CHECK(getClosestInternalStroudGp(35, 4) == 28);
+  }
+  SUBCASE("Order 2 has a single point inside") {
+    for (int index = 0; index < 9; ++index) {
+      CHECK(getClosestInternalStroudGp(index, 1) == 4);
+    }
+  }
 }
 
 TEST_CASE("getElementVertexId ranges" * doctest::test_suite("dynamicrupture")) {
