@@ -49,8 +49,10 @@
 #include "Monitoring/RunSummary.h"
 #include "Monitoring/Stopwatch.h"
 #include "Parallel/Helper.h"
+#include "Parallel/MPI.h"
 #include "Physics/InstantaneousTimeMirrorManager.h"
 #include "Physics/NonlinearDirichlet.h"
+#include "Physics/ScriptDomain.h"
 #include "Physics/ScriptScope.h"
 #include "Reader/Datafield/Grid.h"
 #include "Reader/Scripting/ReaderBuilder.h"
@@ -59,10 +61,13 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <memory>
+#include <mpi.h>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -316,6 +321,55 @@ void initializeCellMaterial(seissol::SeisSol& seissolInstance) {
   });
 }
 
+/// Finds the least and the greatest value of the parameters of the materials among all cells of the
+/// configuration `Cfg`, for the proofs of the checks of the scripts that read them. Collective.
+template <typename Cfg>
+void findParameterRanges(seissol::SeisSol& seissolInstance) {
+  using MaterialT = model::MaterialOf<Cfg>;
+  constexpr std::size_t Count = model::ScriptParameterCount<MaterialT>;
+  // per parameter the least value, the greatest one times -1, and -1 if it is no number somewhere:
+  // the least of all ranks
+  double least[3 * Count];
+  std::fill(least, least + 3 * Count, std::numeric_limits<double>::infinity());
+
+  for (const auto& layer : seissolInstance.memoryManager().ltsStorage().leaves(Ghost)) {
+    if (layer.getIdentifier().config != configIdOf<Cfg>()) {
+      continue;
+    }
+    const auto* materials = layer.template var<LTS::MaterialData>(Cfg());
+#pragma omp parallel for schedule(static) reduction(min : least[ : 3 * Count])
+    for (std::size_t cell = 0; cell < layer.size(); ++cell) {
+      std::array<double, Count> parameters{};
+      // the layer holds materials of exactly this type
+      // NOLINTNEXTLINE(bugprone-pointer-arithmetic-on-polymorphic-object)
+      materials[cell].MaterialT::scriptParameters(parameters.data());
+      for (std::size_t i = 0; i < Count; ++i) {
+        // scripts read them as they are at setup, and in the reals of the configuration later
+        for (const double value :
+             {parameters[i], static_cast<double>(static_cast<Real<Cfg>>(parameters[i]))}) {
+          if (std::isnan(value)) {
+            least[2 * Count + i] = -1;
+          } else {
+            least[i] = std::min(least[i], value);
+            least[Count + i] = std::min(least[Count + i], -value);
+          }
+        }
+      }
+    }
+  }
+
+  MPI_Allreduce(
+      MPI_IN_PLACE, least, static_cast<int>(3 * Count), MPI_DOUBLE, MPI_MIN, Mpi::mpi.comm());
+
+  const auto names = model::scriptParameterNames<MaterialT>();
+  for (std::size_t i = 0; i < Count; ++i) {
+    if (least[2 * Count + i] >= 0) {
+      seissolInstance.scriptDomain().setParameter(
+          configIdOf<Cfg>(), names[i], least[i], -least[Count + i]);
+    }
+  }
+}
+
 /// The conditions of the nonlinear Dirichlet boundary, for every configuration with such a face.
 void initializeNonlinearDirichlet(seissol::SeisSol& seissolInstance) {
   const auto& seissolParams = seissolInstance.parameters();
@@ -369,6 +423,7 @@ void initializeNonlinearDirichlet(seissol::SeisSol& seissolInstance) {
     dispatchConfig(config, [&](auto cfg) {
       using Cfg = decltype(cfg);
       const auto& quantities = model::MaterialOf<Cfg>::Quantities;
+      const auto computeType = expr::stepComputeType<Real<Cfg>>();
       // per step, in the precision of the configuration; on the host where a cluster with such a
       // face runs there
       memoryManager.setNonlinearDirichlet(
@@ -378,8 +433,11 @@ void initializeNonlinearDirichlet(seissol::SeisSol& seissolInstance) {
               std::vector<std::string>(quantities.begin(), quantities.end()),
               model::scriptParameterNames<model::MaterialOf<Cfg>>(),
               Cfg::ConvergenceOrder,
-              scope.filter(config, fileName),
-              expr::stepComputeType<Real<Cfg>>(),
+              [&](const expr::Program& script) {
+                return seissolInstance.scriptDomain().withoutProven(
+                    scope.restrict(script, config, fileName), fileName, {computeType}, config);
+              },
+              computeType,
               onHost[config]));
     });
   }
@@ -525,6 +583,13 @@ void initModel(seissol::SeisSol& seissolInstance) {
   // FORTRAN)
   logInfo() << "Initialize cell material parameters.";
   initializeCellMaterial(seissolInstance);
+  if (!model.itmParameters.itmEnabled) {
+    // a time mirror changes the materials during the run
+    for (const auto config : configs) {
+      dispatchConfig(config,
+                     [&](auto cfg) { findParameterRanges<decltype(cfg)>(seissolInstance); });
+    }
+  }
 
   // init memory layout (needs cell material values to initialize e.g. displacements correctly)
   logInfo() << "Initialize Memory layout.";

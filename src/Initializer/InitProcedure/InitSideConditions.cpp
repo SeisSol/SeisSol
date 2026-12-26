@@ -33,6 +33,7 @@
 #include "Physics/GhostState.h"
 #include "Physics/InitialField.h"
 #include "Physics/Scenario/Registry.h"
+#include "Physics/ScriptDomain.h"
 #include "Physics/ScriptField.h"
 #include "Physics/ScriptScope.h"
 #include "Reader/Datafield/Grid.h"
@@ -159,7 +160,8 @@ void initInitialCondition(seissol::SeisSol& seissolInstance) {
                                                     initConditionParams.hasTime);
 
     // The same script, as the field an analytic boundary condition asks for at its points and
-    // times, one per fused simulation; in each configuration, what it can compute there.
+    // times, one per fused simulation; in each configuration, what it can compute there, and the
+    // checks that need a test there.
     const auto configs = seissolInstance.parameters().model.configs();
     const auto scope = physics::fieldScope(configs);
     if (const auto program = reader::scripting::buildProgram(initConditionParams.filename)) {
@@ -168,15 +170,24 @@ void initInitialCondition(seissol::SeisSol& seissolInstance) {
     for (const auto config : configs) {
       dispatchConfig(config, [&](auto cfg) {
         using Cfg = decltype(cfg);
+        // the field computes in binary64, the boundary in the precision of the configuration
+        const std::vector<expr::ComputeType> types{expr::ComputeType::F64,
+                                                   expr::stepComputeType<Real<Cfg>>()};
         std::vector<std::unique_ptr<physics::InitialField>> fields;
         for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
+          const auto filter = [&](const expr::Program& script) {
+            const auto& fileName = initConditionParams.filename;
+            const bool log = sim == 0;
+            return seissolInstance.scriptDomain().withoutProven(
+                scope.restrict(script, config, fileName, log), fileName, types, config, log);
+          };
           fields.push_back(std::make_unique<physics::ScriptField>(
               initConditionParams.filename,
               model::stateNames<model::MaterialOf<Cfg>>(),
               model::scriptParameterNames<model::MaterialOf<Cfg>>(),
               sim,
               initConditionParams.hasTime,
-              scope.filter(config, initConditionParams.filename, sim == 0)));
+              filter));
         }
         memoryManager.setInitialConditions(config, std::move(fields));
       });

@@ -11,6 +11,7 @@ add_library(seissol-physics OBJECT
     Scenario/Registry.cpp
     Scenario/Scenarios.cpp
     Scenario/ScriptedScenario.cpp
+    ScriptDomain.cpp
     ScriptField.cpp
     ScriptScope.cpp
     GhostState.cpp

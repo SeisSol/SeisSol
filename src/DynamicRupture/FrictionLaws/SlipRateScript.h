@@ -9,6 +9,7 @@
 #define SEISSOL_SRC_DYNAMICRUPTURE_FRICTIONLAWS_SLIPRATESCRIPT_H_
 
 #include "Expr/Program.h"
+#include "Physics/ScriptScope.h"
 #include "Reader/Scripting/DataTable.h"
 
 #include <cstddef>
@@ -69,8 +70,9 @@ class SlipRateScript {
   static constexpr const char* Output2 = "$slip_rate_2";
 
   /// Loads the script at `path` (as `wavefieldscript`: an sderiv module or a Lua model that
-  /// traces) and checks it; one that cannot be used is a configuration error.
-  explicit SlipRateScript(const std::string& path);
+  /// traces) and checks it; one that cannot be used is a configuration error. `filter`, if given,
+  /// transforms its program first: it leaves out what need not be computed at the points.
+  explicit SlipRateScript(const std::string& path, const physics::ProgramFilter& filter = {});
 
   /// From the program of a script, which `path` only names in messages. Throws
   /// std::invalid_argument for a program that cannot be used.

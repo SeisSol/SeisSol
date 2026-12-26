@@ -20,6 +20,7 @@
 #include "Monitoring/RunSummary.h"
 #include "Parallel/Pin.h"
 #include "Physics/InstantaneousTimeMirrorManager.h"
+#include "Physics/ScriptDomain.h"
 #include "ResultWriter/AnalysisWriter.h"
 #include "ResultWriter/AsyncIO.h"
 #include "ResultWriter/DofSync.h"
@@ -288,6 +289,13 @@ class SeisSol : private SeisSolCore {
    */
   const std::vector<std::pair<std::string, std::string>>& provenance() const { return provenance_; }
 
+  /**
+   * What is known of the points at which the scripts of the time loop are evaluated: the box of the
+   * mesh and the end of the simulation once the mesh is read, the parameters of the materials once
+   * they are set.
+   */
+  physics::ScriptDomain& scriptDomain() { return scriptDomain_; }
+
   private:
   seissol::io::OutputManager outputManager_;
 
@@ -358,6 +366,8 @@ class SeisSol : private SeisSolCore {
 
   std::string runId_;
   std::vector<std::pair<std::string, std::string>> provenance_;
+
+  physics::ScriptDomain scriptDomain_;
 
   double timestepScale_{1.0};
   std::vector<std::uint64_t> effectiveClusterRates_;

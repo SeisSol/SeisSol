@@ -13,14 +13,19 @@
 #include "DynamicRupture/FrictionLaws/FrictionSolver.h"
 #include "DynamicRupture/FrictionLaws/SlipRateScript.h"
 #include "DynamicRupture/Misc.h"
+#include "Expr/Program.h"
 #include "FrictionLaws/FrictionLaws.h"
 #include "Initializer/Initializers.h"
 #include "Initializer/Parameters/DRParameters.h"
 #include "Memory/Descriptor/DynamicRupture.h"
 #include "Output/Output.h"
+#include "Physics/ScriptDomain.h"
+#include "SeisSol.h"
 
 #include <memory>
+#include <optional>
 #include <utils/logger.h>
+#include <vector>
 
 namespace friction_law_cpu = seissol::dr::friction_law::cpu;
 
@@ -247,8 +252,18 @@ class ImposedSlipRatesScriptFactory : public AbstractFactory {
   public:
   using AbstractFactory::AbstractFactory;
   DynamicRuptureTuple produce() override {
+    // without the checks that need no test: a script of the slip computes in binary64, one of its
+    // rate as the configurations of the run do; its other inputs are those of the fault
+    std::vector<expr::ComputeType> types{expr::ComputeType::F64};
+    for (const auto config : seissolInstance_.parameters().model.configs()) {
+      dispatchConfig(
+          config, [&](auto cfg) { types.push_back(expr::stepComputeType<Real<decltype(cfg)>>()); });
+    }
+    const auto& path = drParameters_->slipRateScript;
     auto script = std::make_shared<const seissol::dr::friction_law::SlipRateScript>(
-        drParameters_->slipRateScript);
+        path, [&](const expr::Program& program) {
+          return seissolInstance_.scriptDomain().withoutProven(program, path, types, std::nullopt);
+        });
     return {
         std::make_unique<seissol::LTSImposedSlipRatesScript>(drParameters_.get(), script->rows()),
         std::make_unique<seissol::dr::initializer::ImposedSlipRatesScriptInitializer>(

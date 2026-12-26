@@ -59,7 +59,7 @@ TT _checkH5Err(TT&& status, const char* file, int line) {
 void postMeshread(seissol::geometry::MeshReader& meshReader,
                   const Eigen::Vector3d& displacement,
                   const Eigen::Matrix3d& scalingMatrix,
-                  const seissol::SeisSol& seissolInstance) {
+                  seissol::SeisSol& seissolInstance) {
   logInfo() << "The mesh has been read. Starting post processing.";
 
   if (meshReader.getElements().empty()) {
@@ -111,6 +111,15 @@ void postMeshread(seissol::geometry::MeshReader& meshReader,
   logInfo() << "Smallest bounding box around the mesh: <" << minPointValue[0] << minPointValue[1]
             << minPointValue[2] << "> to <" << maxPointValue[0] << maxPointValue[1]
             << maxPointValue[2] << ">";
+
+  // where the scripts of the time loop are evaluated, for the proofs of their checks
+  auto& scriptDomain = seissolInstance.scriptDomain();
+  scriptDomain.setBox({minPointValue[0], minPointValue[1], minPointValue[2]},
+                      {maxPointValue[0], maxPointValue[1], maxPointValue[2]});
+  scriptDomain.setEndTime(seissolInstance.parameters().timeStepping.endTime);
+  if (seissolInstance.checkpointLoadFile().has_value()) {
+    scriptDomain.setRestarted();
+  }
 }
 
 void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& seissolParams,

@@ -12,6 +12,7 @@
 
 #include "DynamicRupture/FrictionLaws/SlipRateScript.h"
 #include "Expr/Backend.h"
+#include "Expr/Program.h"
 #include "Expr/SderivFrontend.h"
 #include "Numerical/GaussianNucleationFunction.h"
 #include "Reader/Datafield/Grid.h"
@@ -20,10 +21,13 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <unistd.h>
 #include <vector>
 
 namespace seissol::unit_test {
@@ -308,6 +312,27 @@ TEST_CASE("A slip rate script is checked at the times it is evaluated at") {
   evaluate(script, checked, 0.5, {0.25, 0.25});
   evaluate(free, plain, 0.5, {0.25, 0.25});
   CHECK(checked.slipRates == plain.slipRates);
+}
+
+TEST_CASE("A slip rate script is filtered before it is made one of the sub-steps") {
+  using namespace sliprate;
+  const auto path = std::filesystem::temp_directory_path() /
+                    ("slip-rate-script-" + std::to_string(getpid()) + ".sderiv");
+  std::ofstream(path) << "in t, strike_slip\n"
+                         "check t >= 0, \"after the start\"\n"
+                         "out def slip_strike = strike_slip * t\n"
+                         "out def slip_dip = 0.0\n";
+  const SlipRateScript whole(path.string());
+  const SlipRateScript unchecked(path.string(), [](const expr::Program& program) {
+    auto rest = program;
+    rest.keepChecks({false});
+    return rest;
+  });
+  std::filesystem::remove(path);
+  CHECK(whole.program().checks().size() == 2);
+  CHECK(unchecked.program().checks().empty());
+  // nothing is stored for the message of a check that is not there: the coordinates of the points
+  CHECK(whole.rows() == unchecked.rows() + 3);
 }
 
 TEST_CASE("A slip rate script that cannot be used says why") {

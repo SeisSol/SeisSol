@@ -2278,24 +2278,30 @@ std::shared_ptr<DerivedOutput> makeDerivedOutput(seissol::SeisSol& seissolInstan
                                                  const DerivedPoints& points,
                                                  const expr::Program& program,
                                                  bool faces) {
+  const auto& output = seissolInstance.parameters().output;
+  // in the precision of the configuration, as the outputs it replaces were computed; a program
+  // with state keeps it in binary64 (DerivedStateLayout, and the checkpoints), and computes in
+  // binary64 then
+  auto evaluated = program;
+  if (program.state().empty()) {
+    evaluated.setComputeType(expr::stepComputeType<Real<Cfg>>());
+  }
+  // without the checks that need no test; on all ranks, for the log
+  evaluated = seissolInstance.scriptDomain().withoutProven(
+      evaluated,
+      faces ? output.freeSurfaceParameters.script : output.waveFieldParameters.script,
+      {evaluated.computeType()},
+      configIdOf<Cfg>());
   if (written.empty()) {
     // The writer adds an output on all ranks together: also on one without any of the elements.
     return std::make_shared<NamedOutputsOnly>(outputNames<Cfg>(program));
   }
   try {
-    // in the precision of the configuration, as the outputs it replaces were computed; a program
-    // with state keeps it in binary64 (DerivedStateLayout, and the checkpoints), and computes in
-    // binary64 then
-    auto inPrecision = program;
     // the program as written, by the fingerprint the files of the output name it with
     const std::string source = "program " + expr::fingerprintText(program) + " of the " +
                                (faces ? "free surface" : "wave field") + " output";
-    const auto& output = seissolInstance.parameters().output;
     const double sampling = faces ? output.freeSurfaceParameters.scriptInterval
                                   : output.waveFieldParameters.scriptInterval;
-    if (program.state().empty()) {
-      inPrecision.setComputeType(expr::stepComputeType<Real<Cfg>>());
-    }
     if (!program.state().empty() && sampling > 0) {
       logInfo() << "derived output: the" << source.c_str() << "follows the time steps at most"
                 << sampling
@@ -2303,7 +2309,7 @@ std::shared_ptr<DerivedOutput> makeDerivedOutput(seissol::SeisSol& seissolInstan
                    "synchronization point.";
     }
     return std::make_shared<DerivedElementOutput<Cfg>>(
-        seissolInstance, writtenCount, std::move(written), points, inPrecision, faces, source);
+        seissolInstance, writtenCount, std::move(written), points, evaluated, faces, source);
   } catch (const std::invalid_argument& error) {
     logError() << error.what();
   }

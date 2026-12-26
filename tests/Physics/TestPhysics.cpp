@@ -11,5 +11,6 @@
 #include "NonlinearDirichlet.t.h"
 #include "PlaneWave.t.h"
 #include "Scenarios.t.h"
+#include "ScriptDomain.t.h"
 #include "ScriptField.t.h"
 #include "ScriptScope.t.h"

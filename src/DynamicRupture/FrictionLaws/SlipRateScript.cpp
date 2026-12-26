@@ -65,7 +65,8 @@ std::size_t elementSize(DataType type) {
 
 } // namespace
 
-SlipRateScript::SlipRateScript(const std::string& path) : path_(path) {
+SlipRateScript::SlipRateScript(const std::string& path, const physics::ProgramFilter& filter)
+    : path_(path) {
   std::string reason;
   auto script = reader::scripting::buildProgram(path, &reason);
   if (!script.has_value()) {
@@ -73,7 +74,7 @@ SlipRateScript::SlipRateScript(const std::string& path) : path_(path) {
                << "; it is an sderiv module or a Lua model.";
   }
   try {
-    *this = SlipRateScript(*script, path);
+    *this = SlipRateScript(filter ? filter(*script) : *script, path);
   } catch (const std::invalid_argument& error) {
     logError() << "imposed slip rates:" << error.what();
   }
