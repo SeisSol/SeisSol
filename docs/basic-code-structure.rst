@@ -96,7 +96,7 @@ Contains the documentation. Keep all files in ``kebab-case``.
 ============= =============
 Folder        Description
 ============= =============
-doxygen       Doxygen configuration.
+doxygen       Settings and start page of the pages about the code (Doxygen).
 figures       Figures and graphics used in the documentation and the readme.
 ============= =============
 
