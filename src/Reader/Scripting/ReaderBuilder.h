@@ -38,5 +38,8 @@ std::unique_ptr<DataReader> buildInterpretedReader(const std::string& path,
 /// given) says why. An sderiv module that does not compile is a configuration error.
 std::optional<expr::Program> buildProgram(const std::string& path, std::string* reason = nullptr);
 
+/// The file of the script `path`, without its prefix.
+[[nodiscard]] std::string scriptFileOf(const std::string& path);
+
 } // namespace seissol::reader::scripting
 #endif // SEISSOL_SRC_READER_SCRIPTING_READERBUILDER_H_

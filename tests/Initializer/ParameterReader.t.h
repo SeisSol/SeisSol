@@ -235,6 +235,11 @@ TEST_CASE("ParameterReader readPath" * doctest::test_suite("initializer")) {
     material: material.yaml
     missing: absent.yaml
     empty: ''
+    easi: 'easi:material.yaml'
+    lua: 'lua:material.yaml'
+    sderiv: 'sderiv:material.yaml'
+    python: 'python:material.yaml'
+    nowhere: 'python:absent.py'
   )");
   // a parameter file in a directory of its own, as a job script names it
   ParameterReader reader(node, directory + "/parameters.par", false);
@@ -251,6 +256,15 @@ TEST_CASE("ParameterReader readPath" * doctest::test_suite("initializer")) {
 
   SUBCASE("An empty name stays empty") {
     CHECK(reader.readPath("empty") == std::optional<std::string>(""));
+  }
+
+  SUBCASE("The file of a script resolves like any other, behind the prefix of its kind") {
+    const auto file = std::filesystem::canonical(directory + "/material.yaml").string();
+    for (const std::string kind : {"easi", "lua", "sderiv", "python"}) {
+      CAPTURE(kind);
+      CHECK(reader.readPath(kind) == std::optional<std::string>(kind + ":" + file));
+    }
+    CHECK(reader.readPath("nowhere") == std::optional<std::string>("python:absent.py"));
   }
 
   SUBCASE("A name that is not given") { CHECK_FALSE(reader.readPath("other").has_value()); }

@@ -1500,4 +1500,11 @@ TEST_CASE("a model in Python is read through the core file next to it" *
   CHECK(dynamic_cast<sc::CompiledReader*>(reader.get()) != nullptr);
 }
 
+TEST_CASE("the file of a script without its prefix" * doctest::test_suite("reader")) {
+  CHECK(sc::scriptFileOf("model.yaml") == "model.yaml");
+  for (const std::string prefix : {"easi:", "lua:", "sderiv:", "python:"}) {
+    CHECK(sc::scriptFileOf(prefix + "dir/model.any") == "dir/model.any");
+  }
+}
+
 } // namespace seissol::unit_test

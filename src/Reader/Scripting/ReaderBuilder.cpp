@@ -284,6 +284,8 @@ std::optional<expr::Program> buildProgram(const std::string& path, std::string* 
   return std::nullopt;
 }
 
+std::string scriptFileOf(const std::string& path) { return fileOf(path); }
+
 std::unique_ptr<DataReader> buildReader(const std::string& path,
                                         const std::vector<std::string>& defaultInArgs) {
 
