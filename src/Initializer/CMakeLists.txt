@@ -8,6 +8,7 @@
 add_library(seissol-initializer OBJECT
     FaceMap.cpp
     InitialFieldProjection.cpp
+    MaterialCheck.cpp
     MemoryManager.cpp
     ParameterDB.cpp
     PointMapper.cpp

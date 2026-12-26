@@ -8,6 +8,7 @@
 #ifndef SEISSOL_SRC_INITIALIZER_MATERIALCHECK_H_
 #define SEISSOL_SRC_INITIALIZER_MATERIALCHECK_H_
 
+#include "Model/MaterialType.h"
 #include "Reader/Scripting/DataTable.h"
 
 #include <algorithm>
@@ -16,7 +17,17 @@
 #include <string>
 #include <vector>
 
+namespace seissol::expr {
+class Program;
+} // namespace seissol::expr
+
 namespace seissol::initializer {
+
+/// Adds the conditions of a run on a material of the type `type` (Material::violatedCondition()) to
+/// `program`, whose outputs are its parameters by the names of a material file: as checks after its
+/// own, each by the text of its condition. Gives whether those are all: that every wave in an
+/// anisotropic material has a real speed is none a program can state.
+bool addConditions(expr::Program& program, model::MaterialType type);
 
 /// What is wrong with `materials`, those the file `fileName` gave at the points of `table`, or the
 /// averages over `pointsPerMaterial` of its points each: the first one that does not meet the

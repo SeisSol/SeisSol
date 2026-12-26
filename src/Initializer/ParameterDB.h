@@ -18,6 +18,7 @@
 #include "Geometry/MeshReader.h"
 #include "Geometry/PUMLReader.h"
 #include "Initializer/Typedefs.h"
+#include "Model/MaterialType.h"
 #include "Reader/Scripting/DataReader.h"
 #include "Reader/Scripting/DataTable.h"
 
@@ -26,6 +27,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -164,6 +166,19 @@ class FaultGPGenerator : public QueryGenerator {
   const seissol::geometry::MeshReader& meshReader_;
   const std::vector<std::size_t>& faceIDs_;
 };
+
+/// What MaterialParameterDB asks a material file for: the parameters of a material of the type
+/// `type`, those it needs and those of the others that the file supplies.
+struct MaterialSource {
+  model::MaterialType type{model::MaterialType::Elastic};
+  std::vector<std::string> parameters;
+};
+
+/// What MaterialParameterDB<MaterialT> asks a file for that supplies the parameters `supplied`:
+/// those of the material itself, or else of an elastic or an acoustic one it can be made of.
+/// Nothing if the file gives none of them.
+template <typename MaterialT>
+std::optional<MaterialSource> materialSourceOf(const std::set<std::string>& supplied);
 
 class ParameterDB {
   public:

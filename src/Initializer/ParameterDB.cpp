@@ -85,6 +85,43 @@ bool canEvaluateFor(const std::set<std::string>& parameters) {
       [&](const auto& ptr) { return parameters.find(ptr.first) != parameters.end(); });
 }
 
+/// The parameters of `MaterialT` that a file supplying `parameters` is asked for, if it supplies
+/// all that the material needs.
+template <typename MaterialT>
+std::optional<MaterialSource> sourceFrom(const std::set<std::string>& parameters) {
+  if (!canEvaluateFor<MaterialT>(parameters)) {
+    return std::nullopt;
+  }
+  MaterialSource source{.type = MaterialT::Type, .parameters = {}};
+  for (const auto& parameter : MaterialT::ParameterList) {
+    source.parameters.push_back(parameter.first);
+  }
+  if constexpr (requires { MaterialT::OptionalParameterMap; }) {
+    for (const auto& parameter : MaterialT::OptionalParameterMap) {
+      if (parameters.contains(parameter.first)) {
+        source.parameters.push_back(parameter.first);
+      }
+    }
+  }
+  return source;
+}
+
+/// That of the first of the materials `SurrogateMaterialT`, `SurrogatesT`... which the file
+/// supplies and `MaterialT` can be made of, as surrogateEvaluate() takes it.
+template <typename MaterialT, typename SurrogateMaterialT, typename... SurrogatesT>
+std::optional<MaterialSource> surrogateSource(const std::set<std::string>& parameters) {
+  if constexpr (std::is_constructible_v<MaterialT, SurrogateMaterialT>) {
+    if (auto source = sourceFrom<SurrogateMaterialT>(parameters); source.has_value()) {
+      return source;
+    }
+  }
+  if constexpr (sizeof...(SurrogatesT) > 0) {
+    return surrogateSource<MaterialT, SurrogatesT...>(parameters);
+  } else {
+    return std::nullopt;
+  }
+}
+
 template <typename MaterialT, typename SurrogateMaterialT, typename... SurrogatesT>
 bool surrogateEvaluate(const std::string& fileName,
                        const QueryGenerator& queryGen,
@@ -801,6 +838,14 @@ struct MaterialAverager<ViscoAcousticMaterial<Mechanisms>> {
 };
 } // namespace
 
+template <typename MaterialT>
+std::optional<MaterialSource> materialSourceOf(const std::set<std::string>& supplied) {
+  auto source = sourceFrom<MaterialT>(supplied);
+  return source.has_value()
+             ? source
+             : surrogateSource<MaterialT, ElasticMaterial, AcousticMaterial>(supplied);
+}
+
 template <class T>
 void MaterialParameterDB<T>::evaluateModel(const std::string& fileName,
                                            const QueryGenerator& queryGen) {
@@ -1226,6 +1271,8 @@ std::shared_ptr<QueryGenerator> getBestQueryGenerator(bool useCellHomogenizedMat
 #define SEISSOL_MATERIAL_INSTANTIATE(Cfg)                                                          \
   template std::shared_ptr<QueryGenerator> getBestQueryGenerator<seissol::model::MaterialOf<Cfg>>( \
       bool, const CellToVertexArray&, std::size_t);                                                \
+  template std::optional<MaterialSource> materialSourceOf<seissol::model::MaterialOf<Cfg>>(        \
+      const std::set<std::string>&);                                                               \
   template class MaterialParameterDB<seissol::model::MaterialOf<Cfg>>;
 // NOLINTEND(bugprone-macro-parentheses)
 SEISSOL_FOR_EACH_MATERIAL(SEISSOL_MATERIAL_INSTANTIATE)
