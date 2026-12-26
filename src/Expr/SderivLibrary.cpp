@@ -296,9 +296,13 @@ state def highpass(u, fc, h) = (state s = butterworth_rest next butterworth_step
 # those before the first. Every call runs the backward pass over the n values, from rest at the
 # newest. So the oldest, [n - 1], is final, as no later call changes it by more than the pass
 # forgets: 1e-4 of the signal if the n calls cover 2.1 / fc, and 1e-2 if they cover half of that.
+# Less than a period of the corner is an error, once the window is full.
 state def zerophase(u, fc, h, n : fixed) =
   def w = window({y = highpass(u, fc, h), h = h}, {y = 0, h = 0}, n)
   def calls = state calls = 0 next min(calls + 1, n)
+  # the time from the oldest value to the newest; 0.99, so that a period in equal steps passes
+  def length = fold t = 0 for k in range(n - 1) next t + w[k].h
+  check calls < n or fc * length > 0.99, "the window of zerophase() covers a period of the corner"
   def back = fold b = {s = butterworth_rest, z = [0 for k in range(n)]} for k in range(n) next
     def s = butterworth_step(b.s, w[k].y, fc, w[max(k - 1, 0)].h)
     in {s = s, z = shift(b.z, if k < calls then s.high else 0)}

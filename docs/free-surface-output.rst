@@ -155,7 +155,9 @@ does not, ``signal.zerophase_peak(v3, 0.1, dt, n = 210)`` is the peak that takes
 window as if the series ended now.
 
 - What the window cuts off is about 1e-4 of the signal if its ``n`` calls cover ``2.1 / fc``, 21 s
-  here, and 1e-2 if they cover half of that.
+  here, and 1e-2 if they cover half of that. A window that covers less than a period of the corner,
+  ``1 / fc``, ends the run in the call that fills it: ``zerophase`` has a check of it (see
+  :ref:`checks <script_checks>`).
 - The interval keeps ``n`` small, as the operations of the program grow with it; with a call per
   time step, the window would have to hold far more values. In turn, a peak misses what happens
   between two calls.
@@ -164,7 +166,7 @@ window as if the series ended now.
   for it.
 - Every point keeps the window, ``n`` values of each signal and ``n`` time steps. The script above
   has 1,026 states of 8 bytes with those of the peaks (see ``sderiv check``), so a million output
-  points take 8 GB. For its 11,627 operations SeisSol warns of an unusual size; the compiler took
+  points take 8 GB. For its 11,840 operations SeisSol warns of an unusual size; the compiler took
   6 s for the kernel of a CPU and 13 s for that of a GPU.
 
 High-Order VTKHDF Output

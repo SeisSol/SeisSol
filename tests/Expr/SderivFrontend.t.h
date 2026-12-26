@@ -164,7 +164,8 @@ std::vector<std::string> stateNames(const Program& program) {
   return names;
 }
 
-/// The outputs of `program` at a point in calls of the inputs `calls`, call after call.
+/// The outputs of `program` at a point in calls of the inputs `calls`, call after call. Throws
+/// EvaluationError where a call does not meet a check of it.
 std::vector<std::vector<double>> inCalls(const Program& program,
                                          const std::vector<std::vector<double>>& calls) {
   reader::datafield::GridStore store;
@@ -174,12 +175,27 @@ std::vector<std::vector<double>> inCalls(const Program& program,
   }
   std::vector<std::vector<double>> outputs;
   for (const auto& inputs : calls) {
-    const auto values = interpretValues(program, store, inputs, 1, nullptr, &states);
+    const auto values = interpretValues(program, store, inputs, 1, nullptr, &states, true);
     const auto next = values.begin() + static_cast<std::ptrdiff_t>(program.outputs().size());
     outputs.emplace_back(values.begin(), next);
     states.assign(next, values.end());
   }
   return outputs;
+}
+
+/// That one of the calls `calls` does not meet a check of `program`, whose message has `fragment`.
+void mustFail(const Program& program,
+              const std::vector<std::vector<double>>& calls,
+              const std::string& fragment) {
+  std::string message;
+  try {
+    static_cast<void>(inCalls(program, calls));
+  } catch (const EvaluationError& error) {
+    message = error.what();
+  }
+  CAPTURE(message);
+  CAPTURE(fragment);
+  CHECK(message.find(fragment) != std::string::npos);
 }
 
 } // namespace
@@ -2142,6 +2158,19 @@ TEST_SUITE("SderivFrontend") {
     CHECK(std::count_if(twice.state().begin(), twice.state().end(), [](const auto& state) {
             return state.name.rfind("z.", 0) == 0;
           }) == 2 * 3 + 2 * 49 + 48 + 1);
+
+    // a window of less than a period of the corner, 10 s, is an error of the call that fills it:
+    // the first of its steps is that before the oldest value
+    const auto brief = compileSderivModule(
+        "in u, h\nimport signal\nout def z = signal.zerophase(u, 0.1, h, n = 5)[4]\n");
+    const std::vector<std::vector<double>> equal(6, {1.0, 2.5});
+    CHECK(inCalls(brief, equal).size() == 6);
+    std::vector<std::vector<double>> closer = equal;
+    closer[4][1] = 2.0;
+    CHECK(inCalls(brief, {closer.begin(), closer.begin() + 4}).size() == 4);
+    mustFail(brief, closer, "the window of zerophase() covers a period of the corner");
+    // with the call of the module, not only the place in the library
+    mustFail(brief, std::vector<std::vector<double>>(5, {1.0, 0.1}), ", 3:13) (h = 0.1)");
 
     // a filter that pauses, by its step
     const auto pauses =
