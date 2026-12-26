@@ -58,6 +58,12 @@ std::optional<ConfigId> findCompanion(ConfigId id, OperatorVariant variant) {
   return findConfig(value);
 }
 
+std::optional<ConfigId> findOrder(ConfigId id, std::size_t order) {
+  auto value = configValue(id);
+  value.convergenceOrder = order;
+  return findConfig(value);
+}
+
 ConfigId baseConfig(ConfigId id) {
   const auto base = findCompanion(id, OperatorVariant::Standard);
   return base.has_value() ? base.value() : id;

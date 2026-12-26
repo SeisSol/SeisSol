@@ -9,12 +9,11 @@
 
 #include "Alignment.h"
 #include "Config.h"
+#include "ConstantTerms.h"
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
-#include "Core/Data/DataReader.h"
-#include "Core/Data/DataTable.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/tensor.h"
 #include "TestConfigs.h"
@@ -27,39 +26,11 @@
 #include <memory>
 #include <numeric>
 #include <string>
-#include <utility>
 #include <vector>
 
 namespace seissol::unit_test {
 
 namespace dirichletconditiontest {
-
-/// A model whose terms are constants.
-class ConstantTerms : public data::DataReader {
-  public:
-  explicit ConstantTerms(std::map<std::string, double> terms) : terms_(std::move(terms)) {
-    names_.reserve(terms_.size());
-    for (const auto& term : terms_) {
-      names_.push_back(term.first);
-    }
-  }
-
-  const std::vector<std::string>& inputVars() override { return inputs_; }
-  const std::vector<std::string>& outputVars() override { return names_; }
-  void prepare(const data::DataTable& /*table*/) override {}
-  void call(const data::DataTable& table) override {
-    for (const auto& entry : table.dataEntries()) {
-      if (entry.direction != data::Direction::In) {
-        entry.setValueAs(0, terms_.at(entry.name));
-      }
-    }
-  }
-
-  private:
-  std::map<std::string, double> terms_;
-  std::vector<std::string> inputs_{"x", "y", "z"};
-  std::vector<std::string> names_;
-};
 
 inline std::string mapTerm(const std::string& to, const std::string& from) {
   return "map_" + to + "_" + from;

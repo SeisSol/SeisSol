@@ -64,6 +64,10 @@ std::optional<ConfigId> findConfig(std::string_view name);
 /// the configuration whose value is that of `id` but for its variant, if it is built.
 std::optional<ConfigId> findCompanion(ConfigId id, OperatorVariant variant);
 
+/// The configuration of the order `order` whose value is that of the built configuration `id` but
+/// for its order, if it is built.
+std::optional<ConfigId> findOrder(ConfigId id, std::size_t order);
+
 /// The base of the built configuration `id`: itself where it is one, else the configuration it is
 /// a companion of.
 ConfigId baseConfig(ConfigId id);

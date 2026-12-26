@@ -109,13 +109,50 @@ std::size_t readSimulationCount(ParameterReader* baseReader, ConfigId config) {
   return simulationCount;
 }
 
+LowerOrders readLowerOrders(ParameterReader* baseReader) {
+  auto* reader = baseReader->readSubNode("equations");
+  LowerOrders result;
+  result.orders = reader->readList<std::size_t>("lowerorders");
+  const bool used = !result.orders.empty();
+  result.frequency = reader->readIfRequired("lowerorderfrequency", used, result.frequency);
+  if (used && !(result.frequency > 0)) {
+    logError() << "The lowerorderfrequency has to be positive, but it is" << result.frequency
+               << ".";
+  }
+  if (used) {
+    result.faultWavelengths =
+        reader->readWithDefault("lowerorderfaultwavelengths", result.faultWavelengths);
+  } else {
+    reader->markUnused({"lowerorderfaultwavelengths"});
+  }
+  if (!(result.faultWavelengths >= 0)) {
+    logError() << "The lowerorderfaultwavelengths must not be negative, but they are"
+               << result.faultWavelengths << ".";
+  }
+  return result;
+}
+
 RunConfigs readRunConfigs(ParameterReader* baseReader) {
   const ConfigId config = readConfig(baseReader);
   auto groupConfigs = readGroupConfigs(baseReader, config);
   const auto simulationCount = readSimulationCount(baseReader, config);
-  return RunConfigs{.config = config,
-                    .groupConfigs = std::move(groupConfigs),
-                    .simulationCount = simulationCount};
+  RunConfigs runConfigs{.config = config,
+                        .groupConfigs = std::move(groupConfigs),
+                        .simulationCount = simulationCount,
+                        .lowerOrders = readLowerOrders(baseReader)};
+  // an order that no cell of the run could take is a mistake
+  const auto configs = runConfigs.configs();
+  for (const auto order : runConfigs.lowerOrders.orders) {
+    if (std::ranges::none_of(configs, [&](ConfigId id) {
+          return std::ranges::any_of(runConfigs.lowerConfigs(id), [&](ConfigId lower) {
+            return configValue(lower).convergenceOrder == order;
+          });
+        })) {
+      logError() << "No configuration of the run can be lowered to the order" << order
+                 << "(lowerorders): this executable has:" << builtConfigNames();
+    }
+  }
+  return runConfigs;
 }
 
 ModelParameters readModelParameters(ParameterReader* baseReader, const RunConfigs& runConfigs) {

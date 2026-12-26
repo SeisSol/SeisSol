@@ -367,6 +367,7 @@ FaceSamples initializeCellMaterial(seissol::SeisSol& seissolInstance) {
   std::vector<std::array<std::array<double, Cell::Dim>, Cell::NumVertices>> ghostVertices;
   std::vector<int> ghostGroups;
   std::vector<std::uint8_t> ghostVariants;
+  std::vector<std::uint8_t> ghostLowerOrders;
   // where the cells may be curved, the ghost cells are, so that a face across ranks is sampled
   // where it is from both sides
   std::vector<std::vector<CoordinateT>> ghostNodes;
@@ -384,6 +385,7 @@ FaceSamples initializeCellMaterial(seissol::SeisSol& seissolInstance) {
       }
       ghostGroups.push_back(metadata.group);
       ghostVariants.push_back(static_cast<std::uint8_t>(metadata.variant));
+      ghostLowerOrders.push_back(static_cast<std::uint8_t>(metadata.lowerOrder));
       if (meshReader.geometryOrder() > 1) {
         ghostNodes.emplace_back(meshReader.ghostCellNodes(neighbor.first, index));
       }
@@ -401,15 +403,15 @@ FaceSamples initializeCellMaterial(seissol::SeisSol& seissolInstance) {
   // the ones of its mesh groups
   const auto& runConfigs = seissolInstance.parameters().runConfigs;
   // the configuration of every cell, the ghost cells after the others: the one of its mesh group,
-  // or a companion of it (Element::variant)
+  // or a companion of it (Element::variant), or one of a lower order (Element::lowerOrder)
   std::vector<ConfigId> cellConfigs(ctv.size);
   for (std::size_t cell = 0; cell < ghostOffset; ++cell) {
     const auto& element = meshReader.getElements()[cell];
-    cellConfigs[cell] = runConfigs.configOfCell(element.group, element.variant);
+    cellConfigs[cell] = runConfigs.configOfCell(element.group, element.variant, element.lowerOrder);
   }
   for (std::size_t ghost = 0; ghost < ghostVariants.size(); ++ghost) {
     cellConfigs[ghostOffset + ghost] =
-        runConfigs.configOfCell(ghostGroups[ghost], ghostVariants[ghost]);
+        runConfigs.configOfCell(ghostGroups[ghost], ghostVariants[ghost], ghostLowerOrders[ghost]);
   }
   std::vector<std::vector<std::size_t>> cellsOfConfig(std::variant_size_v<ConfigVariant>);
   forEachConfig([&](auto cfg) {
@@ -540,14 +542,29 @@ void initModel(seissol::SeisSol& seissolInstance) {
     const std::map<int, ConfigId> groupConfigs(runConfigs.groupConfigs.begin(),
                                                runConfigs.groupConfigs.end());
     for (std::size_t i = 0; i < chosen.size(); ++i) {
-      std::string groups = i == 0 ? "the mesh groups without one of their own" : "the mesh groups";
+      std::string groups;
       for (const auto& [group, config] : groupConfigs) {
         if (config == chosen[i]) {
           groups += " " + std::to_string(group);
         }
       }
+      std::string cells = i == 0 ? "the mesh groups without one of their own" + groups
+                                 : (groups.empty() ? "" : "the mesh groups" + groups);
+      // the ones it is a lower order of
+      std::string higher;
+      for (std::size_t j = 0; j < chosen.size(); ++j) {
+        const auto lower = runConfigs.lowerConfigs(chosen[j]);
+        if (std::ranges::find(lower, chosen[i]) != lower.end()) {
+          higher += (higher.empty() ? "" : ", ") + std::to_string(j);
+        }
+      }
+      if (!higher.empty()) {
+        cells +=
+            (cells.empty() ? "the cells of configuration " : " and the cells of configuration ") +
+            higher + " that its order is enough for";
+      }
       logInfo() << "Configuration" << i << ":" << configName(configValue(chosen[i])).c_str()
-                << "for" << groups.c_str();
+                << "for" << cells.c_str();
     }
     // the companions, for the cells that need their operator (see closeVariants)
     for (std::size_t i = chosen.size(); i < configs.size(); ++i) {

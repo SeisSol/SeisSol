@@ -47,6 +47,12 @@ struct CellToVertexArray {
   /// empty where every cell is straight-sided
   CellToTransformFunction elementTransform;
 
+  /// Whether a cell has a face on a fault, and a function that replaces the values of the cells of
+  /// all ranks, each by the mean over the cell and its neighbors (collectively). Both are only
+  /// there for all cells of a mesh, where the caller knows the faces between them, and empty else.
+  std::function<bool(size_t)> atFault;
+  std::function<void(std::vector<double>&)> averageOverNeighbors;
+
   /// The map of the cell `index`: elementTransform where there is one, and otherwise the
   /// straight-sided cell through its vertices.
   [[nodiscard]] std::unique_ptr<seissol::geometry::CellTransform> transformOf(size_t index) const;

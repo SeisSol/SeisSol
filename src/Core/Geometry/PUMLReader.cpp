@@ -972,6 +972,7 @@ void PUMLReader::getMesh(const PumlMesh& meshTopology,
     // what the cell needs itself (GlobalTimestep::variants); its neighbours may ask for more
     elements_[i].variant = variants[i] & 3U;
     elements_[i].materialVaries = (variants[i] & 4U) != 0;
+    elements_[i].lowerOrder = variants[i] >> 3U;
 
     const auto& pumlToSeisSol = pumlFaceMaps[i];
     const auto vertexOrder = vertexOrderFromFaceMap(pumlToSeisSol);

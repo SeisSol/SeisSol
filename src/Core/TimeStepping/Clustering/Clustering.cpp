@@ -70,8 +70,20 @@ const ClusteringResult&
 
   logInfo() << "Computing LTS weights.";
 
-  auto details =
-      timesteps_(CellToVertexArray::fromPUML(meshGeometry, geometryArrays, vertexOrders));
+  auto cells = CellToVertexArray::fromPUML(meshGeometry, geometryArrays, vertexOrders);
+  cells.atFault = [this, boundaryTags = geometry::boundaryTagsOf(meshTopology, topologyArrays)](
+                      std::size_t cell) {
+    for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+      if (decodeFaceType(boundaryTags, cell, face, *faceMap_) == FaceType::DynamicRupture) {
+        return true;
+      }
+    }
+    return false;
+  };
+  cells.averageOverNeighbors = [&](std::vector<double>& values) {
+    ClusterSmoother(meshTopology, topologyArrays, *faceMap_).averageOverNeighbors(values);
+  };
+  auto details = timesteps_(cells);
   auto cellCosts = computeCostsPerTimestep(meshTopology, topologyArrays, details);
 
   const auto& ltsParameters = lts_;
@@ -216,9 +228,9 @@ std::vector<std::uint64_t>
     }
 
     // the configuration the cell computes in: a companion of the one of its group where it needs
-    // one itself (its neighbours may ask for more once the mesh is partitioned)
-    const auto config = runConfigs.configOfCell(
-        groups[cell], timesteps.variants.empty() ? 0 : (timesteps.variants[cell] & 3U));
+    // one itself (its neighbours may ask for more once the mesh is partitioned), or a lower order
+    const std::uint8_t variant = timesteps.variants.empty() ? 0 : timesteps.variants[cell];
+    const auto config = runConfigs.configOfCell(groups[cell], variant & 3U, variant >> 3U);
     const auto costDynamicRupture = ruptureWeights[config] * dynamicRupture;
     const auto costDisplacement = vertexWeightFreeSurfaceWithGravity_ * freeSurfaceWithGravity;
     const auto costElement = elementWeights[config];

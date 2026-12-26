@@ -23,6 +23,7 @@ add_library(seissol-wavepropagation OBJECT
     Setup/CellLocalMatrices.cpp
     Setup/DeviceBatches.cpp
     Setup/DirichletCondition.cpp
+    Setup/LowerOrders.cpp
     Setup/MaterialParameterDB.cpp
     Setup/Timesteps.cpp
     Setup/Variants.cpp

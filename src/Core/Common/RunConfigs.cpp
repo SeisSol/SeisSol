@@ -12,6 +12,7 @@
 #include "Core/Common/Typedefs.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -22,8 +23,30 @@ ConfigId RunConfigs::configOfGroup(int group) const {
   return found == groupConfigs.end() ? config : found->second;
 }
 
-ConfigId RunConfigs::configOfCell(int group, std::uint8_t variant) const {
-  const auto chosen = configOfGroup(group);
+std::vector<ConfigId> RunConfigs::lowerConfigs(ConfigId id) const {
+  const auto hasCompanionsOf = [](ConfigId lower, ConfigId other) {
+    return std::ranges::all_of(std::array{OperatorVariant::Nodal, OperatorVariant::Curved},
+                               [&](OperatorVariant variant) {
+                                 return !findCompanion(other, variant).has_value() ||
+                                        findCompanion(lower, variant).has_value();
+                               });
+  };
+  auto orders = lowerOrders.orders;
+  std::ranges::sort(orders);
+  std::vector<ConfigId> result;
+  for (const auto order : orders) {
+    const auto lower = findOrder(id, order);
+    if (order < configValue(id).convergenceOrder && lower.has_value() &&
+        hasCompanionsOf(lower.value(), id)) {
+      result.push_back(lower.value());
+    }
+  }
+  return result;
+}
+
+ConfigId RunConfigs::configOfCell(int group, std::uint8_t variant, std::uint8_t lowerOrder) const {
+  const auto ofGroup = configOfGroup(group);
+  const auto chosen = lowerOrder == 0 ? ofGroup : findOrder(ofGroup, lowerOrder).value();
   // a companion chosen for the group is the least its cells compute in
   const auto least = static_cast<std::uint8_t>(configValue(chosen).variant);
   return variantConfig(baseConfig(chosen),
@@ -57,11 +80,21 @@ std::vector<ConfigId> RunConfigs::configs() const {
   }
   std::ranges::sort(ofGroups);
   std::vector<ConfigId> result{config};
-  for (const auto groupConfig : ofGroups) {
-    if (std::ranges::find(result, groupConfig) == result.end()) {
-      result.push_back(groupConfig);
+  const auto addOnce = [&](const std::vector<ConfigId>& ids) {
+    for (const auto id : ids) {
+      if (std::ranges::find(result, id) == result.end()) {
+        result.push_back(id);
+      }
     }
+  };
+  addOnce(ofGroups);
+  std::vector<ConfigId> lower;
+  for (const auto id : result) {
+    const auto ofConfig = lowerConfigs(id);
+    lower.insert(lower.end(), ofConfig.begin(), ofConfig.end());
   }
+  std::ranges::sort(lower);
+  addOnce(lower);
   return result;
 }
 

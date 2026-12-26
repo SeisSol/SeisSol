@@ -19,6 +19,7 @@
 #include <PUML/Types.h>
 #include <PUML/Upward.h>
 #include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <mpi.h>
 #include <unordered_map>
@@ -147,32 +148,7 @@ std::size_t ClusterSmoother::relaxOnce(std::vector<std::size_t>& clusterIds,
     clusterIds[cell] = timeCluster;
   }
 
-  const auto numExchanges = rankToSharedFaces_.size();
-
-  for (std::size_t ex = 0; ex < numExchanges; ++ex) {
-    const auto& exchange = rankToSharedFaces_[ex];
-    const auto exchangeSize = exchange.second.size();
-
-    for (std::size_t n = 0; n < exchangeSize; ++n) {
-      copy_[ex][n] = clusterIds[localFaceIdToLocalCellId_[exchange.second[n]]];
-    }
-    MPI_Isend(copy_[ex].data(),
-              exchangeSize,
-              Mpi::castToMpiType<std::size_t>(),
-              exchange.first,
-              0,
-              seissol::Mpi::mpi.comm(),
-              &requests_[ex]);
-    MPI_Irecv(ghost_[ex].data(),
-              exchangeSize,
-              Mpi::castToMpiType<std::size_t>(),
-              exchange.first,
-              0,
-              seissol::Mpi::mpi.comm(),
-              &requests_[numExchanges + ex]);
-  }
-
-  MPI_Waitall(2 * numExchanges, requests_.data(), MPI_STATUSES_IGNORE);
+  exchangeGhosts(clusterIds);
 
   // an index loop; OpenMP loop constructs take range-based loops only from OpenMP 5.0 on
 #pragma omp parallel for reduction(+ : numberOfReductions)
@@ -205,6 +181,75 @@ std::size_t ClusterSmoother::relaxOnce(std::vector<std::size_t>& clusterIds,
   }
 
   return numberOfReductions;
+}
+
+void ClusterSmoother::exchangeGhosts(const std::vector<std::size_t>& clusterIds) {
+  const auto numExchanges = rankToSharedFaces_.size();
+
+  for (std::size_t ex = 0; ex < numExchanges; ++ex) {
+    const auto& exchange = rankToSharedFaces_[ex];
+    const auto exchangeSize = exchange.second.size();
+
+    for (std::size_t n = 0; n < exchangeSize; ++n) {
+      copy_[ex][n] = clusterIds[localFaceIdToLocalCellId_[exchange.second[n]]];
+    }
+    MPI_Isend(copy_[ex].data(),
+              exchangeSize,
+              Mpi::castToMpiType<std::size_t>(),
+              exchange.first,
+              0,
+              seissol::Mpi::mpi.comm(),
+              &requests_[ex]);
+    MPI_Irecv(ghost_[ex].data(),
+              exchangeSize,
+              Mpi::castToMpiType<std::size_t>(),
+              exchange.first,
+              0,
+              seissol::Mpi::mpi.comm(),
+              &requests_[numExchanges + ex]);
+  }
+
+  MPI_Waitall(2 * numExchanges, requests_.data(), MPI_STATUSES_IGNORE);
+}
+
+void ClusterSmoother::averageOverNeighbors(std::vector<double>& values) {
+  // the exchange takes the bits of the values
+  static_assert(sizeof(std::size_t) == sizeof(double));
+  std::vector<std::size_t> bits(values.size());
+  std::ranges::transform(
+      values, bits.begin(), [](double value) { return std::bit_cast<std::size_t>(value); });
+  exchangeGhosts(bits);
+
+  const auto& cells = mesh_->cells();
+  const auto& faces = mesh_->faces();
+  const auto boundaryTags = geometry::boundaryTagsOf(*mesh_, arrays_);
+
+  std::vector<double> means(values.size());
+#pragma omp parallel for schedule(static)
+  for (std::size_t cell = 0; cell < cells.size(); ++cell) {
+    double sum = values[cell];
+    std::size_t count = 1;
+    PUML::LocalId faceids[Cell::NumFaces]{};
+    PUML::Downward::faces(*mesh_, cells[cell], faceids);
+    for (std::size_t f = 0; f < Cell::NumFaces; ++f) {
+      if (!isInternalFaceType(decodeFaceType(boundaryTags, cell, f, *faceMap_))) {
+        continue;
+      }
+      const auto& face = faces.at(faceids[f]);
+      if (face.isShared()) {
+        const auto pos = sharedFaceToExchangeId_.at(faceids[f]);
+        sum += std::bit_cast<double>(ghost_[pos.first][pos.second]);
+      } else {
+        PUML::LocalId cellIds[2];
+        PUML::Upward::cells(*mesh_, face, cellIds);
+        const auto neighborCell = (cellIds[0] == cell) ? cellIds[1] : cellIds[0];
+        sum += values[static_cast<std::size_t>(neighborCell)];
+      }
+      ++count;
+    }
+    means[cell] = sum / static_cast<double>(count);
+  }
+  values = std::move(means);
 }
 
 std::size_t ClusterSmoother::relax(std::vector<std::size_t>& clusterIds,

@@ -136,6 +136,49 @@ TEST_CASE("The groups without a configuration of their own take the one of the r
 }
 
 // ---------------------------------------------------------------------------
+// readLowerOrders
+// ---------------------------------------------------------------------------
+
+TEST_CASE("readRunConfigs reads the lower orders of a run" * doctest::test_suite("initializer")) {
+  const YAML::Node without = YAML::Load("equations:\n  materialfilename: mat.yaml\n");
+  ParameterReader withoutReader(without, "", false);
+  const auto plain = readRunConfigs(&withoutReader);
+  CHECK(plain.lowerOrders.orders.empty());
+  CHECK(plain.configs().size() == 1);
+
+  // a configuration of the build with a lower order, if there is one
+  for (std::size_t id = 0; id < builtConfigCount(); ++id) {
+    const auto config = static_cast<ConfigId>(id);
+    RunConfigs every;
+    every.config = config;
+    for (std::size_t order = 1; order < configValue(config).convergenceOrder; ++order) {
+      every.lowerOrders.orders.push_back(order);
+    }
+    const auto lower = every.lowerConfigs(config);
+    if (lower.empty()) {
+      continue;
+    }
+    std::string orders;
+    for (const auto lowerConfig : lower) {
+      orders += std::to_string(configValue(lowerConfig).convergenceOrder) + " ";
+    }
+    CAPTURE(configName(configValue(config)));
+    CAPTURE(orders);
+    const auto text = "equations:\n  configuration: " + configName(configValue(config)) +
+                      "\n  lowerorders: '" + orders + "'\n  lowerorderfrequency: 2.5\n";
+    ParameterReader reader(YAML::Load(text), "", false);
+    const auto run = readRunConfigs(&reader);
+    CHECK(run.lowerConfigs(config) == lower);
+    CHECK(run.configs().size() == lower.size() + 1);
+    CHECK(run.lowerOrders.frequency == doctest::Approx(2.5));
+    CHECK(run.lowerOrders.faultWavelengths == doctest::Approx(1.5));
+
+    ParameterReader closer(YAML::Load(text + "  lowerorderfaultwavelengths: 0.25\n"), "", false);
+    CHECK(readRunConfigs(&closer).lowerOrders.faultWavelengths == doctest::Approx(0.25));
+  }
+}
+
+// ---------------------------------------------------------------------------
 // readModelParameters
 // ---------------------------------------------------------------------------
 

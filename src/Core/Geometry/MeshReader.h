@@ -37,10 +37,12 @@ struct GhostElementMetadata {
   size_t globalId{};
   std::size_t clusterId{};
   double timestep{};
-  /** Element::variant, Element::materialVaries and Element::weightAdjusted of the ghost cell */
+  /** Element::variant, Element::materialVaries, Element::weightAdjusted and Element::lowerOrder of
+   * the ghost cell */
   int variant{};
   int materialVaries{};
   int weightAdjusted{};
+  int lowerOrder{};
 };
 
 struct LinearGhostCell {

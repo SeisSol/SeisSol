@@ -24,6 +24,7 @@
 #include "Core/TimeStepping/LtsParameters.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Setup/LowerOrders.h"
 #include "WavePropagation/Setup/MaterialParameterDB.h"
 #include "WavePropagation/Setup/MaterialPoints.h"
 #include "WavePropagation/Setup/WeightAdjusted.h"
@@ -281,22 +282,28 @@ GlobalTimestep computeTimesteps(const CellToVertexArray& cellToVertex,
   timestep.variants.assign(cellToVertex.size, 0);
   TimestepReport report;
 
-  // every cell with the material and the order of the configuration of its mesh group; the
-  // material file is queried for the cells of each configuration separately, since another
-  // material need not be defined in their groups. The copies of a cell, which hold the simulations
-  // of the run, step together, and so a cell takes the smallest time step that the materials of
-  // the simulations allow, and is weight-adjusted where one of them asks for it.
+  // the cells that a lower order than that of their mesh group is enough for
+  const auto lowerOrders =
+      runConfigs.lowerOrders.orders.empty()
+          ? std::vector<std::uint8_t>(cellToVertex.size, 0)
+          : chooseLowerOrders(cellToVertex, runConfigs, materialFileNames, models);
+
+  // every cell with the material and the order of the configuration of its mesh group, or with the
+  // lower order; the material file is queried for the cells of each configuration separately, since
+  // another material need not be defined in their groups. The copies of a cell, which hold the
+  // simulations of the run, step together, and so a cell takes the smallest time step that the
+  // materials of the simulations allow, and is weight-adjusted where one of them asks for it.
+  std::vector<std::vector<std::size_t>> configCells(builtConfigCount());
+  for (std::size_t cell = 0; cell < cellToVertex.size; ++cell) {
+    const auto config =
+        runConfigs.configOfCell(cellToVertex.elementGroups(cell), 0, lowerOrders[cell]);
+    configCells[config].push_back(cell);
+  }
   const auto configs = runConfigs.configs();
   const parameters::SimulationFiles materialFiles(materialFileNames);
   std::ranges::fill(timestep.cellTimeStepWidths, std::numeric_limits<double>::infinity());
   for (const auto config : configs) {
-    std::vector<std::size_t> cells;
-    for (std::size_t cell = 0; cell < cellToVertex.size; ++cell) {
-      if (configs.size() == 1 ||
-          runConfigs.configOfGroup(cellToVertex.elementGroups(cell)) == config) {
-        cells.push_back(cell);
-      }
-    }
+    const auto& cells = configCells[config];
     if (cells.empty()) {
       continue;
     }
@@ -340,6 +347,9 @@ GlobalTimestep computeTimesteps(const CellToVertexArray& cellToVertex,
                              timestep,
                              report);
     });
+  }
+  for (std::size_t cell = 0; cell < cellToVertex.size; ++cell) {
+    timestep.variants[cell] |= static_cast<std::uint8_t>(lowerOrders[cell] << 3U);
   }
 
   const auto minmaxCellPosition = std::ranges::minmax_element(timestep.cellTimeStepWidths);

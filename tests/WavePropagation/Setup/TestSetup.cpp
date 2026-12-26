@@ -10,4 +10,5 @@
 #include "BoundaryMappings.t.h"
 #include "DirichletCondition.t.h"
 #include "FaceSampling.t.h"    // IWYU pragma: keep
+#include "LowerOrders.t.h"     // IWYU pragma: keep
 #include "MaterialAtPoint.t.h" // IWYU pragma: keep

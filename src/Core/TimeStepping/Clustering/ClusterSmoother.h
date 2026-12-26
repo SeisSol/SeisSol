@@ -64,6 +64,10 @@ class ClusterSmoother {
   /// Iterates to the global fixed point. Returns the total number of demotions.
   std::size_t relax(std::vector<std::size_t>& clusterIds, const SmoothingRule& rule, MPI_Comm comm);
 
+  /// Replaces the value of each cell by the mean over it and the cells behind its faces, those of
+  /// other ranks included. The result does not depend on the partition. Collective.
+  void averageOverNeighbors(std::vector<double>& values);
+
   /// Number of ranks this rank exchanges cluster ids with.
   [[nodiscard]] std::size_t exchangeCount() const { return rankToSharedFaces_.size(); }
 
@@ -71,6 +75,9 @@ class ClusterSmoother {
   [[nodiscard]] const std::vector<std::size_t>& boundaryCells() const { return boundaryCells_; }
 
   private:
+  /// Fetches the clusters of the cells of other ranks at the shared faces into ghost_. Collective.
+  void exchangeGhosts(const std::vector<std::size_t>& clusterIds);
+
   const geometry::PumlMesh* mesh_{nullptr};
   geometry::PumlCellArrays arrays_;
   const FaceMap* faceMap_;
