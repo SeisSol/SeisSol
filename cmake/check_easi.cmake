@@ -5,7 +5,8 @@
 #
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
-# Stops if the easi that has been found computes the functions of !FunctionMap incorrectly.
+# Stops if the easi that has been found computes the functions of !FunctionMap incorrectly, and warns
+# about easi before 1.5.0.
 #
 # easi 1.5.0 to 1.7.0 translate these functions to Lua, and change what some of them compute without
 # a word: a - b - c becomes a - (b - c), a / b * c becomes a / (b * c), and an assignment to an input
@@ -15,9 +16,19 @@
 # The version alone does not tell: easi 1.7.1 still calls itself 1.7.0, and 1.5.1 to 1.6.1 call
 # themselves 1.5.0. Hence, evaluate such a function with the easi in question.
 #
+# easi before 1.5.2 has another fault: an !EvalModel that gets only some of the points, e.g. below a
+# !GroupFilter, writes past the end of an array. This is no error here, as most models do without,
+# and as the images of the CI contain easi 1.4.0.
+#
 # To be called once the libraries that easi depends on (e.g. ASAGI and MPI) have been found.
 function(check_easi)
-  if (easi_VERSION VERSION_LESS 1.5.0 OR easi_VERSION VERSION_GREATER 1.7.0)
+  if (easi_VERSION VERSION_LESS 1.5.0)
+    message(WARNING "easi ${easi_VERSION} writes past the end of an array if an !EvalModel gets only "
+                    "some of the points (as below a !GroupFilter). SeisSol may then crash at the "
+                    "start, or use wrong parameters. Please install easi 1.7.1 or later.")
+    return()
+  endif()
+  if (easi_VERSION VERSION_GREATER 1.7.0)
     return()
   endif()
 

@@ -74,3 +74,8 @@ reports itself to CMake as version 1.7.0.
 Simulations that have run with such an easi are affected if a ``!FunctionMap`` of their models
 contains one of these expressions. easi before 1.5.0, as well as easi 1.5 built with
 ``IMPALAJIT=ON``, uses ImpalaJIT instead and is not affected.
+
+CMake warns about easi before 1.5.0 for another reason: up to easi 1.5.1, an ``!EvalModel`` that gets
+only some of the points, e.g. below ``!Any`` with a ``!GroupFilter``, writes past the end of an array.
+Mostly, SeisSol then crashes when it reads the parameters; at times, it uses wrong ones without a
+message. Here as well, install easi 1.7.1 or later.
