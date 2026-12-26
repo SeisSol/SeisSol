@@ -71,13 +71,13 @@ class SevereVelocityWeakeningLaw
                       S localSlipRate) {
     const double localSl0 = parameters.sl0[pointIndex];
 
-    const S steadyStateStateVariable = localSlipRate * S(localSl0 / parameters.sr0);
+    const S steadyStateStateVariable = localSlipRate * (localSl0 / parameters.sr0);
 
     const double preexp1 = -parameters.sr0 * (timeIncrement / localSl0);
     const double exp1m = -vmath::expm1(preexp1);
     // the relaxation towards the steady state with expm1 alone, which keeps it as its exact fixed
     // point (see FastVelocityWeakeningLaw::stateVariableAt)
-    return S(stateVarReference) + (steadyStateStateVariable - S(stateVarReference)) * S(exp1m);
+    return stateVarReference + (steadyStateStateVariable - stateVarReference) * exp1m;
   }
   // --- the interface of the coupled solve of the time points of a step (see
   // GpuImpl/CoupledTimeSolve.h; FastVelocityWeakeningLaw explains it). The state variable is formed
@@ -184,10 +184,10 @@ class SevereVelocityWeakeningLaw
                                                dualCast<StateScalar>(slipRate));
 
     const S localStateVariable = dualCast<real>(stateVariable);
-    const S localSl0 = S(parameters.sl0[pointIndex]);
-    const S c = S(parameters.b[pointIndex]) * localStateVariable / (localStateVariable + localSl0);
-    return S(parameters.f0[pointIndex]) +
-           S(parameters.a[pointIndex]) * slipRate / (slipRate + S(parameters.sr0)) - c;
+    const real localSl0 = parameters.sl0[pointIndex];
+    const S c = parameters.b[pointIndex] * localStateVariable / (localStateVariable + localSl0);
+    return parameters.f0[pointIndex] +
+           parameters.a[pointIndex] * slipRate / (slipRate + parameters.sr0) - c;
   }
 
   template <common::RangeType Type>
@@ -225,10 +225,10 @@ class SevereVelocityWeakeningLaw
                std::uint32_t pointIndex,
                S localSlipRateMagnitude,
                const MuDetails<Type>& details) {
-    return S(details.f0[pointIndex]) +
-           S(details.a[pointIndex]) * localSlipRateMagnitude /
-               (localSlipRateMagnitude + S(parameters.sr0)) -
-           S(details.c[pointIndex]);
+    return details.f0[pointIndex] +
+           details.a[pointIndex] * localSlipRateMagnitude /
+               (localSlipRateMagnitude + parameters.sr0) -
+           details.c[pointIndex];
   }
 
   /**
