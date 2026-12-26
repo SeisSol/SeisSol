@@ -8,7 +8,7 @@
 """Evaluate the easi models of the verification cases without easi.
 
 Only what the cases use is understood: the components !ConstantMap,
-!AffineMap, !FunctionMap, !Any, !Switch, !GroupFilter and
+!AffineMap, !PolynomialMap, !FunctionMap, !Any, !Switch, !GroupFilter and
 !AxisAlignedCuboidalDomainFilter, in block style, with flow style for lists of
 numbers and for the parameter lists of !Switch. A function of !FunctionMap is
 read where it is one line of assignments and a return of arithmetic
@@ -32,6 +32,7 @@ from pathlib import Path
 _COMPONENTS = (
     "ConstantMap",
     "AffineMap",
+    "PolynomialMap",
     "FunctionMap",
     "Any",
     "Switch",
@@ -229,6 +230,16 @@ def evaluate(node, values, group=None):
                 raise Unsupported(f"!AffineMap row {name} does not match {names}")
             outputs[name] = sum(c * values[n] for c, n in zip(row, names))
             outputs[name] += float(body.get("translation", {}).get(name, 0.0))
+    elif node.tag == "PolynomialMap":
+        if len(values) != 1:
+            raise Unsupported(f"!PolynomialMap takes one input, not {sorted(values)}")
+        (argument,) = values.values()
+        outputs = {}
+        for name, coefficients in body["map"].items():
+            # from the highest power to the constant, as in easi
+            outputs[name] = 0.0
+            for coefficient in coefficients:
+                outputs[name] = outputs[name] * argument + coefficient
     elif node.tag == "GroupFilter":
         groups = body["groups"]
         groups = groups if isinstance(groups, list) else [groups]
