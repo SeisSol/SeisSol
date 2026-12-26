@@ -126,7 +126,8 @@ SlipRateScript::SlipRateScript(const expr::Program& script, const std::string& p
   if (!script.checks().empty()) {
     throw std::invalid_argument("the script " + path +
                                 " checks its points (`check`), which the slip of a fault does not "
-                                "evaluate yet");
+                                "evaluate yet: " +
+                                expr::firstCheckText(script));
   }
   if (!script.matrices().empty() || !script.blocks().empty()) {
     throw std::invalid_argument("the script " + path + " reads contractions");

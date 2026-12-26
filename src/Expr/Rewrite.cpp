@@ -324,6 +324,8 @@ struct Imports {
   std::unordered_map<MatrixId, MatrixId> matrices;
   std::unordered_map<BlockId, BlockId> blocks;
   std::unordered_map<NodeId, NodeId> nodes;
+  /// the node of the source that one stands for, itself where empty
+  std::function<NodeId(NodeId)> standsFor;
 
   GridId grid(Program& target, GridId id) {
     const auto found = grids.find(id);
@@ -365,6 +367,11 @@ NodeId importNode(Program& target, NodeId root, Imports& imports) {
   const auto found = imports.nodes.find(root);
   if (found != imports.nodes.end()) {
     return found->second;
+  }
+  if (const NodeId other = imports.standsFor ? imports.standsFor(root) : root; other != root) {
+    const NodeId imported = importNode(target, other, imports);
+    imports.nodes.emplace(root, imported);
+    return imported;
   }
   const Arena& source = imports.source->arena();
   const Node node = source[root];
@@ -463,9 +470,12 @@ const Spec* findByName(const std::vector<Spec>& specs, const std::string& name) 
 
 } // namespace
 
-std::vector<NodeId>
-    importNodes(Program& target, const Program& source, const std::vector<NodeId>& roots) {
+std::vector<NodeId> importNodes(Program& target,
+                                const Program& source,
+                                const std::vector<NodeId>& roots,
+                                const std::function<NodeId(NodeId)>& standsFor) {
   Imports imports(source);
+  imports.standsFor = standsFor;
   std::vector<NodeId> imported;
   imported.reserve(roots.size());
   for (const NodeId root : roots) {

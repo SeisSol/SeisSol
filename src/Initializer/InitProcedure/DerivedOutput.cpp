@@ -1115,7 +1115,8 @@ expr::Program loadDerivedProgram(const std::string& path) {
   }
   if (!program->checks().empty()) {
     logError() << "derived output: the program" << path
-               << "checks its points (`check`), which a derived output does not evaluate yet.";
+               << "checks its points (`check`), which a derived output does not evaluate yet:"
+               << expr::firstCheckText(*program);
   }
   return std::move(*program);
 }

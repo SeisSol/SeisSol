@@ -118,8 +118,10 @@ void NonlinearDirichlet::setUp(const expr::Program& program,
     throw std::invalid_argument(name_ + " keeps state, which a boundary condition cannot");
   }
   if (!program.checks().empty()) {
-    throw std::invalid_argument(name_ + " checks its points (`check`), which a boundary condition "
-                                        "does not evaluate yet");
+    throw std::invalid_argument(name_ +
+                                " checks its points (`check`), which a boundary condition "
+                                "does not evaluate yet: " +
+                                expr::firstCheckText(program));
   }
 
   // the ghost values and the frame

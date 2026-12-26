@@ -7,10 +7,12 @@
 
 #include "Expr/SderivFrontend.h"
 
+#include "Expr/Branches.h"
 #include "Expr/Core.h"
 #include "Expr/Interp.h"
 #include "Expr/Ir.h"
 #include "Expr/Program.h"
+#include "Expr/Rewrite.h"
 #include "Expr/SderivLibrary.h"
 #include "Expr/SderivSyntax.h"
 #include "Reader/Datafield/Grid.h"
@@ -304,6 +306,11 @@ constexpr std::size_t MostEye = 64;
 
 /// How many levels of records and arrays the value a loop carries has at most.
 constexpr std::size_t MostNested = 64;
+
+// A number that the check of a block guards is a node of its own, until the program is complete:
+// the check counts where that node is used (checkedProgram()). It holds the number, the condition
+// and the check, by its condition in the source, as an operation no script has.
+bool isGuarded(const Node& node) { return node.kind == Kind::PW && node.fn == Fn::Fma; }
 
 // A state of the program, a number: one that the module declares, or a number of it, or one that an
 // expression keeps.
@@ -636,11 +643,12 @@ class Lowering {
     return type.kind == Type::Kind::Number ? std::vector<std::string>{name} : type.names;
   }
 
-  /// A block: its definitions by their names, and those its value reads, directly or through
-  /// others, in the order they are evaluated in.
+  /// A block: its definitions by their names, those its value and its checks read, directly or
+  /// through others, in the order they are evaluated in, and the conditions of its checks.
   struct Block {
     std::unordered_map<std::string, SurfaceId> definitions;
     std::vector<SurfaceId> order;
+    std::vector<SurfaceId> conditions;
   };
 
   /// The values of the calls of definitions with parameters, by the definition and its arguments:
@@ -1012,16 +1020,15 @@ class Lowering {
         break;
       case SurfaceKind::Block: {
         blocks.push_back(id);
+        const auto definitions = surface_.definitionsOf(id);
         Block& block = blocks_[id];
         blockReads_[id];
-        for (const SurfaceId definition : node.args) {
+        for (const SurfaceId definition : definitions) {
           block.definitions.emplace(surface_[definition].text, definition);
           blockReads_[definition];
         }
-        // the value stands last, and is pushed first
-        push(node.a, std::make_shared<const Names>(Names{names, {}, id, id}));
         std::vector<int> own;
-        for (const SurfaceId definition : node.args) {
+        for (const SurfaceId definition : definitions) {
           own.push_back(-1);
           if (surface_[definition].params.empty()) {
             own.back() = newFrame(-1);
@@ -1029,9 +1036,22 @@ class Lowering {
                 {surface_[definition].text, definition, own.back()});
           }
         }
-        for (std::size_t i = node.args.size(); i-- > 0;) {
-          pushDefinition(node.args[i],
-                         std::make_shared<const Names>(Names{names, {}, id, node.args[i]}),
+        // the value stands last, and is pushed first; before it the conditions of the checks
+        const auto inside = std::make_shared<const Names>(Names{names, {}, id, id});
+        push(node.a, inside);
+        block.conditions.assign(node.args.begin() + static_cast<std::ptrdiff_t>(own.size()),
+                                node.args.end());
+        for (std::size_t i = block.conditions.size(); i-- > 0;) {
+          const SurfaceId condition = block.conditions[i];
+          checks_.emplace(condition, node.params[i]);
+          const int frameOfCheck = newFrame(-1);
+          frames[static_cast<std::size_t>(frame)].items.push_back(
+              {"check", condition, frameOfCheck, true});
+          stack.push_back({condition, inside, frameOfCheck, part.length});
+        }
+        for (std::size_t i = definitions.size(); i-- > 0;) {
+          pushDefinition(definitions[i],
+                         std::make_shared<const Names>(Names{names, {}, id, definitions[i]}),
                          own[i]);
         }
         break;
@@ -1203,7 +1223,7 @@ class Lowering {
   /// directly or through others, as they stand, but each after those it reads itself. One that
   /// reads itself is an error, also where nothing reads it.
   void orderBlock(SurfaceId id) {
-    const auto& definitions = surface_[id].args;
+    const auto definitions = surface_.definitionsOf(id);
     static_cast<void>(
         dependencyOrder(definitions, blockReads_, [&](const auto& cycle) { failCyclic(cycle); }));
     const auto needed = dependencyOrder(blockReads_.at(id), blockReads_, [](const auto&) {});
@@ -1663,7 +1683,7 @@ class Lowering {
   }
 
   [[noreturn]] void fail(const SurfaceNode& node, const std::string& message) const {
-    throw SderivError("resolve", message, node.position);
+    failAt(node.position, message);
   }
 
   [[nodiscard]] static bool isComparisonOrLogic(const std::string& op) {
@@ -1700,10 +1720,14 @@ class Lowering {
     return known.at(node);
   }
 
+  public:
   /// Whether `node` is a truth value, 1 or 0: a comparison, a logical operation, or a choice
   /// between such.
   [[nodiscard]] bool isTruthValue(NodeId node) {
     const auto chosen = [](const Node& n) -> std::array<NodeId, 2> {
+      if (isGuarded(n)) {
+        return {n.a, NoNode};
+      }
       return n.kind == Kind::PW && n.fn == Fn::Select ? std::array<NodeId, 2>{n.b, n.c}
                                                       : std::array<NodeId, 2>{NoNode, NoNode};
     };
@@ -1723,12 +1747,15 @@ class Lowering {
         return true;
       case Fn::Select:
         return truthValues_.at(n.b) && truthValues_.at(n.c);
+      case Fn::Fma: // isGuarded()
+        return truthValues_.at(n.a);
       default:
         return false;
       }
     });
   }
 
+  private:
   /// A comparison of `a` and `b`, as lt, le and eq: `a > b` is `b < a`, `a != b` is not `a == b`.
   /// `a and b` and `a or b` are what land and lor give, where `b` decides only: `b` as a truth
   /// value where `a` is true, else 0; 1 where `a` is true, else `b` as a truth value -- a select,
@@ -1902,11 +1929,12 @@ class Lowering {
   /// The value of `node`, in binary64, where the program fixes it: a number, or what the exact and
   /// the IEEE operations, the comparisons and the choices make of such. Or nothing, where it
   /// depends on the point, or on a math library (isElementary()), as the form of a program must
-  /// not.
+  /// not, or where a check of the point guards it.
   [[nodiscard]] std::optional<double> fixedValueOf(NodeId node) {
     const auto operands = [&](const Node& n) {
       std::vector<NodeId> nodes;
-      if ((n.kind == Kind::PW && !isElementary(n.fn)) || n.kind == Kind::Percentile) {
+      if ((n.kind == Kind::PW && !isElementary(n.fn) && !isGuarded(n)) ||
+          n.kind == Kind::Percentile) {
         nodes = {n.a, n.b, n.c};
         if (n.kind == Kind::Percentile) {
           const NodeId* values = program_.arena().args(n);
@@ -1948,10 +1976,20 @@ class Lowering {
 
   /// What `value` is, which the program does not fix, for a message: a value of the point, or else
   /// what an elementary function or a conversion gives.
-  [[nodiscard]] std::string unfixed(const Value& value) const {
+  [[nodiscard]] std::string unfixed(const Value& value) {
     std::string what = "a converted one";
     std::vector<NodeId> stack;
     leavesOf(value, stack);
+    for (NodeId leaf : stack) {
+      bool guarded = false;
+      while (isGuarded(program_.arena()[leaf])) {
+        leaf = program_.arena()[leaf].a;
+        guarded = true;
+      }
+      if (guarded && fixedValueOf(leaf).has_value()) {
+        return "one that a check of the point guards";
+      }
+    }
     std::unordered_set<NodeId> seen(stack.begin(), stack.end());
     while (!stack.empty()) {
       const NodeId id = stack.back();
@@ -2315,8 +2353,19 @@ class Lowering {
     }
   }
 
+  /// Fails at `position`, in the evaluation of a call, or of none: of the innermost one that the
+  /// module compiled has, not at `position` itself, so that an error in a function says where it is
+  /// called, and one in a module it imports what of the module leads there.
   [[noreturn]] void failAt(int position, const std::string& message) const {
-    throw SderivError("resolve", message, position);
+    SderivError::Call call;
+    for (auto site = sites_.rbegin(); site != sites_.rend(); ++site) {
+      const SurfaceNode& node = surface_[site->call];
+      if (node.module == 0 && node.position != position) {
+        call = {*site->function, node.position};
+        break;
+      }
+    }
+    throw SderivError("resolve", message, position, std::move(call));
   }
 
   /// The type `id`, the names of types replaced by what they stand for, and the lengths of arrays
@@ -2660,6 +2709,27 @@ private:
     std::size_t length_;
   };
 
+  /// A call of the function `function`, whose body is evaluated while it lives.
+  struct CallSite {
+    SurfaceId call;
+    const std::string* function;
+  };
+  class Site {
+public:
+    Site(Lowering& lowering, SurfaceId call, const std::string& function)
+        : sites_(lowering.sites_) {
+      sites_.push_back({call, &function});
+    }
+    ~Site() { sites_.pop_back(); }
+    Site(const Site&) = delete;
+    Site(Site&&) = delete;
+    Site& operator=(const Site&) = delete;
+    Site& operator=(Site&&) = delete;
+
+private:
+    std::vector<CallSite>& sites_;
+  };
+
   /// While it lives, what is evaluated is in a branch that the point chooses (failInBranch()).
   class Branch {
 public:
@@ -2873,7 +2943,61 @@ private:
         forgetStates(before);
       }
     }
-    return lower(surface_[id].a, &inner);
+    const auto conditions = conditionsOf(block, inner);
+    return guarded(lower(surface_[id].a, &inner), conditions);
+  }
+
+  /// The conditions of the checks of `block`, evaluated in `scope`, that depend on the point, each
+  /// with where it is. One that the program fixes is decided here, as the form of the program is:
+  /// it holds, or the block is an error.
+  [[gnu::noinline]] std::vector<std::pair<NodeId, SurfaceId>> conditionsOf(const Block& block,
+                                                                           Scope& scope) {
+    std::vector<std::pair<NodeId, SurfaceId>> conditions;
+    for (const SurfaceId id : block.conditions) {
+      const Path path(*this, fieldLabels_, id);
+      const NodeId condition =
+          numberOf(surface_[id], lower(id, &scope), "the condition of a check");
+      const auto fixed = fixedValueOf(condition);
+      if (!fixed.has_value()) {
+        conditions.emplace_back(condition, id);
+      } else if (*fixed == 0.0) {
+        failCheck(id);
+      }
+    }
+    return conditions;
+  }
+
+  /// Fails for the check of the condition `id`, which the program fixes and which does not hold: at
+  /// the call that it is in, whose arguments do not meet it.
+  [[noreturn]] void failCheck(SurfaceId id) const {
+    const std::string& message = checks_.at(id);
+    if (sites_.empty()) {
+      fail(surface_[id], "the check fails: " + message);
+    }
+    fail(surface_[sites_.back().call],
+         "the call of `" + *sites_.back().function + "` does not meet its check: " + message);
+  }
+
+  /// `value`, every number of it under the `conditions`, which count where it is used.
+  Value guarded(const Value& value, const std::vector<std::pair<NodeId, SurfaceId>>& conditions) {
+    if (conditions.empty()) {
+      return value;
+    }
+    guards_ = true;
+    if (value.isNumber()) {
+      auto& arena = program_.arena();
+      NodeId number = value.node;
+      for (const auto& [condition, id] : conditions) {
+        number = arena.pw(Fn::Fma, number, condition, arena.konst(static_cast<double>(id)));
+      }
+      return Value::number(number);
+    }
+    std::vector<Value> items;
+    items.reserve(value.items().size());
+    for (const auto& item : value.items()) {
+      items.push_back(guarded(item, conditions));
+    }
+    return Value::like(value, std::move(items));
   }
 
   [[gnu::noinline]] Value valueOfComprehension(const SurfaceNode& node, Scope* scope) {
@@ -3052,8 +3176,14 @@ private:
     if (Scope* const binding = scopeOf(scope, node.text); binding != nullptr) {
       if (const auto given = binding->functions.find(node.text);
           given != binding->functions.end()) {
-        return callOfGiven(
-            node, given->second, given->second.steps.size(), valuesOf(node.args, scope));
+        const Given& function = given->second;
+        auto args = valuesOf(node.args, scope);
+        const Site site(*this,
+                        id,
+                        function.callee.kind == Callee::Kind::Definition
+                            ? surface_[function.callee.definition].text
+                            : node.text);
+        return callOfGiven(node, function, function.steps.size(), std::move(args));
       }
       const SurfaceId local = functionOfBlock(*binding, node.text);
       return local >= 0 ? callOfDefinition(id, scope, local, binding)
@@ -3170,6 +3300,7 @@ private:
     Scope inner(binding);
     bindArguments(node, scope, id, inner);
     conformArguments(node, definition, inner);
+    const Site site(*this, call, node.text);
     if (definition.stateful) {
       // every call has states of its own
       return valueOfStateful(call, definition, inner);
@@ -3410,11 +3541,16 @@ private:
   std::unordered_map<SurfaceId, std::string> labels_;
   std::unordered_map<SurfaceId, std::string> fieldLabels_;
   std::unordered_map<SurfaceId, std::string> rootLabels_;
+  /// the messages of the checks of the blocks, by their conditions, and whether one guards a number
+  std::unordered_map<SurfaceId, std::string> checks_;
+  bool guards_{false};
   /// the levels of the evaluation at present (Level), the names on the way to it (Path), and
   /// whether it is in a branch that the point chooses (Branch)
   int depth_{0};
   std::string path_;
   bool branch_{false};
+  /// the calls whose functions are evaluated at present (Site), the innermost last
+  std::vector<CallSite> sites_;
   /// the states of the expressions so far, and the names that are taken
   std::vector<StateLeaf> kept_;
   std::unordered_set<std::string> names_;
@@ -3424,6 +3560,11 @@ private:
   std::unordered_map<NodeId, std::optional<double>> fixedValues_;
 
   public:
+  /// Whether the check of a block guards a number (isGuarded()), and the message of the check of
+  /// the condition `id`.
+  [[nodiscard]] bool guards() const { return guards_; }
+  [[nodiscard]] const std::string& messageOf(SurfaceId id) const { return checks_.at(id); }
+
   /// The node of the definition `name` without parameters, where another reads it.
   [[nodiscard]] std::optional<NodeId> definition(const std::string& name) const {
     const auto found = lowered_.find(defs_.at(name));
@@ -3553,6 +3694,110 @@ void loadImports(ParsedProgram& parsed,
     const int index = load(0, declaration, directory);
     modules.front().imports.emplace(declaration.name, index);
   }
+}
+
+/// `program`, that of `lowering`, with the checks of blocks, those of the numbers they guard
+/// (isGuarded()), which are the numbers themselves in it: each counts where the program uses such a
+/// number, as a sample of a dataset that fails beyond its volume does (Branches.h). `positionOf`
+/// gives where a condition is.
+Program checkedProgram(const Program& program,
+                       Lowering& lowering,
+                       const std::function<SourcePosition(SurfaceId)>& positionOf) {
+  const Arena& arena = program.arena();
+  // what the program computes, operands before what reads them
+  std::vector<NodeId> nodes;
+  bool converted = false;
+  {
+    std::vector<NodeId> stack = program.roots();
+    for (const auto& state : program.state()) {
+      stack.push_back(state.root);
+      converted = converted || state.type != ValueType::Real;
+    }
+    for (const auto& check : program.checks()) {
+      stack.push_back(check.root);
+    }
+    std::unordered_set<NodeId> seen;
+    while (!stack.empty()) {
+      const NodeId id = stack.back();
+      stack.pop_back();
+      if (!seen.insert(id).second) {
+        continue;
+      }
+      nodes.push_back(id);
+      converted = converted || arena[id].kind == Kind::Cast;
+      const auto children = arena.children(id);
+      stack.insert(stack.end(), children.begin(), children.end());
+    }
+    std::sort(nodes.begin(), nodes.end());
+  }
+
+  Program result;
+  result.setComputeType(program.computeType());
+  for (const auto& entry : program.meta()) {
+    result.addMeta(entry);
+  }
+  const auto names = program.gridNames();
+  for (std::size_t grid = 0; grid < program.grids().size(); ++grid) {
+    result.nameGrid(result.internGrid(program.grids()[grid]), names[grid]);
+  }
+  for (const auto& input : program.inputs()) {
+    result.addInput(input.name, input.type);
+  }
+  std::unordered_map<NodeId, NodeId> built;
+  {
+    const auto imported = importNodes(
+        result, program, nodes, [&](NodeId id) { return isGuarded(arena[id]) ? arena[id].a : id; });
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+      built.emplace(nodes[i], imported[i]);
+    }
+  }
+  for (std::size_t i = 0; i < program.outputs().size(); ++i) {
+    const auto& output = program.outputs()[i];
+    result.addOutput(output.name, output.type, built.at(program.roots()[i]));
+  }
+  for (const auto& state : program.state()) {
+    result.addState(state.name, state.initial, built.at(state.root), state.type);
+  }
+  for (const auto& check : program.checks()) {
+    result.addCheck(built.at(check.root), check.message);
+  }
+  for (const auto& source : program.sources()) {
+    if (source.what != SourceOf::What::Node) {
+      result.addSource(source);
+    } else if (const auto node = built.find(source.node); node != built.end()) {
+      result.addSource(SourceOf{source.what, node->second, source.name, source.position});
+    }
+  }
+
+  // the operands of an operation have one type, so a condition among them is a number of the
+  // compute type, where the program has others: 1 or 0, as a small number may vanish in it
+  auto& target = result.arena();
+  const auto truth = [&](NodeId id) {
+    NodeId condition = built.at(id);
+    if (!converted) {
+      return condition;
+    }
+    if (!lowering.isTruthValue(id)) {
+      condition = target.pw(Fn::Or, condition, target.konst(0.0));
+    }
+    return target.cast(ValueType::Real, condition);
+  };
+  Reach reach(program, target, truth, ValueType::Real);
+  std::set<std::pair<NodeId, SurfaceId>> known;
+  for (const NodeId id : nodes) {
+    const Node& node = arena[id];
+    if (!isGuarded(node)) {
+      continue;
+    }
+    const auto check = static_cast<SurfaceId>(arena[node.c].value);
+    const NodeId root = reach.everywhere(id) ? built.at(node.b)
+                                             : reach.masked(id, truth(node.b), target.konst(1.0));
+    if (known.emplace(root, check).second) {
+      result.addCheck(root, lowering.messageOf(check));
+      result.addSource(SourceOf{SourceOf::What::Node, root, std::string(), positionOf(check)});
+    }
+  }
+  return result;
 }
 
 /// Compiles the module `source` into `program`, with those it imports, which join `sources`.
@@ -4022,12 +4267,18 @@ void compileModules(const std::string& source,
                                std::string(),
                                at(surface[parsed.checks[i].first].position)});
   }
+  if (lowering.guards()) {
+    program = checkedProgram(
+        program, lowering, [&](SurfaceId condition) { return at(surface[condition].position); });
+  }
 }
 
 } // namespace
 
 namespace {
 
+/// Compiles the module `source` into `program`. An error is at its line and column, in `source` or
+/// in a module it imports, and says in which call of `source`.
 void compileSource(const std::string& source, const SderivOptions& options, Program& program) {
   std::vector<ModuleSource> sources{ModuleSource{options.file, source, 0}};
   try {
@@ -4035,15 +4286,20 @@ void compileSource(const std::string& source, const SderivOptions& options, Prog
   } catch (const CoreError&) {
     throw;
   } catch (const SderivError& error) {
-    // an error in a module it imports, at its line and column there
-    const ModuleSource& module = moduleAt(sources, std::max(error.position(), 0));
-    if (error.position() < 0 || module.base == 0) {
+    if (error.position() < 0) {
       throw;
     }
-    throw CoreError(positionOf(module.text,
-                               static_cast<std::size_t>(error.position() - module.base),
-                               module.file),
-                    error.what());
+    const auto located = [&](int position) {
+      const ModuleSource& module = moduleAt(sources, position);
+      return positionOf(module.text, static_cast<std::size_t>(position - module.base), module.file);
+    };
+    std::string what = error.what();
+    if (error.call().position >= 0) {
+      const CorePosition at = located(error.call().position);
+      what += " (in the call of `" + error.call().function + "` at " +
+              SourcePosition{at.file, at.line, at.column}.text() + ")";
+    }
+    throw CoreError(located(error.position()), what);
   }
 }
 
@@ -4073,22 +4329,6 @@ void addCellChannels(Program& program) {
 }
 
 } // namespace
-
-/// `compile`, with the byte offset of an error turned into its line and column in `source`.
-template <typename F>
-void positioned(const std::string& source, const std::string& file, F&& compile) {
-  try {
-    compile();
-  } catch (const CoreError&) {
-    throw;
-  } catch (const SderivError& error) {
-    if (error.position() < 0) {
-      throw;
-    }
-    throw CoreError(positionOf(source, static_cast<std::size_t>(error.position()), file),
-                    error.what());
-  }
-}
 
 Program compileSderivModule(const std::string& source) {
   return compileSderivModule(source, SderivOptions{});
@@ -4123,7 +4363,7 @@ Program compileSderivModule(const std::string& source, const SderivOptions& opti
     return loadCore(source, options.file);
   }
   Program program;
-  positioned(source, options.file, [&] { compileSource(source, options, program); });
+  compileSource(source, options, program);
   addCellChannels(program);
   validate(program);
   return program;

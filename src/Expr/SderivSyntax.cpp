@@ -436,11 +436,7 @@ class Parser {
         continue;
       }
       if (peek().kind == TokenKind::Check) {
-        eat(TokenKind::Check);
-        const SurfaceId condition = expression();
-        eat(TokenKind::Op, ",");
-        const Token& message = eat(TokenKind::Str);
-        parsed.checks.emplace_back(condition, message.value);
+        parsed.checks.push_back(check());
         continue;
       }
       if (peek().kind == TokenKind::State && !atDefinition()) {
@@ -861,6 +857,9 @@ class Parser {
            (peekAt(ahead).kind == TokenKind::State && peekAt(ahead + 1).kind == TokenKind::Def);
   }
 
+  /// Whether a block stands here: a definition or a check of one.
+  [[nodiscard]] bool atBlock() const { return atDefinition() || peek().kind == TokenKind::Check; }
+
   /// What a definition is one of: the module, or a block, which alone reads it.
   enum class DefinitionOf : std::uint8_t { Module, Block };
 
@@ -1095,13 +1094,20 @@ private:
   };
 
   /// `def a = 1 def f(x) = a * x in f(2)`: definitions of an expression, which alone reads them,
-  /// and after `in` its value.
+  /// and checks of it, `check a > 0, "message"`, and after `in` its value.
   SurfaceId block() {
     SurfaceNode node;
     node.kind = SurfaceKind::Block;
     node.position = peek().position;
     std::set<std::string> names;
-    while (atDefinition()) {
+    std::vector<SurfaceId> conditions;
+    while (atBlock()) {
+      if (peek().kind == TokenKind::Check) {
+        auto [condition, message] = check();
+        conditions.push_back(condition);
+        node.params.push_back(std::move(message));
+        continue;
+      }
       const SurfaceId id = definition(DefinitionOf::Block);
       if (!names.insert(arena_[id].text).second) {
         throw SderivError(
@@ -1110,23 +1116,32 @@ private:
       node.args.push_back(id);
     }
     if (peek().kind != TokenKind::In) {
-      throw SderivError(
-          "parse",
-          "after the definitions of an expression, `in` and its value are expected, not " +
-              (peek().kind == TokenKind::Eof ? "the end" : "'" + peek().value + "'") +
-              (peek().kind == TokenKind::State
-                   ? "; a state is an expression, as in `def v = state s = c next e`"
-                   : ""),
-          peek().position);
+      throw SderivError("parse",
+                        std::string("after the ") + (names.empty() ? "checks" : "definitions") +
+                            " of an expression, `in` and its value are expected, not " +
+                            (peek().kind == TokenKind::Eof ? "the end" : "'" + peek().value + "'") +
+                            (peek().kind == TokenKind::State
+                                 ? "; a state is an expression, as in `def v = state s = c next e`"
+                                 : ""),
+                        peek().position);
     }
     eat(TokenKind::In);
     node.a = expression();
+    node.args.insert(node.args.end(), conditions.begin(), conditions.end());
     return arena_.add(std::move(node));
+  }
+
+  /// `check c, "message"`: the condition and the message.
+  std::pair<SurfaceId, std::string> check() {
+    eat(TokenKind::Check);
+    const SurfaceId condition = expression();
+    eat(TokenKind::Op, ",");
+    return {condition, eat(TokenKind::Str).value};
   }
 
   SurfaceId expression() {
     const Nesting nesting(*this);
-    if (atDefinition()) {
+    if (atBlock()) {
       return block();
     }
     if (peek().kind == TokenKind::State) {
@@ -1473,6 +1488,14 @@ private:
       }
       eat(TokenKind::Op, "]");
       return arena_.add(std::move(node));
+    }
+    // what goes as far as an expression does, after an operator, say
+    if (atBlock() || token.kind == TokenKind::State || token.kind == TokenKind::If ||
+        token.kind == TokenKind::Fold) {
+      throw SderivError("parse",
+                        "an expression of `" + token.value + "` stands in parentheses here, `(" +
+                            token.value + " ...)`, as it goes as far as an expression does",
+                        token.position);
     }
     throw SderivError(
         "parse", "unexpected '" + token.value + "'" + reservedNote(token), token.position);

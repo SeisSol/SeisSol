@@ -249,6 +249,11 @@ std::string fromText(const std::vector<SourcePosition>& positions) {
   return text.empty() ? text : text + ")";
 }
 
+std::string firstCheckText(const Program& program) {
+  const auto& check = program.checks().at(0);
+  return '"' + check.message + '"' + fromText(program.sourcesOfNode(check.root));
+}
+
 std::vector<SourcePosition> Program::sourcesOfOutput(std::size_t o) const {
   std::vector<SourcePosition> positions;
   for (const auto& source : sources_) {

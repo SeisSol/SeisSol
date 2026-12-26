@@ -325,6 +325,10 @@ class Program {
   ComputeType computeType_{ComputeType::F64};
 };
 
+/// The first check of `program`, `"no root" (from lib.sderiv:3:5)`, for the message of a consumer
+/// that evaluates none: it may be one of a function of a library.
+[[nodiscard]] std::string firstCheckText(const Program& program);
+
 // Structural checks that do not need a DataTable: every Field channel is
 // declared as an input or a state, every root is in range, no Lookup references
 // an out-of-range GridId, every contraction names a declared matrix and block of

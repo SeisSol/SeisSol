@@ -52,7 +52,8 @@
 //   + comment    := '#' { any } NEWLINE
 //
 //   + expr       := block | 'if' expr 'then' expr 'else' expr | fold | state | or [ ':' level ]
-//   + block      := definition { definition } 'in' expr      // none of them with 'out'
+//   + block      := ( definition | check ) { definition | check } 'in' expr
+//                    // no definition with 'out'
 //   + fold       := 'fold' NAME '=' expr 'for' NAME 'in' expr 'next' expr
 //   + state      := 'state' [ TYPE ] NAME '=' expr 'next' expr
 //   + or         := and { 'or' and }
@@ -104,6 +105,16 @@
 // checked. After `out`, `def` declares an output; so a block whose record gives the outputs stands
 // in parentheses, `out (def a = x in {u = a, v = 2 * a})`.
 //
+// CHECKS. `check c, "message"` is a condition that every point meets, a NaN included
+// (Program::checks()). Among the definitions of a block, `def root(v) = check v >= 0, "no root" in
+// sqrt(v)`, it is one of the value of the block, so that a function says what it is defined for. It
+// counts where that value is used, as the check of a sample does beyond the volume of a dataset
+// (Branches.h): where the point takes the branch of an `if` that has it, and nowhere if nothing
+// reads it. A condition that the program fixes, `check n > 1, "two values at least"`, is decided
+// when it is loaded: one that holds is no part of the program, also where the consumer evaluates
+// no checks, and one that does not is an error, of the call whose arguments do not meet it. The
+// value under a check of the point is none that the program fixes.
+//
 // FIXED VALUES are known when the program is loaded. The form of a program depends on them, so an
 // index, a length, the n of range(n) and of eye(n) and the initial value of a state have to be.
 // Fixed are numbers, lengths, the elements of range(n), and what the exact and the IEEE operations,
@@ -153,7 +164,8 @@
 // module, the modules it imports and constants -- no input, no dataset, and no state but its own.
 // One whose outputs are functions, `out def f(x) = ...`, is a module of definitions, too, so it may
 // be a model by itself or be imported by another one; its mark `out` counts for nothing there.
-// Every module is loaded once; an error in one names its file, line and column.
+// Every module is loaded once; an error in one names its file, line and column, and, where it is
+// one of the evaluation, the call of the module compiled that leads there.
 //
 // `out` IS A MODIFIER ON def, not a sibling keyword, and the grammar says so
 // with one production rather than two that happen to look alike. An exported
@@ -263,6 +275,7 @@
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace seissol::expr {
@@ -271,12 +284,23 @@ namespace seissol::expr {
 // place in a parameter file rather than saying "syntax error".
 class SderivError : public std::runtime_error {
   public:
+  /// The call of a function in the module, whose evaluation has the error: in the function, or in
+  /// one that it calls, which may be of another module. None without a position.
+  struct Call {
+    std::string function;
+    int position{-1};
+  };
+
   SderivError(const std::string& stage, const std::string& what, int position)
-      : std::runtime_error(stage + ": " + what), position_(position) {}
+      : SderivError(stage, what, position, Call{}) {}
+  SderivError(const std::string& stage, const std::string& what, int position, Call call)
+      : std::runtime_error(stage + ": " + what), position_(position), call_(std::move(call)) {}
   [[nodiscard]] int position() const { return position_; }
+  [[nodiscard]] const Call& call() const { return call_; }
 
   private:
   int position_;
+  Call call_;
 };
 
 /// The program of the module `source`, whose file may be a `.sderiv` file. Throws SderivError on

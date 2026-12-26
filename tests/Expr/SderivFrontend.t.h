@@ -611,7 +611,8 @@ TEST_SUITE("SderivFrontend") {
     mustReject("in x, y, z\nout r = x == y != z\n", "comparisons do not chain");
     mustReject("in x\nout r = !x\n", "the negation is `not`");
     mustReject("in x\nout r = if x then 1\n", "expected `else`");
-    mustReject("in x\nout r = 1 + if x then 1 else 2\n", "unexpected");
+    mustReject("in x\nout r = 1 + if x then 1 else 2\n",
+               "an expression of `if` stands in parentheses here");
   }
 
   TEST_CASE("backslashes and quotes survive a file path") {
@@ -1476,6 +1477,145 @@ TEST_SUITE("SderivFrontend") {
           Names{"u.s[1]", "u.peak.p[1]"});
   }
 
+  TEST_CASE("a check in a block counts where the value of the block is used") {
+    const auto same = [](const std::string& module, const std::string& written) {
+      CAPTURE(module);
+      const auto compiled = compileSderivModule(module);
+      const auto expected = compileSderivModule(written);
+      CHECK(compiled.fingerprint() == expected.fingerprint());
+      REQUIRE(compiled.checks().size() == expected.checks().size());
+      for (std::size_t i = 0; i < expected.checks().size(); ++i) {
+        CHECK(compiled.checks()[i].message == expected.checks()[i].message);
+      }
+    };
+    const std::string in = "in x, y\n";
+    const std::string root = in + "def root(v) = check v >= 0, \"no root\" in sqrt(v)\n";
+    const std::string checkX = "check x >= 0, \"no root\"\n";
+    const std::string checkBranch = "check select(y > 0, x >= 0, 1), \"no root\"\n";
+    // at every point: once for each argument, however often it is used
+    same(root + "out u = root(x)\n", in + checkX + "out u = sqrt(x)\n");
+    same(root + "out u = root(x) + 1\nout v = root(y) * root(x)\n",
+         in + checkX + "check y >= 0, \"no root\"\nout u = sqrt(x) + 1\n" +
+             "out v = sqrt(y) * sqrt(x)\n");
+    // in a branch, at the points that take it; and where nothing reads it, not at all
+    same(root + "out u = if y > 0 then root(x) else 0\n",
+         in + checkBranch + "out u = if y > 0 then sqrt(x) else 0\n");
+    same(root + "out u = y > 0 and root(x) > 1\n",
+         in + checkBranch + "out u = y > 0 and sqrt(x) > 1\n");
+    same(root + "def r = root(x)\ndef s = root(y)\nout u = r + (if y > 0 then r else 0)\n",
+         in + checkX + "def r = sqrt(x)\nout u = r + (if y > 0 then r else 0)\n");
+    same(root + "out u = [root(x), root(y)][0]\n", in + checkX + "out u = sqrt(x)\n");
+    // every number of the value has it, and each is used for itself
+    const std::string pair = in + "def p = check x >= 0, \"no root\" in {a = sqrt(x), b = y}\n";
+    same(pair + "out u = p.b\n", in + checkX + "out u = y\n");
+    same(pair + "out {u = p.b, v = if y > 0 then p.a else 1}\n",
+         in + checkBranch + checkX + "out u = y\nout v = if y > 0 then sqrt(x) else 1\n");
+
+    // several, among definitions in any order, whose names they read; the module's come first
+    same(in + "def f(v) =\n  check w > 0, \"w\"\n  def u = 2 * w\n  check u < 9, \"u\"\n"
+              "  def w = v + 1\n  in sqrt(u)\nout u = f(x)\ncheck y < 1, \"y\"\n",
+         in + "def w = x + 1\ndef v = 2 * w\ncheck y < 1, \"y\"\ncheck w > 0, \"w\"\n"
+              "check v < 9, \"u\"\nout u = sqrt(v)\n");
+    // one of a condition of another, and of one of the module
+    same(root + "out u = if y > 0 then (check root(x) < 2, \"small\" in x) else y\n",
+         in + checkBranch +
+             "check select(y > 0, sqrt(x) < 2, 1), \"small\"\n"
+             "out u = if y > 0 then x else y\n");
+    same(root + "check root(x) < 2, \"small\"\nout u = y\n",
+         in + "check sqrt(x) < 2, \"small\"\n" + checkX + "out u = y\n");
+    // a truth value stays one, and an element of a comprehension and a loop have their own
+    same(in + "def f(v) = check v > 0, \"v\" in v > 1\nout u = f(x) and f(y)\n",
+         in + "check x > 0, \"v\"\ncheck select(x > 1, y > 0, 1), \"v\"\n"
+              "out u = x > 1 and y > 1\n");
+    same(in + "out u = fold s = 0 for v in [x, y] next check v > 0, \"v\" in s + v\n",
+         in + "check x > 0, \"v\"\ncheck y > 0, \"v\"\nout u = 0 + x + y\n");
+    same(in + "out check x > 0, \"x\" in {a = x, b = [y, x][0]}\n",
+         in + "check x > 0, \"x\"\nout a = x\nout b = y\n");
+
+    // the value and the condition may have other types
+    const std::string y64 = "def y64 = f64(y)\n";
+    same(in + y64 +
+             "def f(v) = check v > 0, \"v\" in f64(v)\n"
+             "out u = real(if y64 > 0 then f(x) else y64)\n",
+         in + y64 +
+             "check select(real(y64 > 0), real(x > 0), 1), \"v\"\n"
+             "out u = real(if y64 > 0 then f64(x) else y64)\n");
+    same(in + "def f(v) = check f64(v) > 0, \"v\" in v\nout u = f(x)\n"
+              "out v = if y > 0 then f(x + 1) else y\n",
+         in + "check f64(x) > 0, \"v\"\n"
+              "check select(real(y > 0), real(f64(x + 1) > 0), 1), \"v\"\n"
+              "out u = x\nout v = if y > 0 then x + 1 else y\n");
+
+    // a state of a condition, and a condition and a value that read one
+    const auto states = compileSderivModule(
+        in + "state def f(v) = check (state n = 0 next n + v) < 9, \"n\" in v\n"
+             "state def g(v) = def s = state m = 0 next max(m, v) check s < 9, \"m\" in 2 * s\n"
+             "state def h(v) = check (state k = 0 next k + v) < 9, \"k\" in v\n"
+             "out u = f(x) + g(y)\nout v = [x, h(x)][0]\n");
+    CHECK(stateNames(states) == std::vector<std::string>{"u.f.check.n", "u.g.s.m"});
+    CHECK(states.checks().size() == 2);
+
+    // where it is, which the message of a failure names
+    const auto program = compileSderivModule(root + "out u = if y > 0 then root(x) else 0\n");
+    const auto positions = program.sourcesOfNode(program.checks()[0].root);
+    REQUIRE(positions.size() == 1);
+    CHECK(positions[0].line == 2);
+    CHECK(positions[0].column == 23);
+    CHECK(firstCheckText(program) == "\"no root\" (from 2:23)");
+    const std::string text = printCore(program);
+    CHECK(printCore(loadCore(text, "")) == text);
+  }
+
+  TEST_CASE("a check in a block whose condition is fixed is decided when the module is loaded") {
+    const auto same = [](const std::string& module, const std::string& written) {
+      CAPTURE(module);
+      const auto compiled = compileSderivModule(module);
+      CHECK(compiled.checks().empty());
+      CHECK(compiled.fingerprint() == compileSderivModule(written).fingerprint());
+    };
+    const std::string in = "in x\n";
+    const std::string mean =
+        in + "def mean(w : number[n]) = check n > 1, \"two values at least\" in sum(w) / n\n";
+    same(mean + "out u = mean([x, 1])\n", in + "out u = (x + 1) / 2\n");
+    // at the call whose arguments do not meet it, and the one of the module that leads there
+    const std::string fails = " does not meet its check: two values at least";
+    mustReject(mean + "out u = 1 + mean([x])\n", "3:13: resolve: the call of `mean`" + fails);
+    mustReject(mean + "def f(v) = 2 * mean([v])\nout u = 1 + f(x)\n",
+               "3:16: resolve: the call of `mean`" + fails + " (in the call of `f` at 4:13)");
+    mustReject(mean + "def f(g : (number[1]) -> number, v) = g([v])\nout u = f(mean, x)\n",
+               "3:39: resolve: the call of `mean`" + fails + " (in the call of `f` at 4:9)");
+    mustReject(in + "out u = check 1 > 2, \"never\" in x\n",
+               "2:17: resolve: the check fails: never");
+    mustReject(in + "def a = check 1 > 2, \"never\" in x\ndef f(v) = v + a\nout u = f(x)\n",
+               "2:17: resolve: the check fails: never");
+    // before what it guards, as the value is evaluated after it
+    mustReject(in + "def last(w : number[n]) =\n  def l = w[3]\n  check n > 3, \"four\"\n  in l\n"
+                    "out u = last([x])\n",
+               "the call of `last` does not meet its check: four");
+    // not where the program does not go, or nothing reads the value; the names are checked
+    same(mean + "out u = if 1 > 2 then mean([x]) else x\ndef v = mean([x])\n", in + "out u = x\n");
+    mustReject(in + "def f(v) = check z > 0, \"z\" in v\nout u = x\n", "`z` is not declared");
+
+    // under a check of the point no number is fixed; exp is none of the fixed operations
+    const std::string positive = in + "def f(v) = check exp(v) > 0, \"v\" in v\n";
+    CHECK(compileSderivModule(positive + "out u = f(1)\n").checks().size() == 1);
+    mustReject(positive + "out u = [x, 1][f(1)]\n",
+               "the index is a whole number the program fixes, not one that a check of the point "
+               "guards");
+    mustReject(positive + "out u = state s = f(1) next s + x\n",
+               "that a check of the point guards");
+
+    mustReject(in + "out u = check [x], \"x\" in x\n",
+               "the condition of a check is a number, not an array of 1");
+    mustReject(in + "out u = check x > 0 in x\n", "expected ',', got 'in'");
+    mustReject(in + "out u = check x > 0, \"x\"\n",
+               "after the checks of an expression, `in` and its value are expected, not the end");
+    // after an operator, what goes as far as an expression does stands in parentheses
+    mustReject(in + "out u = 1 + check x > 0, \"x\" in x\n",
+               "2:13: parse: an expression of `check` stands in parentheses here, `(check ...)`");
+    mustReject(in + "out u = 1 + if x > 0 then 1 else 2\n", "`(if ...)`");
+  }
+
   TEST_CASE("a state in a branch the point chooses, and one that has no form, are errors") {
     const std::string peak = "in x\nstate def peak(x) = state p = 0 next max(p, abs(x))\n";
     const std::string branch = " is in a branch that depends on the point";
@@ -1604,6 +1744,16 @@ TEST_SUITE("SderivFrontend") {
            uses,
            "bad.sderiv:1:16: resolve: a definition of a library reads its parameters, the "
            "definitions of its module and constants, and `z` is none of them");
+    // and one in the evaluation of a function the call that leads there
+    const std::string call =
+        " (in the call of `bad.f` at " + (directory / "model.sderiv").string() + ":2:13)";
+    reject("def f(v) = [v][v]\n",
+           uses,
+           "bad.sderiv:1:15: resolve: the index is a whole number from 0 to 0, not 1" + call);
+    reject("def g(n) = check n > 1, \"n is at least 2\" in n\ndef f(n) = g(n) + 1\n",
+           uses,
+           "bad.sderiv:2:12: resolve: the call of `g` does not meet its check: n is at least 2" +
+               call);
     // no definition or type of the module that imports it, and no module that one imports
     reject("def f(v) = v + half\n",
            "import \"bad.sderiv\" as bad\ndef half = 0.5\nout def r = bad.f(1)\n",

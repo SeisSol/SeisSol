@@ -30,7 +30,8 @@ using SurfaceId = int;
 // given by name; Record: the fields `params` of the values `args`; Array: the elements `args`;
 // Field: the field `text` of `a`; Index: the element `b` of `a`; Ascription: `a` as the type
 // `type`; Comprehension: the array of `a` for every element `text` of the array `b`; Conditional:
-// `if args[0] then args[1] else args[2]`; Block: `a` with the definitions `args`, of the kind Def;
+// `if args[0] then args[1] else args[2]`; Block: `a` with the definitions `args`, of the kind Def,
+// the last of them the conditions of its checks instead, whose messages are `params`;
 // Fold: the loop `fold text = a for params[0] in b next args[0]`; State: `state text = a next
 // args[0]`, of the type `precision`.
 enum class SurfaceKind : std::uint8_t {
@@ -103,6 +104,12 @@ class SurfaceArena {
   /// The module the nodes and types added from now on are of.
   void setModule(int module) { module_ = module; }
   const SurfaceNode& operator[](SurfaceId id) const { return nodes_[id]; }
+  /// The definitions of the Block `id`, in their order.
+  [[nodiscard]] std::vector<SurfaceId> definitionsOf(SurfaceId id) const {
+    const SurfaceNode& block = nodes_[id];
+    return {block.args.begin(),
+            block.args.end() - static_cast<std::ptrdiff_t>(block.params.size())};
+  }
   TypeId addType(TypeExpression&& type) {
     type.module = module_;
     types_.push_back(std::move(type));
@@ -248,7 +255,8 @@ struct ParsedProgram {
   std::vector<GridDeclaration> grids;
   std::vector<TypeDeclaration> types;
   std::vector<ImportDeclaration> imports;
-  // `check c, "message"`: the conditions every point has to meet (Program::checks())
+  // `check c, "message"`, of the module: the conditions every point has to meet
+  // (Program::checks())
   std::vector<std::pair<SurfaceId, std::string>> checks;
 };
 

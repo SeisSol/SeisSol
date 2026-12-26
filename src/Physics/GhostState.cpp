@@ -146,8 +146,10 @@ GhostStateIntegral::GhostStateIntegral(const expr::Program& ghost,
     throw std::invalid_argument(name + " keeps state, which a boundary condition cannot");
   }
   if (!ghost.checks().empty()) {
-    throw std::invalid_argument(name + " checks its points (`check`), which a boundary condition "
-                                       "does not evaluate yet");
+    throw std::invalid_argument(name +
+                                " checks its points (`check`), which a boundary condition "
+                                "does not evaluate yet: " +
+                                expr::firstCheckText(ghost));
   }
   for (const auto& input : ghost.inputs()) {
     if (input.name != "t" && !scriptInputOf(input.name).has_value() &&

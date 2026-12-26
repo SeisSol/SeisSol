@@ -666,6 +666,27 @@ check their points (materials, the initial condition, the output regions, the ma
 mirror); the boundaries, the slip rates of ``FL = 36`` and the derived outputs reject a module with
 a check for now.
 
+In an sderiv module, a check may also stand among the definitions of an expression, so that a
+function says what it is defined for:
+
+.. code-block:: text
+
+   in x, y, z
+   def wave_speed(modulus, rho) =
+     check rho > 0, "the density of a wave speed is positive"
+     in sqrt(modulus / rho)
+   def smooth(w : number[n]) =
+     check n > 2, "at least three values are smoothed"
+     in [(w[k] + w[k + 1] + w[k + 2]) / 3 for k in range(n - 2)]
+   def rho = 2700 + 0.1 * z
+   out def vs = if z < 0 then wave_speed(3e10, rho) else 0
+   out def m = smooth([x, y, z])[0]
+
+Such a check counts where the value of the expression is used: that of ``wave_speed`` here only at
+the points below the surface. A condition that does not depend on the point, as the one of
+``smooth``, is decided when the module is loaded, so every script may call a function with one; if
+it does not hold, the error names the call.
+
 At its first call, a compiled kernel is compared with the interpreter, which evaluates the script
 as written at some of the points of the call (the pool, see below); the log says whether the two
 agree. On the CPU they give the same bits. A GPU deviates in two ways. It computes a product and the
