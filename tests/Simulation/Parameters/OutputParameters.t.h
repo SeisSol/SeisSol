@@ -580,6 +580,20 @@ TEST_CASE("readOutputParameters: the directory and the name of the outputs" *
   }
 }
 
+TEST_CASE("readOutputParameters: only a wave field output that is on needs its mask" *
+          doctest::test_suite("initializer")) {
+  const YAML::Node node = YAML::Load(R"(
+    output:
+      outputfile: 'out'
+      receiveroutput: 0
+      wavefieldoutput: 0
+  )");
+  ParameterReader reader(node, "", false);
+  const auto params = readOutputParameters(&reader, {defaultConfig()}, false);
+
+  CHECK(params.outputs.empty());
+}
+
 TEST_CASE("readOutputParameters: the wave field output lists the groups it writes" *
           doctest::test_suite("initializer")) {
   // one text, as the converter of the parameter file makes of OutputGroups = 1 2

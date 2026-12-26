@@ -276,7 +276,8 @@ ReceiverOutputFormat readReceiverFormat(ParameterReader* reader,
 WaveFieldOutputParameters readWaveField(ParameterReader* reader,
                                         const WaveFieldFields& fields,
                                         std::optional<TimeSeriesMode> defaultTimeSeries,
-                                        const std::vector<ConfigId>& configs) {
+                                        const std::vector<ConfigId>& configs,
+                                        bool enabled = true) {
   const WaveFieldOutputParameters defaults{};
   const auto interval = reader->readWithDefault(fields.interval, defaults.interval);
   const auto refinement =
@@ -298,8 +299,10 @@ WaveFieldOutputParameters readWaveField(ParameterReader* reader,
         return OutputBounds(boundsEnabled, intervalX, intervalY, intervalZ);
       });
 
+  // only an output that is on needs to say what it writes
   const auto outputMaskString =
-      reader->readOrFail<std::string>(fields.mask, "No output mask given.");
+      enabled ? reader->readOrFail<std::string>(fields.mask, "No output mask given.")
+              : reader->readWithDefault(fields.mask, std::string());
   const auto outputMask = quantityMasks(outputMaskString, configs);
 
   const auto plasticityMask = reader->readWithDefaultConverted(
@@ -777,7 +780,7 @@ std::optional<WaveFieldOutputParameters>
     enabled = format == OutputFormat::Xdmf;
   }
 
-  auto settings = readWaveField(reader, LegacyWaveFieldFields, defaultTimeSeries, configs);
+  auto settings = readWaveField(reader, LegacyWaveFieldFields, defaultTimeSeries, configs, enabled);
   warnIntervalAndDisable(
       enabled, settings.interval, "wavefieldoutput", LegacyWaveFieldFields.interval);
 
@@ -870,6 +873,10 @@ OutputParameters readOutputParameters(ParameterReader* baseReader,
   }
   if (withFault && (faultOutputs == OutputType::AtPickpoint ||
                     faultOutputs == OutputType::AtPickpointAndElementwise)) {
+    if (pickpoints.pickpointFileName.value_or("").empty()) {
+      logError() << "The on-fault receiver output is enabled (outputpointtype), but no file of its "
+                    "receivers was given (ppfilename in the section pickpoint).";
+    }
     outputs.push_back({.name = "faultreceivers", .settings = std::move(pickpoints)});
   }
 
