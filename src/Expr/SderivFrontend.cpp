@@ -3729,6 +3729,13 @@ void compileModules(const std::string& source,
         "parse", "the module declares no outputs; mark at least one definition `out def`", 0);
   }
 
+  // the lines of the modules, which give the positions of their declarations
+  std::vector<LineTable> lineTables;
+  lineTables.reserve(sources.size());
+  for (const auto& module : sources) {
+    lineTables.emplace_back(module.text);
+  }
+
   // `meta`: the provenance first, as in the core format, so that a stale source is the error;
   // `meta line`, where a construct comes from, once the module is compiled. Of this module only,
   // where the program has those of other sources already.
@@ -3738,8 +3745,8 @@ void compileModules(const std::string& source,
     for (const auto& declaration : parsed.meta) {
       if (declaration.entry.key != "line") {
         provenance.addMeta(declaration.entry);
-        positions.push_back(positionOf(
-            source, static_cast<std::size_t>(std::max(declaration.position, 0)), options.file));
+        positions.push_back(lineTables.front().positionOf(
+            static_cast<std::size_t>(std::max(declaration.position, 0)), options.file));
       }
     }
     checkProvenance(provenance, positions, source, options.file);
@@ -4049,9 +4056,9 @@ void compileModules(const std::string& source,
   const auto at = [&](int offset) {
     const ModuleSource& module = moduleAt(sources, std::max(offset, 0));
     const CorePosition position =
-        positionOf(module.text,
-                   static_cast<std::size_t>(std::max(offset, 0) - module.base),
-                   module.base == 0 ? options.file : module.file);
+        lineTables[static_cast<std::size_t>(&module - sources.data())].positionOf(
+            static_cast<std::size_t>(std::max(offset, 0) - module.base),
+            module.base == 0 ? options.file : module.file);
     return SourcePosition{position.file, position.line, position.column};
   };
   // a `meta line` gives where a definition, a state or an output comes from in place of its

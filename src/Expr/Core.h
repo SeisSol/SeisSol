@@ -84,6 +84,20 @@ class CoreError : public SderivError {
 [[nodiscard]] CorePosition
     positionOf(const std::string& text, std::size_t offset, const std::string& file);
 
+/// The lines of a text, for the positions of many bytes of it: positionOf() reads the text from its
+/// start for each. The text outlives the table.
+class LineTable {
+  public:
+  explicit LineTable(const std::string& text);
+  /// The position of the byte `offset`, as positionOf() gives it.
+  [[nodiscard]] CorePosition positionOf(std::size_t offset, const std::string& file) const;
+
+  private:
+  const std::string* text_;
+  /// the offset of the first byte of every line
+  std::vector<std::size_t> starts_;
+};
+
 /// Whether `text` is core text, i.e. starts with the header `#!sderiv`. A file without it is read
 /// as the full language.
 [[nodiscard]] bool isCoreText(const std::string& text);

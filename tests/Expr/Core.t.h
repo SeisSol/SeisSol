@@ -705,6 +705,32 @@ out rho = t4
     CHECK(evaluateAt(program, {{"x", 0.0}})[1] == 1.0);
   }
 
+  TEST_CASE("the position of a byte: its line, and its column in characters") {
+    // two bytes per umlaut, an empty line, and no end of the last line
+    const std::string text = "a = b\n\nd\xc3\xa4 = \xc3\xbc\nlast";
+    const LineTable lines(text);
+    const auto at = [&](std::size_t offset) {
+      const CorePosition one = positionOf(text, offset, "f");
+      const CorePosition many = lines.positionOf(offset, "f");
+      CHECK(one.file == "f");
+      CHECK(one.line == many.line);
+      CHECK(one.column == many.column);
+      return std::pair{many.line, many.column};
+    };
+    CHECK(at(0) == std::pair{1, 1});
+    CHECK(at(4) == std::pair{1, 5});
+    // the end of a line belongs to it
+    CHECK(at(5) == std::pair{1, 6});
+    CHECK(at(6) == std::pair{2, 1});
+    CHECK(at(text.find("d\xc3")) == std::pair{3, 1});
+    CHECK(at(text.find('=', 8)) == std::pair{3, 4});
+    CHECK(at(text.find("last")) == std::pair{4, 1});
+    // the end of the text, and beyond it
+    CHECK(at(text.size()) == std::pair{4, 5});
+    CHECK(at(text.size() + 10) == std::pair{4, 5});
+    CHECK(positionOf("", 3, "").line == 1);
+  }
+
   TEST_CASE("an error of the full language names the line and the column") {
     SderivOptions options;
     options.file = "model.sderiv";

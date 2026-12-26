@@ -1786,17 +1786,29 @@ double numberOf(const std::string& spelling) {
   throw std::invalid_argument("expr: `" + spelling + "` is no number");
 }
 
-CorePosition positionOf(const std::string& text, std::size_t offset, const std::string& file) {
-  CorePosition position{file, 1, 1};
-  for (std::size_t i = 0; i < offset && i < text.size(); ++i) {
+LineTable::LineTable(const std::string& text) : text_(&text), starts_{0} {
+  for (std::size_t i = 0; i < text.size(); ++i) {
     if (text[i] == '\n') {
-      ++position.line;
-      position.column = 1;
-    } else if ((static_cast<unsigned char>(text[i]) & 0xC0U) != 0x80U) {
+      starts_.push_back(i + 1);
+    }
+  }
+}
+
+CorePosition LineTable::positionOf(std::size_t offset, const std::string& file) const {
+  offset = std::min(offset, text_->size());
+  // the last line that starts at the byte or before it
+  const auto line = std::upper_bound(starts_.begin(), starts_.end(), offset) - 1;
+  CorePosition position{file, static_cast<int>(line - starts_.begin()) + 1, 1};
+  for (std::size_t i = *line; i < offset; ++i) {
+    if ((static_cast<unsigned char>((*text_)[i]) & 0xC0U) != 0x80U) {
       ++position.column;
     }
   }
   return position;
+}
+
+CorePosition positionOf(const std::string& text, std::size_t offset, const std::string& file) {
+  return LineTable(text).positionOf(offset, file);
 }
 
 void checkProvenance(const Program& program,
