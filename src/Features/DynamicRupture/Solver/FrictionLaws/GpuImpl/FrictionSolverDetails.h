@@ -9,6 +9,7 @@
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SOLVER_FRICTIONLAWS_GPUIMPL_FRICTIONSOLVERDETAILS_H_
 
 #include "Core/Common/Real.h"
+#include "Core/Memory/MemoryAllocator.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Physics/TPCommon.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/GpuImpl/FrictionSolverInterface.h"
@@ -48,9 +49,13 @@ class FrictionSolverDetails : public FrictionSolverInterface<Cfg> {
     // The grid has the tp_gridpoints the kernels loop over.
     const auto upload = [](const auto& source) {
       const auto& device = device::DeviceInstance::instance();
-      const std::size_t bytes = source.data().size() * sizeof(real);
-      auto* target = reinterpret_cast<real*>(device.api().allocGlobMem(bytes));
-      device.api().copyTo(target, source.data().data(), bytes);
+      const std::size_t count = source.data().size();
+      auto* target = reinterpret_cast<real*>(device.api().allocGlobMem(count * sizeof(real)));
+      memory::memcopyTyped(target,
+                           source.data().data(),
+                           count,
+                           memory::Memkind::DeviceGlobalMemory,
+                           memory::Memkind::Standard);
       return target;
     };
     const std::size_t tpGridPoints = this->drParameters_.tpGridPoints;

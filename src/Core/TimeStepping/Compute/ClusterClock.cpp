@@ -10,6 +10,7 @@
 #include "Core/Parallel/Runtime/Stream.h"
 
 #ifdef ACL_DEVICE
+#include "Core/Memory/MemoryAllocator.h"
 #include "Core/Parallel/DeviceAux/ClockAux.h"
 
 #include <Device/AbstractAPI.h>
@@ -31,7 +32,8 @@ ClusterClock::ClusterClock()
       hostOnDevice_(static_cast<double*>(deviceInstance().api().devicePointer(host_))) {
   *host_ = 0;
   const double zero = 0;
-  deviceInstance().api().copyTo(device_, &zero, sizeof(double));
+  memory::memcopyTyped(
+      device_, &zero, 1, memory::Memkind::DeviceGlobalMemory, memory::Memkind::Standard);
 }
 
 ClusterClock::~ClusterClock() { dispose(); }

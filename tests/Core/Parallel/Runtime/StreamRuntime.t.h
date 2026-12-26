@@ -7,6 +7,7 @@
 
 #include <doctest.h>
 
+#include "Core/Memory/MemoryAllocator.h"
 #include "Core/Parallel/Runtime/Event.h"
 #include "Core/Parallel/Runtime/Stream.h"
 
@@ -44,7 +45,11 @@ class DeviceNumbers {
 
   void set(const std::array<int, Count>& values) {
     api_.syncDevice();
-    api_.copyTo(data_, values.data(), Count * sizeof(int));
+    memory::memcopyTyped(data_,
+                         values.data(),
+                         Count,
+                         memory::Memkind::DeviceGlobalMemory,
+                         memory::Memkind::Standard);
   }
 
   [[nodiscard]] std::array<int, Count> get() {
