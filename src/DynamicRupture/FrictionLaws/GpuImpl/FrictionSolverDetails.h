@@ -13,7 +13,6 @@
 #include "DynamicRupture/FrictionLaws/TPCommon.h"
 #include "DynamicRupture/Misc.h"
 #include "GeneratedCode/init.h"
-#include "Memory/MemoryAllocator.h"
 
 #include <yaml-cpp/yaml.h>
 
@@ -50,14 +49,13 @@ class FrictionSolverDetails : public FrictionSolverInterface<Cfg> {
     // the device allocation they sit next to, and are rebuilt whenever it is.
     // The grid has the tp_gridpoints the kernels loop over.
     const auto upload = [](const auto& source) {
-      const auto& device = device::DeviceInstance::instance();
-      const std::size_t count = source.data().size();
-      auto* target = reinterpret_cast<real*>(device.api().allocGlobMem(count * sizeof(real)));
-      memory::memcopyTyped(target,
-                           source.data().data(),
-                           count,
-                           memory::Memkind::DeviceGlobalMemory,
-                           memory::Memkind::Standard);
+      auto& api = device::DeviceInstance::instance().api();
+      const std::size_t bytes = source.data().size() * sizeof(real);
+      auto* target = reinterpret_cast<real*>(api.allocGlobMem(bytes));
+      // What memory::memcopy does. It is not called here, because this file is part of the library
+      // with the code for the device, which is linked without the one that memcopy is in.
+      api.copyToAsync(target, source.data().data(), bytes, api.getDefaultStream());
+      api.syncDefaultStreamWithHost();
       return target;
     };
     const std::size_t tpGridPoints = this->drParameters_.tpGridPoints;
