@@ -867,6 +867,14 @@ TEST_SUITE("SderivFrontend") {
     same("in x\ndef r = fold p = {m = 0, n = 0} for k in range(2) next\n"
          "  {m = p.n, n = p.m + [x, k]}\nout u = r.m[1]\n",
          "in x\nout u = 0 + 0\n");
+    // every iteration may widen another number; what fails before all are found may be right then
+    same("in x\ndef z = fold z = [0, 0, 0] for k in range(3) next\n"
+         "  [if j == k then [x, k] else z[j] for j in range(3)]\nout u = z[0][0] + z[2][1]\n",
+         "in x\nout u = x + 2\n");
+    same("in x\ndef r = fold b = {a = 0, c = 0, n = 0} for k in range(3) next\n"
+         "  {a = if k == 0 then b.c else b.a, c = if k == 1 then [x, 3] else b.c,\n"
+         "   n = if k == 2 then len(b.a) else 0}\nout u = r.n * r.c[0]\n",
+         "in x\nout u = 2 * x\n");
     // a loop in a loop, and in a function; the body goes as far as an expression does
     same("in x\ndef power(x, n : fixed) = fold p = 1 for k in range(n) next p * x\n"
          "out u = fold s = 0 for n in [1, 2] next s + power(x, n)\n",

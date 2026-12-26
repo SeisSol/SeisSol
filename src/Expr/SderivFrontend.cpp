@@ -3203,25 +3203,33 @@ private:
     }
     const Site site(*this, node, nullptr);
     // s has one shape, that of its first value: a number of it that meets a record or an array in e
-    // stands for every number there, and the loop starts anew with it
+    // stands for every number there, and the loop starts anew with it. Before, the iterations left
+    // show what else is wider, as each may widen another number; one that fails may not with the
+    // shape that the loop then has
     const std::size_t before = kept_.size();
     while (true) {
       Value value = first;
-      bool restart = false;
+      bool wider = false;
       for (std::size_t k = 0; k < array.items().size(); ++k) {
         const Path path(*this, k);
-        const Value next = foldStep(node, scope, value, array.items()[k]);
-        if (auto wider = spread(first, next); wider.has_value()) {
-          first = checkedForm(node, std::move(*wider));
-          restart = true;
-          forgetStates(before);
+        try {
+          const Value next = foldStep(node, scope, value, array.items()[k]);
+          if (auto form = spread(first, next); form.has_value()) {
+            first = checkedForm(node, std::move(*form));
+            wider = true;
+          }
+          value = shaped(node, next, first, "the next value of `" + node.text + "`", "first value");
+        } catch (const SderivError&) {
+          if (!wider) {
+            throw;
+          }
           break;
         }
-        value = shaped(node, next, first, "the next value of `" + node.text + "`", "first value");
       }
-      if (!restart) {
+      if (!wider) {
         return value;
       }
+      forgetStates(before);
     }
   }
 
