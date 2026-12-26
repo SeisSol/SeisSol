@@ -54,15 +54,13 @@ namespace seissol::kernels {
  * Configurations of different families pose the Riemann problem in different quantities, but
  * their families are coupled: fromCoupledCanonical of the cell converts from the canonical form of
  * the family of the neighbor instead (the kernel and its tensors are indexed by
- * model::familyIndex of the neighbor), with the coupling matrix of the face (LTS::Coupling): the
- * contribution of the neighbor to the Godunov state at the face, in the quantities of the cell
- * (model::coupledNeighborMap). The flux matrix of the cell for the side of the neighbor at such a
- * face (AminusT) is its own flux alone; the corrector applies it to the converted trace apart from
- * the jump of the two traces, for which the neighbor's trace is zero there (see
- * kernels::applyFaceCorrectors).
+ * model::familyIndex of the neighbor), with the coupling matrix of the face (LTS::Coupling): into
+ * the state in the quantities of the cell that stands for the neighbor there, so that the corrector
+ * reads the converted trace as that of a neighbor of the family of the cell
+ * (model::coupledNeighborMap).
  *
  * A companion, i.e. a configuration whose material varies inside a cell or whose cells may be
- * curved, has no such matrix of the side of the neighbor. Its faces towards another family take a
+ * curved, has no such matrix per face. Its faces towards another family take a
  * corrector of their own (CoupledCorrectors): fromCoupledCanonical hands it the trace of the
  * neighbor in the neighbor's quantities (coupledTrace), and kernel::coupledCorrector applies the
  * state at the face at every point of it, in the interface variables there (model::interfaceState),
@@ -280,11 +278,11 @@ class ConfigBoundary {
   /**
    * For the faces of a cell with `cellInformation` whose neighbor computes in another
    * configuration: evaluates what the neighbor wrote there (`faceNeighbors`) over the interval of
-   * the cell and converts it into `traceBuffers`, each of neighborTraceSize(). A neighbor of the
-   * same family has its trace pointed to by `neighborTraces`; a neighbor of another family, which
-   * takes the coupling matrix of the face (`coupling`), by `coupledTraces`, with `zeroTrace` in
-   * `neighborTraces` (see kernels::applyFaceCorrectors), and so does any neighbor whose face takes
-   * a corrector of its own (TakesCorrector). The other faces are left as they are.
+   * the cell and converts it into `traceBuffers`, each of neighborTraceSize(), for a neighbor of
+   * another family with the coupling matrix of the face (`coupling`). The converted trace is
+   * pointed to by `neighborTraces`, or where the face takes a corrector of its own
+   * (TakesCorrector) by `coupledTraces`, with `zeroTrace` in `neighborTraces`. The other faces are
+   * left as they are.
    */
   void computeNeighborTraces(const CellLocalInformation& cellInformation,
                              const std::array<real*, Cell::NumFaces>& coupling,

@@ -161,14 +161,11 @@ void NeighIntegrationRecorder<Cfg>::recordConfigBoundaryFace(std::size_t cell, s
           coupling_.at(Family).push_back(coupling);
         }
       }
-      if constexpr (kernels::FamilyConvertible<Cfg, NeighborCfg> &&
-                    !kernels::TakesCorrector<Cfg, NeighborCfg>) {
+      if constexpr (!kernels::TakesCorrector<Cfg, NeighborCfg>) {
         // read as the trace of a neighbor of the configuration of the layer
         neighborTraces_[cell][face] = converted;
       } else {
-        // the corrector applies the flux of the cell alone to the converted trace, and the jump
-        // of the cell's own trace against zero (see kernels::applyFaceCorrectors); or the face has
-        // a corrector of its own (kernels::CoupledCorrector)
+        // the face has a corrector of its own (kernels::CoupledCorrector)
         neighborTraces_[cell][face] =
             currentLayer_->var<LTS::ZeroFaceTrace>(Cfg(), AllocationPlace::Device);
         coupledTraces_[cell][face] = converted;
@@ -257,11 +254,6 @@ void NeighIntegrationRecorder<Cfg>::recordFaceCorrectors() {
   // what the faces lift into, see fluxTargetOf, and where a cell keeps the operators of its faces
   std::vector<real*> fluxTargetPtrs(size);
   std::vector<real*> localPtrs(size);
-  // the cells with a face towards a neighbor of another family, but for a companion: the same once
-  // more, with the converted trace of the neighbor as the own one of that face and zeros elsewhere,
-  // against the operator of the side of the neighbor (see kernels::applyFaceCorrectors); and those
-  // with a face whose flux has a part in their own trace alone, with that trace there
-  std::vector<std::size_t> coupledCells;
 
   for (std::size_t cell = 0; cell < size; ++cell) {
     auto data = currentLayer_->cellRef<Cfg>(cell, AllocationPlace::Device);
@@ -279,12 +271,6 @@ void NeighIntegrationRecorder<Cfg>::recordFaceCorrectors() {
         neighborTracePtrs[index] = zeroTrace;
       }
     }
-    if (!NodalMaterial<Cfg> && (cellInformation[cell].ownTraceFluxes != 0 ||
-                                std::ranges::any_of(coupledTraces_[cell], [](const real* trace) {
-                                  return trace != nullptr;
-                                }))) {
-      coupledCells.push_back(cell);
-    }
   }
 
   const ConditionalKey key(*KernelNames::FaceCorrector, *ComputationKind::None);
@@ -297,34 +283,51 @@ void NeighIntegrationRecorder<Cfg>::recordFaceCorrectors() {
   if constexpr (NodalMaterial<Cfg>) {
     recordCoupledCorrectors(fluxTargetPtrs);
   }
+  if constexpr (OwnTraceFluxes<Cfg>) {
+    recordOwnTraceCorrectors(fluxTargetPtrs);
+  }
+}
 
-  if (!coupledCells.empty()) {
-    const auto coupledSize = coupledCells.size();
-    std::vector<real*> coupledTracePtrs(Cell::NumFaces * coupledSize);
-    std::vector<real*> coupledZeroPtrs(Cell::NumFaces * coupledSize, zeroTrace);
-    std::vector<real*> coupledTargetPtrs(coupledSize);
-    std::vector<real*> neighborPtrs(coupledSize);
-    for (std::size_t i = 0; i < coupledSize; ++i) {
-      const auto cell = coupledCells[i];
-      auto data = currentLayer_->cellRef<Cfg>(cell, AllocationPlace::Device);
-      coupledTargetPtrs[i] = fluxTargetPtrs[cell];
-      neighborPtrs[i] = reinterpret_cast<real*>(&data.template get<LTS::NeighboringIntegration>());
-      for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-        const auto index = face * coupledSize + i;
-        real* const ownTrace =
-            cellInformation[cell].hasOwnTraceFlux(face) ? faceTraces[cell][face] : zeroTrace;
-        coupledTracePtrs[index] =
-            coupledTraces_[cell][face] != nullptr ? coupledTraces_[cell][face] : ownTrace;
+template <typename Cfg>
+void NeighIntegrationRecorder<Cfg>::recordOwnTraceCorrectors(
+    const std::vector<real*>& fluxTargets) {
+  auto* faceTraces = currentLayer_->var<LTS::FaceTracesDevice>(Cfg());
+  const auto* cellInformation = currentLayer_->var<LTS::CellInformation>();
+  real* zeroTrace = currentLayer_->var<LTS::ZeroFaceTrace>(Cfg(), AllocationPlace::Device);
+
+  std::vector<std::size_t> cells;
+  for (std::size_t cell = 0; cell < currentLayer_->size(); ++cell) {
+    if (cellInformation[cell].ownTraceFluxes != 0) {
+      cells.push_back(cell);
+    }
+  }
+  if (cells.empty()) {
+    return;
+  }
+
+  std::vector<real*> tracePtrs(Cell::NumFaces * cells.size(), zeroTrace);
+  std::vector<real*> neighborTracePtrs(Cell::NumFaces * cells.size(), zeroTrace);
+  std::vector<real*> targetPtrs(cells.size());
+  std::vector<real*> neighborPtrs(cells.size());
+  for (std::size_t i = 0; i < cells.size(); ++i) {
+    const auto cell = cells[i];
+    auto data = currentLayer_->cellRef<Cfg>(cell, AllocationPlace::Device);
+    targetPtrs[i] = fluxTargets[cell];
+    neighborPtrs[i] = reinterpret_cast<real*>(&data.template get<LTS::NeighboringIntegration>());
+    for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+      if (cellInformation[cell].hasOwnTraceFlux(face)) {
+        tracePtrs[face * cells.size() + i] = faceTraces[cell][face];
       }
     }
-    const ConditionalKey coupledKey(KernelNames::FaceCorrector || KernelNames::ConfigBoundary);
-    checkKey(coupledKey);
-    auto& entry = (*currentTable_)[coupledKey];
-    entry.set(inner_keys::Wp::Id::FaceTrace, coupledTracePtrs);
-    entry.set(inner_keys::Wp::Id::FaceTraceNeighbor, coupledZeroPtrs);
-    entry.set(inner_keys::Wp::Id::FluxTarget, coupledTargetPtrs);
-    entry.set(inner_keys::Wp::Id::NeighborIntegrationData, neighborPtrs);
   }
+
+  const ConditionalKey key(KernelNames::FaceCorrector || KernelNames::OwnTrace);
+  checkKey(key);
+  auto& entry = (*currentTable_)[key];
+  entry.set(inner_keys::Wp::Id::FaceTrace, tracePtrs);
+  entry.set(inner_keys::Wp::Id::FaceTraceNeighbor, neighborTracePtrs);
+  entry.set(inner_keys::Wp::Id::FluxTarget, targetPtrs);
+  entry.set(inner_keys::Wp::Id::NeighborIntegrationData, neighborPtrs);
 }
 
 template <typename Cfg>

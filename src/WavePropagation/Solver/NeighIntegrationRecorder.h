@@ -55,6 +55,9 @@ class NeighIntegrationRecorder : public AbstractRecorder {
   /// The correctors of the faces of a companion towards a medium of another kind (see
   /// kernels::CoupledCorrector); `fluxTargets` has what the faces of each cell lift into.
   void recordCoupledCorrectors(const std::vector<real*>& fluxTargets);
+  /// The second run of the correctors of the cells with a face whose flux has a part in their own
+  /// trace alone (CellLocalInformation::ownTraceFluxes), with that trace there and zeros elsewhere.
+  void recordOwnTraceCorrectors(const std::vector<real*>& fluxTargets);
   void recordDynamicRuptureFluxes();
 
   /// Records the face `face` of the cell `cell`, whose neighbor computes in another configuration
@@ -69,8 +72,8 @@ class NeighIntegrationRecorder : public AbstractRecorder {
   void* allocateConfigBoundaryScratch(std::size_t bytes);
 
   // per cell and face: the trace of the neighbor over the time step of the cell; and the converted
-  // trace of a neighbor whose medium is of another kind, null where there is none (see
-  // kernels::applyFaceCorrectors and kernels::CoupledCorrector), with its family
+  // trace of a neighbor whose face takes a corrector of its own, null where there is none (see
+  // kernels::CoupledCorrector), with its family
   std::vector<std::array<real*, Cell::NumFaces>> neighborTraces_;
   std::vector<std::array<real*, Cell::NumFaces>> coupledTraces_;
   std::vector<std::array<std::size_t, Cell::NumFaces>> coupledFamilies_;

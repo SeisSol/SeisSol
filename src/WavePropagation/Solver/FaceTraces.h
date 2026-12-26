@@ -137,17 +137,13 @@ void bindCorrectorOperands(KernelT& krnl,
 /// whose own flux the face carries in its operator, and a fault face, where the corrector subtracts
 /// the normal flux of the cell's own trace alone.
 ///
-/// A face towards a neighbor of another family of configurations (see ConfigBoundary) reads a trace
-/// of zeros as well, and its corrector applies the flux of the cell's own side alone; the trace of
-/// the neighbor, converted with the coupling matrix of the face into the cell's parametrisation of
-/// the face, is in `coupledTraces` (null for the other faces, or no array at all), to which the
-/// corrector applies the flux of the cell for the side of the neighbor
-/// (NeighboringIntegrationData::nAmNm1) on top, as the cell's own trace. The faces of a companion
-/// with a trace there take a corrector of their own instead (CoupledCorrector), and none here.
+/// The faces of a companion with a trace in `coupledTraces` (null for the other faces, or no array
+/// at all) take a corrector of their own instead (CoupledCorrector), and none here.
 ///
-/// The same goes for the part of the flux that the jump of the traces does not have, on the faces
-/// with one (CellLocalInformation::ownTraceFluxes): that matrix then is the one for the trace of
-/// the cell alone (initializer::splitGodunovStates).
+/// On a face whose flux has a part that the jump of the traces does not have
+/// (CellLocalInformation::ownTraceFluxes), the corrector runs once more, for the trace of the cell
+/// alone and with the matrix for that part (NeighboringIntegrationData::nAmNm1, see
+/// initializer::splitGodunovStates).
 template <typename Cfg, typename KernelT>
 void applyFaceCorrectors(
     const KernelT& prototype,
@@ -168,19 +164,14 @@ void applyFaceCorrectors(
     bindCorrectorOperands(krnl, data.template get<LTS::LocalIntegration>(), face);
     krnl.execute(face);
   }
-  if constexpr (!NodalMaterial<Cfg>) {
-    if (coupledTraces == nullptr && cellInformation.ownTraceFluxes == 0) {
+  if constexpr (OwnTraceFluxes<Cfg>) {
+    if (cellInformation.ownTraceFluxes == 0) {
       return;
     }
     alignas(Alignment) static constexpr Real<Cfg> ZeroTrace[tensor::faceTrace<Cfg>::size()]{};
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-      // the converted trace as the cell's own, or that trace itself, with the second matrix
-      const auto* trace = coupledTraces != nullptr ? (*coupledTraces)[face] : nullptr;
-      if (trace == nullptr && cellInformation.hasOwnTraceFlux(face)) {
-        trace = data.template get<LTS::FaceTraces>()[face];
-      }
-      if (trace != nullptr) {
-        krnl.faceTrace = trace;
+      if (cellInformation.hasOwnTraceFlux(face)) {
+        krnl.faceTrace = data.template get<LTS::FaceTraces>()[face];
         krnl.faceTraceNeighbor = ZeroTrace;
         krnl.AplusT = data.template get<LTS::NeighboringIntegration>().nAmNm1[face];
         krnl.execute(face);
@@ -271,11 +262,10 @@ void writeFaceTracesBatched(const KernelT& prototype,
 /// cell of the batch the recorder noted (see recording::NeighIntegrationRecorder);
 /// `bindTarget(krnl, entry)` hands the kernel what the cells lift into. A face that takes no
 /// corrector (appliesFaceCorrector) reads a trace of zeros on both sides, which its corrector turns
-/// into nothing. The cells with a face towards a neighbor of another family of configurations run
-/// once more, with the converted trace of the neighbor as the own one of that face, zeros
-/// elsewhere, and the operator of the side of the neighbor (NeighboringIntegrationData::nAmNm1);
-/// those of a companion read zeros there, and take a corrector of their own (CoupledCorrector). So
-/// do the cells with a face whose flux has a part in their own trace alone, with that trace there.
+/// into nothing; so does a face of a companion towards a neighbor of another family of
+/// configurations, which takes a corrector of its own (CoupledCorrector). The cells with a face
+/// whose flux has a part in their own trace alone run once more, with that trace there, zeros
+/// elsewhere, and the operator for it (NeighboringIntegrationData::nAmNm1).
 template <typename Cfg, typename KernelT, typename BindTargetT>
 void applyFaceCorrectorsBatched(const KernelT& prototype,
                                 recording::ConditionalTable& table,
@@ -314,10 +304,10 @@ void applyFaceCorrectorsBatched(const KernelT& prototype,
         });
   }
 
-  const ConditionalKey coupledKey(KernelNames::FaceCorrector || KernelNames::ConfigBoundary);
-  if constexpr (!NodalMaterial<Cfg>) {
-    if (table.contains(coupledKey)) {
-      run(table[coupledKey],
+  if constexpr (OwnTraceFluxes<Cfg>) {
+    const ConditionalKey ownTraceKey(KernelNames::FaceCorrector || KernelNames::OwnTrace);
+    if (table.contains(ownTraceKey)) {
+      run(table[ownTraceKey],
           inner_keys::Wp::Id::NeighborIntegrationData,
           [](auto& krnl, const auto& neighboringIntegration) {
             using Data = NeighboringIntegrationData<Cfg>;

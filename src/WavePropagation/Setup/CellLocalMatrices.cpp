@@ -361,20 +361,23 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
             if constexpr (kernels::CoupledConvertible<Cfg, NeighborCfg> &&
                           !kernels::CoupledCorrectors<Cfg>) {
               if (kernels::coupledFace<Cfg>(cellInformation[cell], side)) {
-                // the Godunov state of the cell goes into AplusT, and the contribution of the
-                // neighbor into the coupling matrix of the face, with which the time integral of
-                // the neighbor is converted: AminusT is the flux of the cell alone
+                // the coupling matrix of the face, with which the trace of the neighbor is
+                // converted, makes it one of the family of the cell: the Godunov states of both
+                // sides add up to the identity as at a face within the family
+                const auto rotatedLocal =
+                    seissol::model::getRotatedMaterialCoefficients(nLocalData, materialLocal);
                 const auto godunov = seissol::model::coupledGodunov(
-                    seissol::model::getRotatedMaterialCoefficients(nLocalData, materialLocal),
+                    rotatedLocal,
                     seissol::model::getRotatedMaterialCoefficients(nLocalData, neighborMaterial),
                     conductance);
+                const Eigen::MatrixXd ofNeighbor =
+                    Eigen::MatrixXd::Identity(godunov.local.rows(), godunov.local.cols()) -
+                    godunov.local;
                 setTransposed(qGodLocal, godunov.local);
-                setTransposed(
-                    qGodNeighbor,
-                    Eigen::MatrixXd::Identity(godunov.local.rows(), godunov.local.cols()));
+                setTransposed(qGodNeighbor, ofNeighbor);
 
-                const auto map = seissol::model::coupledNeighborMap<MaterialT, NeighborMaterialT>(
-                    godunov, normal, tangent1, tangent2);
+                const auto map = seissol::model::coupledNeighborMap<NeighborMaterialT>(
+                    rotatedLocal, godunov, normal, tangent1, tangent2);
                 assert(coupling[cell][side] != nullptr);
                 auto couplingView = couplingViewOf<Cfg, NeighborCfg>(coupling[cell][side]);
                 couplingView.setZero();

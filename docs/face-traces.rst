@@ -144,14 +144,16 @@ quantities of its Riemann problem, in double precision if a configuration of
 the executable computes in it), and from there into a trace of the cell's
 configuration (``fromCanonical``, which keeps the modes of the cell's order).
 Between two families, the coupling matrix of the face takes the quantities of
-the neighbour's Riemann problem to those of the cell
-(``fromCoupledCanonical``), which reflects it into the cell's parametrisation of
-the face as well. The converted trace is then the state of the neighbour's side:
-the corrector of the face takes the trace of zeros as the neighbour's, and runs
-once more with the converted trace as the cell's own and the flux matrix of the
-neighbour's side alone. A cell of a companion keeps the quantities of the
-neighbour's medium and puts both traces into one corrector (``coupledCorrector``,
-see :doc:`interface-flux`). Within a family, the converted trace stays in the
+the neighbour's Riemann problem to those of the cell (``fromCoupledCanonical``):
+to the state that stands for the neighbour there, i.e. the one with which the
+Godunov state of the face against the cell's own state is that of the two media
+(``coupledNeighborMap``). Next to water, a solid takes the pressure as the
+stress along the normal and the velocity as it is; water next to a solid takes
+that stress as its pressure and the velocity along the normal. So the corrector
+applies the flux of the cell to the jump of the two traces as on any other face.
+A cell of a companion keeps the quantities of the neighbour's medium instead and
+puts both traces into a corrector of its own (``coupledCorrector``, see
+:doc:`interface-flux`). In either case, the converted trace stays in the
 neighbour's parametrisation, which the corrector reflects as any: the conversions
 commute with the reflection, which keeps the degree of a mode, as the
 :math:`L_2` projection between two orders commutes with a symmetry of the face.

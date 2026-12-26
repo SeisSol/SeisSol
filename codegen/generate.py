@@ -722,6 +722,7 @@ def main():
             curvilinear=adg.curvilinear,
             narrowed_derivatives=adg.narrowsDerivatives(),
             derivatives_by_degree=adg.derivativesByDegree(),
+            own_trace_fluxes=adg.ownTraceFluxes(),
             face_permutations=kernels.material.faceOrientationPermutations(adg),
             flux_blocks=adg.extendedBlocks(),
             flux_diagonal=adg.rusanovDiagonal(),

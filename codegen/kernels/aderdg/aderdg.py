@@ -1854,6 +1854,16 @@ class ADERDGBase(ABC):
             statements.append(target["kp"] <= target["kp"] + update["kp"])
         return statements
 
+    def ownTraceFluxes(self):
+        """Whether the flux of a face can have a part in the cell's own trace
+        alone, which is not in the jump of the two traces, so that the corrector
+        runs once more for it (traceCorrector): at a skin between two
+        poroelastic cells. A companion applies that part at the points of the
+        face with the rest (kernels.interfaceflux)."""
+        return not self.nodalMaterial and any(
+            group.role is FaceRole.EXTRA_TRACTION for group in self.primaryGroups()
+        )
+
     def faceCorrectorTables(self):
         """What the kernel of the four correctors finds through tables of
         pointers (overLayer): the traces, since a face that takes no corrector
@@ -1913,13 +1923,10 @@ class ADERDGBase(ABC):
                         target=target,
                     )
                     correctors = self.faceCorrectorsStatements()
-                    if self.nodalMaterial:
-                        # of the other cells, some run it once more by
-                        # themselves: those with a face towards another family
-                        # of configurations, and those with a face whose flux
-                        # has a part in their own trace alone
-                        # (applyFaceCorrectorsBatched). A companion has a
-                        # corrector for such faces (configboundary.py)
+                    if not self.ownTraceFluxes():
+                        # otherwise, the cells with a face whose flux has a
+                        # part in their own trace alone run it once more by
+                        # themselves (applyFaceCorrectorsBatched)
                         correctors = self.overLayer(
                             target, correctors, tables=self.faceCorrectorTables()
                         )

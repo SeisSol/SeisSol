@@ -53,13 +53,10 @@ family of the neighbor:
 
 - fromCoupledCanonical(family): as fromCanonical, from the canonical form of the
   coupled family with the index `family`, with the quantities mapped across by
-  the matrix of the face (the runtime tensor coupling(family)): the
-  contribution of the neighbor to the Godunov state at the face, in the
-  quantities of the cell, which the code sets up from the impedances of both
-  sides (model::coupledNeighborMap). The corrector applies the flux of the cell
-  alone to it, apart from the jump of the two traces (see
-  kernels::applyFaceCorrectors), as the cell's own trace: so this conversion
-  reflects it into the cell's parametrisation of the face itself. If the order
+  the matrix of the face (the runtime tensor coupling(family)): the state of the
+  neighbor in the quantities of the cell, which the code sets up from the
+  impedances of both sides such that the corrector reads it as the trace of a
+  neighbor of the family of the cell (model::coupledNeighborMap). If the order
   of the configuration is the larger one, the basis is padded instead of
   projected. As in fromCanonical, a configuration in single precision narrows
   first.
@@ -597,8 +594,7 @@ def _add_coupled_kernels(
             trace, f"coupledCanonicalTrace({index})", shape[index], datatype=wide
         )
 
-        # per face: the quantities of the neighbor into the contribution of the
-        # neighbor to the Godunov state, in the quantities of the cell and in the
+        # per face: the quantities of the neighbor into those of the cell, in the
         # precision of the configuration
         coupling[index] = Tensor(
             f"coupling({index})", (coupled_count, quantities), datatype=real
@@ -631,18 +627,9 @@ def _add_coupled_kernels(
                 narrow = source
                 narrowing = []
 
-            # into the cell's parametrisation of the face, as the cell's own
-            # trace (see applyFaceCorrectors)
-            reflection = aderdg.traceReflection[aderdg.t("km")]
-            if change[index] is None:
-                product = reflection * narrow["mq"] * coupling[index]["qp"]
-            else:
-                product = (
-                    reflection
-                    * change[index]["ml"]
-                    * narrow["lq"]
-                    * coupling[index]["qp"]
-                )
+            product = narrow["kq"] * coupling[index]["qp"]
+            if change[index] is not None:
+                product = change[index]["kl"] * narrow["lq"] * coupling[index]["qp"]
             return narrowing + [converted["kp"] <= product]
 
         generator.addFamily(

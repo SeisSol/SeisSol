@@ -1168,11 +1168,14 @@ class TestOwnAddressing:
         generated = self._generated("elastic", "linearck", material_nodal=nodal)
         assert self._operands(generated["gpu_faceTraces"]) == ({"I"}, {"faceTraces"})
 
-    def test_the_correctors_of_a_companion_take_operators_by_number(self):
-        generated = self._generated("elastic", "linearck", material_nodal=True)
+    @pytest.mark.parametrize("nodal", [False, True])
+    @pytest.mark.parametrize("equation", ["acoustic", "anisotropic", "elastic"])
+    def test_the_correctors_take_operators_by_number(self, equation, nodal):
+        generated = self._generated(equation, "linearck", material_nodal=nodal)
         byNumber, inTables = self._operands(generated["gpu_faceCorrectors"])
         # the faces of a weight-adjusted cell lift into a buffer of their own
-        assert inTables == {"faceTraces", "faceTracesNeighbor", "Q"}
+        lifted = {"Q"} if nodal else set()
+        assert inTables == {"faceTraces", "faceTracesNeighbor"} | lifted
         assert byNumber and byNumber.isdisjoint(inTables)
 
     def test_a_block_of_traces_stays_in_a_table(self):
@@ -1183,12 +1186,11 @@ class TestOwnAddressing:
         )
 
     def test_a_kernel_that_some_cells_run_again_takes_tables(self):
-        """The cells with a face towards another family of configurations, or
-        with one whose flux has a part in their own trace alone, run the
-        correctors once more."""
-        generated = self._generated("elastic", "linearck")
+        """The poroelastic cells with a face whose flux has a part in their own
+        trace alone run the correctors once more."""
+        generated = self._generated("poroelastic", "stp")
         assert self._operands(generated["gpu_faceCorrectors"])[0] == set()
-        assert self._operands(generated["gpu_derivative"])[1] == set()
+        assert self._operands(generated["gpu_spaceTimePredictor"])[1] == set()
 
     def test_the_kernels_of_some_cells_take_tables(self):
         generated = self._generated("elastic", "linearck", material_nodal=True)
