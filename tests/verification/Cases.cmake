@@ -2448,7 +2448,7 @@ foreach (placement placed:1e-10:1e-4 mirrored:0:0)
       CANDIDATE smoke-skew48-${name}
       TOLERANCE ${tolerance}
       SINGLE_TOLERANCE ${single_tolerance}
-      SCALE column
+      SCALE vector
       LABELS "identity;mesh-file")
 endforeach()
 seissol_add_minitest(
