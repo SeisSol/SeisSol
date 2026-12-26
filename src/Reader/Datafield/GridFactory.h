@@ -15,6 +15,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace seissol::reader::datafield {
@@ -25,6 +26,10 @@ namespace seissol::reader::datafield {
 /// is not, because how much of it to load is a question only answerable once the
 /// geometry is known — see resizeWindow().
 std::unique_ptr<Grid> makeGrid(const GridDesc& desc);
+
+/// How many values the file of `desc` has, all that makeGrid() would read of a static grid, where
+/// it says so without being read: nothing for a text file, and one that cannot be read.
+[[nodiscard]] std::optional<std::size_t> fileValuesOf(const GridDesc& desc);
 
 /// The SHA-256 of the file at `path` (expr::sha256OfFile()), as rank 0 of the rank's communicator
 /// reads it, given to every rank. Collective, but in a process without MPI. Empty where the file

@@ -7,8 +7,13 @@
 
 #include <doctest.h>
 
+#include "Expr/Backend.h"
+#include "Expr/Interval.h"
+#include "Expr/Proofs.h"
+#include "Expr/SderivFrontend.h"
 #include "Reader/Datafield/AsagiLite.h"
 #include "Reader/Datafield/Grid.h"
+#include "Reader/Datafield/GridFactory.h"
 #include "TestHelper.h"
 
 #include <algorithm>
@@ -200,6 +205,42 @@ TEST_CASE("Datafield AsagiLite: a process alone loads a grid without a communica
   }
 }
 
+TEST_CASE("Datafield AsagiLite: how many values a file has, without reading them") {
+  const LinearInTime file(12);
+  CHECK(df::asagiValuesOf(file.path(), "z") == std::optional<std::size_t>(24));
+  CHECK(df::asagiValuesOf(file.path(), "t") == std::optional<std::size_t>(12));
+  CHECK_FALSE(df::asagiValuesOf(file.path(), "other").has_value());
+  CHECK_FALSE(df::asagiValuesOf(file.path() + ".missing", "z").has_value());
+
+  df::GridDesc desc;
+  desc.path = file.path();
+  desc.variable = "z";
+  CHECK(df::fileValuesOf(desc) == std::optional<std::size_t>(24));
+  // a text file does not say how long it is
+  desc.kind = df::GridKind::Table;
+  CHECK_FALSE(df::fileValuesOf(desc).has_value());
+
+  // every component of a compound counts
+  const std::string path = "seissol-test-asagilite-count-" + std::to_string(::getpid()) + ".nc";
+  struct Pair {
+    float rho;
+    float mu;
+  };
+  int out = 0;
+  int pair = 0;
+  int dim = 0;
+  int data = 0;
+  REQUIRE(nc_create(path.c_str(), NC_NETCDF4 | NC_CLOBBER, &out) == NC_NOERR);
+  REQUIRE(nc_def_compound(out, sizeof(Pair), "pair", &pair) == NC_NOERR);
+  REQUIRE(nc_insert_compound(out, pair, "rho", offsetof(Pair, rho), NC_FLOAT) == NC_NOERR);
+  REQUIRE(nc_insert_compound(out, pair, "mu", offsetof(Pair, mu), NC_FLOAT) == NC_NOERR);
+  REQUIRE(nc_def_dim(out, "x", 5, &dim) == NC_NOERR);
+  REQUIRE(nc_def_var(out, "data", pair, 1, &dim, &data) == NC_NOERR);
+  REQUIRE(nc_close(out) == NC_NOERR);
+  CHECK(df::asagiValuesOf(path, "data") == std::optional<std::size_t>(10));
+  std::remove(path.c_str());
+}
+
 TEST_CASE("Datafield AsagiLite: a store hashes the files, unless nothing records them") {
   const ScopedEnvironment hashes("SEISSOL_EXPR_GRID_HASH", std::nullopt);
   const LinearInTime file(12);
@@ -217,6 +258,72 @@ TEST_CASE("Datafield AsagiLite: a store hashes the files, unless nothing records
   without.load();
   CHECK(without.fileHash(other).empty());
   CHECK(without.get(other).arrayView() != nullptr);
+}
+
+TEST_CASE("Datafield AsagiLite: the grids of a program that a proof may rely on") {
+  const LinearInTime file(12);
+  const auto declaration =
+      [](const std::string& name, const std::string& path, const std::string& rest) {
+        return "dataset " + name + " (kind = \"asagi\", path = \"" + path +
+               "\", components = (\"v\"), interpolation = \"linear\"" + rest + ")\n";
+      };
+  const std::string missing = file.path() + ".missing";
+  const auto program = expr::compileSderivModule(
+      declaration("a", file.path(), "") + declaration("b", file.path(), ", time = 1") +
+      declaration("c", missing, "") +
+      "dataset d (kind = \"inline\", components = (\"v\"), knots = ((0, 1)),\n"
+      "           values = ((3), (4)), interpolation = \"linear\")\n"
+      "in x, y, t\n"
+      "check d.v(x) > 2, \"more than two\"\n"
+      "check a.v(x, y) >= 0, \"none below zero\"\n"
+      "check b.v(x, t) >= 0, \"none below zero at any time\"\n"
+      "out q = c.v(x, y)\n");
+  REQUIRE(program.grids().size() == 4);
+  // in the order in which the program looks them up
+  const auto at = [&](const std::string& name) {
+    for (std::size_t g = 0; g < program.grids().size(); ++g) {
+      if (program.grids()[g].name == name) {
+        return g;
+      }
+    }
+    return program.grids().size();
+  };
+
+  df::GridStore store;
+  const auto known = expr::loadKnownGrids(program, store, 24);
+  REQUIRE(known.arrays.size() == 4);
+  REQUIRE(known.unknown.size() == 4);
+  CHECK(known.unknown[at("a")].empty());
+  CHECK(known.unknown[at("b")] == "it is time-dependent");
+  CHECK(known.unknown[at("c")] == "its file does not exist");
+  CHECK(known.unknown[at("d")].empty());
+  CHECK_FALSE(known.complete());
+  const auto view = known.view();
+  for (std::size_t g = 0; g < 4; ++g) {
+    CHECK((view(static_cast<expr::GridId>(g)) != nullptr) == known.unknown[g].empty());
+  }
+  // only what is known proves something
+  expr::Domain domain;
+  domain.inputs["t"] = {expr::Interval::number(0, 1)};
+  domain.grid = view;
+  const auto proofs = expr::prove(program, domain);
+  REQUIRE(proofs.checks.size() == 3);
+  CHECK(proofs.checks[0].verdict == expr::Verdict::Proven);
+  CHECK(proofs.checks[1].verdict == expr::Verdict::Proven);
+  CHECK(proofs.checks[2].verdict == expr::Verdict::Open);
+
+  // a grid of more values than allowed is not read
+  df::GridStore small;
+  const auto fewer = expr::loadKnownGrids(program, small, 23);
+  CHECK(fewer.unknown[at("a")] == "it has 24 values");
+  CHECK(fewer.unknown[at("d")].empty());
+  CHECK(small.size() == 1);
+
+  // all known: a program without such grids, and one without any
+  df::GridStore none;
+  const auto empty = expr::loadKnownGrids(expr::compileSderivModule("in x\nout q = x\n"), none, 0);
+  CHECK(empty.complete());
+  CHECK(none.size() == 0);
 }
 
 TEST_CASE("Datafield AsagiLite: the dimensions of the file and the attributes of their axes") {

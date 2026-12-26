@@ -357,6 +357,26 @@ std::optional<std::vector<AsagiAxis>> asagiAxesOf(const std::string& file,
   return axes;
 }
 
+std::optional<std::size_t> asagiValuesOf(const std::string& file, const std::string& variable) {
+  const FileGuard handle{H5Fopen(file.c_str(), H5F_ACC_RDONLY, H5P_DEFAULT)};
+  if (!handle.ok()) {
+    return std::nullopt;
+  }
+  const DsetGuard dataset{H5Dopen2(handle.id(), variable.c_str(), H5P_DEFAULT)};
+  if (!dataset.ok()) {
+    return std::nullopt;
+  }
+  const SpaceGuard space{H5Dget_space(dataset.id())};
+  const auto elements = H5Sget_simple_extent_npoints(space.id());
+  if (elements < 0) {
+    return std::nullopt;
+  }
+  const TypeGuard type{H5Dget_type(dataset.id())};
+  const int members =
+      H5Tget_class(type.id()) == H5T_COMPOUND ? std::max(H5Tget_nmembers(type.id()), 1) : 1;
+  return static_cast<std::size_t>(elements) * static_cast<std::size_t>(members);
+}
+
 // ============================ Lifecycle ============================
 
 AsagiLiteGrid::~AsagiLiteGrid() noexcept { close(); }

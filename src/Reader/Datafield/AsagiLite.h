@@ -89,6 +89,11 @@ struct AsagiAxis {
 [[nodiscard]] std::optional<std::vector<AsagiAxis>> asagiAxesOf(const std::string& file,
                                                                 const std::string& variable);
 
+/// How many values `variable` has in `file`, every component of every node; nothing where the file
+/// or the variable cannot be read.
+[[nodiscard]] std::optional<std::size_t> asagiValuesOf(const std::string& file,
+                                                       const std::string& variable);
+
 class AsagiLiteGrid final : public Grid {
   public:
   /// Up to 3 spatial dimensions plus one component dimension.

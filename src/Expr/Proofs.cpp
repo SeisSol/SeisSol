@@ -147,7 +147,8 @@ class ExpressionPrinter {
       const std::string field = component < grid.componentNames.size()
                                     ? grid.componentNames[component]
                                     : std::to_string(node.comp);
-      return call(grid.label() + "." + field,
+      // as the program names it; a program of an easi model has only its file
+      return call((grid.name.empty() ? grid.path : grid.name) + "." + field,
                   std::vector<NodeId>(arena_.args(node), arena_.args(node) + node.argCount),
                   below);
     }
@@ -1141,6 +1142,19 @@ std::string pointText(const std::vector<std::pair<std::string, double>>& point) 
   for (const auto& [name, value] : point) {
     text += (text.empty() ? "" : ", ") + name + " = " + numberText(value);
   }
+  return text;
+}
+
+std::string verdictsText(std::size_t proven, std::size_t open, std::size_t fails) {
+  std::string text;
+  const auto add = [&](std::size_t count, const char* one, const char* several) {
+    if (count > 0) {
+      text += (text.empty() ? "" : ", ") + std::to_string(count) + (count == 1 ? one : several);
+    }
+  };
+  add(proven, " holds", " hold");
+  add(open, " is open", " are open");
+  add(fails, " fails", " fail");
   return text;
 }
 

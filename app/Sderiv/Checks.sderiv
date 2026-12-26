@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A material with checks, for `sderiv check Checks.sderiv x=-1e4:1e4 z=-2e4:0 group=1,2`. They hold
+# at all points with these values. With group=1,2,5 the second one fails, and with x=-1e5:1e5 the
+# third one is open: x may be 15000.
+in x, y, z, group
+
+check z <= 0, "no material above the surface"
+check group == 1 or group == 2, "a group with a material"
+
+def bump = abs(3000 / (x - 15000))
+check bump < 1e9, "the bump is finite"
+
+def wave_speed(modulus, rho) =
+  check rho > 0, "the density of a wave speed is positive"
+  in sqrt(modulus / rho)
+
+out def rho = 2600 - 0.01 * z + bump
+out def mu = if group == 1 then 3.2e10 else 2.7e10
+out def lambda = 3e10
+out def vs = wave_speed(mu, rho)

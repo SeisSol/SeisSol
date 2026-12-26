@@ -45,4 +45,24 @@ if (TESTING)
         ARGS eval ${CMAKE_CURRENT_SOURCE_DIR}/Example.sderiv z=-3000
         EXPECT_OUTPUT "rho = 2700"
     )
+    # the values of the inputs decide what is known of the checks
+    seissol_add_smoke_test(
+        NAME "sderiv: check, all hold"
+        TARGET seissol-sderiv-exe
+        ARGS check ${CMAKE_CURRENT_SOURCE_DIR}/Checks.sderiv x=-1e4:1e4 z=-2e4:0 group=1,2
+        EXPECT_OUTPUT "checks:  4: 4 hold"
+    )
+    seissol_add_smoke_test(
+        NAME "sderiv: check, one fails"
+        TARGET seissol-sderiv-exe
+        ARGS check ${CMAKE_CURRENT_SOURCE_DIR}/Checks.sderiv x=-1e4:1e4 z=-2e4:0 group=1,2,5
+        EXPECT_FAILURE
+        EXPECT_OUTPUT "at group = 5"
+    )
+    seissol_add_smoke_test(
+        NAME "sderiv: check, one is open"
+        TARGET seissol-sderiv-exe
+        ARGS check ${CMAKE_CURRENT_SOURCE_DIR}/Checks.sderiv x=-1e5:1e5 z=-2e4:0 group=1,2
+        EXPECT_OUTPUT "`x - 15000` may be 0"
+    )
 endif()

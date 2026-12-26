@@ -19,6 +19,7 @@
 #include "Expr/RtcCpu.h"
 #include "Expr/RtcGpuDriver.h"
 #include "Reader/Datafield/Grid.h"
+#include "Reader/Datafield/GridFactory.h"
 #include "Reader/Scripting/DataTable.h"
 #include "utils/logger.h"
 
@@ -41,6 +42,7 @@
 #include <queue>
 #include <set>
 #include <string>
+#include <system_error>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -2526,6 +2528,47 @@ std::vector<std::size_t> internGrids(const Program& program, GridStore& grids) {
     }
   }
   return ids;
+}
+
+bool KnownGrids::complete() const {
+  return std::none_of(
+      arrays.begin(), arrays.end(), [](const auto* array) { return array == nullptr; });
+}
+
+std::function<const reader::datafield::ArrayView*(GridId)> KnownGrids::view() const {
+  return [known = arrays](GridId grid) { return known.at(static_cast<std::size_t>(grid)); };
+}
+
+KnownGrids loadKnownGrids(const Program& program, GridStore& grids, std::size_t mostValues) {
+  const auto unknownFor = [&](const reader::datafield::GridDesc& desc) -> std::string {
+    if (!reader::datafield::sampledAtCoordinates(desc.kind)) {
+      return "it is data on the mesh";
+    }
+    if (desc.timeDependent()) {
+      return "it is time-dependent";
+    }
+    std::error_code error;
+    if (!desc.path.empty() && !std::filesystem::exists(desc.path, error)) {
+      return "its file does not exist";
+    }
+    const auto values = reader::datafield::fileValuesOf(desc);
+    if (values.has_value() && *values > mostValues) {
+      return "it has " + std::to_string(*values) + " values";
+    }
+    return {};
+  };
+
+  KnownGrids known;
+  std::vector<std::size_t> ids;
+  for (const auto& desc : program.grids()) {
+    known.unknown.push_back(unknownFor(desc));
+    ids.push_back(known.unknown.back().empty() ? grids.intern(desc) : NoStoreGrid);
+  }
+  grids.load();
+  for (const std::size_t id : ids) {
+    known.arrays.push_back(id == NoStoreGrid ? nullptr : grids.get(id).arrayView());
+  }
+  return known;
 }
 
 const char* name(BackendKind kind) {

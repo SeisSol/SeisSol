@@ -98,6 +98,9 @@ struct ProofOptions {
 /// `x = 15000, y = -2.5, group = 3`
 [[nodiscard]] std::string pointText(const std::vector<std::pair<std::string, double>>& point);
 
+/// `2 hold, 1 is open, 1 fails`: how many checks each verdict has, but for those of none.
+[[nodiscard]] std::string verdictsText(std::size_t proven, std::size_t open, std::size_t fails);
+
 } // namespace seissol::expr
 
 #endif // SEISSOL_SRC_EXPR_PROOFS_H_

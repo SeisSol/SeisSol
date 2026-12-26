@@ -244,6 +244,13 @@ std::unique_ptr<Grid> makeGrid(const GridDesc& desc) {
   return nullptr;
 }
 
+std::optional<std::size_t> fileValuesOf(const GridDesc& desc) {
+  if (desc.kind != GridKind::AsagiLite) {
+    return std::nullopt;
+  }
+  return asagiValuesOf(desc.path, desc.variable);
+}
+
 std::string fileHashOf(const std::string& path) {
   if (const char* env = std::getenv("SEISSOL_EXPR_GRID_HASH"); env != nullptr) {
     const std::string value(env);

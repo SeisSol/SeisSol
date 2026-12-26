@@ -11,8 +11,11 @@
 // of this build, merges those of the ranks into the sample of all points, and compares two runs.
 
 #include "Expr/Backend.h"
+#include "Expr/Bounds.h"
 #include "Expr/Core.h"
+#include "Expr/Interval.h"
 #include "Expr/Program.h"
+#include "Expr/Proofs.h"
 #include "Expr/Record.h"
 #include "Expr/SderivFrontend.h"
 #include "Model/ScriptTypes.h"
@@ -52,7 +55,10 @@ using seissol::expr::Record;
 constexpr const char* Usage = R"(usage: sderiv <command> [arguments]
 
 Programs (sderiv in the full language or the core format, or a Lua model):
-  check FILE                  load and validate a program, and describe it
+  check FILE [NAME=VALUES...] load and validate a program, and describe it; given the values of its
+                              inputs, numbers and ranges as in group=1,2,5 or x=-1e5:1e5, also
+                              which of its checks hold for all of them, as a run finds it, and the
+                              values of its outputs; an input that is not given may have any value
   print FILE                  the program in the normal form of the core format
   eval FILE [NAME=VALUE...] [--points POINTS] [--hex]
                               evaluate the program with the interpreter: at one point, its inputs
@@ -256,13 +262,122 @@ std::string headOf(const Record& record, const std::string& key) {
   return {};
 }
 
+/// The values VALUES of an argument NAME=VALUES of `check`: numbers and ranges FROM:TO, separated
+/// by commas; in ascending order, those that overlap as one.
+std::vector<seissol::expr::Interval> valuesOf(const std::string& text) {
+  using seissol::expr::Interval;
+  std::vector<Interval> values;
+  std::size_t begin = 0;
+  while (begin <= text.size()) {
+    const std::size_t end = std::min(text.find(',', begin), text.size());
+    const std::string item = text.substr(begin, end - begin);
+    begin = end + 1;
+    const auto colon = item.find(':');
+    Interval range = Interval::none();
+    try {
+      const double from = numberOf(item.substr(0, colon));
+      const double to = colon == std::string::npos ? from : numberOf(item.substr(colon + 1));
+      range = Interval::number(from, to);
+    } catch (const std::exception&) {
+      fail("`" + item + "` is no number, and no range of numbers such as -2.5:1e3");
+    }
+    if (!range.hasNumber()) {
+      fail("`" + item + "` holds no number");
+    }
+    values.push_back(range);
+  }
+  std::sort(values.begin(), values.end(), [](const Interval& a, const Interval& b) {
+    return a.lo < b.lo;
+  });
+  std::vector<Interval> apart;
+  for (const auto& range : values) {
+    if (!apart.empty() && range.lo <= apart.back().hi) {
+      apart.back() = seissol::expr::hull(apart.back(), range);
+    } else {
+      apart.push_back(range);
+    }
+  }
+  return apart;
+}
+
+/// What `check` is told of the inputs of `program`, by arguments NAME=VALUES.
+seissol::expr::Domain domainOf(const Program& program,
+                               const std::string& file,
+                               const std::vector<std::string>& args) {
+  seissol::expr::Domain domain;
+  for (const auto& argument : args) {
+    const auto equals = argument.find('=');
+    if (equals == std::string::npos) {
+      fail("expected NAME=VALUES, not `" + argument + "`");
+    }
+    const std::string name = argument.substr(0, equals);
+    std::string inputs;
+    bool known = false;
+    for (const auto& input : program.inputs()) {
+      known = known || input.name == name;
+      inputs += (inputs.empty() ? "" : ", ") + input.name;
+    }
+    if (!known) {
+      fail(file + " has no input `" + name + "`" +
+           (inputs.empty() ? ", nor any other" : ", only " + inputs));
+    }
+    if (!domain.inputs.emplace(name, valuesOf(argument.substr(equals + 1))).second) {
+      fail("the values of `" + name + "` are given twice");
+    }
+  }
+  // no backend divides less exactly
+  domain.arithmetic.quotientUlps = 3;
+  return domain;
+}
+
+std::string verdictText(const seissol::expr::Proof& proof) {
+  switch (proof.verdict) {
+  case seissol::expr::Verdict::Proven:
+    return "holds";
+  case seissol::expr::Verdict::Open:
+    return "open ";
+  case seissol::expr::Verdict::Fails:
+    break;
+  }
+  return "fails";
+}
+
+/// Where the check at `from` (fromText()) fails, or why it is open.
+std::string whereText(const seissol::expr::Proof& proof, const std::string& from) {
+  if (proof.verdict == seissol::expr::Verdict::Proven) {
+    return {};
+  }
+  if (proof.verdict == seissol::expr::Verdict::Open) {
+    // where what stands in the way is, if it is elsewhere
+    const bool here = !from.empty() && endsWith(proof.reason, from);
+    const auto reason = proof.reason.substr(0, proof.reason.size() - (here ? from.size() : 0));
+    return reason.empty() ? std::string() : ": " + reason;
+  }
+  const std::string point =
+      proof.point.empty() ? std::string() : " at " + seissol::expr::pointText(proof.point);
+  return proof.everywhere ? " everywhere" + (point.empty() ? "" : ", as" + point) : point;
+}
+
 // ================================================================================== commands =====
 
 int check(const std::vector<std::string>& args) {
-  if (args.size() != 1) {
-    fail("check takes one file");
+  if (args.empty()) {
+    fail("check takes a file, and the values of its inputs as NAME=VALUES");
   }
   const Program program = loadProgram(args[0]);
+  // the proofs, where something is known of the inputs
+  constexpr std::size_t MostGridValues = 500000000;
+  seissol::expr::Domain domain;
+  seissol::expr::KnownGrids known;
+  std::optional<seissol::expr::Proofs> proofs;
+  if (args.size() > 1) {
+    domain = domainOf(program, args[0], {args.begin() + 1, args.end()});
+    known = seissol::expr::loadKnownGrids(program, gridStore(), MostGridValues);
+    domain.grid = known.view();
+    seissol::expr::ProofOptions options;
+    options.outputCases = 200;
+    proofs = seissol::expr::prove(program, domain, options);
+  }
   std::cout << "program " << fingerprintOf(program) << ", "
             << (program.computeType() == seissol::expr::ComputeType::F32 ? "f32" : "f64") << "\n";
   const auto list = [](const auto& items, const auto& nameOf) {
@@ -272,14 +387,27 @@ int check(const std::vector<std::string>& args) {
     }
     return text.empty() ? std::string("none") : text;
   };
-  std::cout << "  inputs:  " << list(program.inputs(), [](const auto& input) { return input.name; })
-            << "\n";
+  std::cout << "  inputs:  " << list(program.inputs(), [&](const auto& input) {
+    if (!proofs.has_value()) {
+      return input.name;
+    }
+    const auto given = domain.inputs.find(input.name);
+    if (given == domain.inputs.end()) {
+      return input.name + " (any value)";
+    }
+    std::string values;
+    for (const auto& range : given->second) {
+      values += (values.empty() ? " = " : " or ") + range.text();
+    }
+    return input.name + values;
+  }) << "\n";
   std::cout << "  outputs: "
             << list(program.outputs(), [](const auto& output) { return output.name; }) << "\n";
   for (std::size_t o = 0; o < program.outputs().size(); ++o) {
     const auto from = seissol::expr::fromText(program.sourcesOfOutput(o));
-    if (!from.empty()) {
-      std::cout << "    " << program.outputs()[o].name << from << "\n";
+    const auto values = proofs.has_value() ? " = " + proofs->outputs[o].text() : std::string();
+    if (!values.empty() || !from.empty()) {
+      std::cout << "    " << program.outputs()[o].name << values << from << "\n";
     }
   }
   const auto& states = program.state();
@@ -294,26 +422,60 @@ int check(const std::vector<std::string>& args) {
       std::cout << ", and " << states.size() - Shown << " more";
     }
     std::cout << "\n";
+    // their values at the start of any call, one line for those in a row with the same ones
+    std::size_t lines = 0;
+    for (std::size_t s = 0; proofs.has_value() && s < states.size(); ++lines) {
+      if (lines == Shown) {
+        std::cout << "    and " << states.size() - s << " more\n";
+        break;
+      }
+      std::size_t last = s;
+      while (last + 1 < states.size() && proofs->states[last + 1] == proofs->states[s]) {
+        ++last;
+      }
+      std::cout << "    " << states[s].name << (last > s ? " to " + states[last].name : "") << " = "
+                << proofs->states[s].text() << "\n";
+      s = last + 1;
+    }
   }
   std::cout << "  size:    " << seissol::expr::operationsOf(program) << " operations";
   if (!states.empty()) {
     std::cout << ", " << states.size() << (states.size() == 1 ? " state" : " states");
   }
   std::cout << "\n";
-  for (const auto& grid : program.grids()) {
+  for (std::size_t g = 0; g < program.grids().size(); ++g) {
+    const auto& grid = program.grids()[g];
+    const bool found = grid.path.empty() || std::filesystem::exists(grid.path);
     std::cout << "  dataset " << (grid.name.empty() ? std::string("(unnamed)") : grid.name) << ": "
               << grid.path << (grid.variable.empty() ? "" : ", variable " + grid.variable)
-              << (grid.timeDependent() ? ", time-dependent" : "") << "\n";
+              << (grid.timeDependent() ? ", time-dependent" : "") << (found ? "" : ", not found");
+    if (proofs.has_value() && !known.unknown[g].empty() && found && !grid.timeDependent()) {
+      std::cout << ", not read: " << known.unknown[g];
+    }
+    std::cout << "\n";
   }
   if (!program.checks().empty()) {
-    std::cout << "  checks:  " << program.checks().size() << "\n";
+    std::cout << "  checks:  " << program.checks().size();
+    if (proofs.has_value()) {
+      std::cout << ": "
+                << seissol::expr::verdictsText(proofs->count(seissol::expr::Verdict::Proven),
+                                               proofs->count(seissol::expr::Verdict::Open),
+                                               proofs->count(seissol::expr::Verdict::Fails));
+    }
+    std::cout << "\n";
+    for (std::size_t c = 0; proofs.has_value() && c < program.checks().size(); ++c) {
+      const auto& spec = program.checks()[c];
+      const auto from = seissol::expr::fromText(program.sourcesOfNode(spec.root));
+      std::cout << "    " << verdictText(proofs->checks[c]) << " \"" << spec.message << "\"" << from
+                << whereText(proofs->checks[c], from) << "\n";
+    }
   }
   try {
     static_cast<void>(seissol::expr::printCore(program));
   } catch (const std::exception& error) {
     std::cout << "  not in the core format: " << error.what() << "\n";
   }
-  return 0;
+  return proofs.has_value() && proofs->count(seissol::expr::Verdict::Fails) > 0 ? 1 : 0;
 }
 
 int print(const std::vector<std::string>& args) {

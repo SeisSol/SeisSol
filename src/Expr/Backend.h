@@ -600,6 +600,27 @@ inline constexpr std::size_t NoStoreGrid = static_cast<std::size_t>(-1);
 /// the same grids in the same order on all of them, and making a kernel later finds them open.
 std::vector<std::size_t> internGrids(const Program& program, reader::datafield::GridStore& grids);
 
+/// The arrays of the grids of a program for the proofs of its checks (Domain::grid), where what
+/// they hold does not change.
+struct KnownGrids {
+  /// by GridId; null for a grid that is not known
+  std::vector<const reader::datafield::ArrayView*> arrays;
+  /// by GridId why a grid is not known, as "it is time-dependent"; empty for one that is
+  std::vector<std::string> unknown;
+
+  /// Whether all are known.
+  [[nodiscard]] bool complete() const;
+  /// The arrays, as a domain takes them: the store they are in has to outlive it.
+  [[nodiscard]] std::function<const reader::datafield::ArrayView*(GridId)> view() const;
+};
+
+/// Interns the grids of `program` into `grids` and loads them, as internGrids() does, but for those
+/// that hold more or other values than the store could show: data on the mesh, a time-dependent
+/// grid, one whose file is missing, and one of more than `mostValues` values.
+[[nodiscard]] KnownGrids loadKnownGrids(const Program& program,
+                                        reader::datafield::GridStore& grids,
+                                        std::size_t mostValues);
+
 // --- deferred backends -------------------------------------------------------
 // Present as declarations so the decision is recorded in the interface rather
 // than in a commit message. Both currently logError on construction.

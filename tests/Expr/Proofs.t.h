@@ -458,6 +458,19 @@ TEST_SUITE("expr proofs") {
           "sqrt((x + 1) * (x + 1) + (y + 2) * (y + 2)) / 3");
     CHECK(expressionText(program, program.roots()[0], 46) == "sqrt(... * ... + ... * ...) / 3");
     CHECK(expressionText(program, program.roots()[0], 1) == "... / 3");
+    // a sample by the name of its dataset
+    const Program sampled = translated(
+        "dataset profile (kind = \"table\", path = \"layers.csv\", coordinates = (\"depth\"),\n"
+        "                 components = (\"rho\", \"vs\"), interpolation = \"linear\")\n"
+        "out a = profile.vs(-z) + 1\n");
+    CHECK(expressionText(sampled, sampled.roots()[0]) == "profile.vs(-z) + 1");
+  }
+
+  TEST_CASE("how many checks have each verdict") {
+    CHECK(verdictsText(0, 0, 0).empty());
+    CHECK(verdictsText(1, 0, 0) == "1 holds");
+    CHECK(verdictsText(2, 1, 1) == "2 hold, 1 is open, 1 fails");
+    CHECK(verdictsText(0, 2, 3) == "2 are open, 3 fail");
   }
 
   TEST_CASE("the origins of a program with its types are the nodes it was made of") {

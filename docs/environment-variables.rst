@@ -717,6 +717,41 @@ the points below the surface. A condition that does not depend on the point, as 
 it does not hold, the error names the call. So does the message of a point that does not meet a
 check: it has the line of the check, and those of the calls that lead there.
 
+SeisSol does not test what cannot fail. Before the first step, it computes for every operation of a
+script of the time loop which values it can have: from the box around the mesh, the simulated time,
+the least and the greatest value of each parameter of the material, and the values of the datasets;
+those of a state after any number of steps. Where the box as a whole tells too little, it is split.
+A check that holds for all these values is left out, and the log says how many are. The checks
+before it are taken to hold there, since a point that fails one gets no further. All others are
+tested at every point, so that a run accepts the same points as it would without this. What stays
+open is, for example, a check of a velocity, one that depends on a division whose divisor may be
+zero, and one that only just holds: a power comes from the maths library, which may be off in the
+last digits, so ``1 - (r / R)**2 >= 0`` is open at ``r = R``, while ``1 - (r / R) * (r / R) >= 0``
+is proven.
+
+``sderiv check``, a command of the tool described below, shows that for a single script, given the
+values of its inputs: numbers and ranges ``from:to``, separated by commas. An input that is not given
+may have any value. For ``app/Sderiv/Checks.sderiv`` of the source code, it prints:
+
+.. code-block:: text
+
+   $ sderiv check Checks.sderiv x=-1e5:1e5 z=-2e4:0 group=1,2,5
+   program 69e1279da029a3b6, f64
+     inputs:  x = -100000 to 100000, y (any value), z = -20000 to 0, group = 1 or 2 or 5
+     outputs: rho, mu, lambda, vs
+       rho = 2600 to 1e+09 (from Checks.sderiv:23:5)
+       mu = 2.7e+10 to 3.2e+10 (from Checks.sderiv:24:5)
+       lambda = 3e+10 (from Checks.sderiv:25:5)
+       vs = 5.19615 to 3508.23 (from Checks.sderiv:26:5)
+     size:    15 operations
+     checks:  4: 2 hold, 1 is open, 1 fails
+       holds "no material above the surface" (from Checks.sderiv:13:9)
+       fails "a group with a material" (from Checks.sderiv:14:18) at group = 5
+       open  "the bump is finite" (from Checks.sderiv:17:12): `x - 15000` may be 0 in
+             `3000 / (x - 15000)` (from Checks.sderiv:16:1)
+       holds "the density of a wave speed is positive" (from Checks.sderiv:20:13,
+             Checks.sderiv:26:14)
+
 At its first call, a compiled kernel is compared with the interpreter, which evaluates the script as
 written at some of the points of the call (the pool, see below); the log says whether the two agree.
 What is compared are the values as stored: the slip rates of a script that gives the slip are
@@ -787,8 +822,8 @@ The command line tool ``sderiv``, built and installed next to SeisSol, reads the
 ``sderiv replay <records>`` evaluates the sample of each again with the interpreter of its build
 and compares bit for bit, ``sderiv merge -o <directory> <records>`` merges the records of the ranks
 into the sample of the whole run, and ``sderiv diff`` compares two records of one program, of two
-runs, at the points they share. It also checks a program (``sderiv check``), prints it in the
-normal form of the core format (``sderiv print``), evaluates it at points (``sderiv eval``) and
+runs, at the points they share. It also checks a program (``sderiv check``, see above), prints it in
+the normal form of the core format (``sderiv print``), evaluates it at points (``sderiv eval``) and
 compares two programs (``sderiv compare``). It runs on one process, without MPI.
 
 The same from Python: a build with ``-DSDERIV_PYTHON=ON`` (which needs pybind11) makes the module
