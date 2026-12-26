@@ -69,8 +69,8 @@ A mesh output written as VTKHDF (with a ``vtkorder``) that is given no grouping
 of its steps writes them all into one file, as a VTKHDF time series
 (``monolith``), instead of one file per step; see :ref:`io_infrastructure`. Setting
 ``outputtimeseries = 'snapshot'`` in the ``output`` section brings back a file
-per step for all mesh outputs. An output written as Xdmf writes a file per step
-as before.
+per step for all mesh outputs written as VTKHDF. Nothing changes for an output
+written as Xdmf, whose files hold all steps anyway.
 
 The quadrature rule of the dynamic rupture faces
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -251,7 +251,8 @@ Output file names
 (since the unification of the output modules)
 
 Every mesh output is now named after the part of the mesh it covers, so four file
-names changed. Post-processing that opens them by name has to follow.
+names changed, and the data of the Xdmf outputs has moved. Post-processing that
+opens them by name has to follow.
 
 * The wavefield written through Xdmf was ``<prefix>.xdmf``; it is now
   ``<prefix>-volume.xdmf``. The bare prefix carried no indication of what was in the
@@ -265,6 +266,14 @@ names changed. Post-processing that opens them by name has to follow.
   it is now ``<prefix>-fault.vtkhdf``, matching the Xdmf fault output. The output
   it is distinguished from -- the on-fault receivers -- is written by a different
   module under a different name, so the qualifier distinguished nothing.
+* The data of an Xdmf output, e.g. of the fault, was in the groups ``/mesh0`` of
+  ``<prefix>-fault_cell.h5`` and ``<prefix>-fault_vertex.h5``, or in the folders
+  ``<prefix>-fault_cell/mesh0`` and ``<prefix>-fault_vertex/mesh0`` for the
+  ``posix`` backend. It is now beside the ``.xdmf`` file: in
+  ``<prefix>-fault-data.h5``, e.g. ``/SRs``, or in one file per field, e.g.
+  ``<prefix>-fault-data-SRs.bin``. The fields and the mesh (``connect`` and
+  ``geometry``) keep their names, see :ref:`xdmf_files`. ParaView, seissolxdmf and
+  other readers that follow the ``.xdmf`` file need no change.
 
 Refined wavefield output
 ~~~~~~~~~~~~~~~~~~~~~~~~
