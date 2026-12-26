@@ -10,7 +10,6 @@
 #include "Core/Common/CompactOptional.h"
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/Constants.h"
-#include "Core/Common/Real.h"
 #include "Core/Data/DataReader.h"
 #include "Core/Data/DataTable.h"
 #include "Core/Geometry/CellToVertexArray.h"
@@ -26,6 +25,8 @@
 #include "Features/Sponge/Solver/SpongeStage.h"
 #include "Features/Sponge/Solver/Storage.h"
 #include "Features/Sponge/SpongeParameters.h"
+#include "WavePropagation/Physics/CommonDatastructures.h"
+#include "WavePropagation/Solver/Storage.h"
 
 #include <algorithm>
 #include <array>
@@ -35,6 +36,7 @@
 #include <memory>
 #include <mpi.h>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <utils/logger.h>
 #include <vector>
@@ -89,6 +91,23 @@ std::vector<double> evaluateRates(const initializer::CellToVertexArray& cells,
   return rates;
 }
 
+/// Stores the rates `ratesOf(cell)` at the vertices of the `size` cells of a layer in
+/// `layerRates`, and returns the largest one. (NVHPC 24.9 fails to compile the reduction within
+/// the lambda of a `dispatchConfig`.)
+template <typename RatesT, typename RatesOfT>
+double storeRates(std::size_t size, RatesT* layerRates, const RatesOfT& ratesOf) {
+  double maximum = 0;
+#pragma omp parallel for schedule(static) reduction(max : maximum)
+  for (std::size_t cell = 0; cell < size; ++cell) {
+    const std::array<double, Cell::NumVertices> rates = ratesOf(cell);
+    for (std::size_t i = 0; i < Cell::NumVertices; ++i) {
+      layerRates[cell][i] = static_cast<std::remove_extent_t<RatesT>>(rates[i]);
+      maximum = std::max(maximum, rates[i]);
+    }
+  }
+  return maximum;
+}
+
 } // namespace
 
 SpongeFeature::SpongeFeature(RunContext& run,
@@ -124,38 +143,57 @@ void SpongeFeature::initModel(const geometry::MeshReader& mesh,
   if (!parameters_.enabled()) {
     return;
   }
-  const auto ctv = initializer::CellToVertexArray::fromMeshReader(mesh);
-  const auto model = run_.modelLoader()(parameters_.fileName, {"x", "y", "z"});
-  const auto rates = evaluateRates(ctv, *model, parameters_.fileName);
+  const auto& elements = mesh.getElements();
+  std::vector<double> rates(elements.size() * Cell::NumVertices);
+  if (!parameters_.fileName.empty()) {
+    const auto model = run_.modelLoader()(parameters_.fileName, {"x", "y", "z"});
+    rates = evaluateRates(
+        initializer::CellToVertexArray::fromMeshReader(mesh), *model, parameters_.fileName);
+  }
 
   // whether a cell belongs to the sponge: at some place in it, its waves decay
-  std::vector<char> damped(ctv.size);
-  for (std::size_t cell = 0; cell < ctv.size; ++cell) {
-    damped[cell] = static_cast<char>(std::any_of(rates.begin() + cell * Cell::NumVertices,
+  const auto inLayer = [&](std::size_t cell) {
+    return parameters_.dampsLayer() && elements[cell].extruded.hasValue();
+  };
+  std::vector<char> damped(elements.size());
+  for (std::size_t cell = 0; cell < elements.size(); ++cell) {
+    damped[cell] = static_cast<char>(inLayer(cell) ||
+                                     std::any_of(rates.begin() + cell * Cell::NumVertices,
                                                  rates.begin() + (cell + 1) * Cell::NumVertices,
                                                  [](double rate) { return rate > 0; }));
   }
 
+  double maximum = 0;
   for (auto& layer : cells.leaves(Ghost)) {
     auto* cellInformation = layer.var<LTS::CellInformation>();
     const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
-    dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
-      using real = Real<decltype(cfg)>;
-      auto* layerRates = layer.var<LTSSponge::Rate>(cfg);
-#pragma omp parallel for schedule(static)
-      for (std::size_t cell = 0; cell < layer.size(); ++cell) {
-        const auto meshId = secondaryInformation[cell].meshId;
+    const auto* material = layer.var<LTS::Material>();
+    const auto ratesOf = [&](std::size_t cell) {
+      const auto meshId = secondaryInformation[cell].meshId;
+      std::array<double, Cell::NumVertices> cellRates{};
+      std::copy_n(rates.begin() + meshId * Cell::NumVertices, Cell::NumVertices, cellRates.begin());
+      // what the layer in front of the absorbing boundary adds, for the medium of the cell
+      if (inLayer(meshId)) {
+        const auto& depths = mesh.getExtrudedCells()[elements[meshId].extruded.value()].depths;
+        const auto layerRate = parameters_.layerRate(material[cell].local->getPWaveSpeed());
         for (std::size_t i = 0; i < Cell::NumVertices; ++i) {
-          layerRates[cell][i] = static_cast<real>(rates[meshId * Cell::NumVertices + i]);
+          cellRates[i] += layerRate * depths[i] * depths[i];
         }
-        cellInformation[cell].spongeEnabled = damped[meshId] != 0;
       }
+      return cellRates;
+    };
+    dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
+      maximum =
+          std::max(maximum, storeRates(layer.size(), layer.var<LTSSponge::Rate>(cfg), ratesOf));
     });
+    for (std::size_t cell = 0; cell < layer.size(); ++cell) {
+      cellInformation[cell].spongeEnabled = damped[secondaryInformation[cell].meshId] != 0;
+    }
   }
 
   // what the sponge covers: its cells, those of the mesh, and the faces of faults in it
   std::array<std::size_t, 3> counts{
-      static_cast<std::size_t>(std::count(damped.begin(), damped.end(), 1)), ctv.size, 0};
+      static_cast<std::size_t>(std::count(damped.begin(), damped.end(), 1)), damped.size(), 0};
   const auto isDamped = [&](const OptionalSize& cell) {
     return cell.hasValue() && damped[cell.value()] != 0;
   };
@@ -166,10 +204,9 @@ void SpongeFeature::initModel(const geometry::MeshReader& mesh,
     }
   }
   Mpi::mpi.allreduceContainer(counts, MPI_SUM);
-  const auto maximum =
-      Mpi::mpi.allreduce(rates.empty() ? 0.0 : *std::ranges::max_element(rates), MPI_MAX);
   logInfo() << "The sponge takes in" << counts[0] << "of" << counts[1]
-            << "cells; the waves decay in it at up to" << maximum << "1/s.";
+            << "cells; the waves decay in it at up to" << Mpi::mpi.allreduce(maximum, MPI_MAX)
+            << "1/s.";
   if (counts[0] == 0) {
     logWarning() << "The sponge is empty: the easi file" << parameters_.fileName << "gives a"
                  << DampingName << "of zero at all vertices of the mesh.";

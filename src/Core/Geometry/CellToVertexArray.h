@@ -28,13 +28,19 @@ struct CellToVertexArray {
   using CellToVertexFunction = std::function<std::array<Eigen::Vector3d, 4>(size_t)>;
   using CellToGroupFunction = std::function<int(size_t)>;
 
+  /// Without `modelCoordinates`, the model is asked where the cells are.
   CellToVertexArray(size_t size,
                     CellToVertexFunction elementCoordinates,
-                    CellToGroupFunction elementGroups);
+                    CellToGroupFunction elementGroups,
+                    CellToVertexFunction modelCoordinates = {});
 
   size_t size;
   CellToVertexFunction elementCoordinates;
   CellToGroupFunction elementGroups;
+  /// The vertices as the model sees them, where they are not those of the cell: a cell that SeisSol
+  /// has put in front of the absorbing boundary takes the parameters of the medium from there (see
+  /// ExtrudedCell).
+  CellToVertexFunction modelCoordinates;
 
   static CellToVertexArray fromMeshReader(const seissol::geometry::MeshReader& meshReader);
 #ifdef USE_HDF
@@ -60,8 +66,9 @@ struct CellToVertexArray {
 
 /// Writes the coordinates of the points [first, first + count) to xyz[i * 3 + d], with the points
 /// `referencePoints` (in reference coordinates) in every cell of `cells`: point p is point
-/// p % referencePoints.size() of the cell p / referencePoints.size(). The transformation of a cell
-/// is set up once per range and cell rather than per point.
+/// p % referencePoints.size() of the cell p / referencePoints.size(). They are the points at which
+/// the model is asked, in the cells as it sees them (see CellToVertexArray::modelCoordinates). The
+/// transformation of a cell is set up once per range and cell rather than per point.
 void cellPointCoordinates(const CellToVertexArray& cells,
                           const std::vector<std::array<double, Cell::Dim>>& referencePoints,
                           std::size_t first,

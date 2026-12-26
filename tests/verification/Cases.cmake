@@ -1412,6 +1412,102 @@ seissol_add_minitest(
     EXPECT_FAILURE "does not supply damping"
     LABELS "smoke;sponge")
 
+# The layer of cells that SeisSol puts in front of the absorbing boundary (see docs/sponge.rst). The
+# mesh with it does not depend on the number of ranks, also where the boundary turns inwards.
+set(SEISSOL_LAYER_WAVE
+    PARAMETERS wave.par
+    STEPS 20
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    NO_SNAPSHOT
+    ACTIVITY "v1:1e-12"
+    LABELS "identity;sponge")
+foreach (ranks 1 4)
+  seissol_add_minitest(
+      NAME layer-slot60-mpi${ranks}
+      MESH slot60
+      ${SEISSOL_LAYER_WAVE}
+      STEPS 80
+      TIMESTEP 1.52587890625e-05
+      RANKS ${ranks}
+      SET ${SEISSOL_SPONGE_ENERGIES} "AbsorbingLayer.Thickness=20" "AbsorbingLayer.Cells=2"
+      EXPECT_SUMMARY "mesh.cells.sum=468")
+endforeach()
+seissol_add_comparison(
+    NAME bitwise-layer-slot60
+    REFERENCE layer-slot60-mpi1
+    CANDIDATE layer-slot60-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;sponge;mpi")
+# the cells get larger towards the outside of the layer, and take larger steps
+foreach (ranks 1 3)
+  seissol_add_minitest(
+      NAME layer-open96-lts-mpi${ranks}
+      MESH open96
+      ${SEISSOL_LAYER_WAVE}
+      LTS
+      RANKS ${ranks}
+      SET "AbsorbingLayer.Thickness=700" "AbsorbingLayer.Growth=2")
+endforeach()
+seissol_add_comparison(
+    NAME bitwise-layer-open96-lts
+    REFERENCE layer-open96-lts-mpi1
+    CANDIDATE layer-open96-lts-mpi3
+    TOLERANCE 0
+    LABELS "bitwise;sponge;lts;mpi")
+# the rate at which the waves decay in the layer, held against the same one from a file
+seissol_add_minitest(
+    NAME layer-open96
+    MESH open96
+    ${SEISSOL_LAYER_WAVE}
+    SET "AbsorbingLayer.Thickness=100")
+seissol_add_minitest(
+    NAME layer-open96-file
+    MESH open96
+    ${SEISSOL_LAYER_WAVE}
+    REQUIRE equations=elastic
+    SET "AbsorbingLayer.Thickness=100" "AbsorbingLayer.Strength=0"
+        "equations.SpongeFileName='sponge-open96.yaml'"
+    FILES sponge-open96.yaml)
+seissol_add_comparison(
+    NAME identity-layer-open96-file
+    REFERENCE layer-open96
+    CANDIDATE layer-open96-file
+    TOLERANCE 1e-11
+    SINGLE_TOLERANCE 1e-5
+    SCALE column
+    LABELS "identity;sponge")
+seissol_add_minitest(
+    NAME layer-open96-restart
+    MESH open96
+    ${SEISSOL_LAYER_WAVE}
+    RESTART 10
+    SET "AbsorbingLayer.Thickness=100")
+seissol_add_comparison(
+    NAME bitwise-layer-open96-restart
+    REFERENCE layer-open96
+    CANDIDATE layer-open96-restart
+    TOLERANCE 0
+    LABELS "bitwise;sponge;restart")
+# where there is no absorbing boundary, and where the layers of two faces would meet
+seissol_add_minitest(
+    NAME reject-layer-closed
+    MESH box48
+    PARAMETERS wave.par
+    STEPS 1
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    SET "AbsorbingLayer.Thickness=100"
+    EXPECT_FAILURE "in front of its absorbing boundary, but has none"
+    LABELS "smoke;sponge")
+seissol_add_minitest(
+    NAME reject-layer-folded
+    MESH slot60
+    PARAMETERS wave.par
+    STEPS 1
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    SET "AbsorbingLayer.Thickness=30"
+    EXPECT_FAILURE "would fold over itself"
+    LABELS "smoke;sponge")
+
 # The clusters take their steps along the time stepping plan (SEISSOL_TIMESTEPPING_PLAN, see
 # TimeManager::followPlan) instead of deciding them as actors: the same run, bit for bit, with the
 # faces of a fault and through two epochs (the receivers write after 32 of the 64 steps).
@@ -1723,6 +1819,12 @@ set(SEISSOL_FAULT1D_ELEMENTWISE_TP_MASK "Elementwise.OutputMask=1 1 1 1 1 1 0 1 
 seissol_add_fault1d(NAME fault1d-lsw FL 16 FAULT fault1d-lsw.yaml
                     SET ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK}
                     LABELS convergence)
+# with a layer in front of the absorbing boundary, in which the waves decay (see docs/sponge.rst):
+# the shear waves of the fault go straight into it, and nothing of them comes back
+seissol_add_fault1d(NAME fault1d-lsw-layer FL 16 FAULT fault1d-lsw.yaml
+                    SET ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK}
+                        "AbsorbingLayer.Thickness=100"
+                    LABELS "convergence;sponge")
 # the forced rupture weakens the fault over t_0
 seissol_add_fault1d(NAME fault1d-lsw-forced FL 16 FAULT fault1d-lsw-forced.yaml
                     SET ${SEISSOL_NO_NUCLEATION} "DynamicRupture.t_0=3.125e-02"

@@ -30,6 +30,10 @@ namespace seissol::geometry {
 constexpr PUML::TopoType PumlTopology = PUML::TETRAHEDRON;
 using PumlMesh = PUML::PUML<PumlTopology>;
 
+/// PUML face p of a cell is opposite the vertex PumlFaceMissingVertex[p] of the cell (see
+/// PUML::Numbering<TETRAHEDRON>).
+inline constexpr std::array<std::size_t, Cell::NumFaces> PumlFaceMissingVertex{3, 2, 0, 1};
+
 /// the names the cell data of a mesh read by PUMLReader is filed under
 namespace pumldata {
 constexpr const char* Group = "group";
@@ -43,7 +47,12 @@ constexpr const char* Topology = "topology";
 /// the order of every cell and its nodes but the vertices, where the file gives them
 constexpr const char* Order = "order";
 constexpr const char* HighOrderNodes = "highOrderNodes";
+/// where the cells come from that SeisSol has added to the mesh (see PumlCellArrays::extruded)
+constexpr const char* Extruded = "extruded";
 } // namespace pumldata
+
+/// the number of values of a cell in PumlCellArrays::extruded
+inline constexpr std::size_t ExtrudedCellValues = Cell::NumVertices * (Cell::Dim + 1);
 
 /**
  * The arrays PUMLReader reads with the cells of a mesh, by the handles PUML hands out for them: a
@@ -56,6 +65,10 @@ struct PumlCellArrays {
   seissol::initializer::parameters::BoundaryFormat boundaryFormat{
       seissol::initializer::parameters::BoundaryFormat::I32};
   PUML::DataHandle<std::size_t> cellIdsAsInFile;
+  /// For a mesh with a layer in front of its absorbing boundary (see extrude()), and else not
+  /// valid: for every vertex of a cell of the layer the place on the former boundary that it comes
+  /// from, and how deep in the layer it lies (see ExtrudedCell). The other cells have no values.
+  PUML::RaggedHandle<double> extruded;
 
   /// The handles of the same arrays in `clone`, a clone of the mesh these are of.
   [[nodiscard]] auto rebasedTo(const PumlMesh& clone) const -> PumlCellArrays;
@@ -79,6 +92,21 @@ inline auto boundaryTag(const std::uint64_t* values,
   }
   // I32x4, since PUMLReader::read takes no other format
   return static_cast<std::uint32_t>(values[face]);
+}
+
+/// Makes `tag` the boundary condition tag of a face, where boundaryTag() reads it.
+inline void setBoundaryTag(std::uint64_t* values,
+                           std::size_t face,
+                           seissol::initializer::parameters::BoundaryFormat format,
+                           std::uint32_t tag) {
+  using seissol::initializer::parameters::BoundaryFormat;
+  if (format == BoundaryFormat::I32x4) {
+    values[face] = tag;
+    return;
+  }
+  const std::uint64_t bits = format == BoundaryFormat::I32 ? 8 : 16;
+  const auto mask = (std::uint64_t{1} << bits) - 1;
+  values[0] = (values[0] & ~(mask << (bits * face))) | ((tag & mask) << (bits * face));
 }
 
 /**
@@ -127,6 +155,10 @@ VertexOrder canonicalVertexOrder(const std::array<PUML::GlobalId, Cell::NumVerti
 
 /// PUML face index -> SeisSol face index for the canonical vertex order @p order .
 std::array<std::uint8_t, Cell::NumFaces> canonicalFaceMap(const VertexOrder& order);
+
+/// Where a cell of the layer in front of the absorbing boundary comes from, whose values in
+/// PumlCellArrays::extruded start at `values`, with its vertices in the order `order`.
+ExtrudedCell extrudedCellOf(const double* values, const VertexOrder& order);
 
 /**
  * The string attribute @p name of the HDF5 object @p object , if it has one. Needs no MPI, unlike
@@ -202,7 +234,9 @@ class PUMLReader : public seissol::geometry::MeshReader {
    * geometry, with the arrays of the cells and their canonical vertex orders. The composition
    * clusters and weighs the cells from what it has read (see topologyMesh() etc.), and partitions
    * them with partition(); only then is the reader a mesh reader. The positions of the file go
-   * through `transform` at once, so that all of that sees them where the run has them. Collective.
+   * through `transform` at once, so that all of that sees them where the run has them; and the mesh
+   * gets the layer of cells of `extrusion` in front of its absorbing boundary, if there is to be
+   * one. Collective.
    */
   PUMLReader(const std::string& meshFile,
              const seissol::FaceMap& faceMap,
@@ -210,7 +244,8 @@ class PUMLReader : public seissol::geometry::MeshReader {
                  seissol::initializer::parameters::BoundaryFormat::I32,
              seissol::initializer::parameters::TopologyFormat topologyFormat =
                  seissol::initializer::parameters::TopologyFormat::Geometric,
-             const seissol::initializer::parameters::MeshTransform& transform = {});
+             const seissol::initializer::parameters::MeshTransform& transform = {},
+             const seissol::initializer::parameters::ExtrusionParameters& extrusion = {});
 
   /**
    * Takes the mesh `meshGeometry`, which comes from no file: its cells and vertices are given as
@@ -218,14 +253,15 @@ class PUMLReader : public seissol::geometry::MeshReader {
    * arrays `cellArrays` of its cells, but it is not generated yet. A mesh whose topology is not its
    * geometry, e.g. a periodic one, names the cell array of `meshGeometry` with the vertices of the
    * topology of every cell in `topology` (as /topology of a mesh file does, see
-   * TopologyFormat::IdentifyFace). Otherwise as the reader of a mesh file, `transform` included.
-   * Collective.
+   * TopologyFormat::IdentifyFace). Otherwise as the reader of a mesh file, `transform` and
+   * `extrusion` included. Collective.
    */
   PUMLReader(PumlMesh meshGeometry,
              const PumlCellArrays& cellArrays,
              const seissol::FaceMap& faceMap,
-             std::optional<PUML::DataHandle<PUML::GlobalId>> topology = std::nullopt,
-             const seissol::initializer::parameters::MeshTransform& transform = {});
+             const std::optional<PUML::DataHandle<PUML::GlobalId>>& topology = std::nullopt,
+             const seissol::initializer::parameters::MeshTransform& transform = {},
+             const seissol::initializer::parameters::ExtrusionParameters& extrusion = {});
 
   /// the mesh of the topology as read (the geometry, if the file has no topology of its own), and
   /// the arrays of its cells; until partition()
@@ -284,6 +320,14 @@ class PUMLReader : public seissol::geometry::MeshReader {
     PUML::DataHandle<double> timesteps;
     PUML::DataHandle<std::uint8_t> vertexOrders;
   };
+
+  /// Generates the mesh of the geometry from its cells and vertices, and that of the topology, if
+  /// it has one of its own: from the cells that `topology` names there.
+  void generateFromCells(const std::optional<PUML::DataHandle<PUML::GlobalId>>& topology);
+
+  /// What comes last for either constructor: the layer in front of the absorbing boundary, if there
+  /// is to be one, and the vertex orders of all cells.
+  void finishReading(const seissol::initializer::parameters::ExtrusionParameters& extrusion);
 
   /**
    * Create the partitioning

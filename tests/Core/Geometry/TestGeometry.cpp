@@ -9,6 +9,7 @@
 
 #include "BoxMesh.t.h" // IWYU pragma: keep
 #include "CellTransform.t.h"
+#include "Extrusion.t.h" // IWYU pragma: keep
 #include "FaceMap.t.h"
 #include "FaceTransform.t.h"
 #include "GmshNodes.t.h"

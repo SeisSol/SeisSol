@@ -141,6 +141,73 @@ comes head-on, less than 0.1 % comes back, with a sponge or without.
 A layer of less than a wavelength changes little. It should be as thick as the longest wave
 that matters is long, better twice that, where :math:`c_p` gives the length of the waves.
 
+.. _absorbing-layer:
+
+A layer that the mesh does not have
+-----------------------------------
+
+The mesh need not have the cells of the sponge. SeisSol can put them in front of the absorbing
+boundary itself when it reads the mesh:
+
+.. code-block:: Fortran
+
+  &AbsorbingLayer
+  Thickness = 10000.0
+  /
+
+Every absorbing face (the boundary tag 5, unless the face map says otherwise) then moves out along
+its normal by the thickness, and the absorbing boundary is at the outer end of the layer. Where
+absorbing faces meet at an edge, the layer fills it, so that a box stays a box. Where another
+boundary meets the absorbing one, it goes on along the layer: the free surface stays one, at the
+height that it has at the edge of the mesh, and a periodic mesh stays periodic.
+
+A new cell has the group of the cell that it stands on, and with it the order and the precision,
+and it has the material that the model gives at the place on the old boundary right below it. So
+the model need not reach any farther than the mesh does.
+
+The waves decay in the layer as described above: the rate grows with the square of the depth, up
+to :math:`\sigma_{max}` for the P wave speed of each cell. If there is a ``SpongeFileName`` as
+well, its rate comes on top.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Parameter
+     - Default
+     - Meaning
+   * - ``Thickness``
+     - 0
+     - How thick the layer is, in the units of the mesh. There is none for 0.
+   * - ``Cells``
+     - 0
+     - How many steps of cells it has, one on top of the other. For 0, as many as make the
+       first of them about as high as the absorbing faces are wide.
+   * - ``Growth``
+     - 1
+     - How much higher each step is than the one below it.
+   * - ``Strength``
+     - 2
+     - The exponent :math:`a` from above. For 0, nothing decays in the layer: the mesh is
+       merely larger.
+   * - ``Output``
+     - 0
+     - Whether the volume and the surface output have the cells of the layer.
+
+Each step has three cells for every absorbing face. SeisSol logs their number, and how small they
+are against the cells below them, which tells whether they need smaller time steps. The check of a
+run (``--check``) counts them as well, but its other numbers are those of the mesh file.
+
+What comes back is the same as from a sponge in the mesh with cells of that size. ``Growth`` saves
+cells in a thick layer, and sends a little more back: in the setup of the table above, with a
+layer of one wavelength, two steps with a ``Growth`` of 2 instead of three equal ones return 3.1 %
+instead of 2.6 % of a P wave at 45 degrees, and 4.7 % instead of 3.4 % of an S wave.
+
+- The layer cannot be thicker than the space in front of the boundary allows: where the boundary
+  turns inwards, it would fold over itself. SeisSol stops then.
+- Along a periodic axis, the mesh needs three cells at least.
+- A fault that reaches the absorbing boundary ends there.
+- A checkpoint only fits a run with the same layer.
+
 What to keep in mind
 --------------------
 

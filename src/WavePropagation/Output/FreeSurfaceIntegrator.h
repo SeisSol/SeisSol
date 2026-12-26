@@ -32,7 +32,7 @@ class FreeSurfaceIntegrator {
 
   bool enabled_{false};
 
-  void initializeSurfaceStorage(LTS::Storage& ltsStorage);
+  void initializeSurfaceStorage(LTS::Storage& ltsStorage, bool withLayer);
 
   static LocationFlag
       getLocationFlag(CellMaterialData materialData, FaceType faceType, unsigned face);
@@ -52,7 +52,9 @@ class FreeSurfaceIntegrator {
   FreeSurfaceIntegrator(FreeSurfaceIntegrator&&) = delete;
   auto operator=(FreeSurfaceIntegrator&&) -> FreeSurfaceIntegrator& = delete;
 
-  void initialize(LTS::Storage& ltsStorage, SurfaceLTS::Storage& surfaceStorage);
+  /// Takes the faces of the output from `ltsStorage`; those of the cells that SeisSol has put in
+  /// front of the absorbing boundary only `withLayer`.
+  void initialize(LTS::Storage& ltsStorage, SurfaceLTS::Storage& surfaceStorage, bool withLayer);
 
   void calculateOutput() const;
 

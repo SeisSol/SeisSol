@@ -37,6 +37,20 @@ struct MeshTransform {
   }
 };
 
+/// A layer of cells that SeisSol puts in front of the absorbing boundary of the mesh (see
+/// geometry::extrude()).
+struct ExtrusionParameters {
+  /// how thick it is, in the units of the run; there is none for zero
+  double thickness{0};
+  /// how many cells are on top of each other in it; for zero, so many that they are about as large
+  /// as those they stand on
+  std::size_t cells{0};
+  /// how much higher each of these is than the one before, going outwards; one at least
+  double growth{1};
+
+  [[nodiscard]] bool enabled() const { return thickness > 0; }
+};
+
 struct MeshParameters {
   bool showEdgeCutStatistics{false};
   BoundaryFormat pumlBoundaryFormat{BoundaryFormat::Auto};
@@ -46,6 +60,7 @@ struct MeshParameters {
   std::string partitioningLib{"Default"};
   std::optional<std::string> faceMapFile;
   MeshTransform transform;
+  ExtrusionParameters extrusion;
 };
 
 } // namespace seissol::initializer::parameters

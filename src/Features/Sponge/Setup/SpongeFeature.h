@@ -36,7 +36,8 @@ class SpongeFeature : public seissol::solver::Feature {
 
   void addStages(seissol::solver::TimeManager& timeManager, LTS::Storage& cells) override;
 
-  /// the rates of the cells at their vertices from the easi file, and which cells have any
+  /// the rates of the cells at their vertices, from the easi file and for the layer in front of the
+  /// absorbing boundary, and which cells have any
   void initModel(const geometry::MeshReader& mesh,
                  LTS::Storage& cells,
                  const LTS::Backmap& backmap) override;

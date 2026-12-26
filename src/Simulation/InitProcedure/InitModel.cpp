@@ -207,7 +207,7 @@ void initializeCellMaterial(seissol::SeisSol& seissolInstance) {
   initializer::MemoryManager& memoryManager = seissolInstance.memoryManager();
 
   // unpack ghost layer (merely a re-ordering operation, since the CellToVertexArray right now
-  // requires an vector there)
+  // requires an vector there); the vertices as the model sees them
   std::vector<std::array<std::array<double, Cell::Dim>, Cell::NumVertices>> ghostVertices;
   std::vector<int> ghostGroups;
   std::unordered_map<int, std::vector<unsigned>> ghostIdxMap;
@@ -218,7 +218,7 @@ void initializeCellMaterial(seissol::SeisSol& seissolInstance) {
       auto& vertices = ghostVertices.emplace_back();
       for (size_t i = 0; i < Cell::NumVertices; ++i) {
         for (size_t j = 0; j < Cell::Dim; ++j) {
-          vertices[i][j] = metadata.vertices[i][j];
+          vertices[i][j] = metadata.modelVertices[i][j];
         }
       }
       ghostGroups.push_back(metadata.group);
@@ -321,8 +321,10 @@ void initializeMemoryLayout(seissol::SeisSol& seissolInstance) {
   auto& mm = seissolInstance.memoryManager();
 
   internal::initBoundaryStorage(mm.boundaryStorage(), mm.ltsStorage());
-  internal::initSurfaceStorage(
-      mm.surfaceStorage(), mm.ltsStorage(), seissolInstance.freeSurfaceIntegrator());
+  internal::initSurfaceStorage(mm.surfaceStorage(),
+                               mm.ltsStorage(),
+                               seissolInstance.freeSurfaceIntegrator(),
+                               seissolInstance.parameters().output.absorbingLayer);
 }
 
 } // namespace
