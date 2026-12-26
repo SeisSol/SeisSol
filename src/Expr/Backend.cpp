@@ -30,12 +30,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <queue>
 #include <set>
 #include <string>
@@ -62,12 +64,15 @@ using reader::scripting::DataTable;
 /// lies.
 class StoreArrays final : public GridArrays {
   public:
-  /// `raise`: a failed check throws EvaluationError, rather than ending the run.
+  /// `raise`: how what a check finds is reported (reportFailure()); `points`, where the
+  /// interpreter evaluates a sample of the points of a call: which they are.
   StoreArrays(const Program& program,
               std::vector<std::size_t> storeIds,
               GridStore& store,
-              bool raise = false)
-      : program_(&program), store_(&store), storeIds_(std::move(storeIds)), raise_(raise) {}
+              bool raise = false,
+              const std::vector<std::size_t>* points = nullptr)
+      : program_(&program), store_(&store), storeIds_(std::move(storeIds)), raise_(raise),
+        points_(points) {}
 
   [[nodiscard]] const reader::datafield::ArrayView& array(GridId grid) const override {
     const reader::datafield::ArrayView* view =
@@ -79,29 +84,14 @@ class StoreArrays final : public GridArrays {
   }
 
   void report(GridId grid, CheckKind kind) const override {
-    if (raise_) {
-      throw EvaluationError(checkMessage(kind, pathOf(grid)));
-    }
-    reportCheck(kind, pathOf(grid));
+    reportFailure(checkMessage(kind, pathOf(grid)), raise_);
   }
 
   void failed(std::int32_t check,
               std::size_t point,
               const std::vector<double>& inputs) const override {
-    std::string where;
-    for (std::size_t i = 0; i < inputs.size() && i < program_->inputs().size(); ++i) {
-      where +=
-          (i == 0 ? "" : ", ") + program_->inputs()[i].name + " = " + std::to_string(inputs[i]);
-    }
-    const auto& spec = program_->checks().at(static_cast<std::size_t>(check));
-    const std::string text = "expr: " + spec.message + " -- point " + std::to_string(point) +
-                             " of the call does not meet the check of the program" +
-                             fromText(program_->sourcesOfNode(spec.root)) +
-                             (where.empty() ? std::string() : " (" + where + ")");
-    if (raise_) {
-      throw EvaluationError(text);
-    }
-    logError() << text.c_str();
+    const std::size_t ofCall = points_ == nullptr ? point : points_->at(point);
+    reportFailure(failedCheckMessage(*program_, check, ofCall, inputs), raise_);
   }
 
   private:
@@ -113,6 +103,25 @@ class StoreArrays final : public GridArrays {
   GridStore* store_;
   std::vector<std::size_t> storeIds_; // GridId -> GridStore index
   bool raise_{false};
+  const std::vector<std::size_t>* points_{nullptr};
+};
+
+/// The grids of other arrays, for a perturbed evaluation (Perturbation), which reports nothing: a
+/// value it moves may lie beyond what a check allows where that of the program does not.
+class QuietArrays final : public GridArrays {
+  public:
+  explicit QuietArrays(const GridArrays& arrays) : arrays_(&arrays) {}
+
+  [[nodiscard]] const reader::datafield::ArrayView& array(GridId grid) const override {
+    return arrays_->array(grid);
+  }
+  void report(GridId /*grid*/, CheckKind /*kind*/) const override {}
+  void failed(std::int32_t /*check*/,
+              std::size_t /*point*/,
+              const std::vector<double>& /*inputs*/) const override {}
+
+  private:
+  const GridArrays* arrays_;
 };
 
 // --- table seam -------------------------------------------------------------
@@ -262,8 +271,11 @@ class InterpreterKernel final : public Kernel {
       return;
     }
 #ifdef _OPENMP
-    // one interpreter per thread, whose tiles are its own
+    // one interpreter per thread, whose tiles are its own; what one throws leaves the region
+    // after it, that of the first tile
     threads_.resize(static_cast<std::size_t>(omp_get_max_threads()));
+    std::size_t failed = tiles.size();
+    std::exception_ptr failure;
 #pragma omp parallel
     {
       auto& mine = threads_[static_cast<std::size_t>(omp_get_thread_num())];
@@ -274,8 +286,19 @@ class InterpreterKernel final : public Kernel {
 #pragma omp for schedule(static)
       for (std::size_t t = 0; t < tiles.size(); ++t) {
         one[0] = tiles[t];
-        mine->run(io, numPoints, persistent(), one);
+        try {
+          mine->run(io, numPoints, persistent(), one);
+        } catch (...) {
+#pragma omp critical(seissol_expr_interpreter_failure)
+          if (t < failed) {
+            failed = t;
+            failure = std::current_exception();
+          }
+        }
       }
+    }
+    if (failure != nullptr) {
+      std::rethrow_exception(failure);
     }
 #endif
   }
@@ -381,7 +404,7 @@ std::unique_ptr<Kernel> makeInterpreter(const Program& program,
   // the arrays of the grids, and who receives what the checks find
   auto arrays = ids.empty() && program.checks().empty()
                     ? nullptr
-                    : std::make_unique<StoreArrays>(program, ids, grids);
+                    : std::make_unique<StoreArrays>(program, ids, grids, options.raise);
 
   InterpreterOptions interpreterOptions;
   interpreterOptions.tileSize = options.tileSize;
@@ -1247,6 +1270,10 @@ PoolReference interpret(const Program& program,
     }
     return false;
   };
+  std::optional<QuietArrays> quiet;
+  if (arrays != nullptr) {
+    quiet.emplace(*arrays);
+  }
   std::vector<double> values;
   for (int run = 0; run < Runs || (run < MostRuns && beyond()); ++run) {
     std::vector<std::uint64_t> moved(points, 0);
@@ -1255,7 +1282,8 @@ PoolReference interpret(const Program& program,
     perturbation.perturbation.on = true;
     perturbation.perturbation.seed = splitMix64(static_cast<std::uint64_t>(run) + 1);
     perturbation.perturbation.quotientUlps = arithmetic.quotientUlps;
-    interpretAt<T>(program, lowered, arrays, points, perturbation, makeIo, values);
+    interpretAt<T>(
+        program, lowered, quiet ? &*quiet : nullptr, points, perturbation, makeIo, values);
     for (std::size_t v = 0; v < values.size(); ++v) {
       const double deviation = std::fabs(values[v] - reference.outputs[v]);
       if (!std::isnan(deviation)) {
@@ -1310,8 +1338,8 @@ BackendComparison compareAt(const Program& program,
     return positions;
   };
   const auto ids = internGrids(program, grids);
-  const StoreArrays arrays(program, ids, grids);
-  const GridArrays* sampled = ids.empty() ? nullptr : &arrays;
+  const StoreArrays arrays(program, ids, grids, false, &points);
+  const GridArrays* sampled = ids.empty() && program.checks().empty() ? nullptr : &arrays;
   const PoolReference reference =
       lower(program, LowerOptions{}).dataType() == ComputeType::F32
           ? interpret<float>(program, sampled, pool, makeFloat, backend, arithmetic)
@@ -1520,6 +1548,83 @@ std::string fingerprintOf(const Program& program) {
 }
 
 } // namespace
+
+void reportFailure(const std::string& message, bool raise) {
+  if (raise) {
+    throw EvaluationError(message);
+  }
+  // the first of the threads that find something ends the run, the others wait for that
+  static std::mutex mutex;
+  const std::lock_guard<std::mutex> lock(mutex);
+  logError() << message.c_str();
+}
+
+std::string failedCheckMessage(const Program& program,
+                               std::int32_t check,
+                               std::size_t point,
+                               const std::vector<double>& inputs) {
+  const auto& spec = program.checks().at(static_cast<std::size_t>(check));
+  const auto reads = channelsRead(program, {spec.root});
+  std::string where;
+  for (std::size_t i = 0; i < inputs.size() && i < program.inputs().size(); ++i) {
+    const std::string& name = program.inputs()[i].name;
+    if (reads.count(name) == 0 && name != "x" && name != "y" && name != "z" && name != "t") {
+      continue;
+    }
+    std::array<char, 32> value{};
+    std::snprintf(value.data(), value.size(), "%.9g", inputs[i]);
+    where += (where.empty() ? "" : ", ") + name + " = " + value.data();
+  }
+  return "expr: " + spec.message + " -- point " + std::to_string(point) +
+         " of the call does not meet the check of the program" +
+         fromText(program.sourcesOfNode(spec.root)) +
+         (where.empty() ? std::string() : " (" + where + ")");
+}
+
+void reportFailedPoints(const Program& program,
+                        const Binding& binding,
+                        GridStore& grids,
+                        const DataTable* table,
+                        const KernelArgs* args,
+                        std::size_t first,
+                        std::size_t count,
+                        bool raise) {
+  std::vector<std::size_t> points(count);
+  for (std::size_t k = 0; k < count; ++k) {
+    points[k] = first + k;
+  }
+  std::vector<double> states(program.state().size() * count);
+  if (!states.empty()) {
+    gatherStates(binding,
+                 args != nullptr ? args->states : nullptr,
+                 args != nullptr ? args->stateCount : 0,
+                 first,
+                 count,
+                 states.data());
+  }
+  const LoweredProgram lowered = lower(program, LowerOptions{});
+  const StoreArrays arrays(program, internGrids(program, grids), grids, raise, &points);
+  std::vector<double> results;
+  const auto run = [&](auto tag) {
+    using T = decltype(tag);
+    const auto makeIo = [&](std::vector<double>& values) {
+      return std::make_unique<SampleTileIo<T>>(
+          binding, table, args, points, values, program.outputs().size(), &states, first, count);
+    };
+    interpretAt<T>(program, lowered, &arrays, count, InterpreterOptions{}, makeIo, results);
+  };
+  if (lowered.dataType() == ComputeType::F32) {
+    run(0.0F);
+  } else {
+    run(0.0);
+  }
+  // the interpreter gives the bits of the compiled kernel, or one of the two is wrong
+  reportFailure("expr: the compiled kernel finds that one of the points " + std::to_string(first) +
+                    " to " + std::to_string(first + count - 1) +
+                    " of its call does not meet a check of the program, " +
+                    firstCheckText(program) + " say; the interpreter finds none.",
+                raise);
+}
 
 std::vector<std::size_t> samplePoints(std::size_t first, std::size_t count) {
   return spreadPoints(first, count);

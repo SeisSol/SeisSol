@@ -119,6 +119,24 @@ std::string gridText(const Instruction& inst,
   return converted(addressing.gridLoad(inst.grid, inst.comp, operand), ComputeType::F64, inst.type);
 }
 
+/// The statement that reports the check `store` of a stage where `value` is true.
+std::string checkText(const CheckStore& store,
+                      const StageAddressing& addressing,
+                      const std::string& value) {
+  if (store.kind == CheckKind::User) {
+    if (addressing.failCheck == nullptr) {
+      throw std::invalid_argument(
+          "expr: a check of the program reached a code generator that cannot report a point");
+    }
+    return addressing.failCheck(store.index, value);
+  }
+  if (addressing.storeCheck == nullptr) {
+    throw std::invalid_argument(
+        "expr: a grid lookup reached a code generator that does not sample grids");
+  }
+  return addressing.storeCheck(store.grid, store.kind, value);
+}
+
 /// Whether the condition of `branch` takes it, of the slot `slot` (a lane of it, in the tiled
 /// code): a condition holds where it is not zero, a NaN included.
 std::string takes(const Branch& branch, const std::string& slot) {
@@ -581,11 +599,7 @@ void emitStageBody(std::ostringstream& out,
 
   writeAt(stage.code.size());
   for (const CheckStore& store : stage.checks) {
-    if (addressing.storeCheck == nullptr) {
-      throw std::invalid_argument(
-          "expr: a grid lookup reached a code generator that does not sample grids");
-    }
-    out << indent << addressing.storeCheck(store.grid, store.kind, slotName(store.source)) << ";\n";
+    out << indent << checkText(store, addressing, slotName(store.source)) << ";\n";
   }
 }
 
@@ -749,13 +763,23 @@ void emitStageBodyTiled(std::ostringstream& out,
 
   writeAt(stage.code.size());
   for (const CheckStore& store : stage.checks) {
-    if (addressing.storeCheck == nullptr) {
-      throw std::invalid_argument(
-          "expr: a grid lookup reached a code generator that does not sample grids");
+    const std::string statement = checkText(store, addressing, slot(store.source));
+    if (store.kind == CheckKind::User) {
+      out << "#pragma omp simd reduction(|:" << FailedFlag << ")\n"
+          << current << "for (unsigned long j = 0; j < n; ++j) {\n"
+          << current << "  " << statement << ";\n"
+          << current << "}\n";
+    } else {
+      laneLoop(statement, false);
     }
-    laneLoop(addressing.storeCheck(store.grid, store.kind, slot(store.source)), false);
   }
   out << indent << "}\n";
+}
+
+bool failsPoints(const StageCode& stage) {
+  return std::any_of(stage.checks.begin(), stage.checks.end(), [](const CheckStore& check) {
+    return check.kind == CheckKind::User;
+  });
 }
 
 bool callsLibrary(Fn fn) {

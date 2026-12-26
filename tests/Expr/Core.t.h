@@ -693,28 +693,6 @@ out rho = t4
           std::string::npos);
   }
 
-  TEST_CASE("a program with checks runs in the interpreter, whichever backend is asked for") {
-    const Program program =
-        loadCore("#!sderiv 1\nin x\ncheck le(x, 1), \"x at most 1\"\nout u = 2 * x\n", "");
-    std::vector<double> x = {0.5, 1.0};
-    std::vector<double> u(2, 0.0);
-    reader::scripting::DataTable table(2);
-    table.bindViewConst<double>("x", reader::scripting::Direction::In, x.data());
-    table.bindView<double>("u", reader::scripting::Direction::Out, u.data());
-    auto binding = Binding::bind(program, table);
-    reader::datafield::GridStore store;
-    BackendOptions options;
-    options.quiet = true;
-    options.preferred = BackendKind::RtcCpu;
-    const auto kernel = makeKernel(program, binding, store, options);
-    CHECK(kernel->kind() == BackendKind::Interpreter);
-    kernel->precompute(table);
-    kernel->run(table);
-    // every point meets the check
-    CHECK(u[0] == 1.0);
-    CHECK(u[1] == 2.0);
-  }
-
   TEST_CASE("the full language reads numbers, rcp and lnot as the specification has them") {
     const auto valueOf = [](const std::string& number) {
       const Program program = compileSderivModule("out def u = " + number + "\n");

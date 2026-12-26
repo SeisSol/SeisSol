@@ -356,9 +356,8 @@ void scanValues(const Program& program,
 /// contractions, of which the inputs and the states of a point are all it reads: what a record
 /// holds of a point.
 ///
-/// A point that does not meet a check of the program, or a sample a check of a grid refuses, ends
-/// the run as in every consumer (logError()); with `raise`, it throws EvaluationError instead, for
-/// a caller that goes on, such as the Python module.
+/// A point that does not meet a check of the program, or a sample a check of a grid refuses, is
+/// reported by reportFailure(), with `raise`.
 [[nodiscard]] std::vector<double>
     interpretValues(const Program& program,
                     reader::datafield::GridStore& grids,
@@ -370,11 +369,38 @@ void scanValues(const Program& program,
 
 /// A point that does not meet a check of a program, or a sample that a check of a grid refuses (a
 /// sample beyond a grid that fails there, at a time its window does not hold): what
-/// interpretValues() throws where it is asked to, rather than end the run.
+/// reportFailure() throws where it is asked to, rather than end the run.
 class EvaluationError : public std::runtime_error {
   public:
   using std::runtime_error::runtime_error;
 };
+
+/// Ends the run with `message`, which says what a check found (logError()) -- once, where several
+/// threads find something at a time; with `raise`, throws EvaluationError, for a caller that goes
+/// on, such as the Python module or a test.
+void reportFailure(const std::string& message, bool raise);
+
+/// What the point `point` of a call is reported with that does not meet the check `check` of
+/// `program`: the message of the check and where it stands, and of the inputs of the point
+/// (`inputs`, in the order of Program::inputs()) those the check reads, the coordinates and the
+/// time.
+[[nodiscard]] std::string failedCheckMessage(const Program& program,
+                                             std::int32_t check,
+                                             std::size_t point,
+                                             const std::vector<double>& inputs);
+
+/// Reports which of the `count` points from `first` of a call (of `table`, or of `args`, with
+/// `table` null) does not meet a check of `program`, where a compiled kernel found that one does
+/// and wrote none of them: the interpreter evaluates them again, and names the point
+/// (failedCheckMessage()).
+void reportFailedPoints(const Program& program,
+                        const Binding& binding,
+                        reader::datafield::GridStore& grids,
+                        const reader::scripting::DataTable* table,
+                        const KernelArgs* args,
+                        std::size_t first,
+                        std::size_t count,
+                        bool raise);
 
 /// The pool of a call on a device, whose values are copied one by one: its 1024 points of the
 /// smallest hash of their identity, and their identities; the groups and the extreme values are
@@ -496,6 +522,10 @@ struct BackendOptions {
   /// A device kernel does so as well where the run asks for it (ScriptSettings::strict); the
   /// interpreter and the compiled CPU kernels always do.
   bool strict{false};
+
+  /// What a call does where a point does not meet a check of the program, or a check of a grid
+  /// refuses a sample: it ends the run, or throws EvaluationError (reportFailure()).
+  bool raise{false};
 };
 
 // Chooses a backend, compiles if needed, and returns the prepared kernel.

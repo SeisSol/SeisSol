@@ -13,7 +13,6 @@
 #include "Expr/Types.h"
 #include "Reader/Datafield/Grid.h"
 #include "Reader/Datafield/Interpolation.h"
-#include "utils/logger.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -564,6 +563,9 @@ std::vector<GridUse> gridUses(const Program& program) {
   for (const auto& state : program.state()) {
     stack.push_back(state.root);
   }
+  for (const auto& check : program.checks()) {
+    stack.push_back(check.root);
+  }
   std::vector<NodeId> kids;
   while (!stack.empty()) {
     const NodeId id = stack.back();
@@ -626,10 +628,6 @@ std::string checkMessage(CheckKind kind, const std::string& path) {
            "(residentslices in &datafield); otherwise, SeisSol did not move the window in time.";
   }
   return "expr: a check of the grid " + path + " failed";
-}
-
-void reportCheck(CheckKind kind, const std::string& path) {
-  logError() << checkMessage(kind, path).c_str();
 }
 
 } // namespace seissol::expr

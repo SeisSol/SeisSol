@@ -117,11 +117,13 @@ std::string cpuGridLoad(GridId grid, std::int32_t component, const std::string& 
          std::to_string(component) + ")";
 }
 std::string cpuStoreCheck(GridId grid, CheckKind kind, const std::string& value) {
-  if (kind == CheckKind::User) {
-    throw std::invalid_argument("expr: a check of the program reached the compiled CPU kernel");
-  }
   return "if (" + value + ") { grids[" + std::to_string(grid) + "]." +
          (kind == CheckKind::Window ? "stale" : "outside") + " = 1; }";
+}
+// whether a point of the tile fails a check, not which: the loop over the points stays one the
+// compiler vectorizes, and the interpreter finds the point (reportFailedPoints())
+std::string cpuFailCheck(std::int32_t /*check*/, const std::string& value) {
+  return std::string(codegen::FailedFlag) + " |= (int)(" + value + ")";
 }
 
 /// The element types of the arrays of the grids, by GridId: baked into the source, hence part of
@@ -198,8 +200,10 @@ void emitStage(std::ostringstream& out,
       << "                                 const void* const* matrices,\n"
       << "                                 const SeissolExprBlock* blocks,\n"
       << "                                 const unsigned long* pointIndex,\n"
-      << "                                 SeissolExprGrid* grids) {\n"
-      << "  (void)matrices; (void)blocks; (void)pointIndex; (void)stateTile; (void)grids;\n";
+      << "                                 SeissolExprGrid* grids,\n"
+      << "                                 int* pointFailed) {\n"
+      << "  (void)matrices; (void)blocks; (void)pointIndex; (void)stateTile; (void)grids;\n"
+      << "  (void)pointFailed;\n";
   if (stage.code.empty() && stage.outputs.empty() && stage.persistent.empty() &&
       stage.checks.empty()) {
     out << "  (void)inputTile; (void)outputTile; (void)persistent;\n"
@@ -221,6 +225,15 @@ void emitStage(std::ostringstream& out,
   addressing.gridParam = cpuGridParam;
   addressing.gridLoad = cpuGridLoad;
   addressing.storeCheck = cpuStoreCheck;
+  addressing.failCheck = cpuFailCheck;
+
+  // whether a point of the tile does not meet a check of the program
+  const bool fails = codegen::failsPoints(stage);
+  if (fails) {
+    out << "  int " << codegen::FailedFlag << " = 0;\n";
+  }
+  const std::string end =
+      fails ? "  *pointFailed = " + std::string(codegen::FailedFlag) + ";\n}\n\n" : "}\n\n";
 
   if (tiledStage(stage, operands, shape)) {
     // four cache lines of a transient per block: 64 lanes in binary32, 32 where one is in binary64
@@ -230,13 +243,13 @@ void emitStage(std::ostringstream& out,
     const std::size_t block = narrow ? 64 : 32;
     codegen::emitStageBodyTiled(
         out, stage, operands, dataType, codegen::MathStyle::Namespaced, addressing, block, "  ");
-    out << "}\n\n";
+    out << end;
     return;
   }
   out << "  for (unsigned long l = 0; l < count; ++l) {\n";
   codegen::emitStageBody(
       out, stage, operands, dataType, codegen::MathStyle::Namespaced, addressing, "    ");
-  out << "  }\n}\n\n";
+  out << "  }\n" << end;
 }
 
 // --- compilation ------------------------------------------------------------
@@ -651,20 +664,24 @@ using StageFn = void (*)(const T*,
                          const void* const*,
                          const BlockDescriptor*,
                          const unsigned long*,
-                         codegen::GridDescriptor*);
+                         codegen::GridDescriptor*,
+                         int*);
 
 template <typename T>
 class RtcCpuKernel final : public Kernel {
   public:
-  RtcCpuKernel(Binding& binding,
+  RtcCpuKernel(const Program& program,
+               Binding& binding,
                LoweredProgram lowered,
                const Artifact& artifact,
                std::size_t tileSize,
+               reader::datafield::GridStore& store,
                std::vector<const reader::datafield::Grid*> grids,
-               std::vector<std::string> gridPaths)
-      : binding_(&binding), lowered_(std::move(lowered)), grids_(std::move(grids)),
-        gridPaths_(std::move(gridPaths)), descriptors_(grids_.size()),
-        precompute_(reinterpret_cast<StageFn<T>>(artifact.precompute)),
+               std::vector<std::string> gridPaths,
+               bool raise)
+      : program_(program), binding_(&binding), lowered_(std::move(lowered)), store_(&store),
+        grids_(std::move(grids)), gridPaths_(std::move(gridPaths)), raise_(raise),
+        descriptors_(grids_.size()), precompute_(reinterpret_cast<StageFn<T>>(artifact.precompute)),
         run_(reinterpret_cast<StageFn<T>>(artifact.run)), tileSize_(tileSize),
         inputTile_(static_cast<std::size_t>(std::max<std::size_t>(1, binding.inputs().size())) *
                    tileSize),
@@ -805,13 +822,15 @@ class RtcCpuKernel final : public Kernel {
     }
 
     // a tile after the other; with `threads`, spread over the threads where the call is not made
-    // by one of them, each with tiles and descriptors of its own (whose flags are gathered after)
+    // by one of them, each with tiles and descriptors of its own (whose flags are gathered after);
+    // one with a point that does not meet a check of the program writes nothing, and returns false
     const auto tile = [&](std::size_t first,
                           T* input,
                           T* output,
                           T* state,
                           codegen::GridDescriptor* descriptors) {
       const std::size_t count = std::min(tileSize_, end - first);
+      int failed = 0;
       io.gather(first, count, input);
       if (stateful) {
         io.gatherState(first, count, state);
@@ -826,16 +845,29 @@ class RtcCpuKernel final : public Kernel {
          matrixBases_.data(),
          blockDescriptors_.data(),
          permutation.empty() ? nullptr : permutation.data() + first,
-         descriptors);
+         descriptors,
+         &failed);
+      if (failed != 0) {
+        return false;
+      }
       io.scatter(first, count, output);
       if (stateful) {
         io.scatterState(first, count, state);
       }
+      return true;
     };
+    // the first tile with such a point
+    std::size_t failedTile = end;
     const std::size_t tiles = end > begin ? (end - begin + tileSize_ - 1) / tileSize_ : 0;
     if (!threads || !spreadOverThreads(tiles)) {
-      for (std::size_t first = begin; first < end; first += tileSize_) {
-        tile(first, inputTile_.data(), outputTile_.data(), stateTile_.data(), descriptors_.data());
+      for (std::size_t first = begin; first < end && failedTile == end; first += tileSize_) {
+        if (!tile(first,
+                  inputTile_.data(),
+                  outputTile_.data(),
+                  stateTile_.data(),
+                  descriptors_.data())) {
+          failedTile = first;
+        }
       }
     } else {
       std::vector<codegen::GridDescriptor> flagged = descriptors_;
@@ -845,37 +877,57 @@ class RtcCpuKernel final : public Kernel {
         std::vector<T> output(outputTile_.size());
         std::vector<T> state(stateTile_.size());
         std::vector<codegen::GridDescriptor> descriptors = descriptors_;
+        std::size_t failed = end;
 #pragma omp for schedule(static)
         for (std::size_t t = 0; t < tiles; ++t) {
-          tile(
-              begin + t * tileSize_, input.data(), output.data(), state.data(), descriptors.data());
+          const std::size_t first = begin + t * tileSize_;
+          if (!tile(first, input.data(), output.data(), state.data(), descriptors.data())) {
+            failed = std::min(failed, first);
+          }
         }
 #pragma omp critical(seissol_expr_rtccpu_flags)
-        for (std::size_t g = 0; g < descriptors.size(); ++g) {
-          flagged[g].outside |= descriptors[g].outside;
-          flagged[g].stale |= descriptors[g].stale;
+        {
+          failedTile = std::min(failedTile, failed);
+          for (std::size_t g = 0; g < descriptors.size(); ++g) {
+            flagged[g].outside |= descriptors[g].outside;
+            flagged[g].stale |= descriptors[g].stale;
+          }
         }
       }
       descriptors_ = std::move(flagged);
     }
+    if (failedTile < end) {
+      reportFailedPoints(program_,
+                         *binding_,
+                         *store_,
+                         io.table,
+                         args,
+                         failedTile,
+                         std::min(tileSize_, end - failedTile),
+                         raise_);
+    }
     for (std::size_t g = 0; g < grids_.size(); ++g) {
       if (descriptors_[g].stale != 0) {
-        reportCheck(CheckKind::Window, gridPaths_[g]);
+        reportFailure(checkMessage(CheckKind::Window, gridPaths_[g]), raise_);
       }
       if (descriptors_[g].outside != 0) {
-        reportCheck(CheckKind::Outside, gridPaths_[g]);
+        reportFailure(checkMessage(CheckKind::Outside, gridPaths_[g]), raise_);
       }
     }
   }
 
   T* persistent();
 
+  /// for the interpreter, which names a point that does not meet a check
+  Program program_;
   Binding* binding_;
   LoweredProgram lowered_;
-  /// the grids it samples (by GridId; null for one it does not), their paths for the messages, and
-  /// their descriptors, filled before every call
+  /// the store of the grids; those it samples (by GridId; null for one it does not), their paths
+  /// for the messages, and their descriptors, filled before every call
+  reader::datafield::GridStore* store_;
   std::vector<const reader::datafield::Grid*> grids_;
   std::vector<std::string> gridPaths_;
+  bool raise_;
   std::vector<codegen::GridDescriptor> descriptors_;
   StageFn<T> precompute_{nullptr};
   StageFn<T> run_{nullptr};
@@ -1060,12 +1112,6 @@ std::unique_ptr<Kernel> makeRtcCpuKernel(const Program& program,
                                          const BackendOptions& options,
                                          reader::datafield::GridStore* grids,
                                          const std::vector<std::size_t>& gridIds) {
-  // the checks of a program report the point that fails them with its inputs, which the
-  // interpreter has at hand
-  if (!program.checks().empty()) {
-    logInfo() << "expr: a program with checks runs in the interpreter.";
-    return nullptr;
-  }
   // the grids it samples, and the types of their elements, which the source bakes in
   std::vector<const reader::datafield::Grid*> sampled(program.grids().size(), nullptr);
   std::vector<std::string> paths(program.grids().size());
@@ -1140,12 +1186,19 @@ std::unique_ptr<Kernel> makeRtcCpuKernel(const Program& program,
   }
 
   // in the type the data moves in
-  if (lowered.dataType() == ComputeType::F32) {
-    return std::make_unique<RtcCpuKernel<float>>(
-        binding, std::move(lowered), artifact, tileSize, std::move(sampled), std::move(paths));
-  }
-  return std::make_unique<RtcCpuKernel<double>>(
-      binding, std::move(lowered), artifact, tileSize, std::move(sampled), std::move(paths));
+  auto& store = grids != nullptr ? *grids : reader::datafield::sharedGridStore();
+  const auto kernelOf = [&](auto tag) -> std::unique_ptr<Kernel> {
+    return std::make_unique<RtcCpuKernel<decltype(tag)>>(program,
+                                                         binding,
+                                                         std::move(lowered),
+                                                         artifact,
+                                                         tileSize,
+                                                         store,
+                                                         std::move(sampled),
+                                                         std::move(paths),
+                                                         options.raise);
+  };
+  return lowered.dataType() == ComputeType::F32 ? kernelOf(0.0F) : kernelOf(0.0);
 }
 
 } // namespace seissol::expr

@@ -105,10 +105,6 @@ struct ExpandedProgram {
 /// What a check of `kind` found for the lookups of the grid at `path`, as every backend says it.
 [[nodiscard]] std::string checkMessage(CheckKind kind, const std::string& path);
 
-/// Raises what a check of `kind` found for the lookups of the grid at `path` (logError(), with
-/// checkMessage()), which every backend reports alike.
-void reportCheck(CheckKind kind, const std::string& path);
-
 } // namespace seissol::expr
 
 #endif // SEISSOL_SRC_EXPR_EXPAND_H_

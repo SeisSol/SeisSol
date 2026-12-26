@@ -929,10 +929,10 @@ class DeviceGridMirror final : public df::GridStore::Mirror {
       return;
     }
     if (found[1] != 0) {
-      reportCheck(CheckKind::Window, path_);
+      reportFailure(checkMessage(CheckKind::Window, path_), false);
     }
     if (found[0] != 0) {
-      reportCheck(CheckKind::Outside, path_);
+      reportFailure(checkMessage(CheckKind::Outside, path_), false);
     }
   }
 

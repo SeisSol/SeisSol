@@ -49,6 +49,11 @@
 // (codegen::GridDescriptor), which the kernel fills from the grid before every
 // call -- where its window currently lies -- and computes the sample with the
 // interpreter's operations, so the bits are the same.
+//
+// CHECKS. A stage only says whether a point of its tile does not meet a check of the program: one
+// flag, reduced over the points, leaves the loop one that the compiler vectorizes. Nothing of such
+// a tile is written, neither an output nor a state, and the interpreter evaluates it again to name
+// the point, its inputs and the check (reportFailedPoints()), so both say the same.
 
 #include "Expr/Backend.h"
 #include "Expr/Binding.h"

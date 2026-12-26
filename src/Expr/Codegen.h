@@ -102,7 +102,20 @@ struct StageAddressing {
   std::string (*gridParam)(GridId grid, GridField field, std::int32_t axis){nullptr};
   std::string (*gridLoad)(GridId grid, std::int32_t component, const std::string& offset){nullptr};
   std::string (*storeCheck)(GridId grid, CheckKind kind, const std::string& value){nullptr};
+  /// The statement that notes in FailedFlag that a point does not meet the check `check` of the
+  /// program (CheckKind::User), where `value` is true. In the shape of a tile, the loop over the
+  /// lanes reduces FailedFlag with `|`, so the statement has to be such a one. Null for a target
+  /// that cannot say which point fails; a check of the program then throws.
+  std::string (*failCheck)(std::int32_t check, const std::string& value){nullptr};
 };
+
+/// The variable of type int in which a stage notes that a point does not meet a check of the
+/// program (StageAddressing::failCheck). The caller of emitStageBody() declares it, zero, where a
+/// check of the stage is one (failsPoints()), and does with it what its target can.
+inline constexpr const char* FailedFlag = "failed";
+
+/// Whether a check of `stage` is one of the program (CheckKind::User).
+[[nodiscard]] bool failsPoints(const StageCode& stage);
 
 /// The descriptor of the array of a grid, through which a compiled kernel reads it: the byte image
 /// of `SeissolExprGrid` in the source of the kernel (emitGridDescriptor()). The CPU kernel reads

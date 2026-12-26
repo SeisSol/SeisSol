@@ -152,9 +152,10 @@ struct StageCode {
   // Precompute: hoisted values. Run: state writeback, none for a state whose next value is its
   // value.
   std::vector<Store> persistent;
-  // Run only: the checks of the written-out lookups (GridCheck), each of a grid and a kind, read
-  // from a transient of type Bool that is true where the check finds what its kind says; after the
-  // code.
+  // Run only: the checks of the written-out lookups (GridCheck), each of a grid and a kind, and
+  // those of the program (Program::checks()), each read from a transient of type Bool that is true
+  // where the check finds what its kind says, or where the point does not meet that of the
+  // program; after the code.
   std::vector<CheckStore> checks;
   // By `begin`; of two that start at one instruction, the one that holds the other first.
   std::vector<Branch> branches;
