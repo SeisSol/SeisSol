@@ -146,6 +146,7 @@ oldest, ``[n - 1]``, is the value of the whole series, ``n - 1`` calls late:
 .. code-block:: Fortran
 
    &Output
+   EpochInterval = 0.1
    surfacescript = 'sderiv:zerophase.sderiv'
    surfacescriptinterval = 0.1
    /
@@ -166,8 +167,9 @@ window as if the series ended now.
   for it.
 - Every synchronization point is a call as well, i.e. wherever any output, the energies or a
   checkpoint is due. With ``EnergyOutputInterval = 0.05``, the window above covers only half of its
-  21 s. The calls are exactly the interval apart if something is due at each of its multiples and
-  never in between, as with ``EnergyOutputInterval = 0.1`` here.
+  21 s. The calls are exactly the interval apart if there is a synchronization point at each of its
+  multiples and none in between. ``EpochInterval = 0.1`` gives those, and writes nothing (see
+  :ref:`run-summary`); the intervals of all outputs then have to be multiples of 0.1, too.
 - Every point keeps the window, ``n`` values of each signal and ``n`` time steps. The script above
   has 1,026 states of 8 bytes with those of the peaks (see ``sderiv check``), so a million output
   points take 8 GB. For its 11,840 operations SeisSol warns of an unusual size; the compiler took
