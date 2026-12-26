@@ -58,6 +58,7 @@ constexpr auto HostShim = R"(
 #define SEISSOL_EXPR_DSUB(x, y) ((x) - (y))
 #define SEISSOL_EXPR_DMUL(x, y) ((x) * (y))
 #define SEISSOL_EXPR_DDIV(x, y) ((x) / (y))
+#define SEISSOL_EXPR_CLAIM(address, value) (*(address) == 0u ? (*(address) = (value), true) : false)
 #include <cmath>
 using namespace std;
 )";
@@ -1839,6 +1840,119 @@ TEST_SUITE("ExprRtcGpu") {
       INFO(log);
       INFO(source);
       CHECK(accepted);
+    }
+  }
+
+  TEST_CASE("the first point that does not meet a check leaves a record on the device") {
+    // the inputs per point, by value and per cell (in binary32); a check of an input, and one of
+    // the next value of a state
+    for (const auto computeType : {ComputeType::F64, ComputeType::F32}) {
+      Program program = compileSderivModule("in x, t, j\n"
+                                            "state sum = 0.0\n"
+                                            "def now = sum + x * t\nnext sum = now\n"
+                                            "check j < 3, \"below three\"\n"
+                                            "check now >= 0, \"not negative\"\n"
+                                            "out def u = 2.0 * x\n");
+      program.setComputeType(computeType);
+      constexpr std::size_t PointsPerCell = 2;
+      constexpr std::size_t NumPoints = 3 * PointsPerCell;
+      const std::vector<double> x = {1.0, 2.0, 3.0, -4.0, 5.0, -6.0};
+      const std::vector<float> j = {1.0F, 2.0F, 5.0F};
+      std::vector<double> u(NumPoints, 0.0);
+      std::vector<double> wide(NumPoints, 0.0);
+      std::vector<float> narrow(NumPoints, 0.0F);
+      DataTable table(NumPoints);
+      table.bindViewConst<double>("x", Direction::In, x.data());
+      table.bindConstant<double>("t", 0.5);
+      table.bindCellView<float>("j", j.data(), PointsPerCell);
+      table.bindView<double>("u", Direction::Out, u.data());
+      if (computeType == ComputeType::F32) {
+        table.bindState<float>("sum", narrow.data(), PointsPerCell, PointsPerCell, 1);
+      } else {
+        table.bindState<double>("sum", wide.data(), PointsPerCell, PointsPerCell, 1);
+      }
+      const Binding binding = Binding::bind(program, table);
+      const LoweredProgram lowered = lower(program);
+      REQUIRE(gpuRejection(program, lowered, binding, nullptr) == GpuRejection::None);
+      // a layout that knows of no checks has no place for what they find
+      CHECK_THROWS_AS(
+          static_cast<void>(emitGpuSource(program, lowered, gpuLayoutOf(binding), GpuTarget::Cuda)),
+          std::invalid_argument);
+
+      for (const bool indirect : {false, true}) {
+        CAPTURE(indirect);
+        CAPTURE(static_cast<int>(computeType));
+        GpuLayout layout = gpuLayoutOf(binding);
+        layout.failure = true;
+        layout.indirect = indirect;
+        CHECK(layout.fingerprint() != gpuLayoutOf(binding).fingerprint());
+
+        // every dialect
+        const std::string cuda = emitGpuSource(program, lowered, layout, GpuTarget::Cuda);
+        CHECK(cuda.find("(atomicCAS(address, 0u, value) == 0u)") != std::string::npos);
+        bool ran = false;
+        std::string log;
+        CHECK_MESSAGE(nvrtcAccepts(cuda, ran, log), log);
+        CHECK_MESSAGE(
+            hiprtcAccepts(
+                emitGpuSource(program, lowered, layout, GpuTarget::Hip), "gfx90a", ran, log),
+            log);
+        const std::string opencl = emitGpuSource(program, lowered, layout, GpuTarget::OpenCl);
+        CHECK(opencl.find("(atomic_cmpxchg(address, 0u, value) == 0u)") != std::string::npos);
+        CHECK_MESSAGE(openclAccepts(opencl, ran, log), log);
+
+        void* handle =
+            compileForHost(std::string(HostShim) + cuda +
+                           emitGpuHostTrampoline(layout, codegen::typeName(lowered.dataType())));
+        if (handle == nullptr) {
+          WARN_MESSAGE(false, "no usable C++ compiler; the device code generator was not executed");
+          return;
+        }
+        auto* invoke = reinterpret_cast<void (*)(void**)>(dlsym(handle, "seissol_expr_invoke"));
+        REQUIRE(invoke != nullptr);
+
+        std::vector<unsigned char> record(gpuFailureBytes(layout), 0);
+        CHECK(!gpuFailureOf(record).has_value());
+        const auto call = [&](std::size_t first, std::size_t count) {
+          std::fill(wide.begin(), wide.end(), 0.0);
+          std::fill(narrow.begin(), narrow.end(), 0.0F);
+          std::fill(u.begin(), u.end(), 0.0);
+          KernelArgs args{};
+          args.first = first;
+          args.count = count;
+          GpuArguments packed(binding, args, nullptr, nullptr, {}, record.data());
+          CHECK(packed.staticImage().size() == gpuArgumentBytes(layout));
+          if (indirect) {
+            const auto image = packed.staticImage();
+            GpuArguments through(GpuArguments::Indirect{}, image.data(), packed.dynamicImage());
+            invoke(through.data());
+          } else {
+            invoke(packed.data());
+          }
+          return gpuFailureOf(record);
+        };
+        // points that meet both
+        CHECK(!call(0, 3).has_value());
+        CHECK(u[2] == 6.0);
+        // point 3 does not meet the second, 4 not the first, 5 neither
+        auto found = call(0, NumPoints);
+        REQUIRE(found.has_value());
+        CHECK(found->check == 1);
+        CHECK(found->point == 3);
+        CHECK(found->inputs == std::vector<double>{-4.0, 0.5, 2.0});
+        CHECK(u[5] == -12.0);
+        // it stays until the host has read it
+        found = call(4, 2);
+        REQUIRE(found.has_value());
+        CHECK(found->point == 3);
+        std::fill(record.begin(), record.end(), static_cast<unsigned char>(0));
+        found = call(5, 1);
+        REQUIRE(found.has_value());
+        // of the checks a point does not meet, the first
+        CHECK(found->check == 0);
+        CHECK(found->point == 5);
+        CHECK(found->inputs == std::vector<double>{-6.0, 0.5, 5.0});
+      }
     }
   }
 

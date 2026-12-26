@@ -10,6 +10,7 @@
 #include "Simulator.h"
 
 #include "Common/Json.h"
+#include "Expr/Backend.h"
 #include "Initializer/Clustering/VertexWeights/MeasuredWeights.h"
 #include "Kernels/Common.h"
 #include "Memory/Tree/Layer.h"
@@ -284,6 +285,8 @@ void Simulator::simulate(SeisSol& seissolInstance) {
     computeStopwatch.start();
     seissolInstance.timeManager().advanceInTime(upcomingTime);
     const double compute = computeStopwatch.pause();
+    // what the checks of the scripts found on the device in the epoch, before any of it is written
+    expr::reportDeviceFailures();
 
     const auto rateDone = upcomingTime / finalTime_;
     const auto percentageDone = rateDone * 100;

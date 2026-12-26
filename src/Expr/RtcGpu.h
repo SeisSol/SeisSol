@@ -33,6 +33,14 @@
 // pulls in no vendor headers, so it builds and is testable everywhere -- and
 // the emitted source can be compiled and RUN on the host, which is how its
 // arithmetic is checked against the interpreter without a device.
+//
+// CHECKS. A kernel cannot end the run where a point does not meet a check of the
+// program, so it leaves a record of it in device memory (GpuLayout::failure): which
+// check it is, the point and its inputs. The first such point of all threads claims
+// the record, with one atomic operation, and the others leave it; a point that meets
+// the checks pays a comparison for each. The host asks for the record when the work
+// on the device is done (Kernel::reportFailures(), reportDeviceFailures()), and the
+// message is the one of the interpreter.
 
 #include "Expr/Backend.h"
 #include "Expr/Binding.h"
@@ -44,6 +52,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -118,9 +127,6 @@ enum class GpuRejection : std::uint8_t {
   StatefulProgram,
   /// At least one base pointer is not device-accessible.
   HostPointer,
-  /// Checks its points (Program::checks()), whose failure the interpreter reports with the point
-  /// and its inputs.
-  Check,
   /// A column's stride or offset is not a whole number of its own elements.
   ///
   /// The device kernel loads through a typed pointer, which is undefined on a
@@ -177,6 +183,10 @@ struct GpuLayout {
   /// the program. Empty for a program that samples none; gpuLayoutOf() leaves it so, since a
   /// binding does not know the grids -- whoever resolves them in the store fills it in.
   std::vector<reader::datafield::ElementType> grids;
+  /// Whether the program checks its points (Program::checks()): the kernel then takes the address
+  /// of a record of gpuFailureBytes() on the device, which the first point that does not meet a
+  /// check fills in. gpuLayoutOf() leaves it false, since a binding does not know the checks.
+  bool failure{false};
   /// Whether the kernel takes its arguments through device memory: a pointer at the image of the
   /// fields that stay from call to call (GpuArguments::staticImage()), and those that change by
   /// value (SeissolExprDynamic: the values of the uniform inputs, first and count). For an image
@@ -199,6 +209,24 @@ struct GpuLayout {
 
 /// The bytes of the argument image of a kernel of `layout` (SeissolExprArgs): 8 per field.
 [[nodiscard]] std::size_t gpuArgumentBytes(const GpuLayout& layout);
+
+/// The bytes of the record of a kernel of `layout` with checks (SeissolExprFailure), which has to
+/// be zero when a kernel first runs: the check, counted from 1, in 4 bytes and 4 of padding, the
+/// point in 8, and a binary64 per input.
+[[nodiscard]] std::size_t gpuFailureBytes(const GpuLayout& layout);
+
+/// What such a record holds of a point that does not meet a check: the check (the index in
+/// Program::checks()), the point, and its inputs in the order of Program::inputs(), as the kernel
+/// reads them once it has written the point -- an input in the memory of an output is the value
+/// written.
+struct GpuFailure {
+  std::int32_t check{0};
+  std::size_t point{0};
+  std::vector<double> inputs;
+};
+
+/// The point in the record `record` of gpuFailureBytes(); none where every point met the checks.
+[[nodiscard]] std::optional<GpuFailure> gpuFailureOf(const std::vector<unsigned char>& record);
 
 /// The largest argument image a kernel of `target` takes by value; a larger one goes through
 /// device memory (GpuLayout::indirect). 4096 bytes for CUDA and HIP, as every version of either
@@ -224,12 +252,14 @@ class GpuArguments {
   /// `persistent` holds the hoisted values and `ownState` the states the table does not keep,
   /// slot-major over the point set; either may be null when there is nothing in it. `grids` are
   /// the descriptors of the grids of the program (codegen::GridDescriptor, by GridId; one per entry
-  /// of GpuLayout::grids), where the kernel runs.
+  /// of GpuLayout::grids), and `failure` the record of a kernel with checks (GpuLayout::failure),
+  /// null for one without, where the kernel runs.
   GpuArguments(const Binding& binding,
                const KernelArgs& args,
                void* persistent,
                void* ownState = nullptr,
-               const std::vector<void*>& grids = {});
+               const std::vector<void*>& grids = {},
+               void* failure = nullptr);
 
   /// The cuLaunchKernel view: one entry, pointing at the argument struct.
   [[nodiscard]] void** data() { return pointers_.data(); }
@@ -282,7 +312,8 @@ class GpuArguments {
 };
 
 /// The kernel source. Emits `seissol_expr_run`, and `seissol_expr_precompute`
-/// only when the lowering has a precompute stage.
+/// only when the lowering has a precompute stage. Throws std::invalid_argument for a program
+/// with checks whose layout has no record for them (GpuLayout::failure).
 [[nodiscard]] std::string emitGpuSource(const Program& program,
                                         const LoweredProgram& lowered,
                                         const GpuLayout& layout,

@@ -165,6 +165,11 @@ class Kernel {
   // measurable.
   virtual void run(const KernelArgs& args) = 0;
 
+  /// Reports a point that does not meet a check of the program (reportFailure()), which a call on
+  /// a device could not: one of the calls since the last time that are done, so the caller waits
+  /// for them first. Nothing on the host, where the call itself reports it.
+  virtual void reportFailures() {}
+
   [[nodiscard]] virtual BackendKind kind() const = 0;
 };
 
@@ -389,6 +394,13 @@ void reportFailure(const std::string& message, bool raise);
                                              std::size_t point,
                                              const std::vector<double>& inputs);
 
+/// Reports what the kernels on the device found since the last time, and the copies of the grids
+/// they sample: a point that does not meet a check of a program (Kernel::reportFailures()), or a
+/// sample that a check of a grid refuses. The simulation asks once the work of an epoch on the
+/// device is done, before anything of it is written: neither an output nor a checkpoint then holds
+/// values of a run that has failed. Nothing in a build without a device.
+void reportDeviceFailures();
+
 /// Reports which of the `count` points from `first` of a call (of `table`, or of `args`, with
 /// `table` null) does not meet a check of `program`, where a compiled kernel found that one does
 /// and wrote none of them: the interpreter evaluates them again, and names the point
@@ -524,7 +536,9 @@ struct BackendOptions {
   bool strict{false};
 
   /// What a call does where a point does not meet a check of the program, or a check of a grid
-  /// refuses a sample: it ends the run, or throws EvaluationError (reportFailure()).
+  /// refuses a sample: it ends the run, or throws EvaluationError (reportFailure()). A device
+  /// kernel does so when it is asked (Kernel::reportFailures(), reportDeviceFailures()), or in a
+  /// call without a stream; what a grid refuses there always ends the run.
   bool raise{false};
 };
 

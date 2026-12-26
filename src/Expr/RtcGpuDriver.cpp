@@ -24,6 +24,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -775,6 +776,41 @@ bool (*accessibilityCheck(GpuTarget target))(const void*) {
   return nullptr;
 }
 
+// --- what a device found -----------------------------------------------------
+
+/// The kernels and the copies of grids on the device that may find something a run has to end with,
+/// each with what reports it, in the order they were made (reportDeviceFailures()).
+class DeviceReports {
+  public:
+  /// Never destroyed: the store of the grids may live until the process ends, and its copies with
+  /// it, which take themselves out.
+  static DeviceReports& instance() {
+    static auto* const reports = new DeviceReports;
+    return *reports;
+  }
+
+  void add(const void* who, std::function<void()> report) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    reports_.emplace_back(who, std::move(report));
+  }
+
+  void remove(const void* who) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    std::erase_if(reports_, [&](const auto& entry) { return entry.first == who; });
+  }
+
+  void report() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    for (const auto& [who, report] : reports_) {
+      report();
+    }
+  }
+
+  private:
+  std::mutex mutex_;
+  std::vector<std::pair<const void*, std::function<void()>>> reports_;
+};
+
 // --- grids on the device -----------------------------------------------------
 
 /// The copy of a grid on the device that the kernels sample (a GridStore::Mirror, refreshed where
@@ -793,11 +829,14 @@ class DeviceGridMirror final : public df::GridStore::Mirror {
       : target_(target), queue_(queue), path_(desc.label()), fails_(desc.failsAnywhere()),
         timeDependent_(desc.timeDependent()) {
     addQueue(queue);
+    if (fails_ || timeDependent_) {
+      DeviceReports::instance().add(this, [this] { report(); });
+    }
   }
 
   // Frees nothing: the store that owns it may live until the process ends, past the runtime of the
   // device. finish() frees the memory, at the end of the run.
-  ~DeviceGridMirror() override = default;
+  ~DeviceGridMirror() override { DeviceReports::instance().remove(this); }
 
   DeviceGridMirror(const DeviceGridMirror&) = delete;
   DeviceGridMirror& operator=(const DeviceGridMirror&) = delete;
@@ -1031,13 +1070,13 @@ class RtcGpuKernel final : public Kernel {
                DeviceFunction function,
                GpuTarget target,
                std::size_t elementWidth,
-               void* queue,
                std::vector<void*> grids,
                df::GridStore& store,
-               bool indirect)
+               GpuLayout layout,
+               const BackendOptions& options)
       : program_(program), binding_(&binding), lowered_(std::move(lowered)), function_(function),
-        target_(target), queue_(queue), grids_(std::move(grids)), store_(&store),
-        indirect_(indirect) {
+        target_(target), queue_(options.deviceQueue), grids_(std::move(grids)), store_(&store),
+        layout_(std::move(layout)), raise_(options.raise) {
     // The hoisted values, and the states the table does not keep; both zeroed by allocFor, which
     // is all a zero-initialised state needs (gpuRejection refuses the others).
     const auto stateSlots = static_cast<std::size_t>(lowered_.stateSlotCount());
@@ -1050,11 +1089,19 @@ class RtcGpuKernel final : public Kernel {
     if (ownsState) {
       ownState_ = allocate(stateSlots * binding.numPoints() * elementWidth, "states");
     }
+    if (layout_.failure) {
+      failure_ = allocate(gpuFailureBytes(layout_), "record of a check");
+      DeviceReports::instance().add(this, [this] { reportFailures(); });
+    }
   }
 
   ~RtcGpuKernel() override {
+    if (failure_ != nullptr) {
+      DeviceReports::instance().remove(this);
+    }
     freeFor(target_, persistent_, queue_);
     freeFor(target_, ownState_, queue_);
+    freeFor(target_, failure_, queue_);
     for (const auto& [image, device] : images_) {
       freeFor(target_, device, queue_);
     }
@@ -1104,9 +1151,43 @@ class RtcGpuKernel final : public Kernel {
     if (!launch(function_.function, args)) {
       logError() << "expr: launching the compiled device kernel failed.";
     }
+    if (args.stream == nullptr && failure_ != nullptr) {
+      // no stream that somebody waits for, and then asks what the call found
+      synchronize(args);
+      reportFailures();
+    }
     if (!checked_) {
       checked_ = true;
       check(args);
+    }
+  }
+
+  void reportFailures() override {
+    if (failure_ == nullptr) {
+      return;
+    }
+    const std::lock_guard<std::mutex> lock(failureMutex_);
+    const auto copied = [](bool done) {
+      if (!done) {
+        logError() << "expr: what a check found on the device could not be read.";
+      }
+    };
+    std::uint32_t failed = 0;
+    copied(copyFromDeviceFor(target_, &failed, failure_, sizeof(failed), queue_));
+    if (failed == 0) {
+      return;
+    }
+    // the call that found it may be one of another thread, which still writes the record
+    synchronizeFor(target_, queues_);
+    std::vector<unsigned char> record(gpuFailureBytes(layout_));
+    copied(copyFromDeviceFor(target_, record.data(), failure_, record.size(), queue_));
+    const auto failure = gpuFailureOf(record);
+    // for the next one, where the caller goes on
+    std::fill(record.begin(), record.end(), static_cast<unsigned char>(0));
+    copied(copyToDeviceFor(target_, failure_, record.data(), record.size(), queue_));
+    if (failure.has_value()) {
+      reportFailure(failedCheckMessage(program_, failure->check, failure->point, failure->inputs),
+                    raise_);
     }
   }
 
@@ -1132,12 +1213,9 @@ class RtcGpuKernel final : public Kernel {
         !program_.blocks().empty() || args.count == 0) {
       return;
     }
-    // done with the call
-    std::vector<void*> queues{streamFor(args)};
-    if (queues.front() == nullptr) {
-      queues.front() = queue_;
-    }
-    synchronizeFor(target_, queues);
+    synchronize(args);
+    // what a check found, before the interpreter finds it at the points it compares
+    reportFailures();
     // the pool: the points of the smallest hash of their identity
     const bool given = args.identity != nullptr;
     const std::function<std::uint64_t(std::size_t)> identity =
@@ -1205,6 +1283,12 @@ class RtcGpuKernel final : public Kernel {
     if (comparison.has_value()) {
       reportComparison(program_, kind(), *comparison);
     }
+  }
+
+  /// The work done up to the call `args`.
+  void synchronize(const KernelArgs& args) const {
+    void* stream = streamFor(args);
+    synchronizeFor(target_, {stream != nullptr ? stream : queue_});
   }
 
   /// `bytes` at `source`, on the device or on the host.
@@ -1377,8 +1461,14 @@ class RtcGpuKernel final : public Kernel {
   /// once per distinct image (its bases change with the layer, not with the call), and the fields
   /// that change by value.
   bool launch(void* entry, const KernelArgs& args) {
-    GpuArguments packed(*binding_, args, persistent_, ownState_, grids_);
-    if (!indirect_) {
+    GpuArguments packed(*binding_, args, persistent_, ownState_, grids_, failure_);
+    if (failure_ != nullptr && target_ == GpuTarget::OpenCl) {
+      const std::lock_guard<std::mutex> lock(failureMutex_);
+      if (std::find(queues_.begin(), queues_.end(), streamFor(args)) == queues_.end()) {
+        queues_.push_back(streamFor(args));
+      }
+    }
+    if (!layout_.indirect) {
       return launchFor(target_, entry, packed, args.count, streamFor(args));
     }
     const void* image = deviceImage(packed.staticImage());
@@ -1427,11 +1517,17 @@ class RtcGpuKernel final : public Kernel {
   df::GridStore* store_;
   void* persistent_{nullptr};
   void* ownState_{nullptr};
+  GpuLayout layout_;
+  /// the record of a point that does not meet a check (gpuFailureBytes()), of a program with
+  /// checks; and for OpenCL the queues of its calls, which synchronizeFor() waits for
+  void* failure_{nullptr};
+  std::vector<void*> queues_;
+  std::mutex failureMutex_;
+  bool raise_{false};
   bool precomputed_{false};
   bool checked_{false};
-  /// the arguments through device memory (GpuLayout::indirect), and the device copies of their
+  /// with the arguments through device memory (GpuLayout::indirect), the device copies of their
   /// static images
-  bool indirect_{false};
   std::mutex imagesMutex_;
   std::map<std::vector<unsigned char>, void*> images_;
 };
@@ -1470,6 +1566,8 @@ bool deviceRuntimeAvailable() {
     return false;
   }
 }
+
+void reportDeviceFailures() { DeviceReports::instance().report(); }
 
 std::size_t rtcGpuCacheSize() {
   const std::lock_guard<std::mutex> lock(cacheMutex());
@@ -1512,6 +1610,8 @@ std::unique_ptr<Kernel> makeRtcGpuKernel(const Program& program,
   }
   // as written where the kernel or the run asks for it
   const bool strict = options.strict || scriptSettings().strict;
+  // where a point that does not meet a check of the program is recorded
+  layout.failure = !program.checks().empty();
   // arguments beyond what the target takes by value go through device memory
   layout.indirect = gpuArgumentBytes(layout) > gpuArgumentLimit(target);
   const CacheKey key{program.fingerprint(),
@@ -1561,10 +1661,10 @@ std::unique_ptr<Kernel> makeRtcGpuKernel(const Program& program,
                                         function,
                                         target,
                                         width,
-                                        options.deviceQueue,
                                         std::move(gridPointers),
                                         grids,
-                                        layout.indirect);
+                                        std::move(layout),
+                                        options);
 }
 
 } // namespace seissol::expr

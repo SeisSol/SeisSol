@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -164,13 +165,16 @@ std::string gpuGridLoad(GridId grid, std::int32_t component, const std::string& 
          std::to_string(component) + ")";
 }
 std::string gpuStoreCheck(GridId grid, CheckKind kind, const std::string& value) {
-  if (kind == CheckKind::User) {
-    throw std::invalid_argument("expr: a check of the program reached a device kernel");
-  }
   // a store of the same value from every thread that finds one; whoever keeps the descriptor
   // reports
   return "if (" + value + ") { a->grid" + std::to_string(grid) + "->" +
          (kind == CheckKind::Window ? "stale" : "outside") + " = 1; }";
+}
+/// The first check of the program that the point does not meet, counted from 1.
+std::string gpuFailCheck(std::int32_t check, const std::string& value) {
+  const std::string flag = codegen::FailedFlag;
+  return "if (" + flag + " == 0 && (" + value + ")) { " + flag + " = " + std::to_string(check + 1) +
+         "; }";
 }
 
 /// OpenCL C needs an address space on every pointer that reaches global
@@ -453,6 +457,39 @@ void emitAccessors(std::ostringstream& out,
   out << "\n";
 }
 
+/// The record of a point that does not meet a check of the program (GpuLayout::failure), as
+/// gpuFailureOf() reads it, and how the first such point of all threads claims it. Nothing for a
+/// program without checks, whose source stays as it was.
+void emitFailureRecord(std::ostringstream& out, const GpuLayout& layout, GpuTarget target) {
+  if (!layout.failure) {
+    return;
+  }
+  out << "typedef struct {\n"
+      << "  unsigned int failed;\n"
+      << "  unsigned int pad;\n"
+      << "  SeissolU64 point;\n"
+      << "  double inputs[" << std::max<std::size_t>(1, layout.inputs.size()) << "];\n"
+      << "} SeissolExprFailure;\n"
+      << "#ifndef SEISSOL_EXPR_CLAIM\n"
+      << "#define SEISSOL_EXPR_CLAIM(address, value) ("
+      << (target == GpuTarget::OpenCl ? "atomic_cmpxchg" : "atomicCAS")
+      << "(address, 0u, value) == 0u)\n"
+      << "#endif\n\n";
+}
+
+/// Where the point does not meet a check, and is the first of all threads: what the record holds of
+/// it. After the values of the point are written, so nothing of it stays in a register until here.
+void emitFailure(std::ostringstream& out, const GpuLayout& layout) {
+  out << "  if (" << codegen::FailedFlag << " != 0 && SEISSOL_EXPR_CLAIM(&a->failure->failed, "
+      << "(unsigned int)" << codegen::FailedFlag << ")) {\n"
+      << "    a->failure->point = p;\n";
+  for (std::size_t i = 0; i < layout.inputs.size(); ++i) {
+    out << "    a->failure->inputs[" << i << "] = (double)"
+        << gpuLoadInput(static_cast<std::int32_t>(i)) << ";\n";
+  }
+  out << "  }\n";
+}
+
 /// The argument block: one by-value struct for CUDA and HIP, a flat parameter
 /// list for OpenCL.
 ///
@@ -524,6 +561,9 @@ void emitArgumentStruct(std::ostringstream& out,
   for (std::size_t i = 0; i < layout.grids.size(); ++i) {
     out << "  " << global << "SeissolExprGrid* grid" << i << ";\n";
   }
+  if (layout.failure) {
+    out << "  " << global << "SeissolExprFailure* failure;\n";
+  }
   out << "  " << global << computeType << "* persistent;\n"
       << "  SeissolU64 numPoints;\n"
       << "  SeissolU64 first;\n"
@@ -591,6 +631,9 @@ void emitFlatParameters(std::ostringstream& out,
   for (std::size_t i = 0; i < layout.grids.size(); ++i) {
     out << "    __global SeissolExprGrid* grid" << i << ",\n";
   }
+  if (layout.failure) {
+    out << "    __global SeissolExprFailure* failure,\n";
+  }
   out << "    __global " << computeType << "* persistent, SeissolU64 numPoints,\n"
       << "    SeissolU64 first, SeissolU64 count";
 }
@@ -637,6 +680,9 @@ void emitFlatGather(std::ostringstream& out, const GpuLayout& layout) {
   for (std::size_t i = 0; i < layout.grids.size(); ++i) {
     out << "  a.grid" << i << " = grid" << i << ";\n";
   }
+  if (layout.failure) {
+    out << "  a.failure = failure;\n";
+  }
   out << "  a.persistent = persistent; a.numPoints = numPoints;\n"
       << "  a.first = first; a.count = count;\n";
 }
@@ -680,6 +726,7 @@ void emitStage(std::ostringstream& out,
   addressing.gridParam = gpuGridParam;
   addressing.gridLoad = gpuGridLoad;
   addressing.storeCheck = gpuStoreCheck;
+  addressing.failCheck = gpuFailCheck;
 
   // where the states lie alike, the place of the point in them, once for all of them
   const bool readsStates =
@@ -698,6 +745,12 @@ void emitStage(std::ostringstream& out,
            "a->cellIndex_state0, p);\n";
   }
 
+  // the check of the program that the point does not meet, if any
+  const bool fails = codegen::failsPoints(stage);
+  if (fails) {
+    out << "  int " << codegen::FailedFlag << " = 0;\n";
+  }
+
   // OpenCL C overloads its built-ins; CUDA and HIP get the names of the compute type
   const auto style =
       target == GpuTarget::OpenCl ? codegen::MathStyle::Unqualified : codegen::MathStyle::CNames;
@@ -708,6 +761,9 @@ void emitStage(std::ostringstream& out,
                          style,
                          addressing,
                          "  ");
+  if (fails) {
+    emitFailure(out, layout);
+  }
   out << "}\n\n";
 
   out << "SEISSOL_EXPR_KERNEL void " << name << "(";
@@ -762,8 +818,6 @@ const char* describe(GpuRejection rejection) {
     return "at least one bound pointer is not reachable from the device";
   case GpuRejection::Misaligned:
     return "a column's stride or offset is not a whole number of its elements";
-  case GpuRejection::Check:
-    return "it checks its points, which the interpreter reports with the point and its inputs";
   }
   return "";
 }
@@ -777,9 +831,6 @@ GpuRejection gpuRejection(const Program& program,
   static_cast<void>(lowered);
   if (!binding.addressable()) {
     return GpuRejection::ComputedColumn;
-  }
-  if (!program.checks().empty()) {
-    return GpuRejection::Check;
   }
   if (!binding.permutation().empty()) {
     return GpuRejection::Permuted;
@@ -877,6 +928,7 @@ std::uint64_t GpuLayout::fingerprint() const {
     hash = mix(hash, static_cast<std::uint64_t>(type) + 4);
   }
   hash = mix(hash, indirect ? 5 : 0);
+  hash = mix(hash, failure ? 6 : 0);
   return hash;
 }
 
@@ -894,8 +946,39 @@ std::size_t gpuArgumentBytes(const GpuLayout& layout) {
     fields += isPerCell(layout.outputPerCell, i) ? 6 : 3;
   }
   fields += layout.matrices.size() + 4 * layout.blocks.size() + 5 * stateDescriptors(layout) +
-            layout.grids.size() + 4;
+            layout.grids.size() + (layout.failure ? 1 : 0) + 4;
   return fields * sizeof(std::uint64_t);
+}
+
+namespace {
+
+/// The bytes of a record before the inputs of the point (emitFailureRecord()).
+constexpr std::size_t FailureHeader = 2 * sizeof(std::uint32_t) + sizeof(std::uint64_t);
+
+} // namespace
+
+std::size_t gpuFailureBytes(const GpuLayout& layout) {
+  return FailureHeader + std::max<std::size_t>(1, layout.inputs.size()) * sizeof(double);
+}
+
+std::optional<GpuFailure> gpuFailureOf(const std::vector<unsigned char>& record) {
+  std::uint32_t failed = 0;
+  if (record.size() < FailureHeader) {
+    return std::nullopt;
+  }
+  std::memcpy(&failed, record.data(), sizeof(failed));
+  if (failed == 0) {
+    return std::nullopt;
+  }
+  GpuFailure failure;
+  failure.check = static_cast<std::int32_t>(failed) - 1;
+  std::uint64_t point = 0;
+  std::memcpy(&point, record.data() + 2 * sizeof(std::uint32_t), sizeof(point));
+  failure.point = static_cast<std::size_t>(point);
+  failure.inputs.resize((record.size() - FailureHeader) / sizeof(double));
+  std::memcpy(
+      failure.inputs.data(), record.data() + FailureHeader, failure.inputs.size() * sizeof(double));
+  return failure;
 }
 
 std::size_t gpuArgumentLimit(GpuTarget target) {
@@ -1047,6 +1130,10 @@ std::string emitGpuHostTrampolineFlat(const GpuLayout& layout, const std::string
     arg("SeissolExprGrid* const");
     out << ",\n";
   }
+  if (layout.failure) {
+    arg("SeissolExprFailure* const");
+    out << ",\n";
+  }
   out << "    *(" << computeType << "* const*)a[" << k++ << "],\n";
   arg("const SeissolU64");
   out << ", ";
@@ -1061,7 +1148,8 @@ GpuArguments::GpuArguments(const Binding& binding,
                            const KernelArgs& args,
                            void* persistent,
                            void* ownState,
-                           const std::vector<void*>& grids) {
+                           const std::vector<void*>& grids,
+                           void* failure) {
   // The byte image of the emitted SeissolExprArgs, in declaration order. Every
   // field is eight bytes wide and eight-byte aligned, which is why a flat
   // append works and no padding has to be reasoned about: pointers are 64-bit
@@ -1082,7 +1170,7 @@ GpuArguments::GpuArguments(const Binding& binding,
   const std::size_t fields =
       3 * (binding.inputs().size() - uniformInputs + binding.outputs().size()) + uniformInputs +
       3 * perCellColumns + binding.matrices().size() + 4 * binding.blocks().size() +
-      5 * stateDescriptors + grids.size() + 4;
+      5 * stateDescriptors + grids.size() + (failure != nullptr ? 1 : 0) + 4;
   image_.reserve(fields * sizeof(std::uint64_t));
 
   const auto appendPointer = [this](const void* value) { append(&value, sizeof(value)); };
@@ -1186,6 +1274,9 @@ GpuArguments::GpuArguments(const Binding& binding,
   for (void* grid : grids) {
     appendPointer(grid);
   }
+  if (failure != nullptr) {
+    appendPointer(failure);
+  }
   appendPointer(persistent);
   appendScalar(binding.numPoints());
   appendScalar(args.first);
@@ -1247,6 +1338,10 @@ std::string emitGpuSource(const Program& program,
   // the type the data moves in: the accessors, the uniform values, the states and the hoisted
   // values; the instructions compute in theirs
   const std::string computeType = codegen::typeName(lowered.dataType());
+  if (codegen::failsPoints(lowered.run()) && !layout.failure) {
+    throw std::invalid_argument("expr: the program checks its points, but the layout of its kernel "
+                                "has no record for one that does not meet a check");
+  }
 
   // Every thread computes one point, so the lanes of one cell read the same block coefficient in
   // the same step: a broadcast rather than a gather, with no shared memory involved.
@@ -1274,6 +1369,7 @@ std::string emitGpuSource(const Program& program,
   emitAccessors(out, layout, computeType, target);
   emitGridSampling(out, lowered, layout, target);
   emitPercentiles(out, lowered, target);
+  emitFailureRecord(out, layout, target);
   emitArgumentStruct(out, layout, computeType, target);
   if (layout.indirect) {
     emitDynamicStruct(out, layout, computeType);

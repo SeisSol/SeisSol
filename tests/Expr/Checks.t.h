@@ -6,7 +6,8 @@
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
 // The checks of a program (`check`) on every backend: a point that does not meet one is named with
-// its inputs, and neither its values nor its states are written.
+// its inputs. On the host, neither its values nor its states are written; on a device, the host
+// asks for it once the work there is done.
 
 #include <doctest.h>
 
@@ -19,6 +20,13 @@
 #include "Reader/Datafield/Grid.h"
 #include "Reader/Scripting/DataTable.h"
 
+#ifdef ACL_DEVICE
+#include "Memory/MemoryAllocator.h"
+
+#include <Device/device.h>
+#endif
+
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <memory>
@@ -37,11 +45,104 @@ struct Target {
   KernelShape shape{KernelShape::Auto};
 };
 
-inline std::vector<Target> targets() {
+/// The backends of the host.
+inline std::vector<Target> hosts() {
   return {{BackendKind::Interpreter, KernelShape::Auto},
           {BackendKind::RtcCpu, KernelShape::Point},
           {BackendKind::RtcCpu, KernelShape::Tile}};
 }
+
+/// And that of the device of this build.
+inline std::vector<Target> targets() {
+  auto all = hosts();
+  if (deviceBackendOfBuild() != BackendKind::RtcCpu) {
+    all.push_back({deviceBackendOfBuild(), KernelShape::Auto});
+  }
+  return all;
+}
+
+/// Columns of a table where a backend reads them: on the device for one there.
+class Columns {
+  public:
+  explicit Columns(bool onDevice) : onDevice_(onDevice) {
+#ifdef ACL_DEVICE
+    if (onDevice_) {
+      static const bool initialized = [] {
+        const auto& device = ::device::DeviceInstance::instance();
+        device.api().setDevice(0);
+        device.api().initialize();
+        return true;
+      }();
+      static_cast<void>(initialized);
+    }
+#endif
+  }
+  Columns(const Columns&) = delete;
+  Columns& operator=(const Columns&) = delete;
+  Columns(Columns&&) = delete;
+  Columns& operator=(Columns&&) = delete;
+  ~Columns() {
+#ifdef ACL_DEVICE
+    for (const auto& column : columns_) {
+      memory::free(column.device, memory::Memkind::DeviceGlobalMemory);
+    }
+#endif
+  }
+
+  /// Where the backend finds `values`, which stay where they are.
+  template <typename T>
+  T* add(std::vector<T>& values) {
+#ifdef ACL_DEVICE
+    if (onDevice_) {
+      const std::size_t bytes = values.size() * sizeof(T);
+      columns_.push_back(
+          {values.data(), memory::allocate(bytes, 64, memory::Memkind::DeviceGlobalMemory), bytes});
+      copy(columns_.back(), true);
+      return static_cast<T*>(columns_.back().device);
+    }
+#endif
+    return values.data();
+  }
+
+  void toBackend() { copyAll(true); }
+  /// What the backend wrote, once it is done.
+  void toHost() {
+#ifdef ACL_DEVICE
+    if (onDevice_) {
+      ::device::DeviceInstance::instance().api().syncDevice();
+    }
+#endif
+    copyAll(false);
+  }
+
+  private:
+  struct Column {
+    void* host;
+    void* device;
+    std::size_t bytes;
+  };
+
+  static void copy([[maybe_unused]] const Column& column, [[maybe_unused]] bool toDevice) {
+#ifdef ACL_DEVICE
+    constexpr auto Host = memory::Memkind::Standard;
+    constexpr auto Device = memory::Memkind::DeviceGlobalMemory;
+    if (toDevice) {
+      memory::memcopy(column.device, column.host, column.bytes, Device, Host);
+    } else {
+      memory::memcopy(column.host, column.device, column.bytes, Host, Device);
+    }
+#endif
+  }
+
+  void copyAll(bool toDevice) {
+    for (const auto& column : columns_) {
+      copy(column, toDevice);
+    }
+  }
+
+  bool onDevice_;
+  std::vector<Column> columns_;
+};
 
 /// A program on one backend, with columns of doubles and states of its own, whose calls throw what
 /// a check finds (BackendOptions::raise).
@@ -54,21 +155,25 @@ class Evaluation {
              std::size_t tileSize = 16)
       : count_(inputs.front().size()), inputs_(std::move(inputs)),
         outputs_(program.outputs().size(), std::vector<double>(count_, Untouched)),
-        narrow_(program.computeType() == ComputeType::F32), table_(count_) {
+        narrow_(program.computeType() == ComputeType::F32),
+        columns_(target.kind != BackendKind::Interpreter && target.kind != BackendKind::RtcCpu),
+        table_(count_) {
     REQUIRE(inputs_.size() == program.inputs().size());
     for (std::size_t i = 0; i < inputs_.size(); ++i) {
-      table_.bindViewConst<double>(program.inputs()[i].name, sc::Direction::In, inputs_[i].data());
+      table_.bindViewConst<double>(
+          program.inputs()[i].name, sc::Direction::In, columns_.add(inputs_[i]));
     }
     for (std::size_t o = 0; o < outputs_.size(); ++o) {
-      table_.bindView<double>(program.outputs()[o].name, sc::Direction::Out, outputs_[o].data());
+      table_.bindView<double>(
+          program.outputs()[o].name, sc::Direction::Out, columns_.add(outputs_[o]));
     }
     for (const auto& state : program.state()) {
       wide_.emplace_back(count_, state.initial);
       single_.emplace_back(count_, static_cast<float>(state.initial));
       if (narrow_) {
-        table_.bindState<float>(state.name, single_.back().data(), 1, 1, 1);
+        table_.bindState<float>(state.name, columns_.add(single_.back()), 1, 1, 1);
       } else {
-        table_.bindState<double>(state.name, wide_.back().data(), 1, 1, 1);
+        table_.bindState<double>(state.name, columns_.add(wide_.back()), 1, 1, 1);
       }
     }
     binding_ = Binding::bind(program, table_);
@@ -94,16 +199,24 @@ class Evaluation {
 
   /// What a call of the whole table throws; empty where every point meets the checks.
   std::string run() {
-    return thrownBy([this] { kernel_->run(table_); });
+    return called([this] { kernel_->run(table_); });
   }
 
-  /// The same of a call of `count` points from `first`, over the threads if `threads`.
-  std::string run(std::size_t first, std::size_t count, bool threads = false) {
+  /// The same of a call of `count` points from `first`, over the threads if `threads`, on the
+  /// stream `stream` of the device.
+  std::string
+      run(std::size_t first, std::size_t count, bool threads = false, void* stream = nullptr) {
     KernelArgs args;
     args.first = first;
     args.count = count;
     args.allowThreads = threads;
-    return thrownBy([&] { kernel_->run(args); });
+    args.stream = stream;
+    return called([&] { kernel_->run(args); });
+  }
+
+  /// What the backend says when it is asked for what its calls found (Kernel::reportFailures()).
+  std::string report() {
+    return thrownBy([this] { kernel_->reportFailures(); });
   }
 
   std::vector<double>& input(std::size_t i) { return inputs_[i]; }
@@ -115,7 +228,7 @@ class Evaluation {
   /// What a column of the outputs holds before a kernel writes it.
   static constexpr double Untouched = -77.0;
 
-  private:
+  /// What `call` throws.
   template <typename Call>
   static std::string thrownBy(const Call& call) {
     try {
@@ -126,17 +239,32 @@ class Evaluation {
     return {};
   }
 
+  private:
+  /// What `call` throws, with the columns where the backend reads them, and back.
+  template <typename Call>
+  std::string called(const Call& call) {
+    columns_.toBackend();
+    std::string thrown = thrownBy(call);
+    columns_.toHost();
+    return thrown;
+  }
+
   std::size_t count_;
   std::vector<std::vector<double>> inputs_;
   std::vector<std::vector<double>> outputs_;
   std::vector<std::vector<double>> wide_;
   std::vector<std::vector<float>> single_;
   bool narrow_;
+  Columns columns_;
   sc::DataTable table_;
   Binding binding_;
   std::unique_ptr<Kernel> kernel_;
   bool available_{false};
 };
+
+inline bool onDevice(const Target& target) {
+  return target.kind != BackendKind::Interpreter && target.kind != BackendKind::RtcCpu;
+}
 
 inline Program typed(const std::string& source, ComputeType type) {
   SderivOptions options;
@@ -177,12 +305,22 @@ TEST_SUITE("expr checks") {
           WARN_MESSAGE(false, "this machine has no such backend");
           continue;
         }
-        CHECK(evaluation.run() == expected);
-        // the tile of the point is as it was before the call, the one before it is written
-        CHECK(evaluation.output(0)[127] == doctest::Approx(std::exp(1.0) * 0.5 + 3.0));
-        for (std::size_t point = 128; point < 144; ++point) {
-          CHECK(evaluation.output(0)[point] == Evaluation::Untouched);
+        const std::string thrown = evaluation.run();
+        if (onDevice(target)) {
+          // whichever of the two comes first
+          const bool other =
+              thrown.find("y below 900 -- point 400 of the call") != std::string::npos;
+          CHECK((thrown == expected || other));
+          // and nothing more to report
+          CHECK(evaluation.report().empty());
+        } else {
+          CHECK(thrown == expected);
+          // the tile of the point is as it was before the call, the one before it is written
+          for (std::size_t point = 128; point < 144; ++point) {
+            CHECK(evaluation.output(0)[point] == Evaluation::Untouched);
+          }
         }
+        CHECK(evaluation.output(0)[127] == doctest::Approx(std::exp(1.0) * 0.5 + 3.0));
         // points that meet the checks, and a call that begins at another point
         CHECK(evaluation.run(0, 137).empty());
         CHECK(evaluation.run(138, 262).empty());
@@ -207,7 +345,7 @@ TEST_SUITE("expr checks") {
     for (std::size_t point = 0; point < Points; ++point) {
       x[point] = static_cast<double>(point);
     }
-    for (const auto& target : targets()) {
+    for (const auto& target : hosts()) {
       CAPTURE(name(target.kind));
       df::GridStore store;
       Evaluation evaluation(program, {x}, target, store, 8);
@@ -249,6 +387,9 @@ TEST_SUITE("expr checks") {
         CHECK(evaluation.run() ==
               "expr: a sum of at most 3 -- point 21 of the call does not meet the check of the "
               "program (from script.sderiv:5:11) (x = 1)");
+        if (onDevice(target)) {
+          continue;
+        }
         // its tile, of the points 16 to 31, is as before; the first tile went on
         CHECK(evaluation.state(0, 21) == 3.0);
         CHECK(evaluation.state(0, 16) == 1.5);
@@ -285,11 +426,55 @@ TEST_SUITE("expr checks") {
             "expr: below 15 -- point 1 of the call does not meet the check of the program (from "
             "script.sderiv:3:24) (x = 5.5)");
       CHECK(evaluate(fails, 4.0, target).empty());
-      CHECK(evaluate(fails, 7.5, target) ==
-            "expr: a point sampled the grid ramp.nc beyond its volume, where its boundary mode is "
-            "to fail.");
+      // what a grid refuses on a device always ends the run
+      if (!onDevice(target)) {
+        CHECK(evaluate(fails, 7.5, target) ==
+              "expr: a point sampled the grid ramp.nc beyond its volume, where its boundary mode "
+              "is to fail.");
+      }
     }
   }
+
+#ifdef ACL_DEVICE
+  TEST_CASE("the host asks a device for what the calls on a stream found") {
+    const Program program =
+        typed("in x, t\ncheck x < 5, \"small\"\nout def u = 2.0 * x + t\n", ComputeType::F64);
+    const Target target{deviceBackendOfBuild(), KernelShape::Auto};
+    df::GridStore store;
+    constexpr std::size_t Points = 100;
+    std::vector<double> x(Points, 1.0);
+    x[42] = 7.0;
+    Evaluation evaluation(program, {x, std::vector<double>(Points, 0.5)}, target, store);
+    Evaluation other(program,
+                     {std::vector<double>(Points, 2.0), std::vector<double>(Points, 0.5)},
+                     target,
+                     store);
+    if (!evaluation.available()) {
+      return;
+    }
+    auto& api = ::device::DeviceInstance::instance().api();
+    void* stream = api.getDefaultStream();
+    const auto all = [&] {
+      api.syncDevice();
+      return Evaluation::thrownBy([] { reportDeviceFailures(); });
+    };
+    // the first call of a kernel is compared with the interpreter, and says what it found
+    CHECK(evaluation.run(0, 40, false, stream).empty());
+    CHECK(other.run(0, Points, false, stream).empty());
+    CHECK(all().empty());
+    // a later one goes on; the point is named with its inputs when the host asks, once
+    const std::string expected = "expr: small -- point 42 of the call does not meet the check of "
+                                 "the program (from script.sderiv:2:9) (x = 7, t = 0.5)";
+    CHECK(evaluation.run(0, Points, false, stream).empty());
+    CHECK(evaluation.output(0)[42] == 14.5);
+    // the inputs of the time of the call, not of the time of the report
+    evaluation.input(0)[42] = 1.0;
+    CHECK(evaluation.run(0, Points, false, stream).empty());
+    CHECK(all() == expected);
+    CHECK(all().empty());
+    CHECK(evaluation.report().empty());
+  }
+#endif
 
   TEST_CASE("a check keeps the loop over the points one that a compiler vectorizes") {
     const Program program = typed(
