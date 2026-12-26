@@ -423,8 +423,11 @@ void SyntheticData<Cfg>::initFaults(FrictionLaw frictionLaw) {
 #ifdef ACL_DEVICE
   faceDerivativesOnDevice_ = static_cast<real*>(allocator_.allocateMemory(
       derivativesBytes, PagesizeHeap, memory::Memkind::DeviceGlobalMemory));
-  device::DeviceInstance::instance().api().copyTo(
-      faceDerivativesOnDevice_, faceDerivatives_, derivativesBytes);
+  memory::memcopy(faceDerivativesOnDevice_,
+                  faceDerivatives_,
+                  derivativesBytes,
+                  memory::Memkind::DeviceGlobalMemory,
+                  memory::Memkind::Standard);
 #endif
 
   LTS::Layer& layer = cells();

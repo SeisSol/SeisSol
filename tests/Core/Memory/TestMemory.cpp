@@ -11,6 +11,7 @@
 #include "Colormap.t.h"
 #include "DataCollector.t.h"
 #include "DeviceGraph.t.h"
+#include "MemoryAllocator.t.h"
 #include "SimulationSettings.t.h"
 #include "Storage.t.h"
 // after the storage test, whose descriptors it takes
