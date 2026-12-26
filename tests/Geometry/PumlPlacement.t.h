@@ -32,7 +32,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
+#include <filesystem>
 #include <hdf5.h>
 #include <iostream>
 #include <mpi.h>
@@ -70,6 +70,8 @@ inline std::vector<PlacedCell> placedCells(const Eigen::Vector3d& displacement,
                                 parameters::LtsWeightsTypes::ExponentialWeights);
   seissolParameters.timeStepping.cfl = 1;
   seissolParameters.timeStepping.maxTimestepWidth = 5000.0;
+  seissolParameters.model.freqCentral = 0.5;
+  seissolParameters.model.freqRatio = 100;
   seissolParameters.model.materialFileNames = {tpath("Testing/material.yaml")};
   seissolParameters.model.useCellHomogenizedMaterial = false;
   seissolParameters.model.plasticity = false;
@@ -134,8 +136,8 @@ inline bool same(double a, double b) { return std::abs(a - b) <= 1e-10 * std::ab
 /// a mesh file without format attributes, apart from `attribute` for the topology, with the
 /// dataset `name`; as far as topologyFormatOf looks at it
 inline auto topologyFormatWith(const std::string& name, const std::string& attribute = "") {
-  const auto file = tpath("Testing/topology-" + (name.empty() ? "none" : name) +
-                          std::to_string(seissol::Mpi::mpi.rank()) + ".h5");
+  const auto directory = createTemporaryDirectory("seissoltopology");
+  const auto file = directory + "/mesh.h5";
   const hid_t target = H5Fcreate(file.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT);
   if (!name.empty()) {
     const hsize_t size = 1;
@@ -159,7 +161,7 @@ inline auto topologyFormatWith(const std::string& name, const std::string& attri
   const auto format = seissol::geometry::topologyFormatOf(target);
   std::cout.clear();
   H5Fclose(target);
-  static_cast<void>(std::remove(file.c_str()));
+  std::filesystem::remove_all(directory);
   return format;
 }
 
