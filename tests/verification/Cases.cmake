@@ -982,6 +982,26 @@ foreach (pair
       LABELS "bitwise;interaction;restart")
 endforeach()
 
+# An output of one half has the quantities of its medium alone, whatever the other one has; that of
+# both has those of both, once each.
+seissol_add_minitest(
+    NAME interaction-outputs
+    MESH mat48
+    PARAMETERS wave.par
+    MATERIAL material-interaction-solid-fluid.yaml
+    STEPS 2
+    REQUIRE configuration=elastic-o6-f64 configurations=acoustic-o4-f64
+    SET "equations.ConfigMap='2:acoustic-o4-f64'"
+        "OutputVolume.name='all'" "OutputVolume.interval=1.0"
+        "OutputVolume.mask=1 1 0 0 0 0 1 1 1"
+        "OutputVolume2.name='solid'" "OutputVolume2.interval=1.0" "OutputVolume2.groups=1"
+        "OutputVolume2.mask=1 1 0 0 0 0 1 1 1"
+        "OutputVolume3.name='fluid'" "OutputVolume3.interval=1.0" "OutputVolume3.groups=2"
+        "OutputVolume3.mask=1 1 0 0 0 0 1 1 1"
+    EXPECT_QUANTITIES "all=s_xx s_yy v1 v2 v3 pprime" "solid=s_xx s_yy v1 v2 v3" "fluid=pprime v1"
+    NO_SNAPSHOT
+    LABELS "smoke;interaction")
+
 # a term of a boundary condition that no medium of the run has is an error, here the one of a fluid
 seissol_add_minitest(
     NAME reject-box48-dirichlet-term
@@ -1209,6 +1229,11 @@ seissol_add_rupture(NAME rupture-rs-fvw-damping FL 103 FAULT fault-rs-fvw.yaml
 seissol_add_rupture(NAME rupture-rs-fvw-average FL 103 FAULT fault-rs-fvw.yaml
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_NORMAL_AVERAGE}
                     EXPECT_FAILURE "needs a linear slip weakening friction law")
+
+# the parameters alone tell that a file is missing, long before the output opens it
+seissol_add_rupture(NAME reject-rupture-receivers-file FL 16 FAULT fault-lsw.yaml
+                    SET "Pickpoint.PPFileName=''"
+                    EXPECT_FAILURE "no file of its receivers was given")
 
 # a prestressed fault below its strength is locked and must not radiate: the
 # initial stress is background, and nothing of it may leak into the wavefield

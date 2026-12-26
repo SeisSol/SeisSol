@@ -49,7 +49,7 @@ class SlipLaw : public SlowVelocityWeakeningLaw<Cfg, SlipLaw<Cfg, TPMethod>, TPM
     using vmath::expm1;
     using vmath::log;
     const real localSl0 = parameters.sl0[pointIndex];
-    const S preexp1 = -localSlipRate * S(timeIncrement / localSl0);
+    const S preexp1 = -localSlipRate * (timeIncrement / localSl0);
     const S exp1m = -expm1(preexp1);
     // (L / V) (V Psi / L)^e is the weighted geometric mean of L / V and Psi, with the weights
     // 1 - e and e, so it is an exponential of logarithms and nothing else. Formed that way the
@@ -66,8 +66,8 @@ class SlipLaw : public SlowVelocityWeakeningLaw<Cfg, SlipLaw<Cfg, TPMethod>, TPM
     // every change of the state below a few parts in a million per step: much of the slow phase
     // before a rupture. The first weight goes through expm1, because 1 - exp(-z) cancels wherever
     // the relaxation is slight.
-    const S logQuotient = S(vmath::log(localSl0)) - log(localSlipRate);
-    return S(stateVarReference) * exp(exp1m * (logQuotient - S(vmath::log(stateVarReference))));
+    const S logQuotient = vmath::log(localSl0) - log(localSlipRate);
+    return stateVarReference * exp(exp1m * (logQuotient - vmath::log(stateVarReference)));
   }
 };
 

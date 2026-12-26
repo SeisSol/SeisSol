@@ -58,6 +58,7 @@
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <mpi.h>
 #include <optional>
 #include <string>
 #include <tuple>
@@ -207,17 +208,35 @@ using PointOutput = std::function<void(double*, std::size_t, std::size_t)>;
 /// The outputs of the cells of one configuration, with their names, in the order of writing.
 using NamedOutputs = std::vector<std::pair<std::string, PointOutput>>;
 
+/// Those of the configurations `runConfigs` that a written cell (or face) of any rank computes in,
+/// given the ones of this rank by `configOf`; all of them if nothing is written.
+std::vector<ConfigId> writtenConfigs(const std::vector<ConfigId>& runConfigs,
+                                     const std::vector<ConfigId>& configOf) {
+  std::vector<int> written(builtConfigCount(), 0);
+  for (const auto config : configOf) {
+    written[config] = 1;
+  }
+  seissol::Mpi::mpi.allreduceContainer(written, MPI_MAX);
+  std::vector<ConfigId> configs;
+  std::ranges::copy_if(runConfigs, std::back_inserter(configs), [&](ConfigId config) {
+    return written[config] != 0;
+  });
+  return configs.empty() ? runConfigs : configs;
+}
+
 /**
- * Adds the outputs of the configurations `configs` of the run to `writer`, one per name. The names
- * follow the order of `configs`, and the order of the outputs of each. A cell (or face) writes an
- * output in its configuration, given by `configOf` for its index among the written ones; if its
- * configuration has no output of that name, it writes NaN at its `pointsPerSubcell` points.
+ * Adds the outputs of the configurations `runConfigs` of the run to `writer`, one per name, but
+ * none that no written cell (or face) has. The names follow the order of `runConfigs`, and the
+ * order of the outputs of each. A cell (or face) writes an output in its configuration, given by
+ * `configOf` for its index among the written ones; if its configuration has no output of that name,
+ * it writes NaN at its `pointsPerSubcell` points.
  */
 void addOutputsByName(io::instance::geometry::GeometryWriter& writer,
                       const std::vector<NamedOutputs>& outputsOfConfigs,
-                      const std::vector<ConfigId>& configs,
+                      const std::vector<ConfigId>& runConfigs,
                       const std::shared_ptr<const std::vector<ConfigId>>& configOf,
                       std::size_t pointsPerSubcell) {
+  const auto configs = writtenConfigs(runConfigs, *configOf);
   if (configs.size() == 1) {
     for (const auto& [name, output] : outputsOfConfigs.at(configs[0])) {
       writer.addGeometryOutput<double>(name, {}, false, output);
