@@ -15,3 +15,4 @@
 #include "Json.t.h"
 #include "RunId.t.h"
 #include "SegmentMap.t.h"
+#include "Utf8.t.h"

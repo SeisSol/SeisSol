@@ -7,6 +7,7 @@
 
 #include "Expr/Core.h"
 
+#include "Common/Utf8.h"
 #include "Expr/Ir.h"
 #include "Expr/Program.h"
 #include "Expr/SderivFrontend.h"
@@ -385,7 +386,7 @@ class Lexer {
         default:
           fail(token.line,
                token.column,
-               std::string("unexpected character `") + c +
+               "unexpected character `" + characterAt(text_, pos_ - 1) +
                    "`; the operators are + - * / ( ) , = .");
         }
       }

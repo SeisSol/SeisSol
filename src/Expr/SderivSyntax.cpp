@@ -7,6 +7,7 @@
 
 #include "Expr/SderivSyntax.h"
 
+#include "Common/Utf8.h"
 #include "Expr/Core.h"
 #include "Expr/Ir.h"
 #include "Expr/Program.h"
@@ -296,9 +297,8 @@ std::vector<Token> tokenize(const std::string& source) {
       tokens.push_back({kind, std::move(value), static_cast<int>(start)});
       continue;
     }
-    throw SderivError("lex",
-                      "unexpected character '" + std::string(1, static_cast<char>(c)) + "'",
-                      static_cast<int>(i));
+    throw SderivError(
+        "lex", "unexpected character '" + characterAt(source, i) + "'", static_cast<int>(i));
   }
   tokens.push_back({TokenKind::Eof, "", static_cast<int>(n)});
   return tokens;

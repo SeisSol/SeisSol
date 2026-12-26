@@ -626,6 +626,14 @@ TEST_SUITE("SderivFrontend") {
     mustReject("in x, y, z\nout r = x < y < z\n", "comparisons do not chain");
     mustReject("in x, y, z\nout r = x == y != z\n", "comparisons do not chain");
     mustReject("in x\nout r = !x\n", "the negation is `not`");
+  }
+
+  TEST_CASE("a character that is not in the language is named as a whole") {
+    // the minus sign of a text that was copied
+    mustReject("in x\nout r = x − 1\n", "unexpected character '−'");
+    mustReject("in x\nout r = x $ 1\n", "unexpected character '$'");
+    // a file in another encoding
+    mustReject("in x\nout r = \xe4\n", "unexpected character '\\xe4'");
     mustReject("in x\nout r = if x then 1\n", "expected `else`");
     mustReject("in x\nout r = 1 + if x then 1 else 2\n",
                "an expression of `if` stands in parentheses here");

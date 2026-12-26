@@ -1192,6 +1192,10 @@ return t
   CHECK(lineOf("f(\n1,\n") == 3);
   CHECK(lineOf("x.y") == 1);
   CHECK(lineOf("if x then\n") == 2);
+  // a character that is not in the language is named as a whole: the minus sign of a text
+  CHECK_THROWS_WITH_AS(static_cast<void>(lua::parseChunk("x = 1\ny = x − 1")),
+                       "line 2: unexpected symbol near '−'",
+                       lua::LuaError);
 }
 
 TEST_CASE("lua frontend: an if on a value of the point becomes a select" *

@@ -6,6 +6,8 @@
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 #include "LuaSyntax.h"
 
+#include "Common/Utf8.h"
+
 #include <array>
 #include <cctype>
 #include <charconv>
@@ -179,7 +181,7 @@ class Lexer {
         return token;
       }
     }
-    throw LuaError(line_, std::string("unexpected symbol near '") + c + "'");
+    throw LuaError(line_, "unexpected symbol near '" + characterAt(source_, position_) + "'");
   }
 
   private:

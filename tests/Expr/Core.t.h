@@ -459,7 +459,7 @@ out u = t2
          11,
          "no component `vp`"},
         {"#!sderiv 1\nin x\nout u = x\nout u = x\n", 4, 5, "given twice"},
-        {"#!sderiv 1\nin x\n# ä comment\nout u = ä\n", 4, 9, "unexpected character"},
+        {"#!sderiv 1\nin x\n# ä comment\nout u = ä\n", 4, 9, "unexpected character `ä`"},
         // every other error of the loader
         {"#!sderiv 1.5\n", 1, 10, "as a whole number"},
         {"#!sderiv 0\n", 1, 10, "no version 0"},

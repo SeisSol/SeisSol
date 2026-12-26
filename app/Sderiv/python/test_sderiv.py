@@ -85,6 +85,10 @@ class Programs(unittest.TestCase):
         self.assertEqual(caught.exception.line, 3)
         with self.assertRaises(sderiv.Error):
             sderiv.load("/nonexistent/model.sderiv")
+        # the minus sign of a text that was copied
+        for header in ("", "#!sderiv 1\n"):
+            with self.assertRaisesRegex(sderiv.Error, "unexpected character .−"):
+                sderiv.compile(header + "in x\nout u = x − 1\n")
 
     def test_state(self):
         program = sderiv.compile("in x\nstate s = 0\nnext s = s + x\nout u = s\n")
