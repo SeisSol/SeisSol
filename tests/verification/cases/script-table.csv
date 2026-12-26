@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A column per script, so that each of them has a dataset of its own to load. All are linear in z,
+# between the lower and the upper side of the mesh.
+z, boundary, region, output, cohesion
+-50, 500, -40, 3000, 1.5e6
+-10, 900, 0, 2200, 1.9e6
+50, 1500, 60, 1000, 2.5e6

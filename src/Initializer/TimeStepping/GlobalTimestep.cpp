@@ -66,6 +66,10 @@ GlobalTimestep
   // configurations, which some ranks have cells of and some do not
   seissol::initializer::loadCellData({model.materialFileName}, cellToVertex);
   const auto configs = model.configs();
+  if (configs.size() > 1) {
+    // likewise the grids it samples; the cells of a single one are on all ranks
+    seissol::initializer::loadGrids({model.materialFileName});
+  }
   for (const auto config : configs) {
     std::vector<std::size_t> cells;
     for (std::size_t cell = 0; cell < cellToVertex.size; ++cell) {

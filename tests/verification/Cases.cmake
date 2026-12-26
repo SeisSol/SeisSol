@@ -61,6 +61,27 @@ seissol_add_minitest(
     ACTIVITY "v1:1e-12"
     LABELS "smoke;mpi;taskgraph")
 
+# Scripts that sample a dataset at points of some of the ranks only: a Dirichlet boundary, and the
+# region and an output of the free surface. Two of the four ranks have faces of the one, and two of
+# the other. The ranks load a dataset together, also those without a point in it, or the run would
+# wait forever. Every script has a dataset of its own, and there is no output of the wave field,
+# whose script would load its dataset on all ranks. The checks test the values the scripts find.
+seissol_add_minitest(
+    NAME smoke-box48-script-mpi4
+    MESH box48-sides
+    PARAMETERS wave.par
+    STEPS 20
+    RANKS 4
+    SET "equations.BoundaryFileName='sderiv:script-boundary.sderiv'"
+        "Output.SurfaceOutput=1"
+        "Output.SurfaceOutputInterval=0.0006103515625"
+        "Output.surfacescript='sderiv:script-output.sderiv'"
+        "Output.OutputRegionFileName='sderiv:script-region.sderiv'"
+    FILES script-boundary.sderiv script-output.sderiv script-region.sderiv script-table.csv
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    ACTIVITY "v1:1e-12"
+    LABELS "smoke;mpi")
+
 # plasticity is a runtime switch, so it needs no separate build; its
 # parameters come from the material file
 seissol_add_minitest(
@@ -275,6 +296,24 @@ foreach (pair
       EXPECT_ZERO
       LABELS "null;interaction")
 endforeach()
+
+# Plasticity in the solid half alone, with parameters of a script that samples a dataset. The first
+# of the four ranks has no cell of the solid, and evaluates no plasticity, but it is the one that
+# reads the dataset: the others wait for it.
+seissol_add_minitest(
+    NAME interaction-acoustic-o4-f64-elastic-o6-f64-script-mpi4
+    MESH mat96
+    PARAMETERS wave.par
+    MATERIAL material-interaction-fluid-solid.yaml
+    STEPS 20
+    RANKS 4
+    SET "equations.ConfigMap='2:elastic-o6-f64'"
+        "equations.Plasticity=1"
+        "equations.PlasticityFileName='sderiv:script-plasticity.sderiv'"
+    FILES script-plasticity.sderiv script-table.csv
+    REQUIRE configuration=acoustic-o4-f64 configurations=elastic-o6-f64
+    ACTIVITY "v1:1e-12"
+    LABELS "smoke;interaction;mpi")
 
 # The solid of material-interaction-solid-uniform.yaml is isotropic, also as the stiffness tensor
 # that an anisotropic configuration reads: with the far half anisotropic, the run solves the same

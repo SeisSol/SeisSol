@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The region of the free surface output: above z = -10.
+dataset table (kind = "table", path = "script-table.csv", coordinates = ("z"),
+               components = ("region"), interpolation = "linear")
+in z
+out def surface = table.region(z)
+check abs(surface - (z + 10)) < 1e-3, "the region's column as it is written"

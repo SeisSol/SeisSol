@@ -339,6 +339,14 @@ void loadCellData(const std::vector<std::string>& files, const CellToVertexArray
   }
 }
 
+void loadGrids(const std::vector<std::string>& files) {
+  for (const auto& file : files) {
+    if (!file.empty()) {
+      ParameterDB::loadModel(file)->loadGrids();
+    }
+  }
+}
+
 std::unique_ptr<reader::scripting::DataReader> ParameterDB::loadModel(const std::string& fileName) {
   return reader::scripting::buildReader(fileName, {"x", "y", "z"});
 }
@@ -992,12 +1000,18 @@ std::vector<bool> OutputRegions::select(const std::string& name,
                                         const GroupFunction& group,
                                         const Parameters& parameters) const {
   std::vector<bool> selected(count, true);
-  if (!restricts(name) || count == 0) {
+  if (!restricts(name)) {
+    return selected;
+  }
+
+  // the grids it samples, on all ranks, whether one has any of the items or not
+  const auto model = ParameterDB::loadModel(fileName_);
+  model->loadGrids();
+  if (count == 0) {
     return selected;
   }
 
   // one point per corner of an item, the corners of an item one after the other
-  const auto model = ParameterDB::loadModel(fileName_);
   std::vector<double> values(count * corners, 0.0);
   reader::scripting::DataTable table(values.size());
   bindPointSet(
@@ -1045,7 +1059,10 @@ std::vector<bool> OutputRegions::select(const std::string& name,
 
 DirichletCondition::DirichletCondition(const std::string& fileName,
                                        const std::vector<ConfigId>& configs)
-    : fileName_(fileName), configs_(configs), model_(ParameterDB::loadModel(fileName)) {}
+    : fileName_(fileName), configs_(configs), model_(ParameterDB::loadModel(fileName)) {
+  // the grids it samples, on all ranks, whether one has a face of the boundary or not
+  model_->loadGrids();
+}
 
 DirichletCondition::DirichletCondition(DirichletCondition&& other) noexcept = default;
 

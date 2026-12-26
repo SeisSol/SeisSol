@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# Outputs of the time loop that sample a dataset.
+dataset table (kind = "table", path = "script-table.csv", coordinates = ("z"),
+               components = ("output"), interpolation = "linear")
+in v1, v2, v3, z
+out def peak = state p = 0 next max(p, sqrt(v1 * v1 + v2 * v2 + v3 * v3))
+out def sampled = table.output(z)
+check peak >= 0, "a peak"
+check abs(sampled - (2000 - 20 * z)) < 1e-3, "the output's column as it is written"

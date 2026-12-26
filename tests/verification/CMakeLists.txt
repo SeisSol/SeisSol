@@ -136,6 +136,13 @@ seissol_add_minimesh(NAME box6-mixed PRESET box6
 seissol_add_minimesh(NAME box6-fsg PRESET box6 ARGS --bc zmax=free-surface-gravity)
 seissol_add_minimesh(NAME box6-fsg2 PRESET box6
                      ARGS --bc zmax=free-surface-gravity,xmin=free-surface-gravity)
+# a free surface and a Dirichlet boundary on one side each: of four ranks, only two have faces of
+# the one, and two of the other
+seissol_add_minimesh(NAME box48-sides PRESET box48
+                     ARGS --bc all=outflow,ymax=free-surface,xmax=dirichlet)
+# two material groups, each of which takes two of four ranks: the first rank has no cell of the
+# second group, nor one next to it
+seissol_add_minimesh(NAME mat96 PRESET open96 ARGS --group-split x)
 
 add_test(NAME verification.minimesh.self-test
          COMMAND ${Python3_EXECUTABLE}

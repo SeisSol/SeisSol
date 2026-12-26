@@ -15,6 +15,7 @@
 #include "DeviceGraph.t.h"
 #include "DirichletCondition.t.h"
 #include "FaceMap.t.h"
+#include "LoadGrids.t.h"
 #include "LtsSetup.t.h"
 #include "MaterialCheck.t.h"
 #include "MeshData.t.h"

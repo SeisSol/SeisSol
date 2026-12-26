@@ -194,6 +194,12 @@ class ParameterDB {
 /// ranks evaluate a configuration, some do not.
 void loadCellData(const std::vector<std::string>& files, const CellToVertexArray& cells);
 
+/// Loads the grids that the models `files` sample. Collective: every rank calls it with the same
+/// files, before the ranks evaluate them at points that some of them may have none of -- in a run
+/// of several configurations, not every rank has cells of each. Loading a grid is collective
+/// (expr::internGrids()), and a model evaluated at no points loads none.
+void loadGrids(const std::vector<std::string>& files);
+
 template <class T>
 class MaterialParameterDB : public ParameterDB {
   public:
@@ -261,7 +267,8 @@ class OutputRegions {
 
   /// Which of `count` items with `corners` corners each lie in the region of the output `name`:
   /// those where it is positive at one of their corners; all if the model does not restrict it. A
-  /// model that reads what an item does not have is an error.
+  /// model that reads what an item does not have is an error. Collective, as the grids the model
+  /// samples are loaded: every rank calls it, also with no items.
   [[nodiscard]] std::vector<bool> select(const std::string& name,
                                          std::size_t count,
                                          std::size_t corners,
@@ -285,7 +292,8 @@ class DirichletCondition {
   public:
   /// The condition of the file `fileName`, for the configurations `configs` of a run: in each, a
   /// script that compiles gives the terms of its material and what reads its parameters, and leaves
-  /// out those of the others (see physics::ScriptScope).
+  /// out those of the others (see physics::ScriptScope). Collective, as the grids it samples are
+  /// loaded: every rank reads the file, also one without a face of the boundary.
   explicit DirichletCondition(const std::string& fileName,
                               const std::vector<ConfigId>& configs = {});
 

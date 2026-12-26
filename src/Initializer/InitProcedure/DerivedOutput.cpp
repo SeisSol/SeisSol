@@ -2292,6 +2292,9 @@ std::shared_ptr<DerivedOutput> makeDerivedOutput(seissol::SeisSol& seissolInstan
       faces ? output.freeSurfaceParameters.script : output.waveFieldParameters.script,
       {evaluated.computeType()},
       configIdOf<Cfg>());
+  // the grids it samples, on all ranks, whether one writes any of the elements or not: loading them
+  // is collective (expr::internGrids()), and the kernels are made on the ranks with elements only
+  static_cast<void>(expr::internGrids(evaluated, reader::datafield::sharedGridStore()));
   if (written.empty()) {
     // The writer adds an output on all ranks together: also on one without any of the elements.
     return std::make_shared<NamedOutputsOnly>(outputNames<Cfg>(program));

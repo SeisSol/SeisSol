@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A Dirichlet boundary at rest in x and y: the ghost cells mirror v1 and v2. The velocity it adds
+# to v1 comes from the table, and is zero.
+dataset table (kind = "table", path = "script-table.csv", coordinates = ("z"),
+               components = ("boundary"), interpolation = "linear")
+in z
+def off = table.boundary(z) - (1000 + 10 * z)
+check abs(off) < 1e-3, "the boundary's column as it is written"
+out map_v1_v1 = -1
+out map_v2_v2 = -1
+out const_v1 = off

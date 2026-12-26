@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The Drucker-Prager parameters of material-plastic.yaml, with a cohesion that comes from the table.
+dataset table (kind = "table", path = "script-table.csv", coordinates = ("z"),
+               components = ("cohesion"), interpolation = "linear")
+in z
+out def plastCo = table.cohesion(z)
+check abs(plastCo - (2e6 + 1e4 * z)) < 1, "the cohesion's column as it is written"
+out def bulkFriction = 0.6
+out def s_xx = -1e7
+out def s_yy = -1e7
+out def s_zz = -1e7
+out def s_xy = 0
+out def s_yz = 0
+out def s_xz = 0

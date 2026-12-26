@@ -302,6 +302,10 @@ void initializeCellMaterial(seissol::SeisSol& seissolInstance) {
     }
   }
   seissol::initializer::loadCellData(scripts, ctv);
+  if (!singleConfig) {
+    // likewise the grids they sample; the cells of a single one are on all ranks
+    seissol::initializer::loadGrids(scripts);
+  }
   forEachConfig([&](auto cfg) {
     using Cfg = decltype(cfg);
     bool hasCells = false;
