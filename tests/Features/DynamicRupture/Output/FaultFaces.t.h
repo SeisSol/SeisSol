@@ -23,14 +23,13 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
-#include <optional>
 #include <random>
 #include <tuple>
 #include <vector>
 
 namespace seissol::unit_test {
 
-namespace {
+namespace faultfacestest {
 
 /// A piece of a surface in triangles, each a face of a cell below, with the middles of its edges on
 /// the surface
@@ -111,14 +110,23 @@ class SurfacePiece {
   std::vector<geometry::IsoparametricTransform> cells_;
 };
 
-CoordinateT toCoordinate(const SurfacePiece::Vector& point) {
+inline CoordinateT toCoordinate(const SurfacePiece::Vector& point) {
   return {point(0), point(1), point(2)};
 }
 
-} // namespace
+/// what `closest` gives where no face holds the point
+inline constexpr dr::FaultFaces::Closest None{.face = std::numeric_limits<std::size_t>::max(),
+                                              .distance = std::numeric_limits<double>::infinity()};
+
+inline dr::FaultFaces::Closest closest(const dr::FaultFaces& faces, const CoordinateT& point) {
+  return faces.closest(point).value_or(None);
+}
+
+} // namespace faultfacestest
 
 TEST_CASE("The faces of the fault: a receiver on a curved one is on that one" *
           doctest::test_suite("dynamicrupture")) {
+  using namespace faultfacestest;
   const SurfacePiece piece;
   dr::FaultFaces curved(
       [&](std::size_t number) { return piece.face(number - SurfacePiece::Shift); });
@@ -148,22 +156,20 @@ TEST_CASE("The faces of the fault: a receiver on a curved one is on that one" *
       const auto point = face->refToSpace(chi);
       CAPTURE(index);
       CAPTURE(chi);
-      const auto found = curved.closest(toCoordinate(point));
-      REQUIRE(found.has_value());
-      CHECK(found->face == SurfacePiece::Shift + index);
-      CHECK(found->distance < 1e-12);
+      const auto found = closest(curved, toCoordinate(point));
+      CHECK(found.face == SurfacePiece::Shift + index);
+      CHECK(found.distance < 1e-12);
 
       // and one off the face, whose foot is the same
       constexpr double Off = 1e-4;
-      const auto next = curved.closest(toCoordinate(point + Off * face->normal(chi).normalized()));
-      REQUIRE(next.has_value());
-      CHECK(next->face == SurfacePiece::Shift + index);
-      CHECK(next->distance == doctest::Approx(Off));
+      const auto next = closest(curved, toCoordinate(point + Off * face->normal(chi).normalized()));
+      CHECK(next.face == SurfacePiece::Shift + index);
+      CHECK(next.distance == doctest::Approx(Off));
 
       // what the triangles through the vertices make of the point
-      const auto foundPlane = plane.closest(toCoordinate(point));
-      missed += foundPlane.has_value() ? 0 : 1;
-      otherwise += foundPlane.has_value() && foundPlane->face != found->face ? 1 : 0;
+      const auto foundPlane = closest(plane, toCoordinate(point));
+      missed += foundPlane.face == None.face ? 1 : 0;
+      otherwise += foundPlane.face != None.face && foundPlane.face != found.face ? 1 : 0;
     }
   }
   CHECK(otherwise > 50);
@@ -174,14 +180,11 @@ TEST_CASE("The faces of the fault: a receiver on a curved one is on that one" *
   for (std::size_t i = 0; i <= Order; ++i) {
     for (std::size_t j = 0; j <= Order; ++j) {
       const CoordinateT above{static_cast<double>(i) / Order, static_cast<double>(j) / Order, 0.7};
-      const auto found = curved.closest(above);
-      const auto foundPlane = plane.closest(above);
-      REQUIRE(found.has_value() == foundPlane.has_value());
-      if (found.has_value()) {
-        ++held;
-        CHECK(found->face == foundPlane->face);
-        CHECK(found->distance == foundPlane->distance);
-      }
+      const auto found = closest(curved, above);
+      const auto foundPlane = closest(plane, above);
+      held += found.face != None.face ? 1 : 0;
+      CHECK(found.face == foundPlane.face);
+      CHECK(found.distance == foundPlane.distance);
     }
   }
   CHECK(held > 0);
@@ -191,6 +194,7 @@ TEST_CASE("The faces of the fault: a receiver on a curved one is on that one" *
 
 TEST_CASE("The faces of the fault: a receiver takes the closest triangle that is over or under it" *
           doctest::test_suite("dynamicrupture")) {
+  using namespace faultfacestest;
   const SurfacePiece piece;
   dr::FaultFaces plane;
   piece.addTo(plane, 0);
@@ -198,33 +202,30 @@ TEST_CASE("The faces of the fault: a receiver takes the closest triangle that is
   dr::FaultFaces none([](std::size_t) { return std::unique_ptr<geometry::FaceTransform>(); });
   piece.addTo(none, 0);
 
+  // NOLINTNEXTLINE(bugprone-random-generator-seed)
   std::mt19937 generator(7);
   std::uniform_real_distribution<double> across(-0.1, 1.1);
   std::uniform_real_distribution<double> height(-0.6, 0.6);
   std::size_t held = 0;
   for (std::size_t i = 0; i < 2000; ++i) {
     const CoordinateT point{across(generator), across(generator), height(generator)};
-    std::optional<std::size_t> face;
-    double distance = std::numeric_limits<double>::infinity();
+    auto expected = None;
     for (std::size_t index = 0; index < piece.size(); ++index) {
       const auto triangle = piece.triangle(index);
       const auto normal = piece.normal(index);
       if (dr::isInsideFace(point, triangle, normal) > -1e-12) {
         const auto here = std::abs(dr::getDistanceFromPointToFace(point, triangle, normal));
-        if (here < distance) {
-          distance = here;
-          face = SurfacePiece::Shift + index;
+        if (here < expected.distance) {
+          expected.distance = here;
+          expected.face = SurfacePiece::Shift + index;
         }
       }
     }
-    held += face.has_value() ? 1 : 0;
+    held += expected.face != None.face ? 1 : 0;
     for (const auto* faces : {&plane, &none}) {
-      const auto found = faces->closest(point);
-      REQUIRE(found.has_value() == face.has_value());
-      if (face.has_value()) {
-        CHECK(found->face == face.value());
-        CHECK(found->distance == distance);
-      }
+      const auto found = closest(*faces, point);
+      CHECK(found.face == expected.face);
+      CHECK(found.distance == expected.distance);
     }
   }
   CHECK(held > 1000);
@@ -233,11 +234,12 @@ TEST_CASE("The faces of the fault: a receiver takes the closest triangle that is
 
 TEST_CASE("The faces of the fault: several ranks agree on the one that one rank finds" *
           doctest::test_suite("dynamicrupture")) {
+  using namespace faultfacestest;
   const SurfacePiece piece;
   constexpr std::size_t Ranks = 3;
   for (const bool curved : {false, true}) {
     CAPTURE(curved);
-    const auto noFaces = [&]() {
+    const auto noFaces = [&] {
       return curved ? dr::FaultFaces([&](std::size_t number) {
         return piece.face(number - SurfacePiece::Shift);
       })
@@ -271,6 +273,7 @@ TEST_CASE("The faces of the fault: several ranks agree on the one that one rank 
       }
     }
     const auto shared = points.size();
+    // NOLINTNEXTLINE(bugprone-random-generator-seed)
     std::mt19937 generator(11);
     std::uniform_real_distribution<double> within(0, 1);
     for (const double height : {0.0, 0.05, 0.2, 0.6}) {
@@ -285,28 +288,26 @@ TEST_CASE("The faces of the fault: several ranks agree on the one that one rank 
     std::size_t held = 0;
     for (std::size_t i = 0; i < points.size(); ++i) {
       CAPTURE(i);
-      const auto expected = all.closest(points[i]);
-      std::optional<dr::FaultFaces::Closest> found;
-      const auto order = [](const dr::FaultFaces::Closest& closest) {
-        return std::tuple(!closest.byShape, closest.distance, closest.id);
+      const auto expected = closest(all, points[i]);
+      auto found = None;
+      const auto order = [](const dr::FaultFaces::Closest& face) {
+        return std::tuple(!face.byShape, face.distance, face.id);
       };
       for (const auto& rank : ranks) {
-        const auto closest = rank.closest(points[i]);
-        if (closest.has_value() && (!found.has_value() || order(*closest) < order(*found))) {
-          found = closest;
+        const auto here = closest(rank, points[i]);
+        if (order(here) < order(found)) {
+          found = here;
         }
       }
-      REQUIRE(found.has_value() == expected.has_value());
-      if (expected.has_value()) {
+      CHECK(found.face == expected.face);
+      CHECK(found.distance == expected.distance);
+      CHECK(found.byShape == expected.byShape);
+      if (expected.face != None.face) {
         ++held;
-        CHECK(found->face == expected->face);
-        CHECK(found->distance == expected->distance);
-        CHECK(found->byShape == expected->byShape);
-        CHECK(expected->id == piece.id(expected->face - SurfacePiece::Shift));
+        CHECK(expected.id == piece.id(expected.face - SurfacePiece::Shift));
       }
       if (curved && i < shared) {
-        REQUIRE(expected.has_value());
-        CHECK(expected->byShape);
+        CHECK(expected.byShape);
       }
     }
     CHECK(held > points.size() / 2);

@@ -502,6 +502,8 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
         // model::coupledGodunov)
         bool interfaceState = false;
         // whether a skin lies between the two cells, both poroelastic
+        // (and thus a constant for any other material)
+        // NOLINTNEXTLINE(misc-const-correctness)
         bool skin = false;
         dispatchConfig(neighborConfig, [&](auto neighborCfg) {
           using NeighborCfg = decltype(neighborCfg);
