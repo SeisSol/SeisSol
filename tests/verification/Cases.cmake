@@ -1174,6 +1174,18 @@ seissol_add_rupture(NAME rupture-lsw-tpapprox FL 1058 FAULT fault-lsw.yaml)
 # FL=16 is tested directly, so it needs no snapshot of its own
 seissol_add_rupture(NAME rupture-lsw-legacy FL 2 FAULT fault-lsw.yaml NO_SNAPSHOT)
 
+# the fault files can also be given for each simulation by itself, without one for all
+seissol_add_rupture(NAME rupture-lsw-file0 FL 16 FAULT fault-lsw.yaml
+                    SET "DynamicRupture.ModelFileName=''"
+                        "DynamicRupture.ModelFileName0='fault-lsw.yaml'"
+                    NO_SNAPSHOT)
+seissol_add_comparison(
+    NAME bitwise-rupture-lsw-file0
+    REFERENCE rupture-lsw
+    CANDIDATE rupture-lsw-file0
+    TOLERANCE 0
+    LABELS "bitwise;dr")
+
 foreach (law aging:3 slip:4)
   string(REPLACE ":" ";" law ${law})
   list(GET law 0 name)

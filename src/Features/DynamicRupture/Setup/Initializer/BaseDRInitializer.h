@@ -49,8 +49,8 @@ class BaseDRInitializer {
    */
   data::ModelLoader models_;
 
-  /// The names of the parameters that the fault file provides: DRParameters::faultFileName, also if
-  /// single simulations have files of their own (DRParameters::faultFileNames).
+  /// The names of the parameters that the fault file of the first simulation provides (see
+  /// DRParameters::faultFileNames); those of the others have to provide the same ones.
   std::set<std::string> faultParameterNames_;
 
   /**
@@ -66,8 +66,8 @@ class BaseDRInitializer {
       const FaultMesh& faultMesh,
       data::ModelLoader models)
       : faultMesh_(faultMesh), drParameters_(drParameters), models_(std::move(models)),
-        faultParameterNames_(
-            seissol::initializer::faultProvides(models_, drParameters->faultFileName)) {};
+        faultParameterNames_(seissol::initializer::faultProvides(
+            models_, drParameters->faultFileNames.at(0).value_or(""))) {};
 
   /**
    * Without a mesh and fault files: such an initializer only derives the initial state of the

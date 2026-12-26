@@ -58,8 +58,7 @@ struct DRParameters {
   double initialPressure{0.0};
   double vStar{0.0}; // Prakash-Clifton regularization parameter
   double prakashLength{0.0};
-  std::string faultFileName;
-  // per fused simulation of the configuration of the run
+  // the fault file of every simulation of the run; those without one of their own take the first
   std::vector<std::optional<std::string>> faultFileNames;
   Eigen::Vector3d referencePoint{Eigen::Vector3d::Zero()};
   double terminatorSlipRateThreshold{std::numeric_limits<double>::max()};
