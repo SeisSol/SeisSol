@@ -1232,10 +1232,17 @@ function(seissol_add_patchwork)
     math(EXPR place "${place} + 1")
   endforeach()
   set(mesh patchwork-${SEISSOL_VERIFICATION_CONFIG}-${PW_MESHES}-${PW_PRESET})
+  string(JOIN "," groups ${groups})
   get_property(meshes GLOBAL PROPERTY SEISSOL_MINIMESHES)
   if (NOT mesh IN_LIST meshes)
-    string(JOIN "," groups ${groups})
     seissol_add_minimesh(NAME ${mesh} PRESET ${PW_PRESET} ARGS --patches=${groups})
+    set_property(GLOBAL PROPERTY SEISSOL_PATCHES_${mesh} "${groups}")
+  endif()
+  get_property(patches GLOBAL PROPERTY SEISSOL_PATCHES_${mesh})
+  if (NOT patches STREQUAL groups)
+    message(FATAL_ERROR
+      "The mesh ${mesh} has the groups ${patches}, but ${PW_NAME} needs ${groups}: MESHES names "
+      "the meshes of other CONFIGS already.")
   endif()
   seissol_add_minitest(
       NAME ${PW_NAME}
