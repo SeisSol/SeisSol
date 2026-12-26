@@ -1124,7 +1124,7 @@ class RtcGpuKernel final : public Kernel {
                const BackendOptions& options)
       : program_(program), binding_(&binding), lowered_(std::move(lowered)), function_(function),
         target_(target), queue_(options.deviceQueue), grids_(std::move(grids)), store_(&store),
-        layout_(std::move(layout)), raise_(options.raise) {
+        layout_(std::move(layout)), raise_(options.raise), pointValues_(options.pointValues) {
     // The hoisted values, and the states the table does not keep; both zeroed by allocFor, which
     // is all a zero-initialised state needs (gpuRejection refuses the others).
     const auto stateSlots = static_cast<std::size_t>(lowered_.stateSlotCount());
@@ -1241,7 +1241,8 @@ class RtcGpuKernel final : public Kernel {
     std::fill(record.begin(), record.end(), static_cast<unsigned char>(0));
     copied(copyToDeviceFor(target_, failure_, record.data(), record.size(), queue_));
     if (failure.has_value()) {
-      reportFailure(failedCheckMessage(program_, failure->check, failure->point, failure->inputs),
+      reportFailure(failedCheckMessage(
+                        program_, failure->check, failure->point, failure->inputs, pointValues_),
                     raise_);
     }
   }
@@ -1585,6 +1586,7 @@ class RtcGpuKernel final : public Kernel {
   std::vector<void*> queues_;
   std::mutex failureMutex_;
   bool raise_{false};
+  PointValues pointValues_;
   bool precomputed_{false};
   bool checked_{false};
   /// whether a call before the check was recorded into a graph

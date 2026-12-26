@@ -11,8 +11,10 @@
 #include <doctest.h>
 
 #include "DynamicRupture/FrictionLaws/SlipRateScript.h"
+#include "Expr/Backend.h"
 #include "Expr/SderivFrontend.h"
 #include "Numerical/GaussianNucleationFunction.h"
+#include "Reader/Datafield/Grid.h"
 #include "Reader/Scripting/DataTable.h"
 
 #include <algorithm>
@@ -251,6 +253,61 @@ TEST_CASE("The slip of a script adds up over the sub-steps, and agrees with FL 3
   // rates of up to some 3 m/s, from differences of the slip over sub-steps of a hundredth of the
   // rise time
   CHECK(maxDifference < 1e-11);
+}
+
+TEST_CASE("A slip rate script is checked at the times it is evaluated at") {
+  using namespace sliprate;
+  const std::string slip = "in t, strike_slip\n"
+                           "out def slip_strike = strike_slip * t\n"
+                           "out def slip_dip = 0.0\n";
+  const std::string checks = "check t < 2, \"while it slips\"\n"
+                             "check strike_slip > 0, \"forward\"\n";
+  const auto script =
+      std::make_shared<const SlipRateScript>(expr::compileSderivModule(slip + checks), "test");
+  // the first at the start and at the end of a sub-step, the second, which does not read the time,
+  // once; and the rows have the point, for the message
+  const auto& program = script->program();
+  CHECK(program.checks().size() == 3);
+  for (const auto row : {Row::X, Row::Y, Row::Z}) {
+    CHECK(std::count(script->rowKinds().begin(), script->rowKinds().end(), row) == 1);
+  }
+  const auto reported = [&](double start, double end, double strikeSlip) -> std::string {
+    std::vector<double> inputs;
+    for (const auto& input : program.inputs()) {
+      const auto& name = input.name;
+      inputs.push_back(name == SlipRateScript::StartTime ? start
+                       : name == SlipRateScript::Time    ? end
+                       : name == "strike_slip"           ? strikeSlip
+                       : name == "x"                     ? 100.0
+                                                         : 0.5);
+    }
+    reader::datafield::GridStore store;
+    try {
+      static_cast<void>(expr::interpretValues(program, store, inputs, 1, nullptr, nullptr, true));
+    } catch (const expr::EvaluationError& error) {
+      return error.what();
+    }
+    return {};
+  };
+  CHECK(reported(1.0, 1.5, 3.0).empty());
+  const std::string expected = "expr: while it slips -- point 0 of the call does not meet the "
+                               "check of the program (from 4:9) ";
+  CHECK(reported(1.75, 2.25, 3.0) == expected + "(t = 2.25, x = 100, y = 0.5, z = 0.5)");
+  CHECK(reported(2.5, 1.5, 3.0) == expected + "(t = 2.5, x = 100, y = 0.5, z = 0.5)");
+  CHECK(reported(1.0, 1.5, -3.0).find("forward -- point 0") != std::string::npos);
+  CHECK(reported(1.0, 1.5, -3.0).find("(strike_slip = -3, t = 1.5, x = 100") != std::string::npos);
+
+  // where they are met, the slip rates are those without them
+  const auto free = std::make_shared<const SlipRateScript>(expr::compileSderivModule(slip), "test");
+  CHECK(free->rows() + 3 == script->rows());
+  const auto value = [](Row kind, const std::string& /*name*/, std::size_t p) {
+    return kind == Row::Sin ? 0.0 : 1.0 + 0.1 * static_cast<double>(p);
+  };
+  Layer checked(*script, 10, 2, value);
+  Layer plain(*free, 10, 2, value);
+  evaluate(script, checked, 0.5, {0.25, 0.25});
+  evaluate(free, plain, 0.5, {0.25, 0.25});
+  CHECK(checked.slipRates == plain.slipRates);
 }
 
 TEST_CASE("A slip rate script that cannot be used says why") {

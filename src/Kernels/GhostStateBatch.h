@@ -190,7 +190,7 @@ class GhostStateBatch {
 
     inputs_.resize(program.inputs().size());
     outputs_.resize(program.outputs().size());
-    if (program.outputs().empty() || data.faces == 0) {
+    if ((program.outputs().empty() && program.checks().empty()) || data.faces == 0) {
       // nothing to compute: the script gives none of the components
       return;
     }

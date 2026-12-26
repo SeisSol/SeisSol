@@ -59,11 +59,16 @@
 // state of its time. `dt` is the time since the last evaluation.
 //
 // A program with state whose outputs read the states only through their next values runs as two
-// kernels: a step updates the states (expr::stateOf) and computes no output; the outputs are
-// computed when written, at every layer, from the states the last step left and with its time and
-// time step (expr::outputsOfStates) -- the values the last step would have given them, without
-// computing them at every step (a median over the peaks along 180 angles, say), and without what
-// they need in the kernel of the steps (the arrays of a median, which a GPU spills).
+// kernels: a step updates the states and tests the checks (expr::stepsOf), and computes no output;
+// the outputs are computed when written, at every layer, from the states the last step left and
+// with its time and time step (expr::outputsOfStates) -- the values the last step would have given
+// them, without computing them at every step (a median over the peaks along 180 angles, say), and
+// without what they need in the kernel of the steps (the arrays of a median, which a GPU spills).
+//
+// CHECKS. The checks of a program (`check`) are tested at every point of every evaluation: with
+// the steps for a program with state, when the output is written for one without. A point that does
+// not meet one ends the run, with its coordinates, its cell and the time: at once on the host, and
+// for an evaluation on a device before anything is written at the next synchronization point.
 //
 // STATE. The state of the configured program lives with the elements, in the storage of the
 // cells (LTS::DerivedState) or of the faces (SurfaceLTS::DerivedState): per element, a value per

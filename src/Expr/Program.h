@@ -154,6 +154,9 @@ struct BlockSpec {
 struct CheckSpec {
   NodeId root{NoNode};
   std::string message;
+  /// What the report calls an input that a consumer named itself: the `t` of a script at the time
+  /// point of this check, say, by the name of that input.
+  std::map<std::string, std::string> names;
 };
 
 /// The names a frontend gave a grid and its components, which the core format prints: a
@@ -281,9 +284,11 @@ class Program {
                 NodeId root,
                 ValueType type = ValueType::Real);
   GridId internGrid(const reader::datafield::GridDesc& desc);
-  void addCheck(NodeId root, std::string message) {
-    checks_.push_back(CheckSpec{root, std::move(message)});
+  void addCheck(NodeId root, std::string message, std::map<std::string, std::string> names = {}) {
+    checks_.push_back(CheckSpec{root, std::move(message), std::move(names)});
   }
+  // `check` of `other`, whose condition is `root` here, with where it stands in the source.
+  void addCheckOf(const Program& other, const CheckSpec& check, NodeId root);
   // The checks of `other`, with their roots mapped by `map` (by NodeId of `other`; the same ids
   // where it is empty): what a frontend program carries along when it is rebuilt.
   void addChecksOf(const Program& other, const std::vector<NodeId>& map = {});
@@ -325,8 +330,8 @@ class Program {
   ComputeType computeType_{ComputeType::F64};
 };
 
-/// The first check of `program`, `"no root" (from lib.sderiv:3:5)`, for the message of a consumer
-/// that evaluates none: it may be one of a function of a library.
+/// The first check of `program`, `"no root" (from lib.sderiv:3:5)`, for a message that names no
+/// point: it may be one of a function of a library.
 [[nodiscard]] std::string firstCheckText(const Program& program);
 
 /// The nodes that the outputs, the states and the checks of `program` read, directly or through

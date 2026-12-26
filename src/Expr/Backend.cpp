@@ -65,15 +65,15 @@ using reader::scripting::DataType;
 /// lies.
 class StoreArrays final : public GridArrays {
   public:
-  /// `raise`: how what a check finds is reported (reportFailure()); `points`, where the
-  /// interpreter evaluates a sample of the points of a call: which they are.
+  /// `raise` and `values`: how what a check finds is reported (reportFailure(), and
+  /// failedCheckMessage()).
   StoreArrays(const Program& program,
               std::vector<std::size_t> storeIds,
               GridStore& store,
               bool raise = false,
-              const std::vector<std::size_t>* points = nullptr)
+              PointValues values = {})
       : program_(&program), store_(&store), storeIds_(std::move(storeIds)), raise_(raise),
-        points_(points) {}
+        values_(std::move(values)) {}
 
   [[nodiscard]] const reader::datafield::ArrayView& array(GridId grid) const override {
     const reader::datafield::ArrayView* view =
@@ -91,8 +91,7 @@ class StoreArrays final : public GridArrays {
   void failed(std::int32_t check,
               std::size_t point,
               const std::vector<double>& inputs) const override {
-    const std::size_t ofCall = points_ == nullptr ? point : points_->at(point);
-    reportFailure(failedCheckMessage(*program_, check, ofCall, inputs), raise_);
+    reportFailure(failedCheckMessage(*program_, check, point, inputs, values_), raise_);
   }
 
   private:
@@ -104,7 +103,7 @@ class StoreArrays final : public GridArrays {
   GridStore* store_;
   std::vector<std::size_t> storeIds_; // GridId -> GridStore index
   bool raise_{false};
-  const std::vector<std::size_t>* points_{nullptr};
+  PointValues values_;
 };
 
 /// The grids of other arrays, for a perturbed evaluation (Perturbation), which reports nothing: a
@@ -403,9 +402,10 @@ std::unique_ptr<Kernel> makeInterpreter(const Program& program,
 
   binding.allocatePersistent(program, lowered.persistentSlotCount());
   // the arrays of the grids, and who receives what the checks find
-  auto arrays = ids.empty() && program.checks().empty()
-                    ? nullptr
-                    : std::make_unique<StoreArrays>(program, ids, grids, options.raise);
+  auto arrays =
+      ids.empty() && program.checks().empty()
+          ? nullptr
+          : std::make_unique<StoreArrays>(program, ids, grids, options.raise, options.pointValues);
 
   InterpreterOptions interpreterOptions;
   interpreterOptions.tileSize = options.tileSize;
@@ -565,15 +565,21 @@ template <typename T>
 class ValuesTileIo final : public TileIo<T> {
   public:
   /// `states`, for a program with state: its states before, [state][point], which the next states
-  /// follow the outputs in `outputs`.
+  /// follow the outputs in `outputs`. `rows`: which points of a call these are, for the message of
+  /// one that does not meet a check.
   ValuesTileIo(const std::vector<double>& inputs,
                std::size_t inputCount,
                std::size_t points,
                std::vector<double>& outputs,
                std::size_t outputCount,
-               const std::vector<double>* states = nullptr)
+               const std::vector<double>* states = nullptr,
+               const std::vector<std::size_t>* rows = nullptr)
       : inputs_(&inputs), inputCount_(inputCount), points_(points), outputs_(&outputs),
-        outputCount_(outputCount), states_(states) {}
+        outputCount_(outputCount), states_(states), rows_(rows) {}
+
+  [[nodiscard]] const std::size_t* points(std::size_t first) const override {
+    return rows_ == nullptr ? nullptr : rows_->data() + first;
+  }
 
   void gatherState(std::size_t first, std::size_t count, T* dst) const override {
     const std::size_t states = states_ == nullptr || points_ == 0 ? 0 : states_->size() / points_;
@@ -617,6 +623,7 @@ class ValuesTileIo final : public TileIo<T> {
   std::vector<double>* outputs_;
   std::size_t outputCount_;
   const std::vector<double>* states_;
+  const std::vector<std::size_t>* rows_;
 };
 
 /// The states of `count` points from `first`, [state][point], read as the kernels keep them: in
@@ -1394,7 +1401,7 @@ BackendComparison compareAt(const Program& program,
     return positions;
   };
   const auto ids = internGrids(program, grids);
-  const StoreArrays arrays(program, ids, grids, false, &points);
+  const StoreArrays arrays(program, ids, grids);
   const GridArrays* sampled = ids.empty() && program.checks().empty() ? nullptr : &arrays;
   const PoolReference reference =
       lower(program, LowerOptions{}).dataType() == ComputeType::F32
@@ -1623,18 +1630,38 @@ void reportFailure(const std::string& message, bool raise) {
 std::string failedCheckMessage(const Program& program,
                                std::int32_t check,
                                std::size_t point,
-                               const std::vector<double>& inputs) {
+                               const std::vector<double>& inputs,
+                               const PointValues& values) {
   const auto& spec = program.checks().at(static_cast<std::size_t>(check));
   const auto reads = channelsRead(program, {spec.root});
   std::string where;
-  for (std::size_t i = 0; i < inputs.size() && i < program.inputs().size(); ++i) {
-    const std::string& name = program.inputs()[i].name;
-    if (reads.count(name) == 0 && name != "x" && name != "y" && name != "z" && name != "t") {
-      continue;
+  std::set<std::string> shown;
+  const auto show = [&](const std::string& name, double value) {
+    if (!shown.insert(name).second) {
+      return;
     }
-    std::array<char, 32> value{};
-    std::snprintf(value.data(), value.size(), "%.9g", inputs[i]);
-    where += (where.empty() ? "" : ", ") + name + " = " + value.data();
+    // a whole number, such as that of a cell, in full
+    const bool whole = std::abs(value) < 1e15 && value == std::trunc(value);
+    std::array<char, 32> text{};
+    std::snprintf(text.data(), text.size(), whole ? "%.0f" : "%.9g", value);
+    where += (where.empty() ? "" : ", ") + name + " = " + text.data();
+  };
+  // what the check reads, then where and when the point is
+  for (const bool read : {true, false}) {
+    for (std::size_t i = 0; i < inputs.size() && i < program.inputs().size(); ++i) {
+      const std::string& input = program.inputs()[i].name;
+      const auto given = spec.names.find(input);
+      const std::string& name = given != spec.names.end() ? given->second : input;
+      const bool place = name == "x" || name == "y" || name == "z" || name == "t";
+      if (read ? reads.count(input) > 0 : place) {
+        show(name, inputs[i]);
+      }
+    }
+  }
+  if (values) {
+    for (const auto& [name, value] : values(point)) {
+      show(name, value);
+    }
   }
   return "expr: " + spec.message + " -- point " + std::to_string(point) +
          " of the call does not meet the check of the program" +
@@ -1649,7 +1676,8 @@ void reportFailedPoints(const Program& program,
                         const KernelArgs* args,
                         std::size_t first,
                         std::size_t count,
-                        bool raise) {
+                        bool raise,
+                        const PointValues& values) {
   std::vector<std::size_t> points(count);
   for (std::size_t k = 0; k < count; ++k) {
     points[k] = first + k;
@@ -1664,7 +1692,7 @@ void reportFailedPoints(const Program& program,
                  states.data());
   }
   const LoweredProgram lowered = lower(program, LowerOptions{});
-  const StoreArrays arrays(program, internGrids(program, grids), grids, raise, &points);
+  const StoreArrays arrays(program, internGrids(program, grids), grids, raise, values);
   std::vector<double> results;
   const auto run = [&](auto tag) {
     using T = decltype(tag);
@@ -2156,7 +2184,8 @@ std::optional<BackendComparison> compareValues(const Program& program,
   const auto makeIo = [&](auto tag) {
     using T = decltype(tag);
     return [&](std::vector<double>& results) -> std::unique_ptr<TileIo<T>> {
-      return std::make_unique<ValuesTileIo<T>>(inputs, inputCount, points.size(), results, outputs);
+      return std::make_unique<ValuesTileIo<T>>(
+          inputs, inputCount, points.size(), results, outputs, nullptr, &points);
     };
   };
   const auto makeFloat = makeIo(0.0F);

@@ -260,6 +260,15 @@ state that sums ``v1 * dt`` sums over longer steps:
    wavefieldscriptinterval = 0.01   ! at most 0.01 s between two evaluations; 0, the default: every step
    /
 
+A program may check what it computes (see :ref:`checks <script_checks>`). With ``check pgv < 50, "a
+plausible velocity"`` in the script above, the first point that is faster ends the run, here one of
+a run whose time steps were too large (``CFL = 2``):
+
+.. code-block:: text
+
+   expr: a plausible velocity -- point 297 of the call does not meet the check of the program (from
+   .../pgv.sderiv:4:11) (t = 0.0376847491, x = 1106.88321, y = -289.053678, z = -8522.70682, cell = 141970)
+
 A time integral can be taken either way. A state sums a value per time step, ``s + v1 * dt``: of
 first order in time, but of any expression, such as the energy ``(v1*v1 + v2*v2 + v3*v3) * dt``.
 ``int_q`` is the time integral of a quantity that the solver adds up (see ``IntegrationMask``): as

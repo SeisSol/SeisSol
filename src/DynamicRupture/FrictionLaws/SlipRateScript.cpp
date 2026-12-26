@@ -123,12 +123,6 @@ SlipRateScript::SlipRateScript(const expr::Program& script, const std::string& p
     throw std::invalid_argument("the script " + path +
                                 " keeps state, which the slip at a point and time cannot");
   }
-  if (!script.checks().empty()) {
-    throw std::invalid_argument("the script " + path +
-                                " checks its points (`check`), which the slip of a fault does not "
-                                "evaluate yet: " +
-                                expr::firstCheckText(script));
-  }
   if (!script.matrices().empty() || !script.blocks().empty()) {
     throw std::invalid_argument("the script " + path + " reads contractions");
   }
@@ -158,6 +152,14 @@ SlipRateScript::SlipRateScript(const expr::Program& script, const std::string& p
       std::unordered_map<NodeId, NodeId> memo;
       strikeStart = expr::replaceChannels(arena, strike, replacements, memo);
       dipStart = expr::replaceChannels(arena, dip, replacements, memo);
+      // a check that reads the time has to hold at the start as well, as the slip there does
+      for (auto check : script.checks()) {
+        const NodeId atStart = expr::replaceChannels(arena, check.root, replacements, memo);
+        if (atStart != check.root) {
+          check.names.emplace(StartTime, Time);
+          program.addCheckOf(script, check, atStart);
+        }
+      }
     }
     if (!readsInput(script, TimeStep)) {
       program.addInput(TimeStep, DataType::F64);
@@ -165,6 +167,16 @@ SlipRateScript::SlipRateScript(const expr::Program& script, const std::string& p
     const NodeId length = arena.field(TimeStep);
     strike = arena.pw(Fn::Div, arena.pw(Fn::Sub, strike, strikeStart), length);
     dip = arena.pw(Fn::Div, arena.pw(Fn::Sub, dip, dipStart), length);
+  }
+
+  program.addChecksOf(script);
+  if (!script.checks().empty()) {
+    // where and when a point does not meet a check, for the message
+    for (const char* name : {"x", "y", "z", Time}) {
+      if (!readsInput(program, name)) {
+        program.addInput(name, DataType::F64);
+      }
+    }
   }
 
   // from strike and dip into the directions of the face, as FL 33 rotates its slip

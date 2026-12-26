@@ -39,6 +39,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <limits>
 #include <memory>
 #include <random>
@@ -792,6 +793,65 @@ TEST_CASE("DerivedOutput: a maximum over time follows a hand-kept reference") {
     for (std::size_t point = 0; point < evaluation.numPoints; ++point) {
       reference[point] = std::max(reference[point], evaluation.value("speed", point));
       REQUIRE(evaluation.value("pgv", point) == reference[point]);
+    }
+  }
+}
+
+TEST_CASE("DerivedOutput: a check of a program is tested at the output points") {
+  constexpr std::size_t Degree = 1;
+  const auto geometry = refinedGeometry(Degree);
+  Cells cells(5, 11);
+  const std::string& v1 = MaterialT::Quantities[MaterialT::VelocityOffset];
+  const std::string script = "in " + v1 + ", x\nout def speed = abs(" + v1 + ") + 0.0 * x\n";
+  const DerivedProgram free(expr::compileSderivModule(script), sources(), geometry);
+  Evaluation reference(free, cells);
+  reader::datafield::GridStore store;
+  kernelFor(reference, expr::BackendKind::Interpreter, store)->run(reference.table);
+  // the fastest point, and a limit between it and the next
+  const auto fastest = std::max_element(reference.values.begin(), reference.values.end());
+  const auto point = static_cast<std::size_t>(fastest - reference.values.begin());
+  auto sorted = reference.values;
+  std::sort(sorted.begin(), sorted.end());
+  std::array<char, 32> limit{};
+  std::snprintf(limit.data(),
+                limit.size(),
+                "%.17g",
+                0.5 * (sorted[sorted.size() - 1] + sorted[sorted.size() - 2]));
+
+  const DerivedProgram derived(expr::compileSderivModule(script + "check abs(" + v1 + ") < " +
+                                                         limit.data() + ", \"slow\"\n"),
+                               sources(),
+                               geometry);
+  REQUIRE(derived.program().checks().size() == 1);
+  for (const auto backend : {expr::BackendKind::Interpreter, expr::BackendKind::RtcCpu}) {
+    CAPTURE(expr::name(backend));
+    Evaluation evaluation(derived, cells);
+    expr::BackendOptions options;
+    options.preferred = backend;
+    options.raise = true;
+    // what the output knows of the point, whose inputs are the coefficients of its cell
+    options.pointValues = [&](std::size_t of) {
+      return std::vector<std::pair<std::string, double>>{
+          {"cell", static_cast<double>(of / derived.pointsPerElement())}};
+    };
+    const auto kernel = expr::makeKernel(derived.program(), evaluation.binding, store, options);
+    kernel->precompute(evaluation.table);
+    std::string message;
+    try {
+      kernel->run(evaluation.table);
+    } catch (const expr::EvaluationError& error) {
+      message = error.what();
+    }
+    CHECK(message.find("expr: slow -- point " + std::to_string(point) + " of the call") == 0);
+    CHECK(message.find("(cell = " + std::to_string(point / derived.pointsPerElement()) + ")") !=
+          std::string::npos);
+    // a call without the point: as if there were no check
+    if (point > 0) {
+      expr::KernelArgs args;
+      args.first = 0;
+      args.count = point;
+      kernel->run(args);
+      CHECK(bitwiseEqual(evaluation.values.data(), reference.values.data(), point));
     }
   }
 }

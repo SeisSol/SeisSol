@@ -74,7 +74,8 @@ sub-step, divided by its length; so the slip on the fault is that of the script 
 every sub-step, whatever the shape of the function (a step, a ramp, a kink). A script that gives
 the slip rate instead is evaluated at the end of each sub-step, as FL=33 evaluates the Yoffe
 function, and may read ``dt``, the length of the sub-step. Giving the slip is the better choice
-for a function that is not smooth.
+for a function that is not smooth. A check of the script, on the parameters of the fault or on the
+slip, is tested at every point and sub-step (see :ref:`checks <script_checks>`).
 
 FL=34, for instance, as a script:
 

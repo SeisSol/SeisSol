@@ -24,6 +24,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace seissol::expr {
@@ -108,6 +109,10 @@ struct KernelArgs {
   /// regardless of how it performs. The dense run(table) path sets it.
   bool allowThreads{false};
 };
+
+/// What a consumer knows of a point of its table beside the inputs of the program, by name: where
+/// the point lies, or in which cell (BackendOptions::pointValues).
+using PointValues = std::function<std::vector<std::pair<std::string, double>>(std::size_t point)>;
 
 // A prepared, ready-to-run instance of one Program against one Binding.
 class Kernel {
@@ -400,11 +405,12 @@ void reportFailure(const std::string& message, bool raise);
 /// What the point `point` of a call is reported with that does not meet the check `check` of
 /// `program`: the message of the check and where it stands, and of the inputs of the point
 /// (`inputs`, in the order of Program::inputs()) those the check reads, the coordinates and the
-/// time.
+/// time, by the names the check gives them (CheckSpec::names); and what `values` adds to them.
 [[nodiscard]] std::string failedCheckMessage(const Program& program,
                                              std::int32_t check,
                                              std::size_t point,
-                                             const std::vector<double>& inputs);
+                                             const std::vector<double>& inputs,
+                                             const PointValues& values = {});
 
 /// Reports what the kernels on the device found since the last time, and the copies of the grids
 /// they sample: a point that does not meet a check of a program (Kernel::reportFailures()), or a
@@ -424,7 +430,8 @@ void reportFailedPoints(const Program& program,
                         const KernelArgs* args,
                         std::size_t first,
                         std::size_t count,
-                        bool raise);
+                        bool raise,
+                        const PointValues& values);
 
 /// The pool of a call on a device, whose values are copied one by one: its 1024 points of the
 /// smallest hash of their identity, and their identities; the groups and the extreme values are
@@ -552,6 +559,10 @@ struct BackendOptions {
   /// kernel does so when it is asked (Kernel::reportFailures(), reportDeviceFailures()), or in a
   /// call without a stream; what a grid refuses there always ends the run.
   bool raise{false};
+
+  /// What the message of a point that does not meet a check says of it beside the inputs of the
+  /// program: its coordinates, where the program does not read them, or its cell.
+  PointValues pointValues;
 };
 
 // Chooses a backend, compiles if needed, and returns the prepared kernel.

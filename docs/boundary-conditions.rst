@@ -303,7 +303,8 @@ one than a mirror -- feeds the numerical noise at every timestep, and the soluti
 diverges. Also one that sends back less may be stable with a global timestep and
 diverge with local timestepping, as the same affine condition does on a Dirichlet
 boundary: a reflection of half the whole state in global coordinates, for instance. A
-rigid wall is stable in both.
+rigid wall is stable in both. A check of the script stops such a run early, at the node and the
+time (see :ref:`checks <script_checks>`): ``check abs(v1) < 10, "slow at the wall"``.
 
 In a device build, the boundary runs on the device: per side of the cells of a layer, the
 state inside at the time points of the step from the time derivatives of the cells, at the

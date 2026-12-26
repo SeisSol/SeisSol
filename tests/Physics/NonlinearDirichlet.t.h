@@ -20,6 +20,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <random>
 #include <set>
@@ -77,6 +78,24 @@ inline std::vector<double> ghostOf(const physics::NonlinearDirichlet& condition,
   integral.evaluate(
       1.5, 1.0, 1, points.data(), points.size(), parameters.data(), inner.data(), ghost.data());
   return ghost;
+}
+
+/// What a point says of the checks of `program`, whose inputs are `values` by name, and 0 where it
+/// has none; empty where it meets them.
+inline std::string reported(const expr::Program& program,
+                            const std::map<std::string, double>& values) {
+  std::vector<double> inputs;
+  for (const auto& input : program.inputs()) {
+    const auto value = values.find(input.name);
+    inputs.push_back(value != values.end() ? value->second : 0.0);
+  }
+  reader::datafield::GridStore store;
+  try {
+    static_cast<void>(expr::interpretValues(program, store, inputs, 1, nullptr, nullptr, true));
+  } catch (const expr::EvaluationError& error) {
+    return error.what();
+  }
+  return {};
 }
 
 TEST_CASE("NonlinearDirichlet: the ghost state is a function of the inner state" *
@@ -152,6 +171,62 @@ TEST_CASE("NonlinearDirichlet: a script that cannot be a boundary condition says
   rejects("in v1\nout frame = 2.0\nout v1 = -v1\n");
   // state
   rejects("in v1\nstate s = 0.0\nnext s = s + v1\nout v1 = s\n");
+}
+
+TEST_CASE("NonlinearDirichlet: the checks of the script, at every time point of a step" *
+          doctest::test_suite("physics")) {
+  // with a frame, which is no part of the ghost state
+  const std::string script = "in t, v1, rho\nout frame = 1.0\nout v1 = -v1 * rho\n";
+  const auto conditionOf = [&](const std::string& checks, std::size_t timePoints) {
+    return physics::NonlinearDirichlet(
+        expr::compileSderivModule(script + checks), "test", Quantities, Parameters, timePoints);
+  };
+  const std::string checks = "check abs(v1) < 10 * t, \"slow at first\"\n"
+                             "check rho > 0, \"a density\"\n";
+
+  // where they are met, nothing changes: v1 is 7 inside, and the time 2
+  CHECK(ghostOf(conditionOf(checks, 1)) == ghostOf(conditionOf("", 1)));
+
+  // the first is tested at every time point, the second, which is the same at all of them, once
+  const auto condition = conditionOf(checks, 3);
+  const auto& program = condition.integral().program();
+  CHECK(program.checks().size() == 4);
+  std::map<std::string, double> values = {{"$time0", 1.0},
+                                          {"$time1", 2.0},
+                                          {"$time2", 3.0},
+                                          {"$q0_v1", 9.0},
+                                          {"$q1_v1", -19.0},
+                                          {"$q2_v1", 29.0},
+                                          {"rho", 2.5},
+                                          {"x", 0.5},
+                                          {"y", -1.0},
+                                          {"z", 1500.25}};
+  CHECK(reported(program, values).empty());
+  // by the names of the script, at the time point that does not meet it
+  values["$q1_v1"] = -25.0;
+  values["$q2_v1"] = 35.0;
+  CHECK(reported(program, values) ==
+        "expr: slow at first -- point 0 of the call does not meet the check of the program "
+        "(from 4:15) (v1 = -25, t = 2, x = 0.5, y = -1, z = 1500.25)");
+  values["rho"] = 0.0;
+  values["$q1_v1"] = 1.0;
+  CHECK(reported(program, values).find("a density") != std::string::npos);
+  CHECK(reported(program, values).find("(rho = 0, t = 1, x = 0.5, y = -1, z = 1500.25)") !=
+        std::string::npos);
+
+  // a script that gives nothing but checks what is inside
+  const physics::GhostStateIntegral integral(
+      expr::compileSderivModule("in v1\ncheck v1 < 5, \"slow\"\nout def other = 1.0\n"),
+      "test",
+      {"v1"},
+      {"v1"},
+      Parameters,
+      physics::GhostStateIntegral::Missing::Zero,
+      2);
+  CHECK(integral.program().outputs().empty());
+  CHECK(integral.innerCount() == 1);
+  CHECK(reported(integral.program(), {{"$q1_v1", 4.0}}).empty());
+  CHECK(!reported(integral.program(), {{"$q1_v1", 6.0}}).empty());
 }
 
 TEST_CASE("GhostStateIntegral: the script integrated over the time points of a step" *

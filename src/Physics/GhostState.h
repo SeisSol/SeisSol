@@ -35,7 +35,8 @@ class InitialField;
 /// (model::scriptParameterNames), and the state inside by the names `inner`, which then are inputs
 /// per time point. A component it does not give is zero (Missing::Zero, the analytical boundary) or
 /// the state inside (Missing::Inner, the nonlinear Dirichlet boundary, whose inner names are its
-/// components).
+/// components). The checks of the script (`check`) are tested at every time point: a point that
+/// does not meet one ends the run, with its coordinates and the time.
 class GhostStateIntegral {
   public:
   enum class Missing : std::uint8_t { Zero, Inner };

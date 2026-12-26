@@ -13,6 +13,7 @@
 
 #include "Expr/Backend.h"
 #include "Expr/Binding.h"
+#include "Expr/Ir.h"
 #include "Expr/Lower.h"
 #include "Expr/Program.h"
 #include "Expr/RtcCpu.h"
@@ -30,6 +31,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <random>
@@ -155,7 +157,8 @@ class Evaluation {
              std::vector<std::vector<double>> inputs,
              const Target& target,
              df::GridStore& store,
-             std::size_t tileSize = 16)
+             std::size_t tileSize = 16,
+             PointValues pointValues = {})
       : count_(inputs.front().size()), inputs_(std::move(inputs)),
         outputs_(program.outputs().size(), std::vector<double>(count_, Untouched)),
         narrow_(program.computeType() == ComputeType::F32),
@@ -186,6 +189,7 @@ class Evaluation {
     options.shape = target.shape;
     options.tileSize = tileSize;
     options.raise = true;
+    options.pointValues = std::move(pointValues);
     kernel_ = makeKernel(program, binding_, store, options);
     available_ = kernel_->kind() == target.kind;
     kernel_->precompute(table_);
@@ -348,6 +352,77 @@ TEST_SUITE("expr checks") {
         CHECK(evaluation.run().empty());
         CHECK(evaluation.output(0)[137] == doctest::Approx(std::exp(1.0) * 0.5 + 3.0));
       }
+    }
+  }
+
+  TEST_CASE("the message has what a consumer calls the inputs, and what it knows of a point") {
+    // a script at the second of two time points: its `t` and `v` under names of the consumer
+    Program program;
+    auto& arena = program.arena();
+    for (const char* name : {"$t0", "$t1", "$v1", "w"}) {
+      program.addInput(name, sc::DataType::F64);
+    }
+    const NodeId v = arena.field("$v1");
+    program.addOutput("u", sc::DataType::F64, v);
+    program.addCheck(arena.pw(Fn::Lt, v, arena.konst(5.0)), "slow", {{"$t1", "t"}, {"$v1", "v"}});
+    CHECK(failedCheckMessage(program, 0, 3, {0.5, 1.5, 7.0, 9.0}) ==
+          "expr: slow -- point 3 of the call does not meet the check of the program "
+          "(v = 7, t = 1.5)");
+
+    // the coordinates and the cell of a point, a whole number in full; what the check reads comes
+    // first, and wins over a value of the same name
+    const PointValues values = [](std::size_t point) {
+      return std::vector<std::pair<std::string, double>>{
+          {"x", 0.1 * static_cast<double>(point)}, {"v", 0.0}, {"cell", 12345678901.0}};
+    };
+    const std::string expected =
+        "expr: slow -- point 42 of the call does not meet the check of the program "
+        "(v = 7, t = 1.5, x = 4.2, cell = 12345678901)";
+    CHECK(failedCheckMessage(program, 0, 42, {0.5, 1.5, 7.0, 9.0}, values) == expected);
+    for (const auto& target : targets()) {
+      CAPTURE(name(target.kind));
+      std::vector<std::vector<double>> inputs = {std::vector<double>(100, 0.5),
+                                                 std::vector<double>(100, 1.5),
+                                                 std::vector<double>(100, 2.0),
+                                                 std::vector<double>(100, 9.0)};
+      inputs[2][42] = 7.0;
+      df::GridStore store;
+      Evaluation evaluation(program, inputs, target, store, 16, values);
+      if (evaluation.available()) {
+        CHECK(evaluation.run() == expected);
+      }
+    }
+  }
+
+  TEST_CASE("the message names the row of the table, also where the points are reordered") {
+    const Program program =
+        typed("in x, group\ncheck x < 5, \"small\"\nout def u = x + group\n", ComputeType::F64);
+    // the points of a call go by their groups: row 3 comes second
+    std::vector<double> x = {1.0, 1.0, 1.0, 7.0, 1.0, 1.0};
+    std::vector<std::int32_t> group = {2, 1, 2, 1, 2, 1};
+    std::vector<double> u(x.size());
+    for (const auto& target : hosts()) {
+      CAPTURE(name(target.kind));
+      sc::DataTable table(x.size());
+      table.bindViewConst<double>("x", sc::Direction::In, x.data());
+      table.bindViewConst<std::int32_t>("group", sc::Direction::In, group.data());
+      table.bindView<double>("u", sc::Direction::Out, u.data());
+      Binding binding = Binding::bind(program, table);
+      REQUIRE(!binding.permutation().empty());
+      BackendOptions options;
+      options.quiet = true;
+      options.preferred = target.kind;
+      options.shape = target.shape;
+      options.raise = true;
+      options.pointValues = [](std::size_t row) {
+        return std::vector<std::pair<std::string, double>>{{"row", static_cast<double>(row)}};
+      };
+      df::GridStore store;
+      const auto kernel = makeKernel(program, binding, store, options);
+      kernel->precompute(table);
+      CHECK(Evaluation::thrownBy([&] { kernel->run(table); }) ==
+            "expr: small -- point 3 of the call does not meet the check of the program (from "
+            "script.sderiv:2:9) (x = 7, row = 3)");
     }
   }
 

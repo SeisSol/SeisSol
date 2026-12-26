@@ -34,6 +34,10 @@ namespace seissol::dr::friction_law {
 /// of a sub-step, whatever the shape of the function. A rate is taken as given at the end of the
 /// sub-step, as FL 33 does.
 ///
+/// A script may check its points (`check`): a point that does not meet a check at a time the script
+/// is evaluated at -- the end of a sub-step, and of a script of the slip its start as well -- ends
+/// the run.
+///
 /// Either is turned into one program here, whose inputs are rows of values per point (`rows()`,
 /// filled by the initializer) and the times of a sub-step, the same at all points (passed per
 /// call), and whose outputs are the slip rates along the two directions of the fault coordinate

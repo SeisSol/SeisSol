@@ -134,7 +134,7 @@ expr::Program withSourcesOf(const expr::Program& part, const expr::Program& whol
     rebuilt.addOutput(output.name, output.type, imported[next++]);
   }
   for (const auto& check : part.checks()) {
-    rebuilt.addCheck(imported[next++], check.message);
+    rebuilt.addCheckOf(part, check, imported[next++]);
   }
   for (const auto& entry : part.meta()) {
     rebuilt.addMeta(entry);
@@ -1113,11 +1113,6 @@ expr::Program loadDerivedProgram(const std::string& path) {
     logError() << "derived output: the program" << path << "cannot be used --" << reason
                << "; a derived output is an sderiv module or a Lua model.";
   }
-  if (!program->checks().empty()) {
-    logError() << "derived output: the program" << path
-               << "checks its points (`check`), which a derived output does not evaluate yet:"
-               << expr::firstCheckText(*program);
-  }
   return std::move(*program);
 }
 
@@ -1263,6 +1258,10 @@ class DerivedElementOutput final : public DerivedOutput {
         evaluateOnDevice(allOnDevice, time, nullptr, true);
       }
       fetchFromDevice();
+      // a point that did not meet a check ends the run before any of the values is written
+      for (auto& simulation : device_->simulations) {
+        simulation.step.kernel->reportFailures();
+      }
     }
     evaluate(pending, time);
     if (writes_.has_value() && !all.empty()) {
@@ -1408,7 +1407,18 @@ class DerivedElementOutput final : public DerivedOutput {
                         std::size_t simulation,
                         initializer::AllocationPlace place = initializer::AllocationPlace::Host);
 
+  /// The affine map of an element (see DerivedProgram::bindGeometry()).
+  [[nodiscard]] std::array<double, TransformSize> transformOf(const WrittenElement& element,
+                                                              bool faces) const;
+
   void computeGeometry(const std::vector<WrittenElement>& written, bool faces);
+
+  /// How the message of a check names a point of the simulation `simulation`: by where it lies
+  /// (`reference`, the points of an element in its reference coordinates), and in which cell. Empty
+  /// for a program without checks.
+  [[nodiscard]] expr::PointValues
+      pointValues(std::size_t simulation,
+                  const std::vector<std::array<double, 3>>& reference) const;
 
   /// The storage keeps the state, unless the program keeps state the configured layout does not
   /// know; the Binding keeps it then, without checkpoints.
@@ -1427,7 +1437,8 @@ class DerivedElementOutput final : public DerivedOutput {
 
   /// Prepares the evaluation on the device for the runs whose clusters run there, where a program
   /// with state is evaluated there (derivedStateOnDevice()) and keeps its state in the storage.
-  void makeDevice(const std::shared_ptr<std::vector<std::uint64_t>>& identities);
+  void makeDevice(const std::shared_ptr<std::vector<std::uint64_t>>& identities,
+                  const std::vector<std::array<double, 3>>& reference);
 
   /// Evaluates `runs` on the device, on `stream` (the default stream where null).
   void evaluateOnDevice(const std::vector<std::size_t>& runs,
@@ -1457,6 +1468,8 @@ class DerivedElementOutput final : public DerivedOutput {
   /// map (see DerivedProgram::bindGeometry()).
   std::vector<double> jacobians_;
   std::vector<double> transforms_;
+  /// The elements of the point set, for a program with checks (pointValues()).
+  std::vector<WrittenElement> checked_;
   /// Where the storage keeps the state: of the faces or of the cells, in which layout, and the
   /// state of the layout each state of the program is.
   bool faces_{false};
@@ -1468,9 +1481,10 @@ class DerivedElementOutput final : public DerivedOutput {
   std::optional<std::size_t> timeInput_;
   std::optional<std::size_t> timeStepInput_;
   /// What a step evaluates: the program -- or, where the outputs of a program with state read its
-  /// states only through their next values (expr::outputsOfStates), the update of its states
-  /// (expr::stateOf), which needs neither the outputs nor what they need (the arrays of a median)
-  /// --; and then, what a write evaluates: the outputs from the states the last step left.
+  /// states only through their next values (expr::outputsOfStates), the update of its states and
+  /// its checks (expr::stepsOf), which need neither the outputs nor what they need (the arrays of
+  /// a median) --; and then, what a write evaluates: the outputs from the states the last step
+  /// left.
   Part steps_;
   std::optional<Part> writes_;
   /// The longest time between two evaluations of a program with state; 0 for after every step.
@@ -1628,6 +1642,46 @@ const void* DerivedElementOutput<Cfg>::blockBase(const SourceLocation& location,
 }
 
 template <typename Cfg>
+std::array<double, TransformSize>
+    DerivedElementOutput<Cfg>::transformOf(const WrittenElement& element, bool faces) const {
+  const auto& meshReader = seissolInstance_.meshReader();
+  // the origin, then the images of the reference unit vectors less the origin; a face has two
+  std::array<double, TransformSize> transform{};
+  if (faces) {
+    using FaceVectorT = seissol::geometry::FaceTransform::FaceVectorT;
+    const auto face = seissol::geometry::AffineFaceTransform::fromMeshCell(
+        element.meshId, element.variant, meshReader);
+    const auto origin = face.refToSpace(FaceVectorT(0.0, 0.0));
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+      transform[axis] = origin(axis);
+    }
+    for (std::size_t direction = 0; direction < 2; ++direction) {
+      FaceVectorT unit(0.0, 0.0);
+      unit(direction) = 1.0;
+      const auto image = face.refToSpace(unit);
+      for (std::size_t axis = 0; axis < 3; ++axis) {
+        transform[3 + direction * 3 + axis] = image(axis) - origin(axis);
+      }
+    }
+  } else {
+    const auto cell = seissol::geometry::AffineTransform::fromMeshCell(element.meshId, meshReader);
+    const auto origin = cell.refToSpace(std::array<double, 3>{0, 0, 0});
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+      transform[axis] = origin[axis];
+    }
+    for (std::size_t direction = 0; direction < 3; ++direction) {
+      std::array<double, 3> unit{0, 0, 0};
+      unit[direction] = 1;
+      const auto image = cell.refToSpace(unit);
+      for (std::size_t axis = 0; axis < 3; ++axis) {
+        transform[3 + direction * 3 + axis] = image[axis] - origin[axis];
+      }
+    }
+  }
+  return transform;
+}
+
+template <typename Cfg>
 void DerivedElementOutput<Cfg>::computeGeometry(const std::vector<WrittenElement>& written,
                                                 bool faces) {
   if (!derived_.readsJacobian() && !derived_.readsCoordinates()) {
@@ -1648,40 +1702,40 @@ void DerivedElementOutput<Cfg>::computeGeometry(const std::vector<WrittenElement
         jacobians_[i * 9 + row * 3 + column] = inverse(row, column);
       }
     }
-
-    // the origin, then the images of the reference unit vectors less the origin; a face has two
-    double* transform = transforms_.data() + i * TransformSize;
-    if (faces) {
-      using FaceVectorT = seissol::geometry::FaceTransform::FaceVectorT;
-      const auto face = seissol::geometry::AffineFaceTransform::fromMeshCell(
-          written[i].meshId, written[i].variant, meshReader);
-      const auto origin = face.refToSpace(FaceVectorT(0.0, 0.0));
-      for (std::size_t axis = 0; axis < 3; ++axis) {
-        transform[axis] = origin(axis);
-      }
-      for (std::size_t direction = 0; direction < 2; ++direction) {
-        FaceVectorT unit(0.0, 0.0);
-        unit(direction) = 1.0;
-        const auto image = face.refToSpace(unit);
-        for (std::size_t axis = 0; axis < 3; ++axis) {
-          transform[3 + direction * 3 + axis] = image(axis) - origin(axis);
-        }
-      }
-    } else {
-      const auto origin = cell.refToSpace(std::array<double, 3>{0, 0, 0});
-      for (std::size_t axis = 0; axis < 3; ++axis) {
-        transform[axis] = origin[axis];
-      }
-      for (std::size_t direction = 0; direction < 3; ++direction) {
-        std::array<double, 3> unit{0, 0, 0};
-        unit[direction] = 1;
-        const auto image = cell.refToSpace(unit);
-        for (std::size_t axis = 0; axis < 3; ++axis) {
-          transform[3 + direction * 3 + axis] = image[axis] - origin[axis];
-        }
-      }
-    }
+    const auto transform = transformOf(written[i], faces);
+    std::copy(transform.begin(), transform.end(), transforms_.data() + i * TransformSize);
   }
+}
+
+template <typename Cfg>
+expr::PointValues DerivedElementOutput<Cfg>::pointValues(
+    std::size_t simulation, const std::vector<std::array<double, 3>>& reference) const {
+  if (derived_.program().checks().empty()) {
+    return {};
+  }
+  return [this, simulation, reference](std::size_t point) {
+    const auto& element = checked_.at(point / reference.size());
+    const auto& position = reference[point % reference.size()];
+    const auto transform = transformOf(element, faces_);
+    std::vector<std::pair<std::string, double>> values;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+      double coordinate = transform[axis];
+      for (std::size_t direction = 0; direction < 3; ++direction) {
+        coordinate += transform[3 + direction * 3 + axis] * position[direction];
+      }
+      values.emplace_back(std::string(1, AxisNames[axis]), coordinate);
+    }
+    const auto& cell = seissolInstance_.meshReader().getElements()[element.meshId];
+    values.emplace_back("cell", static_cast<double>(cell.globalId));
+    if (faces_) {
+      values.emplace_back("side", static_cast<double>(element.variant));
+    }
+    if constexpr (multisim::MultisimHelperWrapper<Cfg>::MultisimEnabled) {
+      // as the names of the outputs count them
+      values.emplace_back("simulation", static_cast<double>(simulation + 1));
+    }
+    return values;
+  };
 }
 
 template <typename Cfg>
@@ -1776,6 +1830,11 @@ DerivedElementOutput<Cfg>::DerivedElementOutput(seissol::SeisSol& seissolInstanc
   }
 
   computeGeometry(written, faces);
+  const bool checks = !derived_.program().checks().empty();
+  if (checks) {
+    checked_ = written;
+  }
+  const auto reference = checks ? points.referencePoints() : std::vector<std::array<double, 3>>{};
 
   const auto locate = [](Part& part) {
     const auto& inputs = part.program.inputs();
@@ -1791,7 +1850,7 @@ DerivedElementOutput<Cfg>::DerivedElementOutput(seissol::SeisSol& seissolInstanc
   steps_.program = derived_.program();
   if (accumulates()) {
     if (auto written = expr::outputsOfStates(derived_.program())) {
-      steps_.program = withSourcesOf(expr::stateOf(derived_.program()), derived_.program());
+      steps_.program = withSourcesOf(expr::stepsOf(derived_.program()), derived_.program());
       writes_ = Part{withSourcesOf(*written, derived_.program()), {}, {}};
       locate(*writes_);
       logInfo() << "derived output: the" << source_.c_str()
@@ -1799,12 +1858,19 @@ DerivedElementOutput<Cfg>::DerivedElementOutput(seissol::SeisSol& seissolInstanc
                    "are written, in a kernel each.";
     }
   }
+  const auto& read = steps_.program.inputs();
+  if (checks && std::none_of(read.begin(), read.end(), [](const expr::VarSpec& input) {
+        return input.name == "t";
+      })) {
+    // for the message of a check: the time of the step it was not met at
+    steps_.program.addInput("t", DataType::F64);
+  }
   locate(steps_);
   // what the tables bind: what the program reads
   {
     Part whole{derived_.program(), {}, {}};
     locate(whole);
-    timeInput_ = whole.time;
+    timeInput_ = whole.time.has_value() ? whole.time : steps_.time;
     timeStepInput_ = whole.timeStep;
   }
 
@@ -1882,6 +1948,7 @@ DerivedElementOutput<Cfg>::DerivedElementOutput(seissol::SeisSol& seissolInstanc
       expr::recordSource(part.program, source_);
       expr::BackendOptions options;
       options.preferred = expr::BackendKind::RtcCpu;
+      options.pointValues = pointValues(sim, reference);
       for (std::size_t thread = 0; thread < threads; ++thread) {
         auto kernel = expr::makeKernel(part.program, *kernels.binding, grids, options);
         kernel->precompute(table);
@@ -1896,12 +1963,13 @@ DerivedElementOutput<Cfg>::DerivedElementOutput(seissol::SeisSol& seissolInstanc
     }
   }
 
-  makeDevice(identities);
+  makeDevice(identities, reference);
 }
 
 template <typename Cfg>
 void DerivedElementOutput<Cfg>::makeDevice(
-    const std::shared_ptr<std::vector<std::uint64_t>>& identities) {
+    const std::shared_ptr<std::vector<std::uint64_t>>& identities,
+    const std::vector<std::array<double, 3>>& reference) {
   if (!accumulates() || stateOfLayout_.empty() || !derivedStateOnDevice()) {
     return;
   }
@@ -2030,6 +2098,7 @@ void DerivedElementOutput<Cfg>::makeDevice(
       expr::BackendOptions options;
       options.preferred = expr::deviceBackendOfBuild();
       options.quiet = sim > 0;
+      options.pointValues = pointValues(sim, reference);
 #ifdef ACL_DEVICE
       // the queue a SYCL build compiles for
       options.deviceQueue = device::DeviceInstance::instance().api().getDefaultStream();

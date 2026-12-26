@@ -117,12 +117,6 @@ void NonlinearDirichlet::setUp(const expr::Program& program,
   if (!program.state().empty()) {
     throw std::invalid_argument(name_ + " keeps state, which a boundary condition cannot");
   }
-  if (!program.checks().empty()) {
-    throw std::invalid_argument(name_ +
-                                " checks its points (`check`), which a boundary condition "
-                                "does not evaluate yet: " +
-                                expr::firstCheckText(program));
-  }
 
   // the ghost values and the frame
   expr::Program ghost;
@@ -159,6 +153,7 @@ void NonlinearDirichlet::setUp(const expr::Program& program,
     }
     ghost.addOutput(output.name, output.type, program.roots()[i]);
   }
+  ghost.addChecksOf(program);
 
   integral_ = std::make_unique<GhostStateIntegral>(ghost,
                                                    name_,

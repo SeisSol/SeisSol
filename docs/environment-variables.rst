@@ -676,12 +676,24 @@ trace, a dataset is sampled by the program SeisSol samples it with, through the 
 of a build with ``-DSDERIV_PYTHON=ON``, as is ``material.evaluate()``, which gives the values of
 the program itself.
 
+.. _script_checks:
+
 A module may check its points: ``check le(z, 0), "no material above the surface"`` (in either
-form) stops the run at the first point where the condition is zero, with the message, the point and
-its inputs. A NaN counts as true, as every value other than zero. The scripts evaluated at setup
-check their points (materials, the initial condition, the output regions, the material after a time
-mirror); the boundaries, the slip rates of ``FL = 36`` and the derived outputs reject a module with
-a check for now.
+form) stops the run at a point where the condition is zero, with the message, the point and its
+inputs. A NaN counts as true, as every value other than zero. A script is checked wherever it is
+evaluated: most at setup (materials, the initial condition, the output regions) or at a time
+mirror, and three kinds in the time loop:
+
+- the boundaries at every time point of the quadrature of a time step,
+- the slip of ``FL = 36`` at the end of every sub-step, and at its start as well if the script gives
+  the slip and not its rate,
+- the derived outputs after the steps they follow, or when they are written if they keep no state.
+
+There, the message has the coordinates and the time, and for a derived output the cell and its side
+too. A CPU stops the run at once. A GPU computes on until the next outputs or checkpoints are due,
+and the run stops before any of them is written, with one of the points that failed. So nothing is
+written that was computed after a failed check. A derived output that keeps no state is checked as it
+is written; a checkpoint of the same time may exist already.
 
 In an sderiv module, a check may also stand among the definitions of an expression, so that a
 function says what it is defined for:

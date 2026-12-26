@@ -470,9 +470,16 @@ GridId Program::internGrid(const reader::datafield::GridDesc& desc) {
   return static_cast<GridId>(grids_.size() - 1);
 }
 
+void Program::addCheckOf(const Program& other, const CheckSpec& check, NodeId root) {
+  addCheck(root, check.message, check.names);
+  for (const auto& position : other.sourcesOfNode(check.root)) {
+    addSource(SourceOf{SourceOf::What::Node, root, std::string(), position});
+  }
+}
+
 void Program::addChecksOf(const Program& other, const std::vector<NodeId>& map) {
   for (const CheckSpec& check : other.checks()) {
-    addCheck(map.empty() ? check.root : map[static_cast<std::size_t>(check.root)], check.message);
+    addCheckOf(other, check, map.empty() ? check.root : map[static_cast<std::size_t>(check.root)]);
   }
 }
 

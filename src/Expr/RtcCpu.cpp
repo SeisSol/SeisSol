@@ -678,10 +678,11 @@ class RtcCpuKernel final : public Kernel {
                reader::datafield::GridStore& store,
                std::vector<const reader::datafield::Grid*> grids,
                std::vector<std::string> gridPaths,
-               bool raise)
+               const BackendOptions& options)
       : program_(program), binding_(&binding), lowered_(std::move(lowered)), store_(&store),
-        grids_(std::move(grids)), gridPaths_(std::move(gridPaths)), raise_(raise),
-        descriptors_(grids_.size()), precompute_(reinterpret_cast<StageFn<T>>(artifact.precompute)),
+        grids_(std::move(grids)), gridPaths_(std::move(gridPaths)), raise_(options.raise),
+        pointValues_(options.pointValues), descriptors_(grids_.size()),
+        precompute_(reinterpret_cast<StageFn<T>>(artifact.precompute)),
         run_(reinterpret_cast<StageFn<T>>(artifact.run)), tileSize_(tileSize),
         inputTile_(static_cast<std::size_t>(std::max<std::size_t>(1, binding.inputs().size())) *
                    tileSize),
@@ -904,7 +905,8 @@ class RtcCpuKernel final : public Kernel {
                          args,
                          failedTile,
                          std::min(tileSize_, end - failedTile),
-                         raise_);
+                         raise_,
+                         pointValues_);
     }
     for (std::size_t g = 0; g < grids_.size(); ++g) {
       if (descriptors_[g].stale != 0) {
@@ -928,6 +930,7 @@ class RtcCpuKernel final : public Kernel {
   std::vector<const reader::datafield::Grid*> grids_;
   std::vector<std::string> gridPaths_;
   bool raise_;
+  PointValues pointValues_;
   std::vector<codegen::GridDescriptor> descriptors_;
   StageFn<T> precompute_{nullptr};
   StageFn<T> run_{nullptr};
@@ -1196,7 +1199,7 @@ std::unique_ptr<Kernel> makeRtcCpuKernel(const Program& program,
                                                          store,
                                                          std::move(sampled),
                                                          std::move(paths),
-                                                         options.raise);
+                                                         options);
   };
   return lowered.dataType() == ComputeType::F32 ? kernelOf(0.0F) : kernelOf(0.0);
 }

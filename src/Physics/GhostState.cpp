@@ -25,6 +25,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -145,12 +146,6 @@ GhostStateIntegral::GhostStateIntegral(const expr::Program& ghost,
   if (!ghost.state().empty()) {
     throw std::invalid_argument(name + " keeps state, which a boundary condition cannot");
   }
-  if (!ghost.checks().empty()) {
-    throw std::invalid_argument(name +
-                                " checks its points (`check`), which a boundary condition "
-                                "does not evaluate yet: " +
-                                expr::firstCheckText(ghost));
-  }
   for (const auto& input : ghost.inputs()) {
     if (input.name != "t" && !scriptInputOf(input.name).has_value() &&
         std::find(inner.begin(), inner.end(), input.name) == inner.end() &&
@@ -200,16 +195,28 @@ GhostStateIntegral::GhostStateIntegral(const expr::Program& ghost,
 
     // the script at that time, reading the state inside at that time
     std::unordered_map<int, expr::NodeId> replacements;
+    // what the message of a check calls them
+    std::map<std::string, std::string> scriptNames{{pointName(TimePrefix, point), "t"}};
     if (timeChannel >= 0) {
       replacements.emplace(timeChannel, time);
     }
     for (const auto& component : inner) {
       const auto channel = arena.findChannel(component);
       if (channel >= 0) {
-        replacements.emplace(channel, arena.field(innerName(point, component)));
+        const auto innerInput = innerName(point, component);
+        replacements.emplace(channel, arena.field(innerInput));
+        scriptNames.emplace(innerInput, component);
       }
     }
     std::unordered_map<expr::NodeId, expr::NodeId> memo;
+    for (auto check : ghost.checks()) {
+      const auto holds = expr::replaceChannels(arena, check.root, replacements, memo);
+      // once where it is the same at all time points
+      if (point == 0 || holds != check.root) {
+        check.names = scriptNames;
+        program.addCheckOf(ghost, check, holds);
+      }
+    }
     for (std::size_t j = 0; j < names.size(); ++j) {
       expr::NodeId value = expr::NoNode;
       if (roots[j] != expr::NoNode) {
@@ -227,17 +234,28 @@ GhostStateIntegral::GhostStateIntegral(const expr::Program& ghost,
     }
   }
 
-  std::vector<expr::NodeId> outputRoots;
+  // what the program computes: the integrals, and the conditions of the checks
+  std::vector<expr::NodeId> computed;
   for (std::size_t j = 0; j < names.size(); ++j) {
     if (integrals[j] != expr::NoNode) {
       program.addOutput(integralName(names[j]), DataType::F64, integrals[j]);
       impl.outputComponent.push_back(j);
-      outputRoots.push_back(integrals[j]);
+      computed.push_back(integrals[j]);
     }
   }
 
-  // the inputs the integral reads
-  const auto read = expr::channelsRead(program, outputRoots);
+  for (const auto& check : program.checks()) {
+    computed.push_back(check.root);
+  }
+
+  // the inputs it reads, and with checks the point and the times, for their messages
+  auto read = expr::channelsRead(program, computed);
+  if (!program.checks().empty()) {
+    read.insert({"x", "y", "z"});
+    for (std::size_t point = 0; point < timePoints; ++point) {
+      read.insert(pointName(TimePrefix, point));
+    }
+  }
   bool readsInner = false;
   for (std::size_t point = 0; point < timePoints && !readsInner; ++point) {
     for (const auto& component : inner) {
@@ -294,7 +312,7 @@ GhostStateIntegral::GhostStateIntegral(const expr::Program& ghost,
     return;
   }
   impl.threads.resize(std::max<std::size_t>(1, seissol::OpenMP::threadCount()));
-  if (program.outputs().empty()) {
+  if (program.outputs().empty() && program.checks().empty()) {
     return;
   }
   const auto innerInputs = impl.inner.size() * timePoints;
@@ -409,7 +427,7 @@ void GhostStateIntegral::evaluate(double start,
   FaceIdentity identity{face.value_or(0), count, 0};
   // what the integral does not give is zero
   std::fill_n(ghost, impl.components.size() * count, 0.0);
-  if (impl.outputComponent.empty()) {
+  if (impl.outputComponent.empty() && impl.program.checks().empty()) {
     return;
   }
   auto& thread = impl_->thread();

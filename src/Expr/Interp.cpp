@@ -853,7 +853,8 @@ void TileInterpreter<T>::runStage(const StageCode& stage,
       for (std::size_t i = 0; i < inputs.size(); ++i) {
         inputs[i] = static_cast<double>(inputTile[i * count + lane]);
       }
-      grids_->failed(check.index, first + lane, inputs);
+      const std::size_t* rows = io.points(first);
+      grids_->failed(check.index, rows != nullptr ? rows[lane] : first + lane, inputs);
     } else {
       grids_->report(check.grid, check.kind);
     }

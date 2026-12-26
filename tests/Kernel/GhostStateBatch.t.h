@@ -169,12 +169,78 @@ TEST_CASE("GhostStateBatch: the faces of a batch in one kernel, as the host does
                                 "\n",
                             true);
   }
+  SUBCASE("a script that checks its points, all of which meet it") {
+    checkAgainstHost<false>("in x, t, " + first + "\ncheck " + first +
+                                " + x * t < 10, \"slow\"\nout " + first + " = -2.0 * " + first +
+                                "\n",
+                            true);
+  }
   SUBCASE("the same in the face-aligned basis") {
     const auto& lastAligned = components[kernels::GhostStateBatch<Cfg, true>::Columns - 1];
     checkAgainstHost<true>("in z, rho, " + first + ", " + lastAligned + "\nout " + first + " = -" +
                                first + " * rho\nout " + lastAligned + " = " + lastAligned +
                                " + z\n",
                            true);
+  }
+}
+
+TEST_CASE("GhostStateBatch: a node that does not meet a check of the script") {
+  using Batch = kernels::GhostStateBatch<Cfg, false>;
+  constexpr std::size_t Nodes = Batch::NodeCount;
+  constexpr std::size_t TimePoints = Cfg::ConvergenceOrder;
+  auto components = model::stateNames<model::MaterialOf<Cfg>>();
+  components.resize(Batch::Columns);
+
+  std::vector<RealT> nodes(2 * Nodes * 3, 1.0);
+  const std::vector<RealT> materials(Batch::ParameterCount, 1.0);
+  const std::vector<std::uint32_t> cells = {0, 0};
+  std::vector<double> times(TimePoints, 2.0);
+  times[1] = 1.0;
+  std::vector<RealT> ghost(2 * Batch::TargetSize);
+  typename Batch::Data data;
+  data.faces = 2;
+  data.nodes = nodes.data();
+  data.parameters = materials.data();
+  data.cells = cells.data();
+  data.times = times.data();
+  data.ghost = ghost.data();
+
+  // one that gives a component, and one that gives none and only checks the nodes
+  for (const std::string& output : {components.front(), std::string("other")}) {
+    CAPTURE(output);
+    const physics::GhostStateIntegral integral(
+        expr::compileSderivModule("in x, t\ncheck x < 10 * t, \"near\"\nout def " + output +
+                                  " = x\n"),
+        "test",
+        components,
+        {},
+        model::scriptParameterNames<model::MaterialOf<Cfg>>(),
+        physics::GhostStateIntegral::Missing::Zero,
+        TimePoints);
+    CHECK(integral.program().outputs().empty() == (output == "other"));
+    for (const auto kind : {expr::BackendKind::Interpreter, expr::BackendKind::RtcCpu}) {
+      CAPTURE(expr::name(kind));
+      expr::BackendOptions backend;
+      backend.preferred = kind;
+      backend.raise = true;
+      backend.quiet = true;
+      Batch batch(integral, data, backend);
+      const auto reported = [&]() -> std::string {
+        try {
+          batch.evaluate(0.25, 0, 0.0, nullptr);
+        } catch (const expr::EvaluationError& error) {
+          return error.what();
+        }
+        return {};
+      };
+      nodes[(Nodes + 2) * 3] = 1.0;
+      CHECK(reported().empty());
+      // the third node of the second face, at the second time point
+      nodes[(Nodes + 2) * 3] = 15.0;
+      CHECK(reported() == "expr: near -- point " + std::to_string(Nodes + 2) +
+                              " of the call does not meet the check of the program (from 2:9) "
+                              "(t = 1, x = 15, y = 1, z = 1)");
+    }
   }
 }
 

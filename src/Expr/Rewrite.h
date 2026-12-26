@@ -142,13 +142,18 @@ struct Restriction {
 /// output and no check. Without state, a program that computes nothing.
 [[nodiscard]] Program stateOf(const Program& program);
 
+/// What `program` does at every step where its outputs wait for the write (outputsOfStates()): the
+/// update of its states, as stateOf() has it, and all of its checks, with what they read.
+[[nodiscard]] Program stepsOf(const Program& program);
+
 /// The outputs of `program` computed from its states as a step leaves them -- the next value of
 /// every state read as the state, which holds it after the step --, with its states, which it keeps
-/// (each its own next value, which the lowering does not write back), the inputs its outputs read,
-/// and its checks. With stateOf(), the program in two kernels: stateOf() after every time step,
-/// this one when the outputs are written, which computes them as the last step would have (to the
-/// bit, with the inputs of that step), and only then: a median over the peaks along 180 angles once
-/// per write, not after every step, and a kernel for the steps without the arrays it takes.
+/// (each its own next value, which the lowering does not write back), and the inputs its outputs
+/// read. With stepsOf(), the program in two kernels: stepsOf() after every time step, which has
+/// tested the checks there, and this one when the outputs are written, which computes them as the
+/// last step would have (to the bit, with the inputs of that step), and only then: a median over
+/// the peaks along 180 angles once per write, not after every step, and a kernel for the steps
+/// without the arrays it takes.
 ///
 /// Empty for a program without state or output, and for one with an output that reads a state
 /// other than through its next value (`peak + x`, of the previous value of `peak`), whose value

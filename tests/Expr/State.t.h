@@ -510,6 +510,33 @@ TEST_SUITE("ExprState") {
     CHECK_FALSE(outputsOfStates(compileSderivModule("in v1\nout def u = 2.0 * v1\n")).has_value());
   }
 
+  TEST_CASE("in two kernels, the steps test the checks") {
+    const std::string script = "in v1, v2, w\nstate pgv = 0.0\ndef now = max(pgv, abs(v1))\n"
+                               "next pgv = now\nout pgv = now\nout def u = 2.0 * now * v2\n";
+    const Program program =
+        compileSderivModule(script + "check now + w < 10, \"a plausible peak\"\n");
+    REQUIRE(program.checks().size() == 1);
+    // the update, and the check with what it reads and where it stands
+    const Program steps = stepsOf(program);
+    CHECK(steps.outputs().empty());
+    CHECK(steps.state().size() == 1);
+    REQUIRE(steps.checks().size() == 1);
+    CHECK(steps.checks()[0].message == "a plausible peak");
+    CHECK(firstCheckText(steps) == firstCheckText(program));
+    CHECK(firstCheckText(steps).find("(from 7:") != std::string::npos);
+    CHECK(hasInput(steps, "w"));
+    CHECK_FALSE(hasInput(steps, "v2"));
+    // the outputs, when they are written, come after a step that has tested it
+    const auto writes = outputsOfStates(program);
+    REQUIRE(writes.has_value());
+    CHECK(writes->checks().empty());
+    CHECK(hasInput(*writes, "v2"));
+    CHECK_FALSE(hasInput(*writes, "w"));
+    // and it is no part of what the states mean, which a checkpoint keeps with them
+    CHECK(stateOf(program).checks().empty());
+    CHECK(stateFingerprintText(program) == stateFingerprintText(compileSderivModule(script)));
+  }
+
 } // TEST_SUITE
 
 } // namespace seissol::expr::test

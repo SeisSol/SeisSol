@@ -110,7 +110,7 @@ class Expander {
     for (std::size_t i = 0; i < in_.checks().size(); ++i) {
       const NodeId condition = mapped(in_.checks()[i].root);
       const ValueType type = arena()[condition].type;
-      out.addCheck(condition, in_.checks()[i].message);
+      out.addCheck(condition, in_.checks()[i].message, in_.checks()[i].names);
       result_.checks.push_back(GridCheck{NoGrid,
                                          CheckKind::User,
                                          eq(condition, arena().konst(0.0, type)),

@@ -108,9 +108,9 @@
 // counts where that value is used, as the check of a sample does beyond the volume of a dataset
 // (Branches.h): where the point takes the branch of an `if` that has it, and nowhere if nothing
 // reads it. A condition that the program fixes, `check n > 1, "two values at least"`, is decided
-// when it is loaded: one that holds is no part of the program, also where the consumer evaluates
-// no checks, and one that does not is an error, of the call whose arguments do not meet it. The
-// value under a check of the point is none that the program fixes.
+// when it is loaded: one that holds is no part of the program, and one that does not is an error,
+// of the call whose arguments do not meet it. The value under a check of the point is none that
+// the program fixes.
 //
 // FIXED VALUES are known when the program is loaded. The form of a program depends on them, so an
 // index, a length, the n of range(n) and of eye(n) and the initial value of a state have to be.

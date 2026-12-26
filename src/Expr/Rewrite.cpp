@@ -179,7 +179,7 @@ void substituteChannels(Program& program,
         program.outputs()[i].name, program.outputs()[i].type, map[program.roots()[i]]);
   }
   for (const auto& check : program.checks()) {
-    rebuilt.addCheck(map[check.root], check.message);
+    rebuilt.addCheck(map[check.root], check.message, check.names);
   }
   for (const auto& entry : program.meta()) {
     rebuilt.addMeta(entry);
@@ -542,7 +542,7 @@ Program contractionsAsInputs(const Program& program, const Contractions& contrac
                      importNode(result, program.roots()[o], imports));
   }
   for (const auto& check : program.checks()) {
-    result.addCheck(importNode(result, check.root, imports), check.message);
+    result.addCheck(importNode(result, check.root, imports), check.message, check.names);
   }
   for (const auto& entry : program.meta()) {
     result.addMeta(entry);
@@ -606,7 +606,7 @@ Program mergePrograms(const Program& first, const Program& second) {
     merged.addState(state.name, state.initial, importNode(merged, state.root, imports), state.type);
   }
   for (const auto& check : second.checks()) {
-    merged.addCheck(importNode(merged, check.root, imports), check.message);
+    merged.addCheck(importNode(merged, check.root, imports), check.message, check.names);
   }
   carrySources(second, merged, imports);
   validate(merged);
@@ -757,8 +757,8 @@ Program restrictProgram(const Program& program,
     }
   }
   for (const auto c : keptChecks) {
-    restricted.addCheck(importNode(restricted, program.checks()[c].root, imports),
-                        program.checks()[c].message);
+    const auto& check = program.checks()[c];
+    restricted.addCheck(importNode(restricted, check.root, imports), check.message, check.names);
   }
   for (const auto& entry : program.meta()) {
     restricted.addMeta(entry);
@@ -771,10 +771,17 @@ Program restrictProgram(const Program& program,
   return restricted;
 }
 
-Program stateOf(const Program& program) {
+namespace {
+
+/// The states of `program` with their updates, and the checks `checks`, with the inputs they read.
+Program updatesOf(const Program& program, const std::vector<CheckSpec>& checks) {
   std::set<std::string> read;
   for (const auto& state : program.state()) {
     const auto reads = channelsRead(program, {state.root});
+    read.insert(reads.begin(), reads.end());
+  }
+  for (const auto& check : checks) {
+    const auto reads = channelsRead(program, {check.root});
     read.insert(reads.begin(), reads.end());
   }
   Program part;
@@ -788,6 +795,9 @@ Program stateOf(const Program& program) {
   for (const auto& state : program.state()) {
     part.addState(state.name, state.initial, importNode(part, state.root, imports), state.type);
   }
+  for (const auto& check : checks) {
+    part.addCheck(importNode(part, check.root, imports), check.message, check.names);
+  }
   for (const auto& entry : program.meta()) {
     part.addMeta(entry);
   }
@@ -797,6 +807,12 @@ Program stateOf(const Program& program) {
   }
   return part;
 }
+
+} // namespace
+
+Program stateOf(const Program& program) { return updatesOf(program, {}); }
+
+Program stepsOf(const Program& program) { return updatesOf(program, program.checks()); }
 
 std::optional<Program> outputsOfStates(const Program& program) {
   if (program.state().empty() || program.outputs().empty()) {
@@ -840,11 +856,7 @@ std::optional<Program> outputsOfStates(const Program& program) {
   for (const NodeId root : program.roots()) {
     outputs.push_back(replaceChannels(arena, root, {}, memo));
   }
-  std::vector<NodeId> read = outputs;
-  for (const auto& check : program.checks()) {
-    read.push_back(check.root);
-  }
-  const auto channels = channelsRead(work, read);
+  const auto channels = channelsRead(work, outputs);
 
   Program written;
   written.setComputeType(program.computeType());
@@ -862,9 +874,6 @@ std::optional<Program> outputsOfStates(const Program& program) {
     written.addOutput(program.outputs()[i].name,
                       program.outputs()[i].type,
                       importNode(written, outputs[i], imports));
-  }
-  for (const auto& check : program.checks()) {
-    written.addCheck(importNode(written, check.root, imports), check.message);
   }
   for (const auto& entry : program.meta()) {
     written.addMeta(entry);
