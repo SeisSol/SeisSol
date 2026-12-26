@@ -387,13 +387,12 @@ void initializeTaylorSeriesForGravitationalBoundary(real** prevCoefficientsPtrs,
 void computeInvAcousticImpedance(
     double* invImpedances, double* rhos, double* lambdas, size_t numElements, void* deviceStream) {
   auto queue = reinterpret_cast<sycl::queue*>(deviceStream);
-  sycl::nd_range rng({numElements}, {1024});
 
-  queue->parallel_for(rng, [=](sycl::nd_item<1> item) {
-    size_t index = item.get_global_id(0);
-    if (index < numElements) {
-      invImpedances[index] = 1.0 / sycl::sqrt(lambdas[index] * rhos[index]);
-    }
+  // The runtime chooses the size of the work groups: with a fixed one, Intel GPUs refuse to run the
+  // kernel if numElements is not a multiple of it.
+  queue->parallel_for(sycl::range<1>(numElements), [=](sycl::id<1> id) {
+    const size_t index = id[0];
+    invImpedances[index] = 1.0 / sycl::sqrt(lambdas[index] * rhos[index]);
   });
 }
 
