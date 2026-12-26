@@ -65,6 +65,9 @@ class WrittenFiles {
   [[nodiscard]] json::Value describe(const std::filesystem::path& directory) const;
 
   private:
+  /// What the summary says about a file: its path, the output it belongs to and, for a raw binary
+  /// one, what is in it; whether the run appends to an earlier file, or whether it is the backup of
+  /// one.
   struct File {
     std::string path;
     std::string output;
