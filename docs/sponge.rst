@@ -202,6 +202,36 @@ cells in a thick layer, and sends a little more back: in the setup of the table 
 layer of one wavelength, two steps with a ``Growth`` of 2 instead of three equal ones return 3.1 %
 instead of 2.6 % of a P wave at 45 degrees, and 4.7 % instead of 3.4 % of an S wave.
 
+An example of a whole run: a caldera collapses in the middle of a box of 68 000 cells, 15 km wide
+and 9 km deep, with local time stepping. The velocities at 294 receivers all over the box, over 4 s,
+are compared with those of a run whose domain reaches 12 km farther, from where nothing comes back
+in that time. The cells of the layer are among the largest of the mesh and take long time steps, so
+they cost far less than their number suggests.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Layer
+     - Further cells
+     - Further computing time (GPU)
+     - Deviation, median of the receivers
+     - Nine in ten receivers below
+   * - none
+     -
+     -
+     - 18 %
+     - 49 %
+   * - 3 km
+     - 40 %
+     - 6 %
+     - 4.3 %
+     - 22 %
+   * - 6 km
+     - 71 %
+     - 9 %
+     - 1.2 %
+     - 9 %
+
 - The layer cannot be thicker than the space in front of the boundary allows: where the boundary
   turns inwards, it would fold over itself. SeisSol stops then.
 - Along a periodic axis, the mesh needs three cells at least.
