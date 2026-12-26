@@ -7,6 +7,7 @@
 
 #include <doctest.h>
 
+#include "Core/Memory/MemoryAllocator.h"
 #include "Core/Parallel/Runtime/HostActor.h"
 #include "Core/Parallel/Runtime/Stream.h"
 #include "Core/TimeStepping/Plan/SuperStepRecorder.h"
@@ -30,9 +31,8 @@ class CopyOnDevice {
       : api_(::device::DeviceInstance::instance().api()),
         source_(static_cast<int*>(api_.allocGlobMem(sizeof(int)))),
         target_(static_cast<int*>(api_.allocGlobMem(sizeof(int)))) {
-    setSource(0);
-    const int zero = 0;
-    api_.copyTo(target_, &zero, sizeof(int));
+    set(source_, 0);
+    set(target_, 0);
   }
   ~CopyOnDevice() {
     api_.syncDevice();
@@ -45,7 +45,7 @@ class CopyOnDevice {
   CopyOnDevice& operator=(const CopyOnDevice&) = delete;
   CopyOnDevice& operator=(CopyOnDevice&&) = delete;
 
-  void setSource(int value) { api_.copyTo(source_, &value, sizeof(int)); }
+  void setSource(int value) { set(source_, value); }
 
   void enqueue() { api_.copyBetweenAsync(target_, source_, sizeof(int), runtime_.stream()); }
 
@@ -68,6 +68,11 @@ class CopyOnDevice {
   void enqueueDeferredWait() { runtime_.enqueueDeferredWait(); }
 
   private:
+  static void set(int* target, int value) {
+    memory::memcopyTyped(
+        target, &value, 1, memory::Memkind::DeviceGlobalMemory, memory::Memkind::Standard);
+  }
+
   ::device::AbstractAPI& api_;
   parallel::runtime::StreamRuntime runtime_;
   int* source_{nullptr};

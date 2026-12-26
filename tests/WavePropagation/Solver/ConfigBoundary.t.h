@@ -438,22 +438,27 @@ void checkBatchedConversion() {
   boundary.template setDeviceGlobalData<Cfg>(&globalData);
   boundary.template setDeviceGlobalData<NeighborCfg>(&neighborGlobalData);
 
+  const auto upload = [](auto* target, const auto* source, std::size_t count) {
+    memory::memcopyTyped(
+        target, source, count, memory::Memkind::DeviceGlobalMemory, memory::Memkind::Standard);
+  };
+
   auto* deviceTrace =
       static_cast<NeighborReal*>(device.api().allocGlobMem(NeighborSize * sizeof(NeighborReal)));
   using Canonical = kernels::CanonicalReal<NeighborCfg>;
   auto* deviceCanonical =
       static_cast<Canonical*>(device.api().allocGlobMem(CanonicalSize * sizeof(Canonical)));
   auto* deviceConverted = static_cast<RealT*>(device.api().allocGlobMem(Size * sizeof(RealT)));
-  device.api().copyTo(deviceTrace, trace.data(), NeighborSize * sizeof(NeighborReal));
+  upload(deviceTrace, trace.data(), trace.size());
   // the coupling matrix of the shared face, as on the host
   std::vector<RealT*> deviceCoupling;
   if constexpr (TakesCoupling<Cfg, NeighborCfg>) {
     deviceCoupling = {static_cast<RealT*>(device.api().allocGlobMem(sizeof(coupling)))};
-    device.api().copyTo(deviceCoupling[0], coupling.data(), sizeof(coupling));
+    upload(deviceCoupling[0], coupling.data(), coupling.size());
   }
   // the conversion writes all of it
   const std::vector<RealT> nan(Size, std::numeric_limits<RealT>::quiet_NaN());
-  device.api().copyTo(deviceConverted, nan.data(), nan.size() * sizeof(RealT));
+  upload(deviceConverted, nan.data(), nan.size());
 
   {
     recording::ConditionalTable table;
