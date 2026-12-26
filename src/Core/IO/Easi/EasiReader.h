@@ -29,10 +29,6 @@ namespace seissol::data {
  */
 class EasiReader : public DataReader {
   public:
-  /// The most points that easi gets at once. easi counts the coordinates of its points with 32
-  /// bits, and they are copied as double.
-  static constexpr std::size_t CallBatchSize = std::size_t{1} << 20;
-
   ~EasiReader() override;
 
   /// Reads through the model of the easi file `script` with the dimensions `inVars`; it opens the
@@ -57,6 +53,9 @@ class EasiReader : public DataReader {
       The actual call. Should be optimized for dispatches in SIMD environments.
       */
   void call(const DataTable& table) override;
+
+  /// The most points that easi gets at once.
+  [[nodiscard]] static std::size_t batchSize();
 
   private:
   std::unique_ptr<easi::Component> components_;

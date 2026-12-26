@@ -9,10 +9,12 @@
 
 #include "Core/Data/DataTable.h"
 #include "Core/IO/Easi/EasiContext.h"
+#include "Core/Parallel/OpenMP.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <easi/Component.h>
 #include <easi/Query.h>
 #include <easi/ResultAdapter.h>
 #include <easi/YAMLParser.h>
@@ -22,6 +24,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -51,7 +54,73 @@ namespace seissol::data {
 
 namespace {
 
+/// The points of a query that are read at once: a batch-computed column is asked once per chunk.
 constexpr std::size_t QueryChunkSize = 4096;
+
+#ifdef EASI_CONCURRENT_EVALUATION
+// Several threads may evaluate a model at once: each takes batches of the points, whose values stay
+// in its cache. So everything runs in parallel, also the components that use one thread.
+constexpr bool ConcurrentBatches = true;
+constexpr std::size_t BatchSize = 2048;
+#else
+// One batch after the other, and only the components that use several threads by themselves run in
+// parallel. easi counts the coordinates of its points with 32 bits, and they are copied as double.
+constexpr bool ConcurrentBatches = false;
+constexpr std::size_t BatchSize = std::size_t{1} << 20;
+#endif
+
+/// The threads that evaluate batches at once. ASAGI knows the threads that opened its files, and
+/// only those may read from them.
+std::size_t batchThreads([[maybe_unused]] const easi::AsagiReader* asagiReader) {
+  std::size_t threads = ConcurrentBatches ? OpenMP::threadCount() : 1;
+#ifdef USE_ASAGI
+  if (asagiReader != nullptr && asagiReader->numberOfThreads() > 0) {
+    threads = std::min(threads, std::size_t{asagiReader->numberOfThreads()});
+  }
+#endif
+  return threads;
+}
+
+/// Calls function(first, count) for chunks of the points [0, size), with the given number of
+/// threads. An exception must not leave a parallel region: that of the first chunk with one is
+/// thrown after it.
+template <typename F>
+void forChunks(std::size_t size, std::size_t chunkSize, std::size_t threads, const F& function) {
+  if (threads <= 1) {
+    // no parallel region: the function may have ones of its own
+    for (std::size_t first = 0; first < size; first += chunkSize) {
+      function(first, std::min(chunkSize, size - first));
+    }
+    return;
+  }
+
+  const std::size_t chunks = (size + chunkSize - 1) / chunkSize;
+  std::exception_ptr error;
+  std::size_t errorChunk = chunks;
+#pragma omp parallel for schedule(dynamic) num_threads(threads)
+  for (std::size_t chunk = 0; chunk < chunks; ++chunk) {
+    const std::size_t first = chunk * chunkSize;
+    try {
+      function(first, std::min(chunkSize, size - first));
+    } catch (...) {
+#pragma omp critical(seissol_easi_reader_error)
+      {
+        if (chunk < errorChunk) {
+          error = std::current_exception();
+          errorChunk = chunk;
+        }
+      }
+    }
+  }
+  if (error) {
+    std::rethrow_exception(error);
+  }
+}
+
+/// What easi throws as it evaluates a model.
+class EvaluationError : public std::runtime_error {
+  using std::runtime_error::runtime_error;
+};
 
 template <typename T>
 void readRangeAs(const DataEntry& entry, std::size_t first, std::size_t count, double* out) {
@@ -83,10 +152,9 @@ void readRange(const DataEntry& entry, std::size_t first, std::size_t count, dou
 // helper class to be independent from adapting single structs/arrays only
 class MixedResultsAdapter : public easi::ResultAdapter {
   public:
-  MixedResultsAdapter(std::size_t base,
-                      const std::vector<DataEntry>& entries,
+  MixedResultsAdapter(const std::vector<DataEntry>& entries,
                       const std::vector<std::string>& provided)
-      : base_(base), entries_(entries) {
+      : entries_(entries) {
 
     std::unordered_map<std::string, bool> providedMap;
     for (const auto& provide : provided) {
@@ -113,6 +181,14 @@ class MixedResultsAdapter : public easi::ResultAdapter {
   }
 
   ~MixedResultsAdapter() override = default;
+
+  /// The adapter for the points from `base` on.
+  [[nodiscard]] MixedResultsAdapter startingAt(std::size_t base) const {
+    auto adapter = *this;
+    adapter.base_ = base;
+    return adapter;
+  }
+
   void set(const std::string& parameter,
            const easi::Vector<unsigned>& index,
            const easi::Slice<double>& value) override {
@@ -199,9 +275,9 @@ EasiReader::EasiReader(std::unique_ptr<easi::Component> component,
   outVars_ = std::vector<std::string>(outVarsPre.begin(), outVarsPre.end());
 }
 
-void EasiReader::call(const DataTable& table) {
-  const std::size_t batches = (table.numPoints() + CallBatchSize - 1) / CallBatchSize;
+std::size_t EasiReader::batchSize() { return BatchSize; }
 
+void EasiReader::call(const DataTable& table) {
   const auto& entries = table.dataEntries();
 
   // a "magic" entry for easi; will _not_ be considered as input/output
@@ -234,55 +310,45 @@ void EasiReader::call(const DataTable& table) {
     }
   }
 
-  for (std::size_t batch = 0; batch < batches; ++batch) {
-    const auto base = CallBatchSize * batch;
-    const auto size = std::min(CallBatchSize, table.numPoints() - base);
+  if (table.numPoints() == 0) {
+    return;
+  }
 
+  const MixedResultsAdapter results(entries, outVars_);
+
+  const auto evaluateBatch = [&](std::size_t base, std::size_t size) {
     // A new query for each batch: the maps of easi put their own coordinates into it.
     easi::Query query(size, inVars_.size());
 
-    auto adapter = MixedResultsAdapter(base, entries, outVars_);
-
-    // Read in chunks rather than per point, so a batch-computed column is asked once per chunk.
-    // An exception must not leave the parallel region: the first one is thrown after it.
-    const std::size_t chunks = (size + QueryChunkSize - 1) / QueryChunkSize;
-    std::exception_ptr readError;
-#pragma omp parallel for schedule(static)
-    for (std::size_t chunk = 0; chunk < chunks; ++chunk) {
-      try {
-        const std::size_t first = chunk * QueryChunkSize;
-        const std::size_t count = std::min(QueryChunkSize, size - first);
-        std::vector<double> values(count);
-        for (std::size_t i = 0; i < inVars_.size(); ++i) {
-          readRange(entries[inVarToEntry[i]], base + first, count, values.data());
-          for (std::size_t point = 0; point < count; ++point) {
-            query.x(first + point, i) = values[point];
-          }
-        }
-        if (groupEntry.has_value()) {
-          readRange(entries[groupEntry.value()], base + first, count, values.data());
-          for (std::size_t point = 0; point < count; ++point) {
-            query.group(first + point) = static_cast<int>(values[point]);
-          }
-        }
-      } catch (...) {
-#pragma omp critical(seissol_easi_reader_read_error)
-        {
-          if (!readError) {
-            readError = std::current_exception();
-          }
+    const std::size_t readThreads = ConcurrentBatches ? 1 : OpenMP::threadCount();
+    forChunks(size, QueryChunkSize, readThreads, [&](std::size_t first, std::size_t count) {
+      std::vector<double> values(count);
+      for (std::size_t i = 0; i < inVars_.size(); ++i) {
+        readRange(entries[inVarToEntry[i]], base + first, count, values.data());
+        for (std::size_t point = 0; point < count; ++point) {
+          query.x(first + point, i) = values[point];
         }
       }
-    }
-    if (readError) {
-      std::rethrow_exception(readError);
-    }
+      if (groupEntry.has_value()) {
+        readRange(entries[groupEntry.value()], base + first, count, values.data());
+        for (std::size_t point = 0; point < count; ++point) {
+          query.group(first + point) = static_cast<int>(values[point]);
+        }
+      }
+    });
 
+    auto adapter = results.startingAt(base);
     try {
       components_->evaluate(query, adapter);
     } catch (const std::exception& error) {
-      logError() << "Error while applying easi file" << script_ << ":" << std::string(error.what());
+      throw EvaluationError(error.what());
     }
+  };
+
+  try {
+    forChunks(table.numPoints(), BatchSize, batchThreads(asagiReader_.get()), evaluateBatch);
+  } catch (const EvaluationError& error) {
+    logError() << "Error while applying easi file" << script_ << ":" << std::string(error.what());
   }
 }
 

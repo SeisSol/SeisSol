@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -82,8 +83,8 @@ TEST_CASE("EasiReader: more points than easi gets at once" * doctest::test_suite
             "    rho: [1.0, 2700.0]\n";
   }
 
-  // two full batches and a rest; the period of the values divides no batch
-  constexpr std::size_t Points = 2 * data::EasiReader::CallBatchSize + 3;
+  // five full batches and a rest; the period of the values divides no batch
+  const std::size_t Points = 5 * data::EasiReader::batchSize() + 3;
   const auto coordinate = [](std::size_t p) { return static_cast<float>(p % 1021); };
   std::vector<float> points(Points * 3);
   for (std::size_t p = 0; p < Points; ++p) {
@@ -109,6 +110,20 @@ TEST_CASE("EasiReader: more points than easi gets at once" * doctest::test_suite
     }
   }
   CHECK(wrong == 0);
+
+  // an exception of a column in some of the batches comes out of the call
+  data::DataTable failing(Points);
+  failing.bindViewConst("x", Direction::In, points.data(), 3, 0);
+  failing.bindComputed("y", [](std::size_t p) {
+    if (p > data::EasiReader::batchSize()) {
+      throw std::runtime_error("no coordinate");
+    }
+    return 0.0F;
+  });
+  failing.bindViewConst("z", Direction::In, points.data(), 3, 2);
+  failing.bindView("rho", Direction::Out, rho.data());
+  CHECK_THROWS_WITH_AS(reader.call(failing), "no coordinate", std::runtime_error);
+
   std::filesystem::remove(path);
 }
 
