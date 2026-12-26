@@ -2414,28 +2414,62 @@ class Lowering {
            op == "and" || op == "or";
   }
 
+  /// What `of` gives for `node`, kept in `known`: for each node once, and for its operands
+  /// `operandsOf` before it, which `of` finds in `known`. Without recursion, as nodes may be
+  /// chained as long as a module likes, and share their operands at every link.
+  template <typename T, typename OperandsOf, typename Of>
+  T foundOnce(std::unordered_map<NodeId, T>& known,
+              NodeId node,
+              const OperandsOf& operandsOf,
+              const Of& of) const {
+    std::vector<NodeId> stack{node};
+    while (!stack.empty()) {
+      const NodeId next = stack.back();
+      const std::size_t before = stack.size();
+      if (known.count(next) == 0) {
+        const Node& n = program_.arena()[next];
+        for (const NodeId operand : operandsOf(n)) {
+          if (operand != NoNode && known.count(operand) == 0) {
+            stack.push_back(operand);
+          }
+        }
+        if (stack.size() != before) {
+          continue;
+        }
+        known.emplace(next, of(n));
+      }
+      stack.pop_back();
+    }
+    return known.at(node);
+  }
+
   /// Whether `node` is a truth value, 1 or 0: a comparison, a logical operation, or a choice
   /// between such.
-  [[nodiscard]] bool isTruthValue(NodeId node) const {
-    const Node& n = program_.arena()[node];
-    if (n.kind == Kind::Const) {
-      return n.value == 0.0 || n.value == 1.0;
-    }
-    if (n.kind != Kind::PW) {
-      return false;
-    }
-    switch (n.fn) {
-    case Fn::Lt:
-    case Fn::Le:
-    case Fn::Eq:
-    case Fn::And:
-    case Fn::Or:
-      return true;
-    case Fn::Select:
-      return isTruthValue(n.b) && isTruthValue(n.c);
-    default:
-      return false;
-    }
+  [[nodiscard]] bool isTruthValue(NodeId node) {
+    const auto chosen = [](const Node& n) -> std::array<NodeId, 2> {
+      return n.kind == Kind::PW && n.fn == Fn::Select ? std::array<NodeId, 2>{n.b, n.c}
+                                                      : std::array<NodeId, 2>{NoNode, NoNode};
+    };
+    return foundOnce(truthValues_, node, chosen, [&](const Node& n) {
+      if (n.kind == Kind::Const) {
+        return n.value == 0.0 || n.value == 1.0;
+      }
+      if (n.kind != Kind::PW) {
+        return false;
+      }
+      switch (n.fn) {
+      case Fn::Lt:
+      case Fn::Le:
+      case Fn::Eq:
+      case Fn::And:
+      case Fn::Or:
+        return true;
+      case Fn::Select:
+        return truthValues_.at(n.b) && truthValues_.at(n.c);
+      default:
+        return false;
+      }
+    });
   }
 
   /// A comparison of `a` and `b`, as lt, le and eq: `a > b` is `b < a`, `a != b` is not `a == b`.
@@ -2575,45 +2609,46 @@ class Lowering {
 
   /// The value of `node` where the program fixes it -- a number, or operations of such -- or
   /// nothing where it depends on the point.
-  [[nodiscard]] std::optional<double> fixedValueOf(NodeId node) const {
-    const Node& n = program_.arena()[node];
-    if (n.kind == Kind::Const) {
-      return n.value;
-    }
-    if (n.kind != Kind::PW || n.a == NoNode) {
-      return std::nullopt;
-    }
-    const auto a = fixedValueOf(n.a);
-    if (!a.has_value()) {
-      return std::nullopt;
-    }
-    switch (n.fn) {
+  [[nodiscard]] std::optional<double> fixedValueOf(NodeId node) {
+    const auto operands = [](const Node& n) -> std::array<NodeId, 2> {
+      return n.kind == Kind::PW ? std::array<NodeId, 2>{n.a, n.b}
+                                : std::array<NodeId, 2>{NoNode, NoNode};
+    };
+    return foundOnce(fixedValues_, node, operands, [&](const Node& n) -> std::optional<double> {
+      if (n.kind == Kind::Const) {
+        return n.value;
+      }
+      if (n.kind != Kind::PW || n.a == NoNode) {
+        return std::nullopt;
+      }
+      const auto a = fixedValues_.at(n.a);
+      const auto b = n.b == NoNode ? a : fixedValues_.at(n.b);
+      return a.has_value() && b.has_value() ? fixedOperation(n.fn, *a, *b) : std::nullopt;
+    });
+  }
+
+  /// `fn` of the numbers `a` and `b` (`a` alone, of one argument), or nothing where a program does
+  /// not fix the values of `fn`.
+  [[nodiscard]] static std::optional<double> fixedOperation(Fn fn, double a, double b) {
+    switch (fn) {
     case Fn::Neg:
-      return -*a;
+      return -a;
     case Fn::Floor:
-      return std::floor(*a);
+      return std::floor(a);
     case Fn::Ceil:
-      return std::ceil(*a);
-    default:
-      break;
-    }
-    const auto b = n.b == NoNode ? std::nullopt : fixedValueOf(n.b);
-    if (!b.has_value()) {
-      return std::nullopt;
-    }
-    switch (n.fn) {
+      return std::ceil(a);
     case Fn::Add:
-      return *a + *b;
+      return a + b;
     case Fn::Sub:
-      return *a - *b;
+      return a - b;
     case Fn::Mul:
-      return *a * *b;
+      return a * b;
     case Fn::Div:
-      return *a / *b;
+      return a / b;
     case Fn::Min:
-      return std::min(*a, *b);
+      return std::min(a, b);
     case Fn::Max:
-      return std::max(*a, *b);
+      return std::max(a, b);
     default:
       return std::nullopt;
     }
@@ -2625,7 +2660,7 @@ class Lowering {
                             const Value& value,
                             std::size_t least,
                             std::size_t limit,
-                            const std::string& what) const {
+                            const std::string& what) {
     const auto fixed = fixedValueOf(numberOf(at, value, what));
     if (!fixed.has_value()) {
       fail(at, what + " is a whole number the program fixes, not one of the point");
@@ -3065,14 +3100,20 @@ class Lowering {
     return record;
   }
 
+  /// `value`, of `at`, as a value of `type` where that is one; `what` and `name` say what it is.
+  [[gnu::noinline]] Value conformed(const SurfaceNode& at,
+                                    Value value,
+                                    TypeId type,
+                                    const char* what,
+                                    const std::string& name = "") const {
+    return type == NoType ? value : conformed(at, value, typeOf(type), what + name);
+  }
+
   /// The value of the definition `definition` in `scope`, which has its parameters, as a value of
   /// its type where it gives one.
   Value definitionValue(const SurfaceNode& definition, Scope* scope) {
-    Value value = lower(definition.a, scope);
-    return definition.type == NoType
-               ? value
-               : conformed(
-                     definition, value, typeOf(definition.type), "the value of " + definition.text);
+    return conformed(
+        definition, lower(definition.a, scope), definition.type, "the value of ", definition.text);
   }
 
   /// The numbers of `value`, which has the shape of `shape`, in the order of leafNames(); `what` it
@@ -3117,7 +3158,7 @@ class Lowering {
 
   /// `value`, of `at`, as an initial value: a number the program fixes, or a record or an array of
   /// such. `what` it is, for a message.
-  InitialValue initialOf(const SurfaceNode& at, const Value& value, const std::string& what) const {
+  InitialValue initialOf(const SurfaceNode& at, const Value& value, const std::string& what) {
     InitialValue initial;
     switch (value.shape) {
     case Value::Shape::Number: {
@@ -3167,316 +3208,383 @@ class Lowering {
     return Value::array(std::move(items));
   }
 
+  /// How deep the evaluation nests at most, in an expression and through the definitions with
+  /// parameters it calls, as the value of a call is evaluated where the call stands: far beyond
+  /// what a module needs, and far from the end of a stack of 8 MB.
+  static constexpr int MostDepth = 4096;
+
+  /// A level of the evaluation: too deep a nesting is an error rather than the end of the stack.
+  class Level {
+public:
+    Level(Lowering& lowering, const SurfaceNode& node) : depth_(lowering.depth_) {
+      if (depth_ == MostDepth) {
+        lowering.failTooDeep(node);
+      }
+      ++depth_;
+    }
+    ~Level() { --depth_; }
+    Level(const Level&) = delete;
+    Level(Level&&) = delete;
+    Level& operator=(const Level&) = delete;
+    Level& operator=(Level&&) = delete;
+
+private:
+    int& depth_;
+  };
+
+  [[noreturn, gnu::noinline]] void failTooDeep(const SurfaceNode& node) const {
+    fail(node,
+         "the expression is nested deeper than " + std::to_string(MostDepth) +
+             " levels, those of the definitions it calls included");
+  }
+
   /// The value of the expression `id` in `scope`, or, where that is null, outside of any block,
-  /// definition with parameters and comprehension.
+  /// definition with parameters and comprehension. The kinds of expressions have functions of their
+  /// own, which are not inlined, so that a level of the recursion takes the stack of its kind only.
   Value lower(SurfaceId id, Scope* scope) {
     const SurfaceNode& node = surface_[id];
+    const Level level(*this, node);
     switch (node.kind) {
     case SurfaceKind::Num:
       return Value::number(program_.arena().konst(node.number));
-
+    case SurfaceKind::Name:
+      return valueOfName(node, scope);
     case SurfaceKind::Unary:
-      // `not a` is eq(a, 0), as lnot
-      if (node.text == "not") {
-        return pointwise(node,
-                         "`not`",
-                         Fn::Eq,
-                         {lower(node.a, scope), Value::number(program_.arena().konst(0.0))});
-      }
-      return pointwise(node, "`-`", Fn::Neg, {lower(node.a, scope)});
-
-    case SurfaceKind::Conditional: {
-      std::vector<Value> parts;
-      parts.reserve(node.args.size());
-      for (const SurfaceId part : node.args) {
-        parts.push_back(lower(part, scope));
-      }
-      return pointwise(node, "`if`", Fn::Select, std::move(parts));
-    }
-
-    case SurfaceKind::Binary: {
-      // A sum of many terms is a long chain of binary nodes along their left operands, as the
-      // parser builds it; it is walked without recursion, from its first term on.
-      std::vector<SurfaceId> spine{id};
-      while (surface_[surface_[spine.back()].a].kind == SurfaceKind::Binary) {
-        spine.push_back(surface_[spine.back()].a);
-      }
-      Value value = lower(surface_[spine.back()].a, scope);
-      for (auto link = spine.rbegin(); link != spine.rend(); ++link) {
-        const SurfaceNode& binary = surface_[*link];
-        Value b = lower(binary.b, scope);
-        if (binary.text == "@") {
-          value = matmulOf(binary, "`@`", value, b);
-          continue;
-        }
-        if (isComparisonOrLogic(binary.text)) {
-          value = comparisonOrLogic(binary, std::move(value), std::move(b));
-          continue;
-        }
-        value = pointwise(binary,
-                          "`" + std::string(binary.text == "pow" ? "**" : binary.text) + "`",
-                          binaryFn(binary.text),
-                          {std::move(value), std::move(b)});
-      }
-      return value;
-    }
-
-    case SurfaceKind::Block: {
-      const Block& block = blocks_.at(id);
-      Scope inner{scope, {}, &block, {}};
-      for (const SurfaceId each : block.order) {
-        if (const SurfaceNode& definition = surface_[each]; definition.params.empty()) {
-          inner.values.emplace(definition.text, definitionValue(definition, &inner));
-        }
-      }
-      return lower(node.a, &inner);
-    }
-
+      return valueOfUnary(node, scope);
+    case SurfaceKind::Binary:
+      return valueOfBinary(id, scope);
+    case SurfaceKind::Conditional:
+      return valueOfConditional(node, scope);
+    case SurfaceKind::Block:
+      return valueOfBlock(id, scope);
     case SurfaceKind::Ascription:
-      return conformed(node, lower(node.a, scope), typeOf(node.type), "the value");
-
-    case SurfaceKind::Comprehension: {
-      // [e for v in a]: e with v bound to every element of a
-      const Value array = lower(node.b, scope);
-      if (array.shape != Value::Shape::Array) {
-        fail(node, "a comprehension runs over an array, not " + described(array));
-      }
-      std::vector<Value> items;
-      items.reserve(array.items.size());
-      for (const auto& element : array.items) {
-        Scope inner{scope, {{node.text, element}}, nullptr, {}};
-        items.push_back(lower(node.a, &inner));
-      }
-      return Value::array(std::move(items));
-    }
-
-    case SurfaceKind::Record: {
-      Value record;
-      record.shape = Value::Shape::Record;
-      record.names = node.params;
-      for (const SurfaceId arg : node.args) {
-        record.items.push_back(lower(arg, scope));
-      }
-      return record;
-    }
-
-    case SurfaceKind::Array: {
-      std::vector<Value> items;
-      items.reserve(node.args.size());
-      for (const SurfaceId arg : node.args) {
-        items.push_back(lower(arg, scope));
-      }
-      return Value::array(std::move(items));
-    }
-
-    case SurfaceKind::Field: {
-      const SurfaceNode& base = surface_[node.a];
-      if (base.kind == SurfaceKind::Name && scopeOf(scope, base.text) == nullptr) {
-        // `lib.v`: the value v of a module imported as lib
-        if (importsAs(base.module, base.text)) {
-          return lowered_.at(definitionNamed(base.module, base.text + "." + node.text));
-        }
-        // `d.c` of data on the mesh: the value of the cell of the point, an input channel the
-        // consumer binds per cell (and the program has after all others, addCellChannels())
-        if (base.module == 0 && gridNamed(base.text) != nullptr) {
-          return Value::number(program_.arena().field(base.text + "." + node.text));
-        }
-      }
-      const Value record = lower(node.a, scope);
-      if (record.shape != Value::Shape::Record) {
-        fail(node, "`." + node.text + "` is a field of a record, not of " + described(record));
-      }
-      const Value* field = record.field(node.text);
-      if (field == nullptr) {
-        fail(node, described(record) + " has no field `" + node.text + "`");
-      }
-      return *field;
-    }
-
-    case SurfaceKind::Index: {
-      const Value array = lower(node.a, scope);
-      if (array.shape != Value::Shape::Array) {
-        fail(node, "an index selects an element of an array, not of " + described(array));
-      }
-      const std::size_t index =
-          wholeNumberOf(node, lower(node.b, scope), 0, array.items.size(), "the index");
-      return array.items[index];
-    }
-
-    case SurfaceKind::Name: {
-      if (const Scope* binding = scopeOf(scope, node.text); binding != nullptr) {
-        return binding->values.at(node.text);
-      }
-      switch (meaningOf(node)) {
-      case Meaning::Input:
-        return inputValue(node.text);
-      case Meaning::State: {
-        // the value of the previous call, also in the next value of the state: that makes the
-        // update of all states a parallel assignment
-        const auto shape = stateShapes_.find(node.text);
-        if (shape == stateShapes_.end()) {
-          fail(node, "the initial value of a state reads no state");
-        }
-        return stateValue(shape->second, node.text);
-      }
-      case Meaning::Definition:
-        return lowered_.at(definitionNamed(node.module, node.text));
-      case Meaning::Constant:
-        return Value::number(program_.arena().konst(Constants.at(node.text)));
-      case Meaning::Module:
-      case Meaning::Dataset:
-      case Meaning::Function:
-      case Meaning::Nothing:
-        break; // which resolveNames() has refused
-      }
-      fail(node, "`" + node.text + "` is no value");
-    }
-
-    case SurfaceKind::Call: {
-      // a definition with parameters of a block is evaluated in the scope of the block; where the
-      // name is that of a value, the call is of the function of the language
-      Scope* const binding = scopeOf(scope, node.text);
-      Callee callee;
-      if (binding == nullptr) {
-        callee = calleeOf(node);
-      } else {
-        const SurfaceId local =
-            binding->block == nullptr ? -1 : binding->block->definitions.at(node.text);
-        const bool called = local >= 0 && !surface_[local].params.empty();
-        callee.kind = called ? Callee::Kind::Definition : Callee::Kind::Language;
-        callee.definition = called ? local : -1;
-      }
-      if (callee.kind == Callee::Kind::Component) {
-        const auto grid = callee.component->grid;
-        const auto coords = coordinatesOf(node, grid, scope);
-        return Value::number(
-            program_.arena().lookup(gridIds_[grid], callee.component->component, coords));
-      }
-
-      if (callee.kind == Callee::Kind::Definition) {
-        const SurfaceNode& definition = surface_[callee.definition];
-        Scope inner{binding, {}, nullptr, {}};
-        std::vector<NodeId> leaves;
-        std::string form;
-        for (std::size_t i = 0; i < definition.params.size(); ++i) {
-          // an argument as a value of the type of its parameter, where it gives one
-          Value argument = lower(node.args[i], scope);
-          if (definition.paramTypes[i] != NoType) {
-            argument = conformed(node,
-                                 argument,
-                                 typeOf(definition.paramTypes[i]),
-                                 "the argument " + definition.params[i] + " of " + node.text);
-          }
-          keyOf(argument, leaves, form);
-          form += ';';
-          inner.values.emplace(definition.params[i], std::move(argument));
-        }
-        Calls& calls = binding == nullptr ? calls_ : binding->calls;
-        auto key = std::make_tuple(callee.definition, std::move(form), std::move(leaves));
-        if (const auto known = calls.find(key); known != calls.end()) {
-          return known->second;
-        }
-        Value value = definitionValue(definition, &inner);
-        calls.emplace(std::move(key), value);
-        return value;
-      }
-
-      // m(x, y, z): every component of the dataset m, a record of their names
-      if (callee.kind == Callee::Kind::Dataset) {
-        const auto& components = callee.dataset->components;
-        const auto g = static_cast<std::size_t>(callee.dataset - parsed_.grids.data());
-        const auto coords = coordinatesOf(node, g, scope);
-        Value record;
-        record.shape = Value::Shape::Record;
-        for (std::size_t c = 0; c < components.size(); ++c) {
-          record.names.push_back(components[c]);
-          record.items.push_back(Value::number(
-              program_.arena().lookup(gridIds_[g], static_cast<std::int32_t>(c), coords)));
-        }
-        return record;
-      }
-
-      // the arguments, in the order of the source, which the order of the evaluation of the
-      // arguments of a call would leave to the compiler
-      std::vector<Value> args;
-      args.reserve(node.args.size());
-      for (const SurfaceId arg : node.args) {
-        args.push_back(lower(arg, scope));
-      }
-      const auto arguments = [&](std::size_t wanted) {
-        if (args.size() != wanted) {
-          fail(node,
-               "`" + node.text + "` takes " + std::to_string(wanted) + " argument" +
-                   (wanted == 1 ? "" : "s") + ", got " + std::to_string(args.size()));
-        }
-      };
-      const std::string what = "`" + node.text + "`";
-
-      // `lnot` has no operation of its own: it is eq(x, 0), true where x is false, as the
-      // specification has it -- also for values other than 0 and 1, and for a NaN, which is true
-      // and so not false.
-      if (node.text == "lnot") {
-        arguments(1);
-        return pointwise(node, what, Fn::Eq, {args[0], Value::number(program_.arena().konst(0.0))});
-      }
-
-      // a > b is b < a. Rewritten here rather than given its own Fn, so every
-      // consumer of the IR keeps one comparison shape to handle.
-      if (const auto swapped = SwappedComparisons.find(node.text);
-          swapped != SwappedComparisons.end()) {
-        arguments(2);
-        return pointwise(node, what, swapped->second, {args[1], args[0]});
-      }
-
-      // a conversion to another type: f64(x), f32(x), real(x)
-      const auto conversion = Conversions.find(node.text);
-      if (conversion != Conversions.end()) {
-        arguments(1);
-        return leafwise(node, what, args, [&](const std::vector<NodeId>& n) {
-          return program_.arena().cast(conversion->second, n[0]);
-        });
-      }
-
-      // the percentile p, or the median, of numbers or of the elements of one array
-      if (node.text == "percentile" || node.text == "median") {
-        return percentileValue(node, what, args);
-      }
-
-      if (const auto intrinsicArity = Intrinsics.find(node.text);
-          intrinsicArity != Intrinsics.end()) {
-        arguments(intrinsicArity->second);
-        return intrinsic(node, args);
-      }
-
-      const auto builtin = Builtins.find(node.text);
-      if (builtin == Builtins.end()) {
-        fail(node, "unknown function `" + node.text + "`");
-      }
-      const Fn fn = builtin->second;
-
-      // min and max are variadic in every language a model author is likely to
-      // come from, so fold rather than reject; the IR op stays binary. Of one array, they are
-      // its least and its largest element.
-      if (fn == Fn::Min || fn == Fn::Max) {
-        if (args.size() == 1) {
-          return folded(node, what, args[0], fn);
-        }
-        if (args.size() > 2) {
-          Value acc = args[0];
-          for (std::size_t i = 1; i < args.size(); ++i) {
-            acc = pointwise(node, what, fn, {acc, args[i]});
-          }
-          return acc;
-        }
-      }
-      arguments(static_cast<std::size_t>(arity(fn)));
-      return pointwise(node, what, fn, args);
-    }
-
+      return conformed(node, lower(node.a, scope), node.type, "the value");
+    case SurfaceKind::Comprehension:
+      return valueOfComprehension(node, scope);
+    case SurfaceKind::Record:
+      return valueOfRecord(node, scope);
+    case SurfaceKind::Array:
+      return Value::array(valuesOf(node.args, scope));
+    case SurfaceKind::Field:
+      return valueOfField(node, scope);
+    case SurfaceKind::Index:
+      return valueOfIndex(node, scope);
+    case SurfaceKind::Call:
+      return valueOfCall(node, scope);
     case SurfaceKind::Def:
       break;
     }
     fail(node, "cannot lower this node");
+  }
+
+  /// The values of the expressions `ids` in `scope`, evaluated in their order, which the order of
+  /// the arguments of a call in C++ would leave to the compiler.
+  [[gnu::noinline]] std::vector<Value> valuesOf(const std::vector<SurfaceId>& ids, Scope* scope) {
+    std::vector<Value> values;
+    values.reserve(ids.size());
+    for (const SurfaceId id : ids) {
+      values.push_back(lower(id, scope));
+    }
+    return values;
+  }
+
+  [[gnu::noinline]] Value valueOfName(const SurfaceNode& node, Scope* scope) {
+    if (const Scope* binding = scopeOf(scope, node.text); binding != nullptr) {
+      return binding->values.at(node.text);
+    }
+    switch (meaningOf(node)) {
+    case Meaning::Input:
+      return inputValue(node.text);
+    case Meaning::State: {
+      // the value of the previous call, also in the next value of the state: that makes the
+      // update of all states a parallel assignment
+      const auto shape = stateShapes_.find(node.text);
+      if (shape == stateShapes_.end()) {
+        fail(node, "the initial value of a state reads no state");
+      }
+      return stateValue(shape->second, node.text);
+    }
+    case Meaning::Definition:
+      return lowered_.at(definitionNamed(node.module, node.text));
+    case Meaning::Constant:
+      return Value::number(program_.arena().konst(Constants.at(node.text)));
+    case Meaning::Module:
+    case Meaning::Dataset:
+    case Meaning::Function:
+    case Meaning::Nothing:
+      break; // which resolveNames() has refused
+    }
+    fail(node, "`" + node.text + "` is no value");
+  }
+
+  [[gnu::noinline]] Value valueOfUnary(const SurfaceNode& node, Scope* scope) {
+    Value a = lower(node.a, scope);
+    // `not a` is eq(a, 0), as lnot
+    if (node.text == "not") {
+      return pointwise(
+          node, "`not`", Fn::Eq, {std::move(a), Value::number(program_.arena().konst(0.0))});
+    }
+    return pointwise(node, "`-`", Fn::Neg, {std::move(a)});
+  }
+
+  [[gnu::noinline]] Value valueOfBinary(SurfaceId id, Scope* scope) {
+    // A sum of many terms is a long chain of binary nodes along their left operands, as the
+    // parser builds it; it is walked without recursion, from its first term on.
+    std::vector<SurfaceId> spine{id};
+    while (surface_[surface_[spine.back()].a].kind == SurfaceKind::Binary) {
+      spine.push_back(surface_[spine.back()].a);
+    }
+    Value value = lower(surface_[spine.back()].a, scope);
+    for (auto link = spine.rbegin(); link != spine.rend(); ++link) {
+      const SurfaceNode& binary = surface_[*link];
+      value = operated(binary, std::move(value), lower(binary.b, scope));
+    }
+    return value;
+  }
+
+  /// The operation of the Binary `node` of the values `a` and `b`.
+  [[gnu::noinline]] Value operated(const SurfaceNode& node, Value a, Value b) {
+    if (node.text == "@") {
+      return matmulOf(node, "`@`", a, b);
+    }
+    if (isComparisonOrLogic(node.text)) {
+      return comparisonOrLogic(node, std::move(a), std::move(b));
+    }
+    return pointwise(node,
+                     "`" + std::string(node.text == "pow" ? "**" : node.text) + "`",
+                     binaryFn(node.text),
+                     {std::move(a), std::move(b)});
+  }
+
+  [[gnu::noinline]] Value valueOfConditional(const SurfaceNode& node, Scope* scope) {
+    return pointwise(node, "`if`", Fn::Select, valuesOf(node.args, scope));
+  }
+
+  [[gnu::noinline]] Value valueOfRecord(const SurfaceNode& node, Scope* scope) {
+    Value record;
+    record.shape = Value::Shape::Record;
+    record.names = node.params;
+    record.items = valuesOf(node.args, scope);
+    return record;
+  }
+
+  [[gnu::noinline]] Value valueOfBlock(SurfaceId id, Scope* scope) {
+    const Block& block = blocks_.at(id);
+    Scope inner{scope, {}, &block, {}};
+    for (const SurfaceId each : block.order) {
+      if (const SurfaceNode& definition = surface_[each]; definition.params.empty()) {
+        inner.values.emplace(definition.text, definitionValue(definition, &inner));
+      }
+    }
+    return lower(surface_[id].a, &inner);
+  }
+
+  [[gnu::noinline]] Value valueOfComprehension(const SurfaceNode& node, Scope* scope) {
+    // [e for v in a]: e with v bound to every element of a
+    const Value array = lower(node.b, scope);
+    if (array.shape != Value::Shape::Array) {
+      fail(node, "a comprehension runs over an array, not " + described(array));
+    }
+    std::vector<Value> items;
+    items.reserve(array.items.size());
+    for (const auto& element : array.items) {
+      Scope inner{scope, {{node.text, element}}, nullptr, {}};
+      items.push_back(lower(node.a, &inner));
+    }
+    return Value::array(std::move(items));
+  }
+
+  [[gnu::noinline]] Value valueOfField(const SurfaceNode& node, Scope* scope) {
+    const SurfaceNode& base = surface_[node.a];
+    if (base.kind == SurfaceKind::Name && scopeOf(scope, base.text) == nullptr) {
+      // `lib.v`: the value v of a module imported as lib
+      if (importsAs(base.module, base.text)) {
+        return lowered_.at(definitionNamed(base.module, base.text + "." + node.text));
+      }
+      // `d.c` of data on the mesh: the value of the cell of the point, an input channel the
+      // consumer binds per cell (and the program has after all others, addCellChannels())
+      if (base.module == 0 && gridNamed(base.text) != nullptr) {
+        return Value::number(program_.arena().field(base.text + "." + node.text));
+      }
+    }
+    const Value record = lower(node.a, scope);
+    if (record.shape != Value::Shape::Record) {
+      fail(node, "`." + node.text + "` is a field of a record, not of " + described(record));
+    }
+    const Value* field = record.field(node.text);
+    if (field == nullptr) {
+      fail(node, described(record) + " has no field `" + node.text + "`");
+    }
+    return *field;
+  }
+
+  [[gnu::noinline]] Value valueOfIndex(const SurfaceNode& node, Scope* scope) {
+    const Value array = lower(node.a, scope);
+    if (array.shape != Value::Shape::Array) {
+      fail(node, "an index selects an element of an array, not of " + described(array));
+    }
+    const std::size_t index =
+        wholeNumberOf(node, lower(node.b, scope), 0, array.items.size(), "the index");
+    return array.items[index];
+  }
+
+  [[gnu::noinline]] Value valueOfCall(const SurfaceNode& node, Scope* scope) {
+    // a definition with parameters of a block is evaluated in the scope of the block; where the
+    // name is that of a value, the call is of the function of the language
+    if (Scope* const binding = scopeOf(scope, node.text); binding != nullptr) {
+      const SurfaceId local =
+          binding->block == nullptr ? -1 : binding->block->definitions.at(node.text);
+      return local >= 0 && !surface_[local].params.empty()
+                 ? callOfDefinition(node, scope, local, binding)
+                 : callOfLanguage(node, valuesOf(node.args, scope));
+    }
+    const Callee callee = calleeOf(node);
+    switch (callee.kind) {
+    case Callee::Kind::Definition:
+      return callOfDefinition(node, scope, callee.definition, nullptr);
+    case Callee::Kind::Component: {
+      const auto grid = callee.component->grid;
+      const auto coords = coordinatesOf(node, grid, scope);
+      return Value::number(
+          program_.arena().lookup(gridIds_[grid], callee.component->component, coords));
+    }
+    case Callee::Kind::Dataset:
+      return callOfDataset(node, scope, *callee.dataset);
+    case Callee::Kind::Language:
+    case Callee::Kind::Nothing:
+      break;
+    }
+    return callOfLanguage(node, valuesOf(node.args, scope));
+  }
+
+  /// The value of the definition `id` with parameters, called by `node` in `scope`: one of the
+  /// block of the scope `binding`, or, where that is null, of a module.
+  [[gnu::noinline]] Value
+      callOfDefinition(const SurfaceNode& node, Scope* scope, SurfaceId id, Scope* binding) {
+    const SurfaceNode& definition = surface_[id];
+    Scope inner{binding, {}, nullptr, {}};
+    for (std::size_t i = 0; i < definition.params.size(); ++i) {
+      inner.values.emplace(definition.params[i], argumentOf(node, scope, definition, i));
+    }
+    Calls& calls = binding == nullptr ? calls_ : binding->calls;
+    const auto [call, isNew] = calls.try_emplace(keyOfCall(id, inner));
+    if (isNew) {
+      call->second = definitionValue(definition, &inner);
+    }
+    return call->second;
+  }
+
+  /// The argument `i` of the call `node` in `scope` of `definition`, as a value of the type of its
+  /// parameter where that gives one.
+  [[gnu::noinline]] Value argumentOf(const SurfaceNode& node,
+                                     Scope* scope,
+                                     const SurfaceNode& definition,
+                                     std::size_t i) {
+    Value argument = lower(node.args[i], scope);
+    return definition.paramTypes[i] == NoType
+               ? argument
+               : conformed(node,
+                           argument,
+                           typeOf(definition.paramTypes[i]),
+                           "the argument " + definition.params[i] + " of " + node.text);
+  }
+
+  /// What the value of a call of the definition `id` with the arguments `arguments` is kept by.
+  [[gnu::noinline]] static Calls::key_type keyOfCall(SurfaceId id, const Scope& arguments) {
+    std::vector<NodeId> leaves;
+    std::string form;
+    for (const auto& [name, argument] : arguments.values) {
+      keyOf(argument, leaves, form);
+      form += ';';
+    }
+    return {id, std::move(form), std::move(leaves)};
+  }
+
+  /// m(x, y, z): every component of the dataset m, a record of their names.
+  [[gnu::noinline]] Value
+      callOfDataset(const SurfaceNode& node, Scope* scope, const GridDeclaration& dataset) {
+    const auto grid = static_cast<std::size_t>(&dataset - parsed_.grids.data());
+    const auto coords = coordinatesOf(node, grid, scope);
+    Value record;
+    record.shape = Value::Shape::Record;
+    record.names = dataset.components;
+    for (std::size_t c = 0; c < dataset.components.size(); ++c) {
+      record.items.push_back(Value::number(
+          program_.arena().lookup(gridIds_[grid], static_cast<std::int32_t>(c), coords)));
+    }
+    return record;
+  }
+
+  /// The value of the function of the language that `node` calls, of `args`.
+  [[gnu::noinline]] Value callOfLanguage(const SurfaceNode& node, const std::vector<Value>& args) {
+    const auto arguments = [&](std::size_t wanted) {
+      if (args.size() != wanted) {
+        fail(node,
+             "`" + node.text + "` takes " + std::to_string(wanted) + " argument" +
+                 (wanted == 1 ? "" : "s") + ", got " + std::to_string(args.size()));
+      }
+    };
+    const std::string what = "`" + node.text + "`";
+
+    // `lnot` has no operation of its own: it is eq(x, 0), true where x is false, as the
+    // specification has it -- also for values other than 0 and 1, and for a NaN, which is true
+    // and so not false.
+    if (node.text == "lnot") {
+      arguments(1);
+      return pointwise(node, what, Fn::Eq, {args[0], Value::number(program_.arena().konst(0.0))});
+    }
+
+    // a > b is b < a. Rewritten here rather than given its own Fn, so every
+    // consumer of the IR keeps one comparison shape to handle.
+    if (const auto swapped = SwappedComparisons.find(node.text);
+        swapped != SwappedComparisons.end()) {
+      arguments(2);
+      return pointwise(node, what, swapped->second, {args[1], args[0]});
+    }
+
+    // a conversion to another type: f64(x), f32(x), real(x)
+    const auto conversion = Conversions.find(node.text);
+    if (conversion != Conversions.end()) {
+      arguments(1);
+      return leafwise(node, what, args, [&](const std::vector<NodeId>& n) {
+        return program_.arena().cast(conversion->second, n[0]);
+      });
+    }
+
+    // the percentile p, or the median, of numbers or of the elements of one array
+    if (node.text == "percentile" || node.text == "median") {
+      return percentileValue(node, what, args);
+    }
+
+    if (const auto intrinsicArity = Intrinsics.find(node.text);
+        intrinsicArity != Intrinsics.end()) {
+      arguments(intrinsicArity->second);
+      return intrinsic(node, args);
+    }
+
+    const auto builtin = Builtins.find(node.text);
+    if (builtin == Builtins.end()) {
+      fail(node, "unknown function `" + node.text + "`");
+    }
+    const Fn fn = builtin->second;
+
+    // min and max are variadic in every language a model author is likely to
+    // come from, so fold rather than reject; the IR op stays binary. Of one array, they are
+    // its least and its largest element.
+    if (fn == Fn::Min || fn == Fn::Max) {
+      if (args.size() == 1) {
+        return folded(node, what, args[0], fn);
+      }
+      if (args.size() > 2) {
+        Value acc = args[0];
+        for (std::size_t i = 1; i < args.size(); ++i) {
+          acc = pointwise(node, what, fn, {acc, args[i]});
+        }
+        return acc;
+      }
+    }
+    arguments(static_cast<std::size_t>(arity(fn)));
+    return pointwise(node, what, fn, args);
   }
 
   /// The grid of the name `name`, or null.
@@ -3516,6 +3624,12 @@ class Lowering {
   /// and the value of the block, by the node of the block (definitionsRead())
   std::unordered_map<SurfaceId, Block> blocks_;
   Reads blockReads_;
+  /// the levels of the evaluation at present (Level)
+  int depth_{0};
+  /// whether a node is a truth value, and the value a node has where the program fixes it, of the
+  /// nodes asked for so far and those below them
+  std::unordered_map<NodeId, bool> truthValues_;
+  std::unordered_map<NodeId, std::optional<double>> fixedValues_;
 
   public:
   /// The node of the definition `name` without parameters, where another reads it.

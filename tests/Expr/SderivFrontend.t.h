@@ -1361,6 +1361,48 @@ out def b = y
     mustReject(nested(100000), "nested");
     mustReject("in x\nout def u = " + std::string(100000, '-') + "x\n", "nested");
   }
+
+  TEST_CASE("calls nested too deep are an error, not a crash") {
+    // functions, each of which calls the one before, whose value is evaluated in its own
+    const auto chain = [](int length) {
+      std::string source = "in x\ndef call0(p) = p + 1\n";
+      for (int i = 1; i < length; ++i) {
+        source +=
+            "def call" + std::to_string(i) + "(p) = call" + std::to_string(i - 1) + "(p) + 1\n";
+      }
+      return source + "out u = call" + std::to_string(length - 1) + "(x)\n";
+    };
+    reader::datafield::GridStore store;
+    CHECK(interpretValues(compileSderivModule(chain(1000)), store, {3.0}, 1) ==
+          std::vector<double>{1003.0});
+    mustReject(chain(5000), "nested deeper than 4096 levels, those of the definitions it calls");
+  }
+
+  TEST_CASE("the values a module fixes are found once each, and without recursion") {
+    reader::datafield::GridStore store;
+    // each reads the one before twice: found again at every read, they would take 2^60 steps
+    std::string doubled = "in x\ndef a0 = 1\n";
+    std::string chosen = "in x\ndef t0 = x > 0\n";
+    for (int i = 1; i <= 60; ++i) {
+      const std::string last = std::to_string(i - 1);
+      const std::string next = std::to_string(i);
+      doubled += "def a" + next + " = a" + last + " + a" + last + "\n";
+      chosen += "def t" + next + " = if x > " + next + " then t" + last + " else (if x < " + next +
+                " then t" + last + " else 0)\n";
+    }
+    const auto state = compileSderivModule(doubled + "state s = a60\nnext s = s + x\nout u = s\n");
+    REQUIRE(state.state().size() == 1);
+    CHECK(state.state().front().initial == std::ldexp(1.0, 60));
+    CHECK(
+        interpretValues(compileSderivModule(chosen + "out u = t60 and x > 0\n"), store, {3.5}, 1) ==
+        std::vector<double>{1.0});
+    // an index that is a sum of 65536 numbers, a chain of operations as long
+    CHECK(interpretValues(
+              compileSderivModule("in x\nout u = [x, 2 * x][sum(range(65536)) - 2147450879]\n"),
+              store,
+              {3.0},
+              1) == std::vector<double>{6.0});
+  }
 }
 
 } // namespace seissol::unit_test
