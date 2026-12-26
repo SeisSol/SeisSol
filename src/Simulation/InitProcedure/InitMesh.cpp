@@ -28,8 +28,6 @@
 #include "WavePropagation/Setup/Timesteps.h"
 #include "WavePropagation/Setup/Variants.h"
 
-#include <Eigen/Core>
-#include <Eigen/Dense>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -73,17 +71,12 @@ TT _checkH5Err(TT&& status, const char* file, int line) {
 #define _eh(status) _checkH5Err(status, __FILE__, __LINE__)
 
 void postMeshread(seissol::geometry::MeshReader& meshReader,
-                  const Eigen::Vector3d& displacement,
-                  const Eigen::Matrix3d& scalingMatrix,
                   const seissol::SeisSol& seissolInstance) {
   logInfo() << "The mesh has been read. Starting post processing.";
 
   if (meshReader.getElements().empty()) {
     logWarning(true) << "There are no local mesh elements on this rank. Is your mesh big enough?";
   }
-
-  meshReader.displaceMesh(displacement);
-  meshReader.scaleMesh(scalingMatrix);
 
   // a reader that does not cluster the cells while it reads them leaves their time steps to here
   if (!meshReader.inlineTimestepCompute()) {
@@ -199,8 +192,11 @@ std::unique_ptr<seissol::geometry::PUMLReader>
     logInfo() << "Using vertex identification for topology.";
   }
 
-  return std::make_unique<seissol::geometry::PUMLReader>(
-      seissolParams.mesh.meshFileName, faceMap, boundaryFormat, topologyFormat);
+  return std::make_unique<seissol::geometry::PUMLReader>(seissolParams.mesh.meshFileName,
+                                                         faceMap,
+                                                         boundaryFormat,
+                                                         topologyFormat,
+                                                         seissolParams.mesh.transform);
 }
 
 /// The boundary tag of the cube generator for a periodic axis, on both of its ends.
@@ -210,10 +206,12 @@ constexpr unsigned int PeriodicCubeTag = 6;
  * The reader of the box of the cube generator of the run (see geometry::readBoxMesh()), with the
  * face map `faceMap`, which has to outlive it: centered at (cubetx, cubety, cubetz) with the extent
  * (cubesx, cubesy, cubesz), of cubex x cubey x cubez cubes, with the boundary tags cubeminx to
- * cubemaxz at the ends of its axes, where 6 at both ends of an axis makes it periodic.
+ * cubemaxz at the ends of its axes, where 6 at both ends of an axis makes it periodic; all of that
+ * before `transform`.
  */
 std::unique_ptr<seissol::geometry::PUMLReader>
     generateCube(const seissol::initializer::parameters::CubeGeneratorParameters& cube,
+                 const seissol::initializer::parameters::MeshTransform& transform,
                  const seissol::FaceMap& faceMap) {
   const std::array<std::array<unsigned int, 2>, Cell::Dim> tags{{{cube.cubeMinX, cube.cubeMaxX},
                                                                  {cube.cubeMinY, cube.cubeMaxY},
@@ -237,7 +235,7 @@ std::unique_ptr<seissol::geometry::PUMLReader>
   }
   logInfo() << "Generating a box of" << spec.cubes[0] << "x" << spec.cubes[1] << "x"
             << spec.cubes[2] << "cubes (the cube generator).";
-  return seissol::geometry::readBoxMesh(spec, faceMap);
+  return seissol::geometry::readBoxMesh(spec, faceMap, transform);
 }
 #endif // defined(USE_HDF)
 
@@ -379,7 +377,7 @@ void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& sei
   // cells decide how it gets partitioned
   auto meshReader =
       seissolParams.mesh.meshFormat == seissol::initializer::parameters::MeshFormat::CubeGenerator
-          ? generateCube(seissolParams.cubeGenerator, faceMap)
+          ? generateCube(seissolParams.cubeGenerator, seissolParams.mesh.transform, faceMap)
           : readPumlFile(seissolParams, faceMap);
   seissol::initializer::clusterAndPartition(
       *meshReader, clustering, *weightModel, seissolParams.mesh.partitioningLib, nodeWeight);
@@ -438,8 +436,7 @@ void initMesh(seissol::SeisSol& seissolInstance) {
   }
 
   auto& meshReader = seissolInstance.meshReader();
-  postMeshread(
-      meshReader, seissolParams.mesh.displacement, seissolParams.mesh.scaling, seissolInstance);
+  postMeshread(meshReader, seissolInstance);
 
   auto& summary = seissolInstance.runSummary();
   summary.setRankValue("initMesh", watch.pause());

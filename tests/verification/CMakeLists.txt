@@ -179,6 +179,10 @@ seissol_add_minimesh(NAME box6-mixed PRESET box6
 seissol_add_minimesh(NAME box6-fsg PRESET box6 ARGS --bc zmax=free-surface-gravity)
 seissol_add_minimesh(NAME box6-fsg2 PRESET box6
                      ARGS --bc zmax=free-surface-gravity,xmin=free-surface-gravity)
+# box48 less (0.5, -0.25, 1) and 1024 times smaller, for the displacement and the scaling of a mesh
+seissol_add_minimesh(NAME box48-small PRESET box48
+                     ARGS --size 0.09765625,0.09765625,0.09765625
+                          --origin=-0.548828125,0.201171875,-1.048828125)
 # the cases give the Dirichlet faces their ghost state in an easi file
 seissol_add_minimesh(NAME box48-dirichlet PRESET box48 ARGS --bc xmin=dirichlet)
 seissol_add_minimesh(NAME mat48-dirichlet PRESET mat48 ARGS --bc all=dirichlet)
@@ -227,10 +231,10 @@ set_tests_properties(verification.ring.self-test PROPERTIES
 
 # every receiver strictly inside a cell of every mesh, but of fault2d-surface, whose cases take
 # receivers of their own (below), as it is the half y > 0 of fault2d-periodic, and those of the
-# layers and the rings do, and of box48-lts, whose case puts them at points of its outputs; see
-# minimesh.py locate
+# layers and the rings do; of box48-small, which is box48 only once SeisSol has scaled it; and of
+# box48-lts, whose case puts them at points of its outputs; see minimesh.py locate
 get_property(meshes GLOBAL PROPERTY SEISSOL_MINIMESHES)
-list(REMOVE_ITEM meshes fault2d-surface box48-lts layer192 layer192-sphere ring432 ring432-fault)
+list(REMOVE_ITEM meshes fault2d-surface box48-small box48-lts layer192 layer192-sphere ring432 ring432-fault)
 set(mesh_files "")
 set(mesh_fixtures "")
 foreach (mesh ${meshes})

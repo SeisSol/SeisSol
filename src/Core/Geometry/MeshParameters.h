@@ -20,6 +20,23 @@ enum class BoundaryFormat : int { Auto, I32, I64, I32x4 };
 
 enum class TopologyFormat : int { Auto, Geometric, IdentifyFace, IdentifyVertex };
 
+/// Where the positions in a mesh go before anything looks at them: they are displaced first, and
+/// multiplied by the matrix `scaling` then.
+struct MeshTransform {
+  Eigen::Vector3d displacement{Eigen::Vector3d::Zero()};
+  Eigen::Matrix3d scaling{Eigen::Matrix3d::Identity()};
+
+  /// whether every position stays where it is
+  [[nodiscard]] bool isIdentity() const {
+    return displacement == Eigen::Vector3d::Zero() && scaling == Eigen::Matrix3d::Identity();
+  }
+
+  /// where the position `xyz` goes
+  [[nodiscard]] Eigen::Vector3d operator()(const Eigen::Vector3d& xyz) const {
+    return scaling * (xyz + displacement);
+  }
+};
+
 struct MeshParameters {
   bool showEdgeCutStatistics{false};
   BoundaryFormat pumlBoundaryFormat{BoundaryFormat::Auto};
@@ -28,8 +45,7 @@ struct MeshParameters {
   std::string meshFileName;
   std::string partitioningLib{"Default"};
   std::optional<std::string> faceMapFile;
-  Eigen::Vector3d displacement{Eigen::Vector3d::Zero()};
-  Eigen::Matrix3d scaling{Eigen::Matrix3d::Identity()};
+  MeshTransform transform;
 };
 
 } // namespace seissol::initializer::parameters

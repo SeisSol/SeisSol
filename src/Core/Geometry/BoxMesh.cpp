@@ -62,7 +62,9 @@ std::size_t boxCellCount(const BoxMeshSpec& spec) {
   return AxisOrders.size() * spec.cubes[0] * spec.cubes[1] * spec.cubes[2];
 }
 
-std::unique_ptr<PUMLReader> readBoxMesh(const BoxMeshSpec& spec, const FaceMap& faceMap) {
+std::unique_ptr<PUMLReader> readBoxMesh(const BoxMeshSpec& spec,
+                                        const FaceMap& faceMap,
+                                        const initializer::parameters::MeshTransform& transform) {
   for (std::size_t d = 0; d < Cell::Dim; ++d) {
     if (spec.cubes[d] == 0 || (spec.periodic[d] && spec.cubes[d] < 2)) {
       logError() << "A box needs one cube along each axis at least, and two along a periodic one;"
@@ -189,7 +191,7 @@ std::unique_ptr<PUMLReader> readBoxMesh(const BoxMeshSpec& spec, const FaceMap& 
 
   logInfo() << "Box of" << cubes[0] << "x" << cubes[1] << "x" << cubes[2]
             << "cubes:" << boxCellCount(spec) << "cells.";
-  return std::make_unique<PUMLReader>(std::move(mesh), arrays, faceMap, topologyHandle);
+  return std::make_unique<PUMLReader>(std::move(mesh), arrays, faceMap, topologyHandle, transform);
 }
 
 } // namespace seissol::geometry
