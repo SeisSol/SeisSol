@@ -64,6 +64,7 @@ enum class TokenKind : std::uint8_t {
   Not,
   Meta,
   Next,
+  Reserved,
   Eof
 };
 
@@ -74,6 +75,18 @@ struct Token {
   /// a name in backquotes, which is never a keyword
   bool escaped{false};
 };
+
+// The words that are no names, unless they are escaped: those of the core format as well
+// (Core.cpp). `fold` and `fixed` have no meaning yet; loops and parameters fixed as a module is
+// read will take them, without a word that scripts may have by then.
+const std::unordered_map<std::string, TokenKind> Keywords = {
+    {"inf", TokenKind::Num},     {"nan", TokenKind::Num},       {"in", TokenKind::In},
+    {"def", TokenKind::Def},     {"out", TokenKind::Out},       {"dataset", TokenKind::Dataset},
+    {"state", TokenKind::State}, {"check", TokenKind::Check},   {"type", TokenKind::Type},
+    {"for", TokenKind::For},     {"import", TokenKind::Import}, {"if", TokenKind::If},
+    {"then", TokenKind::Then},   {"else", TokenKind::Else},     {"and", TokenKind::And},
+    {"or", TokenKind::Or},       {"not", TokenKind::Not},       {"meta", TokenKind::Meta},
+    {"next", TokenKind::Next},   {"fold", TokenKind::Reserved}, {"fixed", TokenKind::Reserved}};
 
 const char* describe(TokenKind kind) {
   switch (kind) {
@@ -252,44 +265,8 @@ std::vector<Token> tokenize(const std::string& source) {
         ++i;
       }
       std::string value = source.substr(start, i - start);
-      TokenKind kind = TokenKind::Name;
-      if (value == "inf" || value == "nan") {
-        kind = TokenKind::Num;
-      } else if (value == "in") {
-        kind = TokenKind::In;
-      } else if (value == "def") {
-        kind = TokenKind::Def;
-      } else if (value == "out") {
-        kind = TokenKind::Out;
-      } else if (value == "dataset") {
-        kind = TokenKind::Dataset;
-      } else if (value == "state") {
-        kind = TokenKind::State;
-      } else if (value == "check") {
-        kind = TokenKind::Check;
-      } else if (value == "type") {
-        kind = TokenKind::Type;
-      } else if (value == "for") {
-        kind = TokenKind::For;
-      } else if (value == "import") {
-        kind = TokenKind::Import;
-      } else if (value == "if") {
-        kind = TokenKind::If;
-      } else if (value == "then") {
-        kind = TokenKind::Then;
-      } else if (value == "else") {
-        kind = TokenKind::Else;
-      } else if (value == "and") {
-        kind = TokenKind::And;
-      } else if (value == "or") {
-        kind = TokenKind::Or;
-      } else if (value == "not") {
-        kind = TokenKind::Not;
-      } else if (value == "meta") {
-        kind = TokenKind::Meta;
-      } else if (value == "next") {
-        kind = TokenKind::Next;
-      }
+      const auto keyword = Keywords.find(value);
+      const TokenKind kind = keyword == Keywords.end() ? TokenKind::Name : keyword->second;
       tokens.push_back({kind, std::move(value), static_cast<int>(start)});
       continue;
     }
@@ -757,19 +734,21 @@ class Parser {
     if (token.kind != kind || (value != nullptr && token.value != value)) {
       const std::string expected =
           value != nullptr ? std::string("'") + value + "'" : std::string(describe(kind));
-      const bool word = token.kind != TokenKind::Num && token.kind != TokenKind::Str &&
-                        token.kind != TokenKind::Pow && token.kind != TokenKind::Op &&
-                        token.kind != TokenKind::Name && token.kind != TokenKind::Eof;
       throw SderivError("parse",
                         "expected " + expected + ", got '" + token.value + "'" +
-                            (kind == TokenKind::Name && word
-                                 ? "; `" + token.value +
-                                       "` is a reserved word, which an escaped name, `" +
-                                       token.value + "`, avoids"
-                                 : std::string()),
+                            (kind == TokenKind::Name ? reservedNote(token) : std::string()),
                         token.position);
     }
     return next();
+  }
+
+  /// What a message adds about `token` where a name may be meant, and it is a word that is none.
+  static std::string reservedNote(const Token& token) {
+    if (token.escaped || token.kind == TokenKind::Str || Keywords.count(token.value) == 0) {
+      return "";
+    }
+    return "; `" + token.value + "` is a reserved word, which an escaped name, `" + token.value +
+           "`, avoids";
   }
 
   /// `meta key = "text", 12`: a line of provenance, its values strings or whole numbers.
@@ -1553,7 +1532,8 @@ private:
       eat(TokenKind::Op, "]");
       return arena_.add(std::move(node));
     }
-    throw SderivError("parse", "unexpected '" + token.value + "'", token.position);
+    throw SderivError(
+        "parse", "unexpected '" + token.value + "'" + reservedNote(token), token.position);
   }
 
   /// The name a declaration of the module declares, qualified where the module is imported.

@@ -105,14 +105,15 @@ def test_outputs_named_by_the_model():
 def test_names_and_constants():
     # names the core format reserves, in backquotes; a parameter with a default is a constant
     @sd.model
-    def named(type, next, scale=3.0):
-        return {"out": scale * type + next, "g": 1.0}
+    def named(type, next, fold, scale=3.0):
+        return {"out": scale * type + next, "g": 1.0, "let": fold}
 
     text = named.core()
-    assert lines_of(text, "in ") == ["in `type`, `next`"]
+    assert lines_of(text, "in ") == ["in `type`, `next`, `fold`"]
     assert "def t0 = 3.0 * `type`" in text
     assert "out `out` = t1" in text
     assert "out g = 1.0" in text
+    assert "out let = `fold`" in text
 
 
 def test_states_carry_over_calls():

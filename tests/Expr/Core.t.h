@@ -264,11 +264,42 @@ out def w = exp(-x) / two
     CHECK(text.find("def t0 = max(max, `in`)\n") != std::string::npos);
     CHECK(text.find("out `out` = `next`\n") != std::string::npos);
     CHECK(printCore(loadCore(text, "")) == text);
-    // the reserved words of the full language are escaped as well
-    Program full;
-    full.addInput("for", reader::scripting::DataType::F64);
-    full.addOutput("u", reader::scripting::DataType::F64, full.arena().field("for"));
-    CHECK(printCore(full).find("in `for`") != std::string::npos);
+  }
+
+  TEST_CASE("names: the reserved words are those of the full language, in both") {
+    for (const std::string word : {"meta",   "in",  "dataset", "def",  "state", "next", "out",
+                                   "check",  "inf", "nan",     "type", "for",   "fold", "fixed",
+                                   "import", "if",  "then",    "else", "and",   "or",   "not"}) {
+      CAPTURE(word);
+      // escaped as it is printed, and read back, by the full language too
+      Program program;
+      program.addInput(word, reader::scripting::DataType::F64);
+      program.addOutput("u", reader::scripting::DataType::F64, program.arena().field(word));
+      const std::string text = printCore(program);
+      CHECK(text.find("in `" + word + "`") != std::string::npos);
+      CHECK(printCore(loadCore(text, "")) == text);
+      const std::string body = text.substr(text.find('\n') + 1);
+      CHECK(compileSderivModule(body).inputs().front().name == word);
+      // and no name otherwise
+      const std::string plain = "in " + word + "\nout u = 1\n";
+      CHECK_THROWS_AS(static_cast<void>(loadCore("#!sderiv 1\n" + plain, "")), CoreError);
+      CHECK_THROWS_AS(static_cast<void>(compileSderivModule(plain)), SderivError);
+    }
+    // `let`, which was reserved once, is a name like any other
+    CHECK(loadCore("#!sderiv 1\nin let\nout u = let\n", "").inputs().front().name == "let");
+    CHECK(compileSderivModule("in let\nout u = let\n").inputs().front().name == "let");
+    // what is reserved without a meaning yet says so
+    const auto errorOf = [](const std::string& source) -> std::string {
+      try {
+        static_cast<void>(compileSderivModule(source));
+      } catch (const SderivError& error) {
+        return error.what();
+      }
+      return "";
+    };
+    CHECK(errorOf("in x\nout u = fold * x\n").find("`fold` is a reserved word") !=
+          std::string::npos);
+    CHECK(errorOf("in fixed\nout u = 1\n").find("`fixed` is a reserved word") != std::string::npos);
   }
 
   TEST_CASE("SHA-256 in pieces, and of a file") {

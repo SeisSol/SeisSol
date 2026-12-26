@@ -53,8 +53,8 @@ constexpr int MaxNesting = 1024;
 /// file is a module of the full language as well; `inf` and `nan` are numbers.
 const std::set<std::string>& reservedWords() {
   static const std::set<std::string> Words = {
-      "meta", "in",   "dataset", "def",    "state", "next", "out",  "check", "inf", "nan",
-      "let",  "type", "for",     "import", "if",    "then", "else", "and",   "or",  "not"};
+      "meta", "in",   "dataset", "def",    "state", "next", "out",  "check", "inf", "nan", "type",
+      "for",  "fold", "fixed",   "import", "if",    "then", "else", "and",   "or",  "not"};
   return Words;
 }
 
