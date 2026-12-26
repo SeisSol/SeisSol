@@ -10,6 +10,7 @@
 #include "Config.h"
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/Constants.h"
+#include "Core/Common/MaterialType.h"
 #include "Core/Common/Real.h"
 #include "Core/Geometry/MeshReader.h"
 #include "Core/Memory/Tree/Layer.h"
@@ -240,8 +241,11 @@ void BaseDRInitializer::readFault(DynamicRupture::Storage& drStorage) {
         };
         // fault can be either initialized by traction or by cartesian stress
         // this method reads either the nucleation stress or the initial stress
-        auto [identifiers, parametrization] =
-            this->stressIdentifiers(readNucleation, model::MaterialOf<Cfg>::Type);
+        // (the porous cells of a run may all lie away from its faults, which then need no pore
+        // pressure)
+        const bool withPressure =
+            model::MaterialOf<Cfg>::Type == model::MaterialType::Poroelastic && layer.size() > 0;
+        auto [identifiers, parametrization] = this->stressIdentifiers(readNucleation, withPressure);
         const bool isFaultParameterizedByTraction = parametrization == Parametrization::Traction;
         if (isFaultParameterizedByTraction) {
           // only read traction in normal, strike and dip direction
@@ -265,12 +269,9 @@ void BaseDRInitializer::readFault(DynamicRupture::Storage& drStorage) {
           parameterToStorageMap.insert({identifiers[4], getRawData(initialStress.yz)});
           parameterToStorageMap.insert({identifiers[5], getRawData(initialStress.xz)});
         }
-        if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Poroelastic) {
-          if (isFaultParameterizedByTraction) {
-            parameterToStorageMap.insert({identifiers[3], getRawData(initialStress.p)});
-          } else {
-            parameterToStorageMap.insert({identifiers[6], getRawData(initialStress.p)});
-          }
+        if (withPressure) {
+          // the last one of either parametrization
+          parameterToStorageMap.insert({identifiers.back(), getRawData(initialStress.p)});
         } else {
           for (std::size_t ltsFace = 0; ltsFace < layer.size(); ++ltsFace) {
             for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>;
@@ -575,7 +576,7 @@ std::string BaseDRInitializer::riseTimeIdentifier(int readNucleation) {
 }
 
 std::pair<std::vector<std::string>, BaseDRInitializer::Parametrization>
-    BaseDRInitializer::stressIdentifiers(int readNucleation, model::MaterialType material) {
+    BaseDRInitializer::stressIdentifiers(int readNucleation, bool withPressure) {
   std::vector<std::string> tractionNames;
   std::vector<std::string> cartesianNames;
   std::vector<std::string> commonNames;
@@ -602,7 +603,7 @@ std::pair<std::vector<std::string>, BaseDRInitializer::Parametrization>
     tractionNames = {tnName, tsName, tdName};
     cartesianNames = {"s_xx", "s_yy", "s_zz", "s_xy", "s_yz", "s_xz"};
   }
-  if (material == model::MaterialType::Poroelastic) {
+  if (withPressure) {
     if (readNucleation > 0) {
       commonNames.emplace_back(insertIndex("nuc", "p"));
     } else {
