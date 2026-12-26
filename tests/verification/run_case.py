@@ -788,13 +788,14 @@ RECEIVER_KINDS = {
 }
 
 
-# the components of the vectors that the on-fault receivers record; the normal traction can be
-# nothing but an error of the method, by symmetry
-FAULT_VECTORS = (
-    ("T_s", "T_d", "P_n"),
-    ("Ts0", "Td0", "Pn0"),
+# the columns that hold the components of one vector or tensor
+COMPONENTS = (
     ("SRs", "SRd"),
     ("Sls", "Sld"),
+    ("T_s", "T_d"),
+    ("Ts0", "Td0"),
+    ("v1", "v2", "v3"),
+    ("s_xx", "s_yy", "s_zz", "s_xy", "s_yz", "s_xz"),
 )
 
 
@@ -809,6 +810,18 @@ def receiver_files(root, prefix, kinds=RECEIVER_KINDS["all"]):
             if ".bak_" not in path.name:
                 found[path.name] = path
     return found
+
+
+def components_of(names, column, vectors=COMPONENTS):
+    """The columns of read_receiver with the components of the vector or tensor
+    that `column` belongs to, of the same simulation; else, `column` alone."""
+    quantity = quantity_of(names[column])
+    simulation = names[column].removeprefix(quantity)
+    for components in vectors:
+        if quantity in components:
+            labels = [f"{component}{simulation}" for component in components]
+            return [index for index, name in enumerate(names) if name in labels]
+    return [column]
 
 
 def compare_receivers(
@@ -835,7 +848,9 @@ def compare_receivers(
     orientation. A difference is relative to the larger of the two values,
     or with `scale` "column", to the largest value of the column in the
     reference file, so that rounding in a value that passes through zero does
-    not count as a difference of order one.
+    not count as a difference of order one. With `scale` "vector", it is
+    relative to the largest value of all components of the vector or tensor,
+    whose rounding even the smallest of them takes.
 
     With `until`, the candidate ends at this time, and has the samples of the
     reference up to then.
@@ -919,32 +934,36 @@ def compare_receivers(
             max((abs(row[column]) for row in rows_left), default=0.0)
             for column in range(len(names))
         ]
+        if scale == "vector":
+            largest = [
+                max(largest[other] for other in components_of(names, column))
+                for column in range(len(names))
+            ]
         for row_left, row_right in zip(rows_left, rows_right):
             for column, (a, b) in enumerate(zip(row_left, row_right)):
                 label = names[column] if column < len(names) else str(column)
                 if column < len(signs):
                     b *= signs[column]
-                if scale == "column" and column < len(largest):
+                if scale != "value" and column < len(largest):
                     denominator = max(largest[column], floor)
                 else:
                     denominator = max(abs(a), abs(b), floor)
                 relative = abs(a - b) / denominator
                 worst[label] = max(worst.get(label, 0.0), relative)
 
+    # (the normal traction can be nothing but an error of the method, by symmetry)
+    vectors = (("T_s", "T_d", "P_n"), *COMPONENTS)
     for names, expected, observed in firsts:
         for column, label in enumerate(names):
-            quantity = quantity_of(label)
-            simulation = label.removeprefix(quantity)
-            vector = next((v for v in FAULT_VECTORS if quantity in v), (quantity,))
-            components = [f"{component}{simulation}" for component in vector]
             largest = max(
                 abs(row[other])
                 for _, row, _ in firsts
-                for other, name in enumerate(names)
-                if name in components
+                for other in components_of(names, column, vectors)
             )
-            relative = abs(expected[column] - observed[column]) / max(largest, floor)
-            worst[f"first {label}"] = max(worst.get(f"first {label}", 0.0), relative)
+            difference = abs(expected[column] - observed[column])
+            worst[f"first {label}"] = max(
+                worst.get(f"first {label}", 0.0), difference / max(largest, floor)
+            )
 
     if identical:
         print("receiver output is byte for byte identical")
@@ -4971,10 +4990,11 @@ def main(argv=None):
     )
     compare.add_argument(
         "--scale",
-        choices=("value", "column"),
+        choices=("value", "column", "vector"),
         default="value",
-        help="relate a difference to the larger of the two values, or to the "
-        "largest value of the column in the reference",
+        help="relate a difference to the larger of the two values, to the "
+        "largest value of the column in the reference, or to that of all "
+        "components of the vector the column belongs to",
     )
     compare.add_argument(
         "--until",
