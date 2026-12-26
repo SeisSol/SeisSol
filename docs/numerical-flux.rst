@@ -174,28 +174,7 @@ fault that are oblique to it, the damping of the tangential traction jumps is th
 of this spurious part. It depends on the polynomial order and the mesh, and shows, for instance,
 in a seismic moment that changes with them more than the resolution would explain.
 
-``numfluxnearfault = 'godunov-shearcentered'`` reduces the drift. On TPV5 with smooth
-patches, the seismic moment after 8 s deviated from that of a reference with the normal stress
-ten times larger and the friction coefficients ten times smaller (the same strength, ten times
-less sensitive to the normal stress) by:
-
-.. list-table::
-   :header-rows: 1
-   :widths: 20 40 40
-
-   * - Order
-     - ``'godunov'``
-     - ``'godunov-shearcentered'``
-   * - 4
-     - +13.7 %
-     - +0.2 %
-   * - 5
-     - +11.1 %
-     - +0.9 %
-   * - 6
-     - +7.4 %
-     - +1.4 %
-
-The higher the order, the less it helps. It does not remove the cause either: the drift
-returns where the normal stress matters more (twice the sensitivity of the benchmark already
-lets it grow again). A mesh whose first layer of cells is symmetric about the fault removes it.
+``numfluxnearfault = 'godunov-shearcentered'`` reduces the drift. The higher the order, the less
+it helps. It does not remove the cause either: the drift returns where the normal stress matters
+more (on TPV5, it grows again with twice the friction coefficients and half the normal stress). A
+mesh whose first layer of cells is symmetric about the fault removes it.
