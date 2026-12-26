@@ -288,7 +288,7 @@ out def w = exp(-x) / two
     // `let`, which was reserved once, is a name like any other
     CHECK(loadCore("#!sderiv 1\nin let\nout u = let\n", "").inputs().front().name == "let");
     CHECK(compileSderivModule("in let\nout u = let\n").inputs().front().name == "let");
-    // what is reserved without a meaning yet says so
+    // where a name is meant, the error says that the word is none
     const auto errorOf = [](const std::string& source) -> std::string {
       try {
         static_cast<void>(compileSderivModule(source));

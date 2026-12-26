@@ -198,6 +198,35 @@ constexpr int arity(Fn f) {
   }
 }
 
+/// Whether `f` is an elementary function, whose last bits depend on the math library that computes
+/// it. The others are exact or correctly rounded (IEEE 754): the same bits everywhere, in one type.
+constexpr bool isElementary(Fn f) {
+  switch (f) {
+  case Fn::Exp:
+  case Fn::Log:
+  case Fn::Log2:
+  case Fn::Log10:
+  case Fn::Sin:
+  case Fn::Cos:
+  case Fn::Tan:
+  case Fn::Asin:
+  case Fn::Acos:
+  case Fn::Atan:
+  case Fn::Atan2:
+  case Fn::Sinh:
+  case Fn::Cosh:
+  case Fn::Tanh:
+  case Fn::Asinh:
+  case Fn::Acosh:
+  case Fn::Atanh:
+  case Fn::Erf:
+  case Fn::Pow:
+    return true;
+  default:
+    return false;
+  }
+}
+
 struct Node {
   Kind kind{};
   // The type of the value (see ValueType): the target of a Cast. A frontend leaves it Real

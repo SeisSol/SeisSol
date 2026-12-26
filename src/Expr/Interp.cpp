@@ -463,35 +463,10 @@ void TileInterpreter<T>::runStage(const StageCode& stage,
   const auto perturb = [&](const Instruction& inst, auto* dst) {
     using U = std::remove_pointer_t<decltype(dst)>;
     int ulps = 0;
-    switch (inst.fn) {
-    case Fn::Exp:
-    case Fn::Log:
-    case Fn::Log2:
-    case Fn::Log10:
-    case Fn::Sin:
-    case Fn::Cos:
-    case Fn::Tan:
-    case Fn::Asin:
-    case Fn::Acos:
-    case Fn::Atan:
-    case Fn::Atan2:
-    case Fn::Sinh:
-    case Fn::Cosh:
-    case Fn::Tanh:
-    case Fn::Asinh:
-    case Fn::Acosh:
-    case Fn::Atanh:
-    case Fn::Erf:
-    case Fn::Pow:
+    if (isElementary(inst.fn)) {
       ulps = perturbation_.boundedUlps;
-      break;
-    case Fn::Div:
-    case Fn::Rcp:
-    case Fn::Sqrt:
+    } else if (inst.fn == Fn::Div || inst.fn == Fn::Rcp || inst.fn == Fn::Sqrt) {
       ulps = std::is_same_v<U, float> ? perturbation_.quotientUlps : 0;
-      break;
-    default:
-      break;
     }
     if (ulps == 0) {
       return;

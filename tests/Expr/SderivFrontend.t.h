@@ -192,6 +192,9 @@ TEST_SUITE("SderivFrontend") {
     CHECK(printed.find("meta line = \"peak\", \"model.sderiv\", 6, 5\n") != std::string::npos);
     CHECK(printed.find("meta line = \"b\", \"model.sderiv\", 8, 5\n") != std::string::npos);
     CHECK(printed.find("\"model.sderiv\", 7, 7\n") != std::string::npos);
+    // one that no other expression reads is an output only, with one position
+    const std::string of = "\"model.sderiv\", 8, 5\n";
+    CHECK(printed.find(of) == printed.rfind(of));
     const auto b = std::find_if(program.outputs().begin(),
                                 program.outputs().end(),
                                 [](const auto& output) { return output.name == "b"; });
@@ -680,6 +683,224 @@ TEST_SUITE("SderivFrontend") {
       }
     }
     CHECK(sqrtCount == 1);
+  }
+
+  // --------------------------------- fixed values, loops and arguments ---
+
+  TEST_CASE("the program fixes numbers, lengths and what the exact and IEEE operations make") {
+    // the length of an array made of the value
+    const auto fixed = [](const std::string& value) {
+      const std::string source = "def f(n : fixed) = len(range(n))\nout u = f(" + value + ")\n";
+      CAPTURE(source);
+      const auto program = compileSderivModule(source);
+      const Node& node = program.arena()[program.roots()[0]];
+      REQUIRE(node.kind == Kind::Const);
+      return node.value;
+    };
+    CHECK(fixed("3") == 3.0);
+    CHECK(fixed("2 * 3 - 4 / 2 + 1") == 5.0);
+    CHECK(fixed("len([1, 2]) + 1") == 3.0);
+    CHECK(fixed("sqrt(9) + abs(-2) + rcp(0.5)") == 7.0);
+    CHECK(fixed("floor(3.7) + ceil(0.2) + round(1.5) + sign(8)") == 7.0);
+    CHECK(fixed("min(3, 4, 2) + max(1, 2) + mod(-1, 3)") == 6.0);
+    CHECK(fixed("1 + (2 < 3) + (2 >= 3) + (not 0) + (1 != 2)") == 4.0);
+    CHECK(fixed("if 2 > 1 and not 0 or 0 then 5 else 6") == 5.0);
+    CHECK(fixed("select(0, 3, 4) + land(1, 2) + lor(0, 0) + eq(1, 1)") == 6.0);
+    CHECK(fixed("median(1, 9, 3) + percentile(100, [2, 1])") == 5.0);
+    CHECK(fixed("fold s = 0 for k in range(4) next s + k") == 6.0);
+    // a definition, a field, an element and the parameter of a function that says nothing
+    CHECK(fixed("def p = {n = [4, 5]} in p.n[1]") == 5.0);
+    CHECK(fixed("def twice(v) = 2 * v in twice(2)") == 4.0);
+
+    // not a value of the point, nor one whose last bits depend on the math library
+    const auto refused = [](const std::string& value, const std::string& why) {
+      mustReject("in x\nstate s = 0\nnext s = x\ndef f(n : fixed) = 1\nout u = f(" + value + ")\n",
+                 "the argument n of f is a value the program fixes, not " + why);
+    };
+    refused("x", "one of the point");
+    refused("[1, 2 * x]", "one of the point");
+    refused("s", "one of the point");
+    refused("round(exp(1))", "one of `exp`, whose last bits depend on the math library");
+    refused("2 ** 3", "one of `pow`, whose last bits depend on the math library");
+    refused("exp(1) * x", "one of the point");
+    refused("f64(2)", "a converted one");
+    mustReject("out u = len(range(round(exp(1))))\n",
+               "the argument of `range` is a whole number the program fixes, not one of `exp`");
+    mustReject(
+        "state s = exp(1)\nnext s = s\nout u = s\n",
+        "the initial value of the state `s` is a number the program fixes, not one of `exp`");
+  }
+
+  TEST_CASE("a parameter, a value and a definition may be fixed, of any form or of a type") {
+    CHECK(compileSderivModule("in x\n"
+                              "def f(c : fixed number[2], p : fixed {a}, n : fixed) : number = \n"
+                              "  c[1] * x + p.a + n\n"
+                              "def n : fixed = 3\n"
+                              "out u = f([1, 2], {b = 0, a = 4}, (n + 1 : fixed))\n")
+              .fingerprint() ==
+          compileSderivModule("in x\nout u = 2 * x + 4 + (3 + 1)\n").fingerprint());
+    mustReject("in x\ndef f(c : fixed number[2]) = 1\nout u = f([1, x])\n",
+               "the argument c of f is a value the program fixes, not one of the point");
+    mustReject("in x\ndef f(c : fixed number[2]) = 1\nout u = f(1)\n",
+               "the argument c of f is no `fixed number[2]`: it is a number");
+    mustReject("in x\ndef n : fixed = 2 * x\nout u = n\n",
+               "the value of n is a value the program fixes, not one of the point");
+    mustReject("in x\nout u = (x : fixed)\n",
+               "the value is a value the program fixes, not one of the point");
+    mustReject("in x : fixed\nout u = x\n",
+               "the input `x` is a value of the point, and none that is fixed");
+    mustReject("type t = {a : fixed}\nout u = 1\n",
+               "`fixed` says what a parameter or a value is as a whole");
+    mustReject("def f(a, b, a) = a\nout u = 1\n", "the definition `f` has the parameter `a` twice");
+  }
+
+  TEST_CASE("a length in a type is a number the program fixes") {
+    const std::string sum = "def f(w : number[n][2], n : fixed) = w[n - 1][0]\n";
+    CHECK(
+        compileSderivModule("in x\n" + sum + "out u = f([[1, 2], [x, 3]], 2)\n").outputs().size() ==
+        1);
+    mustReject("in x\n" + sum + "out u = f([[1, 2], [x, 3]], 3)\n",
+               "the argument w of f is no `number[n = 3][2]`: it is an array of 2");
+    mustReject("in x\n" + sum + "out u = f([[1, 2], [x]], 2)\n",
+               "the argument w of f, element 1, is no `number[2]`: it is an array of 1");
+    // of a type of the module, that of its definitions
+    const std::string pair = "in x\ndef n = 1 + 1\ntype pair = number[n]\ndef f(w : pair) = w[1]\n";
+    CHECK(compileSderivModule(pair + "out u = f([1, x])\n").fingerprint() ==
+          compileSderivModule("in x\nout u = x\n").fingerprint());
+    mustReject(pair + "out u = f([1, x, 2])\n", "the argument w of f is no `pair`");
+    mustReject("in x\ntype t = number[m]\nout u = x\n", "`m` is not declared");
+    mustReject("in x\nout u = ([1, 2] : number[x])[0]\n",
+               "the length of an array is a whole number the program fixes, not one of the point");
+    mustReject("in x\ndef a : number[len(a)] = [x]\nout u = a[0]\n",
+               "`a` is defined in terms of itself");
+    mustReject("out u = ([1, 2] : number[1.5])[0]\n",
+               "the length of an array is a whole number from 1, not 1.5");
+    mustReject("out u = ([1, 2] : number[0])[0]\n",
+               "the length of an array is a whole number from 1, not 0");
+  }
+
+  TEST_CASE("an if whose condition the program fixes is its branch, and the other no part of it") {
+    const auto same = [](const std::string& source, const std::string& expected) {
+      CAPTURE(source);
+      CHECK(compileSderivModule(source).fingerprint() ==
+            compileSderivModule(expected).fingerprint());
+    };
+    const std::string shifted = "in x\nout {a = x, b = 1, c = 2}\n";
+    same("in x\ndef shift(w, x) = [if k == 0 then x else w[k - 1] for k in range(len(w))]\n"
+         "def w = shift([1, 2, 3], x)\nout {a = w[0], b = w[1], c = w[2]}\n",
+         shifted);
+    // a definition only that branch reads, too, and one of the module
+    same("in x\ndef shift(w, x) =\n"
+         "  [def before = w[k - 1] in if k == 0 then x else before for k in range(len(w))]\n"
+         "def w = shift([1, 2, 3], x)\nout {a = w[0], b = w[1], c = w[2]}\n",
+         shifted);
+    same("in x\ndef wrong = [1, 2][5]\nout u = if 1 > 2 then wrong else x\n", "in x\nout u = x\n");
+    // the second operand of `and` and `or`, where the first decides
+    same("in x\ndef w = [x, 2]\nout u = sum([k > 0 and w[k - 1] for k in range(3)])\n",
+         "in x\nout u = 0 + lor(x, 0) + lor(2, 0)\n");
+    same("in x\ndef w = [x, 2]\nout u = sum([k == 0 or w[k - 1] for k in range(3)])\n",
+         "in x\nout u = 1 + lor(x, 0) + lor(2, 0)\n");
+    // a NaN is true, as in a select; and conditions in an array choose element by element
+    same("in x\nout u = if nan then x else [1, 2][5]\n", "in x\nout u = x\n");
+    same("in x\nout {u = (if [1, 0, x] then x else 2)[0], v = (if [1, 0, x] then x else 2)[1],\n"
+         "     w = (if [1, 0, x] then x else 2)[2]}\n",
+         "in x\nout {u = x, v = 2, w = select(x, x, 2)}\n");
+
+    // where the value is read, the error is there; and the names are checked in both branches
+    mustReject("in x\ndef wrong = [1, 2][5]\nout u = if 1 < 2 then wrong else x\n",
+               "the index is a whole number from 0 to 1, not 5");
+    mustReject("in x\nout u = def wrong = [1, 2][5] in if x > 2 then wrong else x\n",
+               "the index is a whole number from 0 to 1, not 5");
+    mustReject("in x\nout u = if 1 < 2 then x else dept\n", "`dept` is not declared");
+    // one read twice, by calls of one function with the same arguments, is one twice
+    mustReject("in x\ndef f(k) = [1, 2][k]\ndef a = f(2)\n"
+               "out u = if 0 then a else 1\nout v = f(2)\n",
+               "the index is a whole number from 0 to 1, not 2");
+  }
+
+  TEST_CASE("a loop is its unrolling") {
+    const auto same = [](const std::string& source, const std::string& expected) {
+      CAPTURE(source);
+      CHECK(compileSderivModule(source).fingerprint() ==
+            compileSderivModule(expected).fingerprint());
+    };
+    same("in x\nout u = fold s = x for k in range(3) next s * x + k\n",
+         "in x\nout u = ((x * x + 0) * x + 1) * x + 2\n");
+    // over any array, its start one of the point; as the index, the value is a name of the body
+    // only
+    same("in x, y\ndef s = 7\nout u = fold s = s for v in [x, y] next max(s, v)\n",
+         "in x, y\nout u = max(max(7, x), y)\n");
+    // a record carries several values, by their names, in the order of the first
+    same("in x\nout fold f = {a = 0, b = 1} for k in range(2) next {b = f.a + f.b, a = f.b * x}\n",
+         "in x\nout a = (0 + 1) * x\nout b = 1 * x + (0 + 1)\n");
+    // a number of the start stands for every number of the next value, from the first iteration on
+    same("in x\nout {u = (fold p = 0 for k in range(2) next max(p, [x, k]))[1]}\n",
+         "in x\nout u = max(max(0, 0), 1)\n");
+    same("in x\ndef r = fold p = {m = 0, n = 0} for k in range(2) next\n"
+         "  {m = p.n, n = p.m + [x, k]}\nout u = r.m[1]\n",
+         "in x\nout u = 0 + 0\n");
+    // a loop in a loop, and in a function; the body goes as far as an expression does
+    same("in x\ndef power(x, n : fixed) = fold p = 1 for k in range(n) next p * x\n"
+         "out u = fold s = 0 for n in [1, 2] next s + power(x, n)\n",
+         "in x\nout u = (0 + 1 * x) + 1 * x * x\n");
+    same("in x\nout u = fold s = 0 for i in range(2) next fold s = s for j in range(2) next\n"
+         "  s + x * (2 * i + j)\n",
+         "in x\nout u = 0 + x * (2 * 0 + 0) + x * (2 * 0 + 1) + x * (2 * 1 + 0) + x * (2 * 1 + "
+         "1)\n");
+    // a stop is an `if` that keeps the value
+    reader::datafield::GridStore store;
+    const auto values = interpretValues(
+        compileSderivModule("in x\nout u = fold r = 1 for k in range(20) next\n"
+                            "  if abs(r * r - x) < 1e-3 then r else (r + x / r) / 2\n"),
+        store,
+        {4.0},
+        1);
+    CHECK(std::abs(values.at(0) - 2.0) < 1e-3);
+
+    mustReject("in x\nout u = fold s = 0 for k in x next s + k\n",
+               "a loop runs over an array, not a number");
+    mustReject("in x\nout u = fold s = [0, 0] for k in range(2) next x\n",
+               "the next value of `s` has the shape of its first value, and a number has not");
+    mustReject("in x\nout u = (fold s = {a = 0} for k in range(2) next {b = x}).a\n",
+               "the next value of `s` has the shape of its first value, and a record of b has not");
+    mustReject("in x\nout u = fold s = 0 for k in range(2) next [s, x]\n",
+               "the next value of `s` holds `s` itself as a part");
+    mustReject("in x\nout u = fold s = 0 for k in range(2) next {a = s}\n",
+               "the next value of `s` holds `s` itself as a part");
+    mustReject("in x\nout u = fold s = s for k in range(2) next s\n", "`s` is not declared");
+    mustReject("in x\nout u = (fold s = 0 for k in range(2) next s) + k\n", "`k` is not declared");
+    mustReject("in x\nout u = fold k = 0 for k in range(2) next k\n",
+               "the loop has `k` as its value and as its index");
+    mustReject("in x\nout u = fold * x\n", "a loop is `fold s = c for k in range(n) next e`");
+    mustReject("in x\nout u = fold s = 0 next s for k in range(2)\n", "expected `for`, got 'next'");
+  }
+
+  TEST_CASE("an argument may be given by the name of its parameter, after those by position") {
+    const auto same = [](const std::string& call) {
+      CAPTURE(call);
+      CHECK(compileSderivModule("in x, y\ndef f(a, b, n) = a / b - n\nout u = " + call + "\n")
+                .fingerprint() ==
+            compileSderivModule("in x, y\nout u = x / y - 3\n").fingerprint());
+    };
+    same("f(x, y, 3)");
+    same("f(x, y, n = 3)");
+    same("f(x, b = y, n = 3)");
+    same("f(n = 3, b = y, a = x)");
+    same("def f(b, n, a) = a / b - n in f(y, a = x, n = 3)");
+    const auto reject = [](const std::string& call, const std::string& fragment) {
+      mustReject("in x, y\ndef f(a, b, n) = a / b - n\nout u = " + call + "\n", fragment);
+    };
+    reject("f(x, m = 1, n = 3)", "`f` has no parameter `m`; it has a, b, n");
+    reject("f(x, y, a = 3)", "the parameter `a` of `f` is given twice");
+    reject("f(x, n = 3, n = 4)", "the parameter `n` of `f` is given twice");
+    reject("f(x, n = 3)", "the call of `f` does not give its parameter `b`");
+    reject("f(x, y, 1, 2, n = 3)", "`f` expects 3 arguments, got 5");
+    reject("f(x, b = y, 3)", "the arguments by position come before those by name");
+    reject("max(x, b = y)", "`max` takes its arguments by position, and none by a name, as `b`");
+    reject("def max = 1 in max(x, b = y)", "`max` takes its arguments by position");
+    mustReject("in x\ndataset m (kind = \"asagi\", path = \"m.nc\", components = (\"a\"), "
+               "interpolation = \"linear\")\nout u = m.a(x = x)\n",
+               "`m.a` takes its arguments by position");
   }
 
   // ------------------------------------------------- records and arrays ---

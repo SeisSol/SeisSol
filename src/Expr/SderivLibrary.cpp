@@ -242,7 +242,7 @@ constexpr const char* Motion = R"sderiv(
 # Ground motion.
 
 # n angles from 0, 180 / n degrees apart, below 180.
-def angles(n) = [k * 180 / n for k in range(n)]
+def angles(n : fixed) = [k * 180 / n for k in range(n)]
 
 # The horizontal motion (a1, a2) along each of the angles, in degrees from the x axis:
 # |a1 cos(t) + a2 sin(t)|. Its largest value over time per angle, kept in a state, and the

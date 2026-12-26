@@ -8,6 +8,7 @@
 #include "Expr/SderivFrontend.h"
 
 #include "Expr/Core.h"
+#include "Expr/Interp.h"
 #include "Expr/Ir.h"
 #include "Expr/Program.h"
 #include "Expr/SderivLibrary.h"
@@ -20,12 +21,14 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iterator>
 #include <limits>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -41,16 +44,6 @@ namespace seissol::expr {
 namespace {
 
 using namespace sderiv;
-
-// The initial value of a state: a number, or a record or an array of them, which make a state of
-// the program per number (`s[0]`, `s.v`).
-struct InitialValue {
-  enum class Shape : std::uint8_t { Number, Record, Array };
-  Shape shape{Shape::Number};
-  double number{0.0};
-  std::vector<std::string> names;
-  std::vector<InitialValue> items;
-};
 
 // ================================================= grid component functions =
 struct ComponentFunction {
@@ -121,37 +114,54 @@ ComponentTable checkGrids(const std::vector<GridDeclaration>& grids,
 
 // A value of the full language: a number, which is a node of the program, a record of named values,
 // or an array of values (a matrix is an array of arrays). Records and arrays exist only here: the
-// program has the numbers they hold, each its own, and an operation on them is one per number.
+// program has the numbers they hold, each its own, and an operation on them is one per number. The
+// parts of one are never changed, and its copies share them: a loop over the elements of an array
+// reads its name in every iteration.
 struct Value {
   enum class Shape : std::uint8_t { Number, Record, Array };
   Shape shape{Shape::Number};
   NodeId node{NoNode};
-  /// the names of the fields of a record, in their order
-  std::vector<std::string> names;
-  /// the fields of a record, or the elements of an array
-  std::vector<Value> items;
 
   static Value number(NodeId node) {
     Value value;
     value.node = node;
     return value;
   }
+  static Value record(std::vector<std::string> names, std::vector<Value> items) {
+    Value value;
+    value.shape = Shape::Record;
+    value.parts_ = std::make_shared<const Parts>(Parts{std::move(names), std::move(items)});
+    return value;
+  }
   static Value array(std::vector<Value> items) {
     Value value;
     value.shape = Shape::Array;
-    value.items = std::move(items);
+    value.parts_ = std::make_shared<const Parts>(Parts{{}, std::move(items)});
     return value;
   }
+  /// A value of the shape of `form`, a record or an array, of the parts `items`.
+  static Value like(const Value& form, std::vector<Value> items) {
+    return form.shape == Shape::Record ? record(form.names(), std::move(items))
+                                       : array(std::move(items));
+  }
   [[nodiscard]] bool isNumber() const { return shape == Shape::Number; }
+  /// The names of the fields of a record, in their order.
+  [[nodiscard]] const std::vector<std::string>& names() const { return parts_->names; }
+  /// The fields of a record, or the elements of an array.
+  [[nodiscard]] const std::vector<Value>& items() const { return parts_->items; }
   /// The field `name` of a record, or null.
   [[nodiscard]] const Value* field(const std::string& name) const {
-    for (std::size_t i = 0; i < names.size(); ++i) {
-      if (names[i] == name) {
-        return &items[i];
-      }
-    }
-    return nullptr;
+    const auto& fields = names();
+    const auto found = std::find(fields.begin(), fields.end(), name);
+    return found == fields.end() ? nullptr : &items()[found - fields.begin()];
   }
+
+  private:
+  struct Parts {
+    std::vector<std::string> names;
+    std::vector<Value> items;
+  };
+  std::shared_ptr<const Parts> parts_;
 };
 
 /// `value` as briefly as it reads back.
@@ -168,22 +178,24 @@ std::string described(const Value& value) {
     return "a number";
   case Value::Shape::Record: {
     std::string text = "a record of ";
-    for (std::size_t i = 0; i < value.names.size(); ++i) {
-      text += (i == 0 ? "" : ", ") + value.names[i];
+    for (const auto& name : value.names()) {
+      text += (&name == &value.names().front() ? "" : ", ") + name;
     }
     return text;
   }
   case Value::Shape::Array:
     break;
   }
-  return "an array of " + std::to_string(value.items.size());
+  return "an array of " + std::to_string(value.items().size());
 }
 
-// A type, as a value is checked against it (`e : t`): a number, a record of typed fields, or an
-// array of a length of a type; and how a message names it.
+// A type, as a value is checked against it (`e : t`): a number, a record of typed fields, an array
+// of a length of a type, or a value of any form; whether its numbers are fixed when the program is
+// loaded; and how a message names it.
 struct Type {
-  enum class Kind : std::uint8_t { Number, Record, Array };
+  enum class Kind : std::uint8_t { Number, Record, Array, Any };
   Kind kind{Kind::Number};
+  bool fixed{false};
   std::vector<std::string> names;
   /// the types of the fields of a record, or the element type of an array
   std::vector<Type> items;
@@ -191,34 +203,78 @@ struct Type {
   std::string name{"number"};
 };
 
+/// The name of the part `i` of `value`, a record or an array of the name `name`: `s.v`, `s[0]`.
+std::string partName(const Value& value, const std::string& name, std::size_t i) {
+  return value.shape == Value::Shape::Record ? name + "." + value.names()[i]
+                                             : name + "[" + std::to_string(i) + "]";
+}
+
 /// The names of the leaves of a value, a state of the program each: `s`, `s[0]`, `s.v`, `s[1].v`.
-void leafNames(const InitialValue& value, const std::string& name, std::vector<std::string>& out) {
-  switch (value.shape) {
-  case InitialValue::Shape::Number:
+void leafNames(const Value& value, const std::string& name, std::vector<std::string>& out) {
+  if (value.isNumber()) {
     out.push_back(name);
     return;
-  case InitialValue::Shape::Record:
-    for (std::size_t i = 0; i < value.items.size(); ++i) {
-      leafNames(value.items[i], name + "." + value.names[i], out);
-    }
-    return;
-  case InitialValue::Shape::Array:
-    for (std::size_t i = 0; i < value.items.size(); ++i) {
-      leafNames(value.items[i], name + "[" + std::to_string(i) + "]", out);
-    }
-    return;
+  }
+  for (std::size_t i = 0; i < value.items().size(); ++i) {
+    leafNames(value.items()[i], partName(value, name, i), out);
   }
 }
 
-/// The numbers of an initial value, in the order of leafNames().
-void leafNumbers(const InitialValue& value, std::vector<double>& out) {
-  if (value.shape == InitialValue::Shape::Number) {
-    out.push_back(value.number);
+/// The numbers of a value, in the order of leafNames().
+void leavesOf(const Value& value, std::vector<NodeId>& out) {
+  if (value.isNumber()) {
+    out.push_back(value.node);
     return;
   }
-  for (const auto& item : value.items) {
-    leafNumbers(item, out);
+  for (const auto& item : value.items()) {
+    leavesOf(item, out);
   }
+}
+
+/// How many levels of records and arrays `value` has: none of a number.
+std::size_t depthOf(const Value& value) {
+  if (value.isNumber()) {
+    return 0;
+  }
+  std::size_t depth = 0;
+  for (const auto& item : value.items()) {
+    depth = std::max(depth, depthOf(item));
+  }
+  return depth + 1;
+}
+
+/// `form` with every number of it that meets a record or an array in `value` in its form, each of
+/// the numbers the same; or nothing, where none does.
+std::optional<Value> spread(const Value& form, const Value& value) {
+  if (form.isNumber()) {
+    if (value.isNumber()) {
+      return std::nullopt;
+    }
+    std::vector<Value> items;
+    items.reserve(value.items().size());
+    for (const auto& item : value.items()) {
+      items.push_back(spread(form, item).value_or(form));
+    }
+    return Value::like(value, std::move(items));
+  }
+  if (form.shape != value.shape) {
+    return std::nullopt;
+  }
+  std::vector<Value> items = form.items();
+  bool any = false;
+  for (std::size_t i = 0; i < items.size(); ++i) {
+    const Value* part = form.shape == Value::Shape::Record ? value.field(form.names()[i])
+                        : i < value.items().size()         ? &value.items()[i]
+                                                           : nullptr;
+    if (part == nullptr) {
+      continue;
+    }
+    if (auto item = spread(items[i], *part)) {
+      items[i] = std::move(*item);
+      any = true;
+    }
+  }
+  return any ? std::optional(Value::like(form, std::move(items))) : std::nullopt;
 }
 
 // The intrinsics of arrays, of their numbers of arguments. Unlike a builtin, a definition may take
@@ -245,6 +301,9 @@ bool isCalledFunction(const std::string& name) {
 /// The most elements `range(n)` makes, and the largest matrix of `eye(n)`: arrays are unrolled.
 constexpr std::size_t MostRange = std::size_t{1} << 16U;
 constexpr std::size_t MostEye = 64;
+
+/// How many levels of records and arrays the value a loop carries has at most.
+constexpr std::size_t MostNested = 64;
 
 // A module of a compilation: the qualifier of the names of its declarations (empty for the module
 // compiled), and the modules it imports, by the names it imports them as.
@@ -335,18 +394,31 @@ class Lowering {
   }
 
   /// The initial value of the state `name` (initializeStates()).
-  [[nodiscard]] const InitialValue& initialOfState(const std::string& name) const {
+  [[nodiscard]] const Value& initialOfState(const std::string& name) const {
     return stateShapes_.at(name);
+  }
+
+  /// The numbers of `value`, which the program fixes, in the order of leafNames().
+  [[nodiscard]] std::vector<double> fixedNumbersOf(const Value& value) {
+    std::vector<NodeId> leaves;
+    leavesOf(value, leaves);
+    std::vector<double> numbers;
+    numbers.reserve(leaves.size());
+    for (const NodeId leaf : leaves) {
+      numbers.push_back(fixedValueOf(leaf).value());
+    }
+    return numbers;
   }
 
   /// Resolves the types the module declares, so that one that names no type is an error also where
   /// nothing uses it, and those of its inputs.
   void resolveTypes() {
     for (const auto& declaration : parsed_.types) {
-      static_cast<void>(typeOf(declaration.type));
+      checkDeclared(declaration);
     }
     for (const auto& input : parsed_.inputs) {
-      Type type = input.type == NoType ? Type{} : typeOf(input.type);
+      // an array is an error, whatever its length, which no definition gives yet
+      Type type = input.type == NoType ? Type{} : typeOf(input.type, nullptr, false);
       const bool numbers = type.kind == Type::Kind::Record &&
                            std::all_of(type.items.begin(), type.items.end(), [](const Type& field) {
                              return field.kind == Type::Kind::Number;
@@ -383,6 +455,14 @@ class Lowering {
     // in the order of the source, so that the first error is the one reported
     std::vector<SurfaceId> roots = parsed_.defs;
     roots.insert(roots.end(), expressions.begin(), expressions.end());
+    // the lengths in the types the modules declare
+    for (const auto& declaration : parsed_.types) {
+      for (const auto& [length, own] : partsOf(declaration.type).lengths) {
+        if (own) {
+          roots.push_back(length);
+        }
+      }
+    }
     std::stable_sort(roots.begin(), roots.end(), [&](SurfaceId a, SurfaceId b) {
       return surface_[a].position < surface_[b].position;
     });
@@ -402,18 +482,16 @@ class Lowering {
   /// The number the definition `id` without parameters gives, as a value of its type where it
   /// gives one; `what` it is, for a message.
   NodeId lowerDefinition(SurfaceId id, const std::string& what) {
-    if (const auto known = lowered_.find(id); known != lowered_.end()) {
-      return numberOf(surface_[id], known->second, what);
-    }
-    return numberOf(surface_[id], definitionValue(surface_[id], nullptr), what);
+    const bool read = lowered_.count(id) != 0 || failed_.count(id) != 0;
+    return numberOf(
+        surface_[id], read ? definitionOfModule(id) : definitionValue(surface_[id], nullptr), what);
   }
 
   /// The numbers of the value of the expression `id`, which has the shape of `shape`, in the order
   /// of leafNames(); `what` it is, for a message.
-  std::vector<NodeId>
-      leavesOfShape(SurfaceId id, const InitialValue& shape, const std::string& what) {
+  std::vector<NodeId> leavesOfShape(SurfaceId id, const Value& shape, const std::string& what) {
     std::vector<NodeId> leaves;
-    collectLeaves(surface_[id], lowerValue(id), shape, what, leaves);
+    leavesOf(shaped(surface_[id], lowerValue(id), shape, what, "initial value"), leaves);
     return leaves;
   }
 
@@ -421,7 +499,8 @@ class Lowering {
   /// resolveNames() or definitions, directly or through others: each once, and after those it
   /// reads. So none is evaluated again where it is read once more, which would be exponential in
   /// the depth of a chain of shared definitions, and none inside another: the length of a chain of
-  /// definitions takes no stack.
+  /// definitions takes no stack. What is wrong with the value of one is an error where it is read:
+  /// a branch of an `if` that the program does not take reads none.
   void prepare(const std::vector<SurfaceId>& roots) {
     std::vector<SurfaceId> starts;
     for (const SurfaceId root : roots) {
@@ -429,9 +508,8 @@ class Lowering {
       starts.insert(starts.end(), read.begin(), read.end());
     }
     for (const SurfaceId id : dependencyOrder(starts, reads_, [](const auto& /*cycle*/) {})) {
-      const SurfaceNode& definition = surface_[id];
-      if (definition.params.empty() && lowered_.count(id) == 0) {
-        lowered_.emplace(id, definitionValue(definition, nullptr));
+      if (surface_[id].params.empty()) {
+        prepareOne(id);
       }
     }
   }
@@ -450,13 +528,15 @@ class Lowering {
   using Calls = std::map<std::tuple<SurfaceId, std::string, std::vector<NodeId>>, Value>;
 
   /// The values of names where an expression stands, from the innermost on: of the parameters of a
-  /// call, of the name of a comprehension, or of the definitions of a block.
+  /// call, of the name of a comprehension or the names of a loop, or of the definitions of a block.
   struct Scope {
     Scope* outer{nullptr};
     std::map<std::string, Value> values;
-    /// of a block, itself and the values of the calls of its definitions
+    /// of a block, itself, the values of the calls of its definitions, and what is wrong with the
+    /// value of a definition, an error where that is read
     const Block* block{nullptr};
     Calls calls;
+    std::map<std::string, std::exception_ptr> errors;
   };
 
   /// The scope from `scope` outwards that has the name `name`, or null.
@@ -570,7 +650,7 @@ class Lowering {
   }
 
   /// What binds names where an expression stands, from the innermost on: the parameters of a
-  /// definition, the name of a comprehension, or the definitions of a block.
+  /// definition, the name of a comprehension or the names of a loop, or the definitions of a block.
   struct Names {
     std::shared_ptr<const Names> outer;
     std::vector<std::string> values;
@@ -611,17 +691,30 @@ class Lowering {
     std::vector<SurfaceId> found;
     std::vector<SurfaceId> blocks;
     std::vector<std::pair<SurfaceId, NamesPointer>> stack;
-    // the value of a definition, where its parameters are bound; the types it names are checked
+    // the names of a type are checked, and its lengths are expressions: of the scope it stands in,
+    // or, in a type it names, of the module
+    const auto pushType = [&](TypeId type, const NamesPointer& names) {
+      if (type == NoType) {
+        return;
+      }
+      const auto lengths = partsOf(type).lengths;
+      for (auto length = lengths.rbegin(); length != lengths.rend(); ++length) {
+        stack.emplace_back(length->first, length->second ? names : nullptr);
+      }
+    };
+    // the types and the value of a definition, where its parameters are bound
     const auto pushDefinition = [&](SurfaceId id, const NamesPointer& names) {
       const SurfaceNode& definition = surface_[id];
-      checkType(definition.type);
-      for (const TypeId type : definition.paramTypes) {
-        checkType(type);
+      const NamesPointer inner =
+          definition.params.empty()
+              ? names
+              : std::make_shared<const Names>(Names{names, definition.params});
+      stack.emplace_back(definition.a, inner);
+      pushType(definition.type, inner);
+      for (auto type = definition.paramTypes.rbegin(); type != definition.paramTypes.rend();
+           ++type) {
+        pushType(*type, inner);
       }
-      stack.emplace_back(definition.a,
-                         definition.params.empty()
-                             ? names
-                             : std::make_shared<const Names>(Names{names, definition.params}));
     };
     if (surface_[root].kind == SurfaceKind::Def) {
       pushDefinition(root, nullptr);
@@ -643,7 +736,7 @@ class Lowering {
       case SurfaceKind::Def:
         break;
       case SurfaceKind::Ascription:
-        checkType(node.type);
+        pushType(node.type, names);
         stack.emplace_back(node.a, names);
         break;
       case SurfaceKind::Unary:
@@ -678,13 +771,20 @@ class Lowering {
         stack.emplace_back(node.b, names);
         stack.emplace_back(node.a, std::make_shared<const Names>(Names{names, {node.text}}));
         break;
+      case SurfaceKind::Fold:
+        // the value and the index are names of the next value alone
+        stack.emplace_back(
+            node.args.front(),
+            std::make_shared<const Names>(Names{names, {node.text, node.params.front()}}));
+        pushAll({node.a, node.b});
+        break;
       case SurfaceKind::Name:
         if (const Bound name = bound(names, node.text); name.scope == nullptr) {
           if (const SurfaceId definition = checkName(node); definition >= 0) {
             found.push_back(definition);
           }
         } else if (name.definition >= 0) {
-          checkArguments(node, name.definition, 0);
+          checkRead(node, name.definition);
           blockReads_[name.scope->within].push_back(name.definition);
         }
         break;
@@ -716,10 +816,12 @@ class Lowering {
             found.push_back(definition);
           }
         } else if (name.definition >= 0 && !surface_[name.definition].params.empty()) {
-          checkArguments(node, name.definition, node.args.size());
+          checkArguments(node, name.definition);
           blockReads_[name.scope->within].push_back(name.definition);
         } else if (!isCalledFunction(node.text)) {
           fail(node, "`" + node.text + "` is a value here, and no function");
+        } else {
+          checkByPosition(node);
         }
         pushAll(node.args);
         break;
@@ -759,10 +861,65 @@ class Lowering {
     blocks_.at(id).order = dependencyOrder(starts, blockReads_, [](const auto&) {});
   }
 
-  /// Checks that `type`, if it is one, names types that are.
-  void checkType(TypeId type) const {
-    if (type != NoType) {
-      static_cast<void>(typeOf(type));
+  /// The type a module declares that `expression`, a name, stands for: one of its module or of one
+  /// that module imports; or null, for one of SeisSol. A name of none is an error.
+  [[nodiscard]] const TypeDeclaration* declaredType(const TypeExpression& expression) const {
+    const std::string qualified = qualifiedName(expression.module, expression.name);
+    for (const auto& declaration : parsed_.types) {
+      if (declaration.name == qualified) {
+        return &declaration;
+      }
+    }
+    if (builtinTypes_.count(expression.name) == 0) {
+      std::string known;
+      for (const auto& [name, fields] : builtinTypes_) {
+        known += (known.empty() ? "" : ", ") + name;
+      }
+      failAt(expression.position,
+             "unknown type `" + expression.name +
+                 "`; a type is number, one a module declares with `type`, or one of SeisSol" +
+                 (known.empty() ? std::string() : " (" + known + ")"));
+    }
+    return nullptr;
+  }
+
+  /// What is in a type: the lengths of its arrays and of those of the types it names, in the order
+  /// of the source, each with whether it stands in the type itself; and the types that modules
+  /// declare it names, directly or through others.
+  struct TypeParts {
+    std::vector<std::pair<SurfaceId, bool>> lengths;
+    std::set<const TypeDeclaration*> named;
+  };
+
+  /// The parts of the type `id`, whose names are those of types: any other is an error.
+  [[nodiscard]] TypeParts partsOf(TypeId id) const {
+    TypeParts parts;
+    std::vector<std::pair<TypeId, bool>> stack{{id, true}};
+    while (!stack.empty()) {
+      const auto [next, own] = stack.back();
+      stack.pop_back();
+      const TypeExpression& expression = surface_.type(next);
+      if (expression.kind == TypeExpression::Kind::Name) {
+        const TypeDeclaration* declaration = declaredType(expression);
+        if (declaration != nullptr && parts.named.insert(declaration).second) {
+          stack.emplace_back(declaration->type, false);
+        }
+      }
+      if (expression.kind == TypeExpression::Kind::Array) {
+        parts.lengths.emplace_back(expression.length, own);
+      }
+      for (auto item = expression.items.rbegin(); item != expression.items.rend(); ++item) {
+        stack.emplace_back(*item, own);
+      }
+    }
+    return parts;
+  }
+
+  /// Checks the type `declaration`: that it names types that are, and not itself.
+  void checkDeclared(const TypeDeclaration& declaration) const {
+    if (partsOf(declaration.type).named.count(&declaration) != 0) {
+      failAt(declaration.position,
+             "the type `" + declaration.name + "` is defined in terms of itself");
     }
   }
 
@@ -776,7 +933,7 @@ class Lowering {
       return -1;
     case Meaning::Definition: {
       const SurfaceId id = definitionNamed(node.module, name);
-      checkArguments(node, id, 0);
+      checkRead(node, id);
       return id;
     }
     case Meaning::Module:
@@ -823,12 +980,62 @@ class Lowering {
              "`");
   }
 
-  /// Checks that the definition `id`, which `node` reads or calls, takes `arguments` arguments.
-  void checkArguments(const SurfaceNode& node, SurfaceId id, std::size_t arguments) const {
-    if (const auto& params = surface_[id].params; params.size() != arguments) {
+  /// Fails for `node`, which gives the definition `definition` `arguments` arguments, and not as
+  /// many as it takes.
+  [[noreturn]] void failArguments(const SurfaceNode& node,
+                                  const SurfaceNode& definition,
+                                  std::size_t arguments) const {
+    const std::size_t expected = definition.params.size();
+    fail(node,
+         "`" + node.text + "` expects " + std::to_string(expected) + " argument" +
+             (expected == 1 ? "" : "s") + ", got " + std::to_string(arguments));
+  }
+
+  /// Checks that the definition `id`, which `node` reads without a call, has no parameters.
+  void checkRead(const SurfaceNode& node, SurfaceId id) const {
+    if (!surface_[id].params.empty()) {
+      failArguments(node, surface_[id], 0);
+    }
+  }
+
+  /// Checks that the Call `node` gives the definition `id` an argument for every parameter, by
+  /// position or by name, and no other.
+  void checkArguments(const SurfaceNode& node, SurfaceId id) const {
+    const SurfaceNode& definition = surface_[id];
+    const auto& params = definition.params;
+    const std::size_t byPosition = node.args.size() - node.params.size();
+    if (byPosition > params.size() || (node.params.empty() && byPosition != params.size())) {
+      failArguments(node, definition, node.args.size());
+    }
+    for (const auto& name : node.params) {
+      const auto place = std::find(params.begin(), params.end(), name);
+      if (place == params.end()) {
+        std::string list;
+        for (const auto& param : params) {
+          list += (list.empty() ? "" : ", ") + param;
+        }
+        fail(node,
+             "`" + node.text + "` has no parameter `" + name + "`; it has " +
+                 (list.empty() ? "none" : list));
+      }
+      if (static_cast<std::size_t>(place - params.begin()) < byPosition) {
+        fail(node, "the parameter `" + name + "` of `" + node.text + "` is given twice");
+      }
+    }
+    for (std::size_t i = byPosition; i < params.size(); ++i) {
+      if (std::find(node.params.begin(), node.params.end(), params[i]) == node.params.end()) {
+        fail(node,
+             "the call of `" + node.text + "` does not give its parameter `" + params[i] + "`");
+      }
+    }
+  }
+
+  /// Checks that the Call `node`, of no definition, gives no argument by name.
+  void checkByPosition(const SurfaceNode& node) const {
+    if (!node.params.empty()) {
       fail(node,
-           "`" + node.text + "` expects " + std::to_string(params.size()) + " argument" +
-               (params.size() == 1 ? "" : "s") + ", got " + std::to_string(arguments));
+           "`" + node.text + "` takes its arguments by position, and none by a name, as `" +
+               node.params.front() + "`");
     }
   }
 
@@ -838,7 +1045,7 @@ class Lowering {
     if (id < 0) {
       fail(node, "the module `" + base.text + "` has no definition `" + node.text + "`");
     }
-    checkArguments(node, id, 0);
+    checkRead(node, id);
     return id;
   }
 
@@ -878,12 +1085,14 @@ class Lowering {
     const std::string suffix = dot == std::string::npos ? "" : node.text.substr(dot + 1);
     switch (callee.kind) {
     case Callee::Kind::Definition:
-      checkArguments(node, callee.definition, node.args.size());
+      checkArguments(node, callee.definition);
       return callee.definition;
     case Callee::Kind::Component:
       checkComponent(node, prefix, suffix, true);
+      checkByPosition(node);
       return -1;
     case Callee::Kind::Dataset:
+      checkByPosition(node);
       if (callee.dataset->kind == "cells") {
         fail(node,
              "the dataset `" + node.text +
@@ -892,6 +1101,7 @@ class Lowering {
       }
       return -1;
     case Callee::Kind::Language:
+      checkByPosition(node);
       return -1;
     case Callee::Kind::Nothing:
       break;
@@ -1000,9 +1210,33 @@ class Lowering {
       return isTruthValue(node) ? node : arena.pw(Fn::Or, node, arena.konst(0.0));
     };
     return leafwise(at, what, {a, b}, [&](const std::vector<NodeId>& n) {
-      return op == "and" ? arena.pw(Fn::Select, n[0], truth(n[1]), arena.konst(0.0))
-                         : arena.pw(Fn::Select, n[0], arena.konst(1.0), truth(n[1]));
+      return op == "and" ? choice(n[0], truth(n[1]), arena.konst(0.0))
+                         : choice(n[0], arena.konst(1.0), truth(n[1]));
     });
+  }
+
+  /// `a` where `condition` is true, else `b`: the one of them, where the program fixes the
+  /// condition, and else a select. A NaN is true, as in the select.
+  NodeId choice(NodeId condition, NodeId a, NodeId b) {
+    const auto fixed = fixedValueOf(condition);
+    if (fixed.has_value()) {
+      return *fixed != 0.0 ? a : b;
+    }
+    return program_.arena().pw(Fn::Select, condition, a, b);
+  }
+
+  /// What `a and b` or `a or b`, the Binary `node`, is by its first operand `a` alone: 0 where that
+  /// is false, 1 where it is true, and the program fixes it. The second is no part of the program
+  /// then, as the branch an `if` does not take.
+  [[nodiscard]] std::optional<Value> decided(const SurfaceNode& node, const Value& a) {
+    if ((node.text != "and" && node.text != "or") || !a.isNumber()) {
+      return std::nullopt;
+    }
+    const auto fixed = fixedValueOf(a.node);
+    if (!fixed.has_value() || (*fixed != 0.0) != (node.text == "or")) {
+      return std::nullopt;
+    }
+    return Value::number(program_.arena().konst(node.text == "or" ? 1.0 : 0.0));
   }
 
   static Fn binaryFn(const std::string& op) {
@@ -1073,11 +1307,9 @@ class Lowering {
       }
       return Value::number(op(nodes));
     }
-    Value out;
-    out.shape = form->shape;
-    out.names = form->names;
-    out.items.reserve(form->items.size());
-    for (std::size_t i = 0; i < form->items.size(); ++i) {
+    std::vector<Value> items;
+    items.reserve(form->items().size());
+    for (std::size_t i = 0; i < form->items().size(); ++i) {
       std::vector<Value> parts;
       parts.reserve(args.size());
       for (const auto& arg : args) {
@@ -1086,8 +1318,8 @@ class Lowering {
           continue;
         }
         const Value* part = nullptr;
-        if (arg.shape == form->shape && arg.items.size() == form->items.size()) {
-          part = arg.shape == Value::Shape::Array ? &arg.items[i] : arg.field(form->names[i]);
+        if (arg.shape == form->shape && arg.items().size() == form->items().size()) {
+          part = arg.shape == Value::Shape::Array ? &arg.items()[i] : arg.field(form->names()[i]);
         }
         if (part == nullptr) {
           fail(at,
@@ -1096,9 +1328,9 @@ class Lowering {
         }
         parts.push_back(*part);
       }
-      out.items.push_back(leafwise(at, what, parts, op));
+      items.push_back(leafwise(at, what, parts, op));
     }
-    return out;
+    return Value::like(*form, std::move(items));
   }
 
   /// The operation `fn` of `args`, leaf by leaf.
@@ -1111,51 +1343,78 @@ class Lowering {
     });
   }
 
-  /// The value of `node` where the program fixes it -- a number, or operations of such -- or
-  /// nothing where it depends on the point.
+  /// The value of `node`, in binary64, where the program fixes it: a number, or what the exact and
+  /// the IEEE operations, the comparisons and the choices make of such. Or nothing, where it
+  /// depends on the point, or on a math library (isElementary()), as the form of a program must
+  /// not.
   [[nodiscard]] std::optional<double> fixedValueOf(NodeId node) {
-    const auto operands = [](const Node& n) -> std::array<NodeId, 2> {
-      return n.kind == Kind::PW ? std::array<NodeId, 2>{n.a, n.b}
-                                : std::array<NodeId, 2>{NoNode, NoNode};
+    const auto operands = [&](const Node& n) {
+      std::vector<NodeId> nodes;
+      if ((n.kind == Kind::PW && !isElementary(n.fn)) || n.kind == Kind::Percentile) {
+        nodes = {n.a, n.b, n.c};
+        if (n.kind == Kind::Percentile) {
+          const NodeId* values = program_.arena().args(n);
+          nodes = {n.a};
+          nodes.insert(nodes.end(), values, values + n.argCount);
+        }
+        nodes.erase(std::remove(nodes.begin(), nodes.end(), NoNode), nodes.end());
+      }
+      return nodes;
     };
     return foundOnce(fixedValues_, node, operands, [&](const Node& n) -> std::optional<double> {
       if (n.kind == Kind::Const) {
         return n.value;
       }
-      if (n.kind != Kind::PW || n.a == NoNode) {
+      std::vector<double> values;
+      for (const NodeId operand : operands(n)) {
+        const auto value = fixedValues_.at(operand);
+        if (!value.has_value()) {
+          return std::nullopt;
+        }
+        values.push_back(*value);
+      }
+      if (values.empty()) {
         return std::nullopt;
       }
-      const auto a = fixedValues_.at(n.a);
-      const auto b = n.b == NoNode ? a : fixedValues_.at(n.b);
-      return a.has_value() && b.has_value() ? fixedOperation(n.fn, *a, *b) : std::nullopt;
+      return n.kind == Kind::Percentile
+                 ? percentileOf(values.front(), values.data() + 1, values.size() - 1)
+                 : applyPw(n.fn, values.data());
     });
   }
 
-  /// `fn` of the numbers `a` and `b` (`a` alone, of one argument), or nothing where a program does
-  /// not fix the values of `fn`.
-  [[nodiscard]] static std::optional<double> fixedOperation(Fn fn, double a, double b) {
-    switch (fn) {
-    case Fn::Neg:
-      return -a;
-    case Fn::Floor:
-      return std::floor(a);
-    case Fn::Ceil:
-      return std::ceil(a);
-    case Fn::Add:
-      return a + b;
-    case Fn::Sub:
-      return a - b;
-    case Fn::Mul:
-      return a * b;
-    case Fn::Div:
-      return a / b;
-    case Fn::Min:
-      return std::min(a, b);
-    case Fn::Max:
-      return std::max(a, b);
-    default:
-      return std::nullopt;
+  /// Whether the program fixes every number of `value`.
+  [[nodiscard]] bool isFixed(const Value& value) {
+    std::vector<NodeId> leaves;
+    leavesOf(value, leaves);
+    return std::all_of(
+        leaves.begin(), leaves.end(), [&](NodeId leaf) { return fixedValueOf(leaf).has_value(); });
+  }
+
+  /// What `value` is, which the program does not fix, for a message: a value of the point, or else
+  /// what an elementary function or a conversion gives.
+  [[nodiscard]] std::string unfixed(const Value& value) const {
+    std::string what = "a converted one";
+    std::vector<NodeId> stack;
+    leavesOf(value, stack);
+    std::unordered_set<NodeId> seen(stack.begin(), stack.end());
+    while (!stack.empty()) {
+      const NodeId id = stack.back();
+      stack.pop_back();
+      const Node& node = program_.arena()[id];
+      if (node.kind == Kind::Field || node.kind == Kind::Lookup) {
+        return "one of the point";
+      }
+      if (node.kind == Kind::PW && isElementary(node.fn)) {
+        what = std::string("one of `") + name(node.fn) +
+               "`, whose last bits depend on the math library";
+      }
+      for (const NodeId operand : program_.arena().children(id)) {
+        if (seen.insert(operand).second) {
+          stack.push_back(operand);
+        }
+      }
     }
+    return what;
   }
 
   /// The whole number from `least` to `limit` - 1 that `value` of `at` is, which the program
@@ -1167,7 +1426,7 @@ class Lowering {
                             const std::string& what) {
     const auto fixed = fixedValueOf(numberOf(at, value, what));
     if (!fixed.has_value()) {
-      fail(at, what + " is a whole number the program fixes, not one of the point");
+      fail(at, what + " is a whole number the program fixes, not " + unfixed(value));
     }
     if (!(*fixed >= static_cast<double>(least) && *fixed < static_cast<double>(limit)) ||
         std::floor(*fixed) != *fixed) {
@@ -1183,7 +1442,7 @@ class Lowering {
       vectorOf(const SurfaceNode& at, const std::string& what, const Value& value) const {
     std::vector<NodeId> numbers;
     if (value.shape == Value::Shape::Array) {
-      for (const auto& item : value.items) {
+      for (const auto& item : value.items()) {
         if (!item.isNumber()) {
           numbers.clear();
           break;
@@ -1209,7 +1468,7 @@ class Lowering {
       refused();
     }
     std::vector<std::vector<NodeId>> rows;
-    for (const auto& item : value.items) {
+    for (const auto& item : value.items()) {
       if (item.shape != Value::Shape::Array) {
         refused();
       }
@@ -1254,9 +1513,9 @@ class Lowering {
     if (array.shape != Value::Shape::Array) {
       fail(at, what + " takes an array, not " + described(array));
     }
-    Value acc = array.items.front();
-    for (std::size_t i = 1; i < array.items.size(); ++i) {
-      acc = pointwise(at, what, fn, {acc, array.items[i]});
+    Value acc = array.items().front();
+    for (std::size_t i = 1; i < array.items().size(); ++i) {
+      acc = pointwise(at, what, fn, {acc, array.items()[i]});
     }
     return acc;
   }
@@ -1266,8 +1525,8 @@ class Lowering {
   Value matmulOf(const SurfaceNode& at, const std::string& what, const Value& a, const Value& b) {
     // a matrix or a vector on either side: a vector on the left is a row, on the right a column
     const auto isMatrix = [](const Value& value) {
-      return value.shape == Value::Shape::Array && !value.items.empty() &&
-             value.items.front().shape == Value::Shape::Array;
+      return value.shape == Value::Shape::Array && !value.items().empty() &&
+             value.items().front().shape == Value::Shape::Array;
     };
     const bool leftMatrix = isMatrix(a);
     const bool rightMatrix = isMatrix(b);
@@ -1328,8 +1587,8 @@ class Lowering {
     }
     const NodeId p = median ? arena.konst(50.0) : args[0].node;
     const bool array = args.size() == first + 1 && args[first].shape == Value::Shape::Array;
-    const std::vector<Value> values(array ? args[first].items.begin() : args.begin() + first,
-                                    array ? args[first].items.end() : args.end());
+    const std::vector<Value> values(array ? args[first].items().begin() : args.begin() + first,
+                                    array ? args[first].items().end() : args.end());
     std::vector<NodeId> nodes;
     for (const auto& value : values) {
       if (!value.isNumber()) {
@@ -1357,7 +1616,7 @@ class Lowering {
       if (args[0].shape != Value::Shape::Array) {
         fail(node, what + " takes an array, not " + described(args[0]));
       }
-      return Value::number(arena.konst(static_cast<double>(args[0].items.size())));
+      return Value::number(arena.konst(static_cast<double>(args[0].items().size())));
     }
     if (name == "range" || name == "eye") {
       const std::size_t n = wholeNumberOf(
@@ -1454,16 +1713,16 @@ class Lowering {
       return;
     case Value::Shape::Record:
       form += '{';
-      for (std::size_t i = 0; i < value.items.size(); ++i) {
-        form += value.names[i] + ':';
-        keyOf(value.items[i], leaves, form);
+      for (std::size_t i = 0; i < value.items().size(); ++i) {
+        form += value.names()[i] + ':';
+        keyOf(value.items()[i], leaves, form);
         form += ',';
       }
       form += '}';
       return;
     case Value::Shape::Array:
       form += '[';
-      for (const auto& item : value.items) {
+      for (const auto& item : value.items()) {
         keyOf(item, leaves, form);
         form += ',';
       }
@@ -1476,70 +1735,79 @@ class Lowering {
     throw SderivError("resolve", message, position);
   }
 
-  /// The type `id`, the names of types replaced by what they stand for.
-  [[nodiscard]] Type typeOf(TypeId id) const {
-    std::vector<std::string> resolving;
-    return resolved(id, resolving);
-  }
-
-  [[nodiscard]] Type resolved(TypeId id, std::vector<std::string>& resolving) const {
+  /// The type `id`, the names of types replaced by what they stand for, and the lengths of arrays
+  /// by their values in `scope` -- those of a type that a module declares outside of any -- or, not
+  /// `measured`, by 0.
+  [[nodiscard]] Type typeOf(TypeId id, Scope* scope, bool measured = true) {
     const TypeExpression& expression = surface_.type(id);
     Type type;
     switch (expression.kind) {
     case TypeExpression::Kind::Number:
+      return type;
+    case TypeExpression::Kind::Fixed:
+      if (expression.items.empty()) {
+        type.kind = Type::Kind::Any;
+        type.name = "fixed";
+      } else {
+        type = typeOf(expression.items.front(), scope, measured);
+        type.name = "fixed " + type.name;
+      }
+      type.fixed = true;
       return type;
     case TypeExpression::Kind::Record: {
       type.kind = Type::Kind::Record;
       type.names = expression.fields;
       type.name = "{";
       for (std::size_t i = 0; i < expression.fields.size(); ++i) {
-        type.items.push_back(resolved(expression.items[i], resolving));
+        type.items.push_back(typeOf(expression.items[i], scope, measured));
         type.name += (i == 0 ? "" : ", ") + expression.fields[i];
       }
       type.name += "}";
       return type;
     }
-    case TypeExpression::Kind::Array:
+    case TypeExpression::Kind::Array: {
       type.kind = Type::Kind::Array;
-      type.length = expression.length;
-      type.items.push_back(resolved(expression.items.front(), resolving));
-      type.name = type.items.front().name + "[" + std::to_string(type.length) + "]";
+      type.items.push_back(typeOf(expression.items.front(), scope, measured));
+      const auto [length, spelled] = lengthOf(expression.length, scope, measured);
+      type.length = length;
+      // the lengths from the outermost on, as in the source: number[3][4] is 3 arrays of 4
+      const Type& item = type.items.front();
+      const auto bracket = item.kind == Type::Kind::Array ? item.name.find('[') : std::string::npos;
+      type.name = item.name.substr(0, bracket) + "[" + spelled + "]" +
+                  (bracket == std::string::npos ? "" : item.name.substr(bracket));
       return type;
+    }
     case TypeExpression::Kind::Name:
       break;
     }
-    // a type of its module or of one that module imports, else one of SeisSol
-    const std::string qualified = qualifiedName(expression.module, expression.name);
-    for (const auto& declaration : parsed_.types) {
-      if (declaration.name != qualified) {
-        continue;
-      }
-      if (std::find(resolving.begin(), resolving.end(), declaration.name) != resolving.end()) {
-        failAt(declaration.position,
-               "the type `" + declaration.name + "` is defined in terms of itself");
-      }
-      resolving.push_back(declaration.name);
-      type = resolved(declaration.type, resolving);
-      resolving.pop_back();
-      type.name = declaration.name;
+    if (const TypeDeclaration* declaration = declaredType(expression); declaration != nullptr) {
+      type = typeOf(declaration->type, nullptr, measured);
+      type.name = declaration->name;
       return type;
     }
-    const auto builtin = builtinTypes_.find(expression.name);
-    if (builtin == builtinTypes_.end()) {
-      std::string known;
-      for (const auto& [name, fields] : builtinTypes_) {
-        known += (known.empty() ? "" : ", ") + name;
-      }
-      failAt(expression.position,
-             "unknown type `" + expression.name +
-                 "`; a type is number, one a module declares with `type`, or one of SeisSol" +
-                 (known.empty() ? std::string() : " (" + known + ")"));
-    }
     type.kind = Type::Kind::Record;
-    type.names = builtin->second;
+    type.names = builtinTypes_.at(expression.name);
     type.items.assign(type.names.size(), Type{});
     type.name = expression.name;
     return type;
+  }
+
+  /// The length `id` of an array in a type, as typeOf() takes it, and how a message gives it: `3`,
+  /// or `n = 3`.
+  [[nodiscard]] std::pair<std::size_t, std::string>
+      lengthOf(SurfaceId id, Scope* scope, bool measured) {
+    const SurfaceNode& node = surface_[id];
+    if (node.kind == SurfaceKind::Num) {
+      const auto length = static_cast<std::size_t>(node.number);
+      return {length, std::to_string(length)};
+    }
+    const std::string name = node.kind == SurfaceKind::Name ? node.text : std::string();
+    if (!measured) {
+      return {0, name};
+    }
+    const std::size_t length =
+        wholeNumberOf(node, lower(id, scope), 1, MostRange + 1, "the length of an array");
+    return {length, (name.empty() ? "" : name + " = ") + std::to_string(length)};
   }
 
   /// `value`, of `at`, as a value of `type`: checked, and of the fields of the type, in its order;
@@ -1547,24 +1815,32 @@ class Lowering {
   Value conformed(const SurfaceNode& at,
                   const Value& value,
                   const Type& type,
-                  const std::string& what) const {
+                  const std::string& what) {
     const auto refuse = [&](const std::string& why) {
       fail(at, what + " is no `" + type.name + "`: " + why);
     };
+    if (type.fixed && !isFixed(value)) {
+      fail(at, what + " is a value the program fixes, not " + unfixed(value));
+    }
     switch (type.kind) {
+    case Type::Kind::Any:
+      return value;
     case Type::Kind::Number:
       if (!value.isNumber()) {
         refuse("it is " + described(value));
       }
       return value;
     case Type::Kind::Array: {
-      if (value.shape != Value::Shape::Array || value.items.size() != type.length) {
+      if (value.shape != Value::Shape::Array || value.items().size() != type.length) {
         refuse("it is " + described(value));
       }
       std::vector<Value> items;
-      for (std::size_t i = 0; i < value.items.size(); ++i) {
-        items.push_back(conformed(
-            at, value.items[i], type.items.front(), what + ", element " + std::to_string(i) + ","));
+      items.reserve(value.items().size());
+      for (std::size_t i = 0; i < value.items().size(); ++i) {
+        items.push_back(conformed(at,
+                                  value.items()[i],
+                                  type.items.front(),
+                                  what + ", element " + std::to_string(i) + ","));
       }
       return Value::array(std::move(items));
     }
@@ -1574,18 +1850,17 @@ class Lowering {
     if (value.shape != Value::Shape::Record) {
       refuse("it is " + described(value));
     }
-    Value record;
-    record.shape = Value::Shape::Record;
-    record.names = type.names;
+    std::vector<Value> items;
+    items.reserve(type.names.size());
     for (std::size_t i = 0; i < type.names.size(); ++i) {
       const Value* field = value.field(type.names[i]);
       if (field == nullptr) {
         refuse("it has no field `" + type.names[i] + "`");
       }
-      record.items.push_back(
+      items.push_back(
           conformed(at, *field, type.items[i], what + ", field " + type.names[i] + ","));
     }
-    return record;
+    return Value::record(type.names, std::move(items));
   }
 
   /// The value of the input `name` of the module: a number of the point, or a record of such, the
@@ -1595,121 +1870,109 @@ class Lowering {
     if (type.kind == Type::Kind::Number) {
       return Value::number(program_.arena().field(name));
     }
-    Value record;
-    record.shape = Value::Shape::Record;
-    record.names = type.names;
+    std::vector<Value> items;
     for (const auto& field : type.names) {
-      record.items.push_back(Value::number(program_.arena().field(field)));
+      items.push_back(Value::number(program_.arena().field(field)));
     }
-    return record;
+    return Value::record(type.names, std::move(items));
   }
 
-  /// `value`, of `at`, as a value of `type` where that is one; `what` and `name` say what it is.
+  /// `value`, of `at`, as a value of `type` in `scope` where that is one; `what` and `name` say
+  /// what it is.
   [[gnu::noinline]] Value conformed(const SurfaceNode& at,
                                     Value value,
                                     TypeId type,
+                                    Scope* scope,
                                     const char* what,
-                                    const std::string& name = "") const {
-    return type == NoType ? value : conformed(at, value, typeOf(type), what + name);
+                                    const std::string& name = "") {
+    return type == NoType ? value : conformed(at, value, typeOf(type, scope), what + name);
   }
 
   /// The value of the definition `definition` in `scope`, which has its parameters, as a value of
   /// its type where it gives one.
   Value definitionValue(const SurfaceNode& definition, Scope* scope) {
-    return conformed(
-        definition, lower(definition.a, scope), definition.type, "the value of ", definition.text);
+    return conformed(definition,
+                     lower(definition.a, scope),
+                     definition.type,
+                     scope,
+                     "the value of ",
+                     definition.text);
   }
 
-  /// The numbers of `value`, which has the shape of `shape`, in the order of leafNames(); `what` it
-  /// is, for a message.
-  void collectLeaves(const SurfaceNode& at,
-                     const Value& value,
-                     const InitialValue& shape,
-                     const std::string& what,
-                     std::vector<NodeId>& leaves) const {
+  /// Evaluates the definition `id` of a module, which has no parameters, if it is not yet.
+  void prepareOne(SurfaceId id) {
+    if (lowered_.count(id) != 0 || failed_.count(id) != 0) {
+      return;
+    }
+    try {
+      lowered_.emplace(id, definitionValue(surface_[id], nullptr));
+    } catch (const SderivError&) {
+      failed_.emplace(id, std::current_exception());
+    }
+  }
+
+  /// The value of the definition `id` of a module, which has no parameters (prepare()).
+  [[nodiscard]] const Value& definitionOfModule(SurfaceId id) const {
+    if (const auto error = failed_.find(id); error != failed_.end()) {
+      std::rethrow_exception(error->second);
+    }
+    return lowered_.at(id);
+  }
+
+  /// `value`, of `at`, in the shape `shape`, that of a first value, which is `first`: a number for
+  /// a number, arrays of its lengths, and records of its fields, in its order. `what` it is, for a
+  /// message.
+  Value shaped(const SurfaceNode& at,
+               const Value& value,
+               const Value& shape,
+               const std::string& what,
+               const char* first) const {
     const auto misfit = [&]() {
-      fail(at, what + " has the shape of its initial value, and " + described(value) + " has not");
+      fail(at, what + " has the shape of its " + first + ", and " + described(value) + " has not");
     };
-    switch (shape.shape) {
-    case InitialValue::Shape::Number:
-      if (!value.isNumber()) {
-        misfit();
-      }
-      leaves.push_back(value.node);
-      return;
-    case InitialValue::Shape::Record:
-      if (value.shape != Value::Shape::Record || value.items.size() != shape.items.size()) {
-        misfit();
-      }
-      for (std::size_t i = 0; i < shape.items.size(); ++i) {
-        const Value* field = value.field(shape.names[i]);
-        if (field == nullptr) {
-          misfit();
-        }
-        collectLeaves(at, *field, shape.items[i], what, leaves);
-      }
-      return;
-    case InitialValue::Shape::Array:
-      if (value.shape != Value::Shape::Array || value.items.size() != shape.items.size()) {
-        misfit();
-      }
-      for (std::size_t i = 0; i < shape.items.size(); ++i) {
-        collectLeaves(at, value.items[i], shape.items[i], what, leaves);
-      }
-      return;
+    if (value.shape != shape.shape) {
+      misfit();
     }
+    if (value.isNumber()) {
+      return value;
+    }
+    if (value.items().size() != shape.items().size()) {
+      misfit();
+    }
+    std::vector<Value> items;
+    items.reserve(shape.items().size());
+    for (std::size_t i = 0; i < shape.items().size(); ++i) {
+      const Value* part =
+          shape.shape == Value::Shape::Record ? value.field(shape.names()[i]) : &value.items()[i];
+      if (part == nullptr) {
+        misfit();
+      }
+      items.push_back(shaped(at, *part, shape.items()[i], what, first));
+    }
+    return Value::like(shape, std::move(items));
   }
 
-  /// `value`, of `at`, as an initial value: a number the program fixes, or a record or an array of
-  /// such. `what` it is, for a message.
-  InitialValue initialOf(const SurfaceNode& at, const Value& value, const std::string& what) {
-    InitialValue initial;
-    switch (value.shape) {
-    case Value::Shape::Number: {
-      const auto fixed = fixedValueOf(value.node);
-      if (!fixed.has_value()) {
-        fail(at, what + " is a number the program fixes, not one of the point");
-      }
-      initial.number = *fixed;
-      return initial;
+  /// `value`, of `at`, as an initial value, whose numbers the program fixes. `what` it is, for a
+  /// message.
+  Value initialOf(const SurfaceNode& at, Value value, const std::string& what) {
+    if (!isFixed(value)) {
+      fail(at, what + " is a number the program fixes, not " + unfixed(value));
     }
-    case Value::Shape::Record:
-      initial.shape = InitialValue::Shape::Record;
-      initial.names = value.names;
-      break;
-    case Value::Shape::Array:
-      initial.shape = InitialValue::Shape::Array;
-      break;
-    }
-    for (const auto& item : value.items) {
-      initial.items.push_back(initialOf(at, item, what));
-    }
-    return initial;
+    return value;
   }
 
   /// The value of the state `name` of the shape `shape`: its value of the previous call, a state of
   /// the program per number.
-  Value stateValue(const InitialValue& shape, const std::string& name) {
-    switch (shape.shape) {
-    case InitialValue::Shape::Number:
+  Value stateValue(const Value& shape, const std::string& name) {
+    if (shape.isNumber()) {
       return Value::number(program_.arena().field(name));
-    case InitialValue::Shape::Record: {
-      Value record;
-      record.shape = Value::Shape::Record;
-      record.names = shape.names;
-      for (std::size_t i = 0; i < shape.items.size(); ++i) {
-        record.items.push_back(stateValue(shape.items[i], name + "." + shape.names[i]));
-      }
-      return record;
-    }
-    case InitialValue::Shape::Array:
-      break;
     }
     std::vector<Value> items;
-    for (std::size_t i = 0; i < shape.items.size(); ++i) {
-      items.push_back(stateValue(shape.items[i], name + "[" + std::to_string(i) + "]"));
+    items.reserve(shape.items().size());
+    for (std::size_t i = 0; i < shape.items().size(); ++i) {
+      items.push_back(stateValue(shape.items()[i], partName(shape, name, i)));
     }
-    return Value::array(std::move(items));
+    return Value::like(shape, std::move(items));
   }
 
   /// How deep the evaluation nests at most, in an expression and through the definitions with
@@ -1762,9 +2025,11 @@ private:
     case SurfaceKind::Block:
       return valueOfBlock(id, scope);
     case SurfaceKind::Ascription:
-      return conformed(node, lower(node.a, scope), node.type, "the value");
+      return conformed(node, lower(node.a, scope), node.type, scope, "the value");
     case SurfaceKind::Comprehension:
       return valueOfComprehension(node, scope);
+    case SurfaceKind::Fold:
+      return valueOfFold(node, scope);
     case SurfaceKind::Record:
       return valueOfRecord(node, scope);
     case SurfaceKind::Array:
@@ -1794,6 +2059,9 @@ private:
 
   [[gnu::noinline]] Value valueOfName(const SurfaceNode& node, Scope* scope) {
     if (const Scope* binding = scopeOf(scope, node.text); binding != nullptr) {
+      if (const auto error = binding->errors.find(node.text); error != binding->errors.end()) {
+        std::rethrow_exception(error->second);
+      }
       return binding->values.at(node.text);
     }
     switch (meaningOf(node)) {
@@ -1809,7 +2077,7 @@ private:
       return stateValue(shape->second, node.text);
     }
     case Meaning::Definition:
-      return lowered_.at(definitionNamed(node.module, node.text));
+      return definitionOfModule(definitionNamed(node.module, node.text));
     case Meaning::Constant:
       return Value::number(program_.arena().konst(Constants.at(node.text)));
     case Meaning::Module:
@@ -1841,6 +2109,10 @@ private:
     Value value = lower(surface_[spine.back()].a, scope);
     for (auto link = spine.rbegin(); link != spine.rend(); ++link) {
       const SurfaceNode& binary = surface_[*link];
+      if (auto known = decided(binary, value); known.has_value()) {
+        value = std::move(*known);
+        continue;
+      }
       value = operated(binary, std::move(value), lower(binary.b, scope));
     }
     return value;
@@ -1861,23 +2133,38 @@ private:
   }
 
   [[gnu::noinline]] Value valueOfConditional(const SurfaceNode& node, Scope* scope) {
-    return pointwise(node, "`if`", Fn::Select, valuesOf(node.args, scope));
+    const Value condition = lower(node.args[0], scope);
+    if (condition.isNumber()) {
+      if (const auto fixed = fixedValueOf(condition.node); fixed.has_value()) {
+        // the branch the condition takes, a NaN being true as in a select; the other is no part of
+        // the program
+        return lower(node.args[*fixed != 0.0 ? 1 : 2], scope);
+      }
+    }
+    const Value a = lower(node.args[1], scope);
+    const Value b = lower(node.args[2], scope);
+    return leafwise(node, "`if`", {condition, a, b}, [&](const std::vector<NodeId>& n) {
+      return choice(n[0], n[1], n[2]);
+    });
   }
 
   [[gnu::noinline]] Value valueOfRecord(const SurfaceNode& node, Scope* scope) {
-    Value record;
-    record.shape = Value::Shape::Record;
-    record.names = node.params;
-    record.items = valuesOf(node.args, scope);
-    return record;
+    return Value::record(node.params, valuesOf(node.args, scope));
   }
 
   [[gnu::noinline]] Value valueOfBlock(SurfaceId id, Scope* scope) {
     const Block& block = blocks_.at(id);
-    Scope inner{scope, {}, &block, {}};
+    Scope inner{scope, {}, &block, {}, {}};
     for (const SurfaceId each : block.order) {
-      if (const SurfaceNode& definition = surface_[each]; definition.params.empty()) {
+      const SurfaceNode& definition = surface_[each];
+      if (!definition.params.empty()) {
+        continue;
+      }
+      // what is wrong with it is an error where it is read, as in prepare()
+      try {
         inner.values.emplace(definition.text, definitionValue(definition, &inner));
+      } catch (const SderivError&) {
+        inner.errors.emplace(definition.text, std::current_exception());
       }
     }
     return lower(surface_[id].a, &inner);
@@ -1890,12 +2177,59 @@ private:
       fail(node, "a comprehension runs over an array, not " + described(array));
     }
     std::vector<Value> items;
-    items.reserve(array.items.size());
-    for (const auto& element : array.items) {
-      Scope inner{scope, {{node.text, element}}, nullptr, {}};
+    items.reserve(array.items().size());
+    for (const auto& element : array.items()) {
+      Scope inner{scope, {{node.text, element}}, nullptr, {}, {}};
       items.push_back(lower(node.a, &inner));
     }
     return Value::array(std::move(items));
+  }
+
+  /// `fold s = c for k in a next e`: e with k bound to every element of a in turn, and s to c at
+  /// first, and then to the e before. The value is the last e.
+  [[gnu::noinline]] Value valueOfFold(const SurfaceNode& node, Scope* scope) {
+    Value first = lower(node.a, scope);
+    const Value array = lower(node.b, scope);
+    if (array.shape != Value::Shape::Array) {
+      fail(node, "a loop runs over an array, not " + described(array));
+    }
+    // s has one shape, that of its first value: a number of it that meets a record or an array in e
+    // stands for every number there, and the loop starts anew with it
+    while (true) {
+      Value value = first;
+      bool restart = false;
+      for (const auto& element : array.items()) {
+        const Value next = foldStep(node, scope, value, element);
+        if (auto wider = spread(first, next); wider.has_value()) {
+          first = checkedForm(node, std::move(*wider));
+          restart = true;
+          break;
+        }
+        value = shaped(node, next, first, "the next value of `" + node.text + "`", "first value");
+      }
+      if (!restart) {
+        return value;
+      }
+    }
+  }
+
+  /// The next value of the loop `node` in `scope`, whose value is `value`, of the element
+  /// `element`.
+  Value foldStep(const SurfaceNode& node, Scope* scope, const Value& value, const Value& element) {
+    Scope inner{scope, {{node.text, value}, {node.params.front(), element}}, nullptr, {}, {}};
+    return lower(node.args.front(), &inner);
+  }
+
+  /// `form`, the form of the value `node` carries on, unless that has none: where its next value
+  /// holds the value itself as a part, every step gives a larger one.
+  [[nodiscard]] Value checkedForm(const SurfaceNode& node, Value form) const {
+    std::vector<NodeId> leaves;
+    leavesOf(form, leaves);
+    if (leaves.size() > MostRange || depthOf(form) > MostNested) {
+      fail(node,
+           "the next value of `" + node.text + "` holds `" + node.text + "` itself as a part");
+    }
+    return form;
   }
 
   [[gnu::noinline]] Value valueOfField(const SurfaceNode& node, Scope* scope) {
@@ -1903,7 +2237,7 @@ private:
     if (base.kind == SurfaceKind::Name && scopeOf(scope, base.text) == nullptr) {
       // `lib.v`: the value v of a module imported as lib
       if (importsAs(base.module, base.text)) {
-        return lowered_.at(definitionNamed(base.module, base.text + "." + node.text));
+        return definitionOfModule(definitionNamed(base.module, base.text + "." + node.text));
       }
       // `d.c` of data on the mesh: the value of the cell of the point, an input channel the
       // consumer binds per cell (and the program has after all others, addCellChannels())
@@ -1928,8 +2262,8 @@ private:
       fail(node, "an index selects an element of an array, not of " + described(array));
     }
     const std::size_t index =
-        wholeNumberOf(node, lower(node.b, scope), 0, array.items.size(), "the index");
-    return array.items[index];
+        wholeNumberOf(node, lower(node.b, scope), 0, array.items().size(), "the index");
+    return array.items()[index];
   }
 
   [[gnu::noinline]] Value valueOfCall(const SurfaceNode& node, Scope* scope) {
@@ -1966,31 +2300,42 @@ private:
   [[gnu::noinline]] Value
       callOfDefinition(const SurfaceNode& node, Scope* scope, SurfaceId id, Scope* binding) {
     const SurfaceNode& definition = surface_[id];
-    Scope inner{binding, {}, nullptr, {}};
-    for (std::size_t i = 0; i < definition.params.size(); ++i) {
-      inner.values.emplace(definition.params[i], argumentOf(node, scope, definition, i));
-    }
+    Scope inner{binding, {}, nullptr, {}, {}};
+    bindArguments(node, scope, definition, inner);
     Calls& calls = binding == nullptr ? calls_ : binding->calls;
-    const auto [call, isNew] = calls.try_emplace(keyOfCall(id, inner));
-    if (isNew) {
-      call->second = definitionValue(definition, &inner);
+    auto key = keyOfCall(id, inner);
+    if (const auto known = calls.find(key); known != calls.end()) {
+      return known->second;
     }
-    return call->second;
+    Value value = definitionValue(definition, &inner);
+    calls.emplace(std::move(key), value);
+    return value;
   }
 
-  /// The argument `i` of the call `node` in `scope` of `definition`, as a value of the type of its
-  /// parameter where that gives one.
-  [[gnu::noinline]] Value argumentOf(const SurfaceNode& node,
-                                     Scope* scope,
-                                     const SurfaceNode& definition,
-                                     std::size_t i) {
-    Value argument = lower(node.args[i], scope);
-    return definition.paramTypes[i] == NoType
-               ? argument
-               : conformed(node,
-                           argument,
-                           typeOf(definition.paramTypes[i]),
-                           "the argument " + definition.params[i] + " of " + node.text);
+  /// Binds the parameters of `definition` in `inner` to the arguments of the call `node` in
+  /// `scope`, each as a value of the type of its parameter where that gives one.
+  [[gnu::noinline]] void bindArguments(const SurfaceNode& node,
+                                       Scope* scope,
+                                       const SurfaceNode& definition,
+                                       Scope& inner) {
+    const auto& params = definition.params;
+    // the arguments in the order of the source, those by name after those by position
+    const std::size_t byPosition = node.args.size() - node.params.size();
+    for (std::size_t i = 0; i < node.args.size(); ++i) {
+      inner.values.emplace(i < byPosition ? params[i] : node.params[i - byPosition],
+                           lower(node.args[i], scope));
+    }
+    // a length in a type may read any parameter, `w : number[n], n : fixed`
+    std::vector<std::pair<std::size_t, Type>> types;
+    for (std::size_t i = 0; i < params.size(); ++i) {
+      if (definition.paramTypes[i] != NoType) {
+        types.emplace_back(i, typeOf(definition.paramTypes[i], &inner));
+      }
+    }
+    for (const auto& [i, type] : types) {
+      Value& argument = inner.values.at(params[i]);
+      argument = conformed(node, argument, type, "the argument " + params[i] + " of " + node.text);
+    }
   }
 
   /// What the value of a call of the definition `id` with the arguments `arguments` is kept by.
@@ -2009,14 +2354,12 @@ private:
       callOfDataset(const SurfaceNode& node, Scope* scope, const GridDeclaration& dataset) {
     const auto grid = static_cast<std::size_t>(&dataset - parsed_.grids.data());
     const auto coords = coordinatesOf(node, grid, scope);
-    Value record;
-    record.shape = Value::Shape::Record;
-    record.names = dataset.components;
+    std::vector<Value> items;
     for (std::size_t c = 0; c < dataset.components.size(); ++c) {
-      record.items.push_back(Value::number(
+      items.push_back(Value::number(
           program_.arena().lookup(gridIds_[grid], static_cast<std::int32_t>(c), coords)));
     }
-    return record;
+    return Value::record(dataset.components, std::move(items));
   }
 
   /// The value of the function of the language that `node` calls, of `args`.
@@ -2113,15 +2456,17 @@ private:
   /// the inputs of the module and their types (resolveTypes())
   std::map<std::string, Type> inputs_;
   /// the initial value of every state, which gives its shape (initializeStates())
-  std::map<std::string, InitialValue> stateShapes_;
+  std::map<std::string, Value> stateShapes_;
   /// the types SeisSol offers by name (recordTypes())
   std::map<std::string, std::vector<std::string>> builtinTypes_;
   /// the definitions every definition and every other expression reads (resolveNames())
   Reads reads_;
   /// the names that are nothing, which may be inputs the module does not declare
   std::vector<const SurfaceNode*> undeclared_;
-  /// the value of every definition without parameters evaluated so far (prepare())
+  /// the value of every definition without parameters evaluated so far (prepare()), and what is
+  /// wrong with those that have none
   std::unordered_map<SurfaceId, Value> lowered_;
+  std::unordered_map<SurfaceId, std::exception_ptr> failed_;
   /// the values of the calls of the definitions of the modules so far
   Calls calls_;
   /// the blocks, by their nodes, and which definitions of its block every definition of one reads,
@@ -2538,14 +2883,15 @@ void compileModules(const std::string& source,
                             described(record) + "; `out v = e` gives one output",
                         surface[id].position);
     }
-    for (std::size_t i = 0; i < record.items.size(); ++i) {
-      if (!record.items[i].isNumber()) {
+    for (std::size_t i = 0; i < record.items().size(); ++i) {
+      const std::string& name = record.names()[i];
+      const Value& item = record.items()[i];
+      if (!item.isNumber()) {
         throw SderivError("resolve",
-                          "the output `" + record.names[i] + "` is a number, not " +
-                              described(record.items[i]),
+                          "the output `" + name + "` is a number, not " + described(item),
                           surface[id].position);
       }
-      roots.emplace_back(record.names[i], record.items[i].node);
+      roots.emplace_back(name, item.node);
       rootPositions.push_back(surface[id].position);
     }
   }
@@ -2561,11 +2907,10 @@ void compileModules(const std::string& source,
   };
   std::vector<StateLeaf> stateLeaves;
   for (const auto& state : parsed.states) {
-    const InitialValue& initial = lowering.initialOfState(state.name);
+    const Value& initial = lowering.initialOfState(state.name);
     std::vector<std::string> names;
     leafNames(initial, state.name, names);
-    std::vector<double> numbers;
-    leafNumbers(initial, numbers);
+    const std::vector<double> numbers = lowering.fixedNumbersOf(initial);
     const auto nexts = lowering.leavesOfShape(
         nextValues.at(state.name), initial, "the next value of the state `" + state.name + "`");
     for (std::size_t i = 0; i < names.size(); ++i) {

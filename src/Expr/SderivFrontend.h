@@ -11,14 +11,14 @@
 // alongside the Lua tracer. Same Program out, so every backend, the binding
 // layer and the kernel cache are shared.
 //
-// WHY A SECOND LANGUAGE. It has no control flow, and that is the feature. The
+// WHY A SECOND LANGUAGE. It has no statements, and that is the feature. The
 // Lua tracer needs four independent detection nets because the Lua VM will
 // happily reduce a branch on a traced value to a constant without consulting
-// anything we control; here there is no `if` to detect, no probe ladder, no
-// truthiness, no table iteration order and no side effects. What is left is a
-// grammar and a set of name checks. For a new model this is the language to
-// reach for; Lua stays for the models that already exist and for the ones that
-// genuinely need a general-purpose language.
+// anything we control; here an `if` is an expression of both its branches and a
+// loop its unrolling, and there is no probe ladder, no table iteration order and
+// no side effects. What is left is a grammar and a set of name checks. For a new
+// model this is the language to reach for; Lua stays for the models that already
+// exist and for the ones that genuinely need a general-purpose language.
 //
 // `select`, `lt`, `le`, `eq`, `land`, `lor`, `lnot` are ordinary builtins spelled
 // exactly as on the Lua side, so a model can be transliterated between the two
@@ -30,12 +30,13 @@
 //                     importdecl | datasetdecl | statedecl | nextdecl | check } EOF
 //   + inputdecl  := 'in' NAME [ ':' type ] { ',' NAME [ ':' type ] }
 //   + importdecl := 'import' NAME [ 'as' NAME ] | 'import' STR 'as' NAME
-//   + definition := [ 'out' ] 'def' NAME [ '(' param { ',' param } ')' ] [ ':' type ] '=' expr
-//   + param      := NAME [ ':' type ]
+//   + definition := [ 'out' ] 'def' NAME [ '(' param { ',' param } ')' ] [ ':' level ] '=' expr
+//   + param      := NAME [ ':' level ]
+//   + level      := 'fixed' [ type ] | type     // `n : fixed`, a value the program fixes
 //   + spread     := 'out' expr          // the fields of a record, an output each
 //   + typedecl   := 'type' NAME '=' type
 //   + type       := ( 'number' | NAME | '{' NAME [ ':' type ] { ',' NAME [ ':' type ] } '}' )
-//                   { '[' NUM ']' }     // number[3][3]: 3 arrays of 3 numbers
+//                   { '[' expr ']' }    // number[3][n]: 3 arrays of n numbers, which are fixed
 //   + datasetdecl := 'dataset' NAME '(' attribute { ',' attribute } ')'
 //   + attribute  := NAME '=' ( STR | NUM | '(' value { ',' value } ')' )
 //                    // those of the core format; an ASAGI file's variable and the boundary have
@@ -47,8 +48,9 @@
 //   + metadecl   := 'meta' NAME '=' ( STR | WHOLE ) { ',' ( STR | WHOLE ) }
 //   + comment    := '#' { any } NEWLINE
 //
-//   + expr       := block | 'if' expr 'then' expr 'else' expr | or [ ':' type ]
+//   + expr       := block | 'if' expr 'then' expr 'else' expr | fold | or [ ':' level ]
 //   + block      := definition { definition } 'in' expr      // none of them with 'out'
+//   + fold       := 'fold' NAME '=' expr 'for' NAME 'in' expr 'next' expr
 //   + or         := and { 'or' and }
 //   + and        := not { 'and' not }
 //   + not        := 'not' not | comparison
@@ -61,6 +63,9 @@
 //     primary    := NUM | NAME [ '(' args ')' ] | NAME '.' NAME '(' args ')' | '(' expr ')'
 //                 | '{' NAME '=' expr { ',' NAME '=' expr } '}' | '[' expr { ',' expr } ']'
 //                 | '[' expr 'for' NAME 'in' expr ']'
+//   + args       := arg { ',' arg }
+//   + arg        := [ NAME '=' ] expr     // by position, and after those by the name of a
+//   parameter
 //
 // The declarations stand in any order, but for the meta lines, which come first.
 //
@@ -96,8 +101,28 @@
 // checked. After `out`, `def` declares an output; so a block whose record gives the outputs stands
 // in parentheses, `out (def a = x in {u = a, v = 2 * a})`.
 //
+// FIXED VALUES are known when the program is loaded. The form of a program depends on them, so an
+// index, a length, the n of range(n) and of eye(n) and the initial value of a state have to be.
+// Fixed are numbers, lengths, the elements of range(n), and what the exact and the IEEE operations,
+// the comparisons, `and`, `or`, `not` and `if` make of them, computed in binary64. `exp`, `sin` and
+// the other elementary functions are not among these, since their last bits depend on the math
+// library, and the conversions are not. An `if` whose condition is a fixed number is its branch,
+// and the other is no part of the program: `if k == 0 then x else w[k - 1]` is valid at k = 0. The
+// second operand of `and` and `or` is none either, where the first decides. What is wrong with the
+// value of a definition is an error where that is read, so the definition may stand before the
+// `if`. The names are checked in all of them. `n : fixed` says that an argument has to be fixed,
+// and makes one of the point an error of the call; without it, a parameter is as fixed as its
+// argument.
+//
+// LOOPS. `fold s = c for k in range(n) next e` has the last e as its value, where s is c at first,
+// and then the e of the iteration before. It runs over an array, as a comprehension, and is its
+// unrolling: the iterations are operations of the program each. s has the form of c in all of them,
+// but a number of c stands for every number of e at its place: a fold from 0 sums arrays, too. A
+// stop is an `if` in e that keeps s.
+//
 // TYPES. `type elastic = {rho, mu, lambda}` names the form of a value, structurally: a record of
-// those fields (a field without a type is a number), `number[3]` an array of 3 numbers. The
+// those fields (a field without a type is a number), `number[3]` an array of 3 numbers. A length
+// may be any fixed expression, of the other parameters, too: `def f(w : number[n], n : fixed)`. The
 // materials of SeisSol are types of their parameters (registerRecordType()). `e : t` is e as a
 // value of t: checked, and of the fields of t, in its order -- a record may have more, which it
 // leaves out. An input, a definition, its parameters and an output (`out e : elastic`) may give a

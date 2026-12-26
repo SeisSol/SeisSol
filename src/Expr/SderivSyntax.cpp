@@ -79,7 +79,8 @@ enum class TokenKind : std::uint8_t {
   Not,
   Meta,
   Next,
-  Reserved,
+  Fold,
+  Fixed,
   Eof
 };
 
@@ -92,8 +93,7 @@ struct Token {
 };
 
 // The words that are no names, unless they are escaped: those of the core format as well
-// (Core.cpp). `fold` and `fixed` have no meaning yet; loops and parameters fixed as a module is
-// read will take them, without a word that scripts may have by then.
+// (Core.cpp).
 const std::unordered_map<std::string, TokenKind> Keywords = {
     {"inf", TokenKind::Num},     {"nan", TokenKind::Num},       {"in", TokenKind::In},
     {"def", TokenKind::Def},     {"out", TokenKind::Out},       {"dataset", TokenKind::Dataset},
@@ -101,7 +101,7 @@ const std::unordered_map<std::string, TokenKind> Keywords = {
     {"for", TokenKind::For},     {"import", TokenKind::Import}, {"if", TokenKind::If},
     {"then", TokenKind::Then},   {"else", TokenKind::Else},     {"and", TokenKind::And},
     {"or", TokenKind::Or},       {"not", TokenKind::Not},       {"meta", TokenKind::Meta},
-    {"next", TokenKind::Next},   {"fold", TokenKind::Reserved}, {"fixed", TokenKind::Reserved}};
+    {"next", TokenKind::Next},   {"fold", TokenKind::Fold},     {"fixed", TokenKind::Fixed}};
 
 const char* describe(TokenKind kind) {
   switch (kind) {
@@ -117,6 +117,10 @@ const char* describe(TokenKind kind) {
     return "`then`";
   case TokenKind::Else:
     return "`else`";
+  case TokenKind::For:
+    return "`for`";
+  case TokenKind::Next:
+    return "`next`";
   case TokenKind::Eof:
     return "end of input";
   default:
@@ -351,6 +355,12 @@ class Parser {
           input.position = name.position;
           if (peek().kind == TokenKind::Op && valueIs(":")) {
             eat(TokenKind::Op, ":");
+            if (peek().kind == TokenKind::Fixed) {
+              throw SderivError("parse",
+                                "the input `" + input.name +
+                                    "` is a value of the point, and none that is fixed",
+                                peek().position);
+            }
             input.type = typeExpression();
           }
           parsed.inputs.push_back(std::move(input));
@@ -823,13 +833,21 @@ class Parser {
     node.text = of == DefinitionOf::Block ? name : qualified(name);
     if (valueIs("(")) {
       eat(TokenKind::Op, "(");
-      // a parameter, and its type: `p : velocities`
+      // a parameter, and what it is: `p : velocities`, `n : fixed`
       const auto parameter = [&]() {
-        node.params.push_back(eat(TokenKind::Name).value);
+        const Token& parameterName = eat(TokenKind::Name);
+        if (std::find(node.params.begin(), node.params.end(), parameterName.value) !=
+            node.params.end()) {
+          throw SderivError("parse",
+                            "the definition `" + name + "` has the parameter `" +
+                                parameterName.value + "` twice",
+                            parameterName.position);
+        }
+        node.params.push_back(parameterName.value);
         node.paramTypes.push_back(NoType);
         if (peek().kind == TokenKind::Op && valueIs(":")) {
           eat(TokenKind::Op, ":");
-          node.paramTypes.back() = typeExpression();
+          node.paramTypes.back() = level();
         }
       };
       if (!valueIs(")")) {
@@ -862,15 +880,31 @@ class Parser {
     // the type of its value: `def lame(p : velocities) : elastic = ...`
     if (peek().kind == TokenKind::Op && valueIs(":")) {
       eat(TokenKind::Op, ":");
-      node.type = typeExpression();
+      node.type = level();
     }
     eat(TokenKind::Op, "=");
     node.a = expression();
     return arena_.add(std::move(node));
   }
 
+  /// What a parameter or a value is: a type, `fixed`, a value known when the program is loaded, or
+  /// both, `fixed number[3]`.
+  TypeId level() {
+    if (peek().kind != TokenKind::Fixed) {
+      return typeExpression();
+    }
+    TypeExpression type;
+    type.kind = TypeExpression::Kind::Fixed;
+    type.position = peek().position;
+    eat(TokenKind::Fixed);
+    if (peek().kind == TokenKind::Name || (peek().kind == TokenKind::Op && valueIs("{"))) {
+      type.items.push_back(typeExpression());
+    }
+    return arena_.addType(std::move(type));
+  }
+
   /// A type: `number`, the name of a type, a record of fields `{rho, mu : number, v : vector}`,
-  /// each followed by the lengths of the arrays of it, the outermost first: `number[3][3]`.
+  /// each followed by the lengths of the arrays of it, the outermost first: `number[3][n]`.
   TypeId typeExpression() {
     const Nesting nesting(*this);
     TypeExpression type;
@@ -904,6 +938,12 @@ class Parser {
       eat(TokenKind::Op, "}");
     } else {
       const Token& name = peek();
+      if (name.kind == TokenKind::Fixed) {
+        throw SderivError("parse",
+                          "`fixed` says what a parameter or a value is as a whole, before its "
+                          "type, and is no part of a type",
+                          name.position);
+      }
       if (name.kind != TokenKind::Name) {
         throw SderivError("parse",
                           "expected a type: number, the name of a type, or a record {...}, not '" +
@@ -922,26 +962,28 @@ class Parser {
       }
     }
     TypeId id = arena_.addType(std::move(type));
-    // arrays of it, the first length the outermost
-    std::vector<std::pair<std::size_t, int>> lengths;
+    // arrays of it, the first length the outermost: numbers, or expressions the program fixes
+    std::vector<SurfaceId> lengths;
     while (peek().kind == TokenKind::Op && valueIs("[")) {
       eat(TokenKind::Op, "[");
-      const Token& length = eat(TokenKind::Num);
-      if (length.value.find_first_not_of("0123456789") != std::string::npos ||
-          length.value.size() > 6 || std::stoul(length.value) == 0) {
+      const Token& first = peek();
+      const SurfaceId length = expression();
+      if (arena_[length].kind == SurfaceKind::Num &&
+          (first.value.find_first_not_of("0123456789") != std::string::npos ||
+           first.value.size() > 6 || std::stoul(first.value) == 0)) {
         throw SderivError("parse",
-                          "the length of an array is a whole number from 1, not " + length.value,
-                          length.position);
+                          "the length of an array is a whole number from 1, not " + first.value,
+                          first.position);
       }
       eat(TokenKind::Op, "]");
-      lengths.emplace_back(std::stoul(length.value), length.position);
+      lengths.push_back(length);
     }
     for (auto length = lengths.rbegin(); length != lengths.rend(); ++length) {
       TypeExpression array;
       array.kind = TypeExpression::Kind::Array;
-      array.length = length->first;
+      array.length = *length;
       array.items = {id};
-      array.position = length->second;
+      array.position = arena_[*length].position;
       id = arena_.addType(std::move(array));
     }
     return id;
@@ -1018,18 +1060,52 @@ private:
       node.args.push_back(expression());
       return arena_.add(std::move(node));
     }
+    if (peek().kind == TokenKind::Fold) {
+      return fold();
+    }
     const SurfaceId value = disjunction();
-    // `e : elastic`: e as a value of the type, its fields those of the type
+    // `e : elastic`: e as a value of the type, its fields those of the type; `e : fixed`
     if (peek().kind == TokenKind::Op && valueIs(":")) {
       SurfaceNode node;
       node.kind = SurfaceKind::Ascription;
       node.position = peek().position;
       eat(TokenKind::Op, ":");
       node.a = value;
-      node.type = typeExpression();
+      node.type = level();
       return arena_.add(std::move(node));
     }
     return value;
+  }
+
+  /// `fold s = c for k in range(n) next e`: s is c at first, and e after every iteration; the value
+  /// is the last e, as far as an expression goes.
+  SurfaceId fold() {
+    SurfaceNode node;
+    node.kind = SurfaceKind::Fold;
+    node.position = peek().position;
+    const Token& word = eat(TokenKind::Fold);
+    if (peek().kind != TokenKind::Name) {
+      throw SderivError("parse",
+                        "a loop is `fold s = c for k in range(n) next e`, and `" + peek().value +
+                            "` is no name" + reservedNote(word),
+                        peek().position);
+    }
+    node.text = next().value;
+    eat(TokenKind::Op, "=");
+    node.a = expression();
+    eat(TokenKind::For);
+    const Token& index = eat(TokenKind::Name);
+    if (index.value == node.text) {
+      throw SderivError("parse",
+                        "the loop has `" + index.value + "` as its value and as its index",
+                        index.position);
+    }
+    node.params.push_back(index.value);
+    eat(TokenKind::In);
+    node.b = expression();
+    eat(TokenKind::Next);
+    node.args.push_back(expression());
+    return arena_.add(std::move(node));
   }
 
   /// `a or b`, `a and b` and `not a`, which bind less than the comparisons, as in Python.
@@ -1218,10 +1294,10 @@ private:
         node.position = position;
         node.text = std::move(name);
         if (!valueIs(")")) {
-          node.args.push_back(expression());
+          argument(node);
           while (valueIs(",")) {
             eat(TokenKind::Op, ",");
-            node.args.push_back(expression());
+            argument(node);
           }
         }
         eat(TokenKind::Op, ")");
@@ -1292,6 +1368,28 @@ private:
     }
     throw SderivError(
         "parse", "unexpected '" + token.value + "'" + reservedNote(token), token.position);
+  }
+
+  /// An argument of the Call `node`: by position, or, after those, by the name of its parameter,
+  /// `n = 210`.
+  void argument(SurfaceNode& node) {
+    // `=` is no operator of an expression, so a name before it is one of a parameter
+    if (peek().kind == TokenKind::Name && peekAt(1).kind == TokenKind::Op &&
+        peekAt(1).value == "=") {
+      const Token& name = next();
+      if (std::find(node.params.begin(), node.params.end(), name.value) != node.params.end()) {
+        throw SderivError("parse",
+                          "the parameter `" + name.value + "` of `" + node.text +
+                              "` is given twice",
+                          name.position);
+      }
+      node.params.push_back(name.value);
+      eat(TokenKind::Op, "=");
+    } else if (!node.params.empty()) {
+      throw SderivError(
+          "parse", "the arguments by position come before those by name", peek().position);
+    }
+    node.args.push_back(expression());
   }
 
   /// The name a declaration of the module declares, qualified where the module is imported.

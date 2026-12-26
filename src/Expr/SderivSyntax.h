@@ -26,10 +26,12 @@ namespace seissol::expr::sderiv {
 
 // ========================================================== surface AST =====
 using SurfaceId = int;
-// Record: the fields `params` of the values `args`; Array: the elements `args`; Field: the field
-// `text` of `a`; Index: the element `b` of `a`; Ascription: `a` as the type `type`; Comprehension:
-// the array of `a` for every element `text` of the array `b`; Conditional: `if args[0] then
-// args[1] else args[2]`; Block: `a` with the definitions `args`, of the kind Def.
+// Call: of `text` with the arguments `args`, the last of them those of the parameters `params`,
+// given by name; Record: the fields `params` of the values `args`; Array: the elements `args`;
+// Field: the field `text` of `a`; Index: the element `b` of `a`; Ascription: `a` as the type
+// `type`; Comprehension: the array of `a` for every element `text` of the array `b`; Conditional:
+// `if args[0] then args[1] else args[2]`; Block: `a` with the definitions `args`, of the kind Def;
+// Fold: the loop `fold text = a for params[0] in b next args[0]`.
 enum class SurfaceKind : std::uint8_t {
   Num,
   Name,
@@ -44,7 +46,8 @@ enum class SurfaceKind : std::uint8_t {
   Index,
   Ascription,
   Comprehension,
-  Conditional
+  Conditional,
+  Fold
 };
 
 using TypeId = int;
@@ -67,15 +70,17 @@ struct SurfaceNode {
 };
 
 // A type as a module spells it (`type t = ...`, `e : t`): a number, the type of a name, a record of
-// typed fields, or an array of a length of a type.
+// typed fields, or an array of a length of a type. Fixed: a value known when the program is loaded,
+// of the type `items`, or of any form where that is empty (`n : fixed`, `c : fixed number[3]`).
 struct TypeExpression {
-  enum class Kind : std::uint8_t { Number, Name, Record, Array };
+  enum class Kind : std::uint8_t { Number, Name, Record, Array, Fixed };
   Kind kind{Kind::Number};
   std::string name;
   /// of a record its fields, with `items` their types; of an array, `items` its element type
   std::vector<std::string> fields;
   std::vector<TypeId> items;
-  std::size_t length{0};
+  /// of an array, its length, an expression of a number the program fixes
+  SurfaceId length{-1};
   int position{0};
   int module{0};
 };

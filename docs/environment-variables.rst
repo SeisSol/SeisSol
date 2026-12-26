@@ -279,6 +279,29 @@ these functions, which it then hides. The traction on a plane, as a derived outp
    out def normal_stress = dot(t, n)
    out def shear_stress = norm(t - dot(t, n) * n)
 
+Some values a module has to fix, as the form of the program depends on them: an index, a length,
+the ``n`` of ``range(n)`` and the initial value of a state (below). Fixed are numbers, lengths, the
+elements of ``range(n)``, and what the arithmetic, functions such as ``sqrt``, ``floor`` and ``max``,
+comparisons and ``if`` make of them; not ``exp``, ``sin`` and others whose last bits depend on the
+math library, nor the conversions ``f64`` and ``f32``. An ``if`` whose condition is fixed is its
+branch, and the other is no part of the program, so ``if k == 0 then x else w[k - 1]`` is valid for
+the first ``k``, too. A function may ask for a fixed argument, ``n : fixed``, so that one of the
+point is an error at the call.
+
+``fold s = c for k in range(n) next e`` is a loop. ``s`` is ``c`` at first and then the ``e`` of the
+iteration before, and the value is the last ``e``. It runs over any array, as ``[e for k in a]``
+does, and is unrolled as well: every iteration adds its operations to the program. ``s`` keeps the
+form of ``c``, where a number stands for every number of ``e``; a record carries several values. The
+arguments of a function may be given by the names of its parameters, after those by position:
+
+.. code-block:: text
+
+   in x
+   def polynomial(c, x) = fold s = 0 for a in c next s * x + a
+   def newton(guess, x, n : fixed) = fold r = guess for k in range(n) next (r + x / r) / 2
+   out def v = polynomial([3, 2, 1], x)       # (3 x + 2) x + 1
+   out def root = newton(1, x, n = 5)
+
 A state is a value kept from one call to the next at every point: ``state peak = 0`` declares it
 with its initial value, ``next peak = max(peak, v)`` gives its next value, and ``peak`` reads the
 value of the call before, wherever it stands. It may be an array or a record,
