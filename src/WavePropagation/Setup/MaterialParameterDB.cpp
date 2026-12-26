@@ -122,18 +122,24 @@ ElementAverageGenerator::ElementAverageGenerator(CellToVertexArray cellToVertex,
 }
 
 data::DataTable ElementAverageGenerator::generate() const {
-  const auto numQuadpoints = quadraturePoints_.size();
+  return generate(0, cellToVertex_.size);
+}
 
-  // the quadrature points of every element
-  data::DataTable table(cellToVertex_.size * numQuadpoints);
+data::DataTable ElementAverageGenerator::generate(std::size_t firstCell,
+                                                  std::size_t cellCount) const {
+  const auto numQuadpoints = quadraturePoints_.size();
+  const auto offset = firstCell * numQuadpoints;
+
+  // the quadrature points of the cells
+  data::DataTable table(cellCount * numQuadpoints);
   bindPointSet(
       table,
-      [this](std::size_t first, std::size_t count, double* xyz) {
-        cellPointCoordinates(cellToVertex_, quadraturePoints_, first, count, xyz);
+      [this, offset](std::size_t first, std::size_t count, double* xyz) {
+        cellPointCoordinates(cellToVertex_, quadraturePoints_, offset + first, count, xyz);
       },
-      [this, numQuadpoints](std::size_t first, std::size_t count, std::int32_t* out) {
+      [this, offset, numQuadpoints](std::size_t first, std::size_t count, std::int32_t* out) {
         for (std::size_t i = 0; i < count; ++i) {
-          out[i] = cellToVertex_.elementGroups((first + i) / numQuadpoints);
+          out[i] = cellToVertex_.elementGroups((offset + first + i) / numQuadpoints);
         }
       });
   return table;
@@ -148,6 +154,10 @@ concept AveragedMaterial = requires(const std::vector<double>& weights,
                                     const std::function<const T&(std::size_t)>& sample) {
   { T::averaged(weights, sample) } -> std::same_as<T>;
 };
+
+/// The samples that exist at once where the material is averaged over the cells: enough for all
+/// threads, and few enough for a rank with many cells of a high order.
+constexpr std::size_t SamplesAtOnce = std::size_t{1} << 22;
 
 } // namespace
 
@@ -187,64 +197,60 @@ void MaterialParameterDB<T>::evaluate(data::DataReader& model, const QueryGenera
   // * if not (e.g. poroelastic or anisotropic with just elastic parameters), parse elastic or
   // acoustic first, then convert to the target material
 
-  const auto evaluateModel = [&] {
-    auto table = queryGen.generate();
-    const std::size_t numPoints = table.numPoints();
-
-    std::vector<T> materialsFromQuery(numPoints);
+  // the materials at the points of a table
+  const auto evaluateModel = [&](data::DataTable table, std::vector<T>& samples) {
+    samples.resize(table.numPoints());
     for (const auto& [name, pointer] : T::ParameterMap) {
-      table.bindMemberView(name, data::Direction::Out, materialsFromQuery.data(), pointer);
+      table.bindMemberView(name, data::Direction::Out, samples.data(), pointer);
     }
     // a parameter the material file may leave out keeps its default where it does
     if constexpr (requires { T::OptionalParameterMap; }) {
       for (const auto& [name, pointer] : T::OptionalParameterMap) {
         if (supplied.contains(name)) {
-          table.bindMemberView(name, data::Direction::Out, materialsFromQuery.data(), pointer);
+          table.bindMemberView(name, data::Direction::Out, samples.data(), pointer);
         }
       }
     }
 
     data::evaluate(model, table, "volume material:" + T::Text);
-
-    return materialsFromQuery;
   };
 
   if (canEvaluateFor<T>(supplied)) {
-    const auto materialsFromQuery = evaluateModel();
-    const std::size_t numPoints = materialsFromQuery.size();
-
     // Only use homogenization when ElementAverageGenerator has been supplied
     if (const auto* gen = dynamic_cast<const ElementAverageGenerator*>(&queryGen)) {
       const auto& quadratureWeights = gen->getQuadratureWeights();
-      const std::size_t numElems = numPoints / quadratureWeights.size();
+      const std::size_t numElems = gen->cellCount();
 
       // allocate output array
       materials_->resize(numElems);
 
       // Compute homogenized material parameters for every element in a specialization for the
-      // particular material
+      // particular material; for some elements at a time, since a cell has many samples
+      const auto elemsAtOnce = std::max<std::size_t>(SamplesAtOnce / quadratureWeights.size(), 1);
+      std::vector<T> samples;
+      for (std::size_t firstElem = 0; firstElem < numElems; firstElem += elemsAtOnce) {
+        const auto count = std::min(elemsAtOnce, numElems - firstElem);
+        evaluateModel(gen->generate(firstElem, count), samples);
 
 #pragma omp parallel for schedule(static)
-      for (std::size_t elementIdx = 0; elementIdx < numElems; ++elementIdx) {
-        const auto first = elementIdx * quadratureWeights.size();
-        if constexpr (AveragedMaterial<T>) {
-          materials_->at(elementIdx) = T::averaged(
-              quadratureWeights, [&materialsFromQuery, first](std::size_t point) -> const T& {
-                return materialsFromQuery[first + point];
-              });
-        } else {
-          // (see getBestQueryGenerator)
-          materials_->at(elementIdx) = materialsFromQuery[first];
+        for (std::size_t i = 0; i < count; ++i) {
+          const auto first = i * quadratureWeights.size();
+          auto& material = materials_->at(firstElem + i);
+          if constexpr (AveragedMaterial<T>) {
+            material =
+                T::averaged(quadratureWeights, [&samples, first](std::size_t point) -> const T& {
+                  return samples[first + point];
+                });
+          } else {
+            // (see getBestQueryGenerator)
+            material = samples[first];
+          }
         }
       }
     } else {
-      // allocate output array
-      materials_->resize(numPoints);
-
       // Usual behavior without homogenization
-      for (std::size_t i = 0; i < numPoints; ++i) {
-        materials_->at(i) = T(materialsFromQuery[i]);
-      }
+      materials_->clear();
+      evaluateModel(queryGen.generate(), *materials_);
     }
   } else {
     // hard-code tests for elastic or acoustic material here (only if a conversion constructor
@@ -254,7 +260,8 @@ void MaterialParameterDB<T>::evaluate(data::DataReader& model, const QueryGenera
 
       // no surrogate worked
       // fail gracefully by just trying to evaluate the original model and fail there
-      (void)evaluateModel();
+      std::vector<T> samples;
+      evaluateModel(queryGen.generate(), samples);
     }
   }
 }
