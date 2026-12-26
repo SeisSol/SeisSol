@@ -1314,7 +1314,7 @@ seissol_add_comparison(
     CANDIDATE sponge-skew48-uniform
     TOLERANCE 1e-12
     SINGLE_TOLERANCE 1e-4
-    SCALE column
+    SCALE vector
     DECAY 1000
     LABELS "identity;sponge")
 # In a sponge too weak to change anything, in a part of the cells, they are the same waves; and
