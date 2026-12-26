@@ -22,6 +22,7 @@ from types import SimpleNamespace
 import generate
 import numpy as np
 import pytest
+from kernels.basis import NAMES
 from yateto import Generator
 from yateto.ast.node import (
     Accumulate,
@@ -57,6 +58,8 @@ CONFIGURATIONS |= {
     )
     for name, configuration in CONFIGURATIONS.items()
 }
+# of a higher order, for the kernels whose steps depend on it
+CONFIGURATIONS["acoustic-high"] = ("acoustic", "linearck", 6, 0)
 
 
 class Recorder:
@@ -78,9 +81,9 @@ class Recorder:
         return {}
 
 
-def generated_kernels(directory, simulations=1):
+def generated_kernels(directory, simulations=1, basis=NAMES[0]):
     """The kernels of each of the CONFIGURATIONS by their names, for so many fused
-    simulations; `directory` takes what generate.py writes."""
+    simulations and in the given basis; `directory` takes what generate.py writes."""
     configs = directory / "configs.json"
     configs.write_text(
         json.dumps(
@@ -109,6 +112,7 @@ def generated_kernels(directory, simulations=1):
     arguments = {
         "configs": configs,
         "matricesDir": Path(generate.__file__).parent / "matrices",
+        "basis": basis,
         "outputDir": directory / "output",
         "host_arch": "hsw",
         "device_arch": "sm_80",

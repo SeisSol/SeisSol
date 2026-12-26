@@ -47,10 +47,11 @@ PREDICTORS = {
 }
 
 
-@pytest.fixture(scope="module")
-def kernels(tmp_path_factory):
-    """The kernels of each configuration by their names."""
-    return generated_kernels(tmp_path_factory.mktemp("kernels"))
+@pytest.fixture(scope="module", params=["dubiner", "bernstein"])
+def kernels(request, tmp_path_factory):
+    """The kernels of each configuration by their names. The Bernstein basis takes ways of its
+    own on a device (ADERDGBase.factorsLift)."""
+    return generated_kernels(tmp_path_factory.mktemp("kernels"), basis=request.param)
 
 
 def tensors(statements):
@@ -213,7 +214,7 @@ def test_the_faces_of_a_cell_in_one_kernel(kernels, configuration):
         operands = {
             name: values[of_face(name, face)]
             for name, tensor in tensors(host).items()
-            if not tensor.temporary
+            if not tensor.temporary and tensor.values() is None
         }
         values[target] = results(host, values_of(host, **operands))[target]
     assert_same({target: device}, {target: values[target]})

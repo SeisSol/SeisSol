@@ -1353,6 +1353,8 @@ class ADERDGBase(ABC):
             self.traceJump = self.nodalTemporary("traceJump", shape)
         if any(self.fusesFaces(target) for target in self.kwargs.get("targets") or []):
             self._configureFusedFaces()
+            if self.factorsLift():
+                self._configureLiftFactors()
 
     def _faceOperator(self, name, matrix, args):
         """An operator of the traces formed from the matrix files, without the
@@ -1407,6 +1409,114 @@ class ADERDGBase(ABC):
         in one kernel (_configureFusedFaces): on the device, where a launch
         costs more than a face does. The host keeps a kernel per face."""
         return target == "gpu"
+
+    def factorsLift(self):
+        """Whether the kernel of the four correctors of a cell lifts the flux of
+        a face through the sparse factors of the lift (_configureLiftFactors)
+        rather than its one matrix: in the Bernstein basis, which has them, and
+        on a device whose code generator reads a sparse matrix by its entries,
+        which the old GPU interface does not (see traceMatrixArgs). A flux that
+        is formed at the points of a face is lifted from there (nodalMaterial).
+        """
+        return (
+            self.basis.name == "bernstein"
+            and not self.nodalMaterial
+            and not self.kwargs.get("old_gpu_interface", True)
+        )
+
+    def _configureLiftFactors(self):
+        """The lift of a face (traceLift) in the Bernstein basis as sparse
+        factors (Chan and Warburton 2017, SIAM J. Sci. Comput. 39(2)).
+
+        The modes of a cell of degree N lie in layers over a face: the layer j
+        are those that hold j times the vertex opposite to the face, as many as
+        a face basis of the degree N - j has. What the lift gives in the layer
+        on the face is one matrix applied to the face modes, with seven entries
+        per row at most (liftFirst); what it gives in a layer further up follows
+        from the layer below through the transposed of a degree elevation, with
+        three entries per row (liftNext(j)). liftPlace(face, j) puts the layer j
+        into the modes of the cell. The factors have two fifths of the entries of
+        the one matrix at order 4, and less than a fifth at order 6."""
+        degree = self.order - 1
+
+        def faceModes(n):
+            return [(n - i, i - j, j) for i in range(n + 1) for j in range(i + 1)]
+
+        def lowering(n):
+            # the transposed of the elevation from the degree n - 1 to n, times n
+            higher, lower = faceModes(n), faceModes(n - 1)
+            matrix = np.zeros((len(lower), len(higher)))
+            for row, mode in enumerate(lower):
+                for vertex in range(3):
+                    raised = tuple(a + (i == vertex) for i, a in enumerate(mode))
+                    matrix[row, higher.index(raised)] = raised[vertex]
+            return matrix
+
+        first = lowering(degree + 1) @ lowering(degree + 1).T
+        following = [-lowering(degree - j) / (j + 2) for j in range(degree)]
+        layers = [first]
+        for matrix in following:
+            layers.append(matrix @ layers[-1])
+
+        self.liftFirst = self._sparseOperator("liftFirst", first)
+        self.liftNext = [
+            self._sparseOperator(f"liftNext({j})", matrix)
+            for j, matrix in enumerate(following)
+        ]
+        self.liftPlace = []
+        for face in range(4):
+            lift = dense(
+                self.traceLift[face], self.transpose(self.traceLift[face].name())
+            )
+            places = []
+            for layer in layers:
+                # each mode of the layer is the row of the lift with its values
+                place = np.zeros((lift.shape[0], layer.shape[0]))
+                for mode, values in enumerate(layer):
+                    place[np.argmin(np.abs(lift - values).max(axis=1)), mode] = 1
+                places.append(place)
+            product = sum(place @ layer for place, layer in zip(places, layers))
+            deviation = np.abs(product - lift).max()
+            if deviation > self.TraceZeroTolerance * np.abs(lift).max():
+                raise ValueError(
+                    f"the lift of face {face} is not the product of its factors "
+                    f"({deviation})"
+                )
+            self.liftPlace.append(
+                [
+                    self._sparseOperator(f"liftPlace({face},{j})", place)
+                    for j, place in enumerate(places)
+                ]
+            )
+        self.liftLayers = [
+            self.nodalTemporary(
+                f"liftLayer({j})", (layer.shape[0], self.numExtendedQuantities())
+            )
+            for j, layer in enumerate(layers)
+        ]
+
+    def _sparseOperator(self, name, matrix):
+        """An operator of the traces that is stored by its entries."""
+        return self._faceOperator(
+            name, matrix, {"memoryLayoutClass": CSCMemoryLayout, "alignStride": False}
+        )
+
+    def _liftThroughFactors(self, face, flux, target, accumulate):
+        """The statements that lift the flux `flux` of a face, in the face modes,
+        into the field `target` through the factors of the lift
+        (_configureLiftFactors), as the last two of traceCorrector do."""
+        statements = []
+        lifted = target["kp"] if accumulate else None
+        below = flux
+        for j, matrix in enumerate([self.liftFirst, *self.liftNext]):
+            layer = self.definedOnce(self.liftLayers[j])
+            statements.append(layer["np"] <= matrix[self.t("nm")] * below["mp"])
+            # (an index of its own, as the layers differ in their extents)
+            mode = "abcdefghij"[j]
+            part = self.liftPlace[face][j][self.t("k" + mode)] * layer[mode + "p"]
+            lifted = part if lifted is None else lifted + part
+            below = layer
+        return statements + [target["kp"] <= lifted]
 
     def blocksFaceTraces(self):
         """Whether the kernel that takes the four faces of a cell at once writes
@@ -1518,6 +1628,7 @@ class ADERDGBase(ABC):
         operands=None,
         target=None,
         accumulate=True,
+        factored=False,
     ):
         """What the corrector of one face adds to the field the faces lift into:
         the flux of the two traces of the face, lifted into the cell, less the
@@ -1547,7 +1658,9 @@ class ADERDGBase(ABC):
         `operands` are the tensors of the face it reads the operator of the
         corrector from (faceOperands); the ones of the single face a kernel
         applies otherwise. `target` takes the place of the field, and is
-        written instead of added to without `accumulate`.
+        written instead of added to without `accumulate`. Where the flux is one
+        matrix per side, `factored` lifts it through the factors of the lift
+        (_configureLiftFactors).
         """
         own = self.faceTrace if ownTrace is None else ownTrace
         neighbor = self.faceTraceNeighbor if neighborTrace is None else neighborTrace
@@ -1578,9 +1691,13 @@ class ADERDGBase(ABC):
         statements = [jump["mq"] <= own["mq"] - self.reflectedTrace(neighbor)]
         product = self.definedOnce(self.traceProduct)
         fluxMatrix = operands.get("fluxMatrix", self.AplusT)
+        statements.append(product["mp"] <= jump["mq"] * fluxMatrix["qp"])
+        if factored:
+            return statements + self._liftThroughFactors(
+                face, product, target, accumulate
+            )
         lifted = self.traceLift[face][self.t("km")] * product["mp"]
         return statements + [
-            product["mp"] <= jump["mq"] * fluxMatrix["qp"],
             target["kp"] <= (target["kp"] + lifted if accumulate else lifted),
         ]
 
@@ -1723,6 +1840,7 @@ class ADERDGBase(ABC):
                 operands=self.faceOperands(face),
                 target=update,
                 accumulate=not summed or face > 0,
+                factored=self.factorsLift(),
             )
         if summed:
             statements.append(target["kp"] <= target["kp"] + update["kp"])
