@@ -15,6 +15,7 @@
 #include "Expr/Interval.h"
 #include "Expr/Ir.h"
 #include "Expr/Program.h"
+#include "Machine.h"
 
 #include <algorithm>
 #include <array>
@@ -143,47 +144,6 @@ class Draws {
   std::mt19937_64 random_;
   std::uniform_real_distribution<double> uniform_{-1.0, 1.0};
 };
-
-/// The range that every library keeps to.
-inline Interval rangeOf(Fn fn) {
-  switch (fn) {
-  case Fn::Sin:
-  case Fn::Cos:
-  case Fn::Tanh:
-  case Fn::Erf:
-    return Interval::number(-1.0, 1.0);
-  case Fn::Exp:
-  case Fn::Acosh:
-  case Fn::Acos:
-    return Interval::number(0.0, Inf);
-  case Fn::Cosh:
-    return Interval::number(1.0, Inf);
-  default:
-    return Interval::number(-Inf, Inf);
-  }
-}
-
-/// `value` as a backend may give it: moved by up to `ulps`, with its sign.
-template <typename T>
-T moved(Fn fn, T value, int ulps) {
-  const Interval range = rangeOf(fn);
-  T result = value;
-  for (int step = 0; step < std::abs(ulps); ++step) {
-    const T toward = static_cast<T>(ulps > 0 ? Inf : -Inf);
-    const T next = std::nextafter(result, toward);
-    if (!range.holds(static_cast<double>(next)) || (next < 0) != (value < 0) || next == 0 ||
-        std::isinf(value) || value == 0) {
-      break;
-    }
-    result = next;
-  }
-  return result;
-}
-
-template <typename T>
-T flushed(T value) {
-  return std::abs(value) < std::numeric_limits<T>::min() ? T(0) : value;
-}
 
 /// What is wrong with the intervals of `fn` in the type T, or nothing.
 template <typename T>
@@ -332,6 +292,30 @@ TEST_CASE("The values an operation may have rounded lie in the unrounded interva
   }
 }
 
+TEST_CASE("The numbers of a type in an interval, and the numbers around it") {
+  constexpr double Third = 1.0 / 3.0;
+  const auto below = static_cast<double>(std::nextafter(static_cast<float>(Third), 0.0F));
+  const auto above = static_cast<double>(static_cast<float>(Third));
+  REQUIRE(below < Third);
+  REQUIRE(Third < above);
+  CHECK(fitted(Interval::number(-Third, Third), ComputeType::F32) ==
+        Interval::number(-below, below));
+  CHECK(fitted(Interval::number(Third, 1.0), ComputeType::F32) == Interval::number(above, 1.0));
+  CHECK(fitted(Interval::number(Third, 1.0), ComputeType::F64) == Interval::number(Third, 1.0));
+  // no number of the type between them, and none but an infinity beyond the largest
+  CHECK(fitted(Interval::of(Third), ComputeType::F32).isNone());
+  CHECK(fitted(Interval{Third, Third, true}, ComputeType::F32) == Interval::undefined());
+  CHECK(fitted(Interval::number(1e300, Inf), ComputeType::F32) == Interval::of(Inf));
+  CHECK(fitted(Interval::number(0.0, 1e300), ComputeType::F32) ==
+        Interval::number(0.0, std::numeric_limits<float>::max()));
+
+  const Interval wide = outward(Interval::number(1.0, 2.0));
+  CHECK(wide == Interval::number(std::nextafter(1.0, 0.0), std::nextafter(2.0, 3.0)));
+  const Interval further = unrounded(Interval::number(1.0, 2.0), ComputeType::F64, 1);
+  CHECK(further.lo < wide.lo);
+  CHECK(further.hi > wide.hi);
+}
+
 /// The interval of `fn` in binary64.
 inline Interval of(Fn fn, const Interval& x, const Interval& y = Interval::any()) {
   const std::array<Interval, 3> args{x, y, Interval::any()};
@@ -385,7 +369,9 @@ TEST_CASE("Intervals are as tight as the arithmetic") {
   CHECK(of(Fn::Pow, Interval::number(-3.0, 2.0), Interval::of(2.0)).hi == doctest::Approx(9.0));
   CHECK(of(Fn::Pow, Interval::number(-3.0, 2.0), Interval::of(3.0)).lo == doctest::Approx(-27.0));
   CHECK_FALSE(of(Fn::Pow, Interval::number(-3.0, 2.0), Interval::of(3.0)).nan);
-  CHECK(of(Fn::Pow, Interval::number(-3.0, 2.0), Interval::of(0.5)).nan);
+  CHECK(of(Fn::Pow, Interval::number(-3.0, 4.0), Interval::of(0.5)).nan);
+  CHECK(of(Fn::Pow, Interval::number(-3.0, 4.0), Interval::of(0.5)).lo == 0.0);
+  CHECK(of(Fn::Pow, Interval::number(-3.0, 4.0), Interval::of(0.5)).hi == doctest::Approx(2.0));
 
   // the remainder has the sign of the divisor
   CHECK(of(Fn::Mod, Interval::number(-10.0, 10.0), Interval::of(3.0)) ==

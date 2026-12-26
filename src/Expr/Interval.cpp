@@ -276,6 +276,10 @@ Interval power(const Interval& x, const Interval& y, int ulps) {
         result = hull(result, size);
       } else if (whole) {
         result = hull(result, negated(size));
+      } else if (y.isPoint() && std::isfinite(y.lo)) {
+        const Interval ofInfinite = Interval::of(y.lo > 0 ? Inf : 0.0);
+        result = hull(result, x.lo == -Inf ? ofInfinite : Interval::none());
+        result.nan = true;
       } else {
         result = hull(result, Interval{-size.hi, size.hi, true});
       }
@@ -593,7 +597,12 @@ float narrowed(double value) {
   return static_cast<float>(value);
 }
 
+/// For a message: the smallest numbers of a type, where an interval ends next to a zero that it
+/// does not hold, are zeros there.
 std::string numberText(double value) {
+  if (std::abs(value) < std::numeric_limits<float>::min()) {
+    return "0";
+  }
   std::array<char, 40> buffer{};
   std::snprintf(buffer.data(), buffer.size(), "%.6g", value);
   return buffer.data();
@@ -713,11 +722,15 @@ double after(double x, ComputeType type) {
   return type == ComputeType::F32 ? static_cast<double>(above(static_cast<float>(x))) : above(x);
 }
 
-Interval unrounded(const Interval& x, ComputeType type) {
+Interval unrounded(const Interval& x, ComputeType type, int ulps) {
   if (!x.hasNumber()) {
     return x;
   }
-  Interval exact{before(x.lo, type), after(x.hi, type), x.nan};
+  Interval exact = x;
+  for (int step = 0; step <= ulps; ++step) {
+    exact.lo = before(exact.lo, type);
+    exact.hi = after(exact.hi, type);
+  }
   if (x.holds(0)) {
     const double least = type == ComputeType::F32
                              ? static_cast<double>(std::numeric_limits<float>::min())
@@ -726,6 +739,29 @@ Interval unrounded(const Interval& x, ComputeType type) {
     exact.hi = std::max(exact.hi, least);
   }
   return exact;
+}
+
+Interval outward(const Interval& x) {
+  return x.hasNumber() ? Interval{below(x.lo), above(x.hi), x.nan} : x;
+}
+
+Interval fitted(const Interval& x, ComputeType type) {
+  if (!x.hasNumber() || type != ComputeType::F32) {
+    return x;
+  }
+  float lo = narrowed(x.lo);
+  float hi = narrowed(x.hi);
+  if (static_cast<double>(lo) < x.lo) {
+    lo = above(lo);
+  }
+  if (static_cast<double>(hi) > x.hi) {
+    hi = below(hi);
+  }
+  const Interval numbers{static_cast<double>(lo), static_cast<double>(hi), x.nan};
+  if (numbers.hasNumber()) {
+    return numbers;
+  }
+  return x.nan ? Interval::undefined() : Interval::none();
 }
 
 } // namespace seissol::expr

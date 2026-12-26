@@ -122,8 +122,15 @@ struct Arithmetic {
 [[nodiscard]] double after(double x, ComputeType type);
 
 /// `x`, with the exact values that an operation of the type `type` may have rounded, or flushed to
-/// zero, into it.
-[[nodiscard]] Interval unrounded(const Interval& x, ComputeType type);
+/// zero, into it, and been off by `ulps` units in the last place more.
+[[nodiscard]] Interval unrounded(const Interval& x, ComputeType type, int ulps = 0);
+
+/// `x` from the number of binary64 before it to the one after it: what bounds an exact value whose
+/// bounds were computed with one rounding.
+[[nodiscard]] Interval outward(const Interval& x);
+
+/// `x` from the first number of `type` in it to the last.
+[[nodiscard]] Interval fitted(const Interval& x, ComputeType type);
 
 } // namespace seissol::expr
 

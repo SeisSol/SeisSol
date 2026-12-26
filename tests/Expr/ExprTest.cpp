@@ -9,6 +9,7 @@
 
 #include "Backend.t.h"
 #include "Binding.t.h"
+#include "Bounds.t.h"
 #include "Branches.t.h"
 #include "Checks.t.h"
 #include "Conformance.t.h"
