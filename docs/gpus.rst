@@ -64,8 +64,8 @@ saturates the device. While these effects are also already visible on CPUs; they
 The cost model that SeisSol uses to pick a clustering can be told about both effects through
 *LtsCostLaunch* and *LtsCostFill*; see :ref:`the section on choosing the ladder automatically
 <lts_lattice_search>`.
-Both default to zero, which reproduces the CPU-oriented update counting, so they have to be measured
-and set explicitly for the clustering to reflect GPU behavior.
+Both count in cells for each rank, and default to zero, which reproduces the CPU-oriented update
+counting, so they have to be measured and set explicitly for the clustering to reflect GPU behavior.
 
 Compilation
 ~~~~~~~~~~~

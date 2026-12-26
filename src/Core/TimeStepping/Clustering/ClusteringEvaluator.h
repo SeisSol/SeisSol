@@ -60,8 +60,6 @@ class ClusteringEvaluator {
 
   /// Exact per-cell cost of the current clustering, summed over all ranks.
   [[nodiscard]] double globalCost(double wiggleFactor) const;
-  [[nodiscard]] double globalCost(const std::vector<std::uint64_t>& ratios,
-                                  double wiggleFactor) const;
 
   /// Cell weight over `floor(cellTimestep / (wiggleFactor * minimumTimestep))`, reduced over
   /// all ranks. One collective; afterwards any ladder on that base timestep can be scored

@@ -7,6 +7,7 @@
 
 #include "Core/TimeStepping/Clustering/LatticeDpSearch.h"
 
+#include "Core/TimeStepping/Clustering/ClusterLadder.h"
 #include "Core/TimeStepping/Clustering/ClusteringEvaluator.h"
 #include "Core/TimeStepping/Clustering/LadderOptimizer.h"
 #include "Core/TimeStepping/Clustering/LadderSearch.h"
@@ -92,7 +93,8 @@ SearchResult LatticeDpSearch::run(ClusteringEvaluator& evaluator,
   // side -- a large gap is the signal that a shortlist would be worth re-ranking.
   reductions_ = evaluator.realize(bestRatios, bestWiggleFactor);
   const auto maxClusterId = evaluator.globalMaxClusterId();
-  const auto realizedCost = evaluator.globalCost(bestRatios, bestWiggleFactor);
+  const auto realizedCost = evaluator.globalHistogram().cost(
+      ClusterLadder::exact(bestRatios, minimumTimestep, bestWiggleFactor), constraints.costModel);
 
   logInfo() << "The best wiggle factor is" << bestWiggleFactor << "with rates" << bestRatios
             << "and" << maxClusterId + 1 << "time clusters";

@@ -10,6 +10,7 @@
 #include "Core/TimeStepping/Clustering/TimestepHistogram.h"
 #include "TestHelper.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <mpi.h>
 #include <vector>
@@ -43,6 +44,15 @@ TEST_CASE("ClusterCostModel: the default is the legacy objective" *
     const ClusterCostModel withFill{.updateCost = 1.0, .launchCost = 0.0, .fillThreshold = 400.0};
     CHECK(withFill.clusterTerm(100.0, 1) == 400.0);
     CHECK(withFill.clusterTerm(900.0, 1) == 900.0);
+  }
+
+  SUBCASE("every rank pays for its launches and fills its own device") {
+    const ClusterCostModel oneRank{.updateCost = 1.5, .launchCost = 300.0, .fillThreshold = 500.0};
+    const auto model = oneRank.forRanks(4, 100.0);
+    CHECK(model.updateCost == 1.5);
+    CHECK(model.launchCost == 120000.0);
+    CHECK(model.fillThreshold == 200000.0);
+    CHECK(ClusterCostModel{}.forRanks(4, 100.0).isUpdateCount());
   }
 }
 
@@ -158,6 +168,18 @@ TEST_CASE("optimalLadder: splitting a bimodal distribution" * doctest::test_suit
                       LadderConstraints{.maxIndex = 8, .maxClusterCount = 8, .maxRatio = 0});
     CHECK(free.ratios == Ratios{8});
     CHECK(free.cost < capped.cost);
+  }
+
+  SUBCASE("the same mesh on more ranks takes a coarser ladder") {
+    // the work of a cluster is shared by the ranks, its launches are not
+    const ClusterCostModel oneRank{.updateCost = 1.0, .launchCost = 1.0, .fillThreshold = 0.0};
+    const LadderConstraints constraints{.maxIndex = 8, .maxClusterCount = 8, .maxRatio = 0};
+    const auto on = [&](std::size_t ranks) {
+      return optimalLadder(histogram, oneRank.forRanks(ranks, 1.0), 1.0, constraints);
+    };
+    CHECK(on(1).ratios == Ratios{8});
+    CHECK(on(1000).ratios == on(1).ratios); // one cluster of all cells: 400, two: 225 + 9/8 ranks
+    CHECK(on(2000).ratios.empty());
   }
 
   SUBCASE("the cluster budget is respected") {

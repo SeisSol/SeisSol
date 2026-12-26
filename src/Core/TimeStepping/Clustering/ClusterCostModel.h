@@ -9,6 +9,7 @@
 #define SEISSOL_SRC_CORE_TIMESTEPPING_CLUSTERING_CLUSTERCOSTMODEL_H_
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 
 namespace seissol::initializer {
@@ -33,6 +34,17 @@ struct ClusterCostModel {
   double updateCost{1.0};
   double launchCost{0.0};
   double fillThreshold{0.0};
+
+  /// The parameter file gives the two extra terms for one rank, and counts them in cells. This is
+  /// the same model for the weights of whole clusters, which are sums over all ranks and count a
+  /// cell as `cellWeight`: every rank launches kernels of its own, and has a device of its own to
+  /// fill.
+  [[nodiscard]] ClusterCostModel forRanks(std::size_t ranks, double cellWeight) const {
+    const auto scale = static_cast<double>(ranks) * cellWeight;
+    return ClusterCostModel{.updateCost = updateCost,
+                            .launchCost = launchCost * scale,
+                            .fillThreshold = fillThreshold * scale};
+  }
 
   /// Contribution of one cluster, still to be divided by the base timestep.
   [[nodiscard]] double clusterTerm(double weight, std::uint64_t updateFactor) const {

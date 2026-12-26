@@ -8,6 +8,7 @@
 #ifndef SEISSOL_SRC_CORE_TIMESTEPPING_CLUSTERING_CLUSTERHISTOGRAM_H_
 #define SEISSOL_SRC_CORE_TIMESTEPPING_CLUSTERING_CLUSTERHISTOGRAM_H_
 
+#include "Core/TimeStepping/Clustering/ClusterCostModel.h"
 #include "Core/TimeStepping/Clustering/ClusterLadder.h"
 
 #include <cstddef>
@@ -57,6 +58,9 @@ class ClusterHistogram {
   /// Cost per unit of simulated time. Clusters above `maxCluster` are folded into it, which
   /// is the histogram equivalent of `enforceMaxClusterId()`.
   [[nodiscard]] double cost(const ClusterLadder& ladder, std::size_t maxCluster = NoCap) const;
+
+  /// The same with what `model` adds to the work of the cells. An empty cluster has its costs, too.
+  [[nodiscard]] double cost(const ClusterLadder& ladder, const ClusterCostModel& model) const;
 
   private:
   std::vector<double> weights_;

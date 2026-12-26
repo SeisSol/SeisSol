@@ -128,16 +128,6 @@ double ClusteringEvaluator::globalCost(double wiggleFactor) const {
                                        Mpi::mpi.comm());
 }
 
-double ClusteringEvaluator::globalCost(const std::vector<std::uint64_t>& ratios,
-                                       double wiggleFactor) const {
-  return computeGlobalCostOfClustering(clusterIds_,
-                                       *cellCosts_,
-                                       ratios,
-                                       wiggleFactor,
-                                       timesteps_->globalMinTimeStep,
-                                       Mpi::mpi.comm());
-}
-
 TimestepHistogram ClusteringEvaluator::timestepHistogram(double wiggleFactor,
                                                          std::size_t maxIndex) const {
   auto histogram = TimestepHistogram::fromCells(timesteps_->cellTimeStepWidths,
