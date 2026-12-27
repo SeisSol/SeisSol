@@ -1044,6 +1044,17 @@ foreach (law aging:3 slip:4)
 endforeach()
 # a friction of 0.625 is beyond what this law holds at the initial slip rate in
 # a non-negative state; see its fault files
+# the fault file goes before the parameter file, also with the names that former versions had for
+# its parameters
+seissol_add_rupture(NAME rupture-rs-aging-former-names FL 3 FAULT fault-rs-former-names.yaml
+                    SET ${SEISSOL_RS} "DynamicRupture.RS_f0=0.3" "DynamicRupture.RS_b=0.1"
+                    NO_SNAPSHOT)
+seissol_add_comparison(
+    NAME bitwise-rupture-rs-aging-former-names
+    REFERENCE rupture-rs-aging
+    CANDIDATE rupture-rs-aging-former-names
+    TOLERANCE 0
+    LABELS "bitwise;dr")
 seissol_add_rupture(NAME rupture-rs-svw FL 7 FAULT fault-rs-svw.yaml
                     SET ${SEISSOL_RS})
 seissol_add_rupture(NAME rupture-rs-svw-tp FL 7 FAULT fault-rs-svw-tp.yaml
