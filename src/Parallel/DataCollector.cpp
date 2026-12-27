@@ -30,7 +30,9 @@ DataCollectorUntyped::DataCollectorUntyped(const std::vector<void*>& indexDataHo
   if (!this->hostAccessible_ && indexCount_ > 0) {
     indexDataDevice_ =
         memory::allocTyped<void*>(indexCount_, 1, memory::Memkind::DeviceGlobalMemory);
-    copiedData_ = memory::allocate(elemSize * indexCount_, 1, memory::Memkind::PinnedMemory);
+    // with room past the end for the kernels that read the blocks (e.g. the DOFs of the receivers)
+    copiedData_ = memory::allocate(
+        elemSize * indexCount_ + memory::KernelReadSlack, 1, memory::Memkind::PinnedMemory);
 
     copiedDataDevice_ =
         memory::hostToDevicePointerTyped(copiedData_, memory::Memkind::PinnedMemory);
