@@ -24,6 +24,8 @@
 #include <cstdint>
 
 namespace seissol::kernels {
+/// The point sources of a time cluster, for code that does not know the configuration of its cells;
+/// they are added on the host or on the device, by the implementation for the one or the other.
 class PointSourceCluster {
   public:
   virtual ~PointSourceCluster() = default;
@@ -38,6 +40,7 @@ class PointSourceCluster {
    * Makes the device read the start of each step from the given clock.
    */
   virtual void setClock(const double* /*deviceClock*/) {}
+  /// The number of the sources.
   [[nodiscard]] virtual std::size_t size() const = 0;
 };
 

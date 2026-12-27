@@ -177,7 +177,7 @@ For larger files, there are several tuning options (via environment variables):
 
 - ``SEISSOL_ASAGI_CACHE_SIZE`` (default ``128``): the number of blocks cached for MPI/NUMA (for NUMA, if the NUMA mode is set to cache; for MPI only if ``SEISSOL_ASAGI_SPARSE`` is enabled)
 
-- ``SEISSOL_ASAGI_NUM_THREADS`` (default ``0``): the thread count for ASAGI, *including* the communication thread (if used). Only used if ``SEISSOL_ASAGI_NUMA_MODE`` is not ``OFF``. Also, if its value is given as 0, it is set equal to the number of cores visible to ASAGI.
+- ``SEISSOL_ASAGI_NUM_THREADS`` (default ``0``): the thread count for ASAGI, *including* the communication thread (if used). With 0, or with more than there are, ASAGI takes all threads of the rank. That many threads open a file, whatever the NUMA mode is.
 
 For larger files, it is advantageous to try ``SEISSOL_ASAGI_MPI_MODE=WINDOWS`` and ``SEISSOL_ASAGI_NUMA_MODE=ON``
 first; followed by other options.

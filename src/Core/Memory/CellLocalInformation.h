@@ -18,12 +18,16 @@
 
 namespace seissol {
 
-// cell local information
+/// What the time stepping needs to know of a cell besides its data: the types of its faces, how its
+/// neighbors lie there and in which configuration they compute, and which buffers it and they
+/// provide. A ghost cell knows the types of all its faces, but its neighbors only where it shares a
+/// face with a cell of this rank.
 struct CellLocalInformation {
   // types of the faces
   std::array<FaceType, Cell::NumFaces> faceTypes{};
 
-  // mapping of the neighboring elements to the references element in relation to this element
+  // per face: the side of the neighbor there, and the orientation of the face; the kernels need
+  // the latter to be zero, which the numbering of the vertices of all cells ensures
   std::array<std::array<uint8_t, 2>, Cell::NumFaces> faceRelations{};
 
   // the configurations the face neighbors compute in (the maximum value if there is none)
@@ -49,8 +53,9 @@ struct CellLocalInformation {
   }
 };
 
-// cell local information which is not needed during the main iterations, but only during setup and
-// (maybe) output
+/// Where a cell comes from and where it lies: its ids in the mesh, its layer, the positions of its
+/// neighbors, its rank and its group. For the setup and the outputs; the time stepping hardly needs
+/// it.
 struct SecondaryCellLocalInformation {
   // global mesh ID
   std::size_t globalId{};

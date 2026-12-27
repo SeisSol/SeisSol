@@ -41,10 +41,16 @@ inline bool vertexFilterEnabled() {
   return value.value_or(true);
 }
 
+/// The file format of a mesh output: Xdmf, whose data go to files of their own (see WriterBackend),
+/// or VTKHDF.
 enum class WriterFormat : int32_t { Xdmf, Vtk };
 
+/// Where an Xdmf output puts its data: a flat binary file per dataset, or one HDF5 file.
 enum class WriterBackend : int32_t { Binary, Hdf5 };
 
+/// How the steps of a VTKHDF output are spread over files. An Xdmf output takes FullSnapshot only,
+/// although its files hold all steps, and the data that does not change once (see
+/// mesh::XdmfWriter).
 enum class WriterGroup : int32_t {
   //! Every output step is a file of its own, and repeats the data that does not change.
   FullSnapshot,
@@ -57,10 +63,11 @@ enum class WriterGroup : int32_t {
 /**
  * @brief The grouping a format can hold, given the one that was asked for, if any.
  *
- * Only VTKHDF can do more than a full snapshot per step. An output that asks for nothing gets a
- * single file in VTKHDF, and a full snapshot per step in Xdmf. Rather than refusing to run over it,
- * an output that cannot have what was asked for says so and falls back, since what decides the
- * format is a different parameter than the one that asked for the grouping.
+ * Only VTKHDF leaves a choice, and puts all steps into a single file if none is asked for. The
+ * files of an Xdmf output hold all steps in any case, which FullSnapshot stands for here. Rather
+ * than refusing to run over it, an output that cannot have what was asked for says so and falls
+ * back, since what decides the format is a different parameter than the one that asked for the
+ * grouping.
  */
 inline WriterGroup supportedWriterGroup(std::optional<WriterGroup> requested,
                                         WriterFormat format,
@@ -69,14 +76,17 @@ inline WriterGroup supportedWriterGroup(std::optional<WriterGroup> requested,
     return requested.value_or(WriterGroup::Monolith);
   }
   if (requested.value_or(WriterGroup::FullSnapshot) != WriterGroup::FullSnapshot) {
-    logWarning() << "The" << name
-                 << "output is written as Xdmf, which holds one step per file and references the "
-                    "unchanging parts from each of them. Its time series setting is ignored; set a "
-                    "vtkorder for this output to write VTKHDF, which can hold one.";
+    logWarning()
+        << "The" << name
+        << "output is written as Xdmf, whose files hold all steps and the unchanging parts "
+           "once. Its time series setting is ignored; set a vtkorder for this output to "
+           "write VTKHDF, which leaves the choice.";
   }
   return WriterGroup::FullSnapshot;
 }
 
+/// The settings of a mesh output: the degree of the data in a cell (`order`; zero: one value per
+/// cell), its files, and the level of the deflate compression (`compress`; zero: none).
 struct WriterConfig {
   uint32_t order{0};
   WriterFormat format{WriterFormat::Vtk};
@@ -85,6 +95,10 @@ struct WriterConfig {
   uint32_t compress{0};
 };
 
+/// An output on the cells of a mesh, or on faces of them (the wave field, the free surface, the
+/// fault), each split into `subdivide` subcells. Its data come from functions that fill the values
+/// of a subcell, which several threads call at once when a step is written. All ranks have to add
+/// the same data in the same order.
 class GeometryWriter {
   private:
   template <typename F>
@@ -182,6 +196,10 @@ class GeometryWriter {
         underlying_(getUnderlyingWriter(
             name, subdivide * localElementCount, shape, config, subdivide, projector)) {}
 
+  /// Adds data with a value at each point of a subcell, or at order zero, one per subcell.
+  /// `writerFunction` gets the place to fill, the cell and the subcell; `dimensions` are the
+  /// extents of a value, empty for a number. With `isConst`, the values do not change, and may be
+  /// asked for at the first step only.
   template <typename T, typename F>
   void addGeometryOutput(const std::string& name,
                          const std::vector<std::size_t>& dimensions,
@@ -218,6 +236,7 @@ class GeometryWriter {
     }
   }
 
+  /// Adds data with one value per subcell at any order; otherwise as addGeometryOutput().
   template <typename T, typename F>
   void addCellData(const std::string& name,
                    const std::vector<std::size_t>& dimensions,
@@ -238,10 +257,14 @@ class GeometryWriter {
         underlying_);
   }
 
+  /// The function that makes the write plans (see writer::ScheduledWriter). It works on a copy of
+  /// this writer: what is added afterwards is not written.
   std::function<writer::Writer(const std::string&, std::size_t, double)> makeWriter() {
     return std::visit([&](auto& writer) { return writer.makeWriter(); }, underlying_);
   }
 
+  /// Adds a function that gets the number and the time of a step before its data are asked for,
+  /// such as one that computes them.
   void addHook(const std::function<void(std::size_t, double)>& hook) {
     std::visit([&](auto& writer) { return writer.addHook(hook); }, underlying_);
   }

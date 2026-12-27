@@ -35,7 +35,7 @@ class ODEVector {
   /**
    *
    * @param storages a vector of pointers to arrays of RealT which are used as storage
-   * @param sizes a vector is size_t that gives the size of the storages
+   * @param sizes a vector of size_t that gives the size of the storages
    */
   ODEVector(std::vector<RealT*> storages, std::vector<std::size_t> sizes);
 
@@ -66,22 +66,22 @@ class ODEVector {
 
   /**
    * Computes this += rhs in-place.
-   * @param rhs
-   * @return reference to new ODEVector
+   * @param rhs a vector with storages of the same sizes
+   * @return reference to this
    */
   ODEVector& operator+=(ODEVector& rhs);
 
   /**
    * Computes this *= scalar in-place.
    * @param scalar a real scaling factor
-   * @return reference to new ODEVector
+   * @return reference to this
    */
   ODEVector& operator*=(RealT scalar);
 
   /**
    * Copies the values from the given ODEVector
-   * @param other
-   * @return a reference to updated ODEVEctor
+   * @param other a vector with storages of the same sizes
+   * @return reference to this
    */
   ODEVector& copyFrom(const ODEVector& other);
 

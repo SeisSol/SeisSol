@@ -107,6 +107,12 @@ repos:
         pass_filenames: false
         files: ^(src/|scripts/ci/(layering|restructure|includegraph))
         name: '[C++] include layering check'
+    -   id: check-documented
+        language: system
+        entry: scripts/ci/documented.py
+        pass_filenames: false
+        files: ^(src/|app/|docs/|cmake/|CMakeLists\.txt|scripts/ci/documented\.py)
+        name: '[DOCS] parameter and option check'
 
 -   repo: https://github.com/pre-commit/mirrors-clang-format
     rev: 'v23.1.0'

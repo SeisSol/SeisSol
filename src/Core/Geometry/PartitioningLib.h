@@ -14,6 +14,9 @@
 
 namespace seissol {
 
+/// The partitioner with the name `partitioningLib`; for `Default`, the first of ParMETIS, PT-Scotch
+/// and ParHIP that the build has. A name it does not know, or whose library the build lacks, gives
+/// `None`, which leaves every cell on the rank that has read it.
 PUML::PartitionerType toPartitionerType(std::string_view partitioningLib);
 std::string_view toStringView(PUML::PartitionerType type);
 

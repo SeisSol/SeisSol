@@ -28,6 +28,9 @@
 
 namespace seissol::kernels::solver::linearck {
 
+/// The predictor of the linear Cauchy-Kovalevskaya solver: the time derivatives of the unknowns at
+/// the start of the step, each computed from the one before by the equation, and the integral of
+/// their Taylor series.
 template <typename Cfg>
 class Spacetime : public SpacetimeKernel<Cfg> {
   public:
@@ -72,6 +75,7 @@ class Spacetime : public SpacetimeKernel<Cfg> {
 #endif
 };
 
+/// Evaluates the Taylor series of the time derivatives that Spacetime computes.
 template <typename Cfg>
 class Time : public TimeKernel<Cfg> {
   public:

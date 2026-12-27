@@ -1,0 +1,68 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The settings for the code of SeisSol which differ from Doxygen's defaults. The paths start at the root of the repository.
+# scripts/ci/doxygen.py runs Doxygen with it: to check the comments, or to write the pages (--html DIR).
+
+PROJECT_NAME           = SeisSol
+PROJECT_BRIEF          = "Seismic wave propagation and dynamic rupture"
+
+# --- what is read ---
+INPUT                  = src app docs/doxygen/main-page.md
+FILE_PATTERNS          = *.h *.cpp
+RECURSIVE              = YES
+USE_MDFILE_AS_MAINPAGE = docs/doxygen/main-page.md
+STRIP_FROM_PATH        = .
+STRIP_FROM_INC_PATH    = src
+
+# The macros of src/Core/Common/Marker.h say nothing about a function that a reader would need. A build for GPUs has more to
+# show than one for CPUs.
+MACRO_EXPANSION        = YES
+EXPAND_ONLY_PREDEF     = YES
+SEARCH_INCLUDES        = NO
+PREDEFINED             = SEISSOL_HOSTDEVICE= SEISSOL_DEVICE= SEISSOL_HOST= SEISSOL_ALWAYS_INLINE=inline SEISSOL_FLATTEN= \
+                         SEISSOL_GPU_PARAM= __restrict= ACL_DEVICE SEISSOL_HOST_TASK_GRAPH USE_MPI USE_HDF USE_NETCDF \
+                         USE_ASAGI
+
+# --- how the comments are read ---
+# (the first sentence is the summary, in lists of members, for instance; an abbreviation does not end it)
+JAVADOC_AUTOBRIEF      = YES
+QT_AUTOBRIEF           = YES
+INPUT_FILTER           = "sed -E 's/(^|[^A-Za-z])(e\.g|i\.e|w\.r\.t|cf|vs|al|resp|Eq)\.( |$)/\1\2.\\ /g'"
+BUILTIN_STL_SUPPORT    = YES
+DISTRIBUTE_GROUP_DOC   = YES
+
+# --- what gets a page ---
+# Undocumented functions are fine, as long as their names and types say it all; they are listed all the same.
+EXTRACT_ALL            = NO
+EXTRACT_LOCAL_CLASSES  = NO
+HIDE_UNDOC_MEMBERS     = NO
+HIDE_UNDOC_CLASSES     = NO
+SORT_MEMBER_DOCS       = NO
+
+# --- what is reported ---
+# (scripts/ci/doxygen.py finds the types without a description itself)
+QUIET                  = YES
+WARN_IF_UNDOCUMENTED   = NO
+WARN_IF_DOC_ERROR      = YES
+WARN_IF_INCOMPLETE_DOC = YES
+WARN_NO_PARAMDOC       = NO
+
+# --- the pages ---
+GENERATE_LATEX         = NO
+GENERATE_HTML          = YES
+PROJECT_LOGO           = docs/figures/logo-sans-darkred-border.svg
+HTML_EXTRA_STYLESHEET  = docs/doxygen/book.css
+HTML_COLORSTYLE        = TOGGLE
+DISABLE_INDEX          = YES
+GENERATE_TREEVIEW      = YES
+FULL_SIDEBAR           = YES
+HTML_DYNAMIC_SECTIONS  = YES
+SOURCE_BROWSER         = YES
+USE_MATHJAX            = YES
+MATHJAX_VERSION        = MathJax_3
+NUM_PROC_THREADS       = 0

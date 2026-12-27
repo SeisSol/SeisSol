@@ -20,6 +20,8 @@ class MeshReader;
 
 namespace seissol::initializer {
 
+/// The time clusters of a run, the same on all ranks: how many there are, the ratios between their
+/// time steps, and the time step of the smallest one in seconds.
 struct ClusterLayout {
   private:
   // declared first: `rates` is initialized from it
@@ -55,12 +57,17 @@ struct ClusterLayout {
         rates(ladder_.ratios()), minimumTimestep(minimumTimestep),
         globalClusterCount(globalClusterCount) {}
 
+  /// The time step of the cluster `id`, in seconds.
   [[nodiscard]] double timestepRate(std::size_t id) const { return ladder_.timestep(id); }
 
+  /// How many steps of the smallest cluster one step of the cluster `id` takes.
   [[nodiscard]] std::uint64_t clusterRate(std::size_t id) const { return ladder_.updateFactor(id); }
 
   [[nodiscard]] const ClusterLadder& clusterLadder() const { return ladder_; }
 
+  /// The clusters that the cells of `mesh` are in; the time step of the smallest one is `wiggle`
+  /// times the smallest of a cell. With `infoprint`, it logs them and fills in the `report`.
+  /// Collective.
   static ClusterLayout fromMesh(const std::vector<std::uint64_t>& rates,
                                 const geometry::MeshReader& mesh,
                                 double wiggle,

@@ -18,7 +18,8 @@
 
 namespace seissol {
 
-/// a plane wave: its origin, its wave vector, and the quantities it carries with their amplitudes
+/// a plane wave: a point of its front at time zero, its wave vector [rad/m], and the wave modes it
+/// is made of (see physics::Planarwave) with their amplitudes
 struct TravellingWaveParameters {
   Eigen::Vector3d origin;
   Eigen::Vector3d kVec;

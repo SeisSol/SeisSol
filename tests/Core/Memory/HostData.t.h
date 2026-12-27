@@ -129,6 +129,12 @@ TEST_CASE("The snapshots of memory containers" * doctest::test_suite("memory")) 
   CHECK(part.device == device.data() + 4);
   CHECK(part.snapshot == snapshot.data() + 4);
   CHECK(part.allocationSize == 8);
+
+  // and what is constant is so in every layer
+  CHECK_FALSE(part.constant);
+  whole.constant = true;
+  part.offsetFrom(whole, 4, 8);
+  CHECK(part.constant);
 }
 
 } // namespace seissol::unit_test

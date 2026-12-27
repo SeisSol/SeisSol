@@ -159,6 +159,8 @@ std::array<T, N> convertStringToArray(const std::string& inputString,
 }
 //
 using StringsType = std::list<std::string>;
+/// Reads text files as lists of their lines, e.g. the one with the receivers on the faults. A file
+/// that cannot be opened ends the run, with an error that calls it `what`.
 class FileProcessor {
   public:
   static StringsType getFileAsStrings(const std::string& fileName, const std::string& what) {

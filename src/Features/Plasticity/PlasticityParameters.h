@@ -12,13 +12,14 @@
 
 namespace seissol::initializer::parameters {
 
+/// The off-fault plasticity of a run (section `equations`).
 struct PlasticityParameters {
   bool enabled{false};
-  // the plasticity of every point of a cell, rather than one for the cell
+  /// whether each node of a cell has parameters of its own, rather than all those at the barycenter
   bool pointwise{true};
-  // the mesh groups whose cells have none
+  /// the mesh groups whose cells have none
   std::unordered_set<int> disabledGroups;
-  // the relaxation time
+  /// the relaxation time [s]; zero for a return to the yield surface in every step
   double tv{0.1};
 };
 

@@ -17,8 +17,9 @@
 #include <string>
 namespace seissol::io::instance::point {
 
-// reference: https://www.pytables.org/usersguide/file_format.html
-
+/// A table in an HDF5 file in the format of PyTables
+/// (https://www.pytables.org/usersguide/file_format.html), with the rows of all ranks. Its dataset
+/// does not grow, so a run can write it once only.
 class Pytables : public TableWriter {
   public:
   ~Pytables() override = default;

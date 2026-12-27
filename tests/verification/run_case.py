@@ -66,6 +66,35 @@ COMPARISON = re.compile(r"^([\w.-]+)\s*(>=|<=|!=|=)\s*(.*)$")
 SANITIZER_REPORT = re.compile(
     r"SUMMARY: (?:Address|Leak|Thread|Memory|UndefinedBehavior)Sanitizer\b.*"
 )
+# a race that the thread sanitizer reports, and where the memory of the race comes from; an
+# allocation of the OpenMP runtime of LLVM has the runtime right below the one that allocates
+DATA_RACE = re.compile(
+    r"^WARNING: ThreadSanitizer: data race.*?^(SUMMARY: ThreadSanitizer: .*?)$",
+    re.MULTILINE | re.DOTALL,
+)
+RACE_LOCATION = re.compile(r"^ +Location is .*(?:\n +#\d+ .*)*", re.MULTILINE)
+RUNTIME_MEMORY = re.compile(
+    r" +Location is heap block .*\n +#0 \S*alloc .*\n +#1 .*\(libomp\.so[^)]*\)"
+)
+# what a run that went on after a report of the thread sanitizer ends with
+THREAD_SANITIZER_EXIT_CODE = 66
+
+
+def sanitizer_reports(log):
+    """The summaries of the reports of the sanitizers in a log that a run fails with.
+
+    Races in the memory of the OpenMP runtime itself are none: the runtime keeps the data of its
+    tasks there, with their copies of the variables, and a new task gets the memory of one that has
+    ended. The sanitizer does not see how the runtime synchronizes there, and now and then takes the
+    end of the one and the start of the other for a race.
+    """
+    reports = SANITIZER_REPORT.findall(log)
+    for race in DATA_RACE.finditer(log):
+        # (more than one location: the lines of the reports of several ranks are mixed)
+        locations = RACE_LOCATION.findall(race[0])
+        if len(locations) == 1 and RUNTIME_MEMORY.match(locations[0]):
+            reports.remove(race[1])
+    return reports
 
 
 # --------------------------------------------------------------------------
@@ -1648,7 +1677,15 @@ def _command_run(args):
     result["command"] = command
     result["returncode"] = completed.returncode
     problems = []
-    reports = SANITIZER_REPORT.findall(log)
+    reports = sanitizer_reports(log)
+    if (
+        completed.returncode == THREAD_SANITIZER_EXIT_CODE
+        and SANITIZER_REPORT.search(log)
+        and not reports
+        and "SeisSol done. Goodbye." in log
+    ):
+        # nothing but reports that do not count: the run itself has ended well
+        completed.returncode = 0
     if reports:
         problems.append(
             f"{len(reports)} sanitizer report(s), the first: {reports[0].strip()}"

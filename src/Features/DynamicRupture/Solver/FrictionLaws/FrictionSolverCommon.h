@@ -27,13 +27,13 @@
 #include <type_traits>
 
 /**
- * Contains common functions required both for CPU and GPU impl.
- * of Dynamic Rupture solvers. The functions placed in
- * this class definition (of the header file) result
- * in the function inlining required for GPU impl.
+ * What the friction laws have in common, on the host and the device. The functions are defined in
+ * the header, so that the kernels of the device can inline them.
  */
 namespace seissol::dr::friction_law::common {
 
+/// The bounds and the step of a loop, for the compiler to know them. Size is the distance of the
+/// bounds, not the number of steps.
 template <uint32_t StartT, uint32_t EndT, uint32_t StepT>
 struct ForLoopRange {
   static constexpr uint32_t Start{StartT};
@@ -42,8 +42,13 @@ struct ForLoopRange {
   static constexpr uint32_t Size{EndT - StartT};
 };
 
+/// Which points of a face a function handles in one call: all of them (padding included) on the
+/// host, the one of the calling thread on the device. Its parameter `startIndex` is the first of
+/// them.
 enum class RangeType { CPU, GPU };
 
+/// The loop over the points that a function handles in one call: from 0 to
+/// dr::misc::NumPaddedPoints on the host, a single point on the device.
 template <typename Cfg, RangeType Type>
 struct NumPoints {
   private:
@@ -51,10 +56,11 @@ struct NumPoints {
   using GpuRange = ForLoopRange<0, 1, 1>;
 
   public:
-  // Range::Start is 0, and Range::End is seissol::misc::NumPaddedPoints for CPU
   using Range = std::conditional_t<Type == RangeType::CPU, CpuRange, GpuRange>;
 };
 
+/// The loop over the values of a state at the points of a face (tensor::QInterpolated) that a
+/// function handles in one call: all of them on the host, those of a single point on the device.
 template <typename Cfg, RangeType Type>
 struct QInterpolated {
   private:
@@ -65,6 +71,8 @@ struct QInterpolated {
   using Range = std::conditional_t<Type == RangeType::CPU, CpuRange, GpuRange>;
 };
 
+/// Where the code for the points of a range runs, on the host or on the device (`Exec`); it chooses
+/// between the two forms of FaultStresses and its like.
 template <RangeType Type>
 struct RangeExecutor;
 
@@ -79,21 +87,18 @@ struct RangeExecutor<RangeType::GPU> {
 };
 
 /**
- * Calculate traction and normal stress at the interface of a face.
- * Using equations (A2) from Pelties et al. 2014
- * Definiton of eta and impedance Z are found in Carsten Uphoff's dissertation on page 47 and in
- * equation (4.51) respectively.
- * Only handles a single timestep
+ * The stresses at the fault at a time point of the step if it did not slip, from the unknowns of
+ * both sides; see equations (A2) from Pelties et al. 2014. Definitions of eta and the impedance Z
+ * are found in Carsten Uphoff's dissertation, on page 47 and in equation (4.51) respectively.
  *
- * @param[out] faultStresses contains normalStress, traction1, traction2
- *             at the 2d face quadrature nodes evaluated at the selected time
- *             quadrature point
- * @param[in] impAndEta contains eta and impedance values
- * @param[in] impedanceMatrices contains impedance and eta values, in the poroelastic case, these
- * are non-diagonal matrices
- * @param[in] qInterpolatedPlus a plus side dofs interpolated at time sub-intervals
- * @param[in] qInterpolatedMinus a minus side dofs interpolated at time sub-intervals
- * @param[in] step the timestep to handle
+ * @param[out] faultStresses the stresses at the points of the range
+ * @param[in] impAndEta the impedances of both sides, and eta
+ * @param[in] impedanceMatrices the same as matrices, for anisotropic and poroelastic materials
+ * @param[in] qInterpolatedPlus the unknowns of the plus side at the time points of the step
+ * @param[in] qInterpolatedMinus the unknowns of the minus side at the time points of the step
+ * @param[in] etaPDamp a factor on the normal stress, 1 to leave it as it is
+ * @param[in] step the index of the time point in the step
+ * @param[in] startLoopIndex the first point of the range
  */
 template <typename Cfg, RangeType Type = RangeType::CPU>
 SEISSOL_HOSTDEVICE inline void precomputeStressFromQInterpolated(
@@ -230,7 +235,8 @@ SEISSOL_HOSTDEVICE inline void precomputeStressFromQInterpolated(
  * well-defined source.
  *
  * @param[in] faultStresses trial stresses from precomputeStressFromQInterpolated
- * @param[out] tractionResults
+ * @param[out] tractionResults the tractions, of which only these two are set
+ * @param[in] startIndex the first point of the range
  */
 template <typename Cfg, RangeType Type = RangeType::CPU>
 SEISSOL_HOSTDEVICE inline void initializeTractionResults(
@@ -252,18 +258,20 @@ SEISSOL_HOSTDEVICE inline void initializeTractionResults(
 }
 
 /**
- * Integrate over all Time points with the time weights and calculate the traction for each side
- * according to Carsten Uphoff Thesis: EQ.: 4.60
+ * Adds the states that the tractions after the friction solve impose on both sides at a time point
+ * of the step, times the weight of that time point; see equation (4.60) of Carsten Uphoff's
+ * dissertation.
  *
- * @param[inout] state
- * @param[in] faultStresses
- * @param[in] tractionResults
- * @param[in] impAndEta
- * @param[in] impedancenceMatrices
- * @param[in] qInterpolatedPlus
- * @param[in] qInterpolatedMinus
- * @param[in] step
- * @param[in] weight
+ * @param[in,out] state the sums over the time points
+ * @param[in] faultStresses the trial stresses, whose pore pressure friction leaves as it is
+ * @param[in] tractionResults the tractions after the friction solve
+ * @param[in] impAndEta the impedances of both sides
+ * @param[in] impedanceMatrices the same as matrices, for anisotropic and poroelastic materials
+ * @param[in] qInterpolatedPlus the unknowns of the plus side at the time points of the step
+ * @param[in] qInterpolatedMinus the unknowns of the minus side at the time points of the step
+ * @param[in] step the index of the time point in the step
+ * @param[in] weight the weight of the time point in the integral over the step
+ * @param[in] startIndex the first point of the range
  */
 template <typename Cfg, RangeType Type = RangeType::CPU>
 SEISSOL_HOSTDEVICE inline void postcomputeImposedStateFromNewStress(
@@ -498,10 +506,11 @@ SEISSOL_HOSTDEVICE inline void postcomputeImposedStateFromPointValues(
  * rows, which read it, in the weak form, which wants the flux of the imposed state alone, and the
  * rows that read the velocity in the strong one (see kernels::CurvedSplit).
  *
- * @param[inout] state
- * @param[in] qInterpolatedPlus
- * @param[in] qInterpolatedMinus
- * @param[in] timeWeights
+ * @param[in,out] state the sums over the time points
+ * @param[in] qInterpolatedPlus the unknowns of the plus side at the time points of the step
+ * @param[in] qInterpolatedMinus the unknowns of the minus side at the time points of the step
+ * @param[in] timeWeights the weight of every time point in the integral over the step
+ * @param[in] startIndex the first point of the range
  */
 template <typename Cfg, RangeType Type = RangeType::CPU>
 SEISSOL_HOSTDEVICE inline void subtractOwnTraces(
@@ -551,11 +560,12 @@ SEISSOL_HOSTDEVICE inline void
 }
 
 /**
- * Store the imposed state to memory. (and potentially run some last accumulation steps)
+ * Writes the states summed up over a step to the storage.
  *
- * @param[in] state
- * @param[out] imposedStatePlus
- * @param[out] imposedStateMinus
+ * @param[in] state the sums over the time points
+ * @param[out] imposedStatePlus the state to impose on the plus side
+ * @param[out] imposedStateMinus the state to impose on the minus side
+ * @param[in] startIndex the first point of the range
  */
 template <typename Cfg, RangeType Type = RangeType::CPU>
 SEISSOL_HOSTDEVICE inline void
@@ -588,13 +598,14 @@ SEISSOL_HOSTDEVICE inline void
  * The initial state is the source without a rise time, so it enters the sum like any other and
  * needs no case of its own.
  *
- * @param[out] initialStress
- * @param[in] stressSourceInFaultCS the stress of every source of this face
- * @param[in] stressSourcePressure
+ * @param[out] initialStress the sum of the sources at the points of the range
+ * @param[in] stressSourceInFaultCS the stress of every source of this face, per point
+ * @param[in] stressSourcePressure the pore pressure of every source of this face, per point
  * @param[in] stressSourceOnset the onset of every source of this face, per point
  * @param[in] stressSourceRiseTime the rise time of every source of this face, per point
- * @param[in] sourceCount
- * @param[in] fullUpdateTime
+ * @param[in] sourceCount the number of sources of a face
+ * @param[in] fullUpdateTime the given time
+ * @param[in] startIndex the first point of the range
  */
 template <typename Cfg, RangeType Type = RangeType::CPU>
 SEISSOL_HOSTDEVICE inline void computeInitialStress(
@@ -730,8 +741,7 @@ SEISSOL_HOSTDEVICE inline Real<Cfg> crossingTime(Real<Cfg> previousValue,
 }
 
 /**
- * output rupture front, saves update time of the rupture front
- * rupture front is the first registered change in slip rates that exceeds 0.001
+ * Sets the rupture time of the points whose slip rate exceeds 0.001 m/s for the first time.
  *
  * The time is the one at which the slip rate crosses the threshold, interpolated between the time
  * points of the previous and the current evaluation (see crossingTime). The caller passes the
@@ -739,13 +749,14 @@ SEISSOL_HOSTDEVICE inline Real<Cfg> crossingTime(Real<Cfg> previousValue,
  * from the start on then ruptures at 0, which the rupture velocity takes as not ruptured yet, as
  * it does for a nucleation patch.
  *
- * param[in,out] ruptureTimePending
- * param[out] ruptureTime
- * param[in] previousSlipRateMagnitude the slip rate of the previous evaluation, indexed by the
- * points of the range
- * param[in] slipRateMagnitude
- * param[in] previousTime the time point of the previous evaluation
- * param[in] currentTime the time point of the current evaluation
+ * @param[in,out] ruptureTimePending whether a point has not ruptured yet
+ * @param[in,out] ruptureTime the rupture times, left as they are where a point does not rupture now
+ * @param[in] previousSlipRateMagnitude the slip rate of the previous evaluation, indexed from the
+ * first point of the range on (unlike the others, whose index is that of the point in the face)
+ * @param[in] slipRateMagnitude the slip rate of the current evaluation
+ * @param[in] previousTime the time point of the previous evaluation
+ * @param[in] currentTime the time point of the current evaluation
+ * @param[in] startIndex the first point of the range
  */
 template <typename Cfg, RangeType Type = RangeType::CPU>
 SEISSOL_HOSTDEVICE inline void
@@ -776,12 +787,7 @@ SEISSOL_HOSTDEVICE inline void
   }
 }
 
-/**
- * Save the maximal computed slip rate magnitude in peakSlipRate
- *
- * param[in] slipRateMagnitude
- * param[in, out] peakSlipRate
- */
+/// Raises the largest slip rate so far, `peakSlipRate`, where the current one exceeds it.
 template <typename Cfg, RangeType Type = RangeType::CPU>
 SEISSOL_HOSTDEVICE inline void
     savePeakSlipRateOutput(const Real<Cfg> slipRateMagnitude[misc::NumPaddedPoints<Cfg>],
@@ -803,10 +809,6 @@ SEISSOL_HOSTDEVICE inline void
  * the slip rate magnitude that the friction law computed for it, times its time weight. Where the
  * energy output takes the slip from the jump of the velocities across the fault instead, see
  * computeFrictionEnergy.
- *
- * @param[in, out] energyData
- * @param[in] slipRateMagnitude
- * @param[in] timeWeight
  */
 template <typename Cfg, RangeType Type = RangeType::CPU>
 SEISSOL_HOSTDEVICE inline void
@@ -827,12 +829,8 @@ SEISSOL_HOSTDEVICE inline void
 }
 
 /**
- * update timeSinceSlipRateBelowThreshold (used in Abort Criteria)
- *
- * param[in] slipRateMagnitude
- * param[in] ruptureTimePending
- * param[in, out] timeSinceSlipRateBelowThreshold
- * param[in] dt
+ * Updates the time since the slip rate fell below the threshold of the abort criteria: it grows by
+ * `dt` while the slip rate is below, is zero while it is not, and infinite before the rupture.
  */
 template <typename Cfg, RangeType Type = RangeType::CPU>
 SEISSOL_HOSTDEVICE inline void updateTimeSinceSlipRateBelowThreshold(
@@ -862,6 +860,11 @@ SEISSOL_HOSTDEVICE inline void updateTimeSinceSlipRateBelowThreshold(
     }
   }
 }
+
+/// Adds what a whole time step contributes to the energies, from the unknowns of both sides: the
+/// slip, as the jump of the velocities across the fault, the work of the friction, and, with
+/// `energiesFromAcrossFaultVelocities`, the accumulated slip, which accumulateSlipForEnergy() adds
+/// otherwise.
 template <typename Cfg, RangeType Type = RangeType::CPU>
 SEISSOL_HOSTDEVICE inline void computeFrictionEnergy(
     DREnergyOutput<Cfg>& __restrict energyData,
@@ -1222,11 +1225,9 @@ SEISSOL_HOSTDEVICE inline Real<Cfg>
   Sweeping n -> V -> n twice reaches machine precision; a single sweep already brings the relative
   error of |V| from ~1e-4 down to ~1e-8.
 
-  @param[in] strength the fault strength belonging to the current slip rate. Note that it can
-                      always be recovered as S = n^T tau0 - V * eta_proj, without evaluating the
-                      friction law again.
-  @param[in] slipRate the current slip rate magnitude V
-  @param[in] t1, t2, tmag the trial (stick) shear traction and its magnitude
+  `strength` is the fault strength S belonging to the current slip rate magnitude V, `slipRate`. It
+  can always be recovered as S = n^T tau0 - V * eta_proj, without evaluating the friction law again.
+  `t1`, `t2` and `tmag` are the trial (stick) shear traction tau0 and its magnitude.
  */
 template <typename Cfg>
 SEISSOL_HOSTDEVICE inline std::pair<Real<Cfg>, Real<Cfg>>

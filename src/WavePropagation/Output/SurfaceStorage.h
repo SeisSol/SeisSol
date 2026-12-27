@@ -21,19 +21,26 @@
 namespace seissol {
 
 /**
- * The faces of the free surface (and the elastic sides of elastic-acoustic interfaces), which keep
- * their displacements (see Faces for the cell and the side of each).
+ * The faces of the free surface, with or without gravity, and of both sides of the interfaces
+ * between a solid and a fluid, which keep their displacements (see Faces for the cell and the side
+ * of each).
  */
 struct SurfaceLTS {
   // held in the reals and the layout of the configuration of the layer
   template <typename Cfg>
   using FaceDisplacementArray = Real<Cfg>[tensor::faceDisplacement<Cfg>::size()];
 
+  /// The index of the cell of the face in the mesh of this rank; on the host.
   struct MeshId : public seissol::initializer::Variable<std::size_t> {};
-  // the simulation copy of the cell of the face
+  /// The simulation copy of the cell of the face; on the host.
   struct CopyId : public seissol::initializer::Variable<std::size_t> {};
+  /// The surface that the face lies on, as the output of the free surface writes it: the solid (0)
+  /// or the fluid (1) side of the interface between the two, a free surface without (2) or with (3)
+  /// gravity; on the host.
   struct LocationFlag : public seissol::initializer::Variable<std::uint8_t> {};
 
+  /// The displacement (m) at the nodes of the face, in the global coordinates, which the clusters
+  /// of the wave propagation integrate; on the host and on the device.
   struct DisplacementDofs : public seissol::initializer::VariantVariable<FaceDisplacementArray> {};
 
   using Storage = initializer::Storage;

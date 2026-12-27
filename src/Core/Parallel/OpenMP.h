@@ -10,10 +10,14 @@
 #include <cstddef>
 namespace seissol {
 
+/// What SeisSol asks of the OpenMP runtime. In a build without OpenMP, there is one thread, with
+/// the id 0.
 class OpenMP {
   public:
   static bool enabled();
   static std::size_t threadId();
+  /// The most threads that a parallel region started here gets; not how many there are in the
+  /// current one.
   static std::size_t threadCount();
 };
 

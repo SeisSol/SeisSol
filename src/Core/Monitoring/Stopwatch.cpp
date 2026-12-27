@@ -29,11 +29,6 @@ void Stopwatch::reset() { time_ = 0; }
  */
 void Stopwatch::start() { (void)clock_gettime(CLOCK_MONOTONIC, &startTime_); }
 
-/**
- * get time measuring
- *
- * @return measured time (until now) in seconds
- */
 double Stopwatch::split() {
   struct timespec end{};
   (void)clock_gettime(CLOCK_MONOTONIC, &end);
@@ -41,11 +36,6 @@ double Stopwatch::split() {
   return seconds(difftime(startTime_, end));
 }
 
-/**
- * pauses the measuring
- *
- * @return measured time (until now) in seconds
- */
 double Stopwatch::pause() {
   struct timespec end{};
   (void)clock_gettime(CLOCK_MONOTONIC, &end);
@@ -54,20 +44,12 @@ double Stopwatch::pause() {
   return seconds(time_);
 }
 
-/**
- * stops time measuring
- *
- * @return measured time in seconds
- */
 double Stopwatch::stop() {
   const double time = pause();
   reset();
   return time;
 }
 
-/**
- * Collective operation, printing avg, min and max time
- */
 statistics::Summary Stopwatch::printTime(const std::string& text) const {
   return print(text, seconds(time_));
 }

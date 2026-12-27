@@ -15,7 +15,7 @@
 #include <limits>
 
 // Also if we don't use poroelastic materials, the material has to be properly defined
-// such that e.g. seissol::Interoperability::initializeModel work without ifdefs
+// such that the code that is generic over materials works without ifdefs
 #include "Core/Numerical/Eigenvalues.h"
 double seissol::model::PoroElasticMaterial::getPWaveSpeed() const {
   eigenvalues::Eigenpair<std::complex<double>, NumQuantities> eigendecomposition;

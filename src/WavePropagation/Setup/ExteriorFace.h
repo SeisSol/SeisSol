@@ -53,6 +53,8 @@ struct ExteriorFace {
   /// the stress along the normal of the face, in its coordinates
   static constexpr std::size_t NormalStress = model::roleOffset(Groups, model::FaceRole::Traction);
 
+  /// A boundary condition as an affine map: the state outside is `map` times the one inside, plus
+  /// `offset`.
   struct Condition {
     /// The coordinates in which the condition is stated.
     BoundaryFrame frame{BoundaryFrame::Global};

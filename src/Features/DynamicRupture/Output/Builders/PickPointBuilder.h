@@ -33,6 +33,9 @@
 #include <vector>
 
 namespace seissol::dr::output {
+/// Builds an output of receivers on the fault from the file with their positions: each goes to the
+/// closest one of the fault faces of all ranks that it lies over or under, and moves onto it along
+/// the normal. Collective; a position that no face takes ends the run.
 class PickPointBuilder : public ReceiverBasedOutputBuilder {
   public:
   ~PickPointBuilder() override = default;

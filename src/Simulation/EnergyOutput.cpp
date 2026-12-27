@@ -573,7 +573,8 @@ void EnergyOutput::writeEnergies(double time) {
   // iterate the descriptors, not the name->handle map: the map is ordered
   // alphabetically, the descriptors in registration order
   const auto& descriptors = energiesStorage_.descriptors();
-  for (std::size_t handle = 0; handle < descriptors.size(); ++handle) {
+  // an energy that this output skips takes no row, rather than one with a zero
+  for (const auto handle : energiesStorage_.computed(shouldComputeVolumeEnergies())) {
     for (size_t sim = 0; sim < simulationCount_; sim++) {
       table.addCell<double>(time);
       table.addText(std::string(descriptors[handle].name));

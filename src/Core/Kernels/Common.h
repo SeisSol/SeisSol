@@ -77,7 +77,7 @@ namespace seissol::kernels {
  * Gets the number of basis functions for the given convergence order.
  *
  * @param convergenceOrder convergence order.
- * @return number of basis funcitons.
+ * @return number of basis functions.
  **/
 constexpr std::size_t getNumberOfBasisFunctions(std::size_t convergenceOrder) {
   return convergenceOrder * (convergenceOrder + 1) * (convergenceOrder + 2) / 6;
@@ -86,6 +86,7 @@ constexpr std::size_t getNumberOfBasisFunctions(std::size_t convergenceOrder) {
 /**
  * Gets the number of aligned reals, i.e. the number padded to the size of the alignment.
  *
+ * @param numberOfReals number of reals to pad.
  * @param alignment alignment in bytes.
  * @return aligned number of reals.
  **/

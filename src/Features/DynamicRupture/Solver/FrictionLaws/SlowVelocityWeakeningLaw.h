@@ -91,6 +91,8 @@ class SlowVelocityWeakeningLaw
     return localA * rs::arsinhexp(cLin * slipRate, cExpLog, rs::computeCExp(cExpLog));
   }
 
+  /// What the friction coefficient, a asinh(cLin V exp(cExpLog)), takes at the points of a range
+  /// besides the slip rate V; cExp is exp(cExpLog) (see rs::computeCExp).
   template <common::RangeType Type>
   struct MuDetails {
     PointValues<Cfg, Type> a{};
@@ -130,8 +132,9 @@ class SlowVelocityWeakeningLaw
    * Computes the friction coefficient from the state variable and slip rate
    * \f[\mu = a \cdot \sinh^{-1} \left( \frac{V}{2V_0} \cdot \exp \left(\frac{f_0 + b \log(V_0\Psi
    * / L)}{a} \right)\right).\f]
+   * @param pointIndex the index of the point in the face
    * @param localSlipRateMagnitude \f$ V \f$
-   * @param localStateVariable \f$ \Psi \f$
+   * @param details what getMuDetails() has computed from the state variable \f$ \Psi \f$
    * @return \f$ \mu \f$
    */
   /// generic over the scalar: a dual slip rate carries the derivative out with the value
@@ -153,6 +156,7 @@ class SlowVelocityWeakeningLaw
   static constexpr bool SupportsCoupledTimeSolve = std::is_same_v<TPMethod, NoTP<Cfg>>;
   static constexpr bool ResamplesStateVariable = false;
 
+  /// the parameters of a point; `cLin` is 1 / (2 V0)
   struct CoupledParameters {
     real a{};
     real b{};

@@ -24,11 +24,11 @@ namespace seissol::sourceterm {
 
 /** Models point sources of the form
  *    S(xi, eta, zeta, t) := (T @ S(t)) * delta(xi-xi_s, eta-eta_s, zeta-zeta_s),
- * where S(t) : t -> \mathbb R^n denotes n time series at time t (e.g. moment);
- * T \in \mathbb R^{q \ times n} denotes a transform from time series to the variables/quantities
- *(e.g. for elastic q=9) (T usually contains entries of the moment tensor in some form), and delta
- *is the 3-dimensional dirac distribution (effectively denoting that we only affect a singular point
- *in space).
+ * where \f$ S(t) : t \to \mathbb R^n \f$ denotes n time series at time t (e.g. moment);
+ * \f$ T \in \mathbb R^{q \times n} \f$ denotes a transform from time series to the
+ * variables/quantities (e.g. for elastic q=9) (T usually contains entries of the moment tensor in
+ * some form), and delta is the 3-dimensional dirac distribution (effectively denoting that we only
+ * affect a singular point in space).
  *
  * Note: for FSRM, n=1; for NRF, n=3.
  *
@@ -46,19 +46,22 @@ struct PointSources {
       seissol::memory::AlignedArray<real, tensor::mInvJInvPhisAtSources<Cfg>::size()>>
       mInvJInvPhisAtSources;
 
+  /// the simulation that a source acts on, among the fused ones of the cell
   seissol::memory::MemkindArray<std::uint32_t> simulationIndex;
 
   /**
    * A linear transform for the time-integrated input data (referred to as "samples" below).
-   * Effectively of size q * n.
+   * Effectively of size q * n, column by column.
    *
    * In particular:
-   * NRF (n=3): Basis vectors of the fault.
-   * 0-2: Tan1X-Z   = first fault tangent (main slip direction in most cases)
-   * 3-5: Tan2X-Z   = second fault tangent
-   * 6-8: NormalX-Z = fault normal
+   * NRF (n=3): What a slip of 1 m along each basis vector of the fault adds to the stresses, by
+   * the area of the source and the stiffness:
+   * 0: Tan1   = first fault tangent (main slip direction in most cases)
+   * 1: Tan2   = second fault tangent
+   * 2: Normal = fault normal
    *
-   * FSRM (n=1): Moment tensor */
+   * FSRM (n=1): Moment tensor and forces, in global coordinates and multiplied by the area; the
+   * forces are divided by the density, except in poroelastic cells */
   seissol::memory::MemkindArray<real> tensor;
 
   /// onset time
@@ -96,21 +99,28 @@ struct PointSources {
         sample(source.sample, memkind), numberOfSources(source.numberOfSources) {}
 };
 
+/// The point sources that act on one cell, among those of its layer. A cell that the storage holds
+/// several times has one of these for each of its places there.
 struct CellToPointSourcesMapping {
-  //! Pointer to DOFs (tensor::Q), in the configuration of the cell
+  //! Pointer to DOFs (tensor::Q), in the configuration of the cell; on the device if the sources
+  //! are added there
   void* dofs{nullptr};
   //! First point source that has an effect on the cell
   std::size_t pointSourcesOffset{0};
   /** The point sources buffer is ordered by cells, hence the point sources
-   * that affect the cell with copyInteriorOffset reside in
+   * that affect the cell reside in
    * {pointSourcesOffset, ..., pointSourcesOffset + numberOfPointSources - 1}
    * in the point sources buffer.
    **/
   std::size_t numberOfPointSources{0};
 };
 
+/// The point sources in the cells of one layer, in the order in which PointSources holds them, i.e.
+/// by cell.
 struct ClusterMapping {
+  /// the numbers of the sources among those of the rank; for the set-up only
   seissol::memory::MemkindArray<std::size_t> sources;
+  /// the cells that have sources
   seissol::memory::MemkindArray<CellToPointSourcesMapping> cellToSources;
 
   explicit ClusterMapping(seissol::memory::Memkind memkind)

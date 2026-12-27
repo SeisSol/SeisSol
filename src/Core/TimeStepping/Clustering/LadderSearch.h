@@ -18,6 +18,10 @@
 
 namespace seissol::initializer {
 
+/// What bounds a LadderSearch: the wiggle factors from `minWiggleFactor` up to 1 in steps of
+/// `wiggleFactorStepsize`, the largest cluster id, and for the grid search whether it merges the
+/// clusters from the top (`autoMerge`), at most at `allowedPerformanceLossRatio` times the cost of
+/// the baseline.
 struct SearchConstraints {
   double minWiggleFactor{1.0};
   double wiggleFactorStepsize{0.01};
@@ -32,6 +36,8 @@ struct SearchConstraints {
   std::uint64_t maxRatio{0};
 };
 
+/// What a LadderSearch decided, the same on all ranks; `cost` as ClusteringEvaluator::globalCost()
+/// gives it.
 struct SearchResult {
   double wiggleFactor{1.0};
   std::size_t maxClusterId{0};
@@ -45,18 +51,9 @@ struct SearchResult {
   std::vector<std::uint64_t> ratios;
 };
 
-/// Realizes candidate clusterings and scores them.
-///
-/// This owns everything mesh-derived -- the smoother, the cell timesteps, the cell costs --
-/// so that a search implementation is a pure function of this object plus the constraints,
-/// and needs no access to LtsWeights or the partitioner-facing weight models.
-///
-/// Realized clusterings are cached by wiggle factor. Sweeping wiggle factors upwards lets
-/// each candidate start its smoothing fixed point from the previous, already-smoothed
-/// clustering, because the cluster ids are monotone in the wiggle factor. That trick is
-/// what keeps the number of reductions manageable, so the cache is part of the contract
-/// rather than an optimization detail.
-/// Picks a ladder. Implementations differ in how they explore, not in what they optimize.
+/// Chooses the wiggle factor and the ladder of the clusters. The implementations differ in how they
+/// explore, in whether the ladder is theirs to choose (LatticeDpSearch) or given by the parameters
+/// (GridLadderSearch), and in what they count as the cost of a clustering.
 class LadderSearch {
   public:
   LadderSearch() = default;
@@ -66,6 +63,7 @@ class LadderSearch {
   LadderSearch(LadderSearch&&) = delete;
   LadderSearch& operator=(LadderSearch&&) = delete;
 
+  /// Collective. The clustering that it leaves in `evaluator` need not be the one it chose.
   virtual SearchResult run(ClusteringEvaluator& evaluator,
                            const SearchConstraints& constraints) = 0;
 };

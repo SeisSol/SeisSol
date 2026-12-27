@@ -10,7 +10,10 @@
 #include <cstddef>
 
 namespace seissol {
+/// How the cells hold the simulations of a run: some of them fused in each cell, and more of them
+/// in copies of the cells (see copyCount()).
 struct SimulationSettings {
+  // whether the cells integrate their unknowns over time, for the outputs that need it
   bool integrate{false};
 
   // the number of simulations of the run; unlike the number of fused simulations, it is not fixed
@@ -31,9 +34,9 @@ struct SimulationSettings {
   SimulationSettings(bool integrate, std::size_t simulationCount, std::size_t fusedCount)
       : integrate(integrate), simulationCount(simulationCount), fusedCount(fusedCount) {}
 
-  // the copies of every cell that hold the simulations: the copy c holds the simulations
-  // c * fusedCount to (c + 1) * fusedCount - 1. The fused simulations of the last copy past
-  // simulationCount only fill it up.
+  /// the copies of every cell that hold the simulations: the copy c holds the simulations
+  /// c * fusedCount to (c + 1) * fusedCount - 1. The fused simulations of the last copy past
+  /// simulationCount only fill it up.
   [[nodiscard]] std::size_t copyCount() const {
     return (simulationCount + fusedCount - 1) / fusedCount;
   }

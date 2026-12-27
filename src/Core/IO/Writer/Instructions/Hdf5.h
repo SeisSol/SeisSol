@@ -18,8 +18,11 @@
 
 namespace seissol::io::writer::instructions {
 
+/// A place in an HDF5 file: the groups from the outermost on, and possibly a dataset in the last of
+/// them.
 class Hdf5Location {
   public:
+  /// From `file:group/group`, with no slash behind the colon; all names count as groups.
   explicit Hdf5Location(const std::string& longstring);
 
   Hdf5Location(std::string file,
@@ -43,6 +46,8 @@ class Hdf5Location {
   std::optional<std::string> datasetP_;
 };
 
+/// Writes an attribute of a group or a dataset, in place of one with the same name. Its data cannot
+/// be distributed.
 struct Hdf5AttributeWrite : public WriteInstruction {
   ~Hdf5AttributeWrite() override = default;
   Hdf5Location location;
@@ -60,6 +65,8 @@ struct Hdf5AttributeWrite : public WriteInstruction {
   std::vector<std::shared_ptr<DataSource>> dataSources() override;
 };
 
+/// Creates or extends a dataset of the type `targetType`, to which HDF5 converts the data.
+/// `compress` is the level of the deflate compression, zero for none.
 struct Hdf5DataWrite : public WriteInstruction {
   ~Hdf5DataWrite() override = default;
   Hdf5Location location;
@@ -88,6 +95,7 @@ struct Hdf5DataWrite : public WriteInstruction {
   std::vector<std::shared_ptr<DataSource>> dataSources() override;
 };
 
+/// Writes a link to a group or dataset of another file (`remote`), whose name is stored as given.
 struct Hdf5LinkExternalWrite : public WriteInstruction {
   ~Hdf5LinkExternalWrite() override = default;
   Hdf5Location location;

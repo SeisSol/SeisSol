@@ -29,6 +29,12 @@
 #include <vector>
 
 namespace seissol::writer {
+/**
+ * Compares the solution at the end of a run with the initial condition at that time, where this is
+ * an analytical solution: it writes the errors in the L1, L2 and maximum norm, absolute and
+ * relative, to the log and to the file `<prefix>-analysis.csv` (one for each configuration, if the
+ * run has several).
+ */
 class AnalysisWriter {
   private:
   RunContext& run_;
@@ -59,7 +65,8 @@ class AnalysisWriter {
   explicit AnalysisWriter(RunContext& run) : run_(run) {}
 
   /// The cells of `storage` are compared with their `initialConditions` (by configuration), for
-  /// `simulationCount` simulations.
+  /// `simulationCount` simulations. The mesh, the initial conditions and the storage have to live
+  /// until printAnalysis().
   void init(
       const seissol::geometry::MeshReader* meshReader,
       std::string_view fileNamePrefix,
@@ -76,6 +83,8 @@ class AnalysisWriter {
     simulationCount_ = simulationCount;
   }
 
+  /// Compares the cells with the initial condition at the time `simulationTime`, if analyses().
+  /// Collective; the variables of hostData() have to be up to date on the host.
   void printAnalysis(double simulationTime);
 
   /// Whether printAnalysis() compares the cells with the initial condition: once it is set up

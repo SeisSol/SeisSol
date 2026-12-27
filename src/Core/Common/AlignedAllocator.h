@@ -27,7 +27,8 @@ class AlignedAllocator {
   // NOLINTBEGIN(readability-identifier-naming)
   using value_type = T;
 
-  // (the default of std::allocator_traits only rebinds type parameters)
+  /// The allocator for elements of the type `U` with the same alignment, which
+  /// std::allocator_traits finds by itself only if all parameters of an allocator are types.
   template <typename U>
   struct rebind {
     using other = AlignedAllocator<U, AlignmentV>;

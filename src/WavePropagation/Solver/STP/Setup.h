@@ -59,7 +59,10 @@ inline void calcZinv(yateto::DenseTensorView<2, Real<Cfg>, unsigned>& zInv,
   }
 }
 
-// constexpr for loop since we need to instatiate the view templates
+/// Computes the inverses `Zinv` of the space-time predictor on construction: those of the
+/// quantities from `Istart` to `Iend` - 1 for the time step `timeStepWidth`, back to back into
+/// `zInvData`. A loop at compile time, as every member of the family of tensors has a view type of
+/// its own.
 template <typename Cfg, typename MaterialT, size_t Istart, size_t Iend, typename Tview>
 struct ZInvInitializer {
   ZInvInitializer(Real<Cfg>* zInvData, const Tview& sourceMatrix, Real<Cfg> timeStepWidth) {

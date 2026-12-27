@@ -40,6 +40,8 @@ using AllocatorT = std::allocator<T>;
 template <typename T>
 using VectorT = std::vector<T, AllocatorT<T>>;
 
+/// An array of `N` elements, like std::array, which begins at a multiple of `Alignment` bytes, and
+/// which the code for the device can use as well.
 template <typename T, std::size_t N>
 class AlignedArray {
   public:
@@ -57,6 +59,10 @@ class AlignedArray {
   alignas(Alignment) T data_[N];
 };
 
+/// Where memory lies: on the host (`HighBandwidth`: from memkind), on the device
+/// (`DeviceGlobalCompressed`: compressible), or where both reach it. A build without memkind takes
+/// `Standard` for `HighBandwidth`; one without a device takes it for `DeviceUnifiedMemory` and
+/// `PinnedMemory`, and has none of the kinds on the device.
 enum class Memkind {
   Standard = 0,
   HighBandwidth = 1,
@@ -66,6 +72,9 @@ enum class Memkind {
   DeviceGlobalCompressed = 6,
 };
 
+/// Allocates `size` bytes (null if that is 0), which free() has to free as the same kind of memory.
+/// The run ends if there is not enough memory. The alignment, in bytes, has no effect on the memory
+/// that the device allocates.
 void* allocate(size_t size, size_t alignment = 1, Memkind memkind = Memkind::Standard);
 
 template <typename T>
@@ -110,6 +119,7 @@ void meminit(T* dst, std::size_t count, enum Memkind memkind) {
   memcopyTyped<T>(dst, local.data(), count, memkind, Memkind::Standard);
 }
 
+/// The address at which the device reaches the memory at `host`, of a kind that both can access.
 void* hostToDevicePointer(void* host, enum Memkind memkind);
 
 template <typename T>
@@ -118,9 +128,9 @@ T* hostToDevicePointerTyped(T* host, enum Memkind memkind) {
 }
 
 /**
- * Prints the memory alignment of in terms of relative start and ends in bytes.
+ * Prints where the parts of structs begin and end, in bytes, to the debug log.
  *
- * @param memoryAlignment memory alignment.
+ * @param memoryAlignment the begin and the end of each part.
  **/
 void printMemoryAlignment(const std::vector<std::vector<unsigned long long>>& memoryAlignment);
 
@@ -155,11 +165,14 @@ class ManagedAllocator {
    *
    * @param  size size of the chunk in byte.
    * @param  alignment alignment of the memory chunk in byte.
+   * @param  memkind kind of the memory.
    * @return pointer, which points to the aligned memory of the given size.
    **/
   void* allocateMemory(size_t size, size_t alignment = 1, Memkind memkind = Memkind::Standard);
 };
 
+/// Owns an array of `size()` elements in memory of a given kind. The elements get copied byte by
+/// byte, and are neither constructed nor destroyed: without a source, they are uninitialized.
 template <typename T>
 class MemkindArray {
   public:
@@ -208,6 +221,7 @@ class MemkindArray {
   }
   explicit MemkindArray(Memkind memkind) : memkind_(memkind) {}
 
+  /// Takes new memory for `capacity` elements, and drops the old ones.
   void resize(std::size_t capacity, Memkind newMemkind) {
     auto* newDataPtr = allocTyped<T>(capacity, Alignment, newMemkind);
     freeTyped(dataPtr_, memkind_);

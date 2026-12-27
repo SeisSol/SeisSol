@@ -45,8 +45,14 @@ class DynamicRupture : public Kernel<Cfg> {
 
   void setGlobalData(const CompoundGlobalData<Cfg>& global) override;
 
+  /// What both sides have at the points of the face, in its coordinates, at the points in time of
+  /// the friction law.
+  ///
+  /// @param godunovData the rotation into the coordinates of the face
   /// @param timeDerivativePlus the traces of the time derivatives of the plus side on the face
   /// @param timeDerivativeMinus the same for the minus side
+  /// @param qInterpolatedPlus the result for the plus side
+  /// @param qInterpolatedMinus the same for the minus side
   /// @param coeffs the coefficients of the evaluations at the points in time of the friction law
   /// (one per point, see TimeBasis::collocate)
   void spaceTimeInterpolation(

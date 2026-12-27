@@ -22,6 +22,12 @@
 
 namespace seissol::model {
 
+/**
+ * A porous elastic solid whose pores are filled with a fluid, by Biot's theory. The density `rho`
+ * and `bulkSolid` [Pa] are those of the grains, `lambda` and `mu` those of the drained matrix; the
+ * permeability is in m^2, the viscosity in Pa s. The velocities of the fluid (v1_f, v2_f, v3_f) are
+ * filtration velocities, i.e. relative to the solid.
+ */
 struct PoroElasticMaterial : public ElasticMaterial {
   static constexpr std::size_t NumQuantities = 13;
   static constexpr std::size_t NumElasticQuantities = 13;
@@ -102,6 +108,8 @@ struct PoroElasticMaterial : public ElasticMaterial {
 
   PoroElasticMaterial() = default;
 
+  /// The values are, in this order: bulkSolid, rho, lambda, mu, porosity, permeability, tortuosity,
+  /// bulkFluid, rhoFluid and viscosity.
   explicit PoroElasticMaterial(const std::vector<double>& materialValues)
       : bulkSolid(materialValues.at(0)), porosity(materialValues.at(4)),
         permeability(materialValues.at(5)), tortuosity(materialValues.at(6)),

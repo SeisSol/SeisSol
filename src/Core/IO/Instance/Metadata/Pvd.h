@@ -16,6 +16,8 @@
 
 namespace seissol::io::instance::metadata {
 
+/// A step in a .pvd file, the collection file of ParaView: the file that holds it, relative to the
+/// .pvd file, and its time in s.
 struct PvuEntry {
   std::string file;
   double timestep;

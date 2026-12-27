@@ -97,6 +97,10 @@ YRef = 0.0
 ZRef = -1.0
 refPointMethod = 1
 
+NucleationCount = 1         ! number of nucleations, 16 at most; the names of the further ones have a number: t2_0, s2_0, t3_0, ...
+t_0 = 0.0                   ! time over which the nucleation stress is applied
+s_0 = 0.0                   ! when that starts
+
 etadamp = 1                 ! use any value smaller than one to mitigate quasi-divergent solutions in friction laws
 etadampend = 10e10000000       ! time when to stop applying the etadamp
 
@@ -160,6 +164,11 @@ pumltopologyformat = 'auto'      ! the topology type for PUML files ('auto', 'ge
 meshgenerator = 'PUML'          ! Name of meshgenerator ('PUML', or 'cubegenerator' for a box of cubes without a mesh file, see the &CubeGenerator section)
 PartitioningLib = 'Default' ! name of the partitioning library (see src/Core/Geometry/PartitioningLib.cpp for a list of possible options, you may need to enable additional libraries during the build process)
 facemapfile = '' ! filename name of the face tag file
+Displacement = 0 0 0        ! moves the mesh: added to the position of every vertex
+ScalingMatrixX = 1 0 0      ! the matrix that these positions are multiplied with then, row by row
+ScalingMatrixY = 0 1 0
+ScalingMatrixZ = 0 0 1
+showEdgeCutStatistics = 0   ! 1: log how many faces the ranks share with others (mean, standard deviation, least, median and most)
 /
 
 &Discretization

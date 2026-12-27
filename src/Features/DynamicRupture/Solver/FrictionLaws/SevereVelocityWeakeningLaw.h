@@ -27,18 +27,17 @@
 
 namespace seissol::dr::friction_law {
 
-/*
-  ! friction develops as                    mu = mu_s + a V/(V+Vc) - b SV/(SV + Dc)
-  ! Note the typo in eq.1 of Ampuero&Ben-Zion, 2008
-  ! state variable SV develops as     dSV / dt = (V-SV) / Tc
-  ! parameters: static friction mu_s, char. velocity scale Vc, charact. timescale Tc,
-  ! charact. length scale Dc, direct and evolution effect coeff. a,b
-  ! Notice that Dc, a and b are recycled but not equivalent to cases 3 and 4
-  ! steady-state friction value is:       mu = mu_s + (a - b) V/(V+Vc)
-  ! dynamic friction value (if reached) mu_d = mu_s + (a - b)
-  ! Tc tunes between slip-weakening and rate-weakening behavior
-  !
-*/
+/**
+ * Rate-and-state friction with severe velocity weakening, once for the host and the device, after
+ * Ampuero and Ben-Zion (2008), whose equation 1 has a typo. The friction coefficient is
+ * \f[ \mu = f_0 + a \frac{V}{V + V_0} - b \frac{\Psi}{\Psi + L}, \f]
+ * and the state variable, a slip (m), follows
+ * \f[ \frac{\partial \Psi}{\partial t} = V - \frac{V_0}{L} \Psi. \f]
+ * In the steady state, \f$ \mu = f_0 + (a - b) \frac{V}{V + V_0} \f$, which comes to
+ * \f$ f_0 + a - b \f$ at high slip rates. The time \f$ L / V_0 \f$ tunes between weakening with the
+ * slip and weakening with the slip rate. The parameters a, b, and L are not equivalent to those of
+ * AgingLaw and SlipLaw. `TPMethod` is the thermal pressurization (NoTP, ThermalPressurization).
+ */
 template <typename Cfg, typename TPMethod>
 class SevereVelocityWeakeningLaw
     : public RateAndState<Cfg, SevereVelocityWeakeningLaw<Cfg, TPMethod>, TPMethod> {
@@ -86,6 +85,7 @@ class SevereVelocityWeakeningLaw
   static constexpr bool SupportsCoupledTimeSolve = std::is_same_v<TPMethod, NoTP<Cfg>>;
   static constexpr bool ResamplesStateVariable = false;
 
+  /// the parameters of a point
   struct CoupledParameters {
     real a{};
     real b{};
@@ -152,21 +152,6 @@ class SevereVelocityWeakeningLaw
     stateSlope = -p.b * p.sl0 / (stateSum * stateSum);
   }
 
-  /*
-    ! Newton-Raphson algorithm to determine the value of the slip rate.
-    ! We wish to find SR that fulfills g(SR)=f(SR), by building up the function NR=f-g , which has
-    !  a derivative dNR = d(NR)/d(SR). We can then find SR by iterating SR_{i+1}=SR_i-( NR_i / dNR_i
-    ).
-
-    ! In our case we equalize the values of the traction for two equations:
-
-    !             g =    SR*mu/2/cs + T^G             (eq. 18 of de la Puente et al. (2009))
-
-    !             f =    (mu*P_0-|S_0|)*S_0/|S_0|     (Coulomb's model of friction)
-
-    !             where mu = mu_s + a V/(V+Vc) - b SV/(SV + Vc)
-  */
-
   /// The friction coefficient at a slip rate, with the state variable evaluated at that very slip
   /// rate. Both dependencies travel through the scalar, so a dual number comes back carrying
   /// d(mu)/dV of the composition.
@@ -190,6 +175,8 @@ class SevereVelocityWeakeningLaw
            parameters.a[pointIndex] * slipRate / (slipRate + parameters.sr0) - c;
   }
 
+  /// What the friction coefficient, f0 + a V / (V + V_0) - c, takes at the points of a range
+  /// besides the slip rate V; the state variable is in c.
   template <common::RangeType Type>
   struct MuDetails {
     PointValues<Cfg, Type> a{};
@@ -231,10 +218,7 @@ class SevereVelocityWeakeningLaw
            details.c[pointIndex];
   }
 
-  /**
-   * Resample the state variable. For Slow Velocity Weakening Laws, we just copy the buffer into the
-   * member variable.
-   */
+  /// Keeps the state variable of the last sub-step for the next step, without resampling it.
   template <common::RangeType Type>
   SEISSOL_HOSTDEVICE static void resampleStateVar(FrictionLawContext<Cfg, Type>& ctx) {
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {

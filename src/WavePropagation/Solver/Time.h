@@ -25,6 +25,9 @@
 
 namespace seissol::kernels {
 
+/// Evaluates the evolution of the unknowns of a cell that the SpacetimeKernel of the same solver
+/// computes: at a point in time, its derivatives, or its integral, as the coefficients of the time
+/// basis of the solver say (see kernels::timeBasis()).
 template <typename Cfg>
 class TimeKernel : public Kernel<Cfg> {
   public:

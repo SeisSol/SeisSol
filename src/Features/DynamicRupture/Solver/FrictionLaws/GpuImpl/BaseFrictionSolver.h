@@ -31,6 +31,9 @@ namespace seissol::dr::friction_law::gpu {
 template <typename Cfg>
 using FrictionLawContext = friction_law::FrictionLawContext<Cfg, common::RangeType::GPU>;
 
+/// The friction solver of the law `Derived` (CRTP; see FrictionLawDriver for its hooks) on the
+/// device: a thread for each point of the faces of the layer. evaluateKernel() is compiled for CUDA
+/// and HIP in BaseFrictionSolverCudaHip.cpp, for SYCL in BaseFrictionSolverSycl.cpp.
 template <typename Cfg, typename Derived>
 class BaseFrictionSolver : public FrictionSolverDetails<Cfg> {
   private:

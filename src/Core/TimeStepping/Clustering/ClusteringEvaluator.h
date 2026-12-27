@@ -22,6 +22,19 @@
 
 namespace seissol::initializer {
 
+/// Realizes candidate clusterings and scores them.
+///
+/// It holds everything mesh-derived -- the smoother, and references to the cell timesteps and the
+/// cell costs -- so that a search implementation is a pure function of this object plus the
+/// constraints, and needs no access to the partitioner-facing weight models.
+///
+/// Realized clusterings are cached by wiggle factor. Sweeping wiggle factors upwards lets each
+/// candidate start its smoothing fixed point from the previous, already-smoothed clustering,
+/// because the cluster ids are monotone in the wiggle factor. That trick is what keeps the number
+/// of reductions manageable, so the cache is part of the contract rather than an optimization
+/// detail.
+///
+/// realize(), smoothCurrent(), timestepHistogram() and the global functions are collective.
 class ClusteringEvaluator {
   public:
   /// `timesteps` and `cellCosts` are referenced, not copied: at the meshes this runs on,

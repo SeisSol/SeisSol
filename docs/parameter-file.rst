@@ -106,6 +106,8 @@ in the ``Output`` section:
        ``format`` (``format``), ``collectiveio`` (``ReceiverCollectiveIO``), ``samplechunk``
        (``samplechunk``), all as in ``Pickpoint``
 
+``collectiveio`` is still read, but has no effect.
+
 Each output has a name, which its files carry. A section gives it with ``name``. Without
 one, the output takes the name of its section without ``Output``, e.g. ``volume`` or
 ``volume2``. The outputs of the older form have the names ``volume``, ``surface``,
@@ -278,6 +280,8 @@ The ``&CubeGenerator`` section describes the box:
   cubeZ = 10
   cubeS = 100             ! the extent of the box along all axes ...
   cubeSx = 100            ! ... or along each of them
+  cubeSy = 100
+  cubeSz = 100
   cubeTx = 0              ! the center of the box
   cubeTy = 0
   cubeTz = 0

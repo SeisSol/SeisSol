@@ -28,8 +28,14 @@ namespace seissol::LTS {
 template <typename Cfg>
 using DofsAneArray = Real<Cfg>[zeroGuard(kernels::size<tensor::Qane<Cfg>>())];
 
+/// The memory variables of a cell, on the host and on the device; without memory if no
+/// configuration of the build has any.
 struct DofsAne : public initializer::VariantVariable<DofsAneArray> {};
+/// Scratch memory of the device: per cell, the time integral of its memory variables over the step,
+/// which the predictor hands to the local integration.
 struct IDofsAneScratch : public initializer::VariantScratchpad<Real> {};
+/// Scratch memory of the device: per cell, its extended unknowns (Qext), which take its fluxes
+/// until they get folded into the unknowns and the memory variables.
 struct DofsExtScratch : public initializer::VariantScratchpad<Real> {};
 
 } // namespace seissol::LTS

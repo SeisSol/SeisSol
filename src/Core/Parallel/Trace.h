@@ -32,6 +32,7 @@ namespace seissol::monitoring {
  */
 class Trace {
   public:
+  /// What the trace records, as the environment asks for it (see settingsFromEnv()).
   struct Settings {
     bool enabled{false};
     /// the window, in seconds since the start of the time stepping

@@ -13,6 +13,9 @@
 #include "Features/DynamicRupture/Solver/Storage.h"
 
 namespace seissol::dr::output {
+/// The output of the rate-and-state friction laws with thermal pressurization, which adds the
+/// temperature and the pore pressure of the shear zone. The latter also enters the effective normal
+/// stress.
 class RateAndStateThermalPressurization
     : public RateAndStateImpl<RateAndStateThermalPressurization> {
   public:
