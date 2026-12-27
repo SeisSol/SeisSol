@@ -192,6 +192,7 @@ TEST_CASE("The number of ranks for the smallest time cluster" * doctest::test_su
     return std::pair(Ranks - shares.size(), sumOf(others));
   };
   std::vector<std::uint64_t> isSmall;
+  isSmall.reserve(clustering.clusterIds.size());
   for (const auto cluster : clustering.clusterIds) {
     isSmall.push_back(cluster == 0 ? 1 : 0);
   }
