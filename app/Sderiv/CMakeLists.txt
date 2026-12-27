@@ -65,4 +65,11 @@ if (TESTING)
         ARGS check ${CMAKE_CURRENT_SOURCE_DIR}/Checks.sderiv x=-1e5:1e5 z=-2e4:0 group=1,2
         EXPECT_OUTPUT "`x - 15000` may be 0"
     )
+    # when a program is called, which the values of its time step follow from
+    seissol_add_smoke_test(
+        NAME "sderiv: check, calls at an interval"
+        TARGET seissol-sderiv-exe
+        ARGS check ${CMAKE_SOURCE_DIR}/tests/verification/cases/script-every.sderiv t=0:1
+        EXPECT_OUTPUT "calls:   every 3e-04 s"
+    )
 endif()

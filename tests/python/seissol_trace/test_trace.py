@@ -130,6 +130,21 @@ def test_states_carry_over_calls():
         sd.model(lambda v, s: {"u": v + s}, state={"s": 0.0}).trace()
 
 
+def test_a_model_says_when_it_is_called():
+    @sd.model(state={"peak": 0.0}, every=0.1)
+    def peak(v, peak):
+        return {"peak": np.maximum(peak, np.abs(v))}
+
+    text = peak.core()
+    assert lines_of(text, "every ") == ["every 0.1"]
+    # where the normal form has it: before the states
+    assert text.index("\nin v\n") < text.index("\nevery 0.1\n") < text.index("\nstate ")
+    assert peak(np.array([1.0, -3.0]), 2.0)["peak"].tolist() == [2.0, 3.0]
+    for wrong in (0.0, -0.1, float("inf"), float("nan")):
+        with pytest.raises(ValueError, match="a positive number"):
+            sd.model(lambda v: {"u": v}, every=wrong)
+
+
 def test_checks():
     @sd.model
     def checked(z):
@@ -318,6 +333,16 @@ def test_states_and_checks_in_the_program():
     np.testing.assert_array_equal(states["peak"], [2.0, 3.0])
     with pytest.raises(compiled.EvaluationError, match="a finite velocity"):
         program.step({"v": [np.inf]})
+
+
+@needs_seissol
+def test_the_interval_of_the_calls_in_the_program():
+    @sd.model(outputs="u", every=0.25)
+    def held(v, t):
+        return v + t
+
+    assert held.program().every == 0.25
+    assert sd.model(held.function, outputs="u").program().every is None
 
 
 @needs_seissol

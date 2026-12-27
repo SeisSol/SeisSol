@@ -5,11 +5,11 @@
 #
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
-"""The core text of a trace (docs/sderiv-spec.rst): the inputs, the datasets, the states, a
-definition per operation, the next values of the states, the outputs and the checks -- and the
-provenance in front, which SeisSol checks when it loads the file: the source and the files read
-while tracing with their hashes, the command that writes the file again, the hash of its body,
-and where every definition and output comes from in the source."""
+"""The core text of a trace (docs/sderiv-spec.rst): the inputs, the datasets, the interval of the
+calls, the states, a definition per operation, the next values of the states, the outputs and the
+checks -- and the provenance in front, which SeisSol checks when it loads the file: the source and
+the files read while tracing with their hashes, the command that writes the file again, the hash of
+its body, and where every definition and output comes from in the source."""
 
 from __future__ import annotations
 
@@ -211,6 +211,8 @@ def core_text(trace, directory=None, generator=None, command=None, depends=()):
         body.append("in " + ", ".join(spell_name(name) for name in trace.inputs))
     for name, declared in zip(grid_names, graph.grids):
         body.append(spell_dataset(name, declared, directory))
+    if trace.every is not None:
+        body.append(f"every {spell_number(trace.every)}")
     for name, initial, _, _ in trace.states:
         body.append(f"state {spell_name(name)} = {spell_number(initial)}")
     for node in order:

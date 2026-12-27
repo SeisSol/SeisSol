@@ -19,12 +19,14 @@
 #include "Expr/Record.h"
 #include "Expr/SderivFrontend.h"
 #include "Model/ScriptTypes.h"
+#include "Physics/ScriptDomain.h"
 #include "Reader/Datafield/Grid.h"
 #include "Reader/Datafield/TableGrid.h"
 #include "Reader/Scripting/ReaderBuilder.h"
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -58,7 +60,8 @@ Programs (sderiv in the full language or the core format, or a Lua model):
   check FILE [NAME=VALUES...] load and validate a program, and describe it; given the values of its
                               inputs, numbers and ranges as in group=1,2,5 or x=-1e5:1e5, also
                               which of its checks hold for all of them, as a run finds it, and the
-                              values of its outputs; an input that is not given may have any value
+                              values of its outputs; an input that is not given may have any value,
+                              but for the time step dt of a program that is called at an interval
   print FILE                  the program in the normal form of the core format
   eval FILE [NAME=VALUE...] [--points POINTS] [--hex]
                               evaluate the program with the interpreter: at one point, its inputs
@@ -168,6 +171,13 @@ std::string valueText(double value, bool hex) {
   std::array<char, 64> buffer{};
   std::snprintf(buffer.data(), buffer.size(), hex ? "%a" : "%.17g", value);
   return buffer.data();
+}
+
+/// The fewest digits that read back as `value`.
+std::string shortText(double value) {
+  std::array<char, 32> buffer{};
+  const auto end = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
+  return {buffer.data(), end.ptr};
 }
 
 /// A number as sderiv spells it, signed: decimal or hexadecimal, `inf` or `nan`.
@@ -327,6 +337,10 @@ seissol::expr::Domain domainOf(const Program& program,
   }
   // no backend divides less exactly
   domain.arithmetic.quotientUlps = 3;
+  if (domain.inputs.find("dt") == domain.inputs.end()) {
+    // which a program knows that says when it is called
+    return seissol::physics::ScriptDomain::atCallsOf(program, std::move(domain));
+  }
   return domain;
 }
 
@@ -409,6 +423,9 @@ int check(const std::vector<std::string>& args) {
     if (!values.empty() || !from.empty()) {
       std::cout << "    " << program.outputs()[o].name << values << from << "\n";
     }
+  }
+  if (program.callInterval().has_value()) {
+    std::cout << "  calls:   every " << shortText(*program.callInterval()) << " s\n";
   }
   const auto& states = program.state();
   if (!states.empty()) {

@@ -412,6 +412,11 @@ PYBIND11_MODULE(sderiv, module) {
           },
           "The states, by name, with the values they start from.")
       .def_property_readonly(
+          "every",
+          [](const Program& program) { return program.callInterval(); },
+          "The interval in seconds at which the program is called, `every 0.1`, or None where its "
+          "consumer chooses the calls. evaluate() and step() take any time.")
+      .def_property_readonly(
           "compute_type", &computeTypeOf, "The type the program computes in: 'f64' or 'f32'.")
       .def_property_readonly(
           "meta",

@@ -195,8 +195,8 @@ def erf(x):
 @dataclass
 class Trace:
     """What a trace of a model made: the graph, the inputs, the outputs (name, node, position),
-    the states (name, initial value, node of the next value, position), the source of the model
-    and the files it read."""
+    the states (name, initial value, node of the next value, position), the source of the model,
+    the files it read, and the interval of its calls, or None."""
 
     graph: Graph
     inputs: list
@@ -204,6 +204,7 @@ class Trace:
     states: list
     source: str = None
     files: list = field(default_factory=list)
+    every: float = None
 
 
 class Model:
@@ -212,6 +213,11 @@ class Model:
     values that `outputs` names. A parameter of the name of a state reads its value of the
     previous call, and the value the function returns under that name is its next one.
 
+    `every` is the interval in seconds at which the program is called: at 0, every, 2 every and so
+    on (`every 0.1` of sderiv). In between, its outputs keep the values of the last call. It is for
+    the scripts of the wave field and the free surface output; the run chooses the calls of all
+    others.
+
     An if, and, or, not, a conditional expression, a chained comparison, min(), max(), any(),
     all(), assert and raise on a value of the point take both ways, merged at every point as
     Python takes them there (the function is converted, see _convert.py).
@@ -219,10 +225,15 @@ class Model:
     Called, it runs on numbers and NumPy arrays; trace() translates it into a program, core()
     into the core text SeisSol reads."""
 
-    def __init__(self, function, *, outputs=None, state=None):
+    def __init__(self, function, *, outputs=None, state=None, every=None):
         self.function = function
         self.outputs = [outputs] if isinstance(outputs, str) else outputs
         self.state = dict(state or {})
+        self.every = None if every is None else float(every)
+        if self.every is not None and not 0.0 < self.every < math.inf:
+            raise ValueError(
+                f"every is the interval of the calls in seconds, a positive number, not {every!r}"
+            )
         self._converted = None
         functools.update_wrapper(self, function)
 
@@ -334,6 +345,7 @@ class Model:
             states,
             source,
             _data_files(files + graph.depends, source),
+            self.every,
         )
 
     def _named(self, result):
@@ -397,11 +409,12 @@ def _definition(function):
     return (os.path.abspath(code.co_filename), code.co_firstlineno, 1)
 
 
-def model(function=None, *, outputs=None, state=None):
-    """A model of the function; see Model. As @model, or @model(outputs=..., state=...)."""
+def model(function=None, *, outputs=None, state=None, every=None):
+    """A model of the function; see Model. As @model, or @model(outputs=..., state=...,
+    every=...)."""
     if function is None:
-        return lambda f: Model(f, outputs=outputs, state=state)
-    return Model(function, outputs=outputs, state=state)
+        return lambda f: Model(f, outputs=outputs, state=state, every=every)
+    return Model(function, outputs=outputs, state=state, every=every)
 
 
 def function(f):
