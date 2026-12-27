@@ -256,14 +256,17 @@ void OutputManager::initElementwiseOutput() {
       }
     });
 
+    // the points of a cell follow each other, and belong to the same face
+    const std::size_t pointsPerCell = seissol::init::vtk2d::Shape[order][1];
+
     writer.addCellData<int>("fault-tag", {}, [=, &receiverPoints](int* target, std::size_t index) {
-      *target = receiverPoints[index].faultTag;
+      *target = receiverPoints[index * pointsPerCell].faultTag;
     });
 
     writer.addCellData<std::size_t>(
         "global-id", {}, [=, &receiverPoints](std::size_t* target, std::size_t index) {
-          *target =
-              receiverPoints[index].elementGlobalIndex * 4 + receiverPoints[index].localFaceSideId;
+          const auto& point = receiverPoints[index * pointsPerCell];
+          *target = point.elementGlobalIndex * 4 + point.localFaceSideId;
         });
 
     misc::forEach(ewOutputData_->vars, [&](const auto& var, int i) {
