@@ -13,6 +13,7 @@
 #include "SourceTerm/Typedefs.h"
 
 #include <array>
+#include <memory>
 
 namespace seissol::kernels {
 /// The point sources of a time cluster whose cells compute in the configuration `Cfg`, on the

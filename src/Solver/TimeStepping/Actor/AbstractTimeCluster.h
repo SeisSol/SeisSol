@@ -8,7 +8,6 @@
 #ifndef SEISSOL_SRC_SOLVER_TIMESTEPPING_ACTOR_ABSTRACTTIMECLUSTER_H_
 #define SEISSOL_SRC_SOLVER_TIMESTEPPING_ACTOR_ABSTRACTTIMECLUSTER_H_
 
-#include "Memory/Tree/Layer.h"
 #include "Parallel/Runtime/HostRuntime.h"
 #include "Solver/TimeStepping/Actor/ActorState.h"
 #include "Solver/TimeStepping/Actor/StepParams.h"
@@ -139,7 +138,7 @@ class AbstractTimeCluster {
   [[nodiscard]] StepParams stepParams() const;
 
   void unsafePerformAction(ActorAction action);
-  AbstractTimeCluster(double maxTimeStepSize, long timeStepRate, Executor executor);
+  AbstractTimeCluster(double maxTimeStepSize, long timeStepRate);
 
   /**
    * Where an action of the host begins, in a trace (see monitoring::Trace); negative if the trace
@@ -221,8 +220,6 @@ class AbstractTimeCluster {
   }
 
   protected:
-  [[nodiscard]] bool hasDifferentExecutorNeighbor() const;
-
   long timeStepRate_;
 
   //! only enqueue the device work of an action, instead of waiting for it
@@ -237,16 +234,11 @@ class AbstractTimeCluster {
   bool deviceWork_{true};
   //! number of time steps
   long numberOfTimeSteps_{0};
-  Executor executor_;
 
   public:
   virtual ~AbstractTimeCluster() = default;
 
-  virtual void synchronizeTo(seissol::initializer::AllocationPlace place, void* stream) {}
-
   [[nodiscard]] virtual std::string description() const { return ""; }
-
-  [[nodiscard]] Executor getExecutor() const;
 
   virtual ActorAction getNextLegalAction();
   virtual ActResult act();
@@ -319,7 +311,8 @@ class AbstractTimeCluster {
   [[nodiscard]] bool regularStepsAhead(long steps) const;
 
   /**
-   * Whether this cluster computes on the host, or exchanges data with clusters that do.
+   * Whether this cluster computes on the host: all of them in builds without a device, and in
+   * builds for one the faces whose friction law has no kernel for it.
    */
   [[nodiscard]] virtual bool hostWork() const { return false; }
 

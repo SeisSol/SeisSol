@@ -270,7 +270,7 @@ class TimeManager {
    * @param sourceClusters Collection of point sources for clusters
    */
   void setPointSourcesForClusters(
-      std::vector<seissol::kernels::PointSourceClusterPair> sourceClusters);
+      std::vector<std::unique_ptr<kernels::PointSourceCluster>> sourceClusters);
 
   /**
    * Returns the writer for the receivers
@@ -312,11 +312,8 @@ class TimeManager {
 
   void freeDynamicResources();
 
-  void synchronizeTo(seissol::initializer::AllocationPlace place);
-
   /**
-   * Copies the given variables to the host; all of them if clusters compute on the host and on
-   * the device (see SEISSOL_DEVICE_HOST_SWITCH).
+   * Copies the given variables to the host.
    *
    * With `fromSnapshot`, it takes the snapshots of them that the storages keep (see
    * keepOutputSnapshots()), from which copySnapshotToHost() then copies them to the host, also
@@ -329,9 +326,6 @@ class TimeManager {
 
   /// What the simulation does now, for the watchdog (see monitoring::Watchdog::setPhase()).
   void setWatchdogPhase(monitoring::Watchdog::Phase phase, const char* label);
-
-  /// Whether all clusters compute on the device (see SEISSOL_DEVICE_HOST_SWITCH).
-  [[nodiscard]] bool clustersOnDevice() const;
 
   const initializer::ClusterLayout& getClusterLayout() { return clusterLayout_.value(); }
 };

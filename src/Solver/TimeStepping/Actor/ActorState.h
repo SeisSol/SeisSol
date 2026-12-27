@@ -8,7 +8,6 @@
 #ifndef SEISSOL_SRC_SOLVER_TIMESTEPPING_ACTOR_ACTORSTATE_H_
 #define SEISSOL_SRC_SOLVER_TIMESTEPPING_ACTOR_ACTORSTATE_H_
 
-#include "Common/Executor.h"
 #include "Parallel/Runtime/Event.h"
 
 #include <atomic>
@@ -174,8 +173,6 @@ enum class DataReadiness { AfterPrediction, AfterCorrection };
  * What a cluster knows about one of the clusters it waits for.
  */
 struct NeighborCluster {
-  Executor executor;
-
   /// The times of the neighbor; the progress is taken over from `progress` before each decision.
   ClusterTimes ct;
 
@@ -185,7 +182,7 @@ struct NeighborCluster {
   /// When the data of the neighbor for a step becomes available.
   DataReadiness dataReadiness{DataReadiness::AfterPrediction};
 
-  NeighborCluster(double maxTimeStepSize, int timeStepRate, Executor executor);
+  NeighborCluster(double maxTimeStepSize, int timeStepRate);
 };
 
 struct ActResult {
@@ -201,7 +198,7 @@ struct StepWork {
   /// the device part takes output samples in addition to the regular work of the step
   bool outputs{false};
 
-  /// the cluster computes on the host, or exchanges data with clusters that do
+  /// the cluster computes on the host
   bool hostWork{false};
 
   /// such a step cannot be replayed from a recording of regular steps
