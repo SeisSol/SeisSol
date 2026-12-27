@@ -751,9 +751,7 @@ void EnergyOutput::writeEnergies(double time) {
          << energiesStorage_.staticFrictionalWork(sim) << "\n"
          << time << ",seismic_moment," << fusedSuffix << "," << energiesStorage_.seismicMoment(sim)
          << "\n"
-         << time << ",potency," << fusedSuffix << "," << energiesStorage_.potency(sim) << "\n"
-         << time << ",plastic_moment," << fusedSuffix << "," << energiesStorage_.plasticMoment(sim)
-         << std::endl;
+         << time << ",potency," << fusedSuffix << "," << energiesStorage_.potency(sim) << std::endl;
   }
 }
 
