@@ -12,6 +12,7 @@
 #include "Features/DynamicRupture/Setup/DynamicRuptureFeature.h"
 #include "Features/Plasticity/Setup/PlasticityFeature.h"
 #include "Features/SourceTerm/Setup/SourceTermFeature.h"
+#include "Features/Sponge/Setup/SpongeFeature.h"
 #include "Features/TimeMirror/Solver/TimeMirrorFeature.h"
 #include "Simulation/Parameters/OutputParameters.h"
 #include "Simulation/SeisSol.h"
@@ -66,6 +67,10 @@ void makeFeatures(seissol::SeisSol& seissolInstance, const SimulationSettings& s
                                                    memoryManager.globalDataStore(),
                                                    memoryManager.ltsStorage(),
                                                    seissolInstance.meshReader()));
+  // the sponge after the plasticity, which limits the stresses of the waves as the medium has them;
+  // and before that time integral as well
+  features.push_back(std::make_unique<kernels::SpongeFeature>(
+      seissolInstance, parameters.sponge, memoryManager.globalDataStore()));
   features.push_back(std::make_unique<kernels::IntegrationFeature>(settings.integrate));
   features.push_back(std::make_unique<dr::DynamicRuptureFeature>(seissolInstance,
                                                                  parameters.drParameters,

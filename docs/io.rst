@@ -98,6 +98,35 @@ be switched off, see :ref:`SEISSOL_IO_VERTEXFILTER <env_vars>`. From degree one
 on the points are Lagrange nodes, which neighboring cells deliberately do not
 share, and nothing is merged.
 
+.. _xdmf_files:
+
+Files of an Xdmf output
+~~~~~~~~~~~~~~~~~~~~~~~
+
+An output written as Xdmf is one ``.xdmf`` file that describes the steps, e.g.
+``<prefix>-volume.xdmf``, and the data beside it. Every field is stored on its
+own, under its name, with all steps of the run:
+
+* with ``xdmfWriterBackend = 'posix'``, as a raw binary file, e.g.
+  ``<prefix>-volume-data-v1.bin``
+* with ``xdmfWriterBackend = 'hdf5'``, as a dataset of a common file, e.g. ``/v1``
+  in ``<prefix>-volume-data.h5``
+
+The mesh is called ``connect`` and ``geometry``, as in a mesh file. To look at a
+single field somewhere else, the ``.xdmf`` file, the two files of the mesh and
+the one of the field are enough with the ``posix`` backend, as long as only this
+field is selected in the reader.
+
+ParaView offers several readers for these files. Take the *XDMF Reader*: the
+*Xdmf3* ones leave out all fields that change over time.
+
+In these names, all characters but letters, digits, ``-`` and ``_`` become ``_``.
+Should two fields of an output get the same name, or names that differ in upper
+and lower case only, the later one is given a suffix, e.g. ``v1.2``. The
+``.xdmf`` file tells which data belongs to which field.
+
+.. _run_files:
+
 Files of a run
 ~~~~~~~~~~~~~~
 
@@ -105,6 +134,50 @@ A run owns the files it writes. The first time it writes one, the file is
 created anew, so a run started again into the same output directory replaces
 what the earlier run left there. A run restarted from a checkpoint keeps those
 files under a backup name instead, see :ref:`Checkpointing`.
+
+The run summary (``<prefix>-summary.json``, see :ref:`run-summary`) lists the
+files that the run has written so far, those of the outputs and all others, so
+that a script does not have to know their names:
+
+.. code-block:: json
+
+  "files": [
+    {"path": "tpv-summary.json", "output": "summary", "format": "json"},
+    {"path": "tpv-receiver-00001.dat", "output": "receivers", "format": "text"},
+    {"path": "tpv-volume-data-v1.bin", "output": "volume", "format": "binary", "datasets": ["v1"]},
+    {"path": "tpv-volume.xdmf", "output": "volume", "format": "xdmf"},
+    {"path": "tpv-energy.csv", "output": "energy", "format": "csv"}
+  ]
+
+``path``
+  where the file is, seen from the directory of the summary.
+
+``output``
+  the output it belongs to: the name of its output (``volume``, ``surface``,
+  ``fault``, ``receivers``, ``faultreceivers``, or that of a section of its own,
+  see :ref:`output-blocks`), ``checkpoint``, or, for a file that is the only one
+  of its kind, what it holds (``energy``, ``analysis``, ``summary``, ``epochs``,
+  ``ranks``, ``log``, ``flops``, ``clustering``, ``threadPinning``, ...).
+
+``format``
+  ``xdmf``, ``vtkhdf``, ``pvd``, ``hdf5``, ``binary``, ``csv``, ``text`` (the
+  columns of a receiver), ``json`` or ``jsonl``.
+
+``datasets``
+  what a ``binary`` file holds, which does not tell by itself: the field, by the
+  name it has in the ``.xdmf`` file, or ``connect`` or ``geometry`` for the
+  mesh.
+
+``continued``
+  ``true`` if an earlier run had left the file, and this one appends to it.
+
+``backup``
+  ``true`` if the file is one of an earlier run, which this run has moved to a
+  backup name.
+
+An output has its files in the list as soon as it begins them. Files that an
+earlier run has left and this one does not touch are not in it, nor are the
+failure reports of single ranks (``<prefix>-rank<N>-failure.json``).
 
 .. _output_times:
 
@@ -131,7 +204,8 @@ File groupings
 
 A mesh output written as VTKHDF (with a ``vtkorder``) puts all of its steps into
 one file by default; one written as Xdmf always has one ``.xdmf`` file, which lists
-all of its steps, and the data next to it. The groupings are:
+all of its steps, and the data next to it, see :ref:`xdmf_files`. The groupings
+are:
 
 ``snapshot``
   One file per step, each complete in itself. Needs VTKHDF.
@@ -150,8 +224,8 @@ all of its steps, and the data next to it. The groupings are:
 ``outputtimeseries`` in the ``output`` section picks one for all three mesh
 outputs at once. ``wavefieldtimeseries`` and ``surfacetimeseries`` in the same
 section, and ``timeseries`` in the ``elementwise`` section, override it for one
-of them. An output written as Xdmf that is given another grouping than
-``snapshot`` says so and falls back to it, rather than ending the run over a
+of them. An output written as Xdmf has no such choice. Given another grouping
+than ``snapshot``, it says so and goes on, rather than ending the run over a
 setting that a different parameter -- ``vtkorder`` -- decides.
 
 Point output

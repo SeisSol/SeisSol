@@ -575,6 +575,11 @@ void setupWaveFieldOutput(
 
   std::vector<std::size_t> celllist;
   celllist.reserve(meshReader->getElements().size());
+  // the cells that SeisSol has put in front of the absorbing boundary are not of the model
+  const auto leftOut = [&](std::size_t cell) {
+    return meshReader->getElements()[cell].extruded.hasValue() &&
+           !seissolParams.output.absorbingLayer;
+  };
   if (parameters.bounds.enabled || !parameters.groups.empty()) {
     const auto& vertexArray = meshReader->getVertices();
     for (std::size_t i = 0; i < meshReader->getElements().size(); ++i) {
@@ -589,13 +594,15 @@ void setupWaveFieldOutput(
                              parameters.bounds.contains(vertex1[0], vertex1[1], vertex1[2]) ||
                              parameters.bounds.contains(vertex2[0], vertex2[1], vertex2[2]) ||
                              parameters.bounds.contains(vertex3[0], vertex3[1], vertex3[2]));
-      if (inGroup && inRegion) {
+      if (inGroup && inRegion && !leftOut(i)) {
         celllist.push_back(i);
       }
     }
   } else {
     for (std::size_t i = 0; i < meshReader->getElements().size(); ++i) {
-      celllist.push_back(i);
+      if (!leftOut(i)) {
+        celllist.push_back(i);
+      }
     }
   }
 
@@ -1059,7 +1066,8 @@ void setupOutput(seissol::SeisSol& seissolInstance) {
                       contributions);
   }
 
-  seissolInstance.flopCounter().init(seissolInstance.outputPrefix(), seissolInstance.runId());
+  seissolInstance.flopCounter().init(
+      seissolInstance.outputPrefix(), seissolInstance.runId(), seissolInstance.writtenFiles());
 
   seissolInstance.epochSynchronization().init(seissolInstance.modules(),
                                               seissolParams.output.epochInterval);
@@ -1120,8 +1128,10 @@ void seissol::initializer::initprocedure::initIO(seissol::SeisSol& seissolInstan
   logInfo() << "Begin init output.";
 
   // recorded while reading the mesh and laying out the clusters, before the writers were set up
-  seissolInstance.miniSeisSolWriter().write(
-      seissolInstance.outputPrefix(), seissolInstance.runId(), seissolInstance.systemInfo());
+  seissolInstance.miniSeisSolWriter().write(seissolInstance.outputPrefix(),
+                                            seissolInstance.runId(),
+                                            seissolInstance.systemInfo(),
+                                            seissolInstance.writtenFiles());
   seissolInstance.timeManager().writeClustering();
 
   enableFreeSurfaceOutput(seissolInstance);

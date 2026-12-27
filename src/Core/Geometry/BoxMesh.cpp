@@ -40,10 +40,6 @@ constexpr std::array<std::array<std::size_t, Cell::Dim>, 6> AxisOrders{{
     {2, 1, 0},
 }};
 
-/// The vertex opposite PUML face p of a tetrahedron, in the vertex order of the cell (see
-/// PUML::Numbering<TETRAHEDRON>).
-constexpr std::array<std::size_t, Cell::NumFaces> PumlFaceMissingVertex{3, 2, 0, 1};
-
 using Corner = std::array<std::size_t, Cell::Dim>;
 
 /// The corners of the tetrahedron `tet` of a cube, relative to the cube.
@@ -62,9 +58,11 @@ std::size_t boxCellCount(const BoxMeshSpec& spec) {
   return AxisOrders.size() * spec.cubes[0] * spec.cubes[1] * spec.cubes[2];
 }
 
-std::unique_ptr<PUMLReader> readBoxMesh(const BoxMeshSpec& spec,
-                                        const FaceMap& faceMap,
-                                        const initializer::parameters::MeshTransform& transform) {
+std::unique_ptr<PUMLReader>
+    readBoxMesh(const BoxMeshSpec& spec,
+                const FaceMap& faceMap,
+                const initializer::parameters::MeshTransform& transform,
+                const initializer::parameters::ExtrusionParameters& extrusion) {
   for (std::size_t d = 0; d < Cell::Dim; ++d) {
     if (spec.cubes[d] == 0 || (spec.periodic[d] && spec.cubes[d] < 2)) {
       logError() << "A box needs one cube along each axis at least, and two along a periodic one;"
@@ -191,7 +189,8 @@ std::unique_ptr<PUMLReader> readBoxMesh(const BoxMeshSpec& spec,
 
   logInfo() << "Box of" << cubes[0] << "x" << cubes[1] << "x" << cubes[2]
             << "cubes:" << boxCellCount(spec) << "cells.";
-  return std::make_unique<PUMLReader>(std::move(mesh), arrays, faceMap, topologyHandle, transform);
+  return std::make_unique<PUMLReader>(
+      std::move(mesh), arrays, faceMap, topologyHandle, transform, extrusion);
 }
 
 } // namespace seissol::geometry

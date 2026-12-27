@@ -51,6 +51,13 @@ class WriteInstance {
   file::BinaryWriter binary_;
 };
 
+//! @brief A file that a write plan writes to.
+struct PlannedFile {
+  std::string name;
+  //! What a raw binary file holds, which does not tell by itself (see BinaryWrite::dataset).
+  std::vector<std::string> datasets;
+};
+
 /// A write plan: the instructions of one write, in the order they are carried out in. All ranks
 /// make the same one; what each rank holds of its own is in the buffers it refers to. It reaches
 /// the executor as YAML.
@@ -79,6 +86,12 @@ class Writer {
 
   //! @brief The HDF5 files the plan writes to, each once, in the order they first appear in.
   [[nodiscard]] std::vector<std::string> hdf5Files() const;
+
+  /**
+   * @brief The files the plan writes to, HDF5 and others, each once, in the order they first appear
+   * in. Those that the ranks append to by themselves (see FileAppendWrite) are not in the plan.
+   */
+  [[nodiscard]] std::vector<PlannedFile> files() const;
 
   private:
   std::vector<std::shared_ptr<instructions::WriteInstruction>> instructions_;

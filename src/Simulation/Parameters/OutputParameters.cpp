@@ -839,6 +839,8 @@ OutputParameters readOutputParameters(ParameterReader* baseReader,
   const auto epochInterval = reader->readWithDefault("epochinterval", defaults.epochInterval);
   const auto vertexWeightOutput =
       reader->readWithDefault("vertexweightoutput", defaults.vertexWeightOutput);
+  const auto absorbingLayer =
+      baseReader->readSubNode("absorbinglayer")->readWithDefault("output", defaults.absorbingLayer);
 
   const auto checkpoint = readCheckpointParameters(baseReader);
   const auto energy = readEnergyParameters(baseReader);
@@ -920,6 +922,7 @@ OutputParameters readOutputParameters(ParameterReader* baseReader,
                           .energy = energy,
                           .outputs = std::move(outputs),
                           .epochInterval = epochInterval,
-                          .vertexWeightOutput = vertexWeightOutput};
+                          .vertexWeightOutput = vertexWeightOutput,
+                          .absorbingLayer = absorbingLayer};
 }
 } // namespace seissol::initializer::parameters

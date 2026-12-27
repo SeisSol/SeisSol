@@ -12,6 +12,7 @@
 
 #include "Core/Common/Json.h"
 #include "Core/Common/Unit.h"
+#include "Core/IO/WrittenFiles.h"
 #include "Core/Monitoring/Counters.h"
 #include "Core/Monitoring/Metric.h"
 #include "Core/Numerical/Statistics.h"
@@ -39,12 +40,15 @@ long long pspamm_num_total_flops = 0;
 
 namespace seissol::monitoring {
 
-void FlopCounter::init(const std::string& outputFileNamePrefix, const std::string& runId) {
+void FlopCounter::init(const std::string& outputFileNamePrefix,
+                       const std::string& runId,
+                       io::WrittenFiles& files) {
   runId_ = runId;
   const std::string outputFileName = outputFileNamePrefix + "-flops.csv";
   const int rank = seissol::Mpi::mpi.rank();
   const auto worldSize = static_cast<size_t>(seissol::Mpi::mpi.size());
   if (rank == 0) {
+    files.add(outputFileName, "flops");
     out_.open(outputFileName);
     out_ << "time,";
     const auto datasetHeaders = [&](const std::string& suffix) {

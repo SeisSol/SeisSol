@@ -44,6 +44,19 @@ struct Element {
   std::size_t clusterId{};
   /// the largest time step the cell allows, in s
   double timestep{};
+  /// the place in MeshReader::getExtrudedCells(), for a cell that SeisSol has put in front of the
+  /// absorbing boundary of the mesh
+  OptionalSize extruded;
+};
+
+/// Where a cell comes from that SeisSol has put in front of the absorbing boundary of the mesh (see
+/// geometry::extrude()).
+struct ExtrudedCell {
+  /// for every vertex of the cell, the place on the former boundary that it was drawn out from; the
+  /// model is asked there, as it may not reach any farther
+  std::array<CoordinateT, Cell::NumVertices> origins{};
+  /// how deep in the layer the vertices lie: from 0 at the former boundary to 1 at the new one
+  std::array<double, Cell::NumVertices> depths{};
 };
 
 /// A vertex of the cells on this rank.

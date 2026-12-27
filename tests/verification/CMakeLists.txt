@@ -143,7 +143,7 @@ function(seissol_add_minimesh)
 endfunction()
 
 foreach (preset box6 box48 skew48 fault48 faultskew48 fault1d fault1d-bimaterial fault2d
-                fault2d-periodic mat48 periodicx72 periodic162 open96
+                fault2d-periodic mat48 periodicx72 periodic162 periodic324-lts open96 slot60
                 box48-relabel fault48-relabel fault1d-relabel fault2d-periodic-relabel
                 fault1d-dip60 fault1d-dip30 fault1d-flat fault1d-lts fault2d-surface
                 fault1d-long fault1d-long-bimaterial fault1d-across fault1d-beside)
@@ -524,7 +524,7 @@ endfunction()
 #                        [SIMULATIONS r:c ...]
 #                        [RECEIVERS all|volume|fault] [NEGATE column ...]
 #                        [SCALE value|column|vector] [RESTARTED tolerance]
-#                        [ENERGIES tolerance] [LABELS label ...])
+#                        [DECAY rate] [ENERGIES tolerance] [LABELS label ...])
 #
 # Holds two runs against each other. A tolerance of zero demands identical
 # output; SINGLE_TOLERANCE, if given, is the one of a build in single
@@ -545,8 +545,11 @@ endfunction()
 # prediction of a step; it is held to this tolerance, relative to the largest
 # value of the quantity at that time (one would be the error of a sample
 # without the wave field).
+# DECAY is for a candidate that a sponge damps everywhere at this rate: it is
+# held against the reference times exp(-rate t).
 # ENERGIES compares the energy output as well, each quantity to this
-# tolerance relative to its largest value. The runner propagates a skip: if
+# tolerance relative to its largest value; those of a candidate in the medium
+# and in its sponge add up to those of a reference without one. The runner propagates a skip: if
 # either input was skipped because this build lacks the configuration, so is
 # the comparison.
 # ---------------------------------------------------------------------------
@@ -554,7 +557,7 @@ endfunction()
 function(seissol_add_comparison)
   cmake_parse_arguments(CMP
       ""
-      "NAME;REFERENCE;CANDIDATE;TOLERANCE;SINGLE_TOLERANCE;PREFIX;RECEIVERS;SCALE;RESTARTED;ENERGIES"
+      "NAME;REFERENCE;CANDIDATE;TOLERANCE;SINGLE_TOLERANCE;PREFIX;RECEIVERS;SCALE;RESTARTED;DECAY;ENERGIES"
       "SIMULATIONS;NEGATE;LABELS"
       ${ARGN})
   if (NOT CMP_TOLERANCE)
@@ -582,6 +585,9 @@ function(seissol_add_comparison)
   endforeach()
   if (DEFINED CMP_RESTARTED)
     list(APPEND simulations --restarted ${CMP_RESTARTED})
+  endif()
+  if (DEFINED CMP_DECAY)
+    list(APPEND simulations --decay ${CMP_DECAY})
   endif()
   if (DEFINED CMP_ENERGIES)
     list(APPEND simulations --energies ${CMP_ENERGIES})

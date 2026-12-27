@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <memory>
 #include <string_view>
 #include <vector>
 
@@ -76,6 +77,46 @@ TEST_CASE("EnergiesStorage handles") {
     CHECK(storage.descriptors().size() == 3);
     CHECK(storage.has("first"));
   }
+}
+
+TEST_CASE("EnergiesStorage energies of a part of the domain") {
+  EnergiesStorage storage;
+  const EnergyDescriptor labelled{.name = "kinetic",
+                                  .unit = EnergyUnit::Power,
+                                  .group = "waves",
+                                  .groupLabel = "Energy of the waves:",
+                                  .shortLabel = "kinetic"};
+  const EnergyDescriptor bare{.name = "momentum",
+                              .unit = EnergyUnit::Momentum,
+                              .group = {},
+                              .groupLabel = {},
+                              .shortLabel = {}};
+  storage.addEnergy(labelled);
+  storage.addEnergyInPart("sponge", labelled);
+  storage.addEnergy(bare);
+  storage.addEnergyInPart("sponge", bare);
+
+  CHECK(EnergiesStorage::nameInPart("sponge", "kinetic") == "sponge_kinetic");
+
+  // the texts of the descriptors outlive the storage they were made in
+  const auto copy = std::make_unique<EnergiesStorage>(storage);
+  storage = EnergiesStorage();
+  const auto& descriptors = copy->descriptors();
+  REQUIRE(descriptors.size() == 4);
+  CHECK(descriptors[1].name == "sponge_kinetic");
+  CHECK(descriptors[1].unit == EnergyUnit::Power);
+  CHECK(descriptors[1].group == "sponge_waves");
+  CHECK(descriptors[1].groupLabel == "Energy of the waves in the sponge:");
+  CHECK(descriptors[1].shortLabel == "kinetic");
+  CHECK(descriptors[3].name == "sponge_momentum");
+  CHECK(descriptors[3].group.empty());
+  CHECK(descriptors[3].groupLabel.empty());
+
+  // each has a value of its own
+  copy->energy("kinetic", 0) = 1;
+  copy->energy("sponge_kinetic", 0) = 2;
+  CHECK(copy->energy("kinetic", 0) == 1);
+  CHECK(copy->energy("sponge_kinetic", 0) == 2);
 }
 
 TEST_CASE("EnergiesStorage multi-simulation indexing") {

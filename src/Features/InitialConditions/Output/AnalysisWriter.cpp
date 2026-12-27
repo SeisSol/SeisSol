@@ -21,6 +21,7 @@
 #include "Core/Geometry/MeshReader.h"
 #include "Core/Geometry/MeshTools.h"
 #include "Core/IO/Instance/Point/Csv.h"
+#include "Core/IO/WrittenFiles.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/HostData.h"
 #include "Core/Memory/Tree/Layer.h"
@@ -377,6 +378,7 @@ void AnalysisWriter::printAnalysisOf(double simulationTime,
   }
 
   if (mpi.rank() == 0) {
+    run_.writtenFiles().add(fileName, "analysis");
     table.writeFile(fileName);
   }
 }

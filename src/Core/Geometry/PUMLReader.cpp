@@ -14,6 +14,7 @@
 #include "Core/Common/Instrumentation.h"
 #include "Core/Common/Iterator.h"
 #include "Core/Geometry/CellTransform.h"
+#include "Core/Geometry/Extrusion.h"
 #include "Core/Geometry/FaceMap.h"
 #include "Core/Geometry/GmshNodes.h"
 #include "Core/Geometry/MeshDefinition.h"
@@ -169,10 +170,6 @@ const std::array<std::array<std::int32_t, 4>, 4> FaceVertexToOrientation = {
 // FaceVertexToOrientation[i] to not be -1)
 const std::array<std::int32_t, 4> FirstFaceVertex = {0, 0, 0, 1};
 
-// PUML face p is opposite the local vertex PumlFaceMissingVertex[p]; SeisSol face s is opposite
-// the local vertex Cell::NumVertices - 1 - s
-const std::array<std::size_t, 4> PumlFaceMissingVertex = {3, 2, 0, 1};
-
 /**
  * Signed volume measure of a tetrahedron, with the same convention as
  * MeshReader::verifyMeshOrientation, which requires a negative value.
@@ -220,7 +217,8 @@ VertexOrder canonicalVertexOrder(const std::array<PUML::GlobalId, Cell::NumVerti
 
 /**
  * PUML face index -> SeisSol face index for a given canonical vertex order. Both index schemes
- * cover the same four faces; only the ordering within a cell differs.
+ * cover the same four faces; only the ordering within a cell differs: PUML face p is opposite the
+ * local vertex PumlFaceMissingVertex[p], SeisSol face s the local vertex Cell::NumVertices - 1 - s.
  */
 std::array<std::uint8_t, Cell::NumFaces> canonicalFaceMap(const VertexOrder& order) {
   std::array<std::size_t, Cell::NumVertices> inverse{};
@@ -232,6 +230,16 @@ std::array<std::uint8_t, Cell::NumFaces> canonicalFaceMap(const VertexOrder& ord
     map[f] = static_cast<std::uint8_t>(Cell::NumVertices - 1 - inverse[PumlFaceMissingVertex[f]]);
   }
   return map;
+}
+
+ExtrudedCell extrudedCellOf(const double* values, const VertexOrder& order) {
+  ExtrudedCell cell;
+  for (std::size_t k = 0; k < Cell::NumVertices; ++k) {
+    const auto* vertex = values + order[k] * (Cell::Dim + 1);
+    std::copy_n(vertex, Cell::Dim, cell.origins[k].begin());
+    cell.depths[k] = vertex[Cell::Dim];
+  }
+  return cell;
 }
 
 namespace {
@@ -534,6 +542,8 @@ auto PumlCellArrays::rebasedTo(const PumlMesh& clone) const -> PumlCellArrays {
   rebased.group = clone.rebase(group);
   rebased.boundary = clone.rebase(boundary);
   rebased.cellIdsAsInFile = clone.rebase(cellIdsAsInFile);
+  // a clone does not have the arrays with a number of values of their own per cell
+  rebased.extruded = {};
   return rebased;
 }
 
@@ -588,7 +598,8 @@ PUMLReader::PUMLReader(const std::string& meshFile,
                        const seissol::FaceMap& faceMap,
                        seissol::initializer::parameters::BoundaryFormat boundaryFormat,
                        seissol::initializer::parameters::TopologyFormat topologyFormat,
-                       const seissol::initializer::parameters::MeshTransform& transform)
+                       const seissol::initializer::parameters::MeshTransform& transform,
+                       const seissol::initializer::parameters::ExtrusionParameters& extrusion)
     : faceMap_(&faceMap),
       separateTopology_(topologyFormat != initializer::parameters::TopologyFormat::Geometric) {
   // we need up to two meshes, potentially:
@@ -651,22 +662,25 @@ PUMLReader::PUMLReader(const std::string& meshFile,
     }
   }
 
-  // Everything that looks at the vertices of a cell from here on -- the clustering first, getMesh
-  // later -- has to see them in the canonical order. It is decided once, here, and carried through
-  // the partitioning with the cell.
-  vertexOrders_ = canonicalVertexOrders(topologyMesh(), meshGeometry_);
+  finishReading(extrusion);
 }
 
 PUMLReader::PUMLReader(PumlMesh meshGeometry,
                        const PumlCellArrays& cellArrays,
                        const seissol::FaceMap& faceMap,
-                       std::optional<PUML::DataHandle<PUML::GlobalId>> topology,
-                       const seissol::initializer::parameters::MeshTransform& transform)
+                       const std::optional<PUML::DataHandle<PUML::GlobalId>>& topology,
+                       const seissol::initializer::parameters::MeshTransform& transform,
+                       const seissol::initializer::parameters::ExtrusionParameters& extrusion)
     : meshGeometry_(std::move(meshGeometry)), cellArrays_(cellArrays), faceMap_(&faceMap),
       separateTopology_(topology.has_value()) {
   meshTopologyExtra_.setComm(seissol::Mpi::mpi.comm());
   transformPositions(meshGeometry_, {}, transform);
+  generateFromCells(topology);
+  finishReading(extrusion);
+}
 
+void PUMLReader::generateFromCells(
+    const std::optional<PUML::DataHandle<PUML::GlobalId>>& topology) {
   logInfo() << "Generate (geometric) mesh.";
   meshGeometry_.generateMesh();
 
@@ -680,7 +694,20 @@ PUMLReader::PUMLReader(PumlMesh meshGeometry,
     logInfo() << "Generate (topologic) mesh.";
     meshTopologyExtra_.generateMesh();
   }
+}
 
+void PUMLReader::finishReading(
+    const seissol::initializer::parameters::ExtrusionParameters& extrusion) {
+  if (extrusion.enabled()) {
+    auto extruded = extrude(meshGeometry_, topologyMesh(), cellArrays_, *faceMap_, extrusion);
+    meshGeometry_ = std::move(extruded.mesh);
+    cellArrays_ = extruded.arrays;
+    generateFromCells(extruded.topology);
+  }
+
+  // Everything that looks at the vertices of a cell from here on -- the clustering first, getMesh
+  // later -- has to see them in the canonical order. It is decided once, here, and carried through
+  // the partitioning with the cell.
   vertexOrders_ = canonicalVertexOrders(topologyMesh(), meshGeometry_);
 }
 
@@ -904,6 +931,11 @@ void PUMLReader::getMesh(const PumlMesh& meshTopology,
   const auto timestep = meshGeometry.data(partitionArrays.timesteps);
   const auto vertexOrders = meshGeometry.data(partitionArrays.vertexOrders);
 
+  // where the cells in front of the absorbing boundary come from, if SeisSol has put some there
+  const auto extruded = cellArrays.extruded.valid()
+                            ? std::optional(meshGeometry.raggedData(cellArrays.extruded))
+                            : std::nullopt;
+
   // List of shared local face ids
   std::unordered_map<int, std::vector<PUML::LocalId>> neighborInfo;
 
@@ -933,6 +965,11 @@ void PUMLReader::getMesh(const PumlMesh& meshTopology,
 
     const auto& pumlToSeisSol = pumlFaceMaps[i];
     const auto vertexOrder = vertexOrderFromFaceMap(pumlToSeisSol);
+
+    if (extruded.has_value() && extruded->count(i) > 0) {
+      elements_[i].extruded = extrudedCells_.size();
+      extrudedCells_.emplace_back(extrudedCellOf(extruded->begin(i), vertexOrder));
+    }
 
     // Vertices
     std::array<PUML::LocalId, Cell::NumVertices> geomVertices{};

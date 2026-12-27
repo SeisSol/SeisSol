@@ -36,8 +36,9 @@ namespace boxmeshtest {
 inline std::unique_ptr<geometry::PUMLReader>
     partitionedBox(const geometry::BoxMeshSpec& spec,
                    const FaceMap& faceMap,
-                   const initializer::parameters::MeshTransform& transform = {}) {
-  auto reader = geometry::readBoxMesh(spec, faceMap, transform);
+                   const initializer::parameters::MeshTransform& transform = {},
+                   const initializer::parameters::ExtrusionParameters& extrusion = {}) {
+  auto reader = geometry::readBoxMesh(spec, faceMap, transform, extrusion);
   const auto cells = reader->geometryMesh().numOriginalCells();
   const std::vector<std::uint64_t> weights(cells, 1);
   const std::vector<std::size_t> clusterIds(cells, 0);
