@@ -211,8 +211,9 @@ WaveFieldOutputParameters readWaveFieldParameters(ParameterReader* baseReader) {
   const auto boundsString =
       reader->readWithDefault("outputregionbounds", std::string("0.0 0.0 0.0 0.0 0.0 0.0"));
   const auto boundsRaw = convertStringToArray<double, 6>(boundsString);
+  // only six zeros, the default, stand for no bounds; a zero among others is a bound as they are
   const auto boundsEnabled =
-      std::none_of(boundsRaw.begin(), boundsRaw.end(), [](double d) { return d == 0; });
+      std::any_of(boundsRaw.begin(), boundsRaw.end(), [](double d) { return d != 0; });
   const OutputInterval intervalX = {boundsRaw[0], boundsRaw[1]};
   const OutputInterval intervalY = {boundsRaw[2], boundsRaw[3]};
   const OutputInterval intervalZ = {boundsRaw[4], boundsRaw[5]};
