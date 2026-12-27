@@ -33,7 +33,7 @@ namespace seissol::kernels {
 
 /**
  * @brief Whether the time integral of a face neighbor of the configuration `NeighborCfg` converts
- * into the configuration `Cfg` of the cell.
+ * into the configuration `Cfg` of the cell, which is of the same family.
  *
  * The neighbor flux of the cell reads the time integral of a neighbor only through its trace on
  * the shared face, tested with the face basis of the cell. The conversion keeps these face
@@ -75,6 +75,8 @@ constexpr bool CoupledConvertible =
     generated::ConfigBoundaryKernels<NeighborCfg>::ToCanonicalHost &&
     Cfg::NumSimulations == NeighborCfg::NumSimulations;
 
+/// Whether the time integral of a neighbor converts at all: within a family (see
+/// FamilyConvertible), or between two that are coupled (see CoupledConvertible).
 template <typename Cfg, typename NeighborCfg>
 constexpr bool Convertible =
     FamilyConvertible<Cfg, NeighborCfg> || CoupledConvertible<Cfg, NeighborCfg>;
@@ -165,7 +167,7 @@ class ConfigBoundary {
   /// The boundaries towards the cells of all other configurations in `configs`.
   explicit ConfigBoundary(const std::vector<ConfigId>& configs);
 
-  /// Whether a cell of the configuration `Cfg` can have a neighbor of another configuration.
+  /// Whether no cell of the configuration `Cfg` can have a neighbor of another configuration.
   [[nodiscard]] bool empty() const { return empty_; }
 
   /**
@@ -209,6 +211,8 @@ class ConfigBoundary {
                                seissol::parallel::runtime::StreamRuntime& runtime) const;
 
   private:
+  /// What integrates the evolution of the neighbors of one configuration, as of the last
+  /// setIntervals().
   struct Neighbor {
     // the coefficients of the time basis of the neighbor for its step relation to the cell (GTS)
     // and for the sub-interval of a larger time step of the neighbor (LTS)

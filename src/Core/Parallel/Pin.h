@@ -19,6 +19,8 @@
 
 namespace seissol::parallel {
 
+/// The CPUs of the OpenMP threads, and those that are free for other threads, such as those of the
+/// halo exchange and the outputs. Only Linux has CPU masks; elsewhere, no thread gets pinned.
 class Pinning {
   private:
   async::as::CpuMask openmpMask_{};
@@ -31,6 +33,9 @@ class Pinning {
   static std::deque<bool> parseOnlineCpuMask(std::string s, unsigned numberOfConfiguredCpus);
   async::as::CpuMask computeOnlineCpuMask();
   [[nodiscard]] static async::as::CpuMask getWorkerUnionMask();
+  /// The CPUs for the other threads of this process: those that SEISSOL_FREE_CPUS_MASK gives to it,
+  /// or else all that no OpenMP thread of the node runs on (with libnuma, only those on the NUMA
+  /// nodes of this process). Collective on the processes of the node.
   [[nodiscard]] async::as::CpuMask getFreeCPUsMask() const;
   static bool freeCPUsMaskEmpty(const async::as::CpuMask& mask);
   /**
@@ -47,6 +52,7 @@ class Pinning {
   static void pinCurrentThread(const async::as::CpuMask& mask);
   static std::string maskToString(const async::as::CpuMask& mask);
   static std::string maskToStringShort(const async::as::CpuMask& mask);
+  /// The CPUs of the OpenMP threads of all processes of the node. Collective on them.
   [[nodiscard]] static async::as::CpuMask getNodeMask();
   void checkEnvVariables(utils::Env& env);
 };

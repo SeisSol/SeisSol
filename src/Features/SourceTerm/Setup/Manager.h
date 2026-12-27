@@ -18,11 +18,15 @@
 
 namespace seissol::sourceterm {
 
+/// Sets up the point sources of a run from their file, for SourceTermFeature.
 class Manager {
   public:
   Manager() = default;
   ~Manager() = default;
 
+  /// Finds the cells of the sources, which need their materials before, and adds the sources to
+  /// their clusters as stages. If the run has several simulations, they get the sources of the file
+  /// in turn, one each. Collective; a source outside of the mesh ends the run.
   static void loadSources(seissol::initializer::parameters::PointSourceType sourceType,
                           const char* fileName,
                           const seissol::geometry::MeshReader& mesh,

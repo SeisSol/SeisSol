@@ -12,6 +12,8 @@
 #include "Features/DynamicRupture/Solver/Storage.h"
 
 namespace seissol::dr::output {
+/// The output of linear slip weakening with the Prakash-Clifton regularization: the strength is the
+/// regularized one, which the friction law keeps.
 class LinearSlipWeakeningBimaterial : public ReceiverOutputImpl<LinearSlipWeakeningBimaterial> {
   public:
   // The regularized strength is a state of the fault, which relaxes over time: it holds what the

@@ -68,7 +68,9 @@ class NeighIntegrationRecorder : public AbstractRecorder {
   // the canonical forms, in the same precision for all configurations
   using Canonical = generated::ConfigBoundaryKernels<Cfg>::CanonicalReal;
 
-  // per configuration of the neighbors
+  /// The pointers of the batches for the neighbors of one configuration, which
+  /// recordConfigBoundaryFace() collects: from their derivatives up to the canonical forms of their
+  /// time integrals.
   struct ConfigBoundaryBatches {
     // the derivatives of the neighbors and their time integrals, with the GTS and the LTS relation
     std::array<std::vector<void*>, 2> derivatives;
@@ -77,6 +79,7 @@ class NeighIntegrationRecorder : public AbstractRecorder {
     std::vector<void*> toCanonical;
     std::vector<Canonical*> canonical;
   };
+  // per configuration of the neighbors
   std::vector<ConfigBoundaryBatches> configBoundaryBatches_;
   // per side of the neighbors: the canonical forms, and their conversions
   std::array<std::vector<Canonical*>, Cell::NumFaces> fromCanonical_;

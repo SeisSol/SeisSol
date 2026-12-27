@@ -25,6 +25,9 @@
 #include <vector>
 
 namespace seissol::dr::output {
+/// What the builders of the outputs on the fault have in common: once a derived one has placed the
+/// receivers, the functions here fill the rest of their ReceiverOutputData. The setters come first;
+/// the builder keeps pointers to the mesh, the storages and the map of the faces.
 class ReceiverBasedOutputBuilder {
   public:
   virtual ~ReceiverBasedOutputBuilder() = default;

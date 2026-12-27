@@ -32,6 +32,9 @@ class Writer;
 
 namespace seissol::io::instance::checkpoint {
 
+/// A variable in a checkpoint: the name of its dataset, the place of its values (those of the first
+/// cell or face of a CheckpointStorage, which the ones of the others follow), and the type of all
+/// that a cell holds of it.
 struct CheckpointVariable {
   std::string name;
   void* data{nullptr};
@@ -49,6 +52,9 @@ struct CheckpointStorage {
   std::vector<CheckpointVariable> variables;
 };
 
+/// Writes and reads the checkpoints of a run. They hold the variables that the parts of the run
+/// register, with the IDs of the cells and faces, by which a run finds its data with any partition
+/// of the mesh.
 class CheckpointManager {
   public:
   /// The version of the format of a checkpoint, which docs/checkpointing.rst describes. Checkpoints
@@ -107,8 +113,12 @@ class CheckpointManager {
     registerData<StorageT>(name, storage, [](auto /*cfg*/) { return true; });
   }
 
+  /// The function that makes the write plans of the checkpoints (see writer::ScheduledWriter): each
+  /// is a file of its own, with all that is registered when this is called.
   std::function<writer::Writer(const std::string&, std::size_t, double)> makeWriter();
 
+  /// Reads the checkpoint `file` into the registered storages, and returns its time in s.
+  /// Collective. What the checkpoint lacks keeps its value; data that do not fit end the program.
   double loadCheckpoint(const std::string& file);
 
   private:

@@ -39,6 +39,8 @@ namespace seissol::monitoring {
  */
 class Watchdog {
   public:
+  /// Whether the watchdog runs, after how long without progress it reports a stall (`timeout`), how
+  /// often it looks (`period`), and whether it aborts a run whose time stepping stalls.
   struct Settings {
     bool enabled{true};
     std::chrono::seconds timeout{900};
@@ -49,6 +51,8 @@ class Watchdog {
   /// SEISSOL_WATCHDOG, SEISSOL_WATCHDOG_TIMEOUT (in seconds), SEISSOL_WATCHDOG_ABORT
   static Settings settingsFromEnv(utils::Env& env);
 
+  /// What the main thread does, by which the watchdog tells what counts as a stall (see
+  /// setPhase()).
   enum class Phase : std::uint8_t {
     //! not watched (e.g. before the simulation)
     Idle,
@@ -103,6 +107,7 @@ class Watchdog {
   Finding watch(Clock::time_point now);
 
   private:
+  /// A value that changes with the progress, as the last look found it, and when it changed last.
   struct Probe {
     std::string name;
     std::function<double()> value;

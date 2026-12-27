@@ -20,12 +20,13 @@
 
 #include <cstdint>
 
-/**
- * The source time functions of the imposed slip rates (see ImposedSlipRates), once for the host
- * and the device: the slip rate a point imposes at a time, from its parameters.
- */
 namespace seissol::dr::friction_law {
 
+/// A source time function of the imposed slip rates (see ImposedSlipRates), once for the host and
+/// the device: the slip rate that a point imposes at a time relative to its whole slip (1/s), whose
+/// integral over time is one. This is the regularized Yoffe function (see
+/// regularized_yoffe::regularizedYoffe): from the onset on, it lasts for the rise time tauR and
+/// twice the half width tauS of its smoothing.
 template <typename Cfg>
 class YoffeSTF {
   public:
@@ -51,6 +52,9 @@ class YoffeSTF {
   }
 };
 
+/// A source time function, as YoffeSTF: the rate of the Gaussian nucleation function (see
+/// gaussian_nucleation_function::smoothStep), which lasts for the rise time from the onset on. The
+/// value is its mean over the sub-step.
 template <typename Cfg>
 class GaussianSTF {
   public:
@@ -76,6 +80,8 @@ class GaussianSTF {
   }
 };
 
+/// A source time function, as YoffeSTF: the whole slip in one sub-step, the one that the onset lies
+/// in.
 template <typename Cfg>
 class DeltaSTF {
   public:

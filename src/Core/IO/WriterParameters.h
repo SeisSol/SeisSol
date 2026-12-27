@@ -13,6 +13,7 @@ namespace seissol::initializer::parameters {
 // an interval longer than any run
 constexpr double VeryLongTime = 1.0e100;
 
+/// Where an Xdmf output puts its data: a flat binary file per dataset (`Posix`), or one HDF5 file.
 enum class XdmfBackend : int { Posix, Hdf5 };
 
 /**
@@ -24,9 +25,9 @@ enum class XdmfBackend : int { Posix, Hdf5 };
  * every step into a single file as a VTKHDF time series, so a run leaves one file behind instead
  * of one per output step.
  *
- * Only the VTKHDF format can do more than `Snapshot`; an Xdmf output (that is, one written
- * without a `vtkorder`) references its unchanging parts from every step anyway. An output whose
- * parameters choose none is written as `Monolith` in VTKHDF and as a snapshot per step in Xdmf.
+ * Only the VTKHDF format leaves the choice, and takes `Monolith` if the parameters choose none. The
+ * files of an Xdmf output (that is, one written without a `vtkorder`) always hold all steps, and
+ * the unchanging parts once.
  */
 enum class TimeSeriesMode : int { Snapshot, Incremental, Monolith };
 

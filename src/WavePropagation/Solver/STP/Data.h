@@ -17,6 +17,9 @@
 namespace seissol::kernels::solver::stp {
 // TODO: remove zeroGuard when only initialized where relevant
 
+/// What the space-time predictor of a cell reads besides the star matrices: the source term of the
+/// equation, transposed, its off-diagonal entries in the stiff rows (`G`), and the inverses of the
+/// systems in time (`Zinv`, one per quantity).
 template <typename Cfg>
 struct STPLocalData {
   Real<Cfg> sourceMatrix[zeroGuard(kernels::size<tensor::ET<Cfg>>())]{};
@@ -26,12 +29,12 @@ struct STPLocalData {
   // NOLINTNEXTLINE(readability-identifier-naming)
   Real<Cfg> G[zeroGuard(model::MaterialOf<Cfg>::StiffSourceRows.size())]{};
 
-  // currently hard-coded to poroelasticity; named like the tensor it holds
+  // named like the tensor it holds
   // NOLINTNEXTLINE(readability-identifier-naming)
   Real<Cfg> Zinv[zeroGuard(kernels::familySize<tensor::Zinv<Cfg>>())]{};
 
-  // preferrably double; will be compared closely against the "default" timestep width almost all
-  // the time
+  /// The time step that `Zinv` holds for, that of the time cluster of the cell; for any other, the
+  /// predictor computes the inverses anew. In double, as the two get compared closely.
   double typicalTimeStepWidth{};
 };
 

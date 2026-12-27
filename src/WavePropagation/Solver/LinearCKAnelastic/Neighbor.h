@@ -16,6 +16,8 @@
 #include "WavePropagation/Solver/Neighbor.h"
 
 namespace seissol::kernels::solver::linearckanelastic {
+/// The neighbor integration of the anelastic solver: the fluxes go into extended unknowns (Qext) as
+/// in Local, which get folded into the unknowns and the memory variables at the end.
 template <typename Cfg>
 class Neighbor : public NeighborKernel<Cfg> {
   public:

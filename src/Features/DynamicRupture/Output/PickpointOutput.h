@@ -75,7 +75,7 @@ class PickpointOutput {
   /// their defaults say).
   [[nodiscard]] double interval(double stepSize) const;
 
-  /// Reads the receivers in `mesh`, for the run `setup`.
+  /// Prepares the output for the faults of `mesh` in the run `setup`; init() reads the receivers.
   void setInputParam(geometry::MeshReader& mesh, const FaultOutputSetup& setup);
 
   /// The storages the receivers lie in, and the map from fault faces to their faces in them.
@@ -84,8 +84,8 @@ class PickpointOutput {
                   DynamicRupture::Storage& drStorage,
                   initializer::StorageBackmap<1>* faceToLtsMap);
 
-  /// Builds the receivers, and prepares their files (with backups stamped `backupTimeStamp`) or
-  /// their table.
+  /// Reads the receivers and places them on the faults, and prepares their files (with backups
+  /// stamped `backupTimeStamp`) or their table. Collective.
   void init(const std::string& backupTimeStamp);
 
   /// Keeps the friction state at the start of the simulation, before the first time step, for the
@@ -177,10 +177,11 @@ class PickpointOutput {
   std::unique_ptr<PickPointBuilder> builder_;
   std::unordered_map<std::size_t, std::shared_ptr<ReceiverOutputData>> outputData_;
 
+  /// A text file and the receivers of the point it holds, one per simulation in the order of their
+  /// index.
   struct File {
     std::string fileName;
 
-    // the receiver the file holds: its receivers, one per simulation, in the order of their index
     std::vector<std::size_t> indices;
   };
   std::unordered_map<std::size_t, std::vector<File>> files_;

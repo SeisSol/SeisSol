@@ -22,6 +22,10 @@
 
 namespace seissol::kernels {
 
+/// The local integration of the cells of the configuration `Cfg`, the first part of the corrector:
+/// their volume integral, the fluxes that depend on the cell itself, and the boundary conditions of
+/// the faces without a neighbor. Each solver implements it; the threads of a cluster call the same
+/// object at once.
 template <typename Cfg>
 class LocalKernel : public Kernel<Cfg> {
   public:
@@ -65,6 +69,12 @@ class LocalKernel : public Kernel<Cfg> {
                                double time,
                                double timeStepWidth) = 0;
 
+  /**
+   * @brief As computeIntegral(), on the device, for the cells of the batches in `dataTable` (see
+   * recording::LocalIntegrationRecorder).
+   *
+   * Only the analytical boundary is missing, which evaluateBatchedTimeDependentBc() adds.
+   */
   virtual void computeBatchedIntegral(recording::ConditionalTable& dataTable,
                                       double timeStepWidth,
                                       seissol::parallel::runtime::StreamRuntime& runtime) = 0;

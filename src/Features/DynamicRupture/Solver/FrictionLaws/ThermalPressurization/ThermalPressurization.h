@@ -103,9 +103,7 @@ class ThermalPressurization {
   template <common::RangeType Type>
   using StepCoefficients = FluidPressureStep<Cfg, Type>;
 
-  /**
-   * copies all parameters from the DynamicRupture LTS to the local attributes
-   */
+  /// Points `data` at the variables of the layer that the thermal pressurization has.
   static void copyStorageToLocal(FrictionLawData<Cfg>* data,
                                  DynamicRupture::Layer& layerData,
                                  seissol::initializer::AllocationPlace place) {
@@ -297,7 +295,7 @@ class ThermalPressurization {
     struct Wavenumber {
       real squared;
       real inverseFourierCoefficient;
-      /// \exp(-\hat{l}^2 / 2) / \sqrt{2 \pi}
+      /// \f$ \exp(-\hat{l}^2 / 2) / \sqrt{2 \pi} \f$
       real heatSource;
       real* __restrict theta;
       real* __restrict pressureSpectrum;

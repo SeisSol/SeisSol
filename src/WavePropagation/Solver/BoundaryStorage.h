@@ -33,6 +33,8 @@ inline auto allocationModeBoundary() {
 /// The faces of the boundary conditions that keep data of their own (see Faces for the cell and the
 /// side of each).
 struct Boundary {
+  /// What a face keeps for its boundary condition, on the host and on the device; see
+  /// BoundaryFaceInformation.
   struct FaceInformation : public initializer::VariantVariable<BoundaryFaceInformation> {};
 
   using Storage = initializer::Storage;

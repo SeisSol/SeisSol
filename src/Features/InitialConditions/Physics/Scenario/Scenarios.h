@@ -24,6 +24,8 @@
 
 namespace seissol::physics {
 
+/// A Gaussian perturbation of the pore pressure in a poroelastic medium at rest. It is not a
+/// solution of the equations: it stays the same at all times.
 class PressureInjection : public InitialFieldOf<PressureInjection> {
   public:
   explicit PressureInjection(
@@ -40,7 +42,12 @@ class PressureInjection : public InitialFieldOf<PressureInjection> {
   seissol::initializer::parameters::InitializationParameters parameters_;
 };
 
-// A planar wave travelling in direction kVec
+/**
+ * A planar wave with the wave vector `kVec`, a sum of wave modes: `varField` are their numbers and
+ * `ampField` their amplitudes. The modes are the eigenvectors of the plane wave operator, by
+ * increasing eigenvalues, so that the ones travelling along `kVec` come last. The wave is a
+ * solution for the material that it is set up with, wherever it is evaluated.
+ */
 class Planarwave : public InitialFieldOf<Planarwave> {
   public:
   // Choose phase in [0, 2*pi]; the wave is set up for the material of the configuration `config`,
@@ -82,7 +89,7 @@ class Planarwave : public InitialFieldOf<Planarwave> {
             const PlaneWaveOperator& planeWaveOperator);
 };
 
-// superimpose three planar waves travelling into different directions
+/// The sum of three planar waves along the x, y and z axis, each with the wavelength 2.
 class SuperimposedPlanarwave : public InitialFieldOf<SuperimposedPlanarwave> {
   public:
   //! Choose phase in [0, 2*pi]
@@ -103,7 +110,8 @@ class SuperimposedPlanarwave : public InitialFieldOf<SuperimposedPlanarwave> {
   std::array<Planarwave, 3> pw_;
 };
 
-// A part of a planar wave travelling in one direction
+/// One period of a planar wave, and zero elsewhere: a pulse that travels along kVec or against it,
+/// as its wave modes do.
 class TravellingWave : public InitialFieldOf<TravellingWave, Planarwave> {
   public:
   TravellingWave(const CellMaterialData& materialData,
@@ -122,8 +130,8 @@ class TravellingWave : public InitialFieldOf<TravellingWave, Planarwave> {
   Eigen::Vector3d origin_;
 };
 
-// A plane wave in a fluid, travelling in x-direction through an instantaneous time mirror; it is
-// written in the quantities of the configuration `config`, the elastic or the acoustic ones
+/// A plane wave in a fluid, travelling in x-direction through an instantaneous time mirror; it is
+/// written in the quantities of the configuration `config`, the elastic or the acoustic ones
 class AcousticTravellingWaveITM : public InitialFieldOf<AcousticTravellingWaveITM> {
   public:
   AcousticTravellingWaveITM(
@@ -152,6 +160,9 @@ class AcousticTravellingWaveITM : public InitialFieldOf<AcousticTravellingWaveIT
   std::size_t velocityOffset_;
 };
 
+/// A Scholte wave of 1 Hz, which travels in x-direction along the interface z = 0 between a solid
+/// (z < 0) and a fluid (z > 0). It is a solution for one pair of materials only: all parameters
+/// (rho, lambda, and mu in the solid) are one.
 class ScholteWave : public InitialFieldOf<ScholteWave> {
   public:
   ScholteWave() = default;
@@ -162,6 +173,9 @@ class ScholteWave : public InitialFieldOf<ScholteWave> {
                   const CellMaterialData& materialData,
                   yateto::DenseTensorView<2, RealT, unsigned>& dofsQP) const;
 };
+/// A plane wave of 1 Hz in a fluid (z < 0) that meets the interface z = 0 to a solid (z > 0), with
+/// an angle of incidence of 0.2 rad, and the waves that are reflected and transmitted there. It is
+/// a solution for one pair of materials only: all parameters are one, but for mu = 4 in the solid.
 class SnellsLaw : public InitialFieldOf<SnellsLaw> {
   public:
   SnellsLaw() = default;
@@ -172,7 +186,11 @@ class SnellsLaw : public InitialFieldOf<SnellsLaw> {
                   const CellMaterialData& materialData,
                   yateto::DenseTensorView<2, RealT, unsigned>& dofsQP) const;
 };
-/*
+/**
+ * A standing wave under gravity in an ocean of 10 km x 10 km, 1 km deep and with its surface in the
+ * plane z = 0, in the units km and s: the gravity mode (0) or one of two acoustic modes (1, 2). It
+ * is a solution for a fluid with the wave speed 1.5 km/s.
+ *
  * From
  * Abrahams, L. S., Krenz, L., Dunham, E. M., & Gabriel, A. A. (2019, December).
  * Verification of a 3D fully-coupled earthquake and tsunami model.

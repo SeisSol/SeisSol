@@ -30,7 +30,10 @@
 
 namespace seissol::writer {
 
+/// The point that a line gives by its three coordinates; throws for any other line.
 Eigen::Vector3d parseReceiverLine(const std::string& line);
+/// The points of a file with a receiver per line, blank lines aside; none if the file cannot be
+/// opened.
 std::vector<Eigen::Vector3d> parseReceiverFile(const std::string& receiverFileName);
 
 /**
@@ -52,7 +55,7 @@ class ReceiverWriter : public seissol::Module {
    *
    * @param fileNamePrefix Prefix for the output file name including the folder it's stored in.
    * @param name           The name of the output, which its files carry.
-   * @param endTime        Final simulation time (used to estimate max # of steps).
+   * @param endTime        Final simulation time, which bounds the interval of the writes.
    * @param parameters     Receiver output parameters (e.g., sampling interval).
    */
   void init(const std::string& fileNamePrefix,
@@ -61,18 +64,18 @@ class ReceiverWriter : public seissol::Module {
             const seissol::initializer::parameters::ReceiverOutputParameters& parameters);
 
   /**
-   * \brief Registers receivers by reading their positions and mapping them to
-   *        mesh cells, then creates/initializes the parallel HDF5 output.
+   * \brief Reads the positions of the receivers, maps them to the cells, and sets up the output of
+   *        their samples; without it, nothing is recorded.
    *
-   *        This setup is required for receiver recording; without it, no
-   *        receiver traces are produced.
+   *        Collective, and to be called after init(). Ends the run if a receiver lies in no cell.
    */
   void addPoints(const seissol::geometry::MeshReader& mesh,
                  const LTS::Backmap& backmap,
                  const kernels::ReceiverCells& cells);
 
   /**
-   * \brief Returns the ReceiverCluster for a given cluster ID.
+   * \brief The receivers in the cells of the layer `id`; null if neither this layer nor one after
+   *        it has any on this rank.
    */
   kernels::ReceiverCluster* receiverCluster(std::size_t id);
 

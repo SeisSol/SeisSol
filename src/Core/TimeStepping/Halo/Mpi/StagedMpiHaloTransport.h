@@ -43,6 +43,8 @@ class StagedMpiHaloTransport : public HaloTransport {
   [[nodiscard]] std::string describe() const override;
 
   private:
+  /// Where a ghost region stands: its message has not arrived yet, it is being copied from the host
+  /// buffer to the device, or it is there.
   enum class ReceiveState { RequiresMpiTesting, RequiresCopyTesting, Ready };
 
   RemoteClusterPair regions_;

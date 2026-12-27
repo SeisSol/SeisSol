@@ -89,7 +89,8 @@ class DynamicRuptureFeature : public solver::Feature, public writer::EnergyContr
   /// the outputs on the faults: their whole surface and their receivers
   void initOutputs(const solver::OutputSetup& setup) override;
 
-  /// the first samples of the receivers on the faults
+  /// keeps the state of the faults at the start, which the samples of their receivers in the first
+  /// time step need
   void startOutputs(double time) override;
 
   /// the faces of the faults in a tree of their own ("dynrup"), with the state of the friction law

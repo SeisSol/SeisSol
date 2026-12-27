@@ -28,6 +28,8 @@
 #include <limits>
 #include <type_traits>
 
+namespace seissol::dr::friction_law {
+
 /**
  * The linear slip weakening friction laws, once for the host and the device: the hooks of a law for
  * FrictionLawDriver, which the solvers of the host (cpu::LinearSlipWeakeningLaw) and of the device
@@ -37,8 +39,6 @@
  * ThermalPressurization); the damping `DampingT` adds a traction that depends on the slip rate
  * (NonlinearDamping), or none (Undamped).
  */
-namespace seissol::dr::friction_law {
-
 template <typename Cfg, typename SpecializationT, typename TPMethod, typename DampingT>
 class LinearSlipWeakening {
   public:
@@ -417,11 +417,11 @@ class NoSpecialization {
                                  seissol::initializer::AllocationPlace /*place*/) {}
 
   /**
-   * Resample slip-rate, such that the state increment (slip) lies in the same polynomial space as
-   * the degrees of freedom resampleMatrix first projects LocSR on the two-dimensional basis on
-   * the reference triangle with degree less or equal than ConvergenceOrder-1, and then evaluates
-   * the polynomial at the quadrature points. With stateresampling = 'none', the slip-rate stays as
-   * it is.
+   * Resamples the slip rate, such that the state increment (slip) lies in the same polynomial space
+   * as the degrees of freedom: the resample matrix first projects the slip rate on the
+   * two-dimensional basis on the reference triangle with degree less or equal than
+   * ConvergenceOrder - 1, and then evaluates the polynomial at the quadrature points. With
+   * stateresampling = 'none', the slip rate stays as it is.
    */
   template <common::RangeType Type>
   SEISSOL_HOSTDEVICE static void
@@ -529,7 +529,7 @@ class BiMaterialFault {
     const real exp1mterm = -vmath::expm1(expval);
 
     // the relaxation towards faultStrength with expm1 alone, which keeps faultStrength as its exact
-    // fixed point in any precision (see FastVelocityWeakeningLaw::updateStateVariable)
+    // fixed point in any precision (see FastVelocityWeakeningLaw::stateVariableAt)
     const real regularizedStrength = ctx.data->regularizedStrength[ctx.ltsFace][pointIndex];
     return regularizedStrength + (faultStrength - regularizedStrength) * exp1mterm;
   }
@@ -556,7 +556,10 @@ class BiMaterialFault {
 };
 
 /**
- * Modified LSW friction as discussed in github issue #1058
+ * The proxy of the thermal pressurization by slip weakening (Herrera et al., 2024): the friction
+ * coefficient falls from \f$ \mu_s \f$ towards \f$ \mu_d \f$ with
+ * \f$ (1 + S / D_c)^{-\alpha} \f$ for the slip S; \f$ \alpha \f$ is
+ * DRParameters::tpProxyExponent.
  */
 template <typename Cfg>
 class TPApprox {
@@ -568,7 +571,7 @@ class TPApprox {
                                  seissol::initializer::AllocationPlace /*place*/) {}
 
   /**
-   * Use a simple copy for now, maybe use proper resampling later
+   * The slip rate as it is, not resampled
    */
   template <common::RangeType Type>
   SEISSOL_HOSTDEVICE static void

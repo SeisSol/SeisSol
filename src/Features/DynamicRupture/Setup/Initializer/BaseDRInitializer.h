@@ -31,12 +31,10 @@ struct FaultMesh {
   const DynamicRupture::Backmap& backmap;
 };
 
-/**
- * Base class for dynamic rupture initializers
- * This class reads space dependent parameters from an easi file through a FaultParameterDB and
- * global parameters from the parameters.par file Furthermore derived quantities (such as e.g.
- * initial friction) are computed.
- */
+/// Sets what the fault faces in the storage start from: reads the parameters that vary along the
+/// fault from easi files (see FaultParameterDB), and derives the initial state of the friction law
+/// (e.g. its friction coefficient) from them and from the DRParameters. Each friction law has an
+/// initializer derived from this one.
 class BaseDRInitializer {
   protected:
   //! (none without fault files: see the constructor that takes no mesh)
@@ -51,9 +49,8 @@ class BaseDRInitializer {
    */
   data::ModelLoader models_;
 
-  /**
-   * the parameters which are provided by easi for the fault
-   */
+  /// The names of the parameters that the fault file of the first simulation provides (see
+  /// DRParameters::faultFileNames); those of the others have to provide the same ones.
   seissol::initializer::FaultParameterNames faultParameterNames_;
 
   /**
@@ -62,17 +59,14 @@ class BaseDRInitializer {
   enum class Parametrization { Traction, Cartesian };
 
   public:
-  /**
-   * @param drParameters reference to the DRParameters, which contain all information from the
-   * DynamicRupture namelist in the parameters.par file
-   * @param models opens the fault parameter files
-   */
+  /// For the faults of `faultMesh`, with their parameters in the fault files that `drParameters`
+  /// names and `models` opens.
   BaseDRInitializer(
       const std::shared_ptr<seissol::initializer::parameters::DRParameters>& drParameters,
       const FaultMesh& faultMesh,
       data::ModelLoader models)
       : faultMesh_(faultMesh), drParameters_(drParameters), models_(std::move(models)),
-        faultParameterNames_(models_, drParameters->faultFileName) {};
+        faultParameterNames_(models_, drParameters->faultFileNames.at(0).value_or("")) {};
 
   /**
    * Without a mesh and fault files: such an initializer only derives the initial state of the
@@ -88,7 +82,6 @@ class BaseDRInitializer {
   /**
    * Main function to initialize all fault dependent parameters: reads them (readFault()), and
    * derives the initial state of the friction law from them (deriveInitialState()).
-   * @param drStorage pointer to the dynamic rupture storage
    */
   void initializeFault(DynamicRupture::Storage& drStorage);
 
@@ -117,11 +110,12 @@ class BaseDRInitializer {
   [[nodiscard]] const FaultMesh& faultMesh() const;
 
   /**
-   * Add additional parameters to be read from the easi file
-   * This will be specialized in the derived friction law initializers
-   * @param parameterToStorageMap reference to a std::unordered_map<std::string, double*>, which
-   * maps the parameter name, to the address in memory, where the parameter shall be stored
-   * @param layer reference to a Storage layer
+   * Adds the parameters that the friction law reads from the fault files besides the stresses; none
+   * by default. The initializers of the friction laws override it.
+   * @param parameterToStorageMap the parameters by their names in the fault files, each with the
+   * memory for its values at the points of all faces of `layer`, in the reals of the configuration
+   * of the layer
+   * @param layer the faces of the fault
    */
   virtual void
       addAdditionalParameters(std::unordered_map<std::string, void*>& parameterToStorageMap,
@@ -154,8 +148,10 @@ class BaseDRInitializer {
   /**
    * Reads the parameters from the easi file of the simulation `simid`, at the quadrature points of
    * the given faces of the configuration `Cfg`
-   * @param faultParameterDB reference to a FaultParameterDB, which manages easi
-   * @param faceIDs faceIDs of the cells which are to be read
+   * @param faultParameterDB the parameters to read, and where they go in the storage
+   * @param faceIDs the faces, by their index in the faults of the mesh
+   * @param simid the simulation; the ones after the last simulation of the run repeat the first
+   * ones, and one without a fault file of its own takes that of the first
    */
   template <typename Cfg>
   void queryModel(seissol::initializer::FaultParameterDB<Real<Cfg>>& faultParameterDB,
@@ -165,25 +161,26 @@ class BaseDRInitializer {
   /// Logs the quadrature rule of every configuration that fault faces compute in.
   static void logQuadratureRules(DynamicRupture::Storage& drStorage);
 
-  /// Whether the fault files provide the parameter `parameter`.
+  /// Whether the fault file provides the parameter (see faultParameterNames_).
   [[nodiscard]] bool faultProvides(const std::string& parameter) const;
 
-  /// The name under which the fault files provide a parameter with deprecated names (see
+  /// The name under which the fault file provides a parameter with deprecated names (see
   /// FaultParameterNames::alternatives()).
   [[nodiscard]] std::string faultNameAlternatives(const std::vector<std::string>& parameter) const;
 
   private:
   /**
    * Checks how the initial stress (nucleation stress) is characterized. The user can either provide
-   * the traction "T_n", "T_s, "T_d" ("Tnuc_n", "Tnuc_s", "Tnuc_d") or the full stress tensor
+   * the traction "T_n", "T_s", "T_d" ("Tnuc_n", "Tnuc_s", "Tnuc_d") or the full stress tensor
    * "s_xx", "s_yy", "s_zz", "s_xy", "s_yz", "s_xz" ("nuc_xx", "nuc_yy", "nuc_zz", "nuc_xy",
    * "nuc_yz", "nuc_xz"). The user either has to provide all three traction components or all six
    * stress components, but no mixture.
-   * @param readNucleation if set to > 0, check the identifiers for the nucleation stress. If set
-   * to 0, check identifiers for the initial stress
+   * @param readNucleation the number of the nucleation, from 1, or 0 for the initial stress; from
+   * the second one on, it is part of the names ("Tnuc2_n", "nuc2_xx")
    * @param withPressure whether the faces lie in a porous medium, whose pore pressure the stress
    * comes with
-   * @return vector of strings, with the identifiers for the initial stress.
+   * @return the names of the components, the pore pressure last if it is one of them, and which of
+   * the two ways they stand for
    */
   std::pair<std::vector<std::string>, Parametrization> stressIdentifiers(int readNucleation,
                                                                          bool withPressure);

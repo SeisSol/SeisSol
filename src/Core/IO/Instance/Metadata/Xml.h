@@ -40,6 +40,8 @@ inline std::string formatExact(double value) {
   return longForm.str();
 }
 
+/// Collects an XML file piece by piece, and makes the instructions that write it: one per stretch
+/// of text, and one for each distributed data source, whose bytes go into the file in between.
 class XmlInstructor {
   public:
   explicit XmlInstructor(std::string file);
@@ -71,6 +73,7 @@ class XmlInstructor {
   std::vector<std::shared_ptr<writer::instructions::WriteInstruction>> instructionList_;
 };
 
+/// An attribute of an XML element. Its value is written as it is; nothing gets escaped.
 class XmlAttribute {
   public:
   explicit XmlAttribute(std::string name);
@@ -116,6 +119,7 @@ inline XmlAttribute XmlAttribute::create(const std::string& name, const std::str
   return attribute;
 }
 
+/// An XML element with a name and attributes; the derived classes add the content.
 class XmlEntry {
   public:
   virtual ~XmlEntry() = default;
@@ -134,6 +138,7 @@ class XmlEntry {
   std::vector<XmlAttribute> attributes_;
 };
 
+/// An XML element that holds other elements, each on a line of its own.
 class XmlNode : public XmlEntry {
   public:
   ~XmlNode() override = default;
@@ -149,6 +154,8 @@ class XmlNode : public XmlEntry {
   std::vector<std::shared_ptr<XmlEntry>> entries_;
 };
 
+/// An XML element that holds the value of a data source as text, or the bytes of distributed data;
+/// without a data source, it is empty.
 class XmlData : public XmlEntry {
   public:
   ~XmlData() override = default;
@@ -192,6 +199,8 @@ inline std::string XmlData::getImmediate<std::string>() const {
   return std::string(dataConv, dataConv + this->data_->getLocalSize());
 }
 
+/// An XML file: the declaration and the root element, which has to be set before the file is
+/// written.
 class XmlFile {
   private:
   std::shared_ptr<XmlEntry> root_;

@@ -528,8 +528,9 @@ Note that the fault is then fully nucleated at the largest onset plus the rise t
 Multiple nucleations
 ^^^^^^^^^^^^^^^^^^^^
 
-SeisSol supports multiple episodes of artificial nucleation by extending the nucleation parameters.
-For each episode, parameters can be specified with numbered suffixes:
+SeisSol supports multiple episodes of artificial nucleation, 16 at most.
+``NucleationCount`` in the ``DynamicRupture`` namelist gives their number; without it, SeisSol only applies the first one.
+The parameters of the further episodes have a number in their names:
 
 - Nucleation start times: ``s_0``, ``s2_0``, ``s3_0``, ...
 - Characteristic nucleation times: ``t_0``, ``t2_0``, ``t3_0``, ...

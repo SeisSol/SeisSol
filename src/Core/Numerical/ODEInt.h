@@ -15,11 +15,14 @@
 
 namespace seissol::ode {
 
+/// The interval of time over which RungeKuttaODESolver::solve() solves an ODE.
 struct TimeSpan {
   double begin;
   double end;
 };
 
+/// The explicit Runge-Kutta schemes the solver has; the first digit in a name is the order of the
+/// scheme (RK438 is the 3/8 rule, of order 4).
 enum class RungeKuttaVariant {
   RK4,
   RK438,
@@ -29,6 +32,8 @@ enum class RungeKuttaVariant {
   RK7VernerMostEfficient
 };
 
+/// How RungeKuttaODESolver solves an ODE: by which scheme, and in time steps of which size. All
+/// steps have the size `initialDt`, but for the last one, which ends with the interval.
 struct ODESolverConfig {
   RungeKuttaVariant solver = RungeKuttaVariant::RK7VernerMostEfficient;
   double initialDt;
@@ -61,6 +66,7 @@ class RungeKuttaODESolver {
   public:
   RungeKuttaODESolver(const std::vector<std::size_t>& storageSizes, ODESolverConfig config);
 
+  /// Takes over the time step of `newConfig`; the scheme stays the one of the constructor.
   void setConfig(ODESolverConfig newConfig);
 
   /*!

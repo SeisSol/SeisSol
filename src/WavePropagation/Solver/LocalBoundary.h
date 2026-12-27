@@ -320,16 +320,16 @@ class LocalBoundary {
   }
 #endif
 
-  /**
-   * The FLOPs of the boundary condition of a face of the type `faceType` of the side `face`: those
-   * of its kernels, not of the evaluation of its state (assumed to be negligible).
-   */
   /// Records the batches of the boundary conditions that the local integral computes for the
   /// cells of the copy or interior layer `layer`, into its table, on a device (see applyBatched()
   /// and analyticalEntry()): `derivatives` holds the derivatives of each cell of the layer (as the
   /// recorder of the local integral lays them out), `g` the gravitational acceleration.
   static void recordBatches(LTS::Layer& layer, const std::vector<real*>& derivatives, double g);
 
+  /**
+   * The FLOPs of the boundary condition of a face of the type `faceType` of the side `face`: those
+   * of its kernels, not of the evaluation of its state (assumed to be negligible).
+   */
   static PerformanceEstimate estimate(FaceType faceType, std::size_t face) {
     switch (faceType) {
     case FaceType::FreeSurfaceGravity:

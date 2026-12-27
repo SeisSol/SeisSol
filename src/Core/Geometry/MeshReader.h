@@ -29,6 +29,8 @@ constexpr bool isCopy(const Element& element, int rank) {
   return false;
 }
 
+/// What this rank knows of a cell of another rank with which it shares a face: where the cell is,
+/// its mesh group, its ids on its own rank and in the whole mesh, its time cluster and time step.
 struct GhostElementMetadata {
   std::array<std::array<double, Cell::Dim>, Cell::NumVertices> vertices{};
   int group{};
@@ -38,27 +40,38 @@ struct GhostElementMetadata {
   double timestep{};
 };
 
+/// A cell of the rank `rank` that shares faces with this rank, once for all of these faces: the
+/// positions of its entries, one per face, in the metadata of that rank (see
+/// MeshReader::getGhostlayerMetadata()).
 struct LinearGhostCell {
   std::vector<std::size_t> inRankIndices;
   int rank{};
 };
 
+/**
+ * The part of the mesh on this rank: its cells and vertices, the faces it shares with other ranks
+ * and what it knows of the cells behind them, and the faces of the faults.
+ *
+ * Whoever reads the mesh calls, once the cells are there: setTimesteps() (unless
+ * inlineTimestepCompute()), exchangeGhostlayerMetadata(), linearizeGhostlayer(),
+ * extractFaultInformation() or disableDR(), and verifyMeshOrientation(), in this order.
+ */
 class MeshReader {
   protected:
   std::vector<Element> elements_;
 
   std::vector<Vertex> vertices_;
 
-  /** Number of MPI neighbors */
+  /** The faces shared with each other rank */
   std::map<int, MPINeighbor> mpiNeighbors_;
 
-  /** Number of MPI fault neighbors */
+  /** The fault faces among them */
   std::map<int, std::vector<MPINeighborElement>> mpiFaultNeighbors_;
 
   /** Fault information */
   std::vector<Fault> fault_;
 
-  /** Vertices of MPI Neighbors*/
+  /** The cells of each other rank behind the shared faces, in the order of the faces */
   std::unordered_map<int, std::vector<GhostElementMetadata>> ghostlayerMetadata_;
 
   /** Indixes for the MPI neighbors and ghostlayer metadata list, to provide a linear indexing. */
@@ -85,6 +98,8 @@ class MeshReader {
   bool hasPlusFault() const;
 
   const std::vector<LinearGhostCell>& linearGhostlayer() const;
+  /// The position in linearGhostlayer() of the cell behind a face to another rank, by that rank and
+  /// the index of the face (see Element::mpiIndices).
   const std::map<std::pair<int, std::size_t>, std::size_t>& toLinearGhostlayer() const;
 
   virtual bool inlineTimestepCompute() const { return false; }
@@ -100,6 +115,7 @@ class MeshReader {
   void extractFaultInformation(const CoordinateT& refPoint,
                                seissol::initializer::parameters::RefPointMethod refPointMethod);
 
+  /// Exchanges the metadata of the cells at the shared faces between the ranks. Collective.
   void exchangeGhostlayerMetadata();
 
   /**
@@ -117,7 +133,8 @@ class MeshReader {
     */
   void linearizeGhostlayer();
 
-  // verify the mesh, e.g. the tetrahedron orientation etc.
+  /// Checks that the cells of this rank are oriented as the scheme needs them (see
+  /// canonicalVertexOrder()); a cell that is not ends the run with an error.
   void verifyMeshOrientation();
 };
 

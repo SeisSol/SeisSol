@@ -104,9 +104,11 @@ class Hdf5Table {
    */
   [[nodiscard]] char* prepare(std::size_t group, std::size_t samples);
 
-  //! @brief Drops the samples of every group, after a write has been planned.
+  //! @brief Drops the samples of every group, once the write that carries them is done.
   void clear();
 
+  /// The function that makes the write plans (see writer::ScheduledWriter). It uses this table,
+  /// which has to outlive the output, and writes the samples that prepare() made room for last.
   std::function<writer::Writer(const std::string&, std::size_t, double)> makeWriter();
 
   private:

@@ -12,7 +12,9 @@
 #include <vector>
 namespace seissol::io::instance::geometry {
 
-// equidistant sampling points in GMSH/VTK order
+// The equidistant points of the reference cells for a degree `order` (their centers for zero):
+// those of the line, the triangle and the tetrahedron in the order of VTK, those of the quadrangle
+// and the hexahedron as products of the ones of the line, the first coordinate running fastest.
 
 std::vector<std::array<double, 1>> pointsLine(int order);
 std::vector<std::array<double, 2>> pointsTriangle(int order);

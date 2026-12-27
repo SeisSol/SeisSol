@@ -18,6 +18,8 @@
 #include <vector>
 
 namespace seissol::dr {
+/// The three corners of a triangle: of a fault face or a part of one, in space (in m) or on the
+/// reference cell.
 struct ExtTriangle {
   ExtTriangle() = default;
 
@@ -44,6 +46,9 @@ struct ExtTriangle {
   std::array<CoordinateT, Size> points_{};
 };
 
+/// A point of an output on the fault, for one simulation of the run: where it is, its fault face
+/// with the cells on both sides, and the quadrature points of the face next to it (-1 until the
+/// builder has found them).
 struct Receiver {
   // physical coords of a receiver
   CoordinateT global{};
@@ -106,6 +111,9 @@ struct Receiver {
 };
 using Receivers = std::vector<Receiver>;
 
+/// The directions of a fault face as unit vectors in the coordinates of the mesh: its normal and
+/// tangents, in which the friction law computes, and strike and dip, along which the outputs give
+/// vectors.
 struct FaultDirections {
   std::array<double, 3> faceNormal{};
   std::array<double, 3> tangent1{};

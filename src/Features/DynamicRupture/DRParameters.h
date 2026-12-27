@@ -21,6 +21,8 @@
 
 namespace seissol::initializer::parameters {
 
+/// Where the outputs on the faults take the slip rate from (parameter `sliprateoutputtype`): the
+/// difference of the velocities on both sides of the fault, or the friction law.
 enum class SlipRateOutputType : int {
   VelocityDifference = 0,
   TractionsAndFailure = 1,
@@ -35,6 +37,10 @@ enum class StateResampling : int {
   Full = 1,
 };
 
+/// The parameters of the faults of a run, as readDRParameters() takes them from the parameter file,
+/// most from its section `dynamicrupture`; in SI units. The initial pressure is that of thermal
+/// pressurization, negative like a compression. The friction solvers take what they need from
+/// FrictionLawParameters, in the reals of their configuration.
 struct DRParameters {
   bool isDynamicRuptureEnabled{true};
   bool isThermalPressureOn{false};
@@ -69,8 +75,7 @@ struct DRParameters {
   /// the exponent of the nonlinear radiation damping (see dr::friction_law::nrd::Damping); not to
   /// be confused with etaDamp, which scales the impedance of the fault in the normal direction
   double dampingExponent{1.0};
-  std::string faultFileName;
-  // per fused simulation of the configuration of the run
+  // the fault file of every simulation of the run; those without one of their own take the first
   std::vector<std::optional<std::string>> faultFileNames;
   Eigen::Vector3d referencePoint{Eigen::Vector3d::Zero()};
   double terminatorSlipRateThreshold{std::numeric_limits<double>::max()};

@@ -28,11 +28,8 @@
 
 namespace seissol::dr::misc {
 
-/**
- * Stores the different types of friction laws
- * The values resemble the identifiers used in the old fortran implementation.
- * And they are still used in the parameter file like that.
- */
+/// The friction laws, by the numbers that select them in the parameter file (`fl`). The number 2 is
+/// deprecated and stands for 16; 101 is refused.
 enum class FrictionLawType : uint32_t {
   NoFault = 0,
   LinearSlipWeakeningLegacy = 2,
@@ -60,9 +57,8 @@ constexpr uint32_t leadDim() noexcept {
   return dimSize<Tensor, 0>();
 }
 
-/**
- * Number of gauss points padded to match the vector register length, in the configuration `Cfg`.
- */
+/// The quadrature points of a face in the configuration `Cfg`, padded to the length of the vector
+/// registers; with fused simulations, those of all of them, in which the simulation runs fastest.
 template <typename Cfg>
 inline constexpr uint32_t NumPaddedPoints =
     multisim::MultisimHelperWrapper<Cfg>::MultisimEnabled
@@ -119,11 +115,7 @@ constexpr F forEach(TupleT&& tuple, F&& functor) {
   return forEachElement<0>(std::forward<F>(functor), std::forward<TupleT>(tuple));
 }
 
-/**
- * Compute base^exp
- * @param base
- * @return
- */
+/// `base` to the power of `Exp`, which must not be negative.
 template <int32_t Exp, typename T>
 SEISSOL_HOSTDEVICE constexpr auto power(T base) -> T {
   if constexpr (Exp == 0) {
@@ -169,10 +161,7 @@ SEISSOL_HOSTDEVICE constexpr T square(T t) {
   return t * t;
 }
 
-/**
- * Computes a squared sum of an N-dimensional vector
- * @return magnitude of the vector
- */
+/// The sum of the squares of the arguments, the components of a vector.
 #pragma omp declare simd
 template <typename T, typename... Tn>
 SEISSOL_HOSTDEVICE constexpr T square(T t1, Tn... tn) {
@@ -214,13 +203,8 @@ SEISSOL_HOSTDEVICE constexpr T clamp(T value, T minval, T maxval) {
 #endif
 }
 
-/**
- * Create strike and dip unit vectors give a fault normal vector
- * Note: equations are explained in documentation -> left-lateral-right-lateral-normal-reverse
- * @param normal
- * @param strike
- * @param dip
- */
+/// Computes the unit vectors along strike and dip of a fault from its normal; the equations are
+/// explained in docs/left-lateral-right-lateral-normal-reverse.rst.
 void computeStrikeAndDipVectors(const CoordinateT& normal, CoordinateT& strike, CoordinateT& dip);
 
 std::string_view frictionLawName(seissol::dr::misc::FrictionLawType type);
@@ -228,12 +212,12 @@ std::string_view frictionLawName(seissol::dr::misc::FrictionLawType type);
 namespace quantity_indices {
 /**
  * Defines the indices under which one can find a specific quantity.
- * U, V, W: Velocities in x, y, z direction.
- * N, T1, T2: traction in normal and fault aligned directions.
- * XX, YY, ZZ, XY, YZ, XZ: Stress in cartesian coordinates
+ * XX, YY, ZZ, XY, YZ, XZ: stress; U, V, W: velocities. In the coordinates of a fault face, whose
+ * axes are its normal and its two tangents, the traction on the fault has the names N, T1, T2.
+ * FP, FU, FV, FW: pore pressure and relative fluid velocities, of a porous medium only.
  * Use as:
  * ```
- * using namepace dr::misc::quantity_indices;
+ * using namespace dr::misc::quantity_indices;
  * real quantities[9];
  * real normalStress = quantities[N];
  * ```
@@ -308,11 +292,9 @@ SEISSOL_HOSTDEVICE constexpr std::uint32_t stressSourceCount(const ParametersT& 
   return parameters.nucleationCount + 1;
 }
 
-/**
- * Friction law parameters, as used in the kernels, in the reals `RealT` of a configuration.
- * For separation of concerns (and using the reals of the configuration), prefer this one
- * to the one in the Initializer/Parameters.
- */
+/// The parameters of the faults of a run that the kernels of the friction laws use, in the reals
+/// `RealT` of a configuration. They are made from DRParameters, which the initializers and the
+/// outputs take.
 template <typename RealT>
 struct FrictionLawParameters {
   RealT healingThreshold{-1.0};
@@ -361,10 +343,13 @@ struct FrictionLawParameters {
 /**
  * The stress of a fault point at the given time, summed over the stress sources of its face.
  *
- * @param[in] sources the stress of every source of the face, i.e. the face's slice of the
- *                    storage array
- * @param[in] riseTimes the rise time of every source of the face, at this point
- * @param[in] onsets the onset of every source of the face, at this point
+ * @param[in] sources the stress of every source of the face, i.e. the face's slice of the storage
+ * array
+ * @param[in] riseTimes the rise times of every source of the face, at its points
+ * @param[in] onsets the onsets of every source of the face, at its points
+ * @param[in] sourceCount the number of the sources (see stressSourceCount())
+ * @param[in] pointIndex the point, an index below NumPaddedPoints
+ * @param[in] time the simulation time (s)
  */
 template <typename Cfg>
 inline std::array<Real<Cfg>, 6>
@@ -387,9 +372,8 @@ inline std::array<Real<Cfg>, 6>
 
 /**
  * The pore pressure that the stress sources give the medium at a fault point at the given time,
- * summed as in stressAtTime; it is zero unless the medium is porous.
- *
- * @param[in] sources the pore pressure of every source of the face, at this point
+ * summed as in stressAtTime(), whose arguments it takes, with the pore pressures of the sources in
+ * place of their stresses; it is zero unless the medium is porous.
  */
 template <typename Cfg>
 inline Real<Cfg> pressureAtTime(const Real<Cfg> (*sources)[misc::NumPaddedPoints<Cfg>],

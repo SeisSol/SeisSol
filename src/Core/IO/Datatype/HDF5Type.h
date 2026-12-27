@@ -14,6 +14,8 @@
 #include <memory>
 
 namespace seissol::io::datatype {
+/// The HDF5 type of `datatype`: one that HDF5 predefines for numbers of the usual sizes, which must
+/// not be closed, and otherwise a new one, which the caller has to close.
 hid_t convertToHdf5(const std::shared_ptr<Datatype>& datatype);
 } // namespace seissol::io::datatype
 

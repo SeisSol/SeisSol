@@ -22,8 +22,9 @@
 
 namespace seissol::initializer {
 
-// temporary struct until we have something like a lazy vector/iterator "map" (as in on-demand,
-// element-wise function application)
+/// The vertices and the mesh groups of a number of cells, worked out for each cell on demand: of
+/// the cells of a mesh reader, or of cells that no mesh reader has. The arrays of fromMeshReader(),
+/// fromPUML() and fromVectors() refer to the data they are made from, which have to outlive them.
 struct CellToVertexArray {
   using CellToVertexFunction = std::function<std::array<Eigen::Vector3d, 4>(size_t)>;
   using CellToGroupFunction = std::function<int(size_t)>;
@@ -40,7 +41,7 @@ struct CellToVertexArray {
 #ifdef USE_HDF
   /// The cells of a PUML mesh before PUMLReader::getMesh(), which PUMLReader::read read with
   /// `arrays`, with their vertices in the given (canonical) order rather than in the order of the
-  /// mesh file. The array refers to vertexOrders, which therefore has to outlive it.
+  /// mesh file.
   static CellToVertexArray
       fromPUML(const seissol::geometry::PumlMesh& mesh,
                const seissol::geometry::PumlCellArrays& arrays,

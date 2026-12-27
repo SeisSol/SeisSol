@@ -30,12 +30,12 @@ struct CrayPmValue {
   std::optional<double> seconds;
 };
 
-//! @brief Parses a file of /sys/cray/pm_counters: '<value> <unit> <timestamp> us'.
+//! @brief Parses a file of /sys/cray/pm_counters: `<value> <unit> <timestamp> us`.
 std::optional<CrayPmValue> parseCrayPm(std::string_view text);
 
 /**
  * @brief The energy counters of an HPE Cray EX node: the node (energy), its CPUs (cpu_energy), its
- * memory (memory_energy) and each of its accelerators (accel<N>_energy).
+ * memory (memory_energy) and each of its accelerators (`accel<N>_energy`).
  */
 std::vector<std::unique_ptr<Sensor>> crayPmSensors(const std::string& root);
 
@@ -62,8 +62,8 @@ std::vector<std::unique_ptr<Sensor>> hwmonGpuSensors(const std::string& root);
 
 /**
  * @brief The CPUs of NVIDIA Grace, from the ACPI power meter of each socket in hwmon that names
- * itself 'Grace Power Socket <N>' (power1_oem_info): the meter of the whole CPU, of which those of
- * its cores and of its system I/O ('CPU Power Socket <N>', 'SysIO Power Socket <N>') are parts.
+ * itself `Grace Power Socket <N>` (power1_oem_info): the meter of the whole CPU, of which those of
+ * its cores and of its system I/O (`CPU Power Socket <N>`, `SysIO Power Socket <N>`) are parts.
  *
  * A meter gives the power, averaged over an interval of its own (power1_average_interval, in ms);
  * its sensor reads it once per interval, in a thread of its own, and adds it up, so that the energy

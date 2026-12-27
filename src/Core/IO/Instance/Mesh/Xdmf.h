@@ -17,8 +17,15 @@
 #include <memory>
 namespace seissol::io::instance::mesh {
 
+/// A mesh output in the Xdmf format: one .xdmf file that lists all steps, and their data in one
+/// flat binary file per dataset (`binary`) or in one HDF5 file. A step is appended to them; the
+/// data that does not change is written once. Cells have degree one at most. Creating it and adding
+/// data are collective.
 class XdmfWriter {
   public:
+  /// A dataset of a step: the instruction that writes it, and what the .xdmf file says of it.
+  /// `type` is `Topology`, `Geometry`, `AttributeCell` or `AttributeNode`; `offset` is empty for
+  /// data that does not change; `location` is relative to the .xdmf file.
   struct WriteResult {
     std::string name;
     std::string type;

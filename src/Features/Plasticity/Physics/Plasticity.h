@@ -23,7 +23,8 @@
 
 namespace seissol::model {
 
-// plasticity information per cell
+/// What the plastic correction of a cell needs to know of it: the parameters of the plasticity at
+/// its nodes (`PointCount` of them), for each of the fused simulations.
 template <typename Cfg>
 struct PlasticityData {
   static constexpr auto PointCount = tensor::vNodes<Cfg>::Shape[0];
@@ -33,9 +34,12 @@ struct PlasticityData {
   alignas(Alignment) Real<Cfg> cohesionTimesCosAngularFriction[tensor::meanStress<Cfg>::size()]{};
   alignas(Alignment) Real<Cfg> sinAngularFriction[tensor::meanStress<Cfg>::size()]{};
 
-  // depends only on the material (i.e. only relevant for #1297 or multi-fused-material)
+  // 1 / (2 mu) of the material, which turns released stress into plastic strain; the same for all
+  // fused simulations
   Real<Cfg> mufactor{};
 
+  /// `plasticity` points to the parameters of each simulation: to those of all `PointCount` nodes
+  /// if `pointwise`, else to one set, which then holds for the whole cell.
   PlasticityData(const std::array<const Plasticity*, Cfg::NumSimulations>& plasticity,
                  const Material* material,
                  bool pointwise) {

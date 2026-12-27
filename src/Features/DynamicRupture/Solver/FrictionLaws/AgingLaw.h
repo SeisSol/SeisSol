@@ -21,11 +21,9 @@
 
 namespace seissol::dr::friction_law {
 
-/**
- * This class was not tested and compared to the Fortran FL3. Since FL3 initialization did not work
- * properly on the Master Branch. This class is also less optimized. It was left in here to have a
- * reference of how it could be implemented.
- */
+/// Rate-and-state friction with the aging law, once for the host and the device: the state
+/// variable, a time (s), grows while the fault rests, and approaches L / V while it slips.
+/// `TPMethod` is the thermal pressurization (NoTP, ThermalPressurization).
 template <typename Cfg, typename TPMethod>
 class AgingLaw : public SlowVelocityWeakeningLaw<Cfg, AgingLaw<Cfg, TPMethod>, TPMethod> {
   public:
@@ -38,6 +36,8 @@ class AgingLaw : public SlowVelocityWeakeningLaw<Cfg, AgingLaw<Cfg, TPMethod>, T
    * Analytic solution:
    * \f[\Psi(t) = \frac{L}{V} + \left(\Psi_0 - \frac{L}{V}\right) \exp\left( -\frac{V}{L} \cdot t
    * \right). \f]
+   * @param parameters the parameters of the law at the points of the face
+   * @param pointIndex the index of the point in the face
    * @param stateVarReference \f$ \Psi_0 \f$
    * @param timeIncrement \f$ t \f$
    * @param localSlipRate \f$ V \f$

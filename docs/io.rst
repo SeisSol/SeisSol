@@ -130,12 +130,11 @@ File groupings
 ~~~~~~~~~~~~~~
 
 A mesh output written as VTKHDF (with a ``vtkorder``) puts all of its steps into
-one file by default; one written as Xdmf writes one self-contained file per
-output step. The groupings are:
+one file by default; one written as Xdmf always has one ``.xdmf`` file, which lists
+all of its steps, and the data next to it. The groupings are:
 
 ``snapshot``
-  One file per step, each complete in itself. The only one of an output written
-  as Xdmf.
+  One file per step, each complete in itself. Needs VTKHDF.
 
 ``incremental``
   The data that does not change -- the points and the connectivity -- is written

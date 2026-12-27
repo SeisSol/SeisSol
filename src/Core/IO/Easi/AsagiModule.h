@@ -20,6 +20,9 @@
 
 namespace seissol::asagi {
 
+/// How ASAGI shares the data of a file between the ranks (`SEISSOL_ASAGI_MPI_MODE`): every rank
+/// holds all of it (`Off`), or they exchange it over MPI windows or a communication thread.
+/// `Unknown` stands for any other setting, which ends the program once MPI is set up.
 enum class AsagiMPIMode { Off, Windows, CommThread, Unknown };
 
 /**
@@ -37,7 +40,7 @@ class AsagiModule : public Module {
   /** The real name set via the environment variable */
   std::string mpiModeName_;
 
-  /** The total number of threads (including the communication thread */
+  /** The total number of threads (including the communication thread) */
   int totalThreads_;
 
   /** Whether the MPI mode had to be downgraded, so that postMPIInit can say so */

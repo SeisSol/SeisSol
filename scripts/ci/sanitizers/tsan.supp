@@ -7,3 +7,5 @@
 
 # Nothing is suppressed: a report of the thread sanitizer is a race of SeisSol until shown otherwise,
 # which is what an entry here would say, with the reason next to it.
+# (The verification cases leave out the races in the memory of the OpenMP runtime itself, which an
+# entry cannot describe: sanitizer_reports() in tests/verification/run_case.py.)

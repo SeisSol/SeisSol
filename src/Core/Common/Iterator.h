@@ -36,6 +36,8 @@ class Zip {
   public:
   // only a discount implementation for now: we only support LegacyInputIterator.
 
+  /// The iterators of all ranges, which advance together. It is at the end as soon as one of them
+  /// is; unless `lenient`, it throws std::runtime_error if the others are not at theirs then.
   template <typename... IteratorTs>
   class Iterator {
 public:
@@ -178,6 +180,8 @@ class Range {
   static_assert(std::is_integral_v<T>, "For now, T needs to be integer");
 
   public:
+  /// A number of the range. Its increment stops at the end, so that a step across the end ends a
+  /// loop as well.
   class Iterator {
 public:
     // the names under which the standard library looks up the types of an iterator
@@ -274,7 +278,7 @@ constexpr auto range(T start, T stop, T step) {
 
   Usage:
 
-  for (const auto [i, item] : zip(it)) {
+  for (const auto [i, item] : enumerate(it)) {
     // ...
   }
 

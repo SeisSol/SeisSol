@@ -27,6 +27,8 @@
 
 namespace seissol::model {
 
+/// An isotropic elastic solid, given by its density and its Lame parameters `lambda` and `mu`
+/// [Pa]; with `mu` = 0, it is a fluid, which may have solid neighbors.
 struct ElasticMaterial : Material {
   static constexpr std::size_t NumQuantities = 9;
   static constexpr std::size_t NumElasticQuantities = 9;
@@ -78,6 +80,7 @@ struct ElasticMaterial : Material {
   [[nodiscard]] double getMuBar() const override { return mu; }
 
   ElasticMaterial() = default;
+  /// The values are rho, mu and lambda, in this order.
   explicit ElasticMaterial(const std::vector<double>& materialValues)
       : Material(materialValues), lambda(materialValues.at(2)), mu(materialValues.at(1)) {}
 

@@ -21,7 +21,8 @@ class RateAndStateInitializer : public BaseDRInitializer {
   using BaseDRInitializer::BaseDRInitializer;
 
   /**
-   * Computes initial friction and slip rates
+   * Computes the initial friction and state from the stress at the start and the initial slip rate;
+   * takes f0, muW and b from the parameter file if the fault files do not provide them
    */
   void deriveInitialState(DynamicRupture::Storage& drStorage) override;
 
@@ -32,11 +33,13 @@ class RateAndStateInitializer : public BaseDRInitializer {
   void readFault(DynamicRupture::Storage& drStorage) override;
 
   /**
-   * Adds the additional parameters sl0, rs_a
+   * Adds the additional parameters rs_sl0, rs_a and, if available, rs_f0, rs_muw and rs_b
    */
   void addAdditionalParameters(std::unordered_map<std::string, void*>& parameterToStorageMap,
                                DynamicRupture::Layer& layer) override;
 
+  /// The state variable, in the unit of the friction law, and the friction coefficient that a point
+  /// starts with.
   struct StateAndFriction {
     double stateVariable;
     double frictionCoefficient;
@@ -48,17 +51,17 @@ class RateAndStateInitializer : public BaseDRInitializer {
    * \f[ \psi = \frac{sl_0}{sr_0} \cdot \exp\left(\frac{a \cdot \log\left(2
    * \sinh\left[\left|\frac{\mathbf{\tau}}{a \cdot p}\right|\right]\right) - f_0 - a \cdot
    * \log\left(\frac{sr_{ini}}{sr_0}\right)}{b}\right) \f] \f[ \mu = a \cdot \sinh^{-1}\left(
-   * \frac{rs_{ini}}{2 \cdot sr_0} \cdot \exp\left(\frac{f_0 + b * log\left(\frac{sr_0 \cdot
+   * \frac{sr_{ini}}{2 \cdot sr_0} \cdot \exp\left(\frac{f_0 + b \cdot \log\left(\frac{sr_0 \cdot
    * \psi}{sl_0}\right)}{a}\right) \right) \f]
    * @param traction1 \f$ \tau_{XY} \f$
    * @param traction2 \f$ \tau_{XZ} \f$
-   * @param pressure \f$ p \f$
-   * @param rs_a \f$ a \f$
-   * @param rs_b \f$ b \f$
-   * @param rs_sl0 \f$ sl_0 \f$
-   * @param rs_sr0 \f$ sr_0 \f$
-   * @param rs_f0 \f$ f_0 \f$
-   * @param initialSlipRate \f$ rs_{ini} \f$
+   * @param pressure \f$ p \f$, the effective normal stress
+   * @param rsA \f$ a \f$
+   * @param rsB \f$ b \f$
+   * @param rsSl0 \f$ sl_0 \f$
+   * @param rsSr0 \f$ sr_0 \f$
+   * @param rsF0 \f$ f_0 \f$
+   * @param initialSlipRate \f$ sr_{ini} \f$
    * @return \f$ \left( \psi, \mu \right) \f$
    */
   virtual StateAndFriction computeInitialStateAndFriction(double traction1,
@@ -88,19 +91,19 @@ class RateAndStateFastVelocityInitializer : public RateAndStateInitializer {
 
   /**
   \f[ \mathbf{\tau} = \sqrt{\tau_{XY}^2 + \tau_{XZ}^2}; \f]
-  \f[ \psi = a \cdot \log\left(\frac{2 \cdot sr_0}{rs_{ini}} \cdot
+  \f[ \psi = a \cdot \log\left(\frac{2 \cdot sr_0}{sr_{ini}} \cdot
   \sinh\left(\left|\frac{\mathbf{\tau}}{(a \cdot p)}\right|\right)\right); \f] \f[ \mu = a \cdot
   \sinh^{-1}\left(\frac{sr_{ini}}{2 \cdot sr_0} \cdot \exp\left(\frac{\psi}{a}\right)\right); \f]
    * Computes the initial stateVariable and frictionCoefficient
    * @param traction1 \f$ \tau_{XY} \f$
    * @param traction2 \f$ \tau_{XZ} \f$
-   * @param pressure \f$ p \f$
-   * @param rs_a \f$ a \f$
-   * @param rs_b \f$ b \f$
-   * @param rs_sl0 \f$ sl_0 \f$
-   * @param rs_sr0 \f$ sr_0 \f$
-   * @param rs_f0 \f$ f_0 \f$
-   * @param initialSlipRate \f$ rs_{ini} \f$
+   * @param pressure \f$ p \f$, the effective normal stress
+   * @param rsA \f$ a \f$
+   * @param rsB not needed by this law
+   * @param rsSl0 not needed by this law
+   * @param rsSr0 \f$ sr_0 \f$
+   * @param rsF0 not needed by this law
+   * @param initialSlipRate \f$ sr_{ini} \f$
    * @return \f$ \left( \psi, \mu \right) \f$
    */
   StateAndFriction computeInitialStateAndFriction(double traction1,
@@ -138,12 +141,12 @@ class RateAndStateSevereVelocityInitializer : public RateAndStateInitializer {
    * \mu = f_0 + (a - b) \frac{sr_{ini}}{sr_{ini} + sr_0}. \f]
    * @param traction1 \f$ \tau_{XY} \f$
    * @param traction2 \f$ \tau_{XZ} \f$
-   * @param pressure \f$ p \f$
-   * @param rs_a \f$ a \f$
-   * @param rs_b \f$ b \f$
-   * @param rs_sl0 \f$ sl_0 \f$
-   * @param rs_sr0 \f$ sr_0 \f$
-   * @param rs_f0 \f$ f_0 \f$
+   * @param pressure \f$ p \f$, the effective normal stress
+   * @param rsA \f$ a \f$
+   * @param rsB \f$ b \f$
+   * @param rsSl0 \f$ sl_0 \f$
+   * @param rsSr0 \f$ sr_0 \f$
+   * @param rsF0 \f$ f_0 \f$
    * @param initialSlipRate \f$ sr_{ini} \f$
    * @return \f$ \left( \psi, \mu \right) \f$
    */

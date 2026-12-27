@@ -57,6 +57,9 @@ In a build without a GPU, the log warns about the GPU-only options that are set.
      - GPU builds only. The clusters wait for each of their steps, instead of only enqueueing their GPU work and
        waiting for each other on the GPU (via events; on by default). Concurrent clusters need separate scratchpads
        per layer, which they enable: the log shows the memory that takes.
+   * - ``CUDA_DEVICE_MAX_CONNECTIONS=32``
+     - A variable of CUDA itself: the number of hardware queues that its streams share, 8 by default and 32 at most. Streams in
+       the same queue may wait for each other, also those of concurrent clusters. The log shows the number.
    * - ``SEISSOL_ACCESS_EVENTS=0``
      - With concurrent clusters, wait for the latest action of each neighbor, instead of only for what the work depends
        on (see below; on by default).

@@ -21,8 +21,7 @@
 #include "Core/Common/Real.h"
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
-
-#include <Device/device.h>
+#include "GeneratedCode/kernel.h"
 #endif
 
 namespace seissol::kernels {
@@ -48,22 +47,29 @@ std::size_t IntegrationStage<Cfg>::correctCell(std::size_t /*cell*/, LTS::Ref<Cf
 
 template <typename Cfg>
 void IntegrationStage<Cfg>::correctDevice(
-    const seissol::solver::StepParams& /*params*/,
+    SEISSOL_GPU_PARAM const seissol::solver::StepParams& params,
     bool /*recurring*/,
     SEISSOL_GPU_PARAM parallel::runtime::StreamRuntime& runtime) {
 #ifdef ACL_DEVICE
   using namespace seissol::recording;
   using real = Real<Cfg>;
+  static_assert(tensor::QIntegral<Cfg>::Size == tensor::Q<Cfg>::Size,
+                "The integrals are stored as the unknowns are.");
   auto& table = layer_.getConditionalTable();
-  const ConditionalKey key = ConditionalKey(*KernelNames::Time);
+  // the batch of all cells of the layer (see LocalIntegrationRecorder)
+  const ConditionalKey key(KernelNames::Time || KernelNames::Volume);
   if (table.contains(key)) {
-    auto entry = table.at(key);
-    device::DeviceInstance::instance().algorithms().accumulateBatchedData(
-        const_cast<const real**>(entry.get<real*>(inner_keys::Wp::Id::Dofs)->getDeviceDataPtr()),
-        entry.get<real*>(inner_keys::Wp::Id::Integrals)->getDeviceDataPtr(),
-        tensor::Q<Cfg>::Size,
-        entry.get<real*>(inner_keys::Wp::Id::Dofs)->getSize(),
-        runtime.stream());
+    auto& entry = table.at(key);
+
+    // Note: this kernel doesn't require tmp. memory
+    kernel::gpu_integrateDofs<Cfg> krnl;
+    krnl.numElements = entry.get<real*>(inner_keys::Wp::Id::Dofs)->getSize();
+    krnl.timestep = params.timeStepSize;
+    krnl.Q =
+        const_cast<const real**>(entry.get<real*>(inner_keys::Wp::Id::Dofs)->getDeviceDataPtr());
+    krnl.QIntegral = entry.get<real*>(inner_keys::Wp::Id::Integrals)->getDeviceDataPtr();
+    krnl.streamPtr = runtime.stream();
+    krnl.execute();
   }
 #endif
 }

@@ -40,7 +40,6 @@ DRQuadRuleType builtDRQuadRule();
 /// The number of configurations built into the executable.
 std::size_t builtConfigCount();
 
-/// The layout of a built configuration.
 /// The solver that advances the cells of a built configuration, as the build chooses it for its
 /// material.
 SolverType configSolver(ConfigId id);

@@ -11,7 +11,7 @@
 Build parameter reference
 =========================
 
-**For Developers:** if you add a CMake parameter, make sure to document it here.
+**For Developers:** if you add a CMake parameter, make sure to document it here; ``scripts/ci/documented.py`` checks that (in the pre-commit hooks).
 
 For a good overview and easy, we recommend the use of ``ccmake``. To do so, simply replace the use of ``cmake`` by ``ccmake``.
 (i.e. add a "c" in front of the command)
@@ -100,8 +100,14 @@ Generic parameters
 - ``TESTING``: compile unit tests for SeisSol
 - ``TESTING_GENERATED``: compile unit tests for code-generated kernels. Useful for either developing a code generator, or when figuring out why a simulation runs into Inf/NaN or invalid results. Without it, the code generator writes no unit tests either.
 - ``TESTING_PYTHON``: run additional code generator Python unit tests (those can also be run separately using ``pytest`` directly)
+- ``TESTING_COMMAND``: the command to put in front of the unit tests, e.g. ``srun -n 1`` where the machine that builds cannot run them. The build uses it as well, to ask the tests for their cases. Empty by default.
+- ``TESTING_COMMAND_MPI``: the same for the unit tests on several ranks; ``-n <ranks>`` is added to it. ``mpirun`` by default (``mpiexec`` on Windows).
+- ``TESTING_BUILD_ONLY``: build the unit tests without asking them for their cases, for a build that cannot run them; ``ctest`` does not know them then
+- ``WARNINGS_AS_ERRORS``: treat the compiler warnings in the code of SeisSol as errors, as the CI does; not those in the generated code and in the code for GPUs
+- ``LIKWID``: mark the kernels as regions for `LIKWID <https://github.com/RRZE-HPC/likwid>`_, whose ``likwid-perfctr -m`` then counts for each of them, e.g. the FLOP; mostly for the proxy
+- ``VERIFICATION_TESTS``: (default on) with ``TESTING``, let ``ctest`` run the verification cases as well, see :doc:`verification-suite`
 - ``SEISSOL_VERIFICATION_CONFIGS``: the configurations of the executable that the verification cases of the tests (``tests/verification``, end-to-end runs on generated mini meshes) run in: ``all`` of them (default), ``first``, or a list of their names. A case of a configuration is named after it, e.g. ``verification.smoke-box48<elastic-o6-f64>``.
-- ``SANITIZERS``: instrument the C and C++ code of the build (SeisSol, its submodules, the generated kernels and the tests; not the device code) with the given sanitizers, as a list of ``address``, ``undefined``, ``leak``, ``thread`` and ``memory``, e.g. ``address;undefined``. ``thread`` needs Clang with the OpenMP runtime of LLVM, ``memory`` Clang and dependencies built with it as well. The tests fail on any report of a sanitizer; ``scripts/ci/sanitizers/environment.sh`` sets the runtime options the CI runs them with. Combine it with ``CMAKE_BUILD_TYPE=Debug`` and ``-O1 -g1`` as ``CMAKE_C_FLAGS_DEBUG`` and ``CMAKE_CXX_FLAGS_DEBUG``, which keeps the assertions and the line numbers of the reports (with full debug information, GCC compiles the generated kernels many times as long), and with ``GEMM_TOOLS_LIST=none``, since no sanitizer sees into the kernels of PSpaMM or LIBXSMM.
+- ``SANITIZERS``: instrument the C and C++ code of the build (SeisSol, its submodules, the generated kernels and the tests; not the device code) with the given sanitizers, as a list of ``address``, ``undefined``, ``leak``, ``thread`` and ``memory``, e.g. ``address;undefined``. ``thread`` needs Clang with the OpenMP runtime of LLVM, ``memory`` Clang and dependencies built with it as well. The tests fail on any report of a sanitizer, except for races in the memory of the OpenMP runtime itself, which the thread sanitizer reports by mistake now and then; ``scripts/ci/sanitizers/environment.sh`` sets the runtime options the CI runs them with. Combine it with ``CMAKE_BUILD_TYPE=Debug`` and ``-O1 -g1`` as ``CMAKE_C_FLAGS_DEBUG`` and ``CMAKE_CXX_FLAGS_DEBUG``, which keeps the assertions and the line numbers of the reports (with full debug information, GCC compiles the generated kernels many times as long), and with ``GEMM_TOOLS_LIST=none``, since no sanitizer sees into the kernels of PSpaMM or LIBXSMM.
 - ``LTO``: enable link-time optimization
 - ``GRAPH_PARTITIONING_LIBS``: compile for the given graph partitioning libraries. Allowed options are:
 
@@ -110,7 +116,7 @@ Generic parameters
     * ``ParHIP``: repository: https://github.com/KaHIP/KaHIP
     * ``none``: do not require a graph partitioning library. Recommended only for single-node/proxy builds.
 - ``BUILD_DOCS``: build the (sphinx) documentation as HTML
-- ``BUILD_DOXYGEN``: build the doxygen docs for the SeisSol code
+- ``BUILD_DOXYGEN``: write the pages about the code with Doxygen, to ``docs/doxygen/html`` in the build directory. Without a build, ``python3 scripts/ci/doxygen.py --html DIR`` does the same.
 
 CPU-specific parameters
 -----------------------
@@ -122,6 +128,8 @@ CPU-specific parameters
   a layout from the target-specific config folder (``codegen/config/cpu`` or
   ``codegen/config/gpu``). Passing a filename such as ``dense.xml`` or ``ms32.xml`` resolves it
   from that same target-specific folder automatically.
+- ``OVERRIDE_VECTORSIZE``: the size of the vectors in bytes, to which the generated code pads the columns of its matrices; ``0`` (the default) takes the one of the architecture. It also holds for the GPU in a build for one.
+- ``OVERRIDE_ALIGNMENT``: the alignment of the matrices in memory, in bytes; ``0`` (the default) takes the one of the architecture
 - ``GEMM_TOOLS_LIST``: the list for CPU GEMM generators that are used. Note that SeisSol benefits from code generation specifically for small matrices. Currently supports combinations of the following:
 
     * ``auto``: automatically selects the installed and usable GEMM generators out of ``LIBXSMM_JIT``, ``LIBXSMM`` and ``PSpaMM`` (in this order).
@@ -151,6 +159,8 @@ GPU-specific parameters
     * ``tensorforge``: TensorForge
     * ``tinytc``: Tiny Tensor Compiler (for Intel)
 - ``DEVICE_CODEGEN_SHARDS``: the number of files the generated GPU routines are spread over, so that they compile at the same time; ``0`` (the default) takes four per configuration. The routines are spread by size, so the files take about the same time.
+- ``DEVICE_SHARED``: (default on) build the libraries with the code for the GPU as shared libraries
+- ``DEVICE_COMBINE_LOCAL_FLUX``: (default on) compute the flux of a cell on its own side of all four faces in one kernel, instead of in one kernel for each face. That is usually faster, unless more than half of the faces of the mesh are on the fault.
 - ``DEVICE_KERNEL_INFOPRINT``: print register/resource usage info for each compiled kernel while compiling SeisSol.
 - ``DEVICE_KERNEL_SAVETEMPS``: store the temporary output (e.g. PTX, AMDGCN ISA) of the GPU compilers. Useful e.g. for kernel debugging.
 - ``SYCL_USE_NVHPC``: if AdaptiveCpp is compiled with NVHPC support, and we use NVHPC

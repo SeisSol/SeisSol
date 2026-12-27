@@ -43,6 +43,8 @@ std::uint64_t mortonKey(const std::array<double, 3>& point,
                         const std::array<double, 3>& lo,
                         const std::array<double, 3>& hi);
 
+/// The MeshLayout of a mesh, from the colors of its elements (`color`) and of the cells of its
+/// linear ghost layer (`ghostColor`).
 std::vector<ClusterMap> layoutCells(const std::vector<std::size_t>& color,
                                     const std::vector<std::size_t>& ghostColor,
                                     const LTSColorMap& colormap,
