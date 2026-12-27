@@ -577,8 +577,9 @@ void setupWaveFieldOutput(
   celllist.reserve(meshReader->getElements().size());
   // the cells that SeisSol has put in front of the absorbing boundary are not of the model
   const auto leftOut = [&](std::size_t cell) {
-    return meshReader->getElements()[cell].extruded.hasValue() &&
-           !seissolParams.output.absorbingLayer;
+    const auto layer =
+        meshReader->layerOf(meshReader->getElements()[cell], seissolParams.mesh.absorbingLayers);
+    return layer.has_value() && !layer->output;
   };
   if (parameters.bounds.enabled || !parameters.groups.empty()) {
     const auto& vertexArray = meshReader->getVertices();

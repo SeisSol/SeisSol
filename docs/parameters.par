@@ -149,7 +149,7 @@ pumlboundaryformat = 'auto'      ! the boundary data type for PUML files ('auto'
 pumltopologyformat = 'auto'      ! the topology type for PUML files ('auto', 'geometric', 'identify-face', 'identify-vertex')
 meshgenerator = 'PUML'          ! Name of meshgenerator ('PUML', or 'cubegenerator' for a box of cubes without a mesh file, see the &CubeGenerator section)
 PartitioningLib = 'Default' ! name of the partitioning library (see src/Core/Geometry/PartitioningLib.cpp for a list of possible options, you may need to enable additional libraries during the build process)
-facemapfile = '' ! filename name of the face tag file
+facemapfile = '' ! a YAML file that says what the boundary tags of the mesh stand for (see docs/puml-mesh-format.rst); without one, the default holds
 Displacement = 0 0 0        ! moves the mesh: added to the position of every vertex
 ScalingMatrixX = 1 0 0      ! the matrix that these positions are multiplied with then, row by row
 ScalingMatrixY = 0 1 0
@@ -158,7 +158,7 @@ showEdgeCutStatistics = 0   ! 1: log how many faces the ranks share with others 
 /
 
 ! (optional) A layer of cells that SeisSol puts in front of the absorbing boundary of the mesh, and in which the waves
-! decay (see docs/sponge.rst)
+! decay (see docs/sponge.rst). The facemapfile can give the faces with some tags another thickness, strength and output.
 &AbsorbingLayer
 Thickness = 0.0 ! how thick it is, in the units of the mesh; no layer for 0
 Cells = 0       ! how many cells are on top of each other in it; 0 for as many as fit to the size of the absorbing faces

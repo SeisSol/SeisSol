@@ -12,14 +12,17 @@
 #include "WavePropagation/Output/SurfaceStorage.h"
 #include "WavePropagation/Solver/BoundaryStorage.h"
 
+#include <cstddef>
+#include <functional>
+
 namespace seissol::initializer::internal {
 
 void initBoundaryStorage(Boundary::Storage& boundaryStorage, LTS::Storage& storage);
-/// `withLayer` as for FreeSurfaceIntegrator::initialize()
+/// `isWritten` as for FreeSurfaceIntegrator::initialize()
 void initSurfaceStorage(SurfaceLTS::Storage& surfaceStorage,
                         LTS::Storage& storage,
                         solver::FreeSurfaceIntegrator& freeSurfaceIntegrator,
-                        bool withLayer);
+                        const std::function<bool(std::size_t)>& isWritten);
 
 } // namespace seissol::initializer::internal
 #endif // SEISSOL_SRC_SIMULATION_INITPROCEDURE_INTERNAL_BOUNDARY_H_

@@ -321,10 +321,15 @@ void initializeMemoryLayout(seissol::SeisSol& seissolInstance) {
   auto& mm = seissolInstance.memoryManager();
 
   internal::initBoundaryStorage(mm.boundaryStorage(), mm.ltsStorage());
-  internal::initSurfaceStorage(mm.surfaceStorage(),
-                               mm.ltsStorage(),
-                               seissolInstance.freeSurfaceIntegrator(),
-                               seissolInstance.parameters().output.absorbingLayer);
+  // the cells that SeisSol has put in front of the absorbing boundary are not of the model
+  const auto& meshReader = seissolInstance.meshReader();
+  const auto isWritten = [&](std::size_t cell) {
+    const auto layer = meshReader.layerOf(meshReader.getElements()[cell],
+                                          seissolInstance.parameters().mesh.absorbingLayers);
+    return !layer.has_value() || layer->output;
+  };
+  internal::initSurfaceStorage(
+      mm.surfaceStorage(), mm.ltsStorage(), seissolInstance.freeSurfaceIntegrator(), isWritten);
 }
 
 } // namespace

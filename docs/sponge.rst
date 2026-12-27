@@ -193,6 +193,33 @@ well, its rate comes on top.
      - 0
      - Whether the volume and the surface output have the cells of the layer.
 
+Not every absorbing face needs the same layer. The file of the face map (``facemapfile`` in
+``&MeshNml``, see :ref:`face-map`) can give the faces with some tags a layer of their own:
+
+.. code-block:: yaml
+
+  regular: 0
+  freeSurface: 1
+  dynamicRupture: 3
+  outflow:
+    - 5
+    - tags: 105, 110-112
+      layer: {thickness: 6000, strength: 2, output: true}
+    - tags: 120
+      layer: none
+
+``thickness``, ``strength`` and ``output`` mean the same as in the table; what a ``layer`` leaves
+out is as ``&AbsorbingLayer`` says. Here, the faces with the tag 5 get the layer of
+``&AbsorbingLayer``, if there is one, those with the tag 120 none, and the others one of 6000 m.
+``Cells`` and ``Growth`` hold for all layers, as their cells have to fit together. For
+``Cells = 0``, it is the first step of an average absorbing face that is about as high as the face
+is wide.
+
+Where the faces of two tags meet at an edge of the mesh, each side moves out by its own thickness,
+so that a box stays a box. Where they lie on one plane, one thickness passes into the other within
+the faces next to the line between them. A face without a layer goes on along the layer next to it
+with its tag, as the free surface does.
+
 Each step has three cells for every absorbing face. SeisSol logs their number, and how small they
 are against the cells below them, which tells whether they need smaller time steps. The check of a
 run (``--check``) counts them as well, but its other numbers are those of the mesh file.

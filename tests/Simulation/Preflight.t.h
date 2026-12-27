@@ -254,6 +254,25 @@ TEST_CASE("The check of a run finds the receivers that lie in no cell" *
     // six cells on each of the 24 faces
     CHECK(report.find("\"cells\": 144") != std::string::npos);
   }
+  SUBCASE("With a layer that the face map gives") {
+    {
+      std::ofstream file(directory + "/facemap.yaml");
+      file << "regular: 0\noutflow: {tags: 5, layer: {thickness: 1}}\n";
+    }
+    const int code =
+        initializer::preflight(directory + "/parameters.par",
+                               {"meshnml.facemapfile=facemap.yaml", "absorbinglayer.cells=2"},
+                               std::nullopt,
+                               {.reportPath = reportPath});
+    CHECK(code == 0);
+    std::stringstream content;
+    {
+      const std::ifstream stream(reportPath);
+      content << stream.rdbuf();
+    }
+    CHECK(content.str().find("\"cells\": 144") != std::string::npos);
+    CHECK(content.str().find("\"thickness\": 1") != std::string::npos);
+  }
   SUBCASE("With a face map that does not know a tag of the mesh") {
     {
       std::ofstream file(directory + "/facemap.yaml");

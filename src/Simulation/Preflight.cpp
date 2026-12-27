@@ -867,21 +867,31 @@ void checkScannedMesh(const parameters::SeisSolParameters& parameters,
     logInfo() << text.str().c_str();
   }
 
-  if (const auto& extrusion = parameters.mesh.extrusion; extrusion.enabled()) {
-    const auto absorbing = scan.faceTypes.find(FaceType::Outflow);
-    if (absorbing == scan.faceTypes.end()) {
+  if (const auto& layers = parameters.mesh.absorbingLayers; layers.enabled()) {
+    geometry::LayerFaces all;
+    for (const auto& [_, faces] : scan.layerFaces) {
+      all += faces;
+    }
+    if (all.count == 0) {
       report.problem("The run is to put a layer of cells in front of the absorbing boundary "
-                     "(absorbinglayer.thickness), but the mesh has no absorbing faces.");
+                     "(absorbinglayer.thickness, or meshnml.facemapfile), but the mesh has no "
+                     "absorbing faces whose tag has a layer.");
     } else {
       // (see geometry::extrude)
-      const auto steps = geometry::extrusionSteps(extrusion, scan.absorbingEdge).size();
-      const auto cells = 3 * steps * absorbing->second;
+      const auto steps = geometry::extrusionSteps(layers, all.aspect()).size();
+      const auto cells = 3 * steps * all.count;
       auto& layer = scanned["layer"];
-      layer["faces"] = absorbing->second;
+      layer["faces"] = all.count;
       layer["steps"] = steps;
       layer["cells"] = cells;
+      auto& ofTags = layer["tags"] = json::Value::object();
+      for (const auto& [tag, faces] : scan.layerFaces) {
+        auto& ofTag = ofTags[std::to_string(tag)];
+        ofTag["faces"] = faces.count;
+        ofTag["thickness"] = layers.at(tag).thickness;
+      }
       logInfo() << "The layer in front of the absorbing boundary adds" << cells << "cells," << steps
-                << "on top of each other on" << absorbing->second
+                << "on top of each other on" << all.count
                 << "faces. The other numbers of this check are those of the file.";
     }
   }
@@ -1053,9 +1063,8 @@ void checkMeshContent(const parameters::SeisSolParameters& parameters,
   settings.file = parameters.mesh.meshFileName;
   settings.boundaryFormat = parameters.mesh.pumlBoundaryFormat;
   settings.transform = parameters.mesh.transform;
-  settings.faceMap = parameters.mesh.faceMapFile.has_value()
-                         ? readFaceMap(parameters.mesh.faceMapFile.value())
-                         : defaultFaceMap();
+  settings.faceMap = parameters.mesh.faceMap;
+  settings.absorbingLayers = parameters.mesh.absorbingLayers;
   settings.dynamicRupture = rupture.isDynamicRuptureEnabled;
   settings.referencePoint = rupture.referencePoint;
   settings.refPointMethod = rupture.refPointMethod;
@@ -1076,7 +1085,7 @@ void checkMeshContent(const parameters::SeisSolParameters& parameters,
   logInfo() << "Read the whole mesh in" << scan.seconds << "seconds.";
 
   checkScannedMesh(parameters, scan, mesh, report);
-  const bool withLayer = parameters.mesh.extrusion.enabled();
+  const bool withLayer = parameters.mesh.absorbingLayers.enabled();
   auto& points = report["points"] = json::Value::object();
   for (const auto& receiverFile : receiverFiles) {
     meshscan::CellPoints ofFile;

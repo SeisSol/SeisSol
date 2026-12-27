@@ -23,6 +23,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <utils/logger.h>
 #include <vector>
 
@@ -34,13 +35,13 @@ FreeSurfaceIntegrator::~FreeSurfaceIntegrator() = default;
 
 void FreeSurfaceIntegrator::initialize(LTS::Storage& ltsStorage,
                                        SurfaceLTS::Storage& surfaceStorage,
-                                       bool withLayer) {
+                                       const std::function<bool(std::size_t)>& isWritten) {
   this->surfaceStorage = &surfaceStorage;
 
   enabled_ = true;
 
   logInfo() << "Initializing free surface integrator.";
-  initializeSurfaceStorage(ltsStorage, withLayer);
+  initializeSurfaceStorage(ltsStorage, isWritten);
   logInfo() << "Initializing free surface integrator. Done.";
 }
 
@@ -59,7 +60,8 @@ FreeSurfaceIntegrator::LocationFlag FreeSurfaceIntegrator::getLocationFlag(
   }
 }
 
-void FreeSurfaceIntegrator::initializeSurfaceStorage(LTS::Storage& ltsStorage, bool withLayer) {
+void FreeSurfaceIntegrator::initializeSurfaceStorage(
+    LTS::Storage& ltsStorage, const std::function<bool(std::size_t)>& isWritten) {
   // the faces that keep a displacement
   initializer::layoutFaces(
       ltsStorage, *surfaceStorage, [](const LTS::Layer& layer, std::size_t cell, std::size_t side) {
@@ -105,7 +107,7 @@ void FreeSurfaceIntegrator::initializeSurfaceStorage(LTS::Storage& ltsStorage, b
             getLocationFlag(cellMaterialData[cell], cellInformation[cell].faceTypes[side], side));
 
         if (secondaryInformation[cell].duplicate == 0 && secondaryInformation[cell].copyId == 0 &&
-            (withLayer || !secondaryInformation[cell].extruded)) {
+            isWritten(secondaryInformation[cell].meshId)) {
           backmap.push_back(faceOffset + face);
         }
       }

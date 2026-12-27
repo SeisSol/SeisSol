@@ -135,9 +135,24 @@ The following convention for defining a face ID is used:
 
    s_vert[0,:] = [0,2,1];   s_vert[1,:] = [0,1,3];    s_vert[2,:] = [1,2,3]; s_vert[3,:] = [0,3,2];
 
-You may supply a separate face type configuration as a YAML file. The file consists of a sole YAML dictionary
+.. _face-map:
+
+The face map
+^^^^^^^^^^^^
+
+You may supply a separate face type configuration, the face map, as a YAML file, and name it in the
+parameter file:
+
+.. code-block:: Fortran
+
+   &MeshNml
+   facemapfile = 'facemap.yaml'
+   /
+
+The file consists of a sole YAML dictionary
 with the tags ``regular``, ``freeSurface``, ``freeSurfaceGravity``, ``dynamicRupture``, ``dirichlet``,
-``outflow``, or ``analytical``.
+``outflow``, or ``analytical``. It takes the place of the default completely: SeisSol stops at a face
+with a tag that the file does not have.
 
 Each entry has a list with the boundary condition IDs / face tags that are associated to it.
 You may also add a range of the format e.g. ``10-23`` or ``10-`` if you want all larger tags
@@ -163,6 +178,18 @@ As an example, the following would replicate the default SeisSol behavior.
       - 5
    analytical:
       - 7
+
+In place of a tag or a range, a list can have a dictionary with ``tags``, and with settings for the
+faces with these tags. For now, there is one such setting: ``layer``, for ``outflow``, which
+describes the layer of cells that SeisSol puts in front of these absorbing faces (see
+:ref:`absorbing-layer`).
+
+.. code-block:: yaml
+
+   outflow:
+      - 5
+      - tags: 105, 110-112
+        layer: {thickness: 6000}
 
 Topological Connectivity (e.g. for periodic or stitched domains)
 ----------------------------------------------------------------

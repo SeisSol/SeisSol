@@ -9,38 +9,42 @@
 
 #include "Core/Common/InputAux.h"
 #include "Core/Data/ParameterReader.h"
+#include "Core/Geometry/AbsorbingLayer.h"
+#include "Core/Geometry/FaceMap.h"
 #include "Core/Geometry/MeshParameters.h"
 
 #include <Eigen/Core>
 #include <cmath>
 #include <optional>
+#include <string>
 #include <utils/logger.h>
+#include <yaml-cpp/yaml.h>
 
 namespace seissol::initializer::parameters {
 
 namespace {
 
-/// The layer of cells in front of the absorbing boundary; what it does to the waves is up to the
-/// sponge (see readSpongeParameters()).
-ExtrusionParameters readExtrusionParameters(ParameterReader* baseReader) {
-  const ExtrusionParameters defaults{};
+/// The layers in front of the absorbing boundary, those that the face map `faceMap` gives, if there
+/// is one, included.
+AbsorbingLayerParameters readAbsorbingLayers(ParameterReader* baseReader,
+                                             const std::optional<YAML::Node>& faceMap) {
+  const AbsorbingLayerParameters defaults{};
   auto* reader = baseReader->readSubNode("absorbinglayer");
-  if (!reader->hasField("thickness") && !reader->fieldNames().empty()) {
+  AbsorbingLayerParameters layers{.general = readAbsorbingLayer(*reader, defaults.general),
+                                  .ofTags = {},
+                                  .cells = reader->readWithDefault("cells", defaults.cells),
+                                  .growth = reader->readWithDefault("growth", defaults.growth)};
+  if (faceMap.has_value()) {
+    layers.ofTags = parseAbsorbingLayers(faceMap.value(), layers.general);
+  }
+  if (!layers.enabled() && !reader->hasField("thickness") && !reader->fieldNames().empty()) {
     logWarning() << "The absorbing layer has parameters, but no thickness: there is none.";
   }
-  const ExtrusionParameters extrusion{.thickness =
-                                          reader->readWithDefault("thickness", defaults.thickness),
-                                      .cells = reader->readWithDefault("cells", defaults.cells),
-                                      .growth = reader->readWithDefault("growth", defaults.growth)};
-  if (!(extrusion.thickness >= 0) || !std::isfinite(extrusion.thickness)) {
-    logError() << "The thickness of the absorbing layer has to be at least zero, but is"
-               << extrusion.thickness << ".";
-  }
-  if (!(extrusion.growth >= 1) || !std::isfinite(extrusion.growth)) {
+  if (!(layers.growth >= 1) || !std::isfinite(layers.growth)) {
     logError() << "The cells of the absorbing layer cannot get smaller towards its outside: its"
-               << "growth has to be at least one, but is" << extrusion.growth << ".";
+               << "growth has to be at least one, but is" << layers.growth << ".";
   }
-  return extrusion;
+  return layers;
 }
 
 } // namespace
@@ -97,7 +101,9 @@ MeshParameters readMeshParameters(ParameterReader* baseReader) {
       reader->readWithDefault("showedgecutstatistics", defaults.showEdgeCutStatistics);
 
   const auto faceMapPre = reader->readPath("facemapfile");
-  const auto faceMap = faceMapPre == "" ? std::optional<std::string>{} : faceMapPre;
+  const auto faceMapFile = faceMapPre == "" ? std::optional<std::string>{} : faceMapPre;
+  const auto faceMap =
+      faceMapFile.has_value() ? std::optional(loadFaceMap(faceMapFile.value())) : std::nullopt;
 
   reader->warnDeprecated({"periodic", "periodic_direction"});
 
@@ -107,8 +113,10 @@ MeshParameters readMeshParameters(ParameterReader* baseReader) {
                         .meshFormat = meshFormat,
                         .meshFileName = meshFileName,
                         .partitioningLib = partitioningLib,
-                        .faceMapFile = faceMap,
+                        .faceMapFile = faceMapFile,
+                        .faceMap =
+                            faceMap.has_value() ? parseFaceMap(faceMap.value()) : defaults.faceMap,
                         .transform = {.displacement = displacement, .scaling = scaling},
-                        .extrusion = readExtrusionParameters(baseReader)};
+                        .absorbingLayers = readAbsorbingLayers(baseReader, faceMap)};
 }
 } // namespace seissol::initializer::parameters

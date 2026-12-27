@@ -6,8 +6,10 @@
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
 #include "Core/Common/BasicTypedefs.h"
+#include "Core/Geometry/AbsorbingLayer.h"
 #include "Core/Geometry/FaceMap.h"
 
+#include <cstdint>
 #include <cstdio>
 #include <fstream>
 #include <string>
@@ -127,7 +129,7 @@ TEST_CASE("Face map from a file" * doctest::test_suite("initializer")) {
     std::ofstream file(path);
     file << "regular: 0\nfreeSurface: 9\ndynamicRupture: 3, 65-\n";
   }
-  const auto map = readFaceMap(path);
+  const auto map = parseFaceMap(loadFaceMap(path));
   CHECK(std::remove(path.c_str()) == 0);
 
   CHECK(map.at(0) == FaceType::Regular);
@@ -135,6 +137,60 @@ TEST_CASE("Face map from a file" * doctest::test_suite("initializer")) {
   CHECK(map.at(3) == FaceType::DynamicRupture);
   CHECK(map.at(70) == FaceType::DynamicRupture);
   CHECK_FALSE(map.at(1).has_value());
+}
+
+TEST_CASE("Face map with layers in front of absorbing faces" * doctest::test_suite("initializer")) {
+  const auto node = YAML::Load(R"(
+        regular: 0
+        freeSurface: {tags: 1}
+        outflow:
+            - 5, 8-9
+            - tags: 105, 110-112
+              layer: {thickness: 6000, strength: 1.5, output: true}
+            - tags: [120, 130-]
+              layer: none
+            - tags: 125
+              layer: {output: 1}
+    )");
+  const auto map = parseFaceMap(node);
+  CHECK(map.at(1) == FaceType::FreeSurface);
+  for (const auto tag : {5, 8, 9, 105, 110, 111, 112, 120, 125, 130, 1000}) {
+    CAPTURE(tag);
+    CHECK(map.at(tag) == FaceType::Outflow);
+  }
+  CHECK_FALSE(map.at(109).has_value());
+  CHECK_FALSE(map.at(126).has_value());
+
+  const initializer::parameters::AbsorbingLayerParameters layers{
+      .general = {.thickness = 100, .strength = 3},
+      .ofTags = parseAbsorbingLayers(node, {.thickness = 100, .strength = 3}),
+      .cells = 0,
+      .growth = 1};
+  const auto checkLayer = [&](std::uint32_t tag, double thickness, double strength, bool output) {
+    CAPTURE(tag);
+    CHECK(layers.at(tag).thickness == thickness);
+    CHECK(layers.at(tag).strength == strength);
+    CHECK(layers.at(tag).output == output);
+  };
+  checkLayer(5, 100, 3, false);
+  checkLayer(105, 6000, 1.5, true);
+  checkLayer(111, 6000, 1.5, true);
+  checkLayer(120, 0, 3, false);
+  checkLayer(1000, 0, 3, false);
+  checkLayer(125, 100, 3, true);
+
+  // without a layer for all faces, there are only those of the face map
+  CHECK(layers.enabled());
+  CHECK(layers.damps());
+  initializer::parameters::AbsorbingLayerParameters some;
+  CHECK_FALSE(some.enabled());
+  some.ofTags.addEntry(3, {.thickness = 0});
+  CHECK_FALSE(some.enabled());
+  some.ofTags.addEntry(5, {.thickness = 1, .strength = 0});
+  CHECK(some.enabled());
+  CHECK_FALSE(some.damps());
+  some.ofTags.addEntry(7, {.thickness = 1});
+  CHECK(some.damps());
 }
 
 } // namespace seissol::unit_test

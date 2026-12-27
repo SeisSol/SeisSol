@@ -152,12 +152,13 @@ void SpongeFeature::initModel(const geometry::MeshReader& mesh,
   }
 
   // whether a cell belongs to the sponge: at some place in it, its waves decay
-  const auto inLayer = [&](std::size_t cell) {
-    return parameters_.dampsLayer() && elements[cell].extruded.hasValue();
+  const auto isInLayer = [&](std::size_t cell) {
+    const auto layer = mesh.layerOf(elements[cell], parameters_.layers);
+    return layer.has_value() && layer->damps();
   };
   std::vector<char> damped(elements.size());
   for (std::size_t cell = 0; cell < elements.size(); ++cell) {
-    damped[cell] = static_cast<char>(inLayer(cell) ||
+    damped[cell] = static_cast<char>(isInLayer(cell) ||
                                      std::any_of(rates.begin() + cell * Cell::NumVertices,
                                                  rates.begin() + (cell + 1) * Cell::NumVertices,
                                                  [](double rate) { return rate > 0; }));
@@ -173,11 +174,12 @@ void SpongeFeature::initModel(const geometry::MeshReader& mesh,
       std::array<double, Cell::NumVertices> cellRates{};
       std::copy_n(rates.begin() + meshId * Cell::NumVertices, Cell::NumVertices, cellRates.begin());
       // what the layer in front of the absorbing boundary adds, for the medium of the cell
-      if (inLayer(meshId)) {
+      if (const auto layerOfCell = mesh.layerOf(elements[meshId], parameters_.layers);
+          layerOfCell.has_value() && layerOfCell->damps()) {
         const auto& depths = mesh.getExtrudedCells()[elements[meshId].extruded.value()].depths;
-        const auto layerRate = parameters_.layerRate(material[cell].local->getPWaveSpeed());
+        const auto speed = material[cell].local->getPWaveSpeed();
         for (std::size_t i = 0; i < Cell::NumVertices; ++i) {
-          cellRates[i] += layerRate * depths[i] * depths[i];
+          cellRates[i] += layerOfCell->rate(speed, depths[i]);
         }
       }
       return cellRates;

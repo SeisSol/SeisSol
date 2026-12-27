@@ -52,7 +52,7 @@ constexpr const char* Extruded = "extruded";
 } // namespace pumldata
 
 /// the number of values of a cell in PumlCellArrays::extruded
-inline constexpr std::size_t ExtrudedCellValues = Cell::NumVertices * (Cell::Dim + 1);
+inline constexpr std::size_t ExtrudedCellValues = Cell::NumVertices * (Cell::Dim + 1) + 1;
 
 /**
  * The arrays PUMLReader reads with the cells of a mesh, by the handles PUML hands out for them: a
@@ -67,7 +67,8 @@ struct PumlCellArrays {
   PUML::DataHandle<std::size_t> cellIdsAsInFile;
   /// For a mesh with a layer in front of its absorbing boundary (see extrude()), and else not
   /// valid: for every vertex of a cell of the layer the place on the former boundary that it comes
-  /// from, and how deep in the layer it lies (see ExtrudedCell). The other cells have no values.
+  /// from, and how deep in the layer it lies; and then the tag of the face that the cell stands on
+  /// (see ExtrudedCell). The other cells have no values.
   PUML::RaggedHandle<double> extruded;
 
   /// The handles of the same arrays in `clone`, a clone of the mesh these are of.
@@ -240,8 +241,8 @@ class PUMLReader : public seissol::geometry::MeshReader {
    * clusters and weighs the cells from what it has read (see topologyMesh() etc.), and partitions
    * them with partition(); only then is the reader a mesh reader. The positions of the file go
    * through `transform` at once, so that all of that sees them where the run has them; and the mesh
-   * gets the layer of cells of `extrusion` in front of its absorbing boundary, if there is to be
-   * one. The face map has to live until partition(). Collective.
+   * gets the layers of cells in front of its absorbing boundary that `layers` describes, if there
+   * is to be one. The face map has to live until partition(). Collective.
    */
   PUMLReader(const std::string& meshFile,
              const seissol::FaceMap& faceMap,
@@ -250,7 +251,7 @@ class PUMLReader : public seissol::geometry::MeshReader {
              seissol::initializer::parameters::TopologyFormat topologyFormat =
                  seissol::initializer::parameters::TopologyFormat::Geometric,
              const seissol::initializer::parameters::MeshTransform& transform = {},
-             const seissol::initializer::parameters::ExtrusionParameters& extrusion = {});
+             const seissol::initializer::parameters::AbsorbingLayerParameters& layers = {});
 
   /**
    * Takes the mesh `meshGeometry`, which comes from no file: its cells and vertices are given as
@@ -259,14 +260,14 @@ class PUMLReader : public seissol::geometry::MeshReader {
    * geometry, e.g. a periodic one, names the cell array of `meshGeometry` with the vertices of the
    * topology of every cell in `topology` (as /topology of a mesh file does, see
    * TopologyFormat::IdentifyFace). Otherwise as the reader of a mesh file, `transform` and
-   * `extrusion` included. Collective.
+   * `layers` included. Collective.
    */
   PUMLReader(PumlMesh meshGeometry,
              const PumlCellArrays& cellArrays,
              const seissol::FaceMap& faceMap,
              const std::optional<PUML::DataHandle<PUML::GlobalId>>& topology = std::nullopt,
              const seissol::initializer::parameters::MeshTransform& transform = {},
-             const seissol::initializer::parameters::ExtrusionParameters& extrusion = {});
+             const seissol::initializer::parameters::AbsorbingLayerParameters& layers = {});
 
   /// the mesh of the topology as read (the geometry, if the file has no topology of its own), and
   /// the arrays of its cells; until partition()
@@ -330,9 +331,9 @@ class PUMLReader : public seissol::geometry::MeshReader {
   /// it has one of its own: from the cells that `topology` names there.
   void generateFromCells(const std::optional<PUML::DataHandle<PUML::GlobalId>>& topology);
 
-  /// What comes last for either constructor: the layer in front of the absorbing boundary, if there
-  /// is to be one, and the vertex orders of all cells.
-  void finishReading(const seissol::initializer::parameters::ExtrusionParameters& extrusion);
+  /// What comes last for either constructor: the layers in front of the absorbing boundary, if
+  /// there are to be any, and the vertex orders of all cells.
+  void finishReading(const seissol::initializer::parameters::AbsorbingLayerParameters& layers);
 
   /**
    * Create the partitioning
