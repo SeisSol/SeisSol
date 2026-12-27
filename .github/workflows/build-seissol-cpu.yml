@@ -12,7 +12,7 @@ on:
 env:
   # The release branch pins its containers by digest (they are the tags
   # davschneller-gpu-image of 2025-01-28, which master may update)
-  precomputed-hash: e8dcdf720726e77f5a73b760bd19b691c2a48e11
+  precomputed-hash: 319e3d7ba2b4142da226aeb1d4fb97391b429e6d
 
 jobs:
   seissol-build-test:
@@ -180,6 +180,8 @@ jobs:
             matrix.case.multisim != 1 && format('-s{0}', matrix.case.multisim) || ''
           )
         }}
+      # the largest error, relative to the reference, that the comparisons accept
+      EPSILON: ${{ matrix.precision == 'single' && '0.05' || '1e-4' }}
     strategy:
       fail-fast: false
       matrix:
@@ -442,7 +444,6 @@ jobs:
         if: ${{ !cancelled() && steps.run.outcome == 'success' && matrix.case.fault }}
         run: |
           FAULT_FILE=tpv-fault.xdmf
-          EPSILON=0.05
 
           cd precomputed/${{matrix.case.name}}
           python3 $GITHUB_WORKSPACE/scripts/postprocessing/validation/compare-mesh.py ./output/${FAULT_FILE} ./precomputed/${{matrix.precision}}/${FAULT_FILE} --epsilon ${EPSILON}
@@ -450,24 +451,19 @@ jobs:
         if: ${{ !cancelled() && steps.run.outcome == 'success' && matrix.case.volume }}
         run: |
           VOLUME_FILE=tpv-volume.xdmf
-          # the references carry the former name of the file
-          VOLUME_REFERENCE=tpv.xdmf
-          EPSILON=0.05
 
           cd precomputed/${{matrix.case.name}}
-          python3 $GITHUB_WORKSPACE/scripts/postprocessing/validation/compare-mesh.py ./output/${VOLUME_FILE} ./precomputed/${{matrix.precision}}/${VOLUME_REFERENCE} --epsilon ${EPSILON}
+          python3 $GITHUB_WORKSPACE/scripts/postprocessing/validation/compare-mesh.py ./output/${VOLUME_FILE} ./precomputed/${{matrix.precision}}/${VOLUME_FILE} --epsilon ${EPSILON}
       - name: check-surface
         if: ${{ !cancelled() && steps.run.outcome == 'success' && matrix.case.surface }}
         run: |
           SURFACE_FILE=tpv-surface.xdmf
-          EPSILON=0.05
 
           cd precomputed/${{matrix.case.name}}
           python3 $GITHUB_WORKSPACE/scripts/postprocessing/validation/compare-mesh.py ./output/${SURFACE_FILE} ./precomputed/${{matrix.precision}}/${SURFACE_FILE} --epsilon ${EPSILON}
       - name: check-receivers
         if: ${{ !cancelled() && steps.run.outcome == 'success' && matrix.case.receivers }}
         run: |
-          EPSILON=0.05
 
           cd precomputed/${{matrix.case.name}}
           python3 $GITHUB_WORKSPACE/scripts/postprocessing/validation/compare-receivers.py ./output ./precomputed/${{matrix.precision}} --epsilon ${EPSILON}
@@ -475,7 +471,6 @@ jobs:
         if: ${{ !cancelled() && steps.run.outcome == 'success' && matrix.case.energies }}
         run: |
           ENERGY_FILE=tpv-energy.csv
-          EPSILON=0.05
 
           cd precomputed/${{matrix.case.name}}
           python3 $GITHUB_WORKSPACE/scripts/postprocessing/validation/compare-energies.py ./output/${ENERGY_FILE} ./precomputed/${{matrix.precision}}/${ENERGY_FILE} --epsilon ${EPSILON}
