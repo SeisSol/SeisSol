@@ -240,6 +240,7 @@ seissol_add_mpi_test_module(core-mpi 4
     Core/Monitoring/TestMonitoringMPI.cpp
     Core/Parallel/TestParallelMPI.cpp
     Core/TimeStepping/TestTimeSteppingMPI.cpp
+    WavePropagation/Setup/TestSetupMPI.cpp
 )
 
 # SeisSol as an engine (see Engine/Engine.t.h): a simulation of the core and the wave propagation
