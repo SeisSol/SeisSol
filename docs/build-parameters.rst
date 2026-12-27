@@ -137,7 +137,7 @@ GPU-specific parameters
     * ``none``: compile for the CPU
     * ``cuda``: Nvidia CUDA
     * ``hip``: AMD HIP, using ROCm (or CUDA)
-    * ``acpp``: SYCL, more specifically AdaptiveCpp, formerly known as Open SYCL and hipSYCL. Provides support for Intel, AMD, and Nvidia GPUs. Repository: https://github.com/AdaptiveCpp/AdaptiveCpp
+    * ``acpp``: SYCL, more specifically AdaptiveCpp, formerly known as Open SYCL and hipSYCL. Needs TensorForge as the code generator, and does not work for AMD GPUs (use ``hip`` for them). Repository: https://github.com/AdaptiveCpp/AdaptiveCpp
     * ``oneapi``: SYCL, more specifically Intel Data Parallel C++ (DPC++). Provides support for Intel, AMD, and Nvidia GPUs. The open source variant is located under https://github.com/intel/llvm
 - ``DEVICE_ARCH``: the parameter to tune and compile the kernels for. See build-archs for an overview. With ``auto`` (the default),
   CMake takes the architecture of the first GPU of the system: from ``nvptx-arch`` or ``nvidia-smi`` for CUDA (see there for the

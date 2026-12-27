@@ -27,7 +27,7 @@ As device backend, we use HIP.
 Installing Modules (without Spack)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Here, we go for a build using amdclang and AdaptiveCpp. We begin by setting up an environment.
+Here, we go for a build using amdclang and HIP. We begin by setting up an environment.
 First, we create our installation root.
 Please execute the code below (updating project name and user name).
 We recommend using `/scratch` as the `/project` directory is typically limited in size and file count, and because the `/scratch` (to our experience) is never cleaned.
