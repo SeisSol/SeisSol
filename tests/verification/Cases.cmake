@@ -1022,6 +1022,34 @@ set(SEISSOL_TP
 set(SEISSOL_NO_NUCLEATION "DynamicRupture.s_0=1.0")
 
 seissol_add_rupture(NAME rupture-lsw FL 16 FAULT fault-lsw.yaml)
+# The output of a fault without a friction law shows the tractions of the waves
+# that cross it, as that of a fault does whose friction law holds them. (Only the
+# latter has a coefficient of friction, so both leave out the column.)
+foreach (law "lsw;16" "nofault;0")
+  list(GET law 0 name)
+  list(GET law 1 number)
+  seissol_add_minitest(
+      NAME locked-rupture-${name}
+      MESH fault48
+      PARAMETERS rupture.par
+      FILES fault-lsw.yaml faultreceiver.dat
+      STEPS 64
+      REQUIRE equations=elastic
+      SET "DynamicRupture.FL=${number}" "DynamicRupture.ModelFileName='fault-lsw.yaml'"
+          "IniCondition.cICType='Planarwave'" "IniCondition.kVec=0.06283185307179587 0.0 0.0"
+          "Pickpoint.OutputMask=1 1 1 0 1 1 0 0 0 0 0 0" ${SEISSOL_NO_NUCLEATION}
+      ACTIVITY "T_s|T_d:1e-12"
+      NO_SNAPSHOT
+      LABELS "dr")
+endforeach()
+seissol_add_comparison(
+    NAME identity-locked-rupture-nofault
+    REFERENCE locked-rupture-lsw
+    CANDIDATE locked-rupture-nofault
+    TOLERANCE ${SEISSOL_WELDED_ROUNDING}
+    SINGLE_TOLERANCE ${SEISSOL_WELDED_ROUNDING_SINGLE}
+    SCALE column
+    LABELS "identity;dr")
 # the forced rupture time is a separate branch, taken only if the file
 # provides it; without nucleation it is the only thing breaking the fault
 seissol_add_rupture(NAME rupture-lsw-forced FL 16 FAULT fault-lsw-forced.yaml
