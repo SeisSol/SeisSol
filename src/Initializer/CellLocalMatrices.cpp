@@ -312,9 +312,12 @@ void initializeCellLocalMatrices(const seissol::geometry::MeshReader& meshReader
               isSpecialBC(side) ? modelParameters.fluxNearFault : modelParameters.flux;
 
           // exclude boundary conditions
+          // (Dirichlet: the state beyond the face is prescribed, so the flux has to take the
+          // incoming waves from it, rather than blend it with the state inside)
           static const std::vector<FaceType> GodunovBoundaryConditions = {
               FaceType::FreeSurface,
               FaceType::FreeSurfaceGravity,
+              FaceType::Dirichlet,
               FaceType::Analytical,
               FaceType::Outflow};
 
