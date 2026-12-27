@@ -160,6 +160,25 @@ seissol_add_minitest(
     EXPECT_SUMMARY "simulation.cellUpdates=2400"
     NO_SNAPSHOT
     LABELS "smoke;itm")
+# on several ranks, the materials beyond the borders between them change as well
+seissol_add_minitest(
+    NAME itm-box48-mpi4
+    MESH box48
+    PARAMETERS wave.par
+    STEPS 20
+    RANKS 4
+    REQUIRE equations=elastic
+    SET ${SEISSOL_ITM}
+    ACTIVITY "v1:1e-12"
+    NO_SNAPSHOT
+    LABELS "smoke;itm;mpi")
+seissol_add_comparison(
+    NAME bitwise-itm-box48-mpi4
+    REFERENCE itm-box48
+    CANDIDATE itm-box48-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;itm;mpi")
+
 # without a fault file, the rupture is off, and the faces of the fault are
 # faces as any other
 seissol_add_minitest(

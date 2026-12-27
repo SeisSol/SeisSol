@@ -173,7 +173,8 @@ void InstantaneousTimeMirrorManager::updateVelocities() {
     }
   };
 
-  for (auto& layer : ltsStorage_->leaves(Ghost)) {
+  // also those of the ghost cells: the flux at a face takes the materials on both of its sides
+  for (auto& layer : ltsStorage_->leaves()) {
     dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
       auto* materials = layer.var<LTS::MaterialData>(cfg);
 
