@@ -10,6 +10,7 @@
 #include "Core/Common/Environment.h"
 #include "Core/Common/Filesystem.h"
 #include "Core/IO/Instance/Point/Csv.h"
+#include "Core/IO/WrittenFiles.h"
 #include "Core/Monitoring/Counters.h"
 #include "Core/Monitoring/RunSummary.h"
 #include "Core/Numerical/Statistics.h"
@@ -136,6 +137,51 @@ TEST_CASE("Run summary files" * doctest::test_suite("monitoring")) {
 
   std::filesystem::remove(summaryPath);
   std::filesystem::remove(epochPath);
+}
+
+TEST_CASE("Run summary list of files" * doctest::test_suite("monitoring")) {
+  const std::string prefix = "runsummary-list-test";
+  const std::string runId = "123e4567-e89b-42d3-a456-426614174000";
+  const auto summaryPath = prefix + "-summary.json";
+  const auto epochPath = prefix + "-epochs.csv";
+  const auto rankPath = prefix + "-ranks.csv";
+  std::filesystem::remove(epochPath);
+
+  seissol::io::WrittenFiles files;
+  monitoring::RunSummary summary;
+  summary.setFiles(files);
+  summary["invocation"]["parameterFile"] = "parameters.par";
+  summary.start(prefix, runId, SystemInfo{});
+  // an output lists its files as it begins them
+  files.add(prefix + "-energy.csv", "energy");
+  monitoring::EpochRecord epoch;
+  epoch.timeTo = 0.5;
+  summary.addEpoch(epoch, 0.5);
+  summary.writeRanks();
+  summary["memory"]["atEnd"] = 1.0;
+  summary.finish();
+
+  const auto entry = [&](const std::string& path, const std::string& output) {
+    const auto format = path.substr(path.rfind('.') + 1);
+    return R"({"path":")" + path + R"(","output":")" + output + R"(","format":")" + format + "\"}";
+  };
+  // (the epochs are collected for some seconds before they are written)
+  const auto expected = "[" + entry(summaryPath, "summary") + "," +
+                        entry(prefix + "-energy.csv", "energy") + "," + entry(rankPath, "ranks") +
+                        "," + entry(epochPath, "epochs") + "]";
+  CHECK(files.describe("").dump(-1) == expected);
+
+  // the list is the last member of the file, and does not stay in what the code fills in
+  auto text = readFile(summaryPath);
+  std::erase_if(text, [](char c) { return c == ' ' || c == '\n'; });
+  const auto ending = R"(,"files":)" + expected + "}";
+  CHECK(text.ends_with(ending));
+  CHECK(text.find(R"("files":)") == text.size() - ending.size() + 1);
+  CHECK(summary.content().find("files") == nullptr);
+
+  std::filesystem::remove(summaryPath);
+  std::filesystem::remove(epochPath);
+  std::filesystem::remove(rankPath);
 }
 
 TEST_CASE("Run summary stages" * doctest::test_suite("monitoring")) {

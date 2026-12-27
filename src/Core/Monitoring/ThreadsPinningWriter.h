@@ -16,6 +16,10 @@
 #include <utils/env.h>
 #include <vector>
 
+namespace seissol::io {
+class WrittenFiles;
+} // namespace seissol::io
+
 namespace seissol::writer {
 /// Writes on which CPUs the worker threads and the communication thread of every rank may run, with
 /// their NUMA domains where the build knows them (USE_NUMA_AWARE_PINNING), to
@@ -27,7 +31,8 @@ class ThreadsPinningWriter {
   /// Collective; only warns on systems other than Linux.
   void write(const seissol::parallel::Pinning& pinning,
              utils::Env& env,
-             const SystemInfo& systemInfo);
+             const SystemInfo& systemInfo,
+             io::WrittenFiles& files);
 
   private:
   std::string outputDirectory_;

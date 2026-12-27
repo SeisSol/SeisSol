@@ -99,7 +99,7 @@ target_link_libraries(seissol-core-link PRIVATE
 add_executable(seissol-wavepropagation-link LayerLink.cpp)
 target_link_libraries(seissol-wavepropagation-link PRIVATE
     ${SEISSOL_CORE_TARGETS} seissol-wavepropagation seissol-kernel-lib seissol-common-properties)
-foreach(feature dynamicrupture initialconditions plasticity sourceterm timemirror)
+foreach(feature dynamicrupture initialconditions plasticity sourceterm sponge timemirror)
   add_executable(seissol-${feature}-link LayerLink.cpp)
   target_link_libraries(seissol-${feature}-link PRIVATE
       ${SEISSOL_CORE_TARGETS} seissol-wavepropagation seissol-${feature} seissol-kernel-lib
@@ -225,6 +225,7 @@ seissol_add_test_module(features
     Features/InitialConditions/TestInitialConditions.cpp
     Features/Plasticity/TestPlasticity.cpp
     Features/SourceTerm/TestSourceTerm.cpp
+    Features/Sponge/TestSponge.cpp
     Features/TimeMirror/TestTimeMirror.cpp
 )
 seissol_add_test_module(simulation

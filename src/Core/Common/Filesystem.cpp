@@ -23,6 +23,12 @@ auto directoryExists(const std::filesystem::directory_entry& entry) -> bool {
   return entry.exists();
 }
 
+std::filesystem::path backupPath(const std::filesystem::path& path, const std::string& timeStamp) {
+  auto backup = path;
+  backup.replace_filename(path.stem().string() + ".bak_" + timeStamp + path.extension().string());
+  return backup;
+}
+
 void generateBackupFileIfNecessary(const std::string& fileName,
                                    const std::string& fileExtension,
                                    const std::optional<std::string>& timeStamp) {
@@ -34,10 +40,7 @@ void generateBackupFileIfNecessary(const std::string& fileName,
   if (seissol::directoryExists(entry)) {
     const auto actualTimeStamp = timeStamp.value_or(
         [] { return utils::TimeUtils::timeAsString(BackupTimeStampFormat, time(nullptr)); }());
-    std::stringstream backupFileName;
-    backupFileName << fileName << ".bak_" << actualTimeStamp << '.' << fileExtension;
-    const auto copyPath = std::filesystem::path(backupFileName.str());
-    std::filesystem::rename(path, copyPath);
+    std::filesystem::rename(path, backupPath(path, actualTimeStamp));
   }
 }
 

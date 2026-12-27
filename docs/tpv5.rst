@@ -162,9 +162,8 @@ the variables are shown in :numref:`tablewavefield`.
    | 6       | w           | particular velocity in z-axis   |
    +---------+-------------+---------------------------------+
 
-In the fault dynamics output file (``prefix-fault.xdmf``,
-``prefix-fault_vertex.h5`` and ``prefix-fault_cell.h5``), the variables are
-shown in :numref:`tablefaultout`.
+In the fault dynamics output file (``prefix-fault.xdmf``, and the data next to
+it), the variables are shown in :numref:`tablefaultout`.
 
 .. _tablefaultout:
 .. table::

@@ -35,11 +35,13 @@ struct CellToVertexArray {
       std::function<std::unique_ptr<seissol::geometry::CellTransform>(size_t)>;
 
   /// `elementTransform` maps the reference cell onto a cell; left out, the cell is the
-  /// straight-sided one through its vertices
+  /// straight-sided one through its vertices. Without `modelCoordinates`, the model is asked where
+  /// the cells are.
   CellToVertexArray(size_t size,
                     CellToVertexFunction elementCoordinates,
                     CellToGroupFunction elementGroups,
-                    CellToTransformFunction elementTransform = {});
+                    CellToTransformFunction elementTransform = {},
+                    CellToVertexFunction modelCoordinates = {});
 
   size_t size;
   CellToVertexFunction elementCoordinates;
@@ -51,6 +53,16 @@ struct CellToVertexArray {
   /// The map of the cell `index`: elementTransform where there is one, and otherwise the
   /// straight-sided cell through its vertices.
   [[nodiscard]] std::unique_ptr<seissol::geometry::CellTransform> transformOf(size_t index) const;
+
+  /// The vertices as the model sees them, where they are not those of the cell: a cell that SeisSol
+  /// has put in front of the absorbing boundary takes the parameters of the medium from there (see
+  /// ExtrudedCell).
+  CellToVertexFunction modelCoordinates;
+
+  /// The map by which the model is asked inside the cell `index`: the one of the cell (see
+  /// transformOf()), moved along with its vertices to where modelCoordinates has them.
+  [[nodiscard]] std::unique_ptr<seissol::geometry::CellTransform>
+      modelTransformOf(size_t index) const;
 
   static CellToVertexArray fromMeshReader(const seissol::geometry::MeshReader& meshReader);
 #ifdef USE_HDF
@@ -70,13 +82,15 @@ struct CellToVertexArray {
       fromVectors(const std::vector<std::array<std::array<double, 3>, 4>>& vertices,
                   const std::vector<int>& groups);
   /// The same for cells that may be curved: where `order` is above one, a cell maps through its
-  /// `nodes` on the lattice of that order (see geometry::MeshReader::cellNodes). The array refers
-  /// to the vectors, which therefore have to outlive it.
+  /// `nodes` on the lattice of that order (see geometry::MeshReader::cellNodes). The model sees the
+  /// vertices of the cells at `modelVertices` (see geometry::MeshReader::modelVertices). The array
+  /// refers to the vectors, which therefore have to outlive it.
   static CellToVertexArray
       fromVectors(const std::vector<std::array<std::array<double, 3>, 4>>& vertices,
                   const std::vector<int>& groups,
                   std::size_t order,
-                  const std::vector<std::vector<CoordinateT>>& nodes);
+                  const std::vector<std::vector<CoordinateT>>& nodes,
+                  const std::vector<std::array<std::array<double, 3>, 4>>& modelVertices);
   static CellToVertexArray join(std::vector<CellToVertexArray> arrays);
   /// The cells of `array` at `indices`, in that order.
   static CellToVertexArray subset(const CellToVertexArray& array, std::vector<std::size_t> indices);
@@ -84,8 +98,9 @@ struct CellToVertexArray {
 
 /// Writes the coordinates of the points [first, first + count) to xyz[i * 3 + d], with the points
 /// `referencePoints` (in reference coordinates) in every cell of `cells`: point p is point
-/// p % referencePoints.size() of the cell p / referencePoints.size(), through the map of the cell
-/// (CellToVertexArray::transformOf), which is set up once per range and cell rather than per point.
+/// p % referencePoints.size() of the cell p / referencePoints.size(). They are the points at which
+/// the model is asked, in the cells as it sees them (CellToVertexArray::modelTransformOf). The map
+/// of a cell is set up once per range and cell rather than per point.
 void cellPointCoordinates(const CellToVertexArray& cells,
                           const std::vector<std::array<double, Cell::Dim>>& referencePoints,
                           std::size_t first,

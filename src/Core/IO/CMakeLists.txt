@@ -33,6 +33,7 @@ add_library(seissol-io OBJECT
     Writer/File/AppendWriter.cpp
     Writer/File/BinaryWriter.cpp
     Writer/File/Hdf5Writer.cpp
+    Writer/File/RunFiles.cpp
     Writer/Instructions/Binary.cpp
     Writer/Instructions/Data.cpp
     Writer/Instructions/FileAppend.cpp
@@ -42,6 +43,7 @@ add_library(seissol-io OBJECT
     Writer/Module/BufferRegistry.cpp
     Writer/Module/WriterModule.cpp
     Writer/Writer.cpp
+    WrittenFiles.cpp
 )
 
 target_link_libraries(seissol-io PUBLIC seissol-common-properties)

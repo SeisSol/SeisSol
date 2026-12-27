@@ -175,6 +175,9 @@ members of the summary are:
      - per rank, in bytes: the peak of the host memory (``hostPeak``) and, in GPU builds, the device memory occupied,
        the unified memory occupied and the device capacity (``device``); once after the initialization
        (``afterInit``) and once at the end (``atEnd``)
+   * - ``files``
+     - the files that the run has written so far, each with its ``path``, the ``output`` it belongs to and its
+       ``format``, see :ref:`run_files`
 
 The table of the ranks has a column ``rank``, its ``host`` and its rank on the node (``localRank``), and then, in the
 order the run gets them: ``initMeshRead``, ``initMesh``, ``cells``, ``copyCells``, ``ghostCells``, ``faultFaces``,

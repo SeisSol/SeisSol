@@ -114,6 +114,9 @@ struct MeshScan {
   std::map<std::uint32_t, std::size_t> unknownTags;
   //! the faces by their face type, as the run takes them, but the regular ones; counted as the tags
   std::map<FaceType, std::size_t> faceTypes;
+  //! how long the edges of the absorbing faces are on average; a layer of cells in front of them
+  //! has as many steps as go with it (see geometry::extrusionSteps)
+  double absorbingEdge{0};
   //! the cells by their group
   std::map<int, std::size_t> groups;
   //! the face types the cells of each group have, as masks of internal::faceTypeBit

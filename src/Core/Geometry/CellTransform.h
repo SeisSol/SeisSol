@@ -14,6 +14,7 @@
 #include <Eigen/LU>
 #include <array>
 #include <cstddef>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -130,6 +131,28 @@ class AffineTransform : public CellTransform {
   VectorEigenT offset_;
   double determinant_{};
   mutable std::optional<Eigen::PartialPivLU<MatrixEigenT>> factorization_;
+};
+
+/**
+ * A cell whose vertices are elsewhere than another transform has them: everything between them
+ * moves along, so that a curved cell stays as curved as it is.
+ */
+class MovedTransform : public CellTransform {
+  public:
+  /// `moves`: where the vertices of `cell` go, relative to where they are
+  MovedTransform(std::unique_ptr<CellTransform> cell,
+                 const std::array<VectorEigenT, Cell::NumVertices>& moves);
+
+  [[nodiscard]] auto refToSpace(const VectorEigenT& input) const -> VectorEigenT override;
+
+  [[nodiscard]] auto refToSpaceJacobian(const VectorEigenT& input) const -> MatrixEigenT override;
+
+  using CellTransform::refToSpace;
+
+  private:
+  std::unique_ptr<CellTransform> cell_;
+  /// from the place in the reference cell to how far it goes
+  AffineTransform moves_;
 };
 } // namespace seissol::geometry
 #endif // SEISSOL_SRC_CORE_GEOMETRY_CELLTRANSFORM_H_

@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# a sponge whose rate grows from the plane x = 0 on towards x = 50 to 1e6 per
+# second, at which a step of 6.1e-5 s would leave nothing of a wave
+!FunctionMap
+map:
+  damping: |
+    if (x > 0.0) {
+      return 400.0 * x * x;
+    }
+    return 0.0;

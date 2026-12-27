@@ -19,6 +19,8 @@
 #include "Features/Plasticity/Setup/ReadParameters.h"
 #include "Features/SourceTerm/Setup/ReadParameters.h"
 #include "Features/SourceTerm/SourceParameters.h"
+#include "Features/Sponge/Setup/ReadParameters.h"
+#include "Features/Sponge/SpongeParameters.h"
 #include "Features/TimeMirror/ITMParameters.h"
 #include "Features/TimeMirror/Setup/ReadParameters.h"
 #include "Simulation/Parameters/CubeGeneratorParameters.h"
@@ -56,6 +58,7 @@ SeisSolParameters readSeisSolParameters(ParameterReader* parameterReader) {
   const OutputParameters outputParameters = readOutputParameters(
       parameterReader, runConfigs.configs(), drParameters.isDynamicRuptureEnabled);
   const SourceParameters sourceParameters = readSourceParameters(parameterReader);
+  const SpongeParameters spongeParameters = readSpongeParameters(parameterReader);
   const TimeSteppingParameters timeSteppingParameters =
       readTimeSteppingParameters(parameterReader, runConfigs.configs());
 
@@ -101,6 +104,7 @@ SeisSolParameters readSeisSolParameters(ParameterReader* parameterReader) {
                            .plasticity = plasticityParameters,
                            .runConfigs = runConfigs,
                            .source = sourceParameters,
+                           .sponge = spongeParameters,
                            .timeMirror = timeMirrorParameters,
                            .timeStepping = timeSteppingParameters,
                            .wavePropagation = wavePropagationParameters};
