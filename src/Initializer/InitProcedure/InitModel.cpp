@@ -43,6 +43,7 @@
 #include "Monitoring/RunSummary.h"
 #include "Monitoring/Stopwatch.h"
 #include "Parallel/Helper.h"
+#include "Parallel/MPI.h"
 #include "Physics/InstantaneousTimeMirrorManager.h"
 #include "SeisSol.h"
 
@@ -50,6 +51,7 @@
 #include <cstddef>
 #include <map>
 #include <memory>
+#include <mpi.h>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -297,7 +299,9 @@ void initializeCellMaterial(seissol::SeisSol& seissolInstance) {
       hasCells =
           hasCells || (layer.getIdentifier().config == configIdOf<Cfg>() && layer.size() > 0);
     }
-    if (hasCells) {
+    // a rank without cells of the configuration asks for no point, but it opens the models as the
+    // others do: ASAGI opens a file on all ranks together where it shares the data among them
+    if (seissol::Mpi::mpi.allreduce(hasCells, MPI_LOR)) {
       std::vector<std::size_t> cells;
       for (std::size_t cell = 0; cell < ctv.size; ++cell) {
         if (singleConfig || model.configOfGroup(ctv.elementGroups(cell)) == configIdOf<Cfg>()) {
