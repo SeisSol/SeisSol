@@ -234,7 +234,7 @@ WaveFieldOutputParameters readWaveFieldParameters(ParameterReader* baseReader) {
   const std::array<bool, 9> integrationMask =
       convertStringToArray<bool, 9>(integrationMaskString, false);
 
-  const auto groupsRaw = reader->readWithDefault("outputgroups", std::vector<int>());
+  const auto groupsRaw = reader->readList<int>("outputgroups");
   const auto groups = std::unordered_set<int>(groupsRaw.begin(), groupsRaw.end());
 
   const auto vtkorder = reader->readWithDefault("wavefieldvtkorder", -1);

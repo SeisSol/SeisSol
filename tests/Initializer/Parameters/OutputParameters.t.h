@@ -46,4 +46,22 @@ TEST_CASE("Output parameters do not bound the wave field output by six zeros, th
   CHECK(bounds.contains(0, 0, 1e3));
 }
 
+TEST_CASE("Output parameters list the groups that the wave field output writes") {
+  // one text, as the converter of the parameter file makes of OutputGroups = 1 2
+  const YAML::Node node = YAML::Load(R"(
+    output:
+      outputfile: 'out'
+      receiveroutput: 0
+      ioutputmask: '1'
+      outputgroups: 1 2
+  )");
+  initializer::parameters::ParameterReader reader(node, "", false);
+  const auto groups =
+      initializer::parameters::readOutputParameters(&reader).waveFieldParameters.groups;
+
+  CHECK(groups.size() == 2);
+  CHECK(groups.count(1) == 1);
+  CHECK(groups.count(2) == 1);
+}
+
 } // namespace seissol::unit_test
