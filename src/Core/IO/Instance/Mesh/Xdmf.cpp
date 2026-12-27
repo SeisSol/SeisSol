@@ -26,8 +26,10 @@
 #include <memory>
 #include <mpi.h>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <utils/logger.h>
 #include <vector>
@@ -209,6 +211,49 @@ struct XdmfMeta {
   std::vector<XdmfDataset> entriesConst;
 };
 
+/// `name` with everything but letters, digits, "-" and "_" replaced by "_": in the name of a file
+/// or an HDF5 dataset, or in the path to it in an Xdmf file, the rest may have a meaning of its
+/// own. An HDF5 dataset cannot do without a name, so an empty one becomes "_", too.
+std::string portableName(std::string name) {
+  if (name.empty()) {
+    return "_";
+  }
+  std::ranges::replace_if(
+      name,
+      [](char c) {
+        const bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+        const bool digit = c >= '0' && c <= '9';
+        return !letter && !digit && c != '-' && c != '_';
+      },
+      '_');
+  return name;
+}
+
+/// What tells the dataset with the portable name `name` from the others. Upper and lower case do
+/// not: the file systems of macOS and Windows take them for the same. Neither does "_Type" at the
+/// end: in an HDF5 file, this is the name of the datatype that belongs to the dataset without it.
+std::string datasetKey(std::string name) {
+  std::ranges::transform(name, name.begin(), [](char c) {
+    return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+  });
+  constexpr std::string_view TypeSuffix = "_type";
+  while (name.ends_with(TypeSuffix)) {
+    name.resize(name.size() - TypeSuffix.size());
+  }
+  return name;
+}
+
+/// `name`, with the first of the suffixes ".2", ".3", and so on that sets `key(result)` apart from
+/// everything in `taken`, if it needs one. The key is added to `taken`.
+template <typename F>
+std::string distinctName(const std::string& name, std::set<std::string>& taken, const F& key) {
+  auto result = name;
+  for (std::size_t i = 2; !taken.insert(std::invoke(key, result)).second; ++i) {
+    result = name + "." + std::to_string(i);
+  }
+  return result;
+}
+
 } // namespace
 
 XdmfWriter::XdmfWriter(const std::string& name,
@@ -283,8 +328,22 @@ void XdmfWriter::addData(const std::string& name,
                          const std::shared_ptr<writer::DataSource>& data) {
   auto& instrarray = isConst ? instructionsConst_ : instructions_;
 
-  const auto datasetId = datasetCount_;
-  ++datasetCount_;
+  const bool isMesh = type == "Topology" || type == "Geometry";
+  auto shownName = name;
+  auto wantedName = name;
+  if (isMesh) {
+    wantedName = type == "Topology" ? "connect" : "geometry";
+  } else {
+    // a reader finds only one of several attributes with the same name
+    shownName = distinctName(name, attributeNames_, std::identity());
+    if (shownName != name) {
+      logWarning() << "The output" << name_ << "has several fields with the name" << name
+                   << ". One of them is written as" << shownName << "instead.";
+    }
+  }
+  const auto datasetName = distinctName(portableName(wantedName), datasetKeys_, datasetKey);
+  // for the list of the files of the run: a field goes by the name that the Xdmf file gives it
+  const auto contentName = isMesh ? wantedName : shownName;
 
   const auto binary{this->binary_};
   const auto compress{this->compress_};
@@ -295,7 +354,7 @@ void XdmfWriter::addData(const std::string& name,
 
   instrarray.emplace_back([=](const std::string& preFilename, std::size_t step) {
     WriteResult result{};
-    result.name = name;
+    result.name = shownName;
     result.type = type;
     result.datatype = data->datatype();
     result.format = binary ? "Binary" : "HDF";
@@ -318,15 +377,15 @@ void XdmfWriter::addData(const std::string& name,
     }
 
     if (binary) {
-      const auto trueFilepath = preFilename + "-dataset" + std::to_string(datasetId);
-      const auto trueFilename = filename + "-dataset" + std::to_string(datasetId);
+      const auto suffix = "-" + datasetName + ".bin";
       result.format = "Binary";
-      result.location = trueFilename;
+      result.location = filename + suffix;
       // a step holds the same cells as any other, so every rank writes as much in every step
-      result.instruction = std::make_shared<writer::instructions::BinaryWrite>(
-          trueFilepath, data, alignment, step > 0, std::nullopt, true);
+      const auto write = std::make_shared<writer::instructions::BinaryWrite>(
+          preFilename + suffix, data, alignment, step > 0, std::nullopt, true);
+      write->dataset = contentName;
+      result.instruction = write;
     } else {
-      const std::string datasetName = "dataset" + std::to_string(datasetId);
       result.format = "HDF";
       result.location = filename + ".h5:/" + datasetName;
       result.instruction = std::make_shared<writer::instructions::Hdf5DataWrite>(

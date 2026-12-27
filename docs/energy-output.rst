@@ -553,6 +553,10 @@ one line per group -- ``Acoustic mechanical energy`` for
 the share each contribution has in that sum. So a name that stands for a sum never
 also stands for one of its parts.
 
+If the run has a :doc:`sponge`, the energies, the dissipation rates and the momentum of its
+cells are columns of their own, with ``sponge_`` in front of the names above, and those
+without it hold the cells outside of the sponge only.
+
 
 Summary of energy balances
 ~~~~~~~~~~~~~~~~~~~~~~~~~~

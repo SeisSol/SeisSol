@@ -2372,6 +2372,273 @@ seissol_add_comparison(
     ENERGIES ${SEISSOL_ENERGY_SUMS}
     LABELS "identity;threads;dr;energy")
 
+# The sponge (see docs/sponge.rst), held against the run without one. The steps of a linear medium
+# are linear: with one rate everywhere, its waves are those of the run without times exp(-rate t),
+# apart from rounding, the memory variables of an attenuating medium and the fluid of a porous one
+# included.
+set(SEISSOL_SPONGE_BOX
+    MESH skew48
+    PARAMETERS wave.par
+    STEPS 20
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    NO_SNAPSHOT
+    ACTIVITY "v1:1e-12"
+    LABELS "identity;sponge")
+set(SEISSOL_SPONGE_ENERGIES "Output.EnergyOutput=1" "Output.EnergyOutputInterval=6.103515625e-04")
+seissol_add_minitest(
+    NAME sponge-skew48-none
+    ${SEISSOL_SPONGE_BOX}
+    SET ${SEISSOL_SPONGE_ENERGIES})
+seissol_add_minitest(
+    NAME sponge-skew48-uniform
+    ${SEISSOL_SPONGE_BOX}
+    SET ${SEISSOL_SPONGE_ENERGIES} "equations.SpongeFileName='sponge-uniform.yaml'"
+    FILES sponge-uniform.yaml)
+seissol_add_comparison(
+    NAME identity-sponge-skew48-uniform
+    REFERENCE sponge-skew48-none
+    CANDIDATE sponge-skew48-uniform
+    TOLERANCE 1e-12
+    SINGLE_TOLERANCE 1e-4
+    SCALE vector
+    DECAY 1000
+    LABELS "identity;sponge")
+# In a sponge too weak to change anything, in a part of the cells, they are the same waves; and
+# the energies, which the output gives for the medium and for the sponge apart, add up to theirs.
+seissol_add_minitest(
+    NAME sponge-skew48-idle
+    ${SEISSOL_SPONGE_BOX}
+    SET ${SEISSOL_SPONGE_ENERGIES} "equations.SpongeFileName='sponge-idle.yaml'"
+    FILES sponge-idle.yaml)
+seissol_add_comparison(
+    NAME identity-sponge-skew48-idle
+    REFERENCE sponge-skew48-none
+    CANDIDATE sponge-skew48-idle
+    TOLERANCE 1e-14
+    SINGLE_TOLERANCE 1e-6
+    SCALE column
+    ENERGIES ${SEISSOL_ENERGY_SUMS}
+    LABELS "identity;sponge;energy")
+# a layer whose rate varies within the cells, up to one that leaves nothing, on one and on four
+# ranks
+foreach (ranks 1 4)
+  seissol_add_minitest(
+      NAME sponge-skew48-layer-mpi${ranks}
+      ${SEISSOL_SPONGE_BOX}
+      RANKS ${ranks}
+      SET "equations.SpongeFileName='sponge-layer.yaml'"
+      FILES sponge-layer.yaml)
+endforeach()
+seissol_add_comparison(
+    NAME bitwise-sponge-skew48-layer
+    REFERENCE sponge-skew48-layer-mpi1
+    CANDIDATE sponge-skew48-layer-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;sponge;mpi")
+# With local time stepping, each cluster damps for the steps that it takes: a strong sponge in the
+# layers of thin cells, whose steps are the shortest, and a weak one in the other cells give the
+# waves of the run in which all cells take the short steps. Within a step, what a cell sends to its
+# neighbors and shows to the receivers is not damped yet, hence a difference of the order of the rate
+# times the step. (The fluid in a porous medium moves so little against the rock that its velocity
+# hangs on the length of the step, with a sponge or without.)
+set(SEISSOL_SPONGE_LTS
+    MESH periodic324-lts
+    PARAMETERS wave.par
+    STEPS 512
+    TIMESTEP 1.52587890625e-05
+    REQUIRE ${SEISSOL_WAVE_MATERIALS} "equations!=poroelastic"
+    NO_SNAPSHOT
+    ACTIVITY "v1:1e-12"
+    FILES sponge-thin.yaml
+    LABELS "identity;sponge;lts")
+seissol_add_minitest(
+    NAME sponge-thin-gts
+    ${SEISSOL_SPONGE_LTS}
+    SET "Discretization.CFL=0.25" "equations.SpongeFileName='sponge-thin.yaml'")
+foreach (ranks 1 3)
+  seissol_add_minitest(
+      NAME sponge-thin-lts-mpi${ranks}
+      ${SEISSOL_SPONGE_LTS}
+      LTS
+      RANKS ${ranks}
+      SET "Discretization.CFL=0.1" "equations.SpongeFileName='sponge-thin.yaml'")
+endforeach()
+seissol_add_comparison(
+    NAME identity-sponge-thin-lts
+    REFERENCE sponge-thin-gts
+    CANDIDATE sponge-thin-lts-mpi1
+    TOLERANCE 4e-2
+    SCALE vector
+    LABELS "identity;sponge;lts")
+seissol_add_comparison(
+    NAME bitwise-sponge-thin-lts
+    REFERENCE sponge-thin-lts-mpi1
+    CANDIDATE sponge-thin-lts-mpi3
+    TOLERANCE 0
+    LABELS "bitwise;sponge;lts;mpi")
+# where the waves would grow, or the file says nothing of a sponge
+seissol_add_minitest(
+    NAME reject-sponge-negative
+    MESH box48
+    PARAMETERS wave.par
+    STEPS 1
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    SET "equations.SpongeFileName='sponge-negative.yaml'"
+    FILES sponge-negative.yaml
+    EXPECT_FAILURE "has to be finite and at least zero"
+    LABELS "smoke;sponge")
+seissol_add_minitest(
+    NAME reject-sponge-parameter
+    MESH box48
+    PARAMETERS wave.par
+    STEPS 1
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    SET "equations.SpongeFileName='plasticity-weak.yaml'"
+    FILES plasticity-weak.yaml
+    EXPECT_FAILURE "does not supply damping"
+    LABELS "smoke;sponge")
+
+# The layer of cells that SeisSol puts in front of the absorbing boundary (see docs/sponge.rst). The
+# mesh with it does not depend on the number of ranks, also where the boundary turns inwards.
+set(SEISSOL_LAYER_WAVE
+    PARAMETERS wave.par
+    STEPS 20
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    NO_SNAPSHOT
+    ACTIVITY "v1:1e-12"
+    LABELS "identity;sponge")
+foreach (ranks 1 4)
+  seissol_add_minitest(
+      NAME layer-slot60-mpi${ranks}
+      MESH slot60
+      ${SEISSOL_LAYER_WAVE}
+      STEPS 80
+      TIMESTEP 1.52587890625e-05
+      RANKS ${ranks}
+      SET ${SEISSOL_SPONGE_ENERGIES} "AbsorbingLayer.Thickness=20" "AbsorbingLayer.Cells=2"
+      EXPECT_SUMMARY "mesh.cells.sum=468")
+endforeach()
+seissol_add_comparison(
+    NAME bitwise-layer-slot60
+    REFERENCE layer-slot60-mpi1
+    CANDIDATE layer-slot60-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;sponge;mpi")
+# the cells get larger towards the outside of the layer, and take larger steps
+foreach (ranks 1 3)
+  seissol_add_minitest(
+      NAME layer-open96-lts-mpi${ranks}
+      MESH open96
+      ${SEISSOL_LAYER_WAVE}
+      LTS
+      RANKS ${ranks}
+      SET "AbsorbingLayer.Thickness=700" "AbsorbingLayer.Growth=2")
+endforeach()
+seissol_add_comparison(
+    NAME bitwise-layer-open96-lts
+    REFERENCE layer-open96-lts-mpi1
+    CANDIDATE layer-open96-lts-mpi3
+    TOLERANCE 0
+    LABELS "bitwise;sponge;lts;mpi")
+# the rate at which the waves decay in the layer, held against the same one from a file
+seissol_add_minitest(
+    NAME layer-open96
+    MESH open96
+    ${SEISSOL_LAYER_WAVE}
+    SET "AbsorbingLayer.Thickness=100")
+seissol_add_minitest(
+    NAME layer-open96-file
+    MESH open96
+    ${SEISSOL_LAYER_WAVE}
+    REQUIRE equations=elastic
+    SET "AbsorbingLayer.Thickness=100" "AbsorbingLayer.Strength=0"
+        "equations.SpongeFileName='sponge-open96.yaml'"
+    FILES sponge-open96.yaml)
+seissol_add_comparison(
+    NAME identity-layer-open96-file
+    REFERENCE layer-open96
+    CANDIDATE layer-open96-file
+    TOLERANCE 1e-11
+    SINGLE_TOLERANCE 1e-5
+    SCALE column
+    LABELS "identity;sponge")
+seissol_add_minitest(
+    NAME layer-open96-restart
+    MESH open96
+    ${SEISSOL_LAYER_WAVE}
+    RESTART 10
+    SET "AbsorbingLayer.Thickness=100")
+seissol_add_comparison(
+    NAME bitwise-layer-open96-restart
+    REFERENCE layer-open96
+    CANDIDATE layer-open96-restart
+    TOLERANCE 0
+    LABELS "bitwise;sponge;restart")
+# Above a curved boundary, the cells of the layer are as curved as its faces are. A body that turns
+# without any stress (see seissol_add_steady) stays as it is there, until something of the outer end
+# of the layer gets to it: that comes one cell farther with each step.
+set(steady_tolerance 1e-10)
+if (SEISSOL_VERIFICATION_CONFIG MATCHES "f32")
+  set(steady_tolerance 1e-4)
+endif()
+seissol_add_minitest(
+    NAME turning-layer
+    MESH surface96-bent
+    PARAMETERS wave.par
+    FILES inicondition-turning.yaml
+    STEPS 8
+    TIMESTEP 3.814697265625e-06
+    REQUIRE variant=curved "order>=3" ${SEISSOL_WAVE_MATERIALS}
+    SET "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+        "IniCondition.filename='inicondition-turning.yaml'"
+        "AbsorbingLayer.Thickness=40" "AbsorbingLayer.Cells=10" "AbsorbingLayer.Strength=0"
+    NO_SNAPSHOT
+    ACTIVITY "v1:1e-2"
+    EXPECT_SUMMARY "mesh.cells.sum=2016"
+    LABELS "exact;curved;sponge")
+seissol_add_case_check(
+    NAME turning-layer
+    MESH surface96-bent
+    KIND exact
+    CHECK steady
+    ARGS --impedance 1e7 --tolerance ${steady_tolerance}
+    LABELS exact curved sponge)
+foreach (ranks 1 4)
+  seissol_add_minitest(
+      NAME layer-bent-mpi${ranks}
+      MESH surface96-bent
+      ${SEISSOL_LAYER_WAVE}
+      REQUIRE variant=curved ${SEISSOL_WAVE_MATERIALS}
+      TIMESTEP 1.52587890625e-05
+      RANKS ${ranks}
+      SET "AbsorbingLayer.Thickness=50")
+endforeach()
+seissol_add_comparison(
+    NAME bitwise-layer-bent
+    REFERENCE layer-bent-mpi1
+    CANDIDATE layer-bent-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;curved;sponge;mpi")
+# where there is no absorbing boundary, and where the layers of two faces would meet
+seissol_add_minitest(
+    NAME reject-layer-closed
+    MESH box48
+    PARAMETERS wave.par
+    STEPS 1
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    SET "AbsorbingLayer.Thickness=100"
+    EXPECT_FAILURE "in front of its absorbing boundary, but has none"
+    LABELS "smoke;sponge")
+seissol_add_minitest(
+    NAME reject-layer-folded
+    MESH slot60
+    PARAMETERS wave.par
+    STEPS 1
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    SET "AbsorbingLayer.Thickness=30"
+    EXPECT_FAILURE "would fold over itself"
+    LABELS "smoke;sponge")
+
 # The clusters take their steps along the time stepping plan (SEISSOL_TIMESTEPPING_PLAN, see
 # TimeManager::followPlan) instead of deciding them as actors: the same run, bit for bit, with the
 # faces of a fault and through two epochs (the receivers write after 32 of the 64 steps).
@@ -2704,6 +2971,12 @@ set(SEISSOL_FAULT1D_ELEMENTWISE_TP_MASK "Elementwise.OutputMask=1 1 1 1 1 1 0 1 
 seissol_add_fault1d(NAME fault1d-lsw FL 16 FAULT fault1d-lsw.yaml
                     SET ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK}
                     LABELS convergence)
+# with a layer in front of the absorbing boundary, in which the waves decay (see docs/sponge.rst):
+# the shear waves of the fault go straight into it, and nothing of them comes back
+seissol_add_fault1d(NAME fault1d-lsw-layer FL 16 FAULT fault1d-lsw.yaml
+                    SET ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK}
+                        "AbsorbingLayer.Thickness=100"
+                    LABELS "convergence;sponge")
 # the forced rupture weakens the fault over t_0
 seissol_add_fault1d(NAME fault1d-lsw-forced FL 16 FAULT fault1d-lsw-forced.yaml
                     SET ${SEISSOL_NO_NUCLEATION} "DynamicRupture.t_0=3.125e-02"

@@ -363,13 +363,15 @@ FaceSamples initializeCellMaterial(seissol::SeisSol& seissolInstance) {
   faceSamples.fileOf.resize(layerCount);
 
   // unpack ghost layer (merely a re-ordering operation, since the CellToVertexArray right now
-  // requires an vector there)
+  // requires an vector there); the vertices as the model sees them
   std::vector<std::array<std::array<double, Cell::Dim>, Cell::NumVertices>> ghostVertices;
   std::vector<int> ghostGroups;
   std::vector<std::uint8_t> ghostVariants;
   // where the cells may be curved, the ghost cells are, so that a face across ranks is sampled
   // where it is from both sides
   std::vector<std::vector<CoordinateT>> ghostNodes;
+  // the vertices as the model sees them
+  std::vector<std::array<std::array<double, Cell::Dim>, Cell::NumVertices>> ghostModelVertices;
   std::unordered_map<int, std::vector<unsigned>> ghostIdxMap;
   for (const auto& neighbor : meshReader.getGhostlayerMetadata()) {
     ghostIdxMap[neighbor.first].reserve(neighbor.second.size());
@@ -382,6 +384,7 @@ FaceSamples initializeCellMaterial(seissol::SeisSol& seissolInstance) {
           vertices[i][j] = metadata.vertices[i][j];
         }
       }
+      ghostModelVertices.push_back(metadata.modelVertices);
       ghostGroups.push_back(metadata.group);
       ghostVariants.push_back(static_cast<std::uint8_t>(metadata.variant));
       if (meshReader.geometryOrder() > 1) {
@@ -393,7 +396,7 @@ FaceSamples initializeCellMaterial(seissol::SeisSol& seissolInstance) {
   // material retrieval for copy+interior layers
   const auto ctvInner = seissol::initializer::CellToVertexArray::fromMeshReader(meshReader);
   const auto ctvGhost = seissol::initializer::CellToVertexArray::fromVectors(
-      ghostVertices, ghostGroups, meshReader.geometryOrder(), ghostNodes);
+      ghostVertices, ghostGroups, meshReader.geometryOrder(), ghostNodes, ghostModelVertices);
   const auto ctv = seissol::initializer::CellToVertexArray::join({ctvInner, ctvGhost});
   const auto ghostOffset = ctvInner.size;
 
@@ -511,8 +514,10 @@ void initializeMemoryLayout(seissol::SeisSol& seissolInstance) {
 
   // (the storages of the faces of the boundary conditions are laid out with the cells, see
   // initLayout)
-  internal::initSurfaceStorage(
-      mm.surfaceStorage(), mm.ltsStorage(), seissolInstance.freeSurfaceIntegrator());
+  internal::initSurfaceStorage(mm.surfaceStorage(),
+                               mm.ltsStorage(),
+                               seissolInstance.freeSurfaceIntegrator(),
+                               seissolInstance.parameters().output.absorbingLayer);
 }
 
 } // namespace
@@ -562,6 +567,7 @@ void initModel(seissol::SeisSol& seissolInstance) {
     }
   }
   logInfo() << "Plasticity:" << (seissolInstance.parameters().plasticity.enabled ? "on" : "off");
+  logInfo() << "Sponge:" << (seissolInstance.parameters().sponge.enabled() ? "on" : "off");
   logInfo() << "Flux:"
             << parameters::fluxToString(seissolInstance.parameters().wavePropagation.flux).c_str();
   logInfo() << "Flux near fault:"

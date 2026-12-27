@@ -66,12 +66,13 @@ void initBoundaryStorages(Boundary::Storages& storages, LTS::Storage& storage) {
 
 void initSurfaceStorage(SurfaceLTS::Storage& surfaceStorage,
                         LTS::Storage& storage,
-                        solver::FreeSurfaceIntegrator& freeSurfaceIntegrator) {
+                        solver::FreeSurfaceIntegrator& freeSurfaceIntegrator,
+                        bool withLayer) {
   surfaceStorage.setName("surface");
   SurfaceLTS::addTo(surfaceStorage);
 
   // TODO: move freeSurfaceIntegrator initialization here, once separated from the IO (cf. #1180).
-  freeSurfaceIntegrator.initialize(storage, surfaceStorage);
+  freeSurfaceIntegrator.initialize(storage, surfaceStorage, withLayer);
 }
 
 } // namespace seissol::initializer::internal

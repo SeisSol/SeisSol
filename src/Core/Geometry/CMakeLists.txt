@@ -10,6 +10,7 @@ add_library(seissol-geometry OBJECT
     CellGeometry.cpp
     CellToVertexArray.cpp
     CellTransform.cpp
+    Extrusion.cpp
     FaceMap.cpp
     FaceTransform.cpp
     GmshNodes.cpp

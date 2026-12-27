@@ -16,6 +16,7 @@
 #include "Core/Data/DataReader.h"
 #include "Core/Data/ParameterReader.h"
 #include "Core/Geometry/CellToVertexArray.h"
+#include "Core/Geometry/Extrusion.h"
 #include "Core/Geometry/FaceMap.h"
 #include "Core/Geometry/MeshParameters.h"
 #include "Core/Geometry/PointMapper.h"
@@ -29,6 +30,7 @@
 #include "Features/InitialConditions/InitializationParameters.h"
 #include "Features/SourceTerm/Setup/FSRMReader.h"
 #include "Features/SourceTerm/SourceParameters.h"
+#include "Features/Sponge/SpongeParameters.h"
 #include "Simulation/InitProcedure/Internal/FaceTypeCheck.h"
 #include "Simulation/Parameters/CubeGeneratorParameters.h"
 #include "Simulation/Parameters/OutputParameters.h"
@@ -397,6 +399,7 @@ bool isEasiModel(const std::string& name) {
   return name.starts_with("equations.materialfilename") ||
          name.starts_with("equations.plasticityfilename") ||
          name.starts_with("equations.boundaryfilename") ||
+         name.starts_with("equations.spongefilename") ||
          name.starts_with("dynamicrupture.modelfilename") ||
          name.starts_with("inicondition.filename");
 }
@@ -575,6 +578,10 @@ json::Value checkEasiModel(const std::string& parameter,
                      misnamed + ".");
     }
   }
+  if (parameter.starts_with("equations.spongefilename") &&
+      !supplied.contains(parameters::SpongeParameters::Damping)) {
+    needs({parameters::SpongeParameters::Damping}, "the sponge");
+  }
   if (parsed != nullptr) {
     *parsed = std::make_unique<data::EasiReader>(std::move(component), modelFile, dimensions);
   }
@@ -709,17 +716,28 @@ constexpr std::size_t NamedPoints = 20;
 
 /**
  * @brief Reports the points of @p points that lie in no cell, as the run locates them (see
- * findUniqueMeshIds), which stops the run.
+ * findUniqueMeshIds), which stops the run; unless they are in the cells that the run puts in front
+ * of the absorbing boundary, if it does so ( @p withLayer ), which the file of the mesh does not
+ * have.
  */
 json::Value cellPointsSection(const char* what,
                               const std::string& file,
                               const meshscan::CellPoints& points,
                               const meshscan::MeshScan& scan,
+                              bool withLayer,
                               Report& report) {
   json::Value section;
   section["file"] = file;
   section["count"] = points.points.size();
   auto& missing = section["missing"] = json::Value::array();
+  const auto complain = [&](const std::string& text) {
+    if (withLayer) {
+      report.warning(text + " That stops the run, except in the layer in front of the absorbing "
+                            "boundary, in which the waves decay.");
+    } else {
+      report.problem(text);
+    }
+  };
   for (std::size_t i = 0; i < points.points.size(); ++i) {
     const auto& found = points.found[i];
     if (found.cell.has_value()) {
@@ -736,12 +754,12 @@ json::Value cellPointsSection(const char* what,
       std::ostringstream text;
       text << "The " << what << " " << i << " at " << formatted(points.points[i]) << " of " << file
            << " lies in no cell of the mesh" << hint << ".";
-      report.problem(text.str());
+      complain(text.str());
     }
   }
   if (missing.size() > NamedPoints) {
-    report.problem("Another " + std::to_string(missing.size() - NamedPoints) + " " + what +
-                   "s of " + file + " lie in no cell of the mesh (see the report).");
+    complain("Another " + std::to_string(missing.size() - NamedPoints) + " " + what + "s of " +
+             file + " lie in no cell of the mesh (see the report).");
   }
   section["found"] = points.points.size() - missing.size();
   return section;
@@ -847,6 +865,25 @@ void checkScannedMesh(const parameters::SeisSolParameters& parameters,
          << " (the cell " << scan.smallestCell << " of the file) to " << scan.largestInsphere
          << ".";
     logInfo() << text.str().c_str();
+  }
+
+  if (const auto& extrusion = parameters.mesh.extrusion; extrusion.enabled()) {
+    const auto absorbing = scan.faceTypes.find(FaceType::Outflow);
+    if (absorbing == scan.faceTypes.end()) {
+      report.problem("The run is to put a layer of cells in front of the absorbing boundary "
+                     "(absorbinglayer.thickness), but the mesh has no absorbing faces.");
+    } else {
+      // (see geometry::extrude)
+      const auto steps = geometry::extrusionSteps(extrusion, scan.absorbingEdge).size();
+      const auto cells = 3 * steps * absorbing->second;
+      auto& layer = scanned["layer"];
+      layer["faces"] = absorbing->second;
+      layer["steps"] = steps;
+      layer["cells"] = cells;
+      logInfo() << "The layer in front of the absorbing boundary adds" << cells << "cells," << steps
+                << "on top of each other on" << absorbing->second
+                << "faces. The other numbers of this check are those of the file.";
+    }
   }
 
   if (scan.invalidCells > 0) {
@@ -1039,6 +1076,7 @@ void checkMeshContent(const parameters::SeisSolParameters& parameters,
   logInfo() << "Read the whole mesh in" << scan.seconds << "seconds.";
 
   checkScannedMesh(parameters, scan, mesh, report);
+  const bool withLayer = parameters.mesh.extrusion.enabled();
   auto& points = report["points"] = json::Value::object();
   for (const auto& receiverFile : receiverFiles) {
     meshscan::CellPoints ofFile;
@@ -1048,7 +1086,7 @@ void checkMeshContent(const parameters::SeisSolParameters& parameters,
     ofFile.points.assign(receivers.points.begin() + first, receivers.points.begin() + last);
     ofFile.found.assign(receivers.found.begin() + first, receivers.found.begin() + last);
     points[receiverFile.name] =
-        cellPointsSection("receiver", receiverFile.file, ofFile, scan, report);
+        cellPointsSection("receiver", receiverFile.file, ofFile, scan, withLayer, report);
   }
   for (const auto& faultReceiverFile : faultReceiverFiles) {
     meshscan::FaultPoints ofFile;
@@ -1062,7 +1100,8 @@ void checkMeshContent(const parameters::SeisSolParameters& parameters,
         faultPointsSection(faultReceiverFile.file, ofFile, scan, report);
   }
   if (withSources) {
-    points["sources"] = cellPointsSection("point source", sourceFile, sources, scan, report);
+    points["sources"] =
+        cellPointsSection("point source", sourceFile, sources, scan, withLayer, report);
   }
 
   if (depth == CheckDepth::Model) {

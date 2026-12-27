@@ -140,6 +140,9 @@ class Spec:
     # same way (see _wind), once if it is as long along x and periodic there: then
     # its ends meet, and it is a closed ring; 0 leaves it flat
     cylinder: float = 0.0
+    # cubes, each by its position in the lattice, that are left out; the faces
+    # around them are absorbing
+    holes: tuple = ()
 
     def resolved_origin(self):
         if self.origin is not None:
@@ -166,7 +169,7 @@ class Spec:
 
     def cell_count(self):
         nx, ny, nz = self.cells
-        return 6 * nx * ny * nz
+        return 6 * (nx * ny * nz - len(self.holes))
 
     def rotation_matrix(self):
         """The rotation of the mesh, as a matrix that maps the coordinates of
@@ -347,6 +350,15 @@ PRESETS = {
         size=(200.0, 100.0, 100.0),
         boundary=(("all", 5),),
     ),
+    # a slot across an open box, whose walls face each other at 50 m: a boundary
+    # that turns inwards at the edges at the bottom of the slot
+    "slot60": Spec(
+        name="slot60",
+        cells=(2, 3, 2),
+        size=(100.0, 150.0, 100.0),
+        boundary=(("all", 5),),
+        holes=((0, 1, 0), (1, 1, 0)),
+    ),
 }
 
 # The meshes above number their vertices along the lattice, which puts every
@@ -497,6 +509,15 @@ for _name, _faults in BENT.items():
         PRESETS[_name], name=f"{_name}-bent", bend=0.03, bend_faults=_faults
     )
 del _name, _faults
+
+# an open box under a free surface, all of them curved: for the layer that SeisSol
+# puts in front of the absorbing boundary
+PRESETS["surface96-bent"] = replace(
+    PRESETS["open96"],
+    name="surface96-bent",
+    boundary=(("all", 5), ("zmax", 1)),
+    bend=0.03,
+)
 
 # periodic324-lts with straight cells up to its thin layers, and with curved ones
 # from there on; the same with a fault along the curved surface between the thin
@@ -763,6 +784,8 @@ def _kuhn_cells(spec):
     for i in range(nx):
         for j in range(ny):
             for k in range(nz):
+                if (i, j, k) in spec.holes:
+                    continue
                 base = np.array((i, j, k), dtype=np.int64)
                 for path in permutations(range(3)):
                     corners = [base.copy()]
@@ -838,6 +861,13 @@ def _assign_tags(spec, connect, lattice):
             if axis in faults:
                 on_fault = flat & (plane == faults[axis])
                 tags[on_fault, slot] = FACE_TYPES["dynamic-rupture"]
+    if spec.holes:
+        if any(spec.periodic):
+            raise ValueError(f"{spec.name}: a periodic mesh cannot have holes")
+        # an inner face with one cell borders on a hole
+        for owner in face_map(connect).values():
+            if len(owner) == 1 and tags[owner[0]] == FACE_TYPES["regular"]:
+                tags[owner[0]] = FACE_TYPES["outflow"]
     return tags
 
 

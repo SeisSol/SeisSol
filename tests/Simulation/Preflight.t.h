@@ -321,6 +321,24 @@ TEST_CASE("The check of a run finds the receivers that lie in no cell" *
     CHECK(report.find("\"found\": 2") != std::string::npos);
     CHECK(report.find("\"5\": 24") != std::string::npos);
   }
+  SUBCASE("With a layer in front of the absorbing boundary, which may hold them") {
+    const int code =
+        initializer::preflight(directory + "/parameters.par",
+                               {"absorbinglayer.thickness=1", "absorbinglayer.cells=2"},
+                               std::nullopt,
+                               {.reportPath = reportPath});
+    CHECK(code == 0);
+    std::stringstream content;
+    {
+      const std::ifstream stream(reportPath);
+      content << stream.rdbuf();
+    }
+    const auto report = content.str();
+    CHECK(report.find("except in the layer in front of the absorbing boundary") !=
+          std::string::npos);
+    // six cells on each of the 24 faces
+    CHECK(report.find("\"cells\": 144") != std::string::npos);
+  }
   SUBCASE("With a face map that does not know a tag of the mesh") {
     {
       std::ofstream file(directory + "/facemap.yaml");
