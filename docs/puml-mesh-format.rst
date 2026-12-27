@@ -93,7 +93,7 @@ SeisSol indexes the boundary conditions as follows:
 
 - 1: free surface. Boundary condition; no neighbor.
 
-- 2: gravity-based free surface. Boundary condition; no neighbor.
+- 2: gravity-based free surface. Boundary condition; no neighbor. Only for a cell of a fluid, without shear modulus.
 
 - 3: dynamic rupture. A dynamic rupture face between two cells.
 

@@ -23,6 +23,7 @@
 #include "Memory/Descriptor/LTS.h"
 #include "Memory/Tree/LTSTree.h"
 #include "Memory/Tree/Layer.h"
+#include "Model/Common.h"
 #include "Model/CommonDatastructures.h"
 #include "Model/Plasticity.h"
 #include "Modules/Modules.h"
@@ -208,6 +209,30 @@ void initializeCellMaterial(seissol::SeisSol& seissolInstance) {
   }
 }
 
+// The free surface with gravity holds for a fluid; on a solid, it would act as if that were one.
+void checkGravityOnFluids(seissol::SeisSol& seissolInstance) {
+  const auto& elements = seissolInstance.meshReader().getElements();
+  auto& ltsStorage = seissolInstance.getMemoryManager().getLtsStorage();
+  for (auto& layer : ltsStorage.leaves(Ghost)) {
+    const auto* cellInformation = layer.var<LTS::CellInformation>();
+    const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
+    const auto* material = layer.var<LTS::Material>();
+    for (std::size_t cell = 0; cell < layer.size(); ++cell) {
+      for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
+        if (cellInformation[cell].faceTypes[side] == FaceType::FreeSurfaceGravity &&
+            !model::testIfAcoustic(material[cell].local->getMuBar())) {
+          const auto& element = elements[secondaryInformation[cell].meshId];
+          logError() << utils::nospace << "A face of the element " << element.globalId
+                     << " has the free surface with gravity (face tag " << element.faultTags[side]
+                     << "), but the element has a shear modulus. This boundary condition holds for "
+                        "a fluid only (mu = 0): give the faces of a solid, for example the land "
+                        "beside an ocean, the free surface without gravity.";
+        }
+      }
+    }
+  }
+}
+
 void initializeCellMatrices(seissol::SeisSol& seissolInstance) {
   const auto& seissolParams = seissolInstance.getSeisSolParameters();
 
@@ -332,6 +357,7 @@ void initModel(seissol::SeisSol& seissolInstance) {
   // FORTRAN)
   logInfo() << "Initialize cell material parameters.";
   initializeCellMaterial(seissolInstance);
+  checkGravityOnFluids(seissolInstance);
 
   hostDeviceCoexecution(seissolInstance);
 
