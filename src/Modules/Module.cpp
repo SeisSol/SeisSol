@@ -40,22 +40,23 @@ bool Module::dueAt(double currentTime, double timeTolerance, bool forceSyncPoint
          (forceSyncPoint || std::abs(currentTime - nextSyncPoint_) < timeTolerance);
 }
 
-void Module::setSimulationStartTime(double time) {
-  lastSyncPoint_ = time;
-
-  // take the next expected sync point TODO: forward tolerance
-  // (calculated from time point 0)
-  nextSyncPoint_ = 0;
-  while (nextSyncPoint_ - time < 1e-6) {
-    const auto currNextSyncPoint = nextSyncPoint_;
-    nextSyncPoint_ += isyncInterval_;
-    if (currNextSyncPoint == nextSyncPoint_) {
+double Module::syncPointAfter(double time, double interval, double timeTolerance) {
+  double point = 0;
+  while (point - time < timeTolerance) {
+    const double last = point;
+    point += interval;
+    if (point == last) {
       // no time advancement (i.e. 0 or too small)
       // just jump to the init time
-      nextSyncPoint_ = time;
-      break;
+      return time;
     }
   }
+  return point;
+}
+
+void Module::setSimulationStartTime(double time, double timeTolerance) {
+  lastSyncPoint_ = time;
+  nextSyncPoint_ = syncPointAfter(time, isyncInterval_, timeTolerance);
 }
 
 /**

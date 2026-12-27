@@ -122,7 +122,7 @@ TEST_CASE("Module runthrough" * doctest::test_suite("modules")) {
 
   const auto startTime = 1.4;
 
-  modules.callSimulationStartHook(startTime);
+  modules.callSimulationStartHook(startTime, 1e-14);
   CHECK(mod1.state == ModuleHook::SimulationStart);
   CHECK(mod2.state == ModuleHook::SimulationStart);
 
@@ -224,7 +224,7 @@ TEST_CASE("Module: dueAt decides as potentialSyncPoint, without side effects" *
           doctest::test_suite("modules")) {
   constexpr double Tolerance = 1e-12;
   UnregisteredSyncModule module(2);
-  module.setSimulationStartTime(0);
+  module.setSimulationStartTime(0, Tolerance);
 
   // between two synchronization points
   CHECK_FALSE(module.dueAt(1, Tolerance, false));
@@ -251,6 +251,33 @@ TEST_CASE("Module: dueAt decides as potentialSyncPoint, without side effects" *
 
   // a module that does not say what it reads reads everything
   CHECK(module.hostData().isEverything());
+}
+
+TEST_CASE("Module: a run that starts later has the synchronization points of one from the start" *
+          doctest::test_suite("modules")) {
+  constexpr double Tolerance = 1e-9;
+  double seventh = 0;
+  for (int i = 0; i < 7; ++i) {
+    seventh += 0.1;
+  }
+  CHECK(Module::syncPointAfter(0, 0.1, Tolerance) == 0.1);
+  CHECK(Module::syncPointAfter(0.65, 0.1, Tolerance) == seventh);
+  // one is over for a run that starts there, up to the tolerance of the run, and none that is
+  // still to come
+  CHECK(Module::syncPointAfter(seventh, 0.1, Tolerance) == seventh + 0.1);
+  CHECK(Module::syncPointAfter(seventh - 1e-10, 0.1, Tolerance) == seventh + 0.1);
+  CHECK(Module::syncPointAfter(seventh - 1e-7, 0.1, Tolerance) == seventh);
+  // an interval of less than a microsecond, as in a laboratory
+  CHECK(Module::syncPointAfter(0, 1e-7, 1e-14) == 1e-7);
+  CHECK(Module::syncPointAfter(1e-7, 1e-7, 1e-14) == 2e-7);
+  // without an interval, the time itself
+  CHECK(Module::syncPointAfter(1.5, 0, Tolerance) == 1.5);
+
+  UnregisteredSyncModule module(0.1);
+  module.setSimulationStartTime(0.65, Tolerance);
+  CHECK(module.nextSyncPoint() == seventh);
+  CHECK_FALSE(module.dueAt(0.65, Tolerance, false));
+  CHECK(module.dueAt(0.7, Tolerance, false));
 }
 
 } // namespace seissol::unit_test

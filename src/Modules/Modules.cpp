@@ -175,7 +175,7 @@ void Modules::stopOutputWorker() {
   worker_.reset();
 }
 
-void Modules::callSimulationStartHook(std::optional<double> checkpointTime) {
+void Modules::callSimulationStartHook(std::optional<double> checkpointTime, double timeTolerance) {
   assert(static_cast<int>(nextHook_) <= static_cast<int>(ModuleHook::SynchronizationPoint));
 
   const auto startTime = checkpointTime.value_or(0);
@@ -187,7 +187,7 @@ void Modules::callSimulationStartHook(std::optional<double> checkpointTime) {
   // Modules that register only for synchronization points need a valid
   // initial sync schedule (e.g., ITM managers).
   for (auto& [_, module] : hooks_[static_cast<size_t>(ModuleHook::SynchronizationPoint)]) {
-    module->setSimulationStartTime(startTime);
+    module->setSimulationStartTime(startTime, timeTolerance);
   }
 }
 

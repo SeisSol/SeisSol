@@ -59,6 +59,13 @@ class Module {
   [[nodiscard]] double nextSyncPoint() const { return nextSyncPoint_; }
 
   /**
+   * The first synchronization point after `time` at the interval `interval`: a sum of intervals
+   * from 0 on, as markSyncPoint() has it. One that lies no further than `timeTolerance` from
+   * `time` was at it, as dueAt() has it.
+   */
+  [[nodiscard]] static double syncPointAfter(double time, double interval, double timeTolerance);
+
+  /**
    * Whether the second part of a synchronization point (processSyncPoint()) may run on the thread
    * of the outputs (see Modules), while the device goes on with the next epoch. Then
    * captureSyncPoint() takes all that changes in that epoch, and processSyncPoint() reads only
@@ -79,7 +86,7 @@ class Module {
    *
    * This is only called for modules that register for the SYNCHRONIZATION_POINT hook.
    */
-  void setSimulationStartTime(double time);
+  void setSimulationStartTime(double time, double timeTolerance);
 
   //
   // Potential hooks

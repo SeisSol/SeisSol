@@ -237,9 +237,9 @@ void Simulator::simulate(SeisSol& seissolInstance) {
 
   // Write initial wave field snapshot
   if (checkpoint_) {
-    modules.callSimulationStartHook(currentTime_);
+    modules.callSimulationStartHook(currentTime_, timeTolerance);
   } else {
-    modules.callSimulationStartHook(std::optional<double>{});
+    modules.callSimulationStartHook(std::optional<double>{}, timeTolerance);
   }
 
   // derive next synchronization time

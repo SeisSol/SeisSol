@@ -159,9 +159,10 @@ class Modules {
    * Set the simulation start time.
    *
    * This is required to handle synchronization points correctly when the simulation starts
-   * from a checkpoint.
+   * from a checkpoint: those no further than `timeTolerance` from its time are over, as they are
+   * for callSyncHook().
    */
-  void callSimulationStartHook(std::optional<double> checkpointTime);
+  void callSimulationStartHook(std::optional<double> checkpointTime, double timeTolerance);
 
   private:
   std::array<std::multimap<ModulePriority, Module*>, static_cast<size_t>(ModuleHook::MaxHooks)>
