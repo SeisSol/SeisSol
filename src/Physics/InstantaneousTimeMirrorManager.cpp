@@ -17,6 +17,7 @@
 #include "Modules/Module.h"
 #include "Modules/Modules.h"
 #include "SeisSol.h"
+#include "Solver/TimeStepping/Actor/AbstractTimeCluster.h"
 
 #include <cstddef>
 #include <utils/logger.h>
@@ -65,11 +66,13 @@ InstantaneousTimeMirrorManager::InstantaneousTimeMirrorManager(seissol::SeisSol&
 
 InstantaneousTimeMirrorManager::~InstantaneousTimeMirrorManager() = default;
 
-void InstantaneousTimeMirrorManager::init(double velocityScalingFactor,
-                                          double triggerTime,
-                                          seissol::geometry::MeshReader* meshReader,
-                                          LTS::Storage& ltsStorage,
-                                          const initializer::ClusterLayout* clusterLayout) {
+void InstantaneousTimeMirrorManager::init(
+    double velocityScalingFactor,
+    double triggerTime,
+    seissol::geometry::MeshReader* meshReader,
+    LTS::Storage& ltsStorage,
+    const initializer::ClusterLayout* clusterLayout,
+    const std::vector<solver::AbstractTimeCluster*>& clusters) {
 
   const auto itmParameters = seissolInstance_.parameters().model.itmParameters;
   const auto reflectionType = itmParameters.itmReflectionType;
@@ -91,6 +94,7 @@ void InstantaneousTimeMirrorManager::init(double velocityScalingFactor,
   this->meshReader_ = meshReader;
   this->ltsStorage_ = &ltsStorage;
   this->clusterLayout_ = clusterLayout;
+  this->clusters_ = clusters;
   setSyncInterval(triggerTime);
   seissolInstance_.modules().registerHook(*this, ModuleHook::SynchronizationPoint);
 }
@@ -203,11 +207,6 @@ void InstantaneousTimeMirrorManager::scaleClusterTimes(double scalingFactor) {
   }
 }
 
-void InstantaneousTimeMirrorManager::setClusterVector(
-    const std::vector<seissol::solver::AbstractTimeCluster*>& clusters) {
-  this->clusters_ = clusters;
-}
-
 void initializeTimeMirrorManagers(double scalingFactor,
                                   double triggerTime,
                                   seissol::geometry::MeshReader* meshReader,
@@ -215,11 +214,13 @@ void initializeTimeMirrorManagers(double scalingFactor,
                                   InstantaneousTimeMirrorManager& increaseManager,
                                   InstantaneousTimeMirrorManager& decreaseManager,
                                   const seissol::SeisSol& seissolInstance,
-                                  const initializer::ClusterLayout* clusterLayout) {
-  increaseManager.init(scalingFactor, triggerTime, meshReader, ltsStorage, clusterLayout);
+                                  const initializer::ClusterLayout* clusterLayout,
+                                  const std::vector<solver::AbstractTimeCluster*>& clusters) {
+  increaseManager.init(scalingFactor, triggerTime, meshReader, ltsStorage, clusterLayout, clusters);
   const auto itmParameters = seissolInstance.parameters().model.itmParameters;
   const double eps = itmParameters.itmDuration;
 
-  decreaseManager.init(1 / scalingFactor, triggerTime + eps, meshReader, ltsStorage, clusterLayout);
+  decreaseManager.init(
+      1 / scalingFactor, triggerTime + eps, meshReader, ltsStorage, clusterLayout, clusters);
 };
 } // namespace seissol::physics

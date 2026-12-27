@@ -310,6 +310,9 @@ class TimeManager {
    */
   [[nodiscard]] bool kernelTimesKnown() const { return kernelTimesKnown_; }
 
+  /// All clusters of the time manager: those of the cells and of the faces, and the ghost clusters.
+  [[nodiscard]] std::vector<AbstractTimeCluster*> allClusters() const;
+
   void freeDynamicResources();
 
   void synchronizeTo(seissol::initializer::AllocationPlace place);

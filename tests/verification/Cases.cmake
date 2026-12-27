@@ -142,6 +142,24 @@ seissol_add_plastic_relaxation(NAME plasticity-relaxation-instant STEPS 8
 # which they leave out; the CPU CI runs them.
 seissol_add_plastic_wave(NAME plasticity-wave TV 7.8125e-03 LABELS convergence)
 
+# the time mirror makes the waves four times as fast from step 5 to step 15, and
+# the time steps four times as short: the 10 steps between become 40, so that
+# the 48 cells take 50 steps. Without the shorter steps, they would take 20, at
+# four times the CFL limit.
+set(SEISSOL_ITM
+    "equations.itmenable=1" "equations.itmstartingtime=3.0517578125e-04"
+    "equations.itmtime=6.103515625e-04" "equations.itmvelocityscalingfactor=4")
+seissol_add_minitest(
+    NAME itm-box48
+    MESH box48
+    PARAMETERS wave.par
+    STEPS 20
+    REQUIRE equations=elastic
+    SET ${SEISSOL_ITM}
+    ACTIVITY "v1:1e-12"
+    EXPECT_SUMMARY "simulation.cellUpdates=2400"
+    NO_SNAPSHOT
+    LABELS "smoke;itm")
 # without a fault file, the rupture is off, and the faces of the fault are
 # faces as any other
 seissol_add_minitest(
