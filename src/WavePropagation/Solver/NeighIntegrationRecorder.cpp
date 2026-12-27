@@ -203,15 +203,15 @@ void NeighIntegrationRecorder<Cfg>::recordConfigBoundaryBatches() {
       if (!batches.traces.empty()) {
         const auto key = kernels::configboundary::timeKey(neighborConfig);
         checkKey(key);
-        auto derivatives = typed(batches.derivatives);
-        auto traces = typed(batches.traces);
+        const auto derivatives = typed(batches.derivatives);
+        const auto traces = typed(batches.traces);
         (*currentTable_)[key].set(inner_keys::Wp::Id::FaceBuffer, derivatives);
         (*currentTable_)[key].set(inner_keys::Wp::Id::FaceTrace, traces);
       }
 
       const auto key = kernels::configboundary::toCanonicalKey(neighborConfig);
       checkKey(key);
-      auto traces = typed(batches.toCanonical);
+      const auto traces = typed(batches.toCanonical);
       (*currentTable_)[key].set(inner_keys::Wp::Id::FaceTrace, traces);
       (*currentTable_)[key].set(inner_keys::Wp::Id::CanonicalTrace, batches.canonical);
     });
@@ -351,7 +351,7 @@ void NeighIntegrationRecorder<Cfg>::recordCoupledCorrectors(const std::vector<re
 
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
     for (std::size_t family = 0; family < model::FamilyCount; ++family) {
-      auto& batch = batches[face][family];
+      const auto& batch = batches[face][family];
       if (batch.traces.empty()) {
         continue;
       }
