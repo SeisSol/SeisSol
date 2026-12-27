@@ -42,8 +42,11 @@ inline auto allocationModeBoundary() {
  * each of its sides there (LTS::BoundarySlots).
  */
 struct Boundary {
+  /// the data of the faces of FaceType::FreeSurfaceGravity
   struct GravityFaces : public initializer::VariantVariable<GravitationalFreeSurfaceFace> {};
+  /// the data of the faces of FaceType::Dirichlet
   struct DirichletFaces : public initializer::VariantVariable<DirichletFace> {};
+  /// the data of the faces of FaceType::Analytical
   struct AnalyticalFaces : public initializer::VariantVariable<AnalyticalFace> {};
 
   using Storage = initializer::Storage;

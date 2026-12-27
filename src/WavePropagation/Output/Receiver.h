@@ -106,12 +106,14 @@ struct DerivedReceiverQuantity {
   virtual void compute(std::vector<double>& output, const VelocityGradient& gradient) const = 0;
 };
 
+/// The rotation (curl) of the particle velocity in 1/s, as `rot1` to `rot3`.
 struct ReceiverRotation : public DerivedReceiverQuantity {
   ~ReceiverRotation() override = default;
   [[nodiscard]] std::vector<std::string> quantities() const override;
   void compute(std::vector<double>& output, const VelocityGradient& gradient) const override;
 };
 
+/// The strain rate in 1/s, the symmetric part of the velocity gradient, as `epsxx` to `epszz`.
 struct ReceiverStrain : public DerivedReceiverQuantity {
   ~ReceiverStrain() override = default;
   [[nodiscard]] std::vector<std::string> quantities() const override;
@@ -184,6 +186,7 @@ class ReceiverCluster {
 
   std::vector<Receiver>::iterator end() { return receivers_.end(); }
 
+  /// The number of values of a sample: the time, then quantityNames() for each simulation.
   [[nodiscard]] virtual size_t ncols() const = 0;
 
   //! @brief The number of simulations a sample holds: all simulations of the run.
@@ -193,7 +196,9 @@ class ReceiverCluster {
   //! one simulation after the other.
   [[nodiscard]] virtual std::vector<std::string> quantityNames() const = 0;
 
+  /// To be called after the last addReceiver() and before the first sample.
   virtual void allocateData() = 0;
+  /// Waits for the samples, and frees what allocateData() has set up.
   virtual void freeData() = 0;
 
   //! @brief Waits for the samples taken so far to be in the output of the receivers.

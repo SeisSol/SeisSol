@@ -21,8 +21,13 @@
 #include <vector>
 
 namespace seissol::dr::output::refiner {
+/// Divides fault faces into the triangles that the elementwise output writes, and collects the
+/// receivers on all of them: one per point of a triangle and simulation.
 class FaultRefiner {
   public:
+  /// What refineAndAccumulate() needs of a face besides its corners: how many levels are left to
+  /// divide, the cell and side of the face, the order of the output, which gives the points of a
+  /// triangle, and the number of simulations. `fault` is a face of the mesh, not owned.
   struct Data {
     int refinementLevel{};
     std::size_t faultFaceIndex{};
@@ -36,6 +41,8 @@ class FaultRefiner {
   using TrianglePair = std::pair<ExtTriangle, ExtTriangle>;
 
   [[nodiscard]] virtual int getNumSubTriangles() const = 0;
+  /// Divides `face`, given in space and on the reference cell in this order, and adds the receivers
+  /// on its parts to those collected so far.
   virtual void refineAndAccumulate(Data data, TrianglePair face) = 0;
   virtual ~FaultRefiner() = default;
 
@@ -54,18 +61,21 @@ class FaultRefiner {
   inline void addReceiver(Data data, TrianglePair& face);
 };
 
+/// Keeps a face as one triangle, whatever the number of levels.
 class NoRefiner : public FaultRefiner {
   public:
   [[nodiscard]] int getNumSubTriangles() const final { return 1; }
   void refineAndAccumulate(Data data, TrianglePair face) final;
 };
 
+/// Divides a triangle, in every level, into three that share its barycenter as a corner.
 class FaultFaceTripleRefiner : public FaultRefiner {
   public:
   [[nodiscard]] int getNumSubTriangles() const final { return 3; }
   void refineAndAccumulate(Data data, TrianglePair face) final;
 };
 
+/// Divides a triangle, in every level, into four through the midpoints of its sides.
 class FaultFaceQuadRefiner : public FaultRefiner {
   public:
   [[nodiscard]] int getNumSubTriangles() const final { return 4; }

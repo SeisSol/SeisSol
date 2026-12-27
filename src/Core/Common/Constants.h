@@ -15,6 +15,8 @@
 
 namespace seissol {
 
+/// The shape of the cells of the mesh, which are tetrahedra: how many faces and vertices they have,
+/// and in how many dimensions they lie.
 struct Cell {
   static constexpr std::size_t NumFaces = 4;
   static constexpr std::size_t NumVertices = 4;

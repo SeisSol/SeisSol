@@ -25,6 +25,10 @@ class ExecInfo;
 
 namespace seissol::io::writer {
 
+/// Values that an instruction writes: their type, their shape, and where they come from. The rank
+/// that plans the write has them by getLocalPointer(), if they are in its memory already, and
+/// getLocalSize() (in bytes); the executor by getPointer() and count() (in entries of the
+/// datatype).
 class DataSource {
   public:
   DataSource(std::shared_ptr<datatype::Datatype> datatype,
@@ -75,6 +79,8 @@ class DataSource {
   std::vector<Dimension> dimensionsP_;
 };
 
+/// Values that the write plan carries itself, copied when the source is made; for small data that
+/// all ranks hold alike.
 class WriteInline : public DataSource {
   public:
   WriteInline(const void* dataPtr,
@@ -138,6 +144,8 @@ class WriteInline : public DataSource {
   std::vector<unsigned char> data_;
 };
 
+/// A WriteBuffer or AdhocBuffer as the executor sees it: the buffer of ASYNC with the id that the
+/// plan states.
 class WriteBufferRemote : public DataSource {
   public:
   explicit WriteBufferRemote(YAML::Node node);
@@ -160,6 +168,9 @@ class WriteBufferRemote : public DataSource {
   int id_;
 };
 
+/// Values in the memory of the output, which are not copied here. ASYNC takes them when
+/// WriterModule hands over the write, at the end of processSyncPoint(); until then, they have to
+/// stay as they are.
 class WriteBuffer : public DataSource {
   public:
   WriteBuffer(const void* data,
@@ -185,6 +196,7 @@ class WriteBuffer : public DataSource {
 
   [[nodiscard]] bool managed() const override;
 
+  /// `count` entries at `data`, each with the extents `shape` (none for a single value).
   template <typename T>
   static std::shared_ptr<DataSource>
       create(const T* data,
@@ -194,7 +206,8 @@ class WriteBuffer : public DataSource {
     return std::make_shared<WriteBuffer>(data, count, datatype, shape);
   }
 
-  //! @brief A buffer whose shape says how it joins what is already in the dataset.
+  /// A buffer whose shape says how it joins what is already in the dataset. `count` is the number
+  /// of entries of this rank over the dimensions that are distributed or appended.
   template <typename T>
   static std::shared_ptr<DataSource> createShaped(
       const T* data,
@@ -210,6 +223,8 @@ class WriteBuffer : public DataSource {
   int id_{-1};
 };
 
+/// Values that are computed when the write is prepared, into a buffer of ASYNC: setData() gets the
+/// getTargetSize() bytes to fill, or null if there are none.
 class AdhocBuffer : public DataSource {
   public:
   [[nodiscard]] virtual std::size_t getTargetSize() const = 0;
@@ -247,6 +262,8 @@ class AdhocBuffer : public DataSource {
   int id_{-1};
 };
 
+/// An AdhocBuffer that a function fills, be it as a whole or element by element (see
+/// createElementwise()).
 class GeneratedBuffer : public AdhocBuffer {
   public:
   GeneratedBuffer(std::size_t sourceCount,
@@ -279,6 +296,8 @@ class GeneratedBuffer : public AdhocBuffer {
 
   void setData(void* targetPtr) override { std::invoke(generator_, targetPtr); }
 
+  /// For each of `sourceCount` elements, `handler(target, i)` fills the `targetCount` entries of
+  /// element `i`, each with the extents `shape`; several threads call it at once.
   template <typename T, typename F>
   static std::shared_ptr<GeneratedBuffer> createElementwise(
       std::size_t sourceCount,

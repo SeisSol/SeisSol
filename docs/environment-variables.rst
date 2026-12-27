@@ -88,6 +88,13 @@ but the run goes on: writing much data may well take that long. The clusters the
 the same time without progress.
 ``SEISSOL_WATCHDOG=0`` turns it off.
 
+Floating-point exceptions
+-------------------------
+
+``SEISSOL_FLOATING_POINT_EXCEPTION=1`` stops a run on the CPU at the first operation that is invalid (e.g. 0/0), divides by
+zero, overflows or underflows, so that a debugger or the core dump shows where a NaN or an infinity comes from. It takes the
+GNU C library and a CPU that can trap on such operations: those with x86 can, many with ARM and those with RISC-V cannot.
+
 Test of the halo exchange
 -------------------------
 
@@ -253,8 +260,10 @@ Output
 Two further variables are, for historic reasons, named ``XDMFWRITER``; they are
 also accepted with a ``SEISSOL_IO_`` prefix, which is the name to use:
 
-* ``XDMFWRITER_ALIGNMENT``: how far the bulk data of an output is aligned in the
-  file. A bulk write straddling a stripe boundary makes more than one storage
+* ``XDMFWRITER_ALIGNMENT``: how far the bulk data of an output is aligned in an
+  HDF5 file (in the flat binary files of an Xdmf output, the steps follow each
+  other without gaps). A bulk
+  write straddling a stripe boundary makes more than one storage
   target take part in a single write, which serializes them; what the right
   value is depends on the file system, so there is no default.
 * ``XDMFWRITER_BLOCK_SIZE``: no longer read. The previous writer gathered the data

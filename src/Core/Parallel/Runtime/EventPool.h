@@ -19,6 +19,7 @@
 namespace seissol::parallel::runtime {
 
 namespace internal {
+/// An event of an EventPool, with the number of references to it (see EventRef).
 struct EventSlot {
   void* event{nullptr};
   std::atomic<std::uint32_t> refs{0};

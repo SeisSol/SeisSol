@@ -98,6 +98,7 @@ class RateAndStateImpl : public ReceiverOutputImpl<Derived> {
   }
 };
 
+/// The output of the rate-and-state friction laws without thermal pressurization.
 class RateAndState : public RateAndStateImpl<RateAndState> {};
 } // namespace seissol::dr::output
 

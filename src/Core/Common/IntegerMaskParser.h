@@ -13,9 +13,14 @@
 #include <vector>
 
 namespace seissol {
+/// Turns a text such as `4,0-2,{3,7}` into lists of numbers, one list per entry: an entry is a
+/// number, a range (its ends included), or several numbers in braces. The environment variable
+/// SEISSOL_FREE_CPUS_MASK gives the free CPUs of each process of a node like this.
 class IntegerMaskParser {
   public:
   using MaskType = std::vector<std::vector<int>>;
+  /// The entries of `mask` up to the first one that it cannot read, which it does not report;
+  /// nothing if there are none.
   static auto parse(const std::string& mask) -> std::optional<MaskType>;
 
   private:

@@ -12,8 +12,10 @@
 #include <string_view>
 namespace seissol {
 
+/// The precision a configuration computes in: single (F32) or double (F64).
 enum class RealType { F32, F64 };
 
+/// Turns a RealType into the type of C++ with this precision, as the member `Type`; see RealT.
 template <RealType P>
 struct RealTypeWrapper {};
 

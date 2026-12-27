@@ -21,11 +21,15 @@
 
 namespace seissol::io::instance::point {
 
+/// A column of a table, or a quantity that a point records (see Grouping): its name and the type of
+/// its values.
 struct TableQuantity {
   std::string name;
   std::shared_ptr<datatype::Datatype> datatype;
 };
 
+/// A table whose rows a rank collects in memory: its columns are declared first, then its cells are
+/// added row by row. The derived classes write it to a file.
 class TableWriter {
   public:
   virtual ~TableWriter() = default;
@@ -52,6 +56,8 @@ class TableWriter {
 
   void addCellRaw(const void* data, std::size_t size);
 
+  /// Adds the next cell of the row, which ends with the last column. `T` has to be exactly the type
+  /// of the column, which nothing checks.
   template <typename T>
   void addCell(const T& data) {
     addCellRaw(&data, sizeof(T));
@@ -68,7 +74,8 @@ class TableWriter {
 
   protected:
   /**
-   * @brief Whether the plan being built is the first of this run, which starts the file.
+   * @brief Whether the plan being built is the first of this run, which starts the file; only the
+   * first call says so.
    *
    * A run resuming from a checkpoint starts a file of its own as well, so this is not the same as
    * the output counter being zero.

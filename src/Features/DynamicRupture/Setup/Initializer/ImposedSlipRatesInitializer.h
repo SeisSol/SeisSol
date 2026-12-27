@@ -34,29 +34,26 @@ class ImposedSlipRatesInitializer : public BaseDRInitializer {
   void readFault(DynamicRupture::Storage& drStorage) override;
 
   /**
-   * Add additional parameters to be read from the easi file
-   * This will be specialized in the derived friction law initializers
-   * @param parameterToStorageMap reference to a std::unordered_map<std::string, double*>, which
-   * maps the parameter name, to the address in memory, where the parameter shall be stored
-   * @param layer reference to a Storage layer
+   * Adds the parameters of the source time function besides slip and onset (see
+   * BaseDRInitializer::addAdditionalParameters()).
    */
   void addAdditionalParameters(std::unordered_map<std::string, void*>& parameterToStorageMap,
                                DynamicRupture::Layer& layer) override = 0;
 
   /**
-   * Ensure that all parameters are correct.
-   * @param it
+   * Corrects the parameters of the source time function where the interpolation of the fault files
+   * leaves values that it does not allow; does nothing by default.
    */
   virtual void fixInterpolatedSTFParameters(DynamicRupture::Layer& layer);
 
   private:
   /**
-   * Rotate slip from strike/dip cooordinate system to the fault aligned coordinate system.
-   * @param it
-   * @param strikeSlip: Slip in strike direction
-   * @param dipSlip: Slip in dip direction
-   * @param imposedSlipDirection1: Slip in fault aligned direction 1
-   * @param imposedSlipDirection2: Slip in fault aligned direction 2
+   * Rotate slip from strike/dip coordinate system to the fault aligned coordinate system.
+   * @param layer The faces of the fault
+   * @param strikeSlip Slip in strike direction
+   * @param dipSlip Slip in dip direction
+   * @param imposedSlipDirection1 Slip in fault aligned direction 1
+   * @param imposedSlipDirection2 Slip in fault aligned direction 2
    */
   template <typename Cfg>
   void rotateSlipToFaultCS(
@@ -67,6 +64,9 @@ class ImposedSlipRatesInitializer : public BaseDRInitializer {
       Real<Cfg> (*imposedSlipDirection2)[misc::NumPaddedPoints<Cfg>]);
 };
 
+/// The initializer of the imposed slip rates with the regularized Yoffe function (YoffeSTF): reads
+/// also its times `tau_S` and `tau_R` (s), and keeps 0 <= tau_S <= tau_R where their interpolation
+/// violates it.
 class ImposedSlipRatesYoffeInitializer : public ImposedSlipRatesInitializer {
   using ImposedSlipRatesInitializer::ImposedSlipRatesInitializer;
 
@@ -77,6 +77,8 @@ class ImposedSlipRatesYoffeInitializer : public ImposedSlipRatesInitializer {
   void fixInterpolatedSTFParameters(DynamicRupture::Layer& layer) override;
 };
 
+/// The initializer of the imposed slip rates with the Gaussian source time function (GaussianSTF):
+/// reads also its rise time `rupture_rise_time` (s).
 class ImposedSlipRatesGaussianInitializer : public ImposedSlipRatesInitializer {
   using ImposedSlipRatesInitializer::ImposedSlipRatesInitializer;
 
@@ -85,6 +87,8 @@ class ImposedSlipRatesGaussianInitializer : public ImposedSlipRatesInitializer {
                                DynamicRupture::Layer& layer) override;
 };
 
+/// The initializer of the imposed slip rates that release all slip at the onset (DeltaSTF), which
+/// needs nothing besides slip and onset.
 class ImposedSlipRatesDeltaInitializer : public ImposedSlipRatesInitializer {
   using ImposedSlipRatesInitializer::ImposedSlipRatesInitializer;
 

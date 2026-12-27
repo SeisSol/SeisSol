@@ -18,6 +18,7 @@ namespace seissol {
 /// strftime format of the time stamps in the names of backup files
 constexpr auto BackupTimeStampFormat = "%Y-%m-%d_%H-%M-%S";
 
+/// Whether there is something at the path of `entry`: a directory, but also a file.
 auto directoryExists(const std::filesystem::directory_entry& entry) -> bool;
 
 /**

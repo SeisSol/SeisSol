@@ -26,6 +26,13 @@ class StreamRuntime;
 
 namespace seissol::solver {
 
+/// An actor that takes the time steps of a cluster of cells (CellCluster) or faces (FaceCluster),
+/// or that stands in for cells of another rank (GhostCluster): from one synchronization point to
+/// the next, it predicts and corrects each step as soon as the clusters it waits for (see connect()
+/// and observe()) are far enough.
+///
+/// It learns of them only what they publish (ActorProgress), so different threads may act for
+/// different clusters, but only one at a time for each.
 class AbstractTimeCluster {
   private:
   ActorPriority priority_ = ActorPriority::Low;
@@ -240,7 +247,10 @@ class AbstractTimeCluster {
 
   [[nodiscard]] virtual std::string description() const { return ""; }
 
+  /// The action the cluster may take next. It first takes over the progress of the neighbors, which
+  /// calls the handlers of their actions (see refreshNeighbors()).
   virtual ActorAction getNextLegalAction();
+  /// Takes the next legal action, if there is one; without waiting for the neighbors.
   virtual ActResult act();
   virtual void finalize();
 
@@ -251,8 +261,7 @@ class AbstractTimeCluster {
    */
   void checkProgress() { trackProgress(false); }
 
-  ///* Returns the priority of the cluster. Larger numbers indicate a higher priority.
-  ///* Can be used e.g. to always update copy clusters before interior ones.
+  /// The priority of the cluster, e.g. to update the copy layers before the interior ones.
   [[nodiscard]] virtual ActorPriority getPriority() const;
   virtual void setPriority(ActorPriority priority);
 
@@ -279,6 +288,8 @@ class AbstractTimeCluster {
    * All clusters need to be reset before any of them acts again after a synchronization point.
    */
   void observe(AbstractTimeCluster& other);
+  /// Sets the next synchronization point, in seconds; once the cluster has reached the last one,
+  /// and before reset().
   void setSyncTime(double newSyncTime);
 
   [[nodiscard]] ActorState getState() const;
@@ -287,6 +298,8 @@ class AbstractTimeCluster {
 
   virtual void setTime(double time);
 
+  /// Called once all clusters have reached the synchronization point and their work is done, also
+  /// on the device.
   virtual void finishPhase();
 
   [[nodiscard]] long getTimeStepRate() const;
@@ -368,19 +381,18 @@ class AbstractTimeCluster {
   }
 
   /**
-   * @brief Returns the time step size of the cluster.
-   * @return the time step size of the cluster.
+   * The size of the full time steps of the cluster (those that no synchronization point cuts
+   * short), in seconds.
    */
   double getClusterTimes();
   /**
-   * @brief Sets the time step size of the cluster.
-   * @param newTimeStepSize
+   * Sets the size of the full time steps, in seconds. The clusters that wait for this one keep a
+   * copy of it (see getNeighborClusters()), which has to be set as well.
    */
   void setClusterTimes(double newTimeStepSize);
 
   /**
-   * @brief Returns the neighbor clusters of the cluster.
-   * @return the pointer to the vector of neighbor clusters.
+   * The clusters this one waits for, with what it knows of them.
    */
   std::vector<NeighborCluster>* getNeighborClusters();
 };

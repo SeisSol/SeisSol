@@ -19,11 +19,18 @@
 #include <vector>
 
 namespace seissol::solver {
+/// Owns the ghost clusters of a rank, and keeps their halo exchanges going while the time manager
+/// advances the other clusters; the kinds differ in the thread that does so.
 class AbstractCommunicationManager {
   public:
   using GhostClustersT = std::vector<std::unique_ptr<GhostCluster>>;
+  /// Called by the main thread between the actions of the other clusters; lets the ghost clusters
+  /// act, unless a thread of their own does.
   virtual void progression() = 0;
+  /// Whether all ghost clusters have reached the synchronization point.
   [[nodiscard]] virtual bool checkIfFinished() const = 0;
+  /// Once all ghost clusters have reached the synchronization point, sets their next one, in
+  /// seconds; from then on, they may act again.
   virtual void reset(double newSyncTime);
 
   /**
@@ -43,6 +50,7 @@ class AbstractCommunicationManager {
   GhostClustersT ghostClusters_;
 };
 
+/// The main thread acts for the ghost clusters, whenever it calls progression().
 class SerialCommunicationManager : public AbstractCommunicationManager {
   public:
   explicit SerialCommunicationManager(GhostClustersT ghostClusters);
@@ -50,6 +58,8 @@ class SerialCommunicationManager : public AbstractCommunicationManager {
   [[nodiscard]] bool checkIfFinished() const override;
 };
 
+/// A helper thread acts for the ghost clusters from reset() on, until all of them have reached the
+/// synchronization point; nobody else may act for them meanwhile.
 class ThreadedCommunicationManager : public AbstractCommunicationManager {
   public:
   ThreadedCommunicationManager(GhostClustersT ghostClusters, const parallel::Pinning* pinning);

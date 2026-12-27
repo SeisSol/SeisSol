@@ -28,6 +28,10 @@
 
 namespace seissol::kernels {
 
+/// The predictor of the cells of the configuration `Cfg`: how the unknowns of a cell evolve over a
+/// time step without its neighbors, and their time integral over the step. Each solver implements
+/// it and gives the evolution a form of its own, which its TimeKernel evaluates; the threads of a
+/// cluster call the same object at once.
 template <typename Cfg>
 class SpacetimeKernel : public Kernel<Cfg> {
   public:
@@ -58,8 +62,9 @@ class SpacetimeKernel : public Kernel<Cfg> {
    * @param tmp Local integration temporary data object (contains thread-local data for a cell; to
    * pass to the integration computation)
    * @param timeIntegrated Output: time integration data.
-   * @param timeDerivativesOrSTP Output: space-time evoluion.
-   * @param updateDisplacement Update the face displacement (needed for elastic-acoustic)
+   * @param timeDerivativesOrSTP Output: space-time evolution; may be null if nobody needs it.
+   * @param updateDisplacement Whether to update the displacements of the faces of a free surface
+   * with gravity as well; those of the other faces are left to the cluster.
    */
   virtual void computeAder(const Step& coeffs,
                            double timeStepWidth,

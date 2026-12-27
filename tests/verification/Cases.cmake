@@ -213,6 +213,25 @@ seissol_add_minitest(
     ACTIVITY "v1:1e-12"
     EXPECT_SUMMARY "simulation.cellUpdates=2400"
     LABELS "smoke;itm")
+# on several ranks, the materials beyond the borders between them change as well
+seissol_add_minitest(
+    NAME itm-box48-mpi4
+    MESH box48
+    PARAMETERS wave.par
+    STEPS 20
+    RANKS 4
+    REQUIRE equations=elastic material-nodal=false
+    SET "equations.itmenable=1" "equations.itmstartingtime=3.0517578125e-04"
+        "equations.itmtime=6.103515625e-04" "equations.itmvelocityscalingfactor=4"
+    ACTIVITY "v1:1e-12"
+    NO_SNAPSHOT
+    LABELS "smoke;itm;mpi")
+seissol_add_comparison(
+    NAME bitwise-itm-box48-mpi4
+    REFERENCE itm-box48
+    CANDIDATE itm-box48-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;itm;mpi")
 
 # without a fault file, the rupture is off, and the faces of the fault are
 # faces as any other
@@ -2146,6 +2165,18 @@ seissol_add_rupture(NAME rupture-lsw-tpapprox FL 1058 FAULT fault-lsw.yaml)
 # FL=16 is tested directly, so it needs no snapshot of its own
 seissol_add_rupture(NAME rupture-lsw-legacy FL 2 FAULT fault-lsw.yaml NO_SNAPSHOT)
 
+# the fault files can also be given for each simulation by itself, without one for all
+seissol_add_rupture(NAME rupture-lsw-file0 FL 16 FAULT fault-lsw.yaml
+                    SET "DynamicRupture.ModelFileName=''"
+                        "DynamicRupture.ModelFileName0='fault-lsw.yaml'"
+                    NO_SNAPSHOT)
+seissol_add_comparison(
+    NAME bitwise-rupture-lsw-file0
+    REFERENCE rupture-lsw
+    CANDIDATE rupture-lsw-file0
+    TOLERANCE 0
+    LABELS "bitwise;dr")
+
 foreach (law aging:3 slip:4)
   string(REPLACE ":" ";" law ${law})
   list(GET law 0 name)
@@ -2155,6 +2186,17 @@ foreach (law aging:3 slip:4)
   seissol_add_rupture(NAME rupture-rs-${name}-tp FL ${number} FAULT fault-rs-tp.yaml
                       SET ${SEISSOL_RS} ${SEISSOL_TP})
 endforeach()
+# the fault file goes before the parameter file, also with the names that former versions had for
+# its parameters
+seissol_add_rupture(NAME rupture-rs-aging-former-names FL 3 FAULT fault-rs-former-names.yaml
+                    SET ${SEISSOL_RS} "DynamicRupture.RS_f0=0.3" "DynamicRupture.RS_b=0.1"
+                    NO_SNAPSHOT)
+seissol_add_comparison(
+    NAME bitwise-rupture-rs-aging-former-names
+    REFERENCE rupture-rs-aging
+    CANDIDATE rupture-rs-aging-former-names
+    TOLERANCE 0
+    LABELS "bitwise;dr")
 # a friction of 0.625 is beyond what this law holds at the initial slip rate in
 # a non-negative state; see its fault files
 seissol_add_rupture(NAME rupture-rs-svw FL 7 FAULT fault-rs-svw.yaml
@@ -2221,6 +2263,28 @@ seissol_add_rupture(NAME reject-rupture-receivers-file FL 16 FAULT fault-lsw.yam
 seissol_add_rupture(NAME null-faultskew48-lsw FL 16 FAULT fault-lsw.yaml
                     MESH faultskew48 SET ${SEISSOL_NO_NUCLEATION} EXPECT_ZERO
                     LABELS null)
+
+# The output of a fault without a friction law shows the tractions of the waves
+# that cross it, as that of a fault does whose friction law holds them. (Only the
+# latter has a coefficient of friction, so both leave out the column.)
+set(SEISSOL_WAVE_ACROSS_FAULT
+    "IniCondition.cICType='Planarwave'" "IniCondition.kVec=0.06283185307179587 0.0 0.0"
+    "Pickpoint.OutputMask=1 1 1 0 1 1 0 0 0 0 0 0"
+    ${SEISSOL_NO_NUCLEATION})
+seissol_add_rupture(NAME locked-rupture-lsw FL 16 FAULT fault-lsw.yaml
+                    SET ${SEISSOL_WAVE_ACROSS_FAULT}
+                    AT_MOST "SRs:0" "SRd:0" NO_SNAPSHOT)
+seissol_add_rupture(NAME locked-rupture-nofault FL 0 FAULT fault-lsw.yaml
+                    SET ${SEISSOL_WAVE_ACROSS_FAULT}
+                    AT_MOST "SRs:0" "SRd:0" NO_SNAPSHOT)
+seissol_add_comparison(
+    NAME identity-locked-rupture-nofault
+    REFERENCE locked-rupture-lsw
+    CANDIDATE locked-rupture-nofault
+    TOLERANCE ${SEISSOL_WELDED_ROUNDING}
+    SINGLE_TOLERANCE ${SEISSOL_WELDED_ROUNDING_SINGLE}
+    SCALE column
+    LABELS "identity;dr")
 
 # Without its nucleation, a fault with a rate-and-state law goes on creeping at
 # its initial slip rate, 1e-16 m/s, and the receivers have to say so. The

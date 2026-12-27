@@ -26,14 +26,18 @@ inline void sanitize(std::string& input) {
   utils::StringUtils::toLower(input);
 }
 
-// A small helper class which reads a YAML node dictionary. It keeps track of all items that have
-// been read and reports all values which are not used or not used anymore.
 // TODO(David): maybe make the reader more tree-like (i.e. keep a central set on which nodes have
 // been visited), and output all non-understood values at the end and not between sections
+
+/// Reads the fields of the parameter file, or of one of its sections (see readSubNode()). It keeps
+/// track of the fields that were looked at, and reports the given ones that SeisSol does not use
+/// any more or does not know (see warnDeprecated() and warnUnknown()).
 class ParameterReader {
   public:
   ParameterReader(const YAML::Node& node, std::string rootPath, bool empty);
 
+  /// The value of `field`, if it is given. A bool is read as a number, and true if that is
+  /// positive.
   template <typename T>
   std::optional<T> read(const std::string& field) {
     if (hasField(field)) {
@@ -132,6 +136,9 @@ class ParameterReader {
     }
   }
 
+  /// The value of the first one of `fields` that is given; the run ends if none is. All but the
+  /// first name are deprecated, which a warning tells. Without `required`, nothing gets read, and
+  /// the value is T{}.
   template <typename T>
   T readIfRequiredAlternatives(const std::vector<std::string>& fields, bool required) {
     if (required) {
@@ -177,6 +184,8 @@ class ParameterReader {
     }
   }
 
+  /// The path that `field` gives, if any, from the directory of the parameter file, or else from
+  /// the working directory: canonical if the file exists in either, and as it was given if not.
   std::optional<std::string> readPath(const std::string& field);
   std::string readPathOrFail(const std::string& field, const std::string& failMessage);
 
@@ -184,6 +193,8 @@ class ParameterReader {
   void warnDeprecated(const std::vector<std::string>& fields);
   void warnUnknown(const std::string& prefix = "") const;
   void markUnused(const std::vector<std::string>& fields);
+  /// The reader of the section `subnodeName`, always the same one, which this reader owns; without
+  /// such a section, one that finds no fields.
   ParameterReader* readSubNode(const std::string& subnodeName);
   bool hasField(const std::string& field);
 

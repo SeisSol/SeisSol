@@ -36,6 +36,8 @@ class MiniSeisSolWriter {
              const SystemInfo& systemInfo) const;
 
   private:
+  /// The time this rank took for the work of mini SeisSol, in seconds, and its weight in the
+  /// partition (the inverse of it).
   struct Measurement {
     double elapsedTime;
     double weight;

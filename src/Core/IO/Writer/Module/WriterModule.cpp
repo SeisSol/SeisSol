@@ -152,7 +152,7 @@ void WriterModule::processSyncPoint(double time) {
   const auto seconds = [](auto from, auto to) {
     return std::chrono::duration<double>(to - from).count();
   };
-  // where the main thread spent its time on this write, up to here
+  // where this thread spent its time on this write, up to here
   logInfo() << "Output Writer" << settings_.name << ": triggering write at" << time << "after"
             << seconds(start, handedOver) << "s (waiting for the previous write"
             << seconds(start, waited) << "s, plan" << seconds(waited, planned) << "s, data"

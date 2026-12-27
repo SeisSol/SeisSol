@@ -35,9 +35,10 @@
 
 /**
  * The variables of the cells of the wave propagation in the storage of the cells (see LTS): their
- * unknowns, their buffers and derivatives, the data of their integration, their materials, and the
+ * unknowns, their traces on the faces, the data of their integration, their materials, and the
  * mappings of their faces. The solvers add what they keep beyond that (see
- * Solver/<solver>/Storage.h).
+ * `Solver/<solver>/Storage.h`). They belong to the copy and interior cells, and to the ghost cells
+ * only where their descriptions say so.
  */
 namespace seissol::LTS {
 
@@ -65,26 +66,40 @@ constexpr std::size_t MaterialNodes = tensor::materialNodes<Cfg>::Shape[0];
 template <typename Cfg>
 using NodalMaterialArray = std::array<model::MaterialOf<Cfg>, MaterialNodes<Cfg>>;
 
+/// The unknowns of a cell: the coefficients of its basis functions, on the host and on the device.
 struct Dofs : public initializer::VariantVariable<DofsArray> {};
+/// The unknowns of a ghost cell, for the outputs only: writer::DofSync fetches them to the host.
 struct DofsHalo : public initializer::VariantVariable<DofsArray> {};
-// What the neighbor across each face writes there for this cell: its FaceBuffers of that face (see
-// FaceTraces), in the reals of its own configuration.
+/// Per face, pointer to what the neighbor across it writes there for this cell, on the host: its
+/// FaceBuffers of that face, in the reals of its own configuration; null at a boundary of the
+/// domain and on a fault.
 struct FaceNeighbors : public initializer::Variable<std::array<void*, Cell::NumFaces>> {};
+/// What the predictor and the local integration of a cell read, on the host and on the device; see
+/// LocalIntegrationData.
 struct LocalIntegration : public initializer::VariantVariable<LocalIntegrationData> {};
+/// What the neighbor integration of a cell reads, on the host and on the device; see
+/// NeighboringIntegrationData.
 struct NeighboringIntegration : public initializer::VariantVariable<NeighboringIntegrationData> {};
-// per face towards a neighbor of another family in another configuration, what the face keeps of
-// the coupling of the two (see kernels::ConfigBoundary), in the bucket CouplingMatrices; null for
-// the other faces. That is the coupling matrix, the contribution of the neighbor to the Godunov
-// state in the quantities of the cell; a companion keeps what the corrector of its own that such a
-// face takes applies at the points of it (kernels::CouplingLayout)
+/// Per face towards a neighbor of another family in another configuration, pointer to what the face
+/// keeps of the coupling of the two (see kernels::ConfigBoundary): in CouplingMatrices on the host;
+/// null for the other faces. That is the coupling matrix, the contribution of the neighbor to the
+/// Godunov state in the quantities of the cell; a companion keeps what the corrector of its own
+/// that such a face takes applies at the points of it (kernels::CouplingLayout).
 struct Coupling : public initializer::VariantVariable<FaceRealPtrs> {};
+/// The matrices that Coupling and CouplingDevice point to, on the host and on the device.
 struct CouplingMatrices : public initializer::VariantBucket<Real> {};
+/// The material of a cell, of the type that its configuration sets, on the host. Ghost cells have
+/// it as well.
 struct MaterialData : public initializer::VariantVariable<model::MaterialOf> {};
 /// The material of a cell at the points it is sampled at inside the cell, where the run samples it
 /// (WavePropagationParameters::materialNodal); of the ghost cells as well, since a fault face reads
 /// the material of both its cells at its own points, and one of them can sit on another rank.
 struct NodalMaterialData : public initializer::VariantVariable<NodalMaterialArray> {};
+/// Pointers to the MaterialData of a cell and of its neighbors, on the host; at a boundary of the
+/// domain, the material of the cell takes the place of the neighbor's.
 struct Material : public initializer::Variable<CellMaterialData> {};
+/// Per face of a fault, what the cell takes from the dynamic rupture there, on the host; see
+/// CellDRMapping.
 struct DRMapping : public initializer::VariantVariable<FaceDRMappings> {};
 /// Where the data of the boundary condition of each face of a cell is, where its face type keeps
 /// any (see Boundary): the index of the face among those of its type in the layer of the same color
@@ -97,44 +112,64 @@ inline constexpr std::uint32_t NoBoundarySlot = std::numeric_limits<std::uint32_
 /// same color; NoSurfaceSlot for the others.
 struct SurfaceSlots : public initializer::Variable<std::array<std::uint32_t, Cell::NumFaces>> {};
 inline constexpr std::uint32_t NoSurfaceSlot = std::numeric_limits<std::uint32_t>::max();
-// The traces of the cells on their faces and what they write there for their neighbors (see
-// FaceTraces and FaceBuffers): of the interior in Buffers; of the copy and ghost layers, which MPI
-// sends and receives, in BuffersHalo, which SEISSOL_USM_MPI makes unified memory (see
-// AllocationPreset::TimebucketHalo). withBuffersOf() picks the one of a layer.
+/// The memory of the FaceTraces and FaceBuffers of the interior cells, on the host and on the
+/// device; withBuffersOf() picks the bucket of a layer.
 struct Buffers : public initializer::VariantBucket<Real> {};
+/// As Buffers, of the copy and ghost cells: what MPI sends and receives, and what SEISSOL_USM_MPI
+/// puts into unified memory (see AllocationPreset::TimebucketHalo).
 struct BuffersHalo : public initializer::VariantBucket<Real> {};
 
-// The traces of a cell on its faces (see kernels::writeFaceTraces), in the bucket of its buffers:
-// on each face, the trace of its time integral over its step, which its own corrector reads
-// (FaceTraces), and what it writes there for the neighbor across the face (FaceBuffers, see
-// LtsSetup::faceBuffer): the same trace where the neighbor runs at the same time step, the traces
-// summed over its steps where the neighbor takes a larger one, the traces of its time derivatives
-// where the neighbor takes a smaller one or the face is on a fault, and none at a boundary. A ghost
-// cell has only what its neighbors read of it. FaceNeighbors points to the FaceBuffers of the
-// neighbor on the same face.
+/// Per face of a cell, the trace of its time integral over its step, which its own corrector reads
+/// (see kernels::writeFaceTraces); in the bucket of its buffers, on the host. A ghost cell has
+/// none.
 struct FaceTraces : public initializer::VariantVariable<FaceRealPtrs> {};
+/// Per face of a cell, what it writes there for the neighbor across the face (see
+/// LtsSetup::faceBuffer), in the bucket of its buffers, on the host: its FaceTraces where the
+/// neighbor runs at the same time step, the traces summed over its steps where the neighbor takes a
+/// larger one, the traces of its time derivatives where the neighbor takes a smaller one or the
+/// face is on a fault, and none at a boundary. A ghost cell has only what its neighbors read of it.
+/// FaceNeighbors points to the FaceBuffers of the neighbor on the same face.
 struct FaceBuffers : public initializer::VariantVariable<FaceRealPtrs> {};
+/// As FaceTraces, to the memory of the device. The pointers themselves lie on the host, for the
+/// recorders of the batches, and are valid in a build for a device only.
 struct FaceTracesDevice : public initializer::VariantVariable<FaceRealPtrs> {};
+/// As FaceBuffers, on the device; see FaceTracesDevice.
 struct FaceBuffersDevice : public initializer::VariantVariable<FaceRealPtrs> {};
 /// A trace of zeros, which the corrector of a face without a neighbor reads as the neighbor's (see
 /// kernels::applyFaceCorrectors). One per layer.
 struct ZeroFaceTrace : public initializer::VariantBucket<Real> {};
 
+/// As FaceNeighbors, on the device; see FaceTracesDevice.
 struct FaceNeighborsDevice : public initializer::Variable<std::array<void*, Cell::NumFaces>> {};
+/// As Coupling, on the device; see FaceTracesDevice.
 struct CouplingDevice : public initializer::VariantVariable<FaceRealPtrs> {};
+/// As DRMapping, on the device; see FaceTracesDevice.
 struct DRMappingDevice : public initializer::VariantVariable<FaceDRMappings> {};
 
+/// What the energy output reads of the material of a cell besides its MaterialData, computed once
+/// at the setup (see model::EnergyCompute); on the host.
 struct EnergyData : public initializer::VariantVariable<EnergyDataOf> {};
 
+/// Scratch memory of the device for the time integrals of the cells, from which they write their
+/// traces, and after that in the neighbor integration, for the traces over the step of a cell of
+/// the neighbors that take a larger one.
 struct IntegratedDofsScratch : public initializer::VariantScratchpad<Real> {};
+/// Scratch memory of the device for the evolution of the cells, of which they keep traces only.
 struct DerivativesScratch : public initializer::VariantScratchpad<Real> {};
+/// Scratch memory of the device: per face of a free surface with gravity, its displacement along
+/// the normal at the nodes, integrated over the time step (not an average).
 struct NodalAvgDisplacements : public initializer::VariantScratchpad<Real> {};
+/// Scratch memory in a build for a device: per face of an analytical boundary, the state behind it
+/// at the nodes, integrated over the time step; the host evaluates it, and the device reads it.
 struct AnalyticScratch : public initializer::VariantScratchpad<Real> {};
 
-// the time integrals of the neighbors of other configurations, in their configuration, in the
-// canonical form, and converted (see kernels::ConfigBoundary); in bytes, as they mix reals
+/// Scratch memory of the device for the traces of the neighbors of other configurations: in their
+/// configuration, in the canonical form, and converted (see kernels::ConfigBoundary); in bytes, as
+/// they mix reals.
 struct ConfigBoundaryScratch : public initializer::Scratchpad<std::uint8_t> {};
 
+/// The time integral of the unknowns since the start of the simulation, on the host and on the
+/// device, for the wave field outputs that ask for it; without memory if none does.
 struct Integrals : public initializer::VariantVariable<DofsArray> {};
 
 /// What the faces of a weight-adjusted cell lift without material within one step, until the cell

@@ -25,18 +25,18 @@
 
 namespace seissol::dr::friction_law {
 /**
- * Abstract Base for friction solver class with the public interface
- * Only needed to be able to store a unique_ptr<FrictionSolver> in TimeCluster.
- * BaseFrictionLaw has a template argument for CRTP, hence, we can't store a pointer to any
- * BaseFrictionLaw. It also does not depend on the configuration the friction law computes in.
- *
- * Note: this class, FrictionSolver, must be trivially copyable. It is (or was?) important for GPU
- * offloading.
+ * A friction solver as its users see it, whatever its friction law and the configuration that it
+ * computes in (see FrictionSolverImpl, makeFrictionSolverFactory()): setupLayer() points it at the
+ * faces of a layer, evaluate() computes the friction of a time step for them. A solver of the host
+ * computes at once, one of the device puts its work on the stream of the runtime.
  */
 class FrictionSolver {
   public:
   virtual ~FrictionSolver() = default;
 
+  /// The sub-steps of a time step, as computeDeltaT() makes them: the distances (s) between the
+  /// time points at which the friction is solved, the first one from the start of the step on. The
+  /// last one reaches to the end of the step.
   struct FrictionTime {
     std::vector<double> deltaT;
   };
@@ -44,6 +44,8 @@ class FrictionSolver {
   virtual void setupLayer(DynamicRupture::Layer& layerData,
                           seissol::parallel::runtime::StreamRuntime& runtime) = 0;
 
+  /// The step starts at `fullUpdateTime` (s; see also setClock()). `timeWeights` are the weights of
+  /// the time points of the sub-steps in the integral over the step.
   virtual void evaluate(double fullUpdateTime,
                         const FrictionTime& frictionTime,
                         const double* timeWeights,
@@ -56,8 +58,9 @@ class FrictionSolver {
   virtual void setClock(const double* /*deviceClock*/) {}
 
   /**
-   * compute the DeltaT from the current timePoints of the configuration `Cfg`; call this function
-   * before evaluate to set the correct DeltaT
+   * The sub-steps for evaluate(), from the time points of the configuration `Cfg` in the step (s,
+   * from its start on), of which there are misc::TimeSteps. They have to lie symmetrically in the
+   * step: the last one is taken to be as far from its end as the first one from its start.
    */
   template <typename Cfg>
   static FrictionTime computeDeltaT(const std::vector<double>& timePoints);
@@ -68,7 +71,8 @@ class FrictionSolver {
 };
 
 /**
- * The data of a friction solver of the configuration `Cfg`, taken from the storage of a layer.
+ * What all friction solvers of the configuration `Cfg` keep: the parameters of the friction laws in
+ * its reals, and the weights of the points of a face.
  */
 template <typename Cfg>
 class FrictionSolverImpl : public FrictionSolver {
@@ -78,6 +82,8 @@ class FrictionSolverImpl : public FrictionSolver {
   explicit FrictionSolverImpl(const FrictionLawParameters<Real<Cfg>>& userDRParameters)
       : drParameters_(userDRParameters) {}
 
+  /// To be called once, before setupLayer(): takes the matrices from `globalData`, which has to
+  /// outlive the solver, and allocates what else the solver needs.
   virtual void allocateAuxiliaryMemory(GlobalData<Cfg>* globalData) {
     spaceWeights_ = globalData->*init::quadweights<Cfg>::PoolMember;
   }

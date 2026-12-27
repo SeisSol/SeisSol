@@ -67,6 +67,8 @@ decltype(auto) dispatchConfigById(ConfigId id, F&& function, std::index_sequence
   return Callers.at(id)(std::forward<F>(function));
 }
 
+/// Turns a variant of configurations into a tuple with one `T<Cfg>` for each configuration `Cfg`,
+/// in their order, as the member `Type`; for PerConfig.
 template <template <typename> typename T, typename Variant>
 struct PerConfigValues;
 
@@ -75,6 +77,8 @@ struct PerConfigValues<T, std::variant<Cfgs...>> {
   using Type = std::tuple<T<Cfgs>...>;
 };
 
+/// Turns a variant of configurations into the variant of the types `T<Cfg>` of each configuration
+/// `Cfg`, in their order, as the member `Type`; for ConfigVariantOf.
 template <template <typename> typename T, typename Variant>
 struct OfConfigVariant;
 

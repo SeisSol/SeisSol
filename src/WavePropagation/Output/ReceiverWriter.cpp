@@ -56,8 +56,9 @@ ReceiverWriter::ReceiverWriter(RunContext& run) : run_(run) {}
 ReceiverWriter::~ReceiverWriter() = default;
 
 Eigen::Vector3d parseReceiverLine(const std::string& line) {
-  const std::regex rgx("\\s+");
-  std::sregex_token_iterator iter(line.begin(), line.end(), rgx, -1);
+  // what is between the white space, which may also come first
+  const std::regex rgx("\\S+");
+  std::sregex_token_iterator iter(line.begin(), line.end(), rgx);
   const std::sregex_token_iterator end;
   Eigen::Vector3d coordinates{};
   std::uint32_t numberOfCoordinates = 0;

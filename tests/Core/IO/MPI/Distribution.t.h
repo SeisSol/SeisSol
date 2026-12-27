@@ -46,11 +46,17 @@ TEST_CASE("Distributor identity mapping" * doctest::test_suite("mpi")) {
   dist.setup(sourceIds, targetIds);
 
   std::vector<double> targetData(ElemsPerRank, -1.0);
-  dist.distribute(targetData.data(), sourceData.data()).complete();
+  auto values = dist.distribute(targetData.data(), sourceData.data());
+  values.complete();
 
   for (std::size_t i = 0; i < ElemsPerRank; ++i) {
     CHECK(targetData[i] == doctest::Approx(targetIds[i] * 10.0));
   }
+
+  // they arrive once
+  targetData.assign(ElemsPerRank, -1.0);
+  values.complete();
+  CHECK(targetData == std::vector<double>(ElemsPerRank, -1.0));
 }
 
 // ---------------------------------------------------------------------------

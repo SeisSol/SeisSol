@@ -18,9 +18,8 @@ namespace seissol::initializer {
 
 /// Turns a clustering into the vertex weights the graph partitioner is fed with.
 ///
-/// This is the only part of the LTS setup that is polymorphic, and the only part that knows
-/// about ParMETIS conventions. It reads a ClusteringResult and produces weights; it has no say
-/// in how the clustering was arrived at.
+/// This is the only part of the LTS setup that knows about ParMETIS conventions. It reads a
+/// ClusteringResult and produces weights; it has no say in how the clustering was arrived at.
 class VertexWeightModel {
   public:
   VertexWeightModel() = default;

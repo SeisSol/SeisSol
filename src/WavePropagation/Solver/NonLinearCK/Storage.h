@@ -40,9 +40,16 @@ using InternalDeviationArray =
 /// is zero in the beginning, and its own projection stays zero. With DamageStop::Limiter, all of it
 /// stays zero.
 struct InternalDeviation : public initializer::VariantVariable<InternalDeviationArray> {};
+/// On the device: the operator by which the recursion of the predictor transports a cell in this
+/// step.
 struct TransportScratch : public initializer::VariantScratchpad<Real> {};
+/// On the device: the integral of the sources of a cell over the step, which the local integral
+/// adds.
 struct SourceIntegralScratch : public initializer::VariantScratchpad<Real> {};
+/// On the device: the same for the InternalDeviation of a cell whose nodes stop on their own.
 struct DeviationIntegralScratch : public initializer::VariantScratchpad<Real> {};
+/// On the device: what the faces of a cell that may be curved lift in the neighbor integral, until
+/// the inverse of its mass matrix is applied to it.
 struct CurvedUpdateScratch : public initializer::VariantScratchpad<Real> {};
 
 } // namespace seissol::LTS

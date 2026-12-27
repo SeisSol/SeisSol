@@ -15,6 +15,8 @@
 
 namespace seissol {
 
+/// The geometry of the cells of a mesh, and the algebra of vectors in space. The faces of a cell
+/// are numbered as in FACE2NODES, whose order of the vertices gives them outward normals.
 class MeshTools {
   public:
   /**
@@ -29,11 +31,16 @@ class MeshTools {
       center(const Element& e, int face, const std::vector<Vertex>& vertices, CoordinateT& center);
 
   /**
-   * Computes the normal of a face
+   * Computes the outward normal of a face, which is not normalized: it is twice as long as the face
+   * is large
    */
   static void
       normal(const Element& e, int face, const std::vector<Vertex>& vertices, CoordinateT& normal);
 
+  /**
+   * Computes the normal of a face, as normal() does, and two tangents of it, orthogonal to each
+   * other; none of the three is normalized
+   */
   static void normalAndTangents(const Element& e,
                                 int face,
                                 const std::vector<Vertex>& vertices,

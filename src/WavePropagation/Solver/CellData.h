@@ -24,12 +24,10 @@
 #include <cstddef>
 #include <cstdint>
 
-/**
- * The data of the cells of the wave propagation, and of their faces, in the storages of the cells
- * and of the boundary faces (see WavePropagation/Solver/Storage.h, BoundaryStorage.h). A record
- * says itself where it holds the operands of the generated kernels (`at`, see kernels::OperandOf),
- * for the solvers (kernels::bindOperands) as well as for the batches of the devices.
- */
+// The data of the cells of the wave propagation, and of their faces, in the storages of the cells
+// and of the boundary faces (see WavePropagation/Solver/Storage.h, BoundaryStorage.h). A record
+// says itself where it holds the operands of the generated kernels (`at`, see kernels::OperandOf),
+// for the solvers (kernels::bindOperands) as well as for the batches of the devices.
 namespace seissol {
 
 namespace cell_data {
@@ -110,7 +108,9 @@ constexpr std::size_t interfaceAlignment() {
 }
 } // namespace cell_data
 
-// data for the cell local integration
+/// What the predictor, the local integration and the correctors of the faces of a cell read besides
+/// its unknowns and its traces, as initializer::initializeCellLocalMatrices() sets it up. The
+/// kernels of the device find the members by their offsets from the address of the struct.
 template <typename Cfg>
 struct alignas(Alignment) LocalIntegrationData {
   // star matrices, where the cell carries them assembled
@@ -294,7 +294,9 @@ struct alignas(Alignment) LocalIntegrationData {
   }
 };
 
-// data for the neighboring boundary integration
+/// What the correctors of the faces of a cell apply to the traces of its neighbors, set up and read
+/// as LocalIntegrationData. At the faces of the boundary conditions of kernels::LocalBoundary, the
+/// local integration takes the flux solvers, for the state behind the face.
 template <typename Cfg>
 struct alignas(Alignment) NeighboringIntegrationData {
   // flux solver for the contribution of the neighboring elements; on a face whose flux has a part
@@ -327,6 +329,10 @@ struct alignas(Alignment) NeighboringIntegrationData {
   }
 };
 
+/// What a face of a fault takes from the dynamic rupture, on the host or on the device: the state
+/// that the friction law imposes on the side of the cell (`godunov`) and its flux solver, both in
+/// the storage of the faults, and the side of the cell and the relation of the face, which select
+/// the kernel of the flux. Set for the faces of faults only.
 template <typename Cfg>
 struct CellDRMapping {
   std::int8_t side{};

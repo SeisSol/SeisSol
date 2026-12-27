@@ -30,8 +30,14 @@ extern long long pspamm_num_total_flops;
 
 namespace seissol::monitoring {
 
+/// The floating point operations and the bytes of the kernels of a run on this rank, counted by
+/// metrics (e.g. the local loops of the wave propagation) that belong to categories. It reports
+/// them after every epoch, with the rates of each rank in `<prefix>-flops.csv`, and at the end of
+/// the run.
 struct FlopCounter {
   public:
+  /// Opens the table `<outputFileNamePrefix>-flops.csv` on rank 0; before the first
+  /// printPerformanceUpdate().
   void init(const std::string& outputFileNamePrefix, const std::string& runId);
 
   /**
@@ -60,6 +66,8 @@ struct FlopCounter {
    */
   void incrementMetric(std::size_t handle, const PerformanceEstimate& data);
 
+  /// Adds a metric, and returns its handle for incrementMetric(). Several may have the same name
+  /// (see estimate()).
   [[nodiscard]] std::size_t addMetric(const std::string& name, const std::string& category);
 
   /**
@@ -71,6 +79,7 @@ struct FlopCounter {
   std::ofstream out_;
   std::string runId_;
 
+  /// What the work counted under one handle (see addMetric()) has added up to on this rank.
   struct Metric {
     PerformanceEstimate estimate;
     std::string name;

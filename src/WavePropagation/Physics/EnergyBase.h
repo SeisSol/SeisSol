@@ -49,6 +49,9 @@ struct EnergyDescriptor {
   std::string_view groupLabel;
   /// This member's name in the percentage list. Omitted for single-member groups.
   std::string_view shortLabel;
+  /// Whether every energy output computes it, also one that skips the energies of the volume (see
+  /// EnergyOutputParameters::computeVolumeEnergiesEveryOutput).
+  bool everyOutput = false;
 };
 
 namespace detail {
@@ -88,8 +91,7 @@ constexpr std::size_t indexOf(const std::array<EnergyDescriptor, N>& list, std::
 /**
  * Compile-time sanity check for a descriptor list. Enforces that
  *  - every entry is named and names are unique (a truncated initializer list
- *    would leave empty names, which used to go unnoticed because EnergyCount was
- *    written out by hand),
+ *    would leave empty names),
  *  - every group carries exactly one groupLabel,
  *  - all members of a group share a unit, since they are summed,
  *  - a shortLabel is only given to a group member.
@@ -349,6 +351,8 @@ struct EnergyCompute;
 /// the energy output does not form it.
 inline constexpr std::size_t NoEnergyWeight = static_cast<std::size_t>(-1);
 
+/// The column of the transported quantities that weighs the trilinear moment of the energies of a
+/// material (`ComputeT::WeightColumn`), or NoEnergyWeight where the material names none.
 template <typename ComputeT, typename = void>
 struct EnergyWeightColumn {
   static constexpr std::size_t Value = NoEnergyWeight;

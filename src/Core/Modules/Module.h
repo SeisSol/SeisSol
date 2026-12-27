@@ -18,7 +18,9 @@
 namespace seissol {
 
 /**
- * Base class for all modules
+ * A part of a run that acts at certain points of its course (the hooks below), such as an output.
+ * It registers for those it wants (see Modules::registerHook()). The main thread calls them; only
+ * processSyncPoint() may run on the thread of the outputs (see processesAsynchronously()).
  */
 class Module {
   private:
@@ -91,7 +93,7 @@ class Module {
   /**
    * Called by {@link Modules} before the simulation starts to set the synchronization point.
    *
-   * This is only called for modules that register for the SYNCHRONIZATION_POINT hook.
+   * This is only called for modules that register for ModuleHook::SynchronizationPoint.
    */
   void setSimulationStartTime(double time);
 
@@ -115,12 +117,12 @@ class Module {
   virtual void postMesh() {}
 
   /**
-   * Called before LTS initialization
+   * Meant for before the LTS initialization, but no run calls this hook.
    */
   virtual void preLtsInit() {}
 
   /**
-   * Called after LTS initialization
+   * Meant for after the LTS initialization, but no run calls this hook.
    */
   virtual void postLtsInit() {}
 
@@ -135,9 +137,8 @@ class Module {
   virtual void postModel() {}
 
   /**
-   * Called before the actual simulation.
-   *
-   * Only called when the simulation is not started from a checkpoint
+   * Called before the actual simulation; `checkpointTime` is the time of the checkpoint the run
+   * starts from, if it starts from one.
    */
   virtual void simulationStart(std::optional<double> checkpointTime) {}
 
@@ -169,9 +170,9 @@ class Module {
   [[nodiscard]] double syncInterval() const { return isyncInterval_; }
 
   /**
-   * Set the synchronization interval for this module
+   * Set the synchronization interval for this module, in seconds; only once.
    *
-   * This is only required for modules that register for {@link SYNCHRONIZATION_POINT}.
+   * This is only required for modules that register for ModuleHook::SynchronizationPoint.
    */
   void setSyncInterval(double interval);
 
