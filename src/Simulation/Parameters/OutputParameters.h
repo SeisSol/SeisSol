@@ -175,6 +175,9 @@ struct OutputParameters {
   //! whether the run measures what its cells cost, and writes it to `<prefix>-vertexweights.h5` at
   //! the end, for a later run to partition by (discretization.vertexweightfile)
   bool vertexWeightOutput{false};
+  //! whether the outputs of the volume and of the surface have the cells that SeisSol has put in
+  //! front of the absorbing boundary (see ExtrusionParameters)
+  bool absorbingLayer{false};
 
   /// The settings of the outputs of the kind `T`, in the order of `outputs`.
   template <typename T>

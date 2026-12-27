@@ -13,4 +13,6 @@ add_subdirectory(Plasticity)
 
 add_subdirectory(SourceTerm)
 
+add_subdirectory(Sponge)
+
 add_subdirectory(TimeMirror)

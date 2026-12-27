@@ -225,7 +225,7 @@ def run(statements, values):
 
 def deviation(single, fused):
     """How far the kernel for the fused simulations is off from the one for a simulation,
-    relative to the largest value of each tensor it writes."""
+    relative to the largest value of each tensor it leaves."""
     tensors_single = functools.reduce(lambda x, y: x | y, map(tensors_of, single))
     tensors_fused = functools.reduce(lambda x, y: x | y, map(tensors_of, fused))
 
@@ -277,6 +277,10 @@ def deviation(single, fused):
 
     largest = 0.0
     for name, value in result_fused.items():
+        if tensors_fused[name].temporary:
+            # nothing reads it after the kernel, and it may hold a matrix turned around, as the
+            # global ones are
+            continue
         parts = [result[name] for result in results_single]
         if name in per_simulation:
             expected = np.stack(parts).reshape(value.shape)

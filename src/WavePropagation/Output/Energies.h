@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -35,6 +36,12 @@ class EnergiesStorage {
   /// Registers an energy. Registering the same name twice is a programming
   /// error and aborts; so is an empty name.
   size_t addEnergy(const model::EnergyDescriptor& descriptor);
+  /// Registers the energy `descriptor` of the part `part` of the domain (e.g. "sponge") as one of
+  /// its own, besides that of the rest: with its name and its group behind the prefix `<part>_`
+  /// (see nameInPart()), and the heading of the group as that "in the <part>".
+  size_t addEnergyInPart(std::string_view part, const model::EnergyDescriptor& descriptor);
+  /// The name of the energy `name` in the part `part` of the domain (see addEnergyInPart()).
+  [[nodiscard]] static std::string nameInPart(std::string_view part, std::string_view name);
   double& energy(size_t handle, size_t sim);
   [[nodiscard]] double energy(size_t handle, size_t sim) const;
   double& energy(std::string_view name, size_t sim);
@@ -50,9 +57,14 @@ class EnergiesStorage {
   private:
   [[nodiscard]] size_t handleOf(std::string_view name) const;
 
+  /// Keeps `text` for the descriptors, which only refer to their texts.
+  std::string_view keep(std::string text);
+
   std::size_t simcount_{1};
   std::vector<double> values_;
   std::vector<model::EnergyDescriptor> descriptors_;
+  // (shared, so that a copy of the storage keeps what its descriptors refer to)
+  std::vector<std::shared_ptr<const std::string>> texts_;
   std::map<std::string, size_t, std::less<>> handles_;
 };
 

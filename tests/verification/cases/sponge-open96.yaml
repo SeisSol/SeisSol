@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# what SeisSol sets up itself in a layer of 100 m in front of the mesh open96,
+# which ends at x = +-100, y = +-50 and z = +-50, for a P wave speed of 6000 m/s:
+# 3 * 2 * 6000 / 100 per second at its outer end, growing with the square of the
+# depth
+!FunctionMap
+map:
+  damping: |
+    depth = 0.0;
+    if (abs(x) - 100.0 > depth) {
+      depth = abs(x) - 100.0;
+    }
+    if (abs(y) - 50.0 > depth) {
+      depth = abs(y) - 50.0;
+    }
+    if (abs(z) - 50.0 > depth) {
+      depth = abs(z) - 50.0;
+    }
+    return 0.036 * depth * depth;

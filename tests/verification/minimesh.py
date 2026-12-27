@@ -115,6 +115,9 @@ class Spec:
     # them from the origin to the far end, in place of equal spacing: pairs of
     # an axis and the coordinates
     planes: tuple = ()
+    # cubes, each by its position in the lattice, that are left out; the faces
+    # around them are absorbing
+    holes: tuple = ()
 
     def resolved_origin(self):
         if self.origin is not None:
@@ -141,7 +144,7 @@ class Spec:
 
     def cell_count(self):
         nx, ny, nz = self.cells
-        return 6 * nx * ny * nz
+        return 6 * (nx * ny * nz - len(self.holes))
 
     def rotation_matrix(self):
         """The rotation of the mesh, as a matrix that maps the coordinates of
@@ -313,6 +316,15 @@ PRESETS = {
         size=(200.0, 100.0, 100.0),
         boundary=(("all", 5),),
     ),
+    # a slot across an open box, whose walls face each other at 50 m: a boundary
+    # that turns inwards at the edges at the bottom of the slot
+    "slot60": Spec(
+        name="slot60",
+        cells=(2, 3, 2),
+        size=(100.0, 150.0, 100.0),
+        boundary=(("all", 5),),
+        holes=((0, 1, 0), (1, 1, 0)),
+    ),
 }
 
 # The meshes above number their vertices along the lattice, which puts every
@@ -344,6 +356,16 @@ PRESETS["fault1d-lts"] = replace(
     name="fault1d-lts",
     size=(96.0, 100.0, 100.0),
     planes=(("x", (-48.0, -8.0, 0.0, 8.0, 48.0)),),
+)
+
+# periodic in all directions, with two layers of thin cells in its middle, which take
+# a smaller step than the others: for local time stepping
+PRESETS["periodic324-lts"] = Spec(
+    name="periodic324-lts",
+    cells=(6, 3, 3),
+    size=(176.0, 100.0, 100.0),
+    periodic=(True, True, True),
+    planes=(("x", (-88.0, -48.0, -8.0, 0.0, 8.0, 48.0, 88.0)),),
 )
 
 # fault1d turned in space, for a fault that dips by 60 or 30 degrees and a
@@ -512,6 +534,8 @@ def _kuhn_cells(spec):
     for i in range(nx):
         for j in range(ny):
             for k in range(nz):
+                if (i, j, k) in spec.holes:
+                    continue
                 base = np.array((i, j, k), dtype=np.int64)
                 for path in permutations(range(3)):
                     corners = [base.copy()]
@@ -587,6 +611,13 @@ def _assign_tags(spec, connect, lattice):
             if axis in faults:
                 on_fault = flat & (plane == faults[axis])
                 tags[on_fault, slot] = FACE_TYPES["dynamic-rupture"]
+    if spec.holes:
+        if any(spec.periodic):
+            raise ValueError(f"{spec.name}: a periodic mesh cannot have holes")
+        # an inner face with one cell borders on a hole
+        for owner in face_map(connect).values():
+            if len(owner) == 1 and tags[owner[0]] == FACE_TYPES["regular"]:
+                tags[owner[0]] = FACE_TYPES["outflow"]
     return tags
 
 

@@ -29,6 +29,8 @@ Tv=0.05
 PlasticityFileName = ''
 !yaml file defining the Dirichlet boundary condition, needed if the mesh has Dirichlet faces; BoundaryFileName<i> for the simulation i >= 1 of the run (counted from 0), which takes BoundaryFileName if not given; the simulations fused into a cell can differ in the constant terms of their conditions only
 !BoundaryFileName = 'boundary.yaml'
+!yaml file with the rate at which the waves decay in a sponge in front of the absorbing boundaries (damping, in 1/s); no sponge if not given
+!SpongeFileName = 'sponge.yaml'
 !Attenuation parameters (ignored if not compiled with attenuation)
 FreqCentral=0.5
 FreqRatio=100
@@ -153,6 +155,16 @@ ScalingMatrixX = 1 0 0      ! the matrix that these positions are multiplied wit
 ScalingMatrixY = 0 1 0
 ScalingMatrixZ = 0 0 1
 showEdgeCutStatistics = 0   ! 1: log how many faces the ranks share with others (mean, standard deviation, least, median and most)
+/
+
+! (optional) A layer of cells that SeisSol puts in front of the absorbing boundary of the mesh, and in which the waves
+! decay (see docs/sponge.rst)
+&AbsorbingLayer
+Thickness = 0.0 ! how thick it is, in the units of the mesh; no layer for 0
+Cells = 0       ! how many cells are on top of each other in it; 0 for as many as fit to the size of the absorbing faces
+Growth = 1.0    ! how much higher each of them is than the one below it (1 at least)
+Strength = 2.0  ! how strongly the waves decay: a P wave that goes straight through keeps exp(-Strength) of its amplitude
+Output = 0      ! whether the volume and surface outputs have the cells of the layer
 /
 
 &Discretization

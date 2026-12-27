@@ -807,6 +807,7 @@ def compare_receivers(
     negate=(),
     scale="value",
     restarted=None,
+    decay=0.0,
 ):
     """Compare two runs' receiver output.
 
@@ -832,6 +833,9 @@ def compare_receivers(
     of the discretization, for which `restarted` is the tolerance. It is relative
     to the largest value at that time in all receivers, of all components of a
     vector: a first sample without the wave field would be off by one.
+
+    With `decay`, everything in the candidate is that of the reference times
+    exp(-decay t) (a sponge with this rate everywhere).
     """
     problems = []
     worst = {}
@@ -850,7 +854,8 @@ def compare_receivers(
 
     identical = True
     for name in sorted(set(left) & set(right)):
-        if not negate and output_bytes(left[name]) == output_bytes(right[name]):
+        same = output_bytes(left[name]) == output_bytes(right[name])
+        if same and not negate and not decay:
             continue
         identical = False
         names, rows_left = read_receiver(left[name])
@@ -868,6 +873,11 @@ def compare_receivers(
                 f"{name}: {len(rows_left)} samples against {len(rows_right)}"
             )
             continue
+        if decay:
+            rows_left = [
+                [row[0]] + [value * math.exp(-decay * row[0]) for value in row[1:]]
+                for row in rows_left
+            ]
         signs = [-1.0 if quantity_of(label) in negate else 1.0 for label in names]
         largest = [
             max((abs(row[column]) for row in rows_left), default=0.0)
@@ -1009,6 +1019,26 @@ def energy_file(root, prefix):
     return Path(root) / f"{prefix}-energy.csv"
 
 
+def join_sponge(series):
+    """The energies `series` of a run with a sponge (docs/sponge.rst) for the
+    whole domain: the quantities of the medium and those of the sponge, which
+    have the prefix sponge_, added; and the names of those that either of the
+    two has nothing of."""
+    prefix = "sponge_"
+    joined = {}
+    one_sided = set()
+    for (name, simulation), (times, values) in series.items():
+        if name.startswith(prefix):
+            continue
+        sponge = series.get((prefix + name, simulation))
+        if sponge is not None:
+            if any(values) != any(sponge[1]):
+                one_sided.add(name)
+            values = [a + b for a, b in zip(values, sponge[1])]
+        joined[(name, simulation)] = (times, values)
+    return joined, one_sided
+
+
 def compare_energies(reference, candidate, prefix, tolerance):
     """Compare the energy output of two runs, each quantity relative to its
     largest value in the reference: the reduction over the ranks sums in
@@ -1017,7 +1047,10 @@ def compare_energies(reference, candidate, prefix, tolerance):
 
     The momentum is such a sum: the two sides of a fault, and the two halves
     of a wave, carry opposite momenta, and what is left of their sum is its
-    rounding. It is reported, but not judged."""
+    rounding. It is reported, but not judged.
+
+    If only the candidate has a sponge, its energies in the medium and in the
+    sponge have to add up to those of the reference, and be some of each."""
     problems = []
     worst = {}
     left_path = energy_file(reference, prefix)
@@ -1026,6 +1059,12 @@ def compare_energies(reference, candidate, prefix, tolerance):
         if not path.exists():
             return [f"the {role} run wrote no energy output"], worst
     left, right = read_energies(left_path), read_energies(right_path)
+    if len(right) > len(left):
+        right, one_sided = join_sponge(right)
+        if one_sided:
+            problems.append(
+                f"in the medium or in the sponge alone: {', '.join(sorted(one_sided))}"
+            )
     if set(left) != set(right):
         problems.append(
             "the runs output other energies: " f"{sorted(set(left) ^ set(right))}"
@@ -1746,6 +1785,7 @@ def _command_compare(args):
             negate=frozenset(args.negate),
             scale=args.scale,
             restarted=args.restarted,
+            decay=args.decay,
         )
     if args.energies is not None:
         energy_problems, energy_worst = compare_energies(
@@ -4249,6 +4289,13 @@ def main(argv=None):
         metavar="TOLERANCE",
         help="the candidate went on from a checkpoint, from which on its on-fault "
         "receivers are compared, the first sample to this tolerance",
+    )
+    compare.add_argument(
+        "--decay",
+        type=float,
+        default=0.0,
+        metavar="RATE",
+        help="the candidate is the reference times exp(-RATE t)",
     )
     compare.add_argument(
         "--energies",

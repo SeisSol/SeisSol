@@ -15,9 +15,11 @@
 namespace seissol::initializer::internal {
 
 void initBoundaryStorage(Boundary::Storage& boundaryStorage, LTS::Storage& storage);
+/// `withLayer` as for FreeSurfaceIntegrator::initialize()
 void initSurfaceStorage(SurfaceLTS::Storage& surfaceStorage,
                         LTS::Storage& storage,
-                        solver::FreeSurfaceIntegrator& freeSurfaceIntegrator);
+                        solver::FreeSurfaceIntegrator& freeSurfaceIntegrator,
+                        bool withLayer);
 
 } // namespace seissol::initializer::internal
 #endif // SEISSOL_SRC_SIMULATION_INITPROCEDURE_INTERNAL_BOUNDARY_H_
