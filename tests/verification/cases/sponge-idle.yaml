@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# a sponge at x < 0 that is too weak to change anything (easi reads no exponents
+# in functions)
+!FunctionMap
+map:
+  damping: |
+    if (x < 0.0) {
+      return pow(10.0, -30.0);
+    }
+    return 0.0;

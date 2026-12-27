@@ -51,6 +51,9 @@ struct CellLocalInformation {
   [[nodiscard]] bool hasOwnTraceFlux(std::size_t face) const {
     return ((static_cast<std::uint32_t>(ownTraceFluxes) >> face) & 1U) != 0;
   }
+
+  // whether the cell belongs to the sponge, in which the waves decay
+  bool spongeEnabled{false};
 };
 
 /// Where a cell comes from and where it lies: its ids in the mesh, its layer, the positions of its
@@ -95,6 +98,10 @@ struct SecondaryCellLocalInformation {
 
   // duplicate id of own cell
   uint8_t duplicate{};
+
+  // whether SeisSol has put the cell in front of the absorbing boundary of the mesh (not known for
+  // ghost cells)
+  bool extruded{false};
 };
 
 } // namespace seissol

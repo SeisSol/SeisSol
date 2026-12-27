@@ -483,6 +483,8 @@ What is supported
 | Boundary conditions                       | regular, periodic, outflow (absorbing), free     |
 |                                           | surface                                          |
 +-------------------------------------------+--------------------------------------------------+
+| Sponge (see :doc:`sponge`)                | yes; it takes the waves, not the damage          |
++-------------------------------------------+--------------------------------------------------+
 | Local time stepping                       | yes, and as accurate as for a linear material    |
 +-------------------------------------------+--------------------------------------------------+
 | GPU                                       | yes                                              |

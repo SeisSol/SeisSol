@@ -196,7 +196,8 @@ std::unique_ptr<seissol::geometry::PUMLReader>
                                                          faceMap,
                                                          boundaryFormat,
                                                          topologyFormat,
-                                                         seissolParams.mesh.transform);
+                                                         seissolParams.mesh.transform,
+                                                         seissolParams.mesh.extrusion);
 }
 
 /// The boundary tag of the cube generator for a periodic axis, on both of its ends.
@@ -207,11 +208,12 @@ constexpr unsigned int PeriodicCubeTag = 6;
  * face map `faceMap`, which has to outlive it: centered at (cubetx, cubety, cubetz) with the extent
  * (cubesx, cubesy, cubesz), of cubex x cubey x cubez cubes, with the boundary tags cubeminx to
  * cubemaxz at the ends of its axes, where 6 at both ends of an axis makes it periodic; all of that
- * before `transform`.
+ * before `transform` and the layer of `extrusion`.
  */
 std::unique_ptr<seissol::geometry::PUMLReader>
     generateCube(const seissol::initializer::parameters::CubeGeneratorParameters& cube,
                  const seissol::initializer::parameters::MeshTransform& transform,
+                 const seissol::initializer::parameters::ExtrusionParameters& extrusion,
                  const seissol::FaceMap& faceMap) {
   const std::array<std::array<unsigned int, 2>, Cell::Dim> tags{{{cube.cubeMinX, cube.cubeMaxX},
                                                                  {cube.cubeMinY, cube.cubeMaxY},
@@ -235,7 +237,7 @@ std::unique_ptr<seissol::geometry::PUMLReader>
   }
   logInfo() << "Generating a box of" << spec.cubes[0] << "x" << spec.cubes[1] << "x"
             << spec.cubes[2] << "cubes (the cube generator).";
-  return seissol::geometry::readBoxMesh(spec, faceMap, transform);
+  return seissol::geometry::readBoxMesh(spec, faceMap, transform, extrusion);
 }
 #endif // defined(USE_HDF)
 
@@ -377,7 +379,10 @@ void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& sei
   // cells decide how it gets partitioned
   auto meshReader =
       seissolParams.mesh.meshFormat == seissol::initializer::parameters::MeshFormat::CubeGenerator
-          ? generateCube(seissolParams.cubeGenerator, seissolParams.mesh.transform, faceMap)
+          ? generateCube(seissolParams.cubeGenerator,
+                         seissolParams.mesh.transform,
+                         seissolParams.mesh.extrusion,
+                         faceMap)
           : readPumlFile(seissolParams, faceMap);
   seissol::initializer::clusterAndPartition(
       *meshReader, clustering, *weightModel, seissolParams.mesh.partitioningLib, nodeWeight);

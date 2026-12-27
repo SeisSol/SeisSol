@@ -441,6 +441,10 @@ Where it has to be per point
       along it, and so stand at every point; the analytical solution is evaluated
       there (see :doc:`interface-flux`). The displacement of the surface with
       gravity follows the normal at every node.
+  * - The layer in front of the absorbing boundary
+    - yes
+    - Its cells are as curved as the faces that they stand on, and take the
+      medium from there (see :doc:`sponge`).
 
 What is not done
 ----------------

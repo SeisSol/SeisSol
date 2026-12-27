@@ -14,6 +14,10 @@
 #include <type_traits>
 #include <vector>
 
+namespace seissol::io {
+class WrittenFiles;
+} // namespace seissol::io
+
 namespace seissol::writer {
 
 /// Writes how many cells and dynamic rupture faces the layers of each rank have, by time cluster,
@@ -29,8 +33,9 @@ class ClusteringWriter {
                   std::size_t dynRupSize,
                   double timestep,
                   long updateFactor);
-  /// Collective; all ranks have to have recorded the same layers in the same order.
-  void write() const;
+  /// Writes the table, and adds it to `files`. Collective; all ranks have to have recorded the same
+  /// layers in the same order.
+  void write(io::WrittenFiles& files) const;
 
   /// What addCluster() has recorded, in one array per field.
   struct ClusteringInformation {
