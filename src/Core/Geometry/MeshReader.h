@@ -136,8 +136,6 @@ class MeshReader {
   virtual bool inlineTimestepCompute() const { return false; }
   virtual bool inlineClusterCompute() const { return false; }
 
-  void displaceMesh(const Eigen::Vector3d& displacement);
-
   /** The variants of the cells (Element::variant), in the order of getElements(). */
   void setVariants(const std::vector<std::uint8_t>& variants);
 
@@ -152,10 +150,6 @@ class MeshReader {
                     const std::vector<std::uint8_t>& weightAdjusted,
                     const std::vector<std::uint8_t>& curved = {},
                     const std::vector<std::uint8_t>& variants = {});
-
-  // scalingMatrix is stored column-major, i.e.
-  // scalingMatrix_ij = scalingMatrix[j][i]
-  void scaleMesh(const Eigen::Matrix3d& scalingMatrix);
 
   /**
    * Reconstruct the fault information from the boundary conditions

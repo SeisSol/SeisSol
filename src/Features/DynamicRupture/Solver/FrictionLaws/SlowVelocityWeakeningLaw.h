@@ -83,11 +83,11 @@ class SlowVelocityWeakeningLaw
         parameters, pointIndex, stateVarReference, timeIncrement, dualCast<StateScalar>(slipRate));
 
     const S localStateVariable = dualCast<real>(stateVariable);
-    const S localA = S(parameters.a[pointIndex]);
-    const S localSl0 = S(parameters.sl0[pointIndex]);
-    const S log1 = log(S(parameters.sr0) * localStateVariable / localSl0);
-    const S cExpLog = (S(parameters.f0[pointIndex]) + S(parameters.b[pointIndex]) * log1) / localA;
-    const S cLin = S(static_cast<real>(0.5) / parameters.sr0);
+    const real localA = parameters.a[pointIndex];
+    const real localSl0 = parameters.sl0[pointIndex];
+    const S log1 = log(parameters.sr0 * localStateVariable / localSl0);
+    const S cExpLog = (parameters.f0[pointIndex] + parameters.b[pointIndex] * log1) / localA;
+    const real cLin = static_cast<real>(0.5) / parameters.sr0;
     return localA * rs::arsinhexp(cLin * slipRate, cExpLog, rs::computeCExp(cExpLog));
   }
 
@@ -141,9 +141,9 @@ class SlowVelocityWeakeningLaw
                std::uint32_t pointIndex,
                S localSlipRateMagnitude,
                const MuDetails<Type>& details) {
-    const S lx = S(details.cLin[pointIndex]) * localSlipRateMagnitude;
-    return S(details.a[pointIndex]) *
-           rs::arsinhexp(lx, S(details.cExpLog[pointIndex]), S(details.cExp[pointIndex]));
+    const S lx = details.cLin[pointIndex] * localSlipRateMagnitude;
+    return details.a[pointIndex] *
+           rs::arsinhexp(lx, details.cExpLog[pointIndex], details.cExp[pointIndex]);
   }
 
   // --- the interface of the coupled solve of the time points of a step (see

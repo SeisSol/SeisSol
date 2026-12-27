@@ -415,6 +415,34 @@ double
   }
   return offset / size;
 }
+
+/**
+ * Moves the vertices of a mesh, and the nodes of a higher order of its cells where it has any, as
+ * `transform` says; before the mesh is generated.
+ */
+void transformPositions(PumlMesh& mesh,
+                        const HighOrderArrays& highOrderArrays,
+                        const initializer::parameters::MeshTransform& transform) {
+  if (transform.isIdentity()) {
+    return;
+  }
+  const auto move = [&](double* xyz) {
+    const Eigen::Vector3d moved = transform(Eigen::Vector3d(xyz[0], xyz[1], xyz[2]));
+    std::copy_n(moved.data(), Cell::Dim, xyz);
+  };
+  const auto vertices = mesh.data(mesh.geometry());
+  for (std::size_t i = 0; i < vertices.entities(); ++i) {
+    move(vertices.entity(i));
+  }
+  if (highOrderArrays.order.valid()) {
+    const auto nodes = mesh.raggedData(highOrderArrays.nodes);
+    for (std::size_t cell = 0; cell < mesh.numOriginalCells(); ++cell) {
+      for (std::size_t i = 0; i < nodes.count(cell); i += Cell::Dim) {
+        move(nodes.begin(cell) + i);
+      }
+    }
+  }
+}
 } // namespace
 
 std::optional<std::string> stringAttributeOf(hid_t object, const char* name) {
@@ -596,7 +624,8 @@ std::vector<VertexOrder> canonicalVertexOrders(const PumlMesh& meshTopology,
 PUMLReader::PUMLReader(const std::string& meshFile,
                        const seissol::FaceMap& faceMap,
                        seissol::initializer::parameters::BoundaryFormat boundaryFormat,
-                       seissol::initializer::parameters::TopologyFormat topologyFormat)
+                       seissol::initializer::parameters::TopologyFormat topologyFormat,
+                       const seissol::initializer::parameters::MeshTransform& transform)
     : faceMap_(&faceMap),
       separateTopology_(topologyFormat != initializer::parameters::TopologyFormat::Geometric) {
   // we need up to two meshes, potentially:
@@ -610,6 +639,7 @@ PUMLReader::PUMLReader(const std::string& meshFile,
   logInfo() << "Read (geometric) connectivity data.";
   cellArrays_ = read(meshGeometry_, meshFile, boundaryFormat);
   cellArrays_.highOrder = readHighOrderGeometry(meshGeometry_, meshFile);
+  transformPositions(meshGeometry_, cellArrays_.highOrder, transform);
 
   // Note: we need to call generatePUML in order to create the dual graph of the mesh
   // Note 2: we also need it for vertex identification
@@ -667,10 +697,12 @@ PUMLReader::PUMLReader(const std::string& meshFile,
 PUMLReader::PUMLReader(PumlMesh meshGeometry,
                        const PumlCellArrays& cellArrays,
                        const seissol::FaceMap& faceMap,
-                       std::optional<PUML::DataHandle<PUML::GlobalId>> topology)
+                       std::optional<PUML::DataHandle<PUML::GlobalId>> topology,
+                       const seissol::initializer::parameters::MeshTransform& transform)
     : meshGeometry_(std::move(meshGeometry)), cellArrays_(cellArrays), faceMap_(&faceMap),
       separateTopology_(topology.has_value()) {
   meshTopologyExtra_.setComm(seissol::Mpi::mpi.comm());
+  transformPositions(meshGeometry_, {}, transform);
 
   logInfo() << "Generate (geometric) mesh.";
   meshGeometry_.generateMesh();

@@ -46,6 +46,22 @@ seissol_add_minitest(
     ACTIVITY "v1:1e-12"
     LABELS "smoke;threads")
 
+# The mesh of box48 in other units and at another place, which the displacement and the scaling
+# of the mesh put right, for the time steps of the cells as well.
+seissol_add_minitest(
+    NAME smoke-box48-scaled
+    MESH box48-small
+    PARAMETERS wave.par
+    STEPS 20
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    SET "MeshNml.Displacement=0.5 -0.25 1.0"
+        "MeshNml.ScalingMatrixX=1024 0 0"
+        "MeshNml.ScalingMatrixY=0 1024 0"
+        "MeshNml.ScalingMatrixZ=0 0 1024"
+    ACTIVITY "v1:1e-12"
+    NO_SNAPSHOT
+    LABELS smoke)
+
 # The task graph on the host, through two epochs (the receivers write after 10 of the 20 steps),
 # whose halo exchange runs in detached tasks. With a single thread per rank, each epoch is a
 # parallel region of one thread; the OpenMP runtimes of LLVM and Intel lose count of the tasks
@@ -387,6 +403,13 @@ seissol_add_comparison(
     CANDIDATE smoke-box48-threads4
     TOLERANCE 0
     LABELS "bitwise;threads")
+
+seissol_add_comparison(
+    NAME bitwise-box48-scaled
+    REFERENCE smoke-box48
+    CANDIDATE smoke-box48-scaled
+    TOLERANCE 0
+    LABELS bitwise)
 
 foreach (suffix IN ITEMS "" "-threads2")
   seissol_add_comparison(
@@ -1236,6 +1259,26 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
   endforeach()
 endforeach()
 
+# An output of one half has the quantities of its medium alone, whatever the other one has; that of
+# both has those of both, once each.
+seissol_add_minitest(
+    NAME interaction-outputs
+    MESH mat48
+    PARAMETERS wave.par
+    MATERIAL material-interaction-solid-fluid.yaml
+    STEPS 2
+    REQUIRE configuration=elastic-o6-f64 configurations=acoustic-o4-f64
+    SET "equations.ConfigMap='2:acoustic-o4-f64'"
+        "OutputVolume.name='all'" "OutputVolume.interval=1.0"
+        "OutputVolume.mask=1 1 0 0 0 0 1 1 1"
+        "OutputVolume2.name='solid'" "OutputVolume2.interval=1.0" "OutputVolume2.groups=1"
+        "OutputVolume2.mask=1 1 0 0 0 0 1 1 1"
+        "OutputVolume3.name='fluid'" "OutputVolume3.interval=1.0" "OutputVolume3.groups=2"
+        "OutputVolume3.mask=1 1 0 0 0 0 1 1 1"
+    EXPECT_QUANTITIES "all=s_xx s_yy v1 v2 v3 pprime" "solid=s_xx s_yy v1 v2 v3" "fluid=pprime v1"
+    NO_SNAPSHOT
+    LABELS "smoke;interaction")
+
 # a term of a boundary condition that no medium of the run has is an error, here the one of a fluid
 seissol_add_minitest(
     NAME reject-box48-dirichlet-term
@@ -1564,7 +1607,7 @@ foreach (members all double)
       seissol_add_patchwork(
           NAME ${name}
           CONFIGS ${${media}}
-          MESHES ${members}-${media}
+          MESHES ${members}-waves-${media}
           PRESET ${preset}
           MATERIAL material-patchwork-matched.yaml
           STATE ${state}
@@ -2171,6 +2214,11 @@ seissol_add_rupture(NAME rupture-imposed-delta FL 35 FAULT fault-imposed-delta.y
 seissol_add_rupture(NAME rupture-rs-aging-nucleation FL 101 FAULT fault-rs.yaml
                     SET ${SEISSOL_RS}
                     EXPECT_FAILURE "friction law 101 currently disabled")
+
+# the parameters alone tell that a file is missing, long before the output opens it
+seissol_add_rupture(NAME reject-rupture-receivers-file FL 16 FAULT fault-lsw.yaml
+                    SET "Pickpoint.PPFileName=''"
+                    EXPECT_FAILURE "no file of its receivers was given")
 
 # a prestressed fault below its strength is locked and must not radiate: the
 # initial stress is background, and nothing of it may leak into the wavefield

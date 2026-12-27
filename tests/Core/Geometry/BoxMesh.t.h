@@ -13,10 +13,12 @@
 #include "Core/Geometry/BoxMesh.h"
 #include "Core/Geometry/FaceMap.h"
 #include "Core/Geometry/MeshDefinition.h"
+#include "Core/Geometry/MeshParameters.h"
 #include "Core/Geometry/PUMLReader.h"
 #include "Core/Parallel/MPI.h"
 
 #include <Eigen/Dense>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -31,9 +33,11 @@ namespace boxmeshtest {
 
 /// The box of `spec`, partitioned as it lies (every rank a slab along x), with all cells in one
 /// time cluster, and those of the mesh group 2 weight-adjusted.
-inline std::unique_ptr<geometry::PUMLReader> partitionedBox(const geometry::BoxMeshSpec& spec,
-                                                            const FaceMap& faceMap) {
-  auto reader = geometry::readBoxMesh(spec, faceMap);
+inline std::unique_ptr<geometry::PUMLReader>
+    partitionedBox(const geometry::BoxMeshSpec& spec,
+                   const FaceMap& faceMap,
+                   const initializer::parameters::MeshTransform& transform = {}) {
+  auto reader = geometry::readBoxMesh(spec, faceMap, transform);
   const auto cells = reader->geometryMesh().numOriginalCells();
   const std::vector<std::uint64_t> weights(cells, 1);
   const std::vector<std::size_t> clusterIds(cells, 0);
@@ -179,6 +183,50 @@ TEST_CASE("A box mesh has the boundary tags of the ends of its axes" *
   CHECK(freeSurface == doctest::Approx(2 * (2 * 2 + 2 * 3)));
   CHECK(absorbing == doctest::Approx(2 * (2 * 2 + 2 * 3)));
   CHECK(other == doctest::Approx(0));
+  reader->verifyMeshOrientation();
+}
+
+TEST_CASE("A box mesh is displaced and scaled before anything looks at it" *
+          doctest::test_suite("geometry")) {
+  const auto faceMap = defaultFaceMap();
+  const geometry::BoxMeshSpec spec{.cubes = {2, 3, 2},
+                                   .origin = {0, 0, 0},
+                                   .extent = {2, 3, 2},
+                                   .periodic = {false, false, false},
+                                   .boundaryTags = {{{5, 5}, {5, 5}, {5, 5}}},
+                                   .group = {}};
+  // to [1, 3] x [-3, 0] x [0, 2] first; then y and z change places, which mirrors the box
+  initializer::parameters::MeshTransform transform;
+  transform.displacement << 1, -3, 0;
+  transform.scaling << 2, 0, 0, 0, 0, 10, 0, 3, 0;
+  const CoordinateT lower{2, 0, -9};
+  const CoordinateT upper{6, 20, 0};
+
+  const auto checkBounds = [&](const auto& vertices, const auto& coordinatesOf) {
+    CoordinateT min{1e10, 1e10, 1e10};
+    CoordinateT max{-1e10, -1e10, -1e10};
+    for (const auto& vertex : vertices) {
+      const auto* xyz = coordinatesOf(vertex);
+      for (std::size_t d = 0; d < Cell::Dim; ++d) {
+        min[d] = std::min(min[d], xyz[d]);
+        max[d] = std::max(max[d], xyz[d]);
+      }
+    }
+    Mpi::mpi.allreduceContainer(min, MPI_MIN);
+    Mpi::mpi.allreduceContainer(max, MPI_MAX);
+    for (std::size_t d = 0; d < Cell::Dim; ++d) {
+      CHECK(min[d] == doctest::Approx(lower[d]));
+      CHECK(max[d] == doctest::Approx(upper[d]));
+    }
+  };
+
+  // what the time steps of the cells are computed from
+  const auto unpartitioned = geometry::readBoxMesh(spec, faceMap, transform);
+  checkBounds(unpartitioned->geometryMesh().vertices(),
+              [](const auto& vertex) { return vertex.coordinate(); });
+
+  const auto reader = boxmeshtest::partitionedBox(spec, faceMap, transform);
+  checkBounds(reader->getVertices(), [](const auto& vertex) { return vertex.coords.data(); });
   reader->verifyMeshOrientation();
 }
 

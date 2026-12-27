@@ -1276,6 +1276,29 @@ def check_summary(work, prefix, expectations):
     return problems
 
 
+def check_quantities(work, prefix, expectations):
+    """Check which quantities an Xdmf output of the run holds (``OUTPUT=NAME NAME ...``), next to
+    what every output writes about its cells.
+    """
+    about_cells = {"partition", "clustering", "global-id", "config"}
+    problems = []
+    for expectation in expectations:
+        output, _, names = expectation.partition("=")
+        path = work / f"{prefix}-{output}.xdmf"
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError as error:
+            problems.append(f"cannot read the output {path}: {error}")
+            continue
+        found = set(re.findall(r'<Attribute Name="([^"]+)"', text)) - about_cells
+        if found != set(names.split()):
+            problems.append(
+                f"the output {output} holds {', '.join(sorted(found)) or 'nothing'}, "
+                f"not {', '.join(sorted(names.split()))}"
+            )
+    return problems
+
+
 def available_cpus():
     """The number of CPUs this process may run on, or of all of them where that is unknown."""
     try:
@@ -1660,6 +1683,7 @@ def _command_run(args):
             args.at_most,
         )
         problems += check_summary(work, prefix, args.expect_summary)
+        problems += check_quantities(work, prefix, args.expect_quantities)
 
     if not problems and args.thresholds:
         key = "{}/o{}/{}".format(
@@ -5153,6 +5177,13 @@ def main(argv=None):
         default=[],
         metavar="PATH=VALUE",
         help="require a value of the run summary, e.g. simulation.cellUpdates=960",
+    )
+    run.add_argument(
+        "--expect-quantities",
+        action="append",
+        default=[],
+        metavar="OUTPUT=NAMES",
+        help="require the quantities of an Xdmf output, separated by blanks, e.g. volume=v1 v2",
     )
     run.add_argument(
         "--expect-zero",

@@ -65,41 +65,6 @@ const std::map<std::pair<int, std::size_t>, std::size_t>& MeshReader::toLinearGh
   return toLinearGhostlayer_;
 }
 
-void MeshReader::displaceMesh(const Eigen::Vector3d& displacement) {
-  for (auto& vertex : vertices_) {
-    for (std::size_t i = 0; i < Cell::Dim; ++i) {
-      vertex.coords[i] += displacement[i];
-    }
-  }
-  for (auto& node : cellNodes_) {
-    for (std::size_t i = 0; i < Cell::Dim; ++i) {
-      node[i] += displacement[i];
-    }
-  }
-}
-
-// TODO: Test proper scaling
-//  scalingMatrix is stored column-major, i.e.
-//  scalingMatrix_ij = scalingMatrix[j][i]
-void MeshReader::scaleMesh(const Eigen::Matrix3d& scalingMatrix) {
-  for (auto& vertex : vertices_) {
-    Eigen::Vector3d point;
-    point << vertex.coords[0], vertex.coords[1], vertex.coords[2];
-    const auto result = scalingMatrix * point;
-    for (std::size_t i = 0; i < Cell::Dim; ++i) {
-      vertex.coords[i] = result[i];
-    }
-  }
-  // the map of a cell is a polynomial in its nodes, so a linear map of space carries the nodes
-  // along with the vertices
-  for (auto& node : cellNodes_) {
-    const Eigen::Vector3d result = scalingMatrix * Eigen::Vector3d(node[0], node[1], node[2]);
-    for (std::size_t i = 0; i < Cell::Dim; ++i) {
-      node[i] = result[i];
-    }
-  }
-}
-
 std::size_t MeshReader::geometryOrder() const { return geometryOrder_; }
 
 std::vector<CoordinateT> MeshReader::cellNodes(std::size_t id) const {

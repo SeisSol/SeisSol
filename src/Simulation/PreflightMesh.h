@@ -84,9 +84,8 @@ struct MeshScanSettings {
   std::string file;
   //! Auto takes the one the file gives (see boundaryFormatOf)
   parameters::BoundaryFormat boundaryFormat{parameters::BoundaryFormat::Auto};
-  //! the mesh is displaced first and scaled then, as the run does (see MeshParameters)
-  Eigen::Vector3d displacement{Eigen::Vector3d::Zero()};
-  Eigen::Matrix3d scaling{Eigen::Matrix3d::Identity()};
+  //! where the positions of the file go, as in the run (see MeshParameters)
+  parameters::MeshTransform transform;
   FaceMap faceMap;
   //! whether the faces of dynamic rupture are such; the run takes them for regular ones else
   bool dynamicRupture{false};

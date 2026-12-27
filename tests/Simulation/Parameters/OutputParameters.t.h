@@ -349,6 +349,8 @@ TEST_CASE("readOutputParameters: the outputs of a run, each named as the files i
         energyoutput: 1
       dynamicrupture:
         outputpointtype: 5
+      pickpoint:
+        ppfilename: 'faultreceivers.dat'
     )");
     ParameterReader reader(node, "", false);
     const auto params = readOutputParameters(&reader, {defaultConfig()}, true);
@@ -607,6 +609,20 @@ TEST_CASE("readOutputParameters: the directory and the name of the outputs" *
     CHECK(params.outputName == "data");
     CHECK(params.outputDirPerSim);
   }
+}
+
+TEST_CASE("readOutputParameters: only a wave field output that is on needs its mask" *
+          doctest::test_suite("initializer")) {
+  const YAML::Node node = YAML::Load(R"(
+    output:
+      outputfile: 'out'
+      receiveroutput: 0
+      wavefieldoutput: 0
+  )");
+  ParameterReader reader(node, "", false);
+  const auto params = readOutputParameters(&reader, {defaultConfig()}, false);
+
+  CHECK(params.outputs.empty());
 }
 
 TEST_CASE("readOutputParameters: the wave field output lists the groups it writes" *
