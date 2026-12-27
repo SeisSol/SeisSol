@@ -81,7 +81,9 @@ TEST_CASE("readDRParameters defaults" * doctest::test_suite("initializer")) {
   )");
   ParameterReader reader(node, "", false);
   auto params = readDRParameters(
-      &reader, RunConfigs{.config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1});
+      &reader,
+      RunConfigs{
+          .config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1, .lowerOrders = {}});
 
   CHECK(params.frictionLawType == FrictionLawType::NoFault);
   CHECK(params.refPointMethod == RefPointMethod::Point);
@@ -109,7 +111,9 @@ TEST_CASE("readDRParameters with linear slip weakening" * doctest::test_suite("i
   )");
   ParameterReader reader(node, "", false);
   auto params = readDRParameters(
-      &reader, RunConfigs{.config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1});
+      &reader,
+      RunConfigs{
+          .config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1, .lowerOrders = {}});
 
   CHECK(params.frictionLawType == FrictionLawType::LinearSlipWeakening);
   CHECK(params.referencePoint[0] == doctest::Approx(1.0));
@@ -131,7 +135,9 @@ TEST_CASE("readDRParameters imposed slip rates forces output type" *
   )");
   ParameterReader reader(node, "", false);
   auto params = readDRParameters(
-      &reader, RunConfigs{.config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1});
+      &reader,
+      RunConfigs{
+          .config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1, .lowerOrders = {}});
 
   CHECK(params.frictionLawType == FrictionLawType::ImposedSlipRatesYoffe);
   CHECK(params.slipRateOutputType == SlipRateOutputType::VelocityDifference);
@@ -144,7 +150,9 @@ TEST_CASE("readDRParameters Gaussian imposed also corrects" * doctest::test_suit
   )");
   ParameterReader reader(node, "", false);
   auto params = readDRParameters(
-      &reader, RunConfigs{.config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1});
+      &reader,
+      RunConfigs{
+          .config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1, .lowerOrders = {}});
 
   CHECK(params.frictionLawType == FrictionLawType::ImposedSlipRatesGaussian);
   CHECK(params.slipRateOutputType == SlipRateOutputType::VelocityDifference);
@@ -166,7 +174,9 @@ TEST_CASE("readDRParameters rate and state" * doctest::test_suite("initializer")
   )");
   ParameterReader reader(node, "", false);
   auto params = readDRParameters(
-      &reader, RunConfigs{.config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1});
+      &reader,
+      RunConfigs{
+          .config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1, .lowerOrders = {}});
 
   CHECK(params.frictionLawType == FrictionLawType::RateAndStateAgingLaw);
   CHECK(params.rsF0 == doctest::Approx(0.6));
@@ -189,7 +199,9 @@ TEST_CASE("readDRParameters rate and state with the coupled time solve" *
   )");
   ParameterReader reader(node, "", false);
   auto params = readDRParameters(
-      &reader, RunConfigs{.config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1});
+      &reader,
+      RunConfigs{
+          .config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1, .lowerOrders = {}});
 
   CHECK(params.frictionLawType == FrictionLawType::RateAndStateAgingLaw);
   CHECK(params.rsTimeSolve == RsTimeSolve::Coupled);

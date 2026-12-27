@@ -18,6 +18,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <numbers>
 #include <vector>
 
 namespace seissol::unit_test {
@@ -51,7 +52,7 @@ TEST_CASE("The longest edge of a cell" * doctest::test_suite("wavepropagation"))
   const std::vector<int> groups(vertices.size(), 0);
   const auto cells = initializer::CellToVertexArray::fromVectors(vertices, groups);
   CHECK(initializer::longestEdge(cells, 0) == doctest::Approx(5));
-  CHECK(initializer::longestEdge(cells, 1) == doctest::Approx(std::sqrt(2.0)));
+  CHECK(initializer::longestEdge(cells, 1) == doctest::Approx(std::numbers::sqrt2));
 }
 
 TEST_CASE("The frequencies that parts of the volume resolve" *

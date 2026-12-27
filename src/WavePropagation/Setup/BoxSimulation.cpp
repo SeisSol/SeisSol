@@ -263,7 +263,7 @@ BoxSimulation::BoxSimulation(RunContext& run, ConfigId config, const BoxSimulati
   // the time clusters of the time steps of the cells, by which the mesh is partitioned; without a
   // partitioning library, the cells stay where the box puts them
   const parameters::RunConfigs runConfigs{
-      .config = config, .groupConfigs = {}, .simulationCount = 1};
+      .config = config, .groupConfigs = {}, .simulationCount = 1, .lowerOrders = {}};
   const parameters::LtsParameters lts({spec.rate},
                                       1.0,
                                       0.01,

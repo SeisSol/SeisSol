@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <limits>
 #include <mpi.h>
+#include <numbers>
 #include <numeric>
 #include <vector>
 
@@ -29,13 +30,18 @@ double largestWaveNumber(std::size_t order) {
   constexpr double Loss = 0.05;
   constexpr double Wavelengths = 50;
   constexpr double EdgeToLength = 1.37;
-  const double factorials = std::lgamma(2 * degree + 2) - std::lgamma(degree + 1);
+  // of (2p + 1)! / p!
+  double logarithm = 0;
+  for (std::size_t i = order; i < 2 * order; ++i) {
+    logarithm += std::log(static_cast<double>(i));
+  }
   return EdgeToLength *
-         std::exp((std::log(Loss / (Wavelengths * M_PI)) + 2 * factorials) / (2 * degree + 1));
+         std::exp((std::log(Loss / (Wavelengths * std::numbers::pi)) + 2 * logarithm) /
+                  (2 * degree + 1));
 }
 
 double resolvedFrequency(std::size_t order, double speed, double edge) {
-  return speed * largestWaveNumber(order) / (2 * M_PI * edge);
+  return speed * largestWaveNumber(order) / (2 * std::numbers::pi * edge);
 }
 
 double longestEdge(const CellToVertexArray& cells, std::size_t cell) {
@@ -63,7 +69,7 @@ std::array<double, ResolvedShares.size()> resolvedByVolume(const std::vector<dou
   highest = mpi.allreduce(highest, MPI_MAX);
 
   std::array<double, ResolvedShares.size()> result{};
-  if (!(lowest > 0 && highest < std::numeric_limits<double>::infinity() && lowest <= highest)) {
+  if (lowest <= 0 || highest >= std::numeric_limits<double>::infinity() || lowest > highest) {
     return result;
   }
 

@@ -51,6 +51,7 @@
 #include "WavePropagation/Solver/Storage.h"
 #include "WavePropagation/WavePropagationParameters.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -548,8 +549,12 @@ void initModel(seissol::SeisSol& seissolInstance) {
           groups += " " + std::to_string(group);
         }
       }
-      std::string cells = i == 0 ? "the mesh groups without one of their own" + groups
-                                 : (groups.empty() ? "" : "the mesh groups" + groups);
+      std::string cells;
+      if (i == 0) {
+        cells = "the mesh groups without one of their own" + groups;
+      } else if (!groups.empty()) {
+        cells = "the mesh groups" + groups;
+      }
       // the ones it is a lower order of
       std::string higher;
       for (std::size_t j = 0; j < chosen.size(); ++j) {
