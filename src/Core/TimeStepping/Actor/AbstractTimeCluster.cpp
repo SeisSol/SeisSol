@@ -12,6 +12,7 @@
 #include "Core/TimeStepping/Actor/ActorState.h"
 #include "Core/TimeStepping/Actor/StepParams.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <chrono>

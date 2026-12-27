@@ -7,7 +7,6 @@
 #include "Stream.h"
 
 #include "Core/Common/BasicTypedefs.h"
-#include "Core/Common/Typedefs.h"
 
 #include <algorithm>
 #include <cctype>
@@ -19,6 +18,7 @@
 #include <vector>
 
 #ifdef ACL_DEVICE
+#include "Core/Common/Typedefs.h"
 #include "Core/Parallel/DeviceAux/AnchorAux.h"
 
 #include <Device/device.h>

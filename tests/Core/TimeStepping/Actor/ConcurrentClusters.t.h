@@ -485,12 +485,12 @@ TEST_CASE("Concurrent clusters wait for their neighbors on the device" *
     bool nodes;
     bool ahead;
   };
-  for (const auto& variant : {Variant{false, false, false},
-                              Variant{true, false, false},
-                              Variant{true, true, false},
-                              Variant{false, false, true},
-                              Variant{true, false, true},
-                              Variant{true, true, true}}) {
+  for (const auto& variant : {Variant{.accessEvents = false, .nodes = false, .ahead = false},
+                              Variant{.accessEvents = true, .nodes = false, .ahead = false},
+                              Variant{.accessEvents = true, .nodes = true, .ahead = false},
+                              Variant{.accessEvents = false, .nodes = false, .ahead = true},
+                              Variant{.accessEvents = true, .nodes = false, .ahead = true},
+                              Variant{.accessEvents = true, .nodes = true, .ahead = true}}) {
     // no structured binding: Clang 18 cannot capture one where OpenMP is on, as CAPTURE does
     const bool accessEvents = variant.accessEvents;
     const bool nodes = variant.nodes;
