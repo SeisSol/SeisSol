@@ -24,12 +24,12 @@
 // GRAMMAR (deltas against the derived-output frontend marked +):
 //
 //   + program    := { metadecl } { inputdecl | definition | spread | named | typedecl |
-//                     importdecl | datasetdecl | statedecl | nextdecl | check } EOF
+//                     importdecl | datasetdecl | statedecl | nextdecl | check | interval } EOF
 //   + inputdecl  := 'in' NAME [ ':' type ] { ',' NAME [ ':' type ] }
 //   + importdecl := 'import' NAME [ 'as' NAME ] | 'import' STR 'as' NAME
-//   + definition := [ 'out' ] 'def' NAME [ ':' level ] '=' expr
+//   + definition := [ 'out' ] 'def' NAME [ ':' level ] [ interval ] '=' expr
 //                 | [ 'out' ] [ 'state' ] 'def' NAME '(' param { ',' param } ')' [ ':' level ]
-//                   '=' expr
+//                   [ interval ] '=' expr    // the interval after 'out' or 'state' only
 //   + param      := NAME [ ':' ( level | signature ) ]
 //   + level      := 'fixed' [ type ] | type     // `n : fixed`, a value the program fixes
 //   + signature  := '(' level { ',' level } ')' '->' level    // of a parameter that is a function
@@ -44,7 +44,8 @@
 //   + statedecl  := 'state' [ TYPE ] NAME '=' expr    // the first value, which is fixed
 //   + check      := 'check' expr ',' STR    // a condition every point meets (Program::checks())
 //   + nextdecl   := 'next' NAME '=' expr     // the next value of a state
-//   + named      := 'out' NAME '=' expr      // an output, which is no definition
+//   + named      := 'out' NAME [ interval ] '=' expr    // an output, which is no definition
+//   + interval   := 'every' expr         // of the calls (Program::callInterval()), fixed
 //   + metadecl   := 'meta' NAME '=' ( STR | WHOLE ) { ',' ( STR | WHOLE ) }
 //   + comment    := '#' { any } NEWLINE
 //
@@ -233,6 +234,18 @@
 //     def now = max(pgv, sqrt(v1*v1 + v2*v2 + v3*v3))
 //     next pgv = now
 //     out pgv = now
+//
+// THE INTERVAL OF THE CALLS. The consumer chooses when a program is called, unless the program says
+// so: `out state def f(v) every 0.1 = e` is called at 0, 0.1, 0.2 and so on in the time `t`, and at
+// no other time (Program::callInterval()). It is one of the program, a fixed and positive number.
+// So every output gives the same one in its head, or `every 0.1`, a declaration of the module,
+// gives it for all of them. In the head of a function that keeps a state, it is what the function
+// asks for: `state def zerophase(u, fc, h : fixed, n : fixed) every h` is right for calls that are
+// h apart. If the program has a state of a call of it, another interval is an error of the call,
+// and so is none. A module imported has no interval: `every` in the head of a `state def` asks for
+// one there as well, and in that of an output without a state, it counts for nothing, as its `out`.
+// `every` is no reserved word: it is one where a declaration starts and in these heads, and a name
+// elsewhere.
 //
 // A NAME IS OF ONE THING in a module: an input, a state, a definition, a dataset or an imported
 // module. The outputs have names of their own: `out v1 = e` makes no definition, so it may have

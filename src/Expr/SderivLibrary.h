@@ -20,7 +20,8 @@
 //             its largest values
 //   signal    of a value over the calls, with states: last, peak, window (and shift, its step), the
 //             Butterworth filters of the second order lowpass and highpass (and their first value
-//             and step), and the high-pass without a shift of phase, zerophase and zerophase_peak
+//             and step), and the high-pass without a shift of phase, zerophase and zerophase_peak,
+//             for calls at a fixed interval
 
 #include <map>
 #include <string>

@@ -38,6 +38,12 @@
 //                          (2600, 10)),
 //                interpolation = "previous", boundary = "clamp")
 //
+// A line `every 0.1` gives the interval of the calls of the program (Program::callInterval()): at
+// 0, 0.1, 0.2 and so on in the time `t`, whatever else happens then, and with the values of the
+// last call in between. There is one at most, and none in a program whose consumer chooses the
+// calls. `every` is no reserved word: it is one where a declaration starts, where no name can
+// stand.
+//
 // A loader declares every name before it is used, and once: inputs, states, definitions and grids
 // share one namespace, outputs have their own. The reserved words are those of the full language
 // as well, so that every core file is, without its header, a module of the full language of the

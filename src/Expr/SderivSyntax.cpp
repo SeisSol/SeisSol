@@ -335,7 +335,7 @@ class Parser {
            peek().kind == TokenKind::Out || peek().kind == TokenKind::State ||
            peek().kind == TokenKind::Check || peek().kind == TokenKind::Type ||
            peek().kind == TokenKind::Import || peek().kind == TokenKind::In ||
-           peek().kind == TokenKind::Next || peek().kind == TokenKind::Meta) {
+           peek().kind == TokenKind::Next || peek().kind == TokenKind::Meta || atEvery()) {
       if (!qualifier_.empty() && !atDefinition(peek().kind == TokenKind::Out ? 1 : 0) &&
           peek().kind != TokenKind::Type && peek().kind != TokenKind::Dataset &&
           peek().kind != TokenKind::Import) {
@@ -440,6 +440,18 @@ class Parser {
         parsed.checks.push_back(check());
         continue;
       }
+      if (atEvery()) {
+        // `every 0.1`: the interval of the calls of the program, for all of its outputs
+        const int position = peek().position;
+        if (parsed.every >= 0) {
+          throw SderivError(
+              "parse",
+              "the module declares the interval of its calls twice; a program has one",
+              position);
+        }
+        parsed.every = interval();
+        continue;
+      }
       if (peek().kind == TokenKind::State && !atDefinition()) {
         parsed.states.push_back(stateDeclaration());
         continue;
@@ -450,11 +462,21 @@ class Parser {
         // `out v = e`: the output v, which is no definition (`=` is no operator of an expression)
         if (peek().kind == TokenKind::Name && peekAt(1).kind == TokenKind::Op &&
             peekAt(1).value == "=") {
-          const Token& output = next();
-          eat(TokenKind::Op, "=");
           parsed.outputOrder.emplace_back(OutputKind::Named, parsed.named.size());
-          parsed.named.push_back(NamedValue{output.value, expression(), output.position});
+          parsed.named.push_back(namedOutput());
           continue;
+        }
+        // `out v every h = e`; without a value, `out v` of a record v, and the declaration
+        // `every h` after it
+        if (peek().kind == TokenKind::Name && atEvery(1)) {
+          const std::size_t start = index_;
+          NamedValue output = namedOutput();
+          if (output.value >= 0) {
+            parsed.outputOrder.emplace_back(OutputKind::Named, parsed.named.size());
+            parsed.named.push_back(std::move(output));
+            continue;
+          }
+          index_ = start;
         }
         // `out e`: the fields of a record, each an output of its name
         if (!atDefinition()) {
@@ -463,7 +485,7 @@ class Parser {
           continue;
         }
       }
-      const SurfaceId id = definition(DefinitionOf::Module);
+      const SurfaceId id = definition(DefinitionOf::Module, exported);
       parsed.defs.push_back(id);
       if (exported) {
         parsed.outputOrder.emplace_back(OutputKind::Definition, parsed.exports.size());
@@ -496,6 +518,9 @@ class Parser {
       why = "; a definition of it may keep one, `state def f(x) = state s = c next e`";
     } else if (peek().kind == TokenKind::Out) {
       why = " of an expression; an `out def` is a definition too";
+    } else if (atEvery()) {
+      why = "; a function of it that keeps a state may say which interval it is made for, `state "
+            "def f(x, h : fixed) every h = ...`";
     }
     throw SderivError(
         "parse",
@@ -863,10 +888,41 @@ class Parser {
   /// Whether a block stands here: a definition or a check of one.
   [[nodiscard]] bool atBlock() const { return atDefinition() || peek().kind == TokenKind::Check; }
 
+  /// Whether `every` stands `ahead` tokens after the next one, where it is a word of the language:
+  /// where a declaration starts, and in the head of an output or a function. It is no reserved
+  /// word, and a name everywhere else.
+  [[nodiscard]] bool atEvery(std::size_t ahead = 0) const {
+    const Token& token = peekAt(ahead);
+    return token.kind == TokenKind::Name && token.value == "every" && !token.escaped;
+  }
+
+  /// `every h`: the interval h.
+  SurfaceId interval() {
+    eat(TokenKind::Name, "every");
+    return expression();
+  }
+
+  /// `v = e` or `v every h = e`, after `out`: the output v; without a value where none follows the
+  /// interval.
+  NamedValue namedOutput() {
+    const Token& name = eat(TokenKind::Name);
+    NamedValue output{name.value, -1, name.position, -1};
+    if (atEvery()) {
+      output.every = interval();
+      if (peek().kind != TokenKind::Op || !valueIs("=")) {
+        return output;
+      }
+    }
+    eat(TokenKind::Op, "=");
+    output.value = expression();
+    return output;
+  }
+
   /// What a definition is one of: the module, or a block, which alone reads it.
   enum class DefinitionOf : std::uint8_t { Module, Block };
 
-  SurfaceId definition(DefinitionOf of) {
+  /// The definition that stands here; `exported`, one after `out`.
+  SurfaceId definition(DefinitionOf of, bool exported = false) {
     const int position = peek().position;
     SurfaceNode node;
     node.kind = SurfaceKind::Def;
@@ -929,6 +985,19 @@ class Parser {
     if (peek().kind == TokenKind::Op && valueIs(":")) {
       eat(TokenKind::Op, ":");
       node.type = level();
+    }
+    // the interval of its calls: `out state def f(u) every 0.1 = ...`
+    if (atEvery()) {
+      if (!exported && !node.stateful) {
+        throw SderivError("parse",
+                          "`every` in the head of an output, `out def " + name +
+                              "`, is the interval at which the program is called, and in that of "
+                              "a function that keeps a state, `state def`, the one it is made "
+                              "for; `" +
+                              name + "` is neither",
+                          peek().position);
+      }
+      node.every = interval();
     }
     eat(TokenKind::Op, "=");
     node.a = expression();

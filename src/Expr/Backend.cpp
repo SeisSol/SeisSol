@@ -2595,6 +2595,13 @@ std::unique_ptr<Kernel> makeKernel(const Program& program,
                                    Binding& binding,
                                    GridStore& grids,
                                    const BackendOptions& options) {
+  // A kernel is called whenever its consumer runs it. One that keeps to an interval of the program
+  // makes it of the parts it calls (stepsOf(), outputsOfStates()), which have none.
+  if (program.callInterval().has_value()) {
+    throw std::invalid_argument("the program is to be called every " +
+                                std::to_string(*program.callInterval()) +
+                                ", which its consumer does not keep to");
+  }
   // The grids before any kernel: every backend samples them as they lie in the store, the device
   // backends from copies they make of them, and all check them against the program first.
   const auto ids = internGrids(program, grids);

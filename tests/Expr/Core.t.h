@@ -413,6 +413,9 @@ out u = t2
         {"#!sderiv 1\nin x\nout u = x\nmeta a = \"b\"\n", 4, 1, "directly after the header"},
         {"#!sderiv 1\nin x\nout u = x $ 1\n", 3, 11, "unexpected character `$`"},
         {"#!sderiv 1\nin x\nout u = 2x\n", 3, 10, "followed by `x`"},
+        {"#!sderiv 1\nevery 1\nevery 1\n", 3, 1, "interval of the calls is declared twice"},
+        {"#!sderiv 1\nevery 0\n", 2, 7, "the interval of the calls is a positive number, not 0"},
+        {"#!sderiv 1\nin x\nevery x\n", 3, 7, "the interval of the calls, a positive number"},
         {"#!sderiv 1\nin x\nout u = 0x1.8\n", 3, 9, "binary exponent"},
         {"#!sderiv 1\nin x\nout u = \"x\n", 3, 9, "ends with \" on its line"},
         {"#!sderiv 1\nin def\n", 2, 4, "reserved word"},
@@ -691,6 +694,39 @@ out rho = t4
     REQUIRE(full.checks().size() == 1);
     CHECK(printCore(full).find("def t0 = lt(x, 2)\ncheck t0, \"x below 2\"\n") !=
           std::string::npos);
+  }
+
+  TEST_CASE("the interval of the calls: after the datasets, before the states") {
+    const std::string text = R"(#!sderiv 1
+in v1
+dataset m (kind = "asagi", path = "vmodel.nc", variable = "data",
+           components = ("rho"),
+           interpolation = "linear", boundary = "clamp")
+every 0.1
+state s = 0
+def t0 = s + v1
+def t1 = m.rho(v1, v1)
+next s = t0
+out u = t0
+out w = t1
+)";
+    const Program program = loadCore(text, "");
+    CHECK(program.callInterval() == 0.1);
+    CHECK(printCore(program) == text);
+    sameInFullLanguage(text);
+    CHECK_FALSE(loadCore(PeakVelocity, "").callInterval().has_value());
+    // programs of other values between their calls are other programs
+    std::set<std::uint64_t> fingerprints;
+    for (const std::string interval : {"", "every 0.1\n", "every 0.2\n"}) {
+      fingerprints.insert(
+          loadCore("#!sderiv 1\nin x\n" + interval + "out u = x\n", "").fingerprint());
+    }
+    CHECK(fingerprints.size() == 3);
+    // anywhere among the declarations, and a name everywhere else
+    CHECK(loadCore("#!sderiv 1\nin x\nout u = x\nevery 0x1p-3\n", "").callInterval() == 0.125);
+    const std::string names = "#!sderiv 1\nin every\nevery 2\nout every = every\n";
+    CHECK(printCore(loadCore(names, "")) == names);
+    sameInFullLanguage(names);
   }
 
   TEST_CASE("the full language reads numbers, rcp and lnot as the specification has them") {

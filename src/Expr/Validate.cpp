@@ -9,6 +9,7 @@
 #include "Expr/Program.h"
 #include "Expr/Types.h"
 
+#include <cmath>
 #include <cstddef>
 #include <stdexcept>
 #include <string>
@@ -185,6 +186,11 @@ void walk(const Program& program,
 
 void validate(const Program& program) {
   checkNames(program);
+  if (const auto& interval = program.callInterval();
+      interval.has_value() && !(*interval > 0 && std::isfinite(*interval))) {
+    fail("the interval of the calls of the program is " + std::to_string(*interval) +
+         ", and no positive number");
+  }
   const std::unordered_set<int> bound = boundChannels(program);
   std::vector<bool> seen(program.arena().size(), false);
 

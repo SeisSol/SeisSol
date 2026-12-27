@@ -435,7 +435,8 @@ class Lowering {
     for (std::size_t i = 0; i < kept_.size(); ++i) {
       ofChannel.emplace(arena.findChannel(kept_[i].name), i);
     }
-    std::vector<bool> read(kept_.size(), false);
+    std::vector<bool>& read = read_;
+    read.assign(kept_.size(), false);
     std::unordered_set<NodeId> seen;
     while (!roots.empty()) {
       const NodeId id = roots.back();
@@ -583,14 +584,95 @@ class Lowering {
       const bool read = lowered_.count(id) != 0 || failed_.count(id) != 0;
       return read ? definitionOfModule(id) : valueOfDefinition(id, nullptr);
     }
-    Scope inner(nullptr);
-    for (std::size_t i = 0; i < definition.params.size(); ++i) {
-      const std::string& name = definition.params[i];
-      inner.values.emplace(name, inputValue(name, parameters_.at(id)[i]));
-    }
+    Scope inner = scopeOfOutput(id);
     const Path path(*this, labels_, id);
     return definition.stateful ? definitionValue(definition, &inner)
                                : valueOfFunction(id, nullptr, inner);
+  }
+
+  /// The interval of the calls of the program (Program::callInterval()): the one the module
+  /// declares, `every h`, or the one that the heads of all its outputs give, `out def f(x) every h
+  /// = e`; or none. The functions that are made for an interval, `state def f(x, h : fixed) every h
+  /// = e`, are called in a program of that, where the program has a state of theirs
+  /// (statesRead(), which comes before).
+  [[nodiscard]] std::optional<double> resolveInterval() {
+    std::optional<double> interval;
+    // what gives it, for a message
+    std::string by;
+    if (parsed_.every >= 0) {
+      interval = intervalOf(parsed_.every, nullptr);
+      by = "the module";
+    }
+    // the first output without one, where it stands and what it is
+    std::optional<std::pair<int, std::string>> without;
+    for (const auto& [kind, index] : parsed_.outputOrder) {
+      SurfaceId every = -1;
+      std::string output = "this output";
+      int position = 0;
+      std::optional<Scope> scope;
+      if (kind == OutputKind::Named) {
+        const NamedValue& named = parsed_.named[index];
+        every = named.every;
+        output = "the output `" + named.name + "`";
+        position = named.position;
+      } else if (kind == OutputKind::Definition) {
+        const SurfaceId id = parsed_.exports[index];
+        every = surface_[id].every;
+        output = "the output `" + surface_[id].text + "`";
+        position = surface_[id].position;
+        scope.emplace(scopeOfOutput(id));
+      } else {
+        position = surface_[parsed_.spreads[index]].position;
+      }
+      if (every < 0) {
+        if (!without.has_value()) {
+          without.emplace(position, output);
+        }
+        continue;
+      }
+      const double own = intervalOf(every, scope.has_value() ? &*scope : nullptr);
+      if (!interval.has_value()) {
+        interval = own;
+        by = output;
+      } else if (*interval != own) {
+        fail(surface_[every],
+             output + " is called every " + shortest(own) + ", and " + by + " every " +
+                 shortest(*interval) +
+                 "; the outputs of a module are one program, which has one interval");
+      }
+    }
+    if (interval.has_value() && parsed_.every < 0 && without.has_value()) {
+      failAt(without->first,
+             without->second + " gives no interval, and " + by + " is called every " +
+                 shortest(*interval) +
+                 "; the outputs of a module are one program, which has one: `every " +
+                 shortest(*interval) + "`, a declaration of the module, gives it for all of them");
+    }
+
+    // in the order of the source, and a call before those in the function it calls
+    std::stable_sort(rated_.begin(), rated_.end(), [](const Rated& a, const Rated& b) {
+      return a.first != b.first ? a.first < b.first : a.last > b.last;
+    });
+    for (const Rated& call : rated_) {
+      const auto begin = read_.begin() + static_cast<std::ptrdiff_t>(call.first);
+      const auto end = read_.begin() + static_cast<std::ptrdiff_t>(call.last);
+      if (interval == call.interval || std::find(begin, end, true) == end) {
+        continue;
+      }
+      const std::string every = shortest(call.interval);
+      throw SderivError(
+          "resolve",
+          "`" + surface_[call.node].text + "` is made for calls every " + every +
+              (interval.has_value()
+                   ? ", and " + by + " is called every " + shortest(*interval)
+                   : ", and the module gives no interval: `every " + every +
+                         "`, a declaration of it, or in the heads of its outputs, `out state def "
+                         "f(...) every " +
+                         every + " = ...`"),
+          surface_[call.node].position,
+          call.around);
+    }
+    return interval;
   }
 
   /// The numbers of the value of the expression `id`, which has the shape of `shape`, in the order
@@ -732,6 +814,33 @@ class Lowering {
       }
     }
     return nullptr;
+  }
+
+  /// The scope of the value of the output `id`: its parameters, which are the inputs of the module.
+  Scope scopeOfOutput(SurfaceId id) {
+    const SurfaceNode& definition = surface_[id];
+    Scope scope(nullptr);
+    for (std::size_t i = 0; i < definition.params.size(); ++i) {
+      const std::string& name = definition.params[i];
+      scope.values.emplace(name, inputValue(name, parameters_.at(id)[i]));
+    }
+    return scope;
+  }
+
+  /// The interval of calls that the expression `id` after `every` is in `scope`: a positive number
+  /// that the program fixes.
+  double intervalOf(SurfaceId id, Scope* scope) {
+    const SurfaceNode& node = surface_[id];
+    const std::string what = "the interval of the calls";
+    const Value value = lower(id, scope);
+    const auto fixed = fixedValueOf(numberOf(node, value, what));
+    if (!fixed.has_value()) {
+      fail(node, what + " is a number the program fixes, not " + unfixed(value));
+    }
+    if (!(*fixed > 0 && std::isfinite(*fixed))) {
+      fail(node, what + " is a positive number, not " + shortest(*fixed));
+    }
+    return *fixed;
   }
 
   /// What a name means where no block, parameter or comprehension binds it. The declarations of the
@@ -974,8 +1083,15 @@ class Lowering {
     // types of those bind; one without any is in the frame `frame`
     const auto pushDefinition = [&](SurfaceId id, const NamesPointer& names, int frame) {
       const SurfaceNode& definition = surface_[id];
+      // the interval of its calls, which has no state that counts
+      const auto pushInterval = [&](const NamesPointer& read) {
+        if (definition.every >= 0) {
+          stack.push_back({definition.every, read, newFrame(-1)});
+        }
+      };
       if (definition.params.empty()) {
         stack.push_back({definition.a, names, frame});
+        pushInterval(names);
         pushType(definition.type, names, frame);
         return;
       }
@@ -991,6 +1107,7 @@ class Lowering {
       const NamesPointer inner = std::make_shared<const Names>(std::move(own));
       const int ownFrame = newFrame(id);
       stack.push_back({definition.a, inner, ownFrame});
+      pushInterval(inner);
       pushType(definition.type, inner, ownFrame);
       for (std::size_t i = definition.params.size(); i-- > 0;) {
         // a length that stands in a signature alone is one of every call of the function
@@ -3320,6 +3437,7 @@ private:
       names_.erase(kept_[i].name);
     }
     kept_.resize(before);
+    std::erase_if(rated_, [&](const Rated& call) { return call.first >= before; });
   }
 
   /// `form`, the form of the value `node` carries on, unless that has none: where its next value
@@ -3529,9 +3647,19 @@ private:
   /// in `inner`.
   [[gnu::noinline]] Value
       valueOfStateful(SurfaceId call, const SurfaceNode& definition, Scope& inner) {
-    failInBranch(surface_[call], "the call of `" + surface_[call].text + "`");
+    const SurfaceNode& node = surface_[call];
+    failInBranch(node, "the call of `" + node.text + "`");
     const Path path(*this, labels_, call);
-    return definitionValue(definition, &inner);
+    const std::size_t first = kept_.size();
+    Value value = definitionValue(definition, &inner);
+    if (definition.every >= 0) {
+      rated_.push_back({call,
+                        intervalOf(definition.every, &inner),
+                        first,
+                        kept_.size(),
+                        callAround(node.position)});
+    }
+    return value;
   }
 
   /// Binds the parameters of the definition `id` in `inner` to the arguments of the call `node` in
@@ -3757,9 +3885,22 @@ private:
   /// evaluated so far that have many nodes of the program
   std::vector<SiteOf> sites_;
   std::vector<Share> shares_;
-  /// the states of the expressions so far, and the names that are taken
+  /// the states of the expressions so far, which of them the program reads (statesRead()), and the
+  /// names that are taken
   std::vector<StateLeaf> kept_;
+  std::vector<bool> read_;
   std::unordered_set<std::string> names_;
+  /// the calls so far of functions that are made for an interval of calls, `state def f(x, h :
+  /// fixed) every h`: the interval, the states of `kept_` that are of the call, from `first` to
+  /// before `last`, and the call of the module compiled that leads there (callAround())
+  struct Rated {
+    SurfaceId node{-1};
+    double interval{0.0};
+    std::size_t first{0};
+    std::size_t last{0};
+    SderivError::Call around;
+  };
+  std::vector<Rated> rated_;
   /// whether a node is a truth value, and the value a node has where the program fixes it, of the
   /// nodes asked for so far and those below them
   std::unordered_map<NodeId, bool> truthValues_;
@@ -3992,6 +4133,7 @@ Program checkedProgram(const Program& program,
 
   Program result;
   result.setComputeType(program.computeType());
+  result.setCallInterval(program.callInterval());
   for (const auto& entry : program.meta()) {
     result.addMeta(entry);
   }
@@ -4268,6 +4410,12 @@ void compileModules(const std::string& source,
     }
     for (const auto& output : parsed.named) {
       compute(output.value, output.name);
+      if (output.every >= 0) {
+        compute(output.every, "every");
+      }
+    }
+    if (parsed.every >= 0) {
+      compute(parsed.every, "every");
     }
     for (const auto& next : parsed.nexts) {
       compute(next.value, next.name + ".next");
@@ -4385,6 +4533,7 @@ void compileModules(const std::string& source,
     const auto kept = lowering.statesRead(std::move(read));
     stateLeaves.insert(stateLeaves.end(), kept.begin(), kept.end());
   }
+  program.setCallInterval(lowering.resolveInterval());
 
   // the inputs, those the module does not read too, as in the program of a core file
   for (const auto& [name, position] : lowering.inputNames()) {

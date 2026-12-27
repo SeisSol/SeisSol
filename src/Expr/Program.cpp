@@ -329,6 +329,11 @@ std::string Program::canonicalForm() const {
   std::string header = "expr1 ct";
   header += (computeType_ == ComputeType::F32 ? '4' : '8');
   header += '\n';
+  if (callInterval_.has_value()) {
+    header += "every ";
+    appendHex(header, bits(*callInterval_));
+    header += '\n';
+  }
   for (std::size_t i = 0; i < grids_.size(); ++i) {
     header += "grid ";
     appendInt(header, static_cast<std::int64_t>(i));

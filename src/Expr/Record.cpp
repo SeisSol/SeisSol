@@ -1340,7 +1340,9 @@ std::string stateFingerprintText(const Program& program) {
   if (program.state().empty()) {
     return {};
   }
-  const Program part = stateOf(program);
+  Program part = stateOf(program);
+  // the interval of the calls is their cadence, which a checkpoint names on its own
+  part.setCallInterval(std::nullopt);
   // the canonical form has the channels by their places, and the grids and the contractions by
   // their forms; the names and the sources are added, which a checkpoint does not bind anew
   std::string text = part.canonicalForm();

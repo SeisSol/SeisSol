@@ -9,6 +9,7 @@
 
 #include "Expr/Ir.h"
 #include "Expr/Program.h"
+#include "Expr/Types.h"
 #include "Reader/Scripting/DataTable.h"
 
 #include <algorithm>
@@ -73,6 +74,7 @@ void substituteChannels(Program& program,
 
   Program rebuilt;
   rebuilt.setComputeType(program.computeType());
+  rebuilt.setCallInterval(program.callInterval());
   for (const auto& grid : program.grids()) {
     rebuilt.internGrid(grid);
   }
@@ -523,6 +525,7 @@ Contractions contractionsOf(const Program& program) {
 Program contractionsAsInputs(const Program& program, const Contractions& contractions) {
   Program result;
   result.setComputeType(program.computeType());
+  result.setCallInterval(program.callInterval());
   for (const auto& input : program.inputs()) {
     result.addInput(input.name, input.type);
   }
@@ -552,6 +555,9 @@ Program contractionsAsInputs(const Program& program, const Contractions& contrac
 }
 
 Program mergePrograms(const Program& first, const Program& second) {
+  if (first.callInterval() != second.callInterval()) {
+    throw std::invalid_argument("they are called at different intervals");
+  }
   for (const auto& output : second.outputs()) {
     if (findByName(first.outputs(), output.name) != nullptr) {
       throw std::invalid_argument("both give the output `" + output.name + "`");
@@ -613,6 +619,37 @@ Program mergePrograms(const Program& first, const Program& second) {
   return merged;
 }
 
+namespace {
+
+/// The states of `program` whose next values `root` reads, each by the first one with that next
+/// value: where outputsOfStates() reads them.
+std::set<std::string> statesReadNext(const Program& program, NodeId root) {
+  std::unordered_map<NodeId, std::string> stateOfNext;
+  for (const auto& state : program.state()) {
+    stateOfNext.emplace(state.root, state.name);
+  }
+  std::set<std::string> states;
+  std::vector<NodeId> stack{root};
+  std::vector<NodeId> kids;
+  std::unordered_set<NodeId> seen;
+  while (!stack.empty()) {
+    const NodeId id = stack.back();
+    stack.pop_back();
+    if (id == NoNode || !seen.insert(id).second) {
+      continue;
+    }
+    if (const auto found = stateOfNext.find(id); found != stateOfNext.end()) {
+      states.insert(found->second);
+      continue;
+    }
+    program.arena().children(id, kids);
+    stack.insert(stack.end(), kids.begin(), kids.end());
+  }
+  return states;
+}
+
+} // namespace
+
 Program restrictProgram(const Program& program,
                         const std::function<bool(const std::string&)>& available,
                         const std::function<bool(const std::string&)>& wanted,
@@ -630,6 +667,11 @@ Program restrictProgram(const Program& program,
   outputReads.reserve(program.outputs().size());
   for (const auto root : program.roots()) {
     outputReads.push_back(channelsRead(program, {root}));
+    // between two calls at an interval, a state has the value the output keeps, also where its
+    // next value does not read it (`state last = 0 next v1`)
+    if (program.callInterval().has_value()) {
+      outputReads.back().merge(statesReadNext(program, root));
+    }
   }
 
   // the states that can be computed: the ones that read only inputs that are there and states
@@ -739,6 +781,7 @@ Program restrictProgram(const Program& program,
 
   Program restricted;
   restricted.setComputeType(program.computeType());
+  restricted.setCallInterval(program.callInterval());
   for (const auto& input : program.inputs()) {
     if (read.count(input.name) > 0) {
       restricted.addInput(input.name, input.type);
@@ -810,7 +853,11 @@ Program updatesOf(const Program& program, const std::vector<CheckSpec>& checks) 
 
 } // namespace
 
-Program stateOf(const Program& program) { return updatesOf(program, {}); }
+Program stateOf(const Program& program) {
+  Program state = updatesOf(program, {});
+  state.setCallInterval(program.callInterval());
+  return state;
+}
 
 Program stepsOf(const Program& program) { return updatesOf(program, program.checks()); }
 
@@ -881,6 +928,76 @@ std::optional<Program> outputsOfStates(const Program& program) {
   carrySources(work, written, imports);
   validate(written);
   return written;
+}
+
+Program holdingOutputs(const Program& program,
+                       const std::function<bool(const std::string&)>& lasting) {
+  const Arena& arena = program.arena();
+  std::unordered_set<NodeId> nextValues;
+  std::unordered_set<std::string> names;
+  for (const auto& state : program.state()) {
+    nextValues.insert(state.root);
+    names.insert(state.name);
+  }
+  const auto isState = [&](const std::string& name) {
+    return findByName(program.state(), name) != nullptr;
+  };
+  for (const auto& input : program.inputs()) {
+    names.insert(input.name);
+  }
+
+  // whether `root` is a value of the next values of states, and otherwise of what lasts
+  const auto holds = [&](NodeId root) {
+    bool readsState = false;
+    std::vector<NodeId> stack{root};
+    std::vector<NodeId> kids;
+    std::unordered_set<NodeId> seen;
+    while (!stack.empty()) {
+      const NodeId id = stack.back();
+      stack.pop_back();
+      if (id == NoNode || !seen.insert(id).second) {
+        continue;
+      }
+      if (nextValues.count(id) != 0) {
+        readsState = true;
+        continue;
+      }
+      const Node& node = arena[id];
+      if (node.kind == Kind::Contract) {
+        return false;
+      }
+      if (node.kind == Kind::Field) {
+        const auto& name = arena.channelName(node.ch);
+        if (isState(name) || !lasting(name)) {
+          return false;
+        }
+      }
+      arena.children(id, kids);
+      stack.insert(stack.end(), kids.begin(), kids.end());
+    }
+    return readsState;
+  };
+
+  Program held = program;
+  std::optional<Program> types;
+  for (std::size_t o = 0; o < program.outputs().size(); ++o) {
+    const NodeId root = program.roots()[o];
+    // an output of the value of one before it reads the state of that one
+    if (holds(root)) {
+      continue;
+    }
+    if (!types.has_value()) {
+      types = typed(program);
+    }
+    std::string name = "out." + program.outputs()[o].name;
+    while (!names.insert(name).second) {
+      name += '_';
+    }
+    held.addState(name, 0.0, root, types->arena()[types->roots()[o]].type);
+    nextValues.insert(root);
+  }
+  validate(held);
+  return held;
 }
 
 } // namespace seissol::expr

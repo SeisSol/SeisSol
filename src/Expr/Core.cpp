@@ -528,8 +528,10 @@ class Loader {
     bool metaAllowed = true;
     while (peek().kind != Tok::End) {
       const Token& at = peek();
-      if (at.kind != Tok::Word || at.text == "inf" || at.text == "nan") {
-        fail(at, "a declaration starts with meta, in, dataset, def, state, next, out or check");
+      const bool every = at.kind == Tok::Name && at.text == "every" && !at.escaped;
+      if (!every && (at.kind != Tok::Word || at.text == "inf" || at.text == "nan")) {
+        fail(at,
+             "a declaration starts with meta, in, dataset, every, def, state, next, out or check");
       }
       if (at.text == "meta") {
         if (!metaAllowed) {
@@ -542,7 +544,9 @@ class Loader {
         provenance();
       }
       metaAllowed = false;
-      if (at.text == "in") {
+      if (every) {
+        interval();
+      } else if (at.text == "in") {
         input();
       } else if (at.text == "dataset") {
         dataset();
@@ -558,7 +562,8 @@ class Loader {
         check();
       } else {
         fail(at,
-             "a declaration starts with meta, in, dataset, def, state, next, out or check; `" +
+             "a declaration starts with meta, in, dataset, every, def, state, next, out or check; "
+             "`" +
                  at.text + "` is a word of the full language");
       }
     }
@@ -749,6 +754,19 @@ class Loader {
       }
       program_.addSource(std::move(source));
     }
+  }
+
+  /// `every 0.1`: the interval of the calls (Program::callInterval()).
+  void interval() {
+    const Token at = next();
+    if (program_.callInterval().has_value()) {
+      fail(at, "the interval of the calls is declared twice");
+    }
+    const Token& value = expect(Tok::Number, "the interval of the calls, a positive number");
+    if (!(value.number > 0 && std::isfinite(value.number))) {
+      fail(value, "the interval of the calls is a positive number, not " + value.text);
+    }
+    program_.setCallInterval(value.number);
   }
 
   void input() {
@@ -1278,6 +1296,10 @@ class Printer {
 
     for (std::size_t g = 0; g < program_.grids().size(); ++g) {
       printGrid(out, g);
+    }
+
+    if (program_.callInterval().has_value()) {
+      out += "every " + spellNumber(*program_.callInterval()) + "\n";
     }
 
     std::vector<std::size_t> states(program_.state().size());

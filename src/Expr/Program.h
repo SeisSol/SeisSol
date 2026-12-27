@@ -254,8 +254,18 @@ class Program {
   [[nodiscard]] ComputeType computeType() const { return computeType_; }
   void setComputeType(ComputeType t) { computeType_ = t; }
 
-  // Canonical byte form of everything the emitted kernel depends on, and
-  // nothing else. Deterministic across runs and builds: the walk is a
+  // The interval of its calls (`every` in the core format), in the unit of the time `t`: the
+  // program is called at the multiples of it, 0 the first, whatever else its consumer does then.
+  // There its states are updated and its checks tested, and in between its outputs are those of the
+  // last call. None where the consumer chooses the calls: after the time steps for a program with
+  // state, when it needs the values for one without. Such a program is one whose consumer keeps to
+  // it (DerivedOutput.h), and every other one refuses it.
+  [[nodiscard]] const std::optional<double>& callInterval() const { return callInterval_; }
+  void setCallInterval(std::optional<double> interval) { callInterval_ = interval; }
+
+  // Canonical byte form of everything the emitted kernel depends on, and of
+  // the interval of the calls, without which programs of other values would be
+  // the same one; nothing else. Deterministic across runs and builds: the walk is a
   // depth-first post-order from the roots in root order, visiting children in
   // Arena::children() order, so the result is a function of the DAG's *shape*
   // and not of NodeId values, which in turn depend on frontend construction
@@ -297,8 +307,8 @@ class Program {
   void addChecksOf(const Program& other, const std::vector<NodeId>& map = {});
 
   // The same program -- its arena, inputs, grids, matrices and blocks -- that computes `roots` as
-  // the outputs `names`, F64, and has no state and no check: what evaluates a part of a program
-  // with the binding of the program, the operands of its contractions included.
+  // the outputs `names`, F64, and has no state, no check and no interval: what evaluates a part of
+  // a program with the binding of the program, the operands of its contractions included.
   [[nodiscard]] Program withRoots(const std::vector<std::string>& names,
                                   const std::vector<NodeId>& roots) const {
     Program part = *this;
@@ -306,6 +316,7 @@ class Program {
     part.roots_.clear();
     part.state_.clear();
     part.checks_.clear();
+    part.callInterval_.reset();
     for (std::size_t i = 0; i < roots.size() && i < names.size(); ++i) {
       part.addOutput(names[i], reader::scripting::DataType::F64, roots[i]);
     }
@@ -331,6 +342,7 @@ class Program {
   std::vector<MatrixSpec> matrices_;
   std::vector<BlockSpec> blocks_;
   ComputeType computeType_{ComputeType::F64};
+  std::optional<double> callInterval_;
 };
 
 /// The first check of `program`, `"no root" (from lib.sderiv:3:5)`, for a message that names no

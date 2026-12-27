@@ -261,7 +261,8 @@ def gmrotd50(peaks) =
 
 constexpr const char* Signal = R"sderiv(
 # What a value was in the calls before: x and u are numbers or arrays, and h is the time since the
-# call before, which may vary. A `state def` keeps states of its own for every call of it.
+# call before, which may vary, but for zerophase(). A `state def` keeps states of its own for every
+# call of it.
 
 # x in the call before, and c in the first.
 state def last(x, c) = (state s = {now = c, last = c} next {now = x, last = s.now}).last
@@ -293,24 +294,24 @@ state def highpass(u, fc, h) = (state s = butterworth_rest next butterworth_step
 
 # The high-pass forward and then backward in time, which shifts no phase (zerophase of ObsPy): its
 # values of the last n calls, the newest first, as if the series ended with this call, and 0 for
-# those before the first. Every call runs the backward pass over the n values, from rest at the
-# newest. So the oldest, [n - 1], is final, as no later call changes it by more than the pass
-# forgets: 1e-4 of the signal if the n calls cover 2.1 / fc, and 1e-2 if they cover half of that.
-# Less than a period of the corner is an error, once the window is full.
-state def zerophase(u, fc, h, n : fixed) =
-  def w = window({y = highpass(u, fc, h), h = h}, {y = 0, h = 0}, n)
+# those before the first. The values are h apart, so the program is called every h. Every call runs
+# the backward pass over the n values, from rest at the newest. So the oldest, [n - 1], is final, as
+# no later call changes it by more than the pass forgets: 1e-4 of the signal if the n calls cover
+# 2.1 / fc, which n = ceil(2.1 / (fc * h)) does, and 1e-2 if they cover half of that. Less than a
+# period of the corner is an error.
+state def zerophase(u, fc, h : fixed, n : fixed) every h =
+  # 0.99, so that a window of just a period passes, whatever the rounding
+  check fc * h * (n - 1) > 0.99, "the window of zerophase() covers a period of the corner"
+  def w = window(highpass(u, fc, h), 0, n)
   def calls = state calls = 0 next min(calls + 1, n)
-  # the time from the oldest value to the newest; 0.99, so that a period in equal steps passes
-  def length = fold t = 0 for k in range(n - 1) next t + w[k].h
-  check calls < n or fc * length > 0.99, "the window of zerophase() covers a period of the corner"
   def back = fold b = {s = butterworth_rest, z = [0 for k in range(n)]} for k in range(n) next
-    def s = butterworth_step(b.s, w[k].y, fc, w[max(k - 1, 0)].h)
+    def s = butterworth_step(b.s, w[k], fc, h)
     in {s = s, z = shift(b.z, if k < calls then s.high else 0)}
   in [back.z[n - 1 - k] for k in range(n)]
 
 # The largest |u| after zerophase(), as if the series ended with this call: of the values that are
 # final, and of those of the last n calls.
-state def zerophase_peak(u, fc, h, n : fixed) =
+state def zerophase_peak(u, fc, h : fixed, n : fixed) every h =
   def z = zerophase(u, fc, h, n)
   in max(peak(z[n - 1]), fold p = 0 for v in z next max(p, abs(v)))
 )sderiv";

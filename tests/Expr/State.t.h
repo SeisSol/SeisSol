@@ -537,6 +537,179 @@ TEST_SUITE("ExprState") {
     CHECK(stateFingerprintText(program) == stateFingerprintText(compileSderivModule(script)));
   }
 
+  TEST_CASE("a program keeps the interval of its calls, which its parts do not have") {
+    const std::string script = "in v1, x\nstate s = 0\ndef now = max(s, abs(v1))\nnext s = now\n"
+                               "out s = now\nout w = v1 * x\n";
+    Program program = compileSderivModule("every 0.1\n" + script);
+    REQUIRE(program.callInterval() == 0.1);
+    CHECK(typed(program).callInterval() == 0.1);
+    CHECK(stateOf(program).callInterval() == 0.1);
+    substituteChannels(program, {{"x", [](Arena& arena) { return arena.konst(2.0); }}});
+    CHECK_FALSE(hasInput(program, "x"));
+    CHECK(program.callInterval() == 0.1);
+    // who runs these says when
+    CHECK_FALSE(stepsOf(program).callInterval().has_value());
+    // and a consumer that runs all of it whenever it likes does not get a kernel of it
+    std::vector<double> values(3, 0.0);
+    DataTable table(1);
+    table.bindViewConst<double>("v1", Direction::In, values.data());
+    table.bindView<double>("s", Direction::Out, values.data() + 1);
+    table.bindView<double>("w", Direction::Out, values.data() + 2);
+    Binding binding = Binding::bind(program, table);
+    df::GridStore store;
+    CHECK_THROWS_AS(static_cast<void>(makeKernel(program, binding, store, {})),
+                    std::invalid_argument);
+    CHECK_FALSE(outputsOfStates(holdingOutputs(program, [](const std::string&) { return false; }))
+                    ->callInterval()
+                    .has_value());
+
+    // a program of two intervals is none
+    const auto called = [](const std::string& interval, const std::string& output) {
+      return compileSderivModule("in v1\n" + interval + "out " + output + " = v1\n");
+    };
+    CHECK(mergePrograms(called("every 2\n", "a"), called("every 2\n", "b")).callInterval() == 2);
+    CHECK_THROWS_AS(
+        static_cast<void>(mergePrograms(called("every 2\n", "a"), called("every 3\n", "b"))),
+        std::invalid_argument);
+    CHECK_THROWS_AS(static_cast<void>(mergePrograms(called("every 2\n", "a"), called("", "b"))),
+                    std::invalid_argument);
+
+    // what a checkpoint compares is the state, whose cadence it has on its own; what it says of
+    // the state has the interval
+    CHECK(stateFingerprintText(compileSderivModule("every 0.1\n" + script)) ==
+          stateFingerprintText(compileSderivModule(script)));
+    CHECK(stateDefinitionsOf(compileSderivModule("every 0.1\n" + script)).find("\nevery 0.1\n") !=
+          std::string::npos);
+  }
+
+  TEST_CASE("outputs that keep the values of the last call, as states") {
+    const auto lasting = [](const std::string& name) { return name == "x" || name == "t"; };
+    const auto namesOf = [](const Program& program) {
+      std::vector<std::string> names;
+      for (const auto& state : program.state()) {
+        names.push_back(state.name);
+      }
+      return names;
+    };
+    // of the next values of states, and otherwise of what lasts: as they are
+    const Program peaks = compileSderivModule(
+        "in v1, v2, x, t\nstate p = 0\nstate q = 0\nnext p = max(p, v1)\nnext q = max(q, v2)\n"
+        "out p = max(p, v1)\nout both = max(p, v1) + max(q, v2) * x\nout at = max(p, v1) * t\n");
+    CHECK(holdingOutputs(peaks, lasting).fingerprint() == peaks.fingerprint());
+
+    // everything else has a state that keeps it: an input of the call, a state before it, and what
+    // reads no state; of outputs of one value, the first one
+    const Program program = compileSderivModule(
+        "in v1, x\nevery 0.1\nstate s = 0\ndef now = s + v1\nnext s = now\n"
+        "out sum = now\nout before = s\nout v = 2 * v1\nout again = 2 * v1\nout mixed = now + v1\n"
+        "out place = x\n");
+    const Program held = holdingOutputs(program, lasting);
+    CHECK(namesOf(held) ==
+          std::vector<std::string>{"s", "out.before", "out.v", "out.mixed", "out.place"});
+    CHECK(held.callInterval() == 0.1);
+    CHECK(held.outputs().size() == program.outputs().size());
+    CHECK(std::all_of(held.state().begin(), held.state().end(), [](const StateSpec& state) {
+      return state.initial == 0;
+    }));
+    const auto writes = outputsOfStates(held);
+    REQUIRE(writes.has_value());
+    CHECK(writes->inputs().empty());
+    // a name that is taken, and types of their own
+    const Program taken = holdingOutputs(
+        compileSderivModule("in v1\nstate `out.u` = 0\nnext `out.u` = -v1\nout u = 2 * v1\n"
+                            "out narrow = f32(v1)\nout wide = f64(v1)\n"),
+        lasting);
+    CHECK(namesOf(taken) == std::vector<std::string>{"out.u", "out.u_", "out.narrow", "out.wide"});
+
+    // the calls, and the writes after each of them with other values of the inputs: the outputs
+    // are those of the call
+    constexpr std::size_t NumPoints = 3;
+    for (const auto backend : {BackendKind::Interpreter, BackendKind::RtcCpu}) {
+      CAPTURE(name(backend));
+      std::vector<double> v1(NumPoints);
+      const std::vector<double> x = {4.0, 5.0, 6.0};
+      const std::size_t outputs = program.outputs().size();
+      std::vector<double> once(outputs * NumPoints);
+      std::vector<double> kept(outputs * NumPoints);
+      std::vector<double> states(held.state().size() * NumPoints, 0.0);
+      const auto bind = [&](DataTable& table, std::vector<double>& out, bool withStates) {
+        table.bindViewConst<double>("v1", Direction::In, v1.data());
+        table.bindViewConst<double>("x", Direction::In, x.data());
+        for (std::size_t o = 0; o < outputs; ++o) {
+          table.bindView<double>(
+              program.outputs()[o].name, Direction::Out, out.data() + o * NumPoints);
+        }
+        for (std::size_t s = 0; withStates && s < held.state().size(); ++s) {
+          table.bindState<double>(
+              held.state()[s].name, states.data() + s * NumPoints, 1, 1, 1, nullptr);
+        }
+      };
+      DataTable plainTable(NumPoints);
+      bind(plainTable, once, false);
+      DataTable heldTable(NumPoints);
+      bind(heldTable, kept, true);
+      // as a consumer has it that keeps to the interval, none of the kernels knows it
+      Program plainProgram = program;
+      plainProgram.setCallInterval(std::nullopt);
+      const Program steps = stepsOf(held);
+      Binding plainBinding = Binding::bind(plainProgram, plainTable);
+      Binding stepBinding = Binding::bind(steps, heldTable);
+      Binding writeBinding = Binding::bind(*writes, heldTable);
+      df::GridStore store;
+      BackendOptions options;
+      options.preferred = backend;
+      const auto plain = makeKernel(plainProgram, plainBinding, store, options);
+      const auto step = makeKernel(steps, stepBinding, store, options);
+      const auto write = makeKernel(*writes, writeBinding, store, options);
+      plain->precompute(plainTable);
+      step->precompute(heldTable);
+      write->precompute(heldTable);
+      for (int call = 0; call < 4; ++call) {
+        for (std::size_t p = 0; p < NumPoints; ++p) {
+          v1[p] = std::sin(1.7 * call + static_cast<double>(p));
+        }
+        plain->run(plainTable);
+        step->run(heldTable);
+        std::fill(v1.begin(), v1.end(), 1e10);
+        write->run(heldTable);
+        CHECK(unit_test::bitwiseEqual(once.data(), kept.data(), once.size()));
+      }
+    }
+  }
+
+  TEST_CASE("a restricted program keeps the states that hold its outputs") {
+    // `last` is not read by its next value, which the output is
+    const Program program = compileSderivModule(
+        "in v1, v2\nevery 0.1\nstate last = 0\nnext last = 2 * v1\nstate other = 0\n"
+        "next other = v2\nout u = 2 * v1\nout w = v2\n");
+    const auto statesOf = [&](const Program& of, const std::string& wanted) {
+      const Program part = restrictProgram(
+          of,
+          [](const std::string&) { return true; },
+          [&](const std::string& name) { return name == wanted; });
+      std::vector<std::string> names;
+      for (const auto& state : part.state()) {
+        names.push_back(state.name);
+      }
+      CHECK(part.callInterval() == of.callInterval());
+      return names;
+    };
+    CHECK(statesOf(program, "u") == std::vector<std::string>{"last"});
+    CHECK(statesOf(program, "w") == std::vector<std::string>{"other"});
+    // without an interval, the output is computed when it is written, from the input
+    Program free = program;
+    free.setCallInterval(std::nullopt);
+    CHECK(statesOf(free, "u").empty());
+    // an output is left out with the inputs of the state that holds it
+    const Program part = restrictProgram(
+        program,
+        [](const std::string& name) { return name != "v2"; },
+        [](const std::string&) { return true; });
+    REQUIRE(part.outputs().size() == 1);
+    CHECK(part.outputs()[0].name == "u");
+    CHECK(part.state().size() == 1);
+  }
+
 } // TEST_SUITE
 
 } // namespace seissol::expr::test

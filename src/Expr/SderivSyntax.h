@@ -72,6 +72,9 @@ struct SurfaceNode {
   /// of its numbers
   bool stateful{false};
   ValueType precision{ValueType::Real};
+  /// of a Def, an output or a `state def`, the interval of its calls, `every h`, an expression of
+  /// its parameters; or none
+  SurfaceId every{-1};
   /// the module the node is of: 0 the module compiled, else one it imports (Lowering)
   int module{0};
 };
@@ -220,6 +223,8 @@ struct NamedValue {
   std::string name;
   SurfaceId value{-1};
   int position{0};
+  /// of an output, the interval of its calls, `out v every h = e`, or none
+  SurfaceId every{-1};
 };
 
 // `meta key = "text", 12`: a line of provenance, as the core format has it.
@@ -260,6 +265,8 @@ struct ParsedProgram {
   // `check c, "message"`, of the module: the conditions every point has to meet
   // (Program::checks())
   std::vector<std::pair<SurfaceId, std::string>> checks;
+  // `every h`: the interval of the calls of the program (Program::callInterval()), or none
+  SurfaceId every{-1};
 };
 
 // =============================================== catalogs (spec-defined) ====

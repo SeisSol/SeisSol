@@ -176,7 +176,8 @@ struct Record {
 /// digits: what a checkpoint keeps with the values of a state, which another program continues
 /// only where it updates them alike. Unlike the fingerprint of a program, it has what the binding
 /// resolves -- the names of the inputs and of the states, where the grids and the contractions
-/// read from --, and nothing of an output, a check or the provenance. Empty without state.
+/// read from --, and nothing of an output, a check, the provenance or the interval of the calls,
+/// which the checkpoint names as their cadence. Empty without state.
 [[nodiscard]] std::string stateFingerprintText(const Program& program);
 
 /// The normal form of what the state of `program` depends on (stateOf()), as definitionsOf() has

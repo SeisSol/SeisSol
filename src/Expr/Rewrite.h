@@ -86,7 +86,8 @@ NodeId replaceChannels(Arena& arena,
 /// declared in the result as well. It computes in F64 if either does.
 ///
 /// Throws std::invalid_argument for an output or a state both have, for a state of one that the
-/// other reads as an input, and for an input both read with different types.
+/// other reads as an input, for an input both read with different types, and for different
+/// intervals of their calls (Program::callInterval()), which one program cannot have.
 [[nodiscard]] Program mergePrograms(const Program& first, const Program& second);
 
 /// The nodes `roots` of `source`, built in `target`: a channel is the channel of the same name in
@@ -131,6 +132,9 @@ struct Restriction {
 /// and contractions nothing kept reads. The outputs and states kept keep their order; there may be
 /// none, in a program that computes nothing. `restriction`, if given, collects what was left out.
 ///
+/// In a program with an interval of its calls (Program::callInterval()), an output also reads a
+/// state where it reads its next value: until the next call, that is where its value is.
+///
 /// Throws std::invalid_argument if a result that computes something does not validate.
 [[nodiscard]] Program restrictProgram(const Program& program,
                                       const std::function<bool(const std::string&)>& available,
@@ -138,12 +142,13 @@ struct Restriction {
                                       Restriction* restriction = nullptr);
 
 /// What the state of `program` depends on: its states, in their order, with their initial values
-/// and their updates, and the inputs (in their order), grids and contractions these read; no
-/// output and no check. Without state, a program that computes nothing.
+/// and their updates, and the inputs (in their order), grids and contractions these read, and the
+/// interval of its calls; no output and no check. Without state, a program that computes nothing.
 [[nodiscard]] Program stateOf(const Program& program);
 
 /// What `program` does at every step where its outputs wait for the write (outputsOfStates()): the
-/// update of its states, as stateOf() has it, and all of its checks, with what they read.
+/// update of its states, as stateOf() has it, and all of its checks, with what they read. A part of
+/// the program that its consumer calls, at the interval of the program: it has none itself.
 [[nodiscard]] Program stepsOf(const Program& program);
 
 /// The outputs of `program` computed from its states as a step leaves them -- the next value of
@@ -157,8 +162,20 @@ struct Restriction {
 ///
 /// Empty for a program without state or output, and for one with an output that reads a state
 /// other than through its next value (`peak + x`, of the previous value of `peak`), whose value
-/// would differ after the step.
+/// would differ after the step. As stepsOf(), without an interval of its calls.
 [[nodiscard]] std::optional<Program> outputsOfStates(const Program& program);
+
+/// `program` with outputs that keep the values of its last call until the next one: outputs of the
+/// next values of its states, and otherwise only of inputs that `lasting` accepts, whose values are
+/// the same in both calls, or in the program that computes the outputs later (outputsOfStates(),
+/// which this one always has). Every other output -- one that reads an input of the call (`v1`), or
+/// a state before it (the previous peak), or no state at all -- becomes a state of its own, `out.v`
+/// of the output `v`, whose next value it is, after the states of the program. What a consumer does
+/// that calls a program at an interval (Program::callInterval()) and writes its outputs in between.
+///
+/// The program itself where every output is one already.
+[[nodiscard]] Program holdingOutputs(const Program& program,
+                                     const std::function<bool(const std::string&)>& lasting);
 
 } // namespace seissol::expr
 

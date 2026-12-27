@@ -164,8 +164,7 @@ std::vector<std::string> stateNames(const Program& program) {
   return names;
 }
 
-/// The outputs of `program` at a point in calls of the inputs `calls`, call after call. Throws
-/// EvaluationError where a call does not meet a check of it.
+/// The outputs of `program` at a point in calls of the inputs `calls`, call after call.
 std::vector<std::vector<double>> inCalls(const Program& program,
                                          const std::vector<std::vector<double>>& calls) {
   reader::datafield::GridStore store;
@@ -181,21 +180,6 @@ std::vector<std::vector<double>> inCalls(const Program& program,
     states.assign(next, values.end());
   }
   return outputs;
-}
-
-/// That one of the calls `calls` does not meet a check of `program`, whose message has `fragment`.
-void mustFail(const Program& program,
-              const std::vector<std::vector<double>>& calls,
-              const std::string& fragment) {
-  std::string message;
-  try {
-    static_cast<void>(inCalls(program, calls));
-  } catch (const EvaluationError& error) {
-    message = error.what();
-  }
-  CAPTURE(message);
-  CAPTURE(fragment);
-  CHECK(message.find(fragment) != std::string::npos);
 }
 
 } // namespace
@@ -2107,17 +2091,6 @@ TEST_SUITE("SderivFrontend") {
       }
       return values;
     };
-    // forward, and then backward from the last value, where a step is the one to the next value
-    const auto zerophase = [&](const std::vector<double>& u, const std::vector<double>& h) {
-      auto values = passed(u, h);
-      std::reverse(values.begin(), values.end());
-      std::vector<double> steps(h.rbegin(), h.rend());
-      std::rotate(steps.rbegin(), steps.rbegin() + 1, steps.rend());
-      steps.front() = h.back();
-      values = passed(values, steps);
-      std::reverse(values.begin(), values.end());
-      return values;
-    };
     std::vector<double> u;
     std::vector<double> h;
     std::vector<std::vector<double>> calls;
@@ -2132,18 +2105,35 @@ TEST_SUITE("SderivFrontend") {
       CHECK(highs[k][1] == doctest::Approx(forward[k]).epsilon(1e-12));
     }
 
-    // without a shift of phase: a window of 50 calls, 25 s, holds the whole series at first, and
-    // then what the backward pass does not forget
+    // without a shift of phase, in calls every 0.5 s: a window of 50 of them holds the whole
+    // series at first, and then what the backward pass does not forget
     const auto twice = compileSderivModule(
-        "in u, h, on\nimport signal\ndef z = signal.zerophase([u, 2 * u], 0.1, h, n = 50)\n"
+        "in u, h, on\nimport signal\nevery 0.5\n"
+        "def z = signal.zerophase([u, 2 * u], 0.1, 0.5, n = 50)\n"
         "out {newest = z[0][0], tenth = z[9][0], oldest = z[49][0], double = z[49][1],\n"
-        "     peak = signal.zerophase_peak(u, 0.1, h, n = 50)}\n");
+        "     peak = signal.zerophase_peak(u, 0.1, 0.5, n = 50)}\n");
+    CHECK(twice.callInterval() == 0.5);
+    // forward, and then backward from the last value
+    const auto zerophase = [&](const std::vector<double>& u) {
+      const std::vector<double> steps(u.size(), 0.5);
+      auto values = passed(u, steps);
+      std::reverse(values.begin(), values.end());
+      values = passed(values, steps);
+      std::reverse(values.begin(), values.end());
+      return values;
+    };
     const auto values = inCalls(twice, calls);
-    const auto whole = zerophase(u, h);
+    const auto whole = zerophase(u);
+    // the same of scipy.signal.sosfilt, there and back
+    CHECK(whole[0] == doctest::Approx(0.7290000741661992).epsilon(1e-12));
+    CHECK(whole[20] == doctest::Approx(0.6680425047583747).epsilon(1e-12));
+    CHECK(whole[69] == doctest::Approx(-0.33504486510111753).epsilon(1e-12));
+    CHECK(values[29][2] == 0);
+    CHECK(values[29][1] == doctest::Approx(0.6708619393956028).epsilon(1e-11));
+    CHECK(values[69][2] == doctest::Approx(0.6680425047583747).epsilon(1e-4));
     double peak = 0;
     for (std::size_t k = 0; k < u.size(); ++k) {
-      const auto end = static_cast<std::ptrdiff_t>(k + 1);
-      const auto soFar = zerophase({u.begin(), u.begin() + end}, {h.begin(), h.begin() + end});
+      const auto soFar = zerophase({u.begin(), u.begin() + static_cast<std::ptrdiff_t>(k + 1)});
       if (k < 50) {
         CHECK(values[k][0] == doctest::Approx(soFar[k]).epsilon(1e-11));
         CHECK(values[k][1] == doctest::Approx(k < 9 ? 0.0 : soFar[k - 9]).epsilon(1e-11));
@@ -2162,23 +2152,33 @@ TEST_SUITE("SderivFrontend") {
       peak = std::max(peak, std::abs(value));
     }
     CHECK(values.back()[4] == doctest::Approx(peak).epsilon(1e-4));
-    // the steps are kept once for all numbers of an array, and what is read of the window only
+    // of the window the values, and the calls so far once for all numbers of an array
     CHECK(std::count_if(twice.state().begin(), twice.state().end(), [](const auto& state) {
             return state.name.rfind("z.", 0) == 0;
-          }) == 2 * 3 + 2 * 49 + 48 + 1);
+          }) == 2 * 3 + 2 * 49 + 1);
 
-    // a window of less than a period of the corner, 10 s, is an error of the call that fills it:
-    // the first of its steps is that before the oldest value
-    const auto brief = compileSderivModule(
-        "in u, h\nimport signal\nout def z = signal.zerophase(u, 0.1, h, n = 5)[4]\n");
-    const std::vector<std::vector<double>> equal(6, {1.0, 2.5});
-    CHECK(inCalls(brief, equal).size() == 6);
-    std::vector<std::vector<double>> closer = equal;
-    closer[4][1] = 2.0;
-    CHECK(inCalls(brief, {closer.begin(), closer.begin() + 4}).size() == 4);
-    mustFail(brief, closer, "the window of zerophase() covers a period of the corner");
-    // with the call of the module, not only the place in the library
-    mustFail(brief, std::vector<std::vector<double>>(5, {1.0, 0.1}), ", 3:13) (h = 0.1)");
+    // a window of less than a period of the corner, 10 s, is an error, as is a program that is not
+    // called at the interval of the filter
+    const auto window = [](const std::string& head, const std::string& call) {
+      return "import signal\nout state def z(u) " + head + "= " + call + "\n";
+    };
+    CHECK(mustCompile(window("every 2.5 ", "signal.zerophase(u, 0.1, 2.5, n = 5)[4]"))
+              .checks()
+              .empty());
+    mustReject(window("every 2.5 ", "signal.zerophase(u, 0.1, 2.5, n = 4)[3]"),
+               "`signal.zerophase` does not meet its check: the window of zerophase() covers a "
+               "period of the corner");
+    // the length of the window by the program
+    CHECK(mustCompile(window("every 0.1 ",
+                             "def n = ceil(2.1 / (0.1 * 0.1)) in "
+                             "signal.zerophase(u, 0.1, 0.1, n)[n - 1]"))
+              .state()
+              .size() == 3 + 209 + 1);
+    mustReject(window("", "signal.zerophase(u, 0.1, 2.5, n = 5)[4]"),
+               "`signal.zerophase` is made for calls every 2.5, and the module gives no interval");
+    mustReject(window("every 0.1 ", "signal.zerophase(u, 0.1, 2.5, n = 5)[4]"),
+               "`signal.zerophase` is made for calls every 2.5, and the output `z` is called every "
+               "0.1");
 
     // a filter that pauses, by its step
     const auto pauses =
@@ -2205,11 +2205,12 @@ TEST_SUITE("SderivFrontend") {
   TEST_CASE("the ground motion of a run: functions with state, loops and an out function") {
     const auto program = compileSderivModule(
         "import motion\nimport signal\n"
-        "out state def motions(v1, v2, v3, dt) =\n"
+        "out state def motions(v1, v2, v3, dt) every 0.1 =\n"
         "  def angles = motion.angles(8)\n"
         "  in {pgv_v_hp = signal.peak(signal.highpass(v3, 0.1, dt)),\n"
         "      rotd50 = motion.rotd50(signal.peak(motion.rotated(v1, v2, angles))),\n"
-        "      pgv_v_zp = signal.zerophase_peak(v3, 0.1, dt, n = 5)}\n");
+        "      pgv_v_zp = signal.zerophase_peak(v3, 2.5, 0.1, n = 5)}\n");
+    CHECK(program.callInterval() == 0.1);
     const auto names = stateNames(program);
     const auto has = [&](const std::string& name) {
       return std::find(names.begin(), names.end(), name) != names.end();
@@ -2217,8 +2218,8 @@ TEST_SUITE("SderivFrontend") {
     CHECK(has("motions.pgv_v_hp.highpass.s.band"));
     CHECK(has("motions.pgv_v_hp.peak.p"));
     CHECK(has("motions.rotd50.peak.p[7]"));
-    CHECK(has("motions.pgv_v_zp.zerophase_peak.z.zerophase.w.window.w[3].y"));
-    CHECK(names.size() == 3 + 1 + 8 + (3 + 4 + 3 + 1) + 1);
+    CHECK(has("motions.pgv_v_zp.zerophase_peak.z.zerophase.w.window.w[3]"));
+    CHECK(names.size() == 3 + 1 + 8 + (3 + 4 + 1) + 1);
     // in the core format, and that read as a module, it is the same program
     const std::string text = printCore(program);
     CHECK(printCore(loadCore(text, "")) == text);
@@ -2404,6 +2405,100 @@ out def b = y
     mustReject("out def f(x) = state s = 0 next s + x\n", "`out state def f(x) = ...`");
   }
 
+  TEST_CASE("a program is called at the interval that its module gives") {
+    const auto interval = [](const std::string& module) {
+      CAPTURE(module);
+      return mustCompile(module).callInterval();
+    };
+    // in the head of every output, of any form, or once for all of them
+    CHECK(interval("out def f(x) every 0.1 = x\n") == 0.1);
+    CHECK(interval("out state def f(x) : {a, b} every 0.1 =\n"
+                   "  {a = state s = 0 next s + x, b = x}\n") == 0.1);
+    CHECK(interval("in x\nout a every 1 / 8 = x\nout def b every 0.125 = 2 * x\n") == 0.125);
+    CHECK(interval("in x\nevery 0.25\nout a = x\nout {b = x, c = 2 * x}\nout def d = -x\n") ==
+          0.25);
+    CHECK(interval("in x\nout {a = x}\nevery 0.25\n") == 0.25);
+    CHECK(interval("in x\ndef r = {a = x}\nout r\nevery 0.25\n") == 0.25);
+    CHECK(interval("every 0.25\nout def f(x) every 0.25 = x\nout def g(x) = -x\n") == 0.25);
+    CHECK_FALSE(interval("out def f(x) = x\n").has_value());
+    // `every` is no reserved word: a name stays one
+    CHECK_FALSE(interval("in every\nout a = 2 * every\n").has_value());
+    CHECK_FALSE(interval("def every(x) = 2 * x\nout def f(x) = every(x)\n").has_value());
+    CHECK(interval("in x\ndef every = 2\nevery every\nout every every every = x\n") == 2);
+    CHECK_FALSE(interval("in x\nout every = x\n").has_value());
+
+    // a number that the program fixes
+    CHECK(interval("def h = 0.1\nout def f(x) every h = x\n") == 0.1);
+    CHECK(interval("def of(n : fixed) = 1 / n\nevery of(4)\nout def f(x) = x\n") == 0.25);
+    const std::string what = "the interval of the calls is a ";
+    mustReject("out def f(x, dt) every dt = x\n",
+               "1:24: resolve: " + what + "number the program fixes, not one of the point");
+    mustReject("every 0\nout def f(x) = x\n", "1:7: resolve: " + what + "positive number, not 0");
+    mustReject("every -0.1\nout def f(x) = x\n", what + "positive number, not -0.1");
+    mustReject("every 1 / 0\nout def f(x) = x\n", what + "positive number, not inf");
+    mustReject("every nan\nout def f(x) = x\n", what + "positive number, not nan");
+    mustReject("every [0.1]\nout def f(x) = x\n", "the interval of the calls");
+
+    // the outputs are one program, which has one interval
+    const std::string one = "; the outputs of a module are one program, which has one";
+    mustReject("in x\nout a every 0.1 = x\nout b every 0.2 = x\n",
+               "3:13: resolve: the output `b` is called every 0.2, and the output `a` every 0.1" +
+                   one + " interval");
+    mustReject("in x\nevery 0.1\nout b every 0.2 = x\n",
+               "3:13: resolve: the output `b` is called every 0.2, and the module every 0.1" + one +
+                   " interval");
+    const std::string all = "`every 0.1`, a declaration of the module, gives it for all of them";
+    mustReject("in x\nout a every 0.1 = x\nout b = x\n",
+               "3:5: resolve: the output `b` gives no interval, and the output `a` is called every "
+               "0.1" +
+                   one + ": " + all);
+    mustReject("in x\nout {b = x}\nout a every 0.1 = x\n",
+               "2:5: resolve: this output gives no interval, and the output `a` is called every "
+               "0.1" +
+                   one + ": " + all);
+    mustReject("every 0.1\nevery 0.1\nout def f(x) = x\n",
+               "2:1: parse: the module declares the interval of its calls twice");
+  }
+
+  TEST_CASE("a function with state may be made for calls at an interval, which the program has") {
+    const std::string sum = "state def sum(u, h : fixed) every h = state s = 0 next s + h * u\n";
+    const auto interval = [&](const std::string& module) {
+      CAPTURE(module);
+      return mustCompile(sum + module).callInterval();
+    };
+    CHECK(interval("out state def f(x) every 0.5 = sum(x, 0.5)\n") == 0.5);
+    CHECK(interval("every 0.5\nout state def f(x) = sum(x, 1 / 2)\n") == 0.5);
+    // through functions, which need not say it
+    CHECK(interval("state def twice(u) = [sum(u, 0.5), sum(2 * u, 0.5)]\n"
+                   "out state def f(x) every 0.5 = twice(x)[1]\n") == 0.5);
+    const std::string made = "`sum` is made for calls every 0.25, and ";
+    mustReject(sum + "out state def f(x) = sum(x, 0.25)\n",
+               "2:22: resolve: " + made +
+                   "the module gives no interval: `every 0.25`, a declaration of it, or in the "
+                   "heads of its outputs, `out state def f(...) every 0.25 = ...`");
+    mustReject(sum + "out state def f(x) every 0.5 = sum(x, 0.5) + sum(x, 0.25)\n",
+               "2:46: resolve: " + made + "the output `f` is called every 0.5");
+    mustReject(sum + "every 0.5\nout state def f(x) = sum(x, 0.25)\n",
+               made + "the module is called every 0.5");
+    // the call of the module that leads there
+    mustReject(sum + "state def half(u) = sum(u, 0.25)\nout state def f(x) every 0.5 = half(x)\n",
+               made + "the output `f` is called every 0.5 (in the call of `half` at 3:32)");
+    // one that nothing reads asks for nothing, as it is no part of the program
+    CHECK_FALSE(interval("in x\ndef unread = sum(x, 0.25)\nout f = x\n").has_value());
+    CHECK_FALSE(interval("in x\nout f = {a = x, b = sum(x, 0.25)}.a\n").has_value());
+    // a number of its call, as any other the program fixes
+    mustReject("state def sum(u, h) every h = state s = 0 next s + h * u\n"
+               "out state def f(x, dt) every 0.5 = sum(x, dt)\n",
+               "1:27: resolve: the interval of the calls is a number the program fixes, not one of "
+               "the point");
+    // where there is no program that is called
+    const std::string neither = "`every` in the head of an output, `out def f`, is the interval at "
+                                "which the program is called, and in that of a function that keeps "
+                                "a state, `state def`, the one it is made for; `f` is neither";
+    mustReject("def f(x) every 0.1 = x\nin v\nout u = f(v)\n", "1:10: parse: " + neither);
+    mustReject("in v\nout u = def f every 0.1 = v in f\n", "2:15: parse: " + neither);
+  }
+
   TEST_CASE("out def is refused where it would not mean anything") {
     // No outputs at all: the module produces nothing, which is a configuration
     // error rather than an empty program.
@@ -2428,7 +2523,10 @@ out def b = y
     run.runInputs = {{"g", 9.81e-3}};
     setScriptSettings(run);
     supplyRunInputs(program);
+    Program called = compileSderivModule("in g, x\nevery 0.5\nout u = g * x\n");
+    supplyRunInputs(called);
     setScriptSettings(before);
+    CHECK(called.callInterval() == 0.5);
     REQUIRE(program.inputs().size() == 2);
     CHECK(program.inputs()[0].name == "x");
     CHECK(program.inputs()[1].name == "y");

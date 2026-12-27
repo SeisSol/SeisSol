@@ -71,6 +71,7 @@ class Typer {
 
   [[nodiscard]] Program typedProgram() {
     out_.setComputeType(in_.computeType());
+    out_.setCallInterval(in_.callInterval());
     for (const auto& grid : in_.grids()) {
       out_.internGrid(grid);
     }

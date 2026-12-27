@@ -96,6 +96,7 @@ expr::Program withOutputsOf(const expr::Program& program, const DataTable& table
   expr::Program pruned;
   pruned.arena() = program.arena();
   pruned.setComputeType(program.computeType());
+  pruned.setCallInterval(program.callInterval());
   for (const auto& grid : program.grids()) {
     pruned.internGrid(grid);
   }
