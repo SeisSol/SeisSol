@@ -1414,6 +1414,20 @@ def record(path, payload):
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
+def run_logged(command, path, **arguments):
+    """
+    Runs a command whose output (both streams) goes to a file, from its start on: CTest ends a run
+    that hangs, and then this is all that tells where it was.
+
+    Returns its exit code and the output.
+    """
+    with open(path, "wb") as log:
+        completed = subprocess.run(
+            command, check=False, stdout=log, stderr=subprocess.STDOUT, **arguments
+        )
+    return completed.returncode, path.read_bytes()
+
+
 def _command_run(args):
     if args.expect_zero and args.activity:
         raise SystemExit("--expect-zero and --activity contradict each other")
@@ -1621,26 +1635,23 @@ def _command_run(args):
     restart_arguments = []
     if args.restart is not None:
         before_command = launch + [args.binary, "parameters-before-restart.par"]
-        print("running up to the restart:", " ".join(before_command))
-        before_run = subprocess.run(
+        print("running up to the restart:", " ".join(before_command), flush=True)
+        before_returncode, _ = run_logged(
             before_command,
+            work / "seissol-before-restart.log",
             cwd=work,
             env=environment,
-            check=False,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
         )
-        (work / "seissol-before-restart.log").write_bytes(before_run.stdout)
         # the checkpoints are counted from the one at the start of the run on
         directory = work / Path(prefix).parent
         checkpoints = sorted(
             directory.glob(f"{Path(prefix).name}-checkpoint-*.h5"),
             key=lambda path: int(path.stem.rpartition("-")[2]),
         )
-        if before_run.returncode != 0 or not checkpoints:
+        if before_returncode != 0 or not checkpoints:
             result["status"] = "run"
             result["problems"] = [
-                f"the run up to the restart failed with exit code {before_run.returncode} "
+                f"the run up to the restart failed with exit code {before_returncode} "
                 f"or wrote no checkpoint (see seissol-before-restart.log)"
             ]
             record(args.result, result)
@@ -1660,24 +1671,18 @@ def _command_run(args):
             *restart_arguments,
             "parameters.par",
         ]
-        checked = subprocess.run(
-            check_command,
-            cwd=work,
-            env=environment,
-            check=False,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
+        check_returncode, _ = run_logged(
+            check_command, work / "check.log", cwd=work, env=environment
         )
-        (work / "check.log").write_bytes(checked.stdout)
         report_path = work / "check.json"
         report = (
             json.loads(report_path.read_text(encoding="utf-8"))
             if report_path.exists()
             else {}
         )
-        if checked.returncode != 0 or report.get("status") != "passed":
+        if check_returncode != 0 or report.get("status") != "passed":
             check_problems.append(
-                f"the check of the run failed with exit code {checked.returncode} "
+                f"the check of the run failed with exit code {check_returncode} "
                 f"(see check.log): {report.get('problems', [])}"
             )
         elif not report.get("mesh", {}).get("cells"):
@@ -1685,24 +1690,18 @@ def _command_run(args):
                 "the check of the run did not find the cells of the mesh"
             )
 
-    print("running:", " ".join(command))
-    completed = subprocess.run(
-        command,
-        cwd=work,
-        env=environment,
-        check=False,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
+    print("running:", " ".join(command), flush=True)
+    returncode, output = run_logged(
+        command, work / "seissol.log", cwd=work, env=environment
     )
-    (work / "seissol.log").write_bytes(completed.stdout)
     # the lines as Python reads text: on Windows, they end in \r\n, which the
     # patterns below, anchored at the end of a line, would not match
-    log = completed.stdout.decode("utf-8", errors="replace").replace("\r\n", "\n")
+    log = output.decode("utf-8", errors="replace").replace("\r\n", "\n")
     sys.stdout.write(log)
 
     result["status"] = "run"
     result["command"] = command
-    result["returncode"] = completed.returncode
+    result["returncode"] = returncode
     problems = []
     reports = SANITIZER_REPORT.findall(log)
     if reports:
@@ -1712,11 +1711,11 @@ def _command_run(args):
     if args.expect_failure is not None:
         # a configuration that SeisSol refuses on purpose has to be refused
         # cleanly, with the reason in the log, rather than crash or run
-        if completed.returncode == 0:
+        if returncode == 0:
             problems.append("the run succeeded, but a refusal was expected")
         elif re.search(args.expect_failure, log) is None:
             problems.append(
-                f"the run failed with exit code {completed.returncode}, but the "
+                f"the run failed with exit code {returncode}, but the "
                 f"log does not contain {args.expect_failure!r}"
             )
         result["problems"] = problems
@@ -1725,8 +1724,8 @@ def _command_run(args):
             print(f"error: {problem}", file=sys.stderr)
         return 1 if problems else 0
     problems += check_problems
-    if completed.returncode != 0:
-        problems.append(f"exit code {completed.returncode}")
+    if returncode != 0:
+        problems.append(f"exit code {returncode}")
     else:
         problems += check_log(log, args.timestep, args.lts, args.lts_speedup)
         problems += write_receivers_from_hdf5(
