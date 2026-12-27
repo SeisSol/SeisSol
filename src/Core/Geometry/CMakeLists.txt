@@ -18,6 +18,7 @@ add_library(seissol-geometry OBJECT
     PUMLReader.cpp
     PartitioningLib.cpp
     PointMapper.cpp
+    QueryGenerator.cpp
 )
 
 target_link_libraries(seissol-geometry PUBLIC seissol-common-properties)
