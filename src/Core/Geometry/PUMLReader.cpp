@@ -701,10 +701,11 @@ void PUMLReader::generateFromCells(
 void PUMLReader::finishReading(
     const seissol::initializer::parameters::AbsorbingLayerParameters& layers) {
   if (layers.enabled()) {
-    auto extruded = extrude(meshGeometry_, topologyMesh(), cellArrays_, *faceMap_, layers);
-    meshGeometry_ = std::move(extruded.mesh);
-    cellArrays_ = extruded.arrays;
-    generateFromCells(extruded.topology);
+    if (auto extruded = extrude(meshGeometry_, topologyMesh(), cellArrays_, *faceMap_, layers)) {
+      meshGeometry_ = std::move(extruded->mesh);
+      cellArrays_ = extruded->arrays;
+      generateFromCells(extruded->topology);
+    }
   }
 
   // Everything that looks at the vertices of a cell from here on -- the clustering first, getMesh

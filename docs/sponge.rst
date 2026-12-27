@@ -39,7 +39,8 @@ It takes energy out of a cell whatever the rate is, and needs no smaller timeste
 Setting it up
 -------------
 
-The sponge is on if the equations block names an :doc:`easi` file for it:
+Along the absorbing boundary, SeisSol can set up the sponge by itself, and also make the cells for
+it: see :ref:`absorbing-layer`. For any other one, the equations block names an :doc:`easi` file:
 
 .. code-block:: Fortran
 
@@ -143,11 +144,11 @@ that matters is long, better twice that, where :math:`c_p` gives the length of t
 
 .. _absorbing-layer:
 
-A layer that the mesh does not have
------------------------------------
+A layer at the absorbing boundary
+---------------------------------
 
-The mesh need not have the cells of the sponge. SeisSol can put them in front of the absorbing
-boundary itself when it reads the mesh:
+For a layer along the absorbing boundary, there need not be a file, and the mesh need not have the
+cells for it: SeisSol can put them in front of the boundary when it reads the mesh.
 
 .. code-block:: Fortran
 
@@ -191,7 +192,11 @@ well, its rate comes on top.
        merely larger.
    * - ``Output``
      - 0
-     - Whether the volume and the surface output have the cells of the layer.
+     - Whether the volume and the surface output have the cells that SeisSol makes.
+   * - ``Extrude``
+     - 1
+     - Whether SeisSol makes cells for the layer. For 0, the layer is in the mesh, and takes the
+       cells that are there (see below).
 
 Not every absorbing face needs the same layer. The file of the face map (``facemapfile`` in
 ``&MeshNml``, see :ref:`face-map`) can give the faces with some tags a layer of their own:
@@ -208,8 +213,8 @@ Not every absorbing face needs the same layer. The file of the face map (``facem
     - tags: 120
       layer: none
 
-``thickness``, ``strength`` and ``output`` mean the same as in the table; what a ``layer`` leaves
-out is as ``&AbsorbingLayer`` says. Here, the faces with the tag 5 get the layer of
+``thickness``, ``strength``, ``output`` and ``extrude`` mean the same as in the table; what a
+``layer`` leaves out is as ``&AbsorbingLayer`` says. Here, the faces with the tag 5 get the layer of
 ``&AbsorbingLayer``, if there is one, those with the tag 120 none, and the others one of 6000 m.
 ``Cells`` and ``Growth`` hold for all layers, as their cells have to fit together. For
 ``Cells = 0``, it is the first step of an average absorbing face that is about as high as the face
@@ -264,6 +269,23 @@ they cost far less than their number suggests.
 - Along a periodic axis, the mesh needs three cells at least.
 - A fault that reaches the absorbing boundary ends there.
 - A checkpoint only fits a run with the same layer.
+
+A mesh that reaches far enough has the cells for the layer already. With ``Extrude = 0``, or
+``extrude: false`` for the faces with some tags, SeisSol makes none, and the waves decay in the
+cells of the mesh that are close to the boundary:
+
+.. code-block:: Fortran
+
+  &AbsorbingLayer
+  Thickness = 10000.0
+  Extrude = 0
+  /
+
+The rate goes by the distance :math:`r` of a vertex from the closest absorbing face with this layer,
+as :math:`\sigma_{max} (1 - r / L)^2`. Unlike a file, that also follows a boundary that is round or
+lies at an angle. Where several layers reach a vertex, the largest of their rates counts. ``Cells``,
+``Growth`` and ``Output`` do nothing here. Faults, sources and receivers do not belong in this
+layer, as the waves decay there; they should be farther away from the boundary than it is thick.
 
 What to keep in mind
 --------------------

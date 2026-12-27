@@ -1622,8 +1622,44 @@ seissol_add_comparison(
     CANDIDATE layer-open96-halves-mpi4
     TOLERANCE 0
     LABELS "bitwise;sponge;mpi")
+# A layer in the mesh, at the ends of x: the waves decay in the cells that are close to them, also in
+# those of the layer in front of the other sides, along which the ends of x go on.
+foreach (ranks 1 4)
+  seissol_add_minitest(
+      NAME layer-open96-inmesh-mpi${ranks}
+      MESH open96-tags
+      ${SEISSOL_LAYER_WAVE}
+      RANKS ${ranks}
+      SET ${SEISSOL_LAYER_TAGS} ${SEISSOL_SPONGE_ENERGIES}
+          "MeshNml.facemapfile='facemap-layers-inmesh.yaml'"
+      FILES facemap-layers-inmesh.yaml
+      EXPECT_SUMMARY "mesh.cells.sum=240")
+endforeach()
+seissol_add_comparison(
+    NAME bitwise-layer-open96-inmesh
+    REFERENCE layer-open96-inmesh-mpi1
+    CANDIDATE layer-open96-inmesh-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;sponge;mpi")
+seissol_add_minitest(
+    NAME layer-open96-inmesh-file
+    MESH open96-tags
+    ${SEISSOL_LAYER_WAVE}
+    REQUIRE equations=elastic
+    SET "AbsorbingLayer.Thickness=50" "AbsorbingLayer.Strength=0" ${SEISSOL_SPONGE_ENERGIES}
+        "MeshNml.facemapfile='facemap-layers-inmesh.yaml'"
+        "equations.SpongeFileName='sponge-open96-inmesh.yaml'"
+    FILES facemap-layers-inmesh.yaml sponge-open96-inmesh.yaml)
+seissol_add_comparison(
+    NAME identity-layer-open96-inmesh-file
+    REFERENCE layer-open96-inmesh-mpi1
+    CANDIDATE layer-open96-inmesh-file
+    TOLERANCE 1e-11
+    SINGLE_TOLERANCE 1e-5
+    SCALE column
+    LABELS "identity;sponge")
 # face maps that say something about a layer that SeisSol does not understand
-foreach (case "misspelled:It knows: thickness, strength, output"
+foreach (case "misspelled:It knows: thickness, strength, output, extrude"
               "surface:Only absorbing ones" "thickness:says how thick it is")
   string(REGEX REPLACE ":.*" "" name ${case})
   string(REGEX REPLACE "^[a-z]*:" "" message ${case})

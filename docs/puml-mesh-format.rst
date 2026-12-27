@@ -181,8 +181,7 @@ As an example, the following would replicate the default SeisSol behavior.
 
 In place of a tag or a range, a list can have a dictionary with ``tags``, and with settings for the
 faces with these tags. For now, there is one such setting: ``layer``, for ``outflow``, which
-describes the layer of cells that SeisSol puts in front of these absorbing faces (see
-:ref:`absorbing-layer`).
+describes the layer at these absorbing faces in which the waves decay (see :ref:`absorbing-layer`).
 
 .. code-block:: yaml
 

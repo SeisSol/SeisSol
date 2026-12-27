@@ -118,7 +118,7 @@ struct MeshScan {
   std::map<std::uint32_t, std::size_t> unknownTags;
   //! the faces by their face type, as the run takes them, but the regular ones; counted as the tags
   std::map<FaceType, std::size_t> faceTypes;
-  //! the absorbing faces of the file that get a layer, by their tag
+  //! the absorbing faces of the file that have a layer, by their tag
   std::map<std::uint32_t, geometry::LayerFaces> layerFaces;
   //! the cells by their group
   std::map<int, std::size_t> groups;

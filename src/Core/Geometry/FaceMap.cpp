@@ -41,7 +41,7 @@ struct TagRange {
 struct FaceMapEntry {
   FaceType type{};
   std::vector<TagRange> tags;
-  /// what it says about the layer in front of the faces, if it does
+  /// what it says about the layer at the faces, if it does
   std::optional<YAML::Node> layer;
 };
 
@@ -114,7 +114,7 @@ FaceType faceTypeOf(const std::string& name) {
 }
 
 /// The entry `node` for faces of the type `type`: their tags, or a map of these (`tags`) and of the
-/// layer in front of the faces (`layer`).
+/// layer at the faces (`layer`).
 FaceMapEntry entryOf(FaceType type, const YAML::Node& node) {
   FaceMapEntry entry{.type = type, .tags = {}, .layer = {}};
   if (!node.IsMap()) {
@@ -138,7 +138,7 @@ FaceMapEntry entryOf(FaceType type, const YAML::Node& node) {
                << "without their tags.";
   }
   if (entry.layer.has_value() && type != FaceType::Outflow) {
-    logError() << "The face map puts a layer in front of faces of the type" << faceTypeName(type)
+    logError() << "The face map gives a layer to faces of the type" << faceTypeName(type)
                << ". Only absorbing ones (" << faceTypeName(FaceType::Outflow) << ") can have one.";
   }
   return entry;
@@ -163,17 +163,20 @@ std::vector<FaceMapEntry> entriesOf(const YAML::Node& node) {
 /// The layer that a face map describes by `node`: `none`, or a map of what is not as in `general`.
 AbsorbingLayer layerOf(const YAML::Node& node, const AbsorbingLayer& general) {
   if (node.IsScalar() && node.as<std::string>() == "none") {
-    return {.thickness = 0, .strength = general.strength, .output = general.output};
+    auto layer = general;
+    layer.thickness = 0;
+    return layer;
   }
   if (!node.IsMap()) {
     logError() << "The face map does not describe a layer as it should: either by none, or by its"
-               << "thickness, strength and output.";
+               << "thickness, strength, output and extrude.";
   }
   initializer::parameters::ParameterReader reader(node, "", false);
   const auto layer = readAbsorbingLayer(reader, general);
   if (const auto unknown = reader.unknownFields(); !unknown.empty()) {
     logError() << "The face map says" << unknown.front()
-               << "of a layer, which SeisSol does not know. It knows: thickness, strength, output."
+               << "of a layer, which SeisSol does not know. It knows: thickness, strength, output,"
+               << "extrude."
                << "(The number of the cells in a layer, and how they grow, is the same for all"
                << "layers, and in the section AbsorbingLayer of the parameter file.)";
   }

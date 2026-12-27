@@ -24,7 +24,7 @@ namespace seissol::initializer::parameters {
 
 namespace {
 
-/// The layers in front of the absorbing boundary, those that the face map `faceMap` gives, if there
+/// The layers at the absorbing boundary, those that the face map `faceMap` gives, if there
 /// is one, included.
 AbsorbingLayerParameters readAbsorbingLayers(ParameterReader* baseReader,
                                              const std::optional<YAML::Node>& faceMap) {

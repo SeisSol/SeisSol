@@ -19,6 +19,11 @@ bool AbsorbingLayerParameters::enabled() const {
          ofTags.anyOf([](const AbsorbingLayer& layer) { return layer.enabled(); });
 }
 
+bool AbsorbingLayerParameters::extruded() const {
+  return general.extruded() ||
+         ofTags.anyOf([](const AbsorbingLayer& layer) { return layer.extruded(); });
+}
+
 bool AbsorbingLayerParameters::damps() const {
   return general.damps() || ofTags.anyOf([](const AbsorbingLayer& layer) { return layer.damps(); });
 }
@@ -26,7 +31,8 @@ bool AbsorbingLayerParameters::damps() const {
 AbsorbingLayer readAbsorbingLayer(ParameterReader& reader, const AbsorbingLayer& defaults) {
   const AbsorbingLayer layer{.thickness = reader.readWithDefault("thickness", defaults.thickness),
                              .strength = reader.readWithDefault("strength", defaults.strength),
-                             .output = reader.readWithDefault("output", defaults.output)};
+                             .output = reader.readWithDefault("output", defaults.output),
+                             .extrude = reader.readWithDefault("extrude", defaults.extrude)};
   if (!(layer.thickness >= 0) || !std::isfinite(layer.thickness)) {
     logError() << "The thickness of the absorbing layer has to be at least zero, but is"
                << layer.thickness << ".";

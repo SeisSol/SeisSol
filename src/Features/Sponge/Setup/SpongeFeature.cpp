@@ -13,6 +13,7 @@
 #include "Core/Data/DataReader.h"
 #include "Core/Data/DataTable.h"
 #include "Core/Geometry/CellToVertexArray.h"
+#include "Core/Geometry/LayerDecay.h"
 #include "Core/Geometry/MeshReader.h"
 #include "Core/Geometry/QueryGenerator.h"
 #include "Core/Kernels/GlobalDataStore.h"
@@ -151,17 +152,15 @@ void SpongeFeature::initModel(const geometry::MeshReader& mesh,
         initializer::CellToVertexArray::fromMeshReader(mesh), *model, parameters_.fileName);
   }
 
+  // what the layers at the absorbing boundary add; in 1/s, it goes with the medium of the cell
+  const auto decays = geometry::layerDecays(mesh, parameters_.layers);
+
   // whether a cell belongs to the sponge: at some place in it, its waves decay
-  const auto isInLayer = [&](std::size_t cell) {
-    const auto layer = mesh.layerOf(elements[cell], parameters_.layers);
-    return layer.has_value() && layer->damps();
-  };
   std::vector<char> damped(elements.size());
-  for (std::size_t cell = 0; cell < elements.size(); ++cell) {
-    damped[cell] = static_cast<char>(isInLayer(cell) ||
-                                     std::any_of(rates.begin() + cell * Cell::NumVertices,
-                                                 rates.begin() + (cell + 1) * Cell::NumVertices,
-                                                 [](double rate) { return rate > 0; }));
+  for (std::size_t point = 0; point < rates.size(); ++point) {
+    if (rates[point] > 0 || decays[point] > 0) {
+      damped[point / Cell::NumVertices] = 1;
+    }
   }
 
   double maximum = 0;
@@ -170,17 +169,11 @@ void SpongeFeature::initModel(const geometry::MeshReader& mesh,
     const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
     const auto* material = layer.var<LTS::Material>();
     const auto ratesOf = [&](std::size_t cell) {
-      const auto meshId = secondaryInformation[cell].meshId;
+      const auto first = secondaryInformation[cell].meshId * Cell::NumVertices;
+      const auto speed = material[cell].local->getPWaveSpeed();
       std::array<double, Cell::NumVertices> cellRates{};
-      std::copy_n(rates.begin() + meshId * Cell::NumVertices, Cell::NumVertices, cellRates.begin());
-      // what the layer in front of the absorbing boundary adds, for the medium of the cell
-      if (const auto layerOfCell = mesh.layerOf(elements[meshId], parameters_.layers);
-          layerOfCell.has_value() && layerOfCell->damps()) {
-        const auto& depths = mesh.getExtrudedCells()[elements[meshId].extruded.value()].depths;
-        const auto speed = material[cell].local->getPWaveSpeed();
-        for (std::size_t i = 0; i < Cell::NumVertices; ++i) {
-          cellRates[i] += layerOfCell->rate(speed, depths[i]);
-        }
+      for (std::size_t i = 0; i < Cell::NumVertices; ++i) {
+        cellRates[i] = rates[first + i] + speed * decays[first + i];
       }
       return cellRates;
     };
@@ -210,8 +203,7 @@ void SpongeFeature::initModel(const geometry::MeshReader& mesh,
             << "cells; the waves decay in it at up to" << Mpi::mpi.allreduce(maximum, MPI_MAX)
             << "1/s.";
   if (counts[0] == 0) {
-    logWarning() << "The sponge is empty: the easi file" << parameters_.fileName << "gives a"
-                 << DampingName << "of zero at all vertices of the mesh.";
+    logWarning() << "The sponge is empty: at none of the vertices of the mesh, the waves decay.";
   }
   if (counts[2] > 0) {
     logWarning() << counts[2]

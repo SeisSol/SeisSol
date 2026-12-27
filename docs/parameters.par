@@ -157,14 +157,15 @@ ScalingMatrixZ = 0 0 1
 showEdgeCutStatistics = 0   ! 1: log how many faces the ranks share with others (mean, standard deviation, least, median and most)
 /
 
-! (optional) A layer of cells that SeisSol puts in front of the absorbing boundary of the mesh, and in which the waves
-! decay (see docs/sponge.rst). The facemapfile can give the faces with some tags another thickness, strength and output.
+! (optional) A layer at the absorbing boundary of the mesh, in which the waves decay (see docs/sponge.rst). SeisSol makes
+! the cells for it. The facemapfile can give the faces with some tags a layer of their own.
 &AbsorbingLayer
 Thickness = 0.0 ! how thick it is, in the units of the mesh; no layer for 0
 Cells = 0       ! how many cells are on top of each other in it; 0 for as many as fit to the size of the absorbing faces
 Growth = 1.0    ! how much higher each of them is than the one below it (1 at least)
 Strength = 2.0  ! how strongly the waves decay: a P wave that goes straight through keeps exp(-Strength) of its amplitude
-Output = 0      ! whether the volume and surface outputs have the cells of the layer
+Output = 0      ! whether the volume and surface outputs have the cells that SeisSol makes
+Extrude = 1     ! 0: SeisSol makes no cells; the waves decay in those of the mesh, up to the thickness away from the boundary
 /
 
 &Discretization

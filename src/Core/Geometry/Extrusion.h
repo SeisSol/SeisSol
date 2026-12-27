@@ -33,10 +33,11 @@ struct ExtrudedMesh {
 /**
  * Puts a layer of cells in front of the absorbing boundary of a mesh: the faces of
  * FaceType::Outflow are drawn outwards, along their normals, by the thickness of the layer that
- * their tag has. Where faces meet at an edge or a corner of the mesh, the layer fills it (a box
- * stays a box), also if it is thicker on one of them; on a boundary that goes on smoothly, one
- * thickness passes into the other within a face. The prism that a face passes through gets cut into
- * cells, three for each step (see extrusionSteps()).
+ * their tag has, if that is one of new cells (see AbsorbingLayer::extruded()). Where faces meet at
+ * an edge or a corner of the mesh, the layer fills it (a box stays a box), also if it is thicker on
+ * one of them; on a boundary that goes on smoothly, one thickness passes into the other within a
+ * face. The prism that a face passes through gets cut into cells, three for each step (see
+ * extrusionSteps()).
  *
  * The outer end of the layer takes the tag of the face it comes from. Where a boundary without a
  * layer, e.g. the free surface, or absorbing faces with a tag that has none, meets one with a
@@ -51,14 +52,15 @@ struct ExtrudedMesh {
  * @param faceMap which kind of boundary the tag of a face stands for
  * @param layers the thickness of the layer by the tag of a face, and the cells it is made of
  *
- * It stops the run if no face of the mesh gets a layer, or if the layer would fold over itself.
- * Collective.
+ * It returns nothing if all layers are in the mesh itself. It stops the run if no face of the mesh
+ * has a layer, or if the layer would fold over itself. Collective.
  */
-ExtrudedMesh extrude(const PumlMesh& geometry,
-                     const PumlMesh& topology,
-                     const PumlCellArrays& arrays,
-                     const FaceMap& faceMap,
-                     const initializer::parameters::AbsorbingLayerParameters& layers);
+std::optional<ExtrudedMesh>
+    extrude(const PumlMesh& geometry,
+            const PumlMesh& topology,
+            const PumlCellArrays& arrays,
+            const FaceMap& faceMap,
+            const initializer::parameters::AbsorbingLayerParameters& layers);
 
 /// What faces with a layer in front of them add up to.
 struct LayerFaces {

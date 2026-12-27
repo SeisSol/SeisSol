@@ -10,5 +10,6 @@
 #include "BoxMesh.t.h"               // IWYU pragma: keep
 #include "Extrusion.t.h"             // IWYU pragma: keep
 #include "HighOrderPuml.t.h"         // IWYU pragma: keep
+#include "LayerDecay.t.h"            // IWYU pragma: keep
 #include "PumlBoundary.t.h"          // IWYU pragma: keep
 #include "VertexOrderInvariance.t.h" // IWYU pragma: keep

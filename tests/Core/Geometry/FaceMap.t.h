@@ -150,7 +150,7 @@ TEST_CASE("Face map with layers in front of absorbing faces" * doctest::test_sui
             - tags: [120, 130-]
               layer: none
             - tags: 125
-              layer: {output: 1}
+              layer: {output: 1, extrude: no}
     )");
   const auto map = parseFaceMap(node);
   CHECK(map.at(1) == FaceType::FreeSurface);
@@ -178,6 +178,9 @@ TEST_CASE("Face map with layers in front of absorbing faces" * doctest::test_sui
   checkLayer(120, 0, 3, false);
   checkLayer(1000, 0, 3, false);
   checkLayer(125, 100, 3, true);
+  CHECK(layers.at(105).extruded());
+  CHECK_FALSE(layers.at(125).extruded());
+  CHECK(layers.at(125).damps());
 
   // without a layer for all faces, there are only those of the face map
   CHECK(layers.enabled());
@@ -189,8 +192,18 @@ TEST_CASE("Face map with layers in front of absorbing faces" * doctest::test_sui
   some.ofTags.addEntry(5, {.thickness = 1, .strength = 0});
   CHECK(some.enabled());
   CHECK_FALSE(some.damps());
+  CHECK(some.extruded());
   some.ofTags.addEntry(7, {.thickness = 1});
   CHECK(some.damps());
+
+  // with a layer that takes no cells but those of the mesh, there are none to put in front of it
+  initializer::parameters::AbsorbingLayerParameters inMesh;
+  inMesh.general.thickness = 1;
+  CHECK(inMesh.extruded());
+  inMesh.general.extrude = false;
+  CHECK(inMesh.enabled());
+  CHECK(inMesh.damps());
+  CHECK_FALSE(inMesh.extruded());
 }
 
 } // namespace seissol::unit_test

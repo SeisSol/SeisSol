@@ -17,51 +17,59 @@ namespace seissol::initializer::parameters {
 
 class ParameterReader;
 
-/// The layer in front of absorbing faces: cells that SeisSol puts there (see geometry::extrude()),
-/// and in which the waves decay (see docs/sponge.rst).
+/// The layer at absorbing faces in which the waves decay (see docs/sponge.rst): cells that SeisSol
+/// puts in front of the faces (see geometry::extrude()), or those of the mesh close to them.
 struct AbsorbingLayer {
   /// how thick it is, in the units of the run; there is none for zero
   double thickness{0};
   /// the exponent by which a P wave decays that goes straight through it
   double strength{2};
-  /// whether the outputs of the volume and of the surface have its cells
+  /// whether the outputs of the volume and of the surface have the cells that SeisSol puts there
   bool output{false};
+  /// whether SeisSol puts cells there; if not, the layer is in the mesh, up to the thickness away
+  /// from the faces
+  bool extrude{true};
 
   /// whether there is one
   [[nodiscard]] bool enabled() const { return thickness > 0; }
 
+  /// whether SeisSol puts cells there
+  [[nodiscard]] bool extruded() const { return enabled() && extrude; }
+
   /// whether the waves decay in it
   [[nodiscard]] bool damps() const { return enabled() && strength > 0; }
 
-  /// The rate (in 1/s) at which the waves decay at the share `depth` of the way to its outer end,
-  /// in a medium with the P wave speed `speed`.
-  [[nodiscard]] double rate(double speed, double depth) const {
-    return 3 * strength * speed / thickness * depth * depth;
+  /// How fast the waves decay at the share `depth` of the way to its outer end, per length that a P
+  /// wave goes: times the speed of the P waves, it is the rate in 1/s.
+  [[nodiscard]] double decay(double depth) const {
+    return 3 * strength / thickness * depth * depth;
   }
 };
 
-/// The layers in front of the absorbing boundary of the mesh. The section `absorbinglayer`
-/// describes them, and the face map those in front of the faces with some tags (see
-/// parseAbsorbingLayers()).
+/// The layers at the absorbing boundary of the mesh. The section `absorbinglayer` describes them,
+/// and the face map those at the faces with some tags (see parseAbsorbingLayers()).
 struct AbsorbingLayerParameters {
-  /// the layer in front of the faces whose tag has no settings of its own
+  /// the layer at the faces whose tag has no settings of its own
   AbsorbingLayer general;
-  /// the layers in front of the faces whose tag has some
+  /// the layers at the faces whose tag has some
   SegmentMap<std::uint32_t, AbsorbingLayer> ofTags;
-  /// How many cells are on top of each other. All layers have the same number, as they share the
-  /// cells' sides where they meet; for zero, so many that the cells are about as large as those
-  /// they stand on.
+  /// How many cells SeisSol puts on top of each other. All layers have the same number, as they
+  /// share the cells' sides where they meet; for zero, so many that the cells are about as large as
+  /// those they stand on.
   std::size_t cells{0};
   /// how much higher each of these is than the one before, going outwards; one at least
   double growth{1};
 
-  /// the layer in front of the absorbing faces with the tag `tag`
+  /// the layer at the absorbing faces with the tag `tag`
   [[nodiscard]] AbsorbingLayer at(std::uint32_t tag) const {
     return ofTags.at(tag).value_or(general);
   }
 
   /// whether the faces of some tag have a layer
   [[nodiscard]] bool enabled() const;
+
+  /// whether SeisSol puts cells in front of the faces of some tag
+  [[nodiscard]] bool extruded() const;
 
   /// whether the faces of some tag have a layer in which the waves decay
   [[nodiscard]] bool damps() const;

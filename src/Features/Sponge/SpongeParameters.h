@@ -22,7 +22,7 @@ struct SpongeParameters {
   /// The easi file that gives the rate (see Damping), if there is one.
   std::string fileName;
 
-  /// The layers in front of the absorbing boundary of the mesh, in which the waves decay as well.
+  /// The layers at the absorbing boundary of the mesh, in which the waves decay as well.
   AbsorbingLayerParameters layers;
 
   /// whether the run has a sponge

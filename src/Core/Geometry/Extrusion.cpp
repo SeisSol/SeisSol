@@ -13,12 +13,12 @@
 #include "Core/Geometry/FaceMap.h"
 #include "Core/Geometry/MeshParameters.h"
 #include "Core/Geometry/PUMLReader.h"
+#include "Core/Geometry/Post.h"
 #include "Core/Parallel/MPI.h"
 
 #include <Eigen/Dense>
 #include <PUML/DataHandle.h>
 #include <PUML/Downward.h>
-#include <PUML/Exchange.h>
 #include <PUML/Neighbor.h>
 #include <PUML/PUML.h>
 #include <PUML/Types.h>
@@ -31,10 +31,10 @@
 #include <limits>
 #include <mpi.h>
 #include <numeric>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <tuple>
-#include <type_traits>
 #include <utility>
 #include <utils/logger.h>
 #include <vector>
@@ -78,68 +78,6 @@ Eigen::Vector3d vectorOf(const CoordinateT& xyz) { return {xyz[0], xyz[1], xyz[2
 
 CoordinateT coordinatesOf(const Eigen::Vector3d& xyz) { return {xyz(0), xyz(1), xyz(2)}; }
 
-/// Hands the blocks of `sent` to their ranks as `exchange` says. Collective.
-template <typename T>
-std::vector<T> transfer(const PUML::internal::Exchange& exchange, const std::vector<T>& sent) {
-  static_assert(std::is_trivially_copyable_v<T>);
-  MPI_Datatype type = MPI_DATATYPE_NULL;
-  MPI_Type_contiguous(static_cast<int>(sizeof(T)), MPI_BYTE, &type);
-  MPI_Type_commit(&type);
-  std::vector<T> received(exchange.recvTotal());
-  exchange.alltoallv(sent.data(), received.data(), type, Mpi::mpi.comm());
-  MPI_Type_free(&type);
-  return received;
-}
-
-/// Items that each go to the rank which looks after them, and which may answer them.
-template <typename T>
-class Post {
-  public:
-  /// Sends every item to the rank `rankOf(item)`. Collective.
-  template <typename F>
-  Post(const std::vector<T>& items, const F& rankOf) : places_(items.size()) {
-    std::vector<int> ranks(items.size());
-    std::vector<PUML::Size> counts(Mpi::mpi.size());
-    for (std::size_t i = 0; i < items.size(); ++i) {
-      ranks[i] = rankOf(items[i]);
-      ++counts[ranks[i]];
-    }
-    exchange_ = PUML::internal::Exchange::ofSendCounts(std::move(counts), Mpi::mpi.comm());
-
-    std::vector<PUML::Size> next(Mpi::mpi.size());
-    for (int rank = 0; rank < Mpi::mpi.size(); ++rank) {
-      next[rank] = exchange_.sendOffset(rank);
-    }
-    std::vector<T> sent(items.size());
-    for (std::size_t i = 0; i < items.size(); ++i) {
-      places_[i] = next[ranks[i]]++;
-      sent[places_[i]] = items[i];
-    }
-    received_ = transfer(exchange_, sent);
-  }
-
-  /// the items for this rank
-  [[nodiscard]] const std::vector<T>& received() const { return received_; }
-
-  /// Sends the answer `given[i]` to where the item i of received() came from, and returns the
-  /// answers to the items sent, in their order. Collective.
-  template <typename R>
-  [[nodiscard]] std::vector<R> answers(const std::vector<R>& given) const {
-    const auto returned = transfer(exchange_.reversed(), given);
-    std::vector<R> result(places_.size());
-    for (std::size_t i = 0; i < places_.size(); ++i) {
-      result[i] = returned[places_[i]];
-    }
-    return result;
-  }
-
-  private:
-  /// where the items are in what gets sent
-  std::vector<std::size_t> places_;
-  PUML::internal::Exchange exchange_;
-  std::vector<T> received_;
-};
-
 /**
  * Goes through groups of items that have the same key: calls `function` with the places of the
  * items of every group, one group after the other in the order of the keys, where the items of a
@@ -175,7 +113,9 @@ struct BoundaryFace {
   /// as PUML counts the faces of a cell
   std::size_t face{};
   std::uint32_t tag{};
-  /// how thick the layer on it is; zero without one
+  /// whether it has a layer, be it of cells in front of it or in the mesh
+  bool withLayer{};
+  /// how thick the layer of cells in front of it is; zero without one
   double thickness{};
   /// the ids of its vertices in the topology, in their order, and in the geometry; and where they
   /// are
@@ -187,7 +127,7 @@ struct BoundaryFace {
   /// the barycenter of the cell
   Eigen::Vector3d center;
 
-  /// whether there is a layer on it
+  /// whether there is a layer of cells in front of it
   [[nodiscard]] bool extruded() const { return thickness > 0; }
 };
 
@@ -224,8 +164,11 @@ std::vector<BoundaryFace> boundaryFacesOf(const PumlMesh& geometry,
       face.cellId = cellIds[i];
       face.face = j;
       face.tag = tags.tag(i, j);
-      face.thickness =
-          faceMap.at(face.tag) == FaceType::Outflow ? layers.at(face.tag).thickness : 0;
+      if (faceMap.at(face.tag) == FaceType::Outflow) {
+        const auto layer = layers.at(face.tag);
+        face.withLayer = layer.enabled();
+        face.thickness = layer.extruded() ? layer.thickness : 0;
+      }
 
       std::array<std::size_t, Face::NumVertices> slots{};
       std::size_t count = 0;
@@ -540,11 +483,11 @@ std::vector<double> extrusionSteps(const AbsorbingLayerParameters& parameters, d
   return steps;
 }
 
-ExtrudedMesh extrude(const PumlMesh& geometry,
-                     const PumlMesh& topology,
-                     const PumlCellArrays& arrays,
-                     const FaceMap& faceMap,
-                     const AbsorbingLayerParameters& layers) {
+std::optional<ExtrudedMesh> extrude(const PumlMesh& geometry,
+                                    const PumlMesh& topology,
+                                    const PumlCellArrays& arrays,
+                                    const FaceMap& faceMap,
+                                    const AbsorbingLayerParameters& layers) {
   const auto& oldVertices = geometry.distributor(PUML::DataType::Vertex);
   const auto oldVertexTotal = oldVertices.totalSize();
   const auto oldCellTotal = geometry.distributor(PUML::DataType::Cell).totalSize();
@@ -555,10 +498,15 @@ ExtrudedMesh extrude(const PumlMesh& geometry,
   std::ranges::copy_if(
       boundary, std::back_inserter(faces), [](const auto& face) { return face.extruded(); });
   const auto faceTotal = Mpi::mpi.allreduce(faces.size(), MPI_SUM);
+  const auto withLayer =
+      std::ranges::any_of(boundary, [](const auto& face) { return face.withLayer; });
+  if (!Mpi::mpi.allreduce(withLayer, MPI_LOR)) {
+    logError() << "The absorbing boundary of the mesh is to have a layer in which the waves decay, "
+                  "but no face on its boundary is an absorbing one (of the type outflow) whose tag "
+                  "has a layer.";
+  }
   if (faceTotal == 0) {
-    logError() << "The mesh is to get a layer of cells in front of its absorbing boundary, but no "
-                  "face on its boundary is an absorbing one (of the type outflow) whose tag has a "
-                  "layer.";
+    return {};
   }
 
   LayerFaces sums{.count = faceTotal, .thicknesses = 0, .edges = 0};

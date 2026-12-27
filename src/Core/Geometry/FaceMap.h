@@ -30,8 +30,8 @@ YAML::Node loadFaceMap(const std::string& path);
 /// The types of the faces that the face map `node` gives.
 FaceMap parseFaceMap(const YAML::Node& node);
 
-/// The layers that the face map `node` puts in front of the absorbing faces with some tags, by
-/// these tags. What it does not say about one of them is as in `general`.
+/// The layers that the face map `node` gives the absorbing faces with some tags, by these tags.
+/// What it does not say about one of them is as in `general`.
 SegmentMap<std::uint32_t, initializer::parameters::AbsorbingLayer>
     parseAbsorbingLayers(const YAML::Node& node,
                          const initializer::parameters::AbsorbingLayer& general);
