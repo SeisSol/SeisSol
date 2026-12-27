@@ -12,9 +12,38 @@
 #include "Core/Geometry/MeshParameters.h"
 
 #include <Eigen/Core>
+#include <cmath>
 #include <optional>
+#include <utils/logger.h>
 
 namespace seissol::initializer::parameters {
+
+namespace {
+
+/// The layer of cells in front of the absorbing boundary; what it does to the waves is up to the
+/// sponge (see readSpongeParameters()).
+ExtrusionParameters readExtrusionParameters(ParameterReader* baseReader) {
+  const ExtrusionParameters defaults{};
+  auto* reader = baseReader->readSubNode("absorbinglayer");
+  if (!reader->hasField("thickness") && !reader->fieldNames().empty()) {
+    logWarning() << "The absorbing layer has parameters, but no thickness: there is none.";
+  }
+  const ExtrusionParameters extrusion{.thickness =
+                                          reader->readWithDefault("thickness", defaults.thickness),
+                                      .cells = reader->readWithDefault("cells", defaults.cells),
+                                      .growth = reader->readWithDefault("growth", defaults.growth)};
+  if (!(extrusion.thickness >= 0) || !std::isfinite(extrusion.thickness)) {
+    logError() << "The thickness of the absorbing layer has to be at least zero, but is"
+               << extrusion.thickness << ".";
+  }
+  if (!(extrusion.growth >= 1) || !std::isfinite(extrusion.growth)) {
+    logError() << "The cells of the absorbing layer cannot get smaller towards its outside: its"
+               << "growth has to be at least one, but is" << extrusion.growth << ".";
+  }
+  return extrusion;
+}
+
+} // namespace
 
 MeshParameters readMeshParameters(ParameterReader* baseReader) {
   const MeshParameters defaults{};
@@ -79,6 +108,7 @@ MeshParameters readMeshParameters(ParameterReader* baseReader) {
                         .meshFileName = meshFileName,
                         .partitioningLib = partitioningLib,
                         .faceMapFile = faceMap,
-                        .transform = {.displacement = displacement, .scaling = scaling}};
+                        .transform = {.displacement = displacement, .scaling = scaling},
+                        .extrusion = readExtrusionParameters(baseReader)};
 }
 } // namespace seissol::initializer::parameters

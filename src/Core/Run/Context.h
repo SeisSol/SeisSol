@@ -14,6 +14,7 @@
 #include "Core/IO/Easi/ReaderBuilder.h"
 #include "Core/IO/Manager.h"
 #include "Core/IO/OutputContext.h"
+#include "Core/IO/WrittenFiles.h"
 #include "Core/Modules/Modules.h"
 #include "Core/Monitoring/FlopCounter.h"
 #include "Core/Parallel/Pin.h"
@@ -38,6 +39,7 @@ class RunContext {
         outputManager_(io::OutputContext{.pinning = pinning_,
                                          .modules = modules_,
                                          .asyncIO = asyncIO_,
+                                         .writtenFiles = writtenFiles_,
                                          .env = env_,
                                          .runId = runId_,
                                          .outputPrefix = outputPrefix_}) {}
@@ -58,6 +60,11 @@ class RunContext {
   io::AsyncIO& asyncIO() { return asyncIO_; }
 
   io::OutputManager& outputManager() { return outputManager_; }
+
+  /**
+   * The files that the run writes, for its summary.
+   */
+  io::WrittenFiles& writtenFiles() { return writtenFiles_; }
 
   monitoring::FlopCounter& flopCounter() { return flopCounter_; }
 
@@ -113,6 +120,7 @@ class RunContext {
   Modules modules_;
   std::string runId_;
   std::string outputPrefix_;
+  io::WrittenFiles writtenFiles_;
   io::AsyncIO asyncIO_;
   io::OutputManager outputManager_;
   monitoring::FlopCounter flopCounter_;

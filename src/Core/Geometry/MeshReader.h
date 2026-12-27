@@ -34,6 +34,8 @@ constexpr bool isCopy(const Element& element, int rank) {
 /// its mesh group, its ids on its own rank and in the whole mesh, its time cluster and time step.
 struct GhostElementMetadata {
   std::array<std::array<double, Cell::Dim>, Cell::NumVertices> vertices{};
+  /// where the model is asked for the cell (see MeshReader::modelVertices())
+  std::array<std::array<double, Cell::Dim>, Cell::NumVertices> modelVertices{};
   int group{};
   size_t localId{};
   size_t globalId{};
@@ -66,6 +68,9 @@ class MeshReader {
   std::vector<Element> elements_;
 
   std::vector<Vertex> vertices_;
+
+  /** The cells that SeisSol has put in front of the absorbing boundary (see Element::extruded) */
+  std::vector<ExtrudedCell> extrudedCells_;
 
   /** The faces shared with each other rank */
   std::map<int, MPINeighbor> mpiNeighbors_;
@@ -105,6 +110,7 @@ class MeshReader {
 
   const std::vector<Element>& getElements() const;
   const std::vector<Vertex>& getVertices() const;
+  const std::vector<ExtrudedCell>& getExtrudedCells() const;
   const std::map<int, MPINeighbor>& getMPINeighbors() const;
   const std::map<int, std::vector<MPINeighborElement>>& getMPIFaultNeighbors() const;
   const std::unordered_map<int, std::vector<GhostElementMetadata>>& getGhostlayerMetadata() const;
@@ -145,6 +151,10 @@ class MeshReader {
    * exchangeGhostlayerMetadata(), which hands the nodes on to the neighbours.
    */
   void setCurvedGeometry(std::size_t order, const std::vector<CoordinateT>& nodes);
+
+  /// The vertices of a cell as the model sees them: where they are, but for a cell that SeisSol has
+  /// put in front of the absorbing boundary, on that boundary (see ExtrudedCell::origins).
+  std::array<CoordinateT, Cell::NumVertices> modelVertices(const Element& element) const;
 
   virtual bool inlineTimestepCompute() const { return false; }
   virtual bool inlineClusterCompute() const { return false; }

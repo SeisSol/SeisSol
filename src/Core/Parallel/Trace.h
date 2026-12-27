@@ -82,9 +82,9 @@ class Trace {
 
   /**
    * Stops recording, and writes the trace of all processes into `path`; nothing to do if the
-   * trace is off. Collective.
+   * trace is off. Returns whether it wrote the file. Collective.
    */
-  static void write(const std::string& path, MPI_Comm comm);
+  static bool write(const std::string& path, MPI_Comm comm);
 
   private:
   static std::atomic<bool>& recordingFlag();

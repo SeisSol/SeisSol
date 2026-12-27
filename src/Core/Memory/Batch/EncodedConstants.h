@@ -94,6 +94,9 @@ struct Wp {
     static constexpr BatchVariable<PstrainsTag> Pstrains{};
     struct InitialLoadTag {};
     static constexpr BatchVariable<InitialLoadTag> InitialLoad{};
+    // the rates at which the waves of a cell of the sponge decay
+    struct SpongeRateTag {};
+    static constexpr BatchVariable<SpongeRateTag> SpongeRate{};
     struct NodalAvgDisplacementsTag {};
     static constexpr BatchVariable<NodalAvgDisplacementsTag> NodalAvgDisplacements{};
     struct TTag {};
@@ -233,6 +236,8 @@ struct KernelNames {
   static constexpr KernelName<FaceDisplacementsTag> FaceDisplacements{};
   struct PlasticityTag {};
   static constexpr KernelName<PlasticityTag> Plasticity{};
+  struct SpongeTag {};
+  static constexpr KernelName<SpongeTag> Sponge{};
   struct DrSpaceMapTag {};
   static constexpr KernelName<DrSpaceMapTag> DrSpaceMap{};
   struct BoundaryConditionsTag {};

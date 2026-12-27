@@ -31,32 +31,38 @@ namespace seissol::unit_test {
 
 namespace boxmeshtest {
 
-/// The box of `spec`, partitioned as it lies (every rank a slab along x), with all cells in one
-/// time cluster, and those of the mesh group 2 weight-adjusted.
-inline std::unique_ptr<geometry::PUMLReader>
-    partitionedBox(const geometry::BoxMeshSpec& spec,
-                   const FaceMap& faceMap,
-                   const initializer::parameters::MeshTransform& transform = {}) {
-  auto reader = geometry::readBoxMesh(spec, faceMap, transform);
-  const auto cells = reader->geometryMesh().numOriginalCells();
+/// Leaves the cells of a mesh on the ranks that have read them, with all of them in one time
+/// cluster, and those of the mesh group 2 weight-adjusted.
+inline void partitionAsItLies(geometry::PUMLReader& reader) {
+  const auto cells = reader.geometryMesh().numOriginalCells();
   const std::vector<std::uint64_t> weights(cells, 1);
   const std::vector<std::size_t> clusterIds(cells, 0);
   const std::vector<double> timesteps(cells, 1.0);
-  const auto groups = reader->geometryMesh().data(reader->geometryArrays().group);
+  const auto groups = reader.geometryMesh().data(reader.geometryArrays().group);
   std::vector<std::uint8_t> weightAdjusted(cells);
   for (std::size_t cell = 0; cell < cells; ++cell) {
     weightAdjusted[cell] = groups[cell] == 2 ? 1 : 0;
   }
-  reader->partition(geometry::PUMLReader::Partitioning{.vertexWeights = weights.data(),
-                                                       .weightsPerVertex = 1,
-                                                       .imbalance = 0.05,
-                                                       .clusterIds = clusterIds.data(),
-                                                       .timesteps = timesteps.data(),
-                                                       .weightAdjusted = weightAdjusted.data()},
-                    "None",
-                    1.0);
-  reader->exchangeGhostlayerMetadata();
-  reader->linearizeGhostlayer();
+  reader.partition(geometry::PUMLReader::Partitioning{.vertexWeights = weights.data(),
+                                                      .weightsPerVertex = 1,
+                                                      .imbalance = 0.05,
+                                                      .clusterIds = clusterIds.data(),
+                                                      .timesteps = timesteps.data(),
+                                                      .weightAdjusted = weightAdjusted.data()},
+                   "None",
+                   1.0);
+  reader.exchangeGhostlayerMetadata();
+  reader.linearizeGhostlayer();
+}
+
+/// The box of `spec`, partitioned as it lies (every rank a slab along x, see partitionAsItLies()).
+inline std::unique_ptr<geometry::PUMLReader>
+    partitionedBox(const geometry::BoxMeshSpec& spec,
+                   const FaceMap& faceMap,
+                   const initializer::parameters::MeshTransform& transform = {},
+                   const initializer::parameters::ExtrusionParameters& extrusion = {}) {
+  auto reader = geometry::readBoxMesh(spec, faceMap, transform, extrusion);
+  partitionAsItLies(*reader);
   return reader;
 }
 

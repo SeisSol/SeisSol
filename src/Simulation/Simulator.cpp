@@ -13,6 +13,7 @@
 #include "Core/Common/Instrumentation.h"
 #include "Core/Common/Json.h"
 #include "Core/Common/Unit.h"
+#include "Core/IO/WrittenFiles.h"
 #include "Core/Memory/HostData.h"
 #include "Core/Modules/Modules.h"
 #include "Core/Modules/OutputWorker.h"
@@ -172,6 +173,7 @@ json::Value writeVertexWeights(SeisSol& seissolInstance, double simulatedTime) {
     return section;
   }
   if (write) {
+    seissolInstance.writtenFiles().add(file, "vertexweights");
     initializer::writeCellCosts(file, costs.value(), simulatedTime, Mpi::mpi.comm());
   }
 

@@ -15,7 +15,9 @@
 #include <array>
 #include <cstddef>
 #include <limits>
+#include <memory>
 #include <optional>
+#include <utility>
 #include <utils/logger.h>
 #include <vector>
 
@@ -160,6 +162,18 @@ auto AffineTransform::fromMeshCell(std::size_t id, const MeshReader& mesh) -> Af
 auto AffineTransform::findRef(const VectorEigenT& input) const -> std::optional<VectorEigenT> {
   // solving is both cheaper and more accurate than forming an explicit inverse
   return VectorEigenT(factorization().solve(input - offset_));
+}
+
+MovedTransform::MovedTransform(std::unique_ptr<CellTransform> cell,
+                               const std::array<VectorEigenT, Cell::NumVertices>& moves)
+    : cell_(std::move(cell)), moves_(moves) {}
+
+auto MovedTransform::refToSpace(const VectorEigenT& input) const -> VectorEigenT {
+  return cell_->refToSpace(input) + moves_.refToSpace(input);
+}
+
+auto MovedTransform::refToSpaceJacobian(const VectorEigenT& input) const -> MatrixEigenT {
+  return cell_->refToSpaceJacobian(input) + moves_.jacobian();
 }
 
 } // namespace seissol::geometry

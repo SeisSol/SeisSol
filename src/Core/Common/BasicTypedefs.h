@@ -151,6 +151,7 @@ enum class ComputeGraphType {
   DynamicRuptureInterface,
   /// the plastic correction
   Plasticity,
+  Sponge,
   Count
 };
 

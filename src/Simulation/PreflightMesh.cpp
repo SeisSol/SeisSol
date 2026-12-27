@@ -264,6 +264,7 @@ struct Gathered {
   std::map<std::uint32_t, std::size_t> tags;
   std::map<std::uint32_t, std::size_t> unknownTags;
   std::map<FaceType, std::size_t> faceTypes;
+  double absorbingEdges{0};
   std::map<int, std::size_t> groups;
   std::map<int, std::uint32_t> groupFaceTypes;
   std::vector<FaultFace> faultFaces;
@@ -736,6 +737,13 @@ MeshScan scanMesh(const MeshScanSettings& settings,
 
         const std::size_t face = faceMap[pumlFace];
         const auto& nodes = MeshTools::FACE2NODES[face];
+        if (faceType == FaceType::Outflow) {
+          for (std::size_t k = 0; k < Face::NumVertices; ++k) {
+            CoordinateT edge{};
+            MeshTools::sub(vertices[nodes[(k + 1) % Face::NumVertices]], vertices[nodes[k]], edge);
+            mine.absorbingEdges += MeshTools::norm(edge);
+          }
+        }
         if (faceType == FaceType::DynamicRupture) {
           if (!cellNodes.empty() && !faultReceivers.points.empty() && curvedCell == nullptr) {
             std::vector<geometry::CellTransform::VectorEigenT> points;
@@ -808,6 +816,7 @@ MeshScan scanMesh(const MeshScanSettings& settings,
     for (const auto& [type, faces] : part.faceTypes) {
       scan.faceTypes[type] += faces;
     }
+    scan.absorbingEdge += part.absorbingEdges;
     for (const auto& [id, count] : part.groups) {
       scan.groups[id] += count;
     }
@@ -830,6 +839,10 @@ MeshScan scanMesh(const MeshScanSettings& settings,
     faultFaces.insert(faultFaces.end(), part.faultFaces.begin(), part.faultFaces.end());
     part.faultFaces.clear();
     part.faultFaces.shrink_to_fit();
+  }
+  if (const auto absorbing = scan.faceTypes.find(FaceType::Outflow);
+      absorbing != scan.faceTypes.end()) {
+    scan.absorbingEdge /= static_cast<double>(Face::NumVertices * absorbing->second);
   }
   if (scan.cells == 0) {
     scan.min.setZero();

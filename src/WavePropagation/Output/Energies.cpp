@@ -12,8 +12,10 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <utils/logger.h>
 #include <vector>
 
@@ -51,6 +53,31 @@ size_t EnergiesStorage::addEnergy(const model::EnergyDescriptor& descriptor) {
   descriptors_.emplace_back(descriptor);
   values_.resize(values_.size() + simcount_, 0);
   return index;
+}
+
+size_t EnergiesStorage::addEnergyInPart(std::string_view part,
+                                        const model::EnergyDescriptor& descriptor) {
+  auto own = descriptor;
+  own.name = keep(nameInPart(part, descriptor.name));
+  if (!descriptor.group.empty()) {
+    own.group = keep(nameInPart(part, descriptor.group));
+  }
+  if (!descriptor.groupLabel.empty()) {
+    std::string heading(descriptor.groupLabel);
+    if (heading.ends_with(':')) {
+      heading.pop_back();
+    }
+    own.groupLabel = keep(heading + " in the " + std::string(part) + ":");
+  }
+  return addEnergy(own);
+}
+
+std::string EnergiesStorage::nameInPart(std::string_view part, std::string_view name) {
+  return std::string(part) + "_" + std::string(name);
+}
+
+std::string_view EnergiesStorage::keep(std::string text) {
+  return *texts_.emplace_back(std::make_shared<const std::string>(std::move(text)));
 }
 
 double& EnergiesStorage::energy(size_t handle, size_t sim) {
