@@ -44,6 +44,39 @@ TEST_CASE("Dynamic rupture parameters take thermal pressurization with rate and 
   }
 }
 
+TEST_CASE("Dynamic rupture parameters take the fault files of single simulations") {
+  const auto read = [](const std::string& text) {
+    const YAML::Node node = YAML::Load(text);
+    initializer::parameters::ParameterReader reader(node, "", false);
+    return initializer::parameters::readDRParameters(&reader);
+  };
+  SUBCASE("one for all") {
+    const auto params = read(R"(
+      dynamicrupture:
+        modelfilename: all.yaml
+    )");
+    CHECK(params.isDynamicRuptureEnabled);
+    CHECK(params.faultFileNames[0] == "all.yaml");
+  }
+  SUBCASE("one of its own") {
+    const auto params = read(R"(
+      dynamicrupture:
+        modelfilename0: first.yaml
+    )");
+    CHECK(params.isDynamicRuptureEnabled);
+    CHECK(params.faultFileNames[0] == "first.yaml");
+  }
+  SUBCASE("an empty name is no file") {
+    const auto params = read(R"(
+      dynamicrupture:
+        modelfilename: ''
+        modelfilename0: ''
+    )");
+    CHECK_FALSE(params.isDynamicRuptureEnabled);
+    CHECK_FALSE(params.faultFileNames[0].has_value());
+  }
+}
+
 TEST_CASE("Dynamic rupture parameters need no thermal pressurization without a fault") {
   // Slip weakening takes no thermal pressurization, which is an error if there is a fault. Without
   // a fault file there is none, and the parameters of the pressurization are not asked for either.
