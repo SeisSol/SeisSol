@@ -466,6 +466,11 @@ endif()
 # (e.g. to 32 B for 8 single precision simulations on a 64 B architecture). The memory alignment
 # may stay larger.
 set(CODEGEN_VECTORSIZE ${OVERRIDE_VECTORSIZE})
+if (NUMBER_OF_FUSED_SIMULATIONS GREATER 1 AND EQUATIONS STREQUAL "poroelastic")
+    # the code generation of the space-time predictor would end with an IndexError
+    message(FATAL_ERROR "Poroelastic media do not support fused simulations. "
+                        "Please set NUMBER_OF_FUSED_SIMULATIONS to 1.")
+endif()
 if (NUMBER_OF_FUSED_SIMULATIONS GREATER 1)
     math(EXPR FUSED_SIMULATIONS_BYTES "${NUMBER_OF_FUSED_SIMULATIONS} * ${REAL_SIZE_IN_BYTES}")
     set(FUSED_VECTORSIZE ${VECTORSIZE})
