@@ -111,7 +111,8 @@ void InstantaneousTimeMirrorManager::updateVelocities() {
     }
   };
 
-  for (auto& layer : ltsStorage_->leaves(Ghost)) {
+  // also those of the ghost cells: the flux at a face takes the materials on both of its sides
+  for (auto& layer : ltsStorage_->leaves()) {
     auto* materialData = layer.var<LTS::MaterialData>();
 
 #pragma omp parallel for schedule(static)
