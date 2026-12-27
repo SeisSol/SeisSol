@@ -27,10 +27,8 @@ inline long long difftime(const timespec& start, const timespec& end) {
 inline double seconds(long long time) { return 1.0e-9 * time; }
 
 /**
- * Stopwatch
- *
- * Part of SeisSol, so you can easily calculate the needed time of SeisSol computations with a high
- * precision
+ * Adds up the wall time of a stretch of the program that may be interrupted, on this rank: start()
+ * and pause() bound its parts.
  */
 class Stopwatch {
   private:
@@ -63,28 +61,24 @@ class Stopwatch {
   void start();
 
   /**
-   * get time measuring
-   *
-   * @return measured time (until now) in seconds
+   * The time since the last start() in seconds, whether or not the stopwatch was paused since;
+   * without the parts before.
    */
   double split();
 
   /**
-   * pauses the measuring
-   *
-   * @return measured time (until now) in seconds
+   * Ends the part since start(), and returns the time of all parts since the last reset, in
+   * seconds.
    */
   double pause();
 
   /**
-   * stops time measuring
-   *
-   * @return measured time in seconds
+   * As pause(), and resets the stopwatch.
    */
   double stop();
 
   /**
-   * Collective operation, printing avg, min and max time
+   * Collective operation, printing avg, min and max time, without a part that still runs
    *
    * @return the statistics of the time over the ranks (complete on rank 0 only)
    */

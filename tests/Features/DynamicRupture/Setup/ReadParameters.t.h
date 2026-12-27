@@ -151,6 +151,51 @@ TEST_CASE("readDRParameters Gaussian imposed also corrects" * doctest::test_suit
 }
 
 // ---------------------------------------------------------------------------
+// readDRParameters: the fault files
+// ---------------------------------------------------------------------------
+
+TEST_CASE("readDRParameters takes the fault files of single simulations" *
+          doctest::test_suite("initializer")) {
+  const auto read = [](const char* text) {
+    const YAML::Node node = YAML::Load(text);
+    ParameterReader reader(node, "", false);
+    return readDRParameters(
+        &reader, RunConfigs{.config = defaultConfig(), .groupConfigs = {}, .simulationCount = 2});
+  };
+
+  SUBCASE("one for all") {
+    const auto params = read(R"(
+      dynamicrupture:
+        modelfilename: all.yaml
+    )");
+    CHECK(params.isDynamicRuptureEnabled);
+    REQUIRE(params.faultFileNames.size() == 2);
+    CHECK(params.faultFileNames[0] == "all.yaml");
+    CHECK_FALSE(params.faultFileNames[1].has_value());
+  }
+  SUBCASE("one for each") {
+    const auto params = read(R"(
+      dynamicrupture:
+        modelfilename0: first.yaml
+        modelfilename1: second.yaml
+    )");
+    CHECK(params.isDynamicRuptureEnabled);
+    CHECK(params.faultFileNames[0] == "first.yaml");
+    CHECK(params.faultFileNames[1] == "second.yaml");
+  }
+  SUBCASE("an empty name is no file") {
+    const auto params = read(R"(
+      dynamicrupture:
+        modelfilename: ''
+        modelfilename1: ''
+    )");
+    CHECK_FALSE(params.isDynamicRuptureEnabled);
+    CHECK_FALSE(params.faultFileNames[0].has_value());
+    CHECK_FALSE(params.faultFileNames[1].has_value());
+  }
+}
+
+// ---------------------------------------------------------------------------
 // readDRParameters: rate and state requires extra parameters
 // ---------------------------------------------------------------------------
 

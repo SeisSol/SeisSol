@@ -37,13 +37,16 @@ struct FluidPressureStep {
 };
 
 /**
+ * The thermal pressurization: the heat of the slip raises the pressure of the pore fluid at the
+ * fault, and with that, lowers its strength.
+ *
  * We follow Noda&Lapusta (2010) doi:10.1029/2010JB007780.
  * Define: \f$p, T\f$ pressure and temperature, \f$\Pi, \Theta\f$ fourier transform of pressure and
  * temperature respectively, \f$\Sigma = \Pi + \Lambda^\prime \Theta\f$. We solve equations (6) and
  * (7) with the method from equation(10).
  * \f[\begin{aligned}\text{Equation 6:} && \frac{\partial \Theta}{\partial t} =& -l^2 \alpha_{th}
  * \Theta + \frac{\Omega}{\rho c}\\ \text{Equation 7:} && \frac{\partial \Sigma}{\partial t} =& -l^2
- * \alpha_{hy} \Theta + (\Lambda + \Lambda^\prime) \frac{\Omega}{\rho c}\\\end{aligned}\f] with \f$
+ * \alpha_{hy} \Sigma + (\Lambda + \Lambda^\prime) \frac{\Omega}{\rho c}\\\end{aligned}\f] with \f$
  * \Omega = \tau V \frac{\exp(-l^2 w^2 / 2) }{\sqrt{2\pi}}\f$. We define \f$\hat{l} = lw \in
  * [0,10]\f$ (see comment in [15]). Now, we can apply the solution procedure from equation (10) to
  * get:
@@ -51,15 +54,15 @@ struct FluidPressureStep {
  * \exp\left(-l^2 \alpha_{th} \Delta t\right)\right] + \Theta(t)\exp(-l^2\alpha_{th} \Delta t)\\
  * &= \frac{\tau V}{\sqrt{2\pi}\rho c \left(\hat{l}/w\right)^2 \alpha_{th}} \exp(-\hat{l}^2/2)
  * \left[1 - \exp\left(-\left(\hat{l}/w\right)^2 \alpha_{th} \Delta t\right)\right]
- * + \Theta(t)\exp\left(-\left(\hat{l}/w\right)^2\alpha_{hy} \Delta t\right)\\\end{aligned}\f]
+ * + \Theta(t)\exp\left(-\left(\hat{l}/w\right)^2\alpha_{th} \Delta t\right)\\\end{aligned}\f]
  * and
  * \f[ \begin{aligned}\Sigma(t+\Delta t) &= \frac{(\Lambda + \Lambda^\prime)\Omega}{\rho c l^2
  * \alpha_{hy}} \left[1 - \exp\left(-l^2 \alpha_{hy} \Delta t\right)\right] +
- * \Theta(t)\exp(-l^2\alpha_{hy} \Delta t)\\
+ * \Sigma(t)\exp(-l^2\alpha_{hy} \Delta t)\\
  * &= \frac{(\Lambda + \Lambda^\prime)\tau V}{\sqrt{2\pi}\rho c \left(\hat{l}/w\right)^2
  * \alpha_{hy}} \exp(-\hat{l}^2/2) \left[1 - \exp\left(-\left(\hat{l}/w\right)^2 \alpha_{hy} \Delta
  * t\right)\right]
- * + \Sigma(t)\exp\left(-\left(\hat{l}/w\right)^2\alpha_{th} \Delta t\right)\\\end{aligned}\f]
+ * + \Sigma(t)\exp\left(-\left(\hat{l}/w\right)^2\alpha_{hy} \Delta t\right)\\\end{aligned}\f]
  * We then compute the pressure and temperature update with an inverse Fourier transform from
  * \f$\Pi, \Theta\f$.
  *
@@ -74,9 +77,7 @@ class ThermalPressurization {
   template <common::RangeType Type>
   using StepCoefficients = FluidPressureStep<Cfg, Type>;
 
-  /**
-   * copies all parameters from the DynamicRupture LTS to the local attributes
-   */
+  /// Points `data` at the variables of the layer that the thermal pressurization has.
   static void copyStorageToLocal(FrictionLawData<Cfg>* data,
                                  DynamicRupture::Layer& layerData,
                                  seissol::initializer::AllocationPlace place) {
@@ -130,7 +131,7 @@ class ThermalPressurization {
         const real squaredNormalizedTpGrid =
             misc::power<2>(grid.gridPoints[tpGridPointIndex] / grid.halfWidthShearZone);
 
-        // This is exp(-A dt) in Noda & Lapusta (2010) equation (10)
+        // These are the A in Noda & Lapusta (2010) equation (10)
         const real thetaTpGrid = grid.thermalDiffusivity * squaredNormalizedTpGrid;
         const real sigmaTpGrid = grid.hydraulicDiffusivity * squaredNormalizedTpGrid;
         const real preExpTheta = -thetaTpGrid * grid.deltaT;

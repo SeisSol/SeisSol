@@ -124,6 +124,7 @@ class Counters {
       reduce(const std::vector<std::pair<const Snapshot*, const Snapshot*>>& stretches) const;
 
   private:
+  /// A registered counter, and what reads it on this rank.
   struct Counter {
     CounterInfo info;
     Reader reader;

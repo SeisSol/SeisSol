@@ -90,8 +90,11 @@ enum class CellPlasticity : std::uint8_t {
   Yield
 };
 
+/// How the proxy prints its results: as text to read, or as one line of JSON for programs.
 enum class OutputFormat { Plain, Json };
 
+/// What runProxy() runs: which loops, how many steps of them, on how many cells (of each rank, in
+/// the engine mode), in which mode and configuration, and where.
 struct ProxyConfig {
   std::uint64_t cells{static_cast<std::uint64_t>(1e5)};
   std::uint64_t timesteps{10};
@@ -117,6 +120,8 @@ struct ProxyConfig {
   std::string layer;
 };
 
+/// What runProxy() measured: the time of the timed steps in seconds, the ticks of the counter of
+/// the CPU meanwhile, the work as the kernels count it, the rates that follow, and the energy.
 struct ProxyOutput {
   double time{};
   double cycles{};
@@ -141,11 +146,12 @@ struct ProxyOutput {
   double hardwareGFlops{};
   double gibPerSecond{};
   double kernelGibPerSecond{};
-  //! The part of the node whose energy the run is put against: node, devices or cpu, the first
-  //! that the node measures; none if it measures none. (In the engine mode, of all nodes of the
-  //! ranks, the part that all of them measure.)
+  //! The parts of the node whose energy the run is put against, joined by `+` (e.g. cpu+devices):
+  //! the whole node where it measures that, otherwise those of its CPUs, memory and GPUs that it
+  //! measures; none if it measures nothing. (In the engine mode, of all nodes of the ranks, the
+  //! parts that all of them measure.)
   std::string energyBasis{"none"};
-  //! The energy of that part during the run, in joules, and its mean power, in watts.
+  //! The energy of these parts during the run, in joules, and their mean power, in watts.
   double joules{};
   double watts{};
   double nonZeroGFlopPerJoule{};
@@ -154,6 +160,9 @@ struct ProxyOutput {
   std::vector<std::pair<std::string, double>> partJoules;
 };
 
+/// The names of the kernels, the modes and the friction laws, as the proxy reads and prints them,
+/// and the printing of its results. A kernel it does not know throws std::runtime_error, as does a
+/// friction law that is not a number.
 struct Aux {
   static auto kernel2str(const std::vector<Kernel>& kernels) -> std::string;
 

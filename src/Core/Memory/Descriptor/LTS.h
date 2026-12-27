@@ -27,6 +27,9 @@
 // (spelled as the storage of the cells always was, LTS, unlike other namespaces)
 namespace seissol::LTS { // NOLINT(readability-identifier-naming)
 
+/// What a variable holds, as far as allocationModeWP() chooses its memory by it: constant data that
+/// stays on the host (`Constant`) or that a device needs as well (`ConstantShared`), the buffers
+/// that MPI sends and receives (`TimebucketHalo`), and so on.
 enum class AllocationPreset {
   Global,
   Timedofs,
@@ -99,8 +102,10 @@ inline auto allocationModeWP(AllocationPreset preset) {
   }
 }
 
-// the local information of a cell (its faces, its neighbors), and where it comes from
+/// The faces and the neighbors of a cell, as its time stepping needs them.
 struct CellInformation : public initializer::Variable<CellLocalInformation> {};
+/// Where a cell comes from: its ids in the mesh, its neighbors in the storage, its rank and its
+/// group. On the host only.
 struct SecondaryInformation : public initializer::Variable<SecondaryCellLocalInformation> {};
 
 using initializer::Layer;

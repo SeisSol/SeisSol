@@ -137,8 +137,8 @@ Scaling<MatrixT> balance(MatrixT& m) {
  * xGEEV normalizes them: an eigensolver determines an eigenvector only up to a complex factor, and
  * this one fixes it, so that the eigenvector of a simple real eigenvalue of a real matrix is real.
  * The decomposition is the one of the eigen3 library, of the balanced matrix (see balance)
- * @param M: Dense matrix of size dim x dim, stored in column-major format
- * @param output: Reference to an Eigenpair to store the eigenvalue decomposition
+ * @param m Dense matrix of size dim x dim, stored in column-major format; it stays as it is
+ * @param output Reference to an Eigenpair to store the eigenvalue decomposition
  */
 template <typename T, size_t Dim>
 void computeEigenvalues(std::array<std::complex<T>, Dim * Dim>& m,

@@ -29,8 +29,14 @@ enum class OutputType : int {
   AtPickpointAndElementwise = 5
 };
 
+/// How a level of refinement divides a triangle of the elementwise output: into three that share
+/// its barycenter, into four through the midpoints of its sides, or not at all (see
+/// dr::output::refiner::FaultRefiner).
 enum class FaultRefinement { Triple = 1, Quad = 2, None = 3 };
 
+/// The settings of the output of the whole fault (elementwise), with the times in seconds.
+/// `refinement` counts the levels of `refinementStrategy`. With a negative `vtkorder`, the output
+/// is Xdmf with one value per triangle, otherwise VTKHDF of that order.
 struct ElementwiseFaultParameters {
   double printTimeIntervalSec{1.0};
   std::array<bool, 12> outputMask{true, true, true, true, true, true};
@@ -43,6 +49,9 @@ struct ElementwiseFaultParameters {
   std::vector<double> extraTimes;
 };
 
+/// The settings of an output of receivers on the fault (pickpoints): the file with their positions,
+/// the variables, and how often they are sampled (see `samplingInterval`) and written (every
+/// `writeInterval` seconds).
 struct PickpointParameters {
   int printTimeInterval{1};
   double writeInterval{VeryLongTime};

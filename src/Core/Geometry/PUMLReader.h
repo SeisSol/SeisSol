@@ -51,10 +51,6 @@ constexpr const char* Order = "order";
 constexpr const char* HighOrderNodes = "highOrderNodes";
 } // namespace pumldata
 
-/**
- * The arrays PUMLReader reads with the cells of a mesh, by the handles PUML hands out for them: a
- * handle knows the type of the values it names, and it reads the mesh it is of only.
- */
 /// The order of every cell and its nodes but the vertices, where the file gives them; neither
 /// handle is valid where it gives none.
 struct HighOrderArrays {
@@ -62,6 +58,10 @@ struct HighOrderArrays {
   PUML::RaggedHandle<double> nodes;
 };
 
+/**
+ * The arrays PUMLReader reads with the cells of a mesh, by the handles PUML hands out for them: a
+ * handle knows the type of the values it names, and it reads the mesh it is of only.
+ */
 struct PumlCellArrays {
   PUML::DataHandle<int> group;
   /// the boundary condition tags of the faces, in `boundaryFormat` (see BoundaryTagsView)
@@ -206,6 +206,11 @@ auto cellTransformsOf(const PumlMesh& meshGeometry,
                       const std::vector<VertexOrder>& vertexOrders)
     -> std::function<std::unique_ptr<CellTransform>(std::size_t)>;
 
+/**
+ * Reads a PUML mesh from a file, or takes one that is in memory, and distributes it over the ranks.
+ * The cells are partitioned with weights that depend on them, hence in two steps: the constructor
+ * gives access to the cells as they were read, and only partition() makes a MeshReader of it.
+ */
 class PUMLReader : public seissol::geometry::MeshReader {
   public:
   /// a cell whose nodes are this close to the straight-sided one, relative to its longest edge, is
@@ -235,7 +240,8 @@ class PUMLReader : public seissol::geometry::MeshReader {
    * geometry, with the arrays of the cells and their canonical vertex orders. The composition
    * clusters and weighs the cells from what it has read (see topologyMesh() etc.), and partitions
    * them with partition(); only then is the reader a mesh reader. The positions of the file go
-   * through `transform` at once, so that all of that sees them where the run has them. Collective.
+   * through `transform` at once, so that all of that sees them where the run has them. The face map
+   * has to live until partition(). Collective.
    */
   PUMLReader(const std::string& meshFile,
              const seissol::FaceMap& faceMap,

@@ -6,22 +6,9 @@
 that includes a header of one has to link it (seissol-dep-<name>) in its CMakeLists.txt.
 """
 
-import subprocess
-
-from conftest import _load
+from conftest import _load, make_repository
 
 layering = _load("layering")
-
-
-def make_repository(path, files):
-    """A git repository at `path` with `files` ({relative path: text}), all of them tracked."""
-    for name, text in files.items():
-        file = path / name
-        file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text(text, encoding="utf-8")
-    subprocess.run(["git", "init", "-q", str(path)], check=True)
-    subprocess.run(["git", "-C", str(path), "add", "."], check=True)
-    return str(path)
 
 
 def library_breaks(root):

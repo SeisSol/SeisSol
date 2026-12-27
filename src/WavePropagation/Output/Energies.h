@@ -43,6 +43,9 @@ class EnergiesStorage {
   [[nodiscard]] const std::vector<model::EnergyDescriptor>& descriptors() const;
   std::vector<double>& values();
   void reset();
+  /// The handles of the energies that an output computes, in the order of their registration: all,
+  /// or those of every output only if it skips the energies of the volume (`volume`).
+  [[nodiscard]] std::vector<std::size_t> computed(bool volume) const;
 
   private:
   [[nodiscard]] size_t handleOf(std::string_view name) const;

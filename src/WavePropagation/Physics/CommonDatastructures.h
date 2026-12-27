@@ -89,10 +89,6 @@ struct WeightEntry {
   double factor;
 };
 
-/// The same for a source term, which has no direction. One relaxation
-/// mechanism contributes the whole table, so the mechanism is not an index
-/// here either: a caller walks the table once per mechanism with that
-/// mechanism's coefficients.
 /// One entry of a relaxation mechanism's coupling block, with the column
 /// given relative to that mechanism's block. It carries no coefficient index:
 /// the whole block is weighted by one scalar, and which one that is -- the
@@ -104,6 +100,9 @@ struct AnelasticCoefficientEntry {
   double factor;
 };
 
+/// One entry of the matrix of a source term, as CoefficientEntry but without a direction. One
+/// relaxation mechanism contributes the whole table, so the mechanism is not an index here either:
+/// a caller walks the table once per mechanism with that mechanism's coefficients.
 struct SourceCoefficientEntry {
   std::size_t coefficient;
   std::size_t row;
@@ -111,11 +110,8 @@ struct SourceCoefficientEntry {
   double factor;
 };
 
-// the local solvers. CK is the default for elastic, acoustic etc.
-// viscoelastic uses CauchyKovalevskiAnelastic (maybe all other materials may be extended to use
-// that one as well) poroelastic uses SpaceTimePredictorPoroelastic (someone may generalize that
-// one, but so long I(David) had decided to put poroelastic in its name) the solver Unknown is a
-// dummy to let all other implementations fail
+/// Solvers by which a material could name its own; Material::Solver holds Unknown, i.e. none. What
+/// a cell computes with does not depend on it: the configuration names the solver (Cfg::Solver).
 enum class LocalSolver {
   Unknown,
   CauchyKovalevski,
@@ -135,10 +131,15 @@ struct StiffSourceRow {
 
 /// The material of the kind `Type` with `Mechanisms` relaxation mechanisms (where it has any); each
 /// material declares itself as its kind next to its datastructure
-/// (WavePropagation/Physics/<material>/Datastructures.h).
+/// (WavePropagation/Physics/\<material\>/Datastructures.h).
 template <MaterialType Type, std::size_t Mechanisms>
 struct MaterialTypeSelector;
 
+/**
+ * A material, for code that does not know the configuration that it computes in: the base of those
+ * of all configurations (see MaterialOf), with the density `rho` [kg/m^3]. The constants here are
+ * placeholders and defaults, which each material replaces by its own (see the concept MaterialC).
+ */
 struct Material {
   static constexpr std::size_t NumQuantities = 0;      // ?
   static constexpr std::size_t NumberPerMechanism = 0; // ?
@@ -165,12 +166,17 @@ struct Material {
   explicit Material(double rho) : rho(rho) {}
   explicit Material(const std::vector<double>& data) : rho(data.at(0)) {}
 
+  /// Derives what the solvers need from the parameters of the material file, e.g. the relaxation
+  /// mechanisms from the quality factors; to be called once, after these have been set.
   virtual void initialize(const initializer::parameters::WavePropagationParameters& parameters) {}
 
   [[nodiscard]] virtual double getMaxWaveSpeed() const = 0;
   [[nodiscard]] virtual double getPWaveSpeed() const = 0;
   [[nodiscard]] virtual double getSWaveSpeed() const = 0;
+  /// The shear modulus [Pa], of an anisotropic material the mean one; zero in a fluid.
   [[nodiscard]] virtual double getMuBar() const = 0;
+  /// The first Lame parameter [Pa], of an anisotropic material the mean one; in a fluid the bulk
+  /// modulus.
   [[nodiscard]] virtual double getLambdaBar() const = 0;
   [[nodiscard]] virtual double getDensity() const { return rho; }
   [[nodiscard]] virtual double maximumTimestep() const {
@@ -183,6 +189,8 @@ struct Material {
   virtual void setDensity(double rho) { this->rho = rho; }
 };
 
+/// The parameters of the off-fault plasticity at a point, as easi gives them: the bulk friction
+/// coefficient, the plastic cohesion [Pa] and the initial stress [Pa].
 struct Plasticity {
   static const inline std::string Text = "plasticity";
   double bulkFriction;
@@ -208,6 +216,7 @@ inline const std::unordered_map<std::string, double Plasticity::*> Plasticity::P
     {"s_xz", &Plasticity::sXZ},
 };
 
+/// The density [kg/m^3] and the wave speeds [m/s] of the material on one side of a fault face.
 struct IsotropicWaveSpeeds {
   double density;
   double pWaveVelocity;

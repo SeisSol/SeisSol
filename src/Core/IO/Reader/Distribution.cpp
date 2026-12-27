@@ -386,6 +386,7 @@ Distributor::DistributionInstance Distributor::distributeRaw(
 
 void Distributor::DistributionInstance::complete() {
   if (!completed_) {
+    completed_ = true;
     std::invoke(completion_);
   }
 }

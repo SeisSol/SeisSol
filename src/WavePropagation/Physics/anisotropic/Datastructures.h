@@ -26,6 +26,9 @@ namespace seissol::model {
 template <typename Cfg>
 struct AnisotropicEnergyData;
 
+/// An elastic solid whose stiffness depends on the direction, given by its density and the 21
+/// independent entries of its stiffness tensor [Pa] in Voigt notation: the indices 1 to 6 are xx,
+/// yy, zz, yz, xz, xy, while the quantities have the shear stresses in the order xy, yz, xz.
 struct AnisotropicMaterial : public Material {
   static constexpr std::size_t NumQuantities = 9;
   static constexpr std::size_t NumElasticQuantities = 9;
@@ -108,7 +111,8 @@ struct AnisotropicMaterial : public Material {
 
   void getFullStiffnessTensor(std::array<double, 81>& fullTensor) const override;
 
-  // calculate maximal wave speed
+  /// The largest wave speed in 200 sampled directions; the one in all directions can be slightly
+  /// larger.
   [[nodiscard]] double getMaxWaveSpeed() const override;
 
   // calculate P-wave speed based on averaged material parameters

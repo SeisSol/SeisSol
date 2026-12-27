@@ -16,8 +16,10 @@ namespace seissol {
 class SeisSol;
 
 /**
- * Simulator, which takes care of the simulation: Sync. times, wave field output, checkpoints.
- **/
+ * Runs the simulation: lets the time manager advance from one synchronization point to the next
+ * until the final time, calls the modules that are due there (e.g. the outputs), and reports how it
+ * goes.
+ */
 class Simulator {
   // private:
   //! current time of the simulation
@@ -37,11 +39,8 @@ class Simulator {
 
   public:
   /**
-   * Constructor, which initializes all values.
-   * Default:
-   *  All times are set to zero.
-   *  Wave field and checkpoint are disabled, intervals set to infinity.
-   **/
+   * A simulation from time zero; setFinalTime() has to follow.
+   */
   Simulator();
 
   /**
@@ -52,9 +51,8 @@ class Simulator {
   void setFinalTime(double finalTime);
 
   /**
-   * Sets the current time of the simulation (useful for checkpoints)
-   *
-   * @param currentTime current time
+   * Makes the simulation start at `currentTime`, the time of the checkpoint it starts from, instead
+   * of at zero.
    */
   void setCurrentTime(double currentTime);
 
@@ -65,8 +63,8 @@ class Simulator {
   void abort();
 
   /**
-   * Simulates until finished.
-   **/
+   * Simulates until finished. Collective.
+   */
   void simulate(seissol::SeisSol& seissolInstance);
 };
 

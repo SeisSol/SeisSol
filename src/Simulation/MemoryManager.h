@@ -39,8 +39,10 @@ class SeisSol;
 namespace initializer {
 
 /**
- * Memory manager of SeisSol.
- **/
+ * Holds the storages of a run: those of its cells, of their boundary conditions and of the free
+ * surface, with the global data of the kernels, the initial conditions, and the layout of the time
+ * clusters. The faces of the features lie in storages of their own.
+ */
 class MemoryManager {
   private: // explicit private for unit tests
   seissol::SeisSol& seissolInstance_;
@@ -131,11 +133,6 @@ class MemoryManager {
   /// Copies the data of the storages of the cells and their faces, and those of the features, to
   /// `place` (the device, or the host).
   void synchronizeTo(seissol::initializer::AllocationPlace place);
-
-  /**
-   * Copies the given variables to the host, and waits for that; all variables of all storages for
-   * everything.
-   */
 };
 } // namespace initializer
 } // namespace seissol

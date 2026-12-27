@@ -14,7 +14,8 @@ namespace seissol {
 // https://stackoverflow.com/questions/66944744/syntax-to-unpack-tuple-on-parameter-pack-and-variadic-template
 // )
 
-// transforms the elements of a variadic type
+/// Applies `ElementTransform` to each type of a list: `List<A, B>` becomes
+/// `List<ElementTransform<A>, ElementTransform<B>>`, the member `Result` (see TransformVariadicT).
 template <template <typename> typename ElementTransform, typename OriginalT>
 struct TransformVariadic {};
 
@@ -34,7 +35,8 @@ struct TransformVariadic<ElementTransform, VariadicT<Args...>> {
 template <template <typename> typename ElementTransform, typename OriginalT>
 using TransformVariadicT = TransformVariadic<ElementTransform, OriginalT>::Result;
 
-// changes the underlying variadic type
+/// Gives the types of a list to another template: `List<A, B>` becomes `TargetT<A, B>`, the member
+/// `Result` (see ChangeVariadicT).
 template <template <typename...> typename TargetT, typename OriginalT>
 struct ChangeVariadic {};
 
@@ -54,7 +56,8 @@ struct ChangeVariadic<TargetT, VariadicT<Args...>> {
 template <template <typename...> typename TargetT, typename OriginalT>
 using ChangeVariadicT = ChangeVariadic<TargetT, OriginalT>::Result;
 
-// removes type duplicates inside a variadic type
+/// Leaves of each type of a list its last occurrence only: `List<A, B, A>` becomes `List<B, A>`,
+/// the member `Result` (see RemoveDuplicateVariadicT).
 template <typename OriginalT>
 struct RemoveDuplicateVariadic {};
 
@@ -86,20 +89,21 @@ struct RemoveDuplicateVariadic<VariadicT<Args...>> {
 };
 
 /**
-  Removes duplicate types in a variadic type list.
+  Removes duplicate types in a variadic type list; the last one of each stays.
 
   E.g.
   ContainerT<T1, T2, T3, T2, T3, T4, T1> becomes
-  ContainerT<T1, T2, T3, T4>
+  ContainerT<T2, T3, T4, T1>
  */
 template <typename OriginalT>
 using RemoveDuplicateVariadicT = RemoveDuplicateVariadic<OriginalT>::Result;
 
-// a dummy type to contain variadic arguments
+/// A list of types and nothing else, for the templates of this header.
 template <typename... Args>
 struct VariadicContainer {};
 
-// concatenates two variadic types (with the same container type)
+/// Joins two lists of the same template: `List<A>` and `List<B, C>` become `List<A, B, C>`, the
+/// member `Type` (see ConcatVariadicT).
 template <typename T1, typename T2>
 struct ConcatVariadic {};
 
@@ -117,6 +121,8 @@ struct ConcatVariadic<VariadicT<Args1...>, VariadicT<Args2...>> {
 template <typename T1, typename T2>
 using ConcatVariadicT = ConcatVariadic<T1, T2>::Type;
 
+/// Puts the type `PreT` in front of a list: `List<A, B>` becomes `List<PreT, A, B>`, the member
+/// `Type` (see PrependVariadicT).
 template <typename PreT, typename T>
 struct PrependVariadic {};
 
@@ -135,6 +141,8 @@ struct PrependVariadic<PreT, VariadicT<Args...>> {
 template <typename PreT, typename T>
 using PrependVariadicT = PrependVariadic<PreT, T>::Type;
 
+/// Puts the type `PostT` at the end of a list: `List<A, B>` becomes `List<A, B, PostT>`, the member
+/// `Type` (see AppendVariadicT).
 template <typename PostT, typename T>
 struct AppendVariadic {};
 

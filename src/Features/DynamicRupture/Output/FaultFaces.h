@@ -86,6 +86,7 @@ class FaultFaces {
   [[nodiscard]] std::optional<Closest> closest(const CoordinateT& point) const;
 
   private:
+  /// A face as add() took it, and the box that closest() looks at first.
   struct Face {
     std::size_t number{0};
     std::uint64_t id{0};

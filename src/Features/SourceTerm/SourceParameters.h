@@ -12,8 +12,11 @@
 
 namespace seissol::initializer::parameters {
 
+/// The kind of file that the point sources of a run come from, by its number in the parameter file
+/// (`type`): an NRF file (NetCDF rupture format, see rconv) or an FSRM file, an older text format.
 enum class PointSourceType : int { None = 0, NrfSource = 42, FsrmSource = 50 };
 
+/// The point sources of a run (section `sourcetype`).
 struct SourceParameters {
   PointSourceType type{PointSourceType::None};
   std::string fileName;

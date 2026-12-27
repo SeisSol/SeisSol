@@ -94,6 +94,32 @@ TEST_CASE("Attenuation fit reproduces the requested Q" * doctest::test_suite("mo
   }
 }
 
+TEST_CASE("A compression gains energy if the P waves lose too little for the S waves" *
+          doctest::test_suite("model")) {
+  using namespace attenuationfit;
+
+  for (const double ratio : {1.5, 1.732, 2.0, 4.0}) {
+    for (const double qs : {40.0, 120.0, 1500.0}) {
+      const auto wellPosed = [&](double share) {
+        model::ViscoElasticMaterial<3> material;
+        material.rho = 2700.0;
+        material.mu = 2.0e10;
+        material.lambda = (ratio * ratio - 2.0) * material.mu;
+        material.qs = qs;
+        CHECK(material.losslessCompressionQp() ==
+              doctest::Approx(0.75 * ratio * ratio * qs).epsilon(1e-12));
+        material.qp = share * material.losslessCompressionQp();
+        physics::fitAttenuation(material, FreqCentral, FreqRatio);
+        return material.attenuationWellPosed();
+      };
+      CAPTURE(ratio);
+      CAPTURE(qs);
+      CHECK(wellPosed(0.95));
+      CHECK_FALSE(wellPosed(1.05));
+    }
+  }
+}
+
 TEST_CASE("Attenuation fit leaves a well posed material" * doctest::test_suite("model")) {
   using namespace attenuationfit;
 
@@ -112,6 +138,24 @@ TEST_CASE("Attenuation fit leaves a well posed material" * doctest::test_suite("
     CHECK(material.getMuRelaxed() < material.mu);
     CHECK(material.getBulkRelaxed() > 0.0);
     CHECK(material.attenuationWellPosed());
+  }
+
+  SUBCASE("a fluid among viscoelastic cells, with losses and without") {
+    for (const double quality : {40.0, 1e12}) {
+      model::ViscoElasticMaterial<3> material;
+      material.rho = 1000.0;
+      material.mu = 0.0;
+      material.lambda = 2.2e9;
+      material.qp = quality;
+      material.qs = quality;
+      physics::fitAttenuation(material, FreqCentral, FreqRatio);
+
+      CAPTURE(quality);
+      CHECK(material.mu == 0.0);
+      CHECK(material.getMuRelaxed() == 0.0);
+      CHECK(material.getBulkRelaxed() > 0.0);
+      CHECK(material.attenuationWellPosed());
+    }
   }
 
   SUBCASE("viscoacoustic") {

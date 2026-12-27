@@ -24,15 +24,16 @@ namespace seissol::io::writer::module {
  * have written. The dispatcher of the run holds it (see AsyncIO).
  *
  * With one executor thread per output, on every rank or on the executor ranks of a node, the writes
- * of all outputs have to run in the order they are issued in on the main thread, which is the same
- * on every rank. Every write is collective on the communicator of the executors, and only one runs
- * at a time, as HDF5 is not thread-safe; if they ran in the order the threads happen to arrive in,
- * two ranks could each wait in a different write for the other.
+ * of all outputs have to run in the order they are issued in, which is the same on every rank.
+ * Every write is collective on the communicator of the executors, and only one runs at a time, as
+ * HDF5 is not thread-safe; if they ran in the order the threads happen to arrive in, two ranks
+ * could each wait in a different write for the other.
  */
 class SharedWrites {
   public:
   /**
-   * @brief The place of the next write among those of all outputs, from one on; on the main thread.
+   * @brief The place of the next write among those of all outputs, from one on; on the thread that
+   * processes the synchronization points (see Modules).
    */
   std::uint64_t issue() { return ++issued_; }
 
@@ -74,7 +75,7 @@ class SharedWrites {
   std::uint64_t next_{1};
   //! What the outputs of the run have written; guarded by the mutex.
   file::RunFiles files_;
-  //! The place of the last write that was issued; for the main thread only.
+  //! The place of the last write that was issued; only one thread at a time issues writes.
   std::uint64_t issued_{0};
 };
 

@@ -22,6 +22,8 @@
  */
 namespace seissol::LTS {
 
+/// Scratch memory in a build for a device: per cell, the inverses `Zinv` for a time step other than
+/// the one of STPLocalData; the host computes them, and the device reads them.
 struct ZinvExtra : public initializer::VariantScratchpad<Real> {};
 
 } // namespace seissol::LTS

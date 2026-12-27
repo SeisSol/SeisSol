@@ -10,6 +10,8 @@
 
 namespace seissol {
 
+/// Where some work runs, or where the data it takes live: on the host or on the device. A build
+/// without a device has the host only (see executorEnabled()).
 enum class Executor { Host, Device };
 
 constexpr auto executorEnabled([[maybe_unused]] Executor executor) -> bool {

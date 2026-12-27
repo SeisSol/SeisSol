@@ -210,6 +210,7 @@ class EnergyQuadrature {
     static constexpr std::size_t size() { return tensor::dofsQP<Cfg>::size(); }
     static auto view(double* data) { return init::dofsQP<Cfg>::view::create(data); }
   };
+  /// The values at the points of what a cell transports, where that is more than its state.
   struct OfTransport {
     static constexpr std::size_t size() { return kernels::size<tensor::transportQP<Cfg>>(); }
     template <typename C = Cfg>

@@ -109,11 +109,14 @@ namespace seissol::kernels {
  */
 constexpr bool StreamStoreAligned = std::min(Alignment, Vectorsize) >= DMO_ALIGNMENT;
 
-/** Stores X in Y with non-temporal hint.
+/** Copies x to y, with a non-temporal hint for the stores where StreamStoreAligned allows it.
  *
- * @param numberOfReals The size of X and Y.
- * @param X
- * @param Y
+ * Then, both have to be aligned to DMO_ALIGNMENT bytes, and get copied in whole vector registers
+ * (of DMO_INCREMENT32 or DMO_INCREMENT64 reals).
+ *
+ * @param numberOfReals The size of x and y, a multiple of the size of such a register.
+ * @param x Where to copy from.
+ * @param y Where to copy to.
  */
 template <typename T>
 inline void streamstore(std::size_t numberOfReals, const T* x, T* y);

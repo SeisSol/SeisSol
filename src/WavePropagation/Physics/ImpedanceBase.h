@@ -23,8 +23,8 @@ using LateralStressMatrix = Eigen::Matrix<double, 3, Dim>;
 
 /**
  * Wave admittance of a half space of the given material, for a face whose normal is the local x
- * axis. Specialized in Equations/<equation>/Model/Impedance.h for every material that supports
- * dynamic rupture; a specialization provides
+ * axis. Specialized in WavePropagation/Physics/\<material\>/Impedance.h for every material that
+ * supports dynamic rupture; a specialization provides
  *
  *   TractionIndices, VelocityIndices  the quantities of the face-aligned frame that make up the
  *                                     interface traction and velocity

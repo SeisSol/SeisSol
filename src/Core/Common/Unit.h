@@ -19,10 +19,13 @@ namespace seissol {
 
 std::string formatInteger(uint64_t value);
 
+/// Prints values of a unit for the log: with a prefix that keeps the number short (k, M, ..., or
+/// Ki, Mi, ... if `binary`), or in scientific notation.
 struct SIUnit {
   public:
   SIUnit(std::string unit, bool binary);
 
+  /// The time `value`, in seconds, as days, hours, minutes and seconds.
   [[nodiscard]] std::string formatTime(double value, bool exact = true, int digits = 4) const;
 
   [[nodiscard]] std::string

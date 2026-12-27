@@ -70,6 +70,8 @@ TriangleQuadratureData<Cfg> generateTriangleQuadrature();
 template <typename Cfg>
 void assignNearestGaussianPoint(Receiver& geoPoint, const geometry::CellTransform& transform);
 
+/// The point of the Stroud rule on a face, for polynomials of the degree `nPoly`, that is the
+/// closest to its point `nearestGpIndex` and not at the rim of the rule. Both count from zero.
 int getClosestInternalStroudGp(int nearestGpIndex, int nPoly);
 
 std::pair<int, double> getNearestFacePoint(const double targetPoint[2],
@@ -95,6 +97,8 @@ double
 
 void projectPointToFace(CoordinateT& point, const ExtTriangle& face, const CoordinateT& faceNormal);
 
+/// The distance of `point` from the plane of `face`: positive if `faceNormal`, which may have any
+/// length, points from the point to the plane, and negative otherwise.
 double getDistanceFromPointToFace(const CoordinateT& point,
                                   const ExtTriangle& face,
                                   const CoordinateT& faceNormal);

@@ -15,14 +15,19 @@
 
 namespace seissol::initializer::parameters {
 
+/// How an output of receivers, on or off the fault, writes its samples: a text file per receiver
+/// with columns separated by white space (Csv), or a single HDF5 file (Hdf5).
 enum class ReceiverOutputFormat { Csv, Hdf5 };
 
+/// The settings of an output of off-fault receivers, from the section `Output` or a section
+/// `OutputReceivers<n>` of the parameter file; the intervals in seconds of the simulation.
 struct ReceiverOutputParameters {
   ReceiverOutputFormat format{ReceiverOutputFormat::Csv};
   bool computeRotation{false};
   bool computeStrain{false};
   double writeInterval{VeryLongTime};
   double samplingInterval{0.005};
+  /// The file with the points of the receivers, a line of three coordinates (m) for each.
   std::string fileName;
   bool collectiveio{false};
   /**

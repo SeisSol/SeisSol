@@ -121,10 +121,11 @@ inline void gaussJacobi(double* points, double* weights, unsigned n, unsigned a,
 }
 
 /** Returns quadrature points for the reference triangle with vertices (0,0),(1,0),(0,1), i.e.
- *  int_{0}^{1} int_{0}^{1-y} f(x,y)dxdy = sum_{i=0}^{n^2} f(points[i][0], points[i][1]) *
+ *  int_{0}^{1} int_{0}^{1-y} f(x,y)dxdy = sum_{i=0}^{n^2-1} f(points[i][0], points[i][1]) *
  * weights[i]
  *
- *  n is the polynomial degree. Make sure that points and weights have space for n^2 entries.
+ *  n is the number of points per direction, with which polynomials up to the degree 2n-1 are
+ * integrated exactly. Make sure that points and weights have space for n^2 entries.
  */
 inline void triangleQuadrature(std::array<double, 2>* points, double* weights, std::size_t n) {
   auto points0 = std::vector<double>(n);
@@ -147,6 +148,9 @@ inline void triangleQuadrature(std::array<double, 2>* points, double* weights, s
 
 /** Quadrature formula of arbitrary accuracy on the reference tetrahedron
  *  consisting of the nodes (0,0,0), (1,0,0), (0,1,0), (0,0,1)
+ *
+ *  n is the number of points per direction, as for triangleQuadrature(); points and weights need
+ * space for n^3 entries.
  */
 inline void tetrahedronQuadrature(std::array<double, 3>* points, double* weights, std::size_t n) {
   // This is a port of similarly named fortran method
@@ -206,7 +210,8 @@ inline void tetrahedronQuadrature(std::array<double, 3>* points, double* weights
 
 /**
  * The quadrature rule on the reference simplex of the given dimension, as a pair of points and
- * weights holding degree^Dim entries each.
+ * weights holding degree^Dim entries each: `degree` is the number of points per direction, and
+ * polynomials up to the degree 2 * degree - 1 are integrated exactly.
  */
 template <std::size_t Dim>
 std::pair<std::vector<std::array<double, Dim>>, std::vector<double>>

@@ -23,6 +23,9 @@
 
 namespace seissol::io::writer::file {
 
+/// An HDF5 file open for writing, by all ranks of a communicator together. Copies refer to the same
+/// file, which only closeFile() closes. Writes go to the group or dataset opened last; openGroup()
+/// creates a group that does not exist.
 class Hdf5File {
   public:
   explicit Hdf5File(MPI_Comm comm);
@@ -60,6 +63,8 @@ class Hdf5File {
   MPI_Comm comm_{MPI_COMM_NULL};
 };
 
+/// Carries out the HDF5 instructions of the plans of one output, one plan after the other.
+/// WriteInstance holds it.
 class Hdf5Writer {
   public:
   /**

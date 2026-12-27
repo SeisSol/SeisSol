@@ -13,7 +13,14 @@ This page lists what a new material, a new solver, a new feature and a new bound
 to add, and where; :doc:`architecture` describes the parts they plug into. The build checks much of
 it: every configuration is checked against the concepts of a material and of a solver
 (``WavePropagation/Solver/Concepts.h``, in ``Simulation/BuiltConfigs.cpp``), and the layering of the
-includes against the rules of ``scripts/ci/layering.py``.
+includes against the rules of ``scripts/ci/layering.py``. ``scripts/ci/documented.py`` looks whether
+this documentation names every parameter, environment variable and build option.
+``scripts/ci/doxygen.py`` checks the comments in the code (it needs Doxygen): every type of a header has
+a description, and no comment contradicts the code, e.g. by a parameter that a function does not have.
+A description says in a sentence or two what the type is for and what its name does not tell, e.g. who
+makes it, who owns its memory, its units, or on which thread it lives. A function needs one only where
+a caller would have to read its body otherwise. ``scripts/ci/doxygen.py --html DIR`` writes the pages
+made from the comments.
 
 A material
 ----------

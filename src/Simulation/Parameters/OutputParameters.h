@@ -28,8 +28,13 @@
 
 namespace seissol::initializer::parameters {
 
+/// The values of the deprecated field `format`, which switches the output of the wave field on
+/// (`Xdmf`) or off (`None`) where `wavefieldoutput` is not given.
 enum class OutputFormat : int { None = 10, Xdmf = 6 };
 
+/// Into how many cells an output of the wave field divides each cell, by the number in the
+/// parameter file: `Refine4` at its center, `Refine8` at the middles of its edges, `Refine32` at
+/// both.
 enum class VolumeRefinement : int { NoRefine = 0, Refine4 = 1, Refine8 = 2, Refine32 = 3 };
 
 /**
@@ -44,10 +49,14 @@ enum class VolumeRefinement : int { NoRefine = 0, Refine4 = 1, Refine8 = 2, Refi
  */
 enum class ProjectionMethod : int { Pointwise, L2 };
 
+/// How often a run writes a checkpoint, in seconds of simulated time.
 struct CheckpointParameters {
   double interval{0};
 };
 
+/// The output of the energies every `interval` seconds of simulated time, with those of the volume
+/// only in every computeVolumeEnergiesEveryOutput-th output; and when it stops a run whose faults
+/// are at rest (see dr::output::FaultStop).
 struct EnergyOutputParameters {
   int computeVolumeEnergiesEveryOutput{1};
   double interval{VeryLongTime};
@@ -58,6 +67,9 @@ struct EnergyOutputParameters {
   double terminatorMomentRateThreshold{-std::numeric_limits<double>::infinity()};
 };
 
+/// An output of the free surface, every `interval` seconds of simulated time: its displacements and
+/// the chosen quantities. Each level of `refinement` divides each triangle into four. A negative
+/// `vtkorder` writes XDMF, one value for each of these; otherwise, it is the order of VTK files.
 struct FreeSurfaceOutputParameters {
   unsigned refinement{0};
   double interval{VeryLongTime};
@@ -72,6 +84,7 @@ struct FreeSurfaceOutputParameters {
   std::vector<double> extraTimes;
 };
 
+/// The bounds of an output along one axis, both included: coordinates, not times.
 struct OutputInterval {
   double lower{0};
   double upper{0};
@@ -79,6 +92,7 @@ struct OutputInterval {
   [[nodiscard]] bool contains(double value) const { return value >= lower && value <= upper; }
 };
 
+/// The box that an output of the wave field keeps to; unless `enabled`, it contains every point.
 struct OutputBounds {
   bool enabled{false};
   OutputInterval boundsX, boundsY, boundsZ;
@@ -99,6 +113,9 @@ struct OutputBounds {
   }
 };
 
+/// An output of the wave field, every `interval` seconds of simulated time: the chosen quantities
+/// of the cells that have a vertex within `bounds`, and a group in `groups` if there are any.
+/// `vtkorder` as in FreeSurfaceOutputParameters.
 struct WaveFieldOutputParameters {
   int vtkorder{-1};
   double interval{VeryLongTime};
@@ -139,6 +156,8 @@ struct OutputEntry {
       settings;
 };
 
+/// The outputs of a run and where they go, from the section `&Output`, the sections `&Elementwise`
+/// and `&Pickpoint` of the fault, and the blocks `&Output<Kind><n>` of single outputs.
 struct OutputParameters {
   XdmfBackend xdmfWriterBackend{XdmfBackend::Posix};
   uint32_t hdfcompress{0};
@@ -157,7 +176,7 @@ struct OutputParameters {
   std::vector<OutputEntry> outputs;
   //! the simulated time after which a simulation epoch ends at the latest; zero for no limit
   double epochInterval{0};
-  //! whether the run measures what its cells cost, and writes it to <prefix>-vertexweights.h5 at
+  //! whether the run measures what its cells cost, and writes it to `<prefix>-vertexweights.h5` at
   //! the end, for a later run to partition by (discretization.vertexweightfile)
   bool vertexWeightOutput{false};
 

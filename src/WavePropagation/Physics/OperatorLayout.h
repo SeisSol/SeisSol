@@ -254,22 +254,27 @@ constexpr bool anyConfiguration() {
 }
 
 namespace operator_layout_detail {
+/// OperatorLayout::Curvilinear, as anyConfiguration() takes a property
 template <typename Cfg>
 struct IsCurvilinear {
   static constexpr bool Value = OperatorLayout<Cfg>::Curvilinear;
 };
+/// OperatorLayout::MayBeCurved, as anyConfiguration() takes a property
 template <typename Cfg>
 struct IsMayBeCurved {
   static constexpr bool Value = OperatorLayout<Cfg>::MayBeCurved;
 };
+/// OperatorLayout::NodalMaterial, as anyConfiguration() takes a property
 template <typename Cfg>
 struct IsNodalMaterial {
   static constexpr bool Value = OperatorLayout<Cfg>::NodalMaterial;
 };
+/// OperatorLayout::NodalParameters, as anyConfiguration() takes a property
 template <typename Cfg>
 struct IsNodalParameters {
   static constexpr bool Value = OperatorLayout<Cfg>::NodalParameters;
 };
+/// OperatorLayout::WeightAdjustable, as anyConfiguration() takes a property
 template <typename Cfg>
 struct IsWeightAdjustable {
   static constexpr bool Value = OperatorLayout<Cfg>::WeightAdjustable;

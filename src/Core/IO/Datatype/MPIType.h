@@ -14,6 +14,9 @@
 #include <mpi.h>
 
 namespace seissol::io::datatype {
+/// The MPI type of `datatype`. With `autocommit`, it is ready for use, and kept until the end of
+/// the program for the next call with an equal datatype: it must not be freed, and only one thread
+/// at a time may call this. Without, it is not committed, as a part of another type need not be.
 MPI_Datatype convertToMPI(const std::shared_ptr<Datatype>& datatype, bool autocommit = true);
 } // namespace seissol::io::datatype
 

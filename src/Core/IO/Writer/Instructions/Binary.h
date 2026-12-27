@@ -19,11 +19,14 @@
 
 namespace seissol::io::writer::instructions {
 
+/// Writes the bytes of a data source to a file, such as the data of an Xdmf output, or the text of
+/// an XML or CSV file. Data that is not distributed goes in once, from rank 0.
 struct BinaryWrite : public WriteInstruction {
   ~BinaryWrite() override = default;
   std::string filename;
   std::shared_ptr<writer::DataSource> dataSource;
   std::size_t alignment;
+  /// Whether the file keeps what it holds if this write opens it; otherwise, it starts anew.
   bool append;
   //! Where in the file data that is not distributed goes; the file stays as it is around it.
   //! Without it, the data goes behind what the file holds.

@@ -220,6 +220,19 @@ TEST_CASE("OpaqueDatatype" * doctest::test_suite("io")) {
       CHECK(decoded.value()[i] == data[i]);
     }
   }
+
+  SUBCASE("Base64 roundtrip with padding") {
+    const std::vector<uint8_t> data{0xaa, 0xbb, 0xcc, 0xdd, 0xee};
+    for (const auto size : std::array<std::size_t, 4>{1, 2, 4, 5}) {
+      const OpaqueDatatype dt(size);
+      const auto encoded = dt.toStringRaw(data.data());
+      CHECK(encoded.size() % 4 == 0);
+      const auto decoded = dt.fromStringRaw(encoded);
+      REQUIRE(decoded.has_value());
+      CHECK(std::vector<uint8_t>(data.begin(), data.begin() + static_cast<std::ptrdiff_t>(size)) ==
+            decoded.value());
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
