@@ -25,10 +25,10 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <map>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <utility>
@@ -43,7 +43,7 @@ using Vertices = std::array<std::array<double, Cell::Dim>, Cell::NumVertices>;
 /// A cell with the longest edge `edge`, whose center is `distance` away from that of any other of
 /// these cells with the distance zero.
 inline Vertices cellOf(double edge, double distance = 0) {
-  const double side = edge / std::sqrt(2.0);
+  const double side = edge / std::numbers::sqrt2;
   const double begin = distance - side / 4;
   const double other = -side / 4;
   return {{{begin, other, other},

@@ -97,9 +97,8 @@ std::vector<std::uint8_t> closeToFault(const CellToVertexArray& cells,
   for (const auto& box : atFault) {
     own.insert(own.end(), box.begin(), box.end());
   }
-  std::vector<int> counts(mpi.size());
   const int count = static_cast<int>(own.size());
-  MPI_Allgather(&count, 1, MPI_INT, counts.data(), 1, MPI_INT, mpi.comm());
+  const std::vector<int> counts = mpi.allgather(count);
   std::vector<int> offsets(mpi.size());
   std::exclusive_scan(counts.begin(), counts.end(), offsets.begin(), 0);
   std::vector<std::int64_t> all(offsets.back() + counts.back());
