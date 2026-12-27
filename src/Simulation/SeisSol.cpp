@@ -17,6 +17,7 @@
 #include "Core/Parallel/Pin.h"
 
 #include <memory>
+#include <mpi.h>
 #include <optional>
 #include <utility>
 #include <utils/logger.h>
