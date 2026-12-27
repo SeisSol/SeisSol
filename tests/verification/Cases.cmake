@@ -1022,6 +1022,17 @@ set(SEISSOL_TP
 set(SEISSOL_NO_NUCLEATION "DynamicRupture.s_0=1.0")
 
 seissol_add_rupture(NAME rupture-lsw FL 16 FAULT fault-lsw.yaml)
+# the fault files can also be given for each simulation by itself, without one for all
+seissol_add_rupture(NAME rupture-lsw-file0 FL 16 FAULT fault-lsw.yaml
+                    SET "DynamicRupture.ModelFileName=''"
+                        "DynamicRupture.ModelFileName0='fault-lsw.yaml'"
+                    NO_SNAPSHOT)
+seissol_add_comparison(
+    NAME bitwise-rupture-lsw-file0
+    REFERENCE rupture-lsw
+    CANDIDATE rupture-lsw-file0
+    TOLERANCE 0
+    LABELS "bitwise;dr")
 # The output of a fault without a friction law shows the tractions of the waves
 # that cross it, as that of a fault does whose friction law holds them. (Only the
 # latter has a coefficient of friction, so both leave out the column.)

@@ -144,9 +144,9 @@ DRParameters readDRParameters(ParameterReader* baseReader, ConfigId config) {
   }
 
   for (std::size_t i = 0; i < faultFileNames.size(); ++i) {
-    const auto fieldname = "modelfilename" + std::to_string(i);
-    if (reader->hasField(fieldname)) {
-      faultFileNames[i] = reader->readPath(fieldname);
+    const auto ownFileName = reader->readPath("modelfilename" + std::to_string(i));
+    if (!ownFileName.value_or("").empty()) {
+      faultFileNames[i] = ownFileName.value();
       isDynamicRuptureEnabled = true;
     }
   }
@@ -154,6 +154,10 @@ DRParameters readDRParameters(ParameterReader* baseReader, ConfigId config) {
   // allow switching off the DR like that (but take `enabled=1` as default for compatibility)
   const auto explicitEnabled = reader->read<bool>("enabled");
   isDynamicRuptureEnabled &= explicitEnabled.value_or(true);
+  if (isDynamicRuptureEnabled && !faultFileNames[0].has_value()) {
+    logError() << "The first simulation has no fault file, which the others without one of their "
+                  "own would take: give ModelFileName or ModelFileName0.";
+  }
 
   auto* outputReader = baseReader->readSubNode("output");
   const bool isFrictionEnergyRequired = outputReader->readWithDefault("energyoutput", false);
@@ -238,7 +242,6 @@ DRParameters readDRParameters(ParameterReader* baseReader, ConfigId config) {
                       .initialPressure = initialPressure,
                       .vStar = vStar,
                       .prakashLength = prakashLength,
-                      .faultFileName = faultFileName.value_or(""),
                       .faultFileNames = faultFileNames,
                       .referencePoint = referencePoint,
                       .terminatorSlipRateThreshold = terminatorSlipRateThreshold,
