@@ -18,6 +18,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <mpi.h>
 #include <optional>
 #include <utility>
 #include <utils/logger.h>
