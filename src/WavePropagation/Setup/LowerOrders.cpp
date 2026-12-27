@@ -160,7 +160,10 @@ std::vector<std::uint8_t> chooseLowerOrders(const CellToVertexArray& cells,
   std::vector<double> speeds(cells.size, 0.0);
   for (const auto config : configs) {
     const auto& ofConfig = cellsOfConfig[config];
-    if (ofConfig.empty() || runConfigs.lowerConfigs(config).empty()) {
+    // a rank without such cells asks for no point, but it opens the models as the others do: ASAGI
+    // opens a file on all ranks together where it shares the data among them
+    if (runConfigs.lowerConfigs(config).empty() ||
+        !Mpi::mpi.allreduce(!ofConfig.empty(), MPI_LOR)) {
       continue;
     }
     dispatchConfig(config, [&](auto cfg) {
