@@ -925,7 +925,6 @@ void TimeCluster::computeNeighboringIntegrationImplementation(double subTimeStar
                plasticity,                                                                         \
                drMapping,                                                                          \
                subTimeStart,                                                                       \
-               tV,                                                                                 \
                timeCoeffs,                                                                         \
                subtimeCoeffs,                                                                      \
                clusterData_,                                                                       \
@@ -976,8 +975,6 @@ void TimeCluster::computeNeighboringIntegrationImplementation(double subTimeStar
       if (data.get<LTS::CellInformation>().plasticityEnabled) {
         numberOfTetsWithPlasticYielding +=
             seissol::kernels::Plasticity::computePlasticity(oneMinusIntegratingFactor,
-                                                            timestep,
-                                                            tV,
                                                             globalDataOnHost_,
                                                             &plasticity[cell],
                                                             data.get<LTS::Dofs>(),

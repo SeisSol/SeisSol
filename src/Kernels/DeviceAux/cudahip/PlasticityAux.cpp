@@ -65,9 +65,7 @@ __global__ void
                                std::size_t* __restrict yieldCounter,
                                const seissol::model::PlasticityData* __restrict plasticity,
                                const unsigned* __restrict cellIndices,
-                               double oneMinusIntegratingFactor,
-                               double tV,
-                               double timeStepWidth) {
+                               double oneMinusIntegratingFactor) {
   real* __restrict qStressNodal = nodalStressTensors[blockIdx.x];
   const seissol::model::PlasticityData& cellPlasticity = plasticity[cellIndices[blockIdx.x]];
   real localStresses[NumStressComponents];
@@ -117,12 +115,12 @@ __global__ void
   // 6. Adjust deviatoric stress tensor if a node within a node exceeds the elasticity region
   __syncthreads();
   if (isAdjusted) {
-    const real factor = cellPlasticity.mufactor / (tV * oneMinusIntegratingFactor);
-
     real* __restrict eta = pstrainPtr[blockIdx.x] + tensor::QStressNodal::size();
     real* __restrict localPstrain = pstrainPtr[blockIdx.x];
 
-    real dudtUpdate = 0;
+    // 0.5 dstrain_{ij} dstrain_{ij}, in which a shear component stands for the two entries ij
+    // and ji of the tensor
+    real pstrainSq = 0;
 
 #pragma unroll
     for (int i = 0; i < NumStressComponents; ++i) {
@@ -130,15 +128,18 @@ __global__ void
 
       const auto updatedStressNodal = localStresses[i] * yieldfactor;
 
-      const real nodeDuDtPstrain = -factor * updatedStressNodal;
+      // the relaxation turns the stress it releases into plastic strain (see
+      // Plasticity::computePlasticity)
+      const real nodePstrainUpdate = -cellPlasticity.mufactor * updatedStressNodal;
 
-      localPstrain[q] += timeStepWidth * nodeDuDtPstrain;
+      localPstrain[q] += nodePstrainUpdate;
       qStressNodal[q] = updatedStressNodal;
 
-      dudtUpdate += nodeDuDtPstrain * nodeDuDtPstrain;
+      pstrainSq += (i < 3 ? static_cast<real>(0.5) : static_cast<real>(1.0)) * nodePstrainUpdate *
+                   nodePstrainUpdate;
     }
 
-    eta[linearidx()] += timeStepWidth * std::sqrt(static_cast<real>(0.5) * dudtUpdate);
+    eta[linearidx()] += std::sqrt(pstrainSq);
   }
   if (linearidx() == 0) {
     isAdjustableVector[blockIdx.x] = isAdjusted;
@@ -158,8 +159,6 @@ void plasticityNonlinear(real** __restrict nodalStressTensors,
                          const seissol::model::PlasticityData* __restrict plasticity,
                          const unsigned* __restrict cellIndices,
                          double oneMinusIntegratingFactor,
-                         double tV,
-                         double timeStepWidth,
                          size_t numElements,
                          void* streamPtr) {
   // use Stop/Start to include padding (and possibly avoid masked warps/wavefronts)
@@ -174,9 +173,7 @@ void plasticityNonlinear(real** __restrict nodalStressTensors,
                                                          yieldCounter,
                                                          plasticity,
                                                          cellIndices,
-                                                         oneMinusIntegratingFactor,
-                                                         tV,
-                                                         timeStepWidth);
+                                                         oneMinusIntegratingFactor);
 }
 
 } // namespace seissol::kernels::device::aux::plasticity

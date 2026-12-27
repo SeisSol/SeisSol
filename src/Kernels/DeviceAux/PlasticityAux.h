@@ -24,8 +24,6 @@ void plasticityNonlinear(real** __restrict nodalStressTensors,
                          const seissol::model::PlasticityData* __restrict plasticity,
                          const unsigned* __restrict cellIndices,
                          double oneMinusIntegratingFactor,
-                         double tV,
-                         double timeStepWidth,
                          size_t numElements,
                          void* streamPtr);
 } // namespace seissol::kernels::device::aux::plasticity

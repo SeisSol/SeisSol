@@ -40,8 +40,6 @@ void plasticityNonlinear(real** __restrict nodalStressTensors,
                          const seissol::model::PlasticityData* __restrict plasticity,
                          const unsigned* __restrict cellIndices,
                          double oneMinusIntegratingFactor,
-                         double tV,
-                         double timeStepWidth,
                          const size_t numElements,
                          void* streamPtr) {
   constexpr unsigned NumNodes = init::QStressNodal::Stop[multisim::BasisFunctionDimension] -
@@ -105,12 +103,12 @@ void plasticityNonlinear(real** __restrict nodalStressTensors,
       // 6. Adjust deviatoric stress tensor if a node within a node exceeds the elasticity region
       item.barrier();
       if (isAdjusted[0]) {
-        const real factor = cellPlasticity.mufactor / (tV * oneMinusIntegratingFactor);
-
         real* __restrict eta = pstrainPtr[wid] + tensor::QStressNodal::size();
         real* __restrict localPstrain = pstrainPtr[wid];
 
-        real dudtUpdate = 0;
+        // 0.5 dstrain_{ij} dstrain_{ij}, in which a shear component stands for the two entries ij
+        // and ji of the tensor
+        real pstrainSq = 0;
 
 #pragma unroll
         for (int i = 0; i < NumStressComponents; ++i) {
@@ -118,15 +116,18 @@ void plasticityNonlinear(real** __restrict nodalStressTensors,
 
           const auto updatedStressNodal = localStresses[i] * yieldfactor;
 
-          const real nodeDuDtPstrain = -factor * updatedStressNodal;
+          // the relaxation turns the stress it releases into plastic strain (see
+          // Plasticity::computePlasticity)
+          const real nodePstrainUpdate = -cellPlasticity.mufactor * updatedStressNodal;
 
-          localPstrain[q] += timeStepWidth * nodeDuDtPstrain;
+          localPstrain[q] += nodePstrainUpdate;
           qStressNodal[q] = updatedStressNodal;
 
-          dudtUpdate += nodeDuDtPstrain * nodeDuDtPstrain;
+          pstrainSq += (i < 3 ? static_cast<real>(0.5) : static_cast<real>(1.0)) *
+                       nodePstrainUpdate * nodePstrainUpdate;
         }
 
-        eta[tid] += timeStepWidth * std::sqrt(static_cast<real>(0.5) * dudtUpdate);
+        eta[tid] += std::sqrt(pstrainSq);
       }
       if (tid == 0) {
         isAdjustableVector[wid] = isAdjusted[0];
