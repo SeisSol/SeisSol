@@ -21,6 +21,7 @@
 namespace seissol::io::writer::module {
 struct AsyncWriterInit {};
 
+/// What WriterModule passes to AsyncWriter with a call: a write, or the closing of the files.
 struct AsyncWriterExec {
   //! Whether the run resumes from a checkpoint (see file::RunFiles).
   bool resumed{false};
@@ -30,6 +31,9 @@ struct AsyncWriterExec {
   bool close{false};
 };
 
+/// The part of an output that writes: ASYNC calls it on the thread or the rank that carries out the
+/// writes. It takes the plan of a write from the first buffer, and carries it out when the turn of
+/// this write among those of all outputs comes (see SharedWrites).
 class AsyncWriter {
   public:
   //! With what it shares with the writers of the other outputs of the run, which has to outlive it.

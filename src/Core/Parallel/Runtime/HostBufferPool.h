@@ -27,6 +27,7 @@ namespace seissol::parallel::runtime {
  */
 class HostBufferPool {
   public:
+  /// A buffer of the pool, by its addresses for the host and for the device.
   struct Buffer {
     /// where the host reads it
     void* host{nullptr};

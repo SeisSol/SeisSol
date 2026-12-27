@@ -328,6 +328,10 @@ struct OutputTopology {
   }
 };
 
+/// The receivers of an output on the fault and what it records of them: for the elementwise output,
+/// all receivers of the rank; for an output of receivers, those on one layer of faces, with the
+/// samples since the last write. A ReceiverBasedOutputBuilder sets it up, and ReceiverOutput fills
+/// it.
 struct ReceiverOutputData {
   output::DrVarsT vars;
   std::vector<Receiver> receivers;

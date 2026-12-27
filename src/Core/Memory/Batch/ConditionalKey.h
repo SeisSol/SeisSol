@@ -13,6 +13,10 @@
 #include <utility>
 
 namespace seissol::recording {
+/// The key of a batch in the table of its layer: the bits of the kernels that take it (see
+/// KernelName), and up to three numbers that tell its cells or faces from those of their other
+/// batches, usually a ComputationKind or FaceKinds, a side, and a face relation. What is left out
+/// has the largest value.
 struct ConditionalKey {
   explicit ConditionalKey(size_t kernel,
                           size_t type = std::numeric_limits<size_t>::max(),
@@ -37,6 +41,7 @@ inline void hashCombine(std::size_t& seed, const T& value) {
   seed ^= hasher(value) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
 }
 
+/// The hash of the keys of the batches (see ConditionalTable); only ConditionalKey has one.
 template <class T>
 struct ConditionalHash;
 

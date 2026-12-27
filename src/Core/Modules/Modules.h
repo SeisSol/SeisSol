@@ -26,6 +26,8 @@ namespace seissol {
 
 class OutputWorker;
 
+/// The order in which a hook calls its modules: from the smallest value (`Max`) to the largest
+/// (`Min`), and those of the same priority in the order they registered in.
 enum class ModulePriority : int {
   Max = std::numeric_limits<int>::min(),
   Highest = -10000,
@@ -41,9 +43,9 @@ enum class ModulePriority : int {
 /**
  * Possible hooks for modules
  *
- * To add a new hook, add an additional enum entry here, add the corresponding
- * function to {@link Module}, add a specialization of {@link Modules::call(Module*)}
- * and update the function {@link Modules::strHook}.
+ * To add a new hook, add an additional enum entry here, add the corresponding function to Module,
+ * add an instance of `Modules::call` for it (MODULES_CALL_INSTANCE in Modules.cpp), and update
+ * `Modules::strHook`.
  *
  * @warning The order of the hooks has to be the same they are called in SeisSol.
  */
@@ -57,9 +59,7 @@ enum class ModuleHook : int {
   PreModel = 5,
   PostModel = 6,
   /**
-   * Called when the simulation starts.
-   *
-   * @warning Only called when the simulation is not loaded from a checkpoint.
+   * Called when the simulation starts, also from a checkpoint (see Module::simulationStart()).
    */
   SimulationStart = 7,
   /**
@@ -76,10 +76,10 @@ enum class ModuleHook : int {
 };
 
 /**
- * Manages the modules of a single SeisSol instance.
+ * The modules of a run, and the hooks that call them.
  *
- * The registry holds non-owning pointers to the modules that register with it, so it has to
- * outlive all of them.
+ * It holds non-owning pointers to the modules that register with it, so they have to live for as
+ * long as hooks get called, and as the thread of the outputs runs.
  */
 class Modules {
   public:
@@ -105,8 +105,14 @@ class Modules {
   }
 
   /**
+   * Calls the modules that have a synchronization point at `currentTime`; on the thread of the
+   * outputs, if there is one and all of them can (see startOutputWorker()).
+   *
    * @param currentTime The current simulation time.
    * @param timeTolerance The time tolerance for time comparison
+   * @param forceSyncPoint Whether all modules have a synchronization point here, also those whose
+   * next one is later (e.g. at the end of the simulation); one that had a synchronization point
+   * here already has no second one.
    * @param awaitHostData What completes the copies of the data to the host (see hostDataAt()), if
    * anything; called before the synchronization point gets processed, on the thread that does that.
    * @return The next synchronization point
@@ -156,10 +162,9 @@ class Modules {
   void stopOutputWorker();
 
   /**
-   * Set the simulation start time.
-   *
-   * This is required to handle synchronization points correctly when the simulation starts
-   * from a checkpoint.
+   * Calls the modules registered for the start of the simulation, and sets the start time of those
+   * with synchronization points; `checkpointTime` is the time of the checkpoint the run starts
+   * from, if it starts from one.
    */
   void callSimulationStartHook(std::optional<double> checkpointTime);
 

@@ -12,6 +12,8 @@
 #include <utils/logger.h>
 namespace seissol::io::instance::geometry {
 
+/// The shape of the cells of a mesh output, which settles how many points they have, and their
+/// types in VTK and Xdmf.
 enum class Shape {
   Line,
   Triangle,

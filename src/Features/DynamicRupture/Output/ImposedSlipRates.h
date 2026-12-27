@@ -16,6 +16,9 @@
 #include <vector>
 
 namespace seissol::dr::output {
+/// The output of the imposed slip rates, for which there is no strength. The shear tractions that
+/// it writes are those of the Godunov state, before the slip rate changes them (see
+/// adjustRotatedUpdatedStress()).
 class ImposedSlipRates : public ReceiverOutputImpl<ImposedSlipRates> {
   public:
   template <typename Cfg>

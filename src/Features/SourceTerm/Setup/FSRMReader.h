@@ -17,6 +17,11 @@
 namespace seissol::sourceterm {
 
 // TODO: when refactoring, replace raw array types
+/**
+ * The content of an FSRM file: a moment tensor and forces in the coordinates of the fault, the same
+ * for all sources, and for each source its center [m], strike, dip and rake [rad], area, onset [s]
+ * and time history, of `numberOfSamples` values in intervals of `timestep` [s].
+ */
 struct FSRMSource {
   double momentTensor[3][3]{};
   double solidVelocityComponent[3]{};
@@ -33,6 +38,8 @@ struct FSRMSource {
   size_t numberOfSamples{};
   std::vector<std::vector<double>> timeHistories;
 
+  /// Throws a std::runtime_error if the file cannot be opened, but does not notice an ill-formed
+  /// one.
   void read(const std::string& filename);
 };
 } // namespace seissol::sourceterm

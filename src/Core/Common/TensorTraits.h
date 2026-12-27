@@ -48,9 +48,8 @@ constexpr auto size(Args... args) -> HasSize<T, Args...>::Type {
   }
 }
 
-// A generated family is recognised by its Size array, which is what yateto
-// reads to add the members up. Its Container is a class template, so naming it
-// without arguments never matched and every family measured as empty.
+/// Whether the configuration has the family of tensors `T`: a family has the sizes of its members
+/// in an array `Size`, which yateto adds up. (Not for a single tensor, whose `Size` is a number.)
 template <typename T>
 struct IsFamilyInternal {
   static constexpr bool Value = requires { T::Size; };

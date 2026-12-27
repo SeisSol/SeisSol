@@ -132,7 +132,8 @@ void Pinning::checkEnvVariables(utils::Env& env) {
 
         isMaskGood = false;
       } else {
-        const auto maxCpuId = get_nprocs() - 1;
+        // of all CPUs, as those that are online need not come first
+        const auto maxCpuId = get_nprocs_conf() - 1;
         for (auto localProcessId = 0; std::cmp_less(localProcessId, parsedFreeCPUsMask_.size());
              ++localProcessId) {
           for (const auto cpu : parsedFreeCPUsMask_[localProcessId]) {

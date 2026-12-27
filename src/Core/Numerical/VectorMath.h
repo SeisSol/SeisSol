@@ -41,10 +41,10 @@
  * branch or call: inlined into a loop, they are vectorized with it, by any compiler and for any
  * instruction set.
  *
- * They take any argument the ones of <cmath> take and return the same, up to two units in the last
- * place; only what exp would return below the smallest normal number (and up to a factor of two
- * above it) is zero. They set neither errno nor, but for the result itself, floating-point
- * exceptions.
+ * They take any argument the ones of the standard library take and return the same, up to two units
+ * in the last place; only what exp would return below the smallest normal number (and up to a
+ * factor of two above it) is zero. They set neither errno nor, but for the result itself,
+ * floating-point exceptions.
  *
  * GCC vectorizes selections of floating-point operations with -fno-trapping-math only, and square
  * roots with -fno-math-errno, as Clang does the latter.

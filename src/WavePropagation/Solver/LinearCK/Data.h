@@ -17,6 +17,8 @@
 namespace seissol::kernels::solver::linearck {
 // TODO: remove zeroGuard when only initialized where relevant
 
+/// The source term of the equation, transposed, if the material of a cell has one: with relaxation
+/// mechanisms, how its memory variables act on its quantities, and how they relax.
 template <typename Cfg>
 struct LinearLocalData {
   Real<Cfg> sourceMatrix[zeroGuard(kernels::size<tensor::ET<Cfg>>())]{};

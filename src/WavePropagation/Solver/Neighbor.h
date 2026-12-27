@@ -22,6 +22,9 @@
 
 namespace seissol::kernels {
 
+/// The neighbor integration of the cells of the configuration `Cfg`, the second part of the
+/// corrector: the fluxes on their faces, from the traces of both sides, and those from the dynamic
+/// rupture. Each solver implements it; the threads of a cluster call the same object at once.
 template <typename Cfg>
 class NeighborKernel : public Kernel<Cfg> {
   public:
@@ -55,8 +58,14 @@ class NeighborKernel : public Kernel<Cfg> {
                                const std::array<const real*, Cell::NumFaces>* coupledTraces,
                                double timeStepWidth) = 0;
 
-  /// The batched counterpart of computeNeighborsIntegral, for the batches of `table`. What it
-  /// computes depends on the time step only where CorrectorTakesInterval.
+  /**
+   * @brief As computeNeighborsIntegral(), on the device, for the cells of the batches in `table`
+   * (see recording::NeighIntegrationRecorder). What it computes depends on the time step only where
+   * CorrectorTakesInterval.
+   *
+   * The traces of the neighbors have to be there before (see
+   * TimeCommon::computeBatchedNeighborTraces() and ConfigBoundary::computeBatchedNeighborTraces()).
+   */
   virtual void computeBatchedNeighborsIntegral(recording::ConditionalTable& table,
                                                seissol::parallel::runtime::StreamRuntime& runtime,
                                                double timeStepWidth) = 0;

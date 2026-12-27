@@ -19,7 +19,7 @@
 namespace seissol::functions {
 
 /**
- * @brief Computes \prod_{i=from}^{to} i. Returns 1 if from > to.
+ * @brief Computes \f$ \prod_{i=from}^{to} i \f$. Returns 1 if from > to.
  */
 uint64_t rangeProduct(uint64_t from, uint64_t to);
 
@@ -50,9 +50,10 @@ std::array<double, 5> singularityFreeJacobiPFactors(unsigned m, unsigned a, unsi
 /**
  * @brief Computes jacobiP(n, a, b, x/y) * y^n.
  *
- * @param Output of SingularityFreeJacobiPFactors
- * @param Pm_1 jacobiP(n-1, a, b, x/y) * y^{n-1}
- * @param Pm_2 jacobiP(n-2, a, b, x/y) * y^{n-2}
+ * @param x, y The point to evaluate at
+ * @param cm Output of singularityFreeJacobiPFactors(n, a, b)
+ * @param pm1 jacobiP(n-1, a, b, x/y) * y^{n-1}
+ * @param pm2 jacobiP(n-2, a, b, x/y) * y^{n-2}
  *
  */
 double singularityFreeJacobiPRecursion(
@@ -81,7 +82,7 @@ std::array<double, 3>
  * Reference triangle is (0,0), (1,0), (0,1).
  *
  * @param i multi-index specifying the polynomial degree
- * @param point in reference triangle
+ * @param xi point in reference triangle
  *
  * @return Function value at xi
  */
@@ -107,7 +108,7 @@ std::array<double, 2> gradTriDubinerP(const std::array<unsigned, 2>& i,
  * ACM TOMS 37.1, Article 5, doi: 10.1145/1644001.1644006
  *
  * @param i multi-index specifying the polynomial degree
- * @param point in reference tetrahedron
+ * @param xi point in reference tetrahedron
  *
  * @return Function value at xi
  */
@@ -131,7 +132,7 @@ std::array<double, 3> gradTetraDubinerP(const std::array<unsigned, 3>& i,
  * definition and the lowest-most functions.
  *
  * @param n The index of the Legendre basis function.
- * @param x The point to evailaute at.
+ * @param x The point to evaluate at.
  * @param d The (anti)derivative to evaluate. I.e. d = 1 yields the derivative value; d = 0 the
  * value of f_n itself; and d = -1 the antiderivative for integral computations.
  * @return Value of f_n^{(d)}(x) .
@@ -222,7 +223,7 @@ std::array<double, D>
 }
 
 /**
- * @brief An antigradient Dubiner basis for D=1. Mainly meant integration.
+ * @brief The antiderivative of the Dubiner basis for D=1 that is zero at 0, for integrals.
  *
  * NYI (since not needed yet) for D=2,3.
  *

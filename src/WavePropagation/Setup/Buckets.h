@@ -15,6 +15,14 @@
 
 namespace seissol::initializer {
 
+/**
+ * Gives the cells of `storage` the memory for the buffers and derivatives that their LtsSetup asks
+ * for, and for the coupling matrices of their faces, in the buckets of their layers, and points the
+ * cells and faces to it. `layout` is what setupCells() returns.
+ *
+ * Returns the regions of the buckets that the halo exchange sends and receives, by the colors of
+ * the copy and the ghost layer; in a build for a device, those on the device.
+ */
 solver::HaloCommunication bucketsAndCommunication(LTS::Storage& storage, const MeshLayout& layout);
 
 } // namespace seissol::initializer

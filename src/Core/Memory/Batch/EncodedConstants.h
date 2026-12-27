@@ -64,6 +64,7 @@ namespace seissol::recording::inner_keys {
  * The variables of the batches of the Wave Propagation (Wp) solver.
  */
 struct Wp {
+  /// The names of the variables, for BatchTable::set() and BatchTable::get().
   struct Id {
     struct DofsTag {};
     static constexpr BatchVariable<DofsTag> Dofs{};
@@ -159,6 +160,7 @@ struct Wp {
  * The variables of the batches of the Dynamic Rupture (Dr) solver.
  */
 struct Dr {
+  /// The names of the variables, for BatchTable::set() and BatchTable::get().
   struct Id {
     struct DerivativesPlusTag {};
     static constexpr BatchVariable<DerivativesPlusTag> DerivativesPlus{};
@@ -190,6 +192,7 @@ struct Dr {
  * The cells a batch works on, by their index in the layer.
  */
 struct Indices {
+  /// The name of the variable, for BatchTable::set() and BatchTable::get().
   struct Id {
     struct CellsTag {};
     static constexpr BatchVariable<CellsTag> Cells{};
@@ -234,6 +237,10 @@ struct KernelNames {
   static constexpr KernelName<WeightAdjustTag> WeightAdjust{};
 };
 
+/// The kind of a batch, for its ConditionalKey: neighbors that provide time derivatives, with the
+/// same time step (`WithGtsDerivatives`) or a larger one (`WithLtsDerivatives`); cells that
+/// accumulate their time integrals over several steps (`WithLtsBuffers`); or a boundary condition.
+/// A kind is a bit; `None`, for batches without one, has all of them set.
 enum struct ComputationKind : size_t {
   WithoutDerivatives = 1 << 0,
   WithDerivatives = 1 << 1,
@@ -248,6 +255,8 @@ enum struct ComputationKind : size_t {
   None = encodeAny(Count)
 };
 
+/// The kind of the faces of a batch, for its ConditionalKey. A kind is a bit, so that
+/// `!FaceKinds::DynamicRupture` stands for all other faces; `None` has all bits set.
 enum struct FaceKinds : size_t {
   Regular = 1 << 0,
   FreeSurface = 1 << 1,
@@ -257,10 +266,20 @@ enum struct FaceKinds : size_t {
   None = encodeAny(Count)
 };
 
+/// The side of the cells whose faces a batch holds, for its ConditionalKey: 0 to `Count` - 1, or
+/// `Any` for a batch of no particular one.
 enum struct FaceId : size_t { Count = 4, Any = AllBits };
+/// The relation of regular faces to the cell on their other side, for the ConditionalKey of a
+/// batch: the side of the neighbor plus `PerFace` times the side of the cell, so that a side of the
+/// cell has `PerFace` of the `Count` relations.
 enum struct FaceRelations : size_t { PerFace = 4, Count = 16, Any = AllBits };
+/// The relation of dynamic rupture faces to their cells, for the ConditionalKey of a batch: the
+/// side of the cell, plus the number of sides if the cell lies on the minus side of the fault, so
+/// that a side of the cell has `PerFace` of the `Count` relations.
 enum struct DrFaceRelations : size_t { PerFace = 2, Count = 8, Any = AllBits };
 
+/// What a cell provides to its neighbors, as bits: its time integrals (`Buffers`) or its time
+/// derivatives.
 enum struct ExchangeInfo : size_t {
   Buffers = 1 << 0,
   Derivatives = 1 << 1,

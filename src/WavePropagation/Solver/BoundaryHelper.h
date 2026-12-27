@@ -31,8 +31,8 @@ inline bool isElasticSideOfElasticAcousticInterface(const CellMaterialData& mate
 }
 
 constexpr bool isAtElasticAcousticInterface(const CellMaterialData& material, std::size_t face) {
-  // We define the interface cells as all cells that are in the elastic domain but have a
-  // neighbor with acoustic material.
+  // The cell may be on either side of the interface: elastic with an acoustic neighbor, or acoustic
+  // with an elastic one.
   return material.local != nullptr && material.neighbor[face] != nullptr &&
          (isAcousticSideOfElasticAcousticInterface(material, face) ||
           isElasticSideOfElasticAcousticInterface(material, face));

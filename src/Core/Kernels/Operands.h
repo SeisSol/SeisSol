@@ -80,6 +80,7 @@ constexpr PerFace<Tag> perFace(recording::BatchVariable<Tag> /*variable*/) {
 
 namespace operands {
 
+/// whether a type is a PerFace
 template <typename T>
 struct IsPerFace : std::false_type {};
 template <typename Tag>

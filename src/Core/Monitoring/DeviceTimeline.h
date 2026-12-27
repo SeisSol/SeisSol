@@ -28,6 +28,7 @@ namespace seissol {
  */
 class DeviceTimeline {
   public:
+  /// The kinds of work that the time of the device gets split by (see Activity::busyBy).
   enum class Kind : std::uint8_t {
     /// the loops of the clusters
     Loops,

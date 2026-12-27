@@ -17,6 +17,9 @@
 #include "ReceiverBasedOutputBuilder.h"
 
 namespace seissol::dr::output {
+/// Builds the output of the whole fault: divides each fault face whose plus side is on this rank
+/// (see refiner::FaultRefiner), with receivers at the points of the output order in every part.
+/// There is memory for one sample.
 class ElementWiseBuilder : public ReceiverBasedOutputBuilder {
   public:
   ~ElementWiseBuilder() override = default;

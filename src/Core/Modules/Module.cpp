@@ -76,7 +76,7 @@ void Module::setSimulationStartTime(double time) {
 /**
  * Set the synchronization interval for this module
  *
- * This is only required for modules that register for {@link SYNCHRONIZATION_POINT}.
+ * This is only required for modules that register for ModuleHook::SynchronizationPoint.
  */
 void Module::setSyncInterval(double interval) {
   if (isyncInterval_ != 0) {

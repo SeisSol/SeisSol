@@ -48,6 +48,8 @@ class Plasticity {
   public:
   using real = Real<Cfg>;
 
+  /// The share of the stress beyond the yield that a step releases (not a time), with the
+  /// relaxation time `tV`: 1 - exp(-timestep / tV), and one for tV = 0.
   static constexpr double computeRelaxTime(double tV, double timestep) {
     return (tV > 0.0) ? -std::expm1(-timestep / tV) : 1.0;
   }

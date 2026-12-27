@@ -38,6 +38,9 @@ struct VertexMap {
   //! localElementCount * pointsPerElement entries, each below localPointCount
   std::vector<std::size_t> connectivity;
 };
+/// A mesh output in the VTKHDF format, as an unstructured grid: a time series in one file
+/// (`temporal`), or a file per step and a .pvd file that lists them. With `constFile`, the steps
+/// link to one more file, which holds the data that does not change. Creating it is collective.
 class VtkHdfWriter {
   public:
   VtkHdfWriter(std::string name,

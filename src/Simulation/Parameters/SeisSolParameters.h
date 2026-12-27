@@ -24,6 +24,8 @@
 
 namespace seissol::initializer::parameters {
 
+/// All parameters of a run, in the groups of the parts of SeisSol they belong to;
+/// readSeisSolParameters() reads them from the parameter file.
 struct SeisSolParameters {
   CubeGeneratorParameters cubeGenerator;
   DRParameters drParameters;

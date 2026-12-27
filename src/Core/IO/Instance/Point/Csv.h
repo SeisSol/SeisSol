@@ -40,6 +40,8 @@ struct CsvFormat {
   CsvQuoting quoting{CsvQuoting::Text};
 };
 
+/// A table as a CSV file, with the names of the columns in its first line. The one rank that holds
+/// it writes it (writeFile(), appendFile()), or every rank its own rows (makeWriter()).
 class Csv : public TableWriter {
   public:
   ~Csv() override = default;
@@ -56,7 +58,8 @@ class Csv : public TableWriter {
    *
    * For the tables a run leaves next to its output, which one rank assembles in full and which
    * nothing in the simulation waits for. What a simulation produces while it runs goes through
-   * makeWriter instead, so that the ranks write their own rows and no one gathers.
+   * appendFile() instead if one rank holds it in full, and through makeWriter() if the ranks write
+   * their own rows and no one gathers.
    */
   void writeFile(const std::string& path);
 

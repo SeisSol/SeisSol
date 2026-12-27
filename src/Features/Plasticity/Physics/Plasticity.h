@@ -26,7 +26,8 @@
 
 namespace seissol::model {
 
-// plasticity information per cell
+/// What the plastic correction of a cell needs to know of it: the parameters of the plasticity at
+/// its nodes (`PointCount` of them), for each of the fused simulations.
 template <typename Cfg>
 struct PlasticityData {
   static constexpr auto PointCount = tensor::vNodes<Cfg>::Shape[0];

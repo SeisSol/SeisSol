@@ -24,16 +24,19 @@ namespace seissol {
  * itself (see addTo()).
  */
 struct LTSPlasticity {
-  // the plastic strain of a cell and its accumulated plastic strain (eta), nodal
+  /// The plastic strain of a cell and, behind it, its accumulated plastic strain (eta), nodal.
   template <typename Cfg>
   using PStrainArray =
       Real<Cfg>[tensor::QStressNodal<Cfg>::size() + tensor::QEtaNodal<Cfg>::size()];
 
+  /// The parameters of the plasticity of a cell.
   struct Plasticity : public initializer::VariantVariable<model::PlasticityData> {};
+  /// The plastic strain of a cell (see PStrainArray); it is part of the checkpoints.
   struct PStrain : public initializer::VariantVariable<PStrainArray> {};
 
-  // (on the device) whether the plastic cells of a layer yield, and their nodal stresses
+  /// Whether each of the plastic cells of a layer yields in the step; on the device only.
   struct FlagScratch : public initializer::Scratchpad<unsigned> {};
+  /// The nodal stresses of the plastic cells of a layer in a correction; on the device only.
   struct QStressNodalScratch : public initializer::VariantScratchpad<Real> {};
 
   /// Adds the data to the storage of the cells; without plasticity, for no layer.

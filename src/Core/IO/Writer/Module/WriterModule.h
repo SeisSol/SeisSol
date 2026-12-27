@@ -68,9 +68,14 @@ inline std::size_t
   return count;
 }
 
+/// An output of a run at its synchronization points: it asks the ScheduledWriter for the plan of a
+/// write, and hands plan and data to ASYNC, once the write before is done. OutputManager makes one
+/// for every output.
 class WriterModule : public seissol::Module, private AsyncWriterModule, private BufferAllocator {
   public:
   WriterModule(std::string prefix, ScheduledWriter settings, OutputContext context);
+  /// Joins the dispatcher of ASYNC and registers for the hooks. Collective, and only before the
+  /// simulation starts.
   void startup();
   void simulationStart(std::optional<double> checkpointTime) override;
   void captureSyncPoint(double time) override;

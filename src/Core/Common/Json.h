@@ -124,10 +124,10 @@ class Value {
   [[nodiscard]] const Object& asObject() const;
 
   /**
-   * @brief Writes the value as JSON text.
+   * @brief Writes the value as JSON text to @p stream.
    *
-   * @param indent The number of spaces a nesting level is indented by, with one member or element
-   * per line; a negative number writes everything on one line, without any whitespace.
+   * With one member or element per line, and each nesting level indented by @p indent spaces; a
+   * negative number writes everything on one line, without any whitespace.
    */
   void write(std::ostream& stream, int indent = 2) const;
 

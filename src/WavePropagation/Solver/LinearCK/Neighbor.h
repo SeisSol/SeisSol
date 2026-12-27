@@ -28,6 +28,8 @@
 
 namespace seissol::kernels::solver::linearck {
 
+/// The neighbor integration of the linear Cauchy-Kovalevskaya solver. The solver with the
+/// space-time predictor (STP) takes it as well.
 template <typename Cfg>
 class Neighbor : public NeighborKernel<Cfg> {
   public:

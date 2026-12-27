@@ -204,7 +204,8 @@ std::optional<std::vector<uint8_t>> OpaqueDatatype::fromStringRaw(const std::str
   for (std::size_t i = 0; i < sizeP_ / 3; ++i) {
     base64Revert<3>(str, 4 * i, data.data(), 3 * i);
   }
-  const auto rest = (str.size() / 4) * 4;
+  // the last block, which is padded; four characters stand for three bytes
+  const auto rest = (sizeP_ / 3) * 4;
   if (sizeP_ % 3 == 1) {
     base64Revert<1>(str, rest, data.data(), (sizeP_ / 3) * 3);
   }

@@ -21,6 +21,8 @@
 
 namespace seissol::kernels::solver::nonlinearck {
 
+/// The predictor of the nonlinear solver: a cell transports by an operator that is fixed for the
+/// step, and its sources are evaluated at points in time.
 template <typename Cfg>
 class Spacetime : public SpacetimeKernel<Cfg> {
   public:
@@ -69,6 +71,8 @@ class Spacetime : public SpacetimeKernel<Cfg> {
 #endif
 };
 
+/// Evaluates and integrates in time what a cell of the nonlinear solver transports: its time
+/// derivatives hold both the state and what the flux needs besides.
 template <typename Cfg>
 class Time : public TimeKernel<Cfg> {
   public:

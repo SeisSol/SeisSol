@@ -33,6 +33,8 @@
 namespace seissol::model {
 
 // TODO: unify by solver class
+/// A fluid with attenuation: the counterpart of ViscoElasticMaterial, with one memory variable for
+/// each of the `MechanismsP` relaxation mechanisms, and only the quality factor `qp`.
 template <std::size_t MechanismsP>
 struct ViscoAcousticMaterial : public AcousticMaterial {
   static constexpr std::size_t NumberPerMechanism = 1;
@@ -100,15 +102,15 @@ struct ViscoAcousticMaterial : public AcousticMaterial {
   static const std::unordered_map<std::string, double ViscoAcousticMaterial::*> ParameterMap;
 
   ViscoAcousticMaterial() = default;
+  /// The values are rho and lambda and, for each mechanism, omega and theta, i.e. those of a
+  /// material after initialize(); the quality factor is not known then.
   explicit ViscoAcousticMaterial(const std::vector<double>& materialValues)
       : AcousticMaterial(materialValues) {
     for (std::size_t mech = 0; mech < Mechanisms; ++mech) {
       this->omega[mech] = materialValues.at(2 + 2 * mech);
       this->theta[mech][0] = materialValues.at(3 + 2 * mech);
     }
-    // This constructor is used to initialize a ViscoAcousticMaterial
-    // from the values in Fortran. Qp and Qs are not part of the
-    // material in Fortran, so we set these to NaN.
+    // The values do not contain Qp, so we set it to NaN.
     qp = std::numeric_limits<double>::signaling_NaN();
   }
 
@@ -141,7 +143,7 @@ struct ViscoAcousticMaterial : public AcousticMaterial {
    * Modulus defect of relaxation mechanism `mech`, i.e. the stiffness of the
    * spring in that Maxwell branch.
    *
-   * fitAttenuation keeps varP/varMu/alpha/beta as locals and stores only theta,
+   * fitAttenuation keeps varP/alpha as locals and stores only theta,
    * but the defects are exactly recoverable:
    *   theta[0] = -dLambda
    * These are accessors rather than stored fields on purpose -- the material has
@@ -153,7 +155,7 @@ struct ViscoAcousticMaterial : public AcousticMaterial {
   /// is the bulk modulus and the two defects coincide.
   [[nodiscard]] double getDeltaBulk(std::size_t mech) const { return getDeltaLambda(mech); }
 
-  /// lambda/mu are the *unrelaxed* moduli once fitAttenuation has run.
+  /// lambda is the *unrelaxed* modulus once fitAttenuation has run.
   [[nodiscard]] double getLambdaUnrelaxed() const { return lambda; }
 
   [[nodiscard]] double getLambdaRelaxed() const {

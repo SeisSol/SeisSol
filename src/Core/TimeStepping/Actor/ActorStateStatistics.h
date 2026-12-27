@@ -16,6 +16,8 @@
 #include <unordered_map>
 
 namespace seissol {
+/// Adds the times that a cluster spends in each of its states to the loop statistics, in the
+/// regions named after the states; the time of an action counts for the state it ends.
 class ActorStateStatistics {
   public:
   ActorStateStatistics(unsigned globalClusterId, LoopStatistics& loopStatistics);
@@ -24,6 +26,7 @@ class ActorStateStatistics {
   void exit();
 
   private:
+  /// The stay of the cluster in one state, from the construction to finish().
   struct Sample {
     explicit Sample(seissol::solver::ActorState state);
     void finish();
@@ -40,9 +43,13 @@ class ActorStateStatistics {
   LoopStatistics& loopStatistics_;
 };
 
+/// Makes and keeps the ActorStateStatistics of the clusters of a run; finish() ends the states they
+/// are in, before the loop statistics get printed.
 class ActorStateStatisticsManager {
   public:
   explicit ActorStateStatisticsManager(LoopStatistics& loopStatistics);
+  /// The statistics of a further cluster, which live as long as the manager; `globalClusterId`
+  /// becomes the sub-region of their samples (the time manager gives the id of the layer).
   ActorStateStatistics& addCluster(unsigned globalClusterId);
 
   void finish();

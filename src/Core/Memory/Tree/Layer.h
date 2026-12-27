@@ -32,13 +32,18 @@
 
 // TODO: remove the following
 
-// the bits of a layer mask, used unqualified throughout
+/// The halo types of the layers as the bits of a LayerMask, used unqualified throughout;
+/// `NumLayers` is how many there are.
 // NOLINTNEXTLINE(cppcoreguidelines-use-enum-class)
 enum LayerType { Ghost = (1U << 0U), Copy = (1U << 1U), Interior = (1U << 2U), NumLayers = 3U };
 
 namespace seissol::initializer {
 using LayerMask = std::bitset<NumLayers>;
 
+/// Where a variable, bucket or scratchpad has its memory. On host and device, `HostDeviceUnified`
+/// and `HostDevicePinned` are one memory that both address (but see DualMemoryContainer::snapshot);
+/// the others are two parts that get copied, with a pinned part on the host (`Pinned`) or a
+/// compressible one on the device (`Compress`).
 enum class AllocationMode {
   HostOnly,
   HostOnlyHBM,
@@ -52,8 +57,13 @@ enum class AllocationMode {
   DeviceOnlyCompress,
 };
 
+/// Who accesses the memory of a storage, the host or the device, and so which part of a
+/// DualMemoryContainer is meant.
 enum class AllocationPlace { Host, Device };
 
+/// The memory of a variable, bucket or scratchpad, of a storage or of one of its layers (see
+/// offsetFrom()): its address for the host and that for the device, or null where there is none.
+/// The allocator owns it (see allocate()).
 struct DualMemoryContainer {
   void* host{nullptr};
   void* device{nullptr};
@@ -196,6 +206,8 @@ struct DualMemoryContainer {
 #endif
   }
 
+  /// Enqueues the copy of the other part to that of `place`, on the stream, if they are separate;
+  /// constant data does not get copied back to the host.
   void synchronizeTo(AllocationPlace place, void* stream) const {
 #ifdef ACL_DEVICE
     if (unifiedSnapshot()) {
@@ -273,6 +285,7 @@ struct DualMemoryContainer {
 
     allocationMode = container.allocationMode;
     allocationSize = size;
+    constant = container.constant;
     if (container.host != nullptr) {
       host = reinterpret_cast<char*>(container.host) + offset;
     }
@@ -291,16 +304,22 @@ struct DualMemoryContainer {
   }
 };
 
+/// What a storage can hold: variables, with the same size for each cell of a layer; buckets, of any
+/// size per layer (see Layer::setEntrySize()); and scratchpads, memory for the work within a time
+/// step that layers may share (see ScratchpadSharing).
 enum class MemoryType { Variable, Bucket, Scratchpad };
 
+/// The base of all types that name a variable of a storage (see MemoryType).
 struct VariableDescriptor {
   static constexpr MemoryType Storage = MemoryType::Variable;
 };
 
+/// The base of all types that name a bucket of a storage (see MemoryType).
 struct BucketDescriptor {
   static constexpr MemoryType Storage = MemoryType::Bucket;
 };
 
+/// The base of all types that name a scratchpad of a storage (see MemoryType).
 struct ScratchpadDescriptor {
   static constexpr MemoryType Storage = MemoryType::Scratchpad;
 };
@@ -324,11 +343,15 @@ struct StorageTypeOf<StorageT,
 template <typename StorageT, typename Cfg>
 using StorageType = StorageTypeOf<StorageT, Cfg>::Type;
 
+/// The base of a type that names a variable (see Storage::add()): a `T` for each cell, in every
+/// configuration.
 template <typename T>
 struct Variable : public VariableDescriptor {
   using Type = T;
 };
 
+/// The base of a type that names a variable whose type depends on the configuration of the layer: a
+/// `TT<Cfg>` for each cell, or nothing where that is `void`.
 template <template <typename> typename TT>
 struct VariantVariable : public VariableDescriptor {
   using Type = void;
@@ -337,11 +360,14 @@ struct VariantVariable : public VariableDescriptor {
   using VariantType = TT<T>;
 };
 
+/// The base of a type that names a bucket of values of the type `T`, in every configuration.
 template <typename T>
 struct Bucket : public BucketDescriptor {
   using Type = T;
 };
 
+/// The base of a type that names a bucket of values of the type `TT<Cfg>`, for the configuration
+/// `Cfg` of the layer.
 template <template <typename> typename TT>
 struct VariantBucket : public BucketDescriptor {
   using Type = void;
@@ -350,11 +376,14 @@ struct VariantBucket : public BucketDescriptor {
   using VariantType = TT<T>;
 };
 
+/// The base of a type that names a scratchpad of values of the type `T`, in every configuration.
 template <typename T>
 struct Scratchpad : public ScratchpadDescriptor {
   using Type = T;
 };
 
+/// The base of a type that names a scratchpad of values of the type `TT<Cfg>`, for the
+/// configuration `Cfg` of the layer.
 template <template <typename> typename TT>
 struct VariantScratchpad : public ScratchpadDescriptor {
   using Type = void;
@@ -367,6 +396,8 @@ using FilterFunction = std::function<bool(const LayerIdentifier&)>;
 using SizeFunction = std::function<std::size_t(const LayerIdentifier&)>;
 using AlignmentFunction = std::function<std::size_t(const LayerIdentifier&)>;
 
+/// What a storage knows of a variable, bucket or scratchpad (see Storage::add()); each layer has a
+/// copy, with its own sizes. Sizes are in bytes: `bytes` for a cell, and `size` for all of it.
 struct MemoryInfo {
   size_t index{};
   size_t bytes{};
@@ -481,6 +512,8 @@ class LayerView {
   private:
   friend class Layer;
 
+  /// Where a variable begins, and how many bytes after a cell the next one follows (zero if all
+  /// cells share the address, see relocate()).
   struct Variable {
     char* base{nullptr};
     std::size_t bytes{0};
@@ -686,6 +719,8 @@ class Layer {
     updateViews();
   }
 
+  /// Sets the size of the bucket or scratchpad `StorageT` in this layer, in bytes, before the
+  /// storage allocates it.
   template <typename StorageT>
   void setEntrySize(size_t size) {
     const auto index = slots_.slot<StorageT>();

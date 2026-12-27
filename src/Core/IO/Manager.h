@@ -20,16 +20,23 @@
 
 namespace seissol::io {
 
+/// The outputs of a run that go through the IO module, each a writer::module::WriterModule, and its
+/// checkpoints. RunContext holds it.
 class OutputManager : public seissol::Module {
   public:
   explicit OutputManager(OutputContext context);
 
+  /// Starts an output, which writes at its interval until the run ends. Collective, and only before
+  /// the simulation starts.
   void addOutput(const writer::ScheduledWriter& writer);
 
   // TODO: de-couple checkpoint loading/writing (forward the CheckpointManager)
 
+  /// See instance::checkpoint::CheckpointManager::loadCheckpoint().
   double loadCheckpoint(const std::string& path);
 
+  /// Starts to write checkpoints, every `interval` s of simulated time, of what is registered at
+  /// the checkpoint manager by now. Collective, as addOutput().
   void setupCheckpoint(double interval);
 
   instance::checkpoint::CheckpointManager& getCheckpointManager();

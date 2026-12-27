@@ -517,6 +517,8 @@ private:
     return outstanding;
   }
 
+  /// What setScheduling() and setActionLimit() set for all host runtimes, and the actions that
+  /// throttle() can wait for.
   struct Settings {
     HostScheduling scheduling{HostScheduling::Static};
     std::size_t taskSize{32};

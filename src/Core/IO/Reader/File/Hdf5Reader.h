@@ -18,6 +18,9 @@
 #include <vector>
 
 namespace seissol::io::reader::file {
+/// Reads an HDF5 file with all ranks of a communicator together. Names are looked up in the group
+/// opened last, or in the file; the rows of a dataset are split among the ranks, in their order
+/// (see dataCount()).
 class Hdf5Reader {
   public:
   explicit Hdf5Reader(MPI_Comm comm);
@@ -44,6 +47,8 @@ class Hdf5Reader {
   std::string readAttributeString(const std::string& name);
   //! @brief Whether the open group or file carries the attribute @p name.
   bool hasAttribute(const std::string& name);
+  /// The first extent of an attribute that is an array; a single value has none (see
+  /// readAttributeScalar()).
   std::size_t attributeCount(const std::string& name);
   void readAttributeRaw(void* data,
                         const std::string& name,
@@ -68,6 +73,8 @@ class Hdf5Reader {
   //! @brief The extents of one value of a dataset, outermost first, if its values are arrays;
   //! empty otherwise.
   std::vector<std::size_t> dataValueShape(const std::string& name);
+  /// Reads `count` rows of a dataset into `data`, converted to `targetType`: those behind the rows
+  /// that the ranks before this one read. Collective.
   void readDataRaw(void* data,
                    const std::string& name,
                    std::size_t count,

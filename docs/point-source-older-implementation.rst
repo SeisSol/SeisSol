@@ -53,6 +53,9 @@ Where source.dat has the following format
    ...
    STF(nsubfault,ndt)
 
+The coordinates are given in m, the area in m², the onset time in s, and strike, dip and rake in radians.
+The moment tensor and the forces of a source are multiplied by its area; with an area of 1, they are those of the whole source.
+
 This format describes point sources following the equations
 
 .. math ::
