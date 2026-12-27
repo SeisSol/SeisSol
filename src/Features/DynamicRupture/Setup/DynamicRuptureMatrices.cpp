@@ -26,6 +26,7 @@
 #include "Core/Memory/LtsSetup.h"
 #include "Core/Memory/Tree/Backmap.h"
 #include "Core/Memory/Tree/Layer.h"
+#include "Core/Parallel/MPI.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
 #include "Features/DynamicRupture/FaultGeometry.h"
 #include "Features/DynamicRupture/Misc.h"
@@ -58,6 +59,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <mpi.h>
 #include <type_traits>
 #include <utility>
 #include <utils/logger.h>
@@ -512,7 +514,9 @@ class FaultSamples {
         using SideCfg = decltype(sideCfg);
         if constexpr (Contains<SideCfg>) {
           const auto& ofConfig = sides.at(configIdOf<SideCfg>());
-          if (ofConfig.empty()) {
+          // a rank without such sides asks for no point, but it opens the models as the others do:
+          // ASAGI opens a file on all ranks together where it shares the data among them
+          if (!seissol::Mpi::mpi.allreduce(!ofConfig.empty(), MPI_LOR)) {
             return;
           }
           for (std::size_t i = 0; i < ofConfig.size(); ++i) {
@@ -1104,7 +1108,10 @@ void initializeDynamicRuptureMatrices(const seissol::geometry::MeshReader& meshR
   forEachConfig([&](auto cfg) {
     using Cfg = decltype(cfg);
     const auto sides = sidesReadBy(configIdOf<Cfg>(), drStorage, faultSides);
-    if (std::ranges::all_of(sides, [](const auto& ofConfig) { return ofConfig.empty(); })) {
+    const bool readsSides =
+        std::ranges::any_of(sides, [](const auto& ofConfig) { return !ofConfig.empty(); });
+    // on all ranks if on any, since they open the models together (see FaultSamples)
+    if (!seissol::Mpi::mpi.allreduce(readsSides, MPI_LOR)) {
       return;
     }
 

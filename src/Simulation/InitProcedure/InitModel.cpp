@@ -28,6 +28,7 @@
 #include "Core/Monitoring/RunSummary.h"
 #include "Core/Monitoring/Stopwatch.h"
 #include "Core/Parallel/Helper.h"
+#include "Core/Parallel/MPI.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
 #include "Simulation/InitProcedure/Internal/Boundary.h"
 #include "Simulation/InitProcedure/Internal/ConfigBoundaryCheck.h"
@@ -56,6 +57,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <mpi.h>
 #include <optional>
 #include <set>
 #include <string>
@@ -329,7 +331,8 @@ void sampleAtPointsOfNeighbors(seissol::SeisSol& seissolInstance,
             }
           }
         }
-        if (!queried.empty()) {
+        // on all ranks if on any, as in initializeCellMaterial
+        if (seissol::Mpi::mpi.allreduce(!queried.empty(), MPI_LOR)) {
           auto& request = requests[FluxFaceNodes<NeighborCfg>];
           request.points = seissol::initializer::fluxPoints<NeighborCfg>();
           request.queried.merge(queried);
@@ -419,7 +422,9 @@ FaceSamples initializeCellMaterial(seissol::SeisSol& seissolInstance) {
       hasCells =
           hasCells || (layer.getIdentifier().config == configIdOf<Cfg>() && layer.size() > 0);
     }
-    if (hasCells) {
+    // a rank without cells of the configuration asks for no point, but it opens the models as the
+    // others do: ASAGI opens a file on all ranks together where it shares the data among them
+    if (seissol::Mpi::mpi.allreduce(hasCells, MPI_LOR)) {
       auto& cells = cellsOfConfig[configIdOf<Cfg>()];
       for (std::size_t cell = 0; cell < ctv.size; ++cell) {
         if (cellConfigs[cell] == configIdOf<Cfg>()) {

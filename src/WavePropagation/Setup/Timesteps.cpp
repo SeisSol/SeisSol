@@ -297,7 +297,9 @@ GlobalTimestep computeTimesteps(const CellToVertexArray& cellToVertex,
         cells.push_back(cell);
       }
     }
-    if (cells.empty()) {
+    // a rank without such cells asks for no point, but it opens the models as the others do: ASAGI
+    // opens a file on all ranks together where it shares the data among them
+    if (!seissol::Mpi::mpi.allreduce(!cells.empty(), MPI_LOR)) {
       continue;
     }
     const auto cellsOfConfig =
