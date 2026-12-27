@@ -13,7 +13,7 @@ env:
   # The release branch pins its containers by digest (they are the tags
   # davschneller-gpu-image of 2025-01-28, which master may update),
   # and TensorForge to a revision that generates all kernels of this release
-  tensorforge-hash: 10fd8348e5541bd8c4e9320ad5149738ffbf9137
+  tensorforge-hash: v0.1.0
   precomputed-hash: 4cc0993d4ba3b8f0aabc84af78e405af9d98f902
 
 jobs:

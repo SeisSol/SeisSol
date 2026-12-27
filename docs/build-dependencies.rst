@@ -330,11 +330,13 @@ You may install it as a Python package; by running
 
 .. code-block:: bash
 
-   pip3 install git+https://github.com/SeisSol/TensorForge.git@10fd8348e5541bd8c4e9320ad5149738ffbf9137
+   pip3 install git+https://github.com/SeisSol/TensorForge.git@v0.1.0
 
-This is the revision of TensorForge that the CI of SeisSol 2.0 builds with; it needs Python 3.10
-or newer. Please keep to it: other revisions may not generate all kernels of this release, or
-generate some that compute wrong values (e.g. for viscoelasticity).
+This is the version of TensorForge that the CI of SeisSol 2.0 builds with; it needs Python 3.10 or
+newer. Please keep to it: other versions may not generate all kernels of this release, or generate
+some that compute wrong values. In particular, the versions before 0.1.0 do so for AMD GPUs, without
+any message: e.g. for viscoelastic materials and for fused simulations. CMake refuses them there;
+``pip3 show tensorforge`` prints the version that is installed.
 
 Installing Tiny Tensor Compiler
 """""""""""""""""""""""""""""""
