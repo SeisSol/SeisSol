@@ -32,6 +32,7 @@ html {
 }
 
 html.dark-mode {
+  color-scheme: dark; /* (the scroll bars) */
   --book-background: #121212;
   --book-surface: #29313d;
   --book-border: #48566b;
