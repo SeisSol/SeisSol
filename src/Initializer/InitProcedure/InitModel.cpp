@@ -18,6 +18,7 @@
 #include "Initializer/Parameters/ModelParameters.h"
 #include "Initializer/Parameters/SeisSolParameters.h"
 #include "Initializer/TimeStepping/ClusterLayout.h"
+#include "Initializer/TimeStepping/GlobalTimestep.h"
 #include "Initializer/Typedefs.h"
 #include "Kernels/Common.h"
 #include "Memory/Descriptor/LTS.h"
@@ -209,6 +210,22 @@ void initializeCellMaterial(seissol::SeisSol& seissolInstance) {
   }
 }
 
+void warnAboutCfl(const parameters::SeisSolParameters& params) {
+  const bool rusanov = params.model.flux == parameters::NumericalFlux::Rusanov ||
+                       params.model.fluxNearFault == parameters::NumericalFlux::Rusanov;
+  const double tested = largestTestedCfl(ConvergenceOrder, rusanov);
+  const double cfl = params.timeStepping.cfl;
+  // (with room for the rounding of the numbers)
+  if (cfl > tested + 1e-6) {
+    logWarning() << utils::nospace << "CFL = " << cfl << " can be too large for order "
+                 << ConvergenceOrder << " with the " << (rusanov ? "Rusanov" : "Godunov")
+                 << " flux: in flat cells, waves may grow without bound. In our tests, up to "
+                 << tested
+                 << " was stable for cells of any shape (see \"Time step width\" on the page about "
+                    "the parameter file).";
+  }
+}
+
 // The free surface with gravity holds for a fluid; on a solid, it would act as if that were one.
 void checkGravityOnFluids(seissol::SeisSol& seissolInstance) {
   const auto& elements = seissolInstance.meshReader().getElements();
@@ -352,6 +369,7 @@ void initModel(seissol::SeisSol& seissolInstance) {
   logInfo() << "Flux near fault:"
             << parameters::fluxToString(seissolInstance.getSeisSolParameters().model.fluxNearFault)
                    .c_str();
+  warnAboutCfl(seissolInstance.getSeisSolParameters());
 
   // init cell materials (needs LTS, to place the material in; this part was translated from
   // FORTRAN)

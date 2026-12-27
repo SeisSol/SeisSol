@@ -70,6 +70,8 @@ Godunov flux (``numflux = 'godunov'``, the default)  0.5  0.45 0.4
 Rusanov flux (``numflux = 'rusanov'``)               0.45 0.4  0.35
 ==================================================== ==== ==== ====
 
+SeisSol warns at the start if ``CFL`` is larger than that.
+
 If only ``numfluxnearfault`` is ``'rusanov'``, take the values of the Rusanov flux as well. We have not tested
 other orders. By an estimate of the energy that a cell can lose in a time step, a cell of any shape is stable
 with both fluxes up to 0.44 at order 2, 0.42 at order 3, 0.27 at order 7, and 0.25 at order 8.
