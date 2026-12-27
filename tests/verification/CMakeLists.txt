@@ -391,6 +391,12 @@ set_tests_properties(verification.faultreceivers2d-surface PROPERTIES
 # to material-{equations}.yaml, and a build whose equation system has no such
 # file yet skips the case, which keeps that gap visible as well.
 #
+# The easi files of a case that runs in the set ci-cpu do without !FunctionMap and
+# !LuaMap: most CI jobs build easi without Lua and ImpalaJIT, which it needs for
+# them (scripts/ci/build-easi.sh). A cosine can be a !PolynomialMap. And an
+# !EvalModel does not go below a filter, such as !GroupFilter: easi before 1.5.2,
+# which the CI images have, then writes behind the end of its values.
+#
 # Every case that computes something gets a snapshot test holding it against
 # a stored reference, one per numerical configuration as SNAPSHOT_KEY names
 # it. Cases on several ranks or threads get none: their bit identity with the
@@ -1232,10 +1238,17 @@ function(seissol_add_patchwork)
     math(EXPR place "${place} + 1")
   endforeach()
   set(mesh patchwork-${SEISSOL_VERIFICATION_CONFIG}-${PW_MESHES}-${PW_PRESET})
+  string(JOIN "," groups ${groups})
   get_property(meshes GLOBAL PROPERTY SEISSOL_MINIMESHES)
   if (NOT mesh IN_LIST meshes)
-    string(JOIN "," groups ${groups})
     seissol_add_minimesh(NAME ${mesh} PRESET ${PW_PRESET} ARGS --patches=${groups})
+    set_property(GLOBAL PROPERTY SEISSOL_PATCHES_${mesh} "${groups}")
+  endif()
+  get_property(patches GLOBAL PROPERTY SEISSOL_PATCHES_${mesh})
+  if (NOT patches STREQUAL groups)
+    message(FATAL_ERROR
+      "The mesh ${mesh} has the groups ${patches}, but ${PW_NAME} needs ${groups}: MESHES names "
+      "the meshes of other CONFIGS already.")
   endif()
   seissol_add_minitest(
       NAME ${PW_NAME}
