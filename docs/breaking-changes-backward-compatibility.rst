@@ -44,6 +44,9 @@ Most simulations need only a few of the adjustments below. Look at these first:
 * **Results:** the seismic moment is computed in another way (`The seismic moment and the potency`_). The
   simulation itself changes with plasticity, with nucleations, with thermal pressurization, in anisotropic
   and in poroelastic media, and with the Rusanov flux; see :ref:`results_2_0`.
+* **Outputs:** the refined volume output, the plastic strain and some points of the fault output show other
+  values for the same simulation (`Refined volume outputs`_, `The amount of the plastic strain`_,
+  `The points of the fault output`_).
 
 Building and running
 ~~~~~~~~~~~~~~~~~~~~
@@ -148,6 +151,13 @@ In version 1.3, ``Format = 10``, or a file without ``Format``, switched it off e
 ``WaveFieldOutput = 1``. Without ``WaveFieldOutput``, ``Format`` decides as before (6: on, 10: off), and
 without either of them, the volume output is off, as before.
 
+The region and the groups of the volume output
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+A zero in ``OutputRegionBounds`` is a bound like any other number; only six zeros mean that there are no bounds.
+A single zero used to switch all of them off. ``OutputGroups`` works; it used to end the run with ``bad
+conversion``.
+
 Receivers that SeisSol cannot place
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 (`#1206 <https://github.com/SeisSol/SeisSol/pull/1206>`_,
@@ -169,6 +179,14 @@ The samples of the on-fault receivers are written at the end of the run, and dur
 ``OutputInterval`` seconds of simulated time, if this new parameter of the ``Pickpoint`` section is given.
 Without it, a run that does not reach its end loses them (see :ref:`fault_receivers`). They used to be written
 whenever there were ``MaxPickStore`` of them, 50 by default; this parameter has no effect any more.
+
+The time steps between the samples of the on-fault receivers
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+With ``printTimeInterval = n`` in the ``Pickpoint`` section, an on-fault receiver takes a sample every
+n-th time step of the cell in which it lies. With local time stepping or on several ranks, the steps of all
+parts of the fault used to count together, so that the samples came at irregular times, which depended on the
+number of ranks. With ``printTimeInterval = 1``, nothing changes.
 
 Thermal pressurization
 ^^^^^^^^^^^^^^^^^^^^^^
@@ -207,6 +225,9 @@ SeisSol stops at a mesh with a boundary condition that the equations of the buil
 * the free surface with gravity (face tag 2), the Dirichlet (4) and the analytical boundary condition (7)
   with the viscoelastic equations. Such faces used to absorb the waves.
 * the free surface with gravity with the poroelastic equations. The gravity used to have no effect.
+* the free surface with gravity on a cell with a shear modulus, since this condition holds for a fluid only.
+  Such a mesh used to run, with the condition of a fluid on the solid. Give these faces, for example the land
+  beside an ocean, the free surface without gravity (face tag 1).
 
 Output
 ~~~~~~
@@ -247,6 +268,26 @@ simulation, instead of ``P_0``, ``T_s`` and ``T_d``. A line ``# Receiver number 
 coordinates, so that a script that counts the lines of the header finds one more. The title has another
 wording. The columns of the data are the same.
 
+Refined volume outputs
+^^^^^^^^^^^^^^^^^^^^^^
+(`#1180 <https://github.com/SeisSol/SeisSol/pull/1180>`_)
+
+The values of a refined volume output (``refinement`` from 1 to 3) belong to the subcells they are written for. With
+``refinement = 1``, three of the four subcells of a cell used to have the value of one of the others; with 2 and 3,
+the subcells inside a cell had values from points that are the center of none of them.
+
+The points of the fault output
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+An on-fault receiver, and a cell of the elementwise fault output, shows the values at the quadrature point of
+the fault face that is nearest to it. That is the nearest one in space now. The distance used to be measured
+in the reference triangle, where it depends on the numbering of the vertices, and at some places another
+quadrature point came out nearest. The values there change with the point, by up to 1.5 percent in our
+tests.
+
+Without a friction law (``FL = 0``), the fault output shows the tractions that the closed fault holds, and no slip
+rates. It used to show no shear traction, and the slip rates that would have released it.
+
 The names of the energies
 ^^^^^^^^^^^^^^^^^^^^^^^^^
 
@@ -266,6 +307,9 @@ values are unchanged.
 
 The log follows: ``Elastic mechanical energy``, ``Acoustic mechanical energy`` and ``Gravitational
 potential energy``, with ``kinetic`` for the share that was printed as ``kinematic``.
+
+``plastic_moment`` appears once for each time at which the energies of the volume are computed. A
+second line with the same number used to stand among the energies of the fault.
 
 The columns of the tables
 ^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -334,6 +378,19 @@ Plasticity
 The parameters of the plasticity and the initial stress are read at the nodes of each cell at which the
 plasticity is computed. Version 1.3 read them once per cell; ``PlasticityPointwise = 0`` in the
 ``Equations`` section goes back to that. The plastic strain is kept at the nodes as well.
+
+The amount of the plastic strain
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+(`#1692 <https://github.com/SeisSol/SeisSol/pull/1692>`_)
+
+* The plastic strain grows by the stress that the relaxation releases, over :math:`2 \mu`. It used to grow by more: by
+  half a percent for a time step of a hundredth of the relaxation time :math:`T_v`, by 6 percent for an eighth, and
+  eightfold for 8 times :math:`T_v`. With :math:`T_v = 0`, it was not a number.
+* The accumulated plastic strain :math:`\eta`, and with it the plastic moment, counts each shear component twice, as
+  its definition does (Wollherr et al., 2018). In pure shear, both used to be smaller by the factor
+  :math:`1 / \sqrt{2}`.
+
+The stresses and the wave field stay as they were.
 
 The time of a nucleation
 ^^^^^^^^^^^^^^^^^^^^^^^^
