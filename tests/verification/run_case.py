@@ -1334,6 +1334,49 @@ def check_quantities(work, prefix, expectations):
     return problems
 
 
+def files_below(directory):
+    """All files in ``directory`` and below, by their paths relative to it."""
+    return {
+        path.relative_to(directory).as_posix()
+        for path in directory.rglob("*")
+        if path.is_file()
+    }
+
+
+def check_files(work, prefix, before):
+    """Check that the run summary lists the files the run has written next to it, all of them and no
+    others. ``before`` holds those which were there before the run (see files_below).
+    """
+    directory = work / Path(prefix).parent
+    path = work / f"{prefix}-summary.json"
+    try:
+        entries = json.loads(path.read_text(encoding="utf-8"))["files"]
+    except (OSError, ValueError, KeyError) as error:
+        return [f"cannot read the files of the run from its summary {path}: {error!r}"]
+    present = files_below(directory)
+    listed = [entry["path"] for entry in entries]
+    problems = []
+    twice = sorted({name for name in listed if listed.count(name) > 1})
+    if twice:
+        problems.append(f"the run summary lists files more than once: {twice}")
+    absent = sorted(set(listed) - present)
+    if absent:
+        problems.append(f"the run summary lists files that do not exist: {absent}")
+    unlisted = sorted(present - before - set(listed))
+    if unlisted:
+        problems.append(f"the run summary lacks files that the run wrote: {unlisted}")
+    # a run replaces what an earlier one left, continues it, or keeps it as a backup
+    for entry in entries:
+        name = entry["path"]
+        if entry.get("continued", False) and name not in before:
+            problems.append(f"the run summary has {name} continued, which is new")
+        if entry.get("backup", False) and name in before:
+            problems.append(f"the run summary has {name} as a backup made by this run")
+        if (entry["format"] == "binary") != bool(entry.get("datasets")):
+            problems.append(f"the run summary does not tell what {name} holds: {entry}")
+    return problems
+
+
 def available_cpus():
     """The number of CPUs this process may run on, or of all of them where that is unknown."""
     try:
@@ -1640,6 +1683,7 @@ def _command_run(args):
                 "the check of the run did not find the cells of the mesh"
             )
 
+    files_before = files_below(work / Path(prefix).parent)
     print("running:", " ".join(command))
     completed = subprocess.run(
         command,
@@ -1703,6 +1747,7 @@ def _command_run(args):
         )
         problems += check_summary(work, prefix, args.expect_summary)
         problems += check_quantities(work, prefix, args.expect_quantities)
+        problems += check_files(work, prefix, files_before)
 
     if not problems and args.thresholds:
         key = "{}/o{}/{}".format(

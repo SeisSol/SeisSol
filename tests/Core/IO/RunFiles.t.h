@@ -13,6 +13,7 @@
 #include "Core/IO/Instance/Mesh/Xdmf.h"
 #include "Core/IO/Reader/File/Hdf5Reader.h"
 #include "Core/IO/Writer/File/Hdf5Writer.h"
+#include "Core/IO/Writer/File/RunFiles.h"
 #include "Core/IO/Writer/Instructions/Binary.h"
 #include "Core/IO/Writer/Instructions/Data.h"
 #include "Core/IO/Writer/Instructions/Dimension.h"
@@ -67,6 +68,12 @@ inline std::vector<std::string> backupsOf(const std::string& directory, const st
     }
   }
   return found;
+}
+
+inline std::string textOf(const std::string& path) {
+  std::ostringstream buffer;
+  buffer << std::ifstream(path, std::ios::binary).rdbuf();
+  return buffer.str();
 }
 
 inline std::vector<double> readBack(const std::string& path, const std::string& name) {
@@ -213,20 +220,128 @@ TEST_CASE("IO/RunFiles: a resumed Xdmf output describes its own files" *
   run(3, 5, resumed);
 
   // the mesh is described again, and the two steps of the resumed run lie at its start
-  const auto xml = [&] {
-    const std::ifstream stream(dir.prefix() + "-volume.xdmf");
-    std::ostringstream buffer;
-    buffer << stream.rdbuf();
-    return buffer.str();
-  }();
+  const auto xml = textOf(dir.prefix() + "-volume.xdmf");
   CHECK(xml.find("TopologyType=\"Tetrahedron\"") != std::string::npos);
   CHECK(xml.find("GeometryType=\"XYZ\"") != std::string::npos);
   CHECK(xml.find("step-3") != std::string::npos);
   CHECK(xml.find("step-4") != std::string::npos);
   CHECK(xml.find("step-2") == std::string::npos);
 
-  // every file of the output was kept from the run before
-  CHECK(backupsOf(dir.path, "out-volume").size() >= 2);
+  // every file of the output was kept from the run before, with its extension
+  CHECK(backupsOf(dir.path, "out-volume").size() == 4);
+  CHECK(backupsOf(dir.path, "out-volume.bak_").size() == 1);
+  for (const auto* const dataset : {"connect", "geometry", "v1"}) {
+    CAPTURE(dataset);
+    const auto backups = backupsOf(dir.path, "out-volume-data-" + std::string(dataset) + ".bak_");
+    REQUIRE(backups.size() == 1);
+    CHECK(backups[0].ends_with(".bin"));
+  }
+}
+
+TEST_CASE("IO/RunFiles: the backup of an Xdmf file refers to the data of its own run" *
+          doctest::test_suite("io")) {
+  constexpr std::size_t Cells = 2;
+
+  for (const bool binary : {true, false}) {
+    CAPTURE(binary);
+    const unit_test::io::TempDir dir;
+
+    const auto run = [&](std::size_t from,
+                         std::size_t to,
+                         const std::vector<std::string>& fields,
+                         writer::file::RunFiles& files) {
+      instance::mesh::XdmfWriter xdmf(
+          "volume", Cells, instance::geometry::Shape::Tetrahedron, 0, binary, 0);
+      xdmf.addPointProjector([](double* target, std::size_t index) {
+        std::copy_n(&unit_test::io::TestVertices[index][0][0], 4 * 3, target);
+      });
+      for (const auto& field : fields) {
+        xdmf.addCellData<double>(
+            field, {}, false, [](double* target, std::size_t index) { target[0] = index; });
+      }
+      const auto plan = xdmf.makeWriter();
+      for (std::size_t counter = from; counter < to; ++counter) {
+        auto write = plan(dir.prefix(), counter, static_cast<double>(counter));
+        unit_test::io::runPlan(write, MPI_COMM_SELF, &files);
+      }
+    };
+    writer::file::RunFiles before;
+    run(0, 3, {"v1", "v2"}, before);
+    const auto written = textOf(dir.prefix() + "-volume.xdmf");
+    // the resumed run writes one field only
+    writer::file::RunFiles resumed;
+    resumed.resumed = true;
+    run(3, 5, {"v1"}, resumed);
+
+    const auto backups = backupsOf(dir.path, "out-volume.bak_");
+    REQUIRE(backups.size() == 1);
+    const auto stamp = std::filesystem::path(backups[0]).stem().extension().string();
+    REQUIRE(stamp.starts_with(".bak_"));
+
+    // its text as it was, but for the names of the files that are backups now
+    auto expected = written;
+    const auto rename = [&expected](const std::string& from, const std::string& to) {
+      std::size_t count = 0;
+      for (auto at = expected.find(from); at != std::string::npos;
+           at = expected.find(from, at + to.size())) {
+        expected.replace(at, from.size(), to);
+        ++count;
+      }
+      return count;
+    };
+    if (binary) {
+      // two parts of the mesh and a field, in three steps; the other field has not been moved
+      std::size_t count = 0;
+      for (const auto* const dataset : {"connect", "geometry", "v1"}) {
+        const auto name = ">out-volume-data-" + std::string(dataset);
+        count += rename(name + ".bin<", name + stamp + ".bin<");
+      }
+      CHECK(count == 9);
+      CHECK(std::filesystem::exists(dir.prefix() + "-volume-data-v2.bin"));
+    } else {
+      CHECK(rename(">out-volume-data.h5:/", ">out-volume-data" + stamp + ".h5:/") == 12);
+    }
+    CHECK(textOf(backups[0]) == expected);
+    CHECK(expected != written);
+
+    // and the new file refers to the new data
+    CHECK(textOf(dir.prefix() + "-volume.xdmf").find(".bak_") == std::string::npos);
+    // nothing else is left behind
+    for (const auto& entry : std::filesystem::directory_iterator(dir.path)) {
+      CHECK(entry.path().extension() != ".new");
+    }
+  }
+}
+
+TEST_CASE("IO/RunFiles: the backup of an Xdmf file is kept if its names cannot be changed" *
+          doctest::test_suite("io")) {
+  const unit_test::io::TempDir dir;
+  const std::string time = "2026-01-31_12-00-00";
+  const auto stamp = ".bak_" + time;
+  const auto put = [&](const std::string& name, const std::string& text) {
+    std::ofstream(dir.path + "/" + name, std::ios::binary) << text;
+    writer::file::backUpFile(dir.path + "/" + name, time);
+  };
+  put("data.bin", "data");
+  REQUIRE(std::filesystem::exists(dir.path + "/data" + stamp + ".bin"));
+
+  // a directory (that is not empty) lies where the changed file is to be written
+  const auto inTheWay = dir.path + "/volume" + stamp + ".xdmf.new";
+  std::filesystem::create_directories(inTheWay + "/content");
+  const std::string text = "<DataItem>data.bin</DataItem>";
+  put("volume.xdmf", text);
+  CHECK(textOf(dir.path + "/volume" + stamp + ".xdmf") == text);
+  std::filesystem::remove_all(inTheWay);
+
+  // without it, the same text is changed
+  put("other.xdmf", text);
+  CHECK(textOf(dir.path + "/other" + stamp + ".xdmf") ==
+        "<DataItem>data" + stamp + ".bin</DataItem>");
+
+  // an empty file stays one
+  put("empty.xdmf", "");
+  CHECK(std::filesystem::exists(dir.path + "/empty" + stamp + ".xdmf"));
+  CHECK(textOf(dir.path + "/empty" + stamp + ".xdmf").empty());
 }
 
 TEST_CASE("IO/RunFiles: a binary write that does not append starts the file over" *

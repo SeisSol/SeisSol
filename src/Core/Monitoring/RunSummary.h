@@ -24,6 +24,10 @@ namespace seissol {
 class SystemInfo;
 } // namespace seissol
 
+namespace seissol::io {
+class WrittenFiles;
+} // namespace seissol::io
+
 namespace seissol::monitoring {
 
 //! @brief What one simulation epoch, from one synchronization point to the next, took.
@@ -97,6 +101,11 @@ class RunSummary {
    */
   void setCounters(const Counters& counters) { counters_ = &counters; }
 
+  /**
+   * @brief The files of the run, which the summary lists; it adds its own to them.
+   */
+  void setFiles(io::WrittenFiles& files) { files_ = &files; }
+
   //! @brief The member @p key of the top level of the summary.
   json::Value& operator[](std::string_view key) { return root_[key]; }
 
@@ -161,6 +170,9 @@ class RunSummary {
 
   private:
   void writeSummary();
+  //! @brief Adds the file @p path of the output @p output to the files of the run, if they are
+  //! known.
+  void addFile(const std::string& path, const char* output);
   //! @brief Keeps the per-rank failure report of a rank that does not write the summary current.
   void updateRankFailureReport();
 
@@ -180,6 +192,7 @@ class RunSummary {
   std::size_t epochCount_{0};
   std::optional<io::instance::point::Csv> epochs_;
   const Counters* counters_{nullptr};
+  io::WrittenFiles* files_{nullptr};
   //! the counters that the epoch table has columns for
   std::size_t epochCounters_{0};
   std::chrono::steady_clock::time_point lastFlush_;

@@ -19,6 +19,7 @@
 #include "Core/IO/Instance/Point/TableWriter.h"
 #include "Core/IO/Writer/Instructions/FileAppend.h"
 #include "Core/IO/Writer/Writer.h"
+#include "Core/IO/WrittenFiles.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Backmap.h"
 #include "Core/Memory/Tree/Layer.h"
@@ -53,6 +54,7 @@
 #include <memory>
 #include <mpi.h>
 #include <ostream>
+#include <set>
 #include <sstream>
 #include <string>
 #include <tuple>
@@ -228,10 +230,33 @@ void PickpointOutput::init(const std::string& backupTimeStamp) {
   }
 }
 
+void PickpointOutput::listFiles(const std::function<std::string(std::size_t)>& fileNameOf) {
+  std::set<std::size_t> own;
+  for (const auto& [_, outputData] : outputData_) {
+    for (const auto& receiver : outputData->receivers) {
+      own.insert(receiver.globalReceiverIndex.value());
+    }
+  }
+  const auto ofRanks = Mpi::mpi.collectContainer(std::vector<std::size_t>(own.begin(), own.end()));
+  std::set<std::size_t> all;
+  for (const auto& ofRank : ofRanks) {
+    all.insert(ofRank.begin(), ofRank.end());
+  }
+  for (const auto index : all) {
+    run_.writtenFiles().add(fileNameOf(index) + ".dat", name_, io::EarlierFile::BackedUp);
+  }
+  // no rank moves an earlier file out of the way before rank 0 has looked for it
+  Mpi::mpi.barrier();
+}
+
 void PickpointOutput::initFiles(const std::string& backupTimeStamp) {
   const auto numSimulations = setup_.simulationCount;
   // the files of the output named "faultreceivers" keep the names they have always had
   const std::string stem = name_ == "faultreceivers" ? std::string("faultreceiver") : name_;
+  const auto fileNameOf = [&](std::size_t index) {
+    return buildIndexedMPIFileName(run_.outputPrefix(), static_cast<int>(index + 1), stem);
+  };
+  listFiles(fileNameOf);
 
   for (auto& [id, outputData] : outputData_) {
     // A file holds one receiver. With fused simulations, a sample takes a row per simulation, in
@@ -264,8 +289,7 @@ void PickpointOutput::initFiles(const std::string& backupTimeStamp) {
         return receivers[a].simIndex < receivers[b].simIndex;
       });
 
-      auto fileName =
-          buildIndexedMPIFileName(run_.outputPrefix(), static_cast<int>(index + 1), stem);
+      auto fileName = fileNameOf(index);
       seissol::generateBackupFileIfNecessary(fileName, "dat", {backupTimeStamp});
       fileName += ".dat";
       files.push_back(File{.fileName = fileName, .indices = simulations});

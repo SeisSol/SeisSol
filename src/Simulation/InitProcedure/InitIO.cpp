@@ -1066,7 +1066,8 @@ void setupOutput(seissol::SeisSol& seissolInstance) {
                       contributions);
   }
 
-  seissolInstance.flopCounter().init(seissolInstance.outputPrefix(), seissolInstance.runId());
+  seissolInstance.flopCounter().init(
+      seissolInstance.outputPrefix(), seissolInstance.runId(), seissolInstance.writtenFiles());
 
   seissolInstance.epochSynchronization().init(seissolInstance.modules(),
                                               seissolParams.output.epochInterval);
@@ -1127,8 +1128,10 @@ void seissol::initializer::initprocedure::initIO(seissol::SeisSol& seissolInstan
   logInfo() << "Begin init output.";
 
   // recorded while reading the mesh and laying out the clusters, before the writers were set up
-  seissolInstance.miniSeisSolWriter().write(
-      seissolInstance.outputPrefix(), seissolInstance.runId(), seissolInstance.systemInfo());
+  seissolInstance.miniSeisSolWriter().write(seissolInstance.outputPrefix(),
+                                            seissolInstance.runId(),
+                                            seissolInstance.systemInfo(),
+                                            seissolInstance.writtenFiles());
   seissolInstance.timeManager().writeClustering();
 
   enableFreeSurfaceOutput(seissolInstance);

@@ -18,6 +18,7 @@
 #include "Core/Geometry/MeshDefinition.h"
 #include "Core/Geometry/MeshTools.h"
 #include "Core/IO/Writer/File/RunFiles.h"
+#include "Core/IO/WrittenFiles.h"
 #include "Core/Memory/CellLocalInformation.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Layer.h"
@@ -372,6 +373,10 @@ void EnergyOutput::processSyncPoint(double time) {
 void EnergyOutput::simulationStart(std::optional<double> checkpointTime) {
   if (isFileOutputEnabled_) {
     // a run resuming from a checkpoint keeps the energies up to it, as the other outputs do
+    seissolInstance_.writtenFiles().add(outputFileName_,
+                                        "energy",
+                                        checkpointTime.has_value() ? io::EarlierFile::BackedUp
+                                                                   : io::EarlierFile::Replaced);
     if (checkpointTime.has_value()) {
       io::writer::file::backUpFile(outputFileName_, seissolInstance_.backupTimeStamp());
     }
