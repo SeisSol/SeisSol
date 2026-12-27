@@ -141,14 +141,16 @@ void RateAndStateInitializer::addAdditionalParameters(
   parameterToStorageMap.insert({sl0Name, reinterpret_cast<real*>(rsSl0)});
   parameterToStorageMap.insert({"rs_a", reinterpret_cast<real*>(rsA)});
 
-  const auto insertIfPresent = [&](const auto& name, auto* var) {
+  // by the names under which initializeFault() finds them: it takes those from the parameter file
+  // that the fault files do not provide
+  const auto insertIfPresent = [&](const std::string& name, auto* var) {
     if (faultProvides(name)) {
       parameterToStorageMap.insert({name, reinterpret_cast<real*>(var)});
     }
   };
-  insertIfPresent("rs_f0", layer.var<LTSRateAndState::RsF0>());
-  insertIfPresent("rs_muw", layer.var<LTSRateAndState::RsMuW>());
-  insertIfPresent("rs_b", layer.var<LTSRateAndState::RsB>());
+  insertIfPresent(faultNameAlternatives({"rs_f0", "RS_f0"}), layer.var<LTSRateAndState::RsF0>());
+  insertIfPresent(faultNameAlternatives({"rs_muw", "RS_muw"}), layer.var<LTSRateAndState::RsMuW>());
+  insertIfPresent(faultNameAlternatives({"rs_b", "RS_b"}), layer.var<LTSRateAndState::RsB>());
 }
 
 RateAndStateInitializer::StateAndFriction
