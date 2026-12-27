@@ -15,6 +15,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstring>
 #include <functional>
@@ -79,6 +80,33 @@ TEST_CASE("The host actor runs the work of a queue in order, once its events hav
   CHECK(ran == std::vector<int>{0, 1, 2});
   CHECK(queue.empty());
   CHECK(actor.pending() == 0);
+}
+
+TEST_CASE("The host actor asks for an event the more rarely, the longer it waits" *
+          doctest::test_suite("parallel")) {
+  Device device;
+  std::size_t questions = 0;
+  HostActor actor(
+      [&](const Event& event) {
+        ++questions;
+        return device.completed.contains(event.get());
+      },
+      true);
+  HostActor::Queue queue(actor);
+  bool ran = false;
+  queue.post(device.event(0), [&] { ran = true; });
+  const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(20);
+  while (std::chrono::steady_clock::now() < end) {
+    REQUIRE_FALSE(actor.progress());
+  }
+  // (55 of them, if each comes in time)
+  CHECK(questions > 0);
+  CHECK(questions < 100);
+  device.complete(0);
+  while (!actor.progress()) {
+  }
+  CHECK(ran);
+  CHECK(queue.empty());
 }
 
 TEST_CASE("The queues of the host actor do not wait for each other" *
