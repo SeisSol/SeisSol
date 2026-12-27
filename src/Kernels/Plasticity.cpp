@@ -43,8 +43,6 @@ using namespace device;
 
 namespace seissol::kernels {
 std::size_t Plasticity::computePlasticity(double oneMinusIntegratingFactor,
-                                          double timeStepWidth,
-                                          double tV,
                                           const GlobalData* global,
                                           const seissol::model::PlasticityData* plasticityData,
                                           real degreesOfFreedom[tensor::Q::size()],
@@ -132,8 +130,6 @@ std::size_t Plasticity::computePlasticity(double oneMinusIntegratingFactor,
   }
 
   if (adjust != 0) {
-    const real factor = plasticityData->mufactor / (tV * oneMinusIntegratingFactor);
-
     // calculate plastic strain
     constexpr std::size_t NumNodes = init::QStressNodal::Stop[multisim::BasisFunctionDimension] -
                                      init::QStressNodal::Start[multisim::BasisFunctionDimension];
@@ -162,7 +158,9 @@ std::size_t Plasticity::computePlasticity(double oneMinusIntegratingFactor,
       for (std::size_t s = 0; s < multisim::NumSimulations; ++s) {
         const auto qp = s + multisim::NumSimulations * i;
 
-        real dudtPstrainSqAcc = 0;
+        // 0.5 dstrain_{ij} dstrain_{ij}, in which a shear component stands for the two entries ij
+        // and ji of the tensor
+        real pstrainSqAcc = 0;
 
         for (std::size_t x = 0; x < 6; ++x) {
           const auto q = qp + multisim::NumSimulations * NumNodes * x;
@@ -176,36 +174,36 @@ std::size_t Plasticity::computePlasticity(double oneMinusIntegratingFactor,
            * P_{ij}(sigma) = { tau_c/tau s_{ij} + m delta_{ij}         if     tau >= taulim
            *                 { sigma_{ij} + sigma0_{ij}                else
            *
-           * Thus,
+           * The relaxation changes the stress at a fixed total strain, so that it turns the stress
+           * it releases into plastic strain,
            *
-           * d/dt strain_{ij} = { (1 - tau_c/tau) / (2mu tV) s_{ij}   if     tau >= taulim
-           *                    { 0                                    else
+           * d/dt sigma_{ij} = -2mu d/dt strain_{ij},
            *
-           * Consider tau >= taulim first. We have (1 - tau_c/tau) = -yield / r. Therefore,
+           * and over the step, in which the stress follows the exact solution of the relaxation,
+           * the plastic strain grows by
            *
-           * d/dt strain_{ij} = -1 / (2mu tV r) yield s_{ij}
-           *                  = -1 / (2mu tV r) (sigmaNew_{ij} - sigma_{ij})
-           *                  = (sigma_{ij} - sigmaNew_{ij}) / (2mu tV r)
-           *                  = -yield s_{ij} / (2mu tV r)
+           * dstrain_{ij} = (sigma_{ij} - sigmaNew_{ij}) / (2mu) = -yield s_{ij} / (2mu)
            *
-           * If tau < taulim, then sigma_{ij} - sigmaNew_{ij} = 0.
+           * whatever the time step is relative to tV, and for tV = 0 as well. If tau < taulim,
+           * then sigma_{ij} - sigmaNew_{ij} = 0.
            */
           const auto qStressNodalUpdate = qStressNodal[q] * yieldFactor[qp];
-          const auto dudtPstrain = -factor * qStressNodalUpdate;
+          const auto pstrainUpdate = -plasticityData->mufactor * qStressNodalUpdate;
 
-          // Integrate with explicit Euler
-          pstrain[q] += timeStepWidth * dudtPstrain;
+          pstrain[q] += pstrainUpdate;
 
           // now contains the update for qStressNodal (cf. below)
           qStressNodal[q] = qStressNodalUpdate;
 
-          dudtPstrainSqAcc += dudtPstrain * dudtPstrain;
+          pstrainSqAcc += (x < 3 ? static_cast<real>(0.5) : static_cast<real>(1.0)) *
+                          pstrainUpdate * pstrainUpdate;
         }
 
         // eta := int_0^t sqrt(0.5 dstrain_{ij}/dt dstrain_{ij}/dt) dt
-        // Approximate with eta += timeStepWidth * sqrt(0.5 dstrain_{ij}/dt dstrain_{ij}/dt)
-
-        qEtaNodal[qp] += timeStepWidth * std::sqrt(0.5 * dudtPstrainSqAcc);
+        // The relaxation scales the deviatoric stress of a node without turning it, so that the
+        // plastic strain of the step keeps one direction, and eta grows by
+        // sqrt(0.5 dstrain_{ij} dstrain_{ij}) exactly.
+        qEtaNodal[qp] += std::sqrt(pstrainSqAcc);
       }
     }
 
@@ -225,6 +223,7 @@ void Plasticity::computePlasticityBatched(
     SEISSOL_GPU_PARAM double tV,
     SEISSOL_GPU_PARAM const GlobalData* global,
     SEISSOL_GPU_PARAM recording::ConditionalPointersToRealsTable& table,
+    SEISSOL_GPU_PARAM recording::ConditionalIndicesTable& indicesTable,
     SEISSOL_GPU_PARAM seissol::model::PlasticityData* plasticityData,
     SEISSOL_GPU_PARAM std::size_t* yieldCounter,
     SEISSOL_GPU_PARAM unsigned* isAdjustableVector,
@@ -264,15 +263,17 @@ void Plasticity::computePlasticityBatched(
     m2nKrnl.execute();
 
     real** pstrains = entry.get(inner_keys::Wp::Id::Pstrains)->getDeviceDataPtr();
+    // the batch holds only the plastic cells; plasticityData is indexed by the layer cell
+    const unsigned* cellIndices =
+        indicesTable[key].get(inner_keys::Indices::Id::Cells)->getDeviceDataPtr();
 
     device::aux::plasticity::plasticityNonlinear(nodalStressTensors,
                                                  pstrains,
                                                  isAdjustableVector,
                                                  yieldCounter,
                                                  plasticityData,
+                                                 cellIndices,
                                                  oneMinusIntegratingFactor,
-                                                 tV,
-                                                 timeStepWidth,
                                                  numElements,
                                                  defaultStream);
 

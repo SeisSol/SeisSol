@@ -51,8 +51,8 @@ class BaseDRInitializer {
       const std::shared_ptr<seissol::initializer::parameters::DRParameters>& drParameters,
       seissol::SeisSol& seissolInstance)
       : seissolInstance_(seissolInstance), drParameters_(drParameters),
-        faultParameterNames_(
-            seissol::initializer::FaultParameterDB::faultProvides(drParameters->faultFileName)) {};
+        faultParameterNames_(seissol::initializer::FaultParameterDB::faultProvides(
+            drParameters->faultFileNames[0].value_or(""))) {};
 
   virtual ~BaseDRInitializer() = default;
 

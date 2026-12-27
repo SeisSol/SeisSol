@@ -136,14 +136,30 @@ stresses on the main fault are:
    s_xx = s_zz = s_xz = s_yz = 0.0 Pa
 
 
+.. _state-resampling:
+
 Projecting the state variable increment
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 A sudden decrease of slip rate to very small values, as for example occurring at a rupture front about to be arrested, may cause numerical issues and pollute the solution - in the worst case even leading to re-activation of rupture.
 Such numerical issues are easy to diagnose in the fault output visualization: a checkerboard pattern with unphysical values for the slip rate and slip in the affected region will be visible.
-This is a sign of mesh resolution (h-refinement) being locally not sufficient.
+Such a pattern alone does not mean that the mesh is too coarse.
+It also arises where the cells on the two sides of the fault are not mirror images of each other: the normal stress on the fault then has an error that changes from face to face.
+A finer mesh of the same kind does not remove this error, and can even make the largest values grow; a mesh whose first layer of cells is symmetric about the fault removes it.
 SeisSol mitigates such artifacts by projecting the state variable (e.g. cumulative slip for linear slip weakening) increment on the 2D fault interface basis function after evaluation of the friction law.
 This implementation lowers the required h-refinement across the fault in comparison to earlier implementations (cf. Pelties et al. , JGR 2012; GMD 2014)
+
+Of the friction laws, linear slip-weakening (:code:`FL=16`) and strong velocity weakening (:code:`FL=103`) project the increment; the others add it at each point of the fault as it is.
+:code:`StateResampling` in the :code:`DynamicRupture` namelist decides on the projection for these two:
+
+* :code:`StateResampling = 'full'` (the default) projects the increment.
+* :code:`StateResampling = 'none'` adds it as it is.
+
+The projection smooths the increment over a whole face.
+Where only some points of a face slip, as in a face that the edge of a barrier cuts, the points at rest get a share of the slip of the others, between a fifth (order 3) and a seventh (order 6) of it, and weaken without having slipped.
+With the Rusanov flux next to the fault (:code:`numfluxnearfault = 'rusanov'`), a rupture that stops at such an edge may then go on creeping there, much more than with :code:`'none'`.
+In a mesh whose faces follow the edge, no face is cut like that.
+On the other hand, :code:`'none'` leaves the numerical issues above unmitigated: the slip gets less accurate where the stress or the strength jumps from one face to the next.
 
 
 Visualisation: SlipRateOutputType (default =1)
@@ -193,7 +209,7 @@ Friction law :code:`16` implements linear slip-weakening with a forced rupture t
 If you are only interested in linear slip weakening friction without forced rupture time, do not supply the parameter :code:`forced_rupture_time` in the fault `yaml` file.
 
 Friction law :code:`6` uses Prakash-Clifton regularization for bimaterial faults.
-For friction law :code:`16`, we resample the slip rate in every step to suppress spurious oscillations.
+For friction law :code:`16`, we resample the slip rate in every step to suppress spurious oscillations (unless :code:`StateResampling = 'none'`, see :ref:`state-resampling`).
 In the case of Prakash-Clifton regularization, we do not resample the slip rate.
 If the slip rate :math:`V` drops below the threshold velocity :math:`v_0`, we reset the friction parameter :math:`\mu = \mu_s`.
 Also, we reset the state variable :math:`S = 0`.
@@ -278,6 +294,9 @@ Here, :math:`b(x)` and :math:`f_0(x)` can either be varied or given in the param
 Once they are given in the fault yaml file, they are assumed to be varied and their parameter file values are ignored.
 For the parameter file and the fault yaml file, the names are the same.
 
+SeisSol chooses the initial state variable such that the fault slips at :math:`V_{ini}` under its initial traction.
+The normal stress that this takes is the one the friction law acts on: with thermal pressurization, the effective normal stress :math:`\sigma_n - P_f`, with the initial pore pressure :math:`P_f =` :code:`tp_iniPressure`.
+
 .. math::
   \begin{aligned}
     f(V, \psi) &= a \sinh^{-1}\left[\frac{V}{2V_0} \exp\left( \frac{f_0 + b \ln(V_0 \psi / L)}{a}\right) \right] \\
@@ -343,7 +362,7 @@ As deformation occurs within the fault gauge, frictional heating increases the t
 The pore fluids then pressurize, which weakens the fault.
 The evolution of the pore fluid pressure and temperature is governed by the diffusion of heat and fluid.
 TP can be activated using ``thermalPress`` in the ``DynamicRupture`` namelist.
-TP can be enabled with all rate-and-state friction laws (FL=3,4 and 103).
+TP can be enabled with all rate-and-state friction laws (FL=3, 4, 7 and 103); with any other friction law, SeisSol stops with an error.
 The TP parameters for which no spatial dependence has been implemented are defined directly in the ``DynamicRupture`` namelist:
 
 .. code-block:: Fortran
@@ -365,8 +384,35 @@ Two additional thermal pressurization parameters are space-dependent and therefo
     tp_hydraulicDiffusivity: 1e-4   # Hydraulic diffusivity [m^2/s]
     tp_halfWidthShearZone: 0.01     # Half width of shearing zone [m]
 
+SeisSol computes the pore pressure with the inverse of the difference between the hydraulic and the thermal diffusivity.
+The closer the two, the less accurate is the pressure, above all in single precision and in long runs.
+SeisSol stops with an error if they are closer than 12 % in single precision, or agree in about ten digits in double precision, at a point of the fault.
+
 TP generates 2 additional on-fault outputs: Pore pressure and temperature (see fault output).
 
+.. _faults-in-porous-media:
+
+Faults in porous media
+~~~~~~~~~~~~~~~~~~~~~~
+
+In a poroelastic medium, the pore fluid on the fault carries a part of the normal stress.
+The friction acts on the effective normal stress :math:`\sigma_n + p`, where :math:`\sigma_n` is the total normal stress, negative in compression, and :math:`p` the pore pressure of the medium on the fault, positive where the fluid is compressed.
+The waves change both of them.
+
+The initial stress and every nucleation have to give their pore pressure next to their stress or traction, as ``p`` and as ``nuc_p``, ``nuc2_p`` and so on.
+The stress or traction is the total one:
+
+.. code-block:: YAML
+
+  !ConstantMap
+  map:
+    T_n: -140.0e6   # total normal stress; the friction acts on -120 MPa [Pa]
+    T_s: 70.0e6
+    T_d: 0.0
+    p: 20.0e6       # pore pressure of the medium [Pa]
+
+Thermal pressurization adds the pore pressure of its shear zone, so that the friction acts on :math:`\sigma_n + p - P_f`.
+An initial pore pressure is therefore to be given once, as ``p`` or as ``tp_iniPressure``, and note that their signs differ.
 
 Nucleation
 ~~~~~~~~~~~~~~~~~~~~~~

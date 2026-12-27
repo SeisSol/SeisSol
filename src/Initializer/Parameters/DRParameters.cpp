@@ -7,13 +7,13 @@
 
 #include "DRParameters.h"
 
+#include "DynamicRupture/Misc.h"
 #include "Initializer/Parameters/ParameterReader.h"
 #include "Kernels/Precision.h"
 #include "Solver/MultipleSimulations.h"
 
 #include <Eigen/Core>
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -60,6 +60,7 @@ DRParameters readDRParameters(ParameterReader* baseReader) {
   if (frictionLawType == FrictionLawType::LinearSlipWeakeningLegacy) {
     logWarning() << "Using FL=2 for the linear slip weakening friction law is deprecated; consider "
                     "switching it to FL=16";
+    frictionLawType = FrictionLawType::LinearSlipWeakening;
   }
   auto slipRateOutputType = reader->readWithDefaultEnum<SlipRateOutputType>(
       "sliprateoutputtype",
@@ -73,7 +74,7 @@ DRParameters readDRParameters(ParameterReader* baseReader) {
                     "switching to SlipRateOutputType=0";
     slipRateOutputType = SlipRateOutputType::VelocityDifference;
   }
-  const auto isThermalPressureOn = reader->readWithDefault("thermalpress", false);
+  const auto thermalPressureRequested = reader->readWithDefault("thermalpress", false);
   const auto healingThreshold =
       static_cast<real>(reader->readWithDefault("lsw_healingthreshold", -1.0));
   const auto nucleationCount = reader->readWithDefault("nucleationcount", 1U);
@@ -92,11 +93,24 @@ DRParameters readDRParameters(ParameterReader* baseReader) {
   const auto tpProxyExponent =
       static_cast<real>(reader->readWithDefault("tpproxyexponent", 1. / 3.));
 
+  const auto stateResampling = reader->readWithDefaultStringEnum<StateResampling>(
+      "stateresampling",
+      "full",
+      {{"full", StateResampling::Full}, {"none", StateResampling::None}});
+  if (stateResampling == StateResampling::None &&
+      (frictionLawType == FrictionLawType::LinearSlipWeakening ||
+       frictionLawType == FrictionLawType::RateAndStateFastVelocityWeakening)) {
+    logInfo() << "The increments of the state variable on the fault are not resampled.";
+  }
+
   const bool isRateAndState =
       (frictionLawType == FrictionLawType::RateAndStateAgingLaw) or
       (frictionLawType == FrictionLawType::RateAndStateSlipLaw) or
       (frictionLawType == FrictionLawType::RateAndStateSevereVelocityWeakening) or
       (frictionLawType == FrictionLawType::RateAndStateFastVelocityWeakening);
+
+  // only the rate-and-state laws take the pore pressure; for the others, see the check further down
+  const bool isThermalPressureOn = thermalPressureRequested && isRateAndState;
 
   const auto rsF0 = reader->readIfRequired<real>("rs_f0", isRateAndState);
   const auto rsB = reader->readIfRequired<real>("rs_b", isRateAndState);
@@ -135,9 +149,9 @@ DRParameters readDRParameters(ParameterReader* baseReader) {
   }
 
   for (std::size_t i = 0; i < faultFileNames.size(); ++i) {
-    const auto fieldname = "modelfilename" + std::to_string(i);
-    if (reader->hasField(fieldname)) {
-      faultFileNames[i] = reader->readPath(fieldname);
+    const auto ownFileName = reader->readPath("modelfilename" + std::to_string(i));
+    if (!ownFileName.value_or("").empty()) {
+      faultFileNames[i] = ownFileName.value();
       isDynamicRuptureEnabled = true;
     }
   }
@@ -145,6 +159,20 @@ DRParameters readDRParameters(ParameterReader* baseReader) {
   // allow switching off the DR like that (but take `enabled=1` as default for compatibility)
   const auto explicitEnabled = reader->read<bool>("enabled");
   isDynamicRuptureEnabled &= explicitEnabled.value_or(true);
+  if (isDynamicRuptureEnabled && !faultFileNames[0].has_value()) {
+    logError() << "The first simulation has no fault file, which the others without one of their "
+                  "own would take: give ModelFileName or ModelFileName0.";
+  }
+
+  // a run without the thermal pressurization that was asked for would pass for one with it
+  if (isDynamicRuptureEnabled && thermalPressureRequested && !isRateAndState) {
+    logError() << utils::nospace
+               << "Thermal pressurization (thermalPress = 1) needs a rate-and-state friction law "
+                  "(FL = 3, 4, 7 or 103) and has no effect with "
+               << seissol::dr::misc::frictionLawName(frictionLawType)
+               << " (FL = " << static_cast<int>(frictionLawType)
+               << "). Set thermalPress = 0, or choose another friction law.";
+  }
 
   auto* outputReader = baseReader->readSubNode("output");
   const bool isFrictionEnergyRequired = outputReader->readWithDefault("energyoutput", false);
@@ -153,10 +181,12 @@ DRParameters readDRParameters(ParameterReader* baseReader) {
 
   auto* abortCriteriaReader = baseReader->readSubNode("abortcriteria");
   const auto terminatorSlipRateThreshold = static_cast<real>(abortCriteriaReader->readWithDefault(
-      "terminatorslipratethreshold", std::numeric_limits<real>::infinity()));
+      "terminatorslipratethreshold", std::numeric_limits<real>::max()));
   const auto terminatorMaxTimePostRupture = abortCriteriaReader->readWithDefault(
-      "terminatormaxtimepostrupture", std::numeric_limits<double>::infinity());
-  const bool isCheckAbortCriteraEnabled = std::isfinite(terminatorMaxTimePostRupture);
+      "terminatormaxtimepostrupture", std::numeric_limits<double>::max());
+  // the terminator is off by default, i.e. with the largest double, which is finite
+  const bool isCheckAbortCriteraEnabled =
+      terminatorMaxTimePostRupture < std::numeric_limits<double>::max();
 
   const double etaDamp = [&]() {
     const auto dampRead1 = reader->read<double>("etadamp");
@@ -193,6 +223,7 @@ DRParameters readDRParameters(ParameterReader* baseReader) {
                       healingThreshold,
                       t0,
                       s0,
+                      stateResampling,
                       tpProxyExponent,
                       rsF0,
                       rsB,
@@ -207,7 +238,6 @@ DRParameters readDRParameters(ParameterReader* baseReader) {
                       initialPressure,
                       vStar,
                       prakashLength,
-                      faultFileName.value_or(""),
                       faultFileNames,
                       referencePoint,
                       terminatorSlipRateThreshold,

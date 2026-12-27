@@ -135,7 +135,7 @@ class WaveFieldWriterExecutor {
 
       // Initialize the I/O handler and write the mesh
       waveFieldWriter_ = new xdmfwriter::XdmfWriter<xdmfwriter::TETRAHEDRON, double, real>(
-          type, outputPrefix, param.timestep);
+          type, (std::string(outputPrefix) + "-volume").c_str(), param.timestep);
 
       waveFieldWriter_->setComm(comm_);
       waveFieldWriter_->setBackupTimeStamp(param.backupTimeStamp);

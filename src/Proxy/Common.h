@@ -25,6 +25,9 @@ struct ProxyConfig {
   std::vector<Kernel> kernels;
   bool verbose{true};
   Executor executor;
+
+  /// How long the kernels run before the timing starts, in seconds.
+  double warmup{0};
 };
 
 struct ProxyOutput {

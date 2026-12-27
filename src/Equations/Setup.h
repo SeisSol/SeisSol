@@ -20,9 +20,6 @@
 #ifdef USE_VISCOELASTIC
 #include "Equations/viscoelastic/Model/ViscoelasticSetup.h"
 #endif
-#ifdef USE_VISCOELASTIC2
-#include "Equations/viscoelastic2/Model/ViscoelasticSetup.h"
-#endif
 
 // IWYU pragma: end_exports
 

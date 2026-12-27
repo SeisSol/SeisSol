@@ -184,6 +184,11 @@ void OutputManager::setLtsData(LTS::Storage& userWpStorage,
 
 void OutputManager::initElementwiseOutput() {
   logInfo() << "Setting up the fault output.";
+  if constexpr (multisim::MultisimEnabled) {
+    logWarning() << "The elementwise fault output holds only the first of the"
+                 << multisim::NumSimulations
+                 << "fused simulations. The fault receivers hold all of them.";
+  }
   ewOutputBuilder_->build(ewOutputData_);
   const auto& seissolParameters = seissolInstance_.getSeisSolParameters();
 
@@ -239,11 +244,8 @@ void OutputManager::initElementwiseOutput() {
       logError() << "VTK order 0 is currently not supported for the elementwise fault output.";
     }
 
-    io::instance::mesh::VtkHdfWriter writer("fault-elementwise",
-                                            receiverPoints.size() /
-                                                seissol::init::vtk2d::Shape[order][1],
-                                            2,
-                                            order);
+    io::instance::mesh::VtkHdfWriter writer(
+        "fault", receiverPoints.size() / seissol::init::vtk2d::Shape[order][1], 2, order);
 
     writer.addPointProjector([=](double* target, std::size_t index) {
       for (std::size_t i = 0; i < seissol::init::vtk2d::Shape[order][1]; ++i) {
@@ -254,14 +256,17 @@ void OutputManager::initElementwiseOutput() {
       }
     });
 
+    // the points of a cell follow each other, and belong to the same face
+    const std::size_t pointsPerCell = seissol::init::vtk2d::Shape[order][1];
+
     writer.addCellData<int>("fault-tag", {}, [=, &receiverPoints](int* target, std::size_t index) {
-      *target = receiverPoints[index].faultTag;
+      *target = receiverPoints[index * pointsPerCell].faultTag;
     });
 
     writer.addCellData<std::size_t>(
         "global-id", {}, [=, &receiverPoints](std::size_t* target, std::size_t index) {
-          *target =
-              receiverPoints[index].elementGlobalIndex * 4 + receiverPoints[index].localFaceSideId;
+          const auto& point = receiverPoints[index * pointsPerCell];
+          *target = point.elementGlobalIndex * 4 + point.localFaceSideId;
         });
 
     misc::forEach(ewOutputData_->vars, [&](const auto& var, int i) {
@@ -288,7 +293,7 @@ void OutputManager::initElementwiseOutput() {
 
     io::writer::ScheduledWriter schedWriter;
     schedWriter.interval = printTime;
-    schedWriter.name = "fault-elementwise";
+    schedWriter.name = "fault";
     schedWriter.planWrite = writer.makeWriter();
 
     seissolInstance_.getOutputManager().addOutput(schedWriter);
@@ -435,9 +440,9 @@ void OutputManager::initPickpointOutput() {
 
               seissol::dynamicRupture::kernel::rotateInitStress alignAlongDipAndStrikeKernel;
               alignAlongDipAndStrikeKernel.stressRotationMatrix =
-                  outputData->stressGlbToDipStrikeAligned[i].data();
+                  outputData->stressGlbToDipStrikeAligned[gIdx].data();
               alignAlongDipAndStrikeKernel.reducedFaceAlignedMatrix =
-                  outputData->stressFaceAlignedToGlb[i].data();
+                  outputData->stressFaceAlignedToGlb[gIdx].data();
 
               alignAlongDipAndStrikeKernel.initialStress = unrotatedInitialStress.data();
               alignAlongDipAndStrikeKernel.rotatedStress = rotatedInitialStress.data();
@@ -497,14 +502,15 @@ void OutputManager::initFaceToLtsMap() {
   impl_->setFaceToLtsMap(&faceToLtsMap_);
 }
 
-bool OutputManager::isAtPickpoint(double time, double dt) {
+bool OutputManager::isAtPickpoint(std::size_t layerId, double time, double dt) {
   const auto& seissolParameters = seissolInstance_.getSeisSolParameters();
-  const bool isFirstStep = iterationStep_ == 0;
+  const auto iterationStep = iterationSteps_[layerId];
+  const bool isFirstStep = iterationStep == 0;
   const double abortTime = seissolParameters.timeStepping.endTime;
   const bool isCloseToTimeOut = (abortTime - time) < (dt * TimeMargin);
 
   const int printTimeInterval = seissolParameters.output.pickpointParameters.printTimeInterval;
-  const bool isOutputIteration = iterationStep_ % printTimeInterval == 0;
+  const bool isOutputIteration = iterationStep % printTimeInterval == 0;
 
   return (isFirstStep || isOutputIteration || isCloseToTimeOut);
 }
@@ -517,13 +523,21 @@ void OutputManager::writePickpointOutput(std::size_t layerId,
                                          parallel::runtime::StreamRuntime& runtime) {
   const auto& seissolParameters = seissolInstance_.getSeisSolParameters();
   if (this->ppOutputBuilder_) {
-    if (this->isAtPickpoint(time, dt)) {
+    if (this->isAtPickpoint(layerId, time, dt)) {
       const auto findResult = ppOutputData_.find(layerId);
       if (findResult != ppOutputData_.end()) {
         const auto& outputData = findResult->second;
 
         if (outputData->currentCacheLevel >= outputData->maxCacheLevel) {
           // our calculation was off (maybe due to many intermediate sync points), so resize
+
+          // On CUDA and SYCL, calcFaultOutput leaves the samples to a host function on a stream,
+          // which runs once the friction law is done, and stores into whatever memory the cache
+          // has at that time. Growing the cache moves it, and a sample stored into the old memory
+          // while it is being moved is lost. Hence, all samples taken so far have to be in first.
+          auto& sampleRuntime =
+              outputData->extraRuntime.has_value() ? outputData->extraRuntime.value() : runtime;
+          sampleRuntime.wait();
 
           outputData->maxCacheLevel = outputData->currentCacheLevel + 1;
           const auto newCacheLevel = outputData->maxCacheLevel;
@@ -541,17 +555,27 @@ void OutputManager::writePickpointOutput(std::size_t layerId,
                                meshInDt);
       }
     }
-    ++iterationStep_;
+    ++iterationSteps_[layerId];
   }
 }
 
 void OutputManager::writePickpointOutput(double time, double dt) {
   for (const auto& [id, _] : ppOutputData_) {
-    writePickpointOutput(id, time, dt, 0, 1, runtime_);
+    // At the start of the expansion the cells hold before the first step. The step size only scales
+    // the time basis there, and has to be positive for that: the one of poroelastic materials
+    // divides by it.
+    writePickpointOutput(id, time, dt, 1, 0, runtime_);
   }
 }
 
 void OutputManager::flushPickpointDataToFile() {
+  // the samples of the on-fault receivers are taken on streams of their own, and have to be
+  // complete before the host reads them
+  for (auto& [layerId, outputData] : ppOutputData_) {
+    if (outputData->extraRuntime.has_value()) {
+      outputData->extraRuntime->wait();
+    }
+  }
   for (auto& [layerId, outputData] : ppOutputData_) {
     for (const auto& ppfile : ppFiles_.at(layerId)) {
       std::stringstream data;

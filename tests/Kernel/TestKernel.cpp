@@ -7,6 +7,7 @@
 
 #include <doctest.h>
 
+#include "Plasticity.t.h"
 #include "PointSourceCluster.t.h"
 
 #ifdef USE_POROELASTIC

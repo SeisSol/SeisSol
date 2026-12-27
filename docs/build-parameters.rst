@@ -31,10 +31,10 @@ You may explicitly compile and install multiple of these configurations at the s
 - ``EQUATIONS``: the equation system to compile for
 
     * ``elastic``: isotropic elastic
-    * ``viscoelastic``: obsolete, use ``viscoelastic2`` instead
-    * ``viscoelastic2``: isotropic viscoelastic. Requires a positive number of relaxation mechanisms (``NUMBER_OF_MECHANISMS``).
+    * ``viscoelastic`` (or its former name ``viscoelastic2``): isotropic viscoelastic. Requires a positive number of relaxation mechanisms (``NUMBER_OF_MECHANISMS``). It does not support free surfaces with gravity, Dirichlet or analytical boundaries; SeisSol stops during the initialization if the mesh has any.
     * ``anisotropic``: anisotropic elastic; essentially uses the same kernels as the ``elastic`` mode, but with more general matrices
-    * ``poroelastic``: isotropic poroelastic
+    * ``poroelastic``: isotropic poroelastic. It does not support free surfaces with gravity; SeisSol stops during the initialization if the mesh has any.
+    * ``acoustic``: acoustic, for media without any shear modulus; the material is given by ``rho`` and ``lambda``. It does not support dynamic rupture; SeisSol stops during the initialization if the mesh has any. For water next to solid rock, use ``elastic``, and set ``mu`` to zero in the water.
 - ``NUMBER_OF_MECHANISMS``: the number of mechanisms for viscoelastic simulations. For all other equations, this parameter is required to be 0.
 - ``ORDER``: the expected convergence order. It corresponds to the polynomial degree plus 1. The order is used for both space and time integration. For example, if you specify order 4, you will be using polynomials of degree 3 in space and time. Note that a higher order can impact the performance greatly.
 - ``PRECISION``:
@@ -43,9 +43,8 @@ You may explicitly compile and install multiple of these configurations at the s
     * ``double``: use double precision. Recommended, if your simulation fails with Inf/NaN errors in single precision builds. See also https://github.com/SeisSol/SeisSol/issues/200 .
 
 - ``NUMBER_OF_FUSED_SIMULATIONS``: the number of simulations run simultaneously.
-- ``NEW_BINARY_NAMING``: use an updated binary naming scheme which uses lower-case letters and a shorter notation
-
-Besides these, the host or, if enabled, the device architecture and backend are also encoded in the name of the executable.
+- ``NEW_BINARY_NAMING``: (default on) name the executables after what they compute, ``seissol-<equations>[-m<mechanisms>]-o<order>-<f32|f64>[-s<fused simulations>]``, e.g. ``seissol-elastic-o6-f64`` or ``seissol-viscoelastic-m3-o6-f64``. The mechanisms are left out when there are none, the fused simulations when there is only one. The proxy is called ``proxyseissol-...`` likewise. If off, the former names hold, e.g. ``SeisSol_Release_dhsw_6_elastic``, in which the build type and the host architecture (or, if enabled, the device architecture and backend) are encoded as well.
+- ``CUSTOM_BINARY_SUFFIX``: a text to append to the names of the executables and libraries, e.g. ``gpu`` for ``seissol-elastic-o6-f64-gpu``. That keeps builds apart which differ in nothing else that is part of the name.
 
 Generic parameters
 ------------------
@@ -53,7 +52,7 @@ Generic parameters
 - ``LOG_LEVEL_MASTER``: determines the minimum relevance level of log messages that are printed. Possible values are ``error``, ``warning``, ``info``, and ``debug``.
 - ``ASAGI``: enable or disable ASAGI as input for fault and material information. Note that easi will need to be built with ASAGI support if you select this option.
 - ``COVERAGE``: determine the code coverage (currently only relevant for the CI).
-- ``DR_QUAD_RULE``: the quadrature rule used for the Dynamic Rupture. Currently permits either ``dunavant`` or ``stroud``, referring to the respective quadrature scheme names.
+- ``DR_QUAD_RULE``: the quadrature rule used for the Dynamic Rupture. Currently permits either ``dunavant`` or ``stroud``, referring to the respective quadrature scheme names. ``stroud`` is the conical product rule with (order + 1)² points, exact up to degree 2 · order + 1.
 - ``PLASTICITY_METHOD``: changes the plasticity matrices to be used. Options are
 
     * ``nb``: nodal basis
@@ -77,7 +76,10 @@ CPU-specific parameters
 - ``HOST_ARCH``: the parameter to tune the architecture for. See build-archs for an overview. Applies both compiler options and GEMM generation. If you get an illegal instruction error, check this variable first. Since there are many options, we have an own page for them. In short, use ``hsw`` when using a Linux/Windows PC or an older Mac. Use ``apple-m1`` or ``apple-m2`` on the latest Mac computers.
 - ``MEMKIND``: enables HBM support.
 - ``NUMA_AWARE_PINNING``: pin the free CPUs (those used for the communication and IO threads) according to the given NUMA domains.
-- ``MEMORY_LAYOUT``: the sparsity patterns to apply. If not given, it will be chosen by the CPU architecture.
+- ``MEMORY_LAYOUT``: the sparsity patterns to apply. If set to ``auto``, code generation chooses
+  a layout from the target-specific config folder (``codegen/config/cpu`` or
+  ``codegen/config/gpu``). Passing a filename such as ``dense.xml`` or ``ms32.xml`` resolves it
+  from that same target-specific folder automatically.
 - ``GEMM_TOOLS_LIST``: the list for CPU GEMM generators that are used. Note that SeisSol benefits from code generation specifically for small matrices. Currently supports combinations of the following:
 
     * ``auto``: automatically selects the installed and usable GEMM generators out of ``LIBXSMM_JIT``, ``LIBXSMM`` and ``PSpaMM`` (in this order).
@@ -95,7 +97,7 @@ GPU-specific parameters
     * ``none``: compile for the CPU
     * ``cuda``: Nvidia CUDA
     * ``hip``: AMD HIP, using ROCm (or CUDA)
-    * ``acpp``: SYCL, more specifically AdaptiveCpp, formerly known as Open SYCL and hipSYCL. Provides support for Intel, AMD, and Nvidia GPUs. Repository: https://github.com/AdaptiveCpp/AdaptiveCpp
+    * ``acpp``: SYCL, more specifically AdaptiveCpp, formerly known as Open SYCL and hipSYCL. Needs TensorForge as the code generator, and does not work for AMD GPUs (use ``hip`` for them). Repository: https://github.com/AdaptiveCpp/AdaptiveCpp
     * ``oneapi``: SYCL, more specifically Intel Data Parallel C++ (DPC++). Provides support for Intel, AMD, and Nvidia GPUs. The open source variant is located under https://github.com/intel/llvm
 - ``DEVICE_ARCH``: the parameter to tune and compile the kernels for. See build-archs for an overview.
 - ``DEVICE_CODEGEN``: the GPU code generator to use. Unlike the CPU code generator list, you may only choose a single code generator here.

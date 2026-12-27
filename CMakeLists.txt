@@ -55,7 +55,8 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 #                     LOG_LEVEL, LOG_LEVEL_MASTER,
 #                     GEMM_TOOLS_LIST, EXTRA_CXX_FLAGS,
 #                     DR_QUAD_RULE
-#       derived input: REAL_SIZE_IN_BYTES, ALIGNMENT, VECTORSIZE ARCH_STRING, WITH_GPU, DEVICE_VENDOR
+#       derived input: REAL_SIZE_IN_BYTES, ALIGNMENT, VECTORSIZE, CODEGEN_VECTORSIZE, ARCH_STRING,
+#                      WITH_GPU, DEVICE_VENDOR
 #
 include(cmake/process_users_input.cmake)
 
@@ -297,6 +298,9 @@ endif()
 
 find_package(yaml-cpp REQUIRED)
 
+include(cmake/check_easi.cmake)
+check_easi()
+
 if ("${yaml-cpp_VERSION}" VERSION_GREATER_EQUAL "0.8")
   target_link_libraries(seissol-common-properties INTERFACE yaml-cpp::yaml-cpp)
 elseif ("${yaml-cpp_VERSION}" VERSION_GREATER_EQUAL "0.7")
@@ -365,21 +369,16 @@ if (NOT NEW_BINARY_NAMING)
   if(${NUMBER_OF_FUSED_SIMULATIONS} GREATER 1)
     set(EXE_NAME_PREFIX "${EXE_NAME_PREFIX}_f${NUMBER_OF_FUSED_SIMULATIONS}")
   endif()
+  if(NOT "${CUSTOM_BINARY_SUFFIX}" STREQUAL "")
+    set(EXE_NAME_PREFIX "${EXE_NAME_PREFIX}_${CUSTOM_BINARY_SUFFIX}")
+  endif()
 else()
-  if (WITH_GPU)
-    set(NAME_SUFFIX "gpu")
-  else()
-    set(NAME_SUFFIX "cpu")
-  endif()
-  if (EQUATIONS STREQUAL "viscoelastic2")
-    set(NAME_SUFFIX "${NAME_SUFFIX}-viscoelastic")
-  else()
-    set(NAME_SUFFIX "${NAME_SUFFIX}-${EQUATIONS}")
-  endif()
+  # <equations>[-m<mechanisms>]-o<order>-<f32|f64>[-s<fused simulations>][-<custom suffix>]
+  set(NAME_SUFFIX "${EQUATIONS}")
   if (NUMBER_OF_MECHANISMS GREATER 0)
-    set(NAME_SUFFIX "${NAME_SUFFIX}-${NUMBER_OF_MECHANISMS}")
+    set(NAME_SUFFIX "${NAME_SUFFIX}-m${NUMBER_OF_MECHANISMS}")
   endif()
-  set(NAME_SUFFIX "${NAME_SUFFIX}-p${ORDER}")
+  set(NAME_SUFFIX "${NAME_SUFFIX}-o${ORDER}")
   if (PRECISION STREQUAL "single")
     set(NAME_SUFFIX "${NAME_SUFFIX}-f32")
   else()
@@ -387,6 +386,9 @@ else()
   endif()
   if(${NUMBER_OF_FUSED_SIMULATIONS} GREATER 1)
     set(NAME_SUFFIX "${NAME_SUFFIX}-s${NUMBER_OF_FUSED_SIMULATIONS}")
+  endif()
+  if(NOT "${CUSTOM_BINARY_SUFFIX}" STREQUAL "")
+    set(NAME_SUFFIX "${NAME_SUFFIX}-${CUSTOM_BINARY_SUFFIX}")
   endif()
 endif()
 
@@ -517,14 +519,21 @@ if(TESTING AND COVERAGE AND CMAKE_COMPILER_IS_GNUCXX)
 endif()
 
 if (WITH_GPU)
-  string(TOUPPER "${DEVICE_BACKEND}" BACKEND_UPPER_CASE)
-
-  if ("${BACKEND_UPPER_CASE}" STREQUAL "HIP")
+  # the variable that leaves each process the GPU of its local rank (SeisSol takes the first GPU it
+  # sees): one of the runtime underneath, which the vendor decides, not the backend (e.g. there is
+  # no ONEAPI_VISIBLE_DEVICES)
+  if (DEVICE_VENDOR STREQUAL "intel")
+    # Level Zero; with ZE_FLAT_DEVICE_HIERARCHY=FLAT, each stack of a GPU is a device of its own
+    set(RUN_GPU_TIME_SELECTOR "ZE_AFFINITY_MASK")
+  elseif (DEVICE_VENDOR STREQUAL "amd")
     # ROCR needed for proper chiplet selection in TPX/CPX mode
-    set(BACKEND_UPPER_CASE "ROCR")
+    set(RUN_GPU_TIME_SELECTOR "ROCR_VISIBLE_DEVICES")
+  elseif (DEVICE_VENDOR STREQUAL "nvidia")
+    set(RUN_GPU_TIME_SELECTOR "CUDA_VISIBLE_DEVICES")
+  else()
+    string(TOUPPER "${DEVICE_BACKEND}" BACKEND_UPPER_CASE)
+    set(RUN_GPU_TIME_SELECTOR "${BACKEND_UPPER_CASE}_VISIBLE_DEVICES")
   endif()
-
-  set(RUN_GPU_TIME_SELECTOR "${BACKEND_UPPER_CASE}_VISIBLE_DEVICES")
   configure_file(${PROJECT_SOURCE_DIR}/cmake/gpu-launch-template.in
                  ${PROJECT_BINARY_DIR}/seissol-launch
                  @ONLY)

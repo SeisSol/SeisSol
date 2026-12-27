@@ -14,6 +14,8 @@ MaterialFileName = '33_layered_constant.yaml'
 UseCellHomogenizedMaterial = 1
 !off-fault plasticity parameters (disabled iff Plasticity=0)
 Plasticity=0
+!1: read the plasticity parameters and the initial stress at the nodes of each cell, 0: once per cell
+PlasticityPointwise = 1
 !comma-separated list of groups for which plasticity is disabled, even if we enable it globally
 plasticitydisabledgroups=''
 Tv=0.05
@@ -79,6 +81,8 @@ OutputPointType = 5         ! Type (0: no output, 3: ascii file, 4: paraview fil
 SlipRateOutputType=0        ! 0: (smoother) slip rate output evaluated from the difference between the velocity on both side of the fault
                             ! 1: slip rate output evaluated from the fault tractions and the failure criterion (less smooth but usually more accurate where the rupture front is well developped)
 TpProxyExponent = 0.3333333333333333 ! exponent alpha in the TP proxy slip weakening law (default is 1/3)
+StateResampling = 'full'    ! 'full': project the increments of the state variable onto the polynomials of a face (FL=16 and FL=103 only)
+                            ! 'none': add them point by point
 /
 
 !see: https://seissol.readthedocs.io/en/latest/fault-output.html
@@ -96,7 +100,7 @@ vtkorder = -1 ! positive values enable the high-order VTKHDF format for the elem
 printtimeinterval = 1       ! Timestep output frequency. Each ((timestep % printtimeinterval) == 0) is outputted.
 OutputMask = 1 1 1 1 1 1 1 1 1 1 1 1  ! turn on and off fault outputs
 PPFileName = 'tpv33_faultreceivers.dat'
-outputinterval = 1.0 ! Write-out interval for the on-fault receivers.
+outputinterval = 1.0 ! Write-out interval for the on-fault receivers (default: only at the end of the simulation).
 /
 
 &SourceType
@@ -115,7 +119,7 @@ facemapfile = '' ! filename name of the face tag file
 /
 
 &Discretization
-CFL = 0.5                            ! CFL number (<=1.0)
+CFL = 0.5                            ! CFL number. 0.5 is too large in some cases, see "Time step width" in the documentation of the parameter file
 FixTimeStep = 5                      ! Manually chosen maximum time step
 ClusteredLTS = 2                     ! 1 for Global time stepping, 2,3,5,... Local time stepping (advised value 2)
 !ClusteredLTS defines the multi-rate for the time steps of the clusters 2 for Local time stepping

@@ -9,7 +9,9 @@
 #define SEISSOL_SRC_DYNAMICRUPTURE_FRICTIONLAWS_CPUIMPL_FASTVELOCITYWEAKENINGLAW_H_
 
 #include "DynamicRupture/Misc.h"
+#include "Initializer/Parameters/DRParameters.h"
 #include "RateAndState.h"
+#include "Solver/MultipleSimulations.h"
 
 #include <cmath>
 
@@ -67,13 +69,16 @@ class FastVelocityWeakeningLaw
         localA * rs::logsinh(this->drParameters_->rsSr0 / localSlipRate * 2,
                              steadyStateFrictionCoefficient / localA);
 
-    // exact integration of dSV/dt DGL, assuming constant V over integration step
-
+    // Exact integration over the step with the slip rate held fixed. Written as psi0 + (psi_ss -
+    // psi0) * (1 - exp(p)), it keeps psi_ss as its exact fixed point in any precision. The form
+    // psi_ss * (1 - exp(p)) + psi0 * exp(p) rounds exp and expm1 independently, and their mismatch
+    // moves the fixed point by L / (V dt) times as much, a few thousand here.
     const auto preexp1 = -localSlipRate * (timeIncrement / localSl0);
-    const real exp1v = std::exp(preexp1);
     const real exp1m = -std::expm1(preexp1);
-    const real localStateVariable = steadyStateStateVariable * exp1m + exp1v * stateVarReference;
-    assert((std::isfinite(localStateVariable) || pointIndex >= misc::NumBoundaryGaussPoints) &&
+    const real localStateVariable =
+        stateVarReference + (steadyStateStateVariable - stateVarReference) * exp1m;
+    assert((std::isfinite(localStateVariable) ||
+            pointIndex >= misc::NumBoundaryGaussPoints * multisim::NumSimulations) &&
            "Inf/NaN detected");
     return localStateVariable;
   }
@@ -140,10 +145,19 @@ class FastVelocityWeakeningLaw
   }
 
   /**
-   * Resample the state variable.
+   * Resample the state variable, or copy it with stateresampling = 'none'.
    */
   void resampleStateVar(const std::array<real, misc::NumPaddedPoints>& stateVariableBuffer,
                         std::size_t ltsFace) const {
+    if (this->drParameters_->stateResampling ==
+        seissol::initializer::parameters::StateResampling::None) {
+#pragma omp simd
+      for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints; ++pointIndex) {
+        this->stateVariable_[ltsFace][pointIndex] = stateVariableBuffer[pointIndex];
+      }
+      return;
+    }
+
     alignas(Alignment) std::array<real, misc::NumPaddedPoints> deltaStateVar = {0};
     alignas(Alignment) std::array<real, misc::NumPaddedPoints> resampledDeltaStateVar = {0};
 #pragma omp simd

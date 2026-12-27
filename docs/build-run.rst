@@ -25,7 +25,7 @@ you can run the SeisSol proxy. To test for full functionality, run
 
 .. code-block:: bash
 
-    SeisSol_proxy_YOUR_CONFIGURATION 1000 10 all
+    proxyseissol-YOUR_CONFIGURATION 1000 10 all
 
 Note that you will need a matching GPU for a SeisSol GPU build.
 
@@ -33,7 +33,7 @@ For benchmarking the performance (make sure you don't do that on a login node), 
 
 .. code-block:: bash
 
-    SeisSol_proxy_YOUR_CONFIGURATION 1000000 50 all
+    proxyseissol-YOUR_CONFIGURATION 1000000 50 all
 
 Sometimes, it is useful to only run a specific kernel, e.g. ``ader``.
 
@@ -42,7 +42,7 @@ Running SeisSol on a PC
 
 On your local machine, without having multiple nodes, you may venture into the directory of your choice and run SeisSol.
 Note that it may be beneficial in some cases for the performance to set ``OMP_NUM_THREADS`` to the number of cores (not the number of hardware threads) you have.
-You should normally not require MPI to run SeisSol with only one process. If you have to, however, make sure to run as ``mpirun -n 1 -bind-to none ./SeisSol`` to still make use of all available cores.
+You should normally not require MPI to run SeisSol with only one process. If you have to, however, make sure to run as ``mpirun -n 1 -bind-to none ./seissol-YOUR_CONFIGURATION`` to still make use of all available cores.
 However, if you have two or more GPUs in your PC, you will be required to use N MPI ranks for utilizing all available N GPUs.
 
 Performance considerations (CPU Core Pinning)
@@ -137,6 +137,6 @@ Finally, to run SeisSol, you simply invoke your compiled binary (not the proxy) 
 
 .. code-block:: bash
 
-    ./SeisSol_YOUR_CONFIGURATION parameters.par
+    ./seissol-YOUR_CONFIGURATION parameters.par
 
 If your parameter file is in your launch directory and called ``parameters.par``, you may also leave that parameter away.

@@ -39,6 +39,18 @@ void getTransposedCoefficientMatrix(const Tmaterial& material, unsigned dim, Tma
   MaterialSetup<Tmaterial>::getTransposedCoefficientMatrix(material, dim, matM);
 }
 
+/// Lets the memory variables of a cell of the material `material`, if it has any, follow the
+/// correction `qCorr` of its flux (QcorrLocal or QcorrNeighbor, in the coordinates of the face), as
+/// they follow the flux of the Riemann state: a flux that changes the stresses alone could add
+/// energy.
+template <typename Tmaterial, typename Tmatrix>
+void addAnelasticCorrections([[maybe_unused]] const Tmaterial& material,
+                             [[maybe_unused]] Tmatrix& qCorr) {
+  if constexpr (Tmaterial::Mechanisms > 0) {
+    MaterialSetup<Tmaterial>::addAnelasticCorrection(material, qCorr);
+  }
+}
+
 template <typename Tmaterial, typename T>
 void getTransposedSourceCoefficientTensor(const Tmaterial& material, T& mE) {
   MaterialSetup<Tmaterial>::getTransposedSourceCoefficientTensor(material, mE);

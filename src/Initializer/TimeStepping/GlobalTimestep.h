@@ -9,6 +9,7 @@
 #define SEISSOL_SRC_INITIALIZER_TIMESTEPPING_GLOBALTIMESTEP_H_
 #include "Initializer/ParameterDB.h"
 
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -22,6 +23,14 @@ struct GlobalTimestep {
 namespace parameters {
 struct SeisSolParameters;
 } // namespace parameters
+
+/// The largest CFL number that was stable in all of our tests, also in very flat cells (the table
+/// in docs/parameter-file.rst). It falls with the order; where we have not tested an order, it is
+/// that of the closest one.
+constexpr double largestTestedCfl(int order, bool rusanov) {
+  const double godunovCfl = order <= 4 ? 0.5 : (order == 5 ? 0.45 : 0.4);
+  return rusanov ? godunovCfl - 0.05 : godunovCfl;
+}
 
 GlobalTimestep
     computeTimesteps(const seissol::initializer::CellToVertexArray& cellToVertex,

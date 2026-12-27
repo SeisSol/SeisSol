@@ -9,7 +9,10 @@
 #define SEISSOL_SRC_DYNAMICRUPTURE_FRICTIONLAWS_CPUIMPL_LINEARSLIPWEAKENING_H_
 
 #include "BaseFrictionLaw.h"
+#include "Initializer/Parameters/DRParameters.h"
 
+#include <algorithm>
+#include <limits>
 #include <utils/logger.h>
 
 namespace seissol::dr::friction_law::cpu {
@@ -78,8 +81,13 @@ class LinearSlipWeakeningLaw : public BaseFrictionLaw<LinearSlipWeakeningLaw<Spe
           std::max(static_cast<real>(0.0),
                    (absoluteTraction - strength[pointIndex]) * this->impAndEta_[ltsFace].invEtaS);
 
-      const auto divisor = strength[pointIndex] + this->impAndEta_[ltsFace].etaS *
-                                                      this->slipRateMagnitude_[ltsFace][pointIndex];
+      // The magnitude of the total traction where the fault slips, and the strength where it does
+      // not. Both are zero on a fault without strength that carries no traction, which does not
+      // slip either.
+      const auto divisor =
+          std::max(strength[pointIndex] + this->impAndEta_[ltsFace].etaS *
+                                              this->slipRateMagnitude_[ltsFace][pointIndex],
+                   std::numeric_limits<real>::min());
       this->slipRate1_[ltsFace][pointIndex] =
           this->slipRateMagnitude_[ltsFace][pointIndex] * totalTraction1 / divisor;
       this->slipRate2_[ltsFace][pointIndex] =
@@ -220,17 +228,20 @@ class LinearSlipWeakeningLaw : public BaseFrictionLaw<LinearSlipWeakeningLaw<Spe
 
 class NoSpecialization {
   public:
-  explicit NoSpecialization(seissol::initializer::parameters::DRParameters* parameters) {};
+  explicit NoSpecialization(seissol::initializer::parameters::DRParameters* parameters)
+      : resampleState_(parameters->stateResampling ==
+                       seissol::initializer::parameters::StateResampling::Full) {};
 
   void copyStorageToLocal(DynamicRupture::Layer& layerData) {};
   /**
    * Resample slip-rate, such that the state increment (slip) lies in the same polynomial space as
    * the degrees of freedom resampleMatrix first projects LocSR on the two-dimensional basis on
    * the reference triangle with degree less or equal than ConvergenceOrder-1, and then evaluates
-   * the polynomial at the quadrature points
+   * the polynomial at the quadrature points. With stateresampling = 'none', the slip-rate stays as
+   * it is.
    */
-  static void resampleSlipRate(real (&resampledSlipRate)[dr::misc::NumPaddedPoints],
-                               const real (&slipRate)[dr::misc::NumPaddedPoints]);
+  void resampleSlipRate(real (&resampledSlipRate)[dr::misc::NumPaddedPoints],
+                        const real (&slipRate)[dr::misc::NumPaddedPoints]) const;
 #pragma omp declare simd
   static real stateVariableHook(real localAccumulatedSlip,
                                 real localDc,
@@ -247,6 +258,9 @@ class NoSpecialization {
                            std::uint32_t /*pointIndex*/) {
     return strength;
   };
+
+  private:
+  bool resampleState_{true};
 };
 
 /**

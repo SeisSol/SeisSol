@@ -10,10 +10,15 @@
 
 #include "DynamicRupture/Output/ReceiverBasedOutput.h"
 
+#include <limits>
+
 namespace seissol::dr::output {
+/// The output of faults without a friction law: they hold, whatever their tractions are.
 class NoFault : public ReceiverOutput {
   protected:
-  real computeLocalStrength(LocalInfo& /*local*/) override { return 0.0; }
+  real computeLocalStrength(LocalInfo& /*local*/) override {
+    return std::numeric_limits<real>::max();
+  }
 };
 } // namespace seissol::dr::output
 

@@ -18,11 +18,13 @@
 #include "Initializer/Parameters/ModelParameters.h"
 #include "Initializer/Parameters/SeisSolParameters.h"
 #include "Initializer/TimeStepping/ClusterLayout.h"
+#include "Initializer/TimeStepping/GlobalTimestep.h"
 #include "Initializer/Typedefs.h"
 #include "Kernels/Common.h"
 #include "Memory/Descriptor/LTS.h"
 #include "Memory/Tree/LTSTree.h"
 #include "Memory/Tree/Layer.h"
+#include "Model/Common.h"
 #include "Model/CommonDatastructures.h"
 #include "Model/Plasticity.h"
 #include "Modules/Modules.h"
@@ -208,6 +210,46 @@ void initializeCellMaterial(seissol::SeisSol& seissolInstance) {
   }
 }
 
+void warnAboutCfl(const parameters::SeisSolParameters& params) {
+  const bool rusanov = params.model.flux == parameters::NumericalFlux::Rusanov ||
+                       params.model.fluxNearFault == parameters::NumericalFlux::Rusanov;
+  const double tested = largestTestedCfl(ConvergenceOrder, rusanov);
+  const double cfl = params.timeStepping.cfl;
+  // (with room for the rounding of the numbers)
+  if (cfl > tested + 1e-6) {
+    logWarning() << utils::nospace << "CFL = " << cfl << " can be too large for order "
+                 << ConvergenceOrder << " with the " << (rusanov ? "Rusanov" : "Godunov")
+                 << " flux: in flat cells, waves may grow without bound. In our tests, up to "
+                 << tested
+                 << " was stable for cells of any shape (see \"Time step width\" on the page about "
+                    "the parameter file).";
+  }
+}
+
+// The free surface with gravity holds for a fluid; on a solid, it would act as if that were one.
+void checkGravityOnFluids(seissol::SeisSol& seissolInstance) {
+  const auto& elements = seissolInstance.meshReader().getElements();
+  auto& ltsStorage = seissolInstance.getMemoryManager().getLtsStorage();
+  for (auto& layer : ltsStorage.leaves(Ghost)) {
+    const auto* cellInformation = layer.var<LTS::CellInformation>();
+    const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
+    const auto* material = layer.var<LTS::Material>();
+    for (std::size_t cell = 0; cell < layer.size(); ++cell) {
+      for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
+        if (cellInformation[cell].faceTypes[side] == FaceType::FreeSurfaceGravity &&
+            !model::testIfAcoustic(material[cell].local->getMuBar())) {
+          const auto& element = elements[secondaryInformation[cell].meshId];
+          logError() << utils::nospace << "A face of the element " << element.globalId
+                     << " has the free surface with gravity (face tag " << element.faultTags[side]
+                     << "), but the element has a shear modulus. This boundary condition holds for "
+                        "a fluid only (mu = 0): give the faces of a solid, for example the land "
+                        "beside an ocean, the free surface without gravity.";
+        }
+      }
+    }
+  }
+}
+
 void initializeCellMatrices(seissol::SeisSol& seissolInstance) {
   const auto& seissolParams = seissolInstance.getSeisSolParameters();
 
@@ -327,11 +369,13 @@ void initModel(seissol::SeisSol& seissolInstance) {
   logInfo() << "Flux near fault:"
             << parameters::fluxToString(seissolInstance.getSeisSolParameters().model.fluxNearFault)
                    .c_str();
+  warnAboutCfl(seissolInstance.getSeisSolParameters());
 
   // init cell materials (needs LTS, to place the material in; this part was translated from
   // FORTRAN)
   logInfo() << "Initialize cell material parameters.";
   initializeCellMaterial(seissolInstance);
+  checkGravityOnFluids(seissolInstance);
 
   hostDeviceCoexecution(seissolInstance);
 

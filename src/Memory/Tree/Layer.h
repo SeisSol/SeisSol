@@ -168,7 +168,8 @@ struct DualMemoryContainer {
 enum class MemoryType { Variable, Bucket, Scratchpad };
 
 struct MemoryHandle {
-  std::shared_ptr<int> handle{std::make_shared<int>()};
+  // (no braces: nvcc before 12.2 generates incorrect code for them)
+  std::shared_ptr<int> handle = std::make_shared<int>();
 
   [[nodiscard]] int* pointer() const { return handle.get(); }
 

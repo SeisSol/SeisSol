@@ -61,6 +61,14 @@ if (("${DEVICE_BACKEND}" STREQUAL "hipsycl") OR ("${DEVICE_BACKEND}" STREQUAL "a
 elseif("${DEVICE_BACKEND}" STREQUAL "oneapi")
     find_package(DpcppFlags REQUIRED)
 
+    if ((DPCPP_PREFERRED_DEVICE_TYPE STREQUAL "GPU") AND (NOT DEVICE_ARCH MATCHES "^(sm_|gfx)"))
+        # The Intel Graphics Compiler writes divisions in double precision with predicates at times, which depends
+        # on its version and on the one of icpx. If one such division follows another one, as in the friction laws,
+        # the result can be wrong. With this option, the compiler always branches instead.
+        target_link_options(dpcpp::device_flags INTERFACE
+            "SHELL:-Xs \"-options \\\"-igc_opts 'VISAOptions=-predicatedfdivsqrt 0'\\\"\"")
+    endif()
+
     function(make_device_lib NAME FILES)
         add_library(${NAME} ${DEVICE_LIBTYPE} ${FILES})
         target_include_directories(${NAME} PUBLIC ${SEISSOL_DEVICE_INCLUDE})

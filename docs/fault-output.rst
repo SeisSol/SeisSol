@@ -39,6 +39,9 @@ The output type generated is determined by the **OutputPointType** variable in t
 | 4 : ParaView file
 | 5 : Both ASCII fault receivers and ParaView file
 
+In a build with several fused simulations (``NUMBER_OF_FUSED_SIMULATIONS``), the fault receivers hold
+all of them, and the ParaView file only the first one.
+
 .. _paraview_output:
 
 Configuring ParaView output
@@ -92,6 +95,9 @@ Here's what each bit in the OutputMask array represents:
 11. **DS**: Dynamic stress time. With LSW, the time at which ASl>D_c. With RS, the time at which mu <= (f0 + mu_w). DS can be used to evaluate the process zone size.
 12. **P_f** and **Tmp**: Only with thermal pressurization, pore pressure and temperature
 
+In a poroelastic medium, **P_n** and **Pn0** do not include the pore pressure of the medium, although the friction acts on the normal stress with it (see :ref:`faults in porous media<faults-in-porous-media>`).
+The strength of the fault is therefore not **Mud** times **Pn0** there.
+
 Initial fault tractions
 -----------------------
 
@@ -121,12 +127,21 @@ To generate ASCII receiver files, configure the **Pickpoint** namelist as in thi
 
   &Pickpoint
   printtimeinterval = 1
+  outputinterval = 10.0
   OutputMask = 1 1 1 1 1 1 1 1 1 1 1 1 !described herafter
   nOutpoints = 24
   PPFileName = 'fault_receivers.dat'
   /
 
 **printtimeinterval** determines how frequently the output is generated — every **printtimeinterval** (local) time step. Please note that using this output with local time-stepping may result in differently sampled receiver files.
+
+The samples are written to the files every **outputinterval** seconds of simulated time, and at the end of the
+simulation. Without **outputinterval**, they are written at the end only: a simulation that does not reach it
+loses them.
+
+``PPFileName`` lists the positions of the receivers, one per line. A receiver goes to the closest one
+of the fault faces that it lies on, or over or under along their normal, however far, and is moved
+onto that face. A position that lies over none of the faces is an error.
 
 .. _outputmask-1:
 
@@ -139,3 +154,4 @@ High-Order VTKHDF Output
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
 The high-order elementwise output can be enabled by setting ``vtkorder`` in the ``elementwise`` section to a positive value, corresponding to the order of the output polynomial per cell.
+It writes one file per output step, ``<prefix>-fault-<step>.vtkhdf``.

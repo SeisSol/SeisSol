@@ -7,6 +7,7 @@
 
 #include "InitIO.h"
 
+#include "Alignment.h"
 #include "Common/Constants.h"
 #include "Common/Filesystem.h"
 #include "Equations/Datastructures.h"
@@ -87,10 +88,14 @@ void setupCheckpointing(seissol::SeisSol& seissolInstance) {
     const auto* meshIds = storage.var<SurfaceLTS::MeshId>();
     const auto* sides = storage.var<SurfaceLTS::Side>();
 
+    const auto& elements = seissolInstance.meshReader().getElements();
 #pragma omp parallel for schedule(static)
     for (std::size_t i = 0; i < faceIdentifiers.size(); ++i) {
-      // same as for DR
-      faceIdentifiers[i] = meshIds[i] * 4 + static_cast<std::size_t>(sides[i]);
+      // As for DR, a face is identified by its cell and its side -- by the global id of the cell,
+      // since the mesh id is local to a rank: the same one names different cells on different
+      // ranks, and a restart may distribute the cells differently.
+      faceIdentifiers[i] =
+          elements[meshIds[i]].globalId * Cell::NumFaces + static_cast<std::size_t>(sides[i]);
     }
     checkpoint.registerTree("surface", storage, faceIdentifiers);
     SurfaceLTS::registerCheckpointVariables(checkpoint, storage);
@@ -239,9 +244,9 @@ void setupOutput(seissol::SeisSol& seissolInstance) {
     std::copy(celllist.begin(), celllist.end(), cellIndices);
 
     io::writer::ScheduledWriter schedWriter;
-    schedWriter.name = "wavefield";
+    schedWriter.name = "volume";
     schedWriter.interval = seissolParams.output.waveFieldParameters.interval;
-    auto writer = io::instance::mesh::VtkHdfWriter("wavefield", celllist.size(), 3, order);
+    auto writer = io::instance::mesh::VtkHdfWriter("volume", celllist.size(), 3, order);
 
     writer.addPointProjector([=](double* target, std::size_t index) {
       const auto& element = meshReader.getElements()[cellIndices[index]];
@@ -282,6 +287,8 @@ void setupOutput(seissol::SeisSol& seissolInstance) {
       for (std::size_t quantity = 0; quantity < seissol::model::MaterialT::Quantities.size();
            ++quantity) {
         if (seissolParams.output.waveFieldParameters.outputMask[quantity]) {
+          constexpr std::size_t MaxVtk3dPoints = tensor::vtk3d::Shape
+              [(sizeof(tensor::vtk3d::Shape) / sizeof(tensor::vtk3d::Shape[0])) - 1][1];
           writer.addPointData<real>(
               namewrap(seissol::model::MaterialT::Quantities[quantity], sim),
               {},
@@ -291,13 +298,15 @@ void setupOutput(seissol::SeisSol& seissolInstance) {
                 const auto* dofsSingleQuantity = dofsAllQuantities + QDofSizePadded * quantity;
                 kernel::projectBasisToVtkVolume vtkproj{};
                 memory::AlignedArray<real, multisim::NumSimulations> simselect{};
+                alignas(Alignment) std::array<real, MaxVtk3dPoints> alignedTarget{};
                 simselect[sim] = 1;
                 vtkproj.simselect = simselect.data();
                 vtkproj.qb = dofsSingleQuantity;
-                vtkproj.xv(order) = target;
+                vtkproj.xv(order) = alignedTarget.data();
                 vtkproj.collvv(ConvergenceOrder, order) =
                     init::collvv::Values[ConvergenceOrder + (ConvergenceOrder + 1) * order];
                 vtkproj.execute(order);
+                std::copy_n(alignedTarget.data(), tensor::vtk3d::Shape[order][1], target);
               });
         }
       }
@@ -305,6 +314,8 @@ void setupOutput(seissol::SeisSol& seissolInstance) {
         for (std::size_t quantity = 0; quantity < seissol::model::PlasticityData::Quantities.size();
              ++quantity) {
           if (seissolParams.output.waveFieldParameters.plasticityMask[quantity]) {
+            constexpr std::size_t MaxVtk3dPoints = tensor::vtk3d::Shape
+                [(sizeof(tensor::vtk3d::Shape) / sizeof(tensor::vtk3d::Shape[0])) - 1][1];
             writer.addPointData<real>(
                 namewrap(seissol::model::PlasticityData::Quantities[quantity], sim),
                 {},
@@ -315,14 +326,16 @@ void setupOutput(seissol::SeisSol& seissolInstance) {
                       dofsAllQuantities + QDofPointsPadded * quantity;
                   kernel::projectNodalToVtkVolume vtkproj{};
                   memory::AlignedArray<real, multisim::NumSimulations> simselect{};
+                  alignas(Alignment) std::array<real, MaxVtk3dPoints> alignedTarget{};
                   simselect[sim] = 1;
                   vtkproj.simselect = simselect.data();
                   vtkproj.qn = pointsSingleQuantity;
                   vtkproj.vInv = init::vInv::Values;
-                  vtkproj.xv(order) = target;
+                  vtkproj.xv(order) = alignedTarget.data();
                   vtkproj.collvv(ConvergenceOrder, order) =
                       init::collvv::Values[ConvergenceOrder + (ConvergenceOrder + 1) * order];
                   vtkproj.execute(order);
+                  std::copy_n(alignedTarget.data(), tensor::vtk3d::Shape[order][1], target);
                 });
           }
         }
@@ -354,14 +367,14 @@ void setupOutput(seissol::SeisSol& seissolInstance) {
     auto& freeSurfaceIntegrator = seissolInstance.freeSurfaceIntegrator();
     auto& meshReader = seissolInstance.meshReader();
     io::writer::ScheduledWriter schedWriter;
-    schedWriter.name = "free-surface";
+    schedWriter.name = "surface";
     schedWriter.interval = seissolParams.output.freeSurfaceParameters.interval;
     auto* surfaceMeshIds = freeSurfaceIntegrator.surfaceStorage->var<SurfaceLTS::MeshId>();
     auto* surfaceMeshSides = freeSurfaceIntegrator.surfaceStorage->var<SurfaceLTS::Side>();
     auto* surfaceLocationFlag =
         freeSurfaceIntegrator.surfaceStorage->var<SurfaceLTS::LocationFlag>();
     auto writer = io::instance::mesh::VtkHdfWriter(
-        "free-surface", freeSurfaceIntegrator.totalNumberOfFreeSurfaces, 2, order);
+        "surface", freeSurfaceIntegrator.totalNumberOfFreeSurfaces, 2, order);
     writer.addPointProjector([=, &freeSurfaceIntegrator](double* target, std::size_t index) {
       auto meshId = surfaceMeshIds[freeSurfaceIntegrator.backmap[index]];
       auto side = surfaceMeshSides[freeSurfaceIntegrator.backmap[index]];
@@ -410,6 +423,9 @@ void setupOutput(seissol::SeisSol& seissolInstance) {
       for (std::size_t quantity = 0;
            quantity < seissol::solver::FreeSurfaceIntegrator::NumComponents;
            ++quantity) {
+        constexpr std::size_t MaxVtk2dPoints =
+            tensor::vtk2d::Shape[(sizeof(tensor::vtk2d::Shape) / sizeof(tensor::vtk2d::Shape[0])) -
+                                 1][1];
         writer.addPointData<real>(
             namewrap(quantityLabels[quantity], sim),
             {},
@@ -419,22 +435,29 @@ void setupOutput(seissol::SeisSol& seissolInstance) {
               const auto position = backmap.get(meshId);
               const auto* dofsAllQuantities = ltsStorage.lookup<LTS::Dofs>(position);
               const auto* dofsSingleQuantity =
-                  dofsAllQuantities + QDofSizePadded * (6 + quantity); // velocities
+                  dofsAllQuantities +
+                  QDofSizePadded *
+                      (seissol::model::MaterialT::TractionQuantities + quantity); // velocities
               kernel::projectBasisToVtkFaceFromVolume vtkproj{};
               memory::AlignedArray<real, multisim::NumSimulations> simselect{};
+              alignas(Alignment) std::array<real, MaxVtk2dPoints> alignedTarget{};
               simselect[sim] = 1;
               vtkproj.simselect = simselect.data();
               vtkproj.qb = dofsSingleQuantity;
-              vtkproj.xf(order) = target;
+              vtkproj.xf(order) = alignedTarget.data();
               vtkproj.collvf(ConvergenceOrder, order, side) =
                   init::collvf::Values[ConvergenceOrder +
                                        (ConvergenceOrder + 1) * (order + 9 * side)];
               vtkproj.execute(order, side);
+              std::copy_n(alignedTarget.data(), tensor::vtk2d::Shape[order][1], target);
             });
       }
       for (std::size_t quantity = 0;
            quantity < seissol::solver::FreeSurfaceIntegrator::NumComponents;
            ++quantity) {
+        constexpr std::size_t MaxVtk2dPoints =
+            tensor::vtk2d::Shape[(sizeof(tensor::vtk2d::Shape) / sizeof(tensor::vtk2d::Shape[0])) -
+                                 1][1];
         writer.addPointData<real>(
             namewrap(
                 quantityLabels[quantity + seissol::solver::FreeSurfaceIntegrator::NumComponents],
@@ -449,14 +472,16 @@ void setupOutput(seissol::SeisSol& seissolInstance) {
                   faceDisplacements[side] + FaceDisplacementPadded * quantity;
               kernel::projectNodalToVtkFace vtkproj{};
               memory::AlignedArray<real, multisim::NumSimulations> simselect{};
+              alignas(Alignment) std::array<real, MaxVtk2dPoints> alignedTarget{};
               simselect[sim] = 1;
               vtkproj.simselect = simselect.data();
               vtkproj.pn = faceDisplacementVariable;
               vtkproj.MV2nTo2m = nodal::init::MV2nTo2m::Values;
-              vtkproj.xf(order) = target;
+              vtkproj.xf(order) = alignedTarget.data();
               vtkproj.collff(ConvergenceOrder, order) =
                   init::collff::Values[ConvergenceOrder + (ConvergenceOrder + 1) * order];
               vtkproj.execute(order);
+              std::copy_n(alignedTarget.data(), tensor::vtk2d::Shape[order][1], target);
             });
       }
     }

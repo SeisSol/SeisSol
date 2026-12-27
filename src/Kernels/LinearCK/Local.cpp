@@ -100,9 +100,6 @@ struct ApplyAnalyticalSolution {
       nodesVec[i][2] = nodes[i * 3 + 2];
     }
 
-    // NOTE: not yet tested for multisim setups
-    // (only implemented to get the build to work)
-
     for (std::size_t s = 0; s < multisim::NumSimulations; ++s) {
       auto slicedBoundaryDofs = multisim::simtensor(boundaryDofs, s);
       initConditions_->at(s % initConditions_->size())
@@ -394,6 +391,7 @@ void Local::evaluateBatchedTimeDependentBc(
     const ConditionalKey analyticalKey(
         *KernelNames::BoundaryConditions, *ComputationKind::Analytical, face);
     if (indicesTable.find(analyticalKey) != indicesTable.end()) {
+      // the host function below runs only once the stream reaches it; it refers to the table
       const auto& cellIds =
           indicesTable[analyticalKey].get(inner_keys::Indices::Id::Cells)->getHostData();
       const size_t numElements = cellIds.size();
@@ -408,7 +406,7 @@ void Local::evaluateBatchedTimeDependentBc(
 
             alignas(Alignment) real dofsFaceBoundaryNodal[tensor::INodal::size()];
 
-            assert(initConds != nullptr);
+            assert(initConds_ != nullptr);
             const ApplyAnalyticalSolution applyAnalyticalSolution(initConds_, data);
 
             dirichletBoundary_.evaluateTimeDependent(nullptr,

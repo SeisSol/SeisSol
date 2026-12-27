@@ -38,9 +38,8 @@ void plasticityNonlinear(real** __restrict nodalStressTensors,
                          unsigned* __restrict isAdjustableVector,
                          std::size_t* __restrict yieldCounter,
                          const seissol::model::PlasticityData* __restrict plasticity,
+                         const unsigned* __restrict cellIndices,
                          double oneMinusIntegratingFactor,
-                         double tV,
-                         double timeStepWidth,
                          const size_t numElements,
                          void* streamPtr) {
   constexpr unsigned NumNodes = init::QStressNodal::Stop[multisim::BasisFunctionDimension] -
@@ -57,6 +56,7 @@ void plasticityNonlinear(real** __restrict nodalStressTensors,
       auto tid = item.get_local_id(0);
 
       real* qStressNodal = nodalStressTensors[wid];
+      const seissol::model::PlasticityData& cellPlasticity = plasticity[cellIndices[wid]];
       real localStresses[NumStressComponents];
 
       constexpr auto ElementTensorsColumn = leadDim<init::QStressNodal>();
@@ -83,8 +83,8 @@ void plasticityNonlinear(real** __restrict nodalStressTensors,
 
       // 4. Compute the plasticity criteria
       const real cohesionTimesCosAngularFriction =
-          plasticity[wid].cohesionTimesCosAngularFriction[tid];
-      const real sinAngularFriction = plasticity[wid].sinAngularFriction[tid];
+          cellPlasticity.cohesionTimesCosAngularFriction[tid];
+      const real sinAngularFriction = cellPlasticity.sinAngularFriction[tid];
       real taulim = cohesionTimesCosAngularFriction - meanStress * sinAngularFriction;
       taulim = std::max(static_cast<real>(0.0), taulim);
 
@@ -103,12 +103,12 @@ void plasticityNonlinear(real** __restrict nodalStressTensors,
       // 6. Adjust deviatoric stress tensor if a node within a node exceeds the elasticity region
       item.barrier();
       if (isAdjusted[0]) {
-        const real factor = plasticity[wid].mufactor / (tV * oneMinusIntegratingFactor);
-
         real* __restrict eta = pstrainPtr[wid] + tensor::QStressNodal::size();
         real* __restrict localPstrain = pstrainPtr[wid];
 
-        real dudtUpdate = 0;
+        // 0.5 dstrain_{ij} dstrain_{ij}, in which a shear component stands for the two entries ij
+        // and ji of the tensor
+        real pstrainSq = 0;
 
 #pragma unroll
         for (int i = 0; i < NumStressComponents; ++i) {
@@ -116,27 +116,31 @@ void plasticityNonlinear(real** __restrict nodalStressTensors,
 
           const auto updatedStressNodal = localStresses[i] * yieldfactor;
 
-          const real nodeDuDtPstrain = -factor * updatedStressNodal;
+          // the relaxation turns the stress it releases into plastic strain (see
+          // Plasticity::computePlasticity)
+          const real nodePstrainUpdate = -cellPlasticity.mufactor * updatedStressNodal;
 
-          localPstrain[q] += timeStepWidth * nodeDuDtPstrain;
+          localPstrain[q] += nodePstrainUpdate;
           qStressNodal[q] = updatedStressNodal;
 
-          dudtUpdate += nodeDuDtPstrain * nodeDuDtPstrain;
+          pstrainSq += (i < 3 ? static_cast<real>(0.5) : static_cast<real>(1.0)) *
+                       nodePstrainUpdate * nodePstrainUpdate;
         }
 
-        eta[tid] += timeStepWidth * std::sqrt(static_cast<real>(0.5) * dudtUpdate);
-
-        auto yieldCounterAR =
-            sycl::atomic_ref<std::size_t,
-                             sycl::memory_order::relaxed,
-                             sycl::memory_scope::device,
-                             sycl::access::address_space::global_space>(*yieldCounter);
-
-        // update the FLOPs that we've been here
-        yieldCounterAR.fetch_add(1, sycl::memory_order::relaxed);
+        eta[tid] += std::sqrt(pstrainSq);
       }
       if (tid == 0) {
         isAdjustableVector[wid] = isAdjusted[0];
+        if (isAdjusted[0]) {
+          auto yieldCounterAR =
+              sycl::atomic_ref<std::size_t,
+                               sycl::memory_order::relaxed,
+                               sycl::memory_scope::device,
+                               sycl::access::address_space::global_space>(*yieldCounter);
+
+          // count the cell for the FLOPs of the yield, once, as the CPU does
+          yieldCounterAR.fetch_add(1, sycl::memory_order::relaxed);
+        }
       }
     });
   });

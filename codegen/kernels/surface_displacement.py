@@ -70,7 +70,7 @@ def addKernels(generator, aderdg, include_tensors, targets):
     subTriangleDisplacement = (
         lambda depth: subTriangleDofs[depth]["kp"]
         <= subTriangleProjectionFromFace[depth]["kl"]
-        * aderdg.db.MV2nTo2m["lm"]
+        * aderdg.db.MV2nTo2m[aderdg.t("lm")]
         * faceDisplacement["mp"]
     )
     subTriangleVelocity = (

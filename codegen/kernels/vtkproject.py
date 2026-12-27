@@ -82,7 +82,7 @@ def addKernels(generator, aderdg, PlasticityMethod, matricesDir, targets=["cpu"]
             lambda i: xf[i]["p"]
             <= vtko.byName(f"collff({aderdg.order},{i})")["pb"]
             * simselect["s"]
-            * aderdg.db.MV2nTo2m["bm"]
+            * aderdg.db.MV2nTo2m[aderdg.t("bm")]
             * pn["sm"],
             target=target,
         )

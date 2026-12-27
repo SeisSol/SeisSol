@@ -7,6 +7,7 @@
 
 #include "RateAndStateInitializer.h"
 
+#include "DynamicRupture/FrictionLaws/TPCommon.h"
 #include "DynamicRupture/Initializer/BaseDRInitializer.h"
 #include "DynamicRupture/Misc.h"
 #include "Initializer/Parameters/DRParameters.h"
@@ -20,6 +21,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <utils/logger.h>
 #include <vector>
@@ -55,9 +57,15 @@ void RateAndStateInitializer::initializeFault(DynamicRupture::Storage& drStorage
     auto* rsB = layer.var<LTSRateAndState::RsB>();
 
     auto* initialStressInFaultCS = layer.var<LTSRateAndState::InitialStressInFaultCS>();
+    const auto* initialPressure = layer.var<LTSRateAndState::InitialPressure>();
 
     const real initialSlipRate =
         misc::magnitude(drParameters_->rsInitialSlipRate1, drParameters_->rsInitialSlipRate2);
+    // the friction law acts on the effective normal stress, from which the pore pressure of a
+    // porous medium takes a part, and thermal pressurization that of the shear zone; the latter
+    // starts at tp_iniPressure
+    const double initialPorePressure =
+        drParameters_->isThermalPressureOn ? drParameters_->initialPressure : 0.0;
 
     using namespace dr::misc::quantity_indices;
     for (std::size_t ltsFace = 0; ltsFace < layer.size(); ++ltsFace) {
@@ -77,16 +85,17 @@ void RateAndStateInitializer::initializeFault(DynamicRupture::Storage& drStorage
         }
 
         // compute initial friction and state
-        const auto stateAndFriction =
-            computeInitialStateAndFriction(initialStressInFaultCS[ltsFace][XY][pointIndex],
-                                           initialStressInFaultCS[ltsFace][XZ][pointIndex],
-                                           initialStressInFaultCS[ltsFace][XX][pointIndex],
-                                           rsA[ltsFace][pointIndex],
-                                           rsB[ltsFace][pointIndex],
-                                           rsSl0[ltsFace][pointIndex],
-                                           drParameters_->rsSr0,
-                                           rsF0[ltsFace][pointIndex],
-                                           initialSlipRate);
+        const auto stateAndFriction = computeInitialStateAndFriction(
+            initialStressInFaultCS[ltsFace][XY][pointIndex],
+            initialStressInFaultCS[ltsFace][XZ][pointIndex],
+            initialStressInFaultCS[ltsFace][XX][pointIndex] + initialPressure[ltsFace][pointIndex] -
+                initialPorePressure,
+            rsA[ltsFace][pointIndex],
+            rsB[ltsFace][pointIndex],
+            rsSl0[ltsFace][pointIndex],
+            drParameters_->rsSr0,
+            rsF0[ltsFace][pointIndex],
+            initialSlipRate);
         stateVariable[ltsFace][pointIndex] = stateAndFriction.stateVariable;
         mu[ltsFace][pointIndex] = stateAndFriction.frictionCoefficient;
       }
@@ -132,14 +141,16 @@ void RateAndStateInitializer::addAdditionalParameters(
   parameterToStorageMap.insert({sl0Name, reinterpret_cast<real*>(rsSl0)});
   parameterToStorageMap.insert({"rs_a", reinterpret_cast<real*>(rsA)});
 
-  const auto insertIfPresent = [&](const auto& name, auto* var) {
+  // by the names under which initializeFault() finds them: it takes those from the parameter file
+  // that the fault files do not provide
+  const auto insertIfPresent = [&](const std::string& name, auto* var) {
     if (faultProvides(name)) {
       parameterToStorageMap.insert({name, reinterpret_cast<real*>(var)});
     }
   };
-  insertIfPresent("rs_f0", layer.var<LTSRateAndState::RsF0>());
-  insertIfPresent("rs_muw", layer.var<LTSRateAndState::RsMuW>());
-  insertIfPresent("rs_b", layer.var<LTSRateAndState::RsB>());
+  insertIfPresent(faultNameAlternatives({"rs_f0", "RS_f0"}), layer.var<LTSRateAndState::RsF0>());
+  insertIfPresent(faultNameAlternatives({"rs_muw", "RS_muw"}), layer.var<LTSRateAndState::RsMuW>());
+  insertIfPresent(faultNameAlternatives({"rs_b", "RS_b"}), layer.var<LTSRateAndState::RsB>());
 }
 
 RateAndStateInitializer::StateAndFriction
@@ -174,6 +185,39 @@ void RateAndStateFastVelocityInitializer::addAdditionalParameters(
   parameterToStorageMap.insert({"rs_srW", reinterpret_cast<real*>(rsSrW)});
 }
 
+RateAndStateInitializer::StateAndFriction
+    RateAndStateSevereVelocityInitializer::computeInitialStateAndFriction(double traction1,
+                                                                          double traction2,
+                                                                          double pressure,
+                                                                          double rsA,
+                                                                          double rsB,
+                                                                          double rsSl0,
+                                                                          double rsSr0,
+                                                                          double rsF0,
+                                                                          double initialSlipRate) {
+  StateAndFriction result{};
+  const double absoluteTraction = misc::magnitude(traction1, traction2);
+  const double friction = std::abs(absoluteTraction / pressure);
+  const double directEffect = rsA * initialSlipRate / (initialSlipRate + rsSr0);
+  // the weakening psi / (psi + sl0) the state has to supply, which lies in [0, 1) for psi >= 0
+  const double weakening = (rsF0 + directEffect - friction) / rsB;
+  if (weakening < 1.0) {
+    result.stateVariable = rsSl0 * weakening / (1.0 - weakening);
+    if (result.stateVariable < 0) {
+      logWarning()
+          << "Found a negative state variable while initializing the fault. Are you sure your "
+             "setup is correct?";
+    }
+    result.frictionCoefficient = friction;
+  } else {
+    // no state lets the fault slip at the initial slip rate; it is locked and starts healed
+    result.stateVariable = rsSl0 * initialSlipRate / rsSr0;
+    result.frictionCoefficient =
+        rsF0 + directEffect - rsB * result.stateVariable / (result.stateVariable + rsSl0);
+  }
+  return result;
+}
+
 ThermalPressurizationInitializer::ThermalPressurizationInitializer(
     const std::shared_ptr<seissol::initializer::parameters::DRParameters>& drParameters,
     const std::set<std::string>& faultParameterNames)
@@ -185,9 +229,23 @@ void ThermalPressurizationInitializer::initializeFault(DynamicRupture::Storage& 
     real(*pressure)[misc::NumPaddedPoints] = layer.var<LTSThermalPressurization::Pressure>();
     auto* theta = layer.var<LTSThermalPressurization::Theta>();
     auto* sigma = layer.var<LTSThermalPressurization::Sigma>();
+    const real(*hydraulicDiffusivity)[misc::NumPaddedPoints] =
+        layer.var<LTSThermalPressurization::HydraulicDiffusivity>();
+    const real thermalDiffusivity = drParameters_->thermalDiffusivity;
 
     for (std::size_t ltsFace = 0; ltsFace < layer.size(); ++ltsFace) {
       for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints; ++pointIndex) {
+        if (!friction_law::tp::diffusivitiesDiffer(hydraulicDiffusivity[ltsFace][pointIndex],
+                                                   thermalDiffusivity)) {
+          logError() << utils::nospace << "A point of the fault has the hydraulic diffusivity "
+                     << hydraulicDiffusivity[ltsFace][pointIndex]
+                     << " (tp_hydraulicDiffusivity), which is too close to the thermal diffusivity "
+                     << thermalDiffusivity
+                     << " (tp_thermalDiffusivity): the pore pressure is computed with the inverse "
+                        "of their difference. Let the two differ by more than "
+                     << 100 * friction_law::tp::MinDiffusivityDistance<real> << " %"
+                     << (std::is_same_v<real, float> ? ", or use double precision." : ".");
+        }
         temperature[ltsFace][pointIndex] = drParameters_->initialTemperature;
         pressure[ltsFace][pointIndex] = drParameters_->initialPressure;
         for (std::size_t tpGridPointIndex = 0; tpGridPointIndex < misc::NumTpGridPoints;
@@ -254,6 +312,26 @@ void RateAndStateFastVelocityThermalPressurizationInitializer::initializeFault(
 void RateAndStateFastVelocityThermalPressurizationInitializer::addAdditionalParameters(
     std::unordered_map<std::string, real*>& parameterToStorageMap, DynamicRupture::Layer& layer) {
   RateAndStateFastVelocityInitializer::addAdditionalParameters(parameterToStorageMap, layer);
+  ThermalPressurizationInitializer::addAdditionalParameters(parameterToStorageMap, layer);
+}
+
+RateAndStateSevereVelocityThermalPressurizationInitializer::
+    RateAndStateSevereVelocityThermalPressurizationInitializer(
+        const std::shared_ptr<seissol::initializer::parameters::DRParameters>& drParameters,
+        SeisSol& instance)
+    : RateAndStateSevereVelocityInitializer(drParameters, instance),
+      ThermalPressurizationInitializer(
+          drParameters, RateAndStateSevereVelocityInitializer::faultParameterNames_) {}
+
+void RateAndStateSevereVelocityThermalPressurizationInitializer::initializeFault(
+    DynamicRupture::Storage& drStorage) {
+  RateAndStateSevereVelocityInitializer::initializeFault(drStorage);
+  ThermalPressurizationInitializer::initializeFault(drStorage);
+}
+
+void RateAndStateSevereVelocityThermalPressurizationInitializer::addAdditionalParameters(
+    std::unordered_map<std::string, real*>& parameterToStorageMap, DynamicRupture::Layer& layer) {
+  RateAndStateSevereVelocityInitializer::addAdditionalParameters(parameterToStorageMap, layer);
   ThermalPressurizationInitializer::addAdditionalParameters(parameterToStorageMap, layer);
 }
 

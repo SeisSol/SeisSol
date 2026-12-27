@@ -7,6 +7,13 @@
 #
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
+# Maps legacy names of energies (written by older SeisSol versions) to current names.
+_LEGACY_NAMES = {
+    "gravitational_energy": "gravitational_potential_energy",
+    "acoustic_energy": "acoustic_potential_energy",
+    "elastic_energy": "elastic_strain_energy",
+}
+
 
 def pivot_if_necessary(df):
     if "variable" in df:
@@ -75,16 +82,16 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     relevant_quantities = [
-        "elastic_energy",
+        "elastic_strain_energy",
         "elastic_kinetic_energy",
         "total_frictional_work",
         "static_frictional_work",
         "seismic_moment",
     ]
     energy = pd.read_csv(args.energy)
-    energy = pivot_if_necessary(energy)
+    energy = pivot_if_necessary(energy).rename(columns=_LEGACY_NAMES)
     energy_ref = pd.read_csv(args.energy_ref)
-    energy_ref = pivot_if_necessary(energy_ref)
+    energy_ref = pivot_if_necessary(energy_ref).rename(columns=_LEGACY_NAMES)
 
     sims = get_number_of_fused_sims(energy)
     sims_ref = get_number_of_fused_sims(energy_ref)

@@ -29,6 +29,13 @@ Refinement
   subcells per cell
 | The unknowns are always evaluated at the center of the subcell.
 
+Several fused simulations
+-------------------------
+
+In a build with several fused simulations (``NUMBER_OF_FUSED_SIMULATIONS``), the XDMF output holds the
+first simulation only. The high-order VTKHDF output below holds all of them, with the number of
+the simulation at the end of the names, e.g. ``v1-1`` and ``v1-2``.
+
 .. _wavefield-iouputmask:
 
 iOutputMask
@@ -39,6 +46,7 @@ The 6 first digits controls the components of the stress tensor
 (sigma_xx, sigma_yy, sigma_zz, sigma_xy, sigma_yz, and sigma_xz),
 and the 3 last digits the velocity components (u, v, w).
 When using poroelasticity, 4 more flags are added, for pore pressure (p) and fluid velocities (u_f, v_f, w_f).
+In a build for acoustic media, there are 4 flags in total: for the negative pressure (pprime) and the velocity components (v1, v2, v3).
 
 iPlasticityMask
 ---------------
@@ -111,3 +119,4 @@ High-Order VTKHDF Output
 ------------------------
 
 The high-order wavefield output can be enabled by setting ``wavefieldvtkorder`` in the ``output`` section to a positive value, corresponding to the order of the output polynomial per cell.
+It writes one file per output step, ``<prefix>-volume-<step>.vtkhdf``.

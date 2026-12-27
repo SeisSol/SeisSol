@@ -55,6 +55,15 @@ enum class SlipRateOutputType : int {
   TractionsAndFailure = 1,
 };
 
+/// What a friction law does with the increments of its state variable before it adds them. Only
+/// linear slip weakening (FL 2, 16) and fast velocity weakening (FL 103) resample them.
+enum class StateResampling : int {
+  /// adds them as they are, each point for itself
+  None = 0,
+  /// projects them onto the polynomials of the face
+  Full = 1,
+};
+
 struct DRParameters {
   bool isDynamicRuptureEnabled{true};
   bool isThermalPressureOn{false};
@@ -68,6 +77,7 @@ struct DRParameters {
   real healingThreshold{-1.0};
   std::array<real, MaxNucleactions> t0{};
   std::array<real, MaxNucleactions> s0{};
+  StateResampling stateResampling{StateResampling::Full};
   real tpProxyExponent{0.0};
   real rsF0{0.0};
   real rsB{0.0};
@@ -82,7 +92,7 @@ struct DRParameters {
   real initialPressure{0.0};
   real vStar{0.0}; // Prakash-Clifton regularization parameter
   real prakashLength{0.0};
-  std::string faultFileName;
+  // the fault file of every simulation; those without one of their own take the first
   std::array<std::optional<std::string>, seissol::multisim::NumSimulations> faultFileNames;
   Eigen::Vector3d referencePoint;
   real terminatorSlipRateThreshold{0.0};

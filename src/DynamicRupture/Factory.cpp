@@ -247,7 +247,8 @@ class RateAndStateSevereVelocityWeakeningFactory : public AbstractFactory {
     if (drParameters_->isThermalPressureOn) {
       return {
           std::make_unique<seissol::LTSRateAndStateThermalPressurization>(drParameters_.get()),
-          std::make_unique<seissol::dr::initializer::RateAndStateThermalPressurizationInitializer>(
+          std::make_unique<
+              seissol::dr::initializer::RateAndStateSevereVelocityThermalPressurizationInitializer>(
               drParameters_, seissolInstance_),
           std::make_unique<friction_law_cpu::SevereVelocityWeakeningLaw<
               friction_law_cpu::ThermalPressurization>>(drParameters_.get()),
@@ -259,8 +260,8 @@ class RateAndStateSevereVelocityWeakeningFactory : public AbstractFactory {
     } else {
       return {
           std::make_unique<seissol::LTSRateAndState>(drParameters_.get()),
-          std::make_unique<seissol::dr::initializer::RateAndStateInitializer>(drParameters_,
-                                                                              seissolInstance_),
+          std::make_unique<seissol::dr::initializer::RateAndStateSevereVelocityInitializer>(
+              drParameters_, seissolInstance_),
           std::make_unique<friction_law_cpu::SevereVelocityWeakeningLaw<friction_law_cpu::NoTP>>(
               drParameters_.get()),
           std::make_unique<friction_law_gpu::SevereVelocityWeakeningLaw<friction_law_gpu::NoTP>>(

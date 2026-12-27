@@ -34,7 +34,7 @@ Additionally, you need the following libraries:
 - MPI (Support for MPI Standard >= 2.2)
 - Eigen (>= 3.4)
 - Hdf5 (>= 1.8, parallel)
-- easi (>= 1.5)
+- easi (>= 1.7.1; versions 1.5.0 to 1.7.0 are refused, see :ref:`refused_easi`)
 - (optional, recommended) a code generator
 
   - libxsmm (== 1.17 if using inline-assembly (LIBXSMM); otherwise >= 1.17 (LIBXSMM_JIT))
@@ -56,9 +56,9 @@ For the GPU version, the following packages need to be installed as well:
 
 - A GPU runtime model.
 
-  - CUDA (>= 11.8) for NVIDIA GPUs
+  - CUDA (>= 11.8; with TensorForge: >= 12.4) for NVIDIA GPUs
   - ROCm with HIP (>= 6.0.0) for AMD GPUs
-  - SYCL: either AdaptiveCpp (>= 23.10) or DPC++; for Intel, AMD, NVIDIA, or other GPUs (note: SYCL was mandatory up to including SeisSol 1.3.0)
+  - SYCL: either AdaptiveCpp (>= 23.10; needs TensorForge, and does not work for AMD GPUs) or DPC++; for Intel, AMD, NVIDIA, or other GPUs (note: SYCL was mandatory up to including SeisSol 1.3.2)
 - gemmforge (>= 0.0.218, for NVIDIA, AMD and Intel GPUs)
 - chainforge (>= 0.0.3, for NVIDIA and AMD GPUs)
 
@@ -284,8 +284,7 @@ Other functionalities (optional, recommended)
 netCDF
 """"""
 
-NetCDF is needed for convergence tests, as these use periodic boundary conditions, and such are not yet supported by the PUML mesh format.
-Also, point sources utilize the netCDF backend for one type of them.
+NetCDF is needed for the finite sources in the NRF format (source type 42), and by ASAGI.
 Once again, if you do not have it installed (sometimes it comes bundled with HDF5), you may do so manually.
 
 .. code-block:: bash
@@ -331,7 +330,13 @@ You may install it as a Python package; by running
 
 .. code-block:: bash
 
-   pip3 install git+https://github.com/SeisSol/TensorForge.git
+   pip3 install git+https://github.com/SeisSol/TensorForge.git@v0.1.0
+
+This is the version of TensorForge that the CI of SeisSol 2.0 builds with; it needs Python 3.10 or
+newer. Please keep to it: other versions may not generate all kernels of this release, or generate
+some that compute wrong values. In particular, the versions before 0.1.0 do so for AMD GPUs, without
+any message: e.g. for viscoelastic materials and for fused simulations. CMake refuses them there;
+``pip3 show tensorforge`` prints the version that is installed.
 
 Installing Tiny Tensor Compiler
 """""""""""""""""""""""""""""""
@@ -363,7 +368,8 @@ Installing SYCL (optional for AMD and NVIDIA GPUs)
 SYCL is currently necessary for non-NVIDIA and non-AMD GPUs; but already included into your oneAPI (ICX/ICPX) installation
 when compiling for Intel GPUs.
 
-You can also use AdaptiveCpp as SYCL distribution instead for all architectures; replacing CUDA, HIP, or the oneAPI SYCL distribution.
+You can also use AdaptiveCpp as SYCL distribution instead, with TensorForge as the code generator. That does not work for
+AMD GPUs, since no code generator supports it there; please use HIP for them.
 
 Compiling SeisSol
 -----------------

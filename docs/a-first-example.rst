@@ -73,13 +73,13 @@ Execution
    minus 1 (the last thread is used for communication). In this case, you will also need to set ``export OMP_PLACES="cores(<cores-1>)"``,
    in order for SeisSol to detect one CPU core as "free".
 
-*  Now run: ``mpiexec -np <n> ./SeisSol_<configuration> parameters.par``, where:
+*  Now run: ``mpiexec -np <n> ./seissol-<configuration> parameters.par``, where:
 
    *  ``<n>`` is the number of MPI ranks / the number of compute nodes used.
 
-   *  ``<configuration>`` depends on your compilation setting (e.g. ``SeisSol_Release_dhsw_4_elastic`` for a Haswell architecture and order 4 accuracy in space and time).
+   *  ``<configuration>`` depends on your compilation setting (e.g. ``seissol-elastic-o4-f64`` for elastic media, order 4 accuracy in space and time, and double precision).
 
-   * When running on your local desktop computer, you may also run with only one MPI rank, i.e. leave away the ``mpiexec``, i.e. only type ``./SeisSol_<configuration> parameters.par``. Then, you can use all available threads.
+   * When running on your local desktop computer, you may also run with only one MPI rank, i.e. leave away the ``mpiexec``, i.e. only type ``./seissol-<configuration> parameters.par``. Then, you can use all available threads.
 
 **Hint:** Depending on the system you are using, the MPI launcher might
 be different from ``mpiexec`` (e.g. ``mpiexec.hydra``, ``mpirun``, ``srun``).
@@ -90,7 +90,7 @@ Result visualization and verification
 
 SeisSol produces various output files:
 
-* :ref:`3D wave field output <wave_field_output>` (:code:`.xdmf`)
+* :ref:`3D wave field output <wave_field_output>` (:code:`-volume.xdmf`)
 * :ref:`2D free surface output <free_surface_output>` (:code:`-surface.xdmf`)
 * :ref:`2D fault output <paraview_output>` (:code:`-fault.xdmf`)
 * :ref:`off_fault_receivers` (:code:`-receiver-<id>.dat`)

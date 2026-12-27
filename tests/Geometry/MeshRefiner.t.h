@@ -151,4 +151,38 @@ TEST_CASE("Mesh refiner") {
   }
 }
 
+// The output samples a cell where the refiner puts the parts of the reference cell, and shows the
+// values on the parts of the cell itself: both have to be the same parts, in the same order.
+TEST_CASE("The parts of the reference cell are those of a cell") {
+  using Vector = Eigen::Matrix<double, 3, 1>;
+  const std::array<Vector, 4> vertices = {
+      Vector(0.1, 0.2, 0.3), Vector(1.4, 0.1, 0.2), Vector(0.3, 1.7, 0.4), Vector(0.2, 0.5, 2.1)};
+  const refinement::Tetrahedron<double> cell(
+      vertices[0], vertices[1], vertices[2], vertices[3], 0, 1, 2, 3);
+  const auto reference = refinement::Tetrahedron<double>::unitTetrahedron();
+
+  const auto check = [&](const refinement::TetrahedronRefiner<double>& refiner) {
+    const auto parts = refiner.getDivisionCount();
+    const auto added = refiner.additionalVerticesPerCell();
+    std::vector<refinement::Tetrahedron<double>> cellParts(parts);
+    std::vector<refinement::Tetrahedron<double>> referenceParts(parts);
+    std::vector<Vector> cellVertices(added);
+    std::vector<Vector> referenceVertices(added);
+    refiner.refine(cell, 4, cellParts.data(), cellVertices.data());
+    refiner.refine(reference, 4, referenceParts.data(), referenceVertices.data());
+    for (unsigned int part = 0; part < parts; ++part) {
+      CAPTURE(part);
+      const Vector xi = referenceParts[part].center();
+      const Vector mapped = vertices[0] + xi(0) * (vertices[1] - vertices[0]) +
+                            xi(1) * (vertices[2] - vertices[0]) +
+                            xi(2) * (vertices[3] - vertices[0]);
+      CHECK((mapped - cellParts[part].center()).norm() == doctest::Approx(0));
+    }
+  };
+
+  SUBCASE("Divide by 4") { check(refinement::DivideTetrahedronBy4<double>()); }
+  SUBCASE("Divide by 8") { check(refinement::DivideTetrahedronBy8<double>()); }
+  SUBCASE("Divide by 32") { check(refinement::DivideTetrahedronBy32<double>()); }
+}
+
 } // namespace seissol::unit_test

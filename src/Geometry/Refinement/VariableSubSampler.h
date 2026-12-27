@@ -12,11 +12,13 @@
 #include "Geometry/MeshReader.h"
 #include "Numerical/BasisFunction.h"
 #include "RefinerUtils.h"
+#include "Solver/MultipleSimulations.h"
 
 #include <Eigen/Dense>
 #include <algorithm>
 #include <cassert>
 #include <cstddef>
+#include <vector>
 
 namespace seissol::refinement {
 
@@ -53,6 +55,8 @@ class VariableSubsampler {
                      std::size_t numAlignedDOF,
                      bool nodal);
 
+  /// The values of the variable `variable` in all subcells; of several fused simulations, those of
+  /// the first one.
   // NOLINTNEXTLINE
   void get(const real* inData, const unsigned int* cellMap, int variable, real* outData) const;
 };
@@ -109,7 +113,13 @@ void VariableSubsampler<T>::get(const real* inData,
 
         inCellData = modalBuffer;
       }
-      outData[getOutVarOffset(c, sc)] = basisFunctions_[sc].evalWithCoeffs(inCellData);
+      // the coefficients of the fused simulations take turns
+      T value{0};
+      const auto& samples = basisFunctions_[sc].data();
+      for (std::size_t i = 0; i < samples.size(); ++i) {
+        value += samples[i] * inCellData[i * multisim::NumSimulations];
+      }
+      outData[getOutVarOffset(c, sc)] = value;
     }
   }
 }

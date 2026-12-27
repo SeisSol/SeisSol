@@ -154,6 +154,24 @@ function(get_arch_flags architecture compiler)
     if (compiler MATCHES "NVHPC|PGI")
         #NOTE: PGI-based compiler does not have `-mno-red-zone` flag
         set(HAS_REDZONE OFF PARENT_SCOPE)
+
+        # Without -tp, NVHPC compiles for the CPU the build runs on (it ignores -msse3 and -mavx).
+        # px is the smallest target it has, and still uses AVX. Only C and C++ get the option, as
+        # nvcc reads it as its option -t; and a -tp among the flags of the build stays as it is.
+        set(TARGET_noarch px)
+        set(TARGET_wsm px)
+        set(TARGET_snb sandybridge)
+        set(TARGET_hsw haswell)
+        set(TARGET_skx skylake)
+        set(TARGET_naples zen)
+        set(TARGET_rome zen2)
+        set(TARGET_milan zen3)
+        set(TARGET_bergamo zen4)
+        set(TARGET_turin zen4)
+        if (DEFINED TARGET_${HOST_ARCH} AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$"
+            AND NOT CMAKE_CXX_FLAGS MATCHES "-tp")
+            set(CPU_ARCH_FLAGS "$<$<COMPILE_LANGUAGE:C,CXX>:-tp=${TARGET_${HOST_ARCH}}>" PARENT_SCOPE)
+        endif()
     endif()
 
 endfunction()

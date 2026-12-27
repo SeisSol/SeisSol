@@ -72,9 +72,9 @@ set(DEVICE_ARCH "auto" CACHE STRING "Type of GPU architecture")
 # TODO: add vendor name here
 # (NOTE: bdw,skl,pvc as labels are kept for legacy reasons; prefer 8_0_0, 9_0_9, 12_60_7 resp.)
 set(DEVICE_ARCH_OPTIONS none auto generic
-        sm_60 sm_61 sm_62 sm_70 sm_71 sm_75 sm_80 sm_86 sm_87 sm_89 sm_90 sm_100 sm_101 sm_103 sm_110 sm_120 sm_121 # Nvidia
-        gfx900 gfx906 gfx908 gfx90a gfx942 gfx950 gfx1010 gfx1030 gfx1100 gfx1101 gfx1102 gfx1103 gfx1200 gfx1201   # AMD
-        8_0_0 9_0_9 12_10_0 12_55_8 12_56_5 12_57_0 12_60_7 12_61_7 20_1_4 20_2_0 bdw skl pvc)                      # Intel
+        sm_60 sm_61 sm_62 sm_70 sm_71 sm_75 sm_80 sm_86 sm_87 sm_89 sm_90 sm_100 sm_101 sm_103 sm_110 sm_120 sm_121                 # Nvidia
+        gfx900 gfx906 gfx908 gfx90a gfx942 gfx950 gfx1010 gfx1030 gfx1100 gfx1101 gfx1102 gfx1103 gfx1200 gfx1201 gfx1250 gfx1251   # AMD
+        8_0_0 9_0_9 12_10_0 12_55_8 12_56_5 12_57_0 12_60_7 12_61_7 20_1_4 20_2_0 bdw skl pvc)                                      # Intel
 set_property(CACHE DEVICE_ARCH PROPERTY STRINGS ${DEVICE_ARCH_OPTIONS})
 
 set(PRECISION "double" CACHE STRING "Type of floating point precision, namely: double/single")
@@ -128,7 +128,9 @@ set(DEVICE_CODEGEN "auto" CACHE STRING "GPU code generators")
 set(DEVICE_CODEGEN_OPTIONS "auto" "gemmforge-chainforge" "tensorforge" "tinytc")
 set_property(CACHE DEVICE_CODEGEN PROPERTY STRINGS ${DEVICE_CODEGEN_OPTIONS})
 
-option(NEW_BINARY_NAMING "Use the updated binary naming scheme" OFF)
+option(NEW_BINARY_NAMING "Use the updated binary naming scheme" ON)
+
+set(CUSTOM_BINARY_SUFFIX "" CACHE STRING "Specifies an optional extra suffix for binary files and libraries")
 
 #-------------------------------------------------------------------------------
 # ------------------------------- ERROR CHECKING -------------------------------
@@ -157,6 +159,12 @@ check_parameter("PRECISION" ${PRECISION} "${PRECISION_OPTIONS}")
 check_parameter("PLASTICITY_METHOD" ${PLASTICITY_METHOD} "${PLASTICITY_OPTIONS}")
 # check_parameter("LOG_LEVEL" ${LOG_LEVEL} "${LOG_LEVEL_OPTIONS}")
 check_parameter("LOG_LEVEL_MASTER" ${LOG_LEVEL_MASTER} "${LOG_LEVEL_MASTER_OPTIONS}")
+
+# resolve the alias before anything is looked up by the equation name
+if (EQUATIONS STREQUAL "viscoelastic2")
+    message(STATUS "viscoelastic2 is equivalent to viscoelastic and mapped to it as such.")
+    set(EQUATIONS "viscoelastic" CACHE STRING "" FORCE)
+endif()
 
 string(REPLACE "," ";" GEMM_TOOLS_LIST ${GEMM_TOOLS_LIST})
 
@@ -279,6 +287,13 @@ else()
     set(IS_NVIDIA_OR_AMD OFF)
 endif()
 
+if ((DEVICE_BACKEND STREQUAL "acpp" OR DEVICE_BACKEND STREQUAL "hipsycl") AND DEVICE_VENDOR STREQUAL "amd")
+    # GemmForge refuses them, and TensorForge writes the kernels for them with helpers and builtins of HIP,
+    # which do not compile through AdaptiveCpp
+    message(FATAL_ERROR "No GPU code generator supports AdaptiveCpp on AMD GPUs. "
+                        "Please use DEVICE_BACKEND=hip instead.")
+endif()
+
 if (NOT ${DEVICE_BACKEND} STREQUAL "none")
     string(REPLACE "," ";" DEVICE_CODEGEN ${DEVICE_CODEGEN})
 
@@ -315,10 +330,19 @@ if (NOT ${DEVICE_BACKEND} STREQUAL "none")
         endif()
 
         # generic device GEMM tool
-        execute_process(COMMAND "${Python3_EXECUTABLE}" -c "import gemmforge; gemmforge.print_cmake_path()"
-                        OUTPUT_VARIABLE GEMMFORGE_PATH ERROR_QUIET)
-        set(CMAKE_PREFIX_PATH "${GEMMFORGE_PATH}" ${CMAKE_PREFIX_PATH})
-        find_package(GemmForge 0.0.207 QUIET)
+        if (DEVICE_BACKEND STREQUAL "acpp")
+            # it does not know this backend, and its CMake file would end the configuration here
+            set(GemmForge_FOUND OFF)
+            if (NOT TensorForge_FOUND)
+                message(FATAL_ERROR "DEVICE_BACKEND=acpp needs TensorForge as the GPU code generator, "
+                                    "but it was not found.")
+            endif()
+        else()
+            execute_process(COMMAND "${Python3_EXECUTABLE}" -c "import gemmforge; gemmforge.print_cmake_path()"
+                            OUTPUT_VARIABLE GEMMFORGE_PATH ERROR_QUIET)
+            set(CMAKE_PREFIX_PATH "${GEMMFORGE_PATH}" ${CMAKE_PREFIX_PATH})
+            find_package(GemmForge 0.0.207 QUIET)
+        endif()
         if (GemmForge_FOUND)
             if ((AUTO_DEVICE_CODEGEN_BACKEND STREQUAL "none") OR (AUTO_DEVICE_CODEGEN_BACKEND STREQUAL "default"))
                 message(STATUS "GPUs are enabled, adding GemmForge (and ChainForge, if available)")
@@ -417,11 +441,11 @@ message(STATUS "Memory alignment has been set to ${ALIGNMENT} B.")
 message(STATUS "Vector size has been set to ${VECTORSIZE} B.")
 
 # check NUMBER_OF_MECHANISMS
-if ((NOT "${EQUATIONS}" MATCHES "viscoelastic.?") AND ${NUMBER_OF_MECHANISMS} GREATER 0)
+if ((NOT "${EQUATIONS}" STREQUAL "viscoelastic") AND ${NUMBER_OF_MECHANISMS} GREATER 0)
     message(FATAL_ERROR "${EQUATIONS} does not support a NUMBER_OF_MECHANISMS > 0.")
 endif()
 
-if ("${EQUATIONS}" MATCHES "viscoelastic.?" AND ${NUMBER_OF_MECHANISMS} LESS 1)
+if ("${EQUATIONS}" STREQUAL "viscoelastic" AND ${NUMBER_OF_MECHANISMS} LESS 1)
     message(FATAL_ERROR "${EQUATIONS} needs a NUMBER_OF_MECHANISMS > 0.")
 endif()
 
@@ -435,12 +459,32 @@ endif()
 
 
 # check NUMBER_OF_FUSED_SIMULATIONS
-math(EXPR IS_ALIGNED_MULT_SIMULATIONS
-        "${NUMBER_OF_FUSED_SIMULATIONS} % (${ALIGNMENT} / ${REAL_SIZE_IN_BYTES})")
-
-if (NOT ${NUMBER_OF_FUSED_SIMULATIONS} EQUAL 1 AND NOT ${IS_ALIGNED_MULT_SIMULATIONS} EQUAL 0)
-    math(EXPR FACTOR "${ALIGNMENT} / ${REAL_SIZE_IN_BYTES}")
-    message(WARNING "a number of fused simulations should be multiple of ${FACTOR}. Expect code generation errors and/or degraded performance when continuing.")
+# The simulation index is the leading dimension of all fused tensors, and the code generator pads a
+# leading dimension to the vector size. Padded simulation lanes would only cost memory and work, and
+# the hand-written parts of SeisSol index the fused tensors with NumSimulations as the stride. So
+# reduce the vector size to the largest power of two that divides the fused simulations, in bytes
+# (e.g. to 32 B for 8 single precision simulations on a 64 B architecture). The memory alignment
+# may stay larger.
+set(CODEGEN_VECTORSIZE ${OVERRIDE_VECTORSIZE})
+if (NUMBER_OF_FUSED_SIMULATIONS GREATER 1 AND EQUATIONS STREQUAL "poroelastic")
+    # the code generation of the space-time predictor would end with an IndexError
+    message(FATAL_ERROR "Poroelastic media do not support fused simulations. "
+                        "Please set NUMBER_OF_FUSED_SIMULATIONS to 1.")
+endif()
+if (NUMBER_OF_FUSED_SIMULATIONS GREATER 1)
+    math(EXPR FUSED_SIMULATIONS_BYTES "${NUMBER_OF_FUSED_SIMULATIONS} * ${REAL_SIZE_IN_BYTES}")
+    set(FUSED_VECTORSIZE ${VECTORSIZE})
+    math(EXPR FUSED_REMAINDER "${FUSED_SIMULATIONS_BYTES} % ${FUSED_VECTORSIZE}")
+    while (NOT FUSED_REMAINDER EQUAL 0)
+        math(EXPR FUSED_VECTORSIZE "${FUSED_VECTORSIZE} / 2")
+        math(EXPR FUSED_REMAINDER "${FUSED_SIMULATIONS_BYTES} % ${FUSED_VECTORSIZE}")
+    endwhile()
+    if (NOT FUSED_VECTORSIZE EQUAL VECTORSIZE)
+        message(STATUS "Reducing the vector size from ${VECTORSIZE} B to ${FUSED_VECTORSIZE} B, "
+                       "so that the ${NUMBER_OF_FUSED_SIMULATIONS} fused simulations are not padded.")
+        set(VECTORSIZE ${FUSED_VECTORSIZE})
+        set(CODEGEN_VECTORSIZE ${FUSED_VECTORSIZE})
+    endif()
 endif()
 
 #-------------------------------------------------------------------------------

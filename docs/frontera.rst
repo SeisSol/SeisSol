@@ -97,7 +97,7 @@ The dynamic libraries can be copied to $SCRATCH with the following commands:
 .. code-block:: bash
 
     # replace by the path to your seissol executable
-    mkdir -p $SCRATCH/libdump  && ldd SeisSol_Release_dskx_6_elastic | grep -E "/work|/scratch" | awk '{print $(NF-1)}' | xargs -I _ cp _ $SCRATCH/libdump
+    mkdir -p $SCRATCH/libdump  && ldd seissol-elastic-o6-f64 | grep -E "/work|/scratch" | awk '{print $(NF-1)}' | xargs -I _ cp _ $SCRATCH/libdump
 
 Then you can unload the seissol-env module and add the required dynamic libraries, e.g. with:
 
@@ -156,6 +156,6 @@ In particular, note how timeout and retry count are increased.
 
 
     # Launch MPI code...
-    seissol_exe=SeisSol_Release_dskx_6_viscoelastic2
+    seissol_exe=seissol-viscoelastic-m3-o6-f64
     echo $seissol_exe
     time -p ibrun $seissol_exe parameters.par

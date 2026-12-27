@@ -8,5 +8,8 @@
 #include <doctest.h>
 
 #include "FaceMap.t.h"
+#include "Parameters/DRParameters.t.h"
+#include "Parameters/OutputParameters.t.h"
 #include "PointMapper.t.h"
+#include "TimeStepping/GlobalTimestep.t.h"
 #include "TimeStepping/LTSWeights.t.h"

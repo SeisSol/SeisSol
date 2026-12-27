@@ -15,8 +15,12 @@
 #include "SeisSol.h"
 #include "TestHelper.h"
 
+#include <Eigen/Dense>
+#include <cmath>
+#include <cstddef>
 #include <memory>
 #include <numeric>
+#include <vector>
 
 namespace seissol::unit_test {
 
@@ -64,6 +68,79 @@ TEST_CASE("LTS Weights") {
       std::vector<unsigned>{2, 2, 1, 1, 1, 1, 1, 2, 1, 1, 2, 2, 2, 1, 1, 1, 1, 2, 2, 2, 1, 1, 2, 1};
 
   REQUIRE(givenWeights == expectedWeights);
+}
+
+TEST_CASE("The time steps are those of the displaced and scaled mesh") {
+  using namespace seissol::initializer::time_stepping;
+  const auto faceMap = defaultFaceMap();
+
+  // the time steps of the cells of mesh.h5, by the id of the cell in the file
+  const auto timestepsOf = [&](const Eigen::Vector3d& displacement,
+                               const Eigen::Matrix3d& scaling) {
+    std::cout.setstate(std::ios_base::failbit);
+    const LtsWeightsConfig config{
+        seissol::initializer::parameters::BoundaryFormat::I32, {2}, 1, 1, 1};
+    seissol::initializer::parameters::SeisSolParameters seissolParameters{};
+    seissolParameters.timeStepping.lts = seissol::initializer::parameters::LtsParameters(
+        {2},
+        1.0,
+        0.01,
+        false,
+        100,
+        false,
+        1.0,
+        seissol::initializer::parameters::AutoMergeCostBaseline::MaxWiggleFactor,
+        seissol::initializer::parameters::LtsWeightsTypes::ExponentialWeights);
+    seissolParameters.timeStepping.cfl = 1;
+    seissolParameters.timeStepping.maxTimestepWidth = 5000.0;
+    seissolParameters.model.materialFileName = tpath("Testing/material.yaml");
+    seissolParameters.model.useCellHomogenizedMaterial = false;
+    seissolParameters.model.plasticity = false;
+    seissolParameters.mesh.displacement = displacement;
+    seissolParameters.mesh.scaling = scaling;
+    const utils::Env env("SEISSOL_");
+    seissol::SeisSol seissolInstance(seissolParameters, env);
+
+    auto ltsWeights = std::make_unique<ExponentialWeights>(config, seissolInstance);
+    const auto pumlReader =
+        seissol::geometry::PUMLReader(tpath("Testing/mesh.h5"),
+                                      "Default",
+                                      faceMap,
+                                      seissol::initializer::parameters::BoundaryFormat::I32,
+                                      seissol::initializer::parameters::TopologyFormat::Geometric,
+                                      ltsWeights.get());
+    std::cout.clear();
+
+    std::vector<double> timesteps(24);
+    for (const auto& element : pumlReader.getElements()) {
+      timesteps.at(element.globalId) = element.timestep;
+    }
+    return timesteps;
+  };
+
+  // The cells with y <= 0.5 have one material, all others another one. Displaced along y by far
+  // more than the size of the mesh, all cells have the one or the other.
+  const Eigen::Matrix3d unscaled = Eigen::Matrix3d::Identity();
+  const auto plain = timestepsOf(Eigen::Vector3d::Zero(), unscaled);
+  const auto below = timestepsOf(Eigen::Vector3d(0.0, -1024.0, 0.0), unscaled);
+  const auto above = timestepsOf(Eigen::Vector3d(0.0, 1024.0, 0.0), unscaled);
+  const auto aboveScaled = timestepsOf(Eigen::Vector3d(0.0, 1024.0, 0.0), 4.0 * unscaled);
+
+  const auto same = [](double a, double b) { return std::abs(a - b) <= 1e-10 * std::abs(b); };
+  std::size_t likeBelow = 0;
+  std::size_t likeAbove = 0;
+  for (std::size_t cell = 0; cell < plain.size(); ++cell) {
+    CAPTURE(cell);
+    REQUIRE(plain[cell] > 0);
+    CHECK_FALSE(same(below[cell], above[cell]));
+    likeBelow += same(plain[cell], below[cell]) ? 1 : 0;
+    likeAbove += same(plain[cell], above[cell]) ? 1 : 0;
+    // four times the size, and hence four times the time step
+    CHECK(same(aboveScaled[cell], 4.0 * above[cell]));
+  }
+  CHECK(likeBelow > 0);
+  CHECK(likeAbove > 0);
+  CHECK(likeBelow + likeAbove == plain.size());
 }
 
 TEST_CASE("Cost function for LTS") {

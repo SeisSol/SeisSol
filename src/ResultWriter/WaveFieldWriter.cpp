@@ -21,6 +21,7 @@
 #include "Parallel/MPI.h"
 #include "ResultWriter/WaveFieldWriterExecutor.h"
 #include "SeisSol.h"
+#include "Solver/MultipleSimulations.h"
 
 #include <algorithm>
 #include <async/Module.h>
@@ -152,6 +153,11 @@ void seissol::writer::WaveFieldWriter::init(
   Modules::registerHook(*this, ModuleHook::SynchronizationPoint);
 
   logInfo() << "Initializing XDMF wave field output.";
+  if constexpr (multisim::MultisimEnabled) {
+    logWarning() << "The XDMF wave field output holds only the first of the"
+                 << multisim::NumSimulations
+                 << "fused simulations. The VTKHDF output (wavefieldvtkorder) holds all of them.";
+  }
 
   /** All initialization parameters */
   WaveFieldInitParam param{};

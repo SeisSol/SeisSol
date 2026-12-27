@@ -56,7 +56,11 @@ struct CellToVertexArray {
 
   static CellToVertexArray fromMeshReader(const seissol::geometry::MeshReader& meshReader);
 #ifdef USE_HDF
-  static CellToVertexArray fromPUML(const seissol::geometry::PumlMesh& mesh);
+  // the vertices of the file, moved to where the run has them: displaced first, then scaled (see
+  // MeshParameters)
+  static CellToVertexArray fromPUML(const seissol::geometry::PumlMesh& mesh,
+                                    const Eigen::Vector3d& displacement,
+                                    const Eigen::Matrix3d& scaling);
 #endif
   static CellToVertexArray
       fromVectors(const std::vector<std::array<std::array<double, 3>, 4>>& vertices,

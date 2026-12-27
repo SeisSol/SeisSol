@@ -30,8 +30,6 @@ class Plasticity {
   /** Returns 1 if there was plastic yielding otherwise 0.
    */
   static std::size_t computePlasticity(double oneMinusIntegratingFactor,
-                                       double timeStepWidth,
-                                       double tV,
                                        const GlobalData* global,
                                        const seissol::model::PlasticityData* plasticityData,
                                        real degreesOfFreedom[tensor::Q::size()],
@@ -41,6 +39,7 @@ class Plasticity {
                                        double tV,
                                        const GlobalData* global,
                                        recording::ConditionalPointersToRealsTable& table,
+                                       recording::ConditionalIndicesTable& indicesTable,
                                        seissol::model::PlasticityData* plasticityData,
                                        std::size_t* yieldCounter,
                                        unsigned* isAdjustableVector,

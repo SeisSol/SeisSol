@@ -149,7 +149,7 @@ void GlobalDataInitializer<MatrixManipPolicyT>::init(GlobalData& globalData,
   globalMatrixMemSize +=
       yateto::alignedUpper(tensor::projectQP::size(), yateto::alignedReals<real>(prop.alignment));
 
-#ifdef USE_VISCOELASTIC2
+#ifdef USE_VISCOELASTIC
   globalMatrixMemSize +=
       yateto::alignedUpper(tensor::selectAne::size(), yateto::alignedReals<real>(prop.alignment));
   globalMatrixMemSize +=
@@ -201,7 +201,7 @@ void GlobalDataInitializer<MatrixManipPolicyT>::init(GlobalData& globalData,
   copyManager.template copyTensorToMemAndSetPtr<init::projectQP>(
       globalMatrixMemPtr, globalData.projectQPMatrix, prop.alignment);
 
-#ifdef USE_VISCOELASTIC2
+#ifdef USE_VISCOELASTIC
   copyManager.template copyTensorToMemAndSetPtr<init::selectAne>(
       globalMatrixMemPtr, globalData.selectAne, prop.alignment);
   copyManager.template copyTensorToMemAndSetPtr<init::selectEla>(

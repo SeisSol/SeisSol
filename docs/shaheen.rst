@@ -150,4 +150,4 @@ Here is an example job submission script for SeisSol on Shaheen (to be launched 
   export MPICH_MAX_THREAD_SAFETY=multiple
   # update to output folder
   lfs setstripe -c 32 output
-  srun path_2_SeisSol_Release_dhsw_4_elastic parameters.par
+  srun path_2_seissol-elastic-o4-f64 parameters.par

@@ -17,7 +17,7 @@
 
 // IWYU pragma: begin_exports
 
-#ifdef USE_VISCOELASTIC2
+#ifdef USE_VISCOELASTIC
 #include "Kernels/LinearCKAnelastic/Local.h"
 #include "Kernels/LinearCKAnelastic/Neighbor.h"
 #include "Kernels/LinearCKAnelastic/Time.h"
