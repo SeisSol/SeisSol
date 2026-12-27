@@ -88,9 +88,9 @@ outputs are computed the same way, in one program with those of a script without
 output of a script needs a name of its own, as for the wavefield. The state of a program lives
 with the faces and is written to the checkpoints as for the wavefield, with the fingerprint of what
 it depends on, its points (``surfacevtkorder``, ``surfaceoutputrefinement`` and
-``surfaceprojection``) and the cadence of the calls. ``surfacescriptinterval`` bounds the time
-between two evaluations of a program with state, as ``wavefieldscriptinterval`` does for the
-wavefield.
+``surfaceprojection``) and the cadence of the calls. A script says when it is called by ``every``
+(see :ref:`there <script_every>`), and ``surfacescriptinterval`` bounds the time between two
+evaluations of one with state that does not, as ``wavefieldscriptinterval`` does for the wavefield.
 
 .. code-block:: text
 
@@ -129,55 +129,49 @@ after a high-pass of the second order at 0.1 Hz, with the library of sderiv:
 A filter that runs along with the simulation shifts the phase of the signal, which changes its
 peaks. A recorded series is often filtered forward and then backward in time instead. That shifts
 nothing, but needs the signal after the time in question. ``signal.zerophase(u, fc, h, n)`` does it
-over a window: it keeps the last ``n`` values, runs the backward pass over them in every call, and
-gives what the two passes make of them, the newest first, as if the series ended with the call. The
-oldest, ``[n - 1]``, is the value of the whole series, ``n - 1`` calls late:
+over a window of a signal that is sampled every ``h`` seconds. It keeps the last ``n`` values, runs
+the backward pass over them in every call, and gives what the two passes make of them, the newest
+first, as if the series ended with the call. The oldest, ``[n - 1]``, is the value of the whole
+series, ``n - 1`` calls late. The script says that it is called every ``h`` seconds (see :ref:`there
+<script_every>`):
 
 .. code-block:: text
 
    # zerophase.sderiv
    import motion
    import signal
-   out state def motions(v1, v2, v3, dt) =
-     def v = signal.zerophase([v1, v2, v3], 0.1, dt, n = 210)[209]
+   def fc = 0.1                    # the corner of the filter in Hz
+   def h = 0.1                     # the time between two calls in s
+   def n = ceil(2.1 / (fc * h))    # the calls in the window, 210
+   out state def motions(v1, v2, v3) every h =
+     def v = signal.zerophase([v1, v2, v3], fc, h, n)[n - 1]
      def along = motion.rotated(v[0], v[1], motion.angles(180))
      in {rotd50 = motion.rotd50(signal.peak(along)), pgv_v = signal.peak(v[2])}
 
 .. code-block:: Fortran
 
    &Output
-   EpochInterval = 0.1
    surfacescript = 'sderiv:zerophase.sderiv'
-   surfacescriptinterval = 0.1
    /
 
 So the simulation has to run on for the length of the window after the motion of interest. Where it
-does not, ``signal.zerophase_peak(v3, 0.1, dt, n = 210)`` is the peak that takes the values in the
-window as if the series ended now.
+does not, ``signal.zerophase_peak(v3, fc, h, n)`` is the peak that takes the values in the window as
+if the series ended now.
 
 - What the window cuts off is about 1e-4 of the signal if its ``n`` calls cover ``2.1 / fc``, 21 s
-  here, and 1e-2 if they cover half of that. A window that covers less than a period of the corner,
-  ``1 / fc``, ends the run in the call that fills it: ``zerophase`` has a check of it (see
-  :ref:`checks <script_checks>`).
-- The interval keeps ``n`` small, as the operations of the program grow with it; with a call per
-  time step, the window would have to hold far more values. In turn, a peak misses what happens
-  between two calls.
-- The calls of a cell are a whole number of its time steps apart. So they may be closer than the
-  interval, by up to a half where that is not much longer than a time step, and ``n`` has to allow
-  for it.
-- Every synchronization point is a call as well, i.e. wherever any output, the energies or a
-  checkpoint is due. With ``EnergyOutputInterval = 0.05``, the window above covers only half of its
-  21 s. The calls are exactly the interval apart if there is a synchronization point at each of its
-  multiples and none in between. ``EpochInterval = 0.1`` gives those, and writes nothing (see
-  :ref:`run-summary`); the intervals of all outputs then have to be multiples of 0.1, too.
-- Every point keeps the window, ``n`` values of each signal and ``n`` time steps. The script above
-  has 1,026 states of 8 bytes with those of the peaks (see ``sderiv check``), so a million output
-  points take 8 GB. For its 11,840 operations SeisSol warns of an unusual size; the compiler took
-  6 s for the kernel of a CPU and 13 s for that of an NVIDIA GPU.
-- On an Intel GPU (Data Center GPU Max), the compiler takes 2.5 minutes for this kernel, at every
-  start of SeisSol. The window cannot be much longer there: with ``n = 280``, the kernel still
-  builds; with ``n = 420``, it needs more scratch memory than a thread of the GPU may have, and the
-  run ends at its start.
+  here, and 1e-2 if they cover half of that.
+- SeisSol ends with an error when it loads the script if the window covers less than a period of the
+  corner, ``1 / fc``, or if the script is not called every ``h`` seconds: ``zerophase`` has a check
+  of the one (see :ref:`checks <script_checks>`), and ``every h`` in its head for the other.
+- A longer interval makes ``n`` smaller, and so the program, whose operations grow with ``n``. In
+  turn, a peak misses what happens between two calls: of a wave of the frequency ``f``, up to
+  ``1 - cos(pi * f * h)``, 5 % at 1 Hz and calls every 0.1 s.
+- Every point keeps the window, ``n`` values of each signal. The script above has 818 states of 8
+  bytes with those of the peaks (see ``sderiv check``), so a million output points take 6.5 GB.
+- SeisSol compiles the script when it starts. That takes about 10 s for the 9,758 operations
+  above, for a CPU as well as for an NVIDIA or an Intel GPU (Data Center GPU Max). On the latter,
+  ``n = 630`` takes 1.5 minutes, and is about the longest window that builds, as a thread of this
+  GPU has 256 KB at most for what does not fit into its registers.
 
 High-Order VTKHDF Output
 ------------------------

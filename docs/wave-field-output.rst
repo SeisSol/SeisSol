@@ -260,6 +260,36 @@ then takes at fewer times, and a state that sums ``v1 * dt`` sums over longer st
    wavefieldscriptinterval = 0.01   ! at most 0.01 s between two evaluations; 0, the default: every step
    /
 
+.. _script_every:
+
+What some scripts compute depends on the time between two calls, such as a mean over the last ten
+values. These say themselves when they are called, by ``every`` in the head of the output:
+
+.. code-block:: text
+
+   # mean.sderiv: the mean of the vertical velocity over the last second
+   import signal
+   out state def mean(v3) every 0.1 = sum(signal.window(v3, 0, 10)) / 10
+
+SeisSol calls the program at 0, 0.1, 0.2 and so on, and at no other time, whenever outputs, energies
+or checkpoints are due. ``t`` is that time, and ``dt`` is 0 in the first call and 0.1 in all others.
+Until the next call, the outputs keep the values of the last one, also an output that reads no state,
+which SeisSol keeps in one then.
+
+- The interval is one of the whole program. Every output gives the same one, or ``every 0.1``, on a
+  line of its own, gives it for all of them. It may be computed, but not from values of the point:
+  ``def h = 1 / 50`` and ``every h``, say.
+- All cells are at the same time in a call, as they are for an output: a time step of every cell ends
+  there. That costs little if the interval is much longer than the time steps. On a mesh for an
+  earthquake where most cells step by 0.6 to 10 ms, calls every 0.1 s take 1 % more updates of cells,
+  every 0.01 s 14 % more, and every 0.001 s 68 % more. A simulation epoch ends there, too, so the
+  log reports the progress at every call (see :ref:`run-summary`).
+- ``wavefieldscriptinterval`` is for scripts that do not say when they are called. Along with one that
+  does, it is an error.
+- Only the scripts of the wavefield and of the free surface output may have an interval. The run
+  evaluates all others, such as those of a material or a boundary, wherever it needs their values.
+- On a GPU, a script with an interval needs a build with the runtime compiler of the GPU.
+
 A program may check what it computes (see :ref:`checks <script_checks>`). With ``check pgv < 50, "a
 plausible velocity"`` in the script above, the first point that is faster ends the run, here one of
 a run whose time steps were too large (``CFL = 2``):
@@ -297,9 +327,9 @@ number of states; an array has one per element. The checkpoint keeps with the st
 its values mean: the fingerprint of what the states depend on (their updates and what these read, by
 name; not an output that no state reads, and not a comment), the output points
 (``wavefieldvtkorder``, ``refinement``, ``wavefieldprojection`` and the number of fused
-simulations), and when the program is called (after every time step, or with
-``wavefieldscriptinterval``; on a GPU of a build without the runtime compiler of the GPU, at every
-write). A restart continues the state only if all three are
+simulations), and when the program is called (after every time step, with
+``wavefieldscriptinterval``, or ``every`` so many seconds; on a GPU of a build without the runtime
+compiler of the GPU, at every write). A restart continues the state only if all three are
 those of the run; otherwise the state starts over from its initial values, with a warning that names
 both. ``acceptderivedstate = 1`` in ``&Output`` continues a state written by another program or at
 another cadence all the same, but not one of other points. The dataset ``derivedstate`` of the

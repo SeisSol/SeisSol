@@ -365,6 +365,21 @@ it, ``pgv.largest.s`` or ``mean.window.w[0]``; a second call of a function in on
 A state the whole module reads is declared as in the core format, ``state peak = 0`` and ``next peak
 = max(peak, v)``: ``peak`` is the value of the call before, wherever it stands.
 
+When a program is called is up to SeisSol, which gives the time since the call before as ``dt``. Only
+a script of the wavefield or of the free surface output may say it itself, by ``every`` in the head of
+its output (see :ref:`there <script_every>`). A function that is right for one interval alone asks
+for it in the same way; a call of it in a program with another interval, or with none, is an error.
+The mean over the last ``width`` seconds, say, with the library ``signal`` (below):
+
+.. code-block:: text
+
+   in v3
+   import signal
+   state def mean(x, width : fixed, h : fixed) every h =
+     def n = round(width / h)
+     in sum(signal.window(x, 0, n)) / n
+   out def v3_mean every 0.1 = mean(v3, 1, 0.1)
+
 A type names the form of a value: ``type velocities = {rho, vp, vs}`` is a record of three numbers,
 ``number[3]`` an array of three, and a field may have a type, ``{material : elastic, normal :
 number[3]}``. The materials of SeisSol are types of their parameters -- ``elastic``, ``acoustic``,
@@ -412,8 +427,8 @@ imported by another one. The library has:
   equal steps the filters are those of SciPy and ObsPy. Their step is a function, too, for a filter
   that pauses, say: ``state s = signal.butterworth_rest next if active then
   signal.butterworth_step(s, u, fc, h) else s``, of which ``s.low`` and ``s.high`` are the two.
-  ``zerophase(u, fc, h, n)`` and ``zerophase_peak(u, fc, h, n)`` filter without a shift of phase
-  (see :ref:`ground_motion_outputs`).
+  ``zerophase(u, fc, h, n)`` and ``zerophase_peak(u, fc, h, n)`` filter without a shift of phase, in
+  a program that is called every ``h`` (see :ref:`ground_motion_outputs`).
 
 RotD100 and RotD50 of the velocity, say, as a derived output with a state per angle:
 
@@ -670,13 +685,13 @@ loop on a value of the point, the use of one as a number of Python (``math.sqrt`
 and the functions of NumPy the program has no exact counterpart for (``np.round``, ``np.fmod``,
 ``//``), each with the line of the model. A parameter with a default is a constant of the model.
 ``@sd.model(state={"peak": 0.0})`` declares a state, which the parameter of its name reads and the
-output of its name gives the next value of; ``sd.check(condition, message)`` a check;
-``sd.percentile`` and ``sd.median`` the operation; ``sd.dataset(path, components, ...)`` a dataset,
-a relative path relative to the model, sampled as ``g.rho(x, y, z)`` -- or, of the kind
-``"cells"``, data on the mesh, read as ``d.rho``, which has values only in SeisSol. Outside of a
-trace, a dataset is sampled by the program SeisSol samples it with, through the module ``sderiv``
-of a build with ``-DSDERIV_PYTHON=ON``, as is ``material.evaluate()``, which gives the values of
-the program itself.
+output of its name gives the next value of; ``@sd.model(every=0.1)`` the interval of the calls;
+``sd.check(condition, message)`` a check; ``sd.percentile`` and ``sd.median`` the operation;
+``sd.dataset(path, components, ...)`` a dataset, a relative path relative to the model, sampled as
+``g.rho(x, y, z)`` -- or, of the kind ``"cells"``, data on the mesh, read as ``d.rho``, which has
+values only in SeisSol. Outside of a trace, a dataset is sampled by the program SeisSol samples it
+with, through the module ``sderiv`` of a build with ``-DSDERIV_PYTHON=ON``, as is
+``material.evaluate()``, which gives the values of the program itself.
 
 .. _script_checks:
 
@@ -689,13 +704,14 @@ mirror, and three kinds in the time loop:
 - the boundaries at every time point of the quadrature of a time step,
 - the slip of ``FL = 36`` at the end of every sub-step, and at its start as well if the script gives
   the slip and not its rate,
-- the derived outputs after the steps they follow, or when they are written if they keep no state.
+- the derived outputs after the steps they follow, at their calls if they say when these are
+  (``every``), or when they are written if they neither do nor keep a state.
 
 There, the message has the coordinates and the time, and for a derived output the cell and its side
 too. A CPU stops the run at once. A GPU computes on until the next outputs or checkpoints are due,
 and the run stops before any of them is written, with one of the points that failed. So nothing is
-written that was computed after a failed check. A derived output that keeps no state is checked as it
-is written; a checkpoint of the same time may exist already.
+written that was computed after a failed check. A derived output that is computed when it is written
+is checked then; a checkpoint of the same time may exist already.
 
 In an sderiv module, a check may also stand among the definitions of an expression, so that a
 function says what it is defined for:
