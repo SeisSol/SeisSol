@@ -58,11 +58,12 @@ struct Tetrahedron {
       : i(i), j(j), k(k), l(l), a(Eigen::Matrix<T, 3, 1>(a)), b(Eigen::Matrix<T, 3, 1>(b)),
         c(Eigen::Matrix<T, 3, 1>(c)), d(Eigen::Matrix<T, 3, 1>(d)) {}
 
+  // the reference cell, with its vertices in the order in which a cell of the mesh has them
   static Tetrahedron<T> unitTetrahedron() {
     return Tetrahedron(Eigen::Matrix<T, 3, 1>(0, 0, 0),
-                       Eigen::Matrix<T, 3, 1>(0, 0, 1),
                        Eigen::Matrix<T, 3, 1>(1, 0, 0),
-                       Eigen::Matrix<T, 3, 1>(0, 1, 0));
+                       Eigen::Matrix<T, 3, 1>(0, 1, 0),
+                       Eigen::Matrix<T, 3, 1>(0, 0, 1));
   }
 
   [[nodiscard]] Eigen::Matrix<T, 3, 1> center() const { return middle(middle(a, b), middle(c, d)); }

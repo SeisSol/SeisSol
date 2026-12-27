@@ -62,9 +62,10 @@ TEST_CASE("Variable Subsampler") {
 
     // compute the expected result (and the subdivision) manually
     std::vector<basisFunction::SampledBasisFunctions<double>> sbf;
+    // (the parts leave out the vertices 3, 2, 1 and 0 of the cell, in this order)
+    sbf.emplace_back(ConvergenceOrder, 5. / 16, 5. / 16, 1. / 16);
     sbf.emplace_back(ConvergenceOrder, 5. / 16, 1. / 16, 5. / 16);
     sbf.emplace_back(ConvergenceOrder, 1. / 16, 5. / 16, 5. / 16);
-    sbf.emplace_back(ConvergenceOrder, 5. / 16, 5. / 16, 1. / 16);
     sbf.emplace_back(ConvergenceOrder, 5. / 16, 5. / 16, 5. / 16);
 
     for (std::size_t i = 0; i < Quantities; ++i) {
