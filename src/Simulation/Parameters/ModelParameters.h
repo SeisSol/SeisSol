@@ -43,7 +43,8 @@ std::unordered_map<int, ConfigId> readGroupConfigs(ParameterReader* baseReader, 
 /// fused simulations of `config` if not given.
 std::size_t readSimulationCount(ParameterReader* baseReader, ConfigId config);
 /// The lower orders that the cells may compute in, and where they do, by `lowerorders`,
-/// `lowerorderfrequency` and `lowerorderfaultwavelengths` in the `equations` section.
+/// `lowerorderfrequency`, `lowerorderfaultwavelengths` and `lowerordertimestep` in the `equations`
+/// section.
 LowerOrders readLowerOrders(ParameterReader* baseReader);
 /// The configurations of the run, its number of simulations and its lower orders (see the
 /// functions above).

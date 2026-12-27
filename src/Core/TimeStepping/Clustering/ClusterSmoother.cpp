@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <bit>
 #include <cstddef>
+#include <limits>
 #include <mpi.h>
 #include <unordered_map>
 #include <utility>
@@ -264,6 +265,13 @@ std::size_t ClusterSmoother::relax(std::vector<std::size_t>& clusterIds,
     totalNumberOfReductions += globalNumberOfReductions;
   } while (globalNumberOfReductions > 0);
   return totalNumberOfReductions;
+}
+
+void ClusterSmoother::smallestAcrossFaults(std::vector<std::size_t>& values) {
+  // the other faces allow any difference; half of the range leaves room for the values in the sum
+  constexpr auto Any = std::numeric_limits<std::size_t>::max() / 2;
+  relax(
+      values, SmoothingRule{.maxDifference = Any, .dynamicRuptureDifference = 0}, Mpi::mpi.comm());
 }
 
 } // namespace seissol::initializer

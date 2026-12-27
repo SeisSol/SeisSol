@@ -18,14 +18,18 @@
 namespace seissol::initializer::parameters {
 
 /// Where the cells of a run compute in a lower order than the configuration of their mesh group
-/// has: a cell takes the lowest of the `orders` that resolves the waves of the frequency
-/// `frequency` (in Hz) in it, unless it is at a fault, or closer to one than `faultWavelengths` of
-/// these waves (see chooseLowerOrders).
+/// has.
 struct LowerOrders {
   // none: every cell computes in the order of its mesh group
   std::vector<std::size_t> orders;
+  // where positive, a cell takes the lowest of the orders that resolves the waves of this frequency
+  // (in Hz) in it, unless it is at a fault, or closer to one than `faultWavelengths` of these waves
+  // (see chooseLowerOrders)
   double frequency{0};
   double faultWavelengths{1.5};
+  // where positive, a cell whose time step would be shorter than this one (in seconds) takes the
+  // highest of the orders in which it is not, or the lowest one (see lowerOrdersForTimestep)
+  double timestep{0};
 };
 
 /// The configurations the cells of a run compute in, and the number of its simulations.

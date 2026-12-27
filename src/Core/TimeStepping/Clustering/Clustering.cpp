@@ -83,6 +83,9 @@ const ClusteringResult&
   cells.averageOverNeighbors = [&](std::vector<double>& values) {
     ClusterSmoother(meshTopology, topologyArrays, *faceMap_).averageOverNeighbors(values);
   };
+  cells.smallestAcrossFaults = [&](std::vector<std::size_t>& values) {
+    ClusterSmoother(meshTopology, topologyArrays, *faceMap_).smallestAcrossFaults(values);
+  };
   auto details = timesteps_(cells);
   auto cellCosts = computeCostsPerTimestep(meshTopology, topologyArrays, details);
 

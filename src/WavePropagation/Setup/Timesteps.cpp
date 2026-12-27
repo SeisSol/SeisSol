@@ -43,6 +43,7 @@
 #include <limits>
 #include <memory>
 #include <mpi.h>
+#include <numeric>
 #include <sstream>
 #include <string>
 #include <type_traits>
@@ -53,29 +54,36 @@ namespace seissol::initializer {
 
 namespace {
 
-/// What the time steps of the cells of a rank came out with, for the report of computeTimesteps.
+/// What the time step of a cell came out with, over the points that its material is asked at in all
+/// simulations.
+struct CellReport {
+  // the time step that the wave speeds permit, without the bounds from above, and the one that
+  // their mean would permit, with them
+  double byWaves{std::numeric_limits<double>::infinity()};
+  double byMeanWaves{std::numeric_limits<double>::max()};
+  // the speed of the slowest waves, and the ratio between the maximum and the mean one of the
+  // fastest
+  double slowestWave{std::numeric_limits<double>::infinity()};
+  double contrast{1.0};
+  // what the spread of its impedances leaves of the time step, and whether they spread by more than
+  // the ratio, but smoothly
+  double weightAdjustedFactor{1.0};
+  bool smooth{false};
+};
+
+/// The same for all cells of a rank, for the report of computeTimesteps.
 struct TimestepReport {
-  // the cells whose impedances spread by more than the ratio, and of those the ones that are
-  // weight-adjusted, and the ones that spread smoothly
-  std::size_t weightAdjusted{0};
-  std::size_t smooth{0};
-  // the curved cells (see initializer::CurvedCell)
-  std::size_t curved{0};
-  double minWeightAdjustedFactor{1.0};
-  // the most points per cell the material was asked at, the largest ratio between the maximum and
-  // the mean wave speed of a cell, and the smallest time step bounded by the mean wave speeds
+  std::vector<CellReport> cells;
+  // the most points per cell the material was asked at
   std::size_t pointsPerCell{1};
-  double maxContrast{1.0};
-  double minMeanTimestep{std::numeric_limits<double>::max()};
-  // the speed of the slowest waves in each cell, over all these points
-  std::vector<double> slowestWaves;
 };
 
 /**
  * The time steps of the cells `cells` of the mesh, which `cellsOfConfig` holds, in the
  * configuration `Cfg`, into `timestep`: each the smallest one the materials of the files of the
  * simulations permit; and whether each is weight-adjusted, for any of them. By the variant a cell
- * needs, `adjustedAnyway` says whether it is, or may be, whatever its material does.
+ * needs, `adjustedAnyway` says whether it is, or may be, whatever its material does. What
+ * `timestep` and `report` held for these cells is overwritten.
  */
 template <typename Cfg>
 void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
@@ -141,6 +149,14 @@ void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
   // whether a cell asks for that projection at all
   const bool fitsJumps = weightAdjustedRatio > 0.0 && sampleSet != NoSet;
 
+  for (const auto cell : cells) {
+    timestep.cellTimeStepWidths[cell] = std::numeric_limits<double>::infinity();
+    timestep.weightAdjusted[cell] = 0;
+    timestep.curved[cell] = 0;
+    timestep.variants[cell] = 0;
+    report.cells[cell] = CellReport{};
+  }
+
   for (const auto& materialFile : materialFiles.files) {
     std::vector<std::vector<Material>> materials(queryGens.size());
     for (std::size_t set = 0; set < queryGens.size(); ++set) {
@@ -153,7 +169,7 @@ void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
       // the wave speed bounds the cell from above, the material time step from below
       double pWaveVel = 0.0;
       double pWaveVelSum = 0.0;
-      double& slowestWave = report.slowestWaves[cells[i]];
+      auto& ofCell = report.cells[cells[i]];
       double materialMaxTimestep = std::numeric_limits<double>::max();
       ImpedanceSpread spread;
       ImpedanceJump<Cfg> jump(faceBasis);
@@ -167,7 +183,7 @@ void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
           const auto pointWaveVel = material.getMaxWaveSpeed();
           pWaveVel = std::max(pWaveVel, pointWaveVel);
           pWaveVelSum += pointWaveVel;
-          slowestWave = std::min(slowestWave, slowestWaveSpeed(material));
+          ofCell.slowestWave = std::min(ofCell.slowestWave, slowestWaveSpeed(material));
           materialMaxTimestep = std::min(materialMaxTimestep, material.maximumTimestep());
           if (set < operatorSets) {
             spread.add(material);
@@ -202,9 +218,6 @@ void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
         const auto transform = cellsOfConfig.elementTransform(i);
         if constexpr (Curvilinear<Cfg>) {
           if (seissol::geometry::isCurved(*transform, vertices)) {
-            if (timestep.curved[cells[i]] == 0) {
-              ++report.curved;
-            }
             timestep.curved[cells[i]] = 1;
           }
         } else if (seissol::geometry::isCurved(*transform, vertices)) {
@@ -240,35 +253,34 @@ void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
           spreads &&
           isWeightAdjusted(ratio, jump.ratio(), weightAdjustedRatio, weightAdjustedJumpRatio);
       if (adjusted) {
-        if (timestep.weightAdjusted[cells[i]] == 0) {
-          ++report.weightAdjusted;
-        }
         timestep.weightAdjusted[cells[i]] = 1;
       } else if (spreads) {
-        ++report.smooth;
+        ofCell.smooth = true;
       }
       // (the cells that are weight-adjusted whatever their material does are known once the
       // variants of their neighbours are, see closeVariants)
       if (adjusted ||
           (ratio > UnshortenedSpread && adjustedAnyway.at(timestep.variants[cells[i]] & 3U))) {
         const double factor = spread.timestepFactor(Cfg::ConvergenceOrder);
-        report.minWeightAdjustedFactor = std::min(report.minWeightAdjustedFactor, factor);
+        ofCell.weightAdjustedFactor = std::min(ofCell.weightAdjustedFactor, factor);
         waveSpeedFactor = 1.0 / factor;
       }
 
-      const auto cellTimestep = [&](double waveSpeed) {
-        return std::min(thickness * computeCellTimestep(vertices,
-                                                        waveSpeed,
-                                                        timeStepping.cfl,
-                                                        std::numeric_limits<double>::max(),
-                                                        Cfg::ConvergenceOrder),
-                        cellMaxTimestep);
+      const auto timestepByWaves = [&](double waveSpeed) {
+        return thickness * computeCellTimestep(vertices,
+                                               waveSpeed,
+                                               timeStepping.cfl,
+                                               std::numeric_limits<double>::max(),
+                                               Cfg::ConvergenceOrder);
       };
+      const double byWaves = timestepByWaves(pWaveVel * waveSpeedFactor);
       timestep.cellTimeStepWidths[cells[i]] =
-          std::min(timestep.cellTimeStepWidths[cells[i]], cellTimestep(pWaveVel * waveSpeedFactor));
+          std::min(timestep.cellTimeStepWidths[cells[i]], std::min(byWaves, cellMaxTimestep));
 
-      report.maxContrast = std::max(report.maxContrast, pWaveVel / pWaveVelMean);
-      report.minMeanTimestep = std::min(report.minMeanTimestep, cellTimestep(pWaveVelMean));
+      ofCell.byWaves = std::min(ofCell.byWaves, byWaves);
+      ofCell.byMeanWaves =
+          std::min(ofCell.byMeanWaves, std::min(timestepByWaves(pWaveVelMean), cellMaxTimestep));
+      ofCell.contrast = std::max(ofCell.contrast, pWaveVel / pWaveVelMean);
     }
   }
 }
@@ -278,7 +290,7 @@ void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
 void reportResolution(const CellToVertexArray& cells,
                       const std::vector<ConfigId>& configs,
                       const std::vector<std::vector<std::size_t>>& configCells,
-                      const std::vector<double>& slowestWaves) {
+                      const TimestepReport& report) {
   logInfo()
       << "Frequencies (in Hz) that the cells resolve, i.e. at which waves lose at most 5 % of "
          "their amplitude over 50 wavelengths, in all, 99 %, 90 % and half of the volume:";
@@ -289,8 +301,9 @@ void reportResolution(const CellToVertexArray& cells,
 #pragma omp parallel for schedule(static)
     for (std::size_t i = 0; i < ofConfig.size(); ++i) {
       const auto cell = ofConfig[i];
-      frequencies[i] = resolvedFrequency(
-          configValue(config).convergenceOrder, slowestWaves[cell], longestEdge(cells, cell));
+      frequencies[i] = resolvedFrequency(configValue(config).convergenceOrder,
+                                         report.cells[cell].slowestWave,
+                                         longestEdge(cells, cell));
       const auto vertices = cells.elementCoordinates(cell);
       volumes[i] = std::abs((vertices[1] - vertices[0])
                                 .cross(vertices[2] - vertices[0])
@@ -320,85 +333,112 @@ GlobalTimestep computeTimesteps(const CellToVertexArray& cellToVertex,
                                 const data::ModelLoader& models) {
   GlobalTimestep timestep;
   timestep.cellTimeStepWidths.resize(cellToVertex.size);
-  timestep.weightAdjusted.assign(cellToVertex.size, 0);
-  timestep.curved.assign(cellToVertex.size, 0);
-  timestep.variants.assign(cellToVertex.size, 0);
+  timestep.weightAdjusted.resize(cellToVertex.size);
+  timestep.curved.resize(cellToVertex.size);
+  timestep.variants.resize(cellToVertex.size);
   TimestepReport report;
-  report.slowestWaves.assign(cellToVertex.size, std::numeric_limits<double>::infinity());
+  report.cells.resize(cellToVertex.size);
 
-  // the cells that a lower order than that of their mesh group is enough for
-  const auto lowerOrders =
-      runConfigs.lowerOrders.orders.empty()
-          ? std::vector<std::uint8_t>(cellToVertex.size, 0)
-          : chooseLowerOrders(cellToVertex, runConfigs, materialFileNames, models);
+  // the lower orders of the cells that do not compute in the one of their mesh group, and else zero
+  std::vector<std::uint8_t> lowerOrders(cellToVertex.size, 0);
+  if (runConfigs.lowerOrders.frequency > 0) {
+    lowerOrders = chooseLowerOrders(cellToVertex, runConfigs, materialFileNames, models);
+  }
+
+  // the cells `cells` by the configuration they compute in
+  const auto byConfig = [&](const std::vector<std::size_t>& cells) {
+    std::vector<std::vector<std::size_t>> configCells(builtConfigCount());
+    for (const auto cell : cells) {
+      const auto config =
+          runConfigs.configOfCell(cellToVertex.elementGroups(cell), 0, lowerOrders[cell]);
+      configCells[config].push_back(cell);
+    }
+    return configCells;
+  };
 
   // every cell with the material and the order of the configuration of its mesh group, or with the
   // lower order; the material file is queried for the cells of each configuration separately, since
   // another material need not be defined in their groups. The copies of a cell, which hold the
   // simulations of the run, step together, and so a cell takes the smallest time step that the
   // materials of the simulations allow, and is weight-adjusted where one of them asks for it.
-  std::vector<std::vector<std::size_t>> configCells(builtConfigCount());
-  for (std::size_t cell = 0; cell < cellToVertex.size; ++cell) {
-    const auto config =
-        runConfigs.configOfCell(cellToVertex.elementGroups(cell), 0, lowerOrders[cell]);
-    configCells[config].push_back(cell);
-  }
   const auto configs = runConfigs.configs();
   const parameters::SimulationFiles materialFiles(materialFileNames);
-  std::ranges::fill(timestep.cellTimeStepWidths, std::numeric_limits<double>::infinity());
-  for (const auto config : configs) {
-    const auto& cells = configCells[config];
-    // a rank without such cells asks for no point, but it opens the models as the others do: ASAGI
-    // opens a file on all ranks together where it shares the data among them
-    if (!seissol::Mpi::mpi.allreduce(!cells.empty(), MPI_LOR)) {
-      continue;
-    }
-    const auto cellsOfConfig =
-        configs.size() == 1 ? cellToVertex
-                            : seissol::initializer::CellToVertexArray::subset(cellToVertex, cells);
+  const auto evaluate = [&](const std::vector<std::vector<std::size_t>>& configCells) {
+    for (const auto config : configs) {
+      const auto& cells = configCells[config];
+      // a rank without such cells asks for no point, but it opens the models as the others do:
+      // ASAGI opens a file on all ranks together where it shares the data among them
+      if (!seissol::Mpi::mpi.allreduce(!cells.empty(), MPI_LOR)) {
+        continue;
+      }
+      const auto cellsOfConfig =
+          cells.size() == cellToVertex.size
+              ? cellToVertex
+              : seissol::initializer::CellToVertexArray::subset(cellToVertex, cells);
 
-    // whether a cell is weight-adjusted, or may be, whatever its material does: as every cell of
-    // the companion it computes in is, or for a face towards a medium of another kind that some
-    // cells of the run compute in
-    std::array<bool, OperatorVariantCount> adjustedAnyway{};
-    for (std::size_t variant = 0; variant < adjustedAnyway.size(); ++variant) {
-      const auto needed =
-          std::max(static_cast<OperatorVariant>(variant), configValue(config).variant);
-      const auto companion = variantConfig(baseConfig(config), needed);
-      adjustedAnyway[variant] =
-          kernels::alwaysWeightAdjusted(companion) ||
-          std::ranges::any_of(runConfigs.configsWithCompanions(), [&](ConfigId other) {
-            return kernels::weightAdjustedTowards(companion, other);
-          });
-    }
+      // whether a cell is weight-adjusted, or may be, whatever its material does: as every cell of
+      // the companion it computes in is, or for a face towards a medium of another kind that some
+      // cells of the run compute in
+      std::array<bool, OperatorVariantCount> adjustedAnyway{};
+      for (std::size_t variant = 0; variant < adjustedAnyway.size(); ++variant) {
+        const auto needed =
+            std::max(static_cast<OperatorVariant>(variant), configValue(config).variant);
+        const auto companion = variantConfig(baseConfig(config), needed);
+        adjustedAnyway[variant] =
+            kernels::alwaysWeightAdjusted(companion) ||
+            std::ranges::any_of(runConfigs.configsWithCompanions(), [&](ConfigId other) {
+              return kernels::weightAdjustedTowards(companion, other);
+            });
+      }
 
-    // with the most capable companion the build has of the configuration, whose samples bound
-    // every cell of it and say which ones need a companion (see OperatorVariant): the time steps
-    // are those of a build with that companion alone
-    dispatchConfig(config, [&](auto cfg) {
-      using Base = decltype(cfg);
-      using Curved = CompanionOf<Base, OperatorVariant::Curved>;
-      using Nodal = CompanionOf<Base, OperatorVariant::Nodal>;
-      using Top = std::conditional_t<!std::is_void_v<Curved>,
-                                     Curved,
-                                     std::conditional_t<!std::is_void_v<Nodal>, Nodal, Base>>;
-      timestepsOfConfig<Top>(cellsOfConfig,
-                             cells,
-                             wavePropagation,
-                             timeStepping,
-                             plasticity,
-                             materialFiles,
-                             models,
-                             adjustedAnyway,
-                             timestep,
-                             report);
-    });
+      // with the most capable companion the build has of the configuration, whose samples bound
+      // every cell of it and say which ones need a companion (see OperatorVariant): the time steps
+      // are those of a build with that companion alone
+      dispatchConfig(config, [&](auto cfg) {
+        using Base = decltype(cfg);
+        using Curved = CompanionOf<Base, OperatorVariant::Curved>;
+        using Nodal = CompanionOf<Base, OperatorVariant::Nodal>;
+        using Top = std::conditional_t<!std::is_void_v<Curved>,
+                                       Curved,
+                                       std::conditional_t<!std::is_void_v<Nodal>, Nodal, Base>>;
+        timestepsOfConfig<Top>(cellsOfConfig,
+                               cells,
+                               wavePropagation,
+                               timeStepping,
+                               plasticity,
+                               materialFiles,
+                               models,
+                               adjustedAnyway,
+                               timestep,
+                               report);
+      });
+    }
+  };
+
+  std::vector<std::size_t> allCells(cellToVertex.size);
+  std::iota(allCells.begin(), allCells.end(), 0);
+  auto configCells = byConfig(allCells);
+  evaluate(configCells);
+
+  if (runConfigs.lowerOrders.timestep > 0) {
+    std::vector<double> timesteps(cellToVertex.size);
+    for (std::size_t cell = 0; cell < cellToVertex.size; ++cell) {
+      timesteps[cell] = report.cells[cell].byWaves;
+    }
+    const auto changed =
+        lowerOrdersForTimestep(cellToVertex, runConfigs, timeStepping, timesteps, lowerOrders);
+    evaluate(byConfig(changed));
+    configCells = byConfig(allCells);
   }
+
   for (std::size_t cell = 0; cell < cellToVertex.size; ++cell) {
     timestep.variants[cell] |= static_cast<std::uint8_t>(lowerOrders[cell] << 3U);
   }
+  if (!runConfigs.lowerOrders.orders.empty()) {
+    reportLowerOrders(cellToVertex, runConfigs, lowerOrders);
+  }
 
-  reportResolution(cellToVertex, configs, configCells, report.slowestWaves);
+  reportResolution(cellToVertex, configs, configCells, report);
 
   const auto minmaxCellPosition = std::ranges::minmax_element(timestep.cellTimeStepWidths);
 
@@ -409,18 +449,27 @@ GlobalTimestep computeTimesteps(const CellToVertexArray& cellToVertex,
   timestep.globalMaxTimeStep = seissol::Mpi::mpi.allreduce(localMaxTimestep, MPI_MAX);
 
   if constexpr (AnyCurvilinear) {
-    const auto globalCurved = seissol::Mpi::mpi.allreduce(report.curved, MPI_SUM);
+    const auto globalCurved = seissol::Mpi::mpi.allreduce(
+        static_cast<std::size_t>(std::ranges::count(timestep.curved, 1)), MPI_SUM);
     logInfo() << globalCurved
               << "cells are curved: they are weight-adjusted with their Jacobian determinant and "
                  "take the momentum in the weak form.";
   }
 
   if (wavePropagation.weightAdjustedRatio > 0.0) {
-    const auto globalWeightAdjusted = seissol::Mpi::mpi.allreduce(report.weightAdjusted, MPI_SUM);
-    const auto globalSmooth = seissol::Mpi::mpi.allreduce(report.smooth, MPI_SUM);
+    std::size_t smooth = 0;
+    double minWeightAdjustedFactor = 1.0;
+    for (std::size_t cell = 0; cell < cellToVertex.size; ++cell) {
+      const auto& ofCell = report.cells[cell];
+      smooth += ofCell.smooth && timestep.weightAdjusted[cell] == 0 ? 1 : 0;
+      minWeightAdjustedFactor = std::min(minWeightAdjustedFactor, ofCell.weightAdjustedFactor);
+    }
+    const auto globalWeightAdjusted = seissol::Mpi::mpi.allreduce(
+        static_cast<std::size_t>(std::ranges::count(timestep.weightAdjusted, 1)), MPI_SUM);
+    const auto globalSmooth = seissol::Mpi::mpi.allreduce(smooth, MPI_SUM);
     const auto globalCells = seissol::Mpi::mpi.allreduce(cellToVertex.size, MPI_SUM);
     const auto globalMinWeightAdjustedFactor =
-        seissol::Mpi::mpi.allreduce(report.minWeightAdjustedFactor, MPI_MIN);
+        seissol::Mpi::mpi.allreduce(minWeightAdjustedFactor, MPI_MIN);
     if (wavePropagation.weightAdjustedJumpRatio > 1.0) {
       logInfo() << globalWeightAdjusted << "of" << globalCells
                 << "cells are weight-adjusted: their impedances spread by more than"
@@ -439,8 +488,16 @@ GlobalTimestep computeTimesteps(const CellToVertexArray& cellToVertex,
 
   const auto pointsPerCell = seissol::Mpi::mpi.allreduce(report.pointsPerCell, MPI_MAX);
   if (pointsPerCell > 1) {
-    const auto globalMaxContrast = seissol::Mpi::mpi.allreduce(report.maxContrast, MPI_MAX);
-    const auto globalMinMeanTimestep = seissol::Mpi::mpi.allreduce(report.minMeanTimestep, MPI_MIN);
+    // the largest ratio between the maximum and the mean wave speed of a cell, and the smallest
+    // time step bounded by the mean wave speeds
+    double maxContrast = 1.0;
+    double minMeanTimestep = std::numeric_limits<double>::max();
+    for (const auto& ofCell : report.cells) {
+      maxContrast = std::max(maxContrast, ofCell.contrast);
+      minMeanTimestep = std::min(minMeanTimestep, ofCell.byMeanWaves);
+    }
+    const auto globalMaxContrast = seissol::Mpi::mpi.allreduce(maxContrast, MPI_MAX);
+    const auto globalMinMeanTimestep = seissol::Mpi::mpi.allreduce(minMeanTimestep, MPI_MIN);
     logInfo() << "Material asked for at up to" << pointsPerCell
               << "points per cell. Largest ratio between the maximum and the mean wave speed of a "
                  "cell:"

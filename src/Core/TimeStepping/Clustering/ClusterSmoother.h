@@ -68,6 +68,10 @@ class ClusterSmoother {
   /// other ranks included. The result does not depend on the partition. Collective.
   void averageOverNeighbors(std::vector<double>& values);
 
+  /// Replaces the value of each cell by the smallest one among the cell and those that faces of
+  /// faults connect it with, over any number of them and across ranks. Collective.
+  void smallestAcrossFaults(std::vector<std::size_t>& values);
+
   /// Number of ranks this rank exchanges cluster ids with.
   [[nodiscard]] std::size_t exchangeCount() const { return rankToSharedFaces_.size(); }
 

@@ -336,10 +336,17 @@ TEST_CASE("A cell takes the smallest time step of the materials of the simulatio
 
 TEST_CASE("The clustering knows what lies behind the faces of the cells" *
           doctest::test_suite("initializer")) {
-  // the choice of the orders asks for the cells at a fault, and for means over the neighbors
+  // the choice of the orders asks for the cells at a fault, for means over the neighbors, and for
+  // the smallest values across faults
   using namespace seissol::initializer;
 
-  const auto faceMap = defaultFaceMap();
+  // mesh.h5 has no fault, but a map of its face tags can make one of all faces between its cells
+  bool faults = false;
+  SUBCASE("without a fault") {}
+  SUBCASE("with a fault between all cells") { faults = true; }
+  FaceMap faceMap;
+  faceMap.addEntry(0, faults ? FaceType::DynamicRupture : FaceType::Regular);
+  faceMap.addRange(1, {}, FaceType::FreeSurface);
   const ClusteringConfig config{.rate = {2},
                                 .vertexWeightElement = 1,
                                 .vertexWeightDynamicRupture = 1,
@@ -366,46 +373,53 @@ TEST_CASE("The clustering knows what lies behind the faces of the cells" *
   seissolParameters.plasticity.enabled = false;
 
   std::size_t neighbors = 0;
-  Clustering clustering(config,
-                        seissolParameters.runConfigs,
-                        seissolParameters.timeStepping.lts,
-                        [&](const CellToVertexArray& cells) {
-                          REQUIRE(cells.atFault);
-                          REQUIRE(cells.averageOverNeighbors);
-                          std::vector<double> values(cells.size);
-                          for (std::size_t cell = 0; cell < cells.size; ++cell) {
-                            values[cell] = 1.0 / (3.0 + static_cast<double>(cell));
-                            // mesh.h5 has none
-                            CHECK_FALSE(cells.atFault(cell));
-                          }
-                          // two cells are neighbors where they have three vertices in common
-                          auto expected = values;
-                          for (std::size_t cell = 0; cell < cells.size; ++cell) {
-                            const auto vertices = cells.elementCoordinates(cell);
-                            double count = 1;
-                            for (std::size_t other = 0; other < cells.size; ++other) {
-                              const auto others = cells.elementCoordinates(other);
-                              const auto common =
-                                  std::ranges::count_if(vertices, [&](const auto& vertex) {
-                                    return std::ranges::any_of(others, [&](const auto& point) {
-                                      return (vertex - point).norm() < 1e-10;
-                                    });
-                                  });
-                              if (common == 3) {
-                                expected[cell] += values[other];
-                                ++count;
-                              }
-                            }
-                            expected[cell] /= count;
-                            neighbors += static_cast<std::size_t>(count) - 1;
-                          }
-                          cells.averageOverNeighbors(values);
-                          for (std::size_t cell = 0; cell < cells.size; ++cell) {
-                            CAPTURE(cell);
-                            CHECK(values[cell] == doctest::Approx(expected[cell]).epsilon(1e-14));
-                          }
-                          return timestepsOf(cells, seissolParameters);
-                        });
+  Clustering clustering(
+      config,
+      seissolParameters.runConfigs,
+      seissolParameters.timeStepping.lts,
+      [&](const CellToVertexArray& cells) {
+        REQUIRE(cells.atFault);
+        REQUIRE(cells.averageOverNeighbors);
+        REQUIRE(cells.smallestAcrossFaults);
+        std::vector<double> values(cells.size);
+        for (std::size_t cell = 0; cell < cells.size; ++cell) {
+          values[cell] = 1.0 / (3.0 + static_cast<double>(cell));
+          CHECK(cells.atFault(cell) == faults);
+        }
+        // two cells are neighbors where they have three vertices in common
+        auto expected = values;
+        for (std::size_t cell = 0; cell < cells.size; ++cell) {
+          const auto vertices = cells.elementCoordinates(cell);
+          double count = 1;
+          for (std::size_t other = 0; other < cells.size; ++other) {
+            const auto others = cells.elementCoordinates(other);
+            const auto common = std::ranges::count_if(vertices, [&](const auto& vertex) {
+              return std::ranges::any_of(
+                  others, [&](const auto& point) { return (vertex - point).norm() < 1e-10; });
+            });
+            if (common == 3) {
+              expected[cell] += values[other];
+              ++count;
+            }
+          }
+          expected[cell] /= count;
+          neighbors += static_cast<std::size_t>(count) - 1;
+        }
+        cells.averageOverNeighbors(values);
+        for (std::size_t cell = 0; cell < cells.size; ++cell) {
+          CAPTURE(cell);
+          CHECK(values[cell] == doctest::Approx(expected[cell]).epsilon(1e-14));
+        }
+
+        std::vector<std::size_t> numbers(cells.size);
+        for (std::size_t cell = 0; cell < cells.size; ++cell) {
+          numbers[cell] = 3 + (cell + cells.size / 2) % cells.size;
+        }
+        const auto unchanged = numbers;
+        cells.smallestAcrossFaults(numbers);
+        CHECK(numbers == (faults ? std::vector<std::size_t>(cells.size, 3) : unchanged));
+        return timestepsOf(cells, seissolParameters);
+      });
   ExponentialWeights weightModel;
   std::cout.setstate(std::ios_base::failbit);
   auto pumlReader =
@@ -436,29 +450,48 @@ TEST_CASE("A cell in a lower order takes the time step of that order" *
     seissolParameters.plasticity.enabled = false;
     auto& runConfigs = seissolParameters.runConfigs;
     runConfigs.config = id;
+    std::cout.setstate(std::ios_base::failbit);
+    const auto unchanged = timestepsOf(cells, seissolParameters);
+    std::cout.clear();
     for (std::size_t order = 1; order < configValue(id).convergenceOrder; ++order) {
       runConfigs.lowerOrders.orders = {order};
-      // (waves that every order resolves in these cells)
-      runConfigs.lowerOrders.frequency = 1e-10;
       const auto lower = runConfigs.lowerConfigs(id);
       if (lower.empty()) {
         continue;
       }
       CAPTURE(configName(configValue(id)));
       CAPTURE(order);
-      std::cout.setstate(std::ios_base::failbit);
-      const auto lowered = timestepsOf(cells, seissolParameters);
       auto ofOrder = seissolParameters;
       ofOrder.runConfigs = {};
       ofOrder.runConfigs.config = lower.front();
+      std::cout.setstate(std::ios_base::failbit);
       const auto expected = timestepsOf(cells, ofOrder);
+      // by waves that every order resolves in these cells, by a time step that is longer than those
+      // of both, and by one that is longer than only that of the first one, the smaller one
+      runConfigs.lowerOrders.frequency = 1e-10;
+      runConfigs.lowerOrders.timestep = 0;
+      const auto byWaves = timestepsOf(cells, seissolParameters);
+      runConfigs.lowerOrders.frequency = 0;
+      runConfigs.lowerOrders.timestep = seissolParameters.timeStepping.maxTimestepWidth;
+      const auto byTimestep = timestepsOf(cells, seissolParameters);
+      runConfigs.lowerOrders.timestep =
+          (unchanged.cellTimeStepWidths[0] + unchanged.cellTimeStepWidths[1]) / 2;
+      const auto onlyFirst = timestepsOf(cells, seissolParameters);
       std::cout.clear();
-      CHECK(lowered.cellTimeStepWidths == expected.cellTimeStepWidths);
-      REQUIRE(lowered.variants.size() == vertices.size());
+      CHECK(byWaves.cellTimeStepWidths == expected.cellTimeStepWidths);
+      CHECK(byTimestep.cellTimeStepWidths == expected.cellTimeStepWidths);
+      REQUIRE(byWaves.variants.size() == vertices.size());
+      REQUIRE(byTimestep.variants.size() == vertices.size());
       for (std::size_t cell = 0; cell < vertices.size(); ++cell) {
-        CHECK((lowered.variants[cell] & 7U) == expected.variants[cell]);
-        CHECK((lowered.variants[cell] >> 3U) == order);
+        CHECK((byWaves.variants[cell] & 7U) == expected.variants[cell]);
+        CHECK((byWaves.variants[cell] >> 3U) == order);
+        CHECK(byTimestep.variants[cell] == byWaves.variants[cell]);
       }
+      CHECK(onlyFirst.cellTimeStepWidths[0] == expected.cellTimeStepWidths[0]);
+      CHECK(onlyFirst.variants[0] == byWaves.variants[0]);
+      CHECK(onlyFirst.cellTimeStepWidths[1] == unchanged.cellTimeStepWidths[1]);
+      CHECK(onlyFirst.variants[1] == unchanged.variants[1]);
+      runConfigs.lowerOrders = {};
     }
   }
 }

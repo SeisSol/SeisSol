@@ -143,6 +143,23 @@ Alternatively, you can use :code:`LtsAutoMergeCostBaseline = 'maxWiggleFactor'`,
 The default and recommended choice is :code:`LtsAutoMergeCostBaseline = 'bestWiggleFactor'`.
 
 
+.. _few_small_time_steps:
+
+Few cells with very small time steps (experimental)
+---------------------------------------------------
+
+Where faults, layers, the coast and the surface meet at small angles, a mesh often has a few cells that
+are far smaller than all others.
+With LTS, they hardly cost any work, but they need their own time cluster, whose steps come one after
+another, with an exchange of messages in between if its cells or their neighbors lie on several ranks.
+On many ranks, and in particular on GPUs, where a kernel for ten cells takes nearly as long as one for
+a thousand, the run waits for this cluster.
+
+Such cells can compute in a lower order, in which their time steps are larger, with
+:code:`LowerOrderTimestep` (see :ref:`lower_orders`).
+The log lists the numbers of cells of all time clusters: a good value lies a little above the smallest
+time step of the second one, if the first one only has a few of the cells.
+
 .. _lts_lattice_search:
 
 Choosing the ladder automatically (experimental)

@@ -86,12 +86,12 @@ computes the groups 2 and 3 viscoelastically, the group 4 with order 5, and all 
 
 .. _lower_orders:
 
-Lower orders by frequency
-~~~~~~~~~~~~~~~~~~~~~~~~~
+Lower orders in small cells
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 (NOTE: this feature is still considered highly experimental; its interface may change without notice)
 
-A mesh often has cells far smaller than the waves in them ask for, e.g. where it grades towards a fault, a coast or a layer. Such cells can compute in a lower order without a loss, at a lower cost per cell and with a larger time step. A run finds them itself, given the orders that its cells may lower theirs to and the frequency they still have to resolve:
+A mesh often has cells far smaller than the waves in them ask for, e.g. where it grades towards a fault, a coast or a layer. Such cells can compute in a lower order without a loss, at a lower cost per cell and with a larger time step. A run finds them itself, given the orders that its cells may lower theirs to, and the frequency that they still have to resolve, or a time step that theirs should not fall below, or both:
 
 .. code-block:: Fortran
 
@@ -99,13 +99,19 @@ A mesh often has cells far smaller than the waves in them ask for, e.g. where it
   Configuration = 'elastic-o6-f32'
   LowerOrders = 4 3
   LowerOrderFrequency = 2.0
+  LowerOrderTimestep = 2.0e-4
   /
 
-- ``LowerOrders``: the orders, separated by spaces. The executable needs the configurations of the run in these orders as well, here ``elastic-o4-f32`` and ``elastic-o3-f32`` (see ``EXTRA_CONFIGS``). The cells of a configuration that is not built in one of them do not take it.
-- ``LowerOrderFrequency``: the frequency in Hz (for a mesh in meters); required with ``LowerOrders``. Every cell computes in the lowest of the orders below that of its mesh group that resolves waves of this frequency in it, or else in the order of its mesh group. An order counts as resolving a wave which loses at most 5 % of its amplitude over 50 wavelengths: the longest edge of the cell (averaged over the cell and its neighbors, so that the orders do not alternate from cell to cell) may then be up to 0.05, 0.22, 0.47, 0.76, 1.06 and 1.37 wavelengths of its slowest waves long in the orders 2 to 7.
-- ``LowerOrderFaultWavelengths``: how far the cells next to a fault keep the order of their mesh group, in wavelengths of the slowest waves at that frequency in the cell (default: 1.5). A rupture has scales shorter than these waves, and the waves around it have higher frequencies. The cells at the fault itself keep their order in any case.
+- ``LowerOrders``: the orders, separated by spaces. The executable needs the configurations of the run in these orders as well, here ``elastic-o4-f32`` and ``elastic-o3-f32`` (see ``EXTRA_CONFIGS``). The cells of a configuration that is not built in one of them do not take it. At least one of ``LowerOrderFrequency`` and ``LowerOrderTimestep`` has to say which cells take them.
+- ``LowerOrderFrequency``: a frequency in Hz (for a mesh in meters). Every cell computes in the lowest of the orders below that of its mesh group that resolves waves of this frequency in it, or else in the order of its mesh group. An order counts as resolving a wave which loses at most 5 % of its amplitude over 50 wavelengths: the longest edge of the cell (averaged over the cell and its neighbors, so that the orders do not alternate from cell to cell) may then be up to 0.05, 0.22, 0.47, 0.76, 1.06 and 1.37 wavelengths of its slowest waves long in the orders 2 to 7.
+- ``LowerOrderFaultWavelengths``: how far the cells next to a fault keep the order of their mesh group with ``LowerOrderFrequency``, in wavelengths of the slowest waves at that frequency in the cell (default: 1.5). A rupture has scales shorter than these waves, and the waves around it have higher frequencies. The cells at the fault itself keep their order in any case.
+- ``LowerOrderTimestep``: a time step in seconds. A cell whose own time step would be shorter computes in the highest of the lower orders in which it is not, or in the lowest one where it is shorter in all of them. The time step of a cell grows by a factor of 1.6 from order 6 to order 4, of 2.2 to order 3 and of 3.7 to order 2. This holds at a fault as well: the cells on its two sides take the lower order of both.
 
-Up to the given frequency, the wave field changes little; the waves above it lose more of their amplitude than before. So the frequency is the highest one that the results are used for, and the mesh should resolve it everywhere in the orders of the mesh groups. For that, every run (also one without ``LowerOrders``) logs the frequencies that the cells of each configuration resolve: all of them, and those that make up 99 %, 90 % and half of their volume. With ``LowerOrders``, the log also says how many cells of each configuration compute in which order. With ``ConfigMap``, the cells of each mesh group lower the order of its configuration.
+Up to the given frequency, the wave field changes little; the waves above it lose more of their amplitude than before. So the frequency is the highest one that the results are used for, and the mesh should resolve it everywhere in the orders of the mesh groups. For that, every run (also one without ``LowerOrders``) logs the frequencies that the cells of each configuration resolve: all of them, and those that make up 99 %, 90 % and half of their volume.
+
+The time step is meant for the few smallest cells of a mesh, which hold up all others with local time stepping (see :ref:`few_small_time_steps`), and which are so small that a lower order resolves the waves in them, too. The log says how many cells there are.
+
+With ``LowerOrders``, the log also says how many cells of each configuration compute in which order. With ``ConfigMap``, the cells of each mesh group lower the order of its configuration.
 
 Generic parameters
 ------------------

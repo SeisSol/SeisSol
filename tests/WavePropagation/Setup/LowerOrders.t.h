@@ -18,6 +18,7 @@
 #include "Core/Common/RunConfigs.h"
 #include "Core/Data/DataReader.h"
 #include "Core/Geometry/CellToVertexArray.h"
+#include "Core/TimeStepping/LtsParameters.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Setup/LowerOrders.h"
 #include "WavePropagation/Setup/MaterialParameterDB.h"
@@ -26,9 +27,12 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <numbers>
+#include <numeric>
 #include <optional>
 #include <string>
 #include <utility>
@@ -176,6 +180,78 @@ TEST_CASE("The cells at a fault and close to it keep their order" *
         CHECK(chosen[cell] == (close ? 0 : lowest));
       }
     }
+  }
+}
+
+TEST_CASE("A cell takes the highest order in which its time step is long enough" *
+          doctest::test_suite("wavepropagation")) {
+  using namespace lowerorderstest;
+  constexpr double Bound = 0.25;
+  initializer::parameters::TimeSteppingParameters timeStepping;
+  timeStepping.cfl = 0.5;
+  for (ConfigId config = 0; config < builtConfigCount(); ++config) {
+    CAPTURE(configName(configValue(config)));
+    auto runConfigs = runWithLowerOrders(config);
+    runConfigs.lowerOrders.timestep = Bound;
+    const auto lower = runConfigs.lowerConfigs(config);
+    if (lower.empty()) {
+      continue;
+    }
+    const auto lowest = configValue(lower.front()).convergenceOrder;
+    const auto own = configValue(config).convergenceOrder;
+
+    // time steps in the order of the run that are just long enough, or just not, in that order and
+    // in each lower one
+    std::vector<double> timesteps{Bound * 1.001, Bound * 0.999};
+    std::vector<std::size_t> expected{0, configValue(lower.back()).convergenceOrder};
+    for (auto id = lower.rbegin(); id != lower.rend(); ++id) {
+      const auto order = configValue(*id).convergenceOrder;
+      const auto next = std::next(id);
+      // (the time step of an order p is proportional to 1 / (2 p - 1))
+      const double ofOwn =
+          Bound * static_cast<double>(2 * order - 1) / static_cast<double>(2 * own - 1);
+      timesteps.push_back(ofOwn * 1.001);
+      expected.push_back(order);
+      timesteps.push_back(ofOwn * 0.999);
+      expected.push_back(next == lower.rend() ? lowest : configValue(*next).convergenceOrder);
+    }
+    const std::vector<Vertices> cells(timesteps.size(), cellOf(1.0));
+    const std::vector<int> groups(cells.size(), 1);
+    auto array = initializer::CellToVertexArray::fromVectors(cells, groups);
+    const auto lowered = [&](std::vector<std::uint8_t> orders) {
+      const auto changed =
+          initializer::lowerOrdersForTimestep(array, runConfigs, timeStepping, timesteps, orders);
+      return std::make_pair(changed, std::vector<std::size_t>(orders.begin(), orders.end()));
+    };
+
+    const auto [changed, orders] = lowered(std::vector<std::uint8_t>(cells.size(), 0));
+    CHECK(orders == expected);
+    std::vector<std::size_t> allButFirst(cells.size() - 1);
+    std::iota(allButFirst.begin(), allButFirst.end(), 1);
+    CHECK(changed == allButFirst);
+
+    // cells that have the lowest order already stay in it
+    const std::vector<std::uint8_t> lowestOrders(cells.size(), static_cast<std::uint8_t>(lowest));
+    CHECK(lowered(lowestOrders).first.empty());
+
+    // across a fault, both cells take the lower order of the two
+    array.smallestAcrossFaults = [&](std::vector<std::size_t>& values) {
+      REQUIRE(values.size() == cells.size());
+      values.front() = std::min(values.front(), values.back());
+    };
+    expected.front() = lowest;
+    CHECK(lowered(std::vector<std::uint8_t>(cells.size(), 0)).second == expected);
+    array.smallestAcrossFaults = nullptr;
+
+    // no cell gains from an order whose time step is longer than the longest one allowed
+    timeStepping.maxTimestepWidth = Bound * 0.5;
+    const auto capped = lowered(std::vector<std::uint8_t>(cells.size(), 0)).second;
+    for (std::size_t cell = 0; cell < cells.size(); ++cell) {
+      CAPTURE(timesteps[cell]);
+      CHECK((capped[cell] == 0) == (timesteps[cell] >= Bound * 0.5));
+    }
+    timeStepping.maxTimestepWidth =
+        initializer::parameters::TimeSteppingParameters{}.maxTimestepWidth;
   }
 }
 

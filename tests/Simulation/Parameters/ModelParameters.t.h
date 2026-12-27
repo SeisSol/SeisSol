@@ -175,6 +175,21 @@ TEST_CASE("readRunConfigs reads the lower orders of a run" * doctest::test_suite
 
     ParameterReader closer(YAML::Load(text + "  lowerorderfaultwavelengths: 0.25\n"), "", false);
     CHECK(readRunConfigs(&closer).lowerOrders.faultWavelengths == doctest::Approx(0.25));
+
+    // by a time step instead, or as well
+    CHECK(run.lowerOrders.timestep == 0);
+    ParameterReader both(YAML::Load(text + "  lowerordertimestep: 1.0e-3\n"), "", false);
+    CHECK(readRunConfigs(&both).lowerOrders.frequency == doctest::Approx(2.5));
+    CHECK(readRunConfigs(&both).lowerOrders.timestep == doctest::Approx(1e-3));
+    ParameterReader timestep(
+        YAML::Load("equations:\n  configuration: " + configName(configValue(config)) +
+                   "\n  lowerorders: '" + orders + "'\n  lowerordertimestep: 2.0e-4\n"),
+        "",
+        false);
+    const auto byTimestep = readRunConfigs(&timestep).lowerOrders;
+    CHECK(byTimestep.orders == run.lowerOrders.orders);
+    CHECK(byTimestep.frequency == 0);
+    CHECK(byTimestep.timestep == doctest::Approx(2e-4));
   }
 }
 

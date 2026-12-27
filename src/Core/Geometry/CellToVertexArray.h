@@ -47,11 +47,13 @@ struct CellToVertexArray {
   /// empty where every cell is straight-sided
   CellToTransformFunction elementTransform;
 
-  /// Whether a cell has a face on a fault, and a function that replaces the values of the cells of
-  /// all ranks, each by the mean over the cell and its neighbors (collectively). Both are only
+  /// Whether a cell has a face on a fault, and functions that replace the values of the cells of
+  /// all ranks (collectively): each by the mean over the cell and its neighbors, and each by the
+  /// smallest one among the cell and those that the faces of faults connect it with. They are only
   /// there for all cells of a mesh, where the caller knows the faces between them, and empty else.
   std::function<bool(size_t)> atFault;
   std::function<void(std::vector<double>&)> averageOverNeighbors;
+  std::function<void(std::vector<size_t>&)> smallestAcrossFaults;
 
   /// The map of the cell `index`: elementTransform where there is one, and otherwise the
   /// straight-sided cell through its vertices.

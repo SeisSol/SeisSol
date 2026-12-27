@@ -16,6 +16,8 @@
 #include "Core/Data/SimulationFiles.h"
 #include "Core/Geometry/CellToVertexArray.h"
 #include "Core/Parallel/MPI.h"
+#include "Core/TimeStepping/Layout/GlobalTimestep.h"
+#include "Core/TimeStepping/LtsParameters.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Setup/MaterialParameterDB.h"
 #include "WavePropagation/Setup/Resolution.h"
@@ -32,6 +34,7 @@
 #include <numeric>
 #include <set>
 #include <string>
+#include <utility>
 #include <utils/logger.h>
 #include <vector>
 
@@ -193,11 +196,9 @@ std::vector<std::uint8_t> chooseLowerOrders(const CellToVertexArray& cells,
   std::vector<std::uint8_t> chosen(cells.size, 0);
   logInfo() << "The cells compute in the lowest order that resolves waves of" << rule.frequency
             << "Hz, but for those closer to a fault than" << rule.faultWavelengths
-            << "of their wavelengths:";
+            << "of their wavelengths.";
   for (const auto config : configs) {
-    // how many cells keep the order, and how many take each lower one
     const auto lower = runConfigs.lowerConfigs(config);
-    std::vector<std::size_t> counts(lower.size() + 1, 0);
     for (const auto cell : cellsOfConfig[config]) {
       const auto enough = std::ranges::find_if(lower, [&](ConfigId id) {
         return rule.frequency <=
@@ -205,14 +206,115 @@ std::vector<std::uint8_t> chooseLowerOrders(const CellToVertexArray& cells,
       });
       if (close[cell] == 0 && enough != lower.end()) {
         chosen[cell] = static_cast<std::uint8_t>(configValue(*enough).convergenceOrder);
-        ++counts[enough - lower.begin()];
-      } else {
+      }
+    }
+  }
+  return chosen;
+}
+
+std::vector<std::size_t>
+    lowerOrdersForTimestep(const CellToVertexArray& cells,
+                           const parameters::RunConfigs& runConfigs,
+                           const parameters::TimeSteppingParameters& timeStepping,
+                           const std::vector<double>& timesteps,
+                           std::vector<std::uint8_t>& lowerOrders) {
+  // no time step is longer than the largest one that the parameters allow
+  const auto bound = std::min(runConfigs.lowerOrders.timestep, timeStepping.maxTimestepWidth);
+
+  // by the mesh group and the order so far of a cell: the lower orders it may take, the lowest one
+  // first, and how much longer its time step is in each. The order in which it computes changes
+  // the time step of every cell by the same factor.
+  struct Choice {
+    std::size_t order;
+    double factor;
+  };
+  std::map<std::pair<int, std::uint8_t>, std::vector<Choice>> choices;
+  const auto timestepIn = [&](std::size_t order) {
+    const std::array<Eigen::Vector3d, Cell::NumVertices> reference{Eigen::Vector3d::Zero(),
+                                                                   Eigen::Vector3d::UnitX(),
+                                                                   Eigen::Vector3d::UnitY(),
+                                                                   Eigen::Vector3d::UnitZ()};
+    return computeCellTimestep(
+        reference, 1.0, timeStepping.cfl, std::numeric_limits<double>::max(), order);
+  };
+  const auto orderOf = [&](int group, std::uint8_t lowerOrder) -> std::size_t {
+    return lowerOrder == 0 ? configValue(runConfigs.configOfGroup(group)).convergenceOrder
+                           : lowerOrder;
+  };
+  const auto choicesOf = [&](std::size_t cell) -> const std::vector<Choice>& {
+    const auto group = cells.elementGroups(cell);
+    const auto [found, added] = choices.try_emplace({group, lowerOrders[cell]});
+    if (added) {
+      const auto current = orderOf(group, lowerOrders[cell]);
+      for (const auto lower : runConfigs.lowerConfigs(runConfigs.configOfGroup(group))) {
+        const auto order = configValue(lower).convergenceOrder;
+        if (order < current) {
+          found->second.push_back(
+              Choice{.order = order, .factor = timestepIn(order) / timestepIn(current)});
+        }
+      }
+    }
+    return found->second;
+  };
+
+  // the order for each cell that has to lower it, and else more than any
+  constexpr std::size_t Keep = std::numeric_limits<std::uint8_t>::max();
+  std::vector<std::size_t> wanted(cells.size, Keep);
+  std::size_t below = 0;
+  for (std::size_t cell = 0; cell < cells.size; ++cell) {
+    if (timesteps[cell] < bound) {
+      ++below;
+      const auto& possible = choicesOf(cell);
+      const auto highest =
+          std::ranges::find_if(possible.rbegin(), possible.rend(), [&](const Choice& choice) {
+            return timesteps[cell] * choice.factor >= bound;
+          });
+      if (!possible.empty()) {
+        wanted[cell] = highest == possible.rend() ? possible.front().order : highest->order;
+      }
+    }
+  }
+  if (cells.smallestAcrossFaults) {
+    cells.smallestAcrossFaults(wanted);
+  }
+
+  std::vector<std::size_t> changed;
+  for (std::size_t cell = 0; cell < cells.size; ++cell) {
+    // the cell on the other side of a fault may have an order that this one cannot take
+    if (wanted[cell] != Keep && std::ranges::any_of(choicesOf(cell), [&](const Choice& choice) {
+          return choice.order == wanted[cell];
+        })) {
+      lowerOrders[cell] = static_cast<std::uint8_t>(wanted[cell]);
+      changed.push_back(cell);
+    }
+  }
+  logInfo() << "The time step of" << Mpi::mpi.allreduce(below, MPI_SUM) << "cells is shorter than"
+            << runConfigs.lowerOrders.timestep
+            << "s in their orders:" << Mpi::mpi.allreduce(changed.size(), MPI_SUM)
+            << "cells take a lower one, with those across a fault from them.";
+  return changed;
+}
+
+void reportLowerOrders(const CellToVertexArray& cells,
+                       const parameters::RunConfigs& runConfigs,
+                       const std::vector<std::uint8_t>& lowerOrders) {
+  for (const auto config : runConfigs.configs()) {
+    const auto lower = runConfigs.lowerConfigs(config);
+    if (lower.empty()) {
+      continue;
+    }
+    // how many cells take each lower order, and how many cells there are
+    std::vector<std::size_t> counts(lower.size() + 1, 0);
+    for (std::size_t cell = 0; cell < cells.size; ++cell) {
+      if (runConfigs.configOfGroup(cells.elementGroups(cell)) == config) {
         ++counts.back();
+        for (std::size_t i = 0; i < lower.size(); ++i) {
+          counts[i] += configValue(lower[i]).convergenceOrder == lowerOrders[cell] ? 1 : 0;
+        }
       }
     }
     Mpi::mpi.allreduceContainer(counts, MPI_SUM);
-    const auto all = std::accumulate(counts.begin(), counts.end(), std::size_t{0});
-    if (lower.empty() || all == 0) {
+    if (counts.back() == 0) {
       continue;
     }
     std::string text;
@@ -220,10 +322,9 @@ std::vector<std::uint8_t> chooseLowerOrders(const CellToVertexArray& cells,
       text += (i == 0 ? " " : ", ") + std::to_string(counts[i]) + " in order " +
               std::to_string(configValue(lower[i]).convergenceOrder);
     }
-    logInfo() << "Of the" << all << "cells of" << configName(configValue(config)).c_str()
+    logInfo() << "Of the" << counts.back() << "cells of" << configName(configValue(config)).c_str()
               << "compute" << text.c_str();
   }
-  return chosen;
 }
 
 } // namespace seissol::initializer

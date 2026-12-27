@@ -113,21 +113,28 @@ LowerOrders readLowerOrders(ParameterReader* baseReader) {
   auto* reader = baseReader->readSubNode("equations");
   LowerOrders result;
   result.orders = reader->readList<std::size_t>("lowerorders");
-  const bool used = !result.orders.empty();
-  result.frequency = reader->readIfRequired("lowerorderfrequency", used, result.frequency);
-  if (used && !(result.frequency > 0)) {
-    logError() << "The lowerorderfrequency has to be positive, but it is" << result.frequency
-               << ".";
+  if (result.orders.empty()) {
+    reader->markUnused({"lowerorderfrequency", "lowerorderfaultwavelengths", "lowerordertimestep"});
+    return result;
   }
-  if (used) {
-    result.faultWavelengths =
-        reader->readWithDefault("lowerorderfaultwavelengths", result.faultWavelengths);
+  const auto read = [&](const std::string& field, double defaultValue) {
+    const auto value = reader->readWithDefault(field, defaultValue);
+    if (!(value >= 0)) {
+      logError() << "The field" << field << "must not be negative, but it is" << value << ".";
+    }
+    return value;
+  };
+  result.frequency = read("lowerorderfrequency", result.frequency);
+  if (result.frequency > 0) {
+    result.faultWavelengths = read("lowerorderfaultwavelengths", result.faultWavelengths);
   } else {
     reader->markUnused({"lowerorderfaultwavelengths"});
   }
-  if (!(result.faultWavelengths >= 0)) {
-    logError() << "The lowerorderfaultwavelengths must not be negative, but they are"
-               << result.faultWavelengths << ".";
+  result.timestep = read("lowerordertimestep", result.timestep);
+  if (!(result.frequency > 0) && !(result.timestep > 0)) {
+    logError() << "The lowerorders need a rule for the cells that take them: a frequency that they "
+                  "still resolve (lowerorderfrequency), a time step that theirs do not fall below "
+                  "(lowerordertimestep), or both.";
   }
   return result;
 }

@@ -63,17 +63,18 @@ Neighbor neighborOf(const geometry::MeshReader& meshReader, std::size_t cell, st
   return {};
 }
 
-/// The variant that a cell of the group `group` with the variant `variant` needs next to its
+/// The variant that the cell `element`, which has the variant `variant`, needs next to its
 /// neighbour `neighbor` across a fault: the higher one of both, and next to a cell of its own
 /// configuration also that of the companion which the run chose for the group of the neighbour.
-/// (The cells at a fault keep the orders of their groups, see chooseLowerOrders.)
-std::uint8_t variantAtFault(int group,
+std::uint8_t variantAtFault(const Element& element,
                             std::uint8_t variant,
                             const Neighbor& neighbor,
                             const parameters::RunConfigs& runConfigs) {
   auto needed = std::max(variant, neighbor.variant);
-  const auto neighborConfig = runConfigs.configOfCell(neighbor.group, neighbor.variant);
-  if (baseConfig(neighborConfig) == baseConfig(runConfigs.configOfGroup(group))) {
+  const auto config = runConfigs.configOfCell(element.group, variant, element.lowerOrder);
+  const auto neighborConfig =
+      runConfigs.configOfCell(neighbor.group, neighbor.variant, neighbor.lowerOrder);
+  if (baseConfig(neighborConfig) == baseConfig(config)) {
     needed = std::max(needed, static_cast<std::uint8_t>(configValue(neighborConfig).variant));
   }
   return needed;
@@ -184,7 +185,7 @@ void closeVariants(geometry::MeshReader& meshReader, const parameters::RunConfig
         }
         const auto neighbor = neighborOf(meshReader, cell, face);
         if (neighbor.exists) {
-          variant = variantAtFault(elements[cell].group, variant, neighbor, runConfigs);
+          variant = variantAtFault(elements[cell], variant, neighbor, runConfigs);
         }
       }
       if (variant != elements[cell].variant) {
