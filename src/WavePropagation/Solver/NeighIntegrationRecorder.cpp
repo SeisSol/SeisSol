@@ -306,7 +306,7 @@ void NeighIntegrationRecorder<Cfg>::recordOwnTraceCorrectors(
   }
 
   std::vector<real*> tracePtrs(Cell::NumFaces * cells.size(), zeroTrace);
-  std::vector<real*> neighborTracePtrs(Cell::NumFaces * cells.size(), zeroTrace);
+  const std::vector<real*> neighborTracePtrs(Cell::NumFaces * cells.size(), zeroTrace);
   std::vector<real*> targetPtrs(cells.size());
   std::vector<real*> neighborPtrs(cells.size());
   for (std::size_t i = 0; i < cells.size(); ++i) {
