@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -60,6 +61,10 @@ HostActor::Queue::~Queue() {
 void HostActor::Queue::post(Event after, std::function<void()> work) {
   if (after.graph() != nullptr) {
     logError() << "Work on the host cannot wait for a node of a graph that is being built.";
+  }
+  if (items_.empty()) {
+    since_ = Clock::now();
+    nextLook_ = since_;
   }
   items_.push_back(Item{.after = std::move(after), .work = std::move(work)});
   ++posted_;
@@ -123,16 +128,19 @@ void HostActor::Queue::drain() {
 }
 
 HostActor::HostActor()
-    : HostActor([]([[maybe_unused]] const Event& event) {
+    : HostActor(
+          []([[maybe_unused]] const Event& event) {
 #ifdef ACL_DEVICE
-        return device::DeviceInstance::instance().api().isEventCompleted(event.get());
+            return device::DeviceInstance::instance().api().isEventCompleted(event.get());
 #else
-        return true;
+            return true;
 #endif
-      }) {
+          },
+          true) {
 }
 
-HostActor::HostActor(Completed completed) : completed_(std::move(completed)) {}
+HostActor::HostActor(Completed completed, bool pauses)
+    : completed_(std::move(completed)), pauses_(pauses) {}
 
 void HostActor::setExecutor(Executor executor) {
   if (pending() > 0) {
@@ -146,11 +154,35 @@ bool HostActor::progress() {
   if (recordingOuterGraph()) {
     return false;
   }
+  // The next question comes after this part of the time that the work has been waiting already, and
+  // not before the shortest pause. (Only drain() waits for this work, and that asks all the time.)
+  constexpr int LooksPerWait = 8;
+  constexpr Clock::duration ShortestPause = std::chrono::microseconds(10);
+
   bool handedOver = false;
+  Clock::time_point now;
   // by index: the work may set up queues
   // NOLINTNEXTLINE(modernize-loop-convert)
   for (std::size_t i = 0; i < queues_.size(); ++i) {
-    handedOver = queues_[i]->progress() || handedOver;
+    auto& queue = *queues_[i];
+    if (queue.items_.empty()) {
+      continue;
+    }
+    if (pauses_) {
+      if (now == Clock::time_point{}) {
+        now = Clock::now();
+      }
+      if (now < queue.nextLook_) {
+        continue;
+      }
+      queue.nextLook_ = now + std::max(ShortestPause, (now - queue.since_) / LooksPerWait);
+    }
+    if (queue.progress()) {
+      handedOver = true;
+      // the next piece of work has been the first one since now
+      queue.since_ = now;
+      queue.nextLook_ = now;
+    }
   }
   return handedOver;
 }
