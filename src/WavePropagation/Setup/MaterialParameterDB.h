@@ -16,6 +16,7 @@
 
 #include <array>
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <set>
 #include <string>
@@ -38,6 +39,9 @@ class ElementBarycenterGenerator : public QueryGenerator {
   explicit ElementBarycenterGenerator(CellToVertexArray cellToVertex)
       : cellToVertex_(std::move(cellToVertex)) {}
   [[nodiscard]] data::DataTable generate() const override;
+  [[nodiscard]] std::function<double(std::size_t)> slowdown() const override {
+    return slowdownAtPoints(cellToVertex_, outputPerCell());
+  }
 
   private:
   CellToVertexArray cellToVertex_;
@@ -48,6 +52,9 @@ class ElementAverageGenerator : public QueryGenerator {
   public:
   ElementAverageGenerator(CellToVertexArray cellToVertex, std::size_t convergenceOrder);
   [[nodiscard]] data::DataTable generate() const override;
+  [[nodiscard]] std::function<double(std::size_t)> slowdown() const override {
+    return slowdownAtPoints(cellToVertex_, outputPerCell());
+  }
   [[nodiscard]] const std::vector<double>& getQuadratureWeights() const {
     return quadratureWeights_;
   };
@@ -61,7 +68,8 @@ class ElementAverageGenerator : public QueryGenerator {
 template <class T>
 class MaterialParameterDB {
   public:
-  //! @brief Evaluates the material model @p model at the points of @p queryGen .
+  //! @brief Evaluates the material model @p model at the points of @p queryGen , with the waves as
+  //! much slower as it asks for (QueryGenerator::slowdown).
   void evaluate(data::DataReader& model, const QueryGenerator& queryGen);
   void setMaterialVector(std::vector<T>* materials) { materials_ = materials; }
 

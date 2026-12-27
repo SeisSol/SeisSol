@@ -31,9 +31,11 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace seissol::initializer {
@@ -109,6 +111,45 @@ data::DataTable FaultGPGenerator<Cfg>::generate() const {
   return table;
 }
 
+namespace {
+
+/// The ghost cell across the face `side` of the cell `element` of this rank.
+const seissol::geometry::GhostElementMetadata& ghostAcross(
+    const seissol::geometry::MeshReader& meshReader, const Element& element, std::int8_t side) {
+  const auto linear =
+      meshReader.toLinearGhostlayer().at({element.neighborRanks[side], element.mpiIndices[side]});
+  const auto& ghost = meshReader.linearGhostlayer()[linear];
+  return meshReader.getGhostlayerMetadata().at(ghost.rank)[ghost.inRankIndices[0]];
+}
+
+} // namespace
+
+double slowdownOf(const seissol::geometry::MeshReader& meshReader, const FaultSide& side) {
+  const auto& face = meshReader.getFault().at(side.meshFace);
+  const auto& elements = meshReader.getElements();
+  const auto& own = side.side == 0 ? face.element : face.neighborElement;
+  if (own.hasValue()) {
+    return elements[own.value()].slowdown;
+  }
+  return side.side == 0
+             ? ghostAcross(meshReader, elements[face.neighborElement.value()], face.neighborSide)
+                   .slowdown
+             : ghostAcross(meshReader, elements[face.element.value()], face.side).slowdown;
+}
+
+std::function<double(std::size_t)> FaultSidesGenerator::slowdown() const {
+  std::vector<double> slowdowns(sides_.size());
+  for (std::size_t i = 0; i < sides_.size(); ++i) {
+    slowdowns[i] = slowdownOf(meshReader_, sides_[i]);
+  }
+  if (std::ranges::all_of(slowdowns, [](double slowdown) { return slowdown == 1.0; })) {
+    return {};
+  }
+  return [slowdowns = std::move(slowdowns), pointsPerSide = points_.size()](std::size_t point) {
+    return slowdowns[point / pointsPerSide];
+  };
+}
+
 data::DataTable FaultSidesGenerator::generate() const {
   const std::vector<Fault>& fault = meshReader_.getFault();
   const std::vector<Element>& elements = meshReader_.getElements();
@@ -133,11 +174,7 @@ data::DataTable FaultSidesGenerator::generate() const {
     if (own.neighbors[side].hasValue()) {
       return ownCell(own.neighbors[side].value());
     }
-    const auto linear =
-        meshReader_.toLinearGhostlayer().at({own.neighborRanks[side], own.mpiIndices[side]});
-    const auto& ghost = meshReader_.linearGhostlayer()[linear];
-    const auto& metadata =
-        meshReader_.getGhostlayerMetadata().at(ghost.rank)[ghost.inRankIndices[0]];
+    const auto& metadata = ghostAcross(meshReader_, own, side);
     SideCell cell{.barycenter = Eigen::Vector3d::Zero(), .group = metadata.group};
     for (const auto& vertex : metadata.vertices) {
       for (std::size_t d = 0; d < Cell::Dim; ++d) {

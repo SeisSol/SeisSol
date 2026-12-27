@@ -946,6 +946,8 @@ void initializeFacesOfLayer(DynamicRupture::Layer& layer,
     // split fault face therefore agree on it without exchanging anything.
     information.faceRelation = 1;
     information.plusSideOnThisRank = face.element.hasValue();
+    information.slowdowns = {slowdownOf(meshReader, FaultSide{.meshFace = meshFace, .side = 0}),
+                             slowdownOf(meshReader, FaultSide{.meshFace = meshFace, .side = 1})};
 
     /// What the cells hold for the face
     const auto cells = cellsAtFault(ltsStorage, backmap, face, copy);

@@ -15,6 +15,7 @@
 
 #include <array>
 #include <cstddef>
+#include <functional>
 #include <utility>
 #include <vector>
 
@@ -48,6 +49,9 @@ class NodalPointGenerator : public QueryGenerator {
       : cellToVertex_(std::move(cellToVertex)), points_(std::move(points)), pointwise_(pointwise) {}
   [[nodiscard]] data::DataTable generate() const override;
   [[nodiscard]] std::size_t outputPerCell() const override;
+  [[nodiscard]] std::function<double(std::size_t)> slowdown() const override {
+    return slowdownAtPoints(cellToVertex_, outputPerCell());
+  }
 
   private:
   CellToVertexArray cellToVertex_;
@@ -69,6 +73,9 @@ class FacePointGenerator : public QueryGenerator {
 
   [[nodiscard]] data::DataTable generate() const override;
   [[nodiscard]] std::size_t outputPerCell() const override;
+  [[nodiscard]] std::function<double(std::size_t)> slowdown() const override {
+    return slowdownAtPoints(cellToVertex_, outputPerCell());
+  }
 
   private:
   CellToVertexArray cellToVertex_;

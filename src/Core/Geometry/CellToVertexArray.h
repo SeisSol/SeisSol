@@ -32,6 +32,7 @@ struct CellToVertexArray {
   using CellToGroupFunction = std::function<int(size_t)>;
   using CellToTransformFunction =
       std::function<std::unique_ptr<seissol::geometry::CellTransform>(size_t)>;
+  using CellToSlowdownFunction = std::function<double(size_t)>;
 
   /// `elementTransform` maps the reference cell onto a cell; left out, the cell is the
   /// straight-sided one through its vertices
@@ -46,6 +47,9 @@ struct CellToVertexArray {
   /// what is sampled inside a cell is sampled through this map, which is curved where the cell is;
   /// empty where every cell is straight-sided
   CellToTransformFunction elementTransform;
+  /// how many times slower the waves of a cell are than its material has them (Element::slowdown);
+  /// empty where they are in no cell
+  CellToSlowdownFunction slowdown;
 
   /// Whether a cell has a face on a fault, and functions that replace the values of the cells of
   /// all ranks (collectively): each by the mean over the cell and its neighbors, and each by the
@@ -98,6 +102,11 @@ void cellPointCoordinates(const CellToVertexArray& cells,
                           std::size_t first,
                           std::size_t count,
                           double* xyz);
+
+/// CellToVertexArray::slowdown at the points of `cells`, where every cell has `pointsPerCell` of
+/// them, one cell after the other. Refers to `cells`.
+std::function<double(std::size_t)> slowdownAtPoints(const CellToVertexArray& cells,
+                                                    std::size_t pointsPerCell);
 
 } // namespace seissol::initializer
 

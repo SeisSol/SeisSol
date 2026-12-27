@@ -94,4 +94,32 @@ TEST_CASE("AnisotropicMaterial getMaxWaveSpeed isotropic case" * doctest::test_s
   CHECK(vmax > 0.0);
 }
 
+TEST_CASE("AnisotropicMaterial slowDown" * doctest::test_suite("equations")) {
+  constexpr double Factor = 1.7;
+  const ElasticMaterial isotropic({2700.0, 3.24e10, 2.0e10});
+
+  SUBCASE("as the elastic material") {
+    auto slowerElastic = isotropic;
+    slowerElastic.slowDown(Factor);
+    const AnisotropicMaterial expected(slowerElastic);
+    AnisotropicMaterial slower(isotropic);
+    slower.slowDown(Factor);
+    for (const auto& [name, parameter] : AnisotropicMaterial::ParameterMap) {
+      CHECK(slower.*parameter == doctest::Approx(expected.*parameter).epsilon(1e-14));
+    }
+  }
+  SUBCASE("every direction alike") {
+    AnisotropicMaterial given(isotropic);
+    given.c11 *= 1.3;
+    given.c15 = 2.0e9;
+    given.c24 = -1.0e9;
+    given.c56 = 3.0e9;
+    auto slower = given;
+    slower.slowDown(Factor);
+    CHECK(slower.rho == doctest::Approx(given.rho * Factor).epsilon(1e-14));
+    CHECK(slower.getMaxWaveSpeed() ==
+          doctest::Approx(given.getMaxWaveSpeed() / Factor).epsilon(1e-12));
+  }
+}
+
 } // namespace seissol::unit_test

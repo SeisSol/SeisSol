@@ -17,6 +17,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <set>
 #include <string>
@@ -48,6 +49,10 @@ struct FaultSide {
   std::uint8_t side{};
 };
 
+/// How many times slower the waves of the cell on the side `side` of a fault face, which may be a
+/// ghost cell, are than its material has them (Element::slowdown).
+double slowdownOf(const seissol::geometry::MeshReader& meshReader, const FaultSide& side);
+
 /**
  * Sides of fault faces of the mesh at the points `points` of a face, given in the coordinates of
  * the plus face (see dr::quadraturePoint()): per side, in the order of `sides`, the points, each
@@ -61,6 +66,7 @@ class FaultSidesGenerator : public QueryGenerator {
                       std::vector<seissol::geometry::FaceTransform::FaceVectorT> points)
       : meshReader_(meshReader), sides_(std::move(sides)), points_(std::move(points)) {}
   [[nodiscard]] data::DataTable generate() const override;
+  [[nodiscard]] std::function<double(std::size_t)> slowdown() const override;
 
   private:
   const seissol::geometry::MeshReader& meshReader_;

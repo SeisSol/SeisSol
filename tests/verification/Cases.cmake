@@ -1423,6 +1423,105 @@ seissol_add_minitest(
     EXPECT_FAILURE "The lowerorders need a rule for the cells that take them"
     LABELS "smoke;interaction")
 
+# Waves that ask for a smaller time step than they may (MinTimeStep) are slowed down. With this CFL
+# number, those in the stiffer half of mat48 ask for 4/5 of the 61 us that all cases step with, and
+# those in the other half for more. So the run solves the same problem, apart from rounding, as one
+# whose material file has the waves of that half slower by the factor 5/4 at the same impedances
+# (and which the CFL number of all cases lets step with the 61 us). The 100 us that they may ask for
+# at least are more than any cell steps with: this must not slow down the waves any further, or
+# those of the other half. A cell and a face of a fault next to a cell on another rank, or of
+# another order, take its material as slow as it is there.
+set(SEISSOL_SLOWER_WAVES "Discretization.MinTimeStep=1.0e-4"
+                         "Discretization.CFL=0.1556036085123284")
+set(SEISSOL_SLOWER_SCENARIO_WAVE
+    MESH mat48
+    PARAMETERS wave.par
+    FILES inicondition-x.yaml
+    STEPS 20
+    SET "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+        "IniCondition.filename='inicondition-x.yaml'"
+    NO_SNAPSHOT
+    ACTIVITY "v1:1e-12")
+set(SEISSOL_SLOWER_SCENARIO_FAULT
+    MESH matfault48
+    PARAMETERS rupture.par
+    FILES fault-lsw.yaml faultreceiver.dat
+    STEPS 64
+    SET "DynamicRupture.FL=16" "DynamicRupture.ModelFileName='fault-lsw.yaml'"
+    NO_SNAPSHOT
+    ACTIVITY "SRs|SRd:1e-6")
+foreach (configuration elastic-o6-f64 elastic-o6-f64-nodal anisotropic-o6-f64)
+  foreach (scenario wave fault)
+    string(TOUPPER ${scenario} scenario_upper)
+    set(name ${scenario}-${configuration})
+    set(slower ${SEISSOL_SLOWER_SCENARIO_${scenario_upper}}
+               REQUIRE configuration=elastic-o6-f64 configurations=${configuration}
+               SET "equations.Configuration='${configuration}'")
+    set(labels interaction)
+    if (scenario STREQUAL "fault")
+      list(APPEND labels dr)
+    endif()
+    seissol_add_minitest(
+        NAME slower-material-${name}
+        ${slower}
+        MATERIAL material-interaction-solid-solid-slower.yaml
+        LABELS "smoke;${labels}")
+    foreach (ranks 1 4)
+      seissol_add_minitest(
+          NAME slower-waves-${name}-mpi${ranks}
+          ${slower} ${SEISSOL_SLOWER_WAVES}
+          MATERIAL material-interaction-solid-solid.yaml
+          RANKS ${ranks}
+          LABELS "smoke;mpi;${labels}")
+    endforeach()
+    seissol_add_comparison(
+        NAME identity-slower-waves-${name}
+        REFERENCE slower-material-${name}
+        CANDIDATE slower-waves-${name}-mpi1
+        TOLERANCE 1e-9
+        SCALE column
+        LABELS "identity;${labels}")
+    seissol_add_comparison(
+        NAME bitwise-slower-waves-${name}-mpi4
+        REFERENCE slower-waves-${name}-mpi1
+        CANDIDATE slower-waves-${name}-mpi4
+        TOLERANCE 0
+        LABELS "bitwise;mpi;${labels}")
+  endforeach()
+endforeach()
+# also where the material varies inside the cells, those of one half are slowed down (each by a
+# factor of its own), and those of the other one have a lower order and are not
+foreach (ranks 1 4)
+  seissol_add_minitest(
+      NAME slower-waves-gradient-mpi${ranks}
+      ${SEISSOL_SLOWER_SCENARIO_WAVE}
+      MATERIAL material-gradient.yaml
+      REQUIRE configuration=elastic-o6-f64 configurations=elastic-o6-f64-nodal
+              configurations=elastic-o4-f64-nodal
+      SET ${SEISSOL_SLOWER_WAVES} "equations.Configuration='elastic-o6-f64-nodal'"
+          "equations.ConfigMap='2:elastic-o4-f64-nodal'"
+      RANKS ${ranks}
+      LABELS "smoke;interaction;mpi")
+endforeach()
+seissol_add_comparison(
+    NAME bitwise-slower-waves-gradient-mpi4
+    REFERENCE slower-waves-gradient-mpi1
+    CANDIDATE slower-waves-gradient-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;interaction;mpi")
+# the waves of a poroelastic material cannot be slowed down
+seissol_add_minitest(
+    NAME reject-slower-waves-poroelastic
+    MESH mat48
+    PARAMETERS wave.par
+    MATERIAL material-interaction-poro-open.yaml
+    STEPS 1
+    REQUIRE configurations=poroelastic-o5-f64
+    SET "equations.Configuration='poroelastic-o5-f64'" "Discretization.CFL=0.05"
+        "Discretization.MinTimeStep=1.0e-4"
+    EXPECT_FAILURE "cannot be slowed down"
+    LABELS "smoke;interaction")
+
 # A fault between a solid and a fluid has no friction law: the run ends at its start with a message
 # that names the two.
 seissol_add_minitest(

@@ -133,6 +133,13 @@ struct StiffSourceRow {
   std::size_t target;
 };
 
+/// A material whose waves can be made slower (see e.g. ElasticMaterial::slowDown), so that a cell
+/// may step with a larger time step than they permit. (The poroelastic material only has the
+/// function of the elastic one, which would leave the fluid in it as it is.)
+template <typename MaterialT>
+concept SlowedMaterial = MaterialT::Type != MaterialType::Poroelastic &&
+                         requires(MaterialT& material) { material.slowDown(1.0); };
+
 /// The material of the kind `Type` with `Mechanisms` relaxation mechanisms (where it has any); each
 /// material declares itself as its kind next to its datastructure
 /// (WavePropagation/Physics/<material>/Datastructures.h).

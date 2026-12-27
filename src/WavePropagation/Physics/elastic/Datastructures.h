@@ -172,6 +172,19 @@ struct ElasticMaterial : Material {
     this->mu = mu;
     this->lambda = lambda;
   }
+
+  /// Makes all waves slower by the factor `factor`. A solid keeps its impedances, so that its faces
+  /// reflect and transmit waves as before; a fluid keeps its density, on which the gravity at its
+  /// surface depends.
+  void slowDown(double factor) {
+    if (mu > 0.0) {
+      rho *= factor;
+      lambda /= factor;
+      mu /= factor;
+    } else {
+      lambda /= factor * factor;
+    }
+  }
 };
 
 inline const std::unordered_map<std::string, double ElasticMaterial::*>

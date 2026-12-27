@@ -165,6 +165,7 @@ facemapfile = '' ! filename name of the face tag file
 &Discretization
 CFL = 0.5                            ! CFL number (<=1.0); orders 7 and 8 need less, about 0.25
 FixTimeStep = 5                      ! Manually chosen maximum time step
+MinTimeStep = 0                      ! (optional) Smallest time step (s) that the waves in a cell may ask for: where they ask for a smaller one, they are slowed down (0: none)
 ClusteredLTS = 2                     ! 1 for Global time stepping, 2,3,5,... Local time stepping (advised value 2)
 !ClusteredLTS defines the multi-rate for the time steps of the clusters 2 for Local time stepping
 LtsWeightTypeId = 1                  ! 0=exponential, 1=exponential-balanced, 2=encoded

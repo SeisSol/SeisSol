@@ -920,6 +920,14 @@ auto PUMLReader::partitionMeshes(PumlMesh& meshTopology,
       partitioning.variants != nullptr ? partitioning.variants : noneVariants.data(),
       PUML::DataType::Cell,
       {});
+  // at the speeds of its material
+  const std::vector<double> noneSlowdowns(
+      partitioning.slowdowns == nullptr ? meshGeometry.cells().size() : 0, 1.0);
+  arrays.slowdowns = meshGeometry.addDataArray(
+      pumldata::Slowdowns,
+      partitioning.slowdowns != nullptr ? partitioning.slowdowns : noneSlowdowns.data(),
+      PUML::DataType::Cell,
+      {});
 
   // the vertex order the clustering has used
   static_assert(sizeof(VertexOrder) == Cell::NumVertices * sizeof(std::uint8_t));
@@ -971,6 +979,7 @@ void PUMLReader::getMesh(const PumlMesh& meshTopology,
   const auto weightAdjusted = meshGeometry.data(partitionArrays.weightAdjusted);
   const auto curved = meshGeometry.data(partitionArrays.curved);
   const auto variants = meshGeometry.data(partitionArrays.variants);
+  const auto slowdowns = meshGeometry.data(partitionArrays.slowdowns);
   const auto vertexOrders = meshGeometry.data(partitionArrays.vertexOrders);
 
   // List of shared local face ids
@@ -1005,6 +1014,7 @@ void PUMLReader::getMesh(const PumlMesh& meshTopology,
     elements_[i].variant = variants[i] & 3U;
     elements_[i].materialVaries = (variants[i] & 4U) != 0;
     elements_[i].lowerOrder = variants[i] >> 3U;
+    elements_[i].slowdown = slowdowns[i];
 
     const auto& pumlToSeisSol = pumlFaceMaps[i];
     const auto vertexOrder = vertexOrderFromFaceMap(pumlToSeisSol);

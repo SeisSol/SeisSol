@@ -114,6 +114,9 @@ struct TimeSteppingParameters {
   double maxTimestepWidth{5000.0};
   double endTime{15.0};
   LtsParameters lts;
+  // the smallest time step that the waves of a cell may ask for, or zero for none: where they ask
+  // for a smaller one, they are slowed down until it suffices (GlobalTimestep::slowdowns)
+  double minTimestepWidth{0.0};
 
   TimeSteppingParameters() = default;
 
@@ -121,7 +124,8 @@ struct TimeSteppingParameters {
                          double cfl,
                          double maxTimestepWidth,
                          double endTime,
-                         LtsParameters lts);
+                         LtsParameters lts,
+                         double minTimestepWidth = 0.0);
 };
 
 } // namespace seissol::initializer::parameters

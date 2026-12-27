@@ -80,6 +80,30 @@ TEST_CASE("ElasticMaterial setLameParameters" * doctest::test_suite("equations")
   CHECK(m.getPWaveSpeed() == doctest::Approx(std::sqrt((8e9 + 2.0 * 5e9) / 1000.0)));
 }
 
+TEST_CASE("ElasticMaterial slowDown" * doctest::test_suite("equations")) {
+  constexpr double Factor = 1.7;
+
+  SUBCASE("a solid keeps its impedances") {
+    const ElasticMaterial given({2700.0, 3.24e10, 2.0e10});
+    auto slower = given;
+    slower.slowDown(Factor);
+    const auto vp = slower.getPWaveSpeed();
+    const auto vs = slower.getSWaveSpeed();
+    CHECK(vp == doctest::Approx(given.getPWaveSpeed() / Factor).epsilon(1e-14));
+    CHECK(vs == doctest::Approx(given.getSWaveSpeed() / Factor).epsilon(1e-14));
+    CHECK(slower.rho * vp == doctest::Approx(given.rho * given.getPWaveSpeed()).epsilon(1e-14));
+    CHECK(slower.rho * vs == doctest::Approx(given.rho * given.getSWaveSpeed()).epsilon(1e-14));
+  }
+  SUBCASE("a fluid keeps its density") {
+    const ElasticMaterial given({1000.0, 0.0, 2.25e9});
+    auto slower = given;
+    slower.slowDown(Factor);
+    CHECK(slower.getPWaveSpeed() == doctest::Approx(given.getPWaveSpeed() / Factor).epsilon(1e-14));
+    CHECK(slower.rho == given.rho);
+    CHECK(slower.mu == 0.0);
+  }
+}
+
 TEST_CASE("ElasticMaterial stiffness tensor" * doctest::test_suite("equations")) {
   const double lambda = 3.0e10;
   const double mu = 2.0e10;

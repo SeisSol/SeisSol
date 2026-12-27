@@ -92,7 +92,8 @@ void postMeshread(seissol::geometry::MeshReader& meshReader,
     meshReader.setTimesteps(timesteps.cellTimeStepWidths,
                             timesteps.weightAdjusted,
                             timesteps.curved,
-                            timesteps.variants);
+                            timesteps.variants,
+                            timesteps.slowdowns);
   }
 
   logInfo() << "Exchanging ghostlayer metadata.";

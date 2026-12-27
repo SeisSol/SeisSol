@@ -24,6 +24,7 @@
 #include <array>
 #include <cassert>
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -79,6 +80,9 @@ CellToVertexArray
     const auto& boundaries = elements[index].boundaries;
     return std::ranges::find(boundaries, FaceType::DynamicRupture) != boundaries.end();
   };
+  if (std::ranges::any_of(elements, [](const auto& element) { return element.slowdown != 1.0; })) {
+    array.slowdown = [&](size_t index) { return elements[index].slowdown; };
+  }
   return array;
 }
 
@@ -161,12 +165,14 @@ CellToVertexArray CellToVertexArray::join(std::vector<CellToVertexArray> arrays)
     totalSize += arrays[i].size;
     sizes[i] = totalSize;
   }
-  // a map per cell only where one of the arrays has curved cells
+  // a map per cell only where one of the arrays has curved cells, and the slowdowns likewise
   bool curved = false;
+  bool slowed = false;
   for (const auto& array : arrays) {
     curved = curved || static_cast<bool>(array.elementTransform);
+    slowed = slowed || static_cast<bool>(array.slowdown);
   }
-  return CellToVertexArray(
+  auto joined = CellToVertexArray(
       totalSize,
       [=](size_t idx) {
         for (std::size_t i = 0; i < sizes.size(); ++i) {
@@ -193,12 +199,23 @@ CellToVertexArray CellToVertexArray::join(std::vector<CellToVertexArray> arrays)
         throw std::out_of_range(std::to_string(idx) + " vs " + std::to_string(totalSize));
       })
              : CellToTransformFunction{});
+  if (slowed) {
+    joined.slowdown = [=](size_t idx) {
+      for (std::size_t i = 0; i < sizes.size(); ++i) {
+        if (idx < sizes[i]) {
+          return arrays[i].slowdown ? arrays[i].slowdown(idx - offsets[i]) : 1.0;
+        }
+      }
+      throw std::out_of_range(std::to_string(idx) + " vs " + std::to_string(totalSize));
+    };
+  }
+  return joined;
 }
 
 CellToVertexArray CellToVertexArray::subset(const CellToVertexArray& array,
                                             std::vector<std::size_t> indices) {
   const auto shared = std::make_shared<const std::vector<std::size_t>>(std::move(indices));
-  return CellToVertexArray(
+  auto cells = CellToVertexArray(
       shared->size(),
       [array, shared](size_t idx) { return array.elementCoordinates((*shared)[idx]); },
       [array, shared](size_t idx) { return array.elementGroups((*shared)[idx]); },
@@ -206,6 +223,10 @@ CellToVertexArray CellToVertexArray::subset(const CellToVertexArray& array,
         return array.elementTransform((*shared)[idx]);
       })
                              : CellToTransformFunction{});
+  if (array.slowdown) {
+    cells.slowdown = [array, shared](size_t idx) { return array.slowdown((*shared)[idx]); };
+  }
+  return cells;
 }
 
 void cellPointCoordinates(const CellToVertexArray& cells,
@@ -228,6 +249,15 @@ void cellPointCoordinates(const CellToVertexArray& cells,
       xyz[i * Cell::Dim + d] = transformed[d];
     }
   }
+}
+
+std::function<double(std::size_t)> slowdownAtPoints(const CellToVertexArray& cells,
+                                                    std::size_t pointsPerCell) {
+  if (!cells.slowdown) {
+    return {};
+  }
+  return
+      [&cells, pointsPerCell](std::size_t point) { return cells.slowdown(point / pointsPerCell); };
 }
 
 } // namespace seissol::initializer

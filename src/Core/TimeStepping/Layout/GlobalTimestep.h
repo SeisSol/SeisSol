@@ -32,6 +32,10 @@ struct GlobalTimestep {
   // bits above hold the order that it computes in instead of the one of its mesh group, or zero
   // (Element::lowerOrder)
   std::vector<std::uint8_t> variants;
+  // how many times slower the waves of a cell are than its material has them, so that its time step
+  // is not below TimeSteppingParameters::minTimestepWidth (Element::slowdown); empty where no cell
+  // is slowed down
+  std::vector<double> slowdowns;
   double globalMinTimeStep{std::numeric_limits<double>::max()};
   double globalMaxTimeStep{std::numeric_limits<double>::min()};
 };

@@ -6,6 +6,7 @@
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
 #include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/ConfigValue.h"
 #include "Core/Common/Constants.h"
@@ -27,6 +28,8 @@
 #include "Core/TimeStepping/LtsParameters.h"
 #include "Simulation/Parameters/SeisSolParameters.h"
 #include "TestHelper.h"
+#include "WavePropagation/Physics/CommonDatastructures.h"
+#include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Setup/Timesteps.h"
 
 #include <algorithm>
@@ -493,6 +496,74 @@ TEST_CASE("A cell in a lower order takes the time step of that order" *
       CHECK(onlyFirst.variants[1] == unchanged.variants[1]);
       runConfigs.lowerOrders = {};
     }
+  }
+}
+
+TEST_CASE("Waves that ask for too small a time step are slowed down" *
+          doctest::test_suite("initializer")) {
+  using namespace seissol::initializer;
+  const std::vector<std::array<std::array<double, 3>, 4>> vertices{
+      {{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}}},
+      {{{0, 0.6, 0}, {2, 0.6, 0}, {0, 3, 0}, {0, 0.6, 4}}},
+  };
+  const std::vector<int> groups{1, 1};
+  const auto cells = CellToVertexArray::fromVectors(vertices, groups);
+
+  for (ConfigId id = 0; id < builtConfigCount(); ++id) {
+    const bool supported = dispatchConfig(
+        id, [](auto cfg) { return model::SlowedMaterial<model::MaterialOf<decltype(cfg)>>; });
+    if (!supported) {
+      continue;
+    }
+    CAPTURE(configName(configValue(id)));
+    seissol::initializer::parameters::SeisSolParameters seissolParameters{};
+    auto& timeStepping = seissolParameters.timeStepping;
+    timeStepping.cfl = 1;
+    timeStepping.maxTimestepWidth = 5000.0;
+    seissolParameters.model.materialFileNames = {tpath("Testing/material.yaml")};
+    seissolParameters.plasticity.enabled = false;
+    seissolParameters.runConfigs.config = id;
+    const auto withBound = [&](double minTimestepWidth, const CellToVertexArray& cells) {
+      timeStepping.minTimestepWidth = minTimestepWidth;
+      std::cout.setstate(std::ios_base::failbit);
+      auto timesteps = timestepsOf(cells, seissolParameters);
+      std::cout.clear();
+      return timesteps;
+    };
+
+    const auto given = withBound(0, cells);
+    CHECK(given.slowdowns.empty());
+    const auto smaller = std::min(given.cellTimeStepWidths[0], given.cellTimeStepWidths[1]);
+    const auto larger = std::max(given.cellTimeStepWidths[0], given.cellTimeStepWidths[1]);
+    REQUIRE(smaller < larger);
+    // the cell with the smaller time step, and the other one
+    const std::size_t first = smaller == given.cellTimeStepWidths[0] ? 0 : 1;
+    const std::size_t second = 1 - first;
+
+    // only the cell that asks for less than the bound, and by no more than it takes
+    const auto least = (smaller + larger) / 2;
+    const auto slowed = withBound(least, cells);
+    REQUIRE(slowed.slowdowns.size() == vertices.size());
+    CHECK(slowed.cellTimeStepWidths[first] == least);
+    CHECK(slowed.slowdowns[first] == doctest::Approx(least / smaller).epsilon(1e-12));
+    CHECK(slowed.cellTimeStepWidths[second] == larger);
+    CHECK(slowed.slowdowns[second] == 1.0);
+
+    // where the cells are slowed down already, it starts from what the materials say, too
+    auto slower = cells;
+    slower.slowdown = [&](std::size_t cell) { return slowed.slowdowns[cell]; };
+    const auto again = withBound(least, slower);
+    CHECK(again.cellTimeStepWidths == slowed.cellTimeStepWidths);
+    CHECK(again.slowdowns == slowed.slowdowns);
+
+    // what bounds the time step from above still does, and spares the waves
+    const auto most = (smaller + least) / 2;
+    timeStepping.maxTimestepWidth = most;
+    const auto capped = withBound(least, cells);
+    CHECK(capped.cellTimeStepWidths[first] == most);
+    CHECK(capped.slowdowns[first] == doctest::Approx(most / smaller).epsilon(1e-12));
+    CHECK(capped.cellTimeStepWidths[second] == most);
+    CHECK(capped.slowdowns[second] == 1.0);
   }
 }
 

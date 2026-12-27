@@ -157,8 +157,39 @@ a thousand, the run waits for this cluster.
 
 Such cells can compute in a lower order, in which their time steps are larger, with
 :code:`LowerOrderTimestep` (see :ref:`lower_orders`).
-The log lists the numbers of cells of all time clusters: a good value lies a little above the smallest
-time step of the second one, if the first one only has a few of the cells.
+
+Where even the lowest order needs smaller time steps, or the run has only one order, the waves in
+these cells can be slowed down instead:
+
+.. code-block:: Fortran
+
+    &Discretization
+    ...
+    MinTimeStep = 2.0e-4
+    /
+
+:code:`MinTimeStep` is a time step in seconds (default: 0, i.e. none).
+In a cell whose waves ask for a smaller one, all waves become slower by the factor that is missing:
+
+* A solid gets a higher density and lower moduli, both by this factor.
+  So it keeps its impedances, and with them what its faces reflect and transmit, also those of a fault.
+  The seismic moment is computed with the shear moduli of the material file.
+* A fluid (a material without a shear modulus) gets a lower bulk modulus and keeps its density, on
+  which the gravity at its surface depends.
+* A poroelastic material cannot be slowed down: the run stops if one of its cells would need it.
+
+What else bounds the time steps, as :code:`FixTimeStep`, still does.
+
+Unlike a lower order, this changes the problem that is solved: the waves take longer through these
+cells, and a source in them has another effect.
+It hardly matters as long as the cells are few, and far smaller than the waves.
+The log says how many there are, which share of the volume they hold and how much slower their waves
+are, and it warns if they hold more than a thousandth of the volume.
+
+With both, a cell first takes a lower order, and its waves are slowed down if that does not suffice.
+The log lists the numbers of cells of all time clusters: a good value for both lies a little above the
+smallest time step of the second one, if the first one only has a few of the cells.
+As a check, the receivers should change by far less than with a higher order in all cells.
 
 .. _lts_lattice_search:
 

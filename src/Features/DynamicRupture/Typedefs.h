@@ -361,6 +361,9 @@ struct DRFaceInformation {
   //! the configurations the cells of the plus and of the minus side compute in, one of which the
   //! face computes in (see dr::faultConfig)
   std::array<ConfigId, 2> sideConfigs{};
+  //! how many times slower the waves of the cells of the plus and of the minus side are than their
+  //! materials have them (Element::slowdown)
+  std::array<double, 2> slowdowns{1.0, 1.0};
 };
 
 /// A side of a face of a fault that computes in another configuration than the face (see

@@ -48,6 +48,9 @@ struct Element {
   /** The order the cell computes in instead of the one of the configuration of its mesh group, or
    * zero; decided where its time step is (see parameters::LowerOrders) */
   std::uint8_t lowerOrder{0};
+  /** How many times slower the waves of the cell are than its material has them (see
+   * model::SlowedMaterial); decided where its time step is */
+  double slowdown{1.0};
 };
 
 struct Vertex {

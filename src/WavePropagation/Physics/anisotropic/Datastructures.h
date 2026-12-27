@@ -117,6 +117,10 @@ struct AnisotropicMaterial : public Material {
   [[nodiscard]] MaterialType getMaterialType() const override;
 
   void setLameParameters(double mu, double lambda) override;
+
+  /// Makes all waves slower by the factor `factor`, with the same impedances (see
+  /// ElasticMaterial::slowDown).
+  void slowDown(double factor);
 };
 
 inline const std::unordered_map<std::string, double AnisotropicMaterial::*>

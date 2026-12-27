@@ -180,6 +180,12 @@ TimeSteppingParameters readTimeSteppingParameters(ParameterReader* baseReader,
     maxTimestepWidth = reader->readWithDefault("fixtimestep", defaults.maxTimestepWidth);
   }
 
+  const double minTimestepWidth = reader->readWithDefault("mintimestep", defaults.minTimestepWidth);
+  if (!(minTimestepWidth >= 0)) {
+    logError() << "The smallest time step that the waves may ask for (mintimestep) is given as"
+               << minTimestepWidth << ", but it must not be negative.";
+  }
+
   auto* timeReader = baseReader->readSubNode("abortcriteria");
   const double endTime = timeReader->readWithDefault("endtime", defaults.endTime);
 
@@ -205,7 +211,8 @@ TimeSteppingParameters readTimeSteppingParameters(ParameterReader* baseReader,
                                 cfl,
                                 maxTimestepWidth,
                                 endTime,
-                                ltsParameters);
+                                ltsParameters,
+                                minTimestepWidth);
 }
 
 } // namespace seissol::initializer::parameters

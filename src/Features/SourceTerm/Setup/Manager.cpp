@@ -616,6 +616,20 @@ auto loadSourceFile(const char* fileName,
                     "the sources in poroelastic media, we refer to the documentation of SeisSol.";
   }
 
+  // the waves that a source sends out depend on the material around it, more than those that pass
+  const auto& elements = mesh.getElements();
+  const auto slowedSources = seissol::Mpi::mpi.allreduce(
+      static_cast<std::size_t>(
+          std::count_if(meshIds.begin(),
+                        meshIds.begin() + static_cast<std::ptrdiff_t>(numSources),
+                        [&](std::size_t cell) { return elements[cell].slowdown != 1.0; })),
+      MPI_SUM);
+  if (slowedSources > 0) {
+    logWarning() << slowedSources
+                 << "point sources are in cells whose waves are slowed down for the sake of their "
+                    "time step (mintimestep), which changes what they radiate.";
+  }
+
   logInfo() << ".. finished point source initialization.";
 
   return sourceCluster;

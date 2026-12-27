@@ -62,4 +62,13 @@ TEST_CASE("AcousticMaterial setLameParameters" * doctest::test_suite("equations"
   CHECK(m.getPWaveSpeed() == doctest::Approx(std::sqrt(4.0e9 / 1000.0)));
 }
 
+TEST_CASE("AcousticMaterial slowDown" * doctest::test_suite("equations")) {
+  const AcousticMaterial given({1000.0, 2.25e9});
+  auto slower = given;
+  slower.slowDown(1.7);
+  CHECK(slower.getPWaveSpeed() == doctest::Approx(given.getPWaveSpeed() / 1.7).epsilon(1e-14));
+  // the gravity at the surface depends on it
+  CHECK(slower.rho == given.rho);
+}
+
 } // namespace seissol::unit_test

@@ -195,4 +195,13 @@ void AnisotropicMaterial::setLameParameters(double /*mu*/, double /*lambda*/) {
   logError() << "Setting the Lamé parameters for anisotropic materials is not yet implemented.";
 }
 
+void AnisotropicMaterial::slowDown(double factor) {
+  const double slowerRho = rho * factor;
+  // (these are the density and the stiffnesses)
+  for (const auto& [name, parameter] : ParameterMap) {
+    this->*parameter /= factor;
+  }
+  rho = slowerRho;
+}
+
 } // namespace seissol::model

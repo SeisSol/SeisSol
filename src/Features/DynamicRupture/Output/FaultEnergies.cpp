@@ -274,6 +274,11 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
         double potencyIncrease = 0.0;
         double momentIncrease = 0.0;
 
+        // (the moment takes the shear moduli that the materials of the two sides are given with;
+        // slower waves lower those of a cell, see model::ElasticMaterial::slowDown)
+        const double slowdownPlus = faceInformation[i].slowdowns[0];
+        const double slowdownMinus = faceInformation[i].slowdowns[1];
+
         if constexpr (seissol::dr::CoupledImpedance<Cfg>) {
           // The modulus turning potency into moment is d^T Gamma d with the fault-local
           // Christoffel matrix Gamma and the unit slip direction d, i.e. the contraction of the
@@ -321,10 +326,16 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
 
             // the admittance and the density are read at this point of the face, since a material
             // varying along the fault gives a different Christoffel matrix there
-            const double muPlus = modulusAlong(
-                impedanceMatrices[i].impedance.at(index), waveSpeedsPlus[i], index, d1, d2);
-            const double muMinus = modulusAlong(
-                impedanceMatrices[i].impedanceNeig.at(index), waveSpeedsMinus[i], index, d1, d2);
+            const double muPlus =
+                slowdownPlus *
+                modulusAlong(
+                    impedanceMatrices[i].impedance.at(index), waveSpeedsPlus[i], index, d1, d2);
+            const double muMinus =
+                slowdownMinus * modulusAlong(impedanceMatrices[i].impedanceNeig.at(index),
+                                             waveSpeedsMinus[i],
+                                             index,
+                                             d1,
+                                             d2);
 
             const double slipIncrease = drEnergyOutput[i].accumulatedSlip[index] * pointWeight(k);
             potencyIncrease += slipIncrease;
@@ -335,10 +346,10 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
         } else {
           // rho * cs^2 is the shear modulus of an isotropic solid
           const auto shearModulus = [&](std::size_t index) {
-            const double muPlus = waveSpeedsPlus[i].density(index) *
+            const double muPlus = slowdownPlus * waveSpeedsPlus[i].density(index) *
                                   waveSpeedsPlus[i].sWaveVelocity(index) *
                                   waveSpeedsPlus[i].sWaveVelocity(index);
-            const double muMinus = waveSpeedsMinus[i].density(index) *
+            const double muMinus = slowdownMinus * waveSpeedsMinus[i].density(index) *
                                    waveSpeedsMinus[i].sWaveVelocity(index) *
                                    waveSpeedsMinus[i].sWaveVelocity(index);
             return 2.0 * muPlus * muMinus / (muPlus + muMinus);

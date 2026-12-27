@@ -15,6 +15,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -28,6 +29,10 @@ class QueryGenerator {
   virtual ~QueryGenerator() = default;
   [[nodiscard]] virtual data::DataTable generate() const = 0;
   [[nodiscard]] virtual std::size_t outputPerCell() const { return 1; }
+  /// How many times slower the waves are than the model has them (Element::slowdown), by the index
+  /// of the material that comes out of the query; empty where they are nowhere. Refers to the
+  /// generator.
+  [[nodiscard]] virtual std::function<double(std::size_t)> slowdown() const { return {}; }
 };
 
 /// Binds the point set of a query, computed a range of points at a time: `coordinates(first,

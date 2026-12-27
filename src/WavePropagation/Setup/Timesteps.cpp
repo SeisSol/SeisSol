@@ -22,6 +22,7 @@
 #include "Core/Parallel/MPI.h"
 #include "Core/TimeStepping/Layout/GlobalTimestep.h"
 #include "Core/TimeStepping/LtsParameters.h"
+#include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Setup/LowerOrders.h"
@@ -57,9 +58,10 @@ namespace {
 /// What the time step of a cell came out with, over the points that its material is asked at in all
 /// simulations.
 struct CellReport {
-  // the time step that the wave speeds permit, without the bounds from above, and the one that
-  // their mean would permit, with them
+  // the time step that the wave speeds permit, without the bounds from above, those, and the time
+  // step that the mean of the wave speeds would permit, with them
   double byWaves{std::numeric_limits<double>::infinity()};
+  double atMost{std::numeric_limits<double>::max()};
   double byMeanWaves{std::numeric_limits<double>::max()};
   // the speed of the slowest waves, and the ratio between the maximum and the mean one of the
   // fastest
@@ -275,13 +277,109 @@ void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
       };
       const double byWaves = timestepByWaves(pWaveVel * waveSpeedFactor);
       timestep.cellTimeStepWidths[cells[i]] =
-          std::min(timestep.cellTimeStepWidths[cells[i]], std::min(byWaves, cellMaxTimestep));
+          std::min({timestep.cellTimeStepWidths[cells[i]], byWaves, cellMaxTimestep});
 
       ofCell.byWaves = std::min(ofCell.byWaves, byWaves);
+      ofCell.atMost = std::min(ofCell.atMost, cellMaxTimestep);
       ofCell.byMeanWaves =
           std::min(ofCell.byMeanWaves, std::min(timestepByWaves(pWaveVelMean), cellMaxTimestep));
       ofCell.contrast = std::max(ofCell.contrast, pWaveVel / pWaveVelMean);
     }
+  }
+}
+
+/// The volume of the cell `cell`, as its vertices span it.
+double volumeOf(const CellToVertexArray& cells, std::size_t cell) {
+  const auto vertices = cells.elementCoordinates(cell);
+  return std::abs((vertices[1] - vertices[0])
+                      .cross(vertices[2] - vertices[0])
+                      .dot(vertices[3] - vertices[0])) /
+         6;
+}
+
+/// The least time step that the waves of a cell may ask for, given what its own came out with (see
+/// slowDownCells); what bounds its time step besides the waves still does.
+double leastTimestep(const CellReport& ofCell,
+                     const parameters::TimeSteppingParameters& timeStepping) {
+  return std::min(timeStepping.minTimestepWidth, ofCell.atMost);
+}
+
+/**
+ * Slows down the waves of the cells that ask for a smaller time step than
+ * TimeSteppingParameters::minTimestepWidth, until that one suffices, and sets the time steps and
+ * the slowdowns of `timestep` and what `report` holds of the waves accordingly. `configCells` are
+ * the cells of this rank by the configuration they compute in. Collective.
+ */
+void slowDownCells(const CellToVertexArray& cells,
+                   const std::vector<ConfigId>& configs,
+                   const std::vector<std::vector<std::size_t>>& configCells,
+                   const parameters::TimeSteppingParameters& timeStepping,
+                   GlobalTimestep& timestep,
+                   TimestepReport& report) {
+  timestep.slowdowns.assign(cells.size, 1.0);
+
+  std::size_t count = 0;
+  double volume = 0.0;
+  double totalVolume = 0.0;
+  double largest = 1.0;
+  for (const auto config : configs) {
+    const auto& ofConfig = configCells[config];
+
+    const bool supported = dispatchConfig(
+        config, [](auto cfg) { return model::SlowedMaterial<model::MaterialOf<decltype(cfg)>>; });
+    if (!supported) {
+      const auto cell = std::ranges::find_if(ofConfig, [&](std::size_t cell) {
+        return report.cells[cell].byWaves < leastTimestep(report.cells[cell], timeStepping);
+      });
+      if (cell != ofConfig.end()) {
+        logError()
+            << "The waves in a cell ask for a time step of" << report.cells[*cell].byWaves
+            << ", which is less than they may (mintimestep), but those in the material of its "
+               "configuration, "
+            << configName(configValue(config)).c_str() << ", cannot be slowed down.";
+      }
+    }
+
+    // (not every compiler we support takes a range-based loop here)
+    // NOLINTBEGIN(modernize-loop-convert)
+#pragma omp parallel for schedule(static) reduction(+ : count, volume, totalVolume)                \
+    reduction(max : largest)
+    for (std::size_t i = 0; i < ofConfig.size(); ++i) {
+      const auto cell = ofConfig[i];
+      const auto cellVolume = volumeOf(cells, cell);
+      totalVolume += cellVolume;
+
+      auto& ofCell = report.cells[cell];
+      const auto least = leastTimestep(ofCell, timeStepping);
+      if (ofCell.byWaves < least) {
+        const auto slowdown = least / ofCell.byWaves;
+        timestep.slowdowns[cell] = slowdown;
+        timestep.cellTimeStepWidths[cell] = least;
+        ofCell.byWaves = least;
+        ofCell.byMeanWaves = std::min(ofCell.byMeanWaves * slowdown, ofCell.atMost);
+        ofCell.slowestWave /= slowdown;
+        volume += cellVolume;
+        largest = std::max(largest, slowdown);
+        ++count;
+      }
+    }
+    // NOLINTEND(modernize-loop-convert)
+  }
+
+  count = seissol::Mpi::mpi.allreduce(count, MPI_SUM);
+  volume = seissol::Mpi::mpi.allreduce(volume, MPI_SUM);
+  totalVolume = seissol::Mpi::mpi.allreduce(totalVolume, MPI_SUM);
+  largest = seissol::Mpi::mpi.allreduce(largest, MPI_MAX);
+  const auto share = totalVolume > 0 ? volume / totalVolume : 0.0;
+  logInfo() << "The waves are slowed down in" << count << "cells, which hold" << share
+            << "of the volume, by up to" << largest
+            << "times: they would ask for a smaller time step than" << timeStepping.minTimestepWidth
+            << "(mintimestep) there.";
+  // what only a few tiny cells do is far below the errors of the others
+  constexpr double LargeShare = 1e-3;
+  if (share > LargeShare) {
+    logWarning() << "The waves are slowed down in" << 100 * share
+                 << "percent of the volume. This changes the solution; is mintimestep too large?";
   }
 }
 
@@ -304,11 +402,7 @@ void reportResolution(const CellToVertexArray& cells,
       frequencies[i] = resolvedFrequency(configValue(config).convergenceOrder,
                                          report.cells[cell].slowestWave,
                                          longestEdge(cells, cell));
-      const auto vertices = cells.elementCoordinates(cell);
-      volumes[i] = std::abs((vertices[1] - vertices[0])
-                                .cross(vertices[2] - vertices[0])
-                                .dot(vertices[3] - vertices[0])) /
-                   6;
+      volumes[i] = volumeOf(cells, cell);
     }
     const auto resolved = resolvedByVolume(frequencies, volumes);
     if (resolved[0] > 0) {
@@ -371,10 +465,12 @@ GlobalTimestep computeTimesteps(const CellToVertexArray& cellToVertex,
       if (!seissol::Mpi::mpi.allreduce(!cells.empty(), MPI_LOR)) {
         continue;
       }
-      const auto cellsOfConfig =
+      auto cellsOfConfig =
           cells.size() == cellToVertex.size
               ? cellToVertex
               : seissol::initializer::CellToVertexArray::subset(cellToVertex, cells);
+      // the waves as fast as the materials have them, also where they have been slowed down before
+      cellsOfConfig.slowdown = {};
 
       // whether a cell is weight-adjusted, or may be, whatever its material does: as every cell of
       // the companion it computes in is, or for a face towards a medium of another kind that some
@@ -436,6 +532,9 @@ GlobalTimestep computeTimesteps(const CellToVertexArray& cellToVertex,
   }
   if (!runConfigs.lowerOrders.orders.empty()) {
     reportLowerOrders(cellToVertex, runConfigs, lowerOrders);
+  }
+  if (timeStepping.minTimestepWidth > 0) {
+    slowDownCells(cellToVertex, configs, configCells, timeStepping, timestep, report);
   }
 
   reportResolution(cellToVertex, configs, configCells, report);

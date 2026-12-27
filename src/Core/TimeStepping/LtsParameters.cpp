@@ -108,8 +108,9 @@ TimeSteppingParameters::TimeSteppingParameters(VertexWeightParameters vertexWeig
                                                double cfl,
                                                double maxTimestepWidth,
                                                double endTime,
-                                               LtsParameters lts)
+                                               LtsParameters lts,
+                                               double minTimestepWidth)
     : vertexWeight(std::move(vertexWeight)), cfl(cfl), maxTimestepWidth(maxTimestepWidth),
-      endTime(endTime), lts(std::move(lts)) {}
+      endTime(endTime), lts(std::move(lts)), minTimestepWidth(minTimestepWidth) {}
 
 } // namespace seissol::initializer::parameters

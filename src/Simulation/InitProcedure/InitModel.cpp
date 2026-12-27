@@ -372,6 +372,7 @@ FaceSamples initializeCellMaterial(seissol::SeisSol& seissolInstance) {
   std::vector<int> ghostGroups;
   std::vector<std::uint8_t> ghostVariants;
   std::vector<std::uint8_t> ghostLowerOrders;
+  std::vector<double> ghostSlowdowns;
   // where the cells may be curved, the ghost cells are, so that a face across ranks is sampled
   // where it is from both sides
   std::vector<std::vector<CoordinateT>> ghostNodes;
@@ -390,6 +391,7 @@ FaceSamples initializeCellMaterial(seissol::SeisSol& seissolInstance) {
       ghostGroups.push_back(metadata.group);
       ghostVariants.push_back(static_cast<std::uint8_t>(metadata.variant));
       ghostLowerOrders.push_back(static_cast<std::uint8_t>(metadata.lowerOrder));
+      ghostSlowdowns.push_back(metadata.slowdown);
       if (meshReader.geometryOrder() > 1) {
         ghostNodes.emplace_back(meshReader.ghostCellNodes(neighbor.first, index));
       }
@@ -398,8 +400,11 @@ FaceSamples initializeCellMaterial(seissol::SeisSol& seissolInstance) {
 
   // material retrieval for copy+interior layers
   const auto ctvInner = seissol::initializer::CellToVertexArray::fromMeshReader(meshReader);
-  const auto ctvGhost = seissol::initializer::CellToVertexArray::fromVectors(
+  auto ctvGhost = seissol::initializer::CellToVertexArray::fromVectors(
       ghostVertices, ghostGroups, meshReader.geometryOrder(), ghostNodes);
+  if (std::ranges::any_of(ghostSlowdowns, [](double slowdown) { return slowdown != 1.0; })) {
+    ctvGhost.slowdown = [&](std::size_t ghost) { return ghostSlowdowns[ghost]; };
+  }
   const auto ctv = seissol::initializer::CellToVertexArray::join({ctvInner, ctvGhost});
   const auto ghostOffset = ctvInner.size;
 

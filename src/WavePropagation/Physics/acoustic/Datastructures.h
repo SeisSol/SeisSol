@@ -135,6 +135,10 @@ struct AcousticMaterial : public Material {
   [[nodiscard]] MaterialType getMaterialType() const override { return Type; }
 
   void setLameParameters(double /*mu*/, double lambda) override { this->lambda = lambda; }
+
+  /// Makes all waves slower by the factor `factor`. The density stays, on which the gravity at the
+  /// surface depends.
+  void slowDown(double factor) { lambda /= factor * factor; }
 };
 
 inline const std::unordered_map<std::string, double AcousticMaterial::*>

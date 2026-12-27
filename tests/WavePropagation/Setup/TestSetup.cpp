@@ -13,3 +13,4 @@
 #include "LowerOrders.t.h"     // IWYU pragma: keep
 #include "MaterialAtPoint.t.h" // IWYU pragma: keep
 #include "Resolution.t.h"      // IWYU pragma: keep
+#include "SlowerWaves.t.h"     // IWYU pragma: keep

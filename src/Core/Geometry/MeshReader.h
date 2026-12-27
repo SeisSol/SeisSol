@@ -43,6 +43,8 @@ struct GhostElementMetadata {
   int materialVaries{};
   int weightAdjusted{};
   int lowerOrder{};
+  /** Element::slowdown */
+  double slowdown{1.0};
 };
 
 struct LinearGhostCell {
@@ -142,14 +144,15 @@ class MeshReader {
   /** Whether each cell is weight-adjusted (Element::weightAdjusted), in the same order. */
   void setWeightAdjusted(const std::vector<std::uint8_t>& weightAdjusted);
 
-  /// Sets the time steps of the cells, and which of them are weight-adjusted and which curved (none
-  /// where `weightAdjusted` or `curved` is empty), for a reader that does not compute them while
-  /// reading (see inlineTimestepCompute()); the cells all go into cluster 0 then (global time
-  /// stepping).
+  /// Sets the time steps of the cells, which of them are weight-adjusted and which curved, and how
+  /// much the waves are slowed down in each (none where the vector is empty), for a reader that
+  /// does not compute them while reading (see inlineTimestepCompute()); the cells all go into
+  /// cluster 0 then (global time stepping).
   void setTimesteps(const std::vector<double>& cellTimesteps,
                     const std::vector<std::uint8_t>& weightAdjusted,
                     const std::vector<std::uint8_t>& curved = {},
-                    const std::vector<std::uint8_t>& variants = {});
+                    const std::vector<std::uint8_t>& variants = {},
+                    const std::vector<double>& slowdowns = {});
 
   /**
    * Reconstruct the fault information from the boundary conditions

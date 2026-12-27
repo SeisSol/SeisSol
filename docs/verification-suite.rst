@@ -225,6 +225,14 @@ is a fault, the cells next to it keep their order in both halves by the first ru
 lower one in both by the second one, and four ranks compute the bits of one
 (``bitwise-lower-orders-fault-mpi4``, ``bitwise-lower-orders-timestep-fault-mpi4``).
 
+Where the waves of a cell ask for too small a time step, a run can slow them down
+(:ref:`few_small_time_steps`). In ``slower-waves-*``, this happens in the stiffer half of the mesh, and
+``identity-slower-waves-*`` hold the receivers, on a fault between the halves as well, against
+``slower-material-*``, whose material file has the slower waves itself. With the bits of the run on one
+rank, those on four (``bitwise-slower-waves-*``) show that the cells next to a rank are as slow for it
+as they are on their own; in ``slower-waves-gradient-*``, the material varies in the cells, so that each
+has a factor of its own.
+
 Companions
 ----------
 

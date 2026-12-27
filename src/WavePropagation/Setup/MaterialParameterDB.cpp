@@ -246,6 +246,17 @@ void MaterialParameterDB<T>::evaluate(data::DataReader& model, const QueryGenera
         materials_->at(i) = T(materialsFromQuery[i]);
       }
     }
+
+    if constexpr (SlowedMaterial<T>) {
+      if (const auto slowdown = queryGen.slowdown()) {
+#pragma omp parallel for schedule(static)
+        for (std::size_t i = 0; i < materials_->size(); ++i) {
+          if (const auto factor = slowdown(i); factor != 1.0) {
+            materials_->at(i).slowDown(factor);
+          }
+        }
+      }
+    }
   } else {
     // hard-code tests for elastic or acoustic material here (only if a conversion constructor
     // exists)
