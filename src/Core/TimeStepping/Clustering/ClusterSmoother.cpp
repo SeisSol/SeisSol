@@ -20,6 +20,7 @@
 #include <PUML/Upward.h>
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <mpi.h>
 #include <unordered_map>
 #include <utility>
