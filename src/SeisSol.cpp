@@ -11,6 +11,7 @@
 #include "Geometry/MeshReader.h"
 #include "Model/ScriptTypes.h"
 #include "Modules/Modules.h"
+#include "Monitoring/EpochSynchronization.h"
 #include "Monitoring/Unit.h"
 #include "Parallel/Helper.h"
 #include "Parallel/MPI.h"
@@ -154,6 +155,14 @@ void SeisSol::setBackupTimeStamp(const std::string& stamp) {
 
 void SeisSol::loadCheckpoint(const std::string& file) {
   checkpointLoadFile_ = std::make_optional<std::string>(file);
+}
+
+const monitoring::EpochSynchronization& SeisSol::scriptCalls(double interval) {
+  const auto [calls, added] = scriptCalls_.try_emplace(interval);
+  if (added) {
+    calls->second.init(modules_, interval);
+  }
+  return calls->second;
 }
 
 void SeisSol::setExecutionPlaceCutoff(std::size_t size) { executionPlaceCutoff_ = size; }

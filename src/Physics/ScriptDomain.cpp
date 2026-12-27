@@ -88,6 +88,13 @@ expr::Domain ScriptDomain::domain(std::optional<ConfigId> material) const {
   return domain;
 }
 
+expr::Domain ScriptDomain::atCallsOf(const expr::Program& program, expr::Domain known) {
+  if (const auto& interval = program.callInterval(); interval.has_value()) {
+    known.inputs["dt"] = {expr::Interval::of(0.0), expr::Interval::of(*interval)};
+  }
+  return known;
+}
+
 expr::Program ScriptDomain::withoutProven(const expr::Program& program,
                                           const std::string& name,
                                           const std::vector<expr::ComputeType>& types,
@@ -97,7 +104,7 @@ expr::Program ScriptDomain::withoutProven(const expr::Program& program,
   if (count == 0 || types.empty()) {
     return program;
   }
-  const auto known = domain(material);
+  const auto known = atCallsOf(program, domain(material));
   std::vector<bool> open(count, false);
   for (auto type = types.begin(); type != types.end(); ++type) {
     if (std::find(types.begin(), type, *type) != type) {

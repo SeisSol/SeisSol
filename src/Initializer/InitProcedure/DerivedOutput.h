@@ -59,6 +59,14 @@
 // the checkpoints are written: no synchronization point of its own, and a checkpoint holds the
 // state of its time. `dt` is the time since the last evaluation.
 //
+// A program with an interval of its calls (`every h` in the script, expr::Program::callInterval())
+// is called at 0, h, 2 h and so on, and at no other time, whatever the outputs, the energies or the
+// checkpoints do: at synchronization points of its own (SeisSol::scriptCalls()), as every cell is
+// at the same time there. `t` is the multiple of h, and `dt` is h, and 0 in the first call. Until
+// the next call, its outputs are those of the last one: an output that would not be, such as the
+// velocity itself, is a state of its own (expr::holdingOutputs(), loadDerivedProgram()). So a
+// program with an interval always has a state, and always runs as two kernels, as below.
+//
 // A program with state whose outputs read the states only through their next values runs as two
 // kernels: a step updates the states and tests the checks (expr::stepsOf), and computes no output;
 // the outputs are computed when written, at every layer, from the states the last step left and
@@ -66,10 +74,11 @@
 // them, without computing them at every step (a median over the peaks along 180 angles, say), and
 // without what they need in the kernel of the steps (the arrays of a median, which a GPU spills).
 //
-// CHECKS. The checks of a program (`check`) are tested at every point of every evaluation: with
-// the steps for a program with state, when the output is written for one without. A point that does
-// not meet one ends the run, with its coordinates, its cell and the time: at once on the host, and
-// for an evaluation on a device before anything is written at the next synchronization point.
+// CHECKS. The checks of a program (`check`) are tested at every point of every evaluation: with the
+// steps for a program with state, at its calls for one with an interval of them, when the output is
+// written for one without either. A point that does not meet one ends the run, with its
+// coordinates, its cell and the time: at once on the host, and for an evaluation on a device before
+// anything is written at the next synchronization point.
 //
 // STATE. The state of the configured program lives with the elements, in the storage of the
 // cells (LTS::DerivedState) or of the faces (SurfaceLTS::DerivedState): per element, a value per
@@ -358,6 +367,8 @@ struct DerivedStateLayout {
   /// simulations.
   std::string program;
   std::string points;
+  /// The interval of the calls of the program (expr::Program::callInterval()), if it gives one.
+  std::optional<double> callInterval;
 
   /// Values per element; 0 without state.
   [[nodiscard]] std::size_t size() const { return states.size() * pointsPerElement * simulations; }
@@ -388,8 +399,17 @@ void registerDerivedStateCheckpoints(io::instance::checkpoint::CheckpointManager
 [[nodiscard]] bool readsTimeIntegral(const std::string& name);
 
 /// Loads a derived-output program from a file: `sderiv:` or a .sderiv file is compiled, `lua:`
-/// or a .lua file is traced. A failure is a configuration error.
+/// or a .lua file is traced. A failure is a configuration error. The outputs of a program with an
+/// interval of its calls keep their values until the next one (expr::holdingOutputs()).
 [[nodiscard]] expr::Program loadDerivedProgram(const std::string& path);
+
+/// What is wrong with the sampling interval `sampling` that the parameter `parameter` gives for the
+/// program `program` of the script `path`: that the script gives the interval of its calls. Empty
+/// if nothing is.
+[[nodiscard]] std::string samplingConflict(const expr::Program& program,
+                                           const std::string& path,
+                                           const std::string& parameter,
+                                           double sampling);
 
 /// Whether a program with state of a derived output is evaluated on a device, after every time
 /// step of the clusters that run there: in a device build with the runtime compiler of the device.
@@ -401,6 +421,25 @@ void registerDerivedStateCheckpoints(io::instance::checkpoint::CheckpointManager
 /// `last` -- up to a relative tolerance, so that steps that fill the interval exactly do, whatever
 /// the rounding of their sum.
 [[nodiscard]] bool sampledAfter(double last, double next, double interval);
+
+/// A call of a program with an interval of its calls: its number, from 0, and what the program
+/// reads as `t` and `dt`, the multiple of the interval and the time since the call before.
+struct ScriptCall {
+  std::size_t number{0};
+  double time{0};
+  double timeStep{0};
+};
+
+/// The call number `number` of a program that is called at the interval `interval`.
+[[nodiscard]] ScriptCall scriptCall(std::size_t number, double interval);
+
+/// The one at the synchronization point `time`, a sum of intervals and time steps.
+[[nodiscard]] ScriptCall scriptCallAt(double time, double interval);
+
+/// How many calls at the interval `interval` a run that starts at `start` has behind it: those of
+/// the run it continues, up to its synchronization point at `start`, whose tolerance is
+/// `timeTolerance`. None at 0, as the outputs are written there, which makes the first one.
+[[nodiscard]] std::size_t scriptCallsUntil(double start, double interval, double timeTolerance);
 
 /// Whether the configured outputs of the wave field and of the free surface read the time
 /// integral of the solution, which then has to be kept.
@@ -434,7 +473,8 @@ class DerivedOutput {
   /// `time`, whose next step ends at `next` (infinite after a synchronization point): on the host,
   /// or on the stream `stream` of the cluster where it runs on a device. With a sampling interval,
   /// only where the next step would end later than the interval after the last evaluation, and at
-  /// a synchronization point. Only for a program that accumulates.
+  /// a synchronization point. Only for a program that accumulates; for one with an interval of its
+  /// calls, only at these.
   virtual void step(std::size_t layerId, double time, double next, void* stream) = 0;
 
   /// Copies the values of output `output` at the points of `subcell` of the written element

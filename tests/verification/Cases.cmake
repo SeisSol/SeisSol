@@ -82,6 +82,26 @@ seissol_add_minitest(
     ACTIVITY "v1:1e-12"
     LABELS "smoke;mpi")
 
+# A script that says when it is called: at times at which the free surface is not written, and the
+# energies are computed at others still. All ranks synchronize for a call, also the two without a
+# face of the free surface. The checks of the script test when it is called.
+seissol_add_minitest(
+    NAME smoke-box48-script-every-mpi4
+    MESH box48-sides
+    PARAMETERS wave.par
+    STEPS 20
+    RANKS 4
+    SET "equations.BoundaryFileName='sderiv:script-boundary.sderiv'"
+        "Output.SurfaceOutput=1"
+        "Output.SurfaceOutputInterval=0.0006103515625"
+        "Output.surfacescript='sderiv:script-every.sderiv'"
+        "Output.EnergyOutput=1"
+        "Output.EnergyOutputInterval=0.0002"
+    FILES script-boundary.sderiv script-every.sderiv script-table.csv
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    ACTIVITY "v1:1e-12"
+    LABELS "smoke;mpi")
+
 # plasticity is a runtime switch, so it needs no separate build; its
 # parameters come from the material file
 seissol_add_minitest(

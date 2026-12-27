@@ -397,6 +397,34 @@ TEST_CASE("The check of a run: the scripts of the time loop" * doctest::test_sui
                        " does not meet its check \"late\" anywhere, as at t = "));
 }
 
+TEST_CASE("The check of a run: the script of an output that says when it is called" *
+          doctest::test_suite("initializer")) {
+  Run run;
+  run.row({1, 2, 65});
+  auto& surface = run.parameters.output.freeSurfaceParameters;
+  surface.enabled = true;
+  const auto script = [&](const std::string& interval) {
+    surface.script =
+        run.write("surface.sderiv",
+                  "in v1, dt\n" + interval + "check dt < 0.2, \"short steps\"\nout u = v1\n");
+    run.check();
+    return run.verdict("output.surfacescript", "short steps");
+  };
+  // the time since the call before is the interval, and is not known without one
+  CHECK(script("every 0.1\n") == "holds by proof");
+  CHECK(startsWith(script("every 0.3\n"), "open"));
+  CHECK(startsWith(script(""), "open"));
+  CHECK(run.findings.problems.empty());
+  // a sampling interval is for a script without one
+  surface.scriptInterval = 0.1;
+  static_cast<void>(script(""));
+  CHECK(run.findings.problems.empty());
+  static_cast<void>(script("every 0.1\n"));
+  REQUIRE(run.findings.problems.size() == 1);
+  CHECK(startsWith(run.findings.problems.front(),
+                   "The script " + surface.script + " says itself when it is called"));
+}
+
 TEST_CASE("The check of a run: the initial condition is given the group of a cell, a fault that "
           "of a face" *
           doctest::test_suite("initializer")) {

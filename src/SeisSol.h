@@ -34,6 +34,7 @@
 
 #include <cstdint>
 #include <list>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -183,6 +184,14 @@ class SeisSol : private SeisSolCore {
    * Get the synchronization points that end the simulation epochs of their own
    */
   monitoring::EpochSynchronization& epochSynchronization() { return epochSynchronization_; }
+
+  /**
+   * Get the synchronization points at the multiples of @p interval , at which the scripts of the
+   * outputs with this interval of their calls (expr::Program::callInterval()) are called.
+   *
+   * To be asked for before the simulation starts, on all ranks alike.
+   */
+  const monitoring::EpochSynchronization& scriptCalls(double interval);
 
   /**
    * Get the mini SeisSol writer; it holds the measurement until the output is set up
@@ -346,6 +355,9 @@ class SeisSol : private SeisSolCore {
 
   //! Synchronization points that end the simulation epochs of their own
   monitoring::EpochSynchronization epochSynchronization_;
+
+  //! Synchronization points at which scripts are called, by their interval
+  std::map<double, monitoring::EpochSynchronization> scriptCalls_;
 
   //! Mini SeisSol measurement, written with the rest of the output
   writer::MiniSeisSolWriter miniSeisSolWriter_;

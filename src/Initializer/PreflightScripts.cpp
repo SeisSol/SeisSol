@@ -21,6 +21,7 @@
 #include "Expr/Program.h"
 #include "Expr/Proofs.h"
 #include "Geometry/MeshFileSample.h"
+#include "Initializer/InitProcedure/DerivedOutput.h"
 #include "Initializer/MaterialCheck.h"
 #include "Initializer/ParameterDB.h"
 #include "Initializer/Parameters/InitializationParameters.h"
@@ -52,6 +53,7 @@ namespace {
 
 using expr::Interval;
 using expr::Verdict;
+using reader::scripting::ScriptCalls;
 
 /// How much evaluating a material may take, in operations of its program at a point: some seconds.
 constexpr std::size_t MostOperations = 2000000000;
@@ -182,36 +184,41 @@ class ScriptCheck {
   /// supplies, or, if that is empty, for all of them.
   void script(const std::string& parameter,
               const std::string& path,
-              expr::Domain domain,
+              const expr::Domain& domain,
               const std::function<std::vector<expr::ComputeType>(const expr::Program&)>& types,
               const std::vector<std::string>& wanted = {}) {
     if (!looksAt(path)) {
       return;
     }
     auto entry = entryOf(parameter, path);
-    std::string reason;
-    const auto program = reader::scripting::buildProgram(
-        path,
-        {"x", "y", "z"},
-        [&](const std::set<std::string>& supplied) {
-          if (wanted.empty()) {
-            return std::vector<std::string>(supplied.begin(), supplied.end());
-          }
-          std::vector<std::string> asked;
-          std::copy_if(wanted.begin(),
-                       wanted.end(),
-                       std::back_inserter(asked),
-                       [&](const auto& name) { return supplied.contains(name); });
-          return asked;
-        },
-        &reason);
-    if (!program.has_value()) {
-      leaveOut(std::move(entry), reason);
+    if (const auto program = programOf(path, entry, wanted, ScriptCalls::ByConsumer)) {
+      report(std::move(entry), path, *program, domain, types(*program));
+    }
+  }
+
+  /// The script `path` of an output, which the parameter `<output>script` names, with the sampling
+  /// interval `sampling` that `<output>scriptinterval` gives.
+  void outputScript(const std::string& output, const std::string& path, double sampling) {
+    if (!looksAt(path)) {
       return;
     }
-    reader::datafield::GridStore store;
-    domain.grid = gridsOf(*program, store, entry).view();
-    report(std::move(entry), path, *program, proofsIn(*program, domain, types(*program)), {}, {});
+    auto entry = entryOf("output." + output + "script", path);
+    const auto program = programOf(path, entry, {}, ScriptCalls::ByScript);
+    if (!program.has_value()) {
+      return;
+    }
+    if (auto conflict = samplingConflict(*program, path, output + "scriptinterval", sampling);
+        !conflict.empty()) {
+      findings_.problems.push_back(std::move(conflict));
+    }
+    // one that keeps states computes in binary64: its own, or those of its outputs until its next
+    // call (loadDerivedProgram())
+    const bool keeps = !program->state().empty() || program->callInterval().has_value();
+    report(std::move(entry),
+           path,
+           *program,
+           physics::ScriptDomain::atCallsOf(*program, inTimeLoop()),
+           keeps ? std::vector<expr::ComputeType>{program->computeType()} : stepTypes_);
   }
 
   /// The material file, for the cells of the configuration `Cfg`.
@@ -306,6 +313,36 @@ class ScriptCheck {
     std::error_code error;
     return !path.empty() &&
            std::filesystem::is_regular_file(reader::scripting::scriptFileOf(path), error);
+  }
+
+  /// The program of the script `path`, of the parameters `wanted` of an easi file, all if that is
+  /// empty; nothing, with a note in the findings, for one that is not looked at, whose `entry` it
+  /// is.
+  std::optional<expr::Program> programOf(const std::string& path,
+                                         json::Value& entry,
+                                         const std::vector<std::string>& wanted,
+                                         ScriptCalls calls) {
+    std::string reason;
+    auto program = reader::scripting::buildProgram(
+        path,
+        {"x", "y", "z"},
+        [&](const std::set<std::string>& supplied) {
+          if (wanted.empty()) {
+            return std::vector<std::string>(supplied.begin(), supplied.end());
+          }
+          std::vector<std::string> asked;
+          std::copy_if(wanted.begin(),
+                       wanted.end(),
+                       std::back_inserter(asked),
+                       [&](const auto& name) { return supplied.contains(name); });
+          return asked;
+        },
+        &reason,
+        calls);
+    if (!program.has_value()) {
+      leaveOut(std::move(entry), reason);
+    }
+    return program;
   }
 
   static json::Value entryOf(const std::string& parameter, const std::string& path) {
@@ -484,6 +521,18 @@ class ScriptCheck {
     return evaluation;
   }
 
+  /// Notes in `entry`, the script `path`, what is known of the checks of `program` on `domain`, in
+  /// all of the types `types`.
+  void report(json::Value entry,
+              const std::string& path,
+              const expr::Program& program,
+              expr::Domain domain,
+              const std::vector<expr::ComputeType>& types) {
+    reader::datafield::GridStore store;
+    domain.grid = gridsOf(program, store, entry).view();
+    report(std::move(entry), path, program, proofsIn(program, domain, types), {}, {});
+  }
+
   /// Notes in `entry`, the script `path`, what is known of the checks of `program`: `proofs`, and
   /// what the points of a material tell of them. From the check `own` on, they are the conditions
   /// of a run on a material.
@@ -635,17 +684,14 @@ ScriptFindings checkScripts(const parameters::SeisSolParameters& parameters,
   if (fault.isDynamicRuptureEnabled) {
     check.script("dynamicrupture.slipratescript", fault.slipRateScript, check.inTimeLoop(), all);
   }
-  const auto derived = [&](const expr::Program& program) {
-    return program.state().empty() ? check.stepTypes()
-                                   : std::vector<expr::ComputeType>{program.computeType()};
-  };
   if (output.waveFieldParameters.enabled) {
-    check.script(
-        "output.wavefieldscript", output.waveFieldParameters.script, check.inTimeLoop(), derived);
+    check.outputScript(
+        "wavefield", output.waveFieldParameters.script, output.waveFieldParameters.scriptInterval);
   }
   if (output.freeSurfaceParameters.enabled) {
-    check.script(
-        "output.surfacescript", output.freeSurfaceParameters.script, check.inTimeLoop(), derived);
+    check.outputScript("surface",
+                       output.freeSurfaceParameters.script,
+                       output.freeSurfaceParameters.scriptInterval);
   }
   return std::move(check).finish();
 }

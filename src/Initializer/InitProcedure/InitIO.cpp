@@ -35,15 +35,18 @@
 #include "Memory/Tree/Layer.h"
 #include "Model/Plasticity.h"
 #include "Model/ScriptParameters.h"
+#include "Modules/Module.h"
 #include "Numerical/Projection.h"
 #include "Parallel/MPI.h"
 #include "Physics/ScriptScope.h"
 #include "ResultWriter/MiniSeisSolWriter.h"
 #include "SeisSol.h"
 #include "Solver/FreeSurfaceIntegrator.h"
+#include "Solver/TimeStepping/TimeManager.h"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -388,9 +391,9 @@ physics::ScriptScope
 
 /// The programs of an output: its built-in outputs `builtIn` and those of its configured program
 /// `script` (from `path`) as one program, so that what both read is read once -- unless the
-/// script keeps state, which it updates after every time step: then two programs, so that the
-/// built-in outputs are computed only when written. An output of the script with the name of a
-/// built-in one is an error either way.
+/// script keeps state, which it updates after every time step or at an interval of its own: then
+/// two programs, so that the built-in outputs are computed only when written, of that time. An
+/// output of the script with the name of a built-in one is an error either way.
 std::vector<expr::Program> programsOf(expr::Program builtIn,
                                       const expr::Program* script,
                                       const std::string& path,
@@ -399,8 +402,11 @@ std::vector<expr::Program> programsOf(expr::Program builtIn,
     return {std::move(builtIn)};
   }
   try {
-    auto merged = expr::mergePrograms(builtIn, *script);
-    if (script->state().empty()) {
+    // whenever the script is called, the names are to be different
+    auto named = *script;
+    named.setCallInterval(std::nullopt);
+    auto merged = expr::mergePrograms(builtIn, named);
+    if (script->state().empty() && !script->callInterval().has_value()) {
       return {std::move(merged)};
     }
   } catch (const std::invalid_argument& error) {
@@ -411,14 +417,45 @@ std::vector<expr::Program> programsOf(expr::Program builtIn,
   return {std::move(builtIn), *script};
 }
 
+/// The program of the script `path` of the `output` output, if `path` names one, checked against
+/// the sampling interval `sampling` that the parameter `parameter` gives for it.
+std::shared_ptr<const expr::Program> scriptOf(const std::string& path,
+                                              const std::string& parameter,
+                                              double sampling,
+                                              const char* output) {
+  std::shared_ptr<const expr::Program> script;
+  if (!path.empty()) {
+    script = std::make_shared<const expr::Program>(initializer::loadDerivedProgram(path));
+    if (const auto conflict = initializer::samplingConflict(*script, path, parameter, sampling);
+        !conflict.empty()) {
+      logError() << conflict.c_str();
+    }
+    if (const auto& interval = script->callInterval(); interval.has_value()) {
+      logInfo() << "The script" << path << "of the" << output << "output is called every"
+                << *interval << "s, and keeps" << script->state().size()
+                << "values per output point from one call to the next.";
+    }
+  }
+  if (sampling > 0 && (script == nullptr || script->state().empty())) {
+    logWarning() << parameter.c_str()
+                 << "bounds the time between two evaluations of a program with state;"
+                 << (script == nullptr ? "without a program," : "the program keeps none,")
+                 << "it does nothing.";
+  }
+  return script;
+}
+
 /// All outputs of a program are computed at once, before `writer` pulls them name by name; a
-/// program with state follows the time steps of the cells instead. The values of one that a device
+/// program with state follows the time steps of the cells instead -- all of them, or, where the
+/// configured program `script` gives an interval of its calls, those that end at one of the
+/// synchronization points of that (SeisSol::scriptCalls()). The values of a program that a device
 /// evaluates are taken at the synchronization point itself, before the device goes on: the writer
 /// may run on the thread of the outputs, beside the next steps.
 void evaluateDerived(seissol::SeisSol& seissolInstance,
                      io::instance::geometry::GeometryWriter& writer,
                      io::writer::ScheduledWriter& scheduled,
-                     const std::vector<std::shared_ptr<initializer::DerivedOutput>>& derived) {
+                     const std::vector<std::shared_ptr<initializer::DerivedOutput>>& derived,
+                     const expr::Program* script) {
   scheduled.capture = [derived](double time) {
     for (const auto& output : derived) {
       if (output->accumulatesOnDevice()) {
@@ -433,11 +470,19 @@ void evaluateDerived(seissol::SeisSol& seissolInstance,
       }
     }
   });
+  auto& timeManager = seissolInstance.timeManager();
+  const Module* calls = script != nullptr && script->callInterval().has_value()
+                            ? &seissolInstance.scriptCalls(*script->callInterval())
+                            : nullptr;
   for (const auto& output : derived) {
     if (output->accumulates()) {
-      seissolInstance.timeManager().addCorrectionHook(
-          [output](std::size_t layer, double time, double next, void* stream) {
-            output->step(layer, time, next, stream);
+      timeManager.addCorrectionHook(
+          [output, calls, &timeManager](std::size_t layer, double time, double next, void* stream) {
+            // the step that ends at a synchronization point has no next one
+            if (calls == nullptr ||
+                (std::isinf(next) && calls->dueAt(time, timeManager.getTimeTolerance(), false))) {
+              output->step(layer, time, next, stream);
+            }
           });
     }
   }
@@ -677,17 +722,11 @@ void setupWaveFieldOutput(seissol::SeisSol& seissolInstance,
   const auto configOf = std::make_shared<const std::vector<ConfigId>>(std::move(configOfCell));
   addConfigData(writer, configs, configOf);
 
-  if (!parameters.script.empty()) {
-    setup.script =
-        std::make_shared<const expr::Program>(initializer::loadDerivedProgram(parameters.script));
+  setup.script = scriptOf(
+      parameters.script, "wavefieldscriptinterval", parameters.scriptInterval, "wave field");
+  if (setup.script != nullptr) {
     derivedScope(configs, false, seissolParams.model.plasticity)
         .checkKept(*setup.script, parameters.script);
-  }
-  if (parameters.scriptInterval > 0 && (setup.script == nullptr || setup.script->state().empty())) {
-    logWarning() << "wavefieldscriptinterval bounds the time between two evaluations of a program "
-                    "with state;"
-                 << (setup.script == nullptr ? "without a program," : "the program keeps none,")
-                 << "it does nothing.";
   }
 
   std::vector<std::shared_ptr<initializer::DerivedOutput>> derived;
@@ -698,7 +737,7 @@ void setupWaveFieldOutput(seissol::SeisSol& seissolInstance,
     });
   }
   addOutputsByName(writer, outputs, configs, configOf, setup.dataBase.size());
-  evaluateDerived(seissolInstance, writer, schedWriter, derived);
+  evaluateDerived(seissolInstance, writer, schedWriter, derived, setup.script.get());
 
   schedWriter.planWrite = writer.makeWriter();
   seissolInstance.outputManager().addOutput(schedWriter);
@@ -907,17 +946,11 @@ void setupSurfaceOutput(seissol::SeisSol& seissolInstance,
   const auto configOf = std::make_shared<const std::vector<ConfigId>>(std::move(configOfFace));
   addConfigData(writer, configs, configOf);
 
-  if (!parameters.script.empty()) {
-    setup.script =
-        std::make_shared<const expr::Program>(initializer::loadDerivedProgram(parameters.script));
+  setup.script = scriptOf(
+      parameters.script, "surfacescriptinterval", parameters.scriptInterval, "free surface");
+  if (setup.script != nullptr) {
     derivedScope(configs, true, seissolParams.model.plasticity)
         .checkKept(*setup.script, parameters.script);
-  }
-  if (parameters.scriptInterval > 0 && (setup.script == nullptr || setup.script->state().empty())) {
-    logWarning()
-        << "surfacescriptinterval bounds the time between two evaluations of a program with state;"
-        << (setup.script == nullptr ? "without a program," : "the program keeps none,")
-        << "it does nothing.";
   }
 
   std::vector<std::shared_ptr<initializer::DerivedOutput>> derived;
@@ -928,7 +961,7 @@ void setupSurfaceOutput(seissol::SeisSol& seissolInstance,
     });
   }
   addOutputsByName(writer, outputs, configs, configOf, setup.dataBase.size());
-  evaluateDerived(seissolInstance, writer, schedWriter, derived);
+  evaluateDerived(seissolInstance, writer, schedWriter, derived, setup.script.get());
 
   schedWriter.planWrite = writer.makeWriter();
   seissolInstance.outputManager().addOutput(schedWriter);

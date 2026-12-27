@@ -126,6 +126,20 @@ TEST_CASE("ScriptDomain: a check holds in every type a script is computed in" *
   CHECK(tested(source, domain, {ComputeType::F32, ComputeType::F64}).size() == 1);
 }
 
+TEST_CASE("ScriptDomain: the time between two calls is the interval of the program" *
+          doctest::test_suite("physics")) {
+  physics::ScriptDomain domain;
+  domain.setEndTime(12);
+  const auto source = [](const std::string& interval) {
+    return "in t, dt\n" + interval +
+           "check dt < 0.2, \"short\"\ncheck dt == 0 or dt > 0.05, \"no shorter\"\n"
+           "check t < 20, \"t\"\nout u = t + dt\n";
+  };
+  CHECK(tested(source(""), domain) == Messages{"short", "no shorter"});
+  CHECK(tested(source("every 0.1\n"), domain).empty());
+  CHECK(tested(source("every 0.3\n"), domain) == Messages{"short"});
+}
+
 TEST_CASE("ScriptDomain: the states of a checkpoint may be anything" *
           doctest::test_suite("physics")) {
   physics::ScriptDomain domain;

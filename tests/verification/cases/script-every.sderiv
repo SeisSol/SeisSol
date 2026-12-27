@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# Outputs that say when they are called. The checks test that the calls are at the multiples of the
+# interval, and that none is missing.
+in v1, v2, v3, t, dt
+every 3e-4
+state calls = 0
+next calls = calls + 1
+check abs(t - 3e-4 * calls) < 1e-12, "the calls are at the multiples of the interval"
+check abs(dt - (if calls > 0 then 3e-4 else 0)) < 1e-12, "the calls are an interval apart"
+out def peak = state p = 0 next max(p, sqrt(v1 * v1 + v2 * v2 + v3 * v3))
+out time = t

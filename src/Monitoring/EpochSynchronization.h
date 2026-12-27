@@ -21,6 +21,8 @@ namespace seissol::monitoring {
  * Each ends a simulation epoch, which the simulator reports, as it does at every synchronization
  * point: in the log, the run summary and the epoch table. A run whose outputs synchronize rarely
  * or not at all, such as a benchmark, reports its progress and performance as it goes this way.
+ * The scripts of the outputs that are called at an interval of their own are called at those of
+ * another one (SeisSol::scriptCalls()), as every cell is at the same time there.
  */
 class EpochSynchronization : public Module {
   public:

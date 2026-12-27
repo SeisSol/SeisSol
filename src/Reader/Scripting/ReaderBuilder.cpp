@@ -70,6 +70,16 @@ expr::SderivOptions optionsOf(const std::string& path) {
   return options;
 }
 
+/// Ends the run where `program`, of the script `path`, gives an interval of its calls: what it
+/// computes would be that of any point and time its consumer asks for.
+void refuseInterval(const std::string& path, const expr::Program& program) {
+  if (const auto& interval = program.callInterval(); interval.has_value()) {
+    logError() << "The script" << path << "is to be called every" << *interval
+               << "(`every`), which only the scripts of the wave field and the free surface output "
+                  "can be; this one is evaluated wherever and whenever the run needs its values.";
+  }
+}
+
 /// A Lua model: translated into a program by the Lua frontend (LuaFrontend.h). There is no
 /// interpreter of Lua to compare with or to fall back to, as for an sderiv module: a model the
 /// frontend does not translate is a configuration error, which names the line and why.
@@ -101,6 +111,7 @@ std::unique_ptr<DataReader> buildLua(const std::string& path) {
 std::unique_ptr<DataReader> buildSderiv(const std::string& path) {
   const std::string source = readFile(path);
   auto program = expr::compileSderivModule(source, optionsOf(path));
+  refuseInterval(path, program);
   expr::supplyRunInputs(program);
   logInfo() << "Compiled the sderiv module" << path << "with" << program.outputs().size()
             << "outputs and" << expr::operationsOf(program) << "operations.";
@@ -146,6 +157,7 @@ expr::Program compilePython(const std::string& path) {
 std::unique_ptr<DataReader> buildPython(const std::string& path) {
   try {
     auto program = compilePython(path);
+    refuseInterval(path, program);
     expr::supplyRunInputs(program);
     logInfo() << "Read the core file of the Python model" << path << "with"
               << program.outputs().size() << "outputs and" << expr::operationsOf(program)
@@ -236,12 +248,16 @@ std::unique_ptr<DataReader> buildInterpretedReader(const std::string& path,
   return nullptr;
 }
 
-std::optional<expr::Program> buildProgram(const std::string& path, std::string* reason) {
+std::optional<expr::Program>
+    buildProgram(const std::string& path, std::string* reason, ScriptCalls calls) {
   const auto kind = kindOf(path);
   if (kind == "sderiv") {
     const std::string source = readFile(fileOf(path));
     try {
       auto program = expr::compileSderivModule(source, optionsOf(fileOf(path)));
+      if (calls == ScriptCalls::ByConsumer) {
+        refuseInterval(path, program);
+      }
       expr::supplyRunInputs(program);
       return program;
     } catch (const expr::SderivError& error) {
@@ -257,6 +273,9 @@ std::optional<expr::Program> buildProgram(const std::string& path, std::string* 
   if (kind == "python") {
     try {
       auto program = compilePython(fileOf(path));
+      if (calls == ScriptCalls::ByConsumer) {
+        refuseInterval(path, program);
+      }
       expr::supplyRunInputs(program);
       return program;
     } catch (const expr::SderivError& error) {
@@ -288,9 +307,10 @@ std::optional<expr::Program> buildProgram(const std::string& path, std::string* 
 std::optional<expr::Program> buildProgram(const std::string& path,
                                           const std::vector<std::string>& dimensions,
                                           const ParameterChoice& choose,
-                                          std::string* reason) {
+                                          std::string* reason,
+                                          ScriptCalls calls) {
   if (kindOf(path) != "easi") {
-    auto program = buildProgram(path, reason);
+    auto program = buildProgram(path, reason, calls);
     if (program.has_value()) {
       std::set<std::string> supplied;
       for (const auto& output : program->outputs()) {

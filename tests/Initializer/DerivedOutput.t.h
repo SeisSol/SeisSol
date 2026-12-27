@@ -16,6 +16,8 @@
 #include "Expr/Backend.h"
 #include "Expr/Binding.h"
 #include "Expr/Lower.h"
+#include "Expr/Program.h"
+#include "Expr/Rewrite.h"
 #include "Expr/SderivFrontend.h"
 #include "GeneratedCode/runtime.h"
 #include "GeneratedCode/tensor.h"
@@ -40,11 +42,14 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <memory>
 #include <random>
 #include <string>
 #include <tuple>
+#include <unistd.h>
 #include <utility>
 #include <vector>
 
@@ -919,6 +924,101 @@ TEST_CASE("DerivedOutput: a sampling interval takes every k-th step, and the syn
       }));
     }
   }
+}
+
+TEST_CASE("DerivedOutput: a program with an interval is called at its multiples") {
+  const auto first = scriptCall(0, 0.1);
+  CHECK(first.number == 0);
+  CHECK(first.time == 0);
+  CHECK(first.timeStep == 0);
+  const auto fourth = scriptCall(3, 0.1);
+  CHECK(fourth.number == 3);
+  CHECK(fourth.time == 3 * 0.1);
+  CHECK(fourth.timeStep == 0.1);
+
+  // the synchronization points of a run are sums, which a million calls do not take off the
+  // multiples by enough to matter
+  for (const double interval : {0.1, 0.001, 1.0 / 3.0, 7.0, 1e-7}) {
+    CAPTURE(interval);
+    double point = 0;
+    bool same = true;
+    for (std::size_t number = 0; number < 1000000; ++number) {
+      const auto call = scriptCallAt(point, interval);
+      same = same && call.number == number && call.time == static_cast<double>(number) * interval;
+      point += interval;
+    }
+    CHECK(same);
+  }
+
+  // a run that goes on from another one, at a call or between two: the next one is the one at its
+  // next synchronization point
+  const double tolerance = 1e-8;
+  CHECK(scriptCallsUntil(0, 0.1, tolerance) == 0);
+  CHECK(scriptCallsUntil(0.05, 0.1, tolerance) == 1);
+  for (const double interval : {0.1, 0.03}) {
+    CAPTURE(interval);
+    double point = 0;
+    for (std::size_t number = 1; number < 200; ++number) {
+      point += interval;
+      CHECK(scriptCallsUntil(point, interval, tolerance) == number + 1);
+      CHECK(scriptCallsUntil(point - 1e-10, interval, tolerance) == number + 1);
+      CHECK(scriptCallsUntil(point - 1e-7, interval, tolerance) == number);
+      CHECK(scriptCallsUntil(point + 0.4 * interval, interval, tolerance) == number + 1);
+    }
+  }
+}
+
+TEST_CASE("DerivedOutput: the outputs of a program with an interval stay until the next call") {
+  const auto directory =
+      std::filesystem::temp_directory_path() / ("derived-output-" + std::to_string(getpid()));
+  std::filesystem::create_directories(directory);
+  const std::string path = (directory / "motions.sderiv").string();
+  const auto load = [&](const std::string& source) {
+    std::ofstream(path) << source;
+    return loadDerivedProgram(path);
+  };
+  const auto namesOf = [](const expr::Program& program) {
+    std::vector<std::string> names;
+    for (const auto& state : program.state()) {
+      names.push_back(state.name);
+    }
+    return names;
+  };
+  const std::string outputs = "import signal\n"
+                              "out pgv = signal.peak(v3)\n"
+                              "out now = v3\n"
+                              "out scaled = signal.peak(v3) * x + jinv01 * dt\n"
+                              "out ofmaterial = signal.peak(v3) * rho\n"
+                              "out at = t\n";
+  const auto held = load("in v3, x, jinv01, rho, t, dt\nevery 0.1\n" + outputs);
+  // the position, the shape of the cell and the time of the call are the same until the next one;
+  // the solution is not, nor the material, which a run may change
+  CHECK(namesOf(held) == std::vector<std::string>{"pgv.peak.p",
+                                                  "scaled.peak.p",
+                                                  "ofmaterial.peak.p",
+                                                  "out.now",
+                                                  "out.ofmaterial",
+                                                  "out.at"});
+  CHECK(held.callInterval() == 0.1);
+  const auto writes = expr::outputsOfStates(held);
+  REQUIRE(writes.has_value());
+  CHECK(std::all_of(writes->inputs().begin(), writes->inputs().end(), [](const auto& input) {
+    return input.name == "x" || input.name == "jinv01" || input.name == "dt";
+  }));
+  // without an interval, the outputs are computed of the time they are written at
+  const auto plain = load("in v3, x, jinv01, rho, t, dt\n" + outputs);
+  CHECK(namesOf(plain) ==
+        std::vector<std::string>{"pgv.peak.p", "scaled.peak.p", "ofmaterial.peak.p"});
+
+  // a sampling interval bounds the time between the calls of a program that does not say when
+  CHECK(samplingConflict(plain, "a.sderiv", "surfacescriptinterval", 0.1).empty());
+  CHECK(samplingConflict(held, "a.sderiv", "surfacescriptinterval", 0).empty());
+  const auto conflict = samplingConflict(held, "a.sderiv", "surfacescriptinterval", 0.2);
+  CAPTURE(conflict);
+  CHECK(conflict.find("a.sderiv says itself when it is called, every 0.1 s") != std::string::npos);
+  CHECK(conflict.find("surfacescriptinterval = 0.2") != std::string::npos);
+  std::filesystem::remove(path);
+  std::filesystem::remove(directory);
 }
 
 TEST_CASE("DerivedOutput: a Lua program computes what its sderiv counterpart does") {

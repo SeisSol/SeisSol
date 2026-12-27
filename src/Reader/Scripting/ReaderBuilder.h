@@ -10,6 +10,7 @@
 #include "Expr/Program.h"
 #include "Reader/Scripting/DataReader.h"
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -18,6 +19,15 @@
 #include <vector>
 
 namespace seissol::reader::scripting {
+
+/// Who says when the program of a script is called.
+enum class ScriptCalls : std::uint8_t {
+  /// its consumer, which evaluates it where and when it needs the values: a script that gives an
+  /// interval of its calls (`every`, expr::Program::callInterval()) is a configuration error
+  ByConsumer,
+  /// the script, by its interval, if it gives one: for a consumer that keeps to it
+  ByScript
+};
 
 /// The reader of the script `path`, by its prefix or else its extension: `lua:` or a .lua file for
 /// a Lua model (compiled where the Lua frontend translates it), `sderiv:` or a .sderiv file for an
@@ -37,8 +47,11 @@ std::unique_ptr<DataReader> buildInterpretedReader(const std::string& path,
 /// .sderiv file), a model in Python (`python:` or a .py file, through its core file), or a Lua
 /// model the Lua frontend translates (`lua:` or a .lua file). Nothing for
 /// an easi file, or for a Lua model the frontend does not translate, in which case `reason` (if
-/// given) says why. An sderiv module that does not compile is a configuration error.
-std::optional<expr::Program> buildProgram(const std::string& path, std::string* reason = nullptr);
+/// given) says why. An sderiv module that does not compile is a configuration error, and so is one
+/// that gives an interval of its calls, unless `calls` is ScriptCalls::ByScript.
+std::optional<expr::Program> buildProgram(const std::string& path,
+                                          std::string* reason = nullptr,
+                                          ScriptCalls calls = ScriptCalls::ByConsumer);
 
 /// Which parameters to ask an easi file for, given those it supplies.
 using ParameterChoice =
@@ -51,7 +64,8 @@ using ParameterChoice =
 std::optional<expr::Program> buildProgram(const std::string& path,
                                           const std::vector<std::string>& dimensions,
                                           const ParameterChoice& choose,
-                                          std::string* reason = nullptr);
+                                          std::string* reason = nullptr,
+                                          ScriptCalls calls = ScriptCalls::ByConsumer);
 
 /// The file of the script `path`, without its prefix.
 [[nodiscard]] std::string scriptFileOf(const std::string& path);

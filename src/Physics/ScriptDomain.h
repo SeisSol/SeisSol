@@ -55,6 +55,10 @@ class ScriptDomain {
   /// their names. Any other input may have any value.
   [[nodiscard]] expr::Domain domain(std::optional<ConfigId> material) const;
 
+  /// `known`, of the points of `program`: one with an interval of its calls
+  /// (expr::Program::callInterval()) reads that as `dt`, or 0 in its first call.
+  [[nodiscard]] static expr::Domain atCallsOf(const expr::Program& program, expr::Domain known);
+
   /// `program`, the script `name`, without the checks that hold at every point of the run in every
   /// one of the types `types`, which it may be computed in; the log says how many, if any and if
   /// `log`.

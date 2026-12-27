@@ -35,6 +35,7 @@
 #include "Memory/Tree/Layer.h"
 #include "Model/Plasticity.h"
 #include "Model/ScriptParameters.h"
+#include "Modules/Module.h"
 #include "Numerical/Projection.h"
 #include "Parallel/MPI.h"
 #include "Parallel/OpenMP.h"
@@ -45,10 +46,12 @@
 #include "Solver/FreeSurfaceIntegrator.h"
 #include "Solver/MultipleSimulations.h"
 #include "Solver/Simulator.h"
+#include "Solver/TimeStepping/TimeManager.h"
 
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -233,6 +236,12 @@ std::optional<Channel> classify(const std::string& name,
   }
   return std::nullopt;
 }
+
+/// Whether the input `name` of a derived program is the same from one call of the program to the
+/// next, for the outputs that are computed in between: where the point lies, and the time and the
+/// time step of the call. What an element stores is not: a quantity, nor a parameter of the
+/// material, which a run may change (the instantaneous time mirror).
+bool lastsUntilNextCall(const std::string& name) { return classify(name, {}).has_value(); }
 
 std::string unknownChannel(const std::string& name, const std::vector<DerivedSource>& sources) {
   std::ostringstream message;
@@ -891,6 +900,7 @@ DerivedStateLayout derivedStateLayout(seissol::SeisSol& seissolInstance, Derived
   }
 
   DerivedStateLayout layout;
+  layout.callInterval = program.callInterval();
   for (const auto& state : program.state()) {
     layout.states.push_back(state.name);
     layout.initial.push_back(state.initial);
@@ -960,12 +970,25 @@ namespace {
 constexpr const char* StateDataset = "derivedstate";
 
 /// When the program of a derived output is called (see CADENCE), the same on all ranks, in a format
-/// that a checkpoint compares: `step`, after every time step of every cell, and with a sampling
-/// interval `step interval<=<sampling>`. In a device build that cannot evaluate the state on its
-/// device (derivedStateOnDevice()), the cells there are evaluated at every write of the output:
+/// that a checkpoint compares: `every <interval>`, if the program gives the interval `calls`; else
+/// `step`, after every time step of every cell, and with a sampling interval `step
+/// interval<=<sampling>`. In a device build that cannot evaluate the state on its device
+/// (derivedStateOnDevice()), the cells there are evaluated at every write of the output:
 /// `device=write interval=<interval>`, after `host=<steps>` where there are cells on the host as
 /// well. Collective.
-std::string stateCadence(seissol::SeisSol& seissolInstance, double interval, double sampling) {
+std::string stateCadence(seissol::SeisSol& seissolInstance,
+                         const std::optional<double>& calls,
+                         double interval,
+                         double sampling) {
+  // the shortest digits that give a time back
+  const auto digitsOf = [](double time) {
+    std::array<char, 32> digits{};
+    const auto written = std::to_chars(digits.data(), digits.data() + digits.size(), time);
+    return std::string(digits.data(), written.ptr);
+  };
+  if (calls.has_value()) {
+    return "every " + digitsOf(*calls);
+  }
   // per layer, as the cell clusters choose where they run (CellCluster)
   std::array<int, 2> places{0, 0};
   for (auto& layer : seissolInstance.memoryManager().ltsStorage().leaves(LayerMask(Ghost))) {
@@ -974,12 +997,6 @@ std::string stateCadence(seissol::SeisSol& seissolInstance, double interval, dou
     }
   }
   MPI_Allreduce(MPI_IN_PLACE, places.data(), 2, MPI_INT, MPI_MAX, seissol::Mpi::mpi.comm());
-  // the shortest digits that give a time back
-  const auto digitsOf = [](double time) {
-    std::array<char, 32> digits{};
-    const auto written = std::to_chars(digits.data(), digits.data() + digits.size(), time);
-    return std::string(digits.data(), written.ptr);
-  };
   const std::string writes = "device=write interval=" + digitsOf(interval);
   const std::string steps = sampling > 0 ? "step interval<=" + digitsOf(sampling) : "step";
   if (places[1] == 0 || derivedStateOnDevice()) {
@@ -1065,6 +1082,22 @@ bool sampledAfter(double last, double next, double interval) {
   return interval <= 0 || next - last > interval * (1 + Tolerance);
 }
 
+ScriptCall scriptCall(std::size_t number, double interval) {
+  return {number, static_cast<double>(number) * interval, number > 0 ? interval : 0.0};
+}
+
+ScriptCall scriptCallAt(double time, double interval) {
+  return scriptCall(static_cast<std::size_t>(std::llround(time / interval)), interval);
+}
+
+std::size_t scriptCallsUntil(double start, double interval, double timeTolerance) {
+  if (start <= 0) {
+    return 0;
+  }
+  // the next one is where the run synchronizes for it
+  return scriptCallAt(Module::syncPointAfter(start, interval, timeTolerance), interval).number;
+}
+
 void registerDerivedStateCheckpoints(io::instance::checkpoint::CheckpointManager& checkpoint,
                                      seissol::SeisSol& seissolInstance) {
   auto& memoryManager = seissolInstance.memoryManager();
@@ -1081,6 +1114,7 @@ void registerDerivedStateCheckpoints(io::instance::checkpoint::CheckpointManager
                   waveField,
                   output.waveFieldParameters.script,
                   stateCadence(seissolInstance,
+                               waveField.callInterval,
                                output.waveFieldParameters.interval,
                                output.waveFieldParameters.scriptInterval),
                   "wave field",
@@ -1095,6 +1129,7 @@ void registerDerivedStateCheckpoints(io::instance::checkpoint::CheckpointManager
                   surface,
                   output.freeSurfaceParameters.script,
                   stateCadence(seissolInstance,
+                               surface.callInterval,
                                output.freeSurfaceParameters.interval,
                                output.freeSurfaceParameters.scriptInterval),
                   "free surface",
@@ -1104,13 +1139,33 @@ void registerDerivedStateCheckpoints(io::instance::checkpoint::CheckpointManager
 
 expr::Program loadDerivedProgram(const std::string& path) {
   std::string reason;
-  auto program = reader::scripting::buildProgram(path, &reason);
+  auto program =
+      reader::scripting::buildProgram(path, &reason, reader::scripting::ScriptCalls::ByScript);
   if (!program.has_value()) {
     // there is no interpreted fallback for a program that reads contractions
     logError() << "derived output: the program" << path << "cannot be used --" << reason
                << "; a derived output is an sderiv module or a Lua model.";
   }
+  if (program->callInterval().has_value()) {
+    // here, so that the storage, the checkpoints and every configuration know the same states
+    return expr::holdingOutputs(*program, lastsUntilNextCall);
+  }
   return std::move(*program);
+}
+
+std::string samplingConflict(const expr::Program& program,
+                             const std::string& path,
+                             const std::string& parameter,
+                             double sampling) {
+  if (!program.callInterval().has_value() || sampling <= 0) {
+    return {};
+  }
+  std::ostringstream message;
+  message << "The script " << path << " says itself when it is called, every "
+          << *program.callInterval() << " s (`every`), and " << parameter << " = " << sampling
+          << " bounds the time between two calls of a script that does not: leave the parameter "
+             "out.";
+  return message.str();
 }
 
 bool derivedOutputsReadIntegrals(seissol::SeisSol& seissolInstance) {
@@ -1242,8 +1297,11 @@ class DerivedElementOutput final : public DerivedOutput {
       // without state, every run; with state, one whose cluster did not step since the last write
       // (at the start), and one whose last step was not evaluated (sampling interval) -- none, as
       // the outputs are written at synchronization points, after whose steps every run is
-      // (sampledAfter())
-      if (!accumulates() || !runs_[i].stepped || runs_[i].skipped) {
+      // (sampledAfter()). With an interval of the calls, only the first call, at 0, before any step
+      const bool due = callInterval_.has_value()
+                           ? runs_[i].calls == 0
+                           : !accumulates() || !runs_[i].stepped || runs_[i].skipped;
+      if (due) {
         (runs_[i].onDevice ? pendingOnDevice : pending).push_back(i);
       }
       (runs_[i].onDevice ? allOnDevice : all).push_back(i);
@@ -1281,8 +1339,10 @@ class DerivedElementOutput final : public DerivedOutput {
     if (stream != nullptr && device_ == nullptr) {
       return;
     }
-    // the runs of a layer step together, with the time of their last evaluation
-    const bool due = sampledAfter(runs_[found->second.front()].lastTime, next, samplingInterval_);
+    // the runs of a layer step together, with the time of their last evaluation; with an interval
+    // of the calls, only the steps to one of them come here
+    const bool due = callInterval_.has_value() ||
+                     sampledAfter(runs_[found->second.front()].lastTime, next, samplingInterval_);
     for (const auto run : found->second) {
       runs_[run].stepped = true;
       runs_[run].skipped = !due;
@@ -1332,6 +1392,9 @@ class DerivedElementOutput final : public DerivedOutput {
     double lastTime{0};
     double time{0};
     double timeStep{0};
+    /// With an interval of the calls, how many there were, those of the run this one continues
+    /// included.
+    std::size_t calls{0};
     /// Whether its cluster stepped since the last write, and whether it was not evaluated after
     /// the last step (sampling interval).
     bool stepped{false};
@@ -1432,6 +1495,10 @@ class DerivedElementOutput final : public DerivedOutput {
                   std::size_t simulation,
                   initializer::AllocationPlace place = initializer::AllocationPlace::Host) const;
 
+  /// Moves `run` on to its evaluation at `time`: what the program reads as the time and the time
+  /// step then, until the next one.
+  void moveTo(Run& run, double time) const;
+
   /// Steps the states of `runs` to `time` (steps_) -- or, `writing`, computes the outputs of a
   /// program in two kernels from the states the last step left, with that step's time and time step
   /// (writes_).
@@ -1491,6 +1558,8 @@ class DerivedElementOutput final : public DerivedOutput {
   std::optional<Part> writes_;
   /// The longest time between two evaluations of a program with state; 0 for after every step.
   double samplingInterval_{0};
+  /// The interval of the calls of the program (expr::Program::callInterval()), if it gives one.
+  std::optional<double> callInterval_;
   // the bases the time columns are bound with; every call moves them to its run
   double boundTime_{0};
   double boundTimeStep_{0};
@@ -1759,7 +1828,8 @@ DerivedElementOutput<Cfg>::DerivedElementOutput(seissol::SeisSol& seissolInstanc
       outputCount_(derived_.program().outputs().size()),
       samplingInterval_(
           faces ? seissolInstance.parameters().output.freeSurfaceParameters.scriptInterval
-                : seissolInstance.parameters().output.waveFieldParameters.scriptInterval) {
+                : seissolInstance.parameters().output.waveFieldParameters.scriptInterval),
+      callInterval_(program.callInterval()) {
   constexpr std::size_t Simulations = Cfg::NumSimulations;
   const std::size_t pointsPerElement = derived_.pointsPerElement();
 
@@ -1819,8 +1889,20 @@ DerivedElementOutput<Cfg>::DerivedElementOutput(seissol::SeisSol& seissolInstanc
   resolveState(faces);
   // the time of the previous evaluation: the start of the run, or the time it restarts from
   const double start = seissolInstance.simulator().getCurrentTime();
+  const std::size_t calls = callInterval_.has_value()
+                                ? scriptCallsUntil(start,
+                                                   *callInterval_,
+                                                   seissolInstance.timeManager().getTimeTolerance())
+                                : 0;
   for (auto& run : runs_) {
     run.lastTime = start;
+    run.calls = calls;
+    if (calls > 0) {
+      // the call whose values the outputs have until the next one
+      const auto last = scriptCall(calls - 1, *callInterval_);
+      run.time = last.time;
+      run.timeStep = last.timeStep;
+    }
     if (!stateOfLayout_.empty()) {
       run.states.resize(Simulations);
       for (std::size_t sim = 0; sim < Simulations; ++sim) {
@@ -1850,14 +1932,16 @@ DerivedElementOutput<Cfg>::DerivedElementOutput(seissol::SeisSol& seissolInstanc
     }
   };
   steps_.program = derived_.program();
+  // the kernels are those of the calls, which come at the interval
+  steps_.program.setCallInterval(std::nullopt);
   if (accumulates()) {
     if (auto written = expr::outputsOfStates(derived_.program())) {
       steps_.program = withSourcesOf(expr::stepsOf(derived_.program()), derived_.program());
       writes_ = Part{withSourcesOf(*written, derived_.program()), {}, {}};
       locate(*writes_);
-      logInfo() << "derived output: the" << source_.c_str()
-                << "updates its states with the time steps and computes its outputs when they "
-                   "are written, in a kernel each.";
+      logInfo() << "derived output: the" << source_.c_str() << "updates its states"
+                << (callInterval_.has_value() ? "at its calls" : "with the time steps")
+                << "and computes its outputs when they are written, in a kernel each.";
     }
   }
   const auto& read = steps_.program.inputs();
@@ -1972,19 +2056,30 @@ template <typename Cfg>
 void DerivedElementOutput<Cfg>::makeDevice(
     const std::shared_ptr<std::vector<std::uint64_t>>& identities,
     const std::vector<std::array<double, 3>>& reference) {
+  const auto runsOnDevice = [&](const Run& run) {
+    // as its cluster chooses (CellCluster)
+    const auto cells = seissolInstance_.memoryManager().ltsStorage().layer(run.layer).size();
+    return seissolInstance_.executionPlace(cells) == Executor::Device;
+  };
+  if (callInterval_.has_value() && !derivedStateOnDevice() &&
+      std::any_of(runs_.begin(), runs_.end(), runsOnDevice)) {
+    // evaluated when the output is written, it would not be called at its interval
+    logError() << "derived output: the" << source_.c_str() << "is to be called every"
+               << *callInterval_
+               << "s, and its cells are on a device, for which this build cannot compile it: it "
+                  "has no runtime compiler of the device.";
+  }
   if (!accumulates() || stateOfLayout_.empty() || !derivedStateOnDevice()) {
     return;
   }
   using initializer::AllocationPlace;
   constexpr std::size_t Simulations = Cfg::NumSimulations;
   constexpr auto OnDevice = memory::Memkind::DeviceGlobalMemory;
-  // the runs whose clusters run on the device, as the clusters choose (CellCluster)
   std::optional<std::size_t> first;
   bool all = true;
   for (std::size_t r = 0; r < runs_.size(); ++r) {
     auto& run = runs_[r];
-    const auto cells = seissolInstance_.memoryManager().ltsStorage().layer(run.layer).size();
-    run.onDevice = seissolInstance_.executionPlace(cells) == Executor::Device;
+    run.onDevice = runsOnDevice(run);
     all = all && run.onDevice;
     if (run.onDevice && !first.has_value()) {
       first = r;
@@ -2122,6 +2217,25 @@ void DerivedElementOutput<Cfg>::makeDevice(
 }
 
 template <typename Cfg>
+void DerivedElementOutput<Cfg>::moveTo(Run& run, double time) const {
+  if (callInterval_.has_value()) {
+    const auto call = scriptCallAt(time, *callInterval_);
+    if (call.number != run.calls) {
+      logError() << "derived output: the" << source_.c_str() << "is called for the time"
+                 << call.time << ", number" << call.number << ", where number" << run.calls
+                 << "is due. This is an error of SeisSol.";
+    }
+    run.time = call.time;
+    run.timeStep = call.timeStep;
+    ++run.calls;
+  } else {
+    run.time = time;
+    run.timeStep = time - run.lastTime;
+  }
+  run.lastTime = time;
+}
+
+template <typename Cfg>
 void DerivedElementOutput<Cfg>::evaluateOnDevice(const std::vector<std::size_t>& runs,
                                                  double time,
                                                  void* stream,
@@ -2138,9 +2252,7 @@ void DerivedElementOutput<Cfg>::evaluateOnDevice(const std::vector<std::size_t>&
   for (const auto r : runs) {
     auto& run = runs_[r];
     if (!writing) {
-      run.time = time;
-      run.timeStep = time - run.lastTime;
-      run.lastTime = time;
+      moveTo(run, time);
     }
     if (part.time.has_value()) {
       inputs[*part.time] = &run.time;
@@ -2216,9 +2328,7 @@ void DerivedElementOutput<Cfg>::evaluate(const std::vector<std::size_t>& runs,
   for (const auto r : runs) {
     auto& run = runs_[r];
     if (!writing) {
-      run.time = time;
-      run.timeStep = time - run.lastTime;
-      run.lastTime = time;
+      moveTo(run, time);
     }
     for (std::size_t sim = 0; sim < simulations_.size(); ++sim) {
       for (std::size_t element = 0; element < run.elementCount; element += ChunkElements) {
@@ -2302,7 +2412,7 @@ std::shared_ptr<DerivedOutput> makeDerivedOutput(seissol::SeisSol& seissolInstan
                                (faces ? "free surface" : "wave field") + " output";
     const double sampling = faces ? output.freeSurfaceParameters.scriptInterval
                                   : output.waveFieldParameters.scriptInterval;
-    if (!program.state().empty() && sampling > 0) {
+    if (!program.state().empty() && !program.callInterval().has_value() && sampling > 0) {
       logInfo() << "derived output: the" << source.c_str() << "follows the time steps at most"
                 << sampling
                 << "s apart: every k-th step of a time cluster, and the step that ends at a "
