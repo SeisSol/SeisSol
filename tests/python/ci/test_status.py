@@ -31,6 +31,17 @@ def test_the_artifacts_of_a_build_are_those_with_the_parts_of_its_matrix():
     assert not status.artifact_matches(job, "logs-Release-hsw-clang-19")
 
 
+def test_the_artifacts_of_the_build_with_options_of_its_own():
+    job = "seissol-options-test<gcc-13, hsw, Release>"
+    assert status.artifact_matches(job, "build-report-Release-hsw-options")
+    assert status.artifact_matches(job, "logs-Release-hsw-options")
+    # the same compiler builds the job next to it
+    assert not status.artifact_matches(job, "logs-Release-hsw-gcc-13")
+    assert not status.artifact_matches(
+        "seissol-build-test<gcc-13, hsw, Release>", "logs-Release-hsw-options"
+    )
+
+
 def test_the_artifacts_of_the_other_jobs():
     assert status.artifact_matches("clang-tidy (2/4)", "tidy-cpu-2")
     assert not status.artifact_matches("clang-tidy (2/4)", "tidy-gpu-2")

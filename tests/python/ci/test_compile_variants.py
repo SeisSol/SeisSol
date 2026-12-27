@@ -175,5 +175,13 @@ def test_ci_presets():
     (cpu,) = cv.build_variants(config, "ci-cpu")
     assert cpu.binary_name == "seissol"
     assert "-DCONFIGS=ci-cpu" in defines(cpu)
+    (options,) = cv.build_variants(config, "ci-options")
+    assert options.binary_name == "seissol"
+    assert {
+        "-DCONFIGS=ci-options",
+        "-DSOLVER=linearck",
+        "-DPLASTICITY_METHOD=ip",
+        "-DDR_QUAD_RULE=stroud",
+    } <= set(defines(options))
     gpu = cv.build_variants(config, "ci-gpu")
     assert [v.binary_name for v in gpu] == ["seissol", "seissol-gemmforge"]
