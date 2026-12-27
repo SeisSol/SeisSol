@@ -113,13 +113,7 @@ bool SeisSol::init() {
   modules_.callHook<ModuleHook::PostMPIInit>();
 
   // Initialize the ASYNC I/O library
-  if (!asyncIO_.initDispatcher(pinning_)) {
-    return false;
-  }
-
-  memoryManager_->initialize();
-
-  return true;
+  return asyncIO_.initDispatcher(pinning_);
 }
 
 void SeisSol::finalize(bool finalizeMpi) {
@@ -130,7 +124,10 @@ void SeisSol::finalize(bool finalizeMpi) {
   // Cleanup ASYNC I/O library
   asyncIO_.finalizeDispatcher();
 
-  timeManager_.freeDynamicResources();
+  // the storages and the clusters, which hold parts of MPI and of the device (and the features,
+  // some of which are modules, after the last hook)
+  logInfo() << "Cleaning up memory.";
+  engine_.reset();
 
   if (finalizeMpi) {
     seissol::Mpi::mpi.finalize();

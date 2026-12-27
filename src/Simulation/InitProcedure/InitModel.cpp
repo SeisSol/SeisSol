@@ -7,7 +7,6 @@
 
 #include "InitModel.h"
 
-#include "Alignment.h"
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/ConfigRegistry.h"
@@ -29,10 +28,8 @@
 #include "Core/Parallel/Helper.h"
 #include "Core/Parallel/MPI.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
-#include "Simulation/InitProcedure/Internal/Boundary.h"
 #include "Simulation/InitProcedure/Internal/ConfigBoundaryCheck.h"
 #include "Simulation/InitProcedure/Internal/FaceTypeCheck.h"
-#include "Simulation/MemoryManager.h"
 #include "Simulation/Parameters/ModelParameters.h"
 #include "Simulation/Parameters/SeisSolParameters.h"
 #include "Simulation/SeisSol.h"
@@ -41,9 +38,8 @@
 #include "WavePropagation/Physics/Energy.h" // IWYU pragma: keep
 #include "WavePropagation/Physics/EnergyBase.h"
 #include "WavePropagation/Setup/BoundaryMappings.h"
-#include "WavePropagation/Setup/CellLocalMatrices.h"
-#include "WavePropagation/Setup/DeviceBatches.h"
 #include "WavePropagation/Setup/DirichletCondition.h"
+#include "WavePropagation/Setup/Engine.h"
 #include "WavePropagation/Setup/MaterialParameterDB.h"
 #include "WavePropagation/Solver/Storage.h"
 #include "WavePropagation/WavePropagationParameters.h"
@@ -56,6 +52,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <utils/logger.h>
 #include <vector>
 
@@ -99,7 +96,7 @@ void initializeCellMaterialOfConfig(
   using MaterialT = seissol::model::MaterialOf<Cfg>;
   const auto& seissolParams = seissolInstance.parameters();
   const auto& meshReader = seissolInstance.meshReader();
-  initializer::MemoryManager& memoryManager = seissolInstance.memoryManager();
+  auto& engine = seissolInstance.engine();
 
   // the position of a cell of the mesh among the queried ones
   const bool allCells = cells.size() == ctv.size;
@@ -117,7 +114,7 @@ void initializeCellMaterialOfConfig(
   // The material of every simulation, from each of their files once; a copy of the cells takes the
   // one of the simulations it holds, which all name the same file.
   const parameters::SimulationFiles materialFiles(seissolParams.model.materialFileNames);
-  const auto& simulationSettings = memoryManager.simulationSettings();
+  const auto& simulationSettings = engine.simulationSettings();
   const auto materialOfCopy = [&](std::size_t copy) {
     return materialFiles.fileOfSimulation[copy * simulationSettings.fusedCount];
   };
@@ -138,7 +135,7 @@ void initializeCellMaterialOfConfig(
 
   logDebug() << "Setting cell materials in the storage (for interior and copy layers).";
 
-  for (auto& layer : memoryManager.ltsStorage().leaves()) {
+  for (auto& layer : engine.ltsStorage().leaves()) {
     if (layer.getIdentifier().config != configIdOf<Cfg>()) {
       continue;
     }
@@ -192,8 +189,8 @@ void initializeCellMaterialOfConfig(
         for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
           if (isInternalFaceType(localCellInformation.faceTypes[side])) {
             // use the neighbor face material info in case that we are not at a boundary
-            material.neighbor[side] = materialAt(memoryManager.ltsStorage(),
-                                                 localSecondaryInformation.faceNeighbors[side]);
+            material.neighbor[side] =
+                materialAt(engine.ltsStorage(), localSecondaryInformation.faceNeighbors[side]);
           } else {
             // otherwise, use the material from the own cell
             material.neighbor[side] = material.local;
@@ -206,7 +203,7 @@ void initializeCellMaterialOfConfig(
 
 void initializeCellMaterial(seissol::SeisSol& seissolInstance) {
   const auto& meshReader = seissolInstance.meshReader();
-  initializer::MemoryManager& memoryManager = seissolInstance.memoryManager();
+  auto& engine = seissolInstance.engine();
 
   // unpack ghost layer (merely a re-ordering operation, since the CellToVertexArray right now
   // requires an vector there); the vertices as the model sees them
@@ -241,7 +238,7 @@ void initializeCellMaterial(seissol::SeisSol& seissolInstance) {
   forEachConfig([&](auto cfg) {
     using Cfg = decltype(cfg);
     bool hasCells = false;
-    for (const auto& layer : memoryManager.ltsStorage().leaves()) {
+    for (const auto& layer : engine.ltsStorage().leaves()) {
       hasCells =
           hasCells || (layer.getIdentifier().config == configIdOf<Cfg>() && layer.size() > 0);
     }
@@ -260,12 +257,9 @@ void initializeCellMaterial(seissol::SeisSol& seissolInstance) {
   });
 }
 
-void initializeCellMatrices(seissol::SeisSol& seissolInstance) {
+/// What the engine of the run takes of the model besides the materials of its cells.
+solver::EngineModel engineModel(seissol::SeisSol& seissolInstance) {
   const auto& seissolParams = seissolInstance.parameters();
-
-  // \todo Move this to some common initialization place
-  const auto& meshReader = seissolInstance.meshReader();
-  auto& memoryManager = seissolInstance.memoryManager();
 
   // the Dirichlet conditions of the simulations of the run, from each of their files once
   const parameters::SimulationFiles boundaryFiles(seissolParams.model.boundaryFileNames);
@@ -279,61 +273,16 @@ void initializeCellMatrices(seissol::SeisSol& seissolInstance) {
     }
   }
 
-  // the boundary mappings carry the Dirichlet map, which the flux solvers absorb
-  seissol::initializer::initializeBoundaryMappings(
-      meshReader, dirichletConditions, boundaryFiles.fileOfSimulation, memoryManager.ltsStorage());
-
-  seissol::initializer::initializeCellLocalMatrices(meshReader,
-                                                    memoryManager.ltsStorage(),
-                                                    memoryManager.clusterLayout(),
-                                                    seissolParams.wavePropagation);
-
-  // what the features take from the model, e.g. the matrices of the faces of the faults
-  for (auto& feature : seissolInstance.features()) {
-    feature->initModel(meshReader, memoryManager.ltsStorage(), memoryManager.backmap());
-  }
-
-  if constexpr (isDeviceOn()) {
-    // the batches of the wave propagation, and those of the features
-    recordWavePropagation(memoryManager.ltsStorage(),
-                          seissolParams.wavePropagation.gravitationalAcceleration);
-    for (auto& feature : seissolInstance.features()) {
-      feature->recordBatches(memoryManager.ltsStorage());
-    }
-  }
-}
-
-void initializeMemoryLayout(seissol::SeisSol& seissolInstance) {
-
-  // set up scratchpads for WP (i.e. mostly for boundary conditions).
-  // has to happen after the buckets/buffers are initialized.
-
-  if constexpr (isDeviceOn()) {
-
-    auto& ltsStorage = seissolInstance.memoryManager().ltsStorage();
-
-    sizeWavePropagationScratchpads(ltsStorage);
-    for (auto& feature : seissolInstance.features()) {
-      feature->sizeScratchpads(ltsStorage);
-    }
-    ltsStorage.allocateScratchPads(useScratchpadPerLayer(seissolInstance.env()) ||
-                                           useConcurrentClusters(seissolInstance.env())
-                                       ? initializer::ScratchpadSharing::PerLayer
-                                       : initializer::ScratchpadSharing::Shared);
-  }
-
-  auto& mm = seissolInstance.memoryManager();
-
-  internal::initBoundaryStorage(mm.boundaryStorage(), mm.ltsStorage());
   // the cells that SeisSol has put in front of the absorbing boundary are not of the model
-  const auto& meshReader = seissolInstance.meshReader();
-  const auto isWritten = [&](std::size_t cell) {
-    const auto layer = meshReader.layerOf(meshReader.getElements()[cell],
-                                          seissolInstance.parameters().mesh.absorbingLayers);
+  const auto isWritten = [&mesh = seissolInstance.meshReader(),
+                          &layers = seissolParams.mesh.absorbingLayers](std::size_t cell) {
+    const auto layer = mesh.layerOf(mesh.getElements()[cell], layers);
     return !layer.has_value() || layer->output;
   };
-  internal::initSurfaceStorage(
-      mm.surfaceStorage(), mm.ltsStorage(), seissolInstance.freeSurfaceIntegrator(), isWritten);
+
+  return solver::EngineModel{.dirichletConditions = std::move(dirichletConditions),
+                             .conditionOfSimulation = boundaryFiles.fileOfSimulation,
+                             .isWritten = isWritten};
 }
 
 } // namespace
@@ -349,7 +298,6 @@ void initModel(seissol::SeisSol& seissolInstance) {
   seissol::Stopwatch watch;
   watch.start();
 
-  // these four methods need to be called in this order.
   logInfo() << "Model info:";
   const auto& runConfigs = seissolInstance.parameters().runConfigs;
   const auto configs = runConfigs.configs();
@@ -378,24 +326,19 @@ void initModel(seissol::SeisSol& seissolInstance) {
             << parameters::fluxToString(seissolInstance.parameters().wavePropagation.fluxNearFault)
                    .c_str();
 
-  internal::checkConfigBoundaries(seissolInstance.memoryManager().ltsStorage());
+  auto& engine = seissolInstance.engine();
+  internal::checkConfigBoundaries(engine.ltsStorage());
 
-  // init cell materials (needs LTS, to place the material in; this part was translated from
-  // FORTRAN)
+  // the materials of the cells, which have their places in the storage already
   logInfo() << "Initialize cell material parameters.";
   initializeCellMaterial(seissolInstance);
 
   // whether the cells can have their faces depends on their material as well
-  internal::checkFaceTypeSupport(seissolInstance.memoryManager().ltsStorage(),
+  internal::checkFaceTypeSupport(engine.ltsStorage(),
                                  seissolInstance.parameters().initialization.type);
 
-  // init memory layout (needs cell material values to initialize e.g. displacements correctly)
-  logInfo() << "Initialize Memory layout.";
-  initializeMemoryLayout(seissolInstance);
-
-  // init cell matrices
-  logInfo() << "Initialize cell-local matrices.";
-  initializeCellMatrices(seissolInstance);
+  // what the kernels take from the materials, and the rest of the model
+  engine.initModel(engineModel(seissolInstance));
 
   auto& summary = seissolInstance.runSummary();
   summary.setRankValue("initModel", watch.pause());

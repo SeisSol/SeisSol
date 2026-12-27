@@ -4,8 +4,8 @@
 // SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
-#ifndef SEISSOL_SRC_SIMULATION_INITPROCEDURE_INTERNAL_BOUNDARY_H_
-#define SEISSOL_SRC_SIMULATION_INITPROCEDURE_INTERNAL_BOUNDARY_H_
+#ifndef SEISSOL_SRC_WAVEPROPAGATION_SETUP_FACESTORAGES_H_
+#define SEISSOL_SRC_WAVEPROPAGATION_SETUP_FACESTORAGES_H_
 
 #include "Core/Memory/Descriptor/LTS.h"
 #include "WavePropagation/Output/FreeSurfaceIntegrator.h"
@@ -15,14 +15,19 @@
 #include <cstddef>
 #include <functional>
 
-namespace seissol::initializer::internal {
+namespace seissol::initializer {
 
+/// Lays out the faces of the boundary conditions that keep data of their own in `boundaryStorage`,
+/// in the layers of their cells, and points the faces of the cells of `storage` to that data.
 void initBoundaryStorage(Boundary::Storage& boundaryStorage, LTS::Storage& storage);
-/// `isWritten` as for FreeSurfaceIntegrator::initialize()
+
+/// Lays out the faces that keep a displacement in `surfaceStorage`, with `freeSurfaceIntegrator`,
+/// which points the faces of the cells of `storage` to it; `isWritten` as for
+/// FreeSurfaceIntegrator::initialize().
 void initSurfaceStorage(SurfaceLTS::Storage& surfaceStorage,
                         LTS::Storage& storage,
                         solver::FreeSurfaceIntegrator& freeSurfaceIntegrator,
                         const std::function<bool(std::size_t)>& isWritten);
 
-} // namespace seissol::initializer::internal
-#endif // SEISSOL_SRC_SIMULATION_INITPROCEDURE_INTERNAL_BOUNDARY_H_
+} // namespace seissol::initializer
+#endif // SEISSOL_SRC_WAVEPROPAGATION_SETUP_FACESTORAGES_H_

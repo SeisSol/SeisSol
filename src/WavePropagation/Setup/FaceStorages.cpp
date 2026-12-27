@@ -4,7 +4,7 @@
 // SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
-#include "Boundary.h"
+#include "FaceStorages.h"
 
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/Constants.h"
@@ -22,7 +22,7 @@
 #include <cstddef>
 #include <functional>
 
-namespace seissol::initializer::internal {
+namespace seissol::initializer {
 
 void initBoundaryStorage(Boundary::Storage& boundaryStorage, LTS::Storage& storage) {
   boundaryStorage.setName("boundary");
@@ -82,4 +82,4 @@ void initSurfaceStorage(SurfaceLTS::Storage& surfaceStorage,
   freeSurfaceIntegrator.initialize(storage, surfaceStorage, isWritten);
 }
 
-} // namespace seissol::initializer::internal
+} // namespace seissol::initializer
