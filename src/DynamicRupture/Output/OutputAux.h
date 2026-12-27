@@ -45,6 +45,9 @@ TriangleQuadratureData generateTriangleQuadrature();
 
 void assignNearestGaussianPoints(ReceiverPoints& geoPoints);
 
+/// The point of the Stroud rule on a face, for polynomials of the degree `nPoly`, that is the
+/// closest one to the given point among those that are not on the rim of the rule; both count from
+/// zero.
 int getClosestInternalStroudGp(int nearestGpIndex, int nPoly);
 
 std::pair<int, double> getNearestFacePoint(const double targetPoint[2],
