@@ -1004,7 +1004,9 @@ void PUMLReader::getMesh(const PumlMesh& meshTopology,
 
   // Compute everything local
   elements_.resize(cells.size());
+  // (an exception in this loop ends the program, with or without threads)
 #pragma omp parallel for schedule(static) reduction(&& : isMeshCorrect)
+  // NOLINTNEXTLINE(openmp-exception-escape)
   for (std::size_t i = 0; i < cells.size(); i++) {
     elements_[i].globalId = cellIdsAsInFile[i];
     elements_[i].localId = i;

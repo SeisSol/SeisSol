@@ -24,8 +24,6 @@
 #include "Core/TimeStepping/Layout/GlobalTimestep.h"
 #include "Core/TimeStepping/LtsParameters.h"
 
-#include <PUML/Downward.h>
-#include <PUML/Types.h>
 #include <algorithm>
 #include <cassert>
 #include <cmath>
