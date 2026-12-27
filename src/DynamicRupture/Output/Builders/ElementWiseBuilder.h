@@ -26,7 +26,8 @@ class ElementWiseBuilder : public ReceiverBasedOutputBuilder {
   void build(std::shared_ptr<ReceiverOutputData> elementwiseOutputData) {
     outputData_ = std::move(elementwiseOutputData);
     initReceiverLocations();
-    assignNearestGaussianPoints(outputData_->receiverPoints);
+    assignNearestGaussianPoints(
+        outputData_->receiverPoints, meshReader_->getElements(), meshReader_->getVertices());
     assignNearestInternalGaussianPoints();
     assignFusedIndices();
     assignFaultTags();

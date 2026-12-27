@@ -23,21 +23,13 @@
 #include <Eigen/Core>
 #include <Eigen/Dense>
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <tuple>
-#include <utility>
 #include <utils/logger.h>
 #include <vector>
-
-namespace {
-double distance(const double v1[2], const double v2[2]) {
-  const Eigen::Vector2d vector1(v1[0], v1[1]);
-  const Eigen::Vector2d vector2(v2[0], v2[1]);
-  return (vector1 - vector2).norm();
-}
-} // namespace
 
 namespace seissol::dr {
 
@@ -125,39 +117,69 @@ TriangleQuadratureData generateTriangleQuadrature() {
   return data;
 }
 
-std::pair<int, double> getNearestFacePoint(const double targetPoint[2],
-                                           const double (*facePoints)[2],
-                                           std::size_t numFacePoints) {
+void assignNearestGaussianPoints(ReceiverPoints& geoPoints,
+                                 const std::vector<Element>& elements,
+                                 const std::vector<Vertex>& vertices) {
+  using Position = std::array<double, 3>;
+  constexpr auto NumPoints = TriangleQuadratureData::Size;
 
-  int nearestPoint{-1};
-  double shortestDistance = std::numeric_limits<double>::max();
-
-  for (std::size_t index = 0; index < numFacePoints; ++index) {
-    const double nextPoint[2] = {facePoints[index][0], facePoints[index][1]};
-
-    const auto currentDistance = distance(targetPoint, nextPoint);
-    if (shortestDistance > currentDistance) {
-      shortestDistance = currentDistance;
-      nearestPoint = static_cast<int>(index);
-    }
-  }
-  return std::make_pair(nearestPoint, shortestDistance);
-}
-
-void assignNearestGaussianPoints(ReceiverPoints& geoPoints) {
   auto quadratureData = generateTriangleQuadrature();
   const double (*trianglePoints2D)[2] = unsafe_reshape<2>(quadratureData.points.data());
 
   for (auto& geoPoint : geoPoints) {
+    std::array<const double*, Cell::NumVertices> corners{};
+    for (std::size_t vertex = 0; vertex < corners.size(); ++vertex) {
+      corners[vertex] = vertices[elements[geoPoint.elementIndex].vertices[vertex]].coords;
+    }
+    const auto toSpace = [&](const double (&reference)[3]) {
+      Position position{};
+      transformations::tetrahedronReferenceToGlobal(
+          corners[0], corners[1], corners[2], corners[3], reference, position.data());
+      return position;
+    };
+    const auto distance = [](const Position& a, const Position& b) {
+      return std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+    };
 
-    double targetPoint2D[2];
-    transformations::XiEtaZeta2chiTau(
-        geoPoint.localFaceSideId, geoPoint.reference.coords, targetPoint2D);
+    // The distance is the one in space. The reference face maps to the face by an affine map that
+    // is not conformal, and which corner of the face it maps the origin to follows the numbering
+    // of the vertices of the cell: the nearest point in the reference face depends on that.
+    const auto target = toSpace(geoPoint.reference.coords);
+    std::array<Position, NumPoints> positions{};
+    std::array<double, NumPoints> distances{};
+    for (std::size_t index = 0; index < NumPoints; ++index) {
+      double reference[3]{};
+      transformations::chiTau2XiEtaZeta(
+          geoPoint.localFaceSideId, trianglePoints2D[index], reference);
+      positions[index] = toSpace(reference);
+      distances[index] = distance(positions[index], target);
+    }
 
+    // Of points as near as the nearest, take the first one by its coordinates, which do not depend
+    // on the numbering either. The tolerance covers the rounding of the points of the rule, which
+    // are in single precision in a build with that.
+    const Position origin{corners[0][0], corners[0][1], corners[0][2]};
+    double size = 0;
+    for (const auto* corner : corners) {
+      size = std::max(size, distance(origin, {corner[0], corner[1], corner[2]}));
+    }
+    const double tolerance = 1e-6 * size;
+    const auto comesBefore = [&](const Position& a, const Position& b) {
+      for (std::size_t axis = 0; axis < a.size(); ++axis) {
+        if (std::abs(a[axis] - b[axis]) > tolerance) {
+          return a[axis] < b[axis];
+        }
+      }
+      return false;
+    };
+    const double shortest = *std::min_element(distances.begin(), distances.end());
     int nearestPoint{-1};
-    double shortestDistance = std::numeric_limits<double>::max();
-    std::tie(nearestPoint, shortestDistance) = getNearestFacePoint(
-        targetPoint2D, trianglePoints2D, seissol::dr::TriangleQuadratureData::Size);
+    for (std::size_t index = 0; index < NumPoints; ++index) {
+      if (distances[index] <= shortest + tolerance &&
+          (nearestPoint < 0 || comesBefore(positions[index], positions[nearestPoint]))) {
+        nearestPoint = static_cast<int>(index);
+      }
+    }
     geoPoint.nearestGpIndex = nearestPoint;
   }
 }

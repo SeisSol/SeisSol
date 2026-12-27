@@ -8,6 +8,7 @@
 #include "DynamicRupture/Misc.h"
 #include "DynamicRupture/Output/OutputAux.h"
 #include "Geometry/MeshReader.h"
+#include "Geometry/MeshTools.h"
 #include "Geometry/MockReader.h"
 #include "Initializer/PointMapper.h"
 #include "Numerical/BasisFunction.h"
@@ -15,7 +16,13 @@
 #include "TestHelper.h"
 
 #include <Eigen/Dense>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
 #include <iostream>
+#include <utility>
+#include <vector>
 
 namespace seissol::unit_test {
 
@@ -63,17 +70,6 @@ TEST_CASE("DR Geometry") {
       REQUIRE(testPoint[Y] == AbsApprox(targetPoint[Y]).epsilon(Epsilon));
       REQUIRE(testPoint[Z] == AbsApprox(targetPoint[Z]).epsilon(Epsilon));
     }
-  }
-
-  SUBCASE("ClosestPoint") {
-    double targetPoint[2] = {-0.25, -0.25};
-    double facePoints[4][2] = {{1.0, 1.0}, {-1.0, 1.0}, {-1.0, -1.0}, {1.0, -1.0}};
-
-    auto [testPointId, testDistance] = getNearestFacePoint(targetPoint, facePoints, 4);
-
-    constexpr double Epsilon = 1e-6;
-    REQUIRE(testPointId == 2);
-    REQUIRE(testDistance == AbsApprox(std::sqrt(2 * 0.75 * 0.75)).epsilon(Epsilon));
   }
 
   SUBCASE("MiddlePoint") {
@@ -309,6 +305,87 @@ TEST_CASE("DR Geometry") {
     REQUIRE(meshId[1] == std::numeric_limits<std::size_t>::max());
     REQUIRE(meshId[2] == 1);
   }
+}
+
+// The point that a receiver takes is the nearest one in space, whichever way the vertices of its
+// cell are numbered. (The points of the Stroud rule themselves follow the numbering.)
+TEST_CASE("A fault receiver takes the nearest point of the rule in space") {
+  using seissol::dr::assignNearestGaussianPoints;
+  // the face is that of the first three; it is stretched, so that the reference face is not similar
+  const std::array<Eigen::Vector3d, 4> corners{Eigen::Vector3d(0, 0, 0),
+                                               Eigen::Vector3d(4, 0, 0),
+                                               Eigen::Vector3d(1, 1, 0),
+                                               Eigen::Vector3d(1, 0.5, 2)};
+  std::vector<Vertex> vertices(4);
+  for (std::size_t i = 0; i < vertices.size(); ++i) {
+    std::copy_n(corners[i].data(), 3, vertices[i].coords);
+  }
+  auto quadratureData = seissol::dr::generateTriangleQuadrature();
+  const double (*rule)[2] = unsafe_reshape<2>(quadratureData.points.data());
+
+  std::array<int, 4> numbering{0, 1, 2, 3};
+  int numberings = 0;
+  do {
+    const auto corner = [&](int i) { return corners[numbering[i]]; };
+    if ((corner(1) - corner(0)).cross(corner(2) - corner(0)).dot(corner(3) - corner(0)) < 0) {
+      continue; // the cells of a mesh have a positive orientation
+    }
+    ++numberings;
+    std::vector<Element> elements(1);
+    std::copy(numbering.begin(), numbering.end(), elements[0].vertices);
+    // the side without the last corner
+    int side = -1;
+    for (int candidate = 0; candidate < 4; ++candidate) {
+      const auto* on = MeshTools::FACE2NODES[candidate];
+      if (std::none_of(on, on + 3, [&](int node) { return numbering[node] == 3; })) {
+        side = candidate;
+      }
+    }
+    REQUIRE(side >= 0);
+
+    seissol::dr::ReceiverPoints receivers;
+    for (const auto& [a, b] : std::vector<std::pair<double, double>>{
+             {0.2, 0.1}, {0.6, 0.3}, {0.05, 0.9}, {0.4, 0.4}, {0.8, 0.05}}) {
+      const Eigen::Vector3d position =
+          corners[0] + a * (corners[1] - corners[0]) + b * (corners[2] - corners[0]);
+      const auto reference =
+          transformations::tetrahedronGlobalToReference(vertices[numbering[0]].coords,
+                                                        vertices[numbering[1]].coords,
+                                                        vertices[numbering[2]].coords,
+                                                        vertices[numbering[3]].coords,
+                                                        position);
+      seissol::dr::ReceiverPoint receiver{};
+      receiver.elementIndex = 0;
+      receiver.localFaceSideId = side;
+      std::copy_n(position.data(), 3, receiver.global.coords);
+      std::copy_n(reference.data(), 3, receiver.reference.coords);
+      receivers.push_back(receiver);
+    }
+    assignNearestGaussianPoints(receivers, elements, vertices);
+
+    for (const auto& receiver : receivers) {
+      const auto distance = [&](std::size_t index) {
+        double reference[3]{};
+        transformations::chiTau2XiEtaZeta(side, rule[index], reference);
+        double position[3]{};
+        transformations::tetrahedronReferenceToGlobal(vertices[numbering[0]].coords,
+                                                      vertices[numbering[1]].coords,
+                                                      vertices[numbering[2]].coords,
+                                                      vertices[numbering[3]].coords,
+                                                      reference,
+                                                      position);
+        return std::hypot(position[0] - receiver.global.coords[0],
+                          position[1] - receiver.global.coords[1],
+                          position[2] - receiver.global.coords[2]);
+      };
+      REQUIRE(receiver.nearestGpIndex >= 0);
+      const double taken = distance(receiver.nearestGpIndex);
+      for (std::size_t index = 0; index < seissol::dr::TriangleQuadratureData::Size; ++index) {
+        CHECK(taken <= distance(index) + 1e-5);
+      }
+    }
+  } while (std::next_permutation(numbering.begin(), numbering.end()));
+  CHECK(numberings == 12);
 }
 
 TEST_CASE("The closest point inside the Stroud rule") {

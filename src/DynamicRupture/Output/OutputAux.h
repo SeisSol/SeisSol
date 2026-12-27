@@ -12,7 +12,9 @@
 #include "Geometry/MeshReader.h"
 
 #include <array>
+#include <cstddef>
 #include <memory>
+#include <vector>
 
 namespace seissol {
 template <int N, typename T>
@@ -43,16 +45,15 @@ struct TriangleQuadratureData {
 
 TriangleQuadratureData generateTriangleQuadrature();
 
-void assignNearestGaussianPoints(ReceiverPoints& geoPoints);
+/// Assigns to each receiver the quadrature point of its face that is nearest to it in space.
+void assignNearestGaussianPoints(ReceiverPoints& geoPoints,
+                                 const std::vector<Element>& elements,
+                                 const std::vector<Vertex>& vertices);
 
 /// The point of the Stroud rule on a face, for polynomials of the degree `nPoly`, that is the
 /// closest one to the given point among those that are not on the rim of the rule; both count from
 /// zero.
 int getClosestInternalStroudGp(int nearestGpIndex, int nPoly);
-
-std::pair<int, double> getNearestFacePoint(const double targetPoint[2],
-                                           const double (*facePoints)[2],
-                                           std::size_t numFacePoints);
 
 double
     isInsideFace(const ExtVrtxCoords& point, const ExtTriangle& face, const VrtxCoords faceNormal);

@@ -48,7 +48,8 @@ class PickPointBuilder : public ReceiverBasedOutputBuilder {
       outputData_ = singleClusterOutputData;
       outputData_->extraRuntime.emplace(0);
 
-      assignNearestGaussianPoints(outputData_->receiverPoints);
+      assignNearestGaussianPoints(
+          outputData_->receiverPoints, meshReader_->getElements(), meshReader_->getVertices());
       assignNearestInternalGaussianPoints();
       assignFusedIndices();
       assignFaultTags();
