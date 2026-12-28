@@ -134,6 +134,12 @@ same problem in another form:
    on one: at the vertices and on the edges of the faces, and with two parallel
    faults, where each receiver lies over or under a face of the other fault.
 
+``bitwise-skew48-mixed-*``, ``bitwise-*-facemap-mpi4``
+   The mixed numerical flux with the parts of another flux is that flux, and a
+   face map that gives every regular face a flux, those away from the fault by
+   their tags and those near it by the groups of their cells, does what the
+   parameter file does (:doc:`numerical-flux`).
+
 The differences of the receivers are relative to the largest value of their
 column, as a value that passes through zero, as the shear stress of a wave
 does, would magnify a difference by rounding beyond any bound.

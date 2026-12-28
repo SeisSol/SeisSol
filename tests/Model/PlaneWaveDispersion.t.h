@@ -68,9 +68,9 @@ inline std::vector<Complex> roots(const std::vector<Complex>& coefficients, doub
       companion(i + 1, i) = 1.0;
     }
   }
-  const Eigen::ComplexEigenSolver<Eigen::MatrixXcd> solver(companion);
+  const auto decomposition = eigenvalues::decompose(companion);
   std::vector<Complex> found;
-  for (const auto& root : solver.eigenvalues()) {
+  for (const auto& root : decomposition.values) {
     found.push_back(root * scale);
   }
   return found;

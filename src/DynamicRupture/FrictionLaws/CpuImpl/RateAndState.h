@@ -856,7 +856,7 @@ class RateAndStateBase : public BaseFrictionLaw<Cfg, RateAndStateBase<Cfg, Deriv
                    real pressureOffset,
                    S slipRate,
                    std::uint32_t pointIndex) {
-    return S(normalStressStick[pointIndex] - pressureOffset) - slipRate * S(etaNormal[pointIndex]);
+    return (normalStressStick[pointIndex] - pressureOffset) - slipRate * etaNormal[pointIndex];
   }
 
   protected:

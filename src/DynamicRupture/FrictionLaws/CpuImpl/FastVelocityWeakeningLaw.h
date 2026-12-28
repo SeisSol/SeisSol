@@ -70,33 +70,32 @@ class FastVelocityWeakeningLaw
     const real localSl0 = this->sl0_[faceIndex][pointIndex];
 
     // low-velocity steady state friction coefficient
-    const S lowVelocityFriction = fmax(S(static_cast<real>(0)),
-                                       S(this->f0_[faceIndex][pointIndex]) -
-                                           S(this->b_[faceIndex][pointIndex] - localA) *
-                                               log(localSlipRate / S(this->drParameters_.rsSr0)));
+    const S lowVelocityFriction =
+        fmax(S(static_cast<real>(0)),
+             this->f0_[faceIndex][pointIndex] - (this->b_[faceIndex][pointIndex] - localA) *
+                                                    log(localSlipRate / this->drParameters_.rsSr0));
     const S steadyStateFrictionCoefficient =
-        S(localMuW) +
-        (lowVelocityFriction - S(localMuW)) /
-            pow(S(static_cast<real>(1.0)) + misc::power<8>(localSlipRate / S(localSrW)),
-                static_cast<real>(1.0 / 8.0));
+        localMuW + (lowVelocityFriction - localMuW) /
+                       pow(static_cast<real>(1.0) + misc::power<8>(localSlipRate / localSrW),
+                           static_cast<real>(1.0 / 8.0));
     // TODO: check again, if double precision is necessary here (earlier, there were cancellation
     // issues)
     // stated over V / (2 V_0) rather than under 2 V_0 / V: the reciprocal's derivative is
     // -2 V_0 / V^2, which at the slip-rate floor is 2e64 and leaves single precision, while the
     // state variable it belongs to is perfectly well behaved there
     const S steadyStateStateVariable =
-        S(localA) *
-        rs::logsinhOver(localSlipRate * S(static_cast<real>(0.5) / this->drParameters_.rsSr0),
-                        steadyStateFrictionCoefficient / S(localA));
+        localA *
+        rs::logsinhOver(localSlipRate * (static_cast<real>(0.5) / this->drParameters_.rsSr0),
+                        steadyStateFrictionCoefficient / localA);
 
     // Exact integration over the step with the slip rate held fixed. Written as psi0 + (psi_ss -
     // psi0) * (1 - exp(p)), it keeps psi_ss as its exact fixed point in any precision. The form
     // psi_ss * (1 - exp(p)) + psi0 * exp(p) rounds exp and expm1 independently, and their mismatch
     // moves the fixed point by L / (V dt) times as much, a few thousand here.
-    const S preexp1 = -localSlipRate * S(timeIncrement / localSl0);
+    const S preexp1 = -localSlipRate * (timeIncrement / localSl0);
     const S exp1m = -expm1(preexp1);
     const S localStateVariable =
-        S(stateVarReference) + (steadyStateStateVariable - S(stateVarReference)) * exp1m;
+        stateVarReference + (steadyStateStateVariable - stateVarReference) * exp1m;
     assert((std::isfinite(valueOf(localStateVariable)) ||
             pointIndex >= misc::NumBoundaryGaussPoints<Cfg> * Cfg::NumSimulations) &&
            "Inf/NaN detected");
@@ -149,9 +148,9 @@ class FastVelocityWeakeningLaw
         pointIndex, ltsFace, stateVarReference, timeIncrement, dualCast<StateScalar>(slipRate));
 
     const S localStateVariable = dualCast<real>(stateVariable);
-    const S localA = S(this->a_[ltsFace][pointIndex]);
+    const real localA = this->a_[ltsFace][pointIndex];
     const S cExpLog = localStateVariable / localA;
-    const S cLin = S(static_cast<real>(0.5) / this->drParameters_.rsSr0);
+    const real cLin = static_cast<real>(0.5) / this->drParameters_.rsSr0;
     return localA * rs::arsinhexp(cLin * slipRate, cExpLog, rs::computeCExp(cExpLog));
   }
 
@@ -166,8 +165,8 @@ class FastVelocityWeakeningLaw
   /// generic over the scalar: a dual slip rate carries the derivative out with the value
   template <typename S>
   S updateMu(std::uint32_t pointIndex, S localSlipRateMagnitude, const MuDetails& details) {
-    const S lx = S(details.cLin[pointIndex]) * localSlipRateMagnitude;
-    return S(details.a[pointIndex]) *
+    const S lx = details.cLin[pointIndex] * localSlipRateMagnitude;
+    return details.a[pointIndex] *
            rs::arsinhexp(lx, S(details.cExpLog[pointIndex]), S(details.cExp[pointIndex]));
   }
 

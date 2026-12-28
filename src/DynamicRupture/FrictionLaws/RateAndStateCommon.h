@@ -132,8 +132,8 @@ SEISSOL_HOSTDEVICE constexpr T arsinhexp(T x, T cExpLog, T cExp) {
   if (valueOf(x) == 0) {
     return T(0);
   }
-  const T xs = valueOf(x) >= 0 ? T(1) : T(-1);
-  return xs * (T(Log2) + cExpLog + log(abs(x)));
+  const Scalar xs = valueOf(x) >= 0 ? Scalar(1) : Scalar(-1);
+  return xs * (Log2 + cExpLog + log(abs(x)));
 }
 
 /**
@@ -149,9 +149,10 @@ SEISSOL_HOSTDEVICE T logsinhOver(T y, T c) {
   using std::abs;
   using std::expm1;
   using std::log;
-  const T sign = valueOf(c) >= 0 ? T(1) : T(-1);
+  using Scalar = decltype(valueOf(T{}));
+  const Scalar sign = valueOf(c) >= 0 ? Scalar(1) : Scalar(-1);
   const T absC = abs(c);
-  return absC + log(-sign * expm1(T(-2) * absC) / T(2)) - log(y);
+  return absC + log(-sign * expm1(Scalar(-2) * absC) / Scalar(2)) - log(y);
 }
 
 /**
@@ -195,7 +196,7 @@ template <typename T>
 SEISSOL_HOSTDEVICE T
     effectiveNormalStress(T stick, decltype(valueOf(T{})) pressureSlope, T slipRate, T mu) {
   using Scalar = decltype(valueOf(T{}));
-  const T divisor = T(static_cast<Scalar>(1.0)) - mu * slipRate * T(pressureSlope);
+  const T divisor = static_cast<Scalar>(1.0) - mu * slipRate * pressureSlope;
   const T sigma = stick / divisor;
   const bool closed = valueOf(sigma) < 0 && valueOf(divisor) > 0;
   return closed ? sigma : T(static_cast<Scalar>(0.0));
@@ -219,9 +220,10 @@ SEISSOL_HOSTDEVICE constexpr T logsinh(T x, T c) {
   using std::abs;
   using std::expm1;
   using std::log;
-  const T sign = valueOf(c) >= 0 ? T(1) : T(-1);
+  using Scalar = decltype(valueOf(T{}));
+  const Scalar sign = valueOf(c) >= 0 ? Scalar(1) : Scalar(-1);
   const T absC = abs(c);
-  return absC + log(x / T(2) * -sign * expm1(T(-2) * absC));
+  return absC + log(x / Scalar(2) * -sign * expm1(Scalar(-2) * absC));
 }
 
 } // namespace seissol::dr::friction_law::rs
