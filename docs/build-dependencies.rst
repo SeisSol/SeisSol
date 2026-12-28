@@ -33,7 +33,7 @@ Additionally, you need the following libraries:
 - MPI (Support for MPI Standard >= 2.2)
 - Eigen (>= 3.4)
 - Hdf5 (>= 1.8, parallel)
-- easi (>= 1.5)
+- easi (>= 1.7.1; versions 1.5.0 to 1.7.0 are refused, see :ref:`refused_easi`)
 - (optional, recommended) a code generator
 
   - libxsmm (== 1.17 if using inline-assembly (LIBXSMM); otherwise >= 1.17 (LIBXSMM_JIT))

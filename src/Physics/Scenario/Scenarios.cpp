@@ -122,9 +122,9 @@ void canonicalizeEigenvectors(const std::vector<std::complex<double>>& operatorM
           Eigen::Map<const Eigen::MatrixXcd>(operatorMatrix.data(), size, size) -
           eigenvalue * Eigen::MatrixXcd::Identity(size, size);
       const auto balancing = seissol::eigenvalues::balance(shifted);
-      // the singular values come in decreasing order
-      const Eigen::JacobiSVD<Eigen::MatrixXcd> svd(shifted, Eigen::ComputeFullV);
-      basis = balancing.cast<std::complex<double>>().asDiagonal() * svd.matrixV().rightCols(width);
+      // (those of the smallest singular values come last)
+      const auto singular = seissol::eigenvalues::rightSingularVectors(shifted);
+      basis = balancing.cast<std::complex<double>>().asDiagonal() * singular.rightCols(width);
     } else {
       for (std::size_t i = 0; i < count; ++i) {
         basis(static_cast<Eigen::Index>(i), 0) = columns(i, space[0]);
@@ -132,9 +132,7 @@ void canonicalizeEigenvectors(const std::vector<std::complex<double>>& operatorM
     }
     // the orthogonal projector onto the eigenspace, which does not depend on the basis it is
     // computed from
-    const Eigen::MatrixXcd orthonormal =
-        Eigen::HouseholderQR<Eigen::MatrixXcd>(basis).householderQ() *
-        Eigen::MatrixXcd::Identity(size, width);
+    const auto orthonormal = seissol::eigenvalues::orthonormalBasis(basis);
     Eigen::MatrixXcd projector = orthonormal * orthonormal.adjoint();
 
     for (const auto column : space) {

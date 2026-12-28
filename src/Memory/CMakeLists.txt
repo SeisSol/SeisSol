@@ -6,6 +6,10 @@
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
 add_library(seissol-memory OBJECT
+    Descriptor/Boundary.cpp
+    Descriptor/DynamicRupture.cpp
+    Descriptor/LTS.cpp
+    Descriptor/Surface.cpp
     GlobalData.cpp
     HostData.cpp
     HostSnapshot.cpp
