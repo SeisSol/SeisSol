@@ -71,6 +71,11 @@ class EnergiesStorage {
   std::map<std::string, size_t, std::less<>> handles_;
 };
 
+/// The handles of the energies an output writes, in the order of their registration: all of them,
+/// or those of the fault only, where the output does not compute the ones of the volume (see
+/// ComputeVolumeEnergiesEveryOutput).
+std::vector<std::size_t> writtenEnergies(const EnergiesStorage& energies, bool withVolumeEnergies);
+
 class EnergyOutput : public Module {
   public:
   void init(const DynamicRupture::Storage& newDynRuptTree,
