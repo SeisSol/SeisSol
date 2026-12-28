@@ -374,6 +374,9 @@ endif()
 
 find_package(yaml-cpp REQUIRED)
 
+include(cmake/check_easi.cmake)
+check_easi()
+
 if ("${yaml-cpp_VERSION}" VERSION_GREATER_EQUAL "0.8")
   target_link_libraries(seissol-common-properties INTERFACE yaml-cpp::yaml-cpp)
 elseif ("${yaml-cpp_VERSION}" VERSION_GREATER_EQUAL "0.7")
