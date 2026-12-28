@@ -114,7 +114,8 @@ Towards a fluid (acoustic, viscoacoustic), the skin of the poroelastic side alon
 Cells of different materials are face neighbors through several configurations in one run (see :ref:`several_configurations`).
 
 The implementation of poroelasticity is tested for point sources, material interfaces and free-surfaces.
-Plasticity and dynamic rupture together with poroelasticity are not tested.
+Dynamic rupture is tested on planar faults that slip uniformly (see :doc:`verification-exact-solutions`); its friction acts on the effective normal stress, and the fault file has to give the pore pressure on the fault (see :ref:`faults-in-porous-media`).
+Plasticity together with poroelasticity is not tested.
 
 
 

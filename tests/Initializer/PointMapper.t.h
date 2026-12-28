@@ -86,4 +86,12 @@ TEST_CASE("Point mapper: a point on a shared face goes to the cell with the smal
   }
 }
 
+TEST_CASE("Point mapper: a rank takes the points that it has the best key for" *
+          doctest::test_suite("initializer")) {
+  constexpr auto None = std::numeric_limits<double>::infinity();
+  // (on several ranks, all of them have the same keys and ids here)
+  const auto assigned = seissol::initializer::assignPoints({0.0, None, 1e300}, {4, 0, 7});
+  CHECK(assigned == std::vector<bool>{true, false, true});
+}
+
 } // namespace seissol::unit_test

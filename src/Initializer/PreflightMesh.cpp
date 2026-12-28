@@ -295,15 +295,8 @@ bool isPlusSide(const std::array<CoordinateT, Cell::NumVertices>& cell,
 
 //! @brief The point of the file vertex @p vertex , displaced and scaled as the run does.
 CoordinateT transformed(const double* vertex, const MeshScanSettings& settings) {
-  // as MeshReader::displaceMesh and MeshReader::scaleMesh, one after the other
-  CoordinateT displaced{};
-  for (std::size_t i = 0; i < Cell::Dim; ++i) {
-    displaced[i] = vertex[i] + settings.displacement[i];
-  }
-  Eigen::Vector3d point;
-  point << displaced[0], displaced[1], displaced[2];
-  const Eigen::Vector3d result = settings.scaling * point;
-  return {result[0], result[1], result[2]};
+  const auto point = geometry::transformedPoint(vertex, settings.displacement, settings.scaling);
+  return {point[0], point[1], point[2]};
 }
 
 /**
@@ -555,16 +548,18 @@ MeshScan scanMesh(const MeshScanSettings& settings,
         continue;
       }
 
-      // the vertices in the order the run puts them in, displaced and scaled as there
-      std::array<const double*, Cell::NumVertices> fileCoords{};
+      // the vertices displaced and scaled as in the run, and in the order it puts them in then
+      std::array<CoordinateT, Cell::NumVertices> points{};
+      std::array<const double*, Cell::NumVertices> coords{};
       for (std::size_t k = 0; k < Cell::NumVertices; ++k) {
-        fileCoords[k] = &fileVertices[Cell::Dim * ids[k]];
+        points[k] = transformed(&fileVertices[Cell::Dim * ids[k]], settings);
+        coords[k] = points[k].data();
       }
-      const auto order = geometry::canonicalVertexOrder(ids, fileCoords);
+      const auto order = geometry::canonicalVertexOrder(ids, coords);
       std::array<CoordinateT, Cell::NumVertices> vertices{};
       std::array<std::uint64_t, Cell::NumVertices> vertexIds{};
       for (std::size_t k = 0; k < Cell::NumVertices; ++k) {
-        vertices[k] = transformed(fileCoords[order[k]], settings);
+        vertices[k] = points[order[k]];
         vertexIds[k] = ids[order[k]];
       }
       if (settings.visitCells) {

@@ -13,6 +13,9 @@
 #include "DynamicRupture/FrictionLaws/GpuImpl/FrictionSolverInterface.h"
 #include "Memory/Descriptor/DynamicRupture.h"
 
+#include <algorithm>
+#include <limits>
+
 namespace seissol::dr::friction_law::gpu {
 
 /**
@@ -46,13 +49,14 @@ class LinearSlipWeakeningBase
     // computes resulting slip rates, traction and slip dependent on current friction
     // coefficient and strength
     calcSlipRateAndTraction(ctx, timeIndex);
+    Derived::storeStrength(ctx);
     Derived::calcStateVariableHook(ctx, timeIndex);
     frictionFunctionHook(ctx);
   }
 
   /**
    *  compute the slip rate and the traction from the fault strength and fault stresses
-   *  also updates the directional slip1 and slip2
+   *  also updates the directional slip1 and slip2, and the strength to the one at the slip rate
    */
   SEISSOL_DEVICE static void calcSlipRateAndTraction(FrictionLawContext<Cfg>& __restrict ctx,
                                                      uint32_t timeIndex) {
@@ -60,7 +64,7 @@ class LinearSlipWeakeningBase
 
     const auto& faultStresses = ctx.faultStresses;
     auto& tractionResults = ctx.tractionResults;
-    const auto& strength = ctx.strengthBuffer;
+    const real strengthAtRest = ctx.strengthBuffer;
 
     // calculate absolute value of stress in Y and Z direction
     const real totalStress1 = ctx.initialStress.traction1 + faultStresses.traction1;
@@ -90,23 +94,27 @@ class LinearSlipWeakeningBase
                                  totalStress1,
                                  totalStress2,
                                  absoluteShearStress,
-                                 strength,
+                                 strengthAtRest,
                                  ctx.strengthSlopeBuffer,
                                  solution);
       slipRateMagnitude = solution.slipRate;
       etaEff = solution.etaEff;
+      ctx.strengthBuffer = solution.strength;
 
       // divisor below equals projectedStress, so this restores V * n
       dirStress1 = solution.direction1 * solution.projectedTraction;
       dirStress2 = solution.direction2 * solution.projectedTraction;
     } else {
       slipRateMagnitude =
-          std::max(static_cast<real>(0.0), (absoluteShearStress - strength) * invEta);
+          std::max(static_cast<real>(0.0), (absoluteShearStress - strengthAtRest) * invEta);
     }
 
     // calculate slip rates
     ctx.data->slipRateMagnitude[ctx.ltsFace][ctx.pointIndex] = slipRateMagnitude;
-    const auto divisor = strength + etaEff * slipRateMagnitude;
+    // The magnitude of dirStress where the fault slips, and the strength where it does not. Both
+    // are zero on a fault without strength that carries no traction, which does not slip either.
+    const auto divisor =
+        std::max(strengthAtRest + etaEff * slipRateMagnitude, std::numeric_limits<real>::min());
     ctx.data->slipRate1[ctx.ltsFace][ctx.pointIndex] = slipRateMagnitude * dirStress1 / divisor;
     ctx.data->slipRate2[ctx.ltsFace][ctx.pointIndex] = slipRateMagnitude * dirStress2 / divisor;
 
@@ -220,9 +228,9 @@ class LinearSlipWeakeningLaw
 
     auto& strength = ctx.strengthBuffer;
 
-    // The anisotropic normal/shear coupling is deliberately not applied here: the strength is
-    // affine in the normal stress, so it is handled exactly through the divisor in
-    // calcSlipRateAndTraction, using the slope filled in below.
+    // This is the strength at rest: how the slip rate of the sub-step changes the normal stress in
+    // an anisotropic medium is resolved exactly in calcSlipRateAndTraction, using the slope filled
+    // in below.
     const real totalNormalStress = ctx.initialStress.normalStress + ctx.faultStresses.normalStress +
                                    ctx.initialStress.fluidPressure +
                                    ctx.faultStresses.fluidPressure;
@@ -287,6 +295,10 @@ class LinearSlipWeakeningLaw
     ctx.stateVariableBuffer = std::max(localStateVariable, f2);
   }
 
+  SEISSOL_DEVICE static void storeStrength(FrictionLawContext<Cfg>& __restrict ctx) {
+    SpecializationT::storeStrength(ctx);
+  }
+
   protected:
   SpecializationT specialization_;
 };
@@ -322,10 +334,13 @@ class NoSpecialization {
     return strength;
   };
 
+  /// what the next sub-step needs of the strength at the slip rate of this one
+  SEISSOL_DEVICE static void storeStrength(FrictionLawContext<Cfg>& /*ctx*/) {};
+
   /**
    * d(strengthHook output) / d(its faultStrength argument). Only needed for the anisotropic
-   * normal/shear coupling. MUST be free of side effects and evaluated with the same arguments as
-   * the corresponding strengthHook call.
+   * normal/shear coupling, and evaluated with the same arguments as the corresponding strengthHook
+   * call.
    */
   SEISSOL_DEVICE static real strengthHookSlope(real /*localSlipRate*/,
                                                real /*deltaT*/,
@@ -335,6 +350,12 @@ class NoSpecialization {
   };
 };
 
+/**
+ * The Prakash-Clifton regularization. The regularized strength is a state of the fault: it relaxes
+ * towards the strength of the slip weakening law in the course of a sub-step. The latter is the one
+ * under the normal stress that the slip rate of the sub-step leaves, so the state is stored once
+ * that is known.
+ */
 template <typename Cfg>
 class BiMaterialFault {
   public:
@@ -374,11 +395,11 @@ class BiMaterialFault {
     // the relaxation towards faultStrength with expm1 alone, which keeps faultStrength as its exact
     // fixed point in any precision (see FastVelocityWeakeningLaw::updateStateVariable)
     const real regularizedStrength = ctx.data->regularizedStrength[ctx.ltsFace][ctx.pointIndex];
-    const real newStrength =
-        regularizedStrength + (faultStrength - regularizedStrength) * exp1mterm;
+    return regularizedStrength + (faultStrength - regularizedStrength) * exp1mterm;
+  };
 
-    ctx.data->regularizedStrength[ctx.ltsFace][ctx.pointIndex] = newStrength;
-    return newStrength;
+  SEISSOL_DEVICE static void storeStrength(FrictionLawContext<Cfg>& __restrict ctx) {
+    ctx.data->regularizedStrength[ctx.ltsFace][ctx.pointIndex] = ctx.strengthBuffer;
   };
 
   /**
@@ -426,11 +447,10 @@ class TPApprox {
     return strength;
   };
 
-  /**
-   * d(strengthHook output) / d(its faultStrength argument). Only needed for the anisotropic
-   * normal/shear coupling. MUST be free of side effects and evaluated with the same arguments as
-   * the corresponding strengthHook call.
-   */
+  /// see NoSpecialization::storeStrength
+  SEISSOL_DEVICE static void storeStrength(FrictionLawContext<Cfg>& /*ctx*/) {};
+
+  /// see NoSpecialization::strengthHookSlope
   SEISSOL_DEVICE static real strengthHookSlope(real /*localSlipRate*/,
                                                real /*deltaT*/,
                                                real /*vStar*/,

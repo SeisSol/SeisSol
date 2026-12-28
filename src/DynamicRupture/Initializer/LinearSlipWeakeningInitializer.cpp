@@ -94,6 +94,8 @@ void LinearSlipWeakeningBimaterialInitializer::initializeFault(DynamicRupture::S
       // beginning of the simulation and not only the initial state
       const auto sourceCount = stressSourceCount(*drParameters_);
       const auto* stressSources = layer.var<LTSLinearSlipWeakening::StressSourceInFaultCS>(Cfg());
+      const auto* stressSourcePressure =
+          layer.var<LTSLinearSlipWeakening::StressSourcePressure>(Cfg());
       const auto* stressSourceOnset = layer.var<LTSLinearSlipWeakening::StressSourceOnset>(Cfg());
       const auto* stressSourceRiseTime =
           layer.var<LTSLinearSlipWeakening::StressSourceRiseTime>(Cfg());
@@ -107,9 +109,19 @@ void LinearSlipWeakeningBimaterialInitializer::initializeFault(DynamicRupture::S
                                                        sourceCount,
                                                        pointIndex,
                                                        static_cast<real>(0.0));
+          // the friction law acts on the effective normal stress, of which the pore pressure of a
+          // porous medium takes a part
+          const auto mediumPressure =
+              pressureAtTime<Cfg>(&stressSourcePressure[ltsFace * sourceCount],
+                                  &stressSourceRiseTime[ltsFace * sourceCount],
+                                  &stressSourceOnset[ltsFace * sourceCount],
+                                  sourceCount,
+                                  pointIndex,
+                                  static_cast<real>(0.0));
           regularizedStrength[ltsFace][pointIndex] =
               -cohesion[ltsFace][pointIndex] -
-              mu[ltsFace][pointIndex] * std::min(static_cast<real>(0.0), initialStress[XX]);
+              mu[ltsFace][pointIndex] *
+                  std::min(static_cast<real>(0.0), initialStress[XX] + mediumPressure);
         }
       }
     });

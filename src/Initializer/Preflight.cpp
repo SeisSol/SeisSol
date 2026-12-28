@@ -836,8 +836,8 @@ void checkScannedMesh(const parameters::SeisSolParameters& parameters,
     report.problem("The mesh has " + std::to_string(scan.misorientedCells) +
                    " cells that the run rejects for their orientation, e.g. the cell " +
                    std::to_string(scan.firstMisorientedCell.value_or(0)) +
-                   " of the file: cells without volume, or all cells if the scaling of the mesh "
-                   "(meshnml.scalingmatrixx, y, z) mirrors it.");
+                   " of the file: they have no volume, as the mesh gives them or after its scaling "
+                   "(meshnml.scalingmatrixx, y, z).");
   }
 
   for (const auto& [tag, faces] : scan.unknownTags) {

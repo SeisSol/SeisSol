@@ -18,6 +18,7 @@
 #include "Kernels/Common.h"
 #include "Kernels/STP/Setup.h"
 #include "Model/Common.h"
+#include "Solver/MultipleSimulations.h"
 #include "TestConfigs.h"
 
 #include <array>
@@ -155,9 +156,12 @@ class SpaceTimePredictorTestFixture {
     std::mt19937 rnggen(1234);
     std::uniform_real_distribution<> rngdist(0.0, 1.0);
 
-    for (std::size_t qi = 0; qi < q.shape(1); ++qi) {
-      for (std::size_t bf = 0; bf < q.shape(0); ++bf) {
-        q(bf, qi) = rngdist(rnggen) * factor.at(qi);
+    for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
+      auto qSim = multisim::simtensor<Cfg>(q, static_cast<int>(sim));
+      for (std::size_t qi = 0; qi < qSim.shape(1); ++qi) {
+        for (std::size_t bf = 0; bf < qSim.shape(0); ++bf) {
+          qSim(bf, qi) = rngdist(rnggen) * factor.at(qi);
+        }
       }
     }
   }
@@ -247,24 +251,30 @@ class SpaceTimePredictorTestFixture {
     computeLhs(stp, lhs);
     computeRhs(stp, qData, rhs);
 
-    double diffNorm = 0;
-    double refNorm = 0;
-
     auto lhsView = init::testLhs<Cfg>::view::create(lhs);
     auto rhsView = init::testRhs<Cfg>::view::create(rhs);
 
-    for (size_t b = 0; b < tensor::spaceTimePredictor<Cfg>::Shape[0]; b++) {
-      for (size_t q = 0; q < tensor::spaceTimePredictor<Cfg>::Shape[1]; q++) {
-        for (size_t o = 0; o < tensor::spaceTimePredictor<Cfg>::Shape[2]; o++) {
-          const double d = std::abs(lhsView(b, q, o) - rhsView(b, q, o));
-          const double a = std::abs(lhsView(b, q, o));
-          diffNorm += d * d;
-          refNorm += a * a;
+    for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
+      CAPTURE(sim);
+      const auto lhsSim = multisim::simtensor<Cfg>(lhsView, static_cast<int>(sim));
+      const auto rhsSim = multisim::simtensor<Cfg>(rhsView, static_cast<int>(sim));
+
+      double diffNorm = 0;
+      double refNorm = 0;
+
+      for (std::size_t b = 0; b < lhsSim.shape(0); b++) {
+        for (std::size_t q = 0; q < lhsSim.shape(1); q++) {
+          for (std::size_t o = 0; o < lhsSim.shape(2); o++) {
+            const double d = std::abs(lhsSim(b, q, o) - rhsSim(b, q, o));
+            const double a = std::abs(lhsSim(b, q, o));
+            diffNorm += d * d;
+            refNorm += a * a;
+          }
         }
       }
-    }
 
-    CHECK(diffNorm / refNorm < Epsilon);
+      CHECK(diffNorm / refNorm < Epsilon);
+    }
   }
 };
 

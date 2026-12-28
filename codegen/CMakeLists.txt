@@ -229,3 +229,9 @@ if (WARNINGS_AS_ERRORS)
   # what the generated code looks like is up to yateto and the GEMM generators
   set_property(SOURCE ${SEISSOL_CODEGEN_KERNELS} APPEND PROPERTY COMPILE_OPTIONS -Wno-error)
 endif()
+
+if (TESTING AND COVERAGE AND CMAKE_COMPILER_IS_GNUCXX)
+  # The coverage leaves the generated code out (see seissol-coverage in CMakeLists.txt), so nothing
+  # counts its lines, and it is optimized: the verification cases spend most of their time in it.
+  target_compile_options(seissol-kernel-lib PRIVATE -O2 -fno-profile-arcs -fno-test-coverage)
+endif()

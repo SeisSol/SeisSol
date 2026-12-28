@@ -696,15 +696,12 @@ void OutputManager::recordPickpointOutput(std::size_t layerId,
                          inStep);
 }
 
-void OutputManager::recordInitialPickpointOutput(double time) {
+void OutputManager::startPickpointOutput() {
   if (!this->ppOutputBuilder_) {
     return;
   }
   for (const auto& [id, _] : ppOutputData_) {
-    // at the start of the expansion the cells hold before the first step; the step size only scales
-    // the time basis, and has to be positive for that
-    recordPickpointOutput(id, time, 1.0, 0.0, runtime_);
-    finishPickpointStep(id, true, runtime_);
+    finishPickpointStep(id, false, runtime_);
   }
 }
 

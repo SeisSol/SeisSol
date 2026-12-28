@@ -27,6 +27,7 @@ namespace stresssources {
 
 using seissol::dr::FrictionLawParameters;
 using seissol::dr::MaxStressSources;
+using seissol::dr::pressureAtTime;
 using seissol::dr::stressAtTime;
 using seissol::dr::stressSourceCount;
 using seissol::dr::stressSourceFraction;
@@ -179,7 +180,8 @@ TEST_CASE_TEMPLATE("Stress sources of a parameter set" * doctest::test_suite("dy
                                     static_cast<RealT>(0.0)) == static_cast<RealT>(1.0));
 }
 
-TEST_CASE_TEMPLATE("Stress of a point over its sources" * doctest::test_suite("dynamicrupture"),
+TEST_CASE_TEMPLATE("Stress and pore pressure of a point over its sources" *
+                       doctest::test_suite("dynamicrupture"),
                    Cfg,
                    SEISSOL_CONFIG_TYPES) {
   using real = Real<Cfg>;
@@ -190,6 +192,7 @@ TEST_CASE_TEMPLATE("Stress of a point over its sources" * doctest::test_suite("d
   constexpr std::uint32_t Point = 3;
 
   alignas(Alignment) static real sources[MaxStressSources][6][NumPaddedPoints]{};
+  alignas(Alignment) static real pressures[MaxStressSources][NumPaddedPoints]{};
   alignas(Alignment) static real onsets[MaxStressSources][NumPaddedPoints]{};
   alignas(Alignment) static real riseTimes[MaxStressSources][NumPaddedPoints]{};
   withField<Cfg>(onsets, parameters.sourceCount, {0.5, 3.0});
@@ -199,7 +202,11 @@ TEST_CASE_TEMPLATE("Stress of a point over its sources" * doctest::test_suite("d
       sources[source][component][Point] =
           static_cast<real>(1 + source) * static_cast<real>(1 + component);
     }
+    pressures[source][Point] = static_cast<real>(7 * (1 + source));
   }
+  const auto pressureAt = [&](real time) {
+    return pressureAtTime<Cfg>(pressures, riseTimes, onsets, parameters.sourceCount, Point, time);
+  };
 
   // before every nucleation has started, a point carries the initial state and nothing else
   {
@@ -208,6 +215,7 @@ TEST_CASE_TEMPLATE("Stress of a point over its sources" * doctest::test_suite("d
     for (std::size_t component = 0; component < 6; ++component) {
       CHECK(stress[component] == sources[parameters.sourceCount - 1][component][Point]);
     }
+    CHECK(pressureAt(static_cast<real>(0.0)) == pressures[parameters.sourceCount - 1][Point]);
   }
 
   // once they have, the fractions they have reached are what enters
@@ -224,6 +232,12 @@ TEST_CASE_TEMPLATE("Stress of a point over its sources" * doctest::test_suite("d
       }
       CHECK(stress[component] == expected);
     }
+    real expected = 0;
+    for (std::uint32_t source = 0; source < parameters.sourceCount; ++source) {
+      expected += pressures[source][Point] *
+                  stressSourceFraction<real>(time, riseTimes[source][Point], onsets[source][Point]);
+    }
+    CHECK(pressureAt(time) == expected);
   }
 }
 
