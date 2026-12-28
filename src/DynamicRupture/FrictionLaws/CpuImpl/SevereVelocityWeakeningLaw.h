@@ -38,14 +38,14 @@ class SevereVelocityWeakeningLaw
                         S localSlipRate) {
     const double localSl0 = this->sl0_[faceIndex][pointIndex];
 
-    const S steadyStateStateVariable = localSlipRate * S(localSl0 / this->drParameters_.rsSr0);
+    const S steadyStateStateVariable = localSlipRate * (localSl0 / this->drParameters_.rsSr0);
 
     const double preexp1 = -this->drParameters_.rsSr0 * (timeIncrement / localSl0);
     const double exp1m = -std::expm1(preexp1);
     // the relaxation towards the steady state with expm1 alone, which keeps it as its exact fixed
     // point (see FastVelocityWeakeningLaw::updateStateVariable)
     const S localStateVariable =
-        S(stateVarReference) + (steadyStateStateVariable - S(stateVarReference)) * S(exp1m);
+        stateVarReference + (steadyStateStateVariable - stateVarReference) * exp1m;
 
     return localStateVariable;
   }
@@ -99,21 +99,20 @@ class SevereVelocityWeakeningLaw
                                                          dualCast<StateScalar>(slipRate));
 
     const S localStateVariable = dualCast<real>(stateVariable);
-    const S localSl0 = S(this->sl0_[ltsFace][pointIndex]);
+    const real localSl0 = this->sl0_[ltsFace][pointIndex];
     const S c =
-        S(this->b_[ltsFace][pointIndex]) * localStateVariable / (localStateVariable + localSl0);
-    return S(this->f0_[ltsFace][pointIndex]) +
-           S(this->a_[ltsFace][pointIndex]) * slipRate / (slipRate + S(this->drParameters_.rsSr0)) -
-           c;
+        this->b_[ltsFace][pointIndex] * localStateVariable / (localStateVariable + localSl0);
+    return this->f0_[ltsFace][pointIndex] +
+           this->a_[ltsFace][pointIndex] * slipRate / (slipRate + this->drParameters_.rsSr0) - c;
   }
 
   /// generic over the scalar: a dual slip rate carries the derivative out with the value
   template <typename S>
   S updateMu(std::uint32_t pointIndex, S localSlipRateMagnitude, const MuDetails& details) {
-    return S(details.f0[pointIndex]) +
-           S(details.a[pointIndex]) * localSlipRateMagnitude /
-               (localSlipRateMagnitude + S(this->drParameters_.rsSr0)) -
-           S(details.c[pointIndex]);
+    return details.f0[pointIndex] +
+           details.a[pointIndex] * localSlipRateMagnitude /
+               (localSlipRateMagnitude + this->drParameters_.rsSr0) -
+           details.c[pointIndex];
   }
 
   /**
