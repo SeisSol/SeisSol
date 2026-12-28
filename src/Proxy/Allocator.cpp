@@ -257,11 +257,11 @@ void ProxyDataImpl<Cfg>::initDataStructures(bool enableDR) {
         cellCount * seissol::kernels::SolverOf<Cfg>::DerivativesSize * sizeof(real),
         PagesizeHeap,
         seissol::memory::Memkind::DeviceGlobalMemory));
-    const auto& device = ::device::DeviceInstance::instance();
-    device.api().copyTo(fakeDerivatives,
-                        fakeDerivativesHost,
-                        cellCount * seissol::kernels::SolverOf<Cfg>::DerivativesSize *
-                            sizeof(real));
+    seissol::memory::memcopyTyped(fakeDerivatives,
+                                  fakeDerivativesHost,
+                                  cellCount * seissol::kernels::SolverOf<Cfg>::DerivativesSize,
+                                  seissol::memory::Memkind::DeviceGlobalMemory,
+                                  seissol::memory::Memkind::Standard);
 #else
     fakeDerivatives = fakeDerivativesHost;
 #endif

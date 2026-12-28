@@ -987,15 +987,11 @@ void TimeManager::followPlan() {
   const auto plan =
       planTimeSteps(planned, seissolInstance_.env().get<bool>("PLAN_INTERIOR_FIRST", true));
 
-  // what a recording of a super-timestep comprises: the clusters, ghost clusters included, and the
-  // stream runtimes that their device work goes through (those of the clusters and of their
-  // outputs)
-  std::vector<AbstractTimeCluster*> ghosts;
-  for (const auto& ghost : *communicationManager_->getGhostClusters()) {
-    ghosts.push_back(ghost.get());
-  }
-  std::vector<AbstractTimeCluster*> participants(clusters_.begin(), clusters_.end());
-  participants.insert(participants.end(), ghosts.begin(), ghosts.end());
+  // what a recording of a super-timestep comprises: the clusters, and the stream runtimes that
+  // their device work goes through (those of the clusters and of their outputs). There are no ghost
+  // clusters where super-timesteps get recorded; and where there are some, another thread may be
+  // advancing them right now, so nothing here reads them.
+  const std::vector<AbstractTimeCluster*> participants(clusters_.begin(), clusters_.end());
   SuperStepRecorder::Runtimes runtimes;
   for (auto* cluster : clusters_) {
     for (auto* runtime : cluster->runtimes()) {
@@ -1021,9 +1017,6 @@ void TimeManager::followPlan() {
       hostWork = hostWork || clusters_[cluster]->hostWork();
       regularSteps = regularSteps && clusters_[cluster]->regularStepsAhead(steps[cluster]);
       key.push_back(clusters_[cluster]->nextTimeStepSize());
-    }
-    for (const auto* ghost : ghosts) {
-      key.push_back(ghost->nextTimeStepSize());
     }
     const bool full = superTimestep.beforeSync;
     const bool replayable = replay_ && full && regularSteps && !outputsAhead && !hostWork;

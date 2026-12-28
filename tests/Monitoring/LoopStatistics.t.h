@@ -170,14 +170,21 @@ TEST_CASE("LoopStatistics multiple regions and subRegions" * doctest::test_suite
 TEST_CASE("LoopStatistics summary" * doctest::test_suite("monitoring")) {
   seissol::LoopStatistics ls;
   ls.addRegion("work");
+  ls.addRegion("same size");
+  ls.addRegion("unused");
   ls.addRegion("state", false);
   const unsigned work = ls.getRegion("work");
+  const unsigned sameSize = ls.getRegion("same size");
   const unsigned state = ls.getRegion("state");
 
   // time = 0.5 s + 0.01 s per iteration
   ls.addSample(work, 100, 0, makeTime(0, 0), makeTime(1, 500000000));
   ls.addSample(work, 200, 0, makeTime(0, 0), makeTime(2, 500000000));
   ls.addSample(work, 300, 0, makeTime(0, 0), makeTime(3, 500000000));
+  // as with one cluster: what a loop takes at all and what per iteration is not to be told apart
+  for (int i = 0; i < 4; ++i) {
+    ls.addSample(sameSize, 100, 0, makeTime(0, 0), makeTime(0, 250000000));
+  }
   ls.addSample(state, 1, 0, makeTime(0, 0), makeTime(10, 0));
 
   const auto summary = ls.printSummary(seissol::Mpi::mpi.comm());
@@ -193,13 +200,22 @@ TEST_CASE("LoopStatistics summary" * doctest::test_suite("monitoring")) {
     CHECK(entry->find("samples")->asDouble() == 3.0 * seissol::Mpi::mpi.size());
     CHECK(entry->find("regression")->find("constant")->asDouble() == doctest::Approx(0.5));
     CHECK(entry->find("regression")->find("perElement")->asDouble() == doctest::Approx(0.01));
+    CHECK(entry->find("regression")->find("constantError")->asDouble() == doctest::Approx(0.0));
+    CHECK(entry->find("regression")->find("perElementError")->asDouble() == doctest::Approx(0.0));
+
+    const auto* sameSizeEntry = regions->find("same size");
+    REQUIRE(sameSizeEntry != nullptr);
+    CHECK(sameSizeEntry->find("iterations")->asDouble() == 400.0 * seissol::Mpi::mpi.size());
+    CHECK(sameSizeEntry->find("regression") == nullptr);
+    REQUIRE(regions->find("unused") != nullptr);
+    CHECK(regions->find("unused")->find("regression") == nullptr);
 
     // a state is no compute kernel: neither in the total nor regressed
     const auto* stateEntry = regions->find("state");
     REQUIRE(stateEntry != nullptr);
     CHECK_FALSE(stateEntry->find("includedInTotal")->asBool());
     CHECK(stateEntry->find("regression") == nullptr);
-    CHECK(summary.find("total")->find("max")->asDouble() == doctest::Approx(7.5));
+    CHECK(summary.find("total")->find("max")->asDouble() == doctest::Approx(8.5));
     CHECK(summary.find("loadImbalance")->asDouble() == doctest::Approx(0.0));
   }
 }
