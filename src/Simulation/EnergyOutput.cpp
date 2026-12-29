@@ -27,7 +27,6 @@
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/runtime.h"
 #include "GeneratedCode/tensor.h"
-#include "Simulation/MemoryManager.h"
 #include "Simulation/Parameters/OutputParameters.h"
 #include "Simulation/SeisSol.h"
 #include "WavePropagation/Output/Energies.h"
@@ -294,10 +293,10 @@ void EnergyOutput::init(const seissol::geometry::MeshReader& newMeshReader,
 
   // the unknowns of the cells and the displacements of the free surfaces with gravity, and what
   // the features read, e.g. the friction energies
-  auto& memoryManager = seissolInstance_.memoryManager();
-  hostData_.add<LTS::Dofs>(memoryManager.ltsStorage())
-      .add<LTS::DofsAne>(memoryManager.ltsStorage())
-      .add<SurfaceLTS::DisplacementDofs>(memoryManager.surfaceStorage());
+  auto& engine = seissolInstance_.engine();
+  hostData_.add<LTS::Dofs>(engine.ltsStorage())
+      .add<LTS::DofsAne>(engine.ltsStorage())
+      .add<SurfaceLTS::DisplacementDofs>(engine.surfaceStorage());
   for (auto* contribution : contributions_) {
     contribution->addHostData(hostData_);
   }
@@ -311,7 +310,7 @@ void EnergyOutput::init(const seissol::geometry::MeshReader& newMeshReader,
   // when several of these configurations share a material.
   const auto configs = ltsStorage_->configs();
   // the energies of every simulation of the run
-  simulationCount_ = seissolInstance_.memoryManager().simulationSettings().simulationCount;
+  simulationCount_ = seissolInstance_.engine().simulationSettings().simulationCount;
 
   energiesStorage_.setSimcount(simulationCount_);
 
@@ -344,7 +343,7 @@ void EnergyOutput::processSyncPoint(double time) {
   assert(isEnabled_);
   logInfo() << "Writing energy output at time" << time;
 
-  seissolInstance_.dofSync().syncDofs(time);
+  seissolInstance_.engine().dofSync().syncDofs(time);
 
   computeEnergies();
   reduceEnergies();

@@ -94,6 +94,14 @@ TEST_CASE("ParameterReader read<T>" * doctest::test_suite("initializer")) {
     CHECK(val.value() == true);
   }
 
+  SUBCASE("Read a bool as YAML writes it") {
+    ParameterReader words(YAML::Load("{a: true, b: no, c: 2, d: 0}"), "", false);
+    CHECK(words.read<bool>("a") == true);
+    CHECK(words.read<bool>("b") == false);
+    CHECK(words.read<bool>("c") == true);
+    CHECK(words.read<bool>("d") == false);
+  }
+
   SUBCASE("Read bool false") {
     auto val = reader.read<bool>("boolfalse");
     REQUIRE(val.has_value());

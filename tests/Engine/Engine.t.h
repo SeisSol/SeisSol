@@ -72,7 +72,8 @@ inline Outcome simulate(ConfigId config) {
       config,
       solver::BoxSimulationSpec{
           .cubes = {6, 4, 3}, .waveSpeeds = WaveSpeeds, .rate = 2, .cfl = 0.5});
-  const auto& layout = simulation.clusterLayout();
+  auto& engine = simulation.engine();
+  const auto& layout = engine.clusterLayout();
   REQUIRE(layout.globalClusterCount == 3);
 
   simulation.setConstantState(State);
@@ -80,7 +81,7 @@ inline Outcome simulate(ConfigId config) {
   simulation.advanceTo(endTime);
 
   Outcome outcome;
-  const auto updates = simulation.timeManager().updates();
+  const auto updates = engine.timeManager().updates();
   outcome.updates.assign(layout.globalClusterCount, 0);
   for (std::size_t cluster = 0; cluster < updates.cells.size(); ++cluster) {
     outcome.updates[cluster] = updates.cells[cluster];
@@ -99,7 +100,7 @@ inline Outcome simulate(ConfigId config) {
 
   dispatchConfig(config, [&](auto cfg) {
     using Cfg = decltype(cfg);
-    for (auto& layer : simulation.storage().leaves(Ghost)) {
+    for (auto& layer : engine.ltsStorage().leaves(Ghost)) {
       const auto* dofs = layer.var<LTS::Dofs>(Cfg());
       const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
       for (std::size_t cell = 0; cell < layer.size(); ++cell) {

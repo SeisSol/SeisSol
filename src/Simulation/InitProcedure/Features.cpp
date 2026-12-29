@@ -54,38 +54,36 @@ dr::FaultOutputs faultOutputs(const parameters::OutputParameters& output) {
 
 void makeFeatures(seissol::SeisSol& seissolInstance, const SimulationSettings& settings) {
   const auto& parameters = seissolInstance.parameters();
-  auto& memoryManager = seissolInstance.memoryManager();
-  auto& features = seissolInstance.features();
-  features.clear();
+  auto& engine = seissolInstance.engine();
 
   // the plasticity before the time integral of the DOFs for the outputs, which integrates the DOFs
   // after the plasticity
-  features.push_back(
+  engine.addFeature(
       std::make_unique<kernels::PlasticityFeature>(seissolInstance,
                                                    parameters.plasticity,
                                                    parameters.model.plasticityFileNames,
-                                                   memoryManager.globalDataStore(),
-                                                   memoryManager.ltsStorage(),
+                                                   engine.globalDataStore(),
+                                                   engine.ltsStorage(),
                                                    seissolInstance.meshReader()));
   // the sponge after the plasticity, which limits the stresses of the waves as the medium has them;
   // and before that time integral as well
-  features.push_back(std::make_unique<kernels::SpongeFeature>(
-      seissolInstance, parameters.sponge, memoryManager.globalDataStore()));
-  features.push_back(std::make_unique<kernels::IntegrationFeature>(settings.integrate));
-  features.push_back(std::make_unique<dr::DynamicRuptureFeature>(seissolInstance,
-                                                                 parameters.drParameters,
-                                                                 seissolInstance.meshReader(),
-                                                                 faultOutputs(parameters.output),
-                                                                 seissolInstance.dofSync(),
-                                                                 settings.copyCount(),
-                                                                 memoryManager.globalDataStore(),
-                                                                 parameters.timeStepping.endTime));
-  features.push_back(std::make_unique<sourceterm::SourceTermFeature>(
-      parameters.source, seissolInstance.meshReader(), memoryManager.backmap(), settings));
-  features.push_back(std::make_unique<physics::TimeMirrorFeature>(seissolInstance,
-                                                                  parameters.timeMirror,
-                                                                  parameters.wavePropagation,
-                                                                  seissolInstance.meshReader()));
+  engine.addFeature(std::make_unique<kernels::SpongeFeature>(
+      seissolInstance, parameters.sponge, engine.globalDataStore()));
+  engine.addFeature(std::make_unique<kernels::IntegrationFeature>(settings.integrate));
+  engine.addFeature(std::make_unique<dr::DynamicRuptureFeature>(seissolInstance,
+                                                                parameters.drParameters,
+                                                                seissolInstance.meshReader(),
+                                                                faultOutputs(parameters.output),
+                                                                engine.dofSync(),
+                                                                settings.copyCount(),
+                                                                engine.globalDataStore(),
+                                                                parameters.timeStepping.endTime));
+  engine.addFeature(std::make_unique<sourceterm::SourceTermFeature>(
+      parameters.source, seissolInstance.meshReader(), engine.backmap(), settings));
+  engine.addFeature(std::make_unique<physics::TimeMirrorFeature>(seissolInstance,
+                                                                 parameters.timeMirror,
+                                                                 parameters.wavePropagation,
+                                                                 seissolInstance.meshReader()));
 }
 
 } // namespace seissol::initializer::initprocedure

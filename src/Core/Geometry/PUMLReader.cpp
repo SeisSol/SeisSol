@@ -13,6 +13,7 @@
 #include "Core/Common/Constants.h"
 #include "Core/Common/Instrumentation.h"
 #include "Core/Common/Iterator.h"
+#include "Core/Geometry/AbsorbingLayer.h"
 #include "Core/Geometry/CellTransform.h"
 #include "Core/Geometry/Extrusion.h"
 #include "Core/Geometry/FaceMap.h"
@@ -239,6 +240,7 @@ ExtrudedCell extrudedCellOf(const double* values, const VertexOrder& order) {
     std::copy_n(vertex, Cell::Dim, cell.origins[k].begin());
     cell.depths[k] = vertex[Cell::Dim];
   }
+  cell.tag = static_cast<std::uint32_t>(values[ExtrudedCellValues - 1]);
   return cell;
 }
 
@@ -599,7 +601,7 @@ PUMLReader::PUMLReader(const std::string& meshFile,
                        seissol::initializer::parameters::BoundaryFormat boundaryFormat,
                        seissol::initializer::parameters::TopologyFormat topologyFormat,
                        const seissol::initializer::parameters::MeshTransform& transform,
-                       const seissol::initializer::parameters::ExtrusionParameters& extrusion)
+                       const seissol::initializer::parameters::AbsorbingLayerParameters& layers)
     : faceMap_(&faceMap),
       separateTopology_(topologyFormat != initializer::parameters::TopologyFormat::Geometric) {
   // we need up to two meshes, potentially:
@@ -662,7 +664,7 @@ PUMLReader::PUMLReader(const std::string& meshFile,
     }
   }
 
-  finishReading(extrusion);
+  finishReading(layers);
 }
 
 PUMLReader::PUMLReader(PumlMesh meshGeometry,
@@ -670,13 +672,13 @@ PUMLReader::PUMLReader(PumlMesh meshGeometry,
                        const seissol::FaceMap& faceMap,
                        const std::optional<PUML::DataHandle<PUML::GlobalId>>& topology,
                        const seissol::initializer::parameters::MeshTransform& transform,
-                       const seissol::initializer::parameters::ExtrusionParameters& extrusion)
+                       const seissol::initializer::parameters::AbsorbingLayerParameters& layers)
     : meshGeometry_(std::move(meshGeometry)), cellArrays_(cellArrays), faceMap_(&faceMap),
       separateTopology_(topology.has_value()) {
   meshTopologyExtra_.setComm(seissol::Mpi::mpi.comm());
   transformPositions(meshGeometry_, {}, transform);
   generateFromCells(topology);
-  finishReading(extrusion);
+  finishReading(layers);
 }
 
 void PUMLReader::generateFromCells(
@@ -697,12 +699,13 @@ void PUMLReader::generateFromCells(
 }
 
 void PUMLReader::finishReading(
-    const seissol::initializer::parameters::ExtrusionParameters& extrusion) {
-  if (extrusion.enabled()) {
-    auto extruded = extrude(meshGeometry_, topologyMesh(), cellArrays_, *faceMap_, extrusion);
-    meshGeometry_ = std::move(extruded.mesh);
-    cellArrays_ = extruded.arrays;
-    generateFromCells(extruded.topology);
+    const seissol::initializer::parameters::AbsorbingLayerParameters& layers) {
+  if (layers.enabled()) {
+    if (auto extruded = extrude(meshGeometry_, topologyMesh(), cellArrays_, *faceMap_, layers)) {
+      meshGeometry_ = std::move(extruded->mesh);
+      cellArrays_ = extruded->arrays;
+      generateFromCells(extruded->topology);
+    }
   }
 
   // Everything that looks at the vertices of a cell from here on -- the clustering first, getMesh

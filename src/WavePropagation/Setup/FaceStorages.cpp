@@ -4,7 +4,7 @@
 // SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
-#include "Boundary.h"
+#include "FaceStorages.h"
 
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/Constants.h"
@@ -20,8 +20,9 @@
 #include "WavePropagation/Solver/Storage.h"
 
 #include <cstddef>
+#include <functional>
 
-namespace seissol::initializer::internal {
+namespace seissol::initializer {
 
 void initBoundaryStorage(Boundary::Storage& boundaryStorage, LTS::Storage& storage) {
   boundaryStorage.setName("boundary");
@@ -73,12 +74,12 @@ void initBoundaryStorage(Boundary::Storage& boundaryStorage, LTS::Storage& stora
 void initSurfaceStorage(SurfaceLTS::Storage& surfaceStorage,
                         LTS::Storage& storage,
                         solver::FreeSurfaceIntegrator& freeSurfaceIntegrator,
-                        bool withLayer) {
+                        const std::function<bool(std::size_t)>& isWritten) {
   surfaceStorage.setName("surface");
   SurfaceLTS::addTo(surfaceStorage);
 
   // TODO: move freeSurfaceIntegrator initialization here, once separated from the IO (cf. #1180).
-  freeSurfaceIntegrator.initialize(storage, surfaceStorage, withLayer);
+  freeSurfaceIntegrator.initialize(storage, surfaceStorage, isWritten);
 }
 
-} // namespace seissol::initializer::internal
+} // namespace seissol::initializer

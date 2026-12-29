@@ -131,14 +131,14 @@ void initSeisSol(seissol::SeisSol& seissolInstance) {
   timed("io", "initIo", "Output initialized in:", seissol::initializer::initprocedure::initIO);
 
   // synchronize data to device
-  seissolInstance.memoryManager().synchronizeTo(seissol::initializer::AllocationPlace::Device);
+  seissolInstance.engine().synchronizeTo(seissol::initializer::AllocationPlace::Device);
 
   // set up simulator
   auto& sim = seissolInstance.simulator();
   sim.setFinalTime(seissolParams.timeStepping.endTime);
   if (const auto steps = seissolInstance.measuringSteps()) {
     // a run that measures what the cells cost goes for some time steps of the largest cluster
-    const auto& layout = seissolInstance.memoryManager().clusterLayout();
+    const auto& layout = seissolInstance.engine().clusterLayout();
     const double length = steps.value() * layout.timestepRate(layout.globalClusterCount - 1);
     sim.setFinalTime(std::min(seissolParams.timeStepping.endTime, length));
     logInfo() << "This run measures what the cells cost, over" << steps.value()
@@ -229,13 +229,6 @@ json::Value configurationNames(const seissol::SeisSol& seissolInstance) {
   return names;
 }
 
-void closeSeisSol(seissol::SeisSol& seissolInstance) {
-  logInfo() << "Cleaning up memory.";
-
-  // deallocate memory manager
-  seissolInstance.deleteMemoryManager();
-}
-
 } // namespace
 
 void seissolMain(seissol::SeisSol& seissolInstance) {
@@ -281,7 +274,7 @@ void seissolMain(seissol::SeisSol& seissolInstance) {
   // make sure everyone is really done
   logInfo() << "Simulation done.";
   seissol::Mpi::mpi.barrier();
-  seissolInstance.timeManager().deviceTimeline().stopKernelTrace();
+  seissolInstance.engine().timeManager().deviceTimeline().stopKernelTrace();
   const auto traceFile = seissolInstance.outputPrefix() + "-trace.json";
   if (monitoring::Trace::write(traceFile, seissol::Mpi::mpi.comm())) {
     seissolInstance.writtenFiles().add(traceFile, "trace");
@@ -290,8 +283,6 @@ void seissolMain(seissol::SeisSol& seissolInstance) {
   summary["energy"]["run"] = summary.writeStages();
   summary.writeRanks();
   summary.finish();
-
-  closeSeisSol(seissolInstance);
 }
 
 } // namespace seissol::initializer::initprocedure

@@ -11,6 +11,7 @@
 #include "BoxMesh.t.h"
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Constants.h"
+#include "Core/Geometry/AbsorbingLayer.h"
 #include "Core/Geometry/BoxMesh.h"
 #include "Core/Geometry/CellToVertexArray.h"
 #include "Core/Geometry/Extrusion.h"
@@ -29,12 +30,13 @@
 #include <cstdint>
 #include <mpi.h>
 #include <vector>
+#include <yaml-cpp/yaml.h>
 
 namespace seissol::unit_test {
 
 namespace extrusiontest {
 
-using initializer::parameters::ExtrusionParameters;
+using initializer::parameters::AbsorbingLayerParameters;
 using initializer::parameters::MeshTransform;
 
 inline Eigen::Vector3d vectorOf(const CoordinateT& xyz) { return {xyz[0], xyz[1], xyz[2]}; }
@@ -123,8 +125,9 @@ TEST_CASE("The absorbing boundary gets a layer of cells" * doctest::test_suite("
     };
 
     const double thickness = 1.5;
-    const ExtrusionParameters extrusion{.thickness = thickness, .cells = 2, .growth = 2};
-    const auto reader = boxmeshtest::partitionedBox(spec, faceMap, transform, extrusion);
+    const AbsorbingLayerParameters layers{
+        .general = {.thickness = thickness}, .ofTags = {}, .cells = 2, .growth = 2};
+    const auto reader = boxmeshtest::partitionedBox(spec, faceMap, transform, layers);
     reader->verifyMeshOrientation();
 
     // the box is larger by the layer everywhere but above the free surface, and it is still full
@@ -209,8 +212,9 @@ TEST_CASE("The layer fills the edges of a skewed box" * doctest::test_suite("geo
                                    .group = {}};
   MeshTransform transform;
   transform.scaling << 1, 0.3, 0.2, 0, 1.5, -0.4, 0.1, 0, 2;
-  const ExtrusionParameters extrusion{.thickness = 0.5, .cells = 1, .growth = 1};
-  const auto reader = boxmeshtest::partitionedBox(spec, faceMap, transform, extrusion);
+  const AbsorbingLayerParameters layers{
+      .general = {.thickness = 0.5}, .ofTags = {}, .cells = 1, .growth = 1};
+  const auto reader = boxmeshtest::partitionedBox(spec, faceMap, transform, layers);
   reader->verifyMeshOrientation();
   const auto sums = sumsOf(*reader);
 
@@ -218,7 +222,7 @@ TEST_CASE("The layer fills the edges of a skewed box" * doctest::test_suite("geo
   const Eigen::Matrix3d inverse = transform.scaling.inverse();
   double volume = transform.scaling.determinant();
   for (Eigen::Index d = 0; d < inverse.rows(); ++d) {
-    volume *= 2 + 2 * extrusion.thickness * inverse.row(d).norm();
+    volume *= 2 + 2 * layers.general.thickness * inverse.row(d).norm();
   }
   CHECK(sums.volume == doctest::Approx(volume));
   CHECK(sums.cells == doctest::Approx(6 * 8 + 3 * 2 * 6 * 4));
@@ -236,8 +240,9 @@ TEST_CASE("The layer of a periodic mesh is periodic" * doctest::test_suite("geom
                                    .boundaryTags = {{{6, 6}, {6, 6}, {5, 1}}},
                                    .group = {}};
   // the edges of the faces are (1 + 1 + sqrt(2)) / 3 long on average, so that three steps fit
-  const ExtrusionParameters extrusion{.thickness = 3, .cells = 0, .growth = 1};
-  const auto reader = boxmeshtest::partitionedBox(spec, faceMap, {}, extrusion);
+  const AbsorbingLayerParameters layers{
+      .general = {.thickness = 3}, .ofTags = {}, .cells = 0, .growth = 1};
+  const auto reader = boxmeshtest::partitionedBox(spec, faceMap, {}, layers);
   reader->verifyMeshOrientation();
   const auto sums = sumsOf(*reader);
   const double faces = 2 * 4 * 3;
@@ -251,24 +256,87 @@ TEST_CASE("The layer of a periodic mesh is periodic" * doctest::test_suite("geom
 
 TEST_CASE("The steps of the layer in front of the absorbing boundary" *
           doctest::test_suite("geometry")) {
-  const auto checkSteps = [](const extrusiontest::ExtrusionParameters& parameters,
-                             double width,
-                             const std::vector<double>& expected) {
-    const auto steps = geometry::extrusionSteps(parameters, width);
-    REQUIRE(steps.size() == expected.size());
-    for (std::size_t i = 0; i < steps.size(); ++i) {
-      CHECK(steps[i] == doctest::Approx(expected[i]));
-    }
-    CHECK(steps.back() == 1);
-  };
-  checkSteps({.thickness = 10, .cells = 4, .growth = 1}, 100, {0.25, 0.5, 0.75, 1});
-  checkSteps({.thickness = 10, .cells = 3, .growth = 2}, 100, {1.0 / 7, 3.0 / 7, 1});
+  const auto checkSteps =
+      [](std::size_t cells, double growth, double aspect, const std::vector<double>& expected) {
+        const extrusiontest::AbsorbingLayerParameters layers{
+            .general = {}, .ofTags = {}, .cells = cells, .growth = growth};
+        const auto steps = geometry::extrusionSteps(layers, aspect);
+        REQUIRE(steps.size() == expected.size());
+        for (std::size_t i = 0; i < steps.size(); ++i) {
+          CHECK(steps[i] == doctest::Approx(expected[i]));
+        }
+        CHECK(steps.back() == 1);
+      };
+  checkSteps(4, 1, 0.1, {0.25, 0.5, 0.75, 1});
+  checkSteps(3, 2, 0.1, {1.0 / 7, 3.0 / 7, 1});
   // as many as are about as high as the faces are wide; one at least
-  checkSteps({.thickness = 10, .cells = 0, .growth = 1}, 3, {1.0 / 3, 2.0 / 3, 1});
-  checkSteps({.thickness = 10, .cells = 0, .growth = 1}, 4, {1.0 / 3, 2.0 / 3, 1});
-  checkSteps({.thickness = 10, .cells = 0, .growth = 1}, 50, {1});
+  checkSteps(0, 1, 10.0 / 3, {1.0 / 3, 2.0 / 3, 1});
+  checkSteps(0, 1, 2.5, {1.0 / 3, 2.0 / 3, 1});
+  checkSteps(0, 1, 0.2, {1});
   // the first one, if they grow
-  checkSteps({.thickness = 7, .cells = 0, .growth = 2}, 1, {1.0 / 7, 3.0 / 7, 1});
+  checkSteps(0, 2, 7, {1.0 / 7, 3.0 / 7, 1});
+
+  // two faces with edges of 4 m on average, and layers of 6 m and of 14 m in front of them
+  geometry::LayerFaces faces{.count = 1, .thicknesses = 6, .edges = 12};
+  faces += {.count = 1, .thicknesses = 14, .edges = 12};
+  CHECK(faces.count == 2);
+  CHECK(faces.aspect() == doctest::Approx(2.5));
+}
+
+TEST_CASE("The layer has the thickness that the tag of a face says" *
+          doctest::test_suite("geometry")) {
+  using namespace extrusiontest;
+  const auto node = YAML::Load(R"(
+        regular: 0, 6
+        freeSurface: 1
+        outflow:
+            - 10
+            - tags: 11
+              layer: {thickness: 1.5}
+            - tags: 12
+              layer: none
+    )");
+  const auto faceMap = parseFaceMap(node);
+  const initializer::parameters::AbsorbingLayer general{.thickness = 0.5};
+  const AbsorbingLayerParameters layers{
+      .general = general, .ofTags = parseAbsorbingLayers(node, general), .cells = 2, .growth = 1};
+  // x from -2 to 2 + 1.5, y from 0 to 3 + 0.5, z from 0 to 2
+  const geometry::BoxMeshSpec spec{.cubes = {4, 3, 2},
+                                   .origin = {-2, 0, 0},
+                                   .extent = {4, 3, 2},
+                                   .periodic = {false, false, false},
+                                   .boundaryTags = {{{12, 11}, {1, 10}, {12, 1}}},
+                                   .group = {}};
+  const auto reader = boxmeshtest::partitionedBox(spec, faceMap, {}, layers);
+  reader->verifyMeshOrientation();
+
+  const auto sums = sumsOf(*reader);
+  const double faces = 2 * (3 * 2 + 4 * 2);
+  CHECK(sums.cells == doctest::Approx(6 * 4 * 3 * 2 + 3 * 2 * faces));
+  CHECK(sums.extruded == doctest::Approx(3 * 2 * faces));
+  CHECK(sums.volume == doctest::Approx(5.5 * 3.5 * 2));
+  // a side without a layer goes on along those that have one, with its own tag
+  CHECK(sums.freeSurface == doctest::Approx(5.5 * 2 + 5.5 * 3.5));
+  CHECK(sums.outflow == doctest::Approx(3.5 * 2 + 3.5 * 2 + 5.5 * 2 + 5.5 * 3.5));
+  CHECK(sums.others == doctest::Approx(0));
+
+  for (const auto& element : reader->getElements()) {
+    const auto layer = reader->layerOf(element, layers);
+    REQUIRE(layer.has_value() == element.extruded.hasValue());
+    if (!layer.has_value()) {
+      continue;
+    }
+    // the cells stand on the face at the end of x or of y, whichever they have the thickness of
+    const auto& extruded = reader->getExtrudedCells()[element.extruded.value()];
+    const bool alongX = extruded.tag == 11;
+    CHECK((alongX || extruded.tag == 10));
+    CHECK(layer->thickness == (alongX ? 1.5 : 0.5));
+    for (std::size_t k = 0; k < Cell::NumVertices; ++k) {
+      const auto position = vectorOf(reader->getVertices()[element.vertices[k]].coords);
+      CHECK(position(alongX ? 0 : 1) ==
+            doctest::Approx((alongX ? 2 : 3) + layer->thickness * extruded.depths[k]));
+    }
+  }
 }
 
 } // namespace seissol::unit_test

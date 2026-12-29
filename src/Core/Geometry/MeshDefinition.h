@@ -57,6 +57,8 @@ struct ExtrudedCell {
   std::array<CoordinateT, Cell::NumVertices> origins{};
   /// how deep in the layer the vertices lie: from 0 at the former boundary to 1 at the new one
   std::array<double, Cell::NumVertices> depths{};
+  /// the tag of the face on the former boundary that the cell stands on
+  std::uint32_t tag{};
 };
 
 /// A vertex of the cells on this rank.

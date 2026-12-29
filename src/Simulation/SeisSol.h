@@ -9,10 +9,8 @@
 #ifndef SEISSOL_SRC_SIMULATION_SEISSOL_H_
 #define SEISSOL_SRC_SIMULATION_SEISSOL_H_
 
-#include "Alignment.h"
 #include "Core/IO/AsyncIO.h"
 #include "Core/IO/Manager.h"
-#include "Core/Memory/Typedefs.h"
 #include "Core/Modules/Modules.h"
 #include "Core/Monitoring/Counters.h"
 #include "Core/Monitoring/EnergyMeter.h"
@@ -24,25 +22,20 @@
 #include "Core/Parallel/SystemInfo.h"
 #include "Core/Run/Context.h"
 #include "Core/TimeStepping/Clustering/VertexWeights/MeasuredCellCosts.h"
-#include "Core/TimeStepping/Feature.h"
-#include "Core/TimeStepping/TimeManager.h"
 #include "Features/InitialConditions/Output/AnalysisWriter.h"
 #include "Simulation/EnergyOutput.h"
-#include "Simulation/MemoryManager.h"
 #include "Simulation/Parameters/SeisSolParameters.h"
 #include "Simulation/Simulator.h"
-#include "WavePropagation/Output/DofSync.h"
-#include "WavePropagation/Output/FreeSurfaceIntegrator.h"
 #include "WavePropagation/Output/ReceiverWriter.h"
+#include "WavePropagation/Setup/Engine.h"
 
 #include <cstdint>
-#include <cstdlib>
+#include <list>
 #include <memory>
 #include <optional>
 #include <string>
 #include <utility>
 #include <utils/env.h>
-#include <utils/logger.h>
 #include <vector>
 
 /// The code of SeisSol, and what the code generator makes for it.
@@ -54,8 +47,8 @@ class MeshReader;
 
 /**
  * A run of SeisSol: the services of a RunContext, and the parts it is composed of, such as the
- * parameters, the mesh, the storages, the time manager, the features and the outputs, which find
- * each other through it.
+ * parameters, the mesh, the engine that computes the run (the storages, the time manager and the
+ * features), and the outputs, which find each other through it.
  *
  * main() makes one per run, once MPI is initialized; init() sets it up,
  * initprocedure::seissolMain() initializes and simulates, and finalize() ends it.
@@ -73,14 +66,14 @@ class SeisSol : public RunContext {
 
   /**
    * Logs how the run uses its nodes, calls the hooks after the MPI initialization, and sets up the
-   * asynchronous IO and the global data of the kernels. Collective; false if this rank is an MPI
-   * executor that does not contribute to the computation (see io::AsyncIO::initDispatcher()).
+   * asynchronous IO. Collective; false if this rank is an MPI executor that does not contribute to
+   * the computation (see io::AsyncIO::initDispatcher()).
    */
   bool init();
 
   /**
-   * Finalize SeisSol; and MPI with it, unless another instance runs after this one (see
-   * discretization.vertexweightcycles). Collective.
+   * Finalize SeisSol, with the outputs and the engine; and MPI with it, unless another instance
+   * runs after this one (see discretization.vertexweightcycles). Collective.
    */
   void finalize(bool finalizeMpi = true);
 
@@ -107,23 +100,16 @@ class SeisSol : public RunContext {
   /// initprocedure::seissolMain(), which reads the checkpoint.
   void loadCheckpoint(const std::string& file);
 
-  initializer::MemoryManager& memoryManager() { return *memoryManager_; }
-
-  solver::TimeManager& timeManager() { return timeManager_; }
+  /// What computes the run: its cells and faces, its features, and its time stepping; until
+  /// finalize().
+  solver::Engine& engine() { return *engine_; }
 
   Simulator& simulator() { return simulator_; }
-
-  solver::FreeSurfaceIntegrator& freeSurfaceIntegrator() { return freeSurfaceIntegrator_; }
 
   writer::AnalysisWriter& analysisWriter() { return analysisWriter_; }
 
   /// A new writer of an output of receivers, which the run keeps until its end.
   writer::ReceiverWriter& addReceiverWriter() { return receiverWriters_.emplace_back(*this); }
-
-  /**
-   * What brings the unknowns of the ghost cells up to date, for the outputs that read them
-   */
-  writer::DofSync& dofSync() { return dofSync_; }
 
   /**
    * Get the energy writer module
@@ -156,20 +142,6 @@ class SeisSol : public RunContext {
   writer::MiniSeisSolWriter& miniSeisSolWriter() { return miniSeisSolWriter_; }
 
   const std::optional<std::string>& checkpointLoadFile() { return checkpointLoadFile_; }
-  /// The features of the run (see solver::Feature), in the order their hooks run in.
-  std::vector<std::unique_ptr<solver::Feature>>& features() { return features_; }
-
-  /// The feature of the type `FeatureT` of the run, for what the composition sets up of it itself.
-  template <typename FeatureT>
-  FeatureT& feature() {
-    for (const auto& feature : features_) {
-      if (auto* found = dynamic_cast<FeatureT*>(feature.get()); found != nullptr) {
-        return *found;
-      }
-    }
-    logError() << "The run has no feature of the type it looks for.";
-    std::abort();
-  }
 
   /**
    * Set the mesh reader
@@ -189,11 +161,6 @@ class SeisSol : public RunContext {
   const seissol::initializer::parameters::SeisSolParameters& parameters() const {
     return seissolParameters_;
   }
-
-  /**
-   * Frees the memory manager, and with it the storages and the global data; at the end of the run.
-   */
-  void deleteMemoryManager() { memoryManager_.reset(nullptr); }
 
   /**
    * Sets the time stamp that the backups of the files of earlier runs get in their names, to that
@@ -238,26 +205,17 @@ class SeisSol : public RunContext {
   //! Mesh Reader
   std::unique_ptr<seissol::geometry::MeshReader> meshReader_;
 
-  //! Memory Manager
-  std::unique_ptr<initializer::MemoryManager> memoryManager_{nullptr};
-
-  //! Time Manager
-  solver::TimeManager timeManager_;
+  //! What computes the run; after the mesh, which it refers to
+  std::unique_ptr<solver::Engine> engine_;
 
   //! Simulator
   Simulator simulator_;
-
-  //! Free surface integrator module
-  solver::FreeSurfaceIntegrator freeSurfaceIntegrator_;
 
   //! Analysis writer module
   writer::AnalysisWriter analysisWriter_;
 
   //! Receiver (off-fault) writer module
   std::list<writer::ReceiverWriter> receiverWriters_;
-
-  //! Dof sync (for output) module
-  writer::DofSync dofSync_;
 
   //! Energy writer module
   writer::EnergyOutput energyOutput_;
@@ -276,9 +234,6 @@ class SeisSol : public RunContext {
 
   //! Mini SeisSol measurement, written with the rest of the output
   writer::MiniSeisSolWriter miniSeisSolWriter_;
-
-  //! the features of the run, made with its layout
-  std::vector<std::unique_ptr<solver::Feature>> features_;
 
   //! time stamp which can be used for backuping files of previous runs
   std::string backupTimeStamp_;
@@ -299,11 +254,8 @@ class SeisSol : public RunContext {
           const utils::Env& env,
           const SystemInfo& systemInfo)
       : RunContext(env), seissolParameters_(std::move(parameters)),
-        memoryManager_(std::make_unique<initializer::MemoryManager>(*this)),
-        timeManager_(
-            *this,
-            [this](initializer::AllocationPlace place) { memoryManager_->synchronizeTo(place); }),
-        analysisWriter_(*this), energyOutput_(*this), systemInfo_(systemInfo) {
+        engine_(std::make_unique<solver::Engine>(*this)), analysisWriter_(*this),
+        energyOutput_(*this), systemInfo_(systemInfo) {
     flopCounter_.registerCounters(counters_);
   }
 

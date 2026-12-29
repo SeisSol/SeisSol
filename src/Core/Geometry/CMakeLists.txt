@@ -6,6 +6,7 @@
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
 add_library(seissol-geometry OBJECT
+    AbsorbingLayer.cpp
     BoxMesh.cpp
     CellToVertexArray.cpp
     CellTransform.cpp
@@ -13,11 +14,14 @@ add_library(seissol-geometry OBJECT
     FaceMap.cpp
     FaceTransform.cpp
     GmshNodes.cpp
+    LayerDecay.cpp
     MeshReader.cpp
     MeshTools.cpp
     PUMLReader.cpp
     PartitioningLib.cpp
     PointMapper.cpp
+    QueryGenerator.cpp
+    TriangleTree.cpp
 )
 
 target_link_libraries(seissol-geometry PUBLIC seissol-common-properties)

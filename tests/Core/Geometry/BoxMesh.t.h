@@ -37,8 +37,8 @@ inline std::unique_ptr<geometry::PUMLReader>
     partitionedBox(const geometry::BoxMeshSpec& spec,
                    const FaceMap& faceMap,
                    const initializer::parameters::MeshTransform& transform = {},
-                   const initializer::parameters::ExtrusionParameters& extrusion = {}) {
-  auto reader = geometry::readBoxMesh(spec, faceMap, transform, extrusion);
+                   const initializer::parameters::AbsorbingLayerParameters& layers = {}) {
+  auto reader = geometry::readBoxMesh(spec, faceMap, transform, layers);
   const auto cells = reader->geometryMesh().numOriginalCells();
   const std::vector<std::uint64_t> weights(cells, 1);
   const std::vector<std::size_t> clusterIds(cells, 0);

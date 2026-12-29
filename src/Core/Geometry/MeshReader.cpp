@@ -10,6 +10,7 @@
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Iterator.h"
+#include "Core/Geometry/AbsorbingLayer.h"
 #include "Core/Geometry/FaultOrientation.h"
 #include "Core/Parallel/MPI.h"
 #include "MeshDefinition.h"
@@ -24,6 +25,7 @@
 #include <cstdint>
 #include <map>
 #include <mpi.h>
+#include <optional>
 #include <unordered_map>
 #include <utility>
 #include <utils/logger.h>
@@ -61,6 +63,15 @@ std::array<CoordinateT, Cell::NumVertices> MeshReader::modelVertices(const Eleme
     result[i] = vertices_[element.vertices[i]].coords;
   }
   return result;
+}
+
+std::optional<initializer::parameters::AbsorbingLayer>
+    MeshReader::layerOf(const Element& element,
+                        const initializer::parameters::AbsorbingLayerParameters& layers) const {
+  if (!element.extruded.hasValue()) {
+    return {};
+  }
+  return layers.at(extrudedCells_[element.extruded.value()].tag);
 }
 
 const std::vector<Fault>& MeshReader::getFault() const { return fault_; }

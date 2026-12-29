@@ -9,12 +9,15 @@
 #define SEISSOL_SRC_FEATURES_SPONGE_SETUP_READPARAMETERS_H_
 
 #include "Core/Data/ParameterReader.h"
+#include "Core/Geometry/AbsorbingLayer.h"
 #include "Features/Sponge/SpongeParameters.h"
 
 namespace seissol::initializer::parameters {
 
-/// The sponge of a run (in the section `equations`).
-SpongeParameters readSpongeParameters(ParameterReader* baseReader);
+/// The sponge of a run (in the section `equations`), whose mesh has the layers `layers` in front of
+/// its absorbing boundary.
+SpongeParameters readSpongeParameters(ParameterReader* baseReader,
+                                      const AbsorbingLayerParameters& layers);
 
 } // namespace seissol::initializer::parameters
 

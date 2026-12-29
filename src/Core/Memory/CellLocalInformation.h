@@ -85,10 +85,6 @@ struct SecondaryCellLocalInformation {
 
   // duplicate id of own cell
   uint8_t duplicate{};
-
-  // whether SeisSol has put the cell in front of the absorbing boundary of the mesh (not known for
-  // ghost cells)
-  bool extruded{false};
 };
 
 } // namespace seissol

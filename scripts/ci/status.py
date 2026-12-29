@@ -161,6 +161,11 @@ def artifact_matches(job_name, artifact_name):
     }
     if job_name in single:
         return artifact_name == single[job_name]
+    # the build with options of its own: its compiler is one of seissol-build-test as well
+    if job_name.startswith("seissol-options-test<"):
+        return artifact_name.startswith(
+            DIAGNOSTIC_ARTIFACTS
+        ) and artifact_name.endswith("-options")
     # e.g. seissol-build-test<gcc-13, hsw, Release>, sanitizer<thread>, aarch64<neon>: an artifact
     # whose name has all parts of the matrix
     matrix = re.fullmatch(r"[\w-]+<(.+)>", job_name)

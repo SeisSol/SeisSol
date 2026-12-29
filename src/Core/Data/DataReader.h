@@ -49,6 +49,10 @@ class DataReader {
 /// Opens the model in the file `path`, which reads the columns `inputs` (e.g. x, y and z). The
 /// composition decides which readers there are; a part that reads a model is handed one of these,
 /// and does not know the formats.
+///
+/// Where one rank opens a model, all of them have to, also a rank that has no point to ask it for:
+/// ASAGI opens a file on all ranks together where it shares the data among them
+/// (SEISSOL_ASAGI_MPI_MODE=WINDOWS or COMM_THREAD).
 using ModelLoader = std::function<std::unique_ptr<DataReader>(
     const std::string& path, const std::vector<std::string>& inputs)>;
 

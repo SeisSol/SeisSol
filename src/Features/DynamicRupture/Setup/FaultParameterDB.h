@@ -15,7 +15,8 @@
 #include "Core/Geometry/QueryGenerator.h"
 
 #include <cstddef>
-#include <optional>
+#include <functional>
+#include <map>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -39,36 +40,58 @@ class FaultGPGenerator : public QueryGenerator {
   const std::vector<std::size_t>& faceIDs_;
 };
 
+/// A fault face, and where the arrays that its parameters go to hold it.
+struct FaultFacePosition {
+  //! its index in the faults of the mesh
+  std::size_t meshFace{};
+  std::size_t position{};
+};
+
 /**
- * The parameters of the fault faces of the simulation `simulation` of `numSimulations` fused ones,
- * written into arrays of `T`.
+ * The parameters that the fault files give at the points of the fault faces. The layers of the
+ * faces first say what they need (see request()). Then evaluate() opens each file once, and
+ * evaluates it once for the points of all layers together, however many clusters and
+ * configurations the faces have.
  */
-template <typename T>
 class FaultParameterDB {
   public:
-  FaultParameterDB(std::size_t simulation, std::size_t numSimulations)
-      : simid_(simulation), numSimulations_(numSimulations) {}
-  void addParameter(const std::string& parameter, T* memory, unsigned stride = 1) {
-    parameters_[parameter] = std::make_pair(memory, stride);
-  }
+  /// For the faults of `meshReader`, which has to outlive this, with the files that `models` opens.
+  FaultParameterDB(const seissol::geometry::MeshReader& meshReader, data::ModelLoader models)
+      : meshReader_(meshReader), models_(std::move(models)) {}
+
   /**
-   * Writes the queried faces to the positions `faces` of the arrays, with `pointsPerFace` points
-   * per face and fused simulation; by default, the queried faces are all faces of the arrays, in
-   * order.
+   * Asks for parameters at the quadrature points of fault faces, in the quadrature rule of the
+   * configuration `Cfg`.
+   * @param fileName the fault file. The processes have to ask for the same files, also for one that
+   * none of their own faces needs: opening it can take all of them.
+   * @param faces the faces, which may be none
+   * @param simulations the simulations that take the values, of those that `Cfg` fuses
+   * @param parameters the parameters by their names in the file, each with the reals of `Cfg` that
+   * evaluate() writes to: one per face, padded point and fused simulation, the simulations next to
+   * each other
    */
-  void setFaces(std::vector<std::size_t> faces, std::size_t pointsPerFace) {
-    faces_ = std::move(faces);
-    pointsPerFace_ = pointsPerFace;
-  }
-  /// Evaluates the fault model `model` at the points of `queryGen`.
-  void evaluate(data::DataReader& model, const QueryGenerator& queryGen);
+  template <typename Cfg>
+  void request(const std::string& fileName,
+               const std::vector<FaultFacePosition>& faces,
+               const std::vector<std::size_t>& simulations,
+               const std::unordered_map<std::string, void*>& parameters);
+
+  /// Writes the values of all requests, which are done with then.
+  void evaluate();
 
   private:
-  std::size_t simid_;
-  std::size_t numSimulations_;
-  std::unordered_map<std::string, std::pair<T*, unsigned>> parameters_;
-  std::optional<std::vector<std::size_t>> faces_;
-  std::size_t pointsPerFace_{1};
+  /// What one call of request() asks for: some parameters at the points of some faces.
+  struct Request {
+    data::DataTable points;
+    /// writes the values of a parameter at the points to where they go
+    std::function<void(const std::string& parameter, const double* values)> store;
+  };
+
+  const seissol::geometry::MeshReader& meshReader_;
+  data::ModelLoader models_;
+  /// The requests by their files, and by the parameters they ask for: a file may give some of its
+  /// parameters for a part of the faults only, e.g. the pore pressure in a porous medium.
+  std::map<std::string, std::map<std::set<std::string>, std::vector<Request>>> requests_;
 };
 
 /// The names of the parameters that the fault parameter file provides.

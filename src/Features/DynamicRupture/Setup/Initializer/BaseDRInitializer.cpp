@@ -29,6 +29,9 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -65,6 +68,19 @@ struct StressTensor {
   VectorOfArraysT yz;
   VectorOfArraysT xz;
   VectorOfArraysT p;
+};
+
+/// What the fault files give of one stress source for the faces of a layer.
+template <typename Cfg>
+struct StressSourceValues {
+  explicit StressSourceValues(std::size_t size) : stress(size) {}
+
+  /// in the directions of the file, i.e. the traction in those of the fault or the stress in
+  /// cartesian coordinates
+  StressTensor<Cfg> stress;
+  /// per point, if the files give them per point; empty otherwise
+  StressTensor<Cfg>::VectorOfArraysT onset;
+  StressTensor<Cfg>::VectorOfArraysT riseTime;
 };
 
 /**
@@ -208,20 +224,57 @@ const FaultMesh& BaseDRInitializer::faultMesh() const {
   return *faultMesh_;
 }
 
-void BaseDRInitializer::readFault(DynamicRupture::Storage& drStorage) {
+void BaseDRInitializer::readLayers(
+    DynamicRupture::Storage& drStorage,
+    const std::function<StoreLayer(seissol::initializer::FaultParameterDB& faultParameterDB,
+                                   DynamicRupture::Layer& layer)>& request) {
   logQuadratureRules(drStorage);
-  bool sourcesDescribed = false;
+  seissol::initializer::FaultParameterDB faultParameterDB(faultMesh().mesh, models_);
+  std::vector<StoreLayer> storeLayers;
   for (auto& layer : drStorage.leaves(Ghost)) {
-    dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
+    storeLayers.push_back(request(faultParameterDB, layer));
+  }
+  faultParameterDB.evaluate();
+  for (const auto& storeLayer : storeLayers) {
+    storeLayer();
+  }
+}
+
+void BaseDRInitializer::readFault(DynamicRupture::Storage& drStorage) {
+  // the stress sources of a face: the nucleations, and the initial state as the last one, the one
+  // without a rise time
+  const auto sourceCount = stressSourceCount(*drParameters_);
+  const auto initialSource = drParameters_->nucleationCount;
+
+  // what holds for a stress source in all layers
+  std::vector<bool> parameterizedByTraction(sourceCount);
+  // a nucleation may carry its onset and its rise time per point; where it does not, the parameter
+  // file's is the one of all of its points
+  std::vector<bool> onsetFromFault(sourceCount);
+  std::vector<bool> riseTimeFromFault(sourceCount);
+  for (std::uint32_t i = 0; i < drParameters_->nucleationCount; ++i) {
+    onsetFromFault[i] = this->faultProvides(onsetIdentifier(i + 1));
+    riseTimeFromFault[i] = this->faultProvides(riseTimeIdentifier(i + 1));
+  }
+  std::vector<bool> riseTimeNegative(sourceCount);
+
+  const auto requestLayer = [&](seissol::initializer::FaultParameterDB& faultParameterDB,
+                                DynamicRupture::Layer& layer) -> StoreLayer {
+    return dispatchConfig(layer.getIdentifier().config, [&](auto cfg) -> StoreLayer {
       using Cfg = decltype(cfg);
       using real = Real<Cfg>;
       // parameters to be read from fault parameters yaml file
       std::unordered_map<std::string, void*> parameterToStorageMap;
 
+      // A face holds the values of all of its stress sources together, but the fault files give
+      // them source by source, and the stresses in the directions of the file; hence, what they
+      // give goes through arrays of its own first.
+      const auto values = std::make_shared<std::vector<StressSourceValues<Cfg>>>(
+          sourceCount, StressSourceValues<Cfg>(layer.size()));
+
       // read initial stress and nucleation stress
       const auto addStressesToStorageMap = [&parameterToStorageMap, &layer, this](
-                                               StressTensor<Cfg>& initialStress,
-                                               int readNucleation) {
+                                               StressTensor<Cfg>& stress, int readNucleation) {
         // return pointer to first element, which a layer without faces does not have
         const auto getRawData = [](StressTensor<Cfg>::VectorOfArraysT& vectorOfArrays) {
           return vectorOfArrays.empty() ? nullptr : vectorOfArrays.front().data();
@@ -234,168 +287,112 @@ void BaseDRInitializer::readFault(DynamicRupture::Storage& drStorage) {
             model::MaterialOf<Cfg>::Type == model::MaterialType::Poroelastic && layer.size() > 0;
         auto [identifiers, parametrization] = this->stressIdentifiers(readNucleation, withPressure);
         const bool isFaultParameterizedByTraction = parametrization == Parametrization::Traction;
+        // (the arrays start with zeros, which stay where the files give nothing)
         if (isFaultParameterizedByTraction) {
           // only read traction in normal, strike and dip direction
-          parameterToStorageMap.insert({identifiers[0], getRawData(initialStress.xx)});
-          parameterToStorageMap.insert({identifiers[1], getRawData(initialStress.xy)});
-          parameterToStorageMap.insert({identifiers[2], getRawData(initialStress.xz)});
-          // set the rest to zero
-          for (std::size_t ltsFace = 0; ltsFace < layer.size(); ++ltsFace) {
-            for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>;
-                 ++pointIndex) {
-              initialStress.yy[ltsFace][pointIndex] = 0.0;
-              initialStress.zz[ltsFace][pointIndex] = 0.0;
-              initialStress.yz[ltsFace][pointIndex] = 0.0;
-            }
-          }
+          parameterToStorageMap.insert({identifiers[0], getRawData(stress.xx)});
+          parameterToStorageMap.insert({identifiers[1], getRawData(stress.xy)});
+          parameterToStorageMap.insert({identifiers[2], getRawData(stress.xz)});
         } else { // read all stress components from the parameter file
-          parameterToStorageMap.insert({identifiers[0], getRawData(initialStress.xx)});
-          parameterToStorageMap.insert({identifiers[1], getRawData(initialStress.yy)});
-          parameterToStorageMap.insert({identifiers[2], getRawData(initialStress.zz)});
-          parameterToStorageMap.insert({identifiers[3], getRawData(initialStress.xy)});
-          parameterToStorageMap.insert({identifiers[4], getRawData(initialStress.yz)});
-          parameterToStorageMap.insert({identifiers[5], getRawData(initialStress.xz)});
+          parameterToStorageMap.insert({identifiers[0], getRawData(stress.xx)});
+          parameterToStorageMap.insert({identifiers[1], getRawData(stress.yy)});
+          parameterToStorageMap.insert({identifiers[2], getRawData(stress.zz)});
+          parameterToStorageMap.insert({identifiers[3], getRawData(stress.xy)});
+          parameterToStorageMap.insert({identifiers[4], getRawData(stress.yz)});
+          parameterToStorageMap.insert({identifiers[5], getRawData(stress.xz)});
         }
         if (withPressure) {
           // the last one of either parametrization
-          parameterToStorageMap.insert({identifiers.back(), getRawData(initialStress.p)});
-        } else {
-          for (std::size_t ltsFace = 0; ltsFace < layer.size(); ++ltsFace) {
-            for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>;
-                 ++pointIndex) {
-              initialStress.p[ltsFace][pointIndex] = 0.0;
-            }
-          }
+          parameterToStorageMap.insert({identifiers.back(), getRawData(stress.p)});
         }
 
         return isFaultParameterizedByTraction;
       };
 
-      StressTensor<Cfg> initialStress(layer.size());
-      const bool initialStressParameterizedByTraction = addStressesToStorageMap(initialStress, 0);
-
-      std::vector<bool> nucleationStressParameterizedByTraction(drParameters_->nucleationCount);
-      std::vector<StressTensor<Cfg>> nucleationStresses;
-      nucleationStresses.reserve(drParameters_->nucleationCount);
+      parameterizedByTraction[initialSource] =
+          addStressesToStorageMap(values->at(initialSource).stress, 0);
       for (std::uint32_t i = 0; i < drParameters_->nucleationCount; ++i) {
-        nucleationStresses.emplace_back(layer.size());
-        nucleationStressParameterizedByTraction[i] =
-            addStressesToStorageMap(nucleationStresses[i], i + 1);
-      }
-
-      // a nucleation may carry its onset and its rise time per point; where it does not, the
-      // parameter file's is the one of all of its points. A face holds them for all of its stress
-      // sources together, but the fault file is read face by face; hence, what it gives goes
-      // through arrays of its own first, as the stresses do.
-      const auto sourceCount = stressSourceCount(*drParameters_);
-      const auto initialSource = drParameters_->nucleationCount;
-      auto* stressSourceOnset = layer.var<DynamicRupture::StressSourceOnset>(Cfg());
-      auto* stressSourceRiseTime = layer.var<DynamicRupture::StressSourceRiseTime>(Cfg());
-      using PointArrays = StressTensor<Cfg>::VectorOfArraysT;
-      std::vector<PointArrays> onsetsFromFault(drParameters_->nucleationCount);
-      std::vector<PointArrays> riseTimesFromFault(drParameters_->nucleationCount);
-      std::vector<bool> onsetFromFault(drParameters_->nucleationCount);
-      std::vector<bool> riseTimeFromFault(drParameters_->nucleationCount);
-      for (std::uint32_t i = 0; i < drParameters_->nucleationCount; ++i) {
-        const auto onset = onsetIdentifier(i + 1);
-        onsetFromFault[i] = this->faultProvides(onset);
+        auto& ofNucleation = values->at(i);
+        parameterizedByTraction[i] = addStressesToStorageMap(ofNucleation.stress, i + 1);
         if (onsetFromFault[i]) {
-          onsetsFromFault[i].resize(layer.size());
-          parameterToStorageMap.insert({onset, reinterpret_cast<real*>(onsetsFromFault[i].data())});
-        }
-        const auto riseTime = riseTimeIdentifier(i + 1);
-        riseTimeFromFault[i] = this->faultProvides(riseTime);
-        if (riseTimeFromFault[i]) {
-          riseTimesFromFault[i].resize(layer.size());
+          ofNucleation.onset.resize(layer.size());
           parameterToStorageMap.insert(
-              {riseTime, reinterpret_cast<real*>(riseTimesFromFault[i].data())});
+              {onsetIdentifier(i + 1), reinterpret_cast<real*>(ofNucleation.onset.data())});
+        }
+        if (riseTimeFromFault[i]) {
+          ofNucleation.riseTime.resize(layer.size());
+          parameterToStorageMap.insert(
+              {riseTimeIdentifier(i + 1), reinterpret_cast<real*>(ofNucleation.riseTime.data())});
         }
       }
 
       // get additional parameters (for derived friction laws)
       addAdditionalParameters(parameterToStorageMap, layer);
 
-      queryParameters<Cfg>(layer, parameterToStorageMap);
+      requestParameters<Cfg>(faultParameterDB, layer, parameterToStorageMap);
 
-      // rotate initial stress to fault coordinate system
-      if (initialStressParameterizedByTraction) {
-        rotateTractionToCartesianStress(layer, initialStress, faultMesh().mesh);
-      }
-
-      // the initial state is the last stress source of the face, the one without a rise time
-      auto* stressInFaultCS = layer.var<DynamicRupture::StressSourceInFaultCS>(Cfg());
-      rotateStressToFaultCS(
-          layer, stressInFaultCS, initialSource, sourceCount, initialStress, faultMesh().mesh);
-      // rotate nucleation stress to fault coordinate system
-      for (std::uint32_t i = 0; i < drParameters_->nucleationCount; ++i) {
-        if (nucleationStressParameterizedByTraction[i]) {
-          rotateTractionToCartesianStress(layer, nucleationStresses[i], faultMesh().mesh);
+      return [&, values, this] {
+        // rotate the stresses to the fault coordinate system
+        auto* stressInFaultCS = layer.var<DynamicRupture::StressSourceInFaultCS>(Cfg());
+        for (std::uint32_t source = 0; source < sourceCount; ++source) {
+          auto& stress = values->at(source).stress;
+          if (parameterizedByTraction[source]) {
+            rotateTractionToCartesianStress(layer, stress, faultMesh().mesh);
+          }
+          rotateStressToFaultCS(
+              layer, stressInFaultCS, source, sourceCount, stress, faultMesh().mesh);
         }
-        rotateStressToFaultCS(
-            layer, stressInFaultCS, i, sourceCount, nucleationStresses[i], faultMesh().mesh);
-      }
 
-      std::vector<bool> riseTimeNegative(drParameters_->nucleationCount);
-      for (std::size_t ltsFace = 0; ltsFace < layer.size(); ++ltsFace) {
-        for (std::uint32_t i = 0; i < drParameters_->nucleationCount; ++i) {
-          for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>;
-               ++pointIndex) {
-            stressSourceOnset[ltsFace * sourceCount + i][pointIndex] =
-                onsetFromFault[i] ? onsetsFromFault[i][ltsFace][pointIndex]
-                                  : static_cast<real>(drParameters_->s0[i]);
-            stressSourceRiseTime[ltsFace * sourceCount + i][pointIndex] =
-                riseTimeFromFault[i] ? riseTimesFromFault[i][ltsFace][pointIndex]
-                                     : static_cast<real>(drParameters_->t0[i]);
-            riseTimeNegative[i] = riseTimeNegative[i] ||
-                                  stressSourceRiseTime[ltsFace * sourceCount + i][pointIndex] < 0;
+        auto* pressure = layer.var<DynamicRupture::StressSourcePressure>(Cfg());
+        auto* stressSourceOnset = layer.var<DynamicRupture::StressSourceOnset>(Cfg());
+        auto* stressSourceRiseTime = layer.var<DynamicRupture::StressSourceRiseTime>(Cfg());
+        for (std::size_t ltsFace = 0; ltsFace < layer.size(); ++ltsFace) {
+          for (std::uint32_t source = 0; source < sourceCount; ++source) {
+            const auto& ofSource = values->at(source);
+            // the initial state is in effect from the start, without a rise time
+            const bool isNucleation = source != initialSource;
+            const auto commonOnset =
+                static_cast<real>(isNucleation ? drParameters_->s0[source] : 0.0);
+            const auto commonRiseTime =
+                static_cast<real>(isNucleation ? drParameters_->t0[source] : 0.0);
+            const auto index = ltsFace * sourceCount + source;
+            for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>;
+                 ++pointIndex) {
+              stressSourceOnset[index][pointIndex] =
+                  onsetFromFault[source] ? ofSource.onset[ltsFace][pointIndex] : commonOnset;
+              stressSourceRiseTime[index][pointIndex] = riseTimeFromFault[source]
+                                                            ? ofSource.riseTime[ltsFace][pointIndex]
+                                                            : commonRiseTime;
+              if (stressSourceRiseTime[index][pointIndex] < 0) {
+                riseTimeNegative[source] = true;
+              }
+              pressure[index][pointIndex] = ofSource.stress.p[ltsFace][pointIndex];
+            }
           }
         }
-        // the initial state is in effect from the start, without a rise time
-        for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>; ++pointIndex) {
-          stressSourceOnset[ltsFace * sourceCount + initialSource][pointIndex] = 0;
-          stressSourceRiseTime[ltsFace * sourceCount + initialSource][pointIndex] = 0;
-        }
-      }
-
-      for (std::uint32_t i = 0; i < drParameters_->nucleationCount; ++i) {
-        if (sourcesDescribed) {
-          break;
-        }
-        logInfo() << "Nucleation" << (i + 1) << "is parameterized by"
-                  << (nucleationStressParameterizedByTraction[i] ? "traction," : "stress,")
-                  << "takes its onset"
-                  << (onsetFromFault[i] ? "from " + onsetIdentifier(i + 1)
-                                        : "to be " + std::to_string(drParameters_->s0[i]) + " s")
-                  << "and its rise time"
-                  << (riseTimeFromFault[i] ? "from " + riseTimeIdentifier(i + 1)
-                                           : "to be " + std::to_string(drParameters_->t0[i]) + " s")
-                  << ".";
-        if (riseTimeNegative[i]) {
-          logWarning() << "Nucleation" << (i + 1)
-                       << "has a negative rise time; where it does, it is applied in full at its"
-                       << "onset.";
-        }
-      }
-      if (!sourcesDescribed) {
-        logInfo() << "The initial state is parameterized by"
-                  << (initialStressParameterizedByTraction ? "traction" : "stress")
-                  << "and is in effect from the start.";
-        sourcesDescribed = true;
-      }
-
-      auto* pressure = layer.var<DynamicRupture::StressSourcePressure>(Cfg());
-      for (std::size_t ltsFace = 0; ltsFace < layer.size(); ++ltsFace) {
-        for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>; ++pointIndex) {
-          pressure[ltsFace * sourceCount + initialSource][pointIndex] =
-              initialStress.p[ltsFace][pointIndex];
-          for (std::uint32_t i = 0; i < drParameters_->nucleationCount; ++i) {
-            pressure[ltsFace * sourceCount + i][pointIndex] =
-                nucleationStresses[i].p[ltsFace][pointIndex];
-          }
-        }
-      }
+      };
     });
+  };
+  readLayers(drStorage, requestLayer);
+
+  for (std::uint32_t i = 0; i < drParameters_->nucleationCount; ++i) {
+    logInfo() << "Nucleation" << (i + 1) << "is parameterized by"
+              << (parameterizedByTraction[i] ? "traction," : "stress,") << "takes its onset"
+              << (onsetFromFault[i] ? "from " + onsetIdentifier(i + 1)
+                                    : "to be " + std::to_string(drParameters_->s0[i]) + " s")
+              << "and its rise time"
+              << (riseTimeFromFault[i] ? "from " + riseTimeIdentifier(i + 1)
+                                       : "to be " + std::to_string(drParameters_->t0[i]) + " s")
+              << ".";
+    if (riseTimeNegative[i]) {
+      logWarning() << "Nucleation" << (i + 1)
+                   << "has a negative rise time; where it does, it is applied in full at its"
+                   << "onset.";
+    }
   }
+  logInfo() << "The initial state is parameterized by"
+            << (parameterizedByTraction[initialSource] ? "traction" : "stress")
+            << "and is in effect from the start.";
 }
 
 void BaseDRInitializer::logQuadratureRules(DynamicRupture::Storage& drStorage) {
@@ -413,57 +410,38 @@ void BaseDRInitializer::logQuadratureRules(DynamicRupture::Storage& drStorage) {
 }
 
 template <typename Cfg>
-void BaseDRInitializer::queryParameters(
+void BaseDRInitializer::requestParameters(
+    seissol::initializer::FaultParameterDB& faultParameterDB,
     DynamicRupture::Layer& layer,
     const std::unordered_map<std::string, void*>& parameterToStorageMap) {
-  using real = Real<Cfg>;
   const auto* drFaceInformation = layer.var<DynamicRupture::FaceInformation>();
   const auto copyCount = faultMesh().backmap.copyCount();
 
   for (std::size_t copy = 0; copy < copyCount; ++copy) {
-    // the faces of the copy, by their mesh ids and by their positions in the layer
-    std::vector<std::size_t> faceIDs;
-    std::vector<std::size_t> faces;
+    std::vector<seissol::initializer::FaultFacePosition> faces;
     for (std::size_t ltsFace = 0; ltsFace < layer.size(); ++ltsFace) {
       if (drFaceInformation[ltsFace].copy == copy) {
-        faceIDs.push_back(drFaceInformation[ltsFace].meshFace);
-        faces.push_back(ltsFace);
+        faces.push_back({.meshFace = drFaceInformation[ltsFace].meshFace, .position = ltsFace});
       }
     }
 
+    // the simulations of the copy, by the files that give their parameters
+    std::map<std::string, std::vector<std::size_t>> simulationsOfFile;
     for (std::size_t i = 0; i < Cfg::NumSimulations; ++i) {
-      seissol::initializer::FaultParameterDB<real> faultParameterDB(i, Cfg::NumSimulations);
-      // read parameters from yaml file
-      for (const auto& parameterStoragePair : parameterToStorageMap) {
-        faultParameterDB.addParameter(parameterStoragePair.first,
-                                      static_cast<real*>(parameterStoragePair.second));
-      }
-      if (copyCount > 1) {
-        // the faces of the other copies lie in between
-        faultParameterDB.setFaces(faces, misc::NumPaddedPointsSingleSim<Cfg>);
-      }
-      queryModel<Cfg>(faultParameterDB, faceIDs, copy * Cfg::NumSimulations + i);
+      simulationsOfFile[faultFileOf(copy * Cfg::NumSimulations + i)].push_back(i);
+    }
+    for (const auto& [fileName, simulations] : simulationsOfFile) {
+      faultParameterDB.request<Cfg>(fileName, faces, simulations, parameterToStorageMap);
     }
   }
 }
 
-template <typename Cfg>
-void BaseDRInitializer::queryModel(
-    seissol::initializer::FaultParameterDB<Real<Cfg>>& faultParameterDB,
-    const std::vector<std::size_t>& faceIDs,
-    std::size_t simid) {
+const std::string& BaseDRInitializer::faultFileOf(std::size_t simid) const {
+  const auto& fileNames = drParameters_->faultFileNames;
   // the fused simulations which only fill up the last copy of the faces repeat the first
   // simulations
-  simid %= drParameters_->faultFileNames.size();
-  // create a query and evaluate the model
-  if (!drParameters_->faultFileNames[simid].has_value()) {
-    simid = 0;
-  }
-  {
-    const seissol::initializer::FaultGPGenerator<Cfg> queryGen(faultMesh().mesh, faceIDs);
-    const auto model = models_(drParameters_->faultFileNames[simid].value(), {"x", "y", "z"});
-    faultParameterDB.evaluate(*model, queryGen);
-  }
+  const auto& fileName = fileNames[simid % fileNames.size()];
+  return fileName.has_value() ? fileName.value() : fileNames[0].value();
 }
 
 void BaseDRInitializer::addAdditionalParameters(
@@ -614,13 +592,10 @@ std::string
 // the argument is a type, which the check takes for an expression in template arguments
 // NOLINTBEGIN(bugprone-macro-parentheses)
 #define SEISSOL_INSTANTIATE(Cfg)                                                                   \
-  template void BaseDRInitializer::queryParameters<Cfg>(                                           \
+  template void BaseDRInitializer::requestParameters<Cfg>(                                         \
+      seissol::initializer::FaultParameterDB & faultParameterDB,                                   \
       DynamicRupture::Layer & layer,                                                               \
-      const std::unordered_map<std::string, void*>& parameterToStorageMap);                        \
-  template void BaseDRInitializer::queryModel<Cfg>(                                                \
-      seissol::initializer::FaultParameterDB<Real<Cfg>> & faultParameterDB,                        \
-      const std::vector<std::size_t>& faceIDs,                                                     \
-      std::size_t simid);
+      const std::unordered_map<std::string, void*>& parameterToStorageMap);
 // NOLINTEND(bugprone-macro-parentheses)
 SEISSOL_FOR_EACH_CONFIG(SEISSOL_INSTANTIATE)
 #undef SEISSOL_INSTANTIATE

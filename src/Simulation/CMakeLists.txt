@@ -22,10 +22,8 @@ add_library(seissol-simulation OBJECT
     InitProcedure/InitMesh.cpp
     InitProcedure/InitModel.cpp
     InitProcedure/InitSideConditions.cpp
-    InitProcedure/Internal/Boundary.cpp
     InitProcedure/Internal/ConfigBoundaryCheck.cpp
     InitProcedure/Internal/FaceTypeCheck.cpp
-    MemoryManager.cpp
     Parameters/CubeGeneratorParameters.cpp
     Parameters/LtsParameters.cpp
     Parameters/MeshParameters.cpp
