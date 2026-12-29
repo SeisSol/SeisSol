@@ -175,7 +175,9 @@ void checkMeshCorrectness(const PumlMesh& mesh,
   const auto cellIdsAsInFile = mesh.data(arrays.cellIdsAsInFile);
 
   std::uint64_t brokenFaces = 0;
+  // (an exception in this loop ends the program, with or without threads)
 #pragma omp parallel for schedule(static) reduction(+ : brokenFaces)
+  // NOLINTNEXTLINE(openmp-exception-escape)
   for (std::size_t cell = 0; cell < cells.size(); ++cell) {
     std::array<PUML::LocalId, Cell::NumFaces> faceids{};
     PUML::Downward::faces(mesh, cells[cell], faceids.data());
