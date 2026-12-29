@@ -92,9 +92,14 @@ SeisSol stops with an error if ``thermalPress = 1`` is set with a friction law o
 rate-and-state ones (FL=3, 4, 7 and 103). It used to ignore the parameter, although the log said
 ``Thermal pressurization: on``; ``thermalPress = 0`` gives the results of before.
 
-It also stops if the hydraulic and the thermal diffusivity are equal, or too close to each other (12 %
-in single precision, about ten digits in double precision), at a point of the fault. The pore pressure
-there used to be inaccurate, or not a number.
+The pore pressure is accurate for any hydraulic and thermal diffusivity now. It used to lose digits
+where the two are close to each other, above all in single precision and in long runs, and was not a
+number where they are equal. Elsewhere, the results change by rounding.
+
+For that, a checkpoint of a run with thermal pressurization holds the spectrum of the pore pressure as
+``pressureSpectrum``, where it used to hold a combination of it with the one of the temperature as
+``sigma``. A checkpoint written before does not have it: SeisSol warns, and the pore pressure would set
+out without its history, so please start such a run anew.
 
 The files of a mesh output in VTKHDF
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

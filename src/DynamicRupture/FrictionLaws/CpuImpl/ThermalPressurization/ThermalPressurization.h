@@ -19,31 +19,26 @@
 namespace seissol::dr::friction_law::cpu {
 
 /**
- * We follow Noda&Lapusta (2010) doi:10.1029/2010JB007780.
- * Define: \f$p, T\f$ pressure and temperature, \f$\Pi, \Theta\f$ fourier transform of pressure and
- * temperature respectively, \f$\Sigma = \Pi + \Lambda^\prime \Theta\f$. We solve equations (6) and
- * (7) with the method from equation(10).
- * \f[\begin{aligned}\text{Equation 6:} && \frac{\partial \Theta}{\partial t} =& -l^2 \alpha_{th}
- * \Theta + \frac{\Omega}{\rho c}\\ \text{Equation 7:} && \frac{\partial \Sigma}{\partial t} =& -l^2
- * \alpha_{hy} \Theta + (\Lambda + \Lambda^\prime) \frac{\Omega}{\rho c}\\\end{aligned}\f] with \f$
- * \Omega = \tau V \frac{\exp(-l^2 w^2 / 2) }{\sqrt{2\pi}}\f$. We define \f$\hat{l} = lw \in
- * [0,10]\f$ (see comment in [15]). Now, we can apply the solution procedure from equation (10) to
- * get:
- * \f[ \begin{aligned}\Theta(t+\Delta t) &= \frac{\Omega}{\rho c l^2 \alpha_{th}} \left[1 -
- * \exp\left(-l^2 \alpha_{th} \Delta t\right)\right] + \Theta(t)\exp(-l^2\alpha_{th} \Delta t)\\
- * &= \frac{\tau V}{\sqrt{2\pi}\rho c \left(\hat{l}/w\right)^2 \alpha_{th}} \exp(-\hat{l}^2/2)
- * \left[1 - \exp\left(-\left(\hat{l}/w\right)^2 \alpha_{th} \Delta t\right)\right]
- * + \Theta(t)\exp\left(-\left(\hat{l}/w\right)^2\alpha_{hy} \Delta t\right)\\\end{aligned}\f]
- * and
- * \f[ \begin{aligned}\Sigma(t+\Delta t) &= \frac{(\Lambda + \Lambda^\prime)\Omega}{\rho c l^2
- * \alpha_{hy}} \left[1 - \exp\left(-l^2 \alpha_{hy} \Delta t\right)\right] +
- * \Theta(t)\exp(-l^2\alpha_{hy} \Delta t)\\
- * &= \frac{(\Lambda + \Lambda^\prime)\tau V}{\sqrt{2\pi}\rho c \left(\hat{l}/w\right)^2
- * \alpha_{hy}} \exp(-\hat{l}^2/2) \left[1 - \exp\left(-\left(\hat{l}/w\right)^2 \alpha_{hy} \Delta
- * t\right)\right]
- * + \Sigma(t)\exp\left(-\left(\hat{l}/w\right)^2\alpha_{th} \Delta t\right)\\\end{aligned}\f]
- * We then compute the pressure and temperature update with an inverse Fourier transform from
- * \f$\Pi, \Theta\f$.
+ * The shear heating of the fault raises the temperature and the pressure of the pore fluid; we
+ * follow Noda & Lapusta (2010), doi:10.1029/2010JB007780. With the distance \f$y\f$ from the fault,
+ * the changes of the temperature \f$T\f$ and of the pressure \f$p\f$ obey
+ * \f[ \begin{aligned}
+ * \frac{\partial T}{\partial t} &= \alpha_{th} \frac{\partial^2 T}{\partial y^2}
+ *   + \frac{\tau V}{\rho c} \frac{\exp(-y^2 / (2 w^2))}{\sqrt{2 \pi} w},\\
+ * \frac{\partial p}{\partial t} &= \alpha_{hy} \frac{\partial^2 p}{\partial y^2}
+ *   + \Lambda \frac{\partial T}{\partial t}.
+ * \end{aligned} \f]
+ * Their Fourier transforms \f$\Theta, \Pi\f$ are kept on a grid of wavenumbers
+ * \f$l = \hat{l} / w\f$ with \f$\hat{l} \in [0, 10]\f$ (see their paragraph [15]). There, the
+ * diffusion decays with the rates \f$l^2 \alpha_{th}\f$ and \f$l^2 \alpha_{hy}\f$, the heating is
+ * \f$\tau V \exp(-\hat{l}^2 / 2) / (\sqrt{2 \pi} \rho c)\f$, and a step is exact
+ * (tp::SpectralStep). The temperature and the pressure on the fault are the inverse transform at
+ * \f$y = 0\f$.
+ *
+ * Noda & Lapusta decouple the two equations by \f$\Sigma = \Pi + \Lambda^\prime \Theta\f$ with
+ * \f$\Lambda^\prime = \Lambda \alpha_{th} / (\alpha_{hy} - \alpha_{th})\f$. That is not a number
+ * for equal diffusivities, and the pressure \f$\Pi = \Sigma - \Lambda^\prime \Theta\f$ loses digits
+ * for similar ones, more with each step; hence, the state here is \f$\Pi\f$ itself.
  */
 template <typename Cfg>
 class ThermalPressurization {
@@ -119,7 +114,7 @@ class ThermalPressurization {
   real (*__restrict pressure_)[misc::NumPaddedPoints<Cfg>]{};
   /// the grid points of a face follow each other; see LTSThermalPressurization::Theta
   real (*__restrict theta_)[misc::NumPaddedPoints<Cfg>]{};
-  real (*__restrict sigma_)[misc::NumPaddedPoints<Cfg>]{};
+  real (*__restrict pressureSpectrum_)[misc::NumPaddedPoints<Cfg>]{};
   real (*__restrict halfWidthShearZone_)[misc::NumPaddedPoints<Cfg>]{};
   real (*__restrict hydraulicDiffusivity_)[misc::NumPaddedPoints<Cfg>]{};
 
