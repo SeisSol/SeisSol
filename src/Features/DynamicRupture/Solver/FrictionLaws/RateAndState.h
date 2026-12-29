@@ -251,8 +251,7 @@ class RateAndState {
                                                                  absoluteTraction);
 
       // initial slip direction: the trial traction. For isotropy this stays exact.
-      const real invAbsolute = (absoluteTraction > 0) ? static_cast<real>(1.0) / absoluteTraction
-                                                      : static_cast<real>(0.0);
+      const real invAbsolute = misc::inverseMagnitude(absoluteTraction);
       step.slipDirection1[pointIndex] = totalTraction1 * invAbsolute;
       step.slipDirection2[pointIndex] = totalTraction2 * invAbsolute;
 

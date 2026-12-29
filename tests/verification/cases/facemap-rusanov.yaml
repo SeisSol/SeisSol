@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The default face map, but for the Rusanov flux on all regular faces: on those away from the fault
+# by their tags, on those near it by the mesh groups of their cells. The first rule selects the
+# faces near the fault as well, but sets no flux for them.
+regular:
+  - tags: 0, 6
+    numflux: rusanov
+  - groups: 0-
+    numfluxnearfault: rusanov
+freeSurface: 1
+freeSurfaceGravity: 2
+dynamicRupture: 3, 65-
+dirichlet: 4
+outflow: 5
+analytical: 7

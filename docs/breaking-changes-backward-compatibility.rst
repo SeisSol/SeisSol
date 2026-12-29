@@ -13,45 +13,6 @@ To keep up-to-date with changes in compute-centers and geoscientists' needs, bre
 
 All breaking changes for version 0.9.0 and later are listed here.
 
-The pore pressure on a fault in a porous medium
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-(since the fault output and the initial state take the pore pressure of the medium)
-
-In a poroelastic medium, the friction acts on the effective normal stress, to which the pore pressure
-on the fault belongs: that of the initial state and of the nucleations (``p`` and ``nuc_p`` in the
-fault file) and that of the waves. The slip rates and the shear tractions of the fault output
-(``SRs``, ``SRd``, ``T_s``, ``T_d``, ``Ts0`` and ``Td0``) used to leave it out, so that they did not
-agree with the slip and the peak slip rate next to them. The initial state variable of the
-rate-and-state laws and the initial strength of the Prakash-Clifton regularization (FL=6) used to
-leave it out as well, so that the rupture changes with these laws where the initial state or a
-nucleation in effect at the start has a pore pressure. In media without pores, the results stay.
-
-The numerical flux next to the fault on several ranks
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-(since a rank knows the types of all faces of its ghost cells)
-
-``numfluxnearfault`` holds for both sides of a face where one of the two cells has a dynamic rupture
-face, on any number of ranks. Where only the cell on another rank touched the fault, a rank used to
-take ``numflux`` for its side of the face, and the other rank ``numfluxnearfault``. Runs with dynamic
-rupture on several ranks whose two fluxes differ change at those faces.
-
-Boundary conditions of fused simulations
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-(since the kernels with the nodes of a face read their matrices the right way round)
-
-With fused simulations, the analytical and the Dirichlet boundary condition and the free surface with
-gravity, together with the energy of its displacement, were wrong. Each simulation has the results of a
-run of its own now.
-
-Free surfaces with gravity on cells with shear
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-(since the types of the faces are checked after the materials are set)
-
-A run stops during initialization if a cell with a free surface with gravity (face type 2) has a shear
-modulus other than zero, as :doc:`boundary-conditions` says. The check was there, but came before the
-cells had their materials, and let every cell pass: the run went on with a condition that is meant for
-a fluid. The surface of a solid is an ordinary free surface (face type 1).
-
 The plastic strain
 ~~~~~~~~~~~~~~~~~~
 (since the plastic strain takes the stress that the relaxation releases)
@@ -79,11 +40,21 @@ the wave field of its time from the time derivatives of the cells, and the frict
 interpolated linearly within the time step. Before, the receivers sampled in the time steps of the
 finest cluster with fault faces, counted from the last synchronization point, with the wave field
 of the start of the step and the friction state of its end; a face of a coarser cluster repeated
-the state of its step. After a restart, the first sample carries the time of the checkpoint.
+the state of its step. After a restart, the first sample carries the time of the checkpoint, and
+the wave field of that time; it used to lack the wave field, as it did in a run whose initial
+condition has one.
 
 A receiver belongs to one fault face, the closest one of all ranks. Where a receiver lay over or
-under faces on several ranks (as it can where a fault bends or branches, and on the edges of the
-faces), each of these ranks used to write its samples, into the same file.
+under faces on several ranks (with several faults, where a fault bends or branches, and on the
+edges of the faces), each of these ranks used to write its samples, into the same file.
+
+The names of the receiver files
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(after 1.3.2, June 2025)
+
+The text files of the receivers have no rank in their names any more:
+``<prefix>-receiver-00001.dat`` and ``<prefix>-faultreceiver-00001.dat`` in place of
+``<prefix>-receiver-00001-00000.dat`` and ``<prefix>-faultreceiver-00001-00000.dat``.
 
 The static frictional work
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -123,6 +94,65 @@ of its steps writes them all into one file, as a VTKHDF time series
 ``outputtimeseries = 'snapshot'`` in the ``output`` section brings back a file
 per step for all mesh outputs written as VTKHDF. Nothing changes for an output
 written as Xdmf, whose files hold all steps anyway.
+
+The numerical flux next to the fault on several ranks
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since a rank knows the types of all faces of its ghost cells)
+
+``numfluxnearfault`` holds for both sides of a face where one of the two cells has a dynamic rupture
+face, on any number of ranks. Where only the cell on another rank touched the fault, a rank used to
+take ``numflux`` for its side of the face, and the other rank ``numfluxnearfault``. Runs with dynamic
+rupture on several ranks whose two fluxes differ change at those faces.
+
+The free surface with gravity on a solid
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the check of the boundary conditions knows the materials of the cells)
+
+SeisSol stops at a mesh that has the free surface with gravity on a cell with a shear modulus, as
+:doc:`boundary-conditions` says: the condition holds for a fluid only. The check used to come before the
+materials were known, so that such a mesh ran, with the condition of a fluid on the solid. Give these
+faces, for example the land beside an ocean, the free surface without gravity.
+
+Boundary conditions of fused simulations
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the kernels with the nodes of a face read their matrices the right way round)
+
+With fused simulations, the analytical and the Dirichlet boundary condition and the free surface with
+gravity, together with the energy of its displacement, were wrong. Each simulation has the results of a
+run of its own now.
+
+Displaced and scaled meshes
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since SeisSol moves a mesh as soon as it has read it)
+
+The time steps, the clusters of local time stepping and the weights of the partitioning follow from the
+mesh as ``displacement`` and ``scalingmatrixx``, ``y`` and ``z`` place it. They came from the mesh as the
+file has it, so that a mesh in kilometers, scaled by 1000, took 1000 times as many time steps as it
+needed, and one that was scaled down took steps beyond the limit of stability. The versions 1.3.1 and
+1.3.2 do not have this fault. A mesh that the scaling mirrors runs now, too.
+
+The pore pressure on a fault in a porous medium
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the fault output and the initial state take the pore pressure of the medium)
+
+In a poroelastic medium, the friction acts on the effective normal stress, to which the pore pressure
+on the fault belongs: that of the initial state and of the nucleations (``p`` and ``nuc_p`` in the
+fault file) and that of the waves. The slip rates and the shear tractions of the fault output
+(``SRs``, ``SRd``, ``T_s``, ``T_d``, ``Ts0`` and ``Td0``) used to leave it out, so that they did not
+agree with the slip and the peak slip rate next to them. The initial state variable of the
+rate-and-state laws and the initial strength of the Prakash-Clifton regularization (FL=6) used to
+leave it out as well, so that the rupture changes with these laws where the initial state or a
+nucleation in effect at the start has a pore pressure. In media without pores, the results stay.
+
+The Prakash-Clifton regularization in anisotropic media
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the regularized strength follows the normal stress that the slip changes)
+
+In an anisotropic medium, the slip changes the normal stress on the fault. With the Prakash-Clifton
+regularization (FL=6), the regularized strength follows the normal stress with that change now. It
+used to follow the one without it, so that the results change: by about 3 per cent in the slip rate
+in the verification case ``fault1d-anisotropic-lsw-regularized``, whose medium is strongly
+anisotropic. In isotropic media, the slip leaves the normal stress as it is, and the results stay.
 
 The quadrature rule of the dynamic rupture faces
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -470,6 +500,13 @@ Fault-specific yaml file (`fault.yaml`):
 +-------------------------------+---------------------------------------------------------------------------------------------------+
 | ``RS_muw``                    |  ``rs_muw`` (only until `#1540 <https://github.com/SeisSol/SeisSol/pull/1540>`_)                  |
 +-------------------------------+---------------------------------------------------------------------------------------------------+
+
+The version of easi
+~~~~~~~~~~~~~~~~~~~
+(since CMake evaluates a function with easi)
+
+SeisSol does not build with easi 1.5.0 to 1.7.0 any more, since these versions compute some functions
+in ``!FunctionMap`` incorrectly. Use easi 1.7.1 or later, see :ref:`refused_easi`.
 
 FORTRAN Removal
 ~~~~~~~~~~~~~~~

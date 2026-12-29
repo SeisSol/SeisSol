@@ -1,5 +1,4 @@
 import argparse
-import subprocess
 import xml.etree.ElementTree
 import os
 
@@ -14,7 +13,7 @@ def generate_new_prefix(prefix, append2prefix):
     prefix = os.path.basename(prefix)
     lsplit = prefix.split("-")
     if len(lsplit) > 1:
-        if lsplit[-1] in ["volume", "surface", "low", "fault"]:
+        if lsplit[-1] in ["surface", "low", "fault"]:
             prefix0 = "-".join(lsplit[0:-1])
             prefix_new = prefix0 + append2prefix + "-" + lsplit[-1]
         else:
@@ -24,7 +23,10 @@ def generate_new_prefix(prefix, append2prefix):
     return prefix_new
 
 
-def recreateXdmf(prefix, prefix_new, nvertex, ncells, nmem, dt, indices, lsData, tohdf5=False, prec=8, append2prefix="_resampled"):
+def recreateXdmf(
+    prefix, prefix_new, nvertex, ncells, nmem, dt, indices, lsData, tohdf5=False, prec=8, append2prefix="_resampled", times=None
+):
+    """write an xdmf file for the time steps `indices`, at the times `times` of all steps (or else at the multiples of dt)"""
     full_prefix = prefix
     prefix = os.path.basename(prefix)
     prefix_new = os.path.basename(prefix_new)
@@ -66,7 +68,7 @@ def recreateXdmf(prefix, prefix_new, nvertex, ncells, nmem, dt, indices, lsData,
     <Geometry name="geo" GeometryType="XYZ" NumberOfElements="%d">
      <DataItem NumberType="Float" Precision="8" Format="%s" Dimensions="%d 3">%s_vertex%s/mesh0/geometry%s</DataItem>
     </Geometry>
-    <Time Value="%f"/>\n"""
+    <Time Value="%.15g"/>\n"""
             % (
                 ii,
                 scell,
@@ -83,7 +85,7 @@ def recreateXdmf(prefix, prefix_new, nvertex, ncells, nmem, dt, indices, lsData,
                 prefix_new,
                 colonOrNothing,
                 DataExtension,
-                dt * ii,
+                dt * ii if times is None else times[ii],
             )
         )
 
@@ -126,33 +128,39 @@ def recreateXdmf(prefix, prefix_new, nvertex, ncells, nmem, dt, indices, lsData,
     print("done writing " + prefix0 + ".xdmf")
 
 
+def ReadDimensions(xdmfFile, path):
+    """the dimensions of the first data item under the given path in a time step"""
+    root = xml.etree.ElementTree.parse(xdmfFile).getroot()
+    item = root.find("Domain/Grid/Grid/" + path)
+    if item is None:
+        raise ValueError(f"{xdmfFile} has no {path}")
+    return [int(dimension) for dimension in item.attrib["Dimensions"].split()]
+
+
 def ReadNcellsFromXdmf(xdmfFile):
-    out = subprocess.check_output(["grep", "connect", xdmfFile], text=True).split('\n')[0]
-    e = xml.etree.ElementTree.fromstring(out)
-    dimstring = e.attrib["Dimensions"].split()
-    return int(dimstring[0])
+    return ReadDimensions(xdmfFile, "Topology/DataItem")[0]
+
+
+def ReadTimesFromXdmf(xdmfFile):
+    root = xml.etree.ElementTree.parse(xdmfFile).getroot()
+    return [float(time.attrib["Value"]) for time in root.iterfind("Domain/Grid/Grid/Time")]
 
 
 def ReadDtFromXdmf(xdmfFile):
-    out = subprocess.check_output(["grep", "Time", xdmfFile]).split('\n')[2]
-    e = xml.etree.ElementTree.fromstring(out)
-    dimstring = e.attrib["Value"].split()
-    return float(dimstring[0])
+    """the time between the first two outputs; 0 if there is only one"""
+    times = ReadTimesFromXdmf(xdmfFile)
+    return times[1] - times[0] if len(times) > 1 else 0.0
 
 
 def ReadNvertexFromXdmf(xdmfFile):
-    out = subprocess.check_output(["grep", "geometry", xdmfFile]).split('\n')[0]
-    e = xml.etree.ElementTree.fromstring(out)
-    dimstring = e.attrib["Dimensions"].split()
-    return int(dimstring[0])
+    return ReadDimensions(xdmfFile, "Geometry/DataItem")[0]
 
 
 def ReadNdtNmemFromXdmf(xdmfFile):
-    out = subprocess.check_output(["grep", "DataItem", xdmfFile]).split('\n')[1]
-    e = xml.etree.ElementTree.fromstring(out)
-    dimstring = e.attrib["Dimensions"].split()
-    # return (int(dimstring[0])-1, int(dimstring[1]))
-    return (int(dimstring[0]), int(dimstring[1]))
+    """the number of time steps, and that of the values that the file holds for each of them"""
+    # (the first data item in a hyperslab selects a part of the second one)
+    nmem = ReadDimensions(xdmfFile, "Attribute/DataItem[@ItemType='HyperSlab']/DataItem[2]")[1]
+    return len(ReadTimesFromXdmf(xdmfFile)), nmem
 
 
 if __name__ == "__main__":

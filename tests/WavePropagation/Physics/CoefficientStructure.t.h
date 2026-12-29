@@ -28,6 +28,8 @@
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Setup/CellFlux.h"
+#include "WavePropagation/Setup/FluxStates.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
 #include "WavePropagation/Solver/Setup.h"
 #include "WavePropagation/WavePropagationParameters.h"
@@ -350,40 +352,48 @@ TEST_CASE_TEMPLATE_DEFINE("Flux decomposition" * doctest::test_suite("model"),
         return Matrix(godunov * coefficientMatrix);
       };
 
-  // The Rusanov form: the central flux of the local material and a penalty of
-  // half the larger wave speed on the whole diagonal, added on the plus side
-  // and taken off on the minus side -- which is what the flux solvers build
-  // from the central Godunov state and the Rusanov correction.
-  const auto rusanovOperator = [&](const Material& local, const Material& neighbor, bool plus) {
+  // The flux of a setting between two cells: its states (toFluxStates) with the matrix of the local
+  // material, and the damping of the Rusanov flux, half the larger wave speed on the whole
+  // diagonal, added on the plus side and taken off on the minus side -- which is what the flux
+  // solvers build.
+  const auto settingOperator = [](const initializer::parameters::FluxSetting& setting,
+                                  const Material& local,
+                                  const Material& neighbor,
+                                  bool plus) {
+    alignas(Alignment) std::array<real, tensor::QgodLocal<Cfg>::size()> localData{};
+    alignas(Alignment) std::array<real, tensor::QgodNeighbor<Cfg>::size()> neighborData{};
+    auto stateLocal = init::QgodLocal<Cfg>::view::create(localData.data());
+    auto stateNeighbor = init::QgodNeighbor<Cfg>::view::create(neighborData.data());
+    seissol::model::getTransposedGodunovState(
+        local, neighbor, FaceType::Regular, stateLocal, stateNeighbor);
+    initializer::toFluxStates<Cfg>(setting, stateLocal, stateNeighbor);
+
     Matrix coefficientMatrix = Matrix::Zero();
     seissol::model::getTransposedCoefficientMatrix<Cfg>(local, 0, coefficientMatrix);
-    // the central state and the penalty cover the diagonal the Godunov state
-    // stores, which is the elastic rows alone where a solver folds the
-    // relaxation into its quantities
-    alignas(Alignment) std::array<real, tensor::QgodLocal<Cfg>::size()> stateData{};
-    const auto state = init::QgodLocal<Cfg>::view::create(stateData.data());
-    Square central = Square::Zero();
+    Square states = Square::Zero();
     Matrix result = Matrix::Zero();
-    const double penalty = 0.5 * std::max(local.getMaxWaveSpeed(), neighbor.getMaxWaveSpeed());
-    for (std::size_t i = 0; i < std::min(N, Columns); ++i) {
-      if (state.isInRange(i, i)) {
-        central(i, i) = 0.5;
-        result(i, i) += plus ? penalty : -penalty;
+    const double damping = 0.5 * std::max(local.getMaxWaveSpeed(), neighbor.getMaxWaveSpeed()) *
+                           setting.rusanovFactor();
+    const auto& view = plus ? stateLocal : stateNeighbor;
+    for (std::size_t row = 0; row < N; ++row) {
+      for (std::size_t column = 0; column < N; ++column) {
+        if (view.isInRange(row, column)) {
+          states(row, column) = view(row, column);
+        }
+      }
+      // the diagonal the Godunov state stores, which is the elastic rows alone where a solver folds
+      // the relaxation into its quantities
+      if (row < Columns && view.isInRange(row, row)) {
+        result(row, row) += plus ? damping : -damping;
       }
     }
-    result += central * coefficientMatrix;
+    result += states * coefficientMatrix;
     return result;
   };
 
-  // read the scalars off an operator, put it back together from them, and
-  // require the two to agree
-  const auto requireDecomposes = [&](const Matrix& reference) {
-    std::array<double, seissol::generated::OperatorTables<Cfg>::FluxNumCoefficients> scalars{};
-    for (std::size_t a = 0; a < scalars.size(); ++a) {
-      const auto& source = seissol::generated::OperatorTables<Cfg>::FluxCoefficientSources[a];
-      scalars[a] = reference(source.row, source.column);
-    }
-
+  using Scalars = std::array<double, seissol::generated::OperatorTables<Cfg>::FluxNumCoefficients>;
+  // put an operator back together from its scalars, and require the two to agree
+  const auto requireAssembles = [&](const Scalars& scalars, const Matrix& reference) {
     Matrix candidate = Matrix::Zero();
     for (const auto& entry : seissol::generated::OperatorTables<Cfg>::FluxCoefficientEntries) {
       candidate(entry.row, entry.column) += entry.factor * scalars[entry.coefficient];
@@ -399,6 +409,26 @@ TEST_CASE_TEMPLATE_DEFINE("Flux decomposition" * doctest::test_suite("model"),
     }
   };
 
+  // the same with the scalars read off the operator
+  const auto requireDecomposes = [&](const Matrix& reference) {
+    Scalars scalars{};
+    for (std::size_t a = 0; a < scalars.size(); ++a) {
+      const auto& source = seissol::generated::OperatorTables<Cfg>::FluxCoefficientSources[a];
+      scalars[a] = reference(source.row, source.column);
+    }
+    requireAssembles(scalars, reference);
+  };
+
+  // the fluxes of the parameter file, which are only taken between two cells
+  using initializer::parameters::FluxSetting;
+  using initializer::parameters::NumericalFlux;
+  const std::array<double, 6> shares{0.3, 0.7, 0.5, 0.0, 0.9, 0.2};
+  const std::vector<FluxSetting> settings{
+      FluxSetting{.flux = NumericalFlux::Rusanov},
+      FluxSetting{.flux = NumericalFlux::Centered},
+      FluxSetting{.flux = NumericalFlux::Godunov, .damping = shares},
+      FluxSetting{.flux = NumericalFlux::Mixed, .gpart = 0.3, .rpart = 0.1, .damping = shares}};
+
   const auto check = [&](bool acousticLocal, bool acousticNeighbor, seissol::FaceType faceType) {
     for (std::size_t sample = 0; sample < 64; ++sample) {
       const auto local = draw(acousticLocal);
@@ -412,10 +442,21 @@ TEST_CASE_TEMPLATE_DEFINE("Flux decomposition" * doctest::test_suite("model"),
       for (const bool plus :
            hasNeighbor ? std::vector<bool>{true, false} : std::vector<bool>{true}) {
         requireDecomposes(fluxOperator(local, neighbor, plus, faceType));
-        // the Rusanov form is only taken between two cells
-        if (hasNeighbor) {
-          requireDecomposes(rusanovOperator(local, neighbor, plus));
-        }
+      }
+      for (std::size_t s = 0; hasNeighbor && s < settings.size(); ++s) {
+        CAPTURE(settings[s].describe());
+        const auto plus = settingOperator(settings[s], local, neighbor, true);
+        const auto minus = settingOperator(settings[s], local, neighbor, false);
+        requireDecomposes(plus);
+        requireDecomposes(minus);
+        // and the setup of the cells reads the same scalars, on the cell's own side less the normal
+        // flux of its trace (toCorrectorForm): the two sides add up to that flux
+        Scalars ownScalars{};
+        Scalars neighborScalars{};
+        initializer::fluxScalarsOfNode<Cfg>(
+            local, neighbor, FaceType::Regular, settings[s], 1.0, ownScalars, neighborScalars);
+        requireAssembles(ownScalars, Matrix(-minus));
+        requireAssembles(neighborScalars, minus);
       }
     }
   };

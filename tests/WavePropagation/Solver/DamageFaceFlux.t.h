@@ -19,6 +19,7 @@
 #include "WavePropagation/Solver/Setup.h"
 #include "WavePropagation/Solver/Solver.h"
 #include "WavePropagation/Solver/SolverSelector.h"
+#include "WavePropagation/WavePropagationParameters.h"
 
 #include <Eigen/Dense>
 #include <algorithm>
@@ -31,6 +32,18 @@
 namespace seissol::unit_test {
 
 namespace damagefaceflux {
+
+using initializer::parameters::FluxSetting;
+using initializer::parameters::NumericalFlux;
+
+/// A flux with all parts: some of the Godunov flux, with less of its damping in each direction, and
+/// some of the damping of the Rusanov flux.
+inline FluxSetting mixedFlux() {
+  return {.flux = NumericalFlux::Mixed,
+          .gpart = 0.7,
+          .rpart = 0.2,
+          .damping = {0.9, 0.5, 0.7, 0.3, 1.0, 1.0}};
+}
 
 /// A face in general position: its normal and two tangents, orthonormal.
 struct Face {
@@ -212,9 +225,10 @@ void checkFaceRate(const std::vector<double>& rate,
 } // namespace damagefaceflux
 
 TEST_CASE("Both sides of a face between damaged cells of two materials find the same state") {
-  bool upwind = true;
+  damagefaceflux::FluxSetting flux{};
   SUBCASE("with the Godunov flux") {}
-  SUBCASE("with the Rusanov flux") { upwind = false; }
+  SUBCASE("with the Rusanov flux") { flux.flux = damagefaceflux::NumericalFlux::Rusanov; }
+  SUBCASE("with a flux of all parts") { flux = damagefaceflux::mixedFlux(); }
 
   forEachConfig([&](auto cfg) {
     using Cfg = decltype(cfg);
@@ -268,15 +282,16 @@ TEST_CASE("Both sides of a face between damaged cells of two materials find the 
                                          pair.constant.data(),
                                          pair.pressure.data(),
                                          pair.shear.data(),
-                                         upwind);
+                                         flux);
         return damagefaceflux::faceRate<Cfg>(
             pair, ownTrace, neighborTrace, pressureSpeed, shearSpeed);
       };
 
       // the state at the face, in its coordinates: the mean of the two sides, and the damping of
-      // the Godunov flux between the two undamaged materials, which the softening lowers. The
-      // Rusanov flux damps the shear waves of either material like its P waves, and the smaller of
-      // what that adds on the two sides comes on top.
+      // the Godunov flux between the two undamaged materials, which the softening lowers, with its
+      // share in the flux and the shares of its parts. The Rusanov flux damps the shear waves of
+      // either material like its P waves, and the smaller of what that adds on the two sides comes
+      // on top.
       const auto frame = damagefaceflux::faceFrame(face);
       const Eigen::Vector3d normal = frame.row(0).transpose();
       const Eigen::Vector3d tractions = frame * damagefaceflux::traction(ownStress, normal);
@@ -291,13 +306,19 @@ TEST_CASE("Both sides of a face between damaged cells of two materials find the 
             material.rho * (i == 0 ? material.getPWaveSpeed() : material.getSWaveSpeed());
         const double softImpedance =
             soft.rho * (i == 0 ? soft.getPWaveSpeed() : soft.getSWaveSpeed());
-        double velocityDamping = impedance * softImpedance / (impedance + softImpedance);
-        double tractionDamping = 1 / (impedance + softImpedance);
-        if (!upwind && i > 0) {
+        const double godunovVelocity = impedance * softImpedance / (impedance + softImpedance);
+        const double godunovTraction = 1 / (impedance + softImpedance);
+        const std::size_t direction = i == 0 ? 0 : 1;
+        const double rusanov = flux.rusanovFactor();
+        double velocityDamping =
+            (flux.godunovShare() * flux.damping[direction] + rusanov) * godunovVelocity;
+        double tractionDamping =
+            (flux.godunovShare() * flux.damping[2 + direction] + rusanov) * godunovTraction;
+        if (i > 0) {
           const double speeds = 0.5 * (material.getPWaveSpeed() - material.getSWaveSpeed());
           const double softSpeeds = 0.5 * (soft.getPWaveSpeed() - soft.getSWaveSpeed());
-          velocityDamping += std::min(speeds * material.rho, softSpeeds * soft.rho);
-          tractionDamping += std::min(speeds / material.mu0, softSpeeds / soft.mu0);
+          velocityDamping += rusanov * std::min(speeds * material.rho, softSpeeds * soft.rho);
+          tractionDamping += rusanov * std::min(speeds / material.mu0, softSpeeds / soft.mu0);
         }
         stateTraction(i) += softening * velocityDamping * (neighborVelocities(i) - velocities(i));
         stateVelocity(i) += softening * tractionDamping * (neighborTractions(i) - tractions(i));
@@ -323,7 +344,10 @@ TEST_CASE("Both sides of a face between damaged cells of two materials find the 
 TEST_CASE("The Rusanov flux between two damaged materials becomes the one within a material") {
   // Between two materials, the flux damps the jumps of the traction and of the strain in the plane
   // of the face, and within one, that of the whole strain. For an undamaged solid, that is the same
-  // as the contrast vanishes.
+  // as the contrast vanishes; so it is for a flux that has a part of it.
+  damagefaceflux::FluxSetting flux{.flux = damagefaceflux::NumericalFlux::Rusanov};
+  SUBCASE("alone") {}
+  SUBCASE("as a part of a flux") { flux = damagefaceflux::mixedFlux(); }
   forEachConfig([&](auto cfg) {
     using Cfg = decltype(cfg);
     if constexpr (kernels::FluxSolverFromTable<Cfg> && std::is_same_v<Real<Cfg>, double>) {
@@ -361,7 +385,7 @@ TEST_CASE("The Rusanov flux between two damaged materials becomes the one within
                                          pair.constant.data(),
                                          pair.pressure.data(),
                                          pair.shear.data(),
-                                         false);
+                                         flux);
         return damagefaceflux::faceRate<Cfg>(
             pair, own, neighbor, material.getPWaveSpeed(), material.getSWaveSpeed());
       };
@@ -394,13 +418,20 @@ TEST_CASE("A face between damaged cells takes energy out of any jump") {
   // of the traction and the velocity of the face on either side, minus the work of the traction of
   // the side on its velocity, which the volume term gives. Of both sides together, that is never
   // positive, whatever the two materials and the two states are.
-  bool upwind = true;
+  damagefaceflux::FluxSetting flux{};
   double contrast = 1.0;
   SUBCASE("with the Godunov flux, within a material") {}
   SUBCASE("with the Godunov flux, between two") { contrast = 0.2; }
-  SUBCASE("with the Rusanov flux, within a material") { upwind = false; }
+  SUBCASE("with the Rusanov flux, within a material") {
+    flux.flux = damagefaceflux::NumericalFlux::Rusanov;
+  }
   SUBCASE("with the Rusanov flux, between two") {
-    upwind = false;
+    flux.flux = damagefaceflux::NumericalFlux::Rusanov;
+    contrast = 0.2;
+  }
+  SUBCASE("with a flux of all parts, within a material") { flux = damagefaceflux::mixedFlux(); }
+  SUBCASE("with a flux of all parts, between two") {
+    flux = damagefaceflux::mixedFlux();
     contrast = 0.2;
   }
 
@@ -452,7 +483,7 @@ TEST_CASE("A face between damaged cells takes energy out of any jump") {
                                          pair.constant.data(),
                                          pair.pressure.data(),
                                          pair.shear.data(),
-                                         upwind);
+                                         flux);
         const Strain stress = damagefaceflux::undamagedStress(material, strain);
         const auto rate = damagefaceflux::faceRate<Cfg>(
             pair,

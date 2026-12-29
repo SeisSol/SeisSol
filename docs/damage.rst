@@ -398,12 +398,13 @@ dissipation of the numerical flux is scaled. The stress of a cell is a
 question about that cell's material and its damage, so the cell answers it --
 a neighbor never rebuilds it.
 
-**The numerical flux carries a state-dependent speed.** Both a Rusanov and a
-Godunov flux are available, as for any other material, and the dissipation of
-either is scaled by the larger of the two sides' wave speeds. Those speeds
-follow the damage: a softened cell carries slower waves and gets a smaller
-correction. The speed is accumulated over the step rather than taken at an
-instant, so it is well defined for a neighbor reading a part of the step.
+**The numerical flux carries a state-dependent speed.** All fluxes of the
+parameter file are available, as for any other material (see
+:ref:`numerical_flux`), and their dissipation is scaled by the larger of the two
+sides' wave speeds. Those speeds follow the damage: a softened cell carries
+slower waves and gets a smaller correction. The speed is accumulated over the
+step rather than taken at an instant, so it is well defined for a neighbor
+reading a part of the step.
 
 The compressional speed is a bound on the fastest wave the tangent of the
 stress carries, and not the speed of its isotropic part alone. In a direction
@@ -438,7 +439,12 @@ lift of a vector back onto a strain. Written that way the strain rows read the
 *transported stress* rather than the cell's own strain, so no material crosses
 a face here either, and the form is positive semi-definite for the energy of
 the system whatever pair of speeds it is given -- which is what keeps it sound
-once the damage has made the tangent anisotropic.
+once the damage has made the tangent anisotropic. The shares of the damping
+(``fluxdamping``) weigh its parts: those of the normal jumps the part of the
+compressional waves, those of the tangential jumps the part of the shear waves,
+each with one share for the velocity and one for the traction. A face at a
+boundary takes the Rusanov flux where ``numflux`` asks for it, and the Godunov
+flux with any other, as a boundary needs the full damping to hold its condition.
 
 At a face between two materials, the damping has the weights that the Godunov
 flux between the two undamaged materials gives it: with the impedances
@@ -462,7 +468,8 @@ is damped as within a material, but with the same stress on both sides, the smal
 one of the two. The flux so takes energy out of any jump between any two materials,
 and becomes the one within a material as the contrast vanishes. It keeps the normal
 traction of a fault from drifting where the material varies from cell to cell, as it
-does where it is uniform.
+does where it is uniform. A flux that has a part of the Rusanov flux (``'mixed'`` with
+``fluxrpart``, ``'godunov-shearcentered'``) takes this part in the same form.
 
 **An outflow face absorbs.** It takes the state at rest as the other side of its
 flux, as any face without a neighbour reads it, so what reaches it leaves through
@@ -661,7 +668,7 @@ inverse of the weighted mass matrix applied as :math:`M^{-1} M_{1/J} M^{-1}`, as
 a curved cell of a linear medium applies it. A face takes its flux at the points
 of the rule it is integrated with, with its normal and its surface Jacobian
 there: half of the flux of the normal applied to the two sides, and the
-dissipation of the Rusanov or of the upwind flux formed from that normal; at a
+dissipation that the flux of the run forms from that normal; at a
 free surface the other side is the own trace with the traction of its strain and
 of its stress negated in the frame of the point. The flux is linear in what a cell
 transports, so the split of the volume term that the linear media need on a

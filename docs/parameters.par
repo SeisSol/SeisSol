@@ -42,8 +42,11 @@ ITMTime = 0.01 !Time duration for which ITM is on
 ITMVelocityscalingfactor = 2 ! Scaling factor
 ITMReflectionType = 1 ! 1 reflects both waves, 2 reflects both waves with constant velocity, 3 reflects only P-waves, 4 reflects only S-waves
 
-numflux = 'godunov' ! The numerical flux. Values: 'godunov', 'rusanov'
-numfluxnearfault = 'godunov' ! The numerical flux for faces of cells adjacent to the fault (on cells which have at least one DR face), excluding the DR faces themselves. Values: 'godunov', 'rusanov'
+numflux = 'godunov' ! The numerical flux (see the page on the numerical flux). Values: 'godunov' (or 'upwind'), 'rusanov', 'centered', 'mixed', 'godunov-shearcentered'
+numfluxnearfault = 'godunov' ! The numerical flux for faces of cells adjacent to the fault (on cells which have at least one DR face), excluding the DR faces themselves. Values: as numflux
+fluxgpart = 0.0 ! 'mixed': the share of the Godunov flux, the rest is the centered flux (fluxgpartnearfault for the faces near the fault)
+fluxrpart = 0.0 ! 'mixed': the factor of the dissipation of the Rusanov flux added to it (fluxrpartnearfault for the faces near the fault)
+fluxdamping = '1 1 1 1' ! The shares of the upwind damping in the Godunov part of the flux: of the velocity jumps (normal, tangential) and of the traction jumps (normal, tangential); poroelastic materials take two more for the fluid (the jumps of its normal velocity and of its pressure; without them, those of the solid's normal ones). '1 1 1 0' removes the damping of tangential traction jumps (fluxdampingnearfault for the faces near the fault)
 !Whether the material is sampled at points inside every cell as well; a build that forms the operator
 !there (MATERIAL_NODAL=ON) needs it and takes it by default. Without MATERIAL_NODAL, the samples go
 !into the time step, the plasticity and the material output only.
@@ -166,10 +169,10 @@ pumltopologyformat = 'auto'      ! the topology type for PUML files ('auto', 'ge
 meshgenerator = 'PUML'          ! Name of meshgenerator ('PUML', or 'cubegenerator' for a box of cubes without a mesh file, see the &CubeGenerator section)
 PartitioningLib = 'Default' ! name of the partitioning library (see src/Core/Geometry/PartitioningLib.cpp for a list of possible options, you may need to enable additional libraries during the build process)
 facemapfile = '' ! a YAML file that says what the boundary tags of the mesh stand for (see docs/puml-mesh-format.rst); without one, the default holds
-Displacement = 0 0 0        ! moves the mesh: added to the position of every vertex
-ScalingMatrixX = 1 0 0      ! the matrix that these positions are multiplied with then, row by row
-ScalingMatrixY = 0 1 0
-ScalingMatrixZ = 0 0 1
+displacement = '0.0 0.0 0.0'    ! (optional) added to all vertices of the mesh ...
+scalingmatrixx = '1.0 0.0 0.0'  ! (optional) ... which are multiplied by the matrix with these three rows then, e.g. one with
+scalingmatrixy = '0.0 1.0 0.0'  ! 1000 on its diagonal for a mesh in kilometers. Everything else is given for the mesh after that:
+scalingmatrixz = '0.0 0.0 1.0'  ! the receivers, the sources, the models of the material and of the fault.
 showEdgeCutStatistics = 0   ! 1: log how many faces the ranks share with others (mean, standard deviation, least, median and most)
 /
 

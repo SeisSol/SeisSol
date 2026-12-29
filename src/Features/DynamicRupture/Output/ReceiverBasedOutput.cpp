@@ -15,7 +15,6 @@
 #include "Core/Geometry/MeshTools.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Numerical/BasisFunction.h"
-#include "Core/Numerical/Quadrature.h"
 #include "Core/Parallel/Runtime/HostActor.h"
 #include "Core/Parallel/Runtime/HostRuntime.h"
 #include "Core/Parallel/Runtime/Stream.h"
@@ -32,7 +31,6 @@
 #include "Features/DynamicRupture/Output/RateAndState.h"
 #include "Features/DynamicRupture/Output/RateAndStateThermalPressurization.h"
 #include "Features/DynamicRupture/Solver/FaultConfigBoundary.h"
-#include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolver.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "GeneratedCode/general/kernel.h"
@@ -262,11 +260,6 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
     double indt) {
   using real = Real<Cfg>;
 
-  // the friction solve advances in the sub intervals of the time quadrature; the stored friction
-  // state belongs to the last of them
-  const auto frictionTime = seissol::dr::friction_law::FrictionSolver::computeDeltaT<Cfg>(
-      seissol::quadrature::shiftedGaussLegendre(Cfg::ConvergenceOrder, 0, dt).first);
-
   const auto timeCoeffs = kernels::timeBasis<Cfg>().point(indt, dt);
   const double positionInStep = dt > 0 ? std::clamp(indt / dt, 0.0, 1.0) : 1.0;
 
@@ -279,8 +272,7 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
           time,
           dt,
           indt,
-          positionInStep,
-          frictionTime](std::size_t faceId) {
+          positionInStep](std::size_t faceId) {
     constexpr auto Variant = configIdOf<Cfg>();
 
     const auto& topology = outputData->topology;
@@ -311,7 +303,6 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
     local.state = outputData.get();
     local.time = time;
     local.positionInStep = positionInStep;
-    local.deltaT = frictionTime.deltaT.back();
     local.printWarning = &this->printRSFWarning_;
 
     local.waveSpeedsPlus =

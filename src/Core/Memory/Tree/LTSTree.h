@@ -382,6 +382,10 @@ class Storage {
   /// Adds the variable, bucket or scratchpad `StorageT`, before fixate(). The layers of the halo
   /// types in `mask` do without it. A variable holds `count` values of its type for each cell; if
   /// it is `constant`, synchronizeTo() does not copy it back to the host.
+  ///
+  /// For a variable whose type depends on the configuration, that compiles functions for every
+  /// configuration. So call it in source files: from an inline function in a header, every file
+  /// that includes the header would compile them again.
   template <typename StorageT>
   void add(LayerMask mask,
            size_t alignment,

@@ -16,6 +16,7 @@
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Setup/FluxStates.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
 #include "WavePropagation/WavePropagationParameters.h"
 
@@ -133,8 +134,10 @@ void liftedCoefficientMatrix(const MaterialT& material, bool weightAdjusted, Mat
 
 /**
  * The scalars the flux operator of one node is built from, in the coordinates of the face: ten for
- * the Godunov flux of an elastic medium, and one more for the Rusanov penalty on the part of the
- * diagonal the Godunov state never reads, which is zero for the Godunov flux.
+ * the Godunov flux of an elastic medium, and one more for the damping of the Rusanov flux on the
+ * part of the diagonal the Godunov state never reads, which is zero without that damping. The other
+ * parts of a flux setting (toFluxStates) scale the entries of the Godunov states and add to their
+ * diagonal, the two directions in the face alike, and so need no scalars of their own.
  *
  * The matrix form folds the rotation into what a face stores; here it stays in the kernel, because
  * rotated the operator no longer has ten degrees of freedom but fifty-eight. What is stored is the
@@ -150,21 +153,22 @@ void liftedCoefficientMatrix(const MaterialT& material, bool weightAdjusted, Mat
  *
  * A weight-adjusted cell contracts the state with the coefficient matrix without material instead
  * (liftedCoefficientMatrix): the Riemann problem is the same, and the material of the cell comes
- * in at its sample points after the lift. The Godunov state alone has that form; the Rusanov
- * penalty acts on the state and would have to be weighed with the material at the face, so such a
- * cell takes the Godunov flux.
+ * in at its sample points after the lift. The states of a flux alone have that form; the damping of
+ * the Rusanov flux acts on the jumps of the quantities and would have to be weighed with the
+ * material at the face, so the faces of such a cell take the Godunov flux in place of a flux with
+ * that damping.
  */
 template <typename Cfg, typename MaterialT>
 void fluxScalarsOfNode(const MaterialT& local,
                        const MaterialT& neighbor,
                        FaceType faceType,
-                       parameters::NumericalFlux flux,
+                       const parameters::FluxSetting& setting,
                        double fluxScale,
                        std::array<double, FluxCoefficientCount<Cfg>>& plus,
                        std::array<double, FluxCoefficientCount<Cfg>>& minus,
                        bool weightAdjusted = false) {
   using real = Real<Cfg>;
-  assert(!weightAdjusted || flux == parameters::NumericalFlux::Godunov);
+  assert(!weightAdjusted || setting.rusanovFactor() == 0.0);
   // the Riemann problem is stated over the quantities the Godunov state spans,
   // which is not the count the material declares where a solver carries the
   // relaxation in the same matrix
@@ -181,25 +185,16 @@ void fluxScalarsOfNode(const MaterialT& local,
   auto star = init::star<Cfg>::template view<0>::create(starData.data());
   liftedCoefficientMatrix<Cfg>(local, weightAdjusted, star);
 
-  // the Riemann problem, or the central flux the Rusanov form uses instead
+  // the states of the flux, and the damping of the Rusanov flux on the diagonal
   double correction = 0.0;
   if (faceType == FaceType::DynamicRupture) {
     godLocal.setZero();
     godNeighbor.setZero();
-  } else if (flux == parameters::NumericalFlux::Rusanov) {
-    godLocal.setZero();
-    godNeighbor.setZero();
-    // the diagonal the Godunov state has: a solver that folds the relaxation
-    // into its quantities keeps only the elastic rows of the state
-    for (std::size_t i = 0; i < Diagonal; ++i) {
-      if (godLocal.isInRange(i, i)) {
-        godLocal(i, i) = 0.5;
-        godNeighbor(i, i) = 0.5;
-      }
-    }
-    correction = std::max(local.getMaxWaveSpeed(), neighbor.getMaxWaveSpeed()) * 0.5;
   } else {
     seissol::model::getTransposedGodunovState(local, neighbor, faceType, godLocal, godNeighbor);
+    toFluxStates<Cfg>(setting, godLocal, godNeighbor);
+    correction = std::max(local.getMaxWaveSpeed(), neighbor.getMaxWaveSpeed()) * 0.5 *
+                 setting.rusanovFactor();
   }
   toCorrectorForm<Cfg>(godLocal);
 
@@ -214,7 +209,8 @@ void fluxScalarsOfNode(const MaterialT& local,
         const double a = star.isInRange(k, source.column) ? star(k, source.column) : 0.0;
         value += g * a;
       }
-      // Qcorr is the diagonal the Rusanov form adds, and zero otherwise
+      // Qcorr is the damping of the Rusanov flux, on the diagonal the Godunov state has: a solver
+      // that folds the relaxation into its quantities keeps only the elastic rows of the state
       if (source.row == source.column && source.row < Diagonal &&
           godunov.isInRange(source.row, source.row)) {
         value += correctionSign * correction;

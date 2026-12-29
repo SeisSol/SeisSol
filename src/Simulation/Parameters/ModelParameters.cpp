@@ -12,6 +12,7 @@
 #include "Core/Common/MaterialType.h"
 #include "Core/Common/RunConfigs.h"
 #include "Core/Data/ParameterReader.h"
+#include "Simulation/Parameters/FluxParameters.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/WavePropagationParameters.h"
 
@@ -201,21 +202,8 @@ WavePropagationParameters readWavePropagationParameters(ParameterReader* baseRea
     logError() << "The freqratio parameter must be positive; but that is currently not the case.";
   }
 
-  const auto flux =
-      reader->readWithDefaultStringEnum<NumericalFlux>("numflux",
-                                                       defaults.flux,
-                                                       {
-                                                           {"godunov", NumericalFlux::Godunov},
-                                                           {"rusanov", NumericalFlux::Rusanov},
-                                                       });
-
-  const auto fluxNearFault =
-      reader->readWithDefaultStringEnum<NumericalFlux>("numfluxnearfault",
-                                                       defaults.fluxNearFault,
-                                                       {
-                                                           {"godunov", NumericalFlux::Godunov},
-                                                           {"rusanov", NumericalFlux::Rusanov},
-                                                       });
+  const auto flux = readFluxSetting(reader, "");
+  const auto fluxNearFault = readFluxSetting(reader, "nearfault");
 
   // A build that can form the operator where the material is sampled needs the samples of every
   // cell, which decide where it does that (see OperatorVariant), so it takes them unless told
@@ -256,11 +244,11 @@ WavePropagationParameters readWavePropagationParameters(ParameterReader* baseRea
   const double weightAdjustedJumpRatio =
       reader->readWithDefault("weightadjustedjumpratio", defaults.weightAdjustedJumpRatio);
   if (weightAdjustedRatio > 0.0 &&
-      (flux == NumericalFlux::Rusanov || fluxNearFault == NumericalFlux::Rusanov)) {
-    // the Rusanov penalty acts on the state, which a cell without material at its faces would
-    // have to weigh with the material there first
-    logWarning() << "The faces of a weight-adjusted cell take the Godunov flux; the Rusanov flux "
-                    "applies to the faces between other cells only.";
+      (flux.rusanovFactor() != 0.0 || fluxNearFault.rusanovFactor() != 0.0)) {
+    // that damping acts on the jumps of the quantities, which a cell without material at its faces
+    // would have to weigh with the material there first
+    logWarning() << "The faces of a weight-adjusted cell take the Godunov flux in place of one "
+                    "with the damping of the Rusanov flux.";
   }
 
   // the parameters of the damage-breakage rheology that belong to the model (see DamageParameters)
@@ -331,6 +319,8 @@ WavePropagationParameters readWavePropagationParameters(ParameterReader* baseRea
 
   return WavePropagationParameters{.flux = flux,
                                    .fluxNearFault = fluxNearFault,
+                                   // from the face map (see readSeisSolParameters)
+                                   .fluxRules = {},
                                    .freqCentral = freqCentral,
                                    .freqRatio = freqRatio,
                                    .useCellHomogenizedMaterial = useCellHomogenizedMaterial,
