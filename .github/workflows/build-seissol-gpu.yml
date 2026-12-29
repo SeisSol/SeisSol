@@ -164,6 +164,9 @@ jobs:
     container:
       image: ${{ matrix.setup.container }}
       options: ${{ matrix.setup.container-options || ' ' }}
+    defaults:
+      run:
+        shell: bash
     needs: [seissol-build-test]
     # Only on master for now, and in runs started by hand: the runner takes one job at a time, so
     # the verification of every push queued up behind that of the pushes before it. It runs
