@@ -284,10 +284,17 @@ class FastVelocityWeakeningLaw
     return step;
   }
 
+  /// the change of the state variable up to the time point, from the one before it
+  /// (stateVariableChange)
+  SEISSOL_HOSTDEVICE static real coupledStateChange(const CoupledStateStep& step,
+                                                    real stateVarReference) {
+    return (step.steadyState - stateVarReference) * step.relaxation;
+  }
+
   /// the state variable at the time point, from the one before it (stateVariableAt)
   SEISSOL_HOSTDEVICE static real coupledState(const CoupledStateStep& step,
                                               real stateVarReference) {
-    return stateVarReference + (step.steadyState - stateVarReference) * step.relaxation;
+    return stateVarReference + coupledStateChange(step, stateVarReference);
   }
 
   /// V dPsi / dV and dPsi / dPsi_before at the time point
