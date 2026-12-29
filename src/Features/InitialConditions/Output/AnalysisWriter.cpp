@@ -44,6 +44,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <mpi.h>
 #include <string>
 #include <utility>
@@ -51,6 +52,21 @@
 #include <vector>
 
 namespace seissol::writer {
+
+namespace {
+
+/// `error` relative to the norm `reference` of the exact solution. Where that is zero, the result
+/// is that of the division, but without one: it would stop a run with
+/// SEISSOL_FLOATING_POINT_EXCEPTION=1.
+double relativeTo(double reference, double error) {
+  if (reference != 0) {
+    return error / reference;
+  }
+  return error > 0 ? std::numeric_limits<double>::infinity()
+                   : std::numeric_limits<double>::quiet_NaN();
+}
+
+} // namespace
 
 bool AnalysisWriter::analyses() const {
   const auto initialConditionType = initialization_.type;
@@ -359,9 +375,9 @@ void AnalysisWriter::printAnalysisOf(double simulationTime,
         const auto errL1 = errL1MPI[i];
         const auto errL2 = std::sqrt(errL2MPI[i]);
         const auto errLInf = errLInfRecv[i].first;
-        const auto errL1Rel = errL1 / analyticalL1MPI[i];
-        const auto errL2Rel = std::sqrt(errL2MPI[i] / analyticalL2MPI[i]);
-        const auto errLInfRel = errLInf / analyticalLInfMPI[i];
+        const auto errL1Rel = relativeTo(analyticalL1MPI[i], errL1);
+        const auto errL2Rel = std::sqrt(relativeTo(analyticalL2MPI[i], errL2MPI[i]));
+        const auto errLInfRel = relativeTo(analyticalLInfMPI[i], errLInf);
         logInfo() << "L1  , var[" << i << "] =\t" << errL1 << "\t" << errL1Rel;
         logInfo() << "L2  , var[" << i << "] =\t" << errL2 << "\t" << errL2Rel;
         logInfo() << "LInf, var[" << i << "] =\t" << errLInf << "\t" << errLInfRel << "at rank "
