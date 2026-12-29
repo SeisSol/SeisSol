@@ -37,9 +37,6 @@ class AsagiModule : public Module {
   /** The MPI mode used for ASAGI communication */
   AsagiMPIMode mpiMode_;
 
-  /** The real name set via the environment variable */
-  std::string mpiModeName_;
-
   /** The total number of threads (including the communication thread) */
   int totalThreads_;
 

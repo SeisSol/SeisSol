@@ -25,10 +25,6 @@ class TestModule : public seissol::Module {
 
   void postMesh() override { state = ModuleHook::PostMesh; }
 
-  void preLtsInit() override { state = ModuleHook::PreLtsInit; }
-
-  void postLtsInit() override { state = ModuleHook::PostLtsInit; }
-
   void preModel() override { state = ModuleHook::PreModel; }
 
   void postModel() override { state = ModuleHook::PostModel; }
@@ -58,8 +54,6 @@ class TestModule : public seissol::Module {
     modules.registerHook(*this, ModuleHook::PostMesh);
 
     if (regAll) {
-      modules.registerHook(*this, ModuleHook::PreLtsInit);
-      modules.registerHook(*this, ModuleHook::PostLtsInit);
       modules.registerHook(*this, ModuleHook::PreModel);
       modules.registerHook(*this, ModuleHook::PostModel);
     }
@@ -104,14 +98,6 @@ TEST_CASE("Module runthrough" * doctest::test_suite("modules")) {
 
   modules.callHook<ModuleHook::PostMesh>();
   CHECK(mod1.state == ModuleHook::PostMesh);
-  CHECK(mod2.state == ModuleHook::PostMesh);
-
-  modules.callHook<ModuleHook::PreLtsInit>();
-  CHECK(mod1.state == ModuleHook::PreLtsInit);
-  CHECK(mod2.state == ModuleHook::PostMesh);
-
-  modules.callHook<ModuleHook::PostLtsInit>();
-  CHECK(mod1.state == ModuleHook::PostLtsInit);
   CHECK(mod2.state == ModuleHook::PostMesh);
 
   modules.callHook<ModuleHook::PreModel>();

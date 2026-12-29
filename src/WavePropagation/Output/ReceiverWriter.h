@@ -123,7 +123,6 @@ class ReceiverWriter : public seissol::Module {
   //! the name of the output, which its files carry
   std::string name_;
   double samplingInterval_{0.0};
-  double endTime_{0.0};
 
   /// Additional derived quantities (e.g., rotation, strain)
   std::vector<std::shared_ptr<kernels::DerivedReceiverQuantity>> derivedQuantities_;

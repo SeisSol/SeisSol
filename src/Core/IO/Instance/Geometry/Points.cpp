@@ -48,31 +48,6 @@ std::vector<std::array<double, Dim>> concat(const Args&... args) {
   return output;
 }
 
-template <std::size_t Count, std::size_t Dim>
-std::vector<std::array<double, Dim * Count>>
-    cartesian(const std::vector<std::array<double, Dim>>& points) {
-  if constexpr (Count == 0) {
-    return {};
-  } else if constexpr (Count == 1) {
-    return points;
-  } else {
-    const auto subProduct = cartesian<Count - 1>(points);
-    std::vector<std::array<double, Dim * Count>> product(subProduct.size() * points.size());
-    for (std::size_t i = 0; i < points.size(); ++i) {
-      for (std::size_t j = 0; j < subProduct.size(); ++j) {
-        constexpr auto SubSize = Dim * (Count - 1);
-        for (std::size_t k = 0; k < SubSize; ++k) {
-          product[j + subProduct.size() * i][k] = subProduct[j][k];
-        }
-        for (std::size_t k = 0; k < Dim; ++k) {
-          product[j + subProduct.size() * i][k + SubSize] = points[i][k];
-        }
-      }
-    }
-    return product;
-  }
-}
-
 template <std::size_t Dim>
 std::vector<std::array<double, Dim>> simplex() {
   std::vector<std::array<double, Dim>> output(Dim + 1);
@@ -117,14 +92,6 @@ std::vector<std::array<double, 2>> pointsTriangle(int order) {
                    transform<2>(line, {{-1}, {1}}, {1, 0}),
                    transform<2>(line, {{0}, {-1}}, {0, 1}),
                    transform<2>(inner, {{scale, 0}, {0, scale}}, {offset, offset}));
-}
-
-std::vector<std::array<double, 2>> pointsQuadrangle(int order) {
-  return cartesian<2>(pointsLine(order));
-}
-
-std::vector<std::array<double, 3>> pointsHexahedron(int order) {
-  return cartesian<3>(pointsLine(order));
 }
 
 std::vector<std::array<double, 3>> pointsTetrahedron(int order) {

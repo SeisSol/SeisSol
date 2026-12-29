@@ -93,10 +93,6 @@ struct MaterialSetup<ViscoAcousticMaterial<N>>
   }
 };
 
-#ifdef SEISSOL_KERNELS_LINEARCKANELASTIC
-
-#endif
-
 } // namespace seissol::model
 
 #endif // SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_VISCOACOUSTIC_SETUP_H_

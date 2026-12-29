@@ -44,7 +44,6 @@ class ElementWiseBuilder : public ReceiverBasedOutputBuilder {
     initFaultDirections();
     initRotationMatrices();
     initJacobian2dMatrices();
-    outputData_->isActive = true;
   }
 
   protected:

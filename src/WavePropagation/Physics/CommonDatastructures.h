@@ -22,15 +22,6 @@
 
 namespace seissol::model {
 
-/// Solvers by which a material could name its own; Material::Solver holds Unknown, i.e. none. What
-/// a cell computes with does not depend on it: the configuration names the solver (Cfg::Solver).
-enum class LocalSolver {
-  Unknown,
-  CauchyKovalevski,
-  CauchyKovalevskiAnelastic,
-  SpaceTimePredictorPoroelastic
-};
-
 /**
  * A source row stiff enough that a space-time predictor has to factorise it
  * separately: it carries a damping term on the diagonal and feeds one other
@@ -64,9 +55,8 @@ struct Material {
   /// of a solid (see getTransposedFreeSurfaceGodunovState()), one wave per traction
   static constexpr std::array<int, 3> FreeSurfaceTractions{0, 3, 5};
   static constexpr std::array<int, 3> FreeSurfaceVelocities{6, 7, 8};
-  static constexpr std::size_t Mechanisms = 0;                // ?
-  static constexpr MaterialType Type = MaterialType::Solid;   // ?
-  static constexpr LocalSolver Solver = LocalSolver::Unknown; // ?
+  static constexpr std::size_t Mechanisms = 0;              // ?
+  static constexpr MaterialType Type = MaterialType::Solid; // ?
   static const inline std::string Text = "material";
   static const inline std::array<std::string, NumQuantities> Quantities = {};
   static constexpr std::size_t Parameters = 1; // rho

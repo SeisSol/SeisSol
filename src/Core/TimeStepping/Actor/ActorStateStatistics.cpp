@@ -21,9 +21,7 @@ ActorStateStatistics::ActorStateStatistics(unsigned globalClusterId, LoopStatist
       loopStatistics_(loopStatistics) {}
 
 void ActorStateStatistics::enter(solver::ActorState actorState) {
-  if (actorState == currentSample_.state) {
-    ++currentSample_.numEnteredRegion;
-  } else {
+  if (actorState != currentSample_.state) {
     exit();
     currentSample_ = Sample(actorState);
   }
@@ -38,7 +36,7 @@ void ActorStateStatistics::exit() {
 }
 
 ActorStateStatistics::Sample::Sample(seissol::solver::ActorState state)
-    : state(state), end(std::nullopt), numEnteredRegion(0) {
+    : state(state), end(std::nullopt) {
   (void)clock_gettime(CLOCK_MONOTONIC, &begin);
 }
 void ActorStateStatistics::Sample::finish() {

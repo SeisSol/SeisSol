@@ -8,14 +8,13 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_OUTPUT_DOFSYNC_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_OUTPUT_DOFSYNC_H_
 
-#include "Core/Modules/Module.h"
 #include "Core/TimeStepping/Layout/Halo.h"
 
 namespace seissol::writer {
 
 /// Brings the unknowns of the ghost cells (LTS::DofsHalo) up to date, for the outputs that read
 /// both sides of a fault between two ranks: the energies and the fault output.
-class DofSync : public seissol::Module {
+class DofSync {
   public:
   void setup(const initializer::MeshLayout& layout, LTS::Storage* storage);
   /// Collective. Exchanges the unknowns in the memory of the host, so those of the device have to

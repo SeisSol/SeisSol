@@ -1100,8 +1100,6 @@ void initFeatureOutputs(seissol::SeisSol& seissolInstance) {
   }
 }
 
-void enableFreeSurfaceOutput(const seissol::SeisSol& seissolInstance) {}
-
 } // namespace
 
 void seissol::initializer::initprocedure::createOutputDirectory(seissol::SeisSol& seissolInstance) {
@@ -1136,7 +1134,6 @@ void seissol::initializer::initprocedure::initIO(seissol::SeisSol& seissolInstan
                                             seissolInstance.writtenFiles());
   seissolInstance.engine().timeManager().writeClustering();
 
-  enableFreeSurfaceOutput(seissolInstance);
   initFeatureOutputs(seissolInstance);
   setupCheckpointing(seissolInstance);
   setupOutput(seissolInstance);
