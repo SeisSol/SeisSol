@@ -320,11 +320,9 @@ void initModel(seissol::SeisSol& seissolInstance) {
   }
   logInfo() << "Plasticity:" << (seissolInstance.parameters().plasticity.enabled ? "on" : "off");
   logInfo() << "Sponge:" << (seissolInstance.parameters().sponge.enabled() ? "on" : "off");
-  logInfo() << "Flux:"
-            << parameters::fluxToString(seissolInstance.parameters().wavePropagation.flux).c_str();
-  logInfo() << "Flux near fault:"
-            << parameters::fluxToString(seissolInstance.parameters().wavePropagation.fluxNearFault)
-                   .c_str();
+  const auto& wavePropagation = seissolInstance.parameters().wavePropagation;
+  logInfo() << "Flux:" << wavePropagation.flux.describe().c_str();
+  logInfo() << "Flux near fault:" << wavePropagation.fluxNearFault.describe().c_str();
 
   auto& engine = seissolInstance.engine();
   internal::checkConfigBoundaries(engine.ltsStorage());
@@ -333,7 +331,7 @@ void initModel(seissol::SeisSol& seissolInstance) {
   logInfo() << "Initialize cell material parameters.";
   initializeCellMaterial(seissolInstance);
 
-  // whether the cells can have their faces depends on their material as well
+  // needs the cell materials: the free surface with gravity takes a cell without shear modulus
   internal::checkFaceTypeSupport(engine.ltsStorage(),
                                  seissolInstance.parameters().initialization.type);
 

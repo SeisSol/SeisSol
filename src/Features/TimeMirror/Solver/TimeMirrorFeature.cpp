@@ -15,6 +15,8 @@
 #include "Features/TimeMirror/Solver/InstantaneousTimeMirrorManager.h"
 #include "WavePropagation/WavePropagationParameters.h"
 
+#include <utility>
+
 namespace seissol::physics {
 
 TimeMirrorFeature::TimeMirrorFeature(
@@ -22,7 +24,8 @@ TimeMirrorFeature::TimeMirrorFeature(
     initializer::parameters::ITMParameters parameters,
     initializer::parameters::WavePropagationParameters wavePropagation,
     geometry::MeshReader& mesh)
-    : run_(run), parameters_(parameters), wavePropagation_(wavePropagation), mesh_(mesh) {}
+    : run_(run), parameters_(parameters), wavePropagation_(std::move(wavePropagation)),
+      mesh_(mesh) {}
 
 void TimeMirrorFeature::initSideConditions(solver::TimeManager& timeManager, LTS::Storage& cells) {
   if (!parameters_.itmEnabled) {

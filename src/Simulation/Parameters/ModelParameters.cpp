@@ -11,6 +11,7 @@
 #include "Core/Common/ConfigValue.h"
 #include "Core/Common/RunConfigs.h"
 #include "Core/Data/ParameterReader.h"
+#include "Simulation/Parameters/FluxParameters.h"
 #include "WavePropagation/WavePropagationParameters.h"
 
 #include <algorithm>
@@ -199,24 +200,10 @@ WavePropagationParameters readWavePropagationParameters(ParameterReader* baseRea
     logError() << "The freqratio parameter must be positive; but that is currently not the case.";
   }
 
-  const auto flux =
-      reader->readWithDefaultStringEnum<NumericalFlux>("numflux",
-                                                       defaults.flux,
-                                                       {
-                                                           {"godunov", NumericalFlux::Godunov},
-                                                           {"rusanov", NumericalFlux::Rusanov},
-                                                       });
-
-  const auto fluxNearFault =
-      reader->readWithDefaultStringEnum<NumericalFlux>("numfluxnearfault",
-                                                       defaults.fluxNearFault,
-                                                       {
-                                                           {"godunov", NumericalFlux::Godunov},
-                                                           {"rusanov", NumericalFlux::Rusanov},
-                                                       });
-
-  return WavePropagationParameters{.flux = flux,
-                                   .fluxNearFault = fluxNearFault,
+  return WavePropagationParameters{.flux = readFluxSetting(reader, ""),
+                                   .fluxNearFault = readFluxSetting(reader, "nearfault"),
+                                   // from the face map (see readSeisSolParameters)
+                                   .fluxRules = {},
                                    .freqCentral = freqCentral,
                                    .freqRatio = freqRatio,
                                    .useCellHomogenizedMaterial = useCellHomogenizedMaterial,

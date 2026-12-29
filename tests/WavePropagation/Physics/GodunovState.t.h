@@ -15,8 +15,11 @@
 #include "Values.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/Datastructures.h"
+#include "WavePropagation/Physics/RiemannDamping.h"
 #include "WavePropagation/Physics/acoustic/Datastructures.h"
+#include "WavePropagation/Setup/FluxStates.h"
 #include "WavePropagation/Solver/Setup.h"
+#include "WavePropagation/WavePropagationParameters.h"
 
 #include <Eigen/Dense>
 #include <algorithm>
@@ -209,6 +212,167 @@ TEST_CASE_TEMPLATE("Godunov state is correct" * doctest::test_suite("model"),
     testProjector(qgodNeighbor, Quantities, StructuralEpsilon);
   }
 }
+
+TEST_CASE_TEMPLATE("Scaling the upwind damping of the Godunov state scales only the damping" *
+                       doctest::test_suite("model"),
+                   Cfg,
+                   SEISSOL_CONFIG_TYPES) {
+  using MaterialT = model::MaterialOf<Cfg>;
+  using real = Real<Cfg>;
+  constexpr std::size_t Quantities = MaterialT::NumElasticQuantities;
+  constexpr double StructuralEpsilon = 1e2 * std::numeric_limits<real>::epsilon();
+  constexpr auto Groups = MaterialT::PrimaryGroups;
+  constexpr std::size_t Count = model::totalExtent(Groups);
+
+  real localData[tensor::QgodLocal<Cfg>::size()]{};
+  real neighborData[tensor::QgodNeighbor<Cfg>::size()]{};
+  real localReference[tensor::QgodLocal<Cfg>::size()]{};
+  real neighborReference[tensor::QgodNeighbor<Cfg>::size()]{};
+  auto qgodLocal = init::QgodLocal<Cfg>::view::create(localData);
+  auto qgodNeighbor = init::QgodNeighbor<Cfg>::view::create(neighborData);
+  auto refLocal = init::QgodLocal<Cfg>::view::create(localReference);
+  auto refNeighbor = init::QgodNeighbor<Cfg>::view::create(neighborReference);
+
+  const auto slot = [&](std::size_t index, bool tractionJumps) {
+    return model::dampingSlot(model::faceComponentOf(Groups, index),
+                              model::isExtraComponent(Groups, index),
+                              tractionJumps);
+  };
+  // the pressure and the normal velocity of a fluid have shares of their own; its tangential
+  // velocity, without a partner in its pair, takes the one of the material
+  constexpr auto PressureOffset = model::roleOffset(Groups, model::FaceRole::ExtraTraction);
+  if constexpr (PressureOffset < Count) {
+    constexpr auto FluidOffset = model::roleOffset(Groups, model::FaceRole::ExtraVelocity);
+    REQUIRE(slot(PressureOffset, true) == 5);
+    REQUIRE(slot(FluidOffset, false) == 4);
+    REQUIRE(slot(FluidOffset + 1, true) == 3);
+    REQUIRE(slot(FluidOffset + 2, false) == 1);
+  }
+
+  for (const bool heterogeneous : {false, true}) {
+    CAPTURE(heterogeneous);
+    const MaterialT local(SolutionData<MaterialT>::MaterialVal1);
+    const MaterialT neighbor(heterogeneous ? SolutionData<MaterialT>::MaterialVal2
+                                           : SolutionData<MaterialT>::MaterialVal1);
+    model::getTransposedGodunovState(local, neighbor, FaceType::Regular, refLocal, refNeighbor);
+
+    const auto compute = [&](const model::DampingShares& shares) {
+      model::getTransposedGodunovState(local, neighbor, FaceType::Regular, qgodLocal, qgodNeighbor);
+      model::scaleRiemannDamping<MaterialT>(qgodLocal, qgodNeighbor, shares);
+    };
+
+    SUBCASE("Full damping leaves the state as it is") {
+      compute(model::UpwindDamping);
+      for (std::size_t i = 0; i < Quantities; ++i) {
+        for (std::size_t j = 0; j < Quantities; ++j) {
+          if (qgodLocal.isInRange(i, j)) {
+            REQUIRE(qgodLocal(i, j) == refLocal(i, j));
+          }
+          if (qgodNeighbor.isInRange(i, j)) {
+            REQUIRE(qgodNeighbor(i, j) == refNeighbor(i, j));
+          }
+        }
+      }
+    }
+
+    SUBCASE("Partial damping scales the damping blocks symmetrically and keeps the identity") {
+      const model::DampingShares shares{0.3, 0.7, 0.5, 0.0, 0.9, 0.2};
+      compute(shares);
+      testConsistency(qgodLocal, qgodNeighbor, Quantities, StructuralEpsilon);
+      for (std::size_t i = 0; i < Count; ++i) {
+        const auto quantity = model::faceComponentOf(Groups, i);
+        for (std::size_t j = 0; j < Count; ++j) {
+          const auto state = model::faceComponentOf(Groups, j);
+          double factor = 1.0;
+          if (model::isTraction(state) && model::isVelocity(quantity)) {
+            factor = std::sqrt(shares[slot(j, false)] * shares[slot(i, false)]);
+          } else if (model::isVelocity(state) && model::isTraction(quantity)) {
+            factor = std::sqrt(shares[slot(j, true)] * shares[slot(i, true)]);
+          }
+          if (qgodLocal.isInRange(i, j)) {
+            const double expected = factor * castReal(refLocal(i, j));
+            REQUIRE(castReal(qgodLocal(i, j)) ==
+                    doctest::Approx(expected).epsilon(StructuralEpsilon));
+          }
+          if (qgodNeighbor.isInRange(i, j)) {
+            const double expected = factor * castReal(refNeighbor(i, j));
+            REQUIRE(castReal(qgodNeighbor(i, j)) ==
+                    doctest::Approx(expected).epsilon(StructuralEpsilon));
+          }
+          // no damping of the tangential traction jumps: the velocity of the state takes nothing
+          // from the tractions through a component of that share
+          if (model::isVelocity(state) && model::isTraction(quantity) &&
+              (slot(j, true) == 3 || slot(i, true) == 3)) {
+            if (qgodLocal.isInRange(i, j)) {
+              REQUIRE(qgodLocal(i, j) == 0);
+            }
+            if (qgodNeighbor.isInRange(i, j)) {
+              REQUIRE(qgodNeighbor(i, j) == 0);
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE_TEMPLATE("The states of a flux are the damped Godunov states, blended with the mean" *
+                       doctest::test_suite("model"),
+                   Cfg,
+                   SEISSOL_CONFIG_TYPES) {
+  using MaterialT = model::MaterialOf<Cfg>;
+  using real = Real<Cfg>;
+  using initializer::parameters::FluxSetting;
+  using initializer::parameters::NumericalFlux;
+  constexpr std::size_t Quantities = MaterialT::NumElasticQuantities;
+  constexpr double Epsilon = 1e2 * std::numeric_limits<real>::epsilon();
+
+  const MaterialT local(SolutionData<MaterialT>::MaterialVal1);
+  const MaterialT neighbor(SolutionData<MaterialT>::MaterialVal2);
+
+  real localData[tensor::QgodLocal<Cfg>::size()]{};
+  real neighborData[tensor::QgodNeighbor<Cfg>::size()]{};
+  real localReference[tensor::QgodLocal<Cfg>::size()]{};
+  real neighborReference[tensor::QgodNeighbor<Cfg>::size()]{};
+  auto qgodLocal = init::QgodLocal<Cfg>::view::create(localData);
+  auto qgodNeighbor = init::QgodNeighbor<Cfg>::view::create(neighborData);
+  auto refLocal = init::QgodLocal<Cfg>::view::create(localReference);
+  auto refNeighbor = init::QgodNeighbor<Cfg>::view::create(neighborReference);
+
+  const model::DampingShares shares{0.3, 0.7, 0.5, 0.0, 0.9, 0.2};
+  const std::vector<FluxSetting> settings{
+      FluxSetting{.flux = NumericalFlux::Godunov},
+      FluxSetting{.flux = NumericalFlux::Godunov, .damping = shares},
+      FluxSetting{.flux = NumericalFlux::Mixed, .gpart = 0.3, .rpart = 0.1, .damping = shares},
+      FluxSetting{.flux = NumericalFlux::Centered, .damping = shares},
+      FluxSetting{.flux = NumericalFlux::Rusanov, .damping = shares}};
+  for (const auto& setting : settings) {
+    CAPTURE(setting.describe());
+    model::getTransposedGodunovState(local, neighbor, FaceType::Regular, refLocal, refNeighbor);
+    model::scaleRiemannDamping<MaterialT>(refLocal, refNeighbor, setting.damping);
+
+    model::getTransposedGodunovState(local, neighbor, FaceType::Regular, qgodLocal, qgodNeighbor);
+    initializer::toFluxStates<Cfg>(setting, qgodLocal, qgodNeighbor);
+
+    // one state of the face, whatever the flux: the parts of the two sides are the identity
+    testConsistency(qgodLocal, qgodNeighbor, Quantities, Epsilon);
+    const auto compare = [&](auto& state, auto& reference) {
+      for (std::size_t i = 0; i < Quantities; ++i) {
+        for (std::size_t j = 0; j < Quantities; ++j) {
+          if (state.isInRange(i, j)) {
+            const double mean = i == j ? 0.5 : 0.0;
+            const double expected = setting.godunovShare() * castReal(reference(i, j)) +
+                                    (1 - setting.godunovShare()) * mean;
+            REQUIRE(castReal(state(i, j)) == doctest::Approx(expected).epsilon(Epsilon));
+          }
+        }
+      }
+    };
+    compare(qgodLocal, refLocal);
+    compare(qgodNeighbor, refNeighbor);
+  }
+}
+
 TEST_CASE_TEMPLATE("Between an anisotropic and an isotropic solid, the Godunov state is the "
                    "isotropic one where the anisotropic solid is isotropic" *
                        doctest::test_suite("model"),

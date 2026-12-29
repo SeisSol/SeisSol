@@ -7,6 +7,7 @@
 
 add_library(seissol-data OBJECT
     ParameterReader.cpp
+    RangeList.cpp
 )
 
 target_link_libraries(seissol-data PUBLIC seissol-common-properties)

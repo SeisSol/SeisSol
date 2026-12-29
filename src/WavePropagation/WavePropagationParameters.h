@@ -8,32 +8,77 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_WAVEPROPAGATIONPARAMETERS_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_WAVEPROPAGATIONPARAMETERS_H_
 
+#include "Core/Common/SegmentMap.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <string>
+#include <vector>
 
 namespace seissol::initializer::parameters {
 
 /// The numerical flux between two cells: the exact solution of the Riemann problem at their face
-/// (Godunov), or the central flux with a penalty on the jump, by the larger of their maximum wave
-/// speeds (Rusanov). The faces of boundary conditions, those between a solid and a fluid, and those
+/// (Godunov), the mean of the two sides with a penalty on the jump, by the larger of their maximum
+/// wave speeds (Rusanov), that mean alone (Centered), or a weighting of all three (Mixed), see
+/// FluxSetting. The faces of boundary conditions, those between a solid and a fluid, and those
 /// whose state model::coupledGodunov() gives take the Godunov flux whatever a run asks for.
-enum class NumericalFlux { Godunov, Rusanov };
+enum class NumericalFlux { Godunov, Rusanov, Centered, Mixed };
 
-inline std::string fluxToString(NumericalFlux flux) {
-  if (flux == NumericalFlux::Godunov) {
-    return "Godunov flux";
+/**
+ * A flux with its parts, which only "mixed" and its presets have: the share of the Godunov flux
+ * (the rest is the centered flux), and that of the damping of the Rusanov flux. The shares of the
+ * upwind damping in the Godunov flux (see model::DampingShares) are those of the velocity jumps
+ * (normal, tangential), of the traction jumps (normal, tangential), and of the jumps of the
+ * velocity and the pressure of a fluid (normal); all 1 is the Godunov flux.
+ */
+struct FluxSetting {
+  NumericalFlux flux{NumericalFlux::Godunov};
+  double gpart{0};
+  double rpart{0};
+  std::array<double, 6> damping{1, 1, 1, 1, 1, 1};
+
+  bool operator==(const FluxSetting& other) const = default;
+
+  /// The share of the Godunov flux; the rest is the centered flux.
+  [[nodiscard]] double godunovShare() const;
+  /// The factor of the damping of the Rusanov flux.
+  [[nodiscard]] double rusanovFactor() const;
+
+  /// The flux with its parts, as the log shows it.
+  [[nodiscard]] std::string describe() const;
+};
+
+/**
+ * A rule of the face map for the flux of regular faces: it selects the faces with one of its tags
+ * (any, without tags) that have a cell of one of its mesh groups on either side (any, without
+ * groups), and sets the flux of those near the fault, of the others, or of both.
+ */
+struct FaceFluxRule {
+  std::optional<SegmentMap<std::uint32_t, bool>> tags;
+  std::optional<SegmentMap<int, bool>> groups;
+  std::optional<FluxSetting> flux;
+  std::optional<FluxSetting> fluxNearFault;
+  // the entry of the face map, for the log
+  std::string name;
+
+  [[nodiscard]] bool selects(std::uint32_t tag, int group, int neighborGroup) const;
+  /// The flux that it sets for the faces near the fault, or for the others; none if it leaves them.
+  [[nodiscard]] const std::optional<FluxSetting>& fluxFor(bool nearFault) const {
+    return nearFault ? fluxNearFault : flux;
   }
-  if (flux == NumericalFlux::Rusanov) {
-    return "Rusanov flux";
-  }
-  return "(unknown flux)";
-}
+};
 
 /// How a run propagates the waves, from the section `Equations` of the parameter file: the
 /// numerical fluxes, the attenuation, how the cells sample their material, and gravity.
 struct WavePropagationParameters {
-  NumericalFlux flux{NumericalFlux::Godunov};
+  // the flux of the regular faces
+  FluxSetting flux;
   // the flux at the faces of the cells next to a fault (one of the two cells has a fault face)
-  NumericalFlux fluxNearFault{NumericalFlux::Godunov};
+  FluxSetting fluxNearFault;
+  // the rules of the face map for the flux of regular faces, in its order
+  std::vector<FaceFluxRule> fluxRules;
   // the attenuation of the viscoelastic and viscoacoustic materials: its central frequency (Hz),
   // and the ratio of the highest to the lowest frequency of the band it holds for (read only for
   // runs with one of them)
@@ -43,6 +88,18 @@ struct WavePropagationParameters {
   bool useCellHomogenizedMaterial{true};
   // of the free surface with gravity
   double gravitationalAcceleration{9.81};
+
+  /// The rule of the face map that decides the flux of a regular face with the tag `tag` between
+  /// cells of the mesh groups `group` and `neighborGroup`: the first that selects the face and sets
+  /// a flux for it (near the fault, or not); none if the parameter file does.
+  [[nodiscard]] std::optional<std::size_t>
+      fluxRuleOf(std::uint32_t tag, int group, int neighborGroup, bool nearFault) const;
+  /// The flux that `rule` (see fluxRuleOf()) sets, or that of the parameter file without one.
+  [[nodiscard]] const FluxSetting& fluxOfRule(const std::optional<std::size_t>& rule,
+                                              bool nearFault) const;
+  /// The flux of such a face, by its rule or by the parameter file.
+  [[nodiscard]] const FluxSetting&
+      fluxOf(std::uint32_t tag, int group, int neighborGroup, bool nearFault) const;
 };
 
 } // namespace seissol::initializer::parameters

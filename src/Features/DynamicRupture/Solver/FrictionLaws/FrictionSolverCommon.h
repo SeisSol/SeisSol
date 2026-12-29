@@ -1026,9 +1026,8 @@ SEISSOL_HOSTDEVICE inline std::pair<Real<Cfg>, Real<Cfg>>
     const Real<Cfg> u1 = (strength + slipRate * e22) * t1 - slipRate * e12 * t2;
     const Real<Cfg> u2 = -slipRate * e21 * t1 + (strength + slipRate * e11) * t2;
 
-    const Real<Cfg> umag = misc::magnitude(u1, u2);
-    if (umag > 0) {
-      const Real<Cfg> inv = static_cast<Real<Cfg>>(1.0) / umag;
+    const Real<Cfg> inv = misc::inverseMagnitude(misc::magnitude(u1, u2));
+    if (inv > 0) {
       return {u1 * inv, u2 * inv};
     }
   }
@@ -1050,6 +1049,8 @@ struct SlipRateSolution {
   Real<Cfg> projectedTraction{};
   /// the divisor the slip rate was obtained with, eta + slope * (eta n)_n
   Real<Cfg> etaEff{};
+  /// the strength at the slip rate
+  Real<Cfg> strength{};
 };
 
 /**
@@ -1081,9 +1082,7 @@ SEISSOL_HOSTDEVICE inline void solveSlipRate(const ImpedancesAndEta<Cfg>& impAnd
                                              Real<Cfg> strength,
                                              Real<Cfg> strengthSlope,
                                              SlipRateSolution<Cfg>& solution) {
-  const Real<Cfg> invAbsolute = (tractionMagnitude > 0)
-                                    ? static_cast<Real<Cfg>>(1.0) / tractionMagnitude
-                                    : static_cast<Real<Cfg>>(0.0);
+  const Real<Cfg> invAbsolute = misc::inverseMagnitude(tractionMagnitude);
   // Only an anisotropic material changes them below, which the check does not see in the others.
   // NOLINTBEGIN(misc-const-correctness)
   Real<Cfg> n1 = traction1 * invAbsolute;
@@ -1101,7 +1100,10 @@ SEISSOL_HOSTDEVICE inline void solveSlipRate(const ImpedancesAndEta<Cfg>& impAnd
   const auto solveAlongDirection = [&] {
     etaEff = eta + strengthSlope * etaNormal;
     // a pathologically large coupling must never flip the sign of the divisor
-    etaEff = (etaEff > 0) ? etaEff : eta;
+    if (!(etaEff > 0)) {
+      etaNormal = 0;
+      etaEff = eta;
+    }
     slipRate = std::max(static_cast<Real<Cfg>>(0.0), (projectedTraction - strength) / etaEff);
   };
   solveAlongDirection();
@@ -1126,7 +1128,8 @@ SEISSOL_HOSTDEVICE inline void solveSlipRate(const ImpedancesAndEta<Cfg>& impAnd
     solveAlongDirection();
   }
 
-  solution = {slipRate, n1, n2, projectedTraction, etaEff};
+  solution = {
+      slipRate, n1, n2, projectedTraction, etaEff, strength + strengthSlope * etaNormal * slipRate};
 }
 
 } // namespace seissol::dr::friction_law::common

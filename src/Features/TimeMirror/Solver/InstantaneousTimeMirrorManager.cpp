@@ -22,6 +22,7 @@
 #include "WavePropagation/WavePropagationParameters.h"
 
 #include <cstddef>
+#include <utility>
 #include <utils/logger.h>
 #include <vector>
 
@@ -67,7 +68,7 @@ InstantaneousTimeMirrorManager::InstantaneousTimeMirrorManager(
     RunContext& run,
     initializer::parameters::ITMParameters itm,
     initializer::parameters::WavePropagationParameters wavePropagation)
-    : run_(run), itm_(itm), wavePropagation_(wavePropagation) {}
+    : run_(run), itm_(itm), wavePropagation_(std::move(wavePropagation)) {}
 
 InstantaneousTimeMirrorManager::~InstantaneousTimeMirrorManager() = default;
 

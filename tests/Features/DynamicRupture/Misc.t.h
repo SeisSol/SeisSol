@@ -90,6 +90,27 @@ TEST_CASE("DR Misc magnitude" * doctest::test_suite("dynamicrupture")) {
 }
 
 // ---------------------------------------------------------------------------
+// inverseMagnitude
+// ---------------------------------------------------------------------------
+
+TEST_CASE_TEMPLATE("DR Misc inverseMagnitude" * doctest::test_suite("dynamicrupture"),
+                   T,
+                   float,
+                   double) {
+  constexpr T Zero = 0;
+  constexpr T Smallest = std::numeric_limits<T>::min();
+
+  CHECK(inverseMagnitude(static_cast<T>(4)) == static_cast<T>(0.25));
+  CHECK(inverseMagnitude(Smallest) == 1 / Smallest);
+  CHECK(std::isfinite(inverseMagnitude(Smallest)));
+
+  // no direction, and a reciprocal beyond the largest number
+  CHECK(inverseMagnitude(Zero) == Zero);
+  CHECK(inverseMagnitude(std::nextafter(Smallest, Zero)) == Zero);
+  CHECK(inverseMagnitude(std::numeric_limits<T>::denorm_min()) == Zero);
+}
+
+// ---------------------------------------------------------------------------
 // clamp
 // ---------------------------------------------------------------------------
 

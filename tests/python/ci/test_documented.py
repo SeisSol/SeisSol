@@ -71,6 +71,14 @@ def test_a_name_with_a_number(tmp_path):
     assert missing(tmp_path / "c", code, "``FileName1``") == []
 
 
+def test_a_name_with_a_word(tmp_path):
+    code = 'reader.read<double>("fluxrpart" + suffix); readFluxSetting(reader, "nearfault");'
+    assert missing(tmp_path / "a", code, "``numflux``") == [
+        ("parameter", "fluxrpart...")
+    ]
+    assert missing(tmp_path / "b", code, "``FluxRPartNearFault``") == []
+
+
 def test_a_section(tmp_path):
     code = 'baseReader->readSubNode("equations");'
     assert missing(tmp_path / "a", code, "``equations``") == [("section", "equations")]

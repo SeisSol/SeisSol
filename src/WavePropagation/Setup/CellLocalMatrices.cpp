@@ -20,6 +20,7 @@
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Backmap.h"
 #include "Core/Memory/Tree/Layer.h"
+#include "Core/Parallel/MPI.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/runtime.h"
@@ -29,6 +30,7 @@
 #include "WavePropagation/Physics/Datastructures.h" // IWYU pragma: keep
 #include "WavePropagation/Physics/FaceCoupling.h"
 #include "WavePropagation/Setup/BoundarySetup.h"
+#include "WavePropagation/Setup/FluxStates.h"
 #include "WavePropagation/Solver/BoundaryHelper.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
@@ -42,6 +44,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <mpi.h>
+#include <optional>
+#include <string>
 #include <utils/logger.h>
 #include <vector>
 
@@ -92,13 +97,23 @@ void setTransposed(View& view, const Eigen::MatrixXd& matrix) {
   }
 }
 
-/// The star matrices and flux solvers of the cells of a layer of the configuration `Cfg`.
+/// Where the faces that take the flux of a rule of the face map (of the parameter file without one)
+/// are counted, those near the fault and the others apart.
+std::size_t faceCountSlot(const std::optional<std::size_t>& rule, bool nearFault) {
+  const std::size_t source = rule.has_value() ? *rule + 1 : 0;
+  return 2 * source + (nearFault ? 1 : 0);
+}
+
+/// The star matrices and flux solvers of the cells of a layer of the configuration `Cfg`. Counts
+/// the regular faces by their flux in `faceCounts` (see faceCountSlot(); the last entry is for
+/// those that keep the Godunov flux at an interface).
 template <typename Cfg>
 void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
                                         const seissol::geometry::MeshReader& meshReader,
                                         LTS::Storage& ltsStorage,
                                         const ClusterLayout& clusterLayout,
-                                        const parameters::WavePropagationParameters& parameters) {
+                                        const parameters::WavePropagationParameters& parameters,
+                                        std::vector<std::size_t>& faceCounts) {
   using real = Real<Cfg>;
   const std::vector<Element>& elements = meshReader.getElements();
   const std::vector<Vertex>& vertices = meshReader.getVertices();
@@ -139,9 +154,6 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
     real qGodNeighborData[tensor::QgodNeighbor<Cfg>::size()]{};
     auto qGodLocal = init::QgodLocal<Cfg>::view::create(qGodLocalData);
     auto qGodNeighbor = init::QgodNeighbor<Cfg>::view::create(qGodNeighborData);
-
-    real rusanovPlusNull[tensor::QcorrLocal<Cfg>::size()]{};
-    real rusanovMinusNull[tensor::QcorrNeighbor<Cfg>::size()]{};
 
 #pragma omp for schedule(static)
     for (std::size_t cell = 0; cell < layer.size(); ++cell) {
@@ -310,30 +322,9 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
         const auto wavespeedNeighbor = material[cell].neighbor[side]->getMaxWaveSpeed();
         const auto wavespeed = std::max(wavespeedLocal, wavespeedNeighbor);
 
-        real centralFluxData[tensor::QgodLocal<Cfg>::size()]{};
-        real rusanovPlusData[tensor::QcorrLocal<Cfg>::size()]{};
-        real rusanovMinusData[tensor::QcorrNeighbor<Cfg>::size()]{};
-        auto centralFluxView = init::QgodLocal<Cfg>::view::create(centralFluxData);
-        auto rusanovPlusView = init::QcorrLocal<Cfg>::view::create(rusanovPlusData);
-        auto rusanovMinusView = init::QcorrNeighbor<Cfg>::view::create(rusanovMinusData);
-        // the diagonal ends where the stored block does: with the memory variables among the
-        // unknowns, these matrices keep only the rows of the quantities of the Riemann problem
-        for (size_t i = 0;
-             i < std::min(tensor::QgodLocal<Cfg>::Shape[0], tensor::QgodLocal<Cfg>::Shape[1]);
-             i++) {
-          if (centralFluxView.isInRange(i, i)) {
-            centralFluxView(i, i) = 0.5;
-          }
-          if (rusanovPlusView.isInRange(i, i)) {
-            rusanovPlusView(i, i) = wavespeed * 0.5;
-          }
-          if (rusanovMinusView.isInRange(i, i)) {
-            rusanovMinusView(i, i) = -wavespeed * 0.5;
-          }
-        }
-
         // check if we're on a face that has an adjacent cell with DR face
-        const auto fluxDefault = isSpecialBC(side) ? parameters.fluxNearFault : parameters.flux;
+        const bool nearFault = isSpecialBC(side);
+        const bool regular = cellInformation[cell].faceTypes[side] == FaceType::Regular;
 
         const auto enforceGodunovBc =
             boundaryProperties(cellInformation[cell].faceTypes[side]).enforcesGodunovFlux;
@@ -342,7 +333,51 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
 
         const auto enforceGodunov = enforceGodunovBc || enforceGodunovEa || interfaceState;
 
-        const auto flux = enforceGodunov ? parameters::NumericalFlux::Godunov : fluxDefault;
+        // the flux of a regular face: the one of the first rule of the face map that selects it
+        // by its tag and the mesh groups on both sides, else the one of the parameter file; both
+        // cells of the face see the same tag and groups, and take the same flux
+        std::optional<std::size_t> rule;
+        if (regular) {
+          const auto& neighborInformation = ltsStorage.lookup<LTS::SecondaryInformation>(
+              secondaryInformation[cell].faceNeighbors[side]);
+          rule = parameters.fluxRuleOf(static_cast<std::uint32_t>(elements[meshId].faultTags[side]),
+                                       secondaryInformation[cell].group,
+                                       neighborInformation.group,
+                                       nearFault);
+          // count each face once, at the cell with the smaller global id: not at the duplicates of
+          // the cell in the copy layer, or at its copies which hold other simulations
+          if (secondaryInformation[cell].globalId < neighborInformation.globalId &&
+              secondaryInformation[cell].duplicate == 0 && secondaryInformation[cell].copyId == 0) {
+            const auto slot =
+                enforceGodunov ? faceCounts.size() - 1 : faceCountSlot(rule, nearFault);
+#pragma omp atomic
+            ++faceCounts[slot];
+          }
+        }
+        // the states of this flux; a face that enforces the Godunov flux keeps it whole
+        const auto setting =
+            enforceGodunov ? parameters::FluxSetting{} : parameters.fluxOfRule(rule, nearFault);
+
+        // the damping of the Rusanov flux
+        real rusanovPlusData[tensor::QcorrLocal<Cfg>::size()]{};
+        real rusanovMinusData[tensor::QcorrNeighbor<Cfg>::size()]{};
+        auto rusanovPlusView = init::QcorrLocal<Cfg>::view::create(rusanovPlusData);
+        auto rusanovMinusView = init::QcorrNeighbor<Cfg>::view::create(rusanovMinusData);
+        const double rusanovFactor = setting.rusanovFactor();
+        toFluxStates<Cfg>(setting, qGodLocal, qGodNeighbor);
+        // the diagonal ends where the stored block does: with the memory variables among the
+        // unknowns, these matrices keep only the rows of the quantities of the Riemann problem
+        const double damping = wavespeed * 0.5 * rusanovFactor;
+        for (std::size_t i = 0;
+             i < std::min(tensor::QgodLocal<Cfg>::Shape[0], tensor::QgodLocal<Cfg>::Shape[1]);
+             ++i) {
+          if (rusanovPlusView.isInRange(i, i)) {
+            rusanovPlusView(i, i) = damping;
+          }
+          if (rusanovMinusView.isInRange(i, i)) {
+            rusanovMinusView(i, i) = -damping;
+          }
+        }
 
         runtime::kernel::computeFluxSolverLocal localKrnl;
         localKrnl.fluxScale = fluxScale;
@@ -351,13 +386,8 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
         if (cellInformation[cell].faceTypes[side] == FaceType::DynamicRupture) {
           localKrnl.fluxScale = 0;
         }
-        if (flux == parameters::NumericalFlux::Rusanov) {
-          localKrnl.QgodLocal = runtime::init::QgodLocal::view(Variant, centralFluxData);
-          localKrnl.QcorrLocal = runtime::init::QcorrLocal::view(Variant, rusanovPlusData);
-        } else {
-          localKrnl.QgodLocal = runtime::init::QgodLocal::view(Variant, qGodLocalData);
-          localKrnl.QcorrLocal = runtime::init::QcorrLocal::view(Variant, rusanovPlusNull);
-        }
+        localKrnl.QgodLocal = runtime::init::QgodLocal::view(Variant, qGodLocalData);
+        localKrnl.QcorrLocal = runtime::init::QcorrLocal::view(Variant, rusanovPlusData);
         localKrnl.T = runtime::init::T::view(Variant, matTData);
         localKrnl.Tinv = runtime::init::Tinv::view(Variant, matTinvData);
         localKrnl.star(0) = runtime::init::star::view(Variant, 0, matATtildeData);
@@ -367,13 +397,8 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
         neighKrnl.fluxScale = fluxScale;
         neighKrnl.AminusT =
             runtime::init::AminusT::view(Variant, neighboringIntegration[cell].nAmNm1[side]);
-        if (flux == parameters::NumericalFlux::Rusanov) {
-          neighKrnl.QgodNeighbor = runtime::init::QgodNeighbor::view(Variant, centralFluxData);
-          neighKrnl.QcorrNeighbor = runtime::init::QcorrNeighbor::view(Variant, rusanovMinusData);
-        } else {
-          neighKrnl.QgodNeighbor = runtime::init::QgodNeighbor::view(Variant, qGodNeighborData);
-          neighKrnl.QcorrNeighbor = runtime::init::QcorrNeighbor::view(Variant, rusanovMinusNull);
-        }
+        neighKrnl.QgodNeighbor = runtime::init::QgodNeighbor::view(Variant, qGodNeighborData);
+        neighKrnl.QcorrNeighbor = runtime::init::QcorrNeighbor::view(Variant, rusanovMinusData);
         neighKrnl.T = runtime::init::T::view(Variant, matTData);
         neighKrnl.Tinv = runtime::init::Tinv::view(Variant, matTinvData);
         neighKrnl.star(0) = runtime::init::star::view(Variant, 0, matATtildeData);
@@ -421,6 +446,37 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
   }
 }
 
+/// The numbers of the regular faces of the run by their flux, in the log.
+void logFluxes(const parameters::WavePropagationParameters& parameters,
+               std::vector<std::size_t>& faceCounts) {
+  seissol::Mpi::mpi.allreduceContainer(faceCounts, MPI_SUM);
+  logInfo() << "The regular faces by their flux:";
+  for (std::size_t slot = 0; slot + 1 < faceCounts.size(); ++slot) {
+    if (faceCounts[slot] == 0) {
+      continue;
+    }
+    // as in faceCountSlot
+    const bool nearFault = slot % 2 == 1;
+    std::optional<std::size_t> rule;
+    if (slot >= 2) {
+      rule = slot / 2 - 1;
+    }
+    const auto& setting = parameters.fluxOfRule(rule, nearFault);
+    const auto source = rule.has_value() ? parameters.fluxRules[rule.value()].name
+                                         : std::string("the parameter file");
+    const auto line = std::to_string(faceCounts[slot]) +
+                      (nearFault ? " near the fault: " : " away from the fault: ") +
+                      setting.describe() + " (" + source + ")";
+    logInfo() << line.c_str();
+  }
+  if (faceCounts.back() != 0) {
+    const auto line = std::to_string(faceCounts.back()) +
+                      " at interfaces keep the Godunov flux (between materials of different "
+                      "families, at hydraulic skins)";
+    logInfo() << line.c_str();
+  }
+}
+
 } // namespace
 
 void initializeCellLocalMatrices(const seissol::geometry::MeshReader& meshReader,
@@ -431,12 +487,16 @@ void initializeCellLocalMatrices(const seissol::geometry::MeshReader& meshReader
   assert(LayerMask(Ghost) == ltsStorage.info<LTS::LocalIntegration>().mask);
   assert(LayerMask(Ghost) == ltsStorage.info<LTS::NeighboringIntegration>().mask);
 
+  // the regular faces by their flux: by the parameter file (away from the fault, near it), by each
+  // rule of the face map (alike), and those that keep the Godunov flux at an interface
+  std::vector<std::size_t> faceCounts(2 * (parameters.fluxRules.size() + 1) + 1, 0);
   for (auto& layer : ltsStorage.leaves(Ghost)) {
     dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
       initializeCellLocalMatricesOfLayer<decltype(cfg)>(
-          layer, meshReader, ltsStorage, clusterLayout, parameters);
+          layer, meshReader, ltsStorage, clusterLayout, parameters, faceCounts);
     });
   }
+  logFluxes(parameters, faceCounts);
 }
 
 } // namespace seissol::initializer
