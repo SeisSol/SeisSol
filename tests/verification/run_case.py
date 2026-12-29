@@ -3778,6 +3778,183 @@ def _command_exact(args):
     return 1 if problems else 0
 
 
+class Strip:
+    """A rupture that runs along y in a strip of the fault x = 0, of the fault
+    model `model` (see easimodel.load) on a mesh with the spec `spec`, which is
+    periodic along z, in a solid with the shear modulus `mu`. Beside the strip,
+    friction holds the traction, and the fault is locked.
+
+    Where the rupture has passed and come to rest, the slip along y does not
+    change along y, and is that of a row of antiplane cracks of the width W at the
+    distance P of the period (Tada, Paris and Irwin, 2000), whose traction has
+    dropped by D:
+        u(z) = 2 D P / (pi mu) arccosh(cos(pi z / P) / cos(pi W / (2 P))),
+    with z from the middle of the strip. A rupture that runs on turns locked fault
+    into this, which releases D u / 2 per area, or, on the mean over the strip,
+        D^2 P^2 / (pi mu W) log(1 / cos(pi W / (2 P))).
+    Of that, linear slip weakening takes (tau_s - tau_d) d_c / 2, and the waves
+    take the rest. A strip that releases less cannot carry a rupture on, however
+    far it has come: a rupture stops soon after it has left what started it."""
+
+    def __init__(self, model, spec, mu):
+        import easimodel
+
+        origin = spec["origin"] or [-0.5 * length for length in spec["size"]]
+        self.period = spec["size"][2]
+        self.end = origin[1] + spec["size"][1]
+        self.mu = mu
+        count = 1024
+
+        def along(axis, point):
+            """Points along the axis, and the friction there."""
+            step = spec["size"][axis] / count
+            for i in range(count):
+                point[axis] = origin[axis] + (i + 0.5) * step
+                yield point[axis], easimodel.evaluate_at(model, point)
+
+        # the strip is where the friction lets go of a part of the traction
+        strip = [
+            (z, friction)
+            for z, friction in along(2, [0.0, self.end, 0.0])
+            if friction["mu_d"] * abs(friction["T_n"]) < abs(friction["T_s"])
+        ]
+        self.width = len(strip) * self.period / count
+        self.middle = 0.5 * (strip[0][0] + strip[-1][0])
+        friction = strip[0][1]
+        if any(other != friction for _, other in strip):
+            raise SystemExit("the fault varies across the strip")
+        if strip[-1][0] - strip[0][0] > self.width:
+            raise SystemExit("the fault has more than one strip")
+        strength = friction["mu_s"] * abs(friction["T_n"]) + friction["cohesion"]
+        sliding = friction["mu_d"] * abs(friction["T_n"]) + friction["cohesion"]
+        self.critical_slip = friction["d_c"]
+        self.drop = abs(friction["T_s"]) - sliding
+        self.fracture = 0.5 * (strength - sliding) * self.critical_slip
+        # the part that fails at the start
+        self.start = max(
+            y
+            for y, friction in along(1, [0.0, 0.0, self.middle])
+            if abs(friction["T_s"])
+            > friction["mu_s"] * abs(friction["T_n"]) + friction["cohesion"]
+        )
+        self.release = (
+            (self.drop * self.period) ** 2
+            / (math.pi * mu * self.width)
+            * -math.log(math.cos(0.5 * math.pi * self.width / self.period))
+        )
+
+    def slip(self, z):
+        """The slip that a rupture leaves behind."""
+        ratio = math.cos(math.pi * (z - self.middle) / self.period) / math.cos(
+            0.5 * math.pi * self.width / self.period
+        )
+        scale = 2.0 * self.drop * self.period / (math.pi * self.mu)
+        return scale * math.acosh(max(ratio, 1.0))
+
+
+def _command_strip(args):
+    """Hold a rupture along a strip of a fault against the energy it has: it runs
+    on and leaves the static slip behind, or it stops (see Strip)."""
+    import easimodel
+    import fault1d
+
+    result = {"name": f"exact-{args.name}"}
+    case, returncode = case_to_judge(args, result)
+    if case is None:
+        return returncode
+
+    work = Path(args.work)
+    parameters = ParameterFile((work / "parameters.par").read_text(encoding="utf-8"))
+    materials = fault1d.read_constant_maps(
+        work / parameters.get("equations", "MaterialFileName")
+    )
+    medium = {**materials.get(None, {}), **materials.get(1, {})}
+    spec = json.loads(Path(args.mesh_manifest).read_text(encoding="utf-8"))["spec"]
+    model = easimodel.load(work / parameters.get("DynamicRupture", "ModelFileName"))
+    strip = Strip(model, spec, float(medium["mu"]))
+    ratio = strip.release / strip.fracture
+    print(
+        f"a strip of {strip.width:g} m every {strip.period:g} m, in which a rupture that "
+        f"runs on releases {ratio:.3g} times the energy it takes to weaken the fault"
+    )
+    if 0.8 < ratio < 1.25:
+        raise SystemExit(
+            "the strip is too close to the critical width for a run of this length"
+        )
+
+    prefix = Path(parameters.get("Output", "OutputFile") or "output/out")
+    receivers = []
+    for path in sorted(
+        (work / prefix.parent).glob(f"{prefix.name}-faultreceiver-*.dat")
+    ):
+        names, rows = read_receiver(path)
+        header = read_receiver_header(path)
+        y, z = (float(header[name][0]) for name in ("x2", "x3"))
+        slip, time = (rows[-1][names.index(name)] for name in ("ASl", "RT"))
+        receivers.append((y, z, slip, time))
+        print(
+            f"y = {y:g}, z = {z:g}: slip {slip:.4g} m, static {strip.slip(z):.4g} m, "
+            f"ruptured at {time:.4g} s"
+        )
+    # along the middle of the strip, from the part that fails at the start on
+    middle = sorted(entry for entry in receivers if entry[1] == strip.middle)
+    ahead = [entry for entry in middle if entry[0] > strip.start]
+    problems = []
+    if not any(slip > strip.critical_slip for _, _, slip, _ in middle):
+        problems.append("nothing ruptured")
+    deviations = {}
+    if ratio > 1.0:
+        times = [time for _, _, _, time in ahead]
+        if not all(time > 0.0 for time in times):
+            reached = max(
+                (y for y, _, _, time in ahead if time > 0.0), default=strip.start
+            )
+            problems.append(
+                f"the rupture stopped at y = {reached:g}, but has to run on"
+            )
+        elif times != sorted(times):
+            problems.append("the rupture does not run along the strip")
+        # what the start and the end of the fault change fades over the width of the
+        # strip
+        steady = [
+            (z, slip)
+            for y, z, slip, _ in receivers
+            if strip.start + strip.width < y < strip.end - strip.width
+        ]
+        deviations["slip"] = _largest(
+            abs(slip - strip.slip(z)) / strip.slip(strip.middle) for z, slip in steady
+        )
+    else:
+        # what the start sends out carries the rupture a little further, by less than
+        # twice the width of the strip
+        beyond = [
+            (y, slip) for y, _, slip, _ in ahead if y > strip.start + 2.0 * strip.width
+        ]
+        if any(slip > strip.critical_slip for _, slip in beyond):
+            problems.append("the rupture ran on, but has to stop")
+        deviations["slip-ahead"] = _largest(
+            slip / strip.slip(strip.middle) for _, slip in beyond
+        )
+
+    capabilities = case["capabilities"]
+    key = "{}/{}/o{}/{}".format(
+        args.name,
+        capabilities["equations"],
+        capabilities["order"],
+        capabilities["precision"],
+    )
+    problems += judge_deviations(args.thresholds, key, deviations, args.record)
+
+    result["status"] = "run"
+    result["configuration"] = key
+    result["deviations"] = deviations
+    result["problems"] = problems
+    record(args.result, result)
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
+    return 1 if problems else 0
+
+
 def plastic_relaxation(initial, cohesion, friction, relaxation, times):
     """The stress that a uniform state, the initial stress `initial` (a dict
     of s_xx to s_xz) of a Drucker-Prager material, adds to it at `times`,
@@ -5170,6 +5347,25 @@ def main(argv=None):
     )
     exact.add_argument("--result")
     exact.set_defaults(func=_command_exact)
+
+    strip = commands.add_parser(
+        "strip",
+        help="hold a rupture along a strip of a fault against the energy it has: whether it "
+        "runs on, and the slip it leaves behind",
+    )
+    strip.add_argument("--name", required=True)
+    strip.add_argument("--case-result", required=True)
+    strip.add_argument("--work", required=True)
+    strip.add_argument("--mesh-manifest", required=True)
+    strip.add_argument("--thresholds", required=True)
+    strip.add_argument(
+        "--record",
+        action="store_true",
+        default=bool(os.environ.get("SEISSOL_RECORD_THRESHOLDS")),
+        help="print the deviations in a form that can be pasted into the table",
+    )
+    strip.add_argument("--result")
+    strip.set_defaults(func=_command_strip)
 
     plastic = commands.add_parser(
         "plastic",

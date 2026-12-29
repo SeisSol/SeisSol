@@ -95,6 +95,11 @@ The meshes
    alone. The spectral method of a single fault holds for both, and in the
    volume, what the two send out adds up.
 
+``fault3d-strip``
+   A fault of 800 m by 400 m, periodic along :math:`z` and open elsewhere, for
+   a rupture that runs along :math:`y` in a strip of it, and is locked beside
+   it. Its cells of 50 m need no more than order 4.
+
 ``fault1d-dip60``, ``fault1d-dip30``, ``fault1d-flat``
    ``fault1d`` turned in space, for a fault that dips by 60 or 30 degrees and
    a horizontal one, none of which strikes along an axis, and whose lattice
@@ -199,6 +204,28 @@ The exact solutions
    mode. The description of ``antiplane.py`` derives all kernels; its self-test
    holds them against finite differences.
 
+``run_case.Strip``
+   A rupture that runs along a strip of the width :math:`W`, with the next
+   strips at the distance :math:`P` on either side. Where it has passed and
+   come to rest, the slip is that of a row of antiplane cracks,
+
+   .. math::
+
+      u(z) = \frac{2 \Delta\tau P}{\pi \mu}
+             \operatorname{arcosh} \frac{\cos(\pi z / P)}{\cos(\pi W / (2 P))},
+
+   with the stress drop :math:`\Delta\tau` and :math:`z` from the middle of the
+   strip. For each area of the strip that the rupture takes, that releases
+
+   .. math::
+
+      G_0 = \frac{\Delta\tau^2 P^2}{\pi \mu W} \ln \frac{1}{\cos(\pi W / (2 P))},
+
+   and linear slip weakening takes :math:`G_c = (\tau_s - \tau_d) D_c / 2` of it.
+   Whatever is left goes into the waves. A rupture can only run on if
+   :math:`G_0 > G_c`, however far it has come: there is a smallest width for it,
+   which for a single strip is :math:`8 \mu G_c / (\pi \Delta\tau^2)`.
+
 The cases
 ---------
 
@@ -249,6 +276,18 @@ Case                                        FL     What it adds
 ``fault2d-antiplane-cross``                 16     two faults that cross
 =========================================== ====== ==========================================
 
+On ``fault3d-strip``, a rupture with linear slip weakening starts all over the
+first 200 m of a strip:
+
+=========================== ====== ================= =====================================
+Case                        FL     :math:`G_0 / G_c` What it has to do
+=========================== ====== ================= =====================================
+``fault3d-strip-wide``      16     1.37              run on to the end of the fault
+``fault3d-strip-narrow``    16     0.72              stop
+=========================== ====== ================= =====================================
+
+These two run in order 4, in double precision and without fused simulations only.
+
 The imposed slip rate FL=35 imposes all of the slip within the sub-step of the
 onset: its slip rate, and the field it sends out, depend on the time step and
 converge to no function; it has no comparison. A fault between two different
@@ -297,6 +336,14 @@ forced front, and on ``fault2d-periodic`` with the slope of the rupture time of
 the spectral method, but where the front is faster than the fastest wave, as
 where the rupture nucleates: the fault fails there all at once, and the
 gradient of the rupture times is rounding.
+
+On ``fault3d-strip``, the comparison takes from the fault model whether the
+rupture has to run on or to stop, and fails if it does the other. Of a rupture that
+runs on, it compares the slip at the end of the run with :math:`u(z)`, relative to
+:math:`u(0)`, at the receivers that are a width of the strip away from the start and
+from the end of the fault (``slip``). Of one that stops, it takes the largest slip of
+the receivers that are two widths beyond the start, relative to :math:`u(0)` as well
+(``slip-ahead``).
 
 On ``fault1d``, the cases compare the elementwise output as well, on faces
 split in four, under the names of the quantities of the receivers prefixed

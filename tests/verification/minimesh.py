@@ -346,6 +346,19 @@ PRESETS = {
         faults=(("x", None), ("y", None)),
         periodic=(True, True, True),
     ),
+    # a fault across a box that is periodic along z and open elsewhere, for a
+    # rupture that runs along y in a strip of the fault, which is locked beside it
+    # (see run_case.Strip): cells of 50 m along the fault, eight of them to the
+    # next strip, and coarser ones away from it
+    "fault3d-strip": Spec(
+        name="fault3d-strip",
+        cells=(4, 16, 8),
+        size=(300.0, 800.0, 400.0),
+        boundary=(("xmin", 5), ("xmax", 5), ("ymin", 5), ("ymax", 5)),
+        faults=(("x", None),),
+        periodic=(False, False, True),
+        planes=(("x", (-150.0, -50.0, 0.0, 50.0, 150.0)),),
+    ),
     # elongated and open on every side: energy has to decay monotonically.
     "open96": Spec(
         name="open96",

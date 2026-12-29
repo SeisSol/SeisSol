@@ -2001,6 +2001,11 @@ seissol_add_fault1d(NAME fault2d-antiplane-cross FL 16 FAULT fault2d-cross.yaml
 set_tests_properties(verification.fault2d-antiplane-cross${SEISSOL_VERIFICATION_SUFFIX}
                      verification.exact.fault2d-antiplane-cross${SEISSOL_VERIFICATION_SUFFIX}
                      PROPERTIES TIMEOUT ${SEISSOL_FAULT2D_TIMEOUT})
+# A rupture in three dimensions, along a strip of a fault that is locked beside
+# it (see run_case.Strip): the wider the strip, the more it releases per area. The
+# rupture has to run on in the one, and to stop in the other.
+seissol_add_strip(NAME fault3d-strip-wide FAULT fault3d-strip-wide.yaml)
+seissol_add_strip(NAME fault3d-strip-narrow FAULT fault3d-strip-narrow.yaml)
 # Fast velocity weakening with thermal pressurization, whose pore pressure
 # rises by up to a fifth of the normal stress (see
 # fault2d-antiplane-rs-fvw-tp.yaml); the fault receivers report it and the

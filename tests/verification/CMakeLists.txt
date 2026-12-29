@@ -146,7 +146,8 @@ foreach (preset box6 box48 skew48 fault48 faultskew48 fault1d fault1d-bimaterial
                 fault2d-periodic mat48 periodicx72 periodic162 open96
                 box48-relabel fault48-relabel fault1d-relabel fault2d-periodic-relabel box48-lts
                 fault1d-dip60 fault1d-dip30 fault1d-flat fault1d-lts fault2d-surface
-                fault1d-long fault1d-long-bimaterial fault1d-across fault2d-cross)
+                fault1d-long fault1d-long-bimaterial fault1d-across fault2d-cross
+                fault3d-strip)
   seissol_add_minimesh(NAME ${preset} PRESET ${preset})
 endforeach()
 # those of the waves with an exact solution (seissol_add_wave), with receivers of their own
@@ -335,6 +336,15 @@ add_test(NAME verification.faultreceivers2d-cross
                  ${SEISSOL_MINIMESH_DIR}/fault2d-cross.puml.h5)
 set_tests_properties(verification.faultreceivers2d-cross PROPERTIES
                      FIXTURES_REQUIRED minimesh.fault2d-cross
+                     LABELS "verification;smoke;dr")
+# those along the middle of a strip of a fault, and across it
+add_test(NAME verification.faultreceivers3d-strip
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/minimesh.py locate --fault
+                 ${CMAKE_CURRENT_SOURCE_DIR}/cases/faultreceiver3d-strip.dat
+                 ${SEISSOL_MINIMESH_DIR}/fault3d-strip.puml.h5)
+set_tests_properties(verification.faultreceivers3d-strip PROPERTIES
+                     FIXTURES_REQUIRED minimesh.fault3d-strip
                      LABELS "verification;smoke;dr")
 
 # the receivers of the waves on meshes of their own, which lie in the box of each of them
@@ -1151,6 +1161,52 @@ function(seissol_add_fault1d)
   endif()
   set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
       "    {\"name\": \"exact-${F1D_NAME}\", \"mesh\": \"${F1D_MESH}\", \"requires\": []},\n")
+endfunction()
+
+# ---------------------------------------------------------------------------
+# seissol_add_strip(NAME <name> FAULT <file>)
+#
+# A rupture along a strip of a fault on fault3d-strip that is locked beside it,
+# which runs on or stops by the energy that the width of the strip lets it
+# release: run_case.py strip takes from the fault model which of them it has to
+# do, and holds the slip that it leaves behind against the static one (see
+# run_case.Strip). It takes cells enough along the fault and across the strip, and
+# runs in order 4 and in double precision only.
+# ---------------------------------------------------------------------------
+
+function(seissol_add_strip)
+  cmake_parse_arguments(ST "" "NAME;FAULT" "" ${ARGN})
+  seissol_add_minitest(
+      NAME ${ST_NAME}
+      MESH fault3d-strip
+      PARAMETERS rupture1d.par
+      FILES ${ST_FAULT} faultreceiver3d-strip.dat
+      TIMESTEP 2.44140625e-04
+      STEPS 1280
+      REQUIRE equations=elastic order=4 precision=double fused=1
+      SET "DynamicRupture.FL=16"
+          "DynamicRupture.ModelFileName='${ST_FAULT}'"
+          "Pickpoint.PPFileName='faultreceiver3d-strip.dat'"
+      NO_SNAPSHOT
+      ACTIVITY "SRs|SRd:1e-3"
+      LABELS "dr;exact;convergence")
+  add_test(NAME verification.exact.${ST_NAME}${SEISSOL_VERIFICATION_SUFFIX}
+           COMMAND ${Python3_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/run_case.py strip
+                   --name ${ST_NAME}
+                   --case-result ${SEISSOL_VERIFICATION_DIR}/results/${ST_NAME}.json
+                   --work ${SEISSOL_VERIFICATION_DIR}/work/${ST_NAME}
+                   --mesh-manifest ${SEISSOL_MINIMESH_DIR}/fault3d-strip.json
+                   --thresholds ${CMAKE_CURRENT_SOURCE_DIR}/cases/thresholds-fault1d.json
+                   --result ${SEISSOL_VERIFICATION_DIR}/results/exact-${ST_NAME}.json)
+  set_tests_properties(verification.exact.${ST_NAME}${SEISSOL_VERIFICATION_SUFFIX} PROPERTIES
+      SKIP_RETURN_CODE 77
+      FIXTURES_REQUIRED
+      "case.${SEISSOL_VERIFICATION_CONFIG}.${ST_NAME};minimesh.fault3d-strip;verification"
+      TIMEOUT ${SEISSOL_MINITEST_TIMEOUT}
+      LABELS "verification;dr;exact;convergence")
+  set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
+      "    {\"name\": \"exact-${ST_NAME}\", \"mesh\": \"fault3d-strip\", \"requires\": []},\n")
 endfunction()
 
 # ---------------------------------------------------------------------------

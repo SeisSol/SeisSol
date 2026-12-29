@@ -3364,6 +3364,12 @@
       "slip-rate": 0.019,
       "stress": 0.042,
       "velocity": 0.042
+    },
+    "fault3d-strip-narrow/elastic/o4/double": {
+      "slip-ahead": 1e-09
+    },
+    "fault3d-strip-wide/elastic/o4/double": {
+      "slip": 0.047
     }
   }
 }
