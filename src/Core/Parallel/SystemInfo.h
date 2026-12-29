@@ -20,23 +20,25 @@ namespace seissol {
 class SystemInfo {
   public:
   /**
-   * Collects data.
+   * Collects the data, and prints it. Collective.
    */
   void init();
 
   /**
-   * @return hostnames for all ranks in the communicator of the application
+   * @return the host names of all ranks in the communicator of the application, on rank 0; as many
+   * empty strings on the others
    */
   [[nodiscard]] const auto& getHostNames() const { return hostNames_; }
 
-  /// return the PCIe addresses as used over the whole application
+  /// The PCI addresses of the devices of all ranks, on rank 0; as many empty strings on the others,
+  /// and none at all in a build without a device.
   [[nodiscard]] const auto& getPCIAddresses() const { return pcis_; }
 
   private:
   /// print the host name
   void loadHostInfo();
 
-  /// print info in the GPUs in use (if any) and how they are connected to the node
+  /// print info about the GPUs in use (if any) and how they are connected to the node
   void loadGPUInfo();
 
   std::vector<std::string> hostNames_;

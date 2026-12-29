@@ -29,9 +29,9 @@
 #include <vector>
 
 namespace seissol::dr::output {
-/**
-  The output of the on-fault receivers, whatever the configurations of the fault faces.
- */
+/// Evaluates the outputs on the faults, both of their whole surface and of receivers, for the
+/// friction law of the run (see ReceiverOutputImpl) and whatever the configurations of the faces.
+/// The setters come first; what they get is not owned.
 class ReceiverOutput {
   public:
   virtual ~ReceiverOutput() = default;
@@ -50,6 +50,13 @@ class ReceiverOutput {
    * the friction law left it; events of the friction state (e.g. the rupture) count only when they
    * happened by `time`. The stress sources are evaluated at `time`.
    *
+   * @param outputType Elementwise overwrites the only sample of `outputData`, AtPickpoint adds one
+   * to its cache, which must have room for it
+   * @param slipRateOutputType where the slip rate comes from
+   * @param outputData the points, and where their values go
+   * @param runtime the stream of the time cluster of the faces. The values are there once the work
+   * enqueued here is done: on this stream, or on the stream or the host actor of `outputData`, if
+   * it has one of its own
    * @param time the time the output belongs to, and is recorded under
    * @param dt the size of the time step the time derivatives belong to
    * @param indt the time from the start of that step to `time`
@@ -106,6 +113,8 @@ class ReceiverOutput {
                           double dt,
                           double indt) = 0;
 
+  /// The variables of the fault faces that the output reads, by their index in the storage; an
+  /// override adds what it reads besides (see ReceiverOutputImpl::getCellData()).
   [[nodiscard]] virtual std::vector<std::size_t> getOutputVariables() const;
 
   protected:
@@ -157,9 +166,6 @@ class ReceiverOutputImpl : public ReceiverOutput {
     /// where the time of the output lies within its time step, from 0 at the start to 1 at the
     /// end; the friction state gets interpolated with it
     double positionInStep{1};
-    /// width of the last sub time step of the friction solve, which is the one the stored friction
-    /// state belongs to
-    double deltaT{};
     bool* printWarning{nullptr};
 
     std::size_t index{};

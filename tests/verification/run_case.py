@@ -30,6 +30,7 @@ import argparse
 import csv
 import hashlib
 import importlib.util
+import itertools
 import json
 import math
 import os
@@ -66,6 +67,35 @@ COMPARISON = re.compile(r"^([\w.-]+)\s*(>=|<=|!=|=)\s*(.*)$")
 SANITIZER_REPORT = re.compile(
     r"SUMMARY: (?:Address|Leak|Thread|Memory|UndefinedBehavior)Sanitizer\b.*"
 )
+# a race that the thread sanitizer reports, and where the memory of the race comes from; an
+# allocation of the OpenMP runtime of LLVM has the runtime right below the one that allocates
+DATA_RACE = re.compile(
+    r"^WARNING: ThreadSanitizer: data race.*?^(SUMMARY: ThreadSanitizer: .*?)$",
+    re.MULTILINE | re.DOTALL,
+)
+RACE_LOCATION = re.compile(r"^ +Location is .*(?:\n +#\d+ .*)*", re.MULTILINE)
+RUNTIME_MEMORY = re.compile(
+    r" +Location is heap block .*\n +#0 \S*alloc .*\n +#1 .*\(libomp\.so[^)]*\)"
+)
+# what a run that went on after a report of the thread sanitizer ends with
+THREAD_SANITIZER_EXIT_CODE = 66
+
+
+def sanitizer_reports(log):
+    """The summaries of the reports of the sanitizers in a log that a run fails with.
+
+    Races in the memory of the OpenMP runtime itself are none: the runtime keeps the data of its
+    tasks there, with their copies of the variables, and a new task gets the memory of one that has
+    ended. The sanitizer does not see how the runtime synchronizes there, and now and then takes the
+    end of the one and the start of the other for a race.
+    """
+    reports = SANITIZER_REPORT.findall(log)
+    for race in DATA_RACE.finditer(log):
+        # (more than one location: the lines of the reports of several ranks are mixed)
+        locations = RACE_LOCATION.findall(race[0])
+        if len(locations) == 1 and RUNTIME_MEMORY.match(locations[0]):
+            reports.remove(race[1])
+    return reports
 
 
 # --------------------------------------------------------------------------
@@ -401,13 +431,18 @@ RUN_ID = re.compile(
 )
 
 
-def output_bytes(path):
+def output_bytes(path, without=()):
     """Read an output file without the ID of the run that wrote it.
 
     Two runs that compute the same write the same bytes then, and so do a run
-    and a reference stored before SeisSol wrote run IDs.
+    and a reference stored before SeisSol wrote run IDs. The lines of the header
+    of a receiver that state one of the names in `without` are left out as well.
     """
-    return RUN_ID.sub(b"", path.read_bytes())
+    content = RUN_ID.sub(b"", path.read_bytes())
+    for name in without:
+        line = rb"(?m)^# " + re.escape(name.encode()) + rb"\b[^\n]*\n"
+        content = re.sub(line, b"", content)
+    return content
 
 
 def read_receiver(path):
@@ -494,6 +529,126 @@ def read_receiver_header(path):
         if len(parts) >= 2:
             header[parts[0]] = parts[1:]
     return header
+
+
+# the HDF5 files of the receivers, by the kind of their text files: the end of the name of the
+# file, the group in it, and the column with the numbers of the receivers, counted from zero
+HDF5_RECEIVERS = {
+    "receiver": ("receivers", "PointId"),
+    "faultreceiver": ("faultreceivers", "ReceiverId"),
+}
+
+# what the header of a text file states about a receiver, but not the table of its kind
+UNKNOWN_TO_HDF5 = {"receiver": ("cell-global-id",), "faultreceiver": ()}
+
+
+def write_receivers_from_hdf5(directory, name):
+    """Write the receivers of the HDF5 files of a run as the text files that SeisSol writes
+    otherwise, for all that reads them from these.
+
+    The format is the one of SeisSol to the byte, so that a comparison with a run that wrote text
+    files holds every value and all that the columns beside a table state about a receiver. A
+    receiver with fewer samples than the longest one of its table ends in rows without a time,
+    which are left out. Returns what is wrong with the files.
+    """
+    import h5py
+    import numpy as np
+
+    problems = []
+    for kind, (group_name, number_name) in HDF5_RECEIVERS.items():
+        path = directory / f"{name}-{group_name}.h5"
+        if not path.exists():
+            continue
+        tables, counts, columns = {}, {}, {}
+        with h5py.File(path, "r") as handle:
+            for key, values in handle[group_name].items():
+                if not isinstance(values, h5py.Dataset):
+                    # (the group holds the types of its datasets as well)
+                    continue
+                table = re.fullmatch(r"group(\d+)", key)
+                if table is None:
+                    columns[key] = values[:]
+                else:
+                    tables[int(table[1])] = values[:]
+                    counts[int(table[1])] = values.attrs["NumberOfPoints"].item()
+
+        rows = [tuple(map(int, row)) for row in columns["Index"]]
+        held = {table: values.shape[1] for table, values in tables.items()}
+        if held != counts or sorted(rows) != sorted(
+            (table, row) for table, count in counts.items() for row in range(count)
+        ):
+            problems.append(
+                f"{path.name}: its tables hold {held} rows, state {counts}, and have "
+                f"{len(rows)} in Index"
+            )
+            continue
+
+        # the rows of the simulations of each receiver
+        receivers = {}
+        for entry, number in enumerate(columns[number_name]):
+            simulation = int(columns["SimulationIndex"][entry])
+            receivers.setdefault(int(number) + 1, {})[simulation] = entry
+        for number, simulations in sorted(receivers.items()):
+            entries = [entry for _, entry in sorted(simulations.items())]
+            samples = []
+            for entry in entries:
+                table, row = rows[entry]
+                values = tables[table][:, row]
+                samples.append(values[np.isfinite(values["Time"])])
+            text = _receiver_text(
+                kind, number, columns, entries, sorted(simulations), samples
+            )
+            (directory / f"{name}-{kind}-{number:05d}.dat").write_bytes(text.encode())
+    return problems
+
+
+def _receiver_text(kind, number, columns, entries, simulations, samples):
+    """The text file of the receiver of the kind `kind` and the number `number`, whose
+    simulations are in the rows `entries` of the columns beside the table and have the samples
+    `samples` (ReceiverWriter::writeHeader and planText, OutputManager::initPickpointOutput and
+    takePickpointText)."""
+    names = list(samples[0].dtype.names)
+    if len(simulations) > 1:
+        names.insert(1, "SimulationIndex")
+    position = columns["Coordinates"][entries[0]]
+    if kind == "receiver":
+        lines = [
+            f'TITLE = "Temporal Signal for receiver number {number:05d}"',
+            "VARIABLES = " + ",".join(f'"{name}"' for name in names),
+        ]
+        lines += [f"# x{d + 1}       {position[d]:.12e}" for d in range(3)]
+    else:
+        lines = [
+            f'TITLE = "Temporal Signal for fault receiver number {number}"',
+            "VARIABLES = " + " ,".join(f'"{name}"' for name in names),
+        ]
+        lines += [f"# x{d + 1}\t{position[d]:.16e}" for d in range(3)]
+        for label, column in (
+            ("face-global-id", "FaceId"),
+            ("plus-cell-global-id", "PlusCellId"),
+            ("plus-face-side", "PlusFaceSide"),
+            ("minus-cell-global-id", "MinusCellId"),
+            ("minus-face-side", "MinusFaceSide"),
+        ):
+            lines.append(f"# {label}\t{columns[column][entries[0]]}")
+        for component, label in enumerate(("P_0", "T_s", "T_d")):
+            stresses = [
+                f"{columns['InitialStress'][entry][component]:.16e}"
+                for entry in entries
+            ]
+            lines.append("\t".join([f"# {label}"] + stresses))
+
+    for sample in zip(*samples):
+        for simulation, values in zip(simulations, sample):
+            digits = 15 if kind == "receiver" else 16
+            row = [f"{value:.{digits}e}" for value in values.item()]
+            if len(simulations) > 1:
+                row.insert(1, str(simulation))
+            if kind == "receiver":
+                lines.append("".join(f"  {value}" for value in row))
+            else:
+                lines.append("".join(f"{value}\t" for value in row))
+    return "\n".join(lines) + "\n"
 
 
 def receiver_columns(name, simulations):
@@ -778,7 +933,9 @@ def compare_receivers(
     kinds=RECEIVER_KINDS["all"],
     negate=(),
     scale="value",
+    until=None,
     restarted=None,
+    decay=0.0,
 ):
     """Compare two runs' receiver output.
 
@@ -796,6 +953,9 @@ def compare_receivers(
     relative to the largest value of all components of the vector or tensor,
     whose rounding even the smallest of them takes.
 
+    With `until`, the candidate ends at this time, and has the samples of the
+    reference up to then.
+
     With `restarted`, the candidate went on from a checkpoint of the reference.
     Its on-fault receivers have files of their own from there on, which are
     compared with the samples of the reference at their times. The first one
@@ -804,6 +964,9 @@ def compare_receivers(
     of the discretization, for which `restarted` is the tolerance. It is relative
     to the largest value at that time in all receivers, of all components of a
     vector: a first sample without the wave field would be off by one.
+
+    With `decay`, everything in the candidate is that of the reference times
+    exp(-decay t) (a sponge with this rate everywhere).
     """
     problems = []
     worst = {}
@@ -820,13 +983,42 @@ def compare_receivers(
     if extra:
         problems.append(f"only in the candidate: {', '.join(extra)}")
 
+    # where one of the runs wrote an HDF5 file, what its table does not state is not compared
+    without = {
+        kind: UNKNOWN_TO_HDF5[kind]
+        for kind, (group, _) in HDF5_RECEIVERS.items()
+        if any(
+            (root / f"{prefix}-{group}.h5").exists() for root in (reference, candidate)
+        )
+    }
+
     identical = True
     for name in sorted(set(left) & set(right)):
-        if not negate and output_bytes(left[name]) == output_bytes(right[name]):
+        kind = "faultreceiver" if "-faultreceiver-" in name else "receiver"
+        unknown = without.get(kind, ())
+        same = output_bytes(left[name], unknown) == output_bytes(right[name], unknown)
+        if same and not negate and not decay:
             continue
         identical = False
+        if tolerance == 0.0:
+            # what the headers state is part of the output, which the values below do not show
+            headers = [read_receiver_header(side[name]) for side in (left, right)]
+            differing = sorted(
+                key
+                for key in set(headers[0]) | set(headers[1])
+                if key not in ("run-id", *unknown)
+                and headers[0].get(key) != headers[1].get(key)
+            )
+            if differing:
+                problems.append(f"{name}: the headers differ in {', '.join(differing)}")
         names, rows_left = read_receiver(left[name])
         _, rows_right = read_receiver(right[name])
+        if until is not None:
+            # a volume receiver has no sample at the end of a run, a fault receiver does
+            last = kind == "faultreceiver"
+            rows_left = [
+                row for row in rows_left if row[0] < until or (last and row[0] == until)
+            ]
         if restarted is not None and "-faultreceiver-" in name:
             times = {row[0]: index for index, row in enumerate(rows_left)}
             start = times.get(rows_right[0][0]) if rows_right else None
@@ -840,6 +1032,11 @@ def compare_receivers(
                 f"{name}: {len(rows_left)} samples against {len(rows_right)}"
             )
             continue
+        if decay:
+            rows_left = [
+                [row[0]] + [value * math.exp(-decay * row[0]) for value in row[1:]]
+                for row in rows_left
+            ]
         signs = [-1.0 if quantity_of(label) in negate else 1.0 for label in names]
         largest = [
             max((abs(row[column]) for row in rows_left), default=0.0)
@@ -1013,6 +1210,26 @@ def energy_file(root, prefix):
     return Path(root) / f"{prefix}-energy.csv"
 
 
+def join_sponge(series):
+    """The energies `series` of a run with a sponge (docs/sponge.rst) for the
+    whole domain: the quantities of the medium and those of the sponge, which
+    have the prefix sponge_, added; and the names of those that either of the
+    two has nothing of."""
+    prefix = "sponge_"
+    joined = {}
+    one_sided = set()
+    for (name, simulation), (times, values) in series.items():
+        if name.startswith(prefix):
+            continue
+        sponge = series.get((prefix + name, simulation))
+        if sponge is not None:
+            if any(values) != any(sponge[1]):
+                one_sided.add(name)
+            values = [a + b for a, b in zip(values, sponge[1])]
+        joined[(name, simulation)] = (times, values)
+    return joined, one_sided
+
+
 def compare_energies(reference, candidate, prefix, tolerance):
     """Compare the energy output of two runs, each quantity relative to its
     largest value in the reference: the reduction over the ranks sums in
@@ -1021,7 +1238,10 @@ def compare_energies(reference, candidate, prefix, tolerance):
 
     The momentum is such a sum: the two sides of a fault, and the two halves
     of a wave, carry opposite momenta, and what is left of their sum is its
-    rounding. It is reported, but not judged."""
+    rounding. It is reported, but not judged.
+
+    If only the candidate has a sponge, its energies in the medium and in the
+    sponge have to add up to those of the reference, and be some of each."""
     problems = []
     worst = {}
     left_path = energy_file(reference, prefix)
@@ -1030,6 +1250,12 @@ def compare_energies(reference, candidate, prefix, tolerance):
         if not path.exists():
             return [f"the {role} run wrote no energy output"], worst
     left, right = read_energies(left_path), read_energies(right_path)
+    if len(right) > len(left):
+        right, one_sided = join_sponge(right)
+        if one_sided:
+            problems.append(
+                f"in the medium or in the sponge alone: {', '.join(sorted(one_sided))}"
+            )
     if set(left) != set(right):
         problems.append(
             "the runs output other energies: " f"{sorted(set(left) ^ set(right))}"
@@ -1192,10 +1418,15 @@ SI_PREFIXES = {
 
 CLUSTER_LINE = re.compile(r"info \d+ : (\d+) : (\d+) , (\d+) *$", re.M)
 
+# how many times fewer cell updates than with global time stepping the clusters
+# take
+SPEEDUP_LINE = re.compile(r"elementwise LTS; (\S+) clustered LTS")
 
-def check_log(log, timestep, lts=False):
+
+def check_log(log, timestep, lts=False, speedup=None):
     """Check what only the log can tell: the parameters and the time step, or
-    with local time stepping, that the cells fall into more than one cluster."""
+    with local time stepping, that the cells fall into more than one cluster,
+    or that the clusters save as many cell updates as `speedup` says."""
     problems = []
 
     unknown = sorted(
@@ -1218,11 +1449,19 @@ def check_log(log, timestep, lts=False):
             )
             if int(cells) > 0
         ]
-        if len(clusters) < 2:
+        if len(clusters) < 2 and speedup != 1:
             problems.append(
                 "local time stepping put the cells in a single cluster, so that "
                 "the case steps as with global time stepping"
             )
+        if speedup is not None:
+            reported = SPEEDUP_LINE.findall(log)
+            # the log prints six digits
+            if not reported or abs(float(reported[-1]) - speedup) > 1e-5 * speedup:
+                problems.append(
+                    f"global time stepping takes {reported[-1] if reported else '?'} "
+                    f"times the cell updates of the clusters, not {speedup:g} times"
+                )
     elif timestep is not None:
         matches = TIMESTEP_LINE.findall(log)
         if not matches:
@@ -1299,6 +1538,54 @@ def check_quantities(work, prefix, expectations):
     return problems
 
 
+def files_below(directory):
+    """All files in ``directory`` and below, by their paths relative to it."""
+    return {
+        path.relative_to(directory).as_posix()
+        for path in directory.rglob("*")
+        if path.is_file()
+    }
+
+
+def check_files(work, prefix, before):
+    """Check that the run summary lists the files the run has written next to it, all of them and no
+    others. The short runs before it (VertexWeightCycles) have summaries of their own. ``before``
+    holds the files which were there before the run (see files_below).
+    """
+    directory = work / Path(prefix).parent
+    cycles = directory.glob(f"{Path(prefix).name}-cycle*-summary.json")
+    entries = []
+    for path in [work / f"{prefix}-summary.json", *sorted(cycles)]:
+        try:
+            entries += json.loads(path.read_text(encoding="utf-8"))["files"]
+        except (OSError, ValueError, KeyError) as error:
+            return [
+                f"cannot read the files of the run from its summary {path}: {error!r}"
+            ]
+    present = files_below(directory)
+    listed = [entry["path"] for entry in entries]
+    problems = []
+    twice = sorted({name for name in listed if listed.count(name) > 1})
+    if twice:
+        problems.append(f"the run summary lists files more than once: {twice}")
+    absent = sorted(set(listed) - present)
+    if absent:
+        problems.append(f"the run summary lists files that do not exist: {absent}")
+    unlisted = sorted(present - before - set(listed))
+    if unlisted:
+        problems.append(f"the run summary lacks files that the run wrote: {unlisted}")
+    # a run replaces what an earlier one left, continues it, or keeps it as a backup
+    for entry in entries:
+        name = entry["path"]
+        if entry.get("continued", False) and name not in before:
+            problems.append(f"the run summary has {name} continued, which is new")
+        if entry.get("backup", False) and name in before:
+            problems.append(f"the run summary has {name} as a backup made by this run")
+        if (entry["format"] == "binary") != bool(entry.get("datasets")):
+            problems.append(f"the run summary does not tell what {name} holds: {entry}")
+    return problems
+
+
 def available_cpus():
     """The number of CPUs this process may run on, or of all of them where that is unknown."""
     try:
@@ -1333,6 +1620,20 @@ def record(path, payload):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+
+def run_logged(command, path, **arguments):
+    """
+    Runs a command whose output (both streams) goes to a file, from its start on: CTest ends a run
+    that hangs, and then this is all that tells where it was.
+
+    Returns its exit code and the output.
+    """
+    with open(path, "wb") as log:
+        completed = subprocess.run(
+            command, check=False, stdout=log, stderr=subprocess.STDOUT, **arguments
+        )
+    return completed.returncode, path.read_bytes()
 
 
 def _command_run(args):
@@ -1408,7 +1709,7 @@ def _command_run(args):
         ).hexdigest(),
         "overrides": overrides,
         "files": {
-            name: hashlib.sha256((case_dir / name).read_bytes()).hexdigest()
+            Path(name).name: hashlib.sha256((case_dir / name).read_bytes()).hexdigest()
             for name in files
         },
         "timestep": args.timestep,
@@ -1435,6 +1736,14 @@ def _command_run(args):
     # the contiguous distribution from the file order is the only decomposition
     # that is reproducible across rank counts and partitioner versions
     parameters.set("MeshNml", "PartitioningLib", "'none'")
+    if args.mesh_manifest and "placement" in manifest:
+        # what the run has to do to the vertices of the file (see Spec.scaling
+        # in minimesh.py)
+        placement = manifest["placement"]
+        rows = [placement["displacement"], *placement["scaling"]]
+        keys = ("displacement", "scalingmatrixx", "scalingmatrixy", "scalingmatrixz")
+        for key, row in zip(keys, rows):
+            parameters.set("MeshNml", key, f"'{' '.join(repr(v) for v in row)}'")
     if args.timestep is not None:
         # FixTimeStep caps the step; below the CFL limit of every cell it is
         # the step, which makes runs comparable across meshes, materials and
@@ -1565,26 +1874,23 @@ def _command_run(args):
     restart_arguments = []
     if args.restart is not None:
         before_command = launch + [args.binary, "parameters-before-restart.par"]
-        print("running up to the restart:", " ".join(before_command))
-        before_run = subprocess.run(
+        print("running up to the restart:", " ".join(before_command), flush=True)
+        before_returncode, _ = run_logged(
             before_command,
+            work / "seissol-before-restart.log",
             cwd=work,
             env=environment,
-            check=False,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
         )
-        (work / "seissol-before-restart.log").write_bytes(before_run.stdout)
         # the checkpoints are counted from the one at the start of the run on
         directory = work / Path(prefix).parent
         checkpoints = sorted(
             directory.glob(f"{Path(prefix).name}-checkpoint-*.h5"),
             key=lambda path: int(path.stem.rpartition("-")[2]),
         )
-        if before_run.returncode != 0 or not checkpoints:
+        if before_returncode != 0 or not checkpoints:
             result["status"] = "run"
             result["problems"] = [
-                f"the run up to the restart failed with exit code {before_run.returncode} "
+                f"the run up to the restart failed with exit code {before_returncode} "
                 f"or wrote no checkpoint (see seissol-before-restart.log)"
             ]
             record(args.result, result)
@@ -1604,24 +1910,18 @@ def _command_run(args):
             *restart_arguments,
             "parameters.par",
         ]
-        checked = subprocess.run(
-            check_command,
-            cwd=work,
-            env=environment,
-            check=False,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
+        check_returncode, _ = run_logged(
+            check_command, work / "check.log", cwd=work, env=environment
         )
-        (work / "check.log").write_bytes(checked.stdout)
         report_path = work / "check.json"
         report = (
             json.loads(report_path.read_text(encoding="utf-8"))
             if report_path.exists()
             else {}
         )
-        if checked.returncode != 0 or report.get("status") != "passed":
+        if check_returncode != 0 or report.get("status") != "passed":
             check_problems.append(
-                f"the check of the run failed with exit code {checked.returncode} "
+                f"the check of the run failed with exit code {check_returncode} "
                 f"(see check.log): {report.get('problems', [])}"
             )
         elif not report.get("mesh", {}).get("cells"):
@@ -1629,26 +1929,29 @@ def _command_run(args):
                 "the check of the run did not find the cells of the mesh"
             )
 
-    print("running:", " ".join(command))
-    completed = subprocess.run(
-        command,
-        cwd=work,
-        env=environment,
-        check=False,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
+    files_before = files_below(work / Path(prefix).parent)
+    print("running:", " ".join(command), flush=True)
+    returncode, output = run_logged(
+        command, work / "seissol.log", cwd=work, env=environment
     )
-    (work / "seissol.log").write_bytes(completed.stdout)
     # the lines as Python reads text: on Windows, they end in \r\n, which the
     # patterns below, anchored at the end of a line, would not match
-    log = completed.stdout.decode("utf-8", errors="replace").replace("\r\n", "\n")
+    log = output.decode("utf-8", errors="replace").replace("\r\n", "\n")
     sys.stdout.write(log)
 
     result["status"] = "run"
     result["command"] = command
-    result["returncode"] = completed.returncode
+    result["returncode"] = returncode
     problems = []
-    reports = SANITIZER_REPORT.findall(log)
+    reports = sanitizer_reports(log)
+    if (
+        returncode == THREAD_SANITIZER_EXIT_CODE
+        and SANITIZER_REPORT.search(log)
+        and not reports
+        and "SeisSol done. Goodbye." in log
+    ):
+        # nothing but reports that do not count: the run itself has ended well
+        returncode = 0
     if reports:
         problems.append(
             f"{len(reports)} sanitizer report(s), the first: {reports[0].strip()}"
@@ -1656,11 +1959,11 @@ def _command_run(args):
     if args.expect_failure is not None:
         # a configuration that SeisSol refuses on purpose has to be refused
         # cleanly, with the reason in the log, rather than crash or run
-        if completed.returncode == 0:
+        if returncode == 0:
             problems.append("the run succeeded, but a refusal was expected")
         elif re.search(args.expect_failure, log) is None:
             problems.append(
-                f"the run failed with exit code {completed.returncode}, but the "
+                f"the run failed with exit code {returncode}, but the "
                 f"log does not contain {args.expect_failure!r}"
             )
         result["problems"] = problems
@@ -1669,10 +1972,15 @@ def _command_run(args):
             print(f"error: {problem}", file=sys.stderr)
         return 1 if problems else 0
     problems += check_problems
-    if completed.returncode != 0:
-        problems.append(f"exit code {completed.returncode}")
+    if returncode != 0:
+        problems.append(f"exit code {returncode}")
     else:
-        problems += check_log(log, args.timestep, args.lts)
+        problems += check_log(log, args.timestep, args.lts, args.lts_speedup)
+        # (before the files that this script adds)
+        problems += check_files(work, prefix, files_before)
+        problems += write_receivers_from_hdf5(
+            work / Path(prefix).parent, Path(prefix).name
+        )
         problems += check_outputs(
             work,
             prefix,
@@ -1683,6 +1991,11 @@ def _command_run(args):
             args.at_most,
         )
         problems += check_summary(work, prefix, args.expect_summary)
+        problems += [
+            f"the log does not contain {pattern!r}"
+            for pattern in args.expect_log
+            if re.search(pattern, log) is None
+        ]
         problems += check_quantities(work, prefix, args.expect_quantities)
 
     if not problems and args.thresholds:
@@ -1693,6 +2006,10 @@ def _command_run(args):
         # them is not the one of a single simulation
         if capabilities["fused"] > 1:
             key += "/s{}".format(capabilities["fused"])
+        if args.thresholds_by == "case":
+            key = f"{args.name}/{key}"
+        elif args.thresholds_by == "mesh":
+            key = f"{manifest['name']}/{key}"
         analysis_problems, observed = check_analysis(
             work, prefix, args.thresholds, key, args.record, capabilities["equations"]
         )
@@ -1765,7 +2082,9 @@ def _command_compare(args):
             kinds,
             negate=frozenset(args.negate),
             scale=args.scale,
+            until=args.until,
             restarted=args.restarted,
+            decay=args.decay,
         )
     if args.energies is not None:
         energy_problems, energy_worst = compare_energies(
@@ -2423,29 +2742,32 @@ def compare_fault1d(
 
     step = series["time"][1] - series["time"][0]
     turn = np.eye(3) if rotation is None else np.asarray(rotation)
+    # fused simulations record at the same points, and the waves in a medium that
+    # relaxes take most of the time of the comparison
+    waves = {}
     for position, (names, rows) in volume_receivers:
         distance = (turn.T @ np.asarray(position, dtype=float))[0]
-        fluid = problem.radiated_fluid(series, distance)
-        found = _volume_deviations(
-            names,
-            rows,
-            step,
-            _turned_fields(problem.radiated(series, distance), turn),
-            # the slip between isotropic media leaves the pore pressure alone
-            pressure=fluid[1] if fluid is not None and np.any(fluid[1]) else None,
-        )
+        if distance not in waves:
+            fluid = problem.radiated_fluid(series, distance)
+            waves[distance] = (
+                _turned_fields(problem.radiated(series, distance), turn),
+                # the slip between isotropic media leaves the pore pressure alone
+                fluid[1] if fluid is not None and np.any(fluid[1]) else None,
+            )
+        fields, pressure = waves[distance]
+        found = _volume_deviations(names, rows, step, fields, pressure=pressure)
         for name, value in found.items():
             worst(name, value)
     return deviations
 
 
 def compare_fault1d_energies(
-    problem, series, energies, simulation, area, extent, rotation=None
+    problem, series, energies, simulations, area, extent, rotation=None
 ):
     """The deviations of the energies that the energy output reports
-    (docs/energy-output.rst) for the simulation `simulation` from those of
-    the exact solution, each relative to the largest value of its exact
-    series.
+    (docs/energy-output.rst) for the `simulations` simulations of the run from
+    those of the exact solution, each relative to the largest value of its
+    exact series; the largest ones of all simulations.
 
     On fault1d, the fault slips uniformly over its area A, and the traction
     of the waves it sends out is -H V, the radiation damping of the slip
@@ -2506,14 +2828,12 @@ def compare_fault1d_energies(
     wanted = {name for medium, _ in sides for name in medium.energy_names}
     if problem.relaxation is not None:
         exact.update(
-            _relaxing_energies(
-                problem, series, energies, simulation, area, extent, rotation
-            )
+            _relaxing_energies(problem, series, energies, area, extent, rotation)
         )
-    elif all((name, simulation) in energies for name in wanted):
+    elif all((name, 0) in energies for name in wanted):
         # at the times of the output only, by Gauss-Legendre on either side
         kinetic_name, _ = problem.left.energy_names
-        times = np.asarray(energies[(kinetic_name, simulation)][0])
+        times = np.asarray(energies[(kinetic_name, 0)][0])
 
         def at(field):
             return np.column_stack(
@@ -2542,9 +2862,10 @@ def compare_fault1d_energies(
         for axis, name in enumerate(("momentumX", "momentumY", "momentumZ")):
             exact[name] = (times, momentum[:, axis], float(np.max(magnitude)))
     deviations = {}
-    for name, values in exact.items():
+    for name, simulation in itertools.product(exact, range(simulations)):
         if (name, simulation) not in energies:
             raise SystemExit(f"the energy output holds no {name}")
+        values = exact[name]
         times, measured = energies[(name, simulation)]
         if isinstance(values, tuple):
             # at the times of the output it gives, which are among those of the output
@@ -2563,7 +2884,7 @@ def compare_fault1d_energies(
     return deviations
 
 
-def _relaxing_energies(problem, series, energies, simulation, area, extent, rotation):
+def _relaxing_energies(problem, series, energies, area, extent, rotation):
     """The energies of the energy output within the column, of media whose
     shear wave relaxes (see fault1d.Relaxation), at the times of the output
     until the first front reaches an end of the column: the outflow planes
@@ -2592,9 +2913,9 @@ def _relaxing_energies(problem, series, energies, simulation, area, extent, rota
     import numpy as np
 
     kinetic_names = [medium.energy_names[0] for medium in (problem.left, problem.right)]
-    if any((name, simulation) not in energies for name in kinetic_names):
+    if any((name, 0) not in energies for name in kinetic_names):
         return {}
-    output = np.asarray(energies[(kinetic_names[0], simulation)][0])
+    output = np.asarray(energies[(kinetic_names[0], 0)][0])
     leave = min(
         abs(extent[0]) / problem.left.shear_speed,
         abs(extent[1]) / problem.right.shear_speed,
@@ -2785,12 +3106,17 @@ def compare_front(front, step, fault_receivers, volume_receivers):
     import numpy as np
 
     deviations = {}
+    # by the points, which fused simulations share, and the end times
+    solutions = {}
 
     def solve(point, rows, time):
         """The problem at the point, its solution, and the rows up to the
         time to which it holds."""
-        problem = front.problem_at(point)
-        series = problem.solve(rows[-1][time], step)
+        key = (*point, rows[-1][time])
+        if key not in solutions:
+            problem = front.problem_at(point)
+            solutions[key] = problem, problem.solve(rows[-1][time], step)
+        problem, series = solutions[key]
         rate = series["slip-rate"]
         slipping = np.flatnonzero(rate > 0.0)
         # the time from the rupture time on to the first slip, before which
@@ -3224,6 +3550,16 @@ def _simulations(names, rows):
     return simulations
 
 
+def _of_all(simulations):
+    """The fault and the volume receivers of all fused simulations together: held
+    against the exact solution, the worst of them counts, and what they have in
+    common is computed once."""
+    return (
+        [receiver for faults, _ in simulations for receiver in faults],
+        [receiver for _, volumes in simulations for receiver in volumes],
+    )
+
+
 def _worst(found):
     """The largest deviation per quantity over several comparisons."""
     deviations = {}
@@ -3578,10 +3914,7 @@ def _command_exact(args):
                     f"{model.name} is neither uniform ({uniform}) nor a forced "
                     f"rupture front ({reason})"
                 ) from reason
-            deviations = _worst(
-                compare_front(front, step, faults, volumes)
-                for faults, volumes in simulations
-            )
+            deviations = compare_front(front, step, *_of_all(simulations))
         else:
             problem = fault1d.Problem(rupture, fault, left, right, rotation=rotation)
             if problem.relaxation is not None:
@@ -3597,9 +3930,8 @@ def _command_exact(args):
             end = max([times[-1]] + [max(t) for t, _ in (energies or {}).values()])
             series = problem.solve(math.ceil(end / step) * step, step)
             indices = [round(t / step) for t in times]
-            deviations = _worst(
-                compare_fault1d(problem, series, indices, faults, volumes, rotation)
-                for faults, volumes in simulations
+            deviations = compare_fault1d(
+                problem, series, indices, *_of_all(simulations), rotation
             )
             elementwise = work / f"{prefix}-fault.xdmf"
             if elementwise.exists():
@@ -3629,21 +3961,10 @@ def _command_exact(args):
                 origin = (spec["origin"] or [-0.5 * spec["size"][0]])[0]
                 extent = (origin, origin + spec["size"][0])
                 area = spec["size"][1] * spec["size"][2]
-                deviations = _worst(
-                    [deviations]
-                    + [
-                        compare_fault1d_energies(
-                            problem,
-                            series,
-                            energies,
-                            simulation,
-                            area,
-                            extent,
-                            rotation,
-                        )
-                        for simulation in range(len(simulations))
-                    ]
+                found = compare_fault1d_energies(
+                    problem, series, energies, len(simulations), area, extent, rotation
                 )
+                deviations = _worst([deviations, found])
     except fault1d.Unsupported as reason:
         raise SystemExit(f"the case has no exact solution here: {reason}") from reason
 
@@ -4126,7 +4447,7 @@ def read_polynomials(path):
     }
 
 
-def _command_waves(args):
+def _command_two_waves(args):
     """Hold the receivers of a case against the two waves along x that its
     initial state splits into where the media match, that is, have the speed c
     and the impedance Z all over: v1 = f(x - c t) + g(x + c t), and s_xx, or the
@@ -4485,6 +4806,405 @@ def _command_ocean(args):
 
 
 # --------------------------------------------------------------------------
+# waves with an exact solution
+# --------------------------------------------------------------------------
+
+
+def _acoustic_jacobians(rho, lam):
+    """The Jacobians A_d of q_t + sum_d A_d dq/dx_d = 0 for a fluid, in the
+    quantities of SeisSol (pprime, v1, v2, v3), whose first is a stress, the
+    negative pressure (see getTransposedCoefficientMatrix of the acoustic
+    material)."""
+    import numpy as np
+
+    jacobians = np.zeros((3, 4, 4))
+    for d in range(3):
+        jacobians[d, 0, 1 + d] = -lam
+        jacobians[d, 1 + d, 0] = -1.0 / rho
+    return jacobians
+
+
+class PlanarWave:
+    """A planar wave as Planarwave of Scenarios.cpp sets it up, or the pulse of
+    TravellingWave there: the real part of the sum over the modes m of
+    a_m r_m exp(i theta_m), theta_m = omega_m t - k.(x - x_0) + phase, with the
+    eigenvalues omega_m and the eigenvectors r_m of the operator k.A. The pulse
+    is a single period of it, between the zeros at theta = -pi/2 and 3 pi/2.
+
+    `modes` maps the indices of the modes, in the order of their eigenvalues,
+    to their amplitudes a_m. The gradient of a pulse jumps where the pulse
+    begins and ends, which no polynomial follows, so that it is not compared."""
+
+    def __init__(self, jacobians, kvec, modes, origin=None, phase=0.0, pulse=False):
+        import numpy as np
+
+        self.kvec = np.asarray(kvec, dtype=float)
+        self.origin = np.zeros(3) if origin is None else np.asarray(origin, dtype=float)
+        self.phase = phase
+        self.pulse = self.kinks = pulse
+        operator = np.einsum("d,dij->ij", self.kvec, jacobians)
+        values, vectors = _canonical_eigenvectors(operator)
+        modes = {index % len(values): amplitude for index, amplitude in modes.items()}
+        self.modes = [
+            (values[index].real, amplitude * vectors[:, index])
+            for index, amplitude in sorted(modes.items())
+        ]
+        self.first_velocity = len(values) - 3
+
+    def _modes_at(self, times, point):
+        """The complex contribution of every mode at `point`, a row per time."""
+        import numpy as np
+
+        distance = float(np.dot(self.kvec, np.asarray(point) - self.origin))
+        for omega, vector in self.modes:
+            theta = omega * np.asarray(times) - distance + self.phase
+            wave = np.exp(1j * theta)
+            if self.pulse:
+                wave = np.where(
+                    (theta > -0.5 * np.pi) & (theta < 1.5 * np.pi), wave, 0.0
+                )
+            yield wave[:, None] * vector[None, :]
+
+    def state(self, times, point):
+        """The quantities at `point`, a row per time."""
+        return sum(self._modes_at(times, point)).real
+
+    def velocity_gradient(self, times, point):
+        """dv_i/dx_j at `point`, a matrix per time."""
+        velocity = sum(self._modes_at(times, point))[:, self.first_velocity :]
+        return (-1j * velocity[:, :, None] * self.kvec[None, None, :]).real
+
+    def amplitudes(self, times):
+        """The amplitudes of the Fourier mode that the wave is at each time."""
+        import numpy as np
+
+        if self.pulse:
+            raise SystemExit("a pulse is no Fourier mode")
+        return sum(
+            np.exp(1j * (omega * np.asarray(times) + self.phase))[:, None]
+            * vector[None, :]
+            for omega, vector in self.modes
+        )
+
+
+class OceanMode:
+    """The mode `mode` of the ocean of the scenarios Ocean_0 to Ocean_2 (Ocean
+    in Scenarios.cpp): a layer of the depth `size[2]` below z = 0 over a rigid
+    bottom, with gravity at its surface and no pressure at its four sides,
+    which lie at x = 0, y = 0, x = size[0] and y = size[1].
+
+    The pressure sin(k_x x) sin(k_y y) sin(omega t) S(z) obeys the wave equation
+    where omega^2 = c^2 (k_x^2 + k_y^2 -+ k^2), and has no flow through the
+    bottom where omega^2 = +-g k tan(h)(k h), with the hyperbolic functions and
+    the upper signs for the gravity mode 0. Both together give k and omega,
+    which are solved for here, rather than taken from the scenario."""
+
+    kinks = False
+
+    def __init__(self, mode, rho, lam, gravity, size, solid):
+        import numpy as np
+
+        self.rho, self.lam, self.gravity = rho, lam, gravity
+        self.size = np.asarray(size, dtype=float)
+        self.kx, self.ky = np.pi / self.size[0], np.pi / self.size[1]
+        self.hyperbolic = mode == 0
+        # the elastic configuration holds the stress of the fluid as a tensor
+        self.solid = solid
+        depth = self.size[2]
+        speed2 = lam / rho
+        lateral = self.kx**2 + self.ky**2
+
+        def mismatch(k):
+            if self.hyperbolic:
+                return speed2 * (lateral - k * k) - gravity * k * math.tanh(k * depth)
+            return speed2 * (lateral + k * k) * math.cos(
+                k * depth
+            ) + gravity * k * math.sin(k * depth)
+
+        if self.hyperbolic:
+            low, high = 0.0, math.sqrt(lateral)
+        else:
+            # a root in every half period of the cosine, from its zero on
+            low, high = (mode - 0.5) * math.pi / depth, mode * math.pi / depth
+        rising = mismatch(low) < 0.0
+        for _ in range(200):
+            middle = 0.5 * (low + high)
+            if (mismatch(middle) < 0.0) == rising:
+                low = middle
+            else:
+                high = middle
+        self.k = 0.5 * (low + high)
+        sign = -1.0 if self.hyperbolic else 1.0
+        self.omega = math.sqrt(speed2 * (lateral + sign * self.k**2))
+        self.b = gravity * self.k / self.omega**2
+
+    def _profiles(self, z):
+        """S(z), C(z) = S'(z) / k and C'(z)."""
+        import numpy as np
+
+        k, b = self.k, self.b
+        if self.hyperbolic:
+            sine, cosine = np.sinh(k * z), np.cosh(k * z)
+            return sine + b * cosine, cosine + b * sine, k * (sine + b * cosine)
+        sine, cosine = np.sin(k * z), np.cos(k * z)
+        return sine + b * cosine, cosine - b * sine, -k * (sine + b * cosine)
+
+    def state(self, times, point):
+        """The quantities at `point`, a row per time."""
+        import numpy as np
+
+        times = np.asarray(times)
+        x, y, z = point
+        s, c, _ = self._profiles(z)
+        factor = 1.0 / (self.omega * self.rho)
+        swing = np.cos(self.omega * times)
+        stress = -np.sin(self.kx * x) * np.sin(self.ky * y) * s
+        stress = stress * np.sin(self.omega * times)
+        velocity = [
+            factor * self.kx * np.cos(self.kx * x) * np.sin(self.ky * y) * s * swing,
+            factor * self.ky * np.sin(self.kx * x) * np.cos(self.ky * y) * s * swing,
+            factor * self.k * np.sin(self.kx * x) * np.sin(self.ky * y) * c * swing,
+        ]
+        none = np.zeros_like(times)
+        stresses = [stress] * 3 + [none] * 3 if self.solid else [stress]
+        return np.stack(stresses + velocity, axis=1)
+
+    def velocity_gradient(self, times, point):
+        """dv_i/dx_j at `point`, a matrix per time."""
+        import numpy as np
+
+        x, y, z = point
+        s, c, dc = self._profiles(z)
+        kx, ky, k = self.kx, self.ky, self.k
+        sx, cx = np.sin(kx * x), np.cos(kx * x)
+        sy, cy = np.sin(ky * y), np.cos(ky * y)
+        # the velocity is a potential flow, whose gradient is symmetric
+        gradient = np.array(
+            [
+                [-kx * kx * sx * sy * s, kx * ky * cx * cy * s, kx * k * cx * sy * c],
+                [kx * ky * cx * cy * s, -ky * ky * sx * sy * s, ky * k * sx * cy * c],
+                [kx * k * cx * sy * c, ky * k * sx * cy * c, k * dc * sx * sy],
+            ]
+        ) / (self.omega * self.rho)
+        return np.cos(self.omega * np.asarray(times))[:, None, None] * gradient
+
+    def energies(self, times):
+        """The energies of the energy output, by their names: that of the
+        surface that the mode lifts, the two of the water and its momentum."""
+        import numpy as np
+
+        depth = self.size[2]
+        nodes, weights = np.polynomial.legendre.leggauss(40)
+        z = 0.5 * depth * (nodes - 1.0)
+        weights = 0.5 * depth * weights
+        s, c, _ = self._profiles(z)
+        s2, c2 = float(weights @ s**2), float(weights @ c**2)
+        c1 = float(weights @ c)
+        area = 0.25 * self.size[0] * self.size[1]
+        lateral = self.kx**2 + self.ky**2
+        sine = np.sin(self.omega * np.asarray(times))
+        cosine = np.cos(self.omega * np.asarray(times))
+        lift = self.k / (self.omega**2 * self.rho)
+        return {
+            "gravitational_potential_energy": (
+                0.5 * self.rho * self.gravity * lift**2 * area * sine**2
+            ),
+            "acoustic_potential_energy": 0.5 / self.lam * area * s2 * sine**2,
+            "acoustic_kinetic_energy": (
+                0.5 * area * (lateral * s2 + self.k**2 * c2) * cosine**2
+            )
+            / (self.omega**2 * self.rho),
+            "momentumZ": (
+                self.k / self.omega * 4.0 / (self.kx * self.ky) * c1 * cosine
+            ),
+        }
+
+
+def exact_waves(parameters, medium, manifest, equations, simulations):
+    """The exact solution of the wave that a case starts from, one per
+    simulation of the run, and the energies of each by the names of the energy
+    output, as functions of the time. The mesh of the case is that of
+    `manifest`, and its medium the homogeneous one of `medium`."""
+    import numpy as np
+
+    rho, lam = float(medium["rho"]), float(medium["lambda"])
+    mu = float(medium.get("mu", 0.0))
+    solid = equations != "acoustic"
+    size = np.array(manifest["spec"]["size"], dtype=float)
+    jacobians = (
+        _elastic_jacobians(rho, mu, lam) if solid else _acoustic_jacobians(rho, lam)
+    )
+    initial = parameters.get("IniCondition", "cICType").strip("'\"").lower()
+
+    def vector(name):
+        value = parameters.get("IniCondition", name)
+        return None if value is None else [float(v) for v in value.strip("'\"").split()]
+
+    if initial.startswith("ocean_"):
+        gravity = float(parameters.get("equations", "GravitationalAcceleration"))
+        mode = OceanMode(int(initial[-1]), rho, lam, gravity, size, solid)
+        return [(mode, mode.energies)] * simulations
+    if initial == "travelling":
+        amplitudes = {
+            index: value for index, value in enumerate(vector("ampField")) if value
+        }
+        wave = PlanarWave(
+            jacobians,
+            vector("kVec"),
+            amplitudes,
+            origin=vector("origin"),
+            phase=0.5 * np.pi,
+            pulse=True,
+        )
+        return [(wave, None)] * simulations
+    if initial == "planarwave":
+        # the modes that Planarwave sets up: P against k in a fluid of the
+        # acoustic configurations, P along k in one of the elastic ones, with
+        # S2 against k in a solid
+        modes = {0: 1.0} if not solid else {1: 1.0, -1: 1.0} if mu > 0.0 else {-1: 1.0}
+        volume = float(np.prod(size))
+        waves = []
+        for simulation in range(simulations):
+            phase = 2.0 * np.pi * simulation / simulations
+            wave = PlanarWave(jacobians, vector("kVec"), modes, phase=phase)
+
+            def energies(times, wave=wave):
+                states = wave.amplitudes(times)
+                if mu > 0.0:
+                    kinetic, strain = _wave_energies(states, rho, mu, lam, volume)
+                    return {
+                        "elastic_kinetic_energy": kinetic,
+                        "elastic_strain_energy": strain,
+                    }
+                speed = np.sum(np.abs(states[:, wave.first_velocity :]) ** 2, axis=1)
+                return {
+                    "acoustic_kinetic_energy": 0.25 * rho * volume * speed,
+                    "acoustic_potential_energy": (
+                        0.25 / lam * volume * np.abs(states[:, 0]) ** 2
+                    ),
+                }
+
+            waves.append((wave, energies))
+        return waves
+    raise SystemExit(f"no exact wave for the initial condition {initial}")
+
+
+def _command_wave(args):
+    """Hold the receivers of a wave, with the rotation and the strain rate where
+    the case writes them, and its energies against its exact solution (see
+    exact_waves)."""
+    import fault1d
+    import numpy as np
+
+    result = {"name": f"exact-{args.name}"}
+    case, returncode = case_to_judge(args, result)
+    if case is None:
+        return returncode
+
+    work = Path(args.work)
+    capabilities = case["capabilities"]
+    parameters = ParameterFile((work / "parameters.par").read_text(encoding="utf-8"))
+    manifest = json.loads(Path(args.mesh_manifest).read_text(encoding="utf-8"))
+    materials = fault1d.read_constant_maps(
+        work / parameters.get("equations", "MaterialFileName")
+    )
+    medium = dict(materials.get(None, {}))
+    medium.update(materials.get(1, {}))
+    equations = capabilities["equations"]
+    simulations = simulation_count(parameters, capabilities)
+    waves = exact_waves(parameters, medium, manifest, equations, simulations)
+    prefix = Path(parameters.get("Output", "OutputFile") or "output/out")
+    paths = sorted((work / prefix.parent).glob(f"{prefix.name}-receiver-*.dat"))
+    if not paths:
+        raise SystemExit("the case wrote no receivers")
+
+    stresses = (
+        ["pprime"]
+        if equations == "acoustic"
+        else [f"s_{c}" for c in ("xx", "yy", "zz", "xy", "yz", "xz")]
+    )
+    # the columns of the receivers by what they are judged as, and the exact
+    # values in their order
+    velocities = ["v1", "v2", "v3"]
+    rotations = ["rot1", "rot2", "rot3"]
+    strain_rates = ["epsxx", "epsxy", "epsxz", "epsyy", "epsyz", "epszz"]
+    pairs = ((0, 0), (0, 1), (0, 2), (1, 1), (1, 2), (2, 2))
+    errors, scales = {}, {}
+
+    def compare(kind, recorded, exact, scale=None):
+        scale = float(np.max(np.abs(exact if scale is None else scale)))
+        errors[kind] = _larger(
+            errors.get(kind, 0.0), float(np.max(np.abs(recorded - exact)))
+        )
+        scales[kind] = max(scales.get(kind, 0.0), scale)
+
+    for path in paths:
+        names, rows = read_receiver(path)
+        rows = np.array(rows)
+        header = read_receiver_header(path)
+        point = np.array([float(header[f"x{axis}"][0]) for axis in (1, 2, 3)])
+        times = rows[:, names.index("Time")]
+
+        def recorded(columns, simulation):
+            return rows[:, [columns_of(names, name)[simulation] for name in columns]]
+
+        derived = {quantity_of(name) for name in names}
+        for simulation, (wave, _) in enumerate(waves):
+            state = wave.state(times, point)
+            stress, velocity = state[:, : len(stresses)], state[:, len(stresses) :]
+            compare("stress", recorded(stresses, simulation), stress)
+            compare("velocity", recorded(velocities, simulation), velocity)
+            if wave.kinks:
+                continue
+            gradient = wave.velocity_gradient(times, point)
+            if "rot1" in derived:
+                rotation = np.stack(
+                    [
+                        gradient[:, 2, 1] - gradient[:, 1, 2],
+                        gradient[:, 0, 2] - gradient[:, 2, 0],
+                        gradient[:, 1, 0] - gradient[:, 0, 1],
+                    ],
+                    axis=1,
+                )
+                # a P wave does not rotate: relative to the gradient all the same
+                compare("rotation", recorded(rotations, simulation), rotation, gradient)
+            if "epsxx" in derived:
+                symmetric = 0.5 * (gradient + gradient.transpose(0, 2, 1))
+                strain_rate = np.stack([symmetric[:, i, j] for i, j in pairs], axis=1)
+                compare("strain-rate", recorded(strain_rates, simulation), strain_rate)
+
+    if energy_file(work, prefix).exists():
+        written = read_energies(energy_file(work, prefix))
+        for simulation, (_, energies) in enumerate(waves):
+            if energies is None:
+                raise SystemExit(
+                    "the energies of this wave have no exact solution here"
+                )
+            for name in energies(np.zeros(1)):
+                if (name, simulation) not in written:
+                    raise SystemExit(f"the energy output holds no {name}")
+                times, values = map(np.asarray, written[(name, simulation)])
+                compare(f"energy-{name}", values, energies(times)[name])
+
+    deviations = {kind: error / scales[kind] for kind, error in errors.items()}
+    # the case itself has a key in the same table, for the errors that SeisSol reports
+    key = "{}/{}/o{}/{}".format(
+        result["name"], equations, capabilities["order"], capabilities["precision"]
+    )
+    if capabilities["fused"] > 1:
+        key += "/s{}".format(capabilities["fused"])
+    problems = judge_deviations(args.thresholds, key, deviations, args.record)
+    result["configuration"] = key
+    result["status"] = "run"
+    result["deviations"] = deviations
+    result["problems"] = problems
+    record(args.result, result)
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
+    return 1 if problems else 0
+
+
+# --------------------------------------------------------------------------
 # outputs against receivers
 # --------------------------------------------------------------------------
 
@@ -4729,7 +5449,9 @@ def field_outputs(work, prefix, kind):
     """The outputs of the run in `work` of the kind `kind`, volume or
     surface, one or several of them (cf. &OutputVolume<n>)."""
     prefix = Path(prefix)
-    pattern = re.escape(f"{prefix.name}-{kind}") + r"\d*\.(xdmf|vtkhdf)"
+    # the volume output has been called wavefield, too
+    names = "(volume|wavefield)" if kind == "volume" else kind
+    pattern = re.escape(prefix.name) + f"-{names}" + r"\d*\.(xdmf|vtkhdf)"
     return sorted(
         path
         for path in (work / prefix.parent).iterdir()
@@ -5123,6 +5845,12 @@ def main(argv=None):
         help="step locally, at the rate 2; the time step then only samples the "
         "volume receivers and sets the end time with the steps",
     )
+    run.add_argument(
+        "--lts-speedup",
+        type=float,
+        help="with --lts, require that global time stepping would take this many times "
+        "the cell updates of the clusters",
+    )
     run.add_argument("--mpiexec", default="")
     # these are passed as --flag=value because their values start with a dash,
     # which argparse would otherwise read as the next option
@@ -5161,6 +5889,11 @@ def main(argv=None):
         "--thresholds", help="judge the analytical error against this table"
     )
     run.add_argument(
+        "--thresholds-by",
+        choices=("case", "mesh"),
+        help="the keys of the table start with the name of the case or of the mesh",
+    )
+    run.add_argument(
         "--record",
         action="store_true",
         default=bool(os.environ.get("SEISSOL_RECORD_THRESHOLDS")),
@@ -5177,6 +5910,13 @@ def main(argv=None):
         default=[],
         metavar="PATH=VALUE",
         help="require a value of the run summary, e.g. simulation.cellUpdates=960",
+    )
+    run.add_argument(
+        "--expect-log",
+        action="append",
+        default=[],
+        metavar="REGEX",
+        help="require a match in the log of the run",
     )
     run.add_argument(
         "--expect-quantities",
@@ -5264,11 +6004,24 @@ def main(argv=None):
         "components of the vector the column belongs to",
     )
     compare.add_argument(
+        "--until",
+        type=float,
+        metavar="TIME",
+        help="the candidate ends at this time: hold it against the reference up to then",
+    )
+    compare.add_argument(
         "--restarted",
         type=float,
         metavar="TOLERANCE",
         help="the candidate went on from a checkpoint, from which on its on-fault "
         "receivers are compared, the first sample to this tolerance",
+    )
+    compare.add_argument(
+        "--decay",
+        type=float,
+        default=0.0,
+        metavar="RATE",
+        help="the candidate is the reference times exp(-RATE t)",
     )
     compare.add_argument(
         "--energies",
@@ -5377,31 +6130,46 @@ def main(argv=None):
     )
     plastic.set_defaults(func=_command_plastic)
 
-    waves = commands.add_parser(
-        "waves",
+    two_waves = commands.add_parser(
+        "two-waves",
         help="hold a state of polynomials in matching media against the two waves "
         "along x it splits into",
     )
-    waves.add_argument("--name", required=True)
-    waves.add_argument("--case-result", required=True)
-    waves.add_argument("--work", required=True)
-    waves.add_argument(
+    two_waves.add_argument("--name", required=True)
+    two_waves.add_argument("--case-result", required=True)
+    two_waves.add_argument("--work", required=True)
+    two_waves.add_argument(
         "--speed", type=float, required=True, help="of the waves, in all of the media"
     )
-    waves.add_argument(
+    two_waves.add_argument(
         "--impedance", type=float, required=True, help="of all of the media"
     )
-    waves.add_argument(
+    two_waves.add_argument(
         "--shear-speed",
         type=float,
         help="of the shear waves, in all of the media; the state has none without it",
     )
-    waves.add_argument(
+    two_waves.add_argument(
         "--shear-impedance", type=float, help="of all of the media to shear waves"
     )
-    waves.add_argument("--tolerance", type=float, required=True)
-    waves.add_argument("--result")
-    waves.set_defaults(func=_command_waves)
+    two_waves.add_argument("--tolerance", type=float, required=True)
+    two_waves.add_argument("--result")
+    two_waves.set_defaults(func=_command_two_waves)
+
+    wave = commands.add_parser("wave", help="hold a wave against its exact solution")
+    wave.add_argument("--name", required=True)
+    wave.add_argument("--case-result", required=True)
+    wave.add_argument("--work", required=True)
+    wave.add_argument("--mesh-manifest", required=True)
+    wave.add_argument("--thresholds", required=True)
+    wave.add_argument(
+        "--record",
+        action="store_true",
+        default=bool(os.environ.get("SEISSOL_RECORD_THRESHOLDS")),
+        help="print the deviations in a form that can be pasted into the table",
+    )
+    wave.add_argument("--result")
+    wave.set_defaults(func=_command_wave)
 
     balance = commands.add_parser(
         "balance",

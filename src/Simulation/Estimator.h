@@ -19,7 +19,8 @@
 
 namespace seissol::solver {
 
-/// The time the local kernel of `config` takes on this rank for a fixed amount of work.
+/// The time in seconds that the local kernel of `config` takes on this rank, for an amount of work
+/// that is the same on all ranks. Collective.
 auto miniSeisSol(ConfigId config) -> double;
 
 /// How the work of a cell depends on its configuration: the cost of a cell of each configuration in

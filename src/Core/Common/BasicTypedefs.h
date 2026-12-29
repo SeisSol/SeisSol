@@ -13,45 +13,49 @@
 #include <string_view>
 namespace seissol {
 
+/// What the cells of a layer are to the halo exchange: ghost cells belong to other ranks and get
+/// their data from it, copy cells belong to this rank and have a face to another rank, and interior
+/// cells are the rest. A copy layer may hold the interior cells of its time cluster as well (see
+/// initializer::combineCopyInterior()).
 enum class HaloType { Ghost, Copy, Interior };
 
-/*
-  Face types that a tetrahedron face may assume.
-
-  Note: When introducing new types, also add them to FaceTypes and faceTypeName below, and
-  extend the classification methods further down. Everything that enumerates or names face
-  types derives from those. Additionally, every material model has to state whether the new
-  type is defined for it (MaterialSetup<T>::supportsFaceType), and every solver whether it
-  implements it (Solver::implementsFaceType).
-*/
+/**
+ * What happens at a face of a cell: it joins two cells, directly or by a fault, or it closes the
+ * domain with a boundary condition.
+ *
+ * A type also has to be in FaceTypes, in faceTypeName() and in getBCType(); what enumerates or
+ * names face types derives from those. Every material states whether the type is defined for it
+ * (MaterialSetup::supportsFaceType), and every solver whether it implements it
+ * (implementsFaceType).
+ */
 enum class FaceType : uint8_t {
-  // regular: inside the computational domain (interior face, linear)
+  /// joins two cells, also across a periodic boundary
   Regular = 0,
 
-  // free surface boundary (boundary, linear)
+  /// free surface: the traction vanishes
   FreeSurface = 1,
 
-  // free surface boundary with gravity (boundary, nonlinear)
+  /// free surface that moves, with the hydrostatic pressure of its own elevation
   FreeSurfaceGravity = 2,
 
-  // dynamic rupture boundary (interior face, nonlinear)
+  /// fault: joins two cells with a friction law between them
   DynamicRupture = 3,
 
-  // Dirichlet boundary (boundary, nonlinear)
+  /// the state outside is an affine map of the one inside, read from a file
   Dirichlet = 4,
 
-  // absorbing/outflow boundary (boundary, linear)
+  /// absorbing: waves leave, nothing comes in
   Outflow = 5,
 
   // periodic boundary (obsolete; now equivalent to Regular)
   // Periodic = 6,
 
-  // analytical boundary, taken from the initial conditions (boundary, nonlinear)
+  /// the state outside is the analytical solution of the initial condition
   Analytical = 7
 };
 
-// All face types. The enum values are not contiguous, so iterate this array instead of a
-// numeric range.
+/// All face types. The enum values are not contiguous, so iterate this array instead of a
+/// numeric range.
 constexpr std::array<FaceType, 7> FaceTypes = {FaceType::Regular,
                                                FaceType::FreeSurface,
                                                FaceType::FreeSurfaceGravity,
@@ -60,7 +64,7 @@ constexpr std::array<FaceType, 7> FaceTypes = {FaceType::Regular,
                                                FaceType::Outflow,
                                                FaceType::Analytical};
 
-// The name a face type is referred to by in the mesh face map and in diagnostics.
+/// The name a face type is referred to by in the mesh face map and in diagnostics.
 constexpr std::string_view faceTypeName(FaceType faceType) {
   switch (faceType) {
   case FaceType::Regular:
@@ -100,14 +104,15 @@ constexpr FaceTypeSupport faceTypeUnsupported(std::string_view reason) {
   return {.supported = false, .reason = reason};
 }
 
+/// Whether a face joins its cell to another one or closes the domain (see getBCType()).
 enum class BCType {
-  // an internal face, with a neighbor
+  /// a face between two cells
   Internal,
 
-  // a boundary face (can handle everything in the Local kernel)
+  /// a face at the boundary of the domain, which the local kernel computes completely
   External,
 
-  // unhandled face type
+  /// a face type that getBCType() does not know
   Unknown
 };
 
@@ -127,20 +132,30 @@ constexpr BCType getBCType(FaceType faceType) {
   return BCType::Unknown;
 }
 
-// Checks if a face type is an internal face (i.e. there are two cells adjacent to it).
-// That includes all interior and dynamic rupture faces, but also periodic faces.
+/// Checks if a face type is an internal face (i.e. there are two cells adjacent to it).
+/// That includes all interior and dynamic rupture faces, but also periodic faces.
 constexpr bool isInternalFaceType(FaceType faceType) {
   return getBCType(faceType) == BCType::Internal;
 }
 
+/// The work of a layer on the device that it keeps as a compute graph to launch it again; a part of
+/// the key of the graph (see initializer::GraphKey).
 enum class ComputeGraphType {
+  /// the prediction, in a step that starts the buffers of the cells anew
   AccumulatedVelocities = 0,
+  /// the prediction, in a step that adds to the buffers of the cells
   StreamedVelocities,
+  /// the correction
   NeighborIntegral,
+  /// the correction from all faces but those of the faults, which does not wait for the friction
   FaceCorrectors,
+  /// what is left of the correction then: the fluxes of the faults, and what follows on them
   FaultFluxes,
+  /// the interpolation to the faces of the faults, with their friction if it is on the device
   DynamicRuptureInterface,
+  /// the plastic correction
   Plasticity,
+  Sponge,
   Count
 };
 

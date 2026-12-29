@@ -20,6 +20,7 @@
 #include "Core/Geometry/MeshReader.h"
 #include "Core/Geometry/MeshTools.h"
 #include "Core/IO/Writer/File/RunFiles.h"
+#include "Core/IO/WrittenFiles.h"
 #include "Core/Memory/CellLocalInformation.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Layer.h"
@@ -29,7 +30,6 @@
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/runtime.h"
 #include "GeneratedCode/tensor.h"
-#include "Simulation/MemoryManager.h"
 #include "Simulation/Parameters/OutputParameters.h"
 #include "Simulation/SeisSol.h"
 #include "WavePropagation/Output/Energies.h"
@@ -85,11 +85,16 @@ constexpr std::array GlobalEnergies{
 static_assert(model::detail::descriptorsWellFormed(GlobalEnergies),
               "energy descriptors must be named, unique, and grouped consistently");
 
+// The cells of the sponge lose their waves on purpose. Their energies are therefore quantities of
+// their own, behind this name, and the others are those of the medium (see docs/sponge.rst).
+constexpr std::string_view Sponge = "sponge";
+
 constexpr std::array MomentumComponents{
     std::string_view{"momentumX"}, std::string_view{"momentumY"}, std::string_view{"momentumZ"}};
 
 /// Adds the energies of the cells of `layer`, which compute in the configuration `Cfg`; for the
-/// `simulationCount` simulations of the run, which the copies of the cells hold.
+/// `simulationCount` simulations of the run, which the copies of the cells hold. `sponge` says
+/// whether the run has one.
 template <typename Cfg>
 void addVolumeEnergies(const LTS::Layer& layer,
                        const BoundaryFacesOfLayer<Cfg>& boundaryFaces,
@@ -98,6 +103,7 @@ void addVolumeEnergies(const LTS::Layer& layer,
                        const std::vector<Vertex>& vertices,
                        double g,
                        std::size_t simulationCount,
+                       bool sponge,
                        EnergiesStorage& energies) {
   using MaterialT = model::MaterialOf<Cfg>;
   using EnergyComputeT = model::EnergyCompute<MaterialT>;
@@ -130,7 +136,10 @@ void addVolumeEnergies(const LTS::Layer& layer,
 
   // the fused simulations of all copies; the copy c holds the simulations from c * SimCount on
   const auto copyCount = (simulationCount + SimCount - 1) / SimCount;
-  const auto allCount = copyCount * SimCount;
+  const auto simulationsPerPart = copyCount * SimCount;
+  // all of them for the medium first, and then all for the sponge, if there is one
+  const std::size_t partCount = sponge ? 2 : 1;
+  const auto allCount = partCount * simulationsPerPart;
   const auto energyCount = EnergyCountSingle * allCount;
 
   std::vector<double> energyValuesData(energyCount);
@@ -150,12 +159,13 @@ void addVolumeEnergies(const LTS::Layer& layer,
     }
     const auto elementId = secondaryInformation[cell].meshId;
     const double volume = MeshTools::volume(elements[elementId], vertices);
-    const auto offset = secondaryInformation[cell].copyId * SimCount;
 
     // the layer holds materials of exactly this type
     // NOLINTNEXTLINE(bugprone-pointer-arithmetic-on-polymorphic-object)
     const auto& material = materialData[cell];
     const auto& cellInformation = cellInformationData[cell];
+    const auto offset = secondaryInformation[cell].copyId * SimCount +
+                        (cellInformation.spongeEnabled ? simulationsPerPart : 0);
 
     // Needed to weight the integral. A curved cell weighs every point of the quadrature with the
     // Jacobian determinant there instead; its material varies inside it, so it takes the path of
@@ -303,13 +313,20 @@ void addVolumeEnergies(const LTS::Layer& layer,
   }
 
   // the fused simulations past the last simulation of the run only fill up the last copy
-  for (std::size_t sim = 0; sim < simulationCount; ++sim) {
-    for (std::size_t i = 0; i < EnergyComputeT::EnergyCount; ++i) {
-      const auto& descriptor = EnergyComputeT::Energies[i];
-      energies.energy(descriptor.name, sim) += energyValues[sim * EnergyComputeT::EnergyCount + i];
-    }
+  for (std::size_t part = 0; part < partCount; ++part) {
+    const auto nameOf = [&](std::string_view name) {
+      return part == 0 ? std::string(name) : EnergiesStorage::nameInPart(Sponge, name);
+    };
+    for (std::size_t sim = 0; sim < simulationCount; ++sim) {
+      const auto local = part * simulationsPerPart + sim;
+      for (std::size_t i = 0; i < EnergyComputeT::EnergyCount; ++i) {
+        energies.energy(nameOf(EnergyComputeT::Energies[i].name), sim) +=
+            energyValues[local * EnergyComputeT::EnergyCount + i];
+      }
 
-    energies.energy(GravitationalPotentialEnergy, sim) += localGravitationalPotentialEnergy[sim];
+      energies.energy(nameOf(GravitationalPotentialEnergy), sim) +=
+          localGravitationalPotentialEnergy[local];
+    }
   }
 }
 
@@ -340,10 +357,10 @@ void EnergyOutput::init(const seissol::geometry::MeshReader& newMeshReader,
 
   // the unknowns of the cells and the displacements of the free surfaces with gravity, and what
   // the features read, e.g. the friction energies
-  auto& memoryManager = seissolInstance_.memoryManager();
-  hostData_.add<LTS::Dofs>(memoryManager.ltsStorage())
-      .add<LTS::DofsAne>(memoryManager.ltsStorage())
-      .add<SurfaceLTS::DisplacementDofs>(memoryManager.surfaceStorage());
+  auto& engine = seissolInstance_.engine();
+  hostData_.add<LTS::Dofs>(engine.ltsStorage())
+      .add<LTS::DofsAne>(engine.ltsStorage())
+      .add<SurfaceLTS::DisplacementDofs>(engine.surfaceStorage());
   for (auto* contribution : contributions_) {
     contribution->addHostData(hostData_);
   }
@@ -357,12 +374,18 @@ void EnergyOutput::init(const seissol::geometry::MeshReader& newMeshReader,
   // when several of these configurations share a material.
   const auto configs = ltsStorage_->configs();
   // the energies of every simulation of the run
-  simulationCount_ = seissolInstance_.memoryManager().simulationSettings().simulationCount;
+  simulationCount_ = seissolInstance_.engine().simulationSettings().simulationCount;
 
   energiesStorage_.setSimcount(simulationCount_);
 
-  for (const auto& descriptor : GlobalEnergies) {
+  const auto addVolumeEnergy = [&](const model::EnergyDescriptor& descriptor) {
     energiesStorage_.addEnergy(descriptor);
+    if (seissolInstance_.parameters().sponge.enabled()) {
+      energiesStorage_.addEnergyInPart(Sponge, descriptor);
+    }
+  };
+  for (const auto& descriptor : GlobalEnergies) {
+    addVolumeEnergy(descriptor);
   }
   for (auto* contribution : contributions_) {
     contribution->addEnergies(energiesStorage_, simulationCount_);
@@ -373,7 +396,7 @@ void EnergyOutput::init(const seissol::geometry::MeshReader& newMeshReader,
       using Cfg = decltype(cfg);
       for (const auto& descriptor : model::EnergyCompute<model::MaterialOf<Cfg>>::Energies) {
         if (!energiesStorage_.has(descriptor.name)) {
-          energiesStorage_.addEnergy(descriptor);
+          addVolumeEnergy(descriptor);
         }
       }
     });
@@ -384,7 +407,7 @@ void EnergyOutput::processSyncPoint(double time) {
   assert(isEnabled_);
   logInfo() << "Writing energy output at time" << time;
 
-  seissolInstance_.dofSync().syncDofs(time);
+  seissolInstance_.engine().dofSync().syncDofs(time);
 
   computeEnergies();
   reduceEnergies();
@@ -413,6 +436,10 @@ void EnergyOutput::processSyncPoint(double time) {
 void EnergyOutput::simulationStart(std::optional<double> checkpointTime) {
   if (isFileOutputEnabled_) {
     // a run resuming from a checkpoint keeps the energies up to it, as the other outputs do
+    seissolInstance_.writtenFiles().add(outputFileName_,
+                                        "energy",
+                                        checkpointTime.has_value() ? io::EarlierFile::BackedUp
+                                                                   : io::EarlierFile::Replaced);
     if (checkpointTime.has_value()) {
       io::writer::file::backUpFile(outputFileName_, seissolInstance_.backupTimeStamp());
     }
@@ -437,16 +464,17 @@ void EnergyOutput::computeVolumeEnergies() {
   const std::vector<Vertex>& vertices = meshReader_->getVertices();
 
   const auto g = seissolInstance_.parameters().wavePropagation.gravitationalAcceleration;
+  const bool sponge = seissolInstance_.parameters().sponge.enabled();
 
   // the faces of the free surface with gravity, whose displacements hold energy
-  auto& memoryManager = seissolInstance_.memoryManager();
+  auto& engine = seissolInstance_.engine();
   for (const auto& layer : ltsStorage_->leaves(Ghost)) {
     dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
       using Cfg = decltype(cfg);
       auto boundaryFaces = Boundary::facesOfLayer<Cfg>(
-          memoryManager.boundaryStorages(), layer.id(), initializer::AllocationPlace::Host);
+          engine.boundaryStorages(), layer.id(), initializer::AllocationPlace::Host);
       boundaryFaces.displacements = SurfaceLTS::displacementsOfLayer<Cfg>(
-          memoryManager.surfaceStorage(), layer.id(), initializer::AllocationPlace::Host);
+          engine.surfaceStorage(), layer.id(), initializer::AllocationPlace::Host);
       addVolumeEnergies<Cfg>(layer,
                              boundaryFaces,
                              *meshReader_,
@@ -454,6 +482,7 @@ void EnergyOutput::computeVolumeEnergies() {
                              vertices,
                              g,
                              simulationCount_,
+                             sponge,
                              energiesStorage_);
     });
   }
@@ -573,7 +602,8 @@ void EnergyOutput::writeEnergies(double time) {
   // iterate the descriptors, not the name->handle map: the map is ordered
   // alphabetically, the descriptors in registration order
   const auto& descriptors = energiesStorage_.descriptors();
-  for (std::size_t handle = 0; handle < descriptors.size(); ++handle) {
+  // an energy that this output skips takes no row, rather than one with a zero
+  for (const auto handle : energiesStorage_.computed(shouldComputeVolumeEnergies())) {
     for (size_t sim = 0; sim < simulationCount_; sim++) {
       table.addCell<double>(time);
       table.addText(std::string(descriptors[handle].name));

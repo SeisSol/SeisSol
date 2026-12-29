@@ -16,6 +16,9 @@
 #include <vector>
 namespace seissol::solver {
 
+/// A message of the halo exchange: `size` values of `datatype` at `data`, which hold the buffers of
+/// consecutive cells of a copy or ghost layer, in the memory the kernels compute in; sent to or
+/// received from `rank`.
 struct RemoteCluster {
   void* data;
   std::size_t size;
@@ -27,6 +30,8 @@ struct RemoteCluster {
       : data(data), size(size), datatype(datatype), rank(rank), tag(tag) {}
 };
 
+/// The messages between a copy layer and a ghost layer of this rank: those sent from the copy
+/// layer, and those received into the ghost layer.
 struct RemoteClusterPair {
   std::vector<RemoteCluster> copy;
   std::vector<RemoteCluster> ghost;

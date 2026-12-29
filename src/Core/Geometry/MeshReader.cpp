@@ -10,6 +10,7 @@
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Iterator.h"
+#include "Core/Geometry/AbsorbingLayer.h"
 #include "Core/Geometry/CellTransform.h"
 #include "Core/Geometry/FaultOrientation.h"
 #include "Core/Geometry/IsoparametricTransform.h"
@@ -20,11 +21,13 @@
 #include <Eigen/Core>
 #include <PUML/TypeInference.h>
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <map>
 #include <mpi.h>
+#include <optional>
 #include <unordered_map>
 #include <utility>
 #include <utils/logger.h>
@@ -49,6 +52,28 @@ const std::map<int, std::vector<MPINeighborElement>>& MeshReader::getMPIFaultNei
 const std::unordered_map<int, std::vector<GhostElementMetadata>>&
     MeshReader::getGhostlayerMetadata() const {
   return ghostlayerMetadata_;
+}
+
+const std::vector<ExtrudedCell>& MeshReader::getExtrudedCells() const { return extrudedCells_; }
+
+std::array<CoordinateT, Cell::NumVertices> MeshReader::modelVertices(const Element& element) const {
+  if (element.extruded.hasValue()) {
+    return extrudedCells_[element.extruded.value()].origins;
+  }
+  std::array<CoordinateT, Cell::NumVertices> result{};
+  for (std::size_t i = 0; i < Cell::NumVertices; ++i) {
+    result[i] = vertices_[element.vertices[i]].coords;
+  }
+  return result;
+}
+
+std::optional<initializer::parameters::AbsorbingLayer>
+    MeshReader::layerOf(const Element& element,
+                        const initializer::parameters::AbsorbingLayerParameters& layers) const {
+  if (!element.extruded.hasValue()) {
+    return {};
+  }
+  return layers.at(extrudedCells_[element.extruded.value()].tag);
 }
 
 const std::vector<Fault>& MeshReader::getFault() const { return fault_; }
@@ -334,9 +359,11 @@ void MeshReader::exchangeGhostlayerMetadata() {
   MPI_Datatype ghostElementTypePre = MPI_DATATYPE_NULL;
 
   // assume that all vertices are stored contiguously
-  const int datatypeCount = 10;
-  const std::vector<int> datatypeBlocklen{Cell::NumVertices * Cell::Dim, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+  const int datatypeCount = 11;
+  const std::vector<int> datatypeBlocklen{
+      Cell::NumVertices * Cell::Dim, Cell::NumVertices * Cell::Dim, 1, 1, 1, 1, 1, 1, 1, 1, 1};
   const std::vector<MPI_Aint> datatypeDisplacement{offsetof(GhostElementMetadata, vertices),
+                                                   offsetof(GhostElementMetadata, modelVertices),
                                                    offsetof(GhostElementMetadata, group),
                                                    offsetof(GhostElementMetadata, localId),
                                                    offsetof(GhostElementMetadata, globalId),
@@ -347,6 +374,7 @@ void MeshReader::exchangeGhostlayerMetadata() {
                                                    offsetof(GhostElementMetadata, weightAdjusted),
                                                    offsetof(GhostElementMetadata, lowerOrder)};
   const std::vector<MPI_Datatype> datatypeDatatype{MPI_DOUBLE,
+                                                   MPI_DOUBLE,
                                                    MPI_INT,
                                                    PUML::MPITypeInfer<size_t>::type(),
                                                    PUML::MPITypeInfer<size_t>::type(),
@@ -384,6 +412,7 @@ void MeshReader::exchangeGhostlayerMetadata() {
           ghost.vertices[v][d] = vertex.coords[d];
         }
       }
+      ghost.modelVertices = modelVertices(element);
       ghost.group = element.group;
       ghost.localId = element.localId;
       ghost.globalId = element.globalId;

@@ -232,6 +232,8 @@ struct LaneInput {
   RealT deltaT{};
 };
 
+/// What solve() finds for the time point of a lane: the slip rate, the friction coefficient and the
+/// state variable.
 template <typename RealT>
 struct LaneResult {
   RealT slipRate{};

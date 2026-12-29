@@ -19,6 +19,9 @@
 
 namespace seissol::recording {
 
+/// Records which cells or faces of a layer each kernel on the device works on: as batches, in the
+/// table of the layer (see initializer::Layer::getConditionalTable()). An implementation of
+/// record() starts with setUpContext().
 class AbstractRecorder {
   public:
   virtual ~AbstractRecorder() = default;
@@ -42,6 +45,7 @@ class AbstractRecorder {
   initializer::Layer* currentLayer_{nullptr};
 };
 
+/// Runs the recorders added to it on a layer, in the order in which they were added.
 class CompositeRecorder : public AbstractRecorder {
   public:
   void record(initializer::Layer& layer) override {
@@ -50,6 +54,7 @@ class CompositeRecorder : public AbstractRecorder {
     }
   }
 
+  /// Adds a recorder, which belongs to this one from then on.
   void addRecorder(AbstractRecorder* recorder) {
     concreteRecorders_.push_back(std::shared_ptr<AbstractRecorder>(recorder));
   }

@@ -34,6 +34,12 @@
 
 namespace seissol::model {
 
+/**
+ * The operators of a material, from which the set-up of the cells and the solvers make theirs: the
+ * coefficient matrices, the source term, the Godunov state at a face, the material in the
+ * coordinates of a face, and the face types that it supports. Specialized for each material in
+ * WavePropagation/Physics/\<material\>/Setup.h, on top of MaterialSetupDefaults.
+ */
 template <typename MaterialT, typename = void>
 struct MaterialSetup;
 
@@ -116,19 +122,16 @@ constexpr bool testIfAcoustic(T mu) {
  * across the sign classification used by the selector -- an eigenvalue close to (but above)
  * zeroThreshold must not be pulled into the null-space cluster.
  */
-template <typename T, std::size_t Dim>
-void replaceDegenerateEigenvectors(const std::array<T, Dim * Dim>& matrix,
-                                   seissol::eigenvalues::Eigenpair<T, Dim>& eigenpair,
-                                   double zeroThreshold) {
+template <std::size_t Dim>
+void replaceDegenerateEigenvectors(
+    const std::array<std::complex<double>, Dim * Dim>& matrix,
+    seissol::eigenvalues::Eigenpair<std::complex<double>, Dim>& eigenpair,
+    double zeroThreshold) {
   constexpr auto Size = static_cast<Eigen::Index>(Dim);
-  using RealT = T::value_type;
-  using RMatrix = Eigen::Matrix<RealT, Size, Eigen::Dynamic>;
-  using RSquare = Eigen::Matrix<RealT, Size, Size>;
-  // the decompositions take their matrices with sizes known at run time only, as the eigensolver of
-  // computeEigenvalues does, so that they are compiled once rather than once for each size
-  using RDynamic = Eigen::Matrix<RealT, Eigen::Dynamic, Eigen::Dynamic>;
+  using CSquare = Eigen::Matrix<std::complex<double>, Size, Size>;
+  using RSquare = Eigen::Matrix<double, Size, Size>;
 
-  const auto signClass = [zeroThreshold](const T& value) -> int {
+  const auto signClass = [zeroThreshold](const std::complex<double>& value) -> int {
     if (value.real() < -zeroThreshold) {
       return -1;
     }
@@ -145,8 +148,8 @@ void replaceDegenerateEigenvectors(const std::array<T, Dim * Dim>& matrix,
   // computeEigenvalues sorts by real part, so a cluster is always a contiguous index range
   const double clusterTolerance = 1e-8 * spectralRadius;
 
-  const RSquare realMatrix = Eigen::Map<const Eigen::Matrix<T, Size, Size>>(matrix.data()).real();
-  auto vectors = Eigen::Map<Eigen::Matrix<T, Size, Size>>(eigenpair.vectors.data());
+  const RSquare realMatrix = Eigen::Map<const CSquare>(matrix.data()).real();
+  auto vectors = Eigen::Map<CSquare>(eigenpair.vectors.data());
 
   std::size_t begin = 0;
   while (begin < Dim) {
@@ -159,19 +162,18 @@ void replaceDegenerateEigenvectors(const std::array<T, Dim * Dim>& matrix,
     const auto first = static_cast<Eigen::Index>(begin);
     const auto width = static_cast<Eigen::Index>(end - begin + 1);
     if (width > 1) {
-      RealT lambda = 0;
+      double lambda = 0;
       for (auto k = first; k < first + width; ++k) {
         lambda += eigenpair.values[k].real();
       }
-      lambda /= static_cast<RealT>(width);
+      lambda /= static_cast<double>(width);
       RSquare shifted = realMatrix - lambda * RSquare::Identity();
       const auto scale = seissol::eigenvalues::balance(shifted);
-      // the singular values come in decreasing order
-      const Eigen::JacobiSVD<RDynamic> svd(RDynamic(shifted), Eigen::ComputeFullV);
-      const RDynamic spanning = scale.asDiagonal() * svd.matrixV().rightCols(width);
-      const Eigen::HouseholderQR<RDynamic> qr(spanning);
-      const RMatrix basis = qr.householderQ() * RDynamic::Identity(Size, width);
-      vectors.middleCols(first, width) = basis.template cast<T>();
+      // (those of the smallest singular values come last)
+      const auto singular = seissol::eigenvalues::rightSingularVectors(Eigen::MatrixXd(shifted));
+      const Eigen::MatrixXd spanning = scale.asDiagonal() * singular.rightCols(width);
+      vectors.middleCols(first, width) =
+          seissol::eigenvalues::orthonormalBasis(spanning).cast<std::complex<double>>();
     }
     begin = end + 1;
   }
@@ -266,17 +268,18 @@ MaterialT neighborAs(const NeighborT& neighbor) {
   }
 }
 
-// Tmaterial is the material the state is set up for, whose quantities of the tractions and the
-// velocities at a free surface (FreeSurfaceTractions, FreeSurfaceVelocities) pose the Riemann
-// problem there; `fluid` treats it as a fluid instead (e.g. an elastic material without shear
-// modulus), with a pressure and a normal velocity.
+/// The transposed Godunov state at a free surface, from the eigenvectors `matR` of the Riemann
+/// problem. Tmaterial is the material the state is set up for, whose quantities of the tractions
+/// and the velocities at a free surface (FreeSurfaceTractions, FreeSurfaceVelocities) pose the
+/// Riemann problem there; `fluid` treats it as a fluid instead (e.g. an elastic material without
+/// shear modulus), with a pressure and a normal velocity.
 template <typename Tmaterial, typename T, typename Tmatrix>
 void getTransposedFreeSurfaceGodunovState(bool fluid, T& qGodLocal, T& qGodNeighbor, Tmatrix& matR);
 
-/*
+/**
  * Calculates the so called Bond matrix. Anisotropic materials are characterized by
  * 21 different material parameters. Due to the directional dependence of anisotropic
- * materials the parameters are not independet of the choice of the coordinate system.
+ * materials the parameters are not independent of the choice of the coordinate system.
  * The Bond matrix transforms materials from one orthogonal coordinate system to
  * another one.
  * c.f. 10.1111/j.1365-246X.2007.03381.x
@@ -374,9 +377,8 @@ void getFaceGodunovState(const std::array<double, 36>& rotation,
 
 /**
  * What a material setup looks like when the material has nothing special to
- * say. Specialisations derive from this and override only what they actually
- * do differently; before, every one of them had to spell out all of it, and
- * most of the bodies were empty.
+ * say. The specialisations of MaterialSetup derive from this and override only
+ * what they actually do differently.
  */
 template <typename MaterialT>
 struct MaterialSetupDefaults {

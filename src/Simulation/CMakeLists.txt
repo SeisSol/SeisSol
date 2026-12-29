@@ -22,11 +22,10 @@ add_library(seissol-simulation OBJECT
     InitProcedure/InitMesh.cpp
     InitProcedure/InitModel.cpp
     InitProcedure/InitSideConditions.cpp
-    InitProcedure/Internal/Boundary.cpp
     InitProcedure/Internal/ConfigBoundaryCheck.cpp
     InitProcedure/Internal/FaceTypeCheck.cpp
-    MemoryManager.cpp
     Parameters/CubeGeneratorParameters.cpp
+    Parameters/FluxParameters.cpp
     Parameters/LtsParameters.cpp
     Parameters/MeshParameters.cpp
     Parameters/ModelParameters.cpp
@@ -43,7 +42,8 @@ target_link_libraries(seissol-simulation PUBLIC seissol-common-properties)
 get_property(SEISSOL_CORE_TARGETS GLOBAL PROPERTY SEISSOL_CORE_TARGETS)
 target_link_libraries(seissol-simulation PUBLIC
     ${SEISSOL_CORE_TARGETS} seissol-wavepropagation seissol-dynamicrupture
-    seissol-initialconditions seissol-plasticity seissol-sourceterm seissol-timemirror)
+    seissol-initialconditions seissol-plasticity seissol-sourceterm seissol-sponge
+    seissol-timemirror)
 # the models of easi (preflight), the meshes in HDF5, and the parameter files in YAML
 target_link_libraries(seissol-simulation PUBLIC seissol-dep-easi seissol-dep-hdf5 seissol-dep-yaml-cpp)
 target_link_libraries(seissol-lib PUBLIC seissol-simulation)

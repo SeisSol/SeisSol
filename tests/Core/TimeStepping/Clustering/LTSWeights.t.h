@@ -445,6 +445,8 @@ TEST_CASE("A cell in a lower order takes the time step of that order" *
     seissolParameters.timeStepping.cfl = 1;
     seissolParameters.timeStepping.maxTimestepWidth = 5000.0;
     seissolParameters.model.materialFileNames = {tpath("Testing/material.yaml")};
+    seissolParameters.wavePropagation.freqCentral = 0.5;
+    seissolParameters.wavePropagation.freqRatio = 100;
     seissolParameters.plasticity.enabled = false;
     auto& runConfigs = seissolParameters.runConfigs;
     runConfigs.config = id;

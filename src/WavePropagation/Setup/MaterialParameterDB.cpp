@@ -90,7 +90,7 @@ data::DataTable ElementBarycenterGenerator::generate() const {
       table,
       [this](std::size_t first, std::size_t count, double* xyz) {
         for (std::size_t i = 0; i < count; ++i) {
-          const auto vertices = cellToVertex_.elementCoordinates(first + i);
+          const auto vertices = cellToVertex_.modelCoordinates(first + i);
           const Eigen::Vector3d barycenter =
               (vertices[0] + vertices[1] + vertices[2] + vertices[3]) * 0.25;
           for (std::size_t d = 0; d < Cell::Dim; ++d) {

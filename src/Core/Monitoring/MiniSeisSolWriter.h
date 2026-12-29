@@ -16,6 +16,10 @@ namespace seissol {
 class SystemInfo;
 } // namespace seissol
 
+namespace seissol::io {
+class WrittenFiles;
+} // namespace seissol::io
+
 namespace seissol::writer {
 /**
  * The timings mini SeisSol measures to weight the ranks in the partitioning.
@@ -29,13 +33,16 @@ class MiniSeisSolWriter {
   void record(double elapsedTime, double weight);
 
   //! Writes the recorded measurements of all ranks next to @p outputPrefix, if there are any,
-  //! marked as those of the run @p runId, with the hosts of the ranks from @p systemInfo.
-  //! Collective: every rank has to call it.
+  //! marked as those of the run @p runId, with the hosts of the ranks from @p systemInfo; adds the
+  //! table to @p files . Collective: every rank has to call it.
   void write(const std::string& outputPrefix,
              const std::string& runId,
-             const SystemInfo& systemInfo) const;
+             const SystemInfo& systemInfo,
+             io::WrittenFiles& files) const;
 
   private:
+  /// The time this rank took for the work of mini SeisSol, in seconds, and its weight in the
+  /// partition (the inverse of it).
   struct Measurement {
     double elapsedTime;
     double weight;

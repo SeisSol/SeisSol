@@ -11,6 +11,7 @@
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Constants.h"
 #include "Core/Geometry/CellTransform.h"
+#include "Core/Geometry/Extrusion.h"
 #include "Core/Geometry/FaceTransform.h"
 #include "Core/Geometry/FaultOrientation.h"
 #include "Core/Geometry/GmshNodes.h"
@@ -264,6 +265,7 @@ struct Gathered {
   std::map<std::uint32_t, std::size_t> tags;
   std::map<std::uint32_t, std::size_t> unknownTags;
   std::map<FaceType, std::size_t> faceTypes;
+  std::map<std::uint32_t, geometry::LayerFaces> layerFaces;
   std::map<int, std::size_t> groups;
   std::map<int, std::uint32_t> groupFaceTypes;
   std::vector<FaultFace> faultFaces;
@@ -736,6 +738,17 @@ MeshScan scanMesh(const MeshScanSettings& settings,
 
         const std::size_t face = faceMap[pumlFace];
         const auto& nodes = MeshTools::FACE2NODES[face];
+        if (const auto layer = settings.absorbingLayers.at(tag);
+            faceType == FaceType::Outflow && layer.enabled()) {
+          auto& layerFaces = mine.layerFaces[tag];
+          ++layerFaces.count;
+          layerFaces.thicknesses += layer.thickness;
+          for (std::size_t k = 0; k < Face::NumVertices; ++k) {
+            CoordinateT edge{};
+            MeshTools::sub(vertices[nodes[(k + 1) % Face::NumVertices]], vertices[nodes[k]], edge);
+            layerFaces.edges += MeshTools::norm(edge);
+          }
+        }
         if (faceType == FaceType::DynamicRupture) {
           if (!cellNodes.empty() && !faultReceivers.points.empty() && curvedCell == nullptr) {
             std::vector<geometry::CellTransform::VectorEigenT> points;
@@ -807,6 +820,9 @@ MeshScan scanMesh(const MeshScanSettings& settings,
     }
     for (const auto& [type, faces] : part.faceTypes) {
       scan.faceTypes[type] += faces;
+    }
+    for (const auto& [tag, faces] : part.layerFaces) {
+      scan.layerFaces[tag] += faces;
     }
     for (const auto& [id, count] : part.groups) {
       scan.groups[id] += count;

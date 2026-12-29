@@ -218,12 +218,13 @@ void setupCheckpointing(seissol::SeisSol& seissolInstance) {
   checkpoint.setConfigs(seissolInstance.parameters().runConfigs.configs());
 
   // every copy of a cell or face is a data point of its own
-  const auto& simulationSettings = seissolInstance.memoryManager().simulationSettings();
+  auto& engine = seissolInstance.engine();
+  const auto& simulationSettings = engine.simulationSettings();
   checkpoint.setSimulations(simulationSettings.simulationCount);
   const auto copyCount = simulationSettings.copyCount();
 
   {
-    auto& storage = seissolInstance.memoryManager().ltsStorage();
+    auto& storage = engine.ltsStorage();
     std::vector<std::size_t> globalIds(storage.size(seissol::initializer::LayerMask(Ghost)));
     std::size_t offset = 0;
     for (const auto& layer : storage.leaves(Ghost)) {
@@ -240,16 +241,16 @@ void setupCheckpointing(seissol::SeisSol& seissolInstance) {
     checkpoint.registerStorage("lts", storage, globalIds);
     solver::registerCellCheckpoint(checkpoint, storage);
     // what the features keep, e.g. the plastic strain of the cells and the faces of the fault
-    for (auto& feature : seissolInstance.features()) {
+    for (const auto& feature : engine.features()) {
       feature->registerCheckpoint(checkpoint, storage);
     }
   }
 
   {
     // as for DR, a face is identified by its cell and its side
-    auto& storage = seissolInstance.memoryManager().surfaceStorage();
-    const auto faceIdentifiers = seissol::initializer::faceIdentifiers(
-        seissolInstance.memoryManager().ltsStorage(), storage, copyCount);
+    auto& storage = engine.surfaceStorage();
+    const auto faceIdentifiers =
+        seissol::initializer::faceIdentifiers(engine.ltsStorage(), storage, copyCount);
     checkpoint.registerStorage("surface", storage, faceIdentifiers);
     solver::registerSurfaceCheckpoint(checkpoint, storage);
   }
@@ -388,12 +389,12 @@ NamedOutputs waveFieldOutputsOf(
   // the projection matrices of the configuration
   constexpr std::size_t MaxProjectionOrder = Cfg::ConvergenceOrder;
   const auto& seissolParams = seissolInstance.parameters();
-  auto& memoryManager = seissolInstance.memoryManager();
-  const auto* ltsStorage = &memoryManager.ltsStorage();
-  const auto* backmap = &memoryManager.backmap();
+  auto& engine = seissolInstance.engine();
+  const auto* ltsStorage = &engine.ltsStorage();
+  const auto* backmap = &engine.backmap();
   const auto* meshReader = &seissolInstance.meshReader();
 
-  const auto simulationCount = memoryManager.simulationSettings().simulationCount;
+  const auto simulationCount = engine.simulationSettings().simulationCount;
   const auto namewrap = [simulationCount](const std::string& name, std::size_t sim) {
     if (simulationCount > 1) {
       return name + "-" + std::to_string(sim + 1);
@@ -624,7 +625,7 @@ NamedOutputs waveFieldOutputsOf(
           MaterialT::ParameterMap.begin(), MaterialT::ParameterMap.end());
       std::ranges::sort(parameters, [](const auto& a, const auto& b) { return a.first < b.first; });
 
-      const bool nodal = memoryManager.simulationSettings().materialNodal;
+      const bool nodal = engine.simulationSettings().materialNodal;
       for (const auto& [parameterName, member] : parameters) {
         outputs.emplace_back(
             namewrap(parameterName, sim),
@@ -698,7 +699,7 @@ void setupWaveFieldOutput(
     const seissol::initializer::parameters::WaveFieldOutputParameters& parameters,
     const std::string& name) {
   const auto& seissolParams = seissolInstance.parameters();
-  auto& memoryManager = seissolInstance.memoryManager();
+  auto& engine = seissolInstance.engine();
   const auto* meshReader = &seissolInstance.meshReader();
 
   const auto orderIO = parameters.vtkorder;
@@ -706,6 +707,12 @@ void setupWaveFieldOutput(
 
   std::vector<std::size_t> celllist;
   celllist.reserve(meshReader->getElements().size());
+  // the cells that SeisSol has put in front of the absorbing boundary are not of the model
+  const auto leftOut = [&](std::size_t cell) {
+    const auto layer =
+        meshReader->layerOf(meshReader->getElements()[cell], seissolParams.mesh.absorbingLayers);
+    return layer.has_value() && !layer->output;
+  };
   if (parameters.bounds.enabled || !parameters.groups.empty()) {
     const auto& vertexArray = meshReader->getVertices();
     for (std::size_t i = 0; i < meshReader->getElements().size(); ++i) {
@@ -720,13 +727,15 @@ void setupWaveFieldOutput(
                              parameters.bounds.contains(vertex1[0], vertex1[1], vertex1[2]) ||
                              parameters.bounds.contains(vertex2[0], vertex2[1], vertex2[2]) ||
                              parameters.bounds.contains(vertex3[0], vertex3[1], vertex3[2]));
-      if (inGroup && inRegion) {
+      if (inGroup && inRegion && !leftOut(i)) {
         celllist.push_back(i);
       }
     }
   } else {
     for (std::size_t i = 0; i < meshReader->getElements().size(); ++i) {
-      celllist.push_back(i);
+      if (!leftOut(i)) {
+        celllist.push_back(i);
+      }
     }
   }
 
@@ -787,9 +796,9 @@ void setupWaveFieldOutput(
   schedWriter.extraTimes = parameters.extraTimes;
   // the unknowns of the cells, their time integrals and their plastic strain
   schedWriter.hostData = {};
-  schedWriter.hostData.add<LTS::Dofs>(memoryManager.ltsStorage())
-      .add<LTS::Integrals>(memoryManager.ltsStorage())
-      .add<LTSPlasticity::PStrain>(memoryManager.ltsStorage());
+  schedWriter.hostData.add<LTS::Dofs>(engine.ltsStorage())
+      .add<LTS::Integrals>(engine.ltsStorage())
+      .add<LTSPlasticity::PStrain>(engine.ltsStorage());
   auto writer = io::instance::geometry::GeometryWriter(
       name,
       cells->size(),
@@ -824,8 +833,8 @@ void setupWaveFieldOutput(
 
   // the cells of every configuration of the run, companions included
   const auto configs = seissolParams.runConfigs.configsWithCompanions();
-  auto& ltsStorage = memoryManager.ltsStorage();
-  const auto& backmap = memoryManager.backmap();
+  auto& ltsStorage = engine.ltsStorage();
+  const auto& backmap = engine.backmap();
   std::vector<ConfigId> configOfCell(cells->size());
   for (std::size_t index = 0; index < cells->size(); ++index) {
     configOfCell[index] =
@@ -867,15 +876,15 @@ NamedOutputs
   constexpr auto Variant = configIdOf<Cfg>();
   // the projection matrices of the configuration
   constexpr std::size_t MaxProjectionOrder = Cfg::ConvergenceOrder;
-  auto& memoryManager = seissolInstance.memoryManager();
-  const auto* ltsStorage = &memoryManager.ltsStorage();
-  const auto* backmap = &memoryManager.backmap();
-  auto* freeSurfaceIntegrator = &seissolInstance.freeSurfaceIntegrator();
+  auto& engine = seissolInstance.engine();
+  const auto* ltsStorage = &engine.ltsStorage();
+  const auto* backmap = &engine.backmap();
+  auto* freeSurfaceIntegrator = &engine.freeSurfaceIntegrator();
   const auto* surfaceStorage = freeSurfaceIntegrator->surfaceStorage;
   const auto* surfaceMeshIds = surfaceStorage->var<SurfaceLTS::MeshId>();
   const auto* surfaceMeshSides = surfaceStorage->var<Faces::Side>();
 
-  const auto simulationCount = memoryManager.simulationSettings().simulationCount;
+  const auto simulationCount = engine.simulationSettings().simulationCount;
   const auto namewrap = [simulationCount](const std::string& name, std::size_t sim) {
     if (simulationCount > 1) {
       return name + "-" + std::to_string(sim + 1);
@@ -996,12 +1005,12 @@ void setupSurfaceOutput(
     const seissol::initializer::parameters::FreeSurfaceOutputParameters& parameters,
     const std::string& name) {
   const auto& seissolParams = seissolInstance.parameters();
-  auto& memoryManager = seissolInstance.memoryManager();
+  auto& engine = seissolInstance.engine();
 
   const auto orderIO = parameters.vtkorder;
   const auto order = static_cast<std::uint32_t>(std::max(0, orderIO));
 
-  auto* freeSurfaceIntegrator = &seissolInstance.freeSurfaceIntegrator();
+  auto* freeSurfaceIntegrator = &engine.freeSurfaceIntegrator();
   const auto* meshReader = &seissolInstance.meshReader();
   io::writer::ScheduledWriter schedWriter;
   schedWriter.name = name;
@@ -1009,8 +1018,8 @@ void setupSurfaceOutput(
   schedWriter.extraTimes = parameters.extraTimes;
   // the unknowns of the cells at the surface, and its displacements
   schedWriter.hostData = {};
-  schedWriter.hostData.add<LTS::Dofs>(memoryManager.ltsStorage())
-      .add<SurfaceLTS::DisplacementDofs>(memoryManager.surfaceStorage());
+  schedWriter.hostData.add<LTS::Dofs>(engine.ltsStorage())
+      .add<SurfaceLTS::DisplacementDofs>(engine.surfaceStorage());
   const auto* surfaceMeshIds = freeSurfaceIntegrator->surfaceStorage->var<SurfaceLTS::MeshId>();
   const auto* surfaceMeshSides = freeSurfaceIntegrator->surfaceStorage->var<Faces::Side>();
   const auto* surfaceLocationFlag =
@@ -1097,8 +1106,8 @@ void setupSurfaceOutput(
 
   // the faces of every configuration of the run, companions included
   const auto configs = seissolParams.runConfigs.configsWithCompanions();
-  auto& ltsStorage = memoryManager.ltsStorage();
-  const auto& backmap = memoryManager.backmap();
+  auto& ltsStorage = engine.ltsStorage();
+  const auto& backmap = engine.backmap();
   std::vector<ConfigId> configOfFace(freeSurfaceIntegrator->backmap.size());
   for (std::size_t index = 0; index < configOfFace.size(); ++index) {
     const auto meshId = surfaceMeshIds[freeSurfaceIntegrator->backmap[index]];
@@ -1122,7 +1131,7 @@ void setupSurfaceOutput(
 
 void setupOutput(seissol::SeisSol& seissolInstance) {
   const auto& seissolParams = seissolInstance.parameters();
-  auto& memoryManager = seissolInstance.memoryManager();
+  auto& engine = seissolInstance.engine();
 
   for (const auto& entry : seissolParams.output.outputs) {
     if (const auto* waveField =
@@ -1146,15 +1155,15 @@ void setupOutput(seissol::SeisSol& seissolInstance) {
                           *receivers);
       receiverWriter.addPoints(
           seissolInstance.meshReader(),
-          memoryManager.backmap(),
+          engine.backmap(),
           kernels::ReceiverCells{
-              .storage = memoryManager.ltsStorage(),
-              .globalData = memoryManager.globalDataStore(),
-              .settings = memoryManager.simulationSettings(),
+              .storage = engine.ltsStorage(),
+              .globalData = engine.globalDataStore(),
+              .settings = engine.simulationSettings(),
               .gravitationalAcceleration =
                   seissolInstance.parameters().wavePropagation.gravitationalAcceleration});
       // the cell clusters sample the receivers of their layers
-      for (auto* cluster : seissolInstance.timeManager().cellClusters()) {
+      for (auto* cluster : engine.timeManager().cellClusters()) {
         if (auto* receivers = receiverWriter.receiverCluster(cluster->layerId());
             receivers != nullptr) {
           cluster->addReceiverCluster(receivers);
@@ -1168,20 +1177,21 @@ void setupOutput(seissol::SeisSol& seissolInstance) {
 
     // the energies that the features add, e.g. the frictional work on the faults
     std::vector<writer::EnergyContribution*> contributions;
-    for (const auto& feature : seissolInstance.features()) {
+    for (const auto& feature : engine.features()) {
       if (auto* contribution = dynamic_cast<writer::EnergyContribution*>(feature.get());
           contribution != nullptr) {
         contributions.push_back(contribution);
       }
     }
     energyOutput.init(seissolInstance.meshReader(),
-                      memoryManager.ltsStorage(),
+                      engine.ltsStorage(),
                       seissolInstance.outputPrefix(),
                       energy.value(),
                       contributions);
   }
 
-  seissolInstance.flopCounter().init(seissolInstance.outputPrefix(), seissolInstance.runId());
+  seissolInstance.flopCounter().init(
+      seissolInstance.outputPrefix(), seissolInstance.runId(), seissolInstance.writtenFiles());
 
   seissolInstance.epochSynchronization().init(seissolInstance.modules(),
                                               seissolParams.output.epochInterval);
@@ -1189,25 +1199,25 @@ void setupOutput(seissol::SeisSol& seissolInstance) {
   seissolInstance.analysisWriter().init(&seissolInstance.meshReader(),
                                         seissolInstance.outputPrefix(),
                                         seissolParams.initialization,
-                                        memoryManager.initialConditions(),
-                                        memoryManager.ltsStorage(),
-                                        memoryManager.simulationSettings().simulationCount);
+                                        engine.initialConditions(),
+                                        engine.ltsStorage(),
+                                        engine.simulationSettings().simulationCount);
 }
 
 /// Sets up the outputs of the features, e.g. those on the faults.
 void initFeatureOutputs(seissol::SeisSol& seissolInstance) {
   const auto& seissolParams = seissolInstance.parameters();
-  auto& memoryManager = seissolInstance.memoryManager();
-  const auto& simulationSettings = memoryManager.simulationSettings();
+  auto& engine = seissolInstance.engine();
+  const auto& simulationSettings = engine.simulationSettings();
   const solver::OutputSetup setup{.mesh = seissolInstance.meshReader(),
-                                  .cells = memoryManager.ltsStorage(),
-                                  .backmap = memoryManager.backmap(),
+                                  .cells = engine.ltsStorage(),
+                                  .backmap = engine.backmap(),
                                   .simulationCount = simulationSettings.simulationCount,
                                   .fusedCount = simulationSettings.fusedCount,
-                                  .minimumTimestep = memoryManager.clusterLayout().minimumTimestep,
+                                  .minimumTimestep = engine.clusterLayout().minimumTimestep,
                                   .endTime = seissolParams.timeStepping.endTime,
                                   .backupTimeStamp = seissolInstance.backupTimeStamp()};
-  for (auto& feature : seissolInstance.features()) {
+  for (const auto& feature : engine.features()) {
     feature->initOutputs(setup);
   }
 }
@@ -1242,9 +1252,11 @@ void seissol::initializer::initprocedure::initIO(seissol::SeisSol& seissolInstan
   logInfo() << "Begin init output.";
 
   // recorded while reading the mesh and laying out the clusters, before the writers were set up
-  seissolInstance.miniSeisSolWriter().write(
-      seissolInstance.outputPrefix(), seissolInstance.runId(), seissolInstance.systemInfo());
-  seissolInstance.timeManager().writeClustering();
+  seissolInstance.miniSeisSolWriter().write(seissolInstance.outputPrefix(),
+                                            seissolInstance.runId(),
+                                            seissolInstance.systemInfo(),
+                                            seissolInstance.writtenFiles());
+  seissolInstance.engine().timeManager().writeClustering();
 
   enableFreeSurfaceOutput(seissolInstance);
   initFeatureOutputs(seissolInstance);

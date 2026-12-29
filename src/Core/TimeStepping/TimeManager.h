@@ -64,8 +64,9 @@ struct EpochActivity {
 };
 
 /**
- * Time manager, which takes care of the time stepping.
- **/
+ * The time stepping of a run on this rank: it makes the clusters of the cells and of the faces, and
+ * the ghost clusters, and lets them act from one synchronization point to the next.
+ */
 class TimeManager {
   private:
   RunContext& run_;
@@ -203,7 +204,7 @@ class TimeManager {
    */
   void followPlan();
 
-  //! Stopwatch
+  //! the times of the loops of the clusters
   LoopStatistics loopStatistics_;
   ActorStateStatisticsManager actorStateStatisticsManager_;
 
@@ -267,8 +268,8 @@ class TimeManager {
   void registerCounters(monitoring::Counters& counters) const;
 
   /**
-   * Advance in time until all clusters reach the next synchronization time.
-   **/
+   * Advance in time until all clusters reach the next synchronization time. Collective.
+   */
   void advanceInTime(const double& synchronizationTime);
 
   /**
@@ -289,11 +290,9 @@ class TimeManager {
   void addCellStage(std::size_t layerId, std::unique_ptr<CellStageBase> stage);
 
   /**
-   * Sets the initial time (time DOFS/DOFs/receivers) of all time clusters.
-   * Required only if different from zero, for example in checkpointing.
-   *
-   * @param i_time time.
-   **/
+   * Sets the time of all clusters, the ghost clusters included; needed for a start at another time
+   * than zero, e.g. from a checkpoint.
+   */
   void setInitialTimes(double time = 0);
 
   /**
@@ -324,6 +323,8 @@ class TimeManager {
    */
   [[nodiscard]] bool kernelTimesKnown() const { return kernelTimesKnown_; }
 
+  /// Gives back what the clusters hold of the device and of MPI, before both get finalized; does
+  /// nothing without clusters. Collective.
   void freeDynamicResources();
 
   /**

@@ -12,6 +12,7 @@
 #include "Core/Common/Json.h"
 #include "Core/Common/Unit.h"
 #include "Core/Geometry/MeshReader.h"
+#include "Core/IO/WrittenFiles.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Monitoring/DeviceTimeline.h"
 #include "Core/Monitoring/EnergyMeter.h"
@@ -130,14 +131,14 @@ void initSeisSol(seissol::SeisSol& seissolInstance) {
   timed("io", "initIo", "Output initialized in:", seissol::initializer::initprocedure::initIO);
 
   // synchronize data to device
-  seissolInstance.memoryManager().synchronizeTo(seissol::initializer::AllocationPlace::Device);
+  seissolInstance.engine().synchronizeTo(seissol::initializer::AllocationPlace::Device);
 
   // set up simulator
   auto& sim = seissolInstance.simulator();
   sim.setFinalTime(seissolParams.timeStepping.endTime);
   if (const auto steps = seissolInstance.measuringSteps()) {
     // a run that measures what the cells cost goes for some time steps of the largest cluster
-    const auto& layout = seissolInstance.memoryManager().clusterLayout();
+    const auto& layout = seissolInstance.engine().clusterLayout();
     const double length = steps.value() * layout.timestepRate(layout.globalClusterCount - 1);
     sim.setFinalTime(std::min(seissolParams.timeStepping.endTime, length));
     logInfo() << "This run measures what the cells cost, over" << steps.value()
@@ -157,8 +158,10 @@ void reportHardwareRelatedStatus(seissol::SeisSol& seissolInstance) {
 
   writer::ThreadsPinningWriter pinningWriter(seissolInstance.outputPrefix(),
                                              seissolInstance.runId());
-  pinningWriter.write(
-      seissolInstance.pinning(), seissolInstance.env(), seissolInstance.systemInfo());
+  pinningWriter.write(seissolInstance.pinning(),
+                      seissolInstance.env(),
+                      seissolInstance.systemInfo(),
+                      seissolInstance.writtenFiles());
 
   auto& parallel = seissolInstance.runSummary()["parallel"];
   parallel["commThread"] = useCommThread(seissol::Mpi::mpi, seissolInstance.env());
@@ -226,13 +229,6 @@ json::Value configurationNames(const seissol::SeisSol& seissolInstance) {
   return names;
 }
 
-void closeSeisSol(seissol::SeisSol& seissolInstance) {
-  logInfo() << "Cleaning up memory.";
-
-  // deallocate memory manager
-  seissolInstance.deleteMemoryManager();
-}
-
 } // namespace
 
 void seissolMain(seissol::SeisSol& seissolInstance) {
@@ -249,10 +245,13 @@ void seissolMain(seissol::SeisSol& seissolInstance) {
   summary["configurations"] = configurationNames(seissolInstance);
   summary["energy"] = energyMeter.describe();
   summary.setCounters(seissolInstance.counters());
+  summary.setFiles(seissolInstance.writtenFiles());
   summary.start(
       seissolInstance.outputPrefix(), seissolInstance.runId(), seissolInstance.systemInfo());
   // the log as JSON Lines next to the summary, from rank 0, with the messages from before as well
-  utils::Logger::enableJsonLines(seissolInstance.outputPrefix() + "-log.jsonl");
+  const auto logFile = seissolInstance.outputPrefix() + "-log.jsonl";
+  seissolInstance.writtenFiles().add(logFile, "log", io::EarlierFile::Continued);
+  utils::Logger::enableJsonLines(logFile);
 
   seissol::Stopwatch initWatch;
   initWatch.start();
@@ -278,15 +277,15 @@ void seissolMain(seissol::SeisSol& seissolInstance) {
   // make sure everyone is really done
   logInfo() << "Simulation done.";
   seissol::Mpi::mpi.barrier();
-  seissolInstance.timeManager().deviceTimeline().stopKernelTrace();
-  monitoring::Trace::write(seissolInstance.outputPrefix() + "-trace.json",
-                           seissol::Mpi::mpi.comm());
+  seissolInstance.engine().timeManager().deviceTimeline().stopKernelTrace();
+  const auto traceFile = seissolInstance.outputPrefix() + "-trace.json";
+  if (monitoring::Trace::write(traceFile, seissol::Mpi::mpi.comm())) {
+    seissolInstance.writtenFiles().add(traceFile, "trace");
+  }
   summary["memory"]["atEnd"] = memorySection(summary, "AtEnd");
   summary["energy"]["run"] = summary.writeStages();
   summary.writeRanks();
   summary.finish();
-
-  closeSeisSol(seissolInstance);
 }
 
 } // namespace seissol::initializer::initprocedure

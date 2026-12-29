@@ -35,6 +35,11 @@ enum class BoundaryFrame { Global, FaceAligned };
 std::string misnamedBoundaryTerms(const std::set<std::string>& supplied,
                                   const std::vector<ConfigId>& configs);
 
+/// A Dirichlet condition as a model (an easi file) states it: the state behind a face is A q + b,
+/// where q is the state in the cell. The model names the entries of A `map_{to}_{from}` and those
+/// of b `const_{to}`, by the quantities of the medium; the entries that it leaves out are those of
+/// the identity and zero. Its parameter `frame` says whether they hold in global coordinates (0,
+/// the default) or in face-aligned ones (1).
 class DirichletCondition {
   public:
   /// The condition that `model` states, in a run whose cells compute in the configurations

@@ -13,10 +13,12 @@
 #include <vector>
 namespace seissol::numerical {
 
-/*
-Abstracted time basis class. Provides coefficient vectors for integration, point evaluation and
-derivatives.
-*/
+/**
+ * The basis in time by which a solver predicts its cells. It provides coefficients, one per basis
+ * function, by which the kernels sum up the prediction to its value or derivative at a time, or to
+ * its integral over an interval. Times count from the start of the prediction, whose time step is
+ * `timestep`.
+ */
 template <typename RealT>
 class TimeBasis {
   public:
@@ -26,9 +28,7 @@ class TimeBasis {
   [[nodiscard]] virtual std::vector<RealT>
       integrate(double start, double end, double timestep) const = 0;
 
-  /*
-    Provides a vector of multiple point evaluations.
-  */
+  /// The coefficients of several point evaluations, one point after the other.
   [[nodiscard]] std::vector<RealT> collocate(const std::vector<double>& points,
                                              double timestep) const {
     std::vector<RealT> data;
@@ -40,14 +40,12 @@ class TimeBasis {
   }
 };
 
-/*
-A time basis in the form
-
-f_i(x) = x^i / i! .
-
-Used in the Cauchy-Kovalevskaya kernels.
-
-*/
+/**
+ * The time basis \f$ f_i(x) = x^i / i! \f$, whose factors are the derivatives of a cell in time;
+ * independent of the time step.
+ *
+ * Used in the Cauchy-Kovalevskaya kernels.
+ */
 template <typename RealT>
 class MonomialBasis : public TimeBasis<RealT> {
   public:

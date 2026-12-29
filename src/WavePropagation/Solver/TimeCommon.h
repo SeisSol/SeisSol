@@ -19,7 +19,7 @@
 #include "WavePropagation/Solver/SolverSelector.h"
 
 namespace seissol::kernels {
-/// The time integration of the neighbors of a cell of the configuration `Cfg`.
+/// The traces of the neighbors of a cell of the configuration `Cfg` over its time step.
 template <typename Cfg>
 struct TimeCommon {
   using real = Real<Cfg>;
@@ -32,6 +32,7 @@ struct TimeCommon {
    * takes a larger time step; the zero trace of the layer on a face without neighbor, whose
    * corrector applies the cell's own trace alone.
    *
+   * @param time the evaluation of time derivatives
    * @param cellInformation the information of the cell: its LTS setup, the types of its faces, and
    * the configurations of its neighbors (a neighbor of another configuration is converted by
    * ConfigBoundary, which sets the trace of that face).

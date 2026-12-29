@@ -36,6 +36,8 @@ struct NodeCpus {
   std::vector<int> core;
 };
 
+/// The CPUs of the OpenMP threads, and those that are free for other threads, such as those of the
+/// halo exchange and the outputs. Only Linux has CPU masks; elsewhere, no thread gets pinned.
 class Pinning {
   private:
   async::as::CpuMask openmpMask_{};
@@ -162,6 +164,7 @@ class Pinning {
   static void pinCurrentThread(const async::as::CpuMask& mask);
   static std::string maskToString(const async::as::CpuMask& mask);
   static std::string maskToStringShort(const async::as::CpuMask& mask);
+  /// The CPUs of the OpenMP threads of all processes of the node. Collective on them.
   [[nodiscard]] static async::as::CpuMask getNodeMask();
   void checkEnvVariables(utils::Env& env);
 };

@@ -24,6 +24,8 @@
 
 namespace seissol::recording {
 
+/// What a batch holds of one of its variables, an entry of the type `Type` (such as a pointer to
+/// reals) for each of its cells or faces: on the host, and as a copy in the memory of the device.
 template <typename Type>
 class GenericTableEntry {
   using PointerType = Type*;

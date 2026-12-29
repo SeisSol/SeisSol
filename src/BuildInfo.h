@@ -11,6 +11,9 @@
 #include <string>
 namespace seissol {
 
+/// What the executable was built from and with: the version and the last commit of the source, the
+/// architectures, the device backend, the compiler and the build type; for the log and the run
+/// summary. CMake fills the values in (see BuildInfo.cpp.in).
 struct BuildInfo {
   const static std::string VersionString;
   const static std::string CommitHash;

@@ -9,6 +9,7 @@
 
 #include "Core/Common/RunId.h"
 #include "Core/IO/Instance/Point/Csv.h"
+#include "Core/IO/WrittenFiles.h"
 #include "Core/Parallel/MPI.h"
 #include "Core/Parallel/SystemInfo.h"
 
@@ -35,7 +36,8 @@ void seissol::writer::MiniSeisSolWriter::record(double elapsedTime, double weigh
 
 void seissol::writer::MiniSeisSolWriter::write(const std::string& outputPrefix,
                                                const std::string& runId,
-                                               const SystemInfo& systemInfo) const {
+                                               const SystemInfo& systemInfo,
+                                               io::WrittenFiles& files) const {
   if (!measurement_.has_value()) {
     return;
   }
@@ -77,6 +79,7 @@ void seissol::writer::MiniSeisSolWriter::write(const std::string& outputPrefix,
 
     std::filesystem::path path(outputPrefix);
     path += std::filesystem::path("-miniSeissol.csv");
+    files.add(path.string(), "miniSeissol");
     table.writeFile(path.string());
   }
 }

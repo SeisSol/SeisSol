@@ -62,6 +62,13 @@ FACE_TYPES = {
 # a face carrying one of these has to have a neighbour; every other tag must
 # not have one. SeisSol warns (and then aborts) if that is violated.
 INTERNAL_FACE_TYPES = frozenset({0, 3})
+# the tags that the default face map of SeisSol leaves free: boundaries of a case
+# that brings a face map of its own
+FREE_TAGS = range(8, 65)
+
+# from here on, every tag stands for dynamic rupture as well, and the fault map
+# tells the faces apart by it
+FIRST_FAULT_TAG = 65
 
 # name -> (dtype, bits per face; None for one entry per face)
 BOUNDARY_FORMATS = {
@@ -72,6 +79,8 @@ BOUNDARY_FORMATS = {
 
 AXES = ("x", "y", "z")
 PLANES = ("xmin", "xmax", "ymin", "ymax", "zmin", "zmax")
+# the half of a plane that lies further along the next axis (y for x, z for y, x for z)
+HALVES = tuple(f"{plane}-upper" for plane in PLANES)
 
 MASK64 = (1 << 64) - 1
 
@@ -121,6 +130,23 @@ class Spec:
     # them from the origin to the far end, in place of equal spacing: pairs of
     # an axis and the coordinates
     planes: tuple = ()
+    # What the run does to the vertices of the file: it adds the displacement,
+    # and multiplies the sum by the matrix `scaling`, given by its rows, all
+    # nine values in turn (displacement and scalingmatrixx, y, z of &MeshNml).
+    # The file holds the vertices that this puts where the mesh has them.
+    displacement: tuple = (0.0, 0.0, 0.0)
+    scaling: tuple = ()
+    # the numbers that stand for boundary conditions in the file, where they
+    # are not those of FACE_TYPES: pairs of the condition and its number
+    numbers: tuple = ()
+    # axes along which the file states a period, while their planes keep their
+    # boundary condition: a run fits it only if it is told to ignore the period
+    identify: tuple = (False, False, False)
+    # how the file states the period: a class for every vertex, or the vertices
+    # of every cell by their classes ("identify-vertex", "identify-face")
+    topology_format: str = "identify-vertex"
+    # whether the file names its formats, of the boundary and of the period
+    format_attributes: bool = True
     # the amplitude of a smooth displacement of the whole mesh, as a fraction of
     # its size along each axis, which curves the edges and the faces of the
     # cells (see _bend). The file then gives every cell as a tetrahedron of the
@@ -140,6 +166,9 @@ class Spec:
     # same way (see _wind), once if it is as long along x and periodic there: then
     # its ends meet, and it is a closed ring; 0 leaves it flat
     cylinder: float = 0.0
+    # cubes, each by its position in the lattice, that are left out; the faces
+    # around them are absorbing
+    holes: tuple = ()
 
     def resolved_origin(self):
         if self.origin is not None:
@@ -147,7 +176,8 @@ class Spec:
         return tuple(-0.5 * length for length in self.size)
 
     def boundary_tags(self):
-        """Expand the boundary specification into one tag per outer plane."""
+        """Expand the boundary specification into one tag per outer plane, and
+        one per half of a plane that has a tag of its own."""
         tags = {}
         for key, tag in self.boundary:
             if key == "all":
@@ -166,12 +196,33 @@ class Spec:
 
     def cell_count(self):
         nx, ny, nz = self.cells
-        return 6 * nx * ny * nz
+        return 6 * (nx * ny * nz - len(self.holes))
 
     def rotation_matrix(self):
         """The rotation of the mesh, as a matrix that maps the coordinates of
         the lattice to those of the mesh."""
         return rotation_matrix(self.rotation)
+
+    def identified(self):
+        """Whether the file states a period, for each axis."""
+        return tuple(a or b for a, b in zip(self.periodic, self.identify))
+
+    def curved(self):
+        """Whether the cells of the mesh are curved."""
+        return bool(self.bend or self.sphere or self.cylinder)
+
+    def placed(self):
+        """Whether the run moves the vertices of the file."""
+        return bool(self.scaling) or any(self.displacement)
+
+    def scaling_matrix(self):
+        return np.reshape(self.scaling or np.eye(3), (3, 3)).astype(np.float64)
+
+    def stored(self, coords):
+        """The vertices in the file that the run moves to `coords`."""
+        if not self.placed():
+            return coords
+        return np.linalg.solve(self.scaling_matrix(), coords.T).T - self.displacement
 
 
 def rotation_matrix(rotations):
@@ -347,6 +398,49 @@ PRESETS = {
         size=(200.0, 100.0, 100.0),
         boundary=(("all", 5),),
     ),
+    # the ocean of the scenarios Ocean_0 to Ocean_2, in their units (km and s):
+    # one kilometre deep, with the surface at z = 0. The modes have no pressure
+    # at the four sides, which free surfaces give them, and gravity acts at the
+    # surface. No boundary condition of SeisSol holds back the flow through the
+    # rigid bottom; it takes the exact solution, or an easi map that mirrors
+    # the vertical velocity.
+    "ocean96": Spec(
+        name="ocean96",
+        cells=(4, 4, 1),
+        size=(10.0, 10.0, 1.0),
+        origin=(0.0, 0.0, -1.0),
+        boundary=(("all", 1), ("zmin", 7), ("zmax", 2)),
+    ),
+    # one wavelength of the Scholte wave of its scenario, along x, about the
+    # plane z = 0 between a solid below, group 1, and a fluid above, group 2.
+    # The wave decays away from the plane, to a fifth at the top and the bottom,
+    # which take the exact solution.
+    "scholte108": Spec(
+        name="scholte108",
+        cells=(3, 3, 2),
+        size=(1.0 / 1.406466352506808, 1.0 / 1.406466352506808, 0.5),
+        boundary=(("zmin", 7), ("zmax", 7)),
+        group_splits=(("z", None),),
+        periodic=(True, True, False),
+    ),
+    # a fluid below the plane z = 0, group 1, and a solid above it, group 2, for
+    # the scenario of Snell's law: the wave comes from below, and the exact
+    # solution holds at all sides.
+    "snell48": Spec(
+        name="snell48",
+        size=(1.0, 1.0, 1.0),
+        boundary=(("all", 7),),
+        group_splits=(("z", None),),
+    ),
+    # a slot across an open box, whose walls face each other at 50 m: a boundary
+    # that turns inwards at the edges at the bottom of the slot
+    "slot60": Spec(
+        name="slot60",
+        cells=(2, 3, 2),
+        size=(100.0, 150.0, 100.0),
+        boundary=(("all", 5),),
+        holes=((0, 1, 0), (1, 1, 0)),
+    ),
 }
 
 # The meshes above number their vertices along the lattice, which puts every
@@ -436,6 +530,33 @@ PRESETS["mat324-lts"] = Spec(
     planes=(("x", (-52.0, -47.0, -42.0, -37.0, 20.0, 77.0, 134.0)),),
 )
 
+# The exact solution at all sides of a box, whose cells about the middle are
+# thin along x. The time steps of the three widths are to each other as 1, 3.5
+# and 6.4, which makes three clusters at the rate 2 and two at the rate 3. On
+# lts120-near, the cells next to the thin ones are thinner, too, and step 1.86
+# times as far: just below the rate 2, so that they share their cluster unless
+# the wiggle factor takes them out of it.
+PRESETS["lts120"] = Spec(
+    name="lts120",
+    cells=(5, 2, 2),
+    size=(80.0, 200.0 / 3.0, 200.0 / 3.0),
+    boundary=(("all", 7),),
+    planes=(("x", (-40.0, -11.0, -1.1, 1.1, 11.0, 40.0)),),
+)
+PRESETS["lts120-near"] = replace(
+    PRESETS["lts120"],
+    name="lts120-near",
+    planes=(("x", (-40.0, -5.5, -1.1, 1.1, 5.5, 40.0)),),
+)
+# ocean96 with a layer of thin cells at one of its sides, which step in a
+# cluster of their own
+PRESETS["ocean120-lts"] = replace(
+    PRESETS["ocean96"],
+    name="ocean120-lts",
+    cells=(5, 4, 1),
+    planes=(("x", (0.0, 0.25, 1.5, 4.5, 7.25, 10.0)),),
+)
+
 # periodic in all directions, with two layers of thin cells in its middle, which take
 # a smaller step than the others: for local time stepping, and for the patchworks
 # of many configurations (Spec.patches)
@@ -498,6 +619,15 @@ for _name, _faults in BENT.items():
     )
 del _name, _faults
 
+# an open box under a free surface, all of them curved: for the layer that SeisSol
+# puts in front of the absorbing boundary
+PRESETS["surface96-bent"] = replace(
+    PRESETS["open96"],
+    name="surface96-bent",
+    boundary=(("all", 5), ("zmax", 1)),
+    bend=0.03,
+)
+
 # periodic324-lts with straight cells up to its thin layers, and with curved ones
 # from there on; the same with a fault along the curved surface between the thin
 # layers and the cells behind them; and between free surfaces instead of periodic
@@ -537,6 +667,18 @@ class Mesh:
     # (nc, 6, 3) float64, the midpoints of the edges in the order of gmsh, only
     # for meshes with curved cells
     midpoints: np.ndarray = None
+
+    def stored(self):
+        """The coordinates of the vertices in the file."""
+        return self.spec.stored(self.coords)
+
+    def stored_midpoints(self):
+        """The coordinates of the midpoints of the edges in the file, in one row."""
+        return self.spec.stored(self.midpoints.reshape(-1, 3)).reshape(-1)
+
+    def stored_tags(self):
+        """The tags in the file."""
+        return numbered(self.tags, self.spec.numbers)
 
 
 def _jitter(index, axis, seed):
@@ -634,7 +776,7 @@ def _vertices(spec):
         # a periodic pair of vertices has to be displaced identically, so the
         # jitter is taken from the reduced index
         reduced = lattice.copy()
-        for axis, periodic in enumerate(spec.periodic):
+        for axis, periodic in enumerate(spec.identified()):
             if periodic:
                 reduced[:, axis] %= spec.cells[axis]
         for vertex in range(lattice.shape[0]):
@@ -763,6 +905,8 @@ def _kuhn_cells(spec):
     for i in range(nx):
         for j in range(ny):
             for k in range(nz):
+                if (i, j, k) in spec.holes:
+                    continue
                 base = np.array((i, j, k), dtype=np.int64)
                 for path in permutations(range(3)):
                     corners = [base.copy()]
@@ -822,7 +966,7 @@ def _assign_tags(spec, connect, lattice):
     the wrong slot.
     """
     plane_tags = spec.boundary_tags()
-    faults = dict(_normalise_planes(spec, spec.faults))
+    faults = _normalise_planes(spec, spec.faults)
     tags = np.zeros((connect.shape[0], 4), dtype=np.int64)
 
     for slot, local in enumerate(FACE_VERTICES):
@@ -833,11 +977,25 @@ def _assign_tags(spec, connect, lattice):
             plane = column[:, 0]
             on_min = flat & (plane == 0)
             on_max = flat & (plane == spec.cells[axis])
-            tags[on_min, slot] = plane_tags[f"{AXES[axis]}min"]
-            tags[on_max, slot] = plane_tags[f"{AXES[axis]}max"]
-            if axis in faults:
-                on_fault = flat & (plane == faults[axis])
+            across = (axis + 1) % 3
+            upper = face[:, :, across].mean(axis=1) > spec.cells[across] / 2
+            for side, on_plane in (("min", on_min), ("max", on_max)):
+                name = f"{AXES[axis]}{side}"
+                tags[on_plane, slot] = plane_tags[name]
+                if f"{name}-upper" in plane_tags:
+                    tags[on_plane & upper, slot] = plane_tags[f"{name}-upper"]
+            for index in (index for along, index in faults if along == axis):
+                on_fault = flat & (plane == index)
                 tags[on_fault, slot] = FACE_TYPES["dynamic-rupture"]
+    if faults and not np.any(tags == FACE_TYPES["dynamic-rupture"]):
+        raise ValueError(f"{spec.name}: no face of a cell lies on its fault")
+    if spec.holes:
+        if any(spec.periodic):
+            raise ValueError(f"{spec.name}: a periodic mesh cannot have holes")
+        # an inner face with one cell borders on a hole
+        for owner in face_map(connect).values():
+            if len(owner) == 1 and tags[owner[0]] == FACE_TYPES["regular"]:
+                tags[owner[0]] = FACE_TYPES["outflow"]
     return tags
 
 
@@ -859,14 +1017,14 @@ def _assign_groups(spec, cubes, places):
 
 
 def _assign_identify(spec, lattice):
-    if not any(spec.periodic):
+    if not any(spec.identified()):
         return None
     dims = [
         spec.cells[axis] if periodic else spec.cells[axis] + 1
-        for axis, periodic in enumerate(spec.periodic)
+        for axis, periodic in enumerate(spec.identified())
     ]
     reduced = lattice.copy()
-    for axis, periodic in enumerate(spec.periodic):
+    for axis, periodic in enumerate(spec.identified()):
         if periodic:
             reduced[:, axis] %= spec.cells[axis]
     return (reduced[:, 0] * dims[1] + reduced[:, 1]) * dims[2] + reduced[:, 2]
@@ -887,10 +1045,10 @@ def _relabel(spec, coords, lattice, connect):
     relabelled_lattice = np.empty_like(lattice)
     relabelled_lattice[new_of_old] = lattice
     classes = None
-    if any(spec.periodic):
+    if any(spec.identified()):
         dims = [
             spec.cells[axis] if periodic else spec.cells[axis] + 1
-            for axis, periodic in enumerate(spec.periodic)
+            for axis, periodic in enumerate(spec.identified())
         ]
         reduced = np.array(
             [
@@ -934,22 +1092,28 @@ def build(spec):
     identify = _assign_identify(spec, lattice)
     if classes is not None:
         identify = classes[identify]
-    midpoints = None
-    if spec.bend or spec.sphere or spec.cylinder:
-        ends = np.array(GMSH_EDGES)
-        # both cells of an edge take the same midpoint, in whichever direction
-        # each of them has it
-        straight = 0.5 * (
-            coords[connect[:, ends[:, 0]]] + coords[connect[:, ends[:, 1]]]
-        )
-        midpoints = _curve(spec, straight.reshape(-1, 3)).reshape(straight.shape)
+    straight = coords
+    if spec.curved():
         coords = _curve(spec, coords)
     if spec.rotation:
         # a rotation keeps the orientation of the cells, and the lattice, from
         # which the tags and the periodicity follow
         coords = coords @ spec.rotation_matrix().T
-        if midpoints is not None:
+    if spec.placed():
+        # the cells of the file are right-handed, also if the run mirrors them
+        connect = _fix_orientation(spec.stored(coords), connect)
+    midpoints = None
+    if spec.curved():
+        ends = np.array(GMSH_EDGES)
+        # both cells of an edge take the same midpoint, in whichever direction
+        # each of them has it
+        middle = 0.5 * (
+            straight[connect[:, ends[:, 0]]] + straight[connect[:, ends[:, 1]]]
+        )
+        midpoints = _curve(spec, middle.reshape(-1, 3))
+        if spec.rotation:
             midpoints = midpoints @ spec.rotation_matrix().T
+        midpoints = midpoints.reshape(middle.shape)
     return Mesh(
         spec=spec,
         coords=coords,
@@ -1025,6 +1189,24 @@ def rupture_face_sides(coords, connect, tags, identify, reference):
 # --------------------------------------------------------------------------
 
 
+def numbered(tags, numbers):
+    """The tags of the file for boundary conditions by the numbers of
+    FACE_TYPES, some of which have another number there (see Spec.numbers)."""
+    result = tags.copy()
+    for condition, number in numbers:
+        result[tags == condition] = number
+    return result
+
+
+def conditions(raw, numbers=()):
+    """Undo :func:`numbered`. Any tag from FIRST_FAULT_TAG on is one of
+    dynamic rupture, as in SeisSol unless its face map says otherwise."""
+    result = np.where(raw >= FIRST_FAULT_TAG, FACE_TYPES["dynamic-rupture"], raw)
+    for condition, number in numbers:
+        result[raw == number] = condition
+    return result
+
+
 def encode_boundary(tags, boundary_format):
     dtype, bits = BOUNDARY_FORMATS[boundary_format]
     if bits is None:
@@ -1054,7 +1236,8 @@ def decode_boundary(raw, boundary_format):
 
 
 def write(mesh, path):
-    """Write the mesh as PUML/HDF5, matching what PUMgen produces."""
+    """Write the mesh as PUML/HDF5, matching what PUMgen produces unless the
+    specification says otherwise."""
     import h5py
 
     spec = mesh.spec
@@ -1064,17 +1247,25 @@ def write(mesh, path):
 
     with h5py.File(path, "w") as handle:
         handle.create_dataset("connect", data=mesh.connect.astype(np.uint64))
-        handle.create_dataset("geometry", data=mesh.coords.astype(np.float64))
+        handle.create_dataset("geometry", data=mesh.stored().astype(np.float64))
         handle.create_dataset("group", data=mesh.groups.astype(np.int32))
         handle.create_dataset(
-            "boundary", data=encode_boundary(mesh.tags, spec.boundary_format)
+            "boundary", data=encode_boundary(mesh.stored_tags(), spec.boundary_format)
         )
-        handle.attrs.create("boundary-format", spec.boundary_format, dtype=ascii_str)
-        if mesh.identify is None:
-            handle.attrs.create("topology-format", "geometric", dtype=ascii_str)
-        else:
-            handle.create_dataset("identify", data=mesh.identify.astype(np.uint64))
-            handle.attrs.create("topology-format", "identify-vertex", dtype=ascii_str)
+        topology_format = "geometric"
+        if mesh.identify is not None:
+            topology_format = spec.topology_format
+            if topology_format == "identify-face":
+                name, classes = "topology", mesh.identify[mesh.connect]
+            else:
+                name, classes = "identify", mesh.identify
+            handle.create_dataset(name, data=classes.astype(np.uint64))
+        if spec.format_attributes:
+            for name, value in (
+                ("boundary-format", spec.boundary_format),
+                ("topology-format", topology_format),
+            ):
+                handle.attrs.create(name, value, dtype=ascii_str)
         if mesh.midpoints is not None:
             # the order of every cell and its nodes beyond the vertices, one cell
             # after the other, each from where the offsets say (see
@@ -1082,7 +1273,7 @@ def write(mesh, path):
             cells, values = mesh.midpoints.shape[0], mesh.midpoints[0].size
             handle.create_dataset("order", data=np.full(cells, 2, dtype=np.uint8))
             nodes = handle.create_dataset(
-                "geometry_ho", data=mesh.midpoints.astype(np.float64).reshape(-1)
+                "geometry_ho", data=mesh.stored_midpoints().astype(np.float64)
             )
             nodes.attrs.create("node-ordering", "gmsh", dtype=ascii_str)
             handle.create_dataset(
@@ -1132,12 +1323,12 @@ def manifest(mesh, mesh_path):
     digests = {}
     datasets = [
         ("connect", mesh.connect.astype(np.uint64)),
-        ("geometry", mesh.coords.astype(np.float64)),
+        ("geometry", mesh.stored().astype(np.float64)),
         ("group", mesh.groups.astype(np.int32)),
-        ("boundary", encode_boundary(mesh.tags, mesh.spec.boundary_format)),
+        ("boundary", encode_boundary(mesh.stored_tags(), mesh.spec.boundary_format)),
     ]
     if mesh.midpoints is not None:
-        datasets.append(("geometry_ho", mesh.midpoints.astype(np.float64)))
+        datasets.append(("geometry_ho", mesh.stored_midpoints().astype(np.float64)))
     for name, array in datasets:
         digests[name] = hashlib.sha256(
             np.ascontiguousarray(array).tobytes()
@@ -1162,6 +1353,13 @@ def manifest(mesh, mesh_path):
         # what maps the coordinates of the lattice to those of the mesh, for
         # the runner, which turns the case with the mesh
         info["rotation"] = mesh.spec.rotation_matrix().tolist()
+    if mesh.spec.placed():
+        # what the run has to do to the vertices of the file, for the runner,
+        # which tells it to
+        info["placement"] = {
+            "displacement": list(mesh.spec.displacement),
+            "scaling": mesh.spec.scaling_matrix().tolist(),
+        }
     if np.any(mesh.tags == FACE_TYPES["dynamic-rupture"]):
         info["rupture-face-sides"] = {
             f"{plus}/{minus}": count
@@ -1363,7 +1561,7 @@ def validate(
         shared = len(owner) == 2
         for cell, slot in owner:
             tag = int(tags[cell, slot])
-            if tag not in FACE_TYPES.values():
+            if tag not in FACE_TYPES.values() and tag not in FREE_TAGS:
                 unknown.add(tag)
             elif tag in INTERNAL_FACE_TYPES and not shared:
                 interior_mismatch += 1
@@ -1425,6 +1623,10 @@ def validate(
     return report
 
 
+# the datasets that state the period of a mesh, and the format each belongs to
+PERIOD_DATASETS = {"topology": "identify-face", "identify": "identify-vertex"}
+
+
 def read_midpoints(handle):
     """The midpoints of the edges of all cells of a mesh file of the second
     order, cells by GMSH_EDGES by directions; None for one of straight cells."""
@@ -1442,11 +1644,9 @@ def infer_formats(handle, boundary_format=None):
     """Resolve the boundary and topology format the way SeisSol does.
 
     Meshes written before the attributes existed carry neither, and SeisSol
-    then guesses: rank 2 means one entry per face, rank 1 means a packed
-    32-bit word. The guess cannot distinguish a packed 64-bit word, and the
-    topology guess does not work at all (it looks for an attribute named
-    ``identify`` where the dataset is), so a mesh without the attributes is
-    reported here as the ambiguity it is.
+    then goes by the data: rank 2 means one entry per face, rank 1 means a
+    packed 32-bit word, which a packed 64-bit word cannot be told from; and a
+    mesh is periodic if there is a dataset that states how.
     """
     warnings = []
 
@@ -1478,12 +1678,22 @@ def infer_formats(handle, boundary_format=None):
     topology = handle.attrs.get("topology-format")
     if isinstance(topology, bytes):
         topology = topology.decode("ascii")
+    if topology is None:
+        topology = "geometric"
+        for name, topology_format in PERIOD_DATASETS.items():
+            if name in handle:
+                topology = topology_format
+        warnings.append(
+            f"no topology-format attribute; {topology!r} by the data, as for SeisSol"
+        )
 
     return resolved, topology, warnings
 
 
-def validate_file(path, label=None, boundary_format=None):
-    """Validate a written mesh by reading it back."""
+def validate_file(path, label=None, boundary_format=None, numbers=()):
+    """Validate a written mesh by reading it back. `numbers` are those of the
+    boundary conditions in the file, where the run takes them from a face map
+    (see Spec.numbers)."""
     import h5py
 
     path = Path(path)
@@ -1503,10 +1713,24 @@ def validate_file(path, label=None, boundary_format=None):
         coords = handle["geometry"][:]
         groups = handle["group"][:]
         raw = handle["boundary"][:]
-        identify = handle["identify"][:] if "identify" in handle else None
+        periods = {
+            topology_format: handle[name][:].astype(np.int64)
+            for name, topology_format in PERIOD_DATASETS.items()
+            if name in handle
+        }
         midpoints = read_midpoints(handle)
 
-    tags = decode_boundary(raw, resolved)
+    identify = periods.get("identify-vertex")
+    if identify is None and "identify-face" in periods:
+        # the class of every vertex, as the cells around it have it
+        identify = np.full(coords.shape[0], -1, dtype=np.int64)
+        identify[connect] = periods["identify-face"]
+        report.require(
+            bool(np.array_equal(identify[connect], periods["identify-face"])),
+            "/topology gives a vertex different classes in different cells",
+        )
+
+    tags = conditions(decode_boundary(raw, resolved), numbers)
     inner = validate(
         coords,
         connect,
@@ -1520,17 +1744,14 @@ def validate_file(path, label=None, boundary_format=None):
     for warning in warnings:
         inner.notes.append(f"warning: {warning}")
 
-    if identify is not None and topology != "identify-vertex":
-        # SeisSol's fallback looks for an *attribute* named identify, not the
-        # dataset, so without the attribute it silently treats the mesh as
-        # non-periodic and computes something else without complaining
+    if periods and topology == "geometric":
         inner.failures.append(
-            "/identify is present but topology-format is "
-            f"{topology!r}; SeisSol would ignore the periodicity"
+            "the file states a period, but its topology-format is 'geometric', "
+            "by which SeisSol ignores it"
         )
-    elif identify is None and topology == "identify-vertex":
+    elif topology != "geometric" and topology not in periods:
         inner.failures.append(
-            "topology-format claims identify-vertex but /identify is missing"
+            f"topology-format claims {topology}, but its dataset is missing"
         )
 
     inner.failures = report.failures + inner.failures
@@ -1561,6 +1782,38 @@ def _parse_tag(text):
         ) from error
 
 
+def _parse_matrix(text):
+    parts = text.replace(",", " ").split()
+    if len(parts) != 9:
+        raise argparse.ArgumentTypeError(
+            f"expected nine values, the rows of a matrix in turn, got {text!r}"
+        )
+    matrix = tuple(float(part) for part in parts)
+    if np.linalg.det(np.reshape(matrix, (3, 3))) == 0.0:
+        raise argparse.ArgumentTypeError(f"the matrix {text!r} is singular")
+    return matrix
+
+
+def _parse_numbers(entries):
+    parsed = []
+    for entry in entries:
+        for item in entry.split(","):
+            if not item:
+                continue
+            condition, _, number = item.partition("=")
+            if condition not in FACE_TYPES or not number.isdecimal():
+                raise argparse.ArgumentTypeError(
+                    f"expected condition=number, got {item!r}"
+                )
+            parsed.append((FACE_TYPES[condition], int(number)))
+    return tuple(parsed)
+
+
+def _parse_axes(entries):
+    named = {axis for axis, _ in _parse_plane(entries)}
+    return tuple(axis in named for axis in AXES)
+
+
 def _parse_boundary(entries):
     parsed = []
     for entry in entries:
@@ -1572,9 +1825,10 @@ def _parse_boundary(entries):
                     f"expected plane=condition, got {item!r}"
                 )
             plane, tag = item.split("=", 1)
-            if plane not in PLANES and plane != "all":
+            if plane not in PLANES + HALVES and plane != "all":
                 raise argparse.ArgumentTypeError(
-                    f"unknown plane {plane!r}; use all or one of {', '.join(PLANES)}"
+                    f"unknown plane {plane!r}; use all or one of {', '.join(PLANES)}, "
+                    "or such a one with -upper for its upper half along the next axis"
                 )
             parsed.append((plane, _parse_tag(tag)))
     return tuple(parsed)
@@ -1621,10 +1875,9 @@ def _apply_overrides(spec, args):
     if args.patches is not None:
         changes["patches"] = args.patches
     if args.periodic:
-        axes = _parse_plane(args.periodic)
-        changes["periodic"] = tuple(
-            any(AXES[axis] == name for name, _ in axes) for axis in range(3)
-        )
+        changes["periodic"] = _parse_axes(args.periodic)
+    if args.identify:
+        changes["identify"] = _parse_axes(args.identify)
     if args.skew is not None:
         changes["skew"] = args.skew
     if args.seed is not None:
@@ -1637,6 +1890,16 @@ def _apply_overrides(spec, args):
         changes["order"] = args.order
     if args.boundary_format is not None:
         changes["boundary_format"] = args.boundary_format
+    if args.numbers:
+        changes["numbers"] = _parse_numbers(args.numbers)
+    if args.displacement is not None:
+        changes["displacement"] = args.displacement
+    if args.scaling is not None:
+        changes["scaling"] = args.scaling
+    if args.topology_format is not None:
+        changes["topology_format"] = args.topology_format
+    if not args.format_attributes:
+        changes["format_attributes"] = False
     return replace(spec, **changes) if changes else spec
 
 
@@ -1649,14 +1912,15 @@ def _add_override_arguments(parser):
         action="append",
         default=[],
         metavar="PLANE=COND",
-        help="boundary condition per plane, e.g. xmin=free-surface or all=5",
+        help="boundary condition per plane, e.g. xmin=free-surface or all=5; "
+        "xmin-upper=7 for the half of a plane that is further along the next axis",
     )
     parser.add_argument(
         "--fault",
         action="append",
         default=[],
         metavar="AXIS[=INDEX]",
-        help="rupture plane at a grid index, centred if the index is omitted",
+        help="rupture planes at grid indices, centred if the index is omitted",
     )
     parser.add_argument(
         "--group-split", action="append", default=[], metavar="AXIS[=INDEX]"
@@ -1687,6 +1951,41 @@ def _add_override_arguments(parser):
         help="cell order, which fixes the contiguous MPI decomposition",
     )
     parser.add_argument("--boundary-format", choices=sorted(BOUNDARY_FORMATS))
+    parser.add_argument(
+        "--numbers",
+        action="append",
+        default=[],
+        metavar="COND=NUMBER",
+        help="the tag of a boundary condition in the file, e.g. dynamic-rupture=300",
+    )
+    parser.add_argument(
+        "--displacement",
+        type=lambda t: _parse_triple(t, float),
+        help="what the run adds to the vertices of the file",
+    )
+    parser.add_argument(
+        "--scaling",
+        type=_parse_matrix,
+        help="the matrix the run then multiplies them by, nine values by rows",
+    )
+    parser.add_argument(
+        "--identify",
+        action="append",
+        default=[],
+        metavar="AXIS",
+        help="state a period in the file, but keep the boundary conditions there",
+    )
+    parser.add_argument(
+        "--topology-format",
+        choices=sorted(PERIOD_DATASETS.values()),
+        help="how the file states a period",
+    )
+    parser.add_argument(
+        "--no-format-attributes",
+        dest="format_attributes",
+        action="store_false",
+        help="leave out the attributes that name the formats of the file",
+    )
 
 
 def _command_list(args):
@@ -1743,7 +2042,13 @@ def _command_generate(args):
     if args.manifest:
         Path(args.manifest).write_text(json.dumps(info, indent=2) + "\n", "utf-8")
     if args.check:
-        report = validate_file(path, label=f"{spec.name} -> {path}")
+        report = validate_file(
+            path,
+            label=f"{spec.name} -> {path}",
+            # by the parameter of the run, where the file does not say
+            boundary_format=None if spec.format_attributes else spec.boundary_format,
+            numbers=spec.numbers,
+        )
         report.show()
         if not report.ok():
             return 1
@@ -1892,7 +2197,9 @@ def _command_locate(args):
             midpoints = read_midpoints(handle)
             if args.fault:
                 boundary_format, _, _ = infer_formats(handle)
-                tags = decode_boundary(handle["boundary"][:], boundary_format)
+                tags = conditions(
+                    decode_boundary(handle["boundary"][:], boundary_format)
+                )
         if args.fault:
             margins = [locate_on_fault(coords, connect, tags, p) for p in points]
         else:

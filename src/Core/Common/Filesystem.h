@@ -18,7 +18,14 @@ namespace seissol {
 /// strftime format of the time stamps in the names of backup files
 constexpr auto BackupTimeStampFormat = "%Y-%m-%d_%H-%M-%S";
 
+/// Whether there is something at the path of `entry`: a directory, but also a file.
 auto directoryExists(const std::filesystem::directory_entry& entry) -> bool;
+
+/**
+ * @brief The name that the file @p path gets when it is moved out of the way at the time
+ * @p timeStamp , e.g. volume.bak_2026-01-31_12-00-00.xdmf for volume.xdmf.
+ */
+std::filesystem::path backupPath(const std::filesystem::path& path, const std::string& timeStamp);
 
 /**
     Renames an existing file to a timestamped backup name.

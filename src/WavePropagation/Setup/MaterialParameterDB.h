@@ -33,6 +33,7 @@ std::shared_ptr<QueryGenerator> getBestQueryGenerator(bool useCellHomogenizedMat
                                                       const CellToVertexArray& cellToVertex,
                                                       std::size_t convergenceOrder);
 
+/// Queries the barycenter of each cell.
 class ElementBarycenterGenerator : public QueryGenerator {
   public:
   explicit ElementBarycenterGenerator(CellToVertexArray cellToVertex)
@@ -61,11 +62,17 @@ class ElementAverageGenerator : public QueryGenerator {
   std::vector<std::array<double, Cell::Dim>> quadraturePoints_;
 };
 
+/// Evaluates a model for the parameters of `T`, a material or model::Plasticity, at the points of a
+/// query. A model with the parameters of an elastic or acoustic material does as well, if `T` can
+/// be made of one.
 template <class T>
 class MaterialParameterDB {
   public:
-  //! @brief Evaluates the material model @p model at the points of @p queryGen .
+  /// Evaluates the material model @p model at the points of @p queryGen . The vector of
+  /// setMaterialVector() gets resized and takes one material per point, or, for an
+  /// ElementAverageGenerator, the average over each cell.
   void evaluate(data::DataReader& model, const QueryGenerator& queryGen);
+  /// Sets the vector that evaluate() writes to, which the caller keeps; needed before evaluate().
   void setMaterialVector(std::vector<T>* materials) { materials_ = materials; }
 
   private:

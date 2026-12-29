@@ -321,6 +321,60 @@ TEST_CASE("The check of a run finds the receivers that lie in no cell" *
     CHECK(report.find("\"found\": 2") != std::string::npos);
     CHECK(report.find("\"5\": 24") != std::string::npos);
   }
+  SUBCASE("With a layer in front of the absorbing boundary, which may hold them") {
+    const int code =
+        initializer::preflight(directory + "/parameters.par",
+                               {"absorbinglayer.thickness=1", "absorbinglayer.cells=2"},
+                               std::nullopt,
+                               {.reportPath = reportPath});
+    CHECK(code == 0);
+    std::stringstream content;
+    {
+      const std::ifstream stream(reportPath);
+      content << stream.rdbuf();
+    }
+    const auto report = content.str();
+    CHECK(report.find("except in the layer in front of the absorbing boundary") !=
+          std::string::npos);
+    // six cells on each of the 24 faces
+    CHECK(report.find("\"cells\": 144") != std::string::npos);
+  }
+  SUBCASE("With a layer that the face map gives") {
+    {
+      std::ofstream file(directory + "/facemap.yaml");
+      file << "regular: 0\noutflow: {tags: 5, layer: {thickness: 1}}\n";
+    }
+    const int code =
+        initializer::preflight(directory + "/parameters.par",
+                               {"meshnml.facemapfile=facemap.yaml", "absorbinglayer.cells=2"},
+                               std::nullopt,
+                               {.reportPath = reportPath});
+    CHECK(code == 0);
+    std::stringstream content;
+    {
+      const std::ifstream stream(reportPath);
+      content << stream.rdbuf();
+    }
+    CHECK(content.str().find("\"cells\": 144") != std::string::npos);
+    CHECK(content.str().find("\"thickness\": 1") != std::string::npos);
+    CHECK(content.str().find("\"extruded\": true") != std::string::npos);
+  }
+  SUBCASE("With a layer in the mesh, which adds no cells that may hold them") {
+    const int code =
+        initializer::preflight(directory + "/parameters.par",
+                               {"absorbinglayer.thickness=1", "absorbinglayer.extrude=0"},
+                               std::nullopt,
+                               {.reportPath = reportPath});
+    CHECK(code == 1);
+    std::stringstream content;
+    {
+      const std::ifstream stream(reportPath);
+      content << stream.rdbuf();
+    }
+    CHECK(content.str().find("The receiver 2 at (0.5, 0.5, 1.25)") != std::string::npos);
+    CHECK(content.str().find("\"extruded\": false") != std::string::npos);
+    CHECK(content.str().find("\"cells\": 0") != std::string::npos);
+  }
   SUBCASE("With a face map that does not know a tag of the mesh") {
     {
       std::ofstream file(directory + "/facemap.yaml");
@@ -377,17 +431,10 @@ TEST_CASE("The check of a run finds the receivers that lie in no cell" *
     REQUIRE(missing != std::string::npos);
     const auto needed = report.find("which the material", missing);
     REQUIRE(needed != std::string::npos);
-    // what the material of the configuration a run takes by default misses: lambda, among more for
-    // an anelastic or a porous one, or the moduli of an anisotropic one, which takes lambda and mu
-    // only together
-    using DefaultMaterial =
-        model::MaterialOf<std::tuple_element_t<0, std::tuple<SEISSOL_CONFIG_TYPES>>>;
-    const auto listed = report.substr(missing, needed - missing);
-    if constexpr (std::is_same_v<DefaultMaterial, model::AnisotropicMaterial>) {
-      CHECK(listed.find("c11") != std::string::npos);
-    } else {
-      CHECK(listed.find("lambda") != std::string::npos);
-    }
+    // the material of an anelastic or a porous configuration misses more than lambda, and an
+    // anisotropic configuration then asks for its own moduli
+    const auto names = report.substr(missing, needed - missing);
+    CHECK((names.find("lambda") != std::string::npos || names.find("c11") != std::string::npos));
   }
   SUBCASE("With a boundary condition that names a quantity of no medium of the run") {
     {

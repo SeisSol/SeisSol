@@ -208,15 +208,14 @@ void setupCell(
         const auto material = field(cell.refToSpace(faceNode<Cfg>(side, node)));
         std::array<double, FluxCoefficientCount<Cfg>> plus{};
         std::array<double, FluxCoefficientCount<Cfg>> minus{};
-        seissol::initializer::fluxScalarsOfNode<Cfg>(
-            material,
-            material,
-            faceTypes[side],
-            initializer::parameters::NumericalFlux::Godunov,
-            fluxScale,
-            plus,
-            minus,
-            weightAdjusted);
+        seissol::initializer::fluxScalarsOfNode<Cfg>(material,
+                                                     material,
+                                                     faceTypes[side],
+                                                     initializer::parameters::FluxSetting{},
+                                                     fluxScale,
+                                                     plus,
+                                                     minus,
+                                                     weightAdjusted);
         std::array<double, FluxCoefficientCount<Cfg>> scalars{};
         seissol::initializer::correctorScalars(faceTypes[side], plus, minus, scalars);
         for (std::size_t c = 0; c < FluxCoefficientCount<Cfg>; ++c) {

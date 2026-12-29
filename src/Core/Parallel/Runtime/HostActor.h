@@ -130,6 +130,7 @@ public:
 private:
     friend class HostActor;
 
+    /// A piece of work, and the event it has to wait for.
     struct Item {
       Event after;
       std::function<void()> work;
@@ -191,11 +192,14 @@ public:
     [[nodiscard]] std::size_t bytes() const;
 
 private:
+    /// A block of device memory, which stage() hands out piece by piece; `capacity` and `used` are
+    /// in bytes.
     struct Chunk {
       void* device{nullptr};
       std::size_t capacity{0};
       std::size_t used{0};
     };
+    /// A piece of work, and where its data lies: in which chunk, from which byte on.
     struct Item {
       Queue* queue{nullptr};
       std::size_t chunk{0};

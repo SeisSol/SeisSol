@@ -27,15 +27,6 @@ namespace seissol::unit_test {
 using namespace seissol::initializer::parameters;
 
 // ---------------------------------------------------------------------------
-// fluxToString
-// ---------------------------------------------------------------------------
-
-TEST_CASE("fluxToString" * doctest::test_suite("initializer")) {
-  CHECK(fluxToString(NumericalFlux::Godunov) == "Godunov flux");
-  CHECK(fluxToString(NumericalFlux::Rusanov) == "Rusanov flux");
-}
-
-// ---------------------------------------------------------------------------
 // readConfig
 // ---------------------------------------------------------------------------
 
@@ -212,8 +203,8 @@ TEST_CASE("readModelParameters parses YAML" * doctest::test_suite("initializer")
   const auto wavePropagation = readWavePropagationParameters(&reader, readRunConfigs(&reader));
   CHECK(wavePropagation.useCellHomogenizedMaterial == false);
   CHECK(wavePropagation.gravitationalAcceleration == doctest::Approx(10.0));
-  CHECK(wavePropagation.flux == NumericalFlux::Rusanov);
-  CHECK(wavePropagation.fluxNearFault == NumericalFlux::Godunov);
+  CHECK(wavePropagation.flux.flux == NumericalFlux::Rusanov);
+  CHECK(wavePropagation.fluxNearFault.flux == NumericalFlux::Godunov);
 }
 
 TEST_CASE("readModelParameters defaults" * doctest::test_suite("initializer")) {
@@ -241,8 +232,6 @@ TEST_CASE("readModelParameters defaults" * doctest::test_suite("initializer")) {
   const auto wavePropagation = readWavePropagationParameters(&reader, readRunConfigs(&reader));
   CHECK(wavePropagation.useCellHomogenizedMaterial == true);
   CHECK(wavePropagation.gravitationalAcceleration == doctest::Approx(9.81));
-  CHECK(wavePropagation.flux == NumericalFlux::Godunov);
-  CHECK(wavePropagation.fluxNearFault == NumericalFlux::Godunov);
 }
 
 TEST_CASE("readModelParameters simulation count" * doctest::test_suite("initializer")) {

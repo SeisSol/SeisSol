@@ -148,6 +148,9 @@ class Mpi {
    */
   void init(int& argc, char**& argv);
 
+  /// Makes `comm` the main communicator (see comm()), and derives outputComm() and sharedMemComm()
+  /// from it. Collective on `comm`, which stays the caller's, and has to exist as long as it is the
+  /// main one.
   void setComm(MPI_Comm comm);
 
   /**
@@ -317,8 +320,8 @@ class Mpi {
     return collected;
   }
 
-  // executes an operation on the given MPI communicator in serial order, i.e. first it is run by
-  // rank 0, then by rank 1, then by rank 2 etc.
+  /// Runs `operation` on one process of the communicator after the other, from rank 0 on.
+  /// Collective; a process goes on once it has run its own, without waiting for the ones after it.
   template <typename F>
   void serialOrderExecute(F&& operation, std::optional<MPI_Comm> comm = {}) const {
     const auto& useComm = comm.value_or(this->comm());

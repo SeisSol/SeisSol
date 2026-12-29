@@ -24,42 +24,27 @@ namespace seissol {
  * itself (see addTo()).
  */
 struct LTSPlasticity {
-  // the plastic strain of a cell and its accumulated plastic strain (eta), nodal
+  /// The plastic strain of a cell and, behind it, its accumulated plastic strain (eta), nodal.
   template <typename Cfg>
   using PStrainArray =
       Real<Cfg>[tensor::QStressNodal<Cfg>::size() + tensor::QEtaNodal<Cfg>::size()];
 
+  /// The parameters of the plasticity of a cell.
   struct Plasticity : public initializer::VariantVariable<model::PlasticityData> {};
+  /// The plastic strain of a cell (see PStrainArray); it is part of the checkpoints.
   struct PStrain : public initializer::VariantVariable<PStrainArray> {};
 
-  // (on the device) whether the plastic cells of a layer yield, and their nodal stresses
+  /// Whether each of the plastic cells of a layer yields in the step; on the device only.
   struct FlagScratch : public initializer::Scratchpad<unsigned> {};
+  /// The nodal stresses of the plastic cells of a layer in a correction; on the device only.
   struct QStressNodalScratch : public initializer::VariantScratchpad<Real> {};
 
   /// Adds the data to the storage of the cells; without plasticity, for no layer.
-  static void addTo(LTS::Storage& storage, bool plasticity) {
-    using namespace initializer;
-    const auto mask =
-        plasticity ? LayerMask(Ghost) : LayerMask(Ghost) | LayerMask(Copy) | LayerMask(Interior);
-    storage.add<Plasticity>(
-        mask, Alignment, LTS::allocationModeWP(LTS::AllocationPreset::Plasticity), true);
-    storage.add<PStrain>(
-        mask, PagesizeHeap, LTS::allocationModeWP(LTS::AllocationPreset::PlasticityData));
-
-    if constexpr (isDeviceOn()) {
-      storage.add<FlagScratch>(LayerMask(), Alignment, AllocationMode::DeviceOnly);
-      storage.add<QStressNodalScratch>(LayerMask(), Alignment, AllocationMode::DeviceOnly);
-    }
-  }
+  static void addTo(LTS::Storage& storage, bool plasticity);
 
   /// The data to checkpoint, if there is plasticity.
   static void registerCheckpointVariables(io::instance::checkpoint::CheckpointManager& manager,
-                                          LTS::Storage& storage) {
-    // check plasticity usage over the layer mask (for now)
-    if (storage.info<Plasticity>().mask == initializer::LayerMask(Ghost)) {
-      manager.registerData<PStrain>("pstrain", storage);
-    }
-  }
+                                          LTS::Storage& storage);
 };
 
 } // namespace seissol

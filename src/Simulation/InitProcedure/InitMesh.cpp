@@ -11,6 +11,7 @@
 #include "Core/Common/ConfigValue.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Instrumentation.h"
+#include "Core/Geometry/AbsorbingLayer.h"
 #include "Core/Geometry/CellToVertexArray.h"
 #include "Core/Geometry/MeshDefinition.h"
 #include "Core/Geometry/MeshParameters.h"
@@ -162,7 +163,7 @@ std::unique_ptr<seissol::geometry::PUMLReader>
 
   if (boundaryFormat == seissol::initializer::parameters::BoundaryFormat::Auto ||
       topologyFormat == seissol::initializer::parameters::TopologyFormat::Auto) {
-    logInfo() << "Inferring boundary format.";
+    logInfo() << "Inferring the formats of the boundary and the topology.";
     MPI_Info info = MPI_INFO_NULL;
     const hid_t plistId = _eh(H5Pcreate(H5P_FILE_ACCESS));
     _eh(H5Pset_fapl_mpio(plistId, seissol::Mpi::mpi.comm(), info));
@@ -172,7 +173,9 @@ std::unique_ptr<seissol::geometry::PUMLReader>
     if (boundaryFormat == seissol::initializer::parameters::BoundaryFormat::Auto) {
       boundaryFormat = seissol::geometry::boundaryFormatOf(dataFile);
     }
-    topologyFormat = seissol::geometry::topologyFormatOf(dataFile);
+    if (topologyFormat == seissol::initializer::parameters::TopologyFormat::Auto) {
+      topologyFormat = seissol::geometry::topologyFormatOf(dataFile);
+    }
 
     _eh(H5Fclose(dataFile));
     _eh(H5Pclose(plistId));
@@ -202,7 +205,8 @@ std::unique_ptr<seissol::geometry::PUMLReader>
                                                          faceMap,
                                                          boundaryFormat,
                                                          topologyFormat,
-                                                         seissolParams.mesh.transform);
+                                                         seissolParams.mesh.transform,
+                                                         seissolParams.mesh.absorbingLayers);
 }
 
 /// The boundary tag of the cube generator for a periodic axis, on both of its ends.
@@ -213,11 +217,12 @@ constexpr unsigned int PeriodicCubeTag = 6;
  * face map `faceMap`, which has to outlive it: centered at (cubetx, cubety, cubetz) with the extent
  * (cubesx, cubesy, cubesz), of cubex x cubey x cubez cubes, with the boundary tags cubeminx to
  * cubemaxz at the ends of its axes, where 6 at both ends of an axis makes it periodic; all of that
- * before `transform`.
+ * before `transform` and the layers `layers` in front of its absorbing boundary.
  */
 std::unique_ptr<seissol::geometry::PUMLReader>
     generateCube(const seissol::initializer::parameters::CubeGeneratorParameters& cube,
                  const seissol::initializer::parameters::MeshTransform& transform,
+                 const seissol::initializer::parameters::AbsorbingLayerParameters& layers,
                  const seissol::FaceMap& faceMap) {
   const std::array<std::array<unsigned int, 2>, Cell::Dim> tags{{{cube.cubeMinX, cube.cubeMaxX},
                                                                  {cube.cubeMinY, cube.cubeMaxY},
@@ -241,7 +246,7 @@ std::unique_ptr<seissol::geometry::PUMLReader>
   }
   logInfo() << "Generating a box of" << spec.cubes[0] << "x" << spec.cubes[1] << "x"
             << spec.cubes[2] << "cubes (the cube generator).";
-  return seissol::geometry::readBoxMesh(spec, faceMap, transform);
+  return seissol::geometry::readBoxMesh(spec, faceMap, transform, layers);
 }
 #endif // defined(USE_HDF)
 
@@ -383,14 +388,7 @@ void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& sei
   seissol::Stopwatch watch;
   watch.start();
 
-  const auto faceMap = [&] {
-    const auto faceMapFile = seissolParams.mesh.faceMapFile;
-    if (faceMapFile.has_value()) {
-      return readFaceMap(faceMapFile.value());
-    } else {
-      return defaultFaceMap();
-    }
-  }();
+  const auto& faceMap = seissolParams.mesh.faceMap;
 
   const seissol::initializer::ClusteringConfig config{
       .rate = seissolParams.timeStepping.lts.getRate(),
@@ -438,7 +436,10 @@ void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& sei
   // cells decide how it gets partitioned
   auto meshReader =
       seissolParams.mesh.meshFormat == seissol::initializer::parameters::MeshFormat::CubeGenerator
-          ? generateCube(seissolParams.cubeGenerator, seissolParams.mesh.transform, faceMap)
+          ? generateCube(seissolParams.cubeGenerator,
+                         seissolParams.mesh.transform,
+                         seissolParams.mesh.absorbingLayers,
+                         faceMap)
           : readPumlFile(seissolParams, faceMap);
   seissol::initializer::clusterAndPartition(*meshReader,
                                             clustering,

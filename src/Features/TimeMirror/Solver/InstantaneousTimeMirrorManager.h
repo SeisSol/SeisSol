@@ -33,6 +33,12 @@ double
     getElasticTimeStepScalingFactor(seissol::initializer::parameters::ReflectionType reflectionType,
                                     double velocityScalingFactor);
 
+/**
+ * Changes the materials of the cells at one time of the run: a module that, in the synchronization
+ * point at this time, scales them by its factor, computes the matrices of the cells anew and scales
+ * the time steps of the clusters. A time mirror has two of them, one that switches it on and one
+ * that switches it off again (see TimeMirrorFeature).
+ */
 class InstantaneousTimeMirrorManager : public Module {
 
   RunContext& run_;
@@ -66,6 +72,7 @@ class InstantaneousTimeMirrorManager : public Module {
 
   /// Mirrors at the time `triggerTime`, by the factor `velocityScalingFactor`; scales the time
   /// steps of the clusters `clusters` (all clusters of the time manager, also the ghost clusters).
+  /// The mesh, the storage, the layout and the clusters have to live until then.
   void init(double velocityScalingFactor,
             double triggerTime,
             seissol::geometry::MeshReader* meshReader,

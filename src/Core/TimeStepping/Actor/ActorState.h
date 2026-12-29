@@ -106,12 +106,20 @@ struct ActorProgress {
   ActorEvent writer_;
 };
 
+/// Where a cluster stands between two actions: its last step corrected, its next step predicted, or
+/// at the synchronization point.
 enum class ActorState { Corrected, Predicted, Synced };
 
+/// What a cluster can do next (see AbstractTimeCluster::getNextLegalAction()): `Nothing` while it
+/// has to wait for a neighbor or stays at the synchronization point, `RestartAfterSync` once it has
+/// been reset for the next one.
 enum class ActorAction { Nothing, Correct, Predict, Sync, RestartAfterSync };
 
 std::string actorStateToString(ActorState state);
 
+/// How far a cluster is: its own times, or what it knows of those of a neighbor. The times are in
+/// seconds, the steps in ticks (steps of the smallest time cluster), of which a step of the cluster
+/// takes `timeStepRate`.
 struct ClusterTimes {
   /**
    * The tolerance, in ticks (steps of the smallest time cluster), below which a remainder of time
@@ -188,10 +196,14 @@ struct NeighborCluster {
   NeighborCluster(double maxTimeStepSize, int timeStepRate);
 };
 
+/// What AbstractTimeCluster::act() did: nothing if the state has not changed, as every action
+/// changes it.
 struct ActResult {
   bool isStateChanged = false;
 };
 
+/// Which clusters the time manager prefers among those that can act: those of the copy layers and
+/// of the faces next to ghost cells have `High`, so that the halo is exchanged early.
 enum class ActorPriority { Low, High };
 
 /**

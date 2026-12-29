@@ -21,6 +21,9 @@
 #include <memory>
 
 namespace seissol::kernels::solver::linearckanelastic {
+/// The local integration of the anelastic solver, which keeps the memory variables apart from the
+/// quantities: the volume integral and the fluxes go into extended unknowns (Qext), which get
+/// folded into the unknowns and the memory variables at the end.
 template <typename Cfg>
 class Local : public LocalKernel<Cfg> {
   public:

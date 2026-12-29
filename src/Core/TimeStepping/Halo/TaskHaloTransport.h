@@ -24,13 +24,13 @@
 
 namespace seissol::solver {
 
+class TaskHaloTransport;
+
 /**
  * Starts and tests the exchanges of the halo exchange in a task graph (see TaskHaloTransport), and
  * completes their tasks once the exchanges have completed. The tasks hand their exchanges over from
  * any thread; one thread at a time polls.
  */
-class TaskHaloTransport;
-
 class TaskHaloEngine {
   public:
   /**
@@ -61,6 +61,7 @@ class TaskHaloEngine {
   [[nodiscard]] std::string describe() const;
 
   private:
+  /// The send or the receive of `transport`, and the event that completes the task waiting for it.
   struct Exchange {
     const TaskHaloTransport* owner{nullptr};
     HaloTransport* transport{nullptr};

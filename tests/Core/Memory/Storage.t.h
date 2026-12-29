@@ -191,6 +191,36 @@ TEST_CASE("Storage layers of all configurations" * doctest::test_suite("memory")
   }
 }
 
+TEST_CASE("Constant variables and buckets" * doctest::test_suite("memory")) {
+  const initializer::LTSColorMap colorMap(
+      initializer::EnumLayer(std::vector<HaloType>{HaloType::Interior}),
+      initializer::EnumLayer(std::vector<std::size_t>{1}),
+      initializer::EnumLayer(std::vector<ConfigId>{defaultConfig()}));
+
+  for (const bool constant : {false, true}) {
+    initializer::Storage storage;
+    storage.add<TestDescriptor::Var2>(
+        initializer::LayerMask(), Alignment, initializer::AllocationMode::HostOnly, constant);
+    storage.add<TestDescriptor::Bucket>(
+        initializer::LayerMask(), Alignment, initializer::AllocationMode::HostOnly, constant);
+    storage.setLayerCount(colorMap);
+    storage.fixate();
+    for (auto& layer : storage.leaves()) {
+      layer.setNumberOfCells(1);
+      layer.setEntrySize<TestDescriptor::Bucket>(sizeof(float));
+    }
+    storage.allocateVariables();
+    storage.allocateBuckets();
+
+    std::vector<const initializer::DualMemoryContainer*> containers;
+    storage.varContainers<TestDescriptor::Var2>(containers);
+    storage.varContainers<TestDescriptor::Bucket>(containers);
+    REQUIRE(containers.size() == 2);
+    CHECK(containers[0]->constant == constant);
+    CHECK(containers[1]->constant == constant);
+  }
+}
+
 TEST_CASE("Storage scratchpad sharing" * doctest::test_suite("memory")) {
   const initializer::LTSColorMap colorMap(
       initializer::EnumLayer(

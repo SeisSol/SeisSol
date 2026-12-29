@@ -12,6 +12,7 @@
 #include "Core/IO/Writer/Instructions/Hdf5.h"
 #include "Core/IO/Writer/Module/AsyncWriter.h"
 #include "Core/IO/Writer/Writer.h"
+#include "Core/IO/WrittenFiles.h"
 #include "Core/Modules/Modules.h"
 #include "Core/Parallel/Helper.h"
 #include "Core/Parallel/MPI.h"
@@ -130,6 +131,15 @@ void WriterModule::processSyncPoint(double time) {
           WriteInline::createString(context_.runId)));
     }
   }
+  // the first write to a file moves an earlier one out of the way, if the run resumes
+  if (rank_ == 0) {
+    for (const auto& file : writer.files()) {
+      context_.writtenFiles.add(file.name,
+                                settings_.name,
+                                resumed_ ? EarlierFile::BackedUp : EarlierFile::Replaced,
+                                file.datasets);
+    }
+  }
   const auto planned = std::chrono::steady_clock::now();
 
   // decide which buffer each data source of the plan uses; a generated one fills its buffer here
@@ -152,7 +162,7 @@ void WriterModule::processSyncPoint(double time) {
   const auto seconds = [](auto from, auto to) {
     return std::chrono::duration<double>(to - from).count();
   };
-  // where the main thread spent its time on this write, up to here
+  // where this thread spent its time on this write, up to here
   logInfo() << "Output Writer" << settings_.name << ": triggering write at" << time << "after"
             << seconds(start, handedOver) << "s (waiting for the previous write"
             << seconds(start, waited) << "s, plan" << seconds(waited, planned) << "s, data"

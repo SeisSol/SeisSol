@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# the rate that SeisSol sets up itself in the layers of facemap-layers.yaml, for a
+# P wave speed of 6000 m/s: 360 per second at their outer ends, which are 100 m
+# away from the mesh along x (3 * 2 * 6000 / 100), and 50 m along y and downwards
+# (3 * 1 * 6000 / 50). It grows with the square of the share of the way there.
+!FunctionMap
+map:
+  damping: |
+    depth = 0.0;
+    if ((abs(x) - 100.0) / 100.0 > depth) {
+      depth = (abs(x) - 100.0) / 100.0;
+    }
+    if ((abs(y) - 50.0) / 50.0 > depth) {
+      depth = (abs(y) - 50.0) / 50.0;
+    }
+    if ((-z - 50.0) / 50.0 > depth) {
+      depth = (-z - 50.0) / 50.0;
+    }
+    return 360.0 * depth * depth;

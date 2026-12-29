@@ -9,12 +9,45 @@
 
 #include "Core/Common/InputAux.h"
 #include "Core/Data/ParameterReader.h"
+#include "Core/Geometry/AbsorbingLayer.h"
+#include "Core/Geometry/FaceMap.h"
 #include "Core/Geometry/MeshParameters.h"
 
 #include <Eigen/Core>
+#include <cmath>
 #include <optional>
+#include <string>
+#include <utils/logger.h>
+#include <yaml-cpp/yaml.h>
 
 namespace seissol::initializer::parameters {
+
+namespace {
+
+/// The layers at the absorbing boundary, those that the face map `faceMap` gives, if there
+/// is one, included.
+AbsorbingLayerParameters readAbsorbingLayers(ParameterReader* baseReader,
+                                             const std::optional<YAML::Node>& faceMap) {
+  const AbsorbingLayerParameters defaults{};
+  auto* reader = baseReader->readSubNode("absorbinglayer");
+  AbsorbingLayerParameters layers{.general = readAbsorbingLayer(*reader, defaults.general),
+                                  .ofTags = {},
+                                  .cells = reader->readWithDefault("cells", defaults.cells),
+                                  .growth = reader->readWithDefault("growth", defaults.growth)};
+  if (faceMap.has_value()) {
+    layers.ofTags = parseAbsorbingLayers(faceMap.value(), layers.general);
+  }
+  if (!layers.enabled() && !reader->hasField("thickness") && !reader->fieldNames().empty()) {
+    logWarning() << "The absorbing layer has parameters, but no thickness: there is none.";
+  }
+  if (!(layers.growth >= 1) || !std::isfinite(layers.growth)) {
+    logError() << "The cells of the absorbing layer cannot get smaller towards its outside: its"
+               << "growth has to be at least one, but is" << layers.growth << ".";
+  }
+  return layers;
+}
+
+} // namespace
 
 MeshParameters readMeshParameters(ParameterReader* baseReader) {
   const MeshParameters defaults{};
@@ -68,7 +101,9 @@ MeshParameters readMeshParameters(ParameterReader* baseReader) {
       reader->readWithDefault("showedgecutstatistics", defaults.showEdgeCutStatistics);
 
   const auto faceMapPre = reader->readPath("facemapfile");
-  const auto faceMap = faceMapPre == "" ? std::optional<std::string>{} : faceMapPre;
+  const auto faceMapFile = faceMapPre == "" ? std::optional<std::string>{} : faceMapPre;
+  const auto faceMap =
+      faceMapFile.has_value() ? std::optional(loadFaceMap(faceMapFile.value())) : std::nullopt;
 
   reader->warnDeprecated({"periodic", "periodic_direction"});
 
@@ -78,7 +113,10 @@ MeshParameters readMeshParameters(ParameterReader* baseReader) {
                         .meshFormat = meshFormat,
                         .meshFileName = meshFileName,
                         .partitioningLib = partitioningLib,
-                        .faceMapFile = faceMap,
-                        .transform = {.displacement = displacement, .scaling = scaling}};
+                        .faceMapFile = faceMapFile,
+                        .faceMap =
+                            faceMap.has_value() ? parseFaceMap(faceMap.value()) : defaults.faceMap,
+                        .transform = {.displacement = displacement, .scaling = scaling},
+                        .absorbingLayers = readAbsorbingLayers(baseReader, faceMap)};
 }
 } // namespace seissol::initializer::parameters

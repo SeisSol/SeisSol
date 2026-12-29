@@ -19,9 +19,12 @@
 #include "Features/Plasticity/Setup/ReadParameters.h"
 #include "Features/SourceTerm/Setup/ReadParameters.h"
 #include "Features/SourceTerm/SourceParameters.h"
+#include "Features/Sponge/Setup/ReadParameters.h"
+#include "Features/Sponge/SpongeParameters.h"
 #include "Features/TimeMirror/ITMParameters.h"
 #include "Features/TimeMirror/Setup/ReadParameters.h"
 #include "Simulation/Parameters/CubeGeneratorParameters.h"
+#include "Simulation/Parameters/FluxParameters.h"
 #include "Simulation/Parameters/LtsParameters.h"
 #include "Simulation/Parameters/MeshParameters.h"
 #include "Simulation/Parameters/ModelParameters.h"
@@ -49,13 +52,17 @@ SeisSolParameters readSeisSolParameters(ParameterReader* parameterReader) {
       readInitializationParameters(parameterReader, runConfigs);
   const MeshParameters meshParameters = readMeshParameters(parameterReader);
   const ModelParameters modelParameters = readModelParameters(parameterReader, runConfigs);
-  const WavePropagationParameters wavePropagationParameters =
+  WavePropagationParameters wavePropagationParameters =
       readWavePropagationParameters(parameterReader, runConfigs);
+  // the face map may give the flux of regular faces by their tags and mesh groups
+  wavePropagationParameters.fluxRules = readFaceFluxRules(meshParameters.faceMapFile);
   const PlasticityParameters plasticityParameters = readPlasticityParameters(parameterReader);
   const ITMParameters timeMirrorParameters = readITMParameters(parameterReader);
   const OutputParameters outputParameters = readOutputParameters(
       parameterReader, runConfigs.configs(), drParameters.isDynamicRuptureEnabled);
   const SourceParameters sourceParameters = readSourceParameters(parameterReader);
+  const SpongeParameters spongeParameters =
+      readSpongeParameters(parameterReader, meshParameters.absorbingLayers);
   const TimeSteppingParameters timeSteppingParameters =
       readTimeSteppingParameters(parameterReader, runConfigs.configs());
 
@@ -101,6 +108,7 @@ SeisSolParameters readSeisSolParameters(ParameterReader* parameterReader) {
                            .plasticity = plasticityParameters,
                            .runConfigs = runConfigs,
                            .source = sourceParameters,
+                           .sponge = spongeParameters,
                            .timeMirror = timeMirrorParameters,
                            .timeStepping = timeSteppingParameters,
                            .wavePropagation = wavePropagationParameters};

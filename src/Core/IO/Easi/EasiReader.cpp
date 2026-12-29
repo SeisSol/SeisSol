@@ -37,8 +37,8 @@
 #include <easi/util/AsagiReader.h> // IWYU pragma: keep
 #else
 // Without ASAGI, the reader of ASAGI files the parser takes is never made; the empty class
-// completes its type, as the destructor of the pointer that holds it needs (see
-// InitialFieldProjection.cpp).
+// completes its type, as the destructor of the pointer that holds it needs (as in
+// Features/InitialConditions/EasiFields.cpp).
 namespace easi {
 class AsagiReader {};
 } // namespace easi

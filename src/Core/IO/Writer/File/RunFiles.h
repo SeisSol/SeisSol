@@ -11,7 +11,6 @@
 #include "Core/Common/Filesystem.h"
 
 #include <ctime>
-#include <filesystem>
 #include <optional>
 #include <string>
 #include <unordered_set>
@@ -52,17 +51,11 @@ struct RunFiles {
 /**
  * @brief Moves an existing file @p name out of the way, to a name carrying the time @p stamp .
  *
- * Meant to be called on one rank only, before the file is created anew.
+ * Meant to be called on one rank only, before the file is created anew. An Xdmf file refers to its
+ * data by their names. So once it is moved, it refers to the backups of those data files that have
+ * been moved with the same stamp; the output that replaces it writes them first.
  */
-inline void backUpFile(const std::string& name, const std::string& stamp) {
-  const auto path = std::filesystem::path(name);
-  if (!seissol::directoryExists(std::filesystem::directory_entry(path))) {
-    return;
-  }
-  auto backup = path;
-  backup.replace_filename(path.stem().string() + ".bak_" + stamp + path.extension().string());
-  std::filesystem::rename(path, backup);
-}
+void backUpFile(const std::string& name, const std::string& stamp);
 
 } // namespace seissol::io::writer::file
 

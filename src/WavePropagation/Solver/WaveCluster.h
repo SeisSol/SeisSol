@@ -124,9 +124,9 @@ class WaveCluster : public CellCluster {
   void computeLocalIntegrationDevice(const StepParams& params);
 
   /**
-   * The contributions of the neighboring cells to the boundary integrals, after which the DOFs are
-   * at the next time step (without those of dynamic rupture faces); the cell stages run on each
-   * cell right after its contributions.
+   * The contributions of the neighboring cells and of the dynamic rupture to the boundary
+   * integrals, after which the DOFs are at the next time step; the cell stages run on each cell
+   * right after its contributions.
    **/
   void computeNeighboringIntegration(const StepParams& params);
   void computeNeighboringIntegrationDevice(const StepParams& params);
@@ -153,6 +153,9 @@ class WaveCluster : public CellCluster {
   void computeNeighborIntegrationFlops();
   void computeFlops();
 
+  /// The parts of the work of the cluster that the FLOP counter counts apart: the local
+  /// integration, the neighbor integration at the regular faces, and that at the faces of dynamic
+  /// rupture.
   enum class ComputePart : std::size_t { Local = 0, Neighbor, DRNeighbor, NumComputeParts };
   void incrementPerformanceMetrics(ComputePart part);
 

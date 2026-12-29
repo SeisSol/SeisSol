@@ -35,9 +35,9 @@ struct NoSolverBatches {
  * (setTo()).
  *
  * A solver whose batches take more specializes it in its Recording.h (in its folder,
- * WavePropagation/Solver/<kind of solver>/), which the build gathers (src/configprint.cmake), and
- * the batch recorders of the wave propagation take it from there; those of the other solvers take
- * nothing more.
+ * `WavePropagation/Solver/<kind of solver>/`), which the build gathers (src/configprint.cmake),
+ * and the batch recorders of the wave propagation take it from there; those of the other solvers
+ * take nothing more.
  */
 template <SolverType Solver, typename Cfg>
 struct SolverBatches {

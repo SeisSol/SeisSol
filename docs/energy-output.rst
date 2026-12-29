@@ -553,6 +553,10 @@ one line per group -- ``Acoustic mechanical energy`` for
 the share each contribution has in that sum. So a name that stands for a sum never
 also stands for one of its parts.
 
+If the run has a :doc:`sponge`, the energies, the dissipation rates and the momentum of its
+cells are columns of their own, with ``sponge_`` in front of the names above, and those
+without it hold the cells outside of the sponge only.
+
 
 Summary of energy balances
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -649,6 +653,9 @@ Output interval
 
 The output interval is controlled by ``EnergyOutputInterval``.
 If the output interval is not specified, the energy will be computed at the start of the simulation and at the end of the simulation.
+
+With ``ComputeVolumeEnergiesEveryOutput``, only every so many outputs compute the energies of the volume, which takes longer than those of the fault.
+The outputs in between have rows for the energies of the fault only: ``seismic_moment``, ``potency``, ``total_frictional_work`` and ``static_frictional_work``.
 
 Postprocessing and plotting
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~

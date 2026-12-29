@@ -14,7 +14,9 @@
 #include "Core/Common/Constants.h"
 #include "Core/Common/Instrumentation.h"
 #include "Core/Common/Iterator.h"
+#include "Core/Geometry/AbsorbingLayer.h"
 #include "Core/Geometry/CellTransform.h"
+#include "Core/Geometry/Extrusion.h"
 #include "Core/Geometry/FaceMap.h"
 #include "Core/Geometry/GmshNodes.h"
 #include "Core/Geometry/IsoparametricTransform.h"
@@ -119,7 +121,7 @@ template <PUML::TopoType Topo>
 inline bool checkMeshCorrectnessLocally(
     const typename PUML::PUML<Topo>::face_t& face,
     const std::array<PUML::LocalId, seissol::Cell::NumFaces>& cellNeighbors,
-    uint8_t side,
+    std::size_t side,
     uint32_t sideBC,
     uint64_t cellIdAsInFile,
     const FaceMap& faceMap) {
@@ -134,7 +136,7 @@ inline bool checkMeshCorrectnessLocally(
     // else:
     if (getBCType(faceType.value()) == BCType::Internal) {
       if (cellNeighbors[side] == PUML::InvalidLocalId && !face.isShared()) {
-        logWarning(true) << "Element" << cellIdAsInFile << ", side" << side << " has a"
+        logWarning(true) << "Element" << cellIdAsInFile << ", side" << side << "has a"
                          << bcToString(sideBC, faceMap)
                          << "boundary condition, but the neighboring element doesn't exist";
         return false;
@@ -143,7 +145,7 @@ inline bool checkMeshCorrectnessLocally(
     // external boundaries must not have neighboring elements:
     else {
       if (cellNeighbors[side] != PUML::InvalidLocalId || face.isShared()) {
-        logWarning(true) << "Element" << cellIdAsInFile << ", side" << side << " has a"
+        logWarning(true) << "Element" << cellIdAsInFile << ", side" << side << "has a"
                          << bcToString(sideBC, faceMap)
                          << "boundary condition, but a neighboring element exists";
         return false;
@@ -152,11 +154,49 @@ inline bool checkMeshCorrectnessLocally(
   } else {
     // ignore unknown boundary conditions and warn
     logWarning(true) << "Element" << cellIdAsInFile << ", side" << side
-                     << " has a boundary condition (" << sideBC
+                     << "has a boundary condition (" << sideBC
                      << ") which is not understood by this version of SeisSol";
     return false;
   }
   return true;
+}
+
+/**
+ * Stops at a mesh with a face that its boundary condition does not fit (see
+ * checkMeshCorrectnessLocally), once all ranks have listed theirs. Collective, and the mesh has to
+ * be generated.
+ */
+void checkMeshCorrectness(const PumlMesh& mesh,
+                          const PumlCellArrays& arrays,
+                          const FaceMap& faceMap) {
+  const auto& cells = mesh.cells();
+  const auto& faces = mesh.faces();
+  const auto boundaryTags = boundaryTagsOf(mesh, arrays);
+  const auto cellIdsAsInFile = mesh.data(arrays.cellIdsAsInFile);
+
+  std::uint64_t brokenFaces = 0;
+#pragma omp parallel for schedule(static) reduction(+ : brokenFaces)
+  for (std::size_t cell = 0; cell < cells.size(); ++cell) {
+    std::array<PUML::LocalId, Cell::NumFaces> faceids{};
+    PUML::Downward::faces(mesh, cells[cell], faceids.data());
+    std::array<PUML::LocalId, Cell::NumFaces> neighbors{};
+    PUML::Neighbor::face(mesh, cell, neighbors.data());
+    for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
+      if (!checkMeshCorrectnessLocally<PumlTopology>(faces[faceids[side]],
+                                                     neighbors,
+                                                     side,
+                                                     boundaryTags.tag(cell, side),
+                                                     cellIdsAsInFile[cell],
+                                                     faceMap)) {
+        ++brokenFaces;
+      }
+    }
+  }
+  brokenFaces = Mpi::mpi.allreduce(brokenFaces, MPI_SUM);
+  if (brokenFaces > 0) {
+    logError() << "Found" << brokenFaces
+               << "broken faces in the mesh, see the warnings above for a more detailed analysis.";
+  }
 }
 
 // helper arrays
@@ -172,10 +212,6 @@ const std::array<std::array<std::int32_t, 4>, 4> FaceVertexToOrientation = {
 // the first vertex on the face (i.e. FirstFaceVertex[i] == j, where j is the lowest index in
 // FaceVertexToOrientation[i] to not be -1)
 const std::array<std::int32_t, 4> FirstFaceVertex = {0, 0, 0, 1};
-
-// PUML face p is opposite the local vertex PumlFaceMissingVertex[p]; SeisSol face s is opposite
-// the local vertex Cell::NumVertices - 1 - s
-const std::array<std::size_t, 4> PumlFaceMissingVertex = {3, 2, 0, 1};
 
 /**
  * Signed volume measure of a tetrahedron, with the same convention as
@@ -224,7 +260,8 @@ VertexOrder canonicalVertexOrder(const std::array<PUML::GlobalId, Cell::NumVerti
 
 /**
  * PUML face index -> SeisSol face index for a given canonical vertex order. Both index schemes
- * cover the same four faces; only the ordering within a cell differs.
+ * cover the same four faces; only the ordering within a cell differs: PUML face p is opposite the
+ * local vertex PumlFaceMissingVertex[p], SeisSol face s the local vertex Cell::NumVertices - 1 - s.
  */
 std::array<std::uint8_t, Cell::NumFaces> canonicalFaceMap(const VertexOrder& order) {
   std::array<std::size_t, Cell::NumVertices> inverse{};
@@ -236,6 +273,17 @@ std::array<std::uint8_t, Cell::NumFaces> canonicalFaceMap(const VertexOrder& ord
     map[f] = static_cast<std::uint8_t>(Cell::NumVertices - 1 - inverse[PumlFaceMissingVertex[f]]);
   }
   return map;
+}
+
+ExtrudedCell extrudedCellOf(const double* values, const VertexOrder& order) {
+  ExtrudedCell cell;
+  for (std::size_t k = 0; k < Cell::NumVertices; ++k) {
+    const auto* vertex = values + order[k] * (Cell::Dim + 1);
+    std::copy_n(vertex, Cell::Dim, cell.origins[k].begin());
+    cell.depths[k] = vertex[Cell::Dim];
+  }
+  cell.tag = static_cast<std::uint32_t>(values[ExtrudedCellValues - 1]);
+  return cell;
 }
 
 namespace {
@@ -527,10 +575,11 @@ auto topologyFormatOf(hid_t file) -> seissol::initializer::parameters::TopologyF
   }
 
   logInfo() << "Topology format not given in PUML file; inferring from data present.";
-  if (H5Aexists(file, "identify") > 0) {
+  // both are datasets, unlike the format
+  if (H5Lexists(file, "identify", H5P_DEFAULT) > 0) {
     return TopologyFormat::IdentifyVertex;
   }
-  if (H5Aexists(file, "topology") > 0) {
+  if (H5Lexists(file, "topology", H5P_DEFAULT) > 0) {
     return TopologyFormat::IdentifyFace;
   }
   return TopologyFormat::Geometric;
@@ -541,7 +590,9 @@ auto PumlCellArrays::rebasedTo(const PumlMesh& clone) const -> PumlCellArrays {
   rebased.group = clone.rebase(group);
   rebased.boundary = clone.rebase(boundary);
   rebased.cellIdsAsInFile = clone.rebase(cellIdsAsInFile);
+  // a clone does not have the arrays with a number of values of their own per cell
   rebased.highOrder = {};
+  rebased.extruded = {};
   return rebased;
 }
 
@@ -625,7 +676,8 @@ PUMLReader::PUMLReader(const std::string& meshFile,
                        const seissol::FaceMap& faceMap,
                        seissol::initializer::parameters::BoundaryFormat boundaryFormat,
                        seissol::initializer::parameters::TopologyFormat topologyFormat,
-                       const seissol::initializer::parameters::MeshTransform& transform)
+                       const seissol::initializer::parameters::MeshTransform& transform,
+                       const seissol::initializer::parameters::AbsorbingLayerParameters& layers)
     : faceMap_(&faceMap),
       separateTopology_(topologyFormat != initializer::parameters::TopologyFormat::Geometric) {
   // we need up to two meshes, potentially:
@@ -688,22 +740,25 @@ PUMLReader::PUMLReader(const std::string& meshFile,
     }
   }
 
-  // Everything that looks at the vertices of a cell from here on -- the clustering first, getMesh
-  // later -- has to see them in the canonical order. It is decided once, here, and carried through
-  // the partitioning with the cell.
-  vertexOrders_ = canonicalVertexOrders(topologyMesh(), meshGeometry_);
+  finishReading(layers);
 }
 
 PUMLReader::PUMLReader(PumlMesh meshGeometry,
                        const PumlCellArrays& cellArrays,
                        const seissol::FaceMap& faceMap,
-                       std::optional<PUML::DataHandle<PUML::GlobalId>> topology,
-                       const seissol::initializer::parameters::MeshTransform& transform)
+                       const std::optional<PUML::DataHandle<PUML::GlobalId>>& topology,
+                       const seissol::initializer::parameters::MeshTransform& transform,
+                       const seissol::initializer::parameters::AbsorbingLayerParameters& layers)
     : meshGeometry_(std::move(meshGeometry)), cellArrays_(cellArrays), faceMap_(&faceMap),
       separateTopology_(topology.has_value()) {
   meshTopologyExtra_.setComm(seissol::Mpi::mpi.comm());
-  transformPositions(meshGeometry_, {}, transform);
+  transformPositions(meshGeometry_, cellArrays_.highOrder, transform);
+  generateFromCells(topology);
+  finishReading(layers);
+}
 
+void PUMLReader::generateFromCells(
+    const std::optional<PUML::DataHandle<PUML::GlobalId>>& topology) {
   logInfo() << "Generate (geometric) mesh.";
   meshGeometry_.generateMesh();
 
@@ -717,7 +772,25 @@ PUMLReader::PUMLReader(PumlMesh meshGeometry,
     logInfo() << "Generate (topologic) mesh.";
     meshTopologyExtra_.generateMesh();
   }
+}
 
+void PUMLReader::finishReading(
+    const seissol::initializer::parameters::AbsorbingLayerParameters& layers) {
+  // The layer of cells before the boundary, the clustering, and everything after it look across the
+  // faces that their boundary condition makes inner ones, and take them to have a neighbor.
+  checkMeshCorrectness(topologyMesh(), topologyArrays(), *faceMap_);
+
+  if (layers.enabled()) {
+    if (auto extruded = extrude(meshGeometry_, topologyMesh(), cellArrays_, *faceMap_, layers)) {
+      meshGeometry_ = std::move(extruded->mesh);
+      cellArrays_ = extruded->arrays;
+      generateFromCells(extruded->topology);
+    }
+  }
+
+  // Everything that looks at the vertices of a cell from here on -- the clustering first, getMesh
+  // later -- has to see them in the canonical order. It is decided once, here, and carried through
+  // the partitioning with the cell.
   vertexOrders_ = canonicalVertexOrders(topologyMesh(), meshGeometry_);
 }
 
@@ -985,7 +1058,10 @@ void PUMLReader::getMesh(const PumlMesh& meshTopology,
   const auto variants = meshGeometry.data(partitionArrays.variants);
   const auto vertexOrders = meshGeometry.data(partitionArrays.vertexOrders);
 
-  bool isMeshCorrect = true;
+  // where the cells in front of the absorbing boundary come from, if SeisSol has put some there
+  const auto extruded = cellArrays.extruded.valid()
+                            ? std::optional(meshGeometry.raggedData(cellArrays.extruded))
+                            : std::nullopt;
 
   // Canonical local vertex numbering, as decided before the partitioning. Mapped for every cell
   // up front, because the neighbor lookup below needs the numbering of cells that come later in
@@ -1005,7 +1081,7 @@ void PUMLReader::getMesh(const PumlMesh& meshTopology,
   // Compute everything local
   elements_.resize(cells.size());
   // (an exception in this loop ends the program, with or without threads)
-#pragma omp parallel for schedule(static) reduction(&& : isMeshCorrect)
+#pragma omp parallel for schedule(static)
   // NOLINTNEXTLINE(openmp-exception-escape)
   for (std::size_t i = 0; i < cells.size(); i++) {
     elements_[i].globalId = cellIdsAsInFile[i];
@@ -1040,9 +1116,6 @@ void PUMLReader::getMesh(const PumlMesh& meshTopology,
 
     for (std::size_t j = 0; j < Cell::NumFaces; j++) {
       const auto faceTag = boundaryTags.tag(i, j);
-      const bool isLocallyCorrect = checkMeshCorrectnessLocally<PumlTopology>(
-          faces[faceids[j]], neighbors, j, faceTag, cellIdsAsInFile[i], faceMap);
-      isMeshCorrect = isMeshCorrect && isLocallyCorrect;
       const auto side = pumlToSeisSol[j];
 
       if (neighbors[j] == PUML::InvalidLocalId) {
@@ -1093,9 +1166,16 @@ void PUMLReader::getMesh(const PumlMesh& meshTopology,
 
     elements_[i].group = group[i];
   }
-  if (!isMeshCorrect) {
-    logError() << "Found at least one broken face in the mesh, see errors above for a more "
-                  "detailled analysis.";
+
+  // the cells put in front of the absorbing boundary, in the order of the cells
+  if (extruded.has_value()) {
+    for (std::size_t i = 0; i < cells.size(); i++) {
+      if (extruded->count(i) > 0) {
+        elements_[i].extruded = extrudedCells_.size();
+        extrudedCells_.emplace_back(
+            extrudedCellOf(extruded->begin(i), vertexOrderFromFaceMap(pumlFaceMaps[i])));
+      }
+    }
   }
 
   // List of shared local face ids

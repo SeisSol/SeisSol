@@ -11,6 +11,7 @@
 
 #include "Config.h"
 #include "Core/Common/Constants.h"
+#include "Core/Common/Real.h"
 #include "Core/Data/DataReader.h"
 #include "Core/Data/DataTable.h"
 #include "Core/Geometry/CellGeometry.h"
@@ -31,9 +32,12 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace seissol::initializer {
@@ -45,8 +49,8 @@ data::DataTable FaultGPGenerator<Cfg>::generate() const {
   // parameters at a point do not depend on the precision then
   static_assert(tensor::quadpointsF64<Cfg>::Shape[0] == dr::misc::NumBoundaryGaussPoints<Cfg>);
 
-  // element, side and the face transform of each fault face managed by this generator (we have
-  // one generator per LTS layer), set up once rather than per point and column
+  // element, side and the face transform of each fault face managed by this generator, set up once
+  // rather than per point and column
   struct FaultFace {
     std::size_t element{0};
     std::int8_t side{0};
@@ -198,43 +202,85 @@ data::DataTable FaultSidesGenerator::generate() const {
   return table;
 }
 
-#define SEISSOL_INSTANTIATE(Cfg) template class FaultGPGenerator<Cfg>;
-SEISSOL_FOR_EACH_CONFIG(SEISSOL_INSTANTIATE)
-#undef SEISSOL_INSTANTIATE
-
-template <typename T>
-void FaultParameterDB<T>::evaluate(data::DataReader& model, const QueryGenerator& queryGen) {
-  auto table = queryGen.generate();
-
-  // the point q of the query lies on the face faces[q / pointsPerFace] of the arrays, if the faces
-  // are given; i.e. the arrays may hold the points of faces which the query does not contain, in
-  // between the ones it does
-  std::vector<std::uint32_t> faceIndex;
-  if (faces_.has_value()) {
-    faceIndex.assign(faces_->begin(), faces_->end());
+template <typename Cfg>
+void FaultParameterDB::request(const std::string& fileName,
+                               const std::vector<FaultFacePosition>& faces,
+                               const std::vector<std::size_t>& simulations,
+                               const std::unordered_map<std::string, void*>& parameters) {
+  std::vector<std::size_t> meshFaces;
+  std::vector<std::size_t> positions;
+  meshFaces.reserve(faces.size());
+  positions.reserve(faces.size());
+  for (const auto& face : faces) {
+    meshFaces.push_back(face.meshFace);
+    positions.push_back(face.position);
   }
-  for (const auto& [name, binding] : parameters_) {
-    const auto [memory, stride] = binding;
-    const auto pointStride = static_cast<std::size_t>(stride) * numSimulations_;
-    if (faces_.has_value()) {
-      table.bindCellPointView(name,
-                              data::Direction::Out,
-                              memory,
-                              pointsPerFace_,
-                              pointsPerFace_ * pointStride,
-                              pointStride,
-                              simid_,
-                              faceIndex.data());
-    } else {
-      table.bindView(name, data::Direction::Out, memory, pointStride, simid_);
+  std::set<std::string> names;
+  for (const auto& [name, memory] : parameters) {
+    names.insert(name);
+  }
+
+  const auto store = [positions, simulations, parameters](const std::string& parameter,
+                                                          const double* values) {
+    constexpr auto NumPoints = dr::misc::NumPaddedPointsSingleSim<Cfg>;
+    auto* memory = static_cast<Real<Cfg>*>(parameters.at(parameter));
+    for (std::size_t i = 0; i < positions.size(); ++i) {
+      for (std::size_t point = 0; point < NumPoints; ++point) {
+        const auto first = (positions[i] * NumPoints + point) * Cfg::NumSimulations;
+        for (const auto simulation : simulations) {
+          memory[first + simulation] = static_cast<Real<Cfg>>(values[i * NumPoints + point]);
+        }
+      }
     }
-  }
+  };
 
-  data::evaluate(model, table, "fault material");
+  requests_[fileName][names].push_back(
+      Request{.points = FaultGPGenerator<Cfg>(meshReader_, meshFaces).generate(), .store = store});
 }
 
-template class FaultParameterDB<float>;
-template class FaultParameterDB<double>;
+void FaultParameterDB::evaluate() {
+  for (const auto& [fileName, byParameters] : requests_) {
+    const auto model = models_(fileName, {"x", "y", "z"});
+    for (const auto& [parameters, requests] : byParameters) {
+      std::vector<data::DataTable> pointSets;
+      pointSets.reserve(requests.size());
+      for (const auto& request : requests) {
+        pointSets.push_back(request.points);
+      }
+      auto table = joinPointSets(std::move(pointSets));
+
+      std::map<std::string, std::vector<double>> values;
+      for (const auto& parameter : parameters) {
+        auto& ofParameter = values[parameter];
+        ofParameter.resize(table.numPoints());
+        table.bindView(parameter, data::Direction::Out, ofParameter.data());
+      }
+      data::evaluate(*model, table, "fault material");
+
+      for (const auto& [parameter, ofParameter] : values) {
+        std::size_t first = 0;
+        for (const auto& request : requests) {
+          request.store(parameter, ofParameter.data() + first);
+          first += request.points.numPoints();
+        }
+      }
+    }
+  }
+  requests_.clear();
+}
+
+// the argument is a type, which the check takes for an expression in template arguments
+// NOLINTBEGIN(bugprone-macro-parentheses)
+#define SEISSOL_INSTANTIATE(Cfg)                                                                   \
+  template class FaultGPGenerator<Cfg>;                                                            \
+  template void FaultParameterDB::request<Cfg>(                                                    \
+      const std::string& fileName,                                                                 \
+      const std::vector<FaultFacePosition>& faces,                                                 \
+      const std::vector<std::size_t>& simulations,                                                 \
+      const std::unordered_map<std::string, void*>& parameters);
+// NOLINTEND(bugprone-macro-parentheses)
+SEISSOL_FOR_EACH_CONFIG(SEISSOL_INSTANTIATE)
+#undef SEISSOL_INSTANTIATE
 
 std::set<std::string> faultProvides(const data::ModelLoader& models, const std::string& fileName) {
   if (fileName.empty()) {

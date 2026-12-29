@@ -27,6 +27,8 @@
 
 namespace seissol::model {
 
+/// An ideal fluid, given by its density and its bulk modulus `lambda` [Pa]. Its quantities are the
+/// velocity and a pressure with the sign of a normal stress, i.e. the negative of the usual one.
 struct AcousticMaterial : public Material {
   static constexpr std::size_t NumQuantities = 4;
   static constexpr std::size_t NumElasticQuantities = 4;

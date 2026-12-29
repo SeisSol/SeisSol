@@ -9,6 +9,7 @@
 #define SEISSOL_SRC_CORE_IO_OUTPUTCONTEXT_H_
 
 #include "Core/IO/AsyncIO.h"
+#include "Core/IO/WrittenFiles.h"
 #include "Core/Modules/Modules.h"
 #include "Core/Parallel/Pin.h"
 
@@ -24,6 +25,7 @@ struct OutputContext {
   const parallel::Pinning& pinning;
   Modules& modules;
   AsyncIO& asyncIO;
+  WrittenFiles& writtenFiles;
   utils::Env& env;
   const std::string& runId;
   const std::string& outputPrefix;

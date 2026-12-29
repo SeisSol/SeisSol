@@ -15,7 +15,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <functional>
 #include <memory>
 #include <mpi.h>
@@ -86,8 +85,9 @@ class Hdf5Table {
     entry.name = name;
     entry.shape = shape;
     entry.datatype = datatype::inferDatatype<T>();
-    entry.bytes.resize(values.size() * sizeof(T));
-    std::memcpy(entry.bytes.data(), values.data(), entry.bytes.size());
+    // (a rank without points has none, which memcpy does not take)
+    const auto* bytes = reinterpret_cast<const char*>(values.data());
+    entry.bytes.assign(bytes, bytes + values.size() * sizeof(T));
     pointData_.emplace_back(std::move(entry));
   }
 
@@ -104,9 +104,11 @@ class Hdf5Table {
    */
   [[nodiscard]] char* prepare(std::size_t group, std::size_t samples);
 
-  //! @brief Drops the samples of every group, after a write has been planned.
+  //! @brief Drops the samples of every group, once the write that carries them is done.
   void clear();
 
+  /// The function that makes the write plans (see writer::ScheduledWriter). It uses this table,
+  /// which has to outlive the output, and writes the samples that prepare() made room for last.
   std::function<writer::Writer(const std::string&, std::size_t, double)> makeWriter();
 
   private:

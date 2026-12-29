@@ -24,6 +24,7 @@
 #include "WavePropagation/WavePropagationParameters.h"
 
 #include <cstddef>
+#include <utility>
 #include <utils/logger.h>
 #include <vector>
 
@@ -69,7 +70,7 @@ InstantaneousTimeMirrorManager::InstantaneousTimeMirrorManager(
     RunContext& run,
     initializer::parameters::ITMParameters itm,
     initializer::parameters::WavePropagationParameters wavePropagation)
-    : run_(run), itm_(itm), wavePropagation_(wavePropagation) {}
+    : run_(run), itm_(itm), wavePropagation_(std::move(wavePropagation)) {}
 
 InstantaneousTimeMirrorManager::~InstantaneousTimeMirrorManager() = default;
 
@@ -188,7 +189,8 @@ void InstantaneousTimeMirrorManager::updateVelocities() {
     }
   };
 
-  for (auto& layer : ltsStorage_->leaves(Ghost)) {
+  // also those of the ghost cells: the flux at a face takes the materials on both of its sides
+  for (auto& layer : ltsStorage_->leaves()) {
     dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
       auto* materials = layer.var<LTS::MaterialData>(cfg);
 

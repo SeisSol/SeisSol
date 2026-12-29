@@ -354,7 +354,9 @@ GlobalTimestep computeTimesteps(const CellToVertexArray& cellToVertex,
   std::ranges::fill(timestep.cellTimeStepWidths, std::numeric_limits<double>::infinity());
   for (const auto config : configs) {
     const auto& cells = configCells[config];
-    if (cells.empty()) {
+    // a rank without such cells asks for no point, but it opens the models as the others do: ASAGI
+    // opens a file on all ranks together where it shares the data among them
+    if (!Mpi::mpi.allreduce(!cells.empty(), MPI_LOR)) {
       continue;
     }
     const auto cellsOfConfig =

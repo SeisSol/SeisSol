@@ -74,7 +74,7 @@ struct EnergyCompute<AnisotropicMaterial> {
   static AnisotropicMaterial::EnergyData<Cfg> initEnergyData(const AnisotropicMaterial& material) {
     // The c_IJ follow *standard* Voigt numbering (1=xx, 2=yy, 3=zz, 4=yz, 5=xz,
     // 6=xy), as can be read off getTransposedCoefficientMatrix in
-    // AnisotropicSetup.h. The quantity vector Q, and hence quadSub, uses
+    // anisotropic/Setup.h. The quantity vector Q, and hence quadSub, uses
     // SeisSol's order (0=xx, 1=yy, 2=zz, 3=xy, 4=yz, 5=xz). The shear block is
     // therefore permuted, and the compliance has to be assembled in the *quantity*
     // order so that it can be contracted with the stress moments directly.

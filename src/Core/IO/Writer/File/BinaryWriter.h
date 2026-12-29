@@ -25,6 +25,8 @@
 
 namespace seissol::io::writer::file {
 
+/// A file that the ranks of a communicator, or rank 0 alone, write bytes to with MPI-IO. Only
+/// closeFile() closes it.
 class BinaryFile {
   public:
   /**
@@ -72,7 +74,11 @@ class BinaryFile {
   void openFile(const std::string& name,
                 bool append,
                 const std::optional<std::string>& backupStamp = std::nullopt);
+  /// Writes data that every rank holds alike, by rank 0, behind the last write without an offset.
+  /// Collective, unless rank 0 has the file alone.
   void writeGlobal(const void* data, std::size_t size);
+  /// As writeGlobal(), but at `offset` bytes from the start of the file; the next write without an
+  /// offset goes where it would have gone before.
   void writeGlobalAt(const void* data, std::size_t size, std::size_t offset);
   //! Adds the @p size bytes of every rank behind what the file holds, in rank order.
   void writeDistributed(const void* data, std::size_t size);
@@ -100,6 +106,8 @@ class BinaryFile {
    * rank 0 asks the file, once all ranks are through with what they wrote before, for all of them.
    */
   [[nodiscard]] std::size_t sharedSize() const;
+  /// Moves to the next multiple of `alignment` bytes, for writeGlobal(); distributed data goes
+  /// behind the end of the file all the same.
   void align(std::size_t alignment);
   void closeFile();
   [[nodiscard]] bool rootOnly() const;
@@ -115,6 +123,8 @@ class BinaryFile {
   bool collective_{true};
 };
 
+/// Carries out the binary writes of the plans of one output, one plan after the other.
+/// WriteInstance holds it.
 class BinaryWriter {
   public:
   /**

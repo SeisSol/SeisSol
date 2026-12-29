@@ -41,7 +41,7 @@ Core/Parallel               MPI, threads and pinning, the host and device runtim
 Core/Run                    The context of a run: the services that all of its parts share.
 Core/TimeStepping           The clustering of the cells by their time steps, the layout of the cells in the layers, the clusters (actors), the halo exchange, and the time manager.
 WavePropagation             The discontinuous Galerkin scheme that propagates the waves: always part of a simulation, as one of its equations and schemes per configuration. ``Physics`` holds the equations (one folder each), ``Solver`` the schemes (LinearCK, LinearCKAnelastic, STP) and the clusters of the cells, ``Setup`` the setup of the cells (materials, matrices, boundary conditions, buckets), ``Output`` its outputs (receivers, free surface, checkpoints).
-Features                    What a simulation may have besides: ``DynamicRupture``, ``InitialConditions``, ``Plasticity``, ``SourceTerm`` (point and kinematic sources), ``TimeMirror``. Each splits into ``Physics``, ``Solver``, ``Setup`` and ``Output`` like the wave propagation.
+Features                    What a simulation may have besides: ``DynamicRupture``, ``InitialConditions``, ``Plasticity``, ``SourceTerm`` (point and kinematic sources), ``Sponge``, ``TimeMirror``. Each splits into ``Physics``, ``Solver``, ``Setup`` and ``Output`` like the wave propagation.
 Simulation                  The composition of a run: the parameter file (``Parameters``: the parameters of the run, which it reads there, and those of the features with their readers, ``Setup/ReadParameters``), the initialization (``InitProcedure``), the simulator, and the proxy and Mini SeisSol (``Bench``).
 =========================== =============
 
@@ -96,7 +96,7 @@ Contains the documentation. Keep all files in ``kebab-case``.
 ============= =============
 Folder        Description
 ============= =============
-doxygen       Doxygen configuration.
+doxygen       Settings, stylesheet and start page of the pages about the code (Doxygen).
 figures       Figures and graphics used in the documentation and the readme.
 ============= =============
 

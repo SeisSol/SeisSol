@@ -14,7 +14,9 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <memory>
 #include <string_view>
+#include <vector>
 
 namespace seissol::unit_test {
 
@@ -77,6 +79,46 @@ TEST_CASE("EnergiesStorage handles") {
   }
 }
 
+TEST_CASE("EnergiesStorage energies of a part of the domain") {
+  EnergiesStorage storage;
+  const EnergyDescriptor labelled{.name = "kinetic",
+                                  .unit = EnergyUnit::Power,
+                                  .group = "waves",
+                                  .groupLabel = "Energy of the waves:",
+                                  .shortLabel = "kinetic"};
+  const EnergyDescriptor bare{.name = "momentum",
+                              .unit = EnergyUnit::Momentum,
+                              .group = {},
+                              .groupLabel = {},
+                              .shortLabel = {}};
+  storage.addEnergy(labelled);
+  storage.addEnergyInPart("sponge", labelled);
+  storage.addEnergy(bare);
+  storage.addEnergyInPart("sponge", bare);
+
+  CHECK(EnergiesStorage::nameInPart("sponge", "kinetic") == "sponge_kinetic");
+
+  // the texts of the descriptors outlive the storage they were made in
+  const auto copy = std::make_unique<EnergiesStorage>(storage);
+  storage = EnergiesStorage();
+  const auto& descriptors = copy->descriptors();
+  REQUIRE(descriptors.size() == 4);
+  CHECK(descriptors[1].name == "sponge_kinetic");
+  CHECK(descriptors[1].unit == EnergyUnit::Power);
+  CHECK(descriptors[1].group == "sponge_waves");
+  CHECK(descriptors[1].groupLabel == "Energy of the waves in the sponge:");
+  CHECK(descriptors[1].shortLabel == "kinetic");
+  CHECK(descriptors[3].name == "sponge_momentum");
+  CHECK(descriptors[3].group.empty());
+  CHECK(descriptors[3].groupLabel.empty());
+
+  // each has a value of its own
+  copy->energy("kinetic", 0) = 1;
+  copy->energy("sponge_kinetic", 0) = 2;
+  CHECK(copy->energy("kinetic", 0) == 1);
+  CHECK(copy->energy("sponge_kinetic", 0) == 2);
+}
+
 TEST_CASE("EnergiesStorage multi-simulation indexing") {
   constexpr std::size_t Simcount = 4;
   EnergiesStorage storage;
@@ -113,6 +155,25 @@ TEST_CASE("EnergiesStorage multi-simulation indexing") {
       CHECK(storage.energy(beta, sim) == 0.0);
     }
   }
+}
+
+TEST_CASE("An energy output without the volume leaves out its energies") {
+  EnergiesStorage storage;
+  const auto add = [&](std::string_view name, bool everyOutput) {
+    return storage.addEnergy(EnergyDescriptor{.name = name,
+                                              .unit = EnergyUnit::Energy,
+                                              .group = {},
+                                              .groupLabel = {},
+                                              .shortLabel = {},
+                                              .everyOutput = everyOutput});
+  };
+  add("plastic_moment", false);
+  const auto moment = add("seismic_moment", true);
+  const auto work = add("total_frictional_work", true);
+  add("elastic_strain_energy", false);
+
+  CHECK(storage.computed(true) == std::vector<std::size_t>{0, 1, 2, 3});
+  CHECK(storage.computed(false) == std::vector<std::size_t>{moment, work});
 }
 
 TEST_CASE_TEMPLATE_DEFINE("Energy descriptors of the configured material are well formed",

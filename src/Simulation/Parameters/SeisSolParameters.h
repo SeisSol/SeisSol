@@ -17,6 +17,7 @@
 #include "Features/InitialConditions/InitializationParameters.h"
 #include "Features/Plasticity/PlasticityParameters.h"
 #include "Features/SourceTerm/SourceParameters.h"
+#include "Features/Sponge/SpongeParameters.h"
 #include "Features/TimeMirror/ITMParameters.h"
 #include "ModelParameters.h"
 #include "OutputParameters.h"
@@ -24,6 +25,8 @@
 
 namespace seissol::initializer::parameters {
 
+/// All parameters of a run, in the groups of the parts of SeisSol they belong to;
+/// readSeisSolParameters() reads them from the parameter file.
 struct SeisSolParameters {
   CubeGeneratorParameters cubeGenerator;
   DRParameters drParameters;
@@ -34,6 +37,7 @@ struct SeisSolParameters {
   PlasticityParameters plasticity;
   RunConfigs runConfigs;
   SourceParameters source;
+  SpongeParameters sponge;
   ITMParameters timeMirror;
   TimeSteppingParameters timeStepping;
   WavePropagationParameters wavePropagation;

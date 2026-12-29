@@ -1,0 +1,44 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+name: doxygen
+on:
+  - push
+
+jobs:
+  doxygen:
+    name: doxygen
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: install-packages
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -qq doxygen
+
+      # every type of a header has a description, and no comment contradicts the code
+      - name: check-comments
+        run: |
+          set -euo pipefail
+          doxygen --version
+          python3 scripts/ci/doxygen.py
+
+      - name: write-pages
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/doxygen.py --html doxygen-pages
+
+      - name: upload-pages
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: doxygen
+          path: doxygen-pages/html
+          retention-days: 14

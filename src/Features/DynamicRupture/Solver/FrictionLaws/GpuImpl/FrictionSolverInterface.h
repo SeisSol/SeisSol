@@ -15,9 +15,10 @@
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/tensor.h"
 
-// A sycl-independent interface is required for interacting with the wp solver
-// which, in its turn, is not supposed to know anything about SYCL
 namespace seissol::dr::friction_law::gpu {
+/// What a friction solver of the device does without the types of CUDA, HIP, or SYCL: it takes the
+/// data of the faces from the memory of the device, and the time at the start of a step from the
+/// clock there, if setClock() has given it one.
 template <typename Cfg>
 class FrictionSolverInterface : public FrictionSolverImpl<Cfg> {
   public:

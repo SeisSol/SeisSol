@@ -49,6 +49,11 @@ set(SEISSOL_MATERIALS_WITHOUT_DR acoustic viscoacoustic)
 # fused simulations fill in both precisions, e.g. hsw or neon. The two orders add about a tenth to
 # the time of a build of elastic in order 6 alone.
 #
+# ci-nvhpc: what the CPU CI builds with NVHPC: the configurations of ci-cpu without the orders 4 and
+# 5, each in one precision only, and elastic in order 6 in both. NVHPC takes two to three times the
+# memory of GCC: with ci-cpu, the two largest source files alone (the matrices of the cells and the
+# factory of the friction laws) take 11 GB of the 16 GB that a runner has for all of its processes.
+#
 # ci-gpu: what the GPU CI builds with TensorForge, in both precisions: the six materials in order 6,
 # viscoelastic and viscoacoustic with 3 mechanisms, and elastic with 32 fused simulations in order 3.
 #
@@ -76,12 +81,18 @@ set(SEISSOL_MATERIALS_WITHOUT_DR acoustic viscoacoustic)
 # the solids and the fluids, and the two with the fused simulations have it as well, as the exact
 # waves through the face between two media ask for (matched-* in tests/verification/Cases.cmake).
 #
+# ci-options: what the CPU CI builds with the options of a build that are seldom taken (the preset of
+# this name in scripts/compile/compile-variants.yaml): the six materials, each once, in the orders 3
+# and 4 and in both precisions, with their companions. The options change the kernels of every order
+# in the same way.
+#
 # o2 to o8: one set per order, the six materials in that order and both precisions, viscoelastic and
 # viscoacoustic with 3 mechanisms.
 #
 # all: the sets o2 to o8 together, o6 first: a run that names no configuration takes elastic-o6-f64,
 # the configuration of a build with the default parameters.
-set(SEISSOL_CONFIG_SETS ci-cpu ci-gpu ci-sanitize ci-interaction ci-companions)
+set(SEISSOL_CONFIG_SETS ci-cpu ci-nvhpc ci-gpu ci-sanitize ci-interaction ci-companions
+    ci-options)
 
 set(SEISSOL_CONFIG_SET_ci-cpu)
 foreach(_precision f64 f32)
@@ -96,6 +107,16 @@ foreach(_precision f64 f32)
     viscoacoustic-m3-o6-${_precision}
     elastic-o3-${_precision}-s8)
 endforeach()
+
+set(SEISSOL_CONFIG_SET_ci-nvhpc
+  elastic-o6-f64
+  elastic-o6-f32
+  acoustic-o6-f32
+  anisotropic-o6-f64
+  poroelastic-o6-f64
+  viscoelastic-m3-o6-f32
+  viscoacoustic-m3-o6-f64
+  elastic-o3-f32-s8)
 
 set(SEISSOL_CONFIG_SET_ci-gpu)
 foreach(_precision f64 f32)
@@ -134,6 +155,14 @@ set(SEISSOL_CONFIG_SET_ci-companions
   viscoacoustic-m3-o4-f32
   elastic-o4-f64-s4
   acoustic-o4-f64-s4)
+
+set(SEISSOL_CONFIG_SET_ci-options
+  elastic-o4-f64
+  acoustic-o4-f64
+  anisotropic-o3-f32
+  poroelastic-o3-f64
+  viscoelastic-m3-o3-f64
+  viscoacoustic-m3-o3-f32)
 
 foreach(_order 2 3 4 5 6 7 8)
   list(APPEND SEISSOL_CONFIG_SETS o${_order})

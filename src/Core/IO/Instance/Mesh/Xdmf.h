@@ -13,12 +13,24 @@
 #include "Core/IO/Writer/Instructions/Instruction.h"
 #include "Core/IO/Writer/Writer.h"
 
+#include <cstddef>
 #include <functional>
 #include <memory>
+#include <set>
+#include <string>
+#include <vector>
+
 namespace seissol::io::instance::mesh {
 
+/// A mesh output in the Xdmf format: one .xdmf file that lists all steps, and their data in one
+/// flat binary file per dataset (`binary`) or in one HDF5 file. A step is appended to them; the
+/// data that does not change is written once. Cells have degree one at most. Creating it and adding
+/// data are collective.
 class XdmfWriter {
   public:
+  /// A dataset of a step: the instruction that writes it, and what the .xdmf file says of it.
+  /// `type` is `Topology`, `Geometry`, `AttributeCell` or `AttributeNode`; `offset` is empty for
+  /// data that does not change; `location` is relative to the .xdmf file.
   struct WriteResult {
     std::string name;
     std::string type;
@@ -58,6 +70,14 @@ class XdmfWriter {
     return result;
   }
 
+  /**
+   * @brief Adds a dataset, with a name of its own.
+   *
+   * The dataset is a file (binary) or an HDF5 dataset that bears the name of the data, or "connect"
+   * and "geometry" for the mesh, as in a mesh file. All characters but letters, digits, "-" and "_"
+   * become "_" there. If two names of an output would be the same then, or differ in upper and
+   * lower case only, the later one gets a suffix; otherwise, both would write into the same file.
+   */
   void addData(const std::string& name,
                const std::string& type,
                bool isConst,
@@ -123,7 +143,9 @@ class XdmfWriter {
   //! How the point projector is called; see addPointProjector.
   std::size_t pointSourceCount_{0};
   std::size_t pointsPerSource_{0};
-  std::size_t datasetCount_{0};
+  //! The names of the attributes so far, and what tells the datasets so far from each other.
+  std::set<std::string> attributeNames_;
+  std::set<std::string> datasetKeys_;
   std::vector<std::function<void(std::size_t, double)>> hooks_;
   std::vector<std::function<WriteResult(const std::string&, std::size_t)>> instructionsConst_;
   std::vector<std::function<WriteResult(const std::string&, std::size_t)>> instructions_;

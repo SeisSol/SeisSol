@@ -51,10 +51,21 @@ class WriteInstance {
   file::BinaryWriter binary_;
 };
 
+//! @brief A file that a write plan writes to.
+struct PlannedFile {
+  std::string name;
+  //! What a raw binary file holds, which does not tell by itself (see BinaryWrite::dataset).
+  std::vector<std::string> datasets;
+};
+
+/// A write plan: the instructions of one write, in the order they are carried out in. All ranks
+/// make the same one; what each rank holds of its own is in the buffers it refers to. It reaches
+/// the executor as YAML.
 class Writer {
   public:
   Writer();
 
+  /// The plan that serialize() turned into `data`.
   explicit Writer(const std::string& data);
 
   void addInstruction(const std::shared_ptr<instructions::WriteInstruction>& instruction);
@@ -76,20 +87,31 @@ class Writer {
   //! @brief The HDF5 files the plan writes to, each once, in the order they first appear in.
   [[nodiscard]] std::vector<std::string> hdf5Files() const;
 
+  /**
+   * @brief The files the plan writes to, HDF5 and others, each once, in the order they first appear
+   * in. Those that the ranks append to by themselves (see FileAppendWrite) are not in the plan.
+   */
+  [[nodiscard]] std::vector<PlannedFile> files() const;
+
   private:
   std::vector<std::shared_ptr<instructions::WriteInstruction>> instructions_;
 };
 
+/// An output as OutputManager::addOutput() takes it: its name, when it writes, and how it makes the
+/// plan of a write.
 struct ScheduledWriter {
   std::string name;
+  /// In s of simulated time.
   double interval{};
-  // times to write at besides the multiples of the interval
+  /// Times to write at besides the multiples of the interval.
   std::vector<double> extraTimes;
+  /// Makes the plan of a write, given the prefix of the files of the run, the number of the write
+  /// (from zero) and its time.
   std::function<Writer(const std::string&, std::size_t, double)> planWrite;
-  // the variables of the storages the output reads on the host; all of them unless set
+  /// The variables of the storages the output reads on the host; all of them unless set.
   initializer::HostData hostData{initializer::HostData::everything()};
-  // what the output takes at the synchronization point itself, on the main thread, before
-  // planWrite may run on the thread of the outputs (e.g. samples the next epoch would add to)
+  /// What the output takes at the synchronization point itself, on the main thread, before
+  /// planWrite may run on the thread of the outputs (such as samples the next epoch would add to).
   std::function<void(double)> capture;
 };
 

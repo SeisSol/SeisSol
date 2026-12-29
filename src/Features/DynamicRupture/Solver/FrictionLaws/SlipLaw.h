@@ -20,6 +20,9 @@
 
 namespace seissol::dr::friction_law {
 
+/// Rate-and-state friction with the slip law, once for the host and the device: the state variable,
+/// a time (s), only changes while the fault slips. `TPMethod` is the thermal pressurization (NoTP,
+/// ThermalPressurization).
 template <typename Cfg, typename TPMethod>
 class SlipLaw : public SlowVelocityWeakeningLaw<Cfg, SlipLaw<Cfg, TPMethod>, TPMethod> {
   public:
@@ -32,8 +35,10 @@ class SlipLaw : public SlowVelocityWeakeningLaw<Cfg, SlipLaw<Cfg, TPMethod>, TPM
    * Analytic solution
    * \f[ \Psi(t) = \frac{L}{V} \exp\left[ \log\left( \frac{V
    * \Psi_0}{L}\right) \exp\left( - \frac{V}{L} t\right)\right].\f]
+   * @param parameters the parameters of the law at the points of the face
+   * @param pointIndex the index of the point in the face
    * @param stateVarReference \f$ \Psi_0 \f$
-   * @param timeIncremetn \f$ t \f$
+   * @param timeIncrement \f$ t \f$
    * @param localSlipRate \f$ V \f$
    * @return \f$ \Psi(t) \f$
    */

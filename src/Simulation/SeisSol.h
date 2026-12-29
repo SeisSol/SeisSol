@@ -9,10 +9,8 @@
 #ifndef SEISSOL_SRC_SIMULATION_SEISSOL_H_
 #define SEISSOL_SRC_SIMULATION_SEISSOL_H_
 
-#include "Alignment.h"
 #include "Core/IO/AsyncIO.h"
 #include "Core/IO/Manager.h"
-#include "Core/Memory/Typedefs.h"
 #include "Core/Modules/Modules.h"
 #include "Core/Monitoring/Counters.h"
 #include "Core/Monitoring/EnergyMeter.h"
@@ -24,27 +22,23 @@
 #include "Core/Parallel/SystemInfo.h"
 #include "Core/Run/Context.h"
 #include "Core/TimeStepping/Clustering/VertexWeights/MeasuredCellCosts.h"
-#include "Core/TimeStepping/Feature.h"
-#include "Core/TimeStepping/TimeManager.h"
 #include "Features/InitialConditions/Output/AnalysisWriter.h"
 #include "Simulation/EnergyOutput.h"
-#include "Simulation/MemoryManager.h"
 #include "Simulation/Parameters/SeisSolParameters.h"
 #include "Simulation/Simulator.h"
-#include "WavePropagation/Output/DofSync.h"
-#include "WavePropagation/Output/FreeSurfaceIntegrator.h"
 #include "WavePropagation/Output/ReceiverWriter.h"
+#include "WavePropagation/Setup/Engine.h"
 
 #include <cstdint>
-#include <cstdlib>
+#include <list>
 #include <memory>
 #include <optional>
 #include <string>
 #include <utility>
 #include <utils/env.h>
-#include <utils/logger.h>
 #include <vector>
 
+/// The code of SeisSol, and what the code generator makes for it.
 namespace seissol {
 
 namespace geometry {
@@ -52,25 +46,16 @@ class MeshReader;
 } // namespace geometry
 
 /**
- * Subobjects which every member of SeisSol relies on.
+ * A run of SeisSol: the services of a RunContext, and the parts it is composed of, such as the
+ * parameters, the mesh, the engine that computes the run (the storages, the time manager and the
+ * features), and the outputs, which find each other through it.
  *
- * Base class subobjects are initialized before any non-static data member and destroyed after
- * all of them. Every member of SeisSol therefore finds these set up, while it is constructed as
- * well as while it is destroyed, whatever order the members are declared in.
+ * main() makes one per run, once MPI is initialized; init() sets it up,
+ * initprocedure::seissolMain() initializes and simulates, and finalize() ends it.
  *
- * Pinning has to be set up before the first OpenMP call: MPI sets the affinity mask for the
- * process, and the OpenMP runtime replaces it with the pinning given by e.g. OMP_PLACES as soon
- * as it starts up. That is why it comes first.
- *
- * The members read their settings from the environment, some of them already in their
- * constructor.
- *
- * Modules holds non-owning pointers to the modules registered with it. All of those are members
- * of SeisSol.
- */
-
-/**
- * @todo Initialize rank
+ * The services are those of a base class, so that every member finds them set up, while it is
+ * constructed (some read their settings from the environment there) as well as while it is
+ * destroyed, whatever order the members are declared in.
  */
 class SeisSol : public RunContext {
   public:
@@ -80,13 +65,15 @@ class SeisSol : public RunContext {
   ~SeisSol() override;
 
   /**
-   * Initialize C++ part of the program
+   * Logs how the run uses its nodes, calls the hooks after the MPI initialization, and sets up the
+   * asynchronous IO. Collective; false if this rank is an MPI executor that does not contribute to
+   * the computation (see io::AsyncIO::initDispatcher()).
    */
   bool init();
 
   /**
-   * Finalize SeisSol; and MPI with it, unless another instance runs after this one (see
-   * discretization.vertexweightcycles).
+   * Finalize SeisSol, with the outputs and the engine; and MPI with it, unless another instance
+   * runs after this one (see discretization.vertexweightcycles). Collective.
    */
   void finalize(bool finalizeMpi = true);
 
@@ -109,28 +96,20 @@ class SeisSol : public RunContext {
   //! what the cells cost in this run, where it measured that
   std::optional<initializer::MeasuredCellCosts>& cellCosts() { return cellCosts_; }
 
+  /// Makes the run start from the checkpoint `file`; to be called before
+  /// initprocedure::seissolMain(), which reads the checkpoint.
   void loadCheckpoint(const std::string& file);
 
-  initializer::MemoryManager& memoryManager() { return *memoryManager_; }
-
-  solver::TimeManager& timeManager() { return timeManager_; }
+  /// What computes the run: its cells and faces, its features, and its time stepping; until
+  /// finalize().
+  solver::Engine& engine() { return *engine_; }
 
   Simulator& simulator() { return simulator_; }
 
-  solver::FreeSurfaceIntegrator& freeSurfaceIntegrator() { return freeSurfaceIntegrator_; }
-
   writer::AnalysisWriter& analysisWriter() { return analysisWriter_; }
 
-  /**
-   * Get the receiver writer module
-   */
   /// A new writer of an output of receivers, which the run keeps until its end.
   writer::ReceiverWriter& addReceiverWriter() { return receiverWriters_.emplace_back(*this); }
-
-  /**
-   * Get the receiver writer module
-   */
-  writer::DofSync& dofSync() { return dofSync_; }
 
   /**
    * Get the energy writer module
@@ -148,10 +127,6 @@ class SeisSol : public RunContext {
   monitoring::EnergyMeter& energyMeter() { return energyMeter_; }
 
   /**
-   * Get the flop counter
-   */
-
-  /**
    * Get the summary of the run, which it writes for programs to read
    */
   monitoring::RunSummary& runSummary() { return runSummary_; }
@@ -167,20 +142,6 @@ class SeisSol : public RunContext {
   writer::MiniSeisSolWriter& miniSeisSolWriter() { return miniSeisSolWriter_; }
 
   const std::optional<std::string>& checkpointLoadFile() { return checkpointLoadFile_; }
-  /// The features of the run (see solver::Feature), in the order their hooks run in.
-  std::vector<std::unique_ptr<solver::Feature>>& features() { return features_; }
-
-  /// The feature of the type `FeatureT` of the run, for what the composition sets up of it itself.
-  template <typename FeatureT>
-  FeatureT& feature() {
-    for (const auto& feature : features_) {
-      if (auto* found = dynamic_cast<FeatureT*>(feature.get()); found != nullptr) {
-        return *found;
-      }
-    }
-    logError() << "The run has no feature of the type it looks for.";
-    std::abort();
-  }
 
   /**
    * Set the mesh reader
@@ -188,12 +149,12 @@ class SeisSol : public RunContext {
   void setMeshReader(std::unique_ptr<seissol::geometry::MeshReader> meshReader);
 
   /**
-   * Get the mesh reader
+   * Get the mesh reader; only once the mesh has been read
    */
   const seissol::geometry::MeshReader& meshReader() const { return *meshReader_; }
 
   /**
-   * Get the mesh reader
+   * Get the mesh reader; only once the mesh has been read
    */
   seissol::geometry::MeshReader& meshReader() { return *meshReader_; }
 
@@ -202,29 +163,23 @@ class SeisSol : public RunContext {
   }
 
   /**
-   * Deletes memoryManager. MemoryManager desctructor will destroy all storage structures and
-   * memoryAllocator i.e., the main components of SeisSol. Therefore, call this function
-   * at the very end of a program execution
+   * Sets the time stamp that the backups of the files of earlier runs get in their names, to that
+   * of rank 0. Collective.
    */
-  void deleteMemoryManager() { memoryManager_.reset(nullptr); }
-
-  /*
-   * sets a time stamp for backuping
-   * */
   void setBackupTimeStamp(const std::string& stamp);
 
   void setTimestepScale(double scale) { timestepScale_ = scale; }
 
   double timestepScale() const { return timestepScale_; }
 
-  /*
+  /**
    * The rate vector the clustering actually settled on, normalized to full length.
    *
-   * This is not necessarily the vector from the parameter file: a search that chooses the
-   * ladder rather than only the wiggle factor publishes its result here, and everything
-   * downstream of the mesh reader has to use this one. Set alongside the timestep scale,
-   * which is the other half of the same decision.
-   * */
+   * This is not necessarily the vector from the parameter file: a search that chooses the ladder
+   * rather than only the wiggle factor publishes its result here, and everything downstream of the
+   * mesh reader has to use this one. Set alongside the timestep scale, which is the other half of
+   * the same decision.
+   */
   void setEffectiveClusterRates(const std::vector<std::uint64_t>& rates) {
     effectiveClusterRates_ = rates;
   }
@@ -233,9 +188,9 @@ class SeisSol : public RunContext {
     return effectiveClusterRates_;
   }
 
-  /*
-   * returns the backup time stamp
-   * */
+  /**
+   * The time stamp of the backups (see setBackupTimeStamp()).
+   */
   const std::string& backupTimeStamp() const { return backupTimeStamp_; }
 
   /**
@@ -247,31 +202,20 @@ class SeisSol : public RunContext {
   //! Collection of Parameters
   seissol::initializer::parameters::SeisSolParameters seissolParameters_;
 
-  //! Async I/O handler (needs to be initialize before other I/O modules)
-
   //! Mesh Reader
   std::unique_ptr<seissol::geometry::MeshReader> meshReader_;
 
-  //! Memory Manager
-  std::unique_ptr<initializer::MemoryManager> memoryManager_{nullptr};
-
-  //! Time Manager
-  solver::TimeManager timeManager_;
+  //! What computes the run; after the mesh, which it refers to
+  std::unique_ptr<solver::Engine> engine_;
 
   //! Simulator
   Simulator simulator_;
-
-  //! Free surface integrator module
-  solver::FreeSurfaceIntegrator freeSurfaceIntegrator_;
 
   //! Analysis writer module
   writer::AnalysisWriter analysisWriter_;
 
   //! Receiver (off-fault) writer module
   std::list<writer::ReceiverWriter> receiverWriters_;
-
-  //! Dof sync (for output) module
-  writer::DofSync dofSync_;
 
   //! Energy writer module
   writer::EnergyOutput energyOutput_;
@@ -282,8 +226,6 @@ class SeisSol : public RunContext {
   //! Energy of the nodes of the run
   monitoring::EnergyMeter energyMeter_;
 
-  //! Flop Counter
-
   //! Run summary
   monitoring::RunSummary runSummary_;
 
@@ -292,9 +234,6 @@ class SeisSol : public RunContext {
 
   //! Mini SeisSol measurement, written with the rest of the output
   writer::MiniSeisSolWriter miniSeisSolWriter_;
-
-  //! the features of the run, made with its layout
-  std::vector<std::unique_ptr<solver::Feature>> features_;
 
   //! time stamp which can be used for backuping files of previous runs
   std::string backupTimeStamp_;
@@ -315,11 +254,8 @@ class SeisSol : public RunContext {
           const utils::Env& env,
           const SystemInfo& systemInfo)
       : RunContext(env), seissolParameters_(std::move(parameters)),
-        memoryManager_(std::make_unique<initializer::MemoryManager>(*this)),
-        timeManager_(
-            *this,
-            [this](initializer::AllocationPlace place) { memoryManager_->synchronizeTo(place); }),
-        analysisWriter_(*this), energyOutput_(*this), systemInfo_(systemInfo) {
+        engine_(std::make_unique<solver::Engine>(*this)), analysisWriter_(*this),
+        energyOutput_(*this), systemInfo_(systemInfo) {
     flopCounter_.registerCounters(counters_);
   }
 

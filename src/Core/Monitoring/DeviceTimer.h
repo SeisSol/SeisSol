@@ -109,6 +109,8 @@ class DeviceTimer {
   }
 
   private:
+  /// Work between two events on a stream whose time has not been added yet, and what it counts for:
+  /// a loop of the statistics, or a total.
   struct Pending {
     std::pair<void*, void*> events;
     void* stream{nullptr};

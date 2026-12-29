@@ -13,8 +13,11 @@
 #include <vector>
 
 namespace seissol::statistics {
+/// The statistics of some samples, e.g. of the values of a quantity on the ranks (see
+/// parallelSummary()). `std` is their standard deviation, with a division by their number.
 struct Summary {
   explicit Summary(double value = 0.0);
+  /// The statistics of `values`, which must not be empty.
   explicit Summary(const std::vector<double>& values);
 
   double mean{};
@@ -25,6 +28,7 @@ struct Summary {
   double sum{};
 };
 
+/// The statistics of the values of all ranks, on rank 0; all zero on the other ranks. Collective.
 auto parallelSummary(double value) -> Summary;
 
 //! @brief The sums over samples (x, y) that a regression of y over x needs.

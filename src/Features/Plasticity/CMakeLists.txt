@@ -12,6 +12,7 @@ add_library(seissol-plasticity OBJECT
     Solver/Plasticity.cpp
     Solver/PlasticityRecorder.cpp
     Solver/PlasticityStage.cpp
+    Solver/Storage.cpp
 )
 
 target_link_libraries(seissol-plasticity PUBLIC seissol-common-properties)

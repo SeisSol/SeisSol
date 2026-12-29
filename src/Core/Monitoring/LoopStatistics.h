@@ -24,8 +24,13 @@
 #include <vector>
 
 namespace seissol {
+/// The times that the loops of a run take on this rank, summed up by region (e.g. a kernel over the
+/// cells of a layer), for the times of the kernels and a regression of the time of a loop over the
+/// number of its iterations. Loops may be added from any thread.
 class LoopStatistics {
   public:
+  /// Adds a region; before any loop gets added. Only those with `includeInSummary` count as kernels
+  /// (see kernelTime()); the others overlap with them, such as the states of the clusters.
   void addRegion(const std::string& name, bool includeInSummary = true);
 
   [[nodiscard]] unsigned getRegion(const std::string& name) const;
@@ -41,7 +46,7 @@ class LoopStatistics {
   void addSample(
       unsigned region, unsigned numIterations, unsigned subRegion, timespec begin, timespec end);
 
-  /// adds a loop that took `time` seconds (e.g. on a device, see DeviceLoopTimer)
+  /// adds a loop that took `time` seconds (e.g. on a device, see DeviceTimer)
   void addTime(unsigned region, unsigned numIterations, unsigned subRegion, double time);
 
   void reset();
@@ -90,6 +95,8 @@ class LoopStatistics {
   };
   static constexpr std::size_t MaxLayerSamples = 4096;
 
+  /// The sums over the loops of a region that a regression needs: x is the number of iterations of
+  /// a loop, y its time in seconds, n the number of loops.
   struct StatisticVariables {
     double x = 0;
     double x2 = 0;
@@ -99,6 +106,7 @@ class LoopStatistics {
     unsigned long long n = 0;
   };
 
+  /// A region, with what its loops on this rank have summed up to.
   struct Region {
     std::string name;
     bool includeInSummary;

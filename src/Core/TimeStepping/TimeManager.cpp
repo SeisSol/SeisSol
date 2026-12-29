@@ -599,7 +599,7 @@ void TimeManager::setWatchdogPhase(monitoring::Watchdog::Phase phase, const char
 
 void TimeManager::writeClustering() const {
   if (clusteringWriter_.has_value()) {
-    clusteringWriter_->write();
+    clusteringWriter_->write(run_.writtenFiles());
   }
 }
 
@@ -1176,6 +1176,11 @@ void TimeManager::setInitialTimes(double time) {
 }
 
 void TimeManager::freeDynamicResources() {
+  if (communicationManager_ == nullptr) {
+    // no clusters, or they have given back everything already
+    return;
+  }
+
   // the watchdog looks at the clusters
   watchdog_.reset();
   // the snapshots copy on a stream of their own

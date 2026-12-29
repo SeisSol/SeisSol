@@ -17,6 +17,8 @@
 
 namespace seissol::initializer::parameters {
 
+/// The vertex weights of the partition, by their number in the parameter file (LtsWeightTypeId);
+/// see WeightsModels.h for what each of them balances. `Count` is how many there are.
 enum class LtsWeightsTypes : int {
   ExponentialWeights = 0,
   ExponentialBalancedWeights,
@@ -24,6 +26,9 @@ enum class LtsWeightsTypes : int {
   Count
 };
 
+/// How the cells weigh in the partition of the mesh: by what a cell and each of its faces of
+/// dynamic rupture and of a free surface with gravity cost relative to each other, or by costs
+/// measured in a run before.
 struct VertexWeightParameters {
   std::uint64_t weightElement{100};
   std::uint64_t weightDynamicRupture{100};
@@ -38,21 +43,26 @@ struct VertexWeightParameters {
   unsigned cycleSteps{20};
 };
 
+/// The cost that merging clusters is compared with.
 enum class AutoMergeCostBaseline {
-  // Use cost without wiggle and cluster merge as baseline
+  /// Use cost without wiggle and cluster merge as baseline
   MaxWiggleFactor,
-  // First find best wiggle factor (without merge) and use this as baseline
+  /// First find best wiggle factor (without merge) and use this as baseline
   BestWiggleFactor,
 };
 
+/// How the rates and the wiggle factor of the clustering get chosen (see LadderSearch).
 enum class LtsClusteringSearch {
-  // Sweep the wiggle factor on a grid, merging clusters from the top. The rate vector is
-  // taken as given.
+  /// Sweep the wiggle factor on a grid, merging clusters from the top. The rate vector is
+  /// taken as given.
   Legacy,
-  // Choose the rate vector as well, by shortest path on the divisor lattice.
+  /// Choose the rate vector as well, by shortest path on the divisor lattice.
   Lattice,
 };
 
+/// How the cells get clustered by their time steps (ClusteredLTS and the Lts... fields of
+/// `&Discretization`); by default, all cells take the same time step. The constructor aborts the
+/// run for values that make no sense.
 class LtsParameters {
   private:
   // a single rate of 1: global time stepping
@@ -116,6 +126,8 @@ enum class CflRule {
   TraceConstant
 };
 
+/// The time stepping of a run: the CFL number, the largest time step (`fixtimestep`) and the end
+/// time in seconds, the clustering, and the weights of the partition.
 struct TimeSteppingParameters {
   VertexWeightParameters vertexWeight{};
   /// the CFL number of the rule `cflRule`

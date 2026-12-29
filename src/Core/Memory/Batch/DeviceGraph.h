@@ -14,6 +14,10 @@
 #include <cstddef>
 
 namespace seissol::initializer {
+/// The key of a graph of device work that a layer keeps to launch it again (see
+/// Layer::getDeviceComputeGraphHandle()). A graph holds the arguments its kernels were recorded
+/// with, so the key has the time step width (zero if the work does not take it), and whether the
+/// displacements of the faces are part of the work.
 struct GraphKey {
   explicit GraphKey(ComputeGraphType userGraphType,
                     double userTimeWidth = 0.0,
@@ -42,6 +46,7 @@ struct GraphKey {
   double neighborTimeWidth{};
 };
 
+/// The hash of a GraphKey, of all its members.
 struct GraphKeyHash {
   std::size_t operator()(const GraphKey& key) const {
     std::size_t result = 0;

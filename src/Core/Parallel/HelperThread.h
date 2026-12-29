@@ -15,14 +15,23 @@
 #include <thread>
 namespace seissol::parallel {
 
+/// Calls `function` over and over on a thread of its own, until it returns true or stop() is
+/// called; that way, the halo exchange can go on by itself. The thread runs on the free CPUs (see
+/// Pinning::getFreeCPUsMask()), which makes the constructor collective on the processes of the
+/// node.
 class HelperThread {
   public:
   HelperThread(std::function<bool()> function, const Pinning* pinning);
+  /// Ends the thread after the current call of `function`, and waits for that.
   void stop();
+  /// Starts the thread, unless there is one that stop() has not been called for yet (even if that
+  /// has finished).
   void start();
   void restart();
   [[nodiscard]] bool finished() const;
 
+  /// Waits for the thread, without asking it to stop: unless stop() came before, until `function`
+  /// returns true.
   ~HelperThread();
 
   HelperThread(const HelperThread&) = delete;

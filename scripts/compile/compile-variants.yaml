@@ -73,7 +73,8 @@ presets:
   # Mirrors build-seissol-cpu.yml: as master's CI, one executable of the set
   # ci-cpu of cmake/confignames.cmake, whose tests run the verification cases in
   # each of its configurations. The compiler stays out of the preset: in CI it is
-  # pinned by the container image and passed with --toolchain.
+  # pinned by the container image and passed with --toolchain. For NVHPC, the CI
+  # adds `--set configs=ci-nvhpc --jobs 3`: its runners have 16 GB of memory.
   ci-cpu:
     defaults:
       host_arch: hsw
@@ -104,6 +105,33 @@ presets:
         SEISSOL_SNAPSHOT_TOLERANCE_DOUBLE: "1e-9"
     variants:
       - configs: ci-companions
+
+  # Mirrors the job seissol-options-test of build-seissol-cpu.yml: one executable
+  # of the set ci-options with the options that no other job builds: the solver
+  # for linear equations also where the memory variables of the attenuation have
+  # one of their own, the Bernstein polynomials, the plastic correction at the
+  # points of the conical product rule, and the quadrature rule of Stroud on the
+  # fault. The companions sample their material at the points of the conical
+  # product rule as well, and assemble their operator there. The convergence cases
+  # run in ci-cpu, as for ci-companions.
+  ci-options:
+    defaults:
+      host_arch: hsw
+      testing:
+        enabled: true
+        exclude_labels: [convergence]
+      defines:
+        SOLVER: linearck
+        BASIS: bernstein
+        PLASTICITY_METHOD: ip
+        DR_QUAD_RULE: stroud
+        MATERIAL_NODAL: "ON"
+        CURVILINEAR: "ON"
+        MATERIAL_POINTS: ip
+        MATERIAL_OPERATOR: assembled
+        SEISSOL_SNAPSHOT_TOLERANCE_DOUBLE: "1e-9"
+    variants:
+      - configs: ci-options
 
   # Mirrors build-seissol-gpu.yml, and as master's CI builds two executables:
   # the set ci-gpu with TensorForge, and one configuration with the code

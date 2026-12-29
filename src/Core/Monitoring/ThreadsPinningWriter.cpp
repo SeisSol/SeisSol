@@ -9,6 +9,7 @@
 
 #include "Core/Common/RunId.h"
 #include "Core/IO/Instance/Point/Csv.h"
+#include "Core/IO/WrittenFiles.h"
 #include "Core/Parallel/Helper.h"
 #include "Core/Parallel/MPI.h"
 #include "Core/Parallel/Pin.h"
@@ -44,7 +45,8 @@ struct PinningInfo {
 PinningInfo getPinningInfo(const cpu_set_t& set) {
   std::stringstream coreIdsStream;
   std::stringstream numaIdsStream;
-  for (int cpu = 0; cpu < get_nprocs(); ++cpu) {
+  // (of all CPUs, as those that are online need not come first)
+  for (int cpu = 0; cpu < get_nprocs_conf(); ++cpu) {
     if (CPU_ISSET(cpu, &set)) {
       coreIdsStream << cpu << ',';
 #ifdef USE_NUMA_AWARE_PINNING
@@ -53,13 +55,9 @@ PinningInfo getPinningInfo(const cpu_set_t& set) {
     }
   }
 
-  const auto trim = [](std::string& str) {
+  const auto trim = [](std::string& str, const char* whenEmpty) {
     if (str.empty()) {
-#ifdef USE_NUMA_AWARE_PINNING
-      str = std::string("no-info");
-#else
-      str = std::string("none");
-#endif // USE_NUMA_AWARE_PINNING
+      str = whenEmpty;
     } else {
       str.pop_back();
     }
@@ -69,8 +67,12 @@ PinningInfo getPinningInfo(const cpu_set_t& set) {
   pinningInfo.coreIds = coreIdsStream.str();
   pinningInfo.numaIds = numaIdsStream.str();
 
-  trim(pinningInfo.coreIds);
-  trim(pinningInfo.numaIds);
+  trim(pinningInfo.coreIds, "none");
+#ifdef USE_NUMA_AWARE_PINNING
+  trim(pinningInfo.numaIds, "none");
+#else
+  trim(pinningInfo.numaIds, "no-info");
+#endif // USE_NUMA_AWARE_PINNING
 
   return pinningInfo;
 }
@@ -79,7 +81,8 @@ PinningInfo getPinningInfo(const cpu_set_t& set) {
 
 void seissol::writer::ThreadsPinningWriter::write(const seissol::parallel::Pinning& pinning,
                                                   utils::Env& env,
-                                                  const SystemInfo& systemInfo) {
+                                                  const SystemInfo& systemInfo,
+                                                  io::WrittenFiles& files) {
 #ifdef __linux__
   const auto workerInfo = getPinningInfo(seissol::parallel::Pinning::getWorkerUnionMask().set);
 
@@ -144,6 +147,7 @@ void seissol::writer::ThreadsPinningWriter::write(const seissol::parallel::Pinni
 
     std::filesystem::path path(outputDirectory_);
     path += std::filesystem::path("-threadPinning.csv");
+    files.add(path.string(), "threadPinning");
     table.writeFile(path.string());
   }
 #else

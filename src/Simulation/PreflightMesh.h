@@ -9,6 +9,8 @@
 #define SEISSOL_SRC_SIMULATION_PREFLIGHTMESH_H_
 
 #include "Core/Common/BasicTypedefs.h"
+#include "Core/Geometry/AbsorbingLayer.h"
+#include "Core/Geometry/Extrusion.h"
 #include "Core/Geometry/FaceMap.h"
 #include "Core/Geometry/FaultOrientation.h"
 #include "Core/Geometry/MeshDefinition.h"
@@ -87,6 +89,8 @@ struct MeshScanSettings {
   //! where the positions of the file go, as in the run (see MeshParameters)
   parameters::MeshTransform transform;
   FaceMap faceMap;
+  //! the layers of cells that the run puts in front of absorbing faces
+  parameters::AbsorbingLayerParameters absorbingLayers;
   //! whether the faces of dynamic rupture are such; the run takes them for regular ones else
   bool dynamicRupture{false};
   //! how the run tells the sides of a fault face (see MeshReader::extractFaultInformation)
@@ -114,6 +118,8 @@ struct MeshScan {
   std::map<std::uint32_t, std::size_t> unknownTags;
   //! the faces by their face type, as the run takes them, but the regular ones; counted as the tags
   std::map<FaceType, std::size_t> faceTypes;
+  //! the absorbing faces of the file that have a layer, by their tag
+  std::map<std::uint32_t, geometry::LayerFaces> layerFaces;
   //! the cells by their group
   std::map<int, std::size_t> groups;
   //! the face types the cells of each group have, as masks of internal::faceTypeBit

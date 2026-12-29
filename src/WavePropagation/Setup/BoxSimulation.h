@@ -12,21 +12,13 @@
 #include "Core/Common/Constants.h"
 #include "Core/Geometry/FaceMap.h"
 #include "Core/Geometry/MeshReader.h"
-#include "Core/Kernels/GlobalDataStore.h"
-#include "Core/Memory/Descriptor/LTS.h"
-#include "Core/Memory/MemoryAllocator.h"
 #include "Core/Run/Context.h"
-#include "Core/TimeStepping/Halo/HaloCommunication.h"
-#include "Core/TimeStepping/Layout/ClusterLayout.h"
-#include "Core/TimeStepping/TimeManager.h"
-#include "WavePropagation/Physics/InitialField.h"
-#include "WavePropagation/Solver/WaveClusterFactory.h"
+#include "WavePropagation/Setup/Engine.h"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <optional>
 #include <vector>
 
 namespace seissol::solver {
@@ -49,36 +41,23 @@ struct BoxSimulationSpec {
  * A simulation of the wave propagation alone, on all ranks, without a parameter file or a mesh
  * file: a periodic box of unit cubes (see geometry::readBoxMesh()) in the configuration `config`,
  * every row of cubes along y of an isotropic material of unit density (in a porous solid, of the
- * grains) and a wave speed of its own, set up as a run sets up its cells: the time clusters from
- * the time steps of the cells, the partition (a slab of the box along x on every rank), the layers
- * of the cells with their halo, and their materials and matrices. The time manager of the
- * simulation steps the clusters in the run `run`: on the device of a GPU build (with the batches
- * and scratchpads of the cells there; the halo goes through the buffers on the device, which needs
- * an MPI that reads them), on the host otherwise. The engine test and the proxy run it.
+ * grains) and a wave speed of its own. It composes an Engine as a run of SeisSol does: the time
+ * clusters from the time steps of the cells, the partition (a slab of the box along x on every
+ * rank), the layers of the cells with their halo, and their materials and matrices. The time
+ * manager of the engine steps the clusters: on the device of a GPU build (the halo goes through the
+ * buffers on the device, which needs an MPI that reads them), on the host otherwise. The engine
+ * test and the proxy run it.
  */
 class BoxSimulation {
   public:
-  /// Sets up the simulation; collective.
+  /// Sets up the simulation in the run `run`, which has to outlive it; collective, as is its end.
   BoxSimulation(RunContext& run, ConfigId config, const BoxSimulationSpec& spec);
-  ~BoxSimulation();
-
-  BoxSimulation(const BoxSimulation&) = delete;
-  BoxSimulation(BoxSimulation&&) = delete;
-  auto operator=(const BoxSimulation&) = delete;
-  auto operator=(BoxSimulation&&) = delete;
-
-  /// The time clusters.
-  [[nodiscard]] const initializer::ClusterLayout& clusterLayout() const {
-    return clusterLayout_.value();
-  }
 
   /// The cells of the mesh on this rank, with their time clusters.
   [[nodiscard]] const geometry::MeshReader& mesh() const { return *mesh_; }
 
-  /// The layers of the cells.
-  [[nodiscard]] LTS::Storage& storage() { return storage_; }
-
-  [[nodiscard]] TimeManager& timeManager() { return *timeManager_; }
+  /// What computes the simulation: its cells and their time stepping.
+  [[nodiscard]] Engine& engine() { return engine_; }
 
   /**
    * Sets the unknowns of all cells to the state that is constant in space with the values `state`
@@ -95,23 +74,11 @@ class BoxSimulation {
   [[nodiscard]] double maxDeviationFrom(const std::vector<double>& state);
 
   private:
-  /// copies the data of the cells to `place` (on a device; nothing otherwise)
-  void synchronizeTo(initializer::AllocationPlace place);
-
-  RunContext& run_;
   ConfigId config_;
   FaceMap faceMap_;
   std::unique_ptr<geometry::MeshReader> mesh_;
-  std::optional<initializer::ClusterLayout> clusterLayout_;
-  LTS::Storage storage_;
-  LTS::Backmap backmap_;
-  HaloCommunication halo_;
-  memory::ManagedAllocator allocator_;
-  GlobalDataStore globalData_;
-  std::vector<std::vector<std::unique_ptr<physics::InitialField>>> initialConditions_;
-  std::unique_ptr<WaveClusterFactory> cellClusters_;
-  // last, so that it goes first: its clusters work on the members above
-  std::unique_ptr<TimeManager> timeManager_;
+  // after the mesh, which it refers to
+  Engine engine_;
   bool started_{false};
 };
 

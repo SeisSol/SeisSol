@@ -25,6 +25,8 @@
 
 namespace seissol::kernels::solver::linearck {
 
+/// The local integration of the linear Cauchy-Kovalevskaya solver. The solver with the space-time
+/// predictor (STP) takes it as well.
 template <typename Cfg>
 class Local : public LocalKernel<Cfg> {
   public:

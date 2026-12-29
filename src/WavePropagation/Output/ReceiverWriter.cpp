@@ -18,6 +18,7 @@
 #include "Core/IO/Instance/Point/TableWriter.h"
 #include "Core/IO/Writer/Instructions/FileAppend.h"
 #include "Core/IO/Writer/Writer.h"
+#include "Core/IO/WrittenFiles.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Backmap.h"
 #include "Core/Modules/Modules.h"
@@ -56,8 +57,9 @@ ReceiverWriter::ReceiverWriter(RunContext& run) : run_(run) {}
 ReceiverWriter::~ReceiverWriter() = default;
 
 Eigen::Vector3d parseReceiverLine(const std::string& line) {
-  const std::regex rgx("\\s+");
-  std::sregex_token_iterator iter(line.begin(), line.end(), rgx, -1);
+  // what is between the white space, which may also come first
+  const std::regex rgx("\\S+");
+  std::sregex_token_iterator iter(line.begin(), line.end(), rgx);
   const std::sregex_token_iterator end;
   Eigen::Vector3d coordinates{};
   std::uint32_t numberOfCoordinates = 0;
@@ -199,6 +201,15 @@ void ReceiverWriter::addPoints(const seissol::geometry::MeshReader& mesh,
   std::vector<short> globalContained(contained.size());
   for (std::size_t i = 0; i < contained.size(); ++i) {
     globalContained[i] = contained[i] ? 1 : 0;
+  }
+
+  // Every receiver has a text file, which the rank that has it writes; rank 0 lists them all. It
+  // does so before the ranks learn which receivers were found, so none has begun a file by then.
+  if (format_ == seissol::initializer::parameters::ReceiverOutputFormat::Csv &&
+      Mpi::mpi.rank() == 0) {
+    for (std::size_t point = 0; point < numberOfPoints; ++point) {
+      run_.writtenFiles().add(fileName(point), name_, io::EarlierFile::Continued);
+    }
   }
 
   Mpi::mpi.allreduceContainer(globalContained, MPI_MAX);

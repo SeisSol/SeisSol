@@ -14,6 +14,7 @@
 #include "Core/Memory/Tree/Layer.h"
 #include "Features/DynamicRupture/FaultGeometry.h"
 #include "Features/DynamicRupture/Misc.h"
+#include "Features/DynamicRupture/Setup/FaultParameterDB.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 
 #include <algorithm>
@@ -21,67 +22,70 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 namespace seissol::dr::initializer {
 void ImposedSlipRatesInitializer::readFault(DynamicRupture::Storage& drStorage) {
-  logQuadratureRules(drStorage);
-  for (auto& layer : drStorage.leaves(Ghost)) {
-    dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
+  const auto requestLayer = [&](seissol::initializer::FaultParameterDB& faultParameterDB,
+                                DynamicRupture::Layer& layer) -> StoreLayer {
+    return dispatchConfig(layer.getIdentifier().config, [&](auto cfg) -> StoreLayer {
       using Cfg = decltype(cfg);
       using real = Real<Cfg>;
       // parameters to be read from fault parameters yaml file
       std::unordered_map<std::string, void*> parameterToStorageMap;
 
-      auto* imposedSlipDirection1 = layer.var<LTSImposedSlipRates::ImposedSlipDirection1>(Cfg());
-      auto* imposedSlipDirection2 = layer.var<LTSImposedSlipRates::ImposedSlipDirection2>(Cfg());
-      auto* onsetTime = layer.var<LTSImposedSlipRates::OnsetTime>(Cfg());
-
       // First read slip in strike/dip direction. Later we will rotate this to the face aligned
       // coordinate system.
       using VectorOfArraysT = std::vector<std::array<real, misc::NumPaddedPoints<Cfg>>>;
-      VectorOfArraysT strikeSlip(layer.size());
-      VectorOfArraysT dipSlip(layer.size());
+      const auto strikeSlip = std::make_shared<VectorOfArraysT>(layer.size());
+      const auto dipSlip = std::make_shared<VectorOfArraysT>(layer.size());
       // the first value, which a layer without faces does not have
       const auto firstValue = [](VectorOfArraysT& values) -> real* {
         return values.empty() ? nullptr : values.front().data();
       };
-      parameterToStorageMap.insert({"strike_slip", firstValue(strikeSlip)});
-      parameterToStorageMap.insert({"dip_slip", firstValue(dipSlip)});
+      auto* onsetTime = layer.var<LTSImposedSlipRates::OnsetTime>(Cfg());
+      parameterToStorageMap.insert({"strike_slip", firstValue(*strikeSlip)});
+      parameterToStorageMap.insert({"dip_slip", firstValue(*dipSlip)});
       parameterToStorageMap.insert({"rupture_onset", reinterpret_cast<real*>(onsetTime)});
 
       // get additional parameters (for derived friction laws)
       addAdditionalParameters(parameterToStorageMap, layer);
 
-      queryParameters<Cfg>(layer, parameterToStorageMap);
+      requestParameters<Cfg>(faultParameterDB, layer, parameterToStorageMap);
 
-      rotateSlipToFaultCS<Cfg>(
-          layer, strikeSlip, dipSlip, imposedSlipDirection1, imposedSlipDirection2);
+      return [&layer, strikeSlip, dipSlip, this] {
+        rotateSlipToFaultCS<Cfg>(layer,
+                                 *strikeSlip,
+                                 *dipSlip,
+                                 layer.var<LTSImposedSlipRates::ImposedSlipDirection1>(Cfg()),
+                                 layer.var<LTSImposedSlipRates::ImposedSlipDirection2>(Cfg()));
 
-      const auto sourceCount = stressSourceCount(*drParameters_);
-      auto* stressInFaultCS = layer.var<DynamicRupture::StressSourceInFaultCS>(Cfg());
-      auto* pressure = layer.var<DynamicRupture::StressSourcePressure>(Cfg());
-      auto* onset = layer.var<DynamicRupture::StressSourceOnset>(Cfg());
-      auto* riseTime = layer.var<DynamicRupture::StressSourceRiseTime>(Cfg());
-      for (std::uint32_t source = 0; source < sourceCount; ++source) {
-        for (std::size_t ltsFace = 0; ltsFace < layer.size(); ++ltsFace) {
-          for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>;
-               ++pointIndex) {
-            for (std::uint32_t dim = 0; dim < 6; ++dim) {
-              stressInFaultCS[ltsFace * sourceCount + source][dim][pointIndex] = 0;
+        // Set initial and nucleation stress to zero, these are not needed for this FL
+        const auto sourceCount = stressSourceCount(*drParameters_);
+        auto* stressInFaultCS = layer.var<DynamicRupture::StressSourceInFaultCS>(Cfg());
+        auto* pressure = layer.var<DynamicRupture::StressSourcePressure>(Cfg());
+        auto* onset = layer.var<DynamicRupture::StressSourceOnset>(Cfg());
+        auto* riseTime = layer.var<DynamicRupture::StressSourceRiseTime>(Cfg());
+        for (std::uint32_t source = 0; source < sourceCount; ++source) {
+          for (std::size_t ltsFace = 0; ltsFace < layer.size(); ++ltsFace) {
+            for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>;
+                 ++pointIndex) {
+              for (std::uint32_t dim = 0; dim < 6; ++dim) {
+                stressInFaultCS[ltsFace * sourceCount + source][dim][pointIndex] = 0;
+              }
+              pressure[ltsFace * sourceCount + source][pointIndex] = 0;
+              onset[ltsFace * sourceCount + source][pointIndex] = 0;
+              riseTime[ltsFace * sourceCount + source][pointIndex] = 0;
             }
-            pressure[ltsFace * sourceCount + source][pointIndex] = 0;
-            onset[ltsFace * sourceCount + source][pointIndex] = 0;
-            riseTime[ltsFace * sourceCount + source][pointIndex] = 0;
           }
         }
-      }
-
-      // Set initial and nucleation stress to zero, these are not needed for this FL
+      };
     });
-  }
+  };
+  readLayers(drStorage, requestLayer);
 }
 
 void ImposedSlipRatesInitializer::deriveInitialState(DynamicRupture::Storage& drStorage) {

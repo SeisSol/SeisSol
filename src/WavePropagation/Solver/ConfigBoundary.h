@@ -98,6 +98,8 @@ constexpr bool CoupledConvertible =
     generated::ConfigBoundaryKernels<NeighborCfg>::ToCanonicalHost &&
     Cfg::NumSimulations == NeighborCfg::NumSimulations;
 
+/// Whether the trace of a neighbor converts at all: within a family (see
+/// FamilyConvertible), or between two that are coupled (see CoupledConvertible).
 template <typename Cfg, typename NeighborCfg>
 constexpr bool Convertible =
     FamilyConvertible<Cfg, NeighborCfg> || CoupledConvertible<Cfg, NeighborCfg>;
@@ -265,7 +267,7 @@ class ConfigBoundary {
   /// The boundaries towards the cells of all other configurations in `configs`.
   explicit ConfigBoundary(const std::vector<ConfigId>& configs);
 
-  /// Whether a cell of the configuration `Cfg` can have a neighbor of another configuration.
+  /// Whether no cell of the configuration `Cfg` can have a neighbor of another configuration.
   [[nodiscard]] bool empty() const { return empty_; }
 
   /**
@@ -328,6 +330,8 @@ class ConfigBoundary {
                                    seissol::parallel::runtime::StreamRuntime& runtime) const;
 
   private:
+  /// What integrates the evolution of the neighbors of one configuration, as of the last
+  /// setIntervals().
   struct Neighbor {
     // the coefficients of the time basis of the neighbor for the sub-interval of a larger time step
     // of the neighbor (LTS): its TimeCoefficients<NeighborCfg>, what its time kernel takes

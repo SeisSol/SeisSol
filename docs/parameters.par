@@ -29,6 +29,8 @@ Tv=0.05
 PlasticityFileName = ''
 !yaml file defining the Dirichlet boundary condition, needed if the mesh has Dirichlet faces; BoundaryFileName<i> for the simulation i >= 1 of the run (counted from 0), which takes BoundaryFileName if not given; the simulations fused into a cell can differ in the constant terms of their conditions only
 !BoundaryFileName = 'boundary.yaml'
+!yaml file with the rate at which the waves decay in a sponge in front of the absorbing boundaries (damping, in 1/s); no sponge if not given
+!SpongeFileName = 'sponge.yaml'
 !Attenuation parameters (ignored if not compiled with attenuation)
 FreqCentral=0.5
 FreqRatio=100
@@ -40,8 +42,11 @@ ITMTime = 0.01 !Time duration for which ITM is on
 ITMVelocityscalingfactor = 2 ! Scaling factor
 ITMReflectionType = 1 ! 1 reflects both waves, 2 reflects both waves with constant velocity, 3 reflects only P-waves, 4 reflects only S-waves
 
-numflux = 'godunov' ! The numerical flux. Values: 'godunov', 'rusanov'
-numfluxnearfault = 'godunov' ! The numerical flux for faces of cells adjacent to the fault (on cells which have at least one DR face), excluding the DR faces themselves. Values: 'godunov', 'rusanov'
+numflux = 'godunov' ! The numerical flux (see the page on the numerical flux). Values: 'godunov' (or 'upwind'), 'rusanov', 'centered', 'mixed', 'godunov-shearcentered'
+numfluxnearfault = 'godunov' ! The numerical flux for faces of cells adjacent to the fault (on cells which have at least one DR face), excluding the DR faces themselves. Values: as numflux
+fluxgpart = 0.0 ! 'mixed': the share of the Godunov flux, the rest is the centered flux (fluxgpartnearfault for the faces near the fault)
+fluxrpart = 0.0 ! 'mixed': the factor of the dissipation of the Rusanov flux added to it (fluxrpartnearfault for the faces near the fault)
+fluxdamping = '1 1 1 1' ! The shares of the upwind damping in the Godunov part of the flux: of the velocity jumps (normal, tangential) and of the traction jumps (normal, tangential); poroelastic materials take two more for the fluid (the jumps of its normal velocity and of its pressure; without them, those of the solid's normal ones). '1 1 1 0' removes the damping of tangential traction jumps (fluxdampingnearfault for the faces near the fault)
 !Whether the material is sampled at points inside every cell as well; a build that forms the operator
 !there (MATERIAL_NODAL=ON) needs it and takes it by default. Without MATERIAL_NODAL, the samples go
 !into the time step, the plasticity and the material output only.
@@ -96,6 +101,10 @@ XRef = -0.1                  ! Reference point
 YRef = 0.0
 ZRef = -1.0
 refPointMethod = 1
+
+NucleationCount = 1         ! number of nucleations, 16 at most; the names of the further ones have a number: t2_0, s2_0, t3_0, ...
+t_0 = 0.0                   ! time over which the nucleation stress is applied
+s_0 = 0.0                   ! when that starts
 
 etadamp = 1                 ! use any value smaller than one to mitigate quasi-divergent solutions in friction laws
 etadampend = 10e10000000       ! time when to stop applying the etadamp
@@ -159,7 +168,23 @@ pumlboundaryformat = 'auto'      ! the boundary data type for PUML files ('auto'
 pumltopologyformat = 'auto'      ! the topology type for PUML files ('auto', 'geometric', 'identify-face', 'identify-vertex')
 meshgenerator = 'PUML'          ! Name of meshgenerator ('PUML', or 'cubegenerator' for a box of cubes without a mesh file, see the &CubeGenerator section)
 PartitioningLib = 'Default' ! name of the partitioning library (see src/Core/Geometry/PartitioningLib.cpp for a list of possible options, you may need to enable additional libraries during the build process)
-facemapfile = '' ! filename name of the face tag file
+facemapfile = '' ! a YAML file that says what the boundary tags of the mesh stand for (see docs/puml-mesh-format.rst); without one, the default holds
+displacement = '0.0 0.0 0.0'    ! (optional) added to all vertices of the mesh ...
+scalingmatrixx = '1.0 0.0 0.0'  ! (optional) ... which are multiplied by the matrix with these three rows then, e.g. one with
+scalingmatrixy = '0.0 1.0 0.0'  ! 1000 on its diagonal for a mesh in kilometers. Everything else is given for the mesh after that:
+scalingmatrixz = '0.0 0.0 1.0'  ! the receivers, the sources, the models of the material and of the fault.
+showEdgeCutStatistics = 0   ! 1: log how many faces the ranks share with others (mean, standard deviation, least, median and most)
+/
+
+! (optional) A layer at the absorbing boundary of the mesh, in which the waves decay (see docs/sponge.rst). SeisSol makes
+! the cells for it. The facemapfile can give the faces with some tags a layer of their own.
+&AbsorbingLayer
+Thickness = 0.0 ! how thick it is, in the units of the mesh; no layer for 0
+Cells = 0       ! how many cells are on top of each other in it; 0 for as many as fit to the size of the absorbing faces
+Growth = 1.0    ! how much higher each of them is than the one below it (1 at least)
+Strength = 2.0  ! how strongly the waves decay: a P wave that goes straight through keeps exp(-Strength) of its amplitude
+Output = 0      ! whether the volume and surface outputs have the cells that SeisSol makes
+Extrude = 1     ! 0: SeisSol makes no cells; the waves decay in those of the mesh, up to the thickness away from the boundary
 /
 
 &Discretization

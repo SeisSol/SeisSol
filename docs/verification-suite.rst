@@ -15,8 +15,8 @@ that ``SEISSOL_VERIFICATION_CONFIGS`` names (see :doc:`build-parameters`), and
 holds the runs against exact solutions, against each other and against stored
 references. This page describes how to run the suite, with the build and
 without it, which runs it holds against each other, how it checks the outputs
-of the wave field and of the free surface, and its cases of several
-configurations, of materials and of plasticity;
+of the wave field and of the free surface, and its cases of waves, of several
+configurations, of materials and plasticity, and of runs that end early;
 :doc:`verification-exact-solutions` describes those of dynamic rupture.
 
 Running the suite
@@ -25,8 +25,9 @@ Running the suite
 The cases are tests of a build with ``TESTING=ON``, named after their
 configuration, as ``verification.smoke-box48<elastic-o6-f64>``, with labels by
 what they hold: ``ctest -L verification`` runs all of them, ``ctest -L dr``,
-``-L exact``, ``-L identity``, ``-L output`` or ``-L plasticity`` a part of
-them, and ``ctest -LE spectral`` leaves out the cases that take minutes each.
+``-L exact``, ``-L identity``, ``-L output``, ``-L plasticity`` or ``-L waves`` a
+part of them, and ``ctest -LE spectral`` leaves out the cases that take minutes
+each.
 
 The suite of an installation
 ----------------------------
@@ -99,9 +100,36 @@ same problem in another form:
    The energy output sums over the cells and the faces of a rank and then
    over the ranks: on another number of ranks or threads, in another order.
 
-``bitwise-rupture-lsw-edges-mpi4``
-   Receivers at the vertices and on the edges of the faces of a fault belong to the same
-   faces on four ranks as on one, although several ranks hold faces there.
+``bitwise-lts-partition-*``, ``bitwise-*-commthread-*``
+   A graph partitioner distributes the mesh, by each kind of weights
+   (``LtsWeightTypeId``) and by measured costs (``VertexWeightCycles``), and a
+   communication thread advances the exchange between the ranks
+   (``SEISSOL_COMMTHREAD``): bit for bit the same.
+
+``bitwise-*-hdf5*``
+   HDF5 files of the receivers hold what the text files do. ``run_case.py``
+   writes the text files from them, with their headers, and these are the ones
+   that SeisSol writes.
+
+``bitwise-*-async-*``
+   A thread of every rank, or ranks of their own, write the output
+   (``SEISSOL_ASYNC_MODE``): the receivers in both formats and the run continued
+   from a checkpoint are the same.
+
+``identity-source-slip``, ``identity-source-opening``
+   Patches of a fault that slip or open radiate the same from an NRF file as from
+   an FSRM file with a point source for each of them (``sources.py``).
+
+``identity-skew48-placed``, ``identity-skew48-mirrored``, ``bitwise-lts-placed``, ``bitwise-mat48-bent-mirrored``
+   A mesh file in other units, elsewhere or mirrored, which ``displacement`` and
+   ``scalingmatrixx``, ``y`` and ``z`` of ``&MeshNml`` put where another mesh is:
+   the time steps, the clusters and the results are those of that mesh.
+
+``bitwise-*-tags-*``, ``-facemap``, ``-plain``, ``-cells``, ``-identify``
+   A mesh is the same in each format of its file, with the attributes that name
+   the format and without: the boundary conditions with 8, 16 or 32 bits for a
+   face, also translated by a face map (:doc:`fault-tagging`), and the period by
+   the vertices that are the same or by the cells.
 
 ``bitwise-*-restart``, ``bitwise-interaction-restart-*``
    A run continued from a checkpoint is the run without it, bit for bit, with
@@ -115,6 +143,17 @@ same problem in another form:
    prediction of the step before: these two agree up to the error of the method,
    and all later samples are the same.
 
+``bitwise-skew48-mixed-*``, ``bitwise-*-facemap-mpi4``
+   The mixed numerical flux with the parts of another flux is that flux, and a
+   face map that gives every regular face a flux, those away from the fault by
+   their tags and those near it by the groups of their cells, does what the
+   parameter file does (:doc:`numerical-flux`).
+
+``bitwise-rupture-lsw-edges-mpi4``, ``bitwise-rupture-lsw-parallel-mpi4``
+   A receiver on the fault belongs to one face, the closest one, on four ranks as
+   on one: at the vertices and on the edges of the faces, and with two parallel
+   faults, where each receiver lies over or under a face of the other fault.
+
 The differences of the receivers are relative to the largest value of their
 column, as a value that passes through zero, as the shear stress of a wave
 does, would magnify a difference by rounding beyond any bound. Where a column
@@ -124,9 +163,10 @@ the largest value of the whole vector or tensor (``SCALE vector``).
 The outputs of the wave field, of the free surface and of the fault
 -------------------------------------------------------------------
 
-The cases ``output-box48``, ``output-box48-mpi2``, ``output-box48-restart`` and
-``output-box48-lts`` write each of the two outputs twice, as values per cell of
-the legacy output and as nodal values of the degree 8 (``OutputVolume1``,
+The cases ``output-box48``, ``output-box48-mpi2``, ``output-box48-restart``,
+``output-box48-lts`` and ``output-box48-async-*`` (written off the path of the
+computation) write each of the two outputs twice, as values per cell of the
+legacy output and as nodal values of the degree 8 (``OutputVolume1``,
 ``OutputSurface1``), with everything the material has for them: the unknowns,
 their time integrals (``int-*``), the integrated strain rate (``eps*``), the
 rotation (``rot*``) and, on the surface, the displacements; the integrals and
@@ -162,6 +202,44 @@ at the start of the run and at the checkpoint that it went on from, where the re
 the unknowns too (but for poroelastic cells, whose predictor meets them only weakly).
 ``patchwork-fault-outputs-*`` do it for a fault between several configurations.
 
+Waves
+-----
+
+A run that starts from a wave with an exact solution (:doc:`initial-condition`)
+reports its errors at the end, over the whole volume. The convergence cases, on
+periodic meshes, and the following ones hold them to thresholds. For the planar
+wave, the pulses and the ocean, ``run_case.py wave`` computes the solution on its
+own as well, and holds the receivers against it all along, with the rotation and
+the strain rate, and the energy output (``verification.exact.wave-*``):
+
+``wave-planar``
+   A planar wave oblique to a periodic mesh.
+
+``wave-travelling``, ``wave-travelling-acoustic``
+   Pulses of a P and of an S wave, which enter and leave the mesh through sides
+   with the analytical boundary condition (:doc:`boundary-conditions`).
+
+``wave-ocean0``, ``wave-ocean1``, ``wave-ocean2``
+   The modes of an ocean over a rigid bottom, with gravity at its surface: the
+   gravity wave, whose energy lies in the surface it lifts, and two modes of
+   sound.
+
+``wave-scholte``, ``wave-snell``
+   The wave along the interface of a solid and a fluid, and the one that meets
+   such an interface at an angle, with all that it sends out.
+
+``lts-*``, ``wave-ocean0-lts``
+   A planar wave through a box with thin and thick layers of cells, with the
+   exact solution at its sides: with each of the parameters that shape the
+   clusters of local time stepping (:doc:`local-timestepping`), it is as close to
+   the solution as with one cluster (``lts-none``), and the clusters save the
+   updates of cells that they should. The gravity wave of the ocean steps in
+   clusters as well.
+
+The thresholds, in ``tests/verification/cases/thresholds-waves.json``, are 1.5
+times the largest error measured, rounded up to two digits, and wider in single
+precision, where rounding sets the error.
+
 Several configurations in one run
 ---------------------------------
 
@@ -172,7 +250,7 @@ configurations, so that the material, the order and the precision change across
 the plane between them.
 
 ``matched-gts-*`` and ``matched-lts-*`` hold the receivers of such a run against an
-exact solution (``run_case.py waves``). The two halves have the same velocity of
+exact solution (``run_case.py two-waves``). The two halves have the same velocity of
 the P waves and the same impedance, so that a P wave crosses the plane as if it
 was none. The initial state splits into two such waves, one in either direction,
 which are cubic polynomials in space and time: every configuration of the order
@@ -445,3 +523,15 @@ thresholds of ``tests/verification/cases/thresholds-plasticity.json``. The
 split itself leaves the stresses of the Maxwell body by about
 :math:`\Delta t / (2 T_v)`, 0.3 per cent in the case, which the comparison
 reports.
+
+Runs that end early
+-------------------
+
+``refused-mesh-*`` have a mesh that SeisSol has to refuse, and look for the reason
+in the log: a side without a boundary condition, or with one that SeisSol does not
+know, a period between sides that have a boundary condition, and boundary
+conditions of another length than the one SeisSol takes them for.
+``refused-fsg-solid`` has the free surface with gravity on a solid. On
+``rupture-abort-*``, the slip of the fault ends, and with it the run, by the
+criteria of ``&AbortCriteria`` for the slip rate or for the rate of the seismic
+moment, at the time they say; up to then, it writes what it writes without them.

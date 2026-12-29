@@ -469,10 +469,6 @@ class LocalBoundary {
   }
 #endif
 
-  /**
-   * The FLOPs of the boundary condition of a face of the type `faceType` of the side `face`: those
-   * of its kernels, not of the evaluation of its state (assumed to be negligible).
-   */
   /// Records the batches of the boundary conditions that the local integral computes for the
   /// cells of the copy or interior layer `layer`, into its table, on a device (see applyBatched()
   /// and analyticalEntry()): `derivatives`, `integrals` and `fluxTargets` hold the derivatives, the
@@ -488,6 +484,10 @@ class LocalBoundary {
                             const BoundaryFacesOfLayer<Cfg>& hostFaces,
                             const BoundaryFacesOfLayer<Cfg>& deviceFaces);
 
+  /**
+   * The FLOPs of the boundary condition of a face of the type `faceType` of the side `face`: those
+   * of its kernels, not of the evaluation of its state (assumed to be negligible).
+   */
   static PerformanceEstimate estimate(FaceType faceType, std::size_t face) {
     const auto fold =
         appliesFoldApart<Cfg>(faceType)

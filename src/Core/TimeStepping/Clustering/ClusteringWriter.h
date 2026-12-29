@@ -14,11 +14,18 @@
 #include <type_traits>
 #include <vector>
 
+namespace seissol::io {
+class WrittenFiles;
+} // namespace seissol::io
+
 namespace seissol::writer {
 
+/// Writes how many cells and dynamic rupture faces the layers of each rank have, by time cluster,
+/// to `<prefix>-clustering.csv`, and prints the sizes over all ranks.
 class ClusteringWriter {
   public:
   ClusteringWriter(std::string outputPrefix, std::string runId);
+  /// Records a layer of this rank: `profilingId` is its id, `localClusterId` its time cluster.
   void addCluster(unsigned profilingId,
                   unsigned localClusterId,
                   HaloType layerType,
@@ -26,9 +33,11 @@ class ClusteringWriter {
                   std::size_t dynRupSize,
                   double timestep,
                   long updateFactor);
-  void write() const;
+  /// Writes the table, and adds it to `files`. Collective; all ranks have to have recorded the same
+  /// layers in the same order.
+  void write(io::WrittenFiles& files) const;
 
-  // SoA that contains info about clusters
+  /// What addCluster() has recorded, in one array per field.
   struct ClusteringInformation {
     std::vector<int> ranks;
     std::vector<int> localRanks;

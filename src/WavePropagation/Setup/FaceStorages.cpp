@@ -4,7 +4,7 @@
 // SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
-#include "Boundary.h"
+#include "FaceStorages.h"
 
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Memory/Descriptor/Faces.h"
@@ -20,9 +20,10 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 
-namespace seissol::initializer::internal {
+namespace seissol::initializer {
 
 // the storages of the faces of the boundary conditions are those of the face types that keep data
 // of their own
@@ -66,12 +67,13 @@ void initBoundaryStorages(Boundary::Storages& storages, LTS::Storage& storage) {
 
 void initSurfaceStorage(SurfaceLTS::Storage& surfaceStorage,
                         LTS::Storage& storage,
-                        solver::FreeSurfaceIntegrator& freeSurfaceIntegrator) {
+                        solver::FreeSurfaceIntegrator& freeSurfaceIntegrator,
+                        const std::function<bool(std::size_t)>& isWritten) {
   surfaceStorage.setName("surface");
   SurfaceLTS::addTo(surfaceStorage);
 
   // TODO: move freeSurfaceIntegrator initialization here, once separated from the IO (cf. #1180).
-  freeSurfaceIntegrator.initialize(storage, surfaceStorage);
+  freeSurfaceIntegrator.initialize(storage, surfaceStorage, isWritten);
 }
 
-} // namespace seissol::initializer::internal
+} // namespace seissol::initializer

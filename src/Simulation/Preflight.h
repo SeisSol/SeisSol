@@ -62,7 +62,7 @@ int preflight(const std::string& parameterFile,
               const CheckOptions& options);
 
 /**
- * @brief Takes --check, or --check=<report>, and --check-depth=<files|mesh|model> out of the
+ * @brief Takes --check, or `--check=<report>`, and `--check-depth=<files|mesh|model>` out of the
  * command line; --check-depth alone asks for the check as well.
  *
  * @return Nothing if neither is there; otherwise the options of the check.

@@ -56,6 +56,7 @@ class EnergyMeter {
   static const char* counterName(energy::Part part);
 
   private:
+  /// An open sensor of the node; only the first rank of a node has any.
   struct Sensor {
     std::unique_ptr<energy::Sensor> sensor;
     //! what it read last, for a read that fails

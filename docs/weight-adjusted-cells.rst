@@ -176,10 +176,12 @@ A weight-adjusted cell
   form (see :doc:`curvilinear-elements`).
 
 A cell that is not weight-adjusted writes its fluxes into its field as before and
-leaves the buffer alone; both kinds share their clusters. The Rusanov penalty
-acts on the state and would have to be weighed with the material at the face, so
-the faces of a weight-adjusted cell take the Godunov flux, from both of their
-cells.
+leaves the buffer alone; both kinds share their clusters. The damping of the
+Rusanov flux acts on the jumps of the quantities and would have to be weighed
+with the material at the face, so the faces of a weight-adjusted cell take the
+Godunov flux in place of one with that damping, from both of their cells; a flux
+that is a state of the face, as the Godunov flux with other shares of its damping
+(see :doc:`numerical-flux`), they take as all other faces do.
 
 On the device, the weight-adjusted cells of a layer form a batch of their own
 (``KernelNames::WeightAdjust``): the local integral clears their buffers, every
