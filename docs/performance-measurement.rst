@@ -386,7 +386,8 @@ The accelerators and the devices are two measurements of the same GPUs, and the 
 node is not to be added to its parts, nor the accelerators to the devices. The libraries of the vendors are loaded
 when the run starts, if they are installed; a node without them, or whose sensors its users cannot read (RAPL on most
 kernels), measures what it can, and a run whose nodes measure nothing runs as before. ``SEISSOL_ENERGY=0`` turns the
-measurement off, and loads none of these libraries.
+measurement off, and loads none of these libraries. A crash in one of them ends the run, as any crash does; the report
+of the crash then ends with a hint that names the library.
 
 The work of a run is put against the energy of its nodes where all of them count it (``nodeEnergy``); else against
 the sum of what all of them count of their CPUs, their memory and their GPUs (as the devices, else as the

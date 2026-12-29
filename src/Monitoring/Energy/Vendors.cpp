@@ -7,6 +7,7 @@
 
 #include "Vendors.h"
 
+#include "Monitoring/CrashHint.h"
 #include "Monitoring/Energy/Library.h"
 #include "Monitoring/Energy/Sensor.h"
 
@@ -138,6 +139,16 @@ constexpr std::uint32_t ZeInitGpuOnly = 1;
 constexpr int ZesStructurePciProperties = 0x2;
 constexpr int ZesStructurePowerProperties = 0xd;
 
+// what the report of a crash in a library says
+constexpr auto* NvmlHint = "the crash came while SeisSol asked NVML for the energy of the GPUs; "
+                           "SEISSOL_ENERGY=0 runs without it.";
+constexpr auto* AmdSmiHint = "the crash came while SeisSol asked AMD SMI for the energy of the "
+                             "GPUs; SEISSOL_ENERGY=0 runs without it.";
+constexpr auto* RocmSmiHint = "the crash came while SeisSol asked ROCm SMI for the energy of the "
+                              "GPUs; SEISSOL_ENERGY=0 runs without it.";
+constexpr auto* LevelZeroHint = "the crash came while SeisSol asked Level Zero for the energy of "
+                                "the GPUs; SEISSOL_ENERGY=0 runs without it.";
+
 std::string pciAddress(std::uint64_t domain,
                        std::uint64_t bus,
                        std::uint64_t device,
@@ -158,6 +169,7 @@ class NvmlSensor : public Sensor {
         limit_(limit) {}
 
   std::optional<EnergyReading> read() override {
+    const CrashHint hint(NvmlHint);
     unsigned long long millijoules = 0;
     if (energy_(device_, &millijoules) != Success) {
       return {};
@@ -185,6 +197,7 @@ class AmdSmiSensor : public Sensor {
         limit_(limit) {}
 
   std::optional<EnergyReading> read() override {
+    const CrashHint hint(AmdSmiHint);
     std::uint64_t accumulator = 0;
     float resolution = 0;
     std::uint64_t timestamp = 0;
@@ -215,6 +228,7 @@ class RocmSmiSensor : public Sensor {
         limit_(limit) {}
 
   std::optional<EnergyReading> read() override {
+    const CrashHint hint(RocmSmiHint);
     std::uint64_t accumulator = 0;
     float resolution = 0;
     std::uint64_t timestamp = 0;
@@ -241,6 +255,7 @@ class LevelZeroSensor : public Sensor {
       : Sensor("levelzero", std::move(name), Part::Devices), domain_(domain), energy_(energy) {}
 
   std::optional<EnergyReading> read() override {
+    const CrashHint hint(LevelZeroHint);
     zes::EnergyCounter counter{};
     if (energy_(domain_, &counter) != Success) {
       return {};
@@ -265,6 +280,7 @@ void keep(std::vector<std::unique_ptr<Sensor>>& sensors, std::unique_ptr<Sensor>
 } // namespace
 
 std::vector<std::unique_ptr<Sensor>> nvmlSensors() {
+  const CrashHint hint(NvmlHint);
   static const auto Nvml = Library::open({"libnvidia-ml.so.1", "libnvidia-ml.so"});
   std::vector<std::unique_ptr<Sensor>> sensors;
   if (!Nvml.has_value()) {
@@ -307,6 +323,7 @@ std::vector<std::unique_ptr<Sensor>> nvmlSensors() {
 }
 
 std::vector<std::unique_ptr<Sensor>> amdSmiSensors() {
+  const CrashHint hint(AmdSmiHint);
   static const auto AmdSmi = Library::open(rocmLibraryNames("libamd_smi.so"));
   std::vector<std::unique_ptr<Sensor>> sensors;
   if (!AmdSmi.has_value()) {
@@ -362,6 +379,7 @@ std::vector<std::unique_ptr<Sensor>> amdSmiSensors() {
 }
 
 std::vector<std::unique_ptr<Sensor>> rocmSmiSensors() {
+  const CrashHint hint(RocmSmiHint);
   std::vector<std::string> names;
   for (const auto* version : {"librocm_smi64.so", "librocm_smi64.so.7", "librocm_smi64.so.6"}) {
     for (auto& name : rocmLibraryNames(version)) {
@@ -406,6 +424,7 @@ std::vector<std::unique_ptr<Sensor>> rocmSmiSensors() {
 }
 
 std::vector<std::unique_ptr<Sensor>> levelZeroSensors() {
+  const CrashHint hint(LevelZeroHint);
   static const auto LevelZero = Library::open({"libze_loader.so.1", "libze_loader.so"});
   std::vector<std::unique_ptr<Sensor>> sensors;
   if (!LevelZero.has_value()) {
