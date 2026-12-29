@@ -18,6 +18,7 @@
 #include "MeshReader.t.h"
 #include "PointMapper.t.h"
 #include "PumlBoundary.t.h"   // IWYU pragma: keep
+#include "PumlPlacement.t.h"  // IWYU pragma: keep
 #include "QueryGenerator.t.h" // IWYU pragma: keep
 #include "Transformations.t.h"
 #include "TriangleTree.t.h"          // IWYU pragma: keep

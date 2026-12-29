@@ -55,6 +55,11 @@ class SeissolxdmfExtended(seissolxdmf.seissolxdmf):
             outputTimes.append(float(Property.get("Value")))
         return outputTimes
 
+    def FieldsWithoutTimeSteps(self):
+        """returns the fields that the file has once, and not for every time step (e.g. partition)"""
+        fields = self.tree.getroot().findall("Domain/Grid/Grid[1]/Attribute")
+        return [field.get("Name") for field in fields if field.find("DataItem").get("ItemType") != "HyperSlab"]
+
     def ComputeTimeIndices(self, at_time):
         """retrive list of time index in file"""
         outputTimes = np.array(sx.OutputTimes())
@@ -196,7 +201,7 @@ else:
 # Write data items
 if args.Data[0]=='all':
     args.Data = sorted(sx.ReadAvailableDataFields())
-    for to_remove in ["partition", "locationFlag"]:
+    for to_remove in sx.FieldsWithoutTimeSteps() + ["locationFlag"]:
         if to_remove in args.Data:
             args.Data.remove(to_remove)
     print(f"args.Data was set to all and now contains {args.Data}")
@@ -244,5 +249,6 @@ prefix = os.path.splitext(args.xdmfFilename)[0]
 
 dt = recreateXdmf.ReadDtFromXdmf(args.xdmfFilename)
 nvertex = recreateXdmf.ReadNvertexFromXdmf(args.xdmfFilename)
-ndt, nmem = recreateXdmf.ReadNdtNmemFromXdmf(args.xdmfFilename)
-recreateXdmf.recreateXdmf(prefix, prefix_new, nvertex, nElements, nElements, dt, indices, args.Data, not write2Binary, myprec, args.add2prefix)
+recreateXdmf.recreateXdmf(
+    prefix, prefix_new, nvertex, nElements, nElements, dt, indices, args.Data, not write2Binary, myprec, args.add2prefix, sx.OutputTimes()
+)

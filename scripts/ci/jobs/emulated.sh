@@ -70,7 +70,9 @@ build)
   ;;
 test)
   cd build
-  ctest -j "$(ci_cpus)" -LE convergence --output-on-failure --output-junit junit.xml
+  # Without the cases that run for hundreds of steps: for the instructions of the target, the tests
+  # of the generated kernels and the short cases count.
+  ctest -j "$(ci_cpus)" -LE "convergence|waves" --output-on-failure --output-junit junit.xml
   ;;
 *)
   echo "usage: $0 dependencies|easi|build|test" >&2

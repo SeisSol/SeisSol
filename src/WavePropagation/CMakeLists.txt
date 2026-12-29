@@ -14,9 +14,12 @@ add_library(seissol-wavepropagation OBJECT
     Output/IntegrationStage.cpp
     Output/Receiver.cpp
     Output/ReceiverWriter.cpp
+    Output/SurfaceStorage.cpp
     Physics/Common.cpp
     Physics/anisotropic/Datastructures.cpp
     Physics/poroelastic/Datastructures.cpp
+    Physics/viscoacoustic/Attenuation.cpp
+    Physics/viscoelastic/Attenuation.cpp
     Setup/BoundaryMappings.cpp
     Setup/BoxSimulation.cpp
     Setup/Buckets.cpp
@@ -27,6 +30,7 @@ add_library(seissol-wavepropagation OBJECT
     Setup/FaceStorages.cpp
     Setup/MaterialParameterDB.cpp
     Setup/Timesteps.cpp
+    Solver/BoundaryStorage.cpp
     Solver/ConfigBoundary.cpp
     Solver/LocalIntegrationRecorder.cpp
     Solver/NeighIntegrationRecorder.cpp
@@ -34,6 +38,7 @@ add_library(seissol-wavepropagation OBJECT
     Solver/TimeCommon.cpp
     Solver/WaveCluster.cpp
     Solver/WaveClusterFactory.cpp
+    WavePropagationParameters.cpp
 )
 
 # the kernels of the solvers the configurations advance their cells with (cmake/configs.cmake);

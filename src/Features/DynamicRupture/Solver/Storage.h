@@ -167,76 +167,10 @@ struct DynamicRupture {
   using Ref = initializer::CellRef<Cfg>;
   using Backmap = initializer::StorageBackmap<1>;
 
-  virtual void addTo(Storage& storage) {
-    using namespace seissol::initializer;
-    const auto mask = LayerMask(Ghost);
-    // a face of a fault is the face of its plus side (see Faces)
-    Faces::addTo(storage);
-    storage.add<TimeDofsPlus>(mask, Alignment, AllocationMode::HostOnly, true);
-    storage.add<TimeDofsMinus>(mask, Alignment, AllocationMode::HostOnly, true);
-    storage.add<TimeDerivativePlus>(mask, Alignment, AllocationMode::HostOnly, true);
-    storage.add<TimeDerivativeMinus>(mask, Alignment, AllocationMode::HostOnly, true);
-    storage.add<TimeDerivativePlusDevice>(mask, Alignment, AllocationMode::HostOnly, true);
-    storage.add<TimeDerivativeMinusDevice>(mask, Alignment, AllocationMode::HostOnly, true);
-    storage.add<ImposedStatePlus>(mask, PagesizeHeap, allocationModeDR());
-    storage.add<ImposedStateMinus>(mask, PagesizeHeap, allocationModeDR());
-    storage.add<GodunovData>(mask, Alignment, allocationModeDR());
-    storage.add<FluxSolverPlus>(mask, Alignment, allocationModeDR());
-    storage.add<FluxSolverMinus>(mask, Alignment, allocationModeDR());
-    storage.add<FaceInformation>(mask, Alignment, AllocationMode::HostOnly, true);
-    storage.add<WaveSpeedsPlus>(mask, Alignment, allocationModeDR(), true);
-    storage.add<WaveSpeedsMinus>(mask, Alignment, allocationModeDR(), true);
-    storage.add<DREnergyOutputVar>(mask, Alignment, allocationModeDR());
-    storage.add<ImpAndEta>(mask, Alignment, allocationModeDR(), true);
-    storage.add<ImpedanceMatrices>(mask, Alignment, allocationModeDR(), true);
-    storage.add<RuptureTime>(mask, Alignment, allocationModeDR());
-
-    // NOTE: the number of stress sources per face is passed here.
-    storage.add<StressSourceInFaultCS>(
-        mask, Alignment, allocationModeDR(), true, stressSourceCount);
-    storage.add<StressSourcePressure>(mask, Alignment, allocationModeDR(), true, stressSourceCount);
-    storage.add<StressSourceOnset>(mask, Alignment, allocationModeDR(), true, stressSourceCount);
-    storage.add<StressSourceRiseTime>(mask, Alignment, allocationModeDR(), true, stressSourceCount);
-
-    storage.add<RuptureTimePending>(mask, Alignment, allocationModeDR());
-    storage.add<DynStressTime>(mask, Alignment, allocationModeDR());
-    storage.add<DynStressTimePending>(mask, Alignment, allocationModeDR());
-    storage.add<Mu>(mask, Alignment, allocationModeDR());
-    storage.add<AccumulatedSlipMagnitude>(mask, Alignment, allocationModeDR());
-    storage.add<Slip1>(mask, Alignment, allocationModeDR());
-    storage.add<Slip2>(mask, Alignment, allocationModeDR());
-    storage.add<SlipRateMagnitude>(mask, Alignment, allocationModeDR());
-    storage.add<SlipRate1>(mask, Alignment, allocationModeDR());
-    storage.add<SlipRate2>(mask, Alignment, allocationModeDR());
-    storage.add<PeakSlipRate>(mask, Alignment, allocationModeDR());
-    storage.add<Traction1>(mask, Alignment, allocationModeDR());
-    storage.add<Traction2>(mask, Alignment, allocationModeDR());
-    storage.add<QInterpolatedPlus>(mask, Alignment, allocationModeDR());
-    storage.add<QInterpolatedMinus>(mask, Alignment, allocationModeDR());
-
-    if constexpr (isDeviceOn()) {
-      storage.add<IdofsPlusOnDevice>(LayerMask(), Alignment, AllocationMode::DeviceOnly);
-      storage.add<IdofsMinusOnDevice>(LayerMask(), Alignment, AllocationMode::DeviceOnly);
-    }
-  }
+  virtual void addTo(Storage& storage);
 
   virtual void registerCheckpointVariables(io::instance::checkpoint::CheckpointManager& manager,
-                                           Storage& storage) const {
-    manager.registerData<Mu>("mu", storage);
-    manager.registerData<SlipRate1>("slipRate1", storage);
-    manager.registerData<SlipRate2>("slipRate2", storage);
-    // the slip rate the rupture time of the first sub-step after a restart is interpolated from
-    manager.registerData<SlipRateMagnitude>("slipRateMagnitude", storage);
-    manager.registerData<AccumulatedSlipMagnitude>("accumulatedSlipMagnitude", storage);
-    manager.registerData<Slip1>("slip1", storage);
-    manager.registerData<Slip2>("slip2", storage);
-    manager.registerData<PeakSlipRate>("peakSlipRate", storage);
-    manager.registerData<RuptureTime>("ruptureTime", storage);
-    manager.registerData<RuptureTimePending>("ruptureTimePending", storage);
-    manager.registerData<DynStressTime>("dynStressTime", storage);
-    manager.registerData<DynStressTimePending>("dynStressTimePending", storage);
-    manager.registerData<DREnergyOutputVar>("drEnergyOutput", storage);
-  }
+                                           Storage& storage) const;
 };
 
 /// The variables of linear slip weakening: the friction coefficient falls linearly from the static
@@ -257,15 +191,7 @@ struct LTSLinearSlipWeakening : public DynamicRupture {
   explicit LTSLinearSlipWeakening(const initializer::parameters::DRParameters* parameters)
       : DynamicRupture(parameters) {}
 
-  void addTo(Storage& storage) override {
-    DynamicRupture::addTo(storage);
-    const auto mask = initializer::LayerMask(Ghost);
-    storage.add<DC>(mask, Alignment, allocationModeDR(), true);
-    storage.add<MuS>(mask, Alignment, allocationModeDR(), true);
-    storage.add<MuD>(mask, Alignment, allocationModeDR(), true);
-    storage.add<Cohesion>(mask, Alignment, allocationModeDR(), true);
-    storage.add<ForcedRuptureTime>(mask, Alignment, allocationModeDR(), true);
-  }
+  void addTo(Storage& storage) override;
 };
 
 /// The variables of linear slip weakening with a regularized strength, for faults between two
@@ -277,17 +203,10 @@ struct LTSLinearSlipWeakeningBimaterial : public LTSLinearSlipWeakening {
   explicit LTSLinearSlipWeakeningBimaterial(const initializer::parameters::DRParameters* parameters)
       : LTSLinearSlipWeakening(parameters) {}
 
-  void addTo(Storage& storage) override {
-    LTSLinearSlipWeakening::addTo(storage);
-    const auto mask = initializer::LayerMask(Ghost);
-    storage.add<RegularizedStrength>(mask, Alignment, allocationModeDR());
-  }
+  void addTo(Storage& storage) override;
 
   void registerCheckpointVariables(io::instance::checkpoint::CheckpointManager& manager,
-                                   Storage& storage) const override {
-    LTSLinearSlipWeakening::registerCheckpointVariables(manager, storage);
-    manager.registerData<RegularizedStrength>("regularizedStrength", storage);
-  }
+                                   Storage& storage) const override;
 };
 
 /// The variables of the rate-and-state friction laws; the aging law, the slip law, and severe
@@ -315,26 +234,10 @@ struct LTSRateAndState : public DynamicRupture {
   explicit LTSRateAndState(const initializer::parameters::DRParameters* parameters)
       : DynamicRupture(parameters) {}
 
-  void addTo(Storage& storage) override {
-    DynamicRupture::addTo(storage);
-    const auto mask = initializer::LayerMask(Ghost);
-    storage.add<RsA>(mask, Alignment, allocationModeDR(), true);
-    storage.add<RsSl0>(mask, Alignment, allocationModeDR(), true);
-    storage.add<StateVariable>(mask, Alignment, allocationModeDR());
-    storage.add<RsF0>(mask, Alignment, allocationModeDR(), true);
-    storage.add<RsMuW>(mask, Alignment, allocationModeDR(), true);
-    storage.add<RsB>(mask, Alignment, allocationModeDR(), true);
-    storage.add<ConvergenceInner>(mask, Alignment, allocationModeDR());
-    storage.add<ConvergenceOuter>(mask, Alignment, allocationModeDR());
-  }
+  void addTo(Storage& storage) override;
 
   void registerCheckpointVariables(io::instance::checkpoint::CheckpointManager& manager,
-                                   Storage& storage) const override {
-    DynamicRupture::registerCheckpointVariables(manager, storage);
-    manager.registerData<StateVariable>("stateVariable", storage);
-    manager.registerData<ConvergenceInner>("convergenceInner", storage);
-    manager.registerData<ConvergenceOuter>("convergenceOuter", storage);
-  }
+                                   Storage& storage) const override;
 };
 
 /// The variables of rate-and-state friction with fast velocity weakening.
@@ -346,11 +249,7 @@ struct LTSRateAndStateFastVelocityWeakening : public LTSRateAndState {
       const initializer::parameters::DRParameters* parameters)
       : LTSRateAndState(parameters) {}
 
-  void addTo(Storage& storage) override {
-    LTSRateAndState::addTo(storage);
-    const auto mask = initializer::LayerMask(Ghost);
-    storage.add<RsSrW>(mask, Alignment, allocationModeDR(), true);
-  }
+  void addTo(Storage& storage) override;
 };
 
 /// The variables that thermal pressurization adds to those of a friction law (see LTSWithTerm). The
@@ -382,23 +281,10 @@ struct LTSThermalPressurization {
   /// the hydraulic diffusivity (m^2/s), per point
   struct HydraulicDiffusivity : public initializer::VariantVariable<PointReals> {};
 
-  void addTo(DynamicRupture::Storage& storage) const {
-    const auto mask = initializer::LayerMask(Ghost);
-    storage.add<Temperature>(mask, Alignment, allocationModeDR());
-    storage.add<Pressure>(mask, Alignment, allocationModeDR());
-    storage.add<Theta>(mask, Alignment, allocationModeDR(), false, tpGridPointCount);
-    storage.add<PressureSpectrum>(mask, Alignment, allocationModeDR(), false, tpGridPointCount);
-    storage.add<HalfWidthShearZone>(mask, Alignment, allocationModeDR(), true);
-    storage.add<HydraulicDiffusivity>(mask, Alignment, allocationModeDR(), true);
-  }
+  void addTo(DynamicRupture::Storage& storage) const;
 
   void registerCheckpointVariables(io::instance::checkpoint::CheckpointManager& manager,
-                                   DynamicRupture::Storage& storage) const {
-    manager.registerData<Temperature>("temperature", storage);
-    manager.registerData<Pressure>("pressure", storage);
-    manager.registerData<Theta>("theta", storage);
-    manager.registerData<PressureSpectrum>("pressureSpectrum", storage);
-  }
+                                   DynamicRupture::Storage& storage) const;
 };
 
 /// The parameters of the nonlinear radiation damping per point (see
@@ -415,11 +301,7 @@ struct LTSNonlinearDamping {
   /// V_0 of the damping (m/s), `nrd_slipRate` in the file of the fault
   struct DampingSlipRate : public initializer::VariantVariable<PointReals> {};
 
-  static void addTo(DynamicRupture::Storage& storage) {
-    const auto mask = initializer::LayerMask(Ghost);
-    storage.add<DampingStress>(mask, Alignment, allocationModeDR(), true);
-    storage.add<DampingSlipRate>(mask, Alignment, allocationModeDR(), true);
-  }
+  static void addTo(DynamicRupture::Storage& storage);
 
   static void registerCheckpointVariables(io::instance::checkpoint::CheckpointManager& /*manager*/,
                                           DynamicRupture::Storage& /*storage*/) {}
@@ -459,13 +341,7 @@ struct LTSImposedSlipRates : public DynamicRupture {
   explicit LTSImposedSlipRates(const initializer::parameters::DRParameters* parameters)
       : DynamicRupture(parameters) {}
 
-  void addTo(Storage& storage) override {
-    DynamicRupture::addTo(storage);
-    const auto mask = initializer::LayerMask(Ghost);
-    storage.add<ImposedSlipDirection1>(mask, Alignment, allocationModeDR(), true);
-    storage.add<ImposedSlipDirection2>(mask, Alignment, allocationModeDR(), true);
-    storage.add<OnsetTime>(mask, Alignment, allocationModeDR(), true);
-  }
+  void addTo(Storage& storage) override;
 };
 
 /// The variables of imposed slip rates after a regularized Yoffe function (see
@@ -479,12 +355,7 @@ struct LTSImposedSlipRatesYoffe : public LTSImposedSlipRates {
   explicit LTSImposedSlipRatesYoffe(const initializer::parameters::DRParameters* parameters)
       : LTSImposedSlipRates(parameters) {}
 
-  void addTo(Storage& storage) override {
-    LTSImposedSlipRates::addTo(storage);
-    const auto mask = initializer::LayerMask(Ghost);
-    storage.add<TauS>(mask, Alignment, allocationModeDR(), true);
-    storage.add<TauR>(mask, Alignment, allocationModeDR(), true);
-  }
+  void addTo(Storage& storage) override;
 };
 
 /// The variables of imposed slip rates after a smooth pulse (see dr::friction_law::GaussianSTF).
@@ -495,11 +366,7 @@ struct LTSImposedSlipRatesGaussian : public LTSImposedSlipRates {
   explicit LTSImposedSlipRatesGaussian(const initializer::parameters::DRParameters* parameters)
       : LTSImposedSlipRates(parameters) {}
 
-  void addTo(Storage& storage) override {
-    LTSImposedSlipRates::addTo(storage);
-    const auto mask = initializer::LayerMask(Ghost);
-    storage.add<RiseTime>(mask, Alignment, allocationModeDR(), true);
-  }
+  void addTo(Storage& storage) override;
 };
 
 /// The variables of a slip that is imposed at once (see dr::friction_law::DeltaSTF): those of all

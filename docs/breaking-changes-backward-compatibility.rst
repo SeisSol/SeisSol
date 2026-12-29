@@ -13,6 +13,124 @@ To keep up-to-date with changes in compute-centers and geoscientists' needs, bre
 
 All breaking changes for version 0.9.0 and later are listed here.
 
+The plastic strain
+~~~~~~~~~~~~~~~~~~
+(since the plastic strain takes the stress that the relaxation releases)
+
+The plastic strain, in the wave field output and in checkpoints, and the accumulated plastic strain
+:math:`\eta` with the plastic moment of the energy output, grow in a time step by the stress that the
+plastic relaxation of the step releases, over :math:`2\mu`. They used to grow by the rate of the
+plastic strain at the start of the relaxation times the time step, which exceeds that by the factor
+:math:`(\Delta t / T_v) / (1 - \exp(-\Delta t / T_v))`: by half a per cent for
+:math:`\Delta t / T_v = 0.01`, by 6 per cent for 0.125 and eightfold for 8; with :math:`T_v = 0`, the
+plastic strain was not a number. :math:`\eta` grows by
+:math:`\sqrt{\tfrac{1}{2} \Delta\epsilon^p_{ij} \Delta\epsilon^p_{ij}}` over all nine components of
+the tensor, as its definition has it (Wollherr et al., 2018), where it used to count each shear
+component once instead of twice: in pure shear, :math:`\eta` and the plastic moment came out
+:math:`1/\sqrt{2}` of what they are now. The stress, and with it the wave field, stays as it was.
+
+The samples of the on-fault receivers
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the on-fault receivers sample at fixed times within the time steps)
+
+The on-fault receivers sample at the multiples of the new parameter ``pickdt`` of the
+``Pickpoint`` section, or without it every ``printtimeinterval`` time steps of the finest time
+cluster with fault faces counted from time zero, and at the end of the simulation. A sample takes
+the wave field of its time from the time derivatives of the cells, and the friction state
+interpolated linearly within the time step. Before, the receivers sampled in the time steps of the
+finest cluster with fault faces, counted from the last synchronization point, with the wave field
+of the start of the step and the friction state of its end; a face of a coarser cluster repeated
+the state of its step. After a restart, the first sample carries the time of the checkpoint, and
+the wave field of that time; it used to lack the wave field, as it did in a run whose initial
+condition has one.
+
+A receiver belongs to one fault face, the closest one of all ranks. Where a receiver lay over or
+under faces on several ranks (with several faults, where a fault bends or branches, and on the
+edges of the faces), each of these ranks used to write its samples, into the same file.
+
+The names of the receiver files
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(after 1.3.2, June 2025)
+
+The text files of the receivers have no rank in their names any more:
+``<prefix>-receiver-00001.dat`` and ``<prefix>-faultreceiver-00001.dat`` in place of
+``<prefix>-receiver-00001-00000.dat`` and ``<prefix>-faultreceiver-00001-00000.dat``.
+
+The static frictional work
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the static frictional work takes the traction at the output time)
+
+The static frictional work of the energy output (``static_frictional_work``) takes the traction of
+the cells at the faults at the time of the output, as it takes the slip, and as the elementwise fault
+output does. It used to take the traction at the start of the last time step of each cell. For TPV5
+on a very coarse mesh (19 thousand cells), the values differ by up to 0.2 %.
+
+Clusters on the host in builds for GPUs
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since all clusters compute on the GPU)
+
+``SEISSOL_DEVICE_HOST_SWITCH``, which let the clusters below a number of cells compute on the host in
+a build for a GPU, has no effect any more: all clusters compute on the GPU, as they did without it.
+With ``auto``, no cluster ever went to the host. With a number, the results were only right if the
+host and the GPU shared all of the data (``SEISSOL_USM=1``, and with several processes
+``SEISSOL_USM_MPI=1`` as well).
+
+Unified memory on GPUs
+~~~~~~~~~~~~~~~~~~~~~~
+(since the outputs copy only what they read from the GPU)
+
+``SEISSOL_USM`` and ``SEISSOL_USM_MPI`` are off by default on all systems. They used to be on by
+default where the GPU shares its memory with the CPU (e.g. Grace Hopper, Grace Blackwell, MI300A,
+APUs). The host then keeps a copy of the data; on an APU, it takes memory from the same pool as the
+GPU. ``SEISSOL_USM=1`` brings back the former behavior.
+
+The files of a mesh output in VTKHDF
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since a single time series is the default of VTKHDF)
+
+A mesh output written as VTKHDF (with a ``vtkorder``) that is given no grouping
+of its steps writes them all into one file, as a VTKHDF time series
+(``monolith``), instead of one file per step; see :ref:`io_infrastructure`. Setting
+``outputtimeseries = 'snapshot'`` in the ``output`` section brings back a file
+per step for all mesh outputs written as VTKHDF. Nothing changes for an output
+written as Xdmf, whose files hold all steps anyway.
+
+The numerical flux next to the fault on several ranks
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since a rank knows the types of all faces of its ghost cells)
+
+``numfluxnearfault`` holds for both sides of a face where one of the two cells has a dynamic rupture
+face, on any number of ranks. Where only the cell on another rank touched the fault, a rank used to
+take ``numflux`` for its side of the face, and the other rank ``numfluxnearfault``. Runs with dynamic
+rupture on several ranks whose two fluxes differ change at those faces.
+
+The free surface with gravity on a solid
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the check of the boundary conditions knows the materials of the cells)
+
+SeisSol stops at a mesh that has the free surface with gravity on a cell with a shear modulus, as
+:doc:`boundary-conditions` says: the condition holds for a fluid only. The check used to come before the
+materials were known, so that such a mesh ran, with the condition of a fluid on the solid. Give these
+faces, for example the land beside an ocean, the free surface without gravity.
+
+Boundary conditions of fused simulations
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the kernels with the nodes of a face read their matrices the right way round)
+
+With fused simulations, the analytical and the Dirichlet boundary condition and the free surface with
+gravity, together with the energy of its displacement, were wrong. Each simulation has the results of a
+run of its own now.
+
+Displaced and scaled meshes
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since SeisSol moves a mesh as soon as it has read it)
+
+The time steps, the clusters of local time stepping and the weights of the partitioning follow from the
+mesh as ``displacement`` and ``scalingmatrixx``, ``y`` and ``z`` place it. They came from the mesh as the
+file has it, so that a mesh in kilometers, scaled by 1000, took 1000 times as many time steps as it
+needed, and one that was scaled down took steps beyond the limit of stability. The versions 1.3.1 and
+1.3.2 do not have this fault. A mesh that the scaling mirrors runs now, too.
+
 The pore pressure on a fault in a porous medium
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 (since the fault output and the initial state take the pore pressure of the medium)
@@ -58,104 +176,6 @@ new one.
 The pore pressure is accurate for any hydraulic and thermal diffusivity now. It used to lose digits
 where the two are close to each other, above all in single precision and in long runs, and was not a
 number where they are equal. Elsewhere, the results change by rounding.
-
-The numerical flux next to the fault on several ranks
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-(since a rank knows the types of all faces of its ghost cells)
-
-``numfluxnearfault`` holds for both sides of a face where one of the two cells has a dynamic rupture
-face, on any number of ranks. Where only the cell on another rank touched the fault, a rank used to
-take ``numflux`` for its side of the face, and the other rank ``numfluxnearfault``. Runs with dynamic
-rupture on several ranks whose two fluxes differ change at those faces.
-
-Boundary conditions of fused simulations
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-(since the kernels with the nodes of a face read their matrices the right way round)
-
-With fused simulations, the analytical and the Dirichlet boundary condition and the free surface with
-gravity, together with the energy of its displacement, were wrong. Each simulation has the results of a
-run of its own now.
-
-Free surfaces with gravity on cells with shear
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-(since the types of the faces are checked after the materials are set)
-
-A run stops during initialization if a cell with a free surface with gravity (face type 2) has a shear
-modulus other than zero, as :doc:`boundary-conditions` says. The check was there, but came before the
-cells had their materials, and let every cell pass: the run went on with a condition that is meant for
-a fluid. The surface of a solid is an ordinary free surface (face type 1).
-
-The plastic strain
-~~~~~~~~~~~~~~~~~~
-(since the plastic strain takes the stress that the relaxation releases)
-
-The plastic strain, in the wave field output and in checkpoints, and the accumulated plastic strain
-:math:`\eta` with the plastic moment of the energy output, grow in a time step by the stress that the
-plastic relaxation of the step releases, over :math:`2\mu`. They used to grow by the rate of the
-plastic strain at the start of the relaxation times the time step, which exceeds that by the factor
-:math:`(\Delta t / T_v) / (1 - \exp(-\Delta t / T_v))`: by half a per cent for
-:math:`\Delta t / T_v = 0.01`, by 6 per cent for 0.125 and eightfold for 8; with :math:`T_v = 0`, the
-plastic strain was not a number. :math:`\eta` grows by
-:math:`\sqrt{\tfrac{1}{2} \Delta\epsilon^p_{ij} \Delta\epsilon^p_{ij}}` over all nine components of
-the tensor, as its definition has it (Wollherr et al., 2018), where it used to count each shear
-component once instead of twice: in pure shear, :math:`\eta` and the plastic moment came out
-:math:`1/\sqrt{2}` of what they are now. The stress, and with it the wave field, stays as it was.
-
-The samples of the on-fault receivers
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-(since the on-fault receivers sample at fixed times within the time steps)
-
-The on-fault receivers sample at the multiples of the new parameter ``pickdt`` of the
-``Pickpoint`` section, or without it every ``printtimeinterval`` time steps of the finest time
-cluster with fault faces counted from time zero, and at the end of the simulation. A sample takes
-the wave field of its time from the time derivatives of the cells, and the friction state
-interpolated linearly within the time step. Before, the receivers sampled in the time steps of the
-finest cluster with fault faces, counted from the last synchronization point, with the wave field
-of the start of the step and the friction state of its end; a face of a coarser cluster repeated
-the state of its step. After a restart, the first sample carries the time of the checkpoint.
-
-A receiver belongs to one fault face, the closest one of all ranks. Where a receiver lay over or
-under faces on several ranks (as it can where a fault bends or branches, and on the edges of the
-faces), each of these ranks used to write its samples, into the same file.
-
-The static frictional work
-~~~~~~~~~~~~~~~~~~~~~~~~~~
-(since the static frictional work takes the traction at the output time)
-
-The static frictional work of the energy output (``static_frictional_work``) takes the traction of
-the cells at the faults at the time of the output, as it takes the slip, and as the elementwise fault
-output does. It used to take the traction at the start of the last time step of each cell. For TPV5
-on a very coarse mesh (19 thousand cells), the values differ by up to 0.2 %.
-
-Clusters on the host in builds for GPUs
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-(since all clusters compute on the GPU)
-
-``SEISSOL_DEVICE_HOST_SWITCH``, which let the clusters below a number of cells compute on the host in
-a build for a GPU, has no effect any more: all clusters compute on the GPU, as they did without it.
-With ``auto``, no cluster ever went to the host. With a number, the results were only right if the
-host and the GPU shared all of the data (``SEISSOL_USM=1``, and with several processes
-``SEISSOL_USM_MPI=1`` as well).
-
-Unified memory on GPUs
-~~~~~~~~~~~~~~~~~~~~~~
-(since the outputs copy only what they read from the GPU)
-
-``SEISSOL_USM`` and ``SEISSOL_USM_MPI`` are off by default on all systems. They used to be on by
-default where the GPU shares its memory with the CPU (e.g. Grace Hopper, Grace Blackwell, MI300A,
-APUs). The host then keeps a copy of the data; on an APU, it takes memory from the same pool as the
-GPU. ``SEISSOL_USM=1`` brings back the former behavior.
-
-The files of a mesh output in VTKHDF
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-(since a single time series is the default of VTKHDF)
-
-A mesh output written as VTKHDF (with a ``vtkorder``) that is given no grouping
-of its steps writes them all into one file, as a VTKHDF time series
-(``monolith``), instead of one file per step; see :ref:`io_infrastructure`. Setting
-``outputtimeseries = 'snapshot'`` in the ``output`` section brings back a file
-per step for all mesh outputs written as VTKHDF. Nothing changes for an output
-written as Xdmf, whose files hold all steps anyway.
 
 The quadrature rule of the dynamic rupture faces
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -503,6 +523,13 @@ Fault-specific yaml file (`fault.yaml`):
 +-------------------------------+---------------------------------------------------------------------------------------------------+
 | ``RS_muw``                    |  ``rs_muw`` (only until `#1540 <https://github.com/SeisSol/SeisSol/pull/1540>`_)                  |
 +-------------------------------+---------------------------------------------------------------------------------------------------+
+
+The version of easi
+~~~~~~~~~~~~~~~~~~~
+(since CMake evaluates a function with easi)
+
+SeisSol does not build with easi 1.5.0 to 1.7.0 any more, since these versions compute some functions
+in ``!FunctionMap`` incorrectly. Use easi 1.7.1 or later, see :ref:`refused_easi`.
 
 FORTRAN Removal
 ~~~~~~~~~~~~~~~

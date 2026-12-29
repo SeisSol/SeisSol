@@ -15,7 +15,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <functional>
 #include <memory>
 #include <mpi.h>
@@ -86,8 +85,9 @@ class Hdf5Table {
     entry.name = name;
     entry.shape = shape;
     entry.datatype = datatype::inferDatatype<T>();
-    entry.bytes.resize(values.size() * sizeof(T));
-    std::memcpy(entry.bytes.data(), values.data(), entry.bytes.size());
+    // (a rank without points has none, which memcpy does not take)
+    const auto* bytes = reinterpret_cast<const char*>(values.data());
+    entry.bytes.assign(bytes, bytes + values.size() * sizeof(T));
     pointData_.emplace_back(std::move(entry));
   }
 

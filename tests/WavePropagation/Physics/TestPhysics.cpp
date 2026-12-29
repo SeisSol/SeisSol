@@ -12,8 +12,6 @@
 #include "Attenuation.t.h"
 #include "AttenuationFit.t.h"
 #include "ElasticMaterial.t.h"
-#include "FaceCoupling.t.h"
-#include "GodunovState.t.h"
 #include "ImpedanceLayout.t.h" // IWYU pragma: keep
 #include "MaterialConfig.t.h"
 #include "MaterialInvariants.t.h"

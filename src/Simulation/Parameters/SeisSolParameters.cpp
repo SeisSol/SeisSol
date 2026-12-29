@@ -24,6 +24,7 @@
 #include "Features/TimeMirror/ITMParameters.h"
 #include "Features/TimeMirror/Setup/ReadParameters.h"
 #include "Simulation/Parameters/CubeGeneratorParameters.h"
+#include "Simulation/Parameters/FluxParameters.h"
 #include "Simulation/Parameters/LtsParameters.h"
 #include "Simulation/Parameters/MeshParameters.h"
 #include "Simulation/Parameters/ModelParameters.h"
@@ -50,8 +51,10 @@ SeisSolParameters readSeisSolParameters(ParameterReader* parameterReader) {
       readInitializationParameters(parameterReader, runConfigs);
   const MeshParameters meshParameters = readMeshParameters(parameterReader);
   const ModelParameters modelParameters = readModelParameters(parameterReader, runConfigs);
-  const WavePropagationParameters wavePropagationParameters =
+  WavePropagationParameters wavePropagationParameters =
       readWavePropagationParameters(parameterReader, runConfigs);
+  // the face map may give the flux of regular faces by their tags and mesh groups
+  wavePropagationParameters.fluxRules = readFaceFluxRules(meshParameters.faceMapFile);
   const PlasticityParameters plasticityParameters = readPlasticityParameters(parameterReader);
   const ITMParameters timeMirrorParameters = readITMParameters(parameterReader);
   const OutputParameters outputParameters = readOutputParameters(

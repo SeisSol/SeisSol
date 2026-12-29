@@ -43,11 +43,7 @@ struct Boundary {
   using Ref = initializer::CellRef<Cfg>;
   using Backmap = initializer::StorageBackmap<1>;
 
-  static void addTo(Storage& storage) {
-    const auto mask = initializer::LayerMask(Ghost);
-    Faces::addTo(storage);
-    storage.add<FaceInformation>(mask, Alignment, allocationModeBoundary());
-  }
+  static void addTo(Storage& storage);
 };
 
 } // namespace seissol

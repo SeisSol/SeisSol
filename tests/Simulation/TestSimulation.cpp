@@ -8,6 +8,7 @@
 #include <doctest.h>
 
 #include "Estimator.t.h"
+#include "Parameters/FluxParameters.t.h"
 #include "Parameters/ModelParameters.t.h"
 #include "Parameters/OutputParameters.t.h"
 #include "Parameters/ParameterOverrides.t.h"
