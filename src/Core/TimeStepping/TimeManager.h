@@ -323,8 +323,8 @@ class TimeManager {
    */
   [[nodiscard]] bool kernelTimesKnown() const { return kernelTimesKnown_; }
 
-  /// Gives back what the clusters hold of the device and of MPI, before both get finalized.
-  /// Collective.
+  /// Gives back what the clusters hold of the device and of MPI, before both get finalized; does
+  /// nothing without clusters. Collective.
   void freeDynamicResources();
 
   /**

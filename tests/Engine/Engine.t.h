@@ -113,7 +113,8 @@ inline void initializeDevice() {
 inline Outcome simulate(ConfigId config) {
   RunContext run(utils::Env("SEISSOL_"));
   solver::BoxSimulation simulation(run, config, spec());
-  const auto& layout = simulation.clusterLayout();
+  auto& engine = simulation.engine();
+  const auto& layout = engine.clusterLayout();
   REQUIRE(layout.globalClusterCount == 3);
 
   simulation.setConstantState(State);
@@ -121,7 +122,7 @@ inline Outcome simulate(ConfigId config) {
   simulation.advanceTo(endTime);
 
   Outcome outcome;
-  const auto updates = simulation.timeManager().updates();
+  const auto updates = engine.timeManager().updates();
   outcome.updates.assign(layout.globalClusterCount, 0);
   for (std::size_t cluster = 0; cluster < updates.cells.size(); ++cluster) {
     outcome.updates[cluster] = updates.cells[cluster];
@@ -140,7 +141,7 @@ inline Outcome simulate(ConfigId config) {
 
   dispatchConfig(config, [&](auto cfg) {
     using Cfg = decltype(cfg);
-    for (auto& layer : simulation.storage().leaves(Ghost)) {
+    for (auto& layer : engine.ltsStorage().leaves(Ghost)) {
       const auto* dofs = layer.var<LTS::Dofs>(Cfg());
       const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
       for (std::size_t cell = 0; cell < layer.size(); ++cell) {
@@ -201,21 +202,21 @@ TEST_CASE("The clusters wait for those that hold face neighbors of their cells, 
     std::size_t stages = 0;
     RunContext run(utils::Env("SEISSOL_"));
     solver::BoxSimulation simulation(run, config, enginetest::spec());
+    auto& engine = simulation.engine();
 
     // a layer without cells has no cluster (e.g. the copy layers on a single rank), and the stages
     // that a feature adds to all layers go away there
     std::size_t layersWithCells = 0;
-    for (const auto& layer : simulation.storage().leaves(Ghost)) {
+    for (const auto& layer : engine.ltsStorage().leaves(Ghost)) {
       layersWithCells += layer.size() > 0 ? 1 : 0;
-      simulation.timeManager().addStage(layer.id(),
-                                        std::make_unique<enginetest::IdleStage>(stages));
+      engine.timeManager().addStage(layer.id(), std::make_unique<enginetest::IdleStage>(stages));
     }
-    const auto clusters = simulation.timeManager().cellClusters();
+    const auto clusters = engine.timeManager().cellClusters();
     CHECK(clusters.size() == layersWithCells);
     CHECK(stages == layersWithCells);
 
     for (auto* cluster : clusters) {
-      auto& layer = simulation.storage().layer(cluster->layerId());
+      auto& layer = engine.ltsStorage().layer(cluster->layerId());
       CAPTURE(cluster->description());
       const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
       std::set<std::size_t> neighborLayers;

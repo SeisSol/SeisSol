@@ -183,5 +183,17 @@ def test_ci_presets():
         "-DCURVILINEAR=ON",
     } <= set(defines(companions))
     assert companions.testing["exclude_labels"] == ["convergence"]
+    (options,) = cv.build_variants(config, "ci-options")
+    assert options.binary_name == "seissol"
+    assert {
+        "-DCONFIGS=ci-options",
+        "-DSOLVER=linearck",
+        "-DPLASTICITY_METHOD=ip",
+        "-DDR_QUAD_RULE=stroud",
+        "-DBASIS=bernstein",
+        "-DMATERIAL_POINTS=ip",
+        "-DMATERIAL_OPERATOR=assembled",
+    } <= set(defines(options))
+    assert options.testing["exclude_labels"] == ["convergence"]
     gpu = cv.build_variants(config, "ci-gpu")
     assert [v.binary_name for v in gpu] == ["seissol", "seissol-gemmforge"]

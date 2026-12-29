@@ -50,8 +50,7 @@ class BucketManager {
     const uintptr_t offset = this->dataSize_;
     this->dataSize_ += size;
 
-    // the following "hack" was copied from the MemoryManager: the offset goes into a pointer,
-    // plus 1 to differentiate it from nullptr
+    // the offset goes into a pointer, plus 1 to differentiate it from nullptr
     // NOLINTNEXTLINE(performance-no-int-to-ptr)
     return reinterpret_cast<T*>(offset + 1);
   }

@@ -50,14 +50,14 @@ std::size_t boxCellCount(const BoxMeshSpec& spec);
  * tags, which has to outlive it. The cells follow each other by their cubes along z, then y, then
  * x, and are spread evenly over the ranks in that order: partitioned without a partitioning
  * library, every rank holds a slab of the box along x. The box goes through `transform` and gets
- * the layer of `extrusion`, as the mesh of a file does. Collective; the partitioning comes next
+ * the layers `layers`, as the mesh of a file does. Collective; the partitioning comes next
  * (see PUMLReader::partition()).
  */
 std::unique_ptr<PUMLReader>
     readBoxMesh(const BoxMeshSpec& spec,
                 const FaceMap& faceMap,
                 const initializer::parameters::MeshTransform& transform = {},
-                const initializer::parameters::ExtrusionParameters& extrusion = {});
+                const initializer::parameters::AbsorbingLayerParameters& layers = {});
 
 } // namespace seissol::geometry
 

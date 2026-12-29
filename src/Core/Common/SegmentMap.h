@@ -7,6 +7,7 @@
 #ifndef SEISSOL_SRC_CORE_COMMON_SEGMENTMAP_H_
 #define SEISSOL_SRC_CORE_COMMON_SEGMENTMAP_H_
 
+#include <algorithm>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -92,6 +93,16 @@ class SegmentMap {
   [[nodiscard]] std::optional<ValueT> at(KeyT index) const {
     // (ab)use a std::map as a sort of segment tree; to support ranges
     return ranges_.lower_bound(index)->second;
+  }
+
+  /**
+    Whether `predicate` holds for some value of the map.
+   */
+  template <typename F>
+  [[nodiscard]] bool anyOf(const F& predicate) const {
+    return std::ranges::any_of(ranges_, [&](const auto& range) {
+      return range.second.has_value() && predicate(range.second.value());
+    });
   }
 
   private:

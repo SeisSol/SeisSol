@@ -58,7 +58,8 @@ SeisSolParameters readSeisSolParameters(ParameterReader* parameterReader) {
   const OutputParameters outputParameters = readOutputParameters(
       parameterReader, runConfigs.configs(), drParameters.isDynamicRuptureEnabled);
   const SourceParameters sourceParameters = readSourceParameters(parameterReader);
-  const SpongeParameters spongeParameters = readSpongeParameters(parameterReader);
+  const SpongeParameters spongeParameters =
+      readSpongeParameters(parameterReader, meshParameters.absorbingLayers);
   const TimeSteppingParameters timeSteppingParameters =
       readTimeSteppingParameters(parameterReader, runConfigs.configs());
 

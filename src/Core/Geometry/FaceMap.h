@@ -9,7 +9,9 @@
 
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/SegmentMap.h"
+#include "Core/Geometry/AbsorbingLayer.h"
 
+#include <cstdint>
 #include <string>
 
 namespace YAML {
@@ -19,13 +21,22 @@ class Node;
 namespace seissol {
 
 /// From the tags of the faces in a mesh file to the types of the faces.
-using FaceMap = SegmentMap<uint32_t, FaceType>;
+using FaceMap = SegmentMap<std::uint32_t, FaceType>;
 
+/// The YAML file `path` with a face map (see docs/puml-mesh-format.rst). The run ends if there is
+/// no such file.
+YAML::Node loadFaceMap(const std::string& path);
+
+/// The types of the faces that the face map `node` gives.
 FaceMap parseFaceMap(const YAML::Node& node);
 
-//! @brief The face map in the YAML file @p path , as parseFaceMap() reads it.
-FaceMap readFaceMap(const std::string& path);
+/// The layers that the face map `node` gives the absorbing faces with some tags, by these tags.
+/// What it does not say about one of them is as in `general`.
+SegmentMap<std::uint32_t, initializer::parameters::AbsorbingLayer>
+    parseAbsorbingLayers(const YAML::Node& node,
+                         const initializer::parameters::AbsorbingLayer& general);
 
+/// The face map of a run that gives none.
 FaceMap defaultFaceMap();
 
 } // namespace seissol

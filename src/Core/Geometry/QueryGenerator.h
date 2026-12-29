@@ -51,6 +51,10 @@ void bindPointSet(data::DataTable& table, CoordinateFn coordinates, GroupFn grou
   table.bindComputedBatch<std::int32_t>("group", std::move(groups));
 }
 
+/// The point sets `parts` (see bindPointSet()) as one, in their order: a table with the columns x,
+/// y, z and group for the points of all of them.
+data::DataTable joinPointSets(std::vector<data::DataTable> parts);
+
 } // namespace seissol::initializer
 
 #endif // SEISSOL_SRC_CORE_GEOMETRY_QUERYGENERATOR_H_

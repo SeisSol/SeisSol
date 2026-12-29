@@ -36,8 +36,8 @@ class ParameterReader {
   public:
   ParameterReader(const YAML::Node& node, std::string rootPath, bool empty);
 
-  /// The value of `field`, if it is given. A bool is read as a number, and true if that is
-  /// positive.
+  /// The value of `field`, if it is given. A bool is either a number, and true if that is positive,
+  /// or what YAML takes for one, e.g. `true` or `no`.
   template <typename T>
   std::optional<T> read(const std::string& field) {
     if (hasField(field)) {
@@ -233,9 +233,10 @@ class ParameterReader {
     visited_.emplace(field);
     logDebug() << "The field" << field << "was read.";
     try {
-      // booleans are stored as integers
       if constexpr (std::is_same_v<T, bool>) {
-        return node_[field].as<int>() > 0;
+        int number = 0;
+        return YAML::convert<int>::decode(node_[field], number) ? number > 0
+                                                                : node_[field].as<bool>();
       } else {
         return node_[field].as<T>();
       }

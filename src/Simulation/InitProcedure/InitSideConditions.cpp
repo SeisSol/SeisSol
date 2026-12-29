@@ -17,7 +17,6 @@
 #include "Features/InitialConditions/Physics/Scenario/Registry.h"
 #include "Features/InitialConditions/Setup/InitialFieldProjection.h"
 #include "Features/TimeMirror/ITMParameters.h"
-#include "Simulation/MemoryManager.h"
 #include "Simulation/Parameters/ModelParameters.h"
 #include "Simulation/Parameters/SeisSolParameters.h"
 #include "Simulation/SeisSol.h"
@@ -131,10 +130,10 @@ void checkHomogeneousSamples(const LTS::Storage& storage,
 /// simulations are set up together, with the material of the first copy.
 std::vector<std::unique_ptr<physics::InitialField>>
     buildInitialConditions(seissol::SeisSol& seissolInstance, ConfigId config, std::size_t cell) {
-  auto& memoryManager = seissolInstance.memoryManager();
-  auto& storage = memoryManager.ltsStorage();
-  const auto& backmap = memoryManager.backmap();
-  const auto& settings = memoryManager.simulationSettings();
+  auto& engine = seissolInstance.engine();
+  auto& storage = engine.ltsStorage();
+  const auto& backmap = engine.backmap();
+  const auto& settings = engine.simulationSettings();
   const auto& materialFiles = seissolInstance.parameters().model.materialFileNames;
 
   dispatchConfig(config, [&](auto cfg) {
@@ -166,7 +165,7 @@ std::vector<std::unique_ptr<physics::InitialField>>
 
 void initInitialCondition(seissol::SeisSol& seissolInstance) {
   const auto& initConditionParams = seissolInstance.parameters().initialization;
-  auto& memoryManager = seissolInstance.memoryManager();
+  auto& engine = seissolInstance.engine();
 
   if (initConditionParams.type == seissol::initializer::parameters::InitializationType::Easi) {
     const parameters::SimulationFiles iniFields(initConditionParams.filenames);
@@ -175,7 +174,7 @@ void initInitialCondition(seissol::SeisSol& seissolInstance) {
     }
     seissol::initializer::projectEasiInitialField(iniFields,
                                                   seissolInstance.meshReader(),
-                                                  memoryManager.ltsStorage(),
+                                                  engine.ltsStorage(),
                                                   initConditionParams.hasTime,
                                                   seissolInstance.easi());
   } else {
@@ -187,8 +186,8 @@ void initInitialCondition(seissol::SeisSol& seissolInstance) {
     // scenario may pick among degenerate eigenvectors of the material, which then roundoff
     // decides, and configurations can average the material of a cell differently (e.g. with the
     // quadrature of another order).
-    auto& storage = memoryManager.ltsStorage();
-    const auto& backmap = memoryManager.backmap();
+    auto& storage = engine.ltsStorage();
+    const auto& backmap = engine.backmap();
     const auto cellCount = seissolInstance.meshReader().getElements().size();
     std::vector<std::optional<std::size_t>> firstCell(builtConfigCount());
     for (std::size_t cell = 0; cell < cellCount; ++cell) {
@@ -206,7 +205,7 @@ void initInitialCondition(seissol::SeisSol& seissolInstance) {
     for (const auto config : configs) {
       for (const auto reference : configs) {
         if (sameMaterial(reference, config) && firstCell[reference].has_value()) {
-          memoryManager.setInitialConditions(
+          engine.setInitialConditions(
               config,
               buildInitialConditions(seissolInstance, config, firstCell[reference].value()));
           break;
@@ -217,7 +216,7 @@ void initInitialCondition(seissol::SeisSol& seissolInstance) {
     if (initConditionParams.type != seissol::initializer::parameters::InitializationType::Zero &&
         !initConditionParams.avoidIC) {
       seissol::initializer::projectInitialField(
-          memoryManager.initialConditions(), seissolInstance.meshReader(), storage);
+          engine.initialConditions(), seissolInstance.meshReader(), storage);
     }
   }
 }
@@ -228,9 +227,9 @@ void initSideConditions(seissol::SeisSol& seissolInstance) {
   logInfo() << "Setting initial conditions.";
   initInitialCondition(seissolInstance);
   // what the features add once the cells have their materials, e.g. the point sources
-  for (auto& feature : seissolInstance.features()) {
-    feature->initSideConditions(seissolInstance.timeManager(),
-                                seissolInstance.memoryManager().ltsStorage());
+  auto& engine = seissolInstance.engine();
+  for (const auto& feature : engine.features()) {
+    feature->initSideConditions(engine.timeManager(), engine.ltsStorage());
   }
 }
 

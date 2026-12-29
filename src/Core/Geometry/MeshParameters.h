@@ -8,6 +8,9 @@
 #ifndef SEISSOL_SRC_CORE_GEOMETRY_MESHPARAMETERS_H_
 #define SEISSOL_SRC_CORE_GEOMETRY_MESHPARAMETERS_H_
 
+#include "Core/Geometry/AbsorbingLayer.h"
+#include "Core/Geometry/FaceMap.h"
+
 #include <Eigen/Dense>
 #include <optional>
 #include <string>
@@ -46,20 +49,6 @@ struct MeshTransform {
   }
 };
 
-/// A layer of cells that SeisSol puts in front of the absorbing boundary of the mesh (see
-/// geometry::extrude()).
-struct ExtrusionParameters {
-  /// how thick it is, in the units of the run; there is none for zero
-  double thickness{0};
-  /// how many cells are on top of each other in it; for zero, so many that they are about as large
-  /// as those they stand on
-  std::size_t cells{0};
-  /// how much higher each of these is than the one before, going outwards; one at least
-  double growth{1};
-
-  [[nodiscard]] bool enabled() const { return thickness > 0; }
-};
-
 /// The mesh of a run, and how it is read and partitioned (section `meshnml`).
 struct MeshParameters {
   bool showEdgeCutStatistics{false};
@@ -68,9 +57,11 @@ struct MeshParameters {
   MeshFormat meshFormat{MeshFormat::PUML};
   std::string meshFileName;
   std::string partitioningLib{"Default"};
+  /// the file that gives the face map, if there is one
   std::optional<std::string> faceMapFile;
+  FaceMap faceMap{defaultFaceMap()};
   MeshTransform transform;
-  ExtrusionParameters extrusion;
+  AbsorbingLayerParameters absorbingLayers;
 };
 
 } // namespace seissol::initializer::parameters

@@ -7,7 +7,6 @@
 
 #include "BoxSimulation.h"
 
-#include "Alignment.h"
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/ConfigRegistry.h"
@@ -19,54 +18,39 @@
 #include "Core/Geometry/CellToVertexArray.h"
 #include "Core/Geometry/FaceMap.h"
 #include "Core/Memory/Descriptor/LTS.h"
-#include "Core/Memory/GlobalData.h"
-#include "Core/Memory/MemoryAllocator.h"
 #include "Core/Memory/SimulationSettings.h"
 #include "Core/Memory/Tree/LTSTree.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Numerical/BasisFunction.h"
-#include "Core/Parallel/Helper.h"
 #include "Core/Parallel/MPI.h"
 #include "Core/Run/Context.h"
 #include "Core/TimeStepping/Clustering/Clustering.h"
 #include "Core/TimeStepping/Clustering/MeshPartitioning.h"
 #include "Core/TimeStepping/Clustering/VertexWeights/WeightsModels.h"
-#include "Core/TimeStepping/Layout/CellLayout.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
 #include "Core/TimeStepping/Layout/GlobalTimestep.h"
-#include "Core/TimeStepping/Layout/MeshLayout.h"
 #include "Core/TimeStepping/LtsParameters.h"
-#include "Core/TimeStepping/TimeManager.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
-#include "WavePropagation/Setup/Buckets.h"
-#include "WavePropagation/Setup/CellLocalMatrices.h"
-#include "WavePropagation/Setup/DeviceBatches.h"
+#include "WavePropagation/Setup/Engine.h"
 #include "WavePropagation/Setup/FaceSamples.h"
 #include "WavePropagation/Setup/Variants.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
 #include "WavePropagation/Solver/Storage.h"
-#include "WavePropagation/Solver/WaveClusterFactory.h"
 #include "WavePropagation/WavePropagationParameters.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <limits>
-#include <memory>
 #include <mpi.h>
 #include <type_traits>
 #include <utility>
 #include <utils/logger.h>
-#include <variant>
 #include <vector>
-
-#ifdef ACL_DEVICE
-#include <Device/device.h>
-#endif
 
 namespace seissol::solver {
 
@@ -244,7 +228,7 @@ std::vector<Real<Cfg>> constantState(const std::vector<double>& state) {
 } // namespace
 
 BoxSimulation::BoxSimulation(RunContext& run, ConfigId config, const BoxSimulationSpec& spec)
-    : run_(run), config_(config), faceMap_(defaultFaceMap()) {
+    : config_(config), faceMap_(defaultFaceMap()), engine_(run) {
   using namespace seissol::initializer;
   const auto wavePropagation = wavePropagationParameters();
 
@@ -310,13 +294,11 @@ BoxSimulation::BoxSimulation(RunContext& run, ConfigId config, const BoxSimulati
   reader->linearizeGhostlayer();
   reader->disableDR();
   reader->verifyMeshOrientation();
-  const auto& clusterLayout = clusterLayout_.emplace(ClusterLayout::fromMesh(
-      clustering.result().ratios, *reader, clustering.result().wiggleFactor, false));
+  const auto clusterLayout = ClusterLayout::fromMesh(
+      clustering.result().ratios, *reader, clustering.result().wiggleFactor, false);
   mesh_ = std::move(reader);
 
-  // the cells in their layers, with the halo
-  const auto colorMap = cellColorMap(clusterLayout.globalClusterCount, runConfigs.configs());
-  const auto colors = colorCells(*mesh_, colorMap, runConfigs);
+  // the cells in their layers, and their clusters
   auto settings = dispatchConfig(
       config, [](auto cfg) { return SimulationSettings(false, 1, decltype(cfg)::NumSimulations); });
   // the material at the points of the cells, where the build forms the operator there
@@ -324,117 +306,53 @@ BoxSimulation::BoxSimulation(RunContext& run, ConfigId config, const BoxSimulati
       dispatchConfig(config, [](auto cfg) { return NodalMaterial<decltype(cfg)>; });
   // and the flux buffers, where the cells lift their fluxes without their material
   settings.weightAdjusted = kernels::alwaysWeightAdjusted(config);
-  LTS::addTo(storage_);
-  LTS::addWavePropagation(storage_, settings);
-  storage_.setName("box");
-  storage_.setLayerCount(colorMap);
-  storage_.fixate();
-  const auto meshLayout = setupCells(*mesh_,
-                                     layoutCells(colors.cells, colors.ghostCells, colorMap, *mesh_),
-                                     settings.copyCount(),
-                                     storage_,
-                                     backmap_);
-  halo_ = bucketsAndCommunication(storage_, meshLayout);
+  engine_.layOut(EngineLayout{.mesh = *mesh_,
+                              .configs = runConfigs,
+                              .clusters = clusterLayout,
+                              .simulations = settings,
+                              .wavePropagation = wavePropagation});
 
-  // the materials and the matrices of the cells, and the global data, also on a device
-  initializer::FaceSamples faceSamples;
+  // the materials and the matrices of the cells; the box has no boundary, and nothing else to set
+  EngineModel model;
   dispatchConfig(config, [&](auto cfg) {
     using Cfg = decltype(cfg);
-    setMaterials<Cfg>(storage_, spec, wavePropagation);
-    faceSamples = samplesOf<Cfg>(storage_);
-    GlobalDataInitializerOnHost::init<Cfg>(
-        globalData_.onHost<Cfg>(), allocator_, memory::Memkind::Standard);
-    if constexpr (isDeviceOn()) {
-      GlobalDataInitializerOnDevice::init<Cfg>(
-          globalData_.onDevice<Cfg>(), allocator_, memory::Memkind::DeviceGlobalMemory);
-    }
+    setMaterials<Cfg>(engine_.ltsStorage(), spec, wavePropagation);
+    model.faceSamples = samplesOf<Cfg>(engine_.ltsStorage());
   });
-  if constexpr (isDeviceOn()) {
-    // the scratchpads of the cells on the device; clusters that run concurrently there need ones
-    // of their own
-    sizeWavePropagationScratchpads(storage_);
-    storage_.allocateScratchPads(useScratchpadPerLayer(run_.env()) ||
-                                         useConcurrentClusters(run_.env())
-                                     ? ScratchpadSharing::PerLayer
-                                     : ScratchpadSharing::Shared);
-  }
-  // (the box has no faces of boundary conditions with data of their own)
-  initializeCellLocalMatrices(
-      *mesh_, storage_, nullptr, clusterLayout, wavePropagation, faceSamples);
-  if constexpr (isDeviceOn()) {
-    // the batches of the cells on the device, and their data there
-    // (the box has no faces of boundary conditions with data of their own)
-    recordWavePropagation(storage_, wavePropagation.gravitationalAcceleration, nullptr, nullptr);
-    synchronizeTo(AllocationPlace::Device);
-  }
-
-  // the clusters of the cells, on the device of a GPU build (the halo goes through the buffers
-  // there), and on the host otherwise
-  initialConditions_.resize(std::variant_size_v<ConfigVariant>);
-  cellClusters_ = std::make_unique<WaveClusterFactory>(
-      run_,
-      globalData_,
-      runConfigs.configs(),
-      initialConditions_,
-      wavePropagation.gravitationalAcceleration,
-      // (the box has no faces of boundary conditions with data of their own, and no surface)
-      nullptr,
-      nullptr);
-  timeManager_ =
-      std::make_unique<TimeManager>(run_, [this](AllocationPlace place) { synchronizeTo(place); });
-  timeManager_->addClusters(clusterLayout, halo_, storage_, *cellClusters_, {});
-}
-
-BoxSimulation::~BoxSimulation() {
-  if (timeManager_ != nullptr) {
-    timeManager_->freeDynamicResources();
-  }
-}
-
-void BoxSimulation::synchronizeTo(initializer::AllocationPlace place) {
-  if constexpr (isDeviceOn()) {
-    void* stream = nullptr;
-#ifdef ACL_DEVICE
-    const auto& device = device::DeviceInstance::instance();
-    stream = device.api().getDefaultStream();
-#endif
-    storage_.synchronizeTo(place, stream);
-#ifdef ACL_DEVICE
-    device.api().syncDefaultStreamWithHost();
-#endif
-  }
+  engine_.initModel(model);
+  engine_.synchronizeTo(AllocationPlace::Device);
 }
 
 void BoxSimulation::setConstantState(const std::vector<double>& state) {
   dispatchConfig(config_, [&](auto cfg) {
     using Cfg = decltype(cfg);
     const auto dofs = constantState<Cfg>(state);
-    for (auto& layer : storage_.leaves(Ghost)) {
+    for (auto& layer : engine_.ltsStorage().leaves(Ghost)) {
       auto* cellDofs = layer.var<LTS::Dofs>(Cfg());
       for (std::size_t cell = 0; cell < layer.size(); ++cell) {
         std::copy(dofs.begin(), dofs.end(), cellDofs[cell]);
       }
     }
   });
-  synchronizeTo(initializer::AllocationPlace::Device);
+  engine_.synchronizeTo(initializer::AllocationPlace::Device);
 }
 
 void BoxSimulation::advanceTo(double time) {
   if (!started_) {
-    timeManager_->setInitialTimes(0);
+    engine_.timeManager().setInitialTimes(0);
     started_ = true;
   }
-  timeManager_->advanceInTime(time);
+  engine_.timeManager().advanceInTime(time);
 }
 
 double BoxSimulation::maxDeviationFrom(const std::vector<double>& state) {
   // the unknowns as the device has them, on a device
-  synchronizeTo(initializer::AllocationPlace::Host);
+  engine_.synchronizeTo(initializer::AllocationPlace::Host);
   double deviation = 0;
   dispatchConfig(config_, [&](auto cfg) {
     using Cfg = decltype(cfg);
     const auto dofs = constantState<Cfg>(state);
-    for (auto& layer : storage_.leaves(Ghost)) {
+    for (auto& layer : engine_.ltsStorage().leaves(Ghost)) {
       const auto* cellDofs = layer.var<LTS::Dofs>(Cfg());
       const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
       for (std::size_t cell = 0; cell < layer.size(); ++cell) {

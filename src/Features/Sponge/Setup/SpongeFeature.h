@@ -19,10 +19,10 @@
 namespace seissol::kernels {
 
 /**
- * The sponge as a feature of a run: the cells of a layer, given by an easi file, lose their waves
- * on the way through it (see docs/sponge.rst). It adds the rates at which the waves decay to the
- * storage of the cells (without memory if the run has no sponge), and a cell stage per cluster that
- * lets them decay after each correction.
+ * The sponge as a feature of a run: the waves decay in the cells of a layer, which an easi file
+ * gives, or the distance from the absorbing boundary (see docs/sponge.rst). It adds the rates at
+ * which the waves decay to the storage of the cells (without memory if the run has no sponge), and
+ * a cell stage per cluster that lets them decay after each correction.
  */
 class SpongeFeature : public seissol::solver::Feature {
   public:
@@ -36,7 +36,7 @@ class SpongeFeature : public seissol::solver::Feature {
 
   void addStages(seissol::solver::TimeManager& timeManager, LTS::Storage& cells) override;
 
-  /// the rates of the cells at their vertices, from the easi file and for the layer in front of the
+  /// the rates of the cells at their vertices, from the easi file and for the layers at the
   /// absorbing boundary, and which cells have any
   void initModel(const geometry::MeshReader& mesh,
                  LTS::Storage& cells,

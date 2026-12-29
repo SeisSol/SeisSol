@@ -15,6 +15,8 @@
 #include "Core/Memory/Tree/Layer.h"
 #include "WavePropagation/Output/SurfaceStorage.h"
 
+#include <cstddef>
+#include <functional>
 #include <memory>
 
 namespace seissol::solver {
@@ -38,7 +40,8 @@ class FreeSurfaceIntegrator {
 
   bool enabled_{false};
 
-  void initializeSurfaceStorage(LTS::Storage& ltsStorage, bool withLayer);
+  void initializeSurfaceStorage(LTS::Storage& ltsStorage,
+                                const std::function<bool(std::size_t)>& isWritten);
 
   static LocationFlag
       getLocationFlag(CellMaterialData materialData, FaceType faceType, unsigned face);
@@ -62,9 +65,11 @@ class FreeSurfaceIntegrator {
   FreeSurfaceIntegrator(FreeSurfaceIntegrator&&) = delete;
   auto operator=(FreeSurfaceIntegrator&&) -> FreeSurfaceIntegrator& = delete;
 
-  /// Takes the faces of the output from `ltsStorage`; those of the cells that SeisSol has put in
-  /// front of the absorbing boundary only `withLayer`.
-  void initialize(LTS::Storage& ltsStorage, SurfaceLTS::Storage& surfaceStorage, bool withLayer);
+  /// Takes the faces of the output from `ltsStorage`: those of the cells `cell` of the mesh of
+  /// this rank for which `isWritten(cell)` holds.
+  void initialize(LTS::Storage& ltsStorage,
+                  SurfaceLTS::Storage& surfaceStorage,
+                  const std::function<bool(std::size_t)>& isWritten);
 
   void calculateOutput() const;
 

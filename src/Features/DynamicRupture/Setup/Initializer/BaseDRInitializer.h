@@ -9,7 +9,6 @@
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SETUP_INITIALIZER_BASEDRINITIALIZER_H_
 
 #include "Core/Common/InputAux.h"
-#include "Core/Common/Real.h"
 #include "Core/Data/DataReader.h"
 #include "Core/Geometry/MeshReader.h"
 #include "Features/DynamicRupture/DRParameters.h"
@@ -17,6 +16,8 @@
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolver.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 
+#include <cstddef>
+#include <functional>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -107,6 +108,19 @@ class BaseDRInitializer {
    */
   virtual void readFault(DynamicRupture::Storage& drStorage);
 
+  /// Takes the values that the fault files gave for the faces of a layer to the storage.
+  using StoreLayer = std::function<void()>;
+
+  /**
+   * Reads the fault files once for all layers of `drStorage`: `request` asks for the parameters of
+   * a layer (see requestParameters()), and returns what takes them to the storage after the files
+   * have been read.
+   */
+  void readLayers(
+      DynamicRupture::Storage& drStorage,
+      const std::function<StoreLayer(seissol::initializer::FaultParameterDB& faultParameterDB,
+                                     DynamicRupture::Layer& layer)>& request);
+
   /// the mesh of the faults; only an initializer that has one reads them
   [[nodiscard]] const FaultMesh& faultMesh() const;
 
@@ -139,25 +153,20 @@ class BaseDRInitializer {
   static void initializeOtherVariables(DynamicRupture::Layer& layer);
 
   /**
-   * Reads the parameters of `parameterToStorageMap` for the faces of `layer`, which compute in the
-   * configuration `Cfg`: every copy of the faces from the easi files of the simulations it holds.
+   * Asks `faultParameterDB` for the parameters of `parameterToStorageMap` for the faces of `layer`,
+   * which compute in the configuration `Cfg`: every copy of the faces from the fault files of the
+   * simulations it holds.
    */
   template <typename Cfg>
-  void queryParameters(DynamicRupture::Layer& layer,
-                       const std::unordered_map<std::string, void*>& parameterToStorageMap);
+  void requestParameters(seissol::initializer::FaultParameterDB& faultParameterDB,
+                         DynamicRupture::Layer& layer,
+                         const std::unordered_map<std::string, void*>& parameterToStorageMap);
 
   /**
-   * Reads the parameters from the easi file of the simulation `simid`, at the quadrature points of
-   * the given faces of the configuration `Cfg`
-   * @param faultParameterDB the parameters to read, and where they go in the storage
-   * @param faceIDs the faces, by their index in the faults of the mesh
-   * @param simid the simulation; the ones after the last simulation of the run repeat the first
-   * ones, and one without a fault file of its own takes that of the first
+   * The fault file of the simulation `simid`: the simulations after the last one of the run repeat
+   * the first ones, and one without a fault file of its own takes that of the first.
    */
-  template <typename Cfg>
-  void queryModel(seissol::initializer::FaultParameterDB<Real<Cfg>>& faultParameterDB,
-                  const std::vector<std::size_t>& faceIDs,
-                  std::size_t simid);
+  [[nodiscard]] const std::string& faultFileOf(std::size_t simid) const;
 
   /// Logs the quadrature rule of every configuration that fault faces compute in.
   static void logQuadratureRules(DynamicRupture::Storage& drStorage);

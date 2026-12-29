@@ -18,6 +18,7 @@
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/LTSTree.h"
 #include "Core/Memory/Tree/Layer.h"
+#include "Core/Parallel/MPI.h"
 #include "Core/Run/Context.h"
 #include "Core/TimeStepping/TimeManager.h"
 #include "Features/Plasticity/Physics/Plasticity.h"
@@ -35,6 +36,7 @@
 #include <array>
 #include <cstddef>
 #include <memory>
+#include <mpi.h>
 #include <string>
 #include <utility>
 #include <vector>
@@ -73,7 +75,9 @@ void initPlasticityOfConfig(LTS::Storage& cells,
   std::ranges::sort(meshIds);
   const auto duplicates = std::ranges::unique(meshIds);
   meshIds.erase(duplicates.begin(), duplicates.end());
-  if (meshIds.empty()) {
+  // a rank without such cells asks for no point, but it opens the models as the others do: ASAGI
+  // opens a file on all ranks together where it shares the data among them
+  if (!Mpi::mpi.allreduce(!meshIds.empty(), MPI_LOR)) {
     return;
   }
   std::vector<std::size_t> positions(ctv.size);
