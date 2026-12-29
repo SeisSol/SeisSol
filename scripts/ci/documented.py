@@ -17,7 +17,8 @@
 
 A parameter or option is documented if a page of docs/ or docs/parameters.par shows it as code: in
 ``...`` or :code:`...`, or in an assignment; the case does not matter. A name that the code completes
-with a number ("filename" + std::to_string(i)) is documented as filename<i> or with a number. An
+with a number ("filename" + std::to_string(i)) is documented as filename<i> or with a number; one
+that it completes with a word ("numflux" + suffix) if there is a parameter that starts with it. An
 environment variable has to be there in upper case.
 
 What is only read for old parameter files belongs into DEPRECATED, with the name that replaced it.
@@ -35,12 +36,15 @@ DEPRECATED = {
     "etastop": "etadampend",
 }
 
+# functions whose string is no name: it completes the names that they read
+COMPLETING = {"readFluxSetting"}
+
 # modules of CMake that come from other projects
 FOREIGN = {"cmake/CodeCoverage.cmake"}
 
 READ = re.compile(
     r"\b(?P<call>read\w*|hasField)\s*(?:<[^()]*?>)?\s*\(\s*(?:\w+\s*,\s*)?"
-    r'"(?P<name>[A-Za-z0-9_]+)"(?P<more>\s*\+)?'
+    r'"(?P<name>[A-Za-z0-9_]+)"(?:\s*\+\s*(?P<more>[\w:]+))?'
 )
 TABLE = re.compile(r'\.\w+ = "(?P<name>[a-z0-9_]+)"')
 LIST = re.compile(r"for \(const auto\*? \w+ : \{(?P<names>[^{}]*)\}\)")
@@ -106,6 +110,9 @@ class Documentation:
             re.fullmatch(re.escape(name) + r"\d+\w*", known) for known in self.names
         )
 
+    def has_completed_parameter(self, name):
+        return any(known.startswith(name.lower()) for known in self.names)
+
     def has_section(self, name):
         return name.lower() in self.sections
 
@@ -139,9 +146,14 @@ def undocumented(root):
             if match["call"] == "readSubNode":
                 if not documentation.has_section(name):
                     report("section", name, path, text, match.start("name"))
-            elif match["more"]:
+            elif match["call"] in COMPLETING:
+                continue
+            elif match["more"] == "std::to_string":
                 if not documentation.has_numbered_parameter(name):
                     report("parameter", name + "<i>", path, text, match.start("name"))
+            elif match["more"]:
+                if not documentation.has_completed_parameter(name):
+                    report("parameter", name + "...", path, text, match.start("name"))
             elif name not in DEPRECATED and not documentation.has_parameter(name):
                 report("parameter", name, path, text, match.start("name"))
         for match in TABLE.finditer(text):

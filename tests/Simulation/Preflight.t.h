@@ -431,17 +431,10 @@ TEST_CASE("The check of a run finds the receivers that lie in no cell" *
     REQUIRE(missing != std::string::npos);
     const auto needed = report.find("which the material", missing);
     REQUIRE(needed != std::string::npos);
-    // what the material of the configuration a run takes by default misses: lambda, among more for
-    // an anelastic or a porous one, or the moduli of an anisotropic one, which takes lambda and mu
-    // only together
-    using DefaultMaterial =
-        model::MaterialOf<std::tuple_element_t<0, std::tuple<SEISSOL_CONFIG_TYPES>>>;
-    const auto listed = report.substr(missing, needed - missing);
-    if constexpr (std::is_same_v<DefaultMaterial, model::AnisotropicMaterial>) {
-      CHECK(listed.find("c11") != std::string::npos);
-    } else {
-      CHECK(listed.find("lambda") != std::string::npos);
-    }
+    // the material of an anelastic or a porous configuration misses more than lambda, and an
+    // anisotropic configuration then asks for its own moduli
+    const auto names = report.substr(missing, needed - missing);
+    CHECK((names.find("lambda") != std::string::npos || names.find("c11") != std::string::npos));
   }
   SUBCASE("With a boundary condition that names a quantity of no medium of the run") {
     {

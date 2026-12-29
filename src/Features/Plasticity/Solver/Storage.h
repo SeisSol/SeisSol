@@ -40,29 +40,11 @@ struct LTSPlasticity {
   struct QStressNodalScratch : public initializer::VariantScratchpad<Real> {};
 
   /// Adds the data to the storage of the cells; without plasticity, for no layer.
-  static void addTo(LTS::Storage& storage, bool plasticity) {
-    using namespace initializer;
-    const auto mask =
-        plasticity ? LayerMask(Ghost) : LayerMask(Ghost) | LayerMask(Copy) | LayerMask(Interior);
-    storage.add<Plasticity>(
-        mask, Alignment, LTS::allocationModeWP(LTS::AllocationPreset::Plasticity), true);
-    storage.add<PStrain>(
-        mask, PagesizeHeap, LTS::allocationModeWP(LTS::AllocationPreset::PlasticityData));
-
-    if constexpr (isDeviceOn()) {
-      storage.add<FlagScratch>(LayerMask(), Alignment, AllocationMode::DeviceOnly);
-      storage.add<QStressNodalScratch>(LayerMask(), Alignment, AllocationMode::DeviceOnly);
-    }
-  }
+  static void addTo(LTS::Storage& storage, bool plasticity);
 
   /// The data to checkpoint, if there is plasticity.
   static void registerCheckpointVariables(io::instance::checkpoint::CheckpointManager& manager,
-                                          LTS::Storage& storage) {
-    // check plasticity usage over the layer mask (for now)
-    if (storage.info<Plasticity>().mask == initializer::LayerMask(Ghost)) {
-      manager.registerData<PStrain>("pstrain", storage);
-    }
-  }
+                                          LTS::Storage& storage);
 };
 
 } // namespace seissol

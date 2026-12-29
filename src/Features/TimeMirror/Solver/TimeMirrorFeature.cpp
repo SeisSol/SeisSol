@@ -16,6 +16,8 @@
 #include "WavePropagation/Solver/BoundaryStorage.h"
 #include "WavePropagation/WavePropagationParameters.h"
 
+#include <utility>
+
 namespace seissol::physics {
 
 TimeMirrorFeature::TimeMirrorFeature(
@@ -24,7 +26,7 @@ TimeMirrorFeature::TimeMirrorFeature(
     initializer::parameters::WavePropagationParameters wavePropagation,
     geometry::MeshReader& mesh,
     Boundary::Storages& boundaryStorages)
-    : run_(run), parameters_(parameters), wavePropagation_(wavePropagation), mesh_(mesh),
+    : run_(run), parameters_(parameters), wavePropagation_(std::move(wavePropagation)), mesh_(mesh),
       boundaryStorages_(boundaryStorages) {}
 
 void TimeMirrorFeature::initSideConditions(solver::TimeManager& timeManager, LTS::Storage& cells) {

@@ -14,6 +14,7 @@
 #include "Core/Geometry/MeshParameters.h"
 #include "Core/Geometry/PUMLReader.h"
 
+#include <Eigen/Dense>
 #include <array>
 #include <cstddef>
 #include <cstdint>

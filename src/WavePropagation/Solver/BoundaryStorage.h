@@ -81,23 +81,7 @@ struct Boundary {
   };
 
   /// Registers the variables of the faces of the face type `type` (one of Types) in `storage`.
-  static void addTo(Storage& storage, FaceType type) {
-    const auto mask = initializer::LayerMask(Ghost);
-    Faces::addTo(storage);
-    switch (type) {
-    case FaceType::FreeSurfaceGravity:
-      storage.add<GravityFaces>(mask, Alignment, allocationModeBoundary());
-      break;
-    case FaceType::Dirichlet:
-      storage.add<DirichletFaces>(mask, Alignment, allocationModeBoundary());
-      break;
-    case FaceType::Analytical:
-      storage.add<AnalyticalFaces>(mask, Alignment, allocationModeBoundary());
-      break;
-    default:
-      break;
-    }
-  }
+  static void addTo(Storage& storage, FaceType type);
 
   /// The faces of `storages` in the layer of the color `color`, which compute in the configuration
   /// `Cfg`, on the host or on the device (where a build for the host alone has none).

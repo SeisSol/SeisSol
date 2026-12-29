@@ -9,20 +9,17 @@
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/SegmentMap.h"
 #include "Core/Data/ParameterReader.h"
+#include "Core/Data/RangeList.h"
 #include "Core/Geometry/AbsorbingLayer.h"
 
 #include <algorithm>
-#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
-#include <optional>
+#include <functional>
 #include <sstream>
 #include <string>
-#include <system_error>
 #include <utils/logger.h>
-#include <utils/stringutils.h>
-#include <vector>
 #include <yaml-cpp/yaml.h>
 
 namespace seissol {
@@ -30,74 +27,6 @@ namespace seissol {
 namespace {
 
 using initializer::parameters::AbsorbingLayer;
-
-/// The first and the last tag of a range; where it is open, it has none.
-struct TagRange {
-  std::optional<std::uint32_t> first;
-  std::optional<std::uint32_t> last;
-};
-
-/// An entry of a face map.
-struct FaceMapEntry {
-  FaceType type{};
-  std::vector<TagRange> tags;
-  /// what it says about the layer at the faces, if it does
-  std::optional<YAML::Node> layer;
-};
-
-/// The tag that `text` names; none if it is empty.
-std::optional<std::uint32_t> tagOf(const std::string& text) {
-  if (text.empty()) {
-    return {};
-  }
-  std::uint32_t tag{};
-  const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), tag);
-  if (error != std::errc() || end != text.data() + text.size()) {
-    logError() << "The face map has" << text << "where there should be a tag.";
-  }
-  return tag;
-}
-
-/// Adds the ranges of tags that `text` lists to `ranges`, e.g. "40-41, 44, 65-".
-void addTagRanges(const std::string& text, std::vector<TagRange>& ranges) {
-  auto parts = utils::StringUtils::split(text, ',');
-  if (utils::StringUtils::endsWith(text, ",")) {
-    // FIXME: the StringUtils::split does not consider TRAILING ','s in this case.
-    parts.emplace_back();
-  }
-
-  for (auto& part : parts) {
-    utils::StringUtils::trim(part);
-    auto ends = utils::StringUtils::split(part, '-');
-    if (utils::StringUtils::endsWith(part, "-")) {
-      // FIXME: the StringUtils::split does not consider TRAILING '-'s in this case.
-      ends.emplace_back();
-    }
-    for (auto& end : ends) {
-      utils::StringUtils::trim(end);
-    }
-    if (ends.size() == 1 && !ends[0].empty()) {
-      ranges.push_back({.first = tagOf(ends[0]), .last = tagOf(ends[0])});
-    } else if (ends.size() == 2) {
-      ranges.push_back({.first = tagOf(ends[0]), .last = tagOf(ends[1])});
-    } else {
-      logError() << "Parsing error while parsing face map. At:" << part << "i.e." << ends;
-    }
-  }
-}
-
-/// The ranges of tags in `node`: a text (see addTagRanges()), or a list of them.
-std::vector<TagRange> tagRangesOf(const YAML::Node& node) {
-  std::vector<TagRange> ranges;
-  if (node.IsSequence()) {
-    for (const auto& item : node) {
-      addTagRanges(item.as<std::string>(), ranges);
-    }
-  } else {
-    addTagRanges(node.as<std::string>(), ranges);
-  }
-  return ranges;
-}
 
 /// The type of faces with the name `name`.
 FaceType faceTypeOf(const std::string& name) {
@@ -113,51 +42,33 @@ FaceType faceTypeOf(const std::string& name) {
   return *type;
 }
 
-/// The entry `node` for faces of the type `type`: their tags, or a map of these (`tags`) and of the
-/// layer at the faces (`layer`).
-FaceMapEntry entryOf(FaceType type, const YAML::Node& node) {
-  FaceMapEntry entry{.type = type, .tags = {}, .layer = {}};
-  if (!node.IsMap()) {
-    entry.tags = tagRangesOf(node);
-    return entry;
+/// Ends the run if the entry `entry` for faces of the type `type` is a map that lacks what it
+/// needs, or has what faces of this type do not take (see forEachFaceMapEntry()).
+void checkEntry(FaceType type, const YAML::Node& entry) {
+  if (!entry.IsMap()) {
+    return;
   }
-
-  for (const auto& field : node) {
-    const auto name = field.first.as<std::string>();
-    if (name == "tags") {
-      entry.tags = tagRangesOf(field.second);
-    } else if (name == "layer") {
-      entry.layer = field.second;
-    } else {
-      logError() << "The face map says" << name << "of faces of the type" << faceTypeName(type)
-                 << ", which SeisSol does not know. It knows: tags, layer.";
-    }
-  }
-  if (entry.tags.empty()) {
-    logError() << "The face map describes faces of the type" << faceTypeName(type)
-               << "without their tags.";
-  }
-  if (entry.layer.has_value() && type != FaceType::Outflow) {
+  if (entry["layer"] && type != FaceType::Outflow) {
     logError() << "The face map gives a layer to faces of the type" << faceTypeName(type)
                << ". Only absorbing ones (" << faceTypeName(FaceType::Outflow) << ") can have one.";
   }
-  return entry;
-}
-
-/// All entries of the face map `node`.
-std::vector<FaceMapEntry> entriesOf(const YAML::Node& node) {
-  std::vector<FaceMapEntry> entries;
-  for (const auto& section : node) {
-    const auto type = faceTypeOf(section.first.as<std::string>());
-    if (section.second.IsSequence()) {
-      for (const auto& item : section.second) {
-        entries.push_back(entryOf(type, item));
-      }
-    } else {
-      entries.push_back(entryOf(type, section.second));
+  if (type == FaceType::Regular) {
+    return;
+  }
+  for (const auto& field : entry) {
+    const auto name = field.first.as<std::string>();
+    if (name != "tags" && name != "layer") {
+      logError() << "The face map says" << name << "of faces of the type" << faceTypeName(type)
+                 << ", which SeisSol does not know. It knows the tags of all faces, the layer of"
+                 << "those of the type" << faceTypeName(FaceType::Outflow)
+                 << ", and the flux and the groups of those of the type"
+                 << faceTypeName(FaceType::Regular) << ".";
     }
   }
-  return entries;
+  if (!entry["tags"] || rangesOf(entry["tags"]).empty()) {
+    logError() << "The face map describes faces of the type" << faceTypeName(type)
+               << "without their tags.";
+  }
 }
 
 /// The layer that a face map describes by `node`: `none`, or a map of what is not as in `general`.
@@ -198,27 +109,45 @@ YAML::Node loadFaceMap(const std::string& path) {
   return {};
 }
 
-FaceMap parseFaceMap(const YAML::Node& node) {
-  FaceMap map;
-  for (const auto& entry : entriesOf(node)) {
-    for (const auto& range : entry.tags) {
-      map.addRange(range.first, range.last, entry.type);
+void forEachFaceMapEntry(
+    const YAML::Node& node,
+    const std::function<void(FaceType type, std::size_t number, const YAML::Node& entry)>& visit) {
+  for (const auto& entries : node) {
+    const auto type = faceTypeOf(entries.first.as<std::string>());
+    if (entries.second.IsSequence()) {
+      std::size_t number = 0;
+      for (const auto& entry : entries.second) {
+        checkEntry(type, entry);
+        visit(type, ++number, entry);
+      }
+    } else {
+      checkEntry(type, entries.second);
+      visit(type, 1, entries.second);
     }
   }
+}
+
+FaceMap parseFaceMap(const YAML::Node& node) {
+  FaceMap map;
+  forEachFaceMapEntry(node, [&](FaceType type, std::size_t /*number*/, const YAML::Node& entry) {
+    // (regular faces can be selected by the groups of their cells alone)
+    const auto tags = entry.IsMap() ? entry["tags"] : entry;
+    if (tags) {
+      addRanges(map, rangesOf(tags), type);
+    }
+  });
   return map;
 }
 
 SegmentMap<std::uint32_t, AbsorbingLayer> parseAbsorbingLayers(const YAML::Node& node,
                                                                const AbsorbingLayer& general) {
   SegmentMap<std::uint32_t, AbsorbingLayer> layers;
-  for (const auto& entry : entriesOf(node)) {
-    if (entry.layer.has_value()) {
-      const auto layer = layerOf(entry.layer.value(), general);
-      for (const auto& range : entry.tags) {
-        layers.addRange(range.first, range.last, layer);
-      }
-    }
-  }
+  forEachFaceMapEntry(
+      node, [&](FaceType /*type*/, std::size_t /*number*/, const YAML::Node& entry) {
+        if (entry.IsMap() && entry["layer"]) {
+          addRanges(layers, rangesOf(entry["tags"]), layerOf(entry["layer"], general));
+        }
+      });
   return layers;
 }
 

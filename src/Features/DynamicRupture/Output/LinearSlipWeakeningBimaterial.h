@@ -11,41 +11,23 @@
 #include "Features/DynamicRupture/Output/ReceiverBasedOutput.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 
-#include <algorithm>
-#include <cmath>
-
 namespace seissol::dr::output {
 /// The output of linear slip weakening with the Prakash-Clifton regularization: the strength is the
 /// regularized one, which the friction law keeps.
 class LinearSlipWeakeningBimaterial : public ReceiverOutputImpl<LinearSlipWeakeningBimaterial> {
   public:
+  // The regularized strength is a state of the fault, which relaxes over time: it holds what the
+  // slip rate changed of the normal stress so far, and does not follow it at once. Hence, its slope
+  // by the normal stress is zero.
   template <typename Cfg>
   double computeLocalStrength(LocalInfo<Cfg>& local) {
     return stateAt<LTSLinearSlipWeakeningBimaterial::RegularizedStrength>(local, local.gpIndex);
-  }
-
-  template <typename Cfg>
-  double computeLocalStrengthSlope(LocalInfo<Cfg>& local) {
-    // The Prakash-Clifton regularization low-passes the strength, so only the fraction
-    // -expm1(-(V + vStar) dt / prakashLength) of a normal stress change arrives instantaneously --
-    // evaluated with the slip rate and the sub time step of the friction solve that produced the
-    // stored regularized strength. It scales the slope of the unregularized law.
-    const auto slipRateMagnitude = stateAt<DynamicRupture::SlipRateMagnitude>(local, local.gpIndex);
-    if (local.effectiveNormalStress() >= 0) {
-      return 0.0;
-    }
-
-    const auto expval = -(std::max(0.0, slipRateMagnitude) + drParameters_->vStar) * local.deltaT /
-                        drParameters_->prakashLength;
-    return local.frictionCoefficient * -std::expm1(expval);
   }
 
   [[nodiscard]] std::vector<std::size_t> getOutputVariables() const override {
     auto baseVector = ReceiverOutputImpl::getOutputVariables();
     baseVector.push_back(
         drStorage_->info<LTSLinearSlipWeakeningBimaterial::RegularizedStrength>().index);
-    // for the slope of the strength (on GPUs, the output reads only these from the device)
-    baseVector.push_back(drStorage_->info<DynamicRupture::SlipRateMagnitude>().index);
     return baseVector;
   }
 };

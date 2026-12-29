@@ -30,6 +30,7 @@ add_library(seissol-dynamicrupture OBJECT
     Solver/DynamicRuptureRecorder.cpp
     Solver/FaultConfigBoundary.cpp
     Solver/FrictionLaws/FrictionSolver.cpp
+    Solver/Storage.cpp
 )
 
 target_link_libraries(seissol-dynamicrupture PUBLIC seissol-common-properties)

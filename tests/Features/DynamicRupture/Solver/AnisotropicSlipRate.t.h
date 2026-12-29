@@ -24,6 +24,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <type_traits>
 
 namespace seissol::unit_test {
@@ -127,6 +128,16 @@ Real<Cfg> normalCoupling(ImpedanceMatrices<Cfg>& impedanceMatrices, Real<Cfg> v1
   }
 }
 
+/// The same of the slip of `solution`.
+template <typename Cfg>
+Real<Cfg>
+    normalTractionOf(ImpedanceMatrices<Cfg> impedanceMatrices,
+                     const seissol::dr::friction_law::common::SlipRateSolution<Cfg>& solution) {
+  return normalCoupling<Cfg>(impedanceMatrices,
+                             solution.slipRate * solution.direction1,
+                             solution.slipRate * solution.direction2);
+}
+
 /// Residual of tau0 = (S I + V eta_ss) n with S = strength + slope * V * c, c the normal coupling
 /// along n, relative to the trial traction. Zero for the exact solution, whatever route produced
 /// it.
@@ -203,6 +214,10 @@ TEST_CASE_TEMPLATE_DEFINE("Coupled slip rate solve" * doctest::test_suite("dynam
                        1) < 1e-6);
         CHECK(slipRateResidual(impedanceMatrices, solution, traction1, traction2, Strength, Slope) <
               ResidualBar);
+        // a state may follow the strength, which thus has to be the one at the slip rate
+        CHECK(solution.strength ==
+              doctest::Approx(Strength + Slope * normalTractionOf<Cfg>(impedanceMatrices, solution))
+                  .epsilon(1e-5));
       }
     }
   }
@@ -254,6 +269,7 @@ TEST_CASE_TEMPLATE_DEFINE("Coupled slip rate solve" * doctest::test_suite("dynam
     CHECK(solution.direction1 == doctest::Approx(std::cos(angle)).epsilon(1e-6));
     CHECK(solution.direction2 == doctest::Approx(std::sin(angle)).epsilon(1e-6));
     CHECK(solution.etaEff == doctest::Approx(EtaS).epsilon(1e-6));
+    CHECK(solution.strength == doctest::Approx(Strength).epsilon(1e-6));
   }
 
   SUBCASE("locked fault") {
@@ -284,6 +300,39 @@ TEST_CASE_TEMPLATE_DEFINE("Coupled slip rate solve" * doctest::test_suite("dynam
     CHECK(solution.slipRate == static_cast<real>(0.0));
     CHECK(std::isfinite(solution.direction1));
     CHECK(std::isfinite(solution.direction2));
+  }
+
+  SUBCASE("trial traction next to zero on a fault without strength") {
+    // what a wave brings to a fault that nothing has loaded yet, down to the subnormal numbers
+    const auto impedanceMatrices = testImpedance<Cfg>();
+    constexpr real Smallest = std::numeric_limits<real>::min();
+
+    for (const real magnitude : {std::numeric_limits<real>::denorm_min(),
+                                 Smallest / 1000,
+                                 Smallest,
+                                 Smallest * 1000,
+                                 std::sqrt(Smallest)}) {
+      for (const real angle : {0.0, 0.7, 2.4, 4.9}) {
+        CAPTURE(magnitude);
+        CAPTURE(angle);
+        SlipRateSolution<Cfg> solution{};
+        solveSlipRate<Cfg>(impAndEta,
+                           impedanceMatrices,
+                           Point<Cfg>,
+                           magnitude * std::cos(angle),
+                           magnitude * std::sin(angle),
+                           magnitude,
+                           0.0,
+                           Slope,
+                           solution);
+
+        CHECK(std::isfinite(solution.slipRate));
+        CHECK(solution.slipRate >= 0);
+        CHECK(std::isfinite(solution.direction1));
+        CHECK(std::isfinite(solution.direction2));
+        CHECK(std::isfinite(solution.projectedTraction));
+      }
+    }
   }
 }
 

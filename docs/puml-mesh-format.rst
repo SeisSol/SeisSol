@@ -115,7 +115,7 @@ SeisSol indexes the boundary conditions as follows. What each of them does is de
 
 - 1: free surface. Boundary condition; no neighbor.
 
-- 2: gravity-based free surface. Boundary condition; no neighbor. Not supported by the ``stp`` solver (see :doc:`build-parameters`).
+- 2: gravity-based free surface. Boundary condition; no neighbor. Only for a cell of a fluid, without shear modulus (see :doc:`boundary-conditions`). Not supported by the ``stp`` solver (see :doc:`build-parameters`).
 
 - 3: dynamic rupture. A dynamic rupture face between two cells.
 
@@ -179,12 +179,21 @@ As an example, the following would replicate the default SeisSol behavior.
    analytical:
       - 7
 
-In place of a tag or a range, a list can have a dictionary with ``tags``, and with settings for the
-faces with these tags. For now, there is one such setting: ``layer``, for ``outflow``, which
-describes the layer at these absorbing faces in which the waves decay (see :ref:`absorbing-layer`).
+The file is given as ``facemapfile`` in the ``&MeshNml`` section. In place of a tag or a range, a
+list can have a dictionary with ``tags``, and with settings for the faces with these tags:
+
+* ``layer``, for ``outflow``, describes the layer at these absorbing faces in which the waves decay
+  (see :ref:`absorbing-layer`).
+* The keys of the numerical flux in the parameter file, for ``regular``, give these faces a flux of
+  their own. Such a dictionary can also select the faces by the mesh groups of their cells (see
+  :ref:`numerical_flux_face_map`).
 
 .. code-block:: yaml
 
+   regular:
+      - 0
+      - tags: 100-110
+        numflux: rusanov
    outflow:
       - 5
       - tags: 105, 110-112

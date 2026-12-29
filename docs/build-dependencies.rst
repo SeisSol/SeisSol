@@ -33,7 +33,7 @@ Additionally, you need the following libraries:
 - MPI (Support for MPI Standard >= 2.2)
 - Eigen (>= 3.4)
 - Hdf5 (>= 1.8, parallel)
-- easi (>= 1.5)
+- easi (>= 1.7.1; versions 1.5.0 to 1.7.0 are refused, see :ref:`refused_easi`)
 - (optional, recommended) a code generator
 
   - libxsmm (== 1.17 if using inline-assembly (LIBXSMM); otherwise >= 1.17 (LIBXSMM_JIT))
@@ -55,7 +55,7 @@ For the GPU version, the following packages need to be installed as well:
 
 - A GPU runtime model.
 
-  - CUDA (>= 12.0) for NVIDIA GPUs
+  - CUDA (>= 12.2; with TensorForge: >= 12.4) for NVIDIA GPUs
   - ROCm with HIP (>= 6.3.0) for AMD GPUs
   - SYCL: either AdaptiveCpp (>= 23.10) or DPC++; for Intel, AMD, NVIDIA, or other GPUs (note: SYCL was mandatory up to including SeisSol 1.3.0)
 - gemmforge (>= 0.0.218, for NVIDIA, AMD and Intel GPUs)
