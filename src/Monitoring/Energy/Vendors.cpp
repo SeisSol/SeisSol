@@ -134,6 +134,7 @@ namespace {
 // the values of success, and the constants used, of the libraries
 constexpr int Success = 0;
 constexpr std::uint64_t AmdSmiInitAmdGpus = 1U << 1U;
+constexpr std::uint32_t ZeInitGpuOnly = 1;
 constexpr int ZesStructurePciProperties = 0x2;
 constexpr int ZesStructurePowerProperties = 0xd;
 
@@ -410,6 +411,12 @@ std::vector<std::unique_ptr<Sensor>> levelZeroSensors() {
   if (!LevelZero.has_value()) {
     return sensors;
   }
+  // zeInit has to work before zesInit may be called: up to version 1.17.6 at least, the loader
+  // unloads the driver when zeInit fails, and zesInit then calls into what is no longer there. It
+  // fails where the driver finds no GPU to use, although there is one on the PCI bus, as in a
+  // container without /dev/dri; and MPI may have called it already, as Intel MPI does in MPI_Init.
+  // Calling it again gives the result it had.
+  auto* initCore = LevelZero->function<zes::Init>("zeInit");
   // Sysman of its own (zesInit) is there from Level Zero 1.5 on; before, it would have to be
   // enabled before the runtime initializes Level Zero, which SeisSol does not control
   auto* init = LevelZero->function<zes::Init>("zesInit");
@@ -420,8 +427,9 @@ std::vector<std::unique_ptr<Sensor>> levelZeroSensors() {
   auto* domains = LevelZero->function<zes::DeviceEnumPowerDomains>("zesDeviceEnumPowerDomains");
   auto* properties = LevelZero->function<zes::PowerGetProperties>("zesPowerGetProperties");
   auto* energy = LevelZero->function<zes::PowerGetEnergyCounter>("zesPowerGetEnergyCounter");
-  if (init == nullptr || drivers == nullptr || devices == nullptr || domains == nullptr ||
-      properties == nullptr || energy == nullptr || init(0) != Success) {
+  if (initCore == nullptr || init == nullptr || drivers == nullptr || devices == nullptr ||
+      domains == nullptr || properties == nullptr || energy == nullptr ||
+      initCore(ZeInitGpuOnly) != Success || init(0) != Success) {
     return sensors;
   }
   std::uint32_t driverCount = 0;
