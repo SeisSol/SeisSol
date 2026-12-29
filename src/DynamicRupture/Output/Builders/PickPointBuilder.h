@@ -22,9 +22,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <optional>
+#include <utility>
+#include <vector>
 
 namespace seissol::dr::output {
 class PickPointBuilder : public ReceiverBasedOutputBuilder {
@@ -89,7 +93,9 @@ class PickPointBuilder : public ReceiverBasedOutputBuilder {
     const auto& meshElements = meshReader_->getElements();
     const auto& faultInfos = meshReader_->getFault();
 
-    std::vector<short> contained(potentialReceivers_.size());
+    // the face this rank has for each receiver: its distance and what it is known by on all ranks
+    std::vector<double> distances(numReceivers, std::numeric_limits<double>::infinity());
+    std::vector<std::uint64_t> faceIds(numReceivers);
 
     // the OpenMP region takes the receivers through a reference: as a member of this class, which
     // holds an optional (in pickpointParams_), they make NVHPC (24.9, 26.9) fail internally in
@@ -101,10 +107,10 @@ class PickPointBuilder : public ReceiverBasedOutputBuilder {
       try {
         auto& receiver = potentialReceivers[receiverIdx];
 
-        const auto closest = findClosestFaultIndex(receiver.global);
+        const auto closest = findClosestFace(receiver.global);
 
         if (closest.has_value()) {
-          const auto& faultItem = faultInfos.at(closest.value());
+          const auto& faultItem = faultInfos.at(closest->index);
 
           assert(faultItem.element.hasValue());
           const auto& element = meshElements.at(faultItem.element.value());
@@ -114,9 +120,9 @@ class PickPointBuilder : public ReceiverBasedOutputBuilder {
           receiver.globalTriangle = toExtTriangle(faceTransform);
           projectPointToFace(receiver.global, receiver.globalTriangle, faultItem.normal);
 
-          contained[receiverIdx] = 1;
-          receiver.isInside = true;
-          receiver.faultFaceIndex = closest.value();
+          distances[receiverIdx] = closest->distance;
+          faceIds[receiverIdx] = closest->id;
+          receiver.faultFaceIndex = closest->index;
           receiver.localFaceSideId = faultItem.side;
           receiver.globalReceiverIndex = receiverIdx;
           receiver.elementIndex = element.localId;
@@ -135,7 +141,14 @@ class PickPointBuilder : public ReceiverBasedOutputBuilder {
       }
     }
 
-    reportFoundReceivers(contained);
+    // A face takes the points over and under it, however far they are: so several ranks may have a
+    // face for a receiver, of which the closest one takes it, as among the faces of one rank.
+    const auto assigned = seissol::initializer::assignPoints(distances, faceIds);
+    for (std::size_t i = 0; i < numReceivers; ++i) {
+      potentialReceivers_[i].isInside = assigned[i];
+    }
+
+    reportFoundReceivers();
     for (const auto& receiver : potentialReceivers_) {
       if (receiver.isInside) {
         for (std::size_t i = 0; i < numSimulations_; ++i) {
@@ -154,13 +167,22 @@ class PickPointBuilder : public ReceiverBasedOutputBuilder {
     }
   }
 
-  std::optional<size_t> findClosestFaultIndex(const CoordinateT& point) {
+  /// A face of the fault that takes a receiver.
+  struct ClosestFace {
+    std::size_t index{0};
+    double distance{0};
+    /// a number of the face that is the same on all ranks
+    std::uint64_t id{0};
+  };
+
+  /// The closest one of the faces whose plus side is on this rank, and which `point` lies over or
+  /// under; and of several ones, the first in the order of the cells of the mesh, on both sides.
+  [[nodiscard]] std::optional<ClosestFace> findClosestFace(const CoordinateT& point) const {
     const auto& fault = meshReader_->getFault();
 
-    auto minDistance = std::numeric_limits<double>::max();
-    auto closest = std::optional<std::size_t>();
+    std::optional<ClosestFace> closest;
 
-    for (auto [faceIdx, faultItem] : seissol::common::enumerate(fault)) {
+    for (const auto& [faceIdx, faultItem] : seissol::common::enumerate(fault)) {
       if (faultItem.element.hasValue()) {
         const auto face = toExtTriangle(seissol::geometry::AffineFaceTransform::fromMeshCell(
             faultItem.element.value(), faultItem.side, *meshReader_));
@@ -169,9 +191,13 @@ class PickPointBuilder : public ReceiverBasedOutputBuilder {
         if (insideQuantifier > -1e-12) {
           // (the distance has the sign of the side of the face the point is on)
           const auto distance = std::abs(getDistanceFromPointToFace(point, face, faultItem.normal));
-          if (minDistance > distance) {
-            minDistance = distance;
-            closest = faceIdx;
+          const auto id = std::min(
+              static_cast<std::uint64_t>(faultItem.globalId) * Cell::NumFaces + faultItem.side,
+              static_cast<std::uint64_t>(faultItem.neighborGlobalId) * Cell::NumFaces +
+                  faultItem.neighborSide);
+          if (!closest.has_value() ||
+              std::pair(distance, id) < std::pair(closest->distance, closest->id)) {
+            closest = ClosestFace{.index = faceIdx, .distance = distance, .id = id};
           }
         }
       }
@@ -189,16 +215,18 @@ class PickPointBuilder : public ReceiverBasedOutputBuilder {
     outputData_->currentCacheLevel = 0;
   }
 
-  void reportFoundReceivers(std::vector<short>& localContainVector) {
-    const auto size = localContainVector.size();
-    auto globalContainVector = localContainVector;
-    Mpi::mpi.reduceContainer(globalContainVector, MPI_SUM, 0);
+  void reportFoundReceivers() const {
+    std::vector<short> found(potentialReceivers_.size());
+    std::ranges::transform(potentialReceivers_, found.begin(), [](const Receiver& receiver) {
+      return static_cast<short>(receiver.isInside);
+    });
+    Mpi::mpi.reduceContainer(found, MPI_SUM, 0);
 
     if (localRank_ == 0) {
       bool allReceiversFound{true};
       std::size_t missing = 0;
-      for (size_t idx{0}; idx < size; ++idx) {
-        const auto isFound = globalContainVector[idx];
+      for (size_t idx{0}; idx < found.size(); ++idx) {
+        const auto isFound = found[idx];
         if (isFound == 0) {
           logWarning() << "On-fault receiver " << idx
                        << " is not inside any element along the rupture surface";

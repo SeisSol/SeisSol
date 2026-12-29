@@ -11,7 +11,10 @@
 
 #include "Memory/HostData.h"
 
+#include <algorithm>
+#include <limits>
 #include <optional>
+#include <vector>
 namespace seissol {
 
 /**
@@ -22,11 +25,20 @@ class Module {
   /** The synchronization interval for this module */
   double isyncInterval_{0};
 
-  /** The next synchronization point for this module */
+  /** The next synchronization point of the interval */
   double nextSyncPoint_{0};
+
+  /** The synchronization points besides those of the interval, in ascending order */
+  std::vector<double> extraSyncPoints_;
+
+  /** The next one of them; infinity if there is none left */
+  double nextExtraSyncPoint_{std::numeric_limits<double>::infinity()};
 
   /** The last time when syncPoint was called */
   double lastSyncPoint_;
+
+  /** The first of the extra synchronization points after `time`; infinity if there is none */
+  [[nodiscard]] double extraSyncPointAfter(double time) const;
 
   public:
   Module();
@@ -53,10 +65,12 @@ class Module {
    * Notes that `currentTime` was a synchronization point of this module, as potentialSyncPoint()
    * does after calling {@link syncPoint}.
    */
-  void markSyncPoint(double currentTime);
+  void markSyncPoint(double currentTime, double timeTolerance);
 
   /** The next synchronization point of this module. */
-  [[nodiscard]] double nextSyncPoint() const { return nextSyncPoint_; }
+  [[nodiscard]] double nextSyncPoint() const {
+    return std::min(nextSyncPoint_, nextExtraSyncPoint_);
+  }
 
   /**
    * Whether the second part of a synchronization point (processSyncPoint()) may run on the thread
@@ -160,6 +174,12 @@ class Module {
    * This is only required for modules that register for {@link SYNCHRONIZATION_POINT}.
    */
   void setSyncInterval(double interval);
+
+  /**
+   * Adds synchronization points besides those of the interval, in any order; to be called before
+   * setSimulationStartTime(). One that coincides with a point of the interval makes no second one.
+   */
+  void addExtraSyncPoints(const std::vector<double>& points);
 };
 
 } // namespace seissol

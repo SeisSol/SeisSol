@@ -67,11 +67,11 @@ communication thread (see above) starts and tests the exchanges in the task grap
 where the communication thread shares its core or cache with the workers. That works with the OpenMP
 runtimes of LLVM and Intel only: others (e.g. that of GCC) may wait for a task of an exchange where
 the main thread creates it, so a thread of its own polls the exchanges there in any case. With a
-single thread per rank, the halo exchange in the task graph does not work with the OpenMP runtime of
-LLVM before version 19 (e.g. with Clang 18 of Ubuntu 24.04), which SeisSol recognizes and keeps the
-static schedule then. The times of the loops in the summary of the run overlap each other in a task
-graph. The watchdog (see below) also watches the work done of each cluster then, and at a stall
-reports the exchanges of the task graph in flight.
+single thread per rank, the OpenMP runtimes of LLVM and Intel lose count of the tasks of the halo
+exchange (LLVM 23 as well), and a run could abort or hang: SeisSol keeps the static schedule there.
+The times of the loops in the summary of the run overlap each other in a task graph. The watchdog
+(see below) also watches the work done of each cluster then, and at a stall reports the exchanges of
+the task graph in flight.
 
 Watchdog
 --------

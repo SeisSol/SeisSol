@@ -237,45 +237,4 @@ auto configCostFactors(const std::vector<ConfigId>& configs, ConfigId reference,
   return factors;
 }
 
-auto hostDeviceSwitch() -> int {
-  if constexpr (!isDeviceOn()) {
-    return 0;
-  }
-
-  unsigned clusterSize = 1;
-  bool found = false;
-  logInfo() << "Running host-device switchpoint detection test";
-  for (int i = 0; i < 20; ++i) {
-    auto config =
-        proxy::ProxyConfig{.cells = clusterSize,
-                           .timesteps = static_cast<unsigned int>(clusterSize < 100 ? 100 : 10),
-                           .kernels = {seissol::proxy::Kernel::Local},
-                           .verbose = false,
-                           .executor = Executor::Host,
-                           .layer = {}};
-    const auto resultHost = proxy::runProxy(config);
-    config.executor = Executor::Device;
-    const auto resultDevice = proxy::runProxy(config);
-
-    if (resultHost.time > resultDevice.time) {
-      clusterSize -= 1;
-      found = true;
-      break;
-    }
-
-    clusterSize *= 2;
-  }
-
-  if (!found) {
-    clusterSize = 0;
-  }
-
-  const auto summary = statistics::parallelSummary(clusterSize);
-
-  logInfo() << "Switchpoint summary:" << "min:" << summary.min << "max" << summary.max
-            << "mean:" << summary.mean << "median:" << summary.median << "stddev:" << summary.std;
-
-  return 0;
-}
-
 } // namespace seissol::solver

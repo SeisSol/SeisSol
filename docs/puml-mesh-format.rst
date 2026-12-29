@@ -115,7 +115,7 @@ SeisSol indexes the boundary conditions as follows. What each of them does is de
 
 - 1: free surface. Boundary condition; no neighbor.
 
-- 2: gravity-based free surface. Boundary condition; no neighbor. Not supported by the ``stp`` solver (see :doc:`build-parameters`).
+- 2: gravity-based free surface. Boundary condition; no neighbor. Only for a cell of a fluid, without shear modulus (see :doc:`boundary-conditions`). Not supported by the ``stp`` solver (see :doc:`build-parameters`).
 
 - 3: dynamic rupture. A dynamic rupture face between two cells.
 
@@ -163,6 +163,11 @@ As an example, the following would replicate the default SeisSol behavior.
       - 5
    analytical:
       - 7
+
+The file is given as ``facemapfile`` in the ``&MeshNml`` section. An entry of the list may also be
+a map that names its tags under ``tags``. For regular faces, such a map may in addition give their
+numerical flux, with the keys of the parameter file, and select them by the mesh groups of their
+cells; see :ref:`numerical_flux_face_map`.
 
 Topological Connectivity (e.g. for periodic or stitched domains)
 ----------------------------------------------------------------

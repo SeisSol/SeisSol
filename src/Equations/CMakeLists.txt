@@ -8,6 +8,8 @@
 add_library(seissol-equations OBJECT
     anisotropic/Model/Datastructures.cpp
     poroelastic/Model/Datastructures.cpp
+    viscoacoustic/Model/Attenuation.cpp
+    viscoelastic/Model/Attenuation.cpp
 )
 
 target_link_libraries(seissol-equations PUBLIC seissol-common-properties)

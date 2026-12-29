@@ -106,7 +106,7 @@ double Modules::callSyncHook(double currentTime,
   if (asynchronous(due)) {
     for (auto* module : due) {
       module->captureSyncPoint(currentTime);
-      module->markSyncPoint(currentTime);
+      module->markSyncPoint(currentTime, timeTolerance);
     }
     worker_->enqueue([due, currentTime, awaitHostData] {
       if (awaitHostData) {

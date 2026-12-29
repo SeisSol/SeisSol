@@ -68,13 +68,15 @@ void RateAndStateInitializer::initializeFault(DynamicRupture::Storage& drStorage
       // beginning of the simulation and not only the initial state
       const auto sourceCount = stressSourceCount(*drParameters_);
       const auto* stressSources = layer.var<LTSRateAndState::StressSourceInFaultCS>(Cfg());
+      const auto* stressSourcePressure = layer.var<LTSRateAndState::StressSourcePressure>(Cfg());
       const auto* stressSourceOnset = layer.var<LTSRateAndState::StressSourceOnset>(Cfg());
       const auto* stressSourceRiseTime = layer.var<LTSRateAndState::StressSourceRiseTime>(Cfg());
 
       const auto initialSlipRate =
           misc::magnitude(drParameters_->rsInitialSlipRate1, drParameters_->rsInitialSlipRate2);
-      // the friction law acts on the effective normal stress, from which thermal pressurization
-      // takes the pore pressure; it starts at tp_iniPressure
+      // the friction law acts on the effective normal stress, from which the pore pressure of a
+      // porous medium takes a part, and thermal pressurization that of the shear zone; the latter
+      // starts at tp_iniPressure
       const double initialPorePressure =
           drParameters_->isThermalPressureOn ? drParameters_->initialPressure : 0.0;
 
@@ -105,16 +107,23 @@ void RateAndStateInitializer::initializeFault(DynamicRupture::Storage& drStorage
                                                        sourceCount,
                                                        pointIndex,
                                                        static_cast<real>(0.0));
-          const auto stateAndFriction =
-              computeInitialStateAndFriction(initialStress[XY],
-                                             initialStress[XZ],
-                                             initialStress[XX] - initialPorePressure,
-                                             rsA[ltsFace][pointIndex],
-                                             rsB[ltsFace][pointIndex],
-                                             rsSl0[ltsFace][pointIndex],
-                                             drParameters_->rsSr0,
-                                             rsF0[ltsFace][pointIndex],
-                                             initialSlipRate);
+          const auto mediumPressure =
+              pressureAtTime<Cfg>(&stressSourcePressure[ltsFace * sourceCount],
+                                  &stressSourceRiseTime[ltsFace * sourceCount],
+                                  &stressSourceOnset[ltsFace * sourceCount],
+                                  sourceCount,
+                                  pointIndex,
+                                  static_cast<real>(0.0));
+          const auto stateAndFriction = computeInitialStateAndFriction(
+              initialStress[XY],
+              initialStress[XZ],
+              initialStress[XX] + mediumPressure - initialPorePressure,
+              rsA[ltsFace][pointIndex],
+              rsB[ltsFace][pointIndex],
+              rsSl0[ltsFace][pointIndex],
+              drParameters_->rsSr0,
+              rsF0[ltsFace][pointIndex],
+              initialSlipRate);
           stateVariable[ltsFace][pointIndex] = stateAndFriction.stateVariable;
           mu[ltsFace][pointIndex] = stateAndFriction.frictionCoefficient;
         }
@@ -166,14 +175,19 @@ void RateAndStateInitializer::addAdditionalParameters(
     parameterToStorageMap.insert({sl0Name, reinterpret_cast<real*>(rsSl0)});
     parameterToStorageMap.insert({"rs_a", reinterpret_cast<real*>(rsA)});
 
-    const auto insertIfPresent = [&](const auto& name, auto* var) {
+    // by the names under which initializeFault() finds them: it takes those from the parameter file
+    // that the fault files do not provide
+    const auto insertIfPresent = [&](const std::string& name, auto* var) {
       if (faultProvides(name)) {
         parameterToStorageMap.insert({name, reinterpret_cast<real*>(var)});
       }
     };
-    insertIfPresent("rs_f0", layer.var<LTSRateAndState::RsF0>(Cfg()));
-    insertIfPresent("rs_muw", layer.var<LTSRateAndState::RsMuW>(Cfg()));
-    insertIfPresent("rs_b", layer.var<LTSRateAndState::RsB>(Cfg()));
+    insertIfPresent(faultNameAlternatives({"rs_f0", "RS_f0"}),
+                    layer.var<LTSRateAndState::RsF0>(Cfg()));
+    insertIfPresent(faultNameAlternatives({"rs_muw", "RS_muw"}),
+                    layer.var<LTSRateAndState::RsMuW>(Cfg()));
+    insertIfPresent(faultNameAlternatives({"rs_b", "RS_b"}),
+                    layer.var<LTSRateAndState::RsB>(Cfg()));
   });
 }
 

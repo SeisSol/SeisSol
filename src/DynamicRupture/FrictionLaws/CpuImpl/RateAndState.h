@@ -211,9 +211,7 @@ class RateAndStateBase : public BaseFrictionLaw<Cfg, RateAndStateBase<Cfg, Deriv
                                                             absoluteTraction[pointIndex]);
 
       // initial slip direction: the trial traction. For isotropy this stays exact.
-      const real invAbsolute = (absoluteTraction[pointIndex] > 0)
-                                   ? static_cast<real>(1.0) / absoluteTraction[pointIndex]
-                                   : static_cast<real>(0.0);
+      const real invAbsolute = misc::inverseMagnitude(absoluteTraction[pointIndex]);
       slipDirection1[pointIndex] = totalTraction1 * invAbsolute;
       slipDirection2[pointIndex] = totalTraction2 * invAbsolute;
 
@@ -858,7 +856,7 @@ class RateAndStateBase : public BaseFrictionLaw<Cfg, RateAndStateBase<Cfg, Deriv
                    real pressureOffset,
                    S slipRate,
                    std::uint32_t pointIndex) {
-    return S(normalStressStick[pointIndex] - pressureOffset) - slipRate * S(etaNormal[pointIndex]);
+    return (normalStressStick[pointIndex] - pressureOffset) - slipRate * etaNormal[pointIndex];
   }
 
   protected:

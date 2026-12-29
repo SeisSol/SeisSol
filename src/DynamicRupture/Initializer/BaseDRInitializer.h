@@ -35,7 +35,8 @@ class BaseDRInitializer {
   std::shared_ptr<seissol::initializer::parameters::DRParameters> drParameters_;
 
   /**
-   * Set which contains all parameteres, which are provided by easi for the fault
+   * The names of the parameters that the fault file of the first simulation provides (see
+   * DRParameters::faultFileNames); those of the others have to provide the same ones.
    */
   std::set<std::string> faultParameterNames_;
 
@@ -53,7 +54,8 @@ class BaseDRInitializer {
       const std::shared_ptr<seissol::initializer::parameters::DRParameters>& drParameters,
       seissol::SeisSol& seissolInstance)
       : seissolInstance_(seissolInstance), drParameters_(drParameters),
-        faultParameterNames_(seissol::initializer::faultProvides(drParameters->faultFileName)) {};
+        faultParameterNames_(seissol::initializer::faultProvides(
+            drParameters->faultFileNames.at(0).value_or(""))) {};
 
   virtual ~BaseDRInitializer() = default;
 

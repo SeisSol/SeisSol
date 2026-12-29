@@ -46,17 +46,25 @@ void BinaryFile::openFile(const std::string& name, bool append, bool backUp) {
       Mpi::mpi.barrier(comm_);
     }
   }
+  name_ = name;
   const auto mode = append ? MPI_MODE_APPEND : 0;
   // the same hints the HDF5 backend uses; the payload of an Xdmf output goes through here
-  MPI_File_open(rootOnly_ ? MPI_COMM_SELF : comm_,
-                name.c_str(),
-                MPI_MODE_CREATE | MPI_MODE_WRONLY | mode,
-                outputMpioHints(),
-                &file_);
+  Mpi::checkFile(MPI_File_open(rootOnly_ ? MPI_COMM_SELF : comm_,
+                               name.c_str(),
+                               MPI_MODE_CREATE | MPI_MODE_WRONLY | mode,
+                               outputMpioHints(),
+                               &file_),
+                 "open",
+                 name_);
   if (!append) {
     // not appending means writing the file from its start, so whatever it held before goes;
     // distributed writes are placed behind the current end of the file
-    MPI_File_set_size(file_, 0);
+    Mpi::checkFile(MPI_File_set_size(file_, 0), "truncate", name_);
+  }
+  if (!append && !rootOnly_) {
+    // every rank may set the size by itself (OMPIO of Open MPI, Microsoft MPI): none writes before
+    // all of them have, or a late truncation takes away what is in the file by then
+    Mpi::mpi.barrier(comm_);
   }
 }
 void BinaryFile::writeGlobal(const void* data, std::size_t size) {
@@ -64,7 +72,10 @@ void BinaryFile::writeGlobal(const void* data, std::size_t size) {
     const auto* bytes = static_cast<const char*>(data);
     for (std::size_t written = 0; written < size;) {
       const auto piece = std::min(size - written, maxPiece_);
-      MPI_File_write(file_, bytes + written, static_cast<int>(piece), MPI_BYTE, MPI_STATUS_IGNORE);
+      MPI_Status status{};
+      const int code =
+          MPI_File_write(file_, bytes + written, static_cast<int>(piece), MPI_BYTE, &status);
+      Mpi::checkFileWrite(code, status, piece, name_);
       written += piece;
     }
   }
@@ -78,12 +89,15 @@ void BinaryFile::writeGlobalAt(const void* data, std::size_t size, std::size_t o
     const auto* bytes = static_cast<const char*>(data);
     for (std::size_t written = 0; written < size;) {
       const auto piece = std::min(size - written, maxPiece_);
-      MPI_File_write_at(file_,
-                        static_cast<MPI_Offset>(offset) + static_cast<MPI_Offset>(written),
-                        bytes + written,
-                        static_cast<int>(piece),
-                        MPI_BYTE,
-                        MPI_STATUS_IGNORE);
+      MPI_Status status{};
+      const int code =
+          MPI_File_write_at(file_,
+                            static_cast<MPI_Offset>(offset) + static_cast<MPI_Offset>(written),
+                            bytes + written,
+                            static_cast<int>(piece),
+                            MPI_BYTE,
+                            &status);
+      Mpi::checkFileWrite(code, status, piece, name_);
       written += piece;
     }
   }
@@ -129,22 +143,24 @@ void BinaryFile::writeDistributedAt(const void* data, const Placement& placement
     const auto start = std::min(placement.size, round * maxPiece_);
     const auto piece = std::min(placement.size - start, maxPiece_);
     const auto position = static_cast<MPI_Offset>(offset) + static_cast<MPI_Offset>(start);
-    if (collective_) {
-      MPI_File_write_at_all(
-          file_, position, bytes + start, static_cast<int>(piece), MPI_BYTE, MPI_STATUS_IGNORE);
-    } else {
-      MPI_File_write_at(
-          file_, position, bytes + start, static_cast<int>(piece), MPI_BYTE, MPI_STATUS_IGNORE);
-    }
+    MPI_Status status{};
+    const int code =
+        collective_
+            ? MPI_File_write_at_all(
+                  file_, position, bytes + start, static_cast<int>(piece), MPI_BYTE, &status)
+            : MPI_File_write_at(
+                  file_, position, bytes + start, static_cast<int>(piece), MPI_BYTE, &status);
+    Mpi::checkFileWrite(code, status, piece, name_);
   }
   // what comes next without an offset goes behind it; the end is known here, so the file need not
   // be asked for it
   const auto behind = end + placement.total;
-  MPI_File_seek(file_, static_cast<MPI_Offset>(behind), MPI_SEEK_SET);
+  Mpi::checkFile(
+      MPI_File_seek(file_, static_cast<MPI_Offset>(behind), MPI_SEEK_SET), "seek in", name_);
 }
 std::size_t BinaryFile::size() const {
   MPI_Offset filesize = 0;
-  MPI_File_get_size(file_, &filesize);
+  Mpi::checkFile(MPI_File_get_size(file_, &filesize), "read the size of", name_);
   return static_cast<std::size_t>(filesize);
 }
 std::size_t BinaryFile::sharedSize() const {
@@ -165,16 +181,16 @@ void BinaryFile::align(std::size_t alignment) {
     return;
   }
   MPI_Offset position = 0;
-  MPI_File_get_position(file_, &position);
+  Mpi::checkFile(MPI_File_get_position(file_, &position), "find the position in", name_);
 
   const auto alignedPosition = ((position + alignment - 1) / alignment) * alignment;
-  MPI_File_seek(file_, alignedPosition, MPI_SEEK_SET);
+  Mpi::checkFile(MPI_File_seek(file_, alignedPosition, MPI_SEEK_SET), "seek in", name_);
 }
 void BinaryFile::closeFile() {
   if (rootOnly_ && rank_ != 0) {
     return;
   }
-  MPI_File_close(&file_);
+  Mpi::checkFile(MPI_File_close(&file_), "close", name_);
 }
 
 BinaryWriter::BinaryWriter(MPI_Comm comm, RunFiles* runFiles, std::optional<bool> collective)

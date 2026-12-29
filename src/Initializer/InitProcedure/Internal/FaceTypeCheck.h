@@ -44,6 +44,8 @@ std::vector<std::string> faceTypeProblems(const std::vector<FaceTypeCensus>& cen
 /**
  * Checks every face type occurring in the mesh against the material model and the solver this
  * binary was built for, and aborts with a combined diagnostic if any of them is unavailable.
+ * The cells in @p storage need their materials: whether one qualifies for the free surface with
+ * gravity depends on its shear modulus.
  *
  * The analytical boundary additionally needs the configured scenario to supply a state at
  * arbitrary times, so it is checked against the scenario registry as well.

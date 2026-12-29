@@ -122,9 +122,9 @@ void canonicalizeEigenvectors(const std::vector<std::complex<double>>& operatorM
           Eigen::Map<const Eigen::MatrixXcd>(operatorMatrix.data(), size, size) -
           eigenvalue * Eigen::MatrixXcd::Identity(size, size);
       const auto balancing = seissol::eigenvalues::balance(shifted);
-      // the singular values come in decreasing order
-      const Eigen::JacobiSVD<Eigen::MatrixXcd> svd(shifted, Eigen::ComputeFullV);
-      basis = balancing.cast<std::complex<double>>().asDiagonal() * svd.matrixV().rightCols(width);
+      // (those of the smallest singular values come last)
+      const auto singular = seissol::eigenvalues::rightSingularVectors(shifted);
+      basis = balancing.cast<std::complex<double>>().asDiagonal() * singular.rightCols(width);
     } else {
       for (std::size_t i = 0; i < count; ++i) {
         basis(static_cast<Eigen::Index>(i), 0) = columns(i, space[0]);
@@ -132,9 +132,7 @@ void canonicalizeEigenvectors(const std::vector<std::complex<double>>& operatorM
     }
     // the orthogonal projector onto the eigenspace, which does not depend on the basis it is
     // computed from
-    const Eigen::MatrixXcd orthonormal =
-        Eigen::HouseholderQR<Eigen::MatrixXcd>(basis).householderQ() *
-        Eigen::MatrixXcd::Identity(size, width);
+    const auto orthonormal = seissol::eigenvalues::orthonormalBasis(basis);
     Eigen::MatrixXcd projector = orthonormal * orthonormal.adjoint();
 
     for (const auto column : space) {
@@ -249,14 +247,13 @@ void seissol::physics::Planarwave::evaluateIn(
       {static_cast<unsigned>(numQuantities_), static_cast<unsigned>(numQuantities_)});
   for (unsigned v = 0; v < varField_.size(); ++v) {
     const auto omega = lambdaA_[varField_[v]];
-    for (unsigned j = 0; j < dofsQP.shape(1); ++j) {
-      for (size_t i = 0; i < count; ++i) {
-        dofsQP(i, j) +=
-            (r(j, varField_[v]) * ampField_[v] *
-             std::exp(std::complex<double>(0.0, 1.0) *
-                      (omega * time - kVec_[0] * points[i][0] - kVec_[1] * points[i][1] -
-                       kVec_[2] * points[i][2] + std::complex<double>(phase_, 0))))
-                .real();
+    for (size_t i = 0; i < count; ++i) {
+      // the same for all quantities
+      const auto wave = std::exp(std::complex<double>(0.0, 1.0) *
+                                 (omega * time - kVec_[0] * points[i][0] - kVec_[1] * points[i][1] -
+                                  kVec_[2] * points[i][2] + std::complex<double>(phase_, 0)));
+      for (unsigned j = 0; j < dofsQP.shape(1); ++j) {
+        dofsQP(i, j) += (r(j, varField_[v]) * ampField_[v] * wave).real();
       }
     }
   }
@@ -417,14 +414,16 @@ void seissol::physics::TravellingWave::evaluateIn(
       {static_cast<unsigned>(numQuantities_), static_cast<unsigned>(numQuantities_)});
   for (unsigned v = 0; v < varField_.size(); ++v) {
     const auto omega = lambdaA_[varField_[v]];
-    for (unsigned j = 0; j < dofsQp.shape(1); ++j) {
-      for (size_t i = 0; i < count; ++i) {
-        const auto arg = std::complex<double>(0.0, 1.0) *
-                         (omega * time - kVec_[0] * (points[i][0] - origin_[0]) -
-                          kVec_[1] * (points[i][1] - origin_[1]) -
-                          kVec_[2] * (points[i][2] - origin_[2]) + phase_);
-        if (arg.imag() > -0.5 * M_PI && arg.imag() < 1.5 * M_PI) {
-          dofsQp(i, j) += (r(j, varField_[v]) * ampField_[v] * std::exp(arg)).real();
+    for (size_t i = 0; i < count; ++i) {
+      const auto arg =
+          std::complex<double>(0.0, 1.0) * (omega * time - kVec_[0] * (points[i][0] - origin_[0]) -
+                                            kVec_[1] * (points[i][1] - origin_[1]) -
+                                            kVec_[2] * (points[i][2] - origin_[2]) + phase_);
+      if (arg.imag() > -0.5 * M_PI && arg.imag() < 1.5 * M_PI) {
+        // the same for all quantities
+        const auto wave = std::exp(arg);
+        for (unsigned j = 0; j < dofsQp.shape(1); ++j) {
+          dofsQp(i, j) += (r(j, varField_[v]) * ampField_[v] * wave).real();
         }
       }
     }

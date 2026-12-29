@@ -94,6 +94,8 @@ struct FrictionLawContext {
   FaultStresses<Cfg, Executor::Device> initialStress{};
   TractionResults<Cfg, Executor::Device> tractionResults{};
   real stateVariableBuffer{};
+  /// the strength of slip weakening faults: before the friction solve of a sub-step at rest, after
+  /// it at the slip rate
   real strengthBuffer{};
   /// d(strength)/d(-sigma_eff); only used for the anisotropic normal/shear coupling
   real strengthSlopeBuffer{};

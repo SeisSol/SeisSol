@@ -334,6 +334,10 @@ class Storage {
 
   [[nodiscard]] std::size_t getNumberOfVariables() const { return memoryInfo_.size(); }
 
+  /// Adds the variable `StorageT`, with `count` values per cell, to all layers but those in `mask`.
+  /// For a variable whose type depends on the configuration, that compiles functions for every
+  /// configuration. So call it in source files: from an inline function in a header, every file
+  /// that includes the header would compile them again.
   template <typename StorageT>
   void add(LayerMask mask,
            size_t alignment,

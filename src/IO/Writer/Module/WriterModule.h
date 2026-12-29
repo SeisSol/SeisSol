@@ -33,19 +33,42 @@ namespace seissol::io::writer::module {
  * @brief The number of outputs a run at @p startTime has behind it, i.e. the counter its first
  * output should carry.
  *
- * Outputs are numbered from zero and happen every @p interval, so a run resuming from a
- * checkpoint has to pick up where the previous one stopped instead of starting over and
- * overwriting its files. The comparison is made with a tolerance, since a checkpoint time that
- * should sit exactly on an output can arrive a rounding error below it.
+ * Outputs are numbered from zero and happen every @p interval, and at the @p extraTimes between,
+ * so a run resuming from a checkpoint has to pick up where the previous one stopped instead of
+ * starting over and overwriting its files. The comparison is made with a tolerance, since a
+ * checkpoint time that should sit exactly on an output can arrive a rounding error below it.
  */
-inline std::size_t outputCountBefore(double startTime, double interval) {
+inline std::size_t
+    outputCountBefore(double startTime, double interval, std::vector<double> extraTimes = {}) {
   if (!(startTime > 0) || !(interval > 0)) {
     return 0;
   }
   constexpr double Tolerance = 1e-9;
-  const auto elapsed = startTime / interval;
+  // the number of intervals up to a time
+  const auto intervals = [interval](double time) {
+    const auto elapsed = time / interval;
+    return std::floor(elapsed + Tolerance * std::max(1.0, elapsed));
+  };
   // the output at startTime itself has already happened, hence the + 1
-  return static_cast<std::size_t>(std::floor(elapsed + Tolerance * std::max(1.0, elapsed))) + 1;
+  auto count = static_cast<std::size_t>(intervals(startTime)) + 1;
+
+  // an extra time makes no output of its own where it coincides with one of the interval, or with
+  // another extra time
+  std::ranges::sort(extraTimes);
+  double last = 0;
+  for (const auto time : extraTimes) {
+    const auto slack = Tolerance * time;
+    if (time > startTime + slack) {
+      break;
+    }
+    const auto passed = intervals(time);
+    const auto sinceInterval = passed > 0 ? time - passed * interval : time;
+    if (time - last > slack && sinceInterval > slack) {
+      ++count;
+      last = time;
+    }
+  }
+  return count;
 }
 
 class WriterModule : public seissol::Module, private AsyncWriterModule, private BufferAllocator {

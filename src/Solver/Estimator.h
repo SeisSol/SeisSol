@@ -31,8 +31,6 @@ auto miniSeisSol(ConfigId config) -> double;
 auto configCostFactors(const std::vector<ConfigId>& configs, ConfigId reference, bool measure)
     -> std::vector<double>;
 
-auto hostDeviceSwitch() -> int;
-
 /**
  * What a step of the time, local and neighbor kernels of a layer costs over the number of its
  * cells: measured at a few sizes, linear in between and, below the smallest and beyond the largest

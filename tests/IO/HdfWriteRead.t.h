@@ -7,11 +7,15 @@
 
 #include <doctest.h>
 
+#include "IO/Datatype/Inference.h"
 #include "IO/Instance/Geometry/Geometry.h"
 #include "IO/Instance/Geometry/Typedefs.h"
 #include "IO/Instance/Mesh/VtkHdf.h"
 #include "IO/Instance/Mesh/Xdmf.h"
 #include "IO/Reader/File/Hdf5Reader.h"
+#include "IO/Writer/Instructions/Data.h"
+#include "IO/Writer/Instructions/Hdf5.h"
+#include "IO/Writer/Writer.h"
 #include "WriterHarness.t.h"
 
 #include <algorithm>
@@ -19,6 +23,7 @@
 #include <filesystem>
 #include <fstream>
 #include <hdf5.h>
+#include <memory>
 #include <mpi.h>
 #include <numeric>
 #include <sstream>
@@ -534,6 +539,32 @@ TEST_CASE("IO/VtkHdf: cells share their corners at order 0" * doctest::test_suit
   }
   hdf5.closeGroup();
 
+  hdf5.closeGroup();
+  hdf5.closeFile();
+}
+
+// ---------------------------------------------------------------------------
+// Plain datasets
+// ---------------------------------------------------------------------------
+
+TEST_CASE("IO/Hdf5: a dataset without an entry on any rank" * doctest::test_suite("io")) {
+  const unit_test::io::TempDir dir;
+  const auto path = dir.prefix() + "-empty.h5";
+  const std::vector<double> none;
+
+  writer::Writer plan;
+  plan.addInstruction(std::make_shared<writer::instructions::Hdf5DataWrite>(
+      writer::instructions::Hdf5Location(path, {"group"}),
+      "values",
+      writer::WriteBuffer::create(none.data(), none.size()),
+      datatype::inferDatatype<double>()));
+  unit_test::io::runPlan(plan, MPI_COMM_SELF);
+
+  reader::file::Hdf5Reader hdf5(MPI_COMM_SELF);
+  hdf5.openFile(path);
+  hdf5.openGroup("group");
+  CHECK(hdf5.dataCount("values") == 0);
+  CHECK(hdf5.readData<double>("values").empty());
   hdf5.closeGroup();
   hdf5.closeFile();
 }

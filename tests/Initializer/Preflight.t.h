@@ -199,6 +199,9 @@ TEST_CASE("The check of a run finds the receivers that lie in no cell" *
   {
     std::ofstream file(directory + "/material.yaml");
     file << "!ConstantMap\nmap:\n  rho: 1\n  mu: 1\n  lambda: 1\n";
+    // what a build with a porous configuration requires as well
+    file << "  bulk_solid: 4\n  porosity: 0.1\n  permeability: 1\n  tortuosity: 2\n"
+         << "  bulk_fluid: 1\n  rho_fluid: 0.5\n  viscosity: 1\n";
   }
   {
     // inside, on the boundary (which the tolerance of the receivers takes), and beyond it
@@ -280,8 +283,10 @@ TEST_CASE("The check of a run finds the receivers that lie in no cell" *
     REQUIRE(missing != std::string::npos);
     const auto needed = report.find("which the material", missing);
     REQUIRE(needed != std::string::npos);
-    // the material of an anelastic or a porous configuration misses more than lambda
-    CHECK(report.substr(missing, needed - missing).find("lambda") != std::string::npos);
+    // the material of an anelastic or a porous configuration misses more than lambda, and an
+    // anisotropic configuration then asks for its own moduli
+    const auto names = report.substr(missing, needed - missing);
+    CHECK((names.find("lambda") != std::string::npos || names.find("c11") != std::string::npos));
   }
   SUBCASE("Without reading the whole mesh") {
     const int code =

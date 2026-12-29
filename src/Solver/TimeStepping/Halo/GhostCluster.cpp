@@ -7,8 +7,6 @@
 
 #include "GhostCluster.h"
 
-#include "Common/Executor.h"
-#include "Kernels/Common.h"
 #include "Monitoring/Instrumentation.h"
 #include "Monitoring/Trace.h"
 #include "Solver/TimeStepping/Actor/AbstractTimeCluster.h"
@@ -230,11 +228,9 @@ GhostCluster::GhostCluster(double maxTimeStepSize,
                            std::string otherDisplayName,
                            const RemoteClusterPair& regions,
                            std::unique_ptr<HaloTransport> transport)
-    : AbstractTimeCluster(
-          maxTimeStepSize, timeStepRate, isDeviceOn() ? Executor::Device : Executor::Host),
-      transport_(std::move(transport)), copyRegionCount_(regions.copy.size()),
-      ghostRegionCount_(regions.ghost.size()), displayName_(std::move(displayName)),
-      otherDisplayName_(std::move(otherDisplayName)) {
+    : AbstractTimeCluster(maxTimeStepSize, timeStepRate), transport_(std::move(transport)),
+      copyRegionCount_(regions.copy.size()), ghostRegionCount_(regions.ghost.size()),
+      displayName_(std::move(displayName)), otherDisplayName_(std::move(otherDisplayName)) {
   // for the trace: the ranks the transfers go to and come from
   std::set<int> ranks;
   for (const auto* side : {&regions.copy, &regions.ghost}) {

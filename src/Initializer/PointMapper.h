@@ -17,7 +17,9 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
+#include <vector>
 
 namespace seissol::initializer {
 
@@ -103,6 +105,18 @@ std::vector<bool> findUniqueMeshIds(const Eigen::Vector3d* points,
                                     std::size_t numPoints,
                                     std::size_t* meshIds,
                                     double tolerance = 0);
+
+/**
+ * @brief Decides which rank takes each of several points that more than one of them may have: the
+ * one that ranks it by the smallest key, and of several ones with that key, the one with the
+ * smallest id.
+ *
+ * @param keys what this rank ranks each point by; infinity where it does not have the point
+ * @param ids what this rank takes each point for (e.g. a cell), by a number that no other rank has
+ * @return for each point, whether this rank takes it
+ */
+std::vector<bool> assignPoints(const std::vector<double>& keys,
+                               const std::vector<std::uint64_t>& ids);
 
 } // namespace seissol::initializer
 

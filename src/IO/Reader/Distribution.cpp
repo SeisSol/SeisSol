@@ -180,6 +180,11 @@ std::pair<std::vector<std::size_t>, std::vector<std::size_t>> matchRanks(
 namespace seissol::io::reader {
 Distributor::Distributor(MPI_Comm comm) : comm_(comm) {}
 
+Distributor::~Distributor() = default;
+
+Distributor::Distributor(const Distributor&) = default;
+auto Distributor::operator=(const Distributor&) -> Distributor& = default;
+
 void Distributor::setup(const std::vector<std::size_t>& sourceIds,
                         const std::vector<std::size_t>& targetIds) {
 
@@ -256,8 +261,13 @@ void Distributor::setup(const std::vector<std::size_t>& sourceIds,
   {
     std::size_t iSource = 0;
     for (std::size_t i = 0; i < intermediateTarget.size(); ++i) {
-      while (intermediateSource[iSource].first != intermediateTarget[i].first) {
+      const auto id = intermediateTarget[i].first;
+      while (iSource < intermediateSource.size() && intermediateSource[iSource].first < id) {
         ++iSource;
+      }
+      if (iSource == intermediateSource.size() || intermediateSource[iSource].first != id) {
+        logError() << "There is no data for the ID" << id
+                   << "; the data may belong to another mesh.";
       }
       targetToSourceRankMap[i] = {intermediateSource[iSource], intermediateTarget[i].second};
       sourceToTargetRankMap[i] = {intermediateTarget[i], intermediateSource[iSource].second};

@@ -361,7 +361,8 @@ void initializeCellMatrices(seissol::SeisSol& seissolInstance) {
     auto& ltsStorage = memoryManager.ltsStorage();
     const auto* clusterLayout = &seissolInstance.timeManager().getClusterLayout();
 
-    // fixed to one inversion (if you want more, add a loop here)
+    // fixed to one inversion (if you want more, add a loop here); the clusters exist since the
+    // layout, and the mirrors scale their time steps
     auto& increaseManager = timeMirrorManagers.emplace_back(seissolInstance);
     auto& decreaseManager = timeMirrorManagers.emplace_back(seissolInstance);
 
@@ -372,7 +373,8 @@ void initializeCellMatrices(seissol::SeisSol& seissolInstance) {
                                  increaseManager,
                                  decreaseManager,
                                  seissolInstance,
-                                 clusterLayout);
+                                 clusterLayout,
+                                 seissolInstance.timeManager().allClusters());
   }
 }
 
@@ -435,18 +437,27 @@ void initModel(seissol::SeisSol& seissolInstance) {
     }
   }
   logInfo() << "Plasticity:" << (seissolInstance.parameters().model.plasticity ? "on" : "off");
-  logInfo() << "Flux:" << parameters::fluxToString(seissolInstance.parameters().model.flux).c_str();
+  logInfo() << "Flux:"
+            << parameters::describeFlux(
+                   model.flux, model.fluxGPart, model.fluxRPart, model.fluxDamping)
+                   .c_str();
   logInfo() << "Flux near fault:"
-            << parameters::fluxToString(seissolInstance.parameters().model.fluxNearFault).c_str();
+            << parameters::describeFlux(model.fluxNearFault,
+                                        model.fluxNearFaultGPart,
+                                        model.fluxNearFaultRPart,
+                                        model.fluxNearFaultDamping)
+                   .c_str();
 
-  internal::checkFaceTypeSupport(seissolInstance.memoryManager().ltsStorage(),
-                                 seissolInstance.parameters().initialization.type);
   internal::checkConfigBoundaries(seissolInstance.memoryManager().ltsStorage());
 
   // init cell materials (needs LTS, to place the material in; this part was translated from
   // FORTRAN)
   logInfo() << "Initialize cell material parameters.";
   initializeCellMaterial(seissolInstance);
+
+  // needs the cell materials: the free surface with gravity takes a cell without shear modulus
+  internal::checkFaceTypeSupport(seissolInstance.memoryManager().ltsStorage(),
+                                 seissolInstance.parameters().initialization.type);
 
   // init memory layout (needs cell material values to initialize e.g. displacements correctly)
   logInfo() << "Initialize Memory layout.";

@@ -66,6 +66,13 @@ High-Order VTKHDF Output
 
 The high-order free surface output can be enabled by setting ``surfacevtkorder`` in the ``output`` section to a positive value, corresponding to the order of the output polynomial per cell.
 
+Output times
+------------
+
+``surfaceextratimes`` lists times (in s) to write the free surface at besides the
+multiples of ``SurfaceOutputInterval``, e.g. ``surfaceextratimes = 0.25 1.3 2.75``;
+see :ref:`output_times`.
+
 File groupings
 --------------
 

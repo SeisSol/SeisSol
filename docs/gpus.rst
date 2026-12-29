@@ -16,7 +16,7 @@ General
 .. _gpu_process_pinning:
 
 The current GPU version of SeisSol targets the latest NVIDIA, AMD, and Intel graphics cards. Therefore, you
-need to have at least CUDA 12.0 or ROCm 6.3 installed in your environment. Moreover, for the best performance, make sure
+need to have at least CUDA 12.2 (with TensorForge: 12.4) or ROCm 6.3 installed in your environment. Moreover, for the best performance, make sure
 that your installed MPI implementation is GPU-aware. If you are unsure, consult the documentation of the cluster you are using.
 
 You can also utilize `UCX communication layer
@@ -124,7 +124,6 @@ the host then keeps a copy of the data, into which the outputs copy what they re
 On an APU, these copies take memory from the same pool as the GPU; ``SEISSOL_USM=1`` saves that memory.
 With the outputs on a thread of their own, the data that changes keeps a copy for the host with ``SEISSOL_USM=1``
 as well (see :ref:`gpu-time-stepping`).
-Running clusters on the host (``SEISSOL_DEVICE_HOST_SWITCH``) needs ``SEISSOL_USM=1``.
 
 ``SEISSOL_USM_MPI`` specifies the allocation mode for the buffers that are also used for MPI transfer; off by default as well.
 These are the time integrals and derivatives of the cells at the boundary of the partition and of their copies from the

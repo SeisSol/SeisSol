@@ -196,7 +196,7 @@ struct DatasetLayout {
 
   //! Entries of the leading dimension one collective round may move.
   std::size_t roundSize{1};
-  //! Rounds needed by the rank that needs the most.
+  //! Rounds needed by the rank that needs the most; none where no rank has an entry.
   std::size_t rounds{1};
   //! Whether this rank has anything to contribute at all.
   bool empty{false};
@@ -308,6 +308,13 @@ DatasetLayout DatasetLayout::of(const async::ExecInfo& info,
     const std::size_t localRounds =
         (layout.blockSizes[0] + layout.roundSize - 1) / layout.roundSize;
     layout.rounds = std::max(1_UZ, seissol::Mpi::mpi.allreduce(localRounds, MPI_MAX, comm));
+
+    // Where no rank has an entry, as of the faces of the fault in the checkpoint of a run without
+    // one, the dataset is created and nothing is written. A contiguous dataset without an extent
+    // has no place in the file, and the collective write of HDF5 1.12 aborts the run on that.
+    if (std::ranges::any_of(layout.globalSizes, [](hsize_t size) { return size == 0; })) {
+      layout.rounds = 0;
+    }
   }
 
   return layout;

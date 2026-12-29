@@ -100,10 +100,7 @@ class RateAndStateBase : public BaseFrictionSolver<Cfg, RateAndStateBase<Cfg, De
                                       ctx.initialVariables.absoluteShearTraction);
 
     // initial slip direction: the trial traction. For isotropy this stays exact.
-    const real invAbsolute =
-        (ctx.initialVariables.absoluteShearTraction > 0)
-            ? static_cast<real>(1.0) / ctx.initialVariables.absoluteShearTraction
-            : static_cast<real>(0.0);
+    const real invAbsolute = misc::inverseMagnitude(ctx.initialVariables.absoluteShearTraction);
     ctx.initialVariables.slipDirection1 = totalTraction1 * invAbsolute;
     ctx.initialVariables.slipDirection2 = totalTraction2 * invAbsolute;
 
