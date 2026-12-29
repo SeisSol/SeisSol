@@ -137,10 +137,9 @@ TEST_CASE("ClusterTimes get/setTimeStepSize" * doctest::test_suite("solver")) {
 // ---------------------------------------------------------------------------
 
 TEST_CASE("NeighborCluster construction" * doctest::test_suite("solver")) {
-  NeighborCluster nc(0.1, 2, Executor::Host);
+  NeighborCluster nc(0.1, 2);
   CHECK(nc.ct.maxTimeStepSize == doctest::Approx(0.1));
   CHECK(nc.ct.timeStepRate == 2);
-  CHECK(nc.executor == Executor::Host);
   CHECK(nc.progress == nullptr);
   CHECK(nc.dataReadiness == DataReadiness::AfterPrediction);
 }

@@ -150,18 +150,7 @@ Stability
 With the Godunov flux and any shares of at least 0, and with the centered flux, no face creates
 energy; neither does the damping of the Rusanov flux within one material. The time stepping,
 however, needs the damping as well: a face that leaves some jumps undamped can make the scheme
-unstable, depending on the order. On the TPV5 benchmark (local time stepping, CFL 0.5), with
-these fluxes on the faces near the fault:
-
-* ``'centered'`` grew without bound already with order 4, also with CFL 0.1.
-* Without the damping of the tangential traction jumps (``fluxdampingnearfault = '1 1 1 0'``),
-  orders 3 and 4 stayed stable, while orders 5 and 6 grew without bound within one to two
-  seconds.
-* A tenth of the damping of the Rusanov flux (``fluxrpartnearfault = 0.1`` with
-  ``fluxgpartnearfault = 1``) kept orders 4 to 6 stable over 8 s, which is what
-  ``'godunov-shearcentered'`` adds. Keeping a part of the damping of the tangential traction
-  jumps instead (0.1 with order 5, 0.2 with order 6) also suffices, but brings back much of the
-  drift described below.
+unstable, depending on the order.
 
 Other meshes can be less forgiving than the one of TPV5. Next to a locked fault in a mesh of cubes,
 each cut into six tetrahedra, order 4 with ``fluxdampingnearfault = '1 1 1 0'`` grew without bound
@@ -180,28 +169,6 @@ fault that are oblique to it, the damping of the tangential traction jumps is th
 of this spurious part. It depends on the polynomial order and the mesh, and shows, for instance,
 in a seismic moment that changes with them more than the resolution would explain.
 
-``numfluxnearfault = 'godunov-shearcentered'`` reduces the drift. On TPV5 with smooth
-patches, the seismic moment after 8 s deviated from that of a reference with the normal stress
-ten times larger and the friction coefficients ten times smaller (the same strength, ten times
-less sensitive to the normal stress) by:
-
-.. list-table::
-   :header-rows: 1
-   :widths: 20 40 40
-
-   * - Order
-     - ``'godunov'``
-     - ``'godunov-shearcentered'``
-   * - 4
-     - +13.7 %
-     - +0.2 %
-   * - 5
-     - +11.1 %
-     - +0.9 %
-   * - 6
-     - +7.4 %
-     - +1.4 %
-
-The higher the order, the less it helps. It does not remove the cause either: the drift
+``numfluxnearfault = 'godunov-shearcentered'`` reduces the drift, but it does not remove the cause either: the drift
 returns where the normal stress matters more (twice the sensitivity of the benchmark already
 lets it grow again). A mesh whose first layer of cells is symmetric about the fault removes it.

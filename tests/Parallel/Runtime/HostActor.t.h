@@ -216,8 +216,16 @@ TEST_CASE("The work for the host in a recording runs after each launch, with the
     for (int launch = 0; launch < 2; ++launch) {
       const int value = 10 * (launch + 1);
       const std::array<int, 2> pair{value, 1};
-      api.copyTo(a.device, &value, sizeof(int));
-      api.copyTo(b.device, pair.data(), sizeof(pair));
+      memory::memcopy(a.device,
+                      &value,
+                      sizeof(int),
+                      memory::Memkind::DeviceGlobalMemory,
+                      memory::Memkind::Standard);
+      memory::memcopy(b.device,
+                      pair.data(),
+                      sizeof(pair),
+                      memory::Memkind::DeviceGlobalMemory,
+                      memory::Memkind::Standard);
       recording.launched(runtime);
       // the copies above go to the staging on the stream of the device, and the copy of a launch
       // to the host on another one: the next launch writes the staging once this one has copied

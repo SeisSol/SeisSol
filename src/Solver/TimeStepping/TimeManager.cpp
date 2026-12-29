@@ -11,7 +11,6 @@
 
 #include "Alignment.h"
 #include "Common/ConfigDispatch.h"
-#include "Common/Executor.h"
 #include "Common/Iterator.h"
 #include "Common/Json.h"
 #include "Common/Typedefs.h"
@@ -336,6 +335,8 @@ void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
   // whether a layer holds faces that read ghost cells: those of the copy layers, and those of an
   // interior layer that took the faces of its copy layer (see combineCopyInteriorDR)
   std::vector<bool> faceLayerReadsGhost(memoryManager.drStorage().getColorMap().size(), false);
+  const auto& frictionLaw =
+      isDeviceOn() ? memoryManager.frictionLawDevice() : memoryManager.frictionLaw();
   for (auto& layer : memoryManager.drStorage().leaves(Ghost)) {
     const std::span faces(layer.var<DynamicRupture::FaceInformation>(), layer.size());
     faceLayerReadsGhost[layer.id()] =
@@ -346,7 +347,7 @@ void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
 
     const auto clusterId = layer.getIdentifier().lts;
     const auto profilingId = layer.id();
-    auto* cellCluster = cellClusterBackmap[layer.id()];
+    const auto* cellCluster = cellClusterBackmap[layer.id()];
 
     auto& cluster = faceClusters_.emplace_back(
         dispatchConfig(layer.getIdentifier().config,
@@ -355,13 +356,11 @@ void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
                          return std::make_unique<DynamicRuptureCluster<Cfg>>(
                              clusterLayout.timestepRate(clusterId),
                              clusterLayout.clusterRate(clusterId),
-                             cellCluster->getExecutor(),
                              profilingId,
                              pickpointSampling,
                              memoryManager.globalData<Cfg>(),
                              &layer,
-                             memoryManager.frictionLaw(),
-                             memoryManager.frictionLawDevice(),
+                             frictionLaw,
                              memoryManager.faultOutputManager(),
                              seissolInstance_,
                              &loopStatistics_,
@@ -597,8 +596,7 @@ void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
       }
       logInfo() << "The outputs decide about their samples when the work of a step runs.";
       if (std::ranges::any_of(clusters_, [](auto* c) { return c->hostWork(); })) {
-        logWarning() << "Some clusters compute on the host (see SEISSOL_DEVICE_HOST_SWITCH), or"
-                     << "exchange data with clusters that do; no super-timestep gets recorded.";
+        logWarning() << "The friction law computes on the host; no super-timestep gets recorded.";
       }
     }
   }
@@ -989,15 +987,11 @@ void TimeManager::followPlan() {
   const auto plan =
       planTimeSteps(planned, seissolInstance_.env().get<bool>("PLAN_INTERIOR_FIRST", true));
 
-  // what a recording of a super-timestep comprises: the clusters, ghost clusters included, and the
-  // stream runtimes that their device work goes through (those of the clusters and of their
-  // outputs)
-  std::vector<AbstractTimeCluster*> ghosts;
-  for (const auto& ghost : *communicationManager_->getGhostClusters()) {
-    ghosts.push_back(ghost.get());
-  }
-  std::vector<AbstractTimeCluster*> participants(clusters_.begin(), clusters_.end());
-  participants.insert(participants.end(), ghosts.begin(), ghosts.end());
+  // what a recording of a super-timestep comprises: the clusters, and the stream runtimes that
+  // their device work goes through (those of the clusters and of their outputs). There are no ghost
+  // clusters where super-timesteps get recorded; and where there are some, another thread may be
+  // advancing them right now, so nothing here reads them.
+  const std::vector<AbstractTimeCluster*> participants(clusters_.begin(), clusters_.end());
   SuperStepRecorder::Runtimes runtimes;
   for (auto* cluster : clusters_) {
     for (auto* runtime : cluster->runtimes()) {
@@ -1023,9 +1017,6 @@ void TimeManager::followPlan() {
       hostWork = hostWork || clusters_[cluster]->hostWork();
       regularSteps = regularSteps && clusters_[cluster]->regularStepsAhead(steps[cluster]);
       key.push_back(clusters_[cluster]->nextTimeStepSize());
-    }
-    for (const auto* ghost : ghosts) {
-      key.push_back(ghost->nextTimeStepSize());
     }
     const bool full = superTimestep.beforeSync;
     const bool replayable = replay_ && full && regularSteps && !outputsAhead && !hostWork;
@@ -1222,7 +1213,7 @@ double TimeManager::getTimeTolerance() const {
 }
 
 void TimeManager::setPointSourcesForClusters(
-    std::vector<seissol::kernels::PointSourceClusterPair> sourceClusters) {
+    std::vector<std::unique_ptr<kernels::PointSourceCluster>> sourceClusters) {
   for (auto& cluster : cellClusters_) {
     cluster->setPointSources(std::move(sourceClusters[cluster->layerId()]));
   }
@@ -1324,22 +1315,9 @@ void TimeManager::freeDynamicResources() {
   haloTransports_.reset(nullptr);
 }
 
-bool TimeManager::clustersOnDevice() const {
-  return std::ranges::all_of(
-      clusters_, [](const auto* cluster) { return cluster->getExecutor() == Executor::Device; });
-}
-
 void TimeManager::synchronizeToHost(const initializer::HostData& data,
                                     [[maybe_unused]] bool fromSnapshot) {
 #ifdef ACL_DEVICE
-  bool sameExecutor = true;
-  for (auto& cluster : clusters_) {
-    sameExecutor &= clusters_.front()->getExecutor() == cluster->getExecutor();
-  }
-  if (!sameExecutor) {
-    synchronizeTo(initializer::AllocationPlace::Host);
-    return;
-  }
   if (fromSnapshot && !data.isEverything() && !data.empty()) {
     if (hostSnapshot_ == nullptr) {
       hostSnapshot_ = std::make_unique<initializer::HostSnapshot>();
@@ -1358,24 +1336,6 @@ void TimeManager::copySnapshotToHost() {
   if (hostSnapshot_ != nullptr) {
     hostSnapshot_->copyToHost();
   }
-}
-
-void TimeManager::synchronizeTo(seissol::initializer::AllocationPlace place) {
-#ifdef ACL_DEVICE
-  bool sameExecutor = true;
-  for (auto& cluster : clusters_) {
-    sameExecutor &= clusters_.front()->getExecutor() == cluster->getExecutor();
-  }
-  if (sameExecutor) {
-    seissolInstance_.memoryManager().synchronizeTo(place);
-  } else {
-    auto* stream = device::DeviceInstance::instance().api().getDefaultStream();
-    for (auto& cluster : clusters_) {
-      cluster->synchronizeTo(place, stream);
-    }
-    device::DeviceInstance::instance().api().syncDefaultStreamWithHost();
-  }
-#endif
 }
 
 } // namespace seissol::solver

@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The media of the scenario Snell, whose waves hold for these alone: a fluid of c = 1 below the plane
+# z = 0, group 1 of snell48, and a solid of cp = 3 and cs = 2 above it, group 2.
+!Any
+components:
+  - !GroupFilter
+    groups: 1
+    components: !ConstantMap
+      map:
+        rho:    1.0
+        mu:     0.0
+        lambda: 1.0
+  - !GroupFilter
+    groups: 2
+    components: !ConstantMap
+      map:
+        rho:    1.0
+        mu:     4.0
+        lambda: 1.0

@@ -147,6 +147,10 @@ pumltopologyformat = 'auto'      ! the topology type for PUML files ('auto', 'ge
 meshgenerator = 'PUML'          ! Name of meshgenerator (only PUML is supported)
 PartitioningLib = 'Default' ! name of the partitioning library (see src/Geometry/PartitioningLib.cpp for a list of possible options, you may need to enable additional libraries during the build process)
 facemapfile = '' ! filename name of the face tag file
+displacement = '0.0 0.0 0.0'    ! (optional) added to all vertices of the mesh ...
+scalingmatrixx = '1.0 0.0 0.0'  ! (optional) ... which are multiplied by the matrix with these three rows then, e.g. one with
+scalingmatrixy = '0.0 1.0 0.0'  ! 1000 on its diagonal for a mesh in kilometers. Everything else is given for the mesh after that:
+scalingmatrixz = '0.0 0.0 1.0'  ! the receivers, the sources, the models of the material and of the fault.
 /
 
 &Discretization

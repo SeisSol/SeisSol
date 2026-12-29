@@ -8,7 +8,6 @@
 #ifndef SEISSOL_SRC_SOLVER_TIMESTEPPING_COMPUTE_DYNAMICRUPTURECLUSTER_H_
 #define SEISSOL_SRC_SOLVER_TIMESTEPPING_COMPUTE_DYNAMICRUPTURECLUSTER_H_
 
-#include "Common/Executor.h"
 #include "Common/Real.h"
 #include "DynamicRupture/FrictionLaws/FrictionSolver.h"
 #include "DynamicRupture/Output/OutputManager.h"
@@ -63,13 +62,11 @@ class DynamicRuptureCluster : public DynamicRuptureClusterInterface {
 
   DynamicRuptureCluster(double maxTimeStepSize,
                         long timeStepRate,
-                        Executor executor,
                         unsigned int profilingId,
                         const dr::output::PickpointSampling& pickpointSampling,
                         CompoundGlobalData<Cfg> globalData,
                         DynamicRupture::Layer* layerData,
                         const dr::friction_law::FrictionSolverFactory& frictionSolverFactory,
-                        const dr::friction_law::FrictionSolverFactory& frictionSolverFactoryDevice,
                         dr::output::OutputManager* faultOutputManager,
                         seissol::SeisSol& seissolInstance,
                         LoopStatistics* loopStatistics,
@@ -82,8 +79,6 @@ class DynamicRuptureCluster : public DynamicRuptureClusterInterface {
 
   void finalize() override;
   void finishPhase() override;
-
-  void synchronizeTo(seissol::initializer::AllocationPlace place, void* stream) override;
 
   /// the copy of the clock the device writes back after each correction (see ClusterClock)
   [[nodiscard]] const double* deviceTime() const override {
@@ -113,8 +108,10 @@ class DynamicRuptureCluster : public DynamicRuptureClusterInterface {
   [[nodiscard]] std::vector<parallel::runtime::StreamRuntime*> runtimes() override;
   void setRunTimeOutputs(bool runTimeOutputs) override;
 
-  protected:
   private:
+  /// whether the friction law computes on the device; a law may also compute on the host in builds
+  /// for a device
+  [[nodiscard]] bool frictionOnDevice() const;
   void computeDynamicRupture(const StepParams& params);
   void computeDynamicRuptureDevice(const StepParams& params);
   /// decides at which times of the current step the fault receivers record
@@ -155,7 +152,6 @@ class DynamicRuptureCluster : public DynamicRuptureClusterInterface {
 
   DynamicRupture::Layer* layerData_;
   std::unique_ptr<dr::friction_law::FrictionSolverImpl<Cfg>> frictionSolver_;
-  std::unique_ptr<dr::friction_law::FrictionSolverImpl<Cfg>> frictionSolverDevice_;
   dr::output::OutputManager* faultOutputManager_;
 
   //! when the on-fault receivers take their samples

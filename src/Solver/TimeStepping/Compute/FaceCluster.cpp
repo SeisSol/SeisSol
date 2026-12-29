@@ -7,14 +7,13 @@
 
 #include "FaceCluster.h"
 
-#include "Common/Executor.h"
 #include "Solver/TimeStepping/Actor/AbstractTimeCluster.h"
 #include "Solver/TimeStepping/Actor/ActorState.h"
 
 namespace seissol::solver {
 
-FaceCluster::FaceCluster(double maxTimeStepSize, long timeStepRate, Executor executor)
-    : AbstractTimeCluster(maxTimeStepSize, timeStepRate, executor) {}
+FaceCluster::FaceCluster(double maxTimeStepSize, long timeStepRate)
+    : AbstractTimeCluster(maxTimeStepSize, timeStepRate) {}
 
 DataReadiness FaceCluster::dataReadiness() const { return DataReadiness::AfterCorrection; }
 

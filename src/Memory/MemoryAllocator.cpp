@@ -178,7 +178,12 @@ void memcopy(void* dst, const void* src, std::size_t size, Memkind dstMemkind, M
   }
   if (dstMemkind == Memkind::DeviceGlobalMemory && srcMemkind != Memkind::DeviceGlobalMemory) {
 #ifdef ACL_DEVICE
-    device::DeviceInstance::instance().api().copyTo(dst, src, size);
+    // On the default stream, and waited for: a kernel may read the data on any stream from here
+    // on. AbstractAPI::copyTo is cudaMemcpy on NVIDIA GPUs, which returns once a small array is
+    // staged; the device gets it later, and no stream of ours waits for that.
+    auto& api = device::DeviceInstance::instance().api();
+    api.copyToAsync(dst, src, size, api.getDefaultStream());
+    api.syncDefaultStreamWithHost();
 #endif
   } else if (dstMemkind != Memkind::DeviceGlobalMemory &&
              srcMemkind == Memkind::DeviceGlobalMemory) {
@@ -188,7 +193,10 @@ void memcopy(void* dst, const void* src, std::size_t size, Memkind dstMemkind, M
   } else if (dstMemkind == Memkind::DeviceGlobalMemory &&
              srcMemkind == Memkind::DeviceGlobalMemory) {
 #ifdef ACL_DEVICE
-    device::DeviceInstance::instance().api().copyBetween(dst, src, size);
+    // (as above; cudaMemcpy does not wait for a copy within the device at all)
+    auto& api = device::DeviceInstance::instance().api();
+    api.copyBetweenAsync(dst, src, size, api.getDefaultStream());
+    api.syncDefaultStreamWithHost();
 #endif
   } else {
     std::memcpy(dst, src, size);
