@@ -245,9 +245,13 @@ TimeSteppingParameters readTimeSteppingParameters(ParameterReader* baseReader) {
     if (reader->hasField("cfl")) {
       logWarning() << "CFL is not used, since TraceCFL is given as well.";
     }
-    cfl = reader->readWithDefault("tracecfl", 0.5);
+    cfl = reader->readWithDefault("tracecfl", 1.0);
     reader->markUnused({"cfl"});
-    logInfo() << "The time step of a cell follows from its trace constant, with TraceCFL =" << cfl;
+    logInfo() << "The time step of a cell follows from its trace constant: it is TraceCFL =" << cfl
+              << "times the largest one that is known to be stable for every shape of a cell.";
+    if (cfl > 1) {
+      logWarning() << "With TraceCFL > 1, the time step is not stable in cells of every shape.";
+    }
   }
 
   // the limits of a material are the ones of its cells (see model::Material::maximumTimestep)

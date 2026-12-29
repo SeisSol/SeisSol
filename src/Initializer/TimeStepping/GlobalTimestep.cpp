@@ -29,10 +29,18 @@
 
 namespace seissol::initializer {
 
+double CellTimestep::traceLimit(std::size_t convergenceOrder) {
+  // from the order 0 on
+  constexpr std::array<double, 10> Limits{
+      1.99, 1.99, 1.99, 1.99, 1.987, 1.979, 1.971, 1.954, 1.93, 1.90};
+  return Limits.at(convergenceOrder);
+}
+
 CellTimestep::CellTimestep(const parameters::TimeSteppingParameters& timeStepping,
                            std::size_t convergenceOrder)
     : cfl_(timeStepping.cfl), convergenceOrder_(convergenceOrder) {
   if (timeStepping.cflRule == parameters::CflRule::TraceConstant) {
+    traceLimit_ = traceLimit(convergenceOrder);
     traceConstant_ = &numerical::TraceConstant::ofOrder(convergenceOrder);
   }
 }
@@ -54,7 +62,8 @@ double CellTimestep::operator()(const std::array<Eigen::Vector3d, 4>& vertices,
   if (traceConstant_ != nullptr) {
     // the inverse heights are the norms over |alpha|, with which the constant scales
     const double constant = (*traceConstant_)({nabc, nabd, nacd, nbcd});
-    return std::fmin(maximumAllowedTimeStep, cfl_ * 3.8 * std::fabs(alpha) / (constant * pWaveVel));
+    return std::fmin(maximumAllowedTimeStep,
+                     cfl_ * traceLimit_ * std::fabs(alpha) / (constant * pWaveVel));
   }
 
   const double insphere = std::fabs(alpha) / (nabc + nabd + nacd + nbcd);

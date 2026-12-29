@@ -114,7 +114,7 @@ class LtsParameters {
 enum class CflRule {
   /// by the radius of the insphere and the order
   Insphere,
-  /// by the trace constant of the cell
+  /// by the trace constant of the cell, as a share of the largest step that is known to be stable
   TraceConstant
 };
 

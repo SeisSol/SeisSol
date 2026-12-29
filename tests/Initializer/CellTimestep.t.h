@@ -10,13 +10,17 @@
 #include "Initializer/Parameters/LtsParameters.h"
 #include "Initializer/Parameters/ParameterReader.h"
 #include "Initializer/TimeStepping/GlobalTimestep.h"
+#include "Numerical/Quadrature.h"
+#include "Numerical/TraceConstant.h"
 
 #include <Eigen/Core>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <numbers>
 #include <string>
+#include <vector>
 #include <yaml-cpp/yaml.h>
 
 namespace seissol::unit_test {
@@ -39,7 +43,7 @@ TEST_CASE("The rule for the time step" * doctest::test_suite("initializer")) {
   SUBCASE("without a CFL number") {
     const auto parameters = timeSteppingOf("");
     CHECK(parameters.cflRule == CflRule::TraceConstant);
-    CHECK(parameters.cfl == 0.5);
+    CHECK(parameters.cfl == 1);
   }
   SUBCASE("with CFL") {
     const auto parameters = timeSteppingOf(", cfl: 0.4");
@@ -64,6 +68,24 @@ TEST_CASE("The upper limit of the time step" * doctest::test_suite("initializer"
   // the same for each material: what its relaxation allows, is a limit of its cells
   CHECK(timeSteppingOf("").maxTimestepWidth == 5000);
   CHECK(timeSteppingOf(", fixtimestep: 2.5").maxTimestepWidth == 2.5);
+}
+
+TEST_CASE("The limit of the time step by the trace constant" * doctest::test_suite("initializer")) {
+  for (std::size_t order = 2; order <= 9; ++order) {
+    CAPTURE(order);
+    // In a flat cell of which two vertices coincide, a polynomial can lose more energy through the
+    // boundary within a step than there is in the cell as soon as v dt is larger than twice the
+    // first point of the Gauss-Jacobi rule on [0, 1] with the weight 1 - s, for an insphere with
+    // the radius 1. That is at v dt G = 2 to 2.0035, the lowest value for all shapes.
+    std::vector<double> points(order);
+    std::vector<double> weights(order);
+    quadrature::gaussJacobi(points.data(), weights.data(), static_cast<unsigned>(order), 1, 0);
+    const double flat =
+        (1 + std::ranges::min(points)) * numerical::TraceConstant::exact(order, {0.5, 0.5, 0, 0});
+    CHECK(flat >= 2 * (1 - 1e-10));
+    CHECK(flat <= 2.0035);
+    CHECK(initializer::CellTimestep::traceLimit(order) <= 0.995 * 2);
+  }
 }
 
 TEST_CASE("The time step of a cell" * doctest::test_suite("initializer")) {
@@ -92,7 +114,7 @@ TEST_CASE("The time step of a cell" * doctest::test_suite("initializer")) {
     parameters.cflRule = CflRule::TraceConstant;
     // linear functions: the trace constant is 5 / r here
     const initializer::CellTimestep cellTimestep(parameters, 2);
-    CHECK(cellTimestep(regular, 3, Infinite) == doctest::Approx(1.9 * Insphere / 5 / 3));
+    CHECK(cellTimestep(regular, 3, Infinite) == doctest::Approx(0.5 * 1.99 * Insphere / 5 / 3));
     CHECK(cellTimestep(regular, 3, 1e-3) == 1e-3);
 
     // twice as large
@@ -109,7 +131,7 @@ TEST_CASE("The time step of a cell" * doctest::test_suite("initializer")) {
                                                Eigen::Vector3d(1, 0, 0),
                                                Eigen::Vector3d(0, 1, 0)};
     CHECK(cellTimestep(blade, 3, Infinite) ==
-          doctest::Approx(1.9 * 1e-6 / (4 + std::sqrt(6.0)) / 3).epsilon(1e-4));
+          doctest::Approx(0.5 * 1.99 * 1e-6 / (4 + std::sqrt(6.0)) / 3).epsilon(1e-4));
 
     // without volume
     const std::array<Eigen::Vector3d, 4> flat{Eigen::Vector3d(0, 0, 0),

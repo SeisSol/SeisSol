@@ -46,17 +46,17 @@ fastest one. SeisSol limits it to
 
 .. math::
 
-    \Delta t \leq 0.25 \, T_3, \qquad T_3 = \frac{1}{f_3} = \frac{1}{\mathrm{FreqCentral} \sqrt{\mathrm{FreqRatio}}}
+    \Delta t \leq T_3 / 6, \qquad T_3 = \frac{1}{f_3} = \frac{1}{\mathrm{FreqCentral} \sqrt{\mathrm{FreqRatio}}}
 
-or to :math:`0.25 / \mathrm{FreqCentral}` with a single mechanism. The limit holds for the cells with
+or to :math:`1 / (6 \, \mathrm{FreqCentral})` with a single mechanism. The limit holds for the cells with
 attenuation only, and in addition to the ones for all cells: by the waves, and by the parameter ``FixTimeStep``
 of the ``&Discretization`` namelist (see :ref:`time_step_width`). It becomes the lowest of them in large cells,
 which local time stepping would otherwise let take longer time steps.
 
 Without waves, the relaxation is stable up to :math:`0.32 \, T_3` at order 2, :math:`0.40 \, T_3` at order 3,
-:math:`0.44 \, T_3` at order 4 and :math:`0.68 \, T_3` at order 8. A cell for which the waves have the same limit
-needs some of that margin at the odd orders. :math:`0.25 \, T_3` leaves enough of it, down to quality factors
-of 10. For a fluid with a quality factor of 5 at order 3, set ``FixTimeStep`` to :math:`0.22 \, T_3`.
+:math:`0.44 \, T_3` at order 4 and :math:`0.68 \, T_3` at order 8. In a cell in which the waves are at their
+limit as well, the odd orders bear less: with a quality factor of 5 at order 3, up to :math:`0.175 \, T_3` is stable
+in a fluid, and :math:`0.2 \, T_3` is not. A sixth of the period stays below that.
 
 Compiling
 ---------

@@ -85,15 +85,16 @@ struct Material {
 
 /**
  * The largest time step of a cell whose fastest relaxation mechanism has the angular frequency
- * `omega`: a quarter of its period.
+ * `omega`: a sixth of its period.
  *
  * The mechanisms relax explicitly in time. Without waves, that is stable up to omega dt = 2 at
- * order 2 and up to 4.3 at order 8. A quarter of the period is pi / 2, and up to there, the
- * relaxation does not lower the limit of the time step by the waves (see CellTimestep) for quality
- * factors from 10 on.
+ * order 2 and up to 4.3 at order 8. Together with waves at the limit of their own (see
+ * CellTimestep), the odd orders bear less, about 1.1 at order 3 with a quality factor of 5. A sixth
+ * of the period, i.e. pi / 3, stays below that: up to there, the relaxation does not lower the
+ * limit of the time step by the waves.
  */
 [[nodiscard]] inline double relaxationTimestep(double omega) {
-  return omega > 0 ? std::numbers::pi / 2 / omega : std::numeric_limits<double>::infinity();
+  return omega > 0 ? std::numbers::pi / 3 / omega : std::numeric_limits<double>::infinity();
 }
 
 struct Plasticity {

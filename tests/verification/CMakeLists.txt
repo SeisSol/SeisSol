@@ -78,8 +78,8 @@ set(SEISSOL_MINITEST_TIMESTEP 6.103515625e-05)
 # factors of its mechanisms (FreqCentral, FreqRatio): 5 to 500 Hz, about the
 # waves of the cases, whose wavelengths of tens of metres in a medium of some
 # kilometres per second make for tens of Hz. The stability bound of
-# docs/attenuation.rst on the step, a quarter of 1 / (FreqCentral
-# sqrt(FreqRatio)) = 0.5 ms, lies far above the step.
+# docs/attenuation.rst on the step, a sixth of 1 / (FreqCentral
+# sqrt(FreqRatio)) = 0.33 ms, lies far above the step.
 set(SEISSOL_ANELASTIC_CENTRAL 50.0)
 set(SEISSOL_ANELASTIC_RATIO 100.0)
 

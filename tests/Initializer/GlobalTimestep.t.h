@@ -151,7 +151,7 @@ TEST_CASE_TEMPLATE_DEFINE("The time step of a cell follows the wave speed of the
 
 TEST_CASE_TEMPLATE_APPLY(TimestepOfRunMaterial, MaterialConfigs);
 
-// The mechanisms of an anelastic material relax explicitly in time: a quarter of the period of the
+// The mechanisms of an anelastic material relax explicitly in time: a sixth of the period of the
 // fastest one limits the time step of its cells, however large the upper limit of the run is.
 TEST_CASE_TEMPLATE_DEFINE("The relaxation of a material limits the time step of its cells" *
                               doctest::test_suite("initializer"),
@@ -189,7 +189,7 @@ TEST_CASE_TEMPLATE_DEFINE("The relaxation of a material limits the time step of 
   // the fastest mechanism lies at the upper end of the band, a single one in its center
   const double fastest = FreqCentral * (Cfg::RelaxationMechanisms > 1 ? std::sqrt(FreqRatio) : 1.0);
   const double relaxation =
-      Cfg::RelaxationMechanisms > 0 ? 0.25 / fastest : std::numeric_limits<double>::infinity();
+      Cfg::RelaxationMechanisms > 0 ? 1.0 / 6 / fastest : std::numeric_limits<double>::infinity();
   REQUIRE(timesteps[0] < 0.5 * relaxation);
   CHECK(timesteps[1] == doctest::Approx(std::min(100 * timesteps[0], relaxation)));
 
