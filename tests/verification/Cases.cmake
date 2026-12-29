@@ -142,6 +142,43 @@ seissol_add_plastic_relaxation(NAME plasticity-relaxation-instant STEPS 8
 # which they leave out; the CPU CI runs them.
 seissol_add_plastic_wave(NAME plasticity-wave TV 7.8125e-03 LABELS convergence)
 
+# the time mirror makes the waves four times as fast from step 5 to step 15, and
+# the time steps four times as short: the 10 steps between become 40, so that
+# the 48 cells take 50 steps. Without the shorter steps, they would take 20, at
+# four times the CFL limit.
+set(SEISSOL_ITM
+    "equations.itmenable=1" "equations.itmstartingtime=3.0517578125e-04"
+    "equations.itmtime=6.103515625e-04" "equations.itmvelocityscalingfactor=4")
+seissol_add_minitest(
+    NAME itm-box48
+    MESH box48
+    PARAMETERS wave.par
+    STEPS 20
+    REQUIRE equations=elastic
+    SET ${SEISSOL_ITM}
+    ACTIVITY "v1:1e-12"
+    EXPECT_SUMMARY "simulation.cellUpdates=2400"
+    NO_SNAPSHOT
+    LABELS "smoke;itm")
+# on several ranks, the materials beyond the borders between them change as well
+seissol_add_minitest(
+    NAME itm-box48-mpi4
+    MESH box48
+    PARAMETERS wave.par
+    STEPS 20
+    RANKS 4
+    REQUIRE equations=elastic
+    SET ${SEISSOL_ITM}
+    ACTIVITY "v1:1e-12"
+    NO_SNAPSHOT
+    LABELS "smoke;itm;mpi")
+seissol_add_comparison(
+    NAME bitwise-itm-box48-mpi4
+    REFERENCE itm-box48
+    CANDIDATE itm-box48-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;itm;mpi")
+
 # without a fault file, the rupture is off, and the faces of the fault are
 # faces as any other
 seissol_add_minitest(
@@ -1053,6 +1090,45 @@ set(SEISSOL_TP
 set(SEISSOL_NO_NUCLEATION "DynamicRupture.s_0=1.0")
 
 seissol_add_rupture(NAME rupture-lsw FL 16 FAULT fault-lsw.yaml)
+# the fault files can also be given for each simulation by itself, without one for all
+seissol_add_rupture(NAME rupture-lsw-file0 FL 16 FAULT fault-lsw.yaml
+                    SET "DynamicRupture.ModelFileName=''"
+                        "DynamicRupture.ModelFileName0='fault-lsw.yaml'"
+                    NO_SNAPSHOT)
+seissol_add_comparison(
+    NAME bitwise-rupture-lsw-file0
+    REFERENCE rupture-lsw
+    CANDIDATE rupture-lsw-file0
+    TOLERANCE 0
+    LABELS "bitwise;dr")
+# The output of a fault without a friction law shows the tractions of the waves
+# that cross it, as that of a fault does whose friction law holds them. (Only the
+# latter has a coefficient of friction, so both leave out the column.)
+foreach (law "lsw;16" "nofault;0")
+  list(GET law 0 name)
+  list(GET law 1 number)
+  seissol_add_minitest(
+      NAME locked-rupture-${name}
+      MESH fault48
+      PARAMETERS rupture.par
+      FILES fault-lsw.yaml faultreceiver.dat
+      STEPS 64
+      REQUIRE equations=elastic
+      SET "DynamicRupture.FL=${number}" "DynamicRupture.ModelFileName='fault-lsw.yaml'"
+          "IniCondition.cICType='Planarwave'" "IniCondition.kVec=0.06283185307179587 0.0 0.0"
+          "Pickpoint.OutputMask=1 1 1 0 1 1 0 0 0 0 0 0" ${SEISSOL_NO_NUCLEATION}
+      ACTIVITY "T_s|T_d:1e-12"
+      NO_SNAPSHOT
+      LABELS "dr")
+endforeach()
+seissol_add_comparison(
+    NAME identity-locked-rupture-nofault
+    REFERENCE locked-rupture-lsw
+    CANDIDATE locked-rupture-nofault
+    TOLERANCE ${SEISSOL_WELDED_ROUNDING}
+    SINGLE_TOLERANCE ${SEISSOL_WELDED_ROUNDING_SINGLE}
+    SCALE column
+    LABELS "identity;dr")
 # the forced rupture time is a separate branch, taken only if the file
 # provides it; without nucleation it is the only thing breaking the fault
 seissol_add_rupture(NAME rupture-lsw-forced FL 16 FAULT fault-lsw-forced.yaml
@@ -1075,6 +1151,17 @@ foreach (law aging:3 slip:4)
 endforeach()
 # a friction of 0.625 is beyond what this law holds at the initial slip rate in
 # a non-negative state; see its fault files
+# the fault file goes before the parameter file, also with the names that former versions had for
+# its parameters
+seissol_add_rupture(NAME rupture-rs-aging-former-names FL 3 FAULT fault-rs-former-names.yaml
+                    SET ${SEISSOL_RS} "DynamicRupture.RS_f0=0.3" "DynamicRupture.RS_b=0.1"
+                    NO_SNAPSHOT)
+seissol_add_comparison(
+    NAME bitwise-rupture-rs-aging-former-names
+    REFERENCE rupture-rs-aging
+    CANDIDATE rupture-rs-aging-former-names
+    TOLERANCE 0
+    LABELS "bitwise;dr")
 seissol_add_rupture(NAME rupture-rs-svw FL 7 FAULT fault-rs-svw.yaml
                     SET ${SEISSOL_RS})
 seissol_add_rupture(NAME rupture-rs-svw-tp FL 7 FAULT fault-rs-svw-tp.yaml
