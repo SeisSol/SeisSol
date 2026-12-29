@@ -62,6 +62,9 @@ FACE_TYPES = {
 # a face carrying one of these has to have a neighbour; every other tag must
 # not have one. SeisSol warns (and then aborts) if that is violated.
 INTERNAL_FACE_TYPES = frozenset({0, 3})
+# the tags that the default face map of SeisSol leaves free: boundaries of a case
+# that brings a face map of its own
+FREE_TAGS = range(8, 65)
 
 # name -> (dtype, bits per face; None for one entry per face)
 BOUNDARY_FORMATS = {
@@ -72,6 +75,8 @@ BOUNDARY_FORMATS = {
 
 AXES = ("x", "y", "z")
 PLANES = ("xmin", "xmax", "ymin", "ymax", "zmin", "zmax")
+# the half of a plane that lies further along the next axis (y for x, z for y, x for z)
+HALVES = tuple(f"{plane}-upper" for plane in PLANES)
 
 MASK64 = (1 << 64) - 1
 
@@ -150,7 +155,8 @@ class Spec:
         return tuple(-0.5 * length for length in self.size)
 
     def boundary_tags(self):
-        """Expand the boundary specification into one tag per outer plane."""
+        """Expand the boundary specification into one tag per outer plane, and
+        one per half of a plane that has a tag of its own."""
         tags = {}
         for key, tag in self.boundary:
             if key == "all":
@@ -856,11 +862,18 @@ def _assign_tags(spec, connect, lattice):
             plane = column[:, 0]
             on_min = flat & (plane == 0)
             on_max = flat & (plane == spec.cells[axis])
-            tags[on_min, slot] = plane_tags[f"{AXES[axis]}min"]
-            tags[on_max, slot] = plane_tags[f"{AXES[axis]}max"]
+            across = (axis + 1) % 3
+            upper = face[:, :, across].mean(axis=1) > spec.cells[across] / 2
+            for side, on_plane in (("min", on_min), ("max", on_max)):
+                name = f"{AXES[axis]}{side}"
+                tags[on_plane, slot] = plane_tags[name]
+                if f"{name}-upper" in plane_tags:
+                    tags[on_plane & upper, slot] = plane_tags[f"{name}-upper"]
             if axis in faults:
                 on_fault = flat & (plane == faults[axis])
                 tags[on_fault, slot] = FACE_TYPES["dynamic-rupture"]
+    if faults and not np.any(tags == FACE_TYPES["dynamic-rupture"]):
+        raise ValueError(f"{spec.name}: no face of a cell lies on its fault")
     if spec.holes:
         if any(spec.periodic):
             raise ValueError(f"{spec.name}: a periodic mesh cannot have holes")
@@ -1393,7 +1406,7 @@ def validate(
         shared = len(owner) == 2
         for cell, slot in owner:
             tag = int(tags[cell, slot])
-            if tag not in FACE_TYPES.values():
+            if tag not in FACE_TYPES.values() and tag not in FREE_TAGS:
                 unknown.add(tag)
             elif tag in INTERNAL_FACE_TYPES and not shared:
                 interior_mismatch += 1
@@ -1602,9 +1615,10 @@ def _parse_boundary(entries):
                     f"expected plane=condition, got {item!r}"
                 )
             plane, tag = item.split("=", 1)
-            if plane not in PLANES and plane != "all":
+            if plane not in PLANES + HALVES and plane != "all":
                 raise argparse.ArgumentTypeError(
-                    f"unknown plane {plane!r}; use all or one of {', '.join(PLANES)}"
+                    f"unknown plane {plane!r}; use all or one of {', '.join(PLANES)}, "
+                    "or such a one with -upper for its upper half along the next axis"
                 )
             parsed.append((plane, _parse_tag(tag)))
     return tuple(parsed)
@@ -1679,7 +1693,8 @@ def _add_override_arguments(parser):
         action="append",
         default=[],
         metavar="PLANE=COND",
-        help="boundary condition per plane, e.g. xmin=free-surface or all=5",
+        help="boundary condition per plane, e.g. xmin=free-surface or all=5; "
+        "xmin-upper=7 for the half of a plane that is further along the next axis",
     )
     parser.add_argument(
         "--fault",

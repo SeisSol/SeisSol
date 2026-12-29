@@ -2619,6 +2619,103 @@ seissol_add_comparison(
     CANDIDATE layer-bent-mpi4
     TOLERANCE 0
     LABELS "bitwise;curved;sponge;mpi")
+# The face map gives layers of their own to the faces of some tags. Where two of them meet at an
+# edge of the mesh, the cells of both fill it; where they do on a plane, one passes into the other,
+# or ends there.
+set(SEISSOL_LAYER_TAGS "AbsorbingLayer.Thickness=50" "AbsorbingLayer.Strength=1")
+seissol_add_minitest(
+    NAME layer-open96-tags
+    MESH open96-tags
+    ${SEISSOL_LAYER_WAVE}
+    SET ${SEISSOL_LAYER_TAGS} "MeshNml.facemapfile='facemap-layers.yaml'"
+    FILES facemap-layers.yaml
+    EXPECT_SUMMARY "mesh.cells.sum=288")
+seissol_add_minitest(
+    NAME layer-open96-tags-file
+    MESH open96-tags
+    ${SEISSOL_LAYER_WAVE}
+    REQUIRE equations=elastic
+    SET "AbsorbingLayer.Thickness=50" "AbsorbingLayer.Strength=0"
+        "MeshNml.facemapfile='facemap-layers-general.yaml'"
+        "equations.SpongeFileName='sponge-open96-tags.yaml'"
+    FILES facemap-layers-general.yaml sponge-open96-tags.yaml)
+seissol_add_comparison(
+    NAME identity-layer-open96-tags-file
+    REFERENCE layer-open96-tags
+    CANDIDATE layer-open96-tags-file
+    TOLERANCE 1e-11
+    SINGLE_TOLERANCE 1e-5
+    SCALE column
+    LABELS "identity;sponge")
+foreach (ranks 1 4)
+  seissol_add_minitest(
+      NAME layer-open96-halves-mpi${ranks}
+      MESH open96-halves
+      ${SEISSOL_LAYER_WAVE}
+      RANKS ${ranks}
+      SET ${SEISSOL_LAYER_TAGS} ${SEISSOL_SPONGE_ENERGIES} "AbsorbingLayer.Cells=1"
+          "MeshNml.facemapfile='facemap-layers.yaml'"
+      FILES facemap-layers.yaml
+      EXPECT_SUMMARY "mesh.cells.sum=288")
+endforeach()
+seissol_add_comparison(
+    NAME bitwise-layer-open96-halves
+    REFERENCE layer-open96-halves-mpi1
+    CANDIDATE layer-open96-halves-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;sponge;mpi")
+# A layer in the mesh, at the ends of x: the waves decay in the cells that are close to them, also in
+# those of the layer in front of the other sides, along which the ends of x go on.
+foreach (ranks 1 4)
+  seissol_add_minitest(
+      NAME layer-open96-inmesh-mpi${ranks}
+      MESH open96-tags
+      ${SEISSOL_LAYER_WAVE}
+      RANKS ${ranks}
+      SET ${SEISSOL_LAYER_TAGS} ${SEISSOL_SPONGE_ENERGIES}
+          "MeshNml.facemapfile='facemap-layers-inmesh.yaml'"
+      FILES facemap-layers-inmesh.yaml
+      EXPECT_SUMMARY "mesh.cells.sum=240")
+endforeach()
+seissol_add_comparison(
+    NAME bitwise-layer-open96-inmesh
+    REFERENCE layer-open96-inmesh-mpi1
+    CANDIDATE layer-open96-inmesh-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;sponge;mpi")
+seissol_add_minitest(
+    NAME layer-open96-inmesh-file
+    MESH open96-tags
+    ${SEISSOL_LAYER_WAVE}
+    REQUIRE equations=elastic
+    SET "AbsorbingLayer.Thickness=50" "AbsorbingLayer.Strength=0" ${SEISSOL_SPONGE_ENERGIES}
+        "MeshNml.facemapfile='facemap-layers-inmesh.yaml'"
+        "equations.SpongeFileName='sponge-open96-inmesh.yaml'"
+    FILES facemap-layers-inmesh.yaml sponge-open96-inmesh.yaml)
+seissol_add_comparison(
+    NAME identity-layer-open96-inmesh-file
+    REFERENCE layer-open96-inmesh-mpi1
+    CANDIDATE layer-open96-inmesh-file
+    TOLERANCE 1e-11
+    SINGLE_TOLERANCE 1e-5
+    SCALE column
+    LABELS "identity;sponge")
+# face maps that say something about a layer that SeisSol does not understand
+foreach (case "misspelled:It knows: thickness, strength, output, extrude"
+              "surface:Only absorbing ones" "thickness:says how thick it is")
+  string(REGEX REPLACE ":.*" "" name ${case})
+  string(REGEX REPLACE "^[a-z]*:" "" message ${case})
+  seissol_add_minitest(
+      NAME reject-layer-${name}
+      MESH open96
+      PARAMETERS wave.par
+      STEPS 1
+      REQUIRE ${SEISSOL_WAVE_MATERIALS}
+      SET "MeshNml.facemapfile='facemap-layer-${name}.yaml'"
+      FILES facemap-layer-${name}.yaml
+      EXPECT_FAILURE "${message}"
+      LABELS "smoke;sponge")
+endforeach()
 # where there is no absorbing boundary, and where the layers of two faces would meet
 seissol_add_minitest(
     NAME reject-layer-closed
@@ -2627,7 +2724,7 @@ seissol_add_minitest(
     STEPS 1
     REQUIRE ${SEISSOL_WAVE_MATERIALS}
     SET "AbsorbingLayer.Thickness=100"
-    EXPECT_FAILURE "in front of its absorbing boundary, but has none"
+    EXPECT_FAILURE "no face on its boundary is an absorbing one"
     LABELS "smoke;sponge")
 seissol_add_minitest(
     NAME reject-layer-folded

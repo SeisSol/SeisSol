@@ -19,6 +19,7 @@
 #include "Physics/Dual.t.h"               // IWYU pragma: keep
 #include "Physics/RateAndStateCommon.t.h" // IWYU pragma: keep
 #include "Physics/TPCommon.t.h"           // IWYU pragma: keep
+#include "Setup/FaultParameterDB.t.h"     // IWYU pragma: keep
 #include "Setup/ReadParameters.t.h"
 #include "StressSources.t.h"
 #include "Typedefs.t.h"

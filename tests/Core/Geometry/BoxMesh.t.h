@@ -60,8 +60,8 @@ inline std::unique_ptr<geometry::PUMLReader>
     partitionedBox(const geometry::BoxMeshSpec& spec,
                    const FaceMap& faceMap,
                    const initializer::parameters::MeshTransform& transform = {},
-                   const initializer::parameters::ExtrusionParameters& extrusion = {}) {
-  auto reader = geometry::readBoxMesh(spec, faceMap, transform, extrusion);
+                   const initializer::parameters::AbsorbingLayerParameters& layers = {}) {
+  auto reader = geometry::readBoxMesh(spec, faceMap, transform, layers);
   partitionAsItLies(*reader);
   return reader;
 }

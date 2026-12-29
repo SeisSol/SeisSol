@@ -29,8 +29,9 @@ The sources are layered; a layer may include the layers below it, never one abov
    The discontinuous Galerkin scheme that propagates the waves; it is part of every simulation.
    ``Physics`` holds the materials (one folder each), ``Solver`` the schemes that advance the cells
    in time (one folder each) and the clusters of the cells, ``Setup`` the setup of the cells (the
-   materials from easi, the matrices, the boundary conditions, the buckets of the halo), and
-   ``Output`` its outputs (receivers, free surface, checkpoints).
+   materials from easi, the matrices, the boundary conditions, the buckets of the halo) and the
+   engine that puts a simulation together, and ``Output`` its outputs (receivers, free surface,
+   checkpoints).
 
 ``Features``
    What a simulation may have besides: the dynamic rupture, the plasticity, the point and kinematic
@@ -49,10 +50,8 @@ rules in the pre-commit hooks and in the CI, and every layer links on its own (t
 ``tests/CMakeLists.txt``). An external library is an interface target of its own
 (``seissol-dep-<name>``), which a unit links where it includes the library.
 
-The core and the wave propagation run a simulation on their own: ``tests/Engine`` runs one on a box
-mesh in memory (``Core/Geometry/BoxMesh``, ``WavePropagation/Setup/BoxSimulation``) on two ranks,
-with the local time stepping and the halo exchange, on the host or, in a GPU build, on the device;
-the proxy runs it as ``--mode engine``.
+The core and the wave propagation run a simulation on their own, without the features and the
+composition of a run (see `The engine`_).
 
 Configurations
 --------------
@@ -140,17 +139,39 @@ parameters from its sections of the parameter file itself (``Setup/ReadParameter
 ``ParameterReader`` of ``Core/Data``); the composition reads the parameter file with the readers of
 all parts into ``SeisSolParameters`` (``Simulation/Parameters``), before the features exist.
 
+The engine
+----------
+
+``solver::Engine`` (``WavePropagation/Setup/Engine``) is what computes a simulation: the storages of
+the cells, of the faces of their boundary conditions and of the surface, the global data of the
+kernels, the initial conditions, the features, and the time manager with its clusters. Whoever
+composes a simulation hands it the features (``addFeature``), and then calls, on all ranks:
+
+#. ``layOut``, with the mesh, the configurations, the time clusters and the parameters of the wave
+   propagation: lays the cells out in their layers and the faces of the features in theirs, sets up
+   the halo exchange, and makes the clusters;
+#. ``initModel``, once the cells have their materials: sets up the faces of the boundary conditions
+   and of the surface, the matrices of the cells and what the features take from the model, and, on
+   a device, the scratchpads and the batches;
+#. ``synchronizeTo``, once the cells have their unknowns: copies everything to the device.
+
+Then its time manager advances the simulation. There are two compositions: a run of SeisSol (see
+below), and ``solver::BoxSimulation`` (``WavePropagation/Setup/BoxSimulation``), a periodic box in
+memory (``Core/Geometry/BoxMesh``) without features, a parameter file or a mesh file. ``tests/Engine``
+runs the box on two ranks, with the local time stepping and the halo exchange, on the host or, in a
+GPU build, on the device; the proxy runs it as ``--mode engine``.
+
 Composition of a run
 --------------------
 
-``Simulation/InitProcedure/Init.cpp`` initializes a run in stages, each of which hooks the modules
-of the run (``Core/Modules``) as well:
+``Simulation/SeisSol`` holds the parts of a run: its parameters, the mesh, the engine, the simulator
+and the outputs. ``Simulation/InitProcedure/Init.cpp`` initializes it in stages, each of which hooks
+the modules of the run (``Core/Modules``) as well:
 
 #. ``initMesh``: reads the mesh (PUML, or a box of the cube generator) and partitions it;
-#. ``initLayout``: clusters the cells, makes the features, lays out the storages of the cells and
-   of the faces of the features, and makes the clusters;
-#. ``initModel``: reads the materials, sets up the matrices of the cells and what the features take
-   from the model (e.g. the faults), and, on a device, the scratchpads and the batches;
+#. ``initLayout``: clusters the cells, makes the features, and lets the engine lay out the cells;
+#. ``initModel``: reads the materials of the cells and the boundary conditions, and lets the engine
+   set up what it takes from them;
 #. ``initSideConditions``: projects the initial conditions and sets up what the features add, e.g.
    the point sources and the time mirror;
 #. ``initIO``: sets up the outputs and the checkpoints, and loads a checkpoint.

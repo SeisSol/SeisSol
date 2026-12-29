@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# the mesh open96-tags: the waves decay in the cells of the mesh that are close to
+# the ends of x, and in those in front of the ends of y and of the lower one of z,
+# which have the tag 10 and the layer of the parameter file; there is none above
+regular: 0
+outflow:
+  - 10
+  - tags: 11
+    layer: {thickness: 150, extrude: false}
+  - tags: 12
+    layer: none

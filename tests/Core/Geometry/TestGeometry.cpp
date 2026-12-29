@@ -16,8 +16,11 @@
 #include "GmshNodes.t.h"
 #include "HighOrderPuml.t.h" // IWYU pragma: keep
 #include "IsoparametricTransform.t.h"
+#include "LayerDecay.t.h" // IWYU pragma: keep
 #include "MeshReader.t.h"
 #include "PointMapper.t.h"
-#include "PumlBoundary.t.h" // IWYU pragma: keep
+#include "PumlBoundary.t.h"   // IWYU pragma: keep
+#include "QueryGenerator.t.h" // IWYU pragma: keep
 #include "Transformations.t.h"
+#include "TriangleTree.t.h"          // IWYU pragma: keep
 #include "VertexOrderInvariance.t.h" // IWYU pragma: keep

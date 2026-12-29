@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# the mesh open96-tags: a layer of the parameter file in front of the ends of y
+# and the lower one of z, which have the tag 10, another one in front of the ends
+# of x, and none above
+regular: 0
+outflow:
+  - 10
+  - tags: 11
+    layer: {thickness: 100, strength: 2}
+  - tags: 12
+    layer: none

@@ -76,12 +76,17 @@ set(SEISSOL_MATERIALS_WITHOUT_DR acoustic viscoacoustic)
 # the solids and the fluids, and the two with the fused simulations have it as well, as the exact
 # waves through the face between two media ask for (matched-* in tests/verification/Cases.cmake).
 #
+# ci-options: what the CPU CI builds with the options of a build that are seldom taken (the preset of
+# this name in scripts/compile/compile-variants.yaml): the six materials, each once, in the orders 3
+# and 4 and in both precisions, with their companions. The options change the kernels of every order
+# in the same way.
+#
 # o2 to o8: one set per order, the six materials in that order and both precisions, viscoelastic and
 # viscoacoustic with 3 mechanisms.
 #
 # all: the sets o2 to o8 together, o6 first: a run that names no configuration takes elastic-o6-f64,
 # the configuration of a build with the default parameters.
-set(SEISSOL_CONFIG_SETS ci-cpu ci-gpu ci-sanitize ci-interaction ci-companions)
+set(SEISSOL_CONFIG_SETS ci-cpu ci-gpu ci-sanitize ci-interaction ci-companions ci-options)
 
 set(SEISSOL_CONFIG_SET_ci-cpu)
 foreach(_precision f64 f32)
@@ -134,6 +139,14 @@ set(SEISSOL_CONFIG_SET_ci-companions
   viscoacoustic-m3-o4-f32
   elastic-o4-f64-s4
   acoustic-o4-f64-s4)
+
+set(SEISSOL_CONFIG_SET_ci-options
+  elastic-o4-f64
+  acoustic-o4-f64
+  anisotropic-o3-f32
+  poroelastic-o3-f64
+  viscoelastic-m3-o3-f64
+  viscoacoustic-m3-o3-f32)
 
 foreach(_order 2 3 4 5 6 7 8)
   list(APPEND SEISSOL_CONFIG_SETS o${_order})

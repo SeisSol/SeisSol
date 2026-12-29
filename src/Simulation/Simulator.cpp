@@ -150,15 +150,14 @@ json::Value writeVertexWeights(SeisSol& seissolInstance, double simulatedTime) {
   json::Value section;
   const bool write = seissolInstance.parameters().output.vertexWeightOutput;
   const auto file = seissolInstance.outputPrefix() + "-vertexweights.h5";
-  auto& memoryManager = seissolInstance.memoryManager();
-  auto costs =
-      initializer::measureCellCosts(seissolInstance.timeManager().loopStatistics(),
-                                    memoryManager.ltsStorage(),
-                                    memoryManager.backmap(),
-                                    seissolInstance.feature<dr::DynamicRuptureFeature>().backmap(),
-                                    seissolInstance.meshReader(),
-                                    simulatedTime,
-                                    Mpi::mpi.comm());
+  auto& engine = seissolInstance.engine();
+  auto costs = initializer::measureCellCosts(engine.timeManager().loopStatistics(),
+                                             engine.ltsStorage(),
+                                             engine.backmap(),
+                                             engine.feature<dr::DynamicRuptureFeature>().backmap(),
+                                             seissolInstance.meshReader(),
+                                             simulatedTime,
+                                             Mpi::mpi.comm());
   if (!costs.has_value()) {
     if (seissolInstance.measuringSteps().has_value()) {
       logError() << "The run measured nothing of what the cells cost, as the loops were not timed "
@@ -205,8 +204,10 @@ json::Value writeVertexWeights(SeisSol& seissolInstance, double simulatedTime) {
 void Simulator::simulate(SeisSol& seissolInstance) {
   SCOREP_USER_REGION("simulate", SCOREP_USER_REGION_TYPE_FUNCTION)
 
+  auto& timeManager = seissolInstance.engine().timeManager();
+
   // e.g. the receivers on the faults keep the state at the start for the samples of the first step
-  for (auto& feature : seissolInstance.features()) {
+  for (const auto& feature : seissolInstance.engine().features()) {
     feature->startOutputs(currentTime_);
   }
 
@@ -219,7 +220,7 @@ void Simulator::simulate(SeisSol& seissolInstance) {
   const bool vertexWeightOutput = seissolInstance.parameters().output.vertexWeightOutput ||
                                   seissolInstance.measuringSteps().has_value();
   if (vertexWeightOutput) {
-    seissolInstance.timeManager().loopStatistics().recordLayers();
+    timeManager.loopStatistics().recordLayers();
   }
   // (the measuring runs before the actual one take the steps one after another anyway)
   if (seissolInstance.parameters().output.vertexWeightOutput &&
@@ -248,9 +249,9 @@ void Simulator::simulate(SeisSol& seissolInstance) {
   ioStopwatch.start();
 
   // Set start time (required when loading a check)
-  seissolInstance.timeManager().setInitialTimes(currentTime_);
+  timeManager.setInitialTimes(currentTime_);
 
-  const double timeTolerance = seissolInstance.timeManager().getTimeTolerance();
+  const double timeTolerance = timeManager.getTimeTolerance();
 
   auto& modules = seissolInstance.modules();
   startOutputThread(seissolInstance);
@@ -295,7 +296,7 @@ void Simulator::simulate(SeisSol& seissolInstance) {
   // the time stepping is where a trace starts (SEISSOL_TRACE)
   monitoring::Trace::start(monitoring::Trace::settingsFromEnv(seissolInstance.env()),
                            seissol::Mpi::mpi.comm());
-  auto& deviceTimeline = seissolInstance.timeManager().deviceTimeline();
+  auto& deviceTimeline = timeManager.deviceTimeline();
   deviceTimeline.startKernelTrace(seissolInstance.env().get<bool>("TRACE_KERNELS", false));
 
   while (finalTime_ > currentTime_ + timeTolerance) {
@@ -313,7 +314,7 @@ void Simulator::simulate(SeisSol& seissolInstance) {
     const double epochStart = currentTime_;
 
     computeStopwatch.start();
-    seissolInstance.timeManager().advanceInTime(upcomingTime);
+    timeManager.advanceInTime(upcomingTime);
     const double compute = computeStopwatch.pause();
 
     const auto rateDone = upcomingTime / finalTime_;
@@ -328,25 +329,23 @@ void Simulator::simulate(SeisSol& seissolInstance) {
 
     // the outputs of the last synchronization point may still read the host copies of the data;
     // once they are done, what they decided (see abort()) is the same on all ranks
-    seissolInstance.timeManager().setWatchdogPhase(monitoring::Watchdog::Phase::Other,
-                                                   "the outputs of the last epoch");
+    timeManager.setWatchdogPhase(monitoring::Watchdog::Phase::Other,
+                                 "the outputs of the last epoch");
     modules.waitForOutputs();
     aborted_ = aborted_ || abortRequested_;
-    seissolInstance.timeManager().setWatchdogPhase(monitoring::Watchdog::Phase::Other,
-                                                   "a synchronization point");
+    timeManager.setWatchdogPhase(monitoring::Watchdog::Phase::Other, "a synchronization point");
 
     // the data the modules due now read on the host; where their thread processes the
     // synchronization point, it copies the data there from the snapshots, while the device goes on
     // with the next epoch
     const bool fromSnapshot =
         snapshots && modules.processesAsynchronouslyAt(currentTime_, timeTolerance);
-    seissolInstance.timeManager().synchronizeToHost(modules.hostDataAt(currentTime_, timeTolerance),
-                                                    fromSnapshot);
+    timeManager.synchronizeToHost(modules.hostDataAt(currentTime_, timeTolerance), fromSnapshot);
 
     // Check all synchronization point hooks and set the new upcoming time
     upcomingTime = std::min(
-        finalTime_, modules.callSyncHook(currentTime_, timeTolerance, false, [&seissolInstance] {
-          seissolInstance.timeManager().copySnapshotToHost();
+        finalTime_, modules.callSyncHook(currentTime_, timeTolerance, false, [&timeManager] {
+          timeManager.copySnapshotToHost();
         }));
     if (!modules.outputWorkerRunning()) {
       aborted_ = aborted_ || abortRequested_;
@@ -378,8 +377,7 @@ void Simulator::simulate(SeisSol& seissolInstance) {
                   << info.rateUnit->formatPrefix(epoch.counters.rates[counter]).c_str() << ")";
       }
     }
-    printActivity(
-        seissolInstance.timeManager().lastEpochActivity(), deviceTimeline.active(), epoch);
+    printActivity(timeManager.lastEpochActivity(), deviceTimeline.active(), epoch);
 
     summary["time"]["simulation"]["elapsed"] =
         monitoring::toJson(Stopwatch::print("Total time spent:", currentSplit));
@@ -393,15 +391,14 @@ void Simulator::simulate(SeisSol& seissolInstance) {
   // the outputs whose interval does not end at the final time write here
   ioStopwatch.start();
 
-  seissolInstance.timeManager().setWatchdogPhase(monitoring::Watchdog::Phase::Other,
-                                                 "the outputs at the end");
+  timeManager.setWatchdogPhase(monitoring::Watchdog::Phase::Other, "the outputs at the end");
   modules.waitForOutputs();
   // the data the outputs due at the end and the analysis read on the host, as they say (see
   // Module::hostData(); everything for a module that does not); nothing without them, where a copy
   // of all data into unified-memory snapshots took up to a minute per run
   auto hostData = modules.hostDataAt(currentTime_, timeTolerance, true);
   hostData.merge(seissolInstance.analysisWriter().hostData());
-  seissolInstance.timeManager().synchronizeToHost(hostData, false);
+  timeManager.synchronizeToHost(hostData, false);
 
   modules.callSyncHook(currentTime_, timeTolerance, true);
   // the outputs end on the main thread, and so does the work on the host for the device
@@ -411,7 +408,7 @@ void Simulator::simulate(SeisSol& seissolInstance) {
 
   // and the writes still under way finish
   modules.callHook<ModuleHook::SimulationEnd>();
-  seissolInstance.timeManager().setWatchdogPhase(monitoring::Watchdog::Phase::Idle, "the end");
+  timeManager.setWatchdogPhase(monitoring::Watchdog::Phase::Idle, "the end");
 
   const double ioTime = ioStopwatch.pause();
 
@@ -427,12 +424,12 @@ void Simulator::simulate(SeisSol& seissolInstance) {
   summary["simulation"]["currentTime"] = currentTime_;
   summary["simulation"]["aborted"] = aborted_;
 
-  summary["kernels"] = seissolInstance.timeManager().printComputationTime();
+  summary["kernels"] = timeManager.printComputationTime();
   if (vertexWeightOutput) {
     summary["vertexWeights"] = writeVertexWeights(seissolInstance, currentTime_ - startTime);
   }
-  if (seissolInstance.timeManager().kernelTimesKnown()) {
-    const double kernelTime = seissolInstance.timeManager().kernelTime();
+  if (timeManager.kernelTimesKnown()) {
+    const double kernelTime = timeManager.kernelTime();
     summary.setRankValue("kernels", kernelTime);
     // what the compute time holds besides the kernels: waiting for the other clusters and ranks,
     // the communication on the main thread, and the scheduling of the clusters
@@ -441,7 +438,7 @@ void Simulator::simulate(SeisSol& seissolInstance) {
   if (deviceTimeline.active()) {
     // which ranks waited for others: with concurrent clusters, the times of the kernels overlap, so
     // the kernels above do not tell
-    const auto& device = seissolInstance.timeManager().totalEpochActivity().device;
+    const auto& device = timeManager.totalEpochActivity().device;
     const auto share = [&](double time) { return device.span > 0 ? time / device.span : 0.0; };
     summary.setRankValue("deviceComputing", share(device.computing));
     summary.setRankValue("deviceIdle", share(device.span - device.busy));
@@ -453,7 +450,7 @@ void Simulator::simulate(SeisSol& seissolInstance) {
 
   // the work the simulation did, over all ranks: cell updates, which compare across orders,
   // equations and machines where FLOP do not
-  auto updates = seissolInstance.timeManager().updates();
+  auto updates = timeManager.updates();
   double localCellUpdates = 0;
   double localDuplicateUpdates = 0;
   double localFaceUpdates = 0;

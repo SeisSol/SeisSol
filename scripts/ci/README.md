@@ -16,7 +16,8 @@ artifacts; they hand the values of the matrix to the scripts in the
 environment. Each script describes its steps and its environment at its top:
 
 - `jobs/build-variants.sh <arguments of compile_variants.py>`:
-  `seissol-build-test` of build-seissol-cpu and build-seissol-gpu
+  `seissol-build-test` of build-seissol-cpu and build-seissol-gpu, and
+  `seissol-options-test` of the former
 - `jobs/verify.sh`: `seissol-run-test` of both
   (`MPI`, `RANKS`, `THREADS`, `COMMTHREAD`)
 - `jobs/perf.sh measure|compare`: `seissol-perf` of build-seissol-cpu

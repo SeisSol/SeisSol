@@ -176,6 +176,12 @@ seissol_add_minimesh(NAME box6-mixed PRESET box6
 seissol_add_minimesh(NAME box6-fsg PRESET box6 ARGS --bc zmax=free-surface-gravity)
 seissol_add_minimesh(NAME box6-fsg2 PRESET box6
                      ARGS --bc zmax=free-surface-gravity,xmin=free-surface-gravity)
+# absorbing boundaries of several tags, which a face map of the case knows: one tag for each axis
+# and one above; and two tags on one plane
+seissol_add_minimesh(NAME open96-tags PRESET open96
+                     ARGS --bc xmin=11,xmax=11,ymin=10,ymax=10,zmin=10,zmax=12)
+seissol_add_minimesh(NAME open96-halves PRESET open96
+                     ARGS --bc all=10,xmin=12,ymax-upper=11,zmin-upper=12)
 # box48 less (0.5, -0.25, 1) and 1024 times smaller, for the displacement and the scaling of a mesh
 seissol_add_minimesh(NAME box48-small PRESET box48
                      ARGS --size 0.09765625,0.09765625,0.09765625

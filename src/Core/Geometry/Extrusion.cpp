@@ -11,17 +11,18 @@
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/CompactOptional.h"
 #include "Core/Common/Constants.h"
+#include "Core/Geometry/AbsorbingLayer.h"
 #include "Core/Geometry/FaceMap.h"
 #include "Core/Geometry/GmshNodes.h"
 #include "Core/Geometry/IsoparametricTransform.h"
 #include "Core/Geometry/MeshParameters.h"
 #include "Core/Geometry/PUMLReader.h"
+#include "Core/Geometry/Post.h"
 #include "Core/Parallel/MPI.h"
 
 #include <Eigen/Dense>
 #include <PUML/DataHandle.h>
 #include <PUML/Downward.h>
-#include <PUML/Exchange.h>
 #include <PUML/Neighbor.h>
 #include <PUML/PUML.h>
 #include <PUML/Types.h>
@@ -34,8 +35,10 @@
 #include <limits>
 #include <mpi.h>
 #include <numeric>
+#include <optional>
+#include <sstream>
+#include <string>
 #include <tuple>
-#include <type_traits>
 #include <utility>
 #include <utils/logger.h>
 #include <vector>
@@ -44,6 +47,7 @@ namespace seissol::geometry {
 
 namespace {
 
+using initializer::parameters::AbsorbingLayerParameters;
 using initializer::parameters::BoundaryFormat;
 using PUML::GlobalId;
 
@@ -77,68 +81,6 @@ constexpr std::array<std::array<PrismFace, Cell::NumVertices>, PrismCells> Prism
 Eigen::Vector3d vectorOf(const CoordinateT& xyz) { return {xyz[0], xyz[1], xyz[2]}; }
 
 CoordinateT coordinatesOf(const Eigen::Vector3d& xyz) { return {xyz(0), xyz(1), xyz(2)}; }
-
-/// Hands the blocks of `sent` to their ranks as `exchange` says. Collective.
-template <typename T>
-std::vector<T> transfer(const PUML::internal::Exchange& exchange, const std::vector<T>& sent) {
-  static_assert(std::is_trivially_copyable_v<T>);
-  MPI_Datatype type = MPI_DATATYPE_NULL;
-  MPI_Type_contiguous(static_cast<int>(sizeof(T)), MPI_BYTE, &type);
-  MPI_Type_commit(&type);
-  std::vector<T> received(exchange.recvTotal());
-  exchange.alltoallv(sent.data(), received.data(), type, Mpi::mpi.comm());
-  MPI_Type_free(&type);
-  return received;
-}
-
-/// Items that each go to the rank which looks after them, and which may answer them.
-template <typename T>
-class Post {
-  public:
-  /// Sends every item to the rank `rankOf(item)`. Collective.
-  template <typename F>
-  Post(const std::vector<T>& items, const F& rankOf) : places_(items.size()) {
-    std::vector<int> ranks(items.size());
-    std::vector<PUML::Size> counts(Mpi::mpi.size());
-    for (std::size_t i = 0; i < items.size(); ++i) {
-      ranks[i] = rankOf(items[i]);
-      ++counts[ranks[i]];
-    }
-    exchange_ = PUML::internal::Exchange::ofSendCounts(std::move(counts), Mpi::mpi.comm());
-
-    std::vector<PUML::Size> next(Mpi::mpi.size());
-    for (int rank = 0; rank < Mpi::mpi.size(); ++rank) {
-      next[rank] = exchange_.sendOffset(rank);
-    }
-    std::vector<T> sent(items.size());
-    for (std::size_t i = 0; i < items.size(); ++i) {
-      places_[i] = next[ranks[i]]++;
-      sent[places_[i]] = items[i];
-    }
-    received_ = transfer(exchange_, sent);
-  }
-
-  /// the items for this rank
-  [[nodiscard]] const std::vector<T>& received() const { return received_; }
-
-  /// Sends the answer `given[i]` to where the item i of received() came from, and returns the
-  /// answers to the items sent, in their order. Collective.
-  template <typename R>
-  [[nodiscard]] std::vector<R> answers(const std::vector<R>& given) const {
-    const auto returned = transfer(exchange_.reversed(), given);
-    std::vector<R> result(places_.size());
-    for (std::size_t i = 0; i < places_.size(); ++i) {
-      result[i] = returned[places_[i]];
-    }
-    return result;
-  }
-
-  private:
-  /// where the items are in what gets sent
-  std::vector<std::size_t> places_;
-  PUML::internal::Exchange exchange_;
-  std::vector<T> received_;
-};
 
 /**
  * Goes through groups of items that have the same key: calls `function` with the places of the
@@ -175,8 +117,10 @@ struct BoundaryFace {
   /// as PUML counts the faces of a cell
   std::size_t face{};
   std::uint32_t tag{};
-  /// whether the layer stands on it
-  bool extruded{};
+  /// whether it has a layer, be it of cells in front of it or in the mesh
+  bool withLayer{};
+  /// how thick the layer of cells in front of it is; zero without one
+  double thickness{};
   /// the ids of its vertices in the topology, in their order, and in the geometry; and where they
   /// are
   std::array<GlobalId, Face::NumVertices> topology{};
@@ -188,14 +132,18 @@ struct BoundaryFace {
   Eigen::Vector3d normal;
   /// the barycenter of the cell
   Eigen::Vector3d center;
+
+  /// whether there is a layer of cells in front of it
+  [[nodiscard]] bool extruded() const { return thickness > 0; }
 };
 
-/// The faces on the boundary of the geometry, in the order of the cells. A periodic mesh has a
-/// boundary there, too.
+/// The faces on the boundary of the geometry, in the order of the cells, with the thicknesses of
+/// the layers `layers`. A periodic mesh has a boundary there, too.
 std::vector<BoundaryFace> boundaryFacesOf(const PumlMesh& geometry,
                                           const PumlMesh& topology,
                                           const PumlCellArrays& arrays,
-                                          const FaceMap& faceMap) {
+                                          const FaceMap& faceMap,
+                                          const AbsorbingLayerParameters& layers) {
   const auto& cells = geometry.cells();
   const auto& faces = geometry.faces();
   const auto& vertices = geometry.vertices();
@@ -222,7 +170,11 @@ std::vector<BoundaryFace> boundaryFacesOf(const PumlMesh& geometry,
       face.cellId = cellIds[i];
       face.face = j;
       face.tag = tags.tag(i, j);
-      face.extruded = faceMap.at(face.tag) == FaceType::Outflow;
+      if (faceMap.at(face.tag) == FaceType::Outflow) {
+        const auto layer = layers.at(face.tag);
+        face.withLayer = layer.enabled();
+        face.thickness = layer.extruded() ? layer.thickness : 0;
+      }
 
       auto& slots = face.slots;
       std::size_t count = 0;
@@ -285,7 +237,7 @@ struct BoundaryEdge {
 /**
  * The tags of the sides of the prisms on the extruded faces of `boundary`, by their edges (see
  * FaceEdges): `inner` where the layer goes on, and the tag of the other face at the edge where that
- * is a boundary of another kind.
+ * is a boundary without a layer.
  */
 std::vector<std::array<std::uint32_t, Face::NumVertices>>
     tagsOfSides(const std::vector<BoundaryFace>& boundary,
@@ -302,7 +254,7 @@ std::vector<std::array<std::uint32_t, Face::NumVertices>>
                        .cellId = face.cellId,
                        .face = face.face,
                        .tag = face.tag,
-                       .extruded = face.extruded});
+                       .extruded = face.extruded()});
     }
   }
 
@@ -337,7 +289,7 @@ std::vector<std::array<std::uint32_t, Face::NumVertices>>
   const auto tags = post.answers(answers);
   std::vector<std::array<std::uint32_t, Face::NumVertices>> result;
   for (std::size_t i = 0; i < boundary.size(); ++i) {
-    if (boundary[i].extruded) {
+    if (boundary[i].extruded()) {
       auto& sides = result.emplace_back();
       std::copy_n(tags.begin() + static_cast<std::ptrdiff_t>(i * sides.size()),
                   sides.size(),
@@ -382,6 +334,7 @@ struct FaceCorner {
   std::size_t cellId{};
   std::size_t face{};
   CoordinateT normal{};
+  double thickness{};
   double angle{};
 };
 
@@ -389,14 +342,15 @@ struct FaceCorner {
 struct Column {
   /// the place of the vertex among those of the absorbing boundary, in the order of their ids
   std::size_t place{};
-  /// where it goes for every meter of the layer
+  /// where it goes, from the boundary to the outer end of the layer
   CoordinateT step{};
 };
 
 /**
- * Where a vertex goes for every meter of the layer, given the faces around it: such that every face
- * moves by a meter along its normal; as well as possible, if there are more than three different
- * normals, and no farther than that, if there are fewer.
+ * Where a vertex goes from the boundary to the outer end of the layer, given the faces around it:
+ * such that every face moves by the thickness of its layer along its normal; as well as possible,
+ * if there are more than three different normals or layers of different thicknesses on one plane,
+ * and no farther than that, if there are fewer.
  */
 CoordinateT stepOf(const std::vector<FaceCorner>& corners, const std::vector<std::size_t>& around) {
   Eigen::Matrix3d matrix = Eigen::Matrix3d::Zero();
@@ -404,7 +358,7 @@ CoordinateT stepOf(const std::vector<FaceCorner>& corners, const std::vector<std
   for (const auto place : around) {
     const auto normal = vectorOf(corners[place].normal);
     matrix += corners[place].angle * normal * normal.transpose();
-    rhs += corners[place].angle * normal;
+    rhs += corners[place].angle * corners[place].thickness * normal;
   }
   // The normals of faces that approximate a smooth surface differ a little. They hardly say then
   // where the vertex should go along the surface: it does not. (Two faces with an angle of 25
@@ -442,6 +396,7 @@ std::vector<Column> columnsOf(const std::vector<BoundaryFace>& faces,
                          .cellId = face.cellId,
                          .face = face.face,
                          .normal = coordinatesOf(face.normal),
+                         .thickness = face.thickness,
                          .angle = std::atan2(a.cross(b).norm(), a.dot(b))});
     }
   }
@@ -482,10 +437,11 @@ struct PlacedVertex {
   CoordinateT position{};
 };
 
-CoordinateT above(const CoordinateT& position, const CoordinateT& step, double height) {
+/// The place at the share `depth` of the way `step` through the layer above `position`.
+CoordinateT above(const CoordinateT& position, const CoordinateT& step, double depth) {
   CoordinateT result{};
   for (std::size_t d = 0; d < Cell::Dim; ++d) {
-    result[d] = position[d] + height * step[d];
+    result[d] = position[d] + depth * step[d];
   }
   return result;
 }
@@ -608,15 +564,14 @@ bool isProper(const std::array<CoordinateT, Cell::NumVertices>& vertices,
 
 } // namespace
 
-std::vector<double> extrusionSteps(const initializer::parameters::ExtrusionParameters& parameters,
-                                   double width) {
+std::vector<double> extrusionSteps(const AbsorbingLayerParameters& parameters, double aspect) {
   const auto growth = parameters.growth;
   auto count = parameters.cells;
   if (count == 0) {
-    // the number of steps that reach the thickness, if the first one is `width` high; rounded, and
-    // not at the whim of the last bit where a simple mesh has it half way between two numbers
-    const auto ratio = parameters.thickness / width;
-    const auto needed = growth > 1 ? std::log1p(ratio * (growth - 1)) / std::log(growth) : ratio;
+    // the number of steps that reach the thickness, if the first one is as high as the faces are
+    // wide; rounded, and not at the whim of the last bit where a simple mesh has it half way
+    // between two numbers
+    const auto needed = growth > 1 ? std::log1p(aspect * (growth - 1)) / std::log(growth) : aspect;
     constexpr double Bias = 1e-6;
     count = static_cast<std::size_t>(std::max(1.0, std::floor(needed + 0.5 + Bias)));
   }
@@ -635,38 +590,50 @@ std::vector<double> extrusionSteps(const initializer::parameters::ExtrusionParam
   return steps;
 }
 
-ExtrudedMesh extrude(const PumlMesh& geometry,
-                     const PumlMesh& topology,
-                     const PumlCellArrays& arrays,
-                     const FaceMap& faceMap,
-                     const initializer::parameters::ExtrusionParameters& parameters) {
+std::optional<ExtrudedMesh> extrude(const PumlMesh& geometry,
+                                    const PumlMesh& topology,
+                                    const PumlCellArrays& arrays,
+                                    const FaceMap& faceMap,
+                                    const AbsorbingLayerParameters& layers) {
   const auto& oldVertices = geometry.distributor(PUML::DataType::Vertex);
   const auto oldVertexTotal = oldVertices.totalSize();
   const auto oldCellTotal = geometry.distributor(PUML::DataType::Cell).totalSize();
   const auto oldCells = geometry.cells().size();
 
-  const auto boundary = boundaryFacesOf(geometry, topology, arrays, faceMap);
+  const auto boundary = boundaryFacesOf(geometry, topology, arrays, faceMap, layers);
   std::vector<BoundaryFace> faces;
   std::ranges::copy_if(
-      boundary, std::back_inserter(faces), [](const auto& face) { return face.extruded; });
+      boundary, std::back_inserter(faces), [](const auto& face) { return face.extruded(); });
   const auto faceTotal = Mpi::mpi.allreduce(faces.size(), MPI_SUM);
+  const auto withLayer =
+      std::ranges::any_of(boundary, [](const auto& face) { return face.withLayer; });
+  if (!Mpi::mpi.allreduce(withLayer, MPI_LOR)) {
+    logError() << "The absorbing boundary of the mesh is to have a layer in which the waves decay, "
+                  "but no face on its boundary is an absorbing one (of the type outflow) whose tag "
+                  "has a layer.";
+  }
   if (faceTotal == 0) {
-    logError() << "The mesh is to get a layer of cells in front of its absorbing boundary, but has "
-                  "none: no face on its boundary is an outflow one.";
+    return {};
   }
 
-  double width = 0;
+  LayerFaces sums{.count = faceTotal, .thicknesses = 0, .edges = 0};
+  // from the thinnest to the thickest layer
+  std::array<double, 2> thicknesses{std::numeric_limits<double>::infinity(), 0};
   for (const auto& face : faces) {
+    sums.thicknesses += face.thickness;
+    thicknesses = {std::min(thicknesses[0], face.thickness),
+                   std::max(thicknesses[1], face.thickness)};
     for (const auto& edge : FaceEdges) {
-      width += (face.positions[edge[1]] - face.positions[edge[0]]).norm();
+      sums.edges += (face.positions[edge[1]] - face.positions[edge[0]]).norm();
     }
   }
-  width = Mpi::mpi.allreduce(width, MPI_SUM) / static_cast<double>(faceTotal * FaceEdges.size());
-  const auto steps = extrusionSteps(parameters, width);
+  sums.thicknesses = Mpi::mpi.allreduce(sums.thicknesses, MPI_SUM);
+  sums.edges = Mpi::mpi.allreduce(sums.edges, MPI_SUM);
+  thicknesses = {Mpi::mpi.allreduce(thicknesses[0], MPI_MIN),
+                 Mpi::mpi.allreduce(thicknesses[1], MPI_MAX)};
+  const auto steps = extrusionSteps(layers, sums.aspect());
   // the lower end of the first prism is the boundary itself
-  const auto heightOf = [&](std::size_t level) {
-    return level == 0 ? 0.0 : parameters.thickness * steps[level - 1];
-  };
+  const auto depthOf = [&](std::size_t level) { return level == 0 ? 0.0 : steps[level - 1]; };
 
   const auto inner = tagOfInnerFaces(faceMap, arrays.boundaryFormat);
   const auto sides = tagsOfSides(boundary, inner, oldVertices);
@@ -712,9 +679,8 @@ ExtrudedMesh extrude(const PumlMesh& geometry,
     placed.reserve(columns.size() * steps.size());
     for (std::size_t i = 0; i < columns.size(); ++i) {
       for (std::size_t level = 1; level <= steps.size(); ++level) {
-        placed.push_back(
-            {.id = oldVertexTotal + (first + i) * steps.size() + level - 1,
-             .position = above(columns[i].position, columns[i].step, heightOf(level))});
+        placed.push_back({.id = oldVertexTotal + (first + i) * steps.size() + level - 1,
+                          .position = above(columns[i].position, columns[i].step, depthOf(level))});
       }
     }
   }
@@ -877,18 +843,19 @@ ExtrudedMesh extrude(const PumlMesh& geometry,
         const auto level = step + corner / Face::NumVertices;
         const auto k = corner % Face::NumVertices;
         corners[v] = k;
-        moves[v] = heightOf(level) * vectorOf(column[k].step);
+        moves[v] = depthOf(level) * vectorOf(column[k].step);
         connectivity.entity(cell)[v] = vertexAbove(face.geometry[k], geometryPlace[k], level);
         if (separateTopology) {
           mesh.data(result.topology.value()).entity(cell)[v] =
               vertexAbove(face.topology[k], column[k].place, level);
         }
-        vertices[v] = above(coordinatesOf(face.positions[k]), column[k].step, heightOf(level));
+        vertices[v] = above(coordinatesOf(face.positions[k]), column[k].step, depthOf(level));
 
         auto* values = extruded.begin(cell) + v * (Cell::Dim + 1);
         std::ranges::copy(origins[k], values);
-        values[Cell::Dim] = heightOf(level) / parameters.thickness;
+        values[Cell::Dim] = depthOf(level);
       }
+      extruded.begin(cell)[ExtrudedCellValues - 1] = face.tag;
 
       for (std::size_t p = 0; p < Cell::NumFaces; ++p) {
         const auto kind = PrismFaces[cut][PumlFaceMissingVertex[p]];
@@ -928,20 +895,29 @@ ExtrudedMesh extrude(const PumlMesh& geometry,
                                                         coordinatesOf(fourth)})));
   }
 
+  const auto thickness = [&] {
+    std::ostringstream text;
+    text << thicknesses[0];
+    if (thicknesses[0] < thicknesses[1]) {
+      text << " to " << thicknesses[1];
+    }
+    return text.str();
+  }();
   if (folded > 0) {
     logWarning(true) << "The layer in front of the absorbing boundary folds over itself at the face"
                      << "next to" << foldedAt(0) << foldedAt(1) << foldedAt(2) << ".";
   }
   if (const auto total = Mpi::mpi.allreduce(folded, MPI_SUM); total > 0) {
-    logError() << "A layer of the thickness" << parameters.thickness
-               << "in front of the absorbing boundary would fold over itself in" << total
+    logError() << "The layer in front of the absorbing boundary, with a thickness of"
+               << thickness.c_str() << ", would fold over itself in" << total
                << "of its cells. It is too thick for the places where the boundary turns inwards.";
   }
 
-  logInfo() << "Put a layer of the thickness" << parameters.thickness
+  logInfo() << "Put a layer with a thickness of" << thickness.c_str()
             << "in front of the absorbing boundary:" << faceTotal * cellsPerFace << "cells on"
-            << faceTotal << "faces," << steps.size() << "across the layer. The insphere of the"
-            << "smallest one has the radius" << Mpi::mpi.allreduce(smallest, MPI_MIN)
+            << faceTotal << "faces," << steps.size()
+            << "across the layer. The insphere of the smallest one has the radius"
+            << Mpi::mpi.allreduce(smallest, MPI_MIN)
             << "(that of the smallest cell below the layer:"
             << Mpi::mpi.allreduce(smallestBelow, MPI_MIN) << ").";
   return result;

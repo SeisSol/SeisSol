@@ -87,10 +87,11 @@ EngineBench::EngineBench(const BenchSetup& setup)
   simulation_.setConstantState(State);
 
   // each cluster takes the steps of its time step in a step of the largest one
-  const auto& layout = simulation_.clusterLayout();
+  auto& engine = simulation_.engine();
+  const auto& layout = engine.clusterLayout();
   const auto largest = layout.clusterRate(layout.globalClusterCount - 1);
-  for (const auto* cluster : simulation_.timeManager().cellClusters()) {
-    const auto& identifier = simulation_.storage().layer(cluster->layerId()).getIdentifier();
+  for (const auto* cluster : engine.timeManager().cellClusters()) {
+    const auto& identifier = engine.ltsStorage().layer(cluster->layerId()).getIdentifier();
     const auto steps = largest / layout.clusterRate(identifier.lts);
     dispatchConfig(identifier.config, [&](auto cfg) {
       using Cfg = decltype(cfg);
@@ -112,7 +113,7 @@ void EngineBench::run(Kernel kernel) {
   if (kernel != Kernel::All) {
     throw std::invalid_argument("The engine mode runs whole time steps (the kernels all) only.");
   }
-  const auto& layout = simulation_.clusterLayout();
+  const auto& layout = simulation_.engine().clusterLayout();
   time_ += layout.timestepRate(layout.globalClusterCount - 1);
   simulation_.advanceTo(time_);
 }

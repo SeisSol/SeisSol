@@ -9,6 +9,7 @@
 #ifndef SEISSOL_SRC_CORE_GEOMETRY_MESHREADER_H_
 #define SEISSOL_SRC_CORE_GEOMETRY_MESHREADER_H_
 
+#include "Core/Geometry/AbsorbingLayer.h"
 #include "Core/Geometry/FaultOrientation.h"
 #include "MeshDefinition.h"
 
@@ -16,6 +17,7 @@
 #include <cmath>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -155,6 +157,12 @@ class MeshReader {
   /// The vertices of a cell as the model sees them: where they are, but for a cell that SeisSol has
   /// put in front of the absorbing boundary, on that boundary (see ExtrudedCell::origins).
   std::array<CoordinateT, Cell::NumVertices> modelVertices(const Element& element) const;
+
+  /// The layer in front of the absorbing boundary that `element` is a cell of, as `layers`
+  /// describes it; none for a cell of the mesh itself.
+  std::optional<initializer::parameters::AbsorbingLayer>
+      layerOf(const Element& element,
+              const initializer::parameters::AbsorbingLayerParameters& layers) const;
 
   virtual bool inlineTimestepCompute() const { return false; }
   virtual bool inlineClusterCompute() const { return false; }
