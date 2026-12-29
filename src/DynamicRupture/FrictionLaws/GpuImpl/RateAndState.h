@@ -37,6 +37,10 @@ class RateAndStateBase : public BaseFrictionSolver<Cfg, RateAndStateBase<Cfg, De
   // the slip rate of a sub-step is the one the friction solve finds at its time point
   static constexpr bool SlipRateAtIntervalEnds = false;
 
+  /// whether the buffer of a step holds the change of the state variable since the start of the
+  /// step instead of the state variable itself, see cpu::RateAndStateBase
+  static constexpr bool BuffersStateChange = false;
+
   ~RateAndStateBase() override = default;
 
   static void copySpecificStorageDataToLocal(FrictionLawData<Cfg>* data,
@@ -71,8 +75,12 @@ class RateAndStateBase : public BaseFrictionSolver<Cfg, RateAndStateBase<Cfg, De
   }
 
   SEISSOL_DEVICE static void preHook(FrictionLawContext<Cfg>& __restrict ctx) {
-    // copy state variable from last time step
-    ctx.stateVariableBuffer = ctx.data->stateVariable[ctx.ltsFace][ctx.pointIndex];
+    // copy state variable from last time step, unless its change is buffered: that is zero yet
+    if constexpr (Derived::BuffersStateChange) {
+      ctx.stateVariableBuffer = 0;
+    } else {
+      ctx.stateVariableBuffer = ctx.data->stateVariable[ctx.ltsFace][ctx.pointIndex];
+    }
   }
 
   SEISSOL_DEVICE static void postHook(FrictionLawContext<Cfg>& __restrict ctx) {
@@ -85,6 +93,10 @@ class RateAndStateBase : public BaseFrictionSolver<Cfg, RateAndStateBase<Cfg, De
    */
   SEISSOL_DEVICE static void calcInitialVariables(FrictionLawContext<Cfg>& __restrict ctx) {
     ctx.initialVariables.stateVarReference = ctx.stateVariableBuffer;
+    if constexpr (Derived::BuffersStateChange) {
+      ctx.initialVariables.stateVarReference +=
+          ctx.data->stateVariable[ctx.ltsFace][ctx.pointIndex];
+    }
 
     const real totalTraction1 = ctx.initialStress.traction1 + ctx.faultStresses.traction1;
 
@@ -182,6 +194,9 @@ class RateAndStateBase : public BaseFrictionSolver<Cfg, RateAndStateBase<Cfg, De
 
   SEISSOL_DEVICE static void updateStateVariableIterative(FrictionLawContext<Cfg>& __restrict ctx,
                                                           uint32_t timeIndex) {
+    static_assert(Derived::FoldsStateVariable || !Derived::BuffersStateChange,
+                  "a change has to be added to the buffer once per sub-step, not per iteration");
+
     bool hasConvergedOuter = false;
     bool hasConvergedInner = true;
 

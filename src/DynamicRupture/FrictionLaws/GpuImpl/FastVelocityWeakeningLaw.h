@@ -36,12 +36,16 @@ class FastVelocityWeakeningLaw
         Cfg(), seissol::initializer::AllocationPlace::Device);
   }
 
-  /// generic over the scalar the slip rate arrives in, so that the inversion can differentiate
-  /// the state variable by the very slip rate it is solving for
+  /// the state variable of this law is about as large as a friction coefficient at all times
+  static constexpr bool BuffersStateChange = true;
+
+  /// How far the state variable moves away from its reference over the time increment. Generic over
+  /// the scalar the slip rate arrives in, so that the inversion can differentiate the state
+  /// variable by the very slip rate it is solving for
   template <typename S>
-  SEISSOL_DEVICE static S stateVariableAt(FrictionLawContext<Cfg>& __restrict ctx,
-                                          S localSlipRate,
-                                          real timeIncrement) {
+  SEISSOL_DEVICE static S stateVariableChange(FrictionLawContext<Cfg>& __restrict ctx,
+                                              S localSlipRate,
+                                              real timeIncrement) {
     using std::expm1;
     using std::fmax;
     using std::log;
@@ -80,14 +84,22 @@ class FastVelocityWeakeningLaw
     // point.
     const S preexp1 = -localSlipRate * S(timeIncrement / localSl0);
     const S exp1m = -expm1(preexp1);
-    const S stateVarReference = S(ctx.initialVariables.stateVarReference);
-    return stateVarReference + (steadyStateStateVariable - stateVarReference) * exp1m;
+    return (steadyStateStateVariable - S(ctx.initialVariables.stateVarReference)) * exp1m;
+  }
+
+  /// the state variable after the time increment
+  template <typename S>
+  SEISSOL_DEVICE static S stateVariableAt(FrictionLawContext<Cfg>& __restrict ctx,
+                                          S localSlipRate,
+                                          real timeIncrement) {
+    return S(ctx.initialVariables.stateVarReference) +
+           stateVariableChange(ctx, localSlipRate, timeIncrement);
   }
 
   SEISSOL_DEVICE static void updateStateVariable(FrictionLawContext<Cfg>& __restrict ctx,
                                                  real timeIncrement) {
-    ctx.stateVariableBuffer =
-        stateVariableAt<real>(ctx, ctx.initialVariables.localSlipRate, timeIncrement);
+    ctx.stateVariableBuffer +=
+        stateVariableChange<real>(ctx, ctx.initialVariables.localSlipRate, timeIncrement);
   }
 
   /// the precision the state variable of this law is stated in
@@ -137,13 +149,9 @@ class FastVelocityWeakeningLaw
   }
 
   SEISSOL_DEVICE static void resampleStateVar(FrictionLawContext<Cfg>& __restrict ctx) {
-    const auto localStateVariable = ctx.data->stateVariable[ctx.ltsFace][ctx.pointIndex];
-    const auto toResample = ctx.stateVariableBuffer - localStateVariable;
-
-    const auto resampledDeltaStateVar = resampleVariable(ctx, toResample);
-
-    ctx.data->stateVariable[ctx.ltsFace][ctx.pointIndex] =
-        localStateVariable + resampledDeltaStateVar;
+    // the buffer is the change over the step already
+    ctx.data->stateVariable[ctx.ltsFace][ctx.pointIndex] +=
+        resampleVariable(ctx, ctx.stateVariableBuffer);
   }
 };
 } // namespace seissol::dr::friction_law::gpu

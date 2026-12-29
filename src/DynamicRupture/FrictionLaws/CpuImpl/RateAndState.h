@@ -49,6 +49,14 @@ class RateAndStateBase : public BaseFrictionLaw<Cfg, RateAndStateBase<Cfg, Deriv
   // the slip rate of a sub-step is the one the friction solve finds at its time point
   static constexpr bool SlipRateAtIntervalEnds = false;
 
+  /// Whether the buffer of a step holds the change of the state variable since the start of the
+  /// step, to be added to it once at the end, instead of the state variable itself. The changes
+  /// over the sub-steps are small against the state variable, and every addition to it cuts off
+  /// what lies below its last digit, which single precision notices. It takes a law whose state
+  /// variable stays of the same magnitude over a step: where it falls by decades, the change would
+  /// keep the rounding error of the state variable that the step started from.
+  static constexpr bool BuffersStateChange = false;
+
   void updateFrictionAndSlip(const FaultStresses<Cfg, Executor::Host>& faultStresses,
                              const FaultStresses<Cfg, Executor::Host>& initialStress,
                              TractionResults<Cfg, Executor::Host>& tractionResults,
@@ -122,10 +130,14 @@ class RateAndStateBase : public BaseFrictionLaw<Cfg, RateAndStateBase<Cfg, Deriv
 
   void preHook(std::array<real, misc::NumPaddedPoints<Cfg>>& stateVariableBuffer,
                std::size_t ltsFace) {
-// copy state variable from last time step
+    // copy state variable from last time step, unless its change is buffered: that is zero yet
+    if constexpr (Derived::BuffersStateChange) {
+      stateVariableBuffer.fill(0);
+    } else {
 #pragma omp simd
-    for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>; pointIndex++) {
-      stateVariableBuffer[pointIndex] = this->stateVariable_[ltsFace][pointIndex];
+      for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>; pointIndex++) {
+        stateVariableBuffer[pointIndex] = this->stateVariable_[ltsFace][pointIndex];
+      }
     }
   }
 
@@ -171,12 +183,18 @@ class RateAndStateBase : public BaseFrictionLaw<Cfg, RateAndStateBase<Cfg, Deriv
   InitialVariables
       calcInitialVariables(const FaultStresses<Cfg, Executor::Host>& faultStresses,
                            const FaultStresses<Cfg, Executor::Host>& initialStress,
-                           const std::array<real, misc::NumPaddedPoints<Cfg>>& localStateVariable,
+                           const std::array<real, misc::NumPaddedPoints<Cfg>>& stateVariableBuffer,
                            std::size_t ltsFace) {
-    // Careful, the state variable must always be corrected using stateVarZero and not
-    // localStateVariable!
+    // Careful, the state variable must always be corrected using stateVarReference and not the
+    // buffer, which moves on to the end of the sub-step!
     std::array<real, misc::NumPaddedPoints<Cfg>> stateVarReference{};
-    std::copy(localStateVariable.begin(), localStateVariable.end(), stateVarReference.begin());
+#pragma omp simd
+    for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>; pointIndex++) {
+      stateVarReference[pointIndex] = stateVariableBuffer[pointIndex];
+      if constexpr (Derived::BuffersStateChange) {
+        stateVarReference[pointIndex] += this->stateVariable_[ltsFace][pointIndex];
+      }
+    }
 
     std::array<real, misc::NumPaddedPoints<Cfg>> absoluteTraction{};
     std::array<real, misc::NumPaddedPoints<Cfg>> normalStress{};
@@ -318,6 +336,9 @@ class RateAndStateBase : public BaseFrictionLaw<Cfg, RateAndStateBase<Cfg, Deriv
       TPMethod::StepCoefficients& tpStep,
       uint32_t timeIndex,
       std::size_t ltsFace) {
+    static_assert(Derived::FoldsStateVariable || !Derived::BuffersStateChange,
+                  "a change has to be added to the buffer once per sub-step, not per iteration");
+
     std::array<real, misc::NumPaddedPoints<Cfg>> testSlipRate{};
     std::array<bool, misc::NumPaddedPoints<Cfg>> convergenceOuterPre{};
 
@@ -441,12 +462,22 @@ class RateAndStateBase : public BaseFrictionLaw<Cfg, RateAndStateBase<Cfg, Deriv
 #pragma omp simd
     for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>; pointIndex++) {
       // SV from mean slip rate in tmp
-      localStateVariable[pointIndex] = static_cast<Derived*>(this)->updateStateVariable(
-          pointIndex,
-          ltsFace,
-          stateVarReference[pointIndex],
-          this->deltaT_[timeIndex],
-          static_cast<Derived::StateScalar>(localSlipRate[pointIndex]));
+      const auto meanSlipRate = static_cast<Derived::StateScalar>(localSlipRate[pointIndex]);
+      if constexpr (Derived::BuffersStateChange) {
+        localStateVariable[pointIndex] +=
+            static_cast<Derived*>(this)->stateVariableChange(pointIndex,
+                                                             ltsFace,
+                                                             stateVarReference[pointIndex],
+                                                             this->deltaT_[timeIndex],
+                                                             meanSlipRate);
+      } else {
+        localStateVariable[pointIndex] =
+            static_cast<Derived*>(this)->updateStateVariable(pointIndex,
+                                                             ltsFace,
+                                                             stateVarReference[pointIndex],
+                                                             this->deltaT_[timeIndex],
+                                                             meanSlipRate);
+      }
     }
 
     // Where the law can state its state variable as a function of the slip rate, the friction
