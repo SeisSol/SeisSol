@@ -2229,12 +2229,26 @@ def _mirrored_along_y(spec):
     )
 
 
+def _crossed(spec):
+    """Whether the mesh of the spec `spec` holds the faults x = 0 and y = 0, which
+    cross in the middle of a square that is periodic along all axes (see
+    minimesh.py, fault2d-cross)."""
+    return (
+        [list(plane) for plane in spec["faults"]] == [["x", None], ["y", None]]
+        and all(spec["periodic"])
+        and spec["size"][0] == spec["size"][1]
+        and not spec["group_splits"]
+    )
+
+
 def _fault1d_groups(manifest):
     """The material groups at x < 0 and those at x > 0 of a fault1d mesh, which
     may be periodic across the fault as well, and mirrored along y (see
-    _mirrored_along_y)."""
+    _mirrored_along_y), or hold a second fault (see _crossed)."""
     spec = manifest["spec"]
     origin = spec["origin"] or [-0.5 * length for length in spec["size"]]
+    if _crossed(spec) and spec["origin"] is None:
+        return (spec["group_base"],), (spec["group_base"],)
     if (
         [list(plane) for plane in spec["faults"]] != [["x", None]]
         or not (spec["periodic"][1] or _mirrored_along_y(spec))
@@ -2964,8 +2978,22 @@ def _event_time(value):
     return None if math.isnan(value) else float(value)
 
 
+def _swapped(receiver):
+    """The fault receiver `receiver` on the fault y = 0 as one on the fault x = 0,
+    the mirror image of the other in the plane x = y."""
+    names, rows, header = receiver
+    return names, rows, {**header, "x1": header["x2"], "x2": header["x1"]}
+
+
 def compare_antiplane(
-    solver, reference, frame, fault_receivers, volume_receivers, law, gauss
+    solver,
+    reference,
+    frame,
+    fault_receivers,
+    volume_receivers,
+    law,
+    gauss,
+    crossed=False,
 ):
     """The deviations of the receivers from the antiplane rupture that
     antiplane.Antiplane computes, or from the in-plane rupture of
@@ -2989,6 +3017,9 @@ def compare_antiplane(
     time takes; the direction is judged where the slip rate exceeds a tenth
     of its largest value. The fault receivers have to lie on points of the
     method along y (see _antiplane_point).
+
+    With `crossed`, the volume receivers record the waves of two faults, x = 0
+    and y = 0, which rupture alike (see _reference_field).
     """
     import numpy as np
 
@@ -3116,7 +3147,7 @@ def compare_antiplane(
     healed = float(reference["healed"])
     end = None if math.isnan(healed) else healed
     for position, (names, rows) in volume_receivers:
-        radiated = _reference_field(reference, position)
+        radiated = _reference_field(reference, position, crossed)
         found = _volume_deviations(names, rows, step, radiated, end)
         for name, value in found.items():
             worst(name, value)
@@ -3172,11 +3203,22 @@ def _antiplane_reference(solver, solution, points, positions, law):
     return reference
 
 
-def _reference_field(reference, position):
+def _reference_field(reference, position, crossed=False):
     """The velocity and the stress that `reference` holds for the volume
-    receiver at `position`."""
+    receiver at `position`. With `crossed`, they are the sum of what the fault
+    x = 0 sends there, and of what its mirror image in the plane x = y does,
+    the fault y = 0: that is the former at the mirror image of the receiver,
+    with x and y swapped in the names of the stress components as well."""
+    import fault1d
     import numpy as np
 
+    if crossed:
+        velocity, stress = _reference_field(reference, position)
+        mirror = _reference_field(reference, [position[1], position[0]])
+        swapped = [
+            fault1d.VOIGT.index(name) for name in ("yy", "xx", "zz", "xz", "yz", "xy")
+        ]
+        return velocity + mirror[0], stress + mirror[1][:, swapped]
     found = np.nonzero(
         np.all(reference["field-positions"] == np.array(position[:2]), axis=1)
     )[0]
@@ -3317,8 +3359,22 @@ def _compare_antiplane_case(
                 "a free surface across in-plane slip is no mirror"
             )
         solver = antiplane.Inplane(left, length, width, args.points, offset)
+    # On two faults that cross, the rupture of each is the one of a single fault,
+    # if both rupture alike and from the line they share: on the fault y = 0, a
+    # slip along z of the fault x = 0 that is even in y leaves no traction. So,
+    # the receivers on the fault y = 0 take the solution of the other one.
+    crossed = _crossed(spec)
+    if crossed and isinstance(solver, antiplane.Inplane):
+        raise fault1d.Unsupported("faults that cross take slip along z only")
+    first = [
+        not crossed or abs(float(header["x1"][0])) <= 1e-6 * width
+        for _, _, header in fault_receivers
+    ]
     points = sorted(
-        {_antiplane_point(solver, header) for _, _, header in fault_receivers}
+        {
+            _antiplane_point(solver, (receiver if on_first else _swapped(receiver))[2])
+            for receiver, on_first in zip(fault_receivers, first)
+        }
     )
     capabilities = json.loads(Path(args.capabilities).read_text(encoding="utf-8"))
     positions = [
@@ -3337,6 +3393,8 @@ def _compare_antiplane_case(
     step = interval / 2
     law = int(fault[None].get("fl", 16))
     volume = [position for position, _ in simulations[0][1]]
+    if crossed:
+        volume = volume + [[y, x, *rest] for x, y, *rest in volume]
 
     path = None
     reference = None
@@ -3373,11 +3431,38 @@ def _compare_antiplane_case(
         if path is not None:
             _save_reference(path, reference)
             print(f"the spectral solution is kept in {path}")
-    frame = fault1d.fault_frame(fault1d.Inputs(rupture, {}))
-    deviations = _worst(
-        compare_antiplane(solver, reference, frame, faults, volumes, law, gauss)
+    inputs = fault1d.Inputs(rupture, {})
+
+    def on(faults, plane):
+        """What there is of the list `faults` per fault receiver for those on the
+        fault x = 0, with `plane` = 0, or y = 0, with `plane` = 1."""
+        return [
+            each for each, on_first in zip(faults, first) if on_first != bool(plane)
+        ]
+
+    found = [
+        compare_antiplane(
+            solver,
+            reference,
+            fault1d.fault_frame(inputs),
+            on(faults, 0),
+            volumes,
+            law,
+            on(gauss, 0),
+            crossed,
+        )
         for faults, volumes in simulations
-    )
+    ]
+    if crossed:
+        frame = fault1d.fault_frame(inputs, axis=1)
+        for faults, _ in simulations:
+            swapped = [_swapped(receiver) for receiver in on(faults, 1)]
+            found.append(
+                compare_antiplane(
+                    solver, reference, frame, swapped, [], law, on(gauss, 1)
+                )
+            )
+    deviations = _worst(found)
     unavailable = None
     if not any(gauss):
         unavailable = (

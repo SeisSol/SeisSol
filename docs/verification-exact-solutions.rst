@@ -86,6 +86,15 @@ The meshes
    free surfaces do: the rupture breaks the surface, and the spectral method
    takes the mirrored mesh.
 
+``fault2d-cross``
+   Two faults, :math:`x = 0` and :math:`y = 0`, which cross in the middle of a
+   square of :math:`533.3` m that is periodic in all directions. An antiplane
+   rupture slips along the line the two share. Its field is even about
+   the other fault if it runs out from this line, and so it leaves no shear
+   traction there: if both faults rupture alike, each does so as if it were
+   alone. The spectral method of a single fault holds for both, and in the
+   volume, what the two send out adds up.
+
 ``fault1d-dip60``, ``fault1d-dip30``, ``fault1d-flat``
    ``fault1d`` turned in space, for a fault that dips by 60 or 30 degrees and
    a horizontal one, none of which strikes along an axis, and whose lattice
@@ -237,6 +246,7 @@ Case                                        FL     What it adds
 ``fault2d-inplane-supershear``              16     its transition to supershear
 ``fault2d-antiplane-relabel``               16     other faces of the cells
 ``fault2d-antiplane-surface``               16     a rupture that breaks a free surface
+``fault2d-antiplane-cross``                 16     two faults that cross
 =========================================== ====== ==========================================
 
 The imposed slip rate FL=35 imposes all of the slip within the sub-step of the

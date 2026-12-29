@@ -146,7 +146,7 @@ foreach (preset box6 box48 skew48 fault48 faultskew48 fault1d fault1d-bimaterial
                 fault2d-periodic mat48 periodicx72 periodic162 open96
                 box48-relabel fault48-relabel fault1d-relabel fault2d-periodic-relabel box48-lts
                 fault1d-dip60 fault1d-dip30 fault1d-flat fault1d-lts fault2d-surface
-                fault1d-long fault1d-long-bimaterial fault1d-across)
+                fault1d-long fault1d-long-bimaterial fault1d-across fault2d-cross)
   seissol_add_minimesh(NAME ${preset} PRESET ${preset})
 endforeach()
 # those of the waves with an exact solution (seissol_add_wave), with receivers of their own
@@ -318,6 +318,23 @@ add_test(NAME verification.faultreceivers2d-surface
                  ${SEISSOL_MINIMESH_DIR}/fault2d-surface.puml.h5)
 set_tests_properties(verification.faultreceivers2d-surface PROPERTIES
                      FIXTURES_REQUIRED minimesh.fault2d-surface
+                     LABELS "verification;smoke;dr")
+# those of the two faults that cross
+add_test(NAME verification.receivers2d-cross
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/minimesh.py locate
+                 ${CMAKE_CURRENT_SOURCE_DIR}/cases/receiver2d-cross.dat
+                 ${SEISSOL_MINIMESH_DIR}/fault2d-cross.puml.h5)
+set_tests_properties(verification.receivers2d-cross PROPERTIES
+                     FIXTURES_REQUIRED minimesh.fault2d-cross
+                     LABELS "verification;smoke;dr")
+add_test(NAME verification.faultreceivers2d-cross
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/minimesh.py locate --fault
+                 ${CMAKE_CURRENT_SOURCE_DIR}/cases/faultreceiver2d-cross.dat
+                 ${SEISSOL_MINIMESH_DIR}/fault2d-cross.puml.h5)
+set_tests_properties(verification.faultreceivers2d-cross PROPERTIES
+                     FIXTURES_REQUIRED minimesh.fault2d-cross
                      LABELS "verification;smoke;dr")
 
 # the receivers of the waves on meshes of their own, which lie in the box of each of them
@@ -1040,9 +1057,9 @@ endfunction()
 # A friction law on a fault1d mesh, held against the exact solution of the
 # ordinary differential equation that every point of a uniform fault solves
 # there (see fault1d.py), on fault2d, against the one of a forced rupture
-# front (see fault1d.Front), or on fault2d-periodic, against the antiplane
-# rupture of a spectral boundary integral method (see antiplane.py), which
-# needs scipy. The run is a case of its own, without a snapshot,
+# front (see fault1d.Front), or on fault2d-periodic, fault2d-surface and
+# fault2d-cross, against the antiplane rupture of a spectral boundary integral
+# method (see antiplane.py), which needs scipy. The run is a case of its own, without a snapshot,
 # since the exact solution is the better reference; the comparison is a test of
 # its own, so that it can be repeated, and its thresholds recorded, without
 # running SeisSol again. Without MATERIAL, the case takes the material of its
@@ -1084,7 +1101,7 @@ function(seissol_add_fault1d)
   if (NOT F1D_REQUIRE)
     set(F1D_REQUIRE "equations=elastic|anisotropic")
   endif()
-  if (F1D_MESH MATCHES "^fault2d-(periodic|surface)")
+  if (F1D_MESH MATCHES "^fault2d-(periodic|surface|cross)")
     list(APPEND F1D_REQUIRE "scipy=true" "precision=double" "order=6" "fused=1")
     list(APPEND F1D_LABELS spectral)
   endif()
@@ -1128,7 +1145,7 @@ function(seissol_add_fault1d)
       "case.${SEISSOL_VERIFICATION_CONFIG}.${F1D_NAME};minimesh.${F1D_MESH};verification"
       TIMEOUT ${SEISSOL_MINITEST_TIMEOUT}
       LABELS "verification;dr;exact;${F1D_LABELS}")
-  if (F1D_MESH MATCHES "^fault2d-(periodic|surface)")
+  if (F1D_MESH MATCHES "^fault2d-(periodic|surface|cross)")
     set_tests_properties(verification.exact.${F1D_NAME}${SEISSOL_VERIFICATION_SUFFIX} PROPERTIES
         RESOURCE_LOCK verification.spectral.${F1D_NAME})
   endif()
