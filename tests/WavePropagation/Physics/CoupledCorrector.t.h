@@ -269,12 +269,15 @@ void checkCorrector() {
     std::array<NeighborMaterial, FluxFaceNodes<Cfg>> neighborAtFace{};
     ownAtFace.fill(own);
     neighborAtFace.fill(neighbor);
-    typename FaceFlux::Background background{};
-    if constexpr (model::CarriesBackgroundStress<Material>) {
-      background = uniformBackground<Cfg>(own, FluxScale * face.n());
-    } else if constexpr (model::CarriesBackgroundStress<NeighborMaterial>) {
-      background = uniformBackground<Cfg>(neighbor, FluxScale * face.n());
-    }
+    const auto background = [&]() -> typename FaceFlux::Background {
+      if constexpr (model::CarriesBackgroundStress<Material>) {
+        return uniformBackground<Cfg>(own, FluxScale * face.n());
+      } else if constexpr (model::CarriesBackgroundStress<NeighborMaterial>) {
+        return uniformBackground<Cfg>(neighbor, FluxScale * face.n());
+      } else {
+        return {};
+      }
+    }();
     alignas(Alignment) std::array<real, kernels::CouplingLayout<Cfg>::size(Family)> coupling{};
     FaceFlux::template setCoupled<NeighborCfg>(
         FaceFlux::straightNormals(face.normal, FluxScale),

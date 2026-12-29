@@ -206,16 +206,19 @@ void setCoupledFace(LTS::Storage& ltsStorage,
       neighborAtFace<Cfg, NeighborCfg>(faceSamples, ltsStorage, neighborPosition, relation);
 
   // next to a damaged solid, on either side, the face takes its background stress off
-  typename FaceFlux::Background background{};
-  if constexpr (model::CarriesBackgroundStress<model::MaterialOf<Cfg>>) {
-    alignas(Alignment) Real<Cfg> trace[kernels::SolverOf<Cfg>::FaceTraceSize];
-    backgroundTraceOf<Cfg>(ltsStorage, position, side, trace);
-    background = FaceFlux::template backgroundOf<Cfg>(trace, normals);
-  } else if constexpr (model::CarriesBackgroundStress<model::MaterialOf<NeighborCfg>>) {
-    alignas(Alignment) Real<NeighborCfg> trace[kernels::SolverOf<NeighborCfg>::FaceTraceSize];
-    backgroundTraceOf<NeighborCfg>(ltsStorage, neighborPosition, relation[0], trace);
-    background = FaceFlux::template backgroundOf<NeighborCfg>(trace, normals);
-  }
+  const auto background = [&]() -> typename FaceFlux::Background {
+    if constexpr (model::CarriesBackgroundStress<model::MaterialOf<Cfg>>) {
+      alignas(Alignment) Real<Cfg> trace[kernels::SolverOf<Cfg>::FaceTraceSize];
+      backgroundTraceOf<Cfg>(ltsStorage, position, side, trace);
+      return FaceFlux::template backgroundOf<Cfg>(trace, normals);
+    } else if constexpr (model::CarriesBackgroundStress<model::MaterialOf<NeighborCfg>>) {
+      alignas(Alignment) Real<NeighborCfg> trace[kernels::SolverOf<NeighborCfg>::FaceTraceSize];
+      backgroundTraceOf<NeighborCfg>(ltsStorage, neighborPosition, relation[0], trace);
+      return FaceFlux::template backgroundOf<NeighborCfg>(trace, normals);
+    } else {
+      return {};
+    }
+  }();
 
   FaceFlux::template setCoupled<NeighborCfg>(
       normals, own, neighbor, conductance, material.rho, background, coupling);
