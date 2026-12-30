@@ -64,8 +64,6 @@ struct ExtrudedCell {
 /// A vertex of the cells on this rank.
 struct Vertex {
   CoordinateT coords{};
-  /// the local ids of the cells on this rank with the vertex
-  std::vector<size_t> elements;
 };
 
 /// A face that a cell of this rank shares with a cell of another rank.

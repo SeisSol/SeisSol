@@ -21,7 +21,6 @@ class MockReader : public seissol::geometry::MeshReader {
     vertices_.resize(4);
     for (std::size_t i = 0; i < Cell::NumVertices; ++i) {
       std::copy_n(vertices[i].data(), 3, vertices_.at(i).coords.begin());
-      vertices_.at(i).elements = {1};
     }
 
     elements_.resize(1);
