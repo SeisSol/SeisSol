@@ -43,8 +43,10 @@ run in double precision, in order 6, without fused simulations only, and carry
 the label ``spectral`` as well; ``ctest -LE spectral`` leaves them out. The cases
 ``fault-modes-*`` are three tests each, a run on either of two meshes and the
 comparison of both, e.g. ``verification.order.fault-modes-free<elastic-o6-f64>``.
-They run in double precision without fused simulations, in any order, and where easi
-has Lua; without it, they are skipped.
+They run in the configurations of the elastic, the anisotropic, the viscoelastic and the
+poroelastic equations, in double precision without fused simulations, in any order, and
+where easi has Lua; without it, they are skipped. A build with several orders holds these
+against each other as well (``verification.orders.*``, see :doc:`verification-suite`).
 
 ``fault1d.py self-test``, ``antiplane.py self-test`` and ``faultmodes.py self-test``
 (``verification.fault1d.self-test``, ``verification.antiplane.self-test`` and
@@ -265,6 +267,24 @@ The exact solutions
    shear stress :math:`-f N`. In both cases with friction, a mode that does not depend
    on :math:`y` keeps the slip rate positive.
 
+   A solid that attenuates P and S waves alike relaxes both of its moduli by the same
+   function of the time. So the waves keep their shapes, and :math:`h` gives way to
+   two functions, :math:`v` for the velocity and :math:`s` for the stress, which start as
+   :math:`h'` and :math:`h` do, and follow
+
+   .. math::
+
+      v' = \gamma s, \quad s' = v - \sum_l Y_l e_l, \quad e_l' = \omega_l (v - e_l),
+
+   with the frequencies :math:`\omega_l` and the coefficients :math:`Y_l` of the
+   mechanisms, and with memory variables :math:`e_l` that start with zero. In a porous
+   medium, a standing P or S wave moves the rock by :math:`U(x, y)\, e(t)` and the pore
+   fluid relative to it by :math:`U(x, y)\, J(t)`; both amplitudes follow a linear
+   system, from Biot's equations. The fault carries the effective normal stress there. As
+   P and S waves relax differently, the in-plane mode above, which takes both together,
+   is left out, and the P wave that has to carry the shear stress :math:`-f N` starts
+   such that it does so at all times.
+
 The cases
 ---------
 
@@ -341,6 +361,11 @@ Case                         What the fault does                                
 ``fault-modes-weakening``    weakens with the slip, short of its critical slip    1
 ============================ ==================================================== ===========
 
+The first three run in a solid that attenuates (``material-faultmodes-viscoelastic.yaml``,
+:math:`Q_p = Q_s = 20`) and in porous rock (``material-poroelastic-permeable.yaml``) as
+well, and the last one in solids that do not only: its waves need a stress that goes with
+the slip at the time.
+
 The last one shows the friction laws in time. They are solved at the time points of
 the quadrature of a time step, one after another, and take the slip that weakens the
 fault as a sum over the points before, each slip rate times the distance to the next
@@ -410,14 +435,18 @@ two outputs and in the root mean square over these: the velocities and the stres
 the wave field output, on cells split in eight, relative to those of the waves
 (``velocity`` and ``stress``), and the slip rate and the traction in the elementwise
 output of the fault, on faces split in four, relative to the slip rate and to the
-stresses of the waves there (``slip-rate`` and ``traction``). In
+stresses of the waves there (``slip-rate`` and ``traction``). In porous rock, the pore
+pressure and the velocity of the fluid relative to the rock join them
+(``pore-pressure`` and ``fluid-velocity``). In
 ``fault-modes-weakening``, the friction coefficient changes along the fault, and the
 output takes that of the Gauss point nearest to it, which leaves an error of the
 first order in space; so only the normal stress is compared there
 (``normal-stress``). Each error has to fall from the one mesh to the other, whose
 cells and time steps are half as large, with the order of the case, less 0.75, as
 meshes of four and of eight cells to a wavelength are coarse; in
-``fault-modes-weakening``, with an order of 0.9.
+``fault-modes-weakening``, with an order of 0.9. In order 2 and for ``fluid-velocity``,
+it is the order less 1: on finer meshes as well, this velocity converges by about half an
+order less than the other quantities.
 
 On ``fault1d``, the cases compare the elementwise output as well, on faces
 split in four, under the names of the quantities of the receivers prefixed

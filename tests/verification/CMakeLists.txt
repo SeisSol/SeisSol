@@ -198,9 +198,12 @@ foreach (preset box6 box48 skew48 fault48 faultskew48 fault1d fault1d-bimaterial
                 fault3d-strip)
   seissol_add_minimesh(NAME ${preset} PRESET ${preset})
 endforeach()
-# those of the waves with an exact solution (seissol_add_wave, seissol_add_fault_modes), with
-# receivers of their own
-set(SEISSOL_WAVE_MESHES ocean96 ocean120-lts scholte108 snell48 lts120 lts120-near)
+# those of the waves with an exact solution (seissol_add_wave, seissol_add_wave_order,
+# seissol_add_fault_modes), with receivers of their own
+set(SEISSOL_PERIODIC_WAVE_MESHES periodicskew288 periodicskew1152
+                                 periodicskew288-lts periodicskew1152-lts)
+set(SEISSOL_WAVE_MESHES ocean96 ocean120-lts scholte108 snell48 lts120 lts120-near
+                        ${SEISSOL_PERIODIC_WAVE_MESHES})
 set(SEISSOL_FAULT_MODES_MESHES faultskew288 faultskew1152 faultskew288-lts faultskew1152-lts)
 foreach (preset ${SEISSOL_WAVE_MESHES} ${SEISSOL_FAULT_MODES_MESHES})
   seissol_add_minimesh(NAME ${preset} PRESET ${preset})
@@ -407,6 +410,7 @@ set_tests_properties(verification.faultreceivers3d-strip PROPERTIES
 
 # the receivers of the waves on meshes of their own, which lie in the box of each of them
 foreach (pair "ocean:ocean96;ocean120-lts" "interface:scholte108;snell48" "lts:lts120;lts120-near"
+              "periodicskew:${SEISSOL_PERIODIC_WAVE_MESHES}"
               "faultmodes:${SEISSOL_FAULT_MODES_MESHES}")
   string(REGEX MATCH "^[a-z]+" receivers "${pair}")
   string(REGEX REPLACE "^[a-z]+:" "" meshes "${pair}")
@@ -436,15 +440,6 @@ if (NETCDF)
                        FIXTURES_SETUP finite-sources
                        LABELS "verification;source;nrf")
 endif()
-
-# The initial states and the faults of the exact waves of a box with a fault (faultmodes.py).
-set(SEISSOL_FAULT_MODES ${CMAKE_CURRENT_BINARY_DIR}/faultmodes)
-add_test(NAME verification.faultmodes
-         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/faultmodes.py
-                 write ${SEISSOL_FAULT_MODES})
-set_tests_properties(verification.faultmodes PROPERTIES
-                     FIXTURES_SETUP faultmodes
-                     LABELS "verification;dr")
 
 # ---------------------------------------------------------------------------
 # seissol_add_minitest(NAME <name> MESH <mesh> PARAMETERS <file>
@@ -1278,6 +1273,122 @@ function(seissol_add_strip)
 endfunction()
 
 # ---------------------------------------------------------------------------
+# seissol_add_order(NAME <name> PROBLEM <problem> [LEAST_ORDER r]
+#                   [THRESHOLDS file] LABELS <label> ...)
+#
+# Judge the order of convergence of two cases that run the same waves with an
+# exact solution: NAME-coarse, and NAME-fine in cells half as long, with half the
+# time step. From one to the other, the errors that run_case.py order finds have to
+# fall with the order of the configuration, less 0.75 for meshes this coarse (see
+# order_bounds there), or with LEAST_ORDER. THRESHOLDS is a table for those of the fine
+# run. Where a build holds a configuration in several orders, their errors are held
+# against each other as well (see the end of this file).
+#
+# Cases with LTS step with CFL = 0.4: with 0.5, the waves in a viscoelastic medium grow
+# in order 7.
+# ---------------------------------------------------------------------------
+
+function(seissol_add_order)
+  cmake_parse_arguments(OR "" "NAME;PROBLEM;LEAST_ORDER;THRESHOLDS" "LABELS" ${ARGN})
+  set(arguments --name ${OR_NAME} --problem ${OR_PROBLEM})
+  set(fixtures verification)
+  foreach (name coarse fine)
+    set(case ${OR_NAME}-${name})
+    list(APPEND fixtures case.${SEISSOL_VERIFICATION_CONFIG}.${case})
+    list(APPEND arguments
+         --${name} ${SEISSOL_VERIFICATION_DIR}/work/${case}
+         --${name}-result ${SEISSOL_VERIFICATION_DIR}/results/${case}.json)
+  endforeach()
+  if (OR_LEAST_ORDER)
+    list(APPEND arguments --least-order ${OR_LEAST_ORDER})
+  endif()
+  if (OR_THRESHOLDS)
+    list(APPEND arguments --thresholds ${CMAKE_CURRENT_SOURCE_DIR}/cases/${OR_THRESHOLDS})
+  endif()
+  add_test(NAME verification.order.${OR_NAME}${SEISSOL_VERIFICATION_SUFFIX}
+           COMMAND ${Python3_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/run_case.py order
+                   ${arguments}
+                   --result ${SEISSOL_VERIFICATION_DIR}/results/order-${OR_NAME}.json)
+  set_tests_properties(verification.order.${OR_NAME}${SEISSOL_VERIFICATION_SUFFIX} PROPERTIES
+      SKIP_RETURN_CODE 77
+      FIXTURES_REQUIRED "${fixtures}"
+      FIXTURES_SETUP order.${SEISSOL_VERIFICATION_CONFIG}.${OR_NAME}
+      TIMEOUT ${SEISSOL_MINITEST_TIMEOUT}
+      LABELS "verification;${OR_LABELS}")
+  set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
+      "    {\"name\": \"order-${OR_NAME}\", \"mesh\": \"-\", \"requires\": []},\n")
+  if (NOT OR_LEAST_ORDER)
+    set_property(GLOBAL APPEND PROPERTY SEISSOL_ORDER_CASES ${OR_NAME})
+  endif()
+endfunction()
+
+# ---------------------------------------------------------------------------
+# seissol_add_wave_order(NAME <name> [LTS])
+#
+# The planar wave oblique to a periodic mesh whose vertices are off the lattice, in
+# every material, on periodicskew288 as NAME-coarse and on periodicskew1152 as
+# NAME-fine; with LTS, on meshes of cells of different size along y, in clusters. The
+# errors are those that SeisSol reports at the end of either run, for each quantity
+# by itself.
+#
+# The media are such that the waves show all that a material adds: the anisotropic one
+# is tilted against the axes, and the porous one as permeable as gravel. In a rock as
+# tight as that of material-poroelastic.yaml, the drag stops the pore fluid within a
+# fraction of a time step. The error of its velocity relative to the rock then goes with
+# the time step and exceeds all others, and at the CFL limit it falls more slowly than
+# the order says. In single precision, rounding would set the errors of the high orders.
+# ---------------------------------------------------------------------------
+
+function(seissol_add_wave_order)
+  cmake_parse_arguments(WO "LTS" "NAME" "" ${ARGN})
+  set(options "")
+  set(suffix "")
+  set(cfl "")
+  set(labels "waves;exact;convergence")
+  if (WO_LTS)
+    set(options LTS)
+    set(suffix "-lts")
+    set(cfl "Discretization.CFL=0.4")
+    list(APPEND labels lts)
+  endif()
+  set(material material-${SEISSOL_CAP_MATERIALS}.yaml)
+  if (SEISSOL_CAP_MATERIALS STREQUAL "anisotropic")
+    set(material material-fault1d-anisotropic.yaml)
+  elseif (SEISSOL_CAP_MATERIALS STREQUAL "poroelastic")
+    set(material material-poroelastic-permeable.yaml)
+  endif()
+  # below the CFL limit of either mesh up to order 8
+  foreach (run "coarse|periodicskew288|3.0517578125e-05|128"
+               "fine|periodicskew1152|1.52587890625e-05|256")
+    string(REPLACE "|" ";" run "${run}")
+    list(GET run 0 name)
+    list(GET run 1 mesh)
+    list(GET run 2 step)
+    list(GET run 3 steps)
+    seissol_add_minitest(
+        NAME ${WO_NAME}-${name}
+        MESH ${mesh}${suffix}
+        PARAMETERS wave.par
+        MATERIAL ${material}
+        FILES receiver-periodicskew.dat
+        TIMESTEP ${step}
+        STEPS ${steps}
+        THRESHOLDS thresholds-waves.json
+        THRESHOLDS_BY case
+        REQUIRE ${SEISSOL_WAVE_MATERIALS} precision=double
+        SET "IniCondition.kVec=0.06283185307179587 0.06283185307179587 0.0"
+            "Output.RFileName='receiver-periodicskew.dat'"
+            ${cfl}
+        NO_SNAPSHOT
+        ACTIVITY "v1|v2:1e-12"
+        LABELS "${labels}"
+        ${options})
+  endforeach()
+  seissol_add_order(NAME ${WO_NAME} PROBLEM planar-wave LABELS "${labels}")
+endfunction()
+
+# ---------------------------------------------------------------------------
 # seissol_add_fault_modes(NAME <name> PROBLEM free|slide|weakening
 #                         [LEAST_ORDER r] [LTS])
 #
@@ -1285,31 +1396,61 @@ endfunction()
 # time (see faultmodes.py). They run on faultskew288, as NAME-coarse, and on
 # faultskew1152, whose cells are half as long, as NAME-fine, with half the time
 # step; with LTS, on meshes of cells of different size along the fault, in
-# clusters. run_case.py order holds the outputs of the fault and of the wave field
-# at the end of either run against the exact waves. From one to the other, the
-# errors have to fall with the order of the configuration, less 0.75 for meshes
-# this coarse, or with LEAST_ORDER, where the friction law does not reach that; and
-# those of the fine run have to stay below the thresholds of
-# cases/thresholds-faultmodes.json. In single precision, rounding is all that is
+# clusters. The errors are those of the outputs of the fault and of the wave field at
+# the end of either run; those of the fine run have to stay below the thresholds of
+# cases/thresholds-faultmodes.json. LEAST_ORDER is for a friction law that does not
+# reach the order of the configuration. In single precision, rounding is all that is
 # left of the errors. The waves at the start are functions in an
 # easi file, for which easi needs Lua. (With functions of the time as well, SeisSol
 # would compare the waves by itself; but these need easi 1.5, and not every machine
 # has it.)
+#
+# The solid attenuates P and S waves alike in the viscoelastic builds, by mechanisms
+# about the frequencies of the waves, 1.5 to 5 Hz, and the porous medium is as permeable
+# as gravel, as for the waves of seissol_add_wave_order.
 # ---------------------------------------------------------------------------
 
 function(seissol_add_fault_modes)
   cmake_parse_arguments(FM "LTS" "NAME;PROBLEM;LEAST_ORDER" "" ${ARGN})
+  set(material material-${SEISSOL_CAP_MATERIALS}.yaml)
+  set(equations "elastic|anisotropic")
+  if (NOT FM_PROBLEM STREQUAL "weakening")
+    string(APPEND equations "|viscoelastic|poroelastic")
+  endif()
+  if (SEISSOL_CAP_MATERIALS STREQUAL "viscoelastic")
+    set(material material-faultmodes-viscoelastic.yaml)
+  elseif (SEISSOL_CAP_MATERIALS STREQUAL "poroelastic")
+    set(material material-poroelastic-permeable.yaml)
+  endif()
+  set(SEISSOL_ANELASTIC_CENTRAL 3.0)
+  set(SEISSOL_ANELASTIC_RATIO 100.0)
+
+  # the states at the start and the faults of all problems, by the medium
+  set(files ${SEISSOL_VERIFICATION_DIR}/faultmodes)
+  set(writer verification.faultmodes${SEISSOL_VERIFICATION_SUFFIX})
+  if ("${SEISSOL_CAP_MATERIALS}" MATCHES "^(elastic|anisotropic|viscoelastic|poroelastic)$" AND
+      NOT TEST ${writer})
+    set(attenuation "")
+    if (SEISSOL_CAP_MATERIALS STREQUAL "viscoelastic")
+      set(attenuation --attenuation ${SEISSOL_ANELASTIC_CENTRAL} ${SEISSOL_ANELASTIC_RATIO}
+                      ${SEISSOL_CAP_MECHANISMS})
+    endif()
+    add_test(NAME ${writer}
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/faultmodes.py
+                     write ${files} ${CMAKE_CURRENT_SOURCE_DIR}/cases/${material} ${attenuation})
+    set_tests_properties(${writer} PROPERTIES
+                         FIXTURES_SETUP faultmodes.${SEISSOL_VERIFICATION_CONFIG}
+                         LABELS "verification;dr")
+  endif()
+
   set(options "")
   set(suffix "")
+  set(cfl "")
   if (FM_LTS)
     set(options LTS)
     set(suffix "-lts")
+    set(cfl "Discretization.CFL=0.4")
   endif()
-  set(judged "")
-  if (FM_LEAST_ORDER)
-    list(APPEND judged --least-order ${FM_LEAST_ORDER})
-  endif()
-  set(fixtures verification)
   foreach (run "coarse|faultskew288|2.44140625e-04|500" "fine|faultskew1152|1.220703125e-04|1000")
     string(REPLACE "|" ";" run "${run}")
     list(GET run 0 name)
@@ -1322,12 +1463,13 @@ function(seissol_add_fault_modes)
         NAME ${case}
         MESH ${mesh}
         PARAMETERS rupture1d.par
-        FILES "${SEISSOL_FAULT_MODES}/faultmodes-${FM_PROBLEM}-initial.yaml"
-              "${SEISSOL_FAULT_MODES}/faultmodes-${FM_PROBLEM}-fault.yaml"
+        MATERIAL ${material}
+        FILES "${files}/faultmodes-${FM_PROBLEM}-initial.yaml"
+              "${files}/faultmodes-${FM_PROBLEM}-fault.yaml"
               receiver-faultmodes.dat
         TIMESTEP ${step}
         STEPS ${steps}
-        REQUIRE equations=elastic|anisotropic precision=double fused=1 easi-lua=true
+        REQUIRE equations=${equations} precision=double fused=1 easi-lua=true
         SET "IniCondition.cICType='easi'"
             "IniCondition.filename='faultmodes-${FM_PROBLEM}-initial.yaml'"
             "IniCondition.hastime=0"
@@ -1340,37 +1482,27 @@ function(seissol_add_fault_modes)
             "Elementwise.refinement_strategy=2"
             "Elementwise.refinement=1"
             "Output.WaveFieldOutput=1"
+            "Output.iOutputMask=1 1 1 1 1 1 1 1 1 1 1 1 1"
             "Output.TimeInterval=0.1220703125"
             "Output.Refinement=2"
             "Output.RFileName='receiver-faultmodes.dat'"
             "Output.EnergyOutput=0"
+            ${cfl}
         NO_SNAPSHOT
         ACTIVITY "v2:1e-2"
         LABELS "dr;exact;convergence"
         ${options})
     # the files of the problem come from a test of their own
     set_property(TEST verification.${case}${SEISSOL_VERIFICATION_SUFFIX}
-                 APPEND PROPERTY FIXTURES_REQUIRED faultmodes)
-    list(APPEND fixtures case.${SEISSOL_VERIFICATION_CONFIG}.${case})
-    list(APPEND judged
-         --${name} ${SEISSOL_VERIFICATION_DIR}/work/${case}
-         --${name}-result ${SEISSOL_VERIFICATION_DIR}/results/${case}.json)
+                 APPEND PROPERTY FIXTURES_REQUIRED faultmodes.${SEISSOL_VERIFICATION_CONFIG})
   endforeach()
-  add_test(NAME verification.order.${FM_NAME}${SEISSOL_VERIFICATION_SUFFIX}
-           COMMAND ${Python3_EXECUTABLE}
-                   ${CMAKE_CURRENT_SOURCE_DIR}/run_case.py order
-                   --name ${FM_NAME}
-                   --problem ${FM_PROBLEM}
-                   ${judged}
-                   --thresholds ${CMAKE_CURRENT_SOURCE_DIR}/cases/thresholds-faultmodes.json
-                   --result ${SEISSOL_VERIFICATION_DIR}/results/order-${FM_NAME}.json)
-  set_tests_properties(verification.order.${FM_NAME}${SEISSOL_VERIFICATION_SUFFIX} PROPERTIES
-      SKIP_RETURN_CODE 77
-      FIXTURES_REQUIRED "${fixtures}"
-      TIMEOUT ${SEISSOL_MINITEST_TIMEOUT}
-      LABELS "verification;dr;exact;convergence")
-  set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
-      "    {\"name\": \"order-${FM_NAME}\", \"mesh\": \"-\", \"requires\": []},\n")
+  set(judged "")
+  if (FM_LEAST_ORDER)
+    set(judged LEAST_ORDER ${FM_LEAST_ORDER})
+  endif()
+  seissol_add_order(NAME ${FM_NAME} PROBLEM ${FM_PROBLEM} ${judged}
+                    THRESHOLDS thresholds-faultmodes.json
+                    LABELS "dr;exact;convergence")
 endfunction()
 
 # ---------------------------------------------------------------------------
@@ -1436,6 +1568,55 @@ foreach (SEISSOL_VERIFICATION_CONFIG IN LISTS verification_configs)
                        FIXTURES_CLEANUP verification
                        LABELS "verification;coverage")
 endforeach()
+
+# ---------------------------------------------------------------------------
+# From order to order. A build may hold configurations that differ in their order
+# alone; on the same mesh, the errors of the cases of seissol_add_order have to fall
+# from each of these orders to the next one (verification.orders.<case>.<configuration
+# without its order>). For the other materials, the thresholds have to, which hold the
+# errors of every build below them.
+# ---------------------------------------------------------------------------
+
+get_property(order_cases GLOBAL PROPERTY SEISSOL_ORDER_CASES)
+list(REMOVE_DUPLICATES order_cases)
+set(families "")
+foreach (config IN LISTS verification_configs)
+  string(REGEX REPLACE "-o[0-9]+" "" family "${config}")
+  list(APPEND families ${family})
+  list(APPEND configs_of_${family} ${config})
+endforeach()
+list(REMOVE_DUPLICATES families)
+foreach (family IN LISTS families)
+  list(LENGTH configs_of_${family} count)
+  if (count LESS 2)
+    continue()
+  endif()
+  foreach (case IN LISTS order_cases)
+    set(results "")
+    set(fixtures "")
+    foreach (config IN LISTS configs_of_${family})
+      list(APPEND results ${CMAKE_CURRENT_BINARY_DIR}/${config}/results/order-${case}.json)
+      list(APPEND fixtures order.${config}.${case})
+    endforeach()
+    add_test(NAME verification.orders.${case}.${family}
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/run_case.py orders --results ${results})
+    set_tests_properties(verification.orders.${case}.${family} PROPERTIES
+                         SKIP_RETURN_CODE 77
+                         FIXTURES_REQUIRED "${fixtures}"
+                         LABELS "verification;exact;convergence")
+  endforeach()
+endforeach()
+
+add_test(NAME verification.orders.thresholds
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/run_case.py orders
+                 --thresholds ${CMAKE_CURRENT_SOURCE_DIR}/cases/thresholds.json
+                              ${CMAKE_CURRENT_SOURCE_DIR}/cases/thresholds-waves.json
+                              ${CMAKE_CURRENT_SOURCE_DIR}/cases/thresholds-faultmodes.json
+                 --cases convergence ${order_cases})
+set_tests_properties(verification.orders.thresholds PROPERTIES
+                     LABELS "verification;smoke")
 
 # ---------------------------------------------------------------------------
 # The suite of an installation, which run_suite.py runs against the installed

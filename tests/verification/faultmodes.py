@@ -16,11 +16,10 @@ the order of convergence of all that a fault does at once: the flux of its faces
 prediction in time, the friction law, and local time stepping across them.
 
 The box of the meshes faultskew288 and faultskew1152 is periodic along all axes, and
-2 X = 1200 m long both across the fault x = 0 and along y. Nothing depends on z, and
-the solid is the one of cases/material-elastic.yaml. With r = X - |x|, a displacement
-along the fault that is odd in x and proportional to sin(q r) or sinh(q r) vanishes at
-r = 0, where the period puts the two ends of the box together; at the fault, it leaves
-a slip. Such displacements are
+2 X = 1200 m long both across the fault x = 0 and along y. Nothing depends on z. With
+r = X - |x|, a displacement along the fault that is odd in x and proportional to
+sin(q r) or sinh(q r) vanishes at r = 0, where the period puts the two ends of the box
+together; at the fault, it leaves a slip. In an elastic solid, such displacements are
 
     u_z = +-U sin(q r) cos(k y),                       antiplane, and
     u = grad(+-F(r) sin(k y)) + rot(G(r) cos(k y)),    in plane,
@@ -45,7 +44,27 @@ weakening   Linear slip weakening that has not reached its critical slip d_c: th
             times. A mode that does not depend on y grows as exp(g^(1/2) t) and keeps
             the slip rate positive; the in-plane mode oscillates on top of it.
 
-    python3 faultmodes.py write DIRECTORY    the easi files of the cases
+A solid that attenuates P and S waves alike relaxes both of its moduli by the same
+function of the time. So the waves keep their shapes, and h gives way to two functions,
+v for the velocity and s for the stress, which start as h' and h do, and follow
+
+    v' = g s,    s' = v - sum_l Y_l e_l,    e_l' = omega_l (v - e_l)
+
+with the frequencies omega_l and the coefficients Y_l of fault1d.Anelasticity. The
+memory variables e_l start with zero, as those of SeisSol do. The stress of weakening
+would no longer go with its slip, so that this problem is left to an elastic solid.
+
+In a porous medium (de la Puente et al., 2008; see fault1d.Porosity), a standing P or S
+wave with the displacement U(x, y) e(t) of the rock comes with one U(x, y) J(t) of the
+pore fluid relative to it, and both follow a linear system of their own (see
+PorousRock). P and S waves differ in it, so that the in-plane mode, which takes both
+together, is none of these waves, and is left out. The fault carries the effective
+normal stress, s_xx + p. In free, it slips along y by an oscillation of the box that
+does not depend on y, and the standing P wave that is even in x adds the pressure. In
+slide, the P wave that is odd in x starts such that its shear stress follows -f times
+the effective normal stress of the other one.
+
+    python3 faultmodes.py write DIRECTORY MATERIAL    the easi files of the cases
     python3 faultmodes.py self-test
 """
 
@@ -54,10 +73,6 @@ import math
 import sys
 from pathlib import Path
 from typing import NamedTuple
-
-# the material of cases/material-elastic.yaml, group 1
-RHO, MU, LAMBDA = 2700.0, 3.24e10, 3.24e10
-CS, CP = math.sqrt(MU / RHO), math.sqrt((LAMBDA + 2.0 * MU) / RHO)
 
 # half the length of the box across the fault, and its length along y
 X, LENGTH = 600.0, 1200.0
@@ -68,6 +83,7 @@ K = 2.0 * math.pi / LENGTH
 END = 0.1220703125
 
 QUANTITIES = ("s_xx", "s_yy", "s_zz", "s_xy", "s_yz", "s_xz", "v1", "v2", "v3")
+POROUS_QUANTITIES = ("p", "v1_f", "v2_f", "v3_f")
 
 # the derivative of f(k t) is sign k g(k t), by f: (g, sign)
 DERIVATIVES = {
@@ -80,10 +96,31 @@ DERIVATIVES = {
 CONSTANT = ("cos", 0.0)
 
 
+class Evolution(NamedTuple):
+    """The function row . y(t) of the time, for y' = matrix y and y(0) = start."""
+
+    matrix: tuple
+    start: tuple
+    row: tuple
+
+    def value(self, t):
+        import numpy as np
+
+        rates, modes = np.linalg.eig(np.array(self.matrix))
+        weights = np.linalg.solve(modes, np.array(self.start, dtype=complex))
+        weights = weights * (np.array(self.row) @ modes)
+        return np.real(np.exp(np.multiply.outer(t, rates)) @ weights)
+
+    def derivative(self):
+        import numpy as np
+
+        return self._replace(row=tuple(np.array(self.row) @ np.array(self.matrix)))
+
+
 class Term(NamedTuple):
     """The product of a factor, the sign of x if it is odd in x, and of a function of
     r = X - |x|, one of y and one of the time, each given by its name and by the number
-    that multiplies its argument."""
+    that multiplies its argument; that of the time may be an Evolution."""
 
     factor: float
     odd: bool
@@ -114,8 +151,12 @@ def fixed(terms, argument, value):
     """The terms at one value of one of their arguments."""
     result = []
     for term in terms:
-        name, number = getattr(term, argument)
-        factor = term.factor * getattr(math, name)(number * value)
+        function = getattr(term, argument)
+        if isinstance(function, Evolution):
+            factor = term.factor * float(function.value(value))
+        else:
+            name, number = function
+            factor = term.factor * getattr(math, name)(number * value)
         result.append(term._replace(factor=factor, **{argument: CONSTANT}))
     return result
 
@@ -154,7 +195,12 @@ def d_dy(terms):
 
 
 def d_dt(terms):
-    return _derived(terms, "time")
+    result = [term for term in terms if not isinstance(term.time, Evolution)]
+    return _derived(result, "time") + [
+        term._replace(time=term.time.derivative())
+        for term in terms
+        if isinstance(term.time, Evolution)
+    ]
 
 
 def evaluate(terms, r, y, t, side):
@@ -164,30 +210,191 @@ def evaluate(terms, r, y, t, side):
     total = np.zeros(np.broadcast(r, y, t, side).shape)
     for term in terms:
         value = term.factor * (side if term.odd else 1.0)
-        for (name, number), argument in zip(term[2:], (r, y, t)):
-            value = value * getattr(np, name)(number * np.asarray(argument))
+        for function, argument in zip(term[2:], (r, y, t)):
+            if isinstance(function, Evolution):
+                value = value * function.value(argument)
+            else:
+                name, number = function
+                value = value * getattr(np, name)(number * np.asarray(argument))
         total = total + value
     return total
 
 
-def fields(displacement):
-    """The terms of the stresses and of the velocities of a displacement along x, y and
-    z that does not depend on z."""
+# --------------------------------------------------------------------------
+# media
+# --------------------------------------------------------------------------
+
+
+def _stresses(displacement, dilatational, mu):
+    """The terms of the stresses that the strain of a displacement leaves, which does not
+    depend on z: `dilatational` maps the terms of its dilatation to a stress along all
+    axes, and mu is the shear modulus."""
     u_x, u_y, u_z = displacement
     e_xx, e_yy = d_dx(u_x), d_dy(u_y)
-    dilatation = scaled(LAMBDA, e_xx + e_yy)
-    result = {
-        "s_xx": dilatation + scaled(2.0 * MU, e_xx),
-        "s_yy": dilatation + scaled(2.0 * MU, e_yy),
+    dilatation = dilatational(e_xx + e_yy)
+    return {
+        "s_xx": dilatation + scaled(2.0 * mu, e_xx),
+        "s_yy": dilatation + scaled(2.0 * mu, e_yy),
         "s_zz": dilatation,
-        "s_xy": scaled(MU, d_dy(u_x) + d_dx(u_y)),
-        "s_yz": scaled(MU, d_dy(u_z)),
-        "s_xz": scaled(MU, d_dx(u_z)),
-        "v1": d_dt(u_x),
-        "v2": d_dt(u_y),
-        "v3": d_dt(u_z),
+        "s_xy": scaled(mu, d_dy(u_x) + d_dx(u_y)),
+        "s_yz": scaled(mu, d_dy(u_z)),
+        "s_xz": scaled(mu, d_dx(u_z)),
     }
-    return {quantity: combined(terms) for quantity, terms in result.items()}
+
+
+class Solid:
+    """An isotropic solid, by its density and its moduli; one that attenuates, by the
+    moduli that it has at once, and by the relaxation frequency and the coefficient of
+    each of its mechanisms, which are the same for P and S waves."""
+
+    quantities = QUANTITIES
+
+    def __init__(self, rho, mu, lambda_, mechanisms=()):
+        self.rho, self.mu, self.lambda_ = rho, mu, lambda_
+        self.mechanisms = tuple(mechanisms)
+        self.cs = math.sqrt(mu / rho)
+        self.cp = math.sqrt((lambda_ + 2.0 * mu) / rho)
+
+    def _evolution(self, oscillation, row):
+        """The solution of the system above that starts as an oscillation of the
+        displacement does, as (v, frequency s, e_1, ...)."""
+        name, frequency = oscillation
+        start = {"cos": (0.0, frequency), "sin": (frequency, 0.0)}[name]
+        none = len(self.mechanisms) * (0.0,)
+        matrix = [
+            (0.0, -frequency) + none,
+            (frequency, 0.0) + tuple(-frequency * y for _, y in self.mechanisms),
+        ]
+        for index, (omega, _) in enumerate(self.mechanisms):
+            memory = [0.0] * len(self.mechanisms)
+            memory[index] = -omega
+            matrix.append((omega, 0.0, *memory))
+        return Evolution(tuple(matrix), start + none, row(frequency) + none)
+
+    def fields(self, displacement):
+        """The terms of the stresses and of the velocities of a displacement along x, y
+        and z that does not depend on z."""
+        moving, straining = [d_dt(terms) for terms in displacement], displacement
+        if self.mechanisms:
+            moving, straining = (
+                [
+                    [
+                        term._replace(time=self._evolution(term.time, row))
+                        for term in terms
+                    ]
+                    for terms in displacement
+                ]
+                for row in (
+                    lambda _: (1.0, 0.0),
+                    lambda frequency: (0.0, 1.0 / frequency),
+                )
+            )
+        result = _stresses(
+            straining, lambda terms: scaled(self.lambda_, terms), self.mu
+        )
+        result.update(zip(("v1", "v2", "v3"), moving))
+        return {quantity: combined(terms) for quantity, terms in result.items()}
+
+
+class PorousRock:
+    """A porous rock with its pore fluid, by the parameters of SeisSol's porous medium,
+    given as in a material file. With the displacements U e of the rock and U J of the
+    fluid relative to it, and div U = D, its stress and its pressure are
+
+        sigma = 2 mu e eps(U) + (lambda e + alpha M (alpha e + J)) D 1,
+        p = -M (alpha e + J) D,
+
+    with the moduli lambda and mu of the drained rock, Biot's coefficient alpha and the
+    storage modulus M. For the momentum of both, see fault1d.Porosity."""
+
+    quantities = QUANTITIES + POROUS_QUANTITIES
+
+    def __init__(self, values):
+        import numpy as np
+
+        self.mu, self.lambda_ = values["mu"], values["lambda"]
+        porosity, fluid = values["porosity"], values["rho_fluid"]
+        self.rho = (1.0 - porosity) * values["rho"] + porosity * fluid
+        # the momentum of the mixture and of the fluid, by the velocities of rock and fluid
+        self.masses = np.array(
+            [[self.rho, fluid], [fluid, fluid * values["tortuosity"] / porosity]]
+        )
+        self.drag = values["viscosity"] / values["permeability"]
+        drained = (self.lambda_ + 2.0 * self.mu / 3.0) / values["bulk_solid"]
+        self.alpha = 1.0 - drained
+        self.storage = values["bulk_solid"] / (
+            1.0
+            - porosity
+            - drained
+            + porosity * values["bulk_solid"] / values["bulk_fluid"]
+        )
+        # the speeds of slow waves, whose fluid moves with the rock
+        self.cs = math.sqrt(self.mu / self.rho)
+        self.cp = math.sqrt(
+            (self.lambda_ + 2.0 * self.mu + self.alpha**2 * self.storage) / self.rho
+        )
+
+    def matrix(self, square, frequency, has_dilatation):
+        """The matrix of the system of (e', J', frequency e, frequency J) for a P wave or
+        an S wave, the one with a dilatation, whose shape has a Laplacian of `square`
+        times itself."""
+        import numpy as np
+
+        # the force on the mixture and on the fluid by e and J
+        if has_dilatation:
+            coupling = self.alpha * self.storage
+            stiffness = np.array(
+                [
+                    [self.lambda_ + 2.0 * self.mu + self.alpha * coupling, coupling],
+                    [coupling, self.storage],
+                ]
+            )
+        else:
+            stiffness = np.diag([self.mu, 0.0])
+        forces = np.hstack([np.diag([0.0, -self.drag]), square / frequency * stiffness])
+        return np.vstack(
+            [
+                np.linalg.solve(self.masses, forces),
+                frequency * np.eye(2, 4),
+            ]
+        )
+
+    def standing(self, shape, start):
+        """The terms of the quantities of a standing wave whose displacement has the shape
+        `shape`, a function of r and y with one wave number along either, and that starts
+        with `start` = (e', J', frequency e, frequency J)."""
+        dilatation = combined(d_dx(shape[0]) + d_dy(shape[1]))
+        # the same Laplacian for all of its terms
+        term = next(term for terms in shape for term in terms)
+        square = -(term.across[1] ** 2 + term.along[1] ** 2)
+        frequency = math.sqrt(-square) * (self.cp if dilatation else self.cs)
+        matrix = self.matrix(square, frequency, bool(dilatation))
+        system = Evolution(
+            tuple(map(tuple, matrix.tolist())), tuple(map(float, start)), ()
+        )
+
+        def timed(terms, *row):
+            return [term._replace(time=system._replace(row=row)) for term in terms]
+
+        coupling = self.alpha * self.storage
+        result = _stresses(
+            [timed(terms, 0.0, 0.0, 1.0 / frequency, 0.0) for terms in shape],
+            lambda terms: timed(
+                terms,
+                0.0,
+                0.0,
+                (self.lambda_ + self.alpha * coupling) / frequency,
+                coupling / frequency,
+            ),
+            self.mu,
+        )
+        result["p"] = timed(
+            dilatation, 0.0, 0.0, -coupling / frequency, -self.storage / frequency
+        )
+        for index, terms in enumerate(shape, 1):
+            result[f"v{index}"] = timed(terms, 1.0, 0.0, 0.0, 0.0)
+            result[f"v{index}_f"] = timed(terms, 0.0, 1.0, 0.0, 0.0)
+        return {quantity: combined(result[quantity]) for quantity in self.quantities}
 
 
 def _harmonic(square, even):
@@ -209,19 +416,19 @@ def _at_start(terms, y=0.0):
     return float(evaluate(terms, X, y, 0.0, 1.0))
 
 
-def antiplane(slip, growth):
+def antiplane(solid, slip, growth):
     """The antiplane mode of this slip at y = 0 at the start."""
     shape = Term(
         1.0,
         True,
-        _harmonic(K**2 + growth / CS**2, False),
+        _harmonic(K**2 + growth / solid.cs**2, False),
         ("cos", K),
         _in_time(growth),
     )
     return [], [], scaled(slip / _at_start(jump([shape])), [shape])
 
 
-def in_plane(slip, growth):
+def in_plane(solid, slip, growth):
     """The in-plane mode of this slip at y = 0 at the start, without a normal stress on
     the fault, and the shear stress it leaves there at y = 0 at the start."""
 
@@ -231,7 +438,7 @@ def in_plane(slip, growth):
             Term(
                 pressure,
                 True,
-                _harmonic(K**2 + growth / CP**2, False),
+                _harmonic(K**2 + growth / solid.cp**2, False),
                 ("sin", K),
                 _in_time(growth),
             )
@@ -240,7 +447,7 @@ def in_plane(slip, growth):
             Term(
                 shear,
                 False,
-                _harmonic(K**2 + growth / CS**2, True),
+                _harmonic(K**2 + growth / solid.cs**2, True),
                 ("cos", K),
                 _in_time(growth),
             )
@@ -249,13 +456,13 @@ def in_plane(slip, growth):
 
     # the normal stress goes with sin(k y)
     normal = [
-        _at_start(fields(potentials(*unit))["s_xx"], 0.25 * LENGTH)
+        _at_start(solid.fields(potentials(*unit))["s_xx"], 0.25 * LENGTH)
         for unit in ((1.0, 0.0), (0.0, 1.0))
     ]
     ratio = -normal[0] / normal[1]
     amplitude = slip / _at_start(jump(potentials(1.0, ratio)[1]))
     mode = potentials(amplitude, amplitude * ratio)
-    return mode, _at_start(fields(mode)["s_xy"])
+    return mode, _at_start(solid.fields(mode)["s_xy"])
 
 
 def _root(function, low, high):
@@ -273,13 +480,14 @@ def _root(function, low, high):
             high = middle
 
 
-def in_plane_growth(weakening):
+def in_plane_growth(solid, weakening):
     """h'' / h of the in-plane mode with the lowest frequency of a fault whose strength
     falls by `weakening` per slip."""
     # in units of (c_s k)^2, away from the poles; a fault without strength has -0.77
     low, high = -0.9, -0.5
-    return (CS * K) ** 2 * _root(
-        lambda growth: in_plane(1.0, growth * (CS * K) ** 2)[1] + weakening, low, high
+    unit = (solid.cs * K) ** 2
+    return unit * _root(
+        lambda growth: in_plane(solid, 1.0, growth * unit)[1] + weakening, low, high
     )
 
 
@@ -291,14 +499,19 @@ def together(*displacements):
 
 
 class Problem(NamedTuple):
-    """The displacement of a problem, and the friction of its fault."""
+    """The waves of a problem, as the terms of each quantity, and the friction of its
+    fault."""
 
-    displacement: tuple
-    # the normal stress on the fault before the waves, in compression
+    waves: dict
+    # the effective normal stress on the fault before the waves, in compression
     pressure: float
     static_friction: float
     dynamic_friction: float
     critical_slip: float
+    # the pore pressure of a porous medium on the fault before the waves
+    pore_pressure: float = 0.0
+    # the terms of the slip along y, where the strength falls with it
+    slip: tuple = ()
 
     def weakening(self):
         """By how much the strength falls per slip."""
@@ -306,91 +519,204 @@ class Problem(NamedTuple):
         return drop / self.critical_slip
 
     def on_fault(self, quantity, y, t):
-        """The slip or its rate, along y or z ("slip-y", "rate-z"), or a stress of the
-        waves on the fault."""
-        kind, _, axis = quantity.partition("-")
-        if kind in ("slip", "rate"):
-            terms = jump(self.displacement["xyz".index(axis)])
-            if kind == "rate":
-                terms = d_dt(terms)
+        """The slip along y ("slip-y") or the slip rate along y or z ("rate-y",
+        "rate-z"), or what the waves have there: the effective normal stress ("normal")
+        or a quantity."""
+        if quantity == "slip-y":
+            terms = self.slip
+        elif quantity in ("rate-y", "rate-z"):
+            terms = jump(self.waves["v2" if quantity == "rate-y" else "v3"])
+        elif quantity == "normal":
+            terms = self.waves["s_xx"] + self.waves.get("p", [])
         else:
-            terms = fields(self.displacement)[quantity]
+            terms = self.waves[quantity]
         return evaluate(terms, X, y, t, 1.0)
 
     def initial_stress(self):
         """The terms of the shear stress along y on the fault before the waves."""
         strength = self.static_friction * self.pressure
-        slip = fixed(jump(self.displacement[1]), "time", 0.0)
         return combined(
             [Term(strength, False, CONSTANT, CONSTANT, CONSTANT)]
-            + scaled(self.weakening(), slip)
+            + scaled(self.weakening(), fixed(self.slip, "time", 0.0))
         )
 
 
-def free():
-    waves = together(
-        # the lowest frequency: no shear stress at the fault, as cos(q X) = 0
-        antiplane(0.1, -(CS**2) * ((0.5 * math.pi / X) ** 2 + K**2)),
-        in_plane(0.1, in_plane_growth(0.0))[0],
+def _p_wave(amplitude, odd, time=CONSTANT):
+    """The displacement of a standing P wave with a wavelength of 2 X along x and y."""
+    shape = "sin" if odd else "cos"
+    potential = [Term(amplitude, odd, (shape, math.pi / X), (shape, K), time)]
+    return d_dx(potential), d_dy(potential), []
+
+
+def _porous_waves(rock):
+    """The standing P wave that is even in x, whose largest displacement is 2 cm, and an
+    oscillation of the box along y that does not depend on y, and leaves no shear stress on
+    the fault, as cos(q X) = 0. The phase of the latter is such that its slip rate is about
+    the same at the start and at the end, and larger in between."""
+    pressing = rock.standing(
+        _p_wave(0.02 / math.hypot(math.pi / X, K), False),
+        (0.0, 0.0, rock.cp * math.hypot(math.pi / X, K), 0.0),
     )
-    return Problem(waves, 1.0e6, 0.0, 0.0, 1.0)
+    shape = [Term(0.05, True, ("sin", 0.5 * math.pi / X), CONSTANT, CONSTANT)]
+    frequency = 0.5 * math.pi / X * rock.cs
+    phase = 0.5 * (math.pi - frequency * END)
+    sway = rock.standing(
+        ([], shape, []),
+        (
+            frequency * math.sin(phase),
+            0.0,
+            -frequency * math.cos(phase),
+            0.0,
+        ),
+    )
+    return pressing, sway
 
 
-def slide():
+def _added(*waves):
+    """The sum of the terms of several waves, by quantity."""
+    return {
+        quantity: combined([term for wave in waves for term in wave[quantity]])
+        for quantity in waves[0]
+    }
+
+
+def free(medium):
+    # the lowest frequency: no shear stress at the fault, as cos(q X) = 0
+    across = 0.5 * math.pi / X
+    if isinstance(medium, PorousRock):
+        shape = [Term(0.05, True, ("sin", across), ("cos", K), CONSTANT)]
+        frequency = math.hypot(across, K) * medium.cs
+        waves = _added(
+            medium.standing(([], [], shape), (0.0, 0.0, frequency, 0.0)),
+            *_porous_waves(medium),
+        )
+        return Problem(waves, 5.0e7, 0.0, 0.0, 1.0, pore_pressure=1.0e7)
+
+    waves = together(
+        antiplane(medium, 0.1, -(medium.cs**2) * (across**2 + K**2)),
+        in_plane(medium, 0.1, in_plane_growth(medium, 0.0))[0],
+    )
+    return Problem(medium.fields(waves), 1.0e6, 0.0, 0.0, 1.0)
+
+
+def _following(rock, pressing, friction):
+    """The standing P wave that is odd in x and whose shear stress on the fault is
+    -friction times the effective normal stress of the wave `pressing` at all times. Both
+    solve the same system y' = M y; so the shear stress a . y and the stress b . y' of the
+    other one are the same at all times if a M^n y = b M^n y' at the start for n < 4."""
+    import numpy as np
+
+    def on_fault(terms):
+        """The row of the sum of the terms at y = 0, all of which solve one system."""
+        terms = fixed(fixed(terms, "across", X), "along", 0.0)
+        return sum(term.factor * np.array(term.time.row) for term in terms)
+
+    def derivatives(row):
+        rows = [row]
+        while len(rows) < len(row):
+            rows.append(rows[-1] @ matrix)
+        return np.array(rows)
+
+    system = pressing["s_xx"][0].time
+    # in units of the frequency of the wave
+    matrix = np.array(system.matrix) / system.matrix[2][0]
+    shape = _p_wave(1.0, True)
+    shear = on_fault(rock.standing(shape, system.start)["s_xy"])
+    normal = on_fault(pressing["s_xx"] + pressing["p"])
+    start = np.linalg.solve(
+        derivatives(shear), -friction * derivatives(normal) @ np.array(system.start)
+    )
+    return rock.standing(shape, start)
+
+
+def slide(medium):
     friction = 0.6
+    if isinstance(medium, PorousRock):
+        pressing, sway = _porous_waves(medium)
+        waves = _added(pressing, _following(medium, pressing, friction), sway)
+        return Problem(waves, 5.0e7, friction, friction, 1.0, pore_pressure=1.0e7)
+
     across = math.pi / X
-    frequency = CP * math.hypot(across, K)
-
-    def p_wave(amplitude, odd):
-        potential = [
-            Term(
-                amplitude,
-                odd,
-                ("sin" if odd else "cos", across),
-                ("sin" if odd else "cos", K),
-                ("cos", frequency),
-            )
-        ]
-        return d_dx(potential), d_dy(potential), []
-
+    oscillation = ("cos", medium.cp * math.hypot(across, K))
     # the largest displacement of the P wave is 2 cm
-    pressing = p_wave(0.02 / math.hypot(across, K), False)
-    following = p_wave(1.0, True)
-    size = -friction * _at_start(fields(pressing)["s_xx"])
-    size /= _at_start(fields(following)["s_xy"])
+    pressing = _p_wave(0.02 / math.hypot(across, K), False, oscillation)
+    following = _p_wave(1.0, True, oscillation)
+    size = -friction * _at_start(medium.fields(pressing)["s_xx"])
+    size /= _at_start(medium.fields(following)["s_xy"])
     # a box that oscillates along y with cos(q X) = 0; the slip rate is the same at the
     # start and at the end, and larger in between
     rate = 0.5 * math.pi / X
-    phase = 0.5 * (math.pi - CS * rate * END)
+    phase = 0.5 * (math.pi - medium.cs * rate * END)
     sway = [
-        Term(factor, True, ("sin", rate), CONSTANT, (name, CS * rate))
+        Term(factor, True, ("sin", rate), CONSTANT, (name, medium.cs * rate))
         for name, factor in (("cos", -math.cos(phase)), ("sin", math.sin(phase)))
     ]
     waves = together(
         pressing,
         [scaled(size, terms) for terms in following],
         ([], scaled(0.05, sway), []),
-        in_plane(0.02, in_plane_growth(0.0))[0],
+        in_plane(medium, 0.02, in_plane_growth(medium, 0.0))[0],
     )
-    return Problem(waves, 5.0e7, friction, friction, 1.0)
+    return Problem(medium.fields(waves), 5.0e7, friction, friction, 1.0)
 
 
-def weakening():
+def weakening(solid):
     # the mode that does not depend on y grows by a factor of e in a fifth of a second
     growth = 5.0
-    decay = growth / CS
-    falls = 0.5 * MU * decay / math.tanh(decay * X)
+    decay = growth / solid.cs
+    falls = 0.5 * solid.mu * decay / math.tanh(decay * X)
     shape = [Term(1.0, True, ("sinh", decay), CONSTANT, ("exp", growth))]
     waves = together(
         ([], scaled(0.1 / _at_start(jump(shape)), shape), []),
-        in_plane(0.02, in_plane_growth(falls))[0],
+        in_plane(solid, 0.02, in_plane_growth(solid, falls))[0],
     )
     static, dynamic, critical_slip = 0.6, 0.5, 1.0
     pressure = falls * critical_slip / (static - dynamic)
-    return Problem(waves, pressure, static, dynamic, critical_slip)
+    return Problem(
+        solid.fields(waves),
+        pressure,
+        static,
+        dynamic,
+        critical_slip,
+        slip=tuple(jump(waves[1])),
+    )
 
 
 PROBLEMS = {"free": free, "slide": slide, "weakening": weakening}
+
+
+def problems_of(medium):
+    """The problems that a medium has: weakening is one of an elastic solid."""
+    elastic = isinstance(medium, Solid) and not medium.mechanisms
+    return [name for name in PROBLEMS if elastic or name != "weakening"]
+
+
+def medium_of(material, attenuation=None):
+    """The medium of group 1 of a material file of the cases; in a build with anelastic
+    mechanisms, `attenuation` gives FreqCentral, FreqRatio and their number."""
+    import fault1d
+
+    maps = fault1d.read_constant_maps(material)
+    values = {**maps.get(None, {}), **maps.get(1, {})}
+    if "porosity" in values:
+        return PorousRock(values)
+    medium = fault1d.medium_of(maps, 1, attenuation)
+    if not medium.is_isotropic():
+        raise fault1d.Unsupported("the waves take an isotropic medium")
+    mechanisms = ()
+    if medium.dispersion is not None:
+        if values["Qp"] != values["Qs"]:
+            raise fault1d.Unsupported("the waves take the same attenuation for P and S")
+        mechanisms = zip(
+            medium.dispersion.frequencies.tolist(),
+            medium.dispersion.s_coefficients.tolist(),
+        )
+    return Solid(
+        medium.rho,
+        float(medium.stiffness[3, 3]),
+        float(medium.stiffness[0, 1]),
+        mechanisms,
+    )
 
 
 # --------------------------------------------------------------------------
@@ -449,27 +775,30 @@ def _lua(quantities):
     ] + ["  " + line for line in lines]
 
 
-def write(directory):
-    """Write the state at the start and the fault of every problem, as
+def write(directory, medium):
+    """Write the state at the start and the fault of every problem that the medium has, as
     faultmodes-<problem>-{initial,fault}.yaml."""
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
-    for name, problem in PROBLEMS.items():
-        problem = problem()
+    for name in problems_of(medium):
+        problem = PROBLEMS[name](medium)
         constant = {
             f"{kind}_{axes}": 0.0
             for kind in ("s", "nuc")
             for axes in ("xx", "yy", "zz", "xy", "yz", "xz")
         }
         del constant["s_xy"]
-        constant["s_xx"] = -problem.pressure
+        # the stress is the total one, of the rock and of the pore fluid
+        constant["s_xx"] = -problem.pressure - problem.pore_pressure
+        if "p" in medium.quantities:
+            constant.update(p=problem.pore_pressure, nuc_p=0.0)
         constant["mu_s"] = problem.static_friction
         constant["mu_d"] = problem.dynamic_friction
         constant["d_c"] = problem.critical_slip
         constant["cohesion"] = 0.0
         stress = _lua({"s_xy": problem.initial_stress()})
         files = {
-            "initial": _lua(fields(problem.displacement)),
+            "initial": _lua(problem.waves),
             "fault": ["!Switch", "[s_xy]: " + stress[0]]
             + ["  " + line for line in stress[1:]]
             + [f"[{', '.join(constant)}]: !ConstantMap", "  map:"]
@@ -496,20 +825,24 @@ def _norm(values):
 def cell_errors(problem, time, points, attributes):
     """The errors of the velocities and of the stresses that an output of the wave field
     has at its points, given by its attributes, a value per point each: as root mean
-    squares over the points, relative to the waves."""
+    squares over the points, relative to the waves; in a porous medium, those of the pore
+    pressure and of the velocity of the fluid relative to the rock as well."""
     import numpy as np
 
     r, side = X - np.abs(points[:, 0]), np.where(points[:, 0] < 0.0, -1.0, 1.0)
     waves = {
         quantity: evaluate(terms, r, points[:, 1], time, side)
-        for quantity, terms in fields(problem.displacement).items()
+        for quantity, terms in problem.waves.items()
     }
-    errors = {}
-    for name, kind in (("velocity", "v"), ("stress", "s")):
-        exact = {q: values for q, values in waves.items() if q[0] == kind}
-        rest = _norm(attributes[q] - values for q, values in exact.items())
-        errors[name] = rest / _norm(exact.values())
-    return errors
+    groups = {"velocity": QUANTITIES[6:], "stress": QUANTITIES[:6]}
+    if "p" in waves:
+        groups["pore-pressure"] = POROUS_QUANTITIES[:1]
+        groups["fluid-velocity"] = POROUS_QUANTITIES[1:]
+    return {
+        name: _norm(attributes[q] - waves[q] for q in group)
+        / _norm(waves[q] for q in group)
+        for name, group in groups.items()
+    }
 
 
 def fault_errors(problem, time, points, attributes):
@@ -555,16 +888,129 @@ def _largest(values):
     return float(np.max(np.abs(values)))
 
 
-def self_test():
-    """Hold the solutions against the equations they are meant to solve."""
+class _Probe:
+    """The waves of a problem at random points and times, and their derivatives by central
+    differences of the fourth order, which are independent of the terms."""
+
+    SPACE, TIME = 0.5, 1.0e-4
+
+    def __init__(self, waves, count=400):
+        import numpy as np
+
+        generator = np.random.default_rng(1)
+        self.waves = waves
+        self.r = generator.uniform(1.0, X - 1.0, count)
+        self.y = generator.uniform(-0.5 * LENGTH, 0.5 * LENGTH, count)
+        self.t = generator.uniform(0.0, END, count)
+        self.side = generator.choice([-1.0, 1.0], count)
+
+    def value(self, quantity, t=None):
+        t = self.t if t is None else t
+        return evaluate(self.waves[quantity], self.r, self.y, t, self.side)
+
+    def size(self, quantities):
+        return max(_largest(self.value(quantity)) for quantity in quantities)
+
+    def derivative(self, quantity, axis, t=None):
+        if axis == "z":
+            return 0.0
+        step = self.TIME if axis == "t" else self.SPACE
+        total = 0.0
+        for shift, weight in ((1, 8.0), (-1, -8.0), (2, -1.0), (-2, 1.0)):
+            point = [self.r, self.y, self.t if t is None else t]
+            # x = side (X - r)
+            delta = shift * step * (-self.side if axis == "x" else 1.0)
+            point["xyt".index(axis)] = point["xyt".index(axis)] + delta
+            total = total + weight * evaluate(self.waves[quantity], *point, self.side)
+        return total / (12.0 * step)
+
+    def stress(self, axes):
+        """The name of a component of the stress."""
+        return "s_" + "".join(sorted(axes))
+
+    def divergence_of_stress(self, axis):
+        return sum(self.derivative(self.stress(axis + other), other) for other in "xyz")
+
+    def divergence(self, prefix="v", suffix="", t=None):
+        return sum(
+            self.derivative(f"{prefix}{index}{suffix}", axis, t)
+            for index, axis in enumerate("xyz", 1)
+        )
+
+    def strain_rate(self, axes, t=None):
+        first, second = ("xyz".index(axis) + 1 for axis in axes)
+        return 0.5 * (
+            self.derivative(f"v{first}", axes[1], t)
+            + self.derivative(f"v{second}", axes[0], t)
+        )
+
+
+def _solid_laws(solid, probe):
+    """What the momentum and Hooke's law leave, relative to the waves: the latter for the
+    stress at a time, by the strain rates before, which the relaxation of the moduli
+    weighs."""
     import numpy as np
 
-    generator = np.random.default_rng(1)
-    count = 400
-    r = generator.uniform(1.0, X - 1.0, count)
-    y = generator.uniform(-0.5 * LENGTH, 0.5 * LENGTH, count)
-    t = generator.uniform(0.0, END, count)
-    side = generator.choice([-1.0, 1.0], count)
+    speed, stress = probe.size(QUANTITIES[6:]), probe.size(QUANTITIES[:6])
+    for index, axis in enumerate("xyz", 1):
+        rest = solid.rho * probe.derivative(f"v{index}", "t")
+        rest = rest - probe.divergence_of_stress(axis)
+        yield f"momentum along {axis}", _largest(rest) * END / (solid.rho * speed)
+    nodes, weights = np.polynomial.legendre.leggauss(24)
+    for axes in ("xx", "yy", "zz", "xy", "yz", "xz"):
+        rest = probe.value(f"s_{axes}") - probe.value(f"s_{axes}", 0.0)
+        for node, weight in zip(nodes, weights):
+            before = 0.5 * (1.0 + node) * probe.t
+            relaxed = 1.0 - sum(
+                coefficient * (1.0 - np.exp(-frequency * before))
+                for frequency, coefficient in solid.mechanisms
+            )
+            t = probe.t - before
+            rate = 2.0 * solid.mu * probe.strain_rate(axes, t)
+            if axes[0] == axes[1]:
+                rate = rate + solid.lambda_ * probe.divergence(t=t)
+            rest = rest - 0.5 * weight * probe.t * relaxed * rate
+        yield f"Hooke's law of s_{axes}", _largest(rest) / stress
+
+
+def _porous_laws(rock, probe):
+    """What Biot's equations leave, relative to the waves (see fault1d.Porosity)."""
+    speed, stress = probe.size(QUANTITIES[6:]), probe.size(QUANTITIES[:6])
+    (mixture, coupling), (_, fluid) = rock.masses
+    for index, axis in enumerate("xyz", 1):
+        rock_rate = probe.derivative(f"v{index}", "t")
+        fluid_rate = probe.derivative(f"v{index}_f", "t")
+        rest = mixture * rock_rate + coupling * fluid_rate
+        rest = rest - probe.divergence_of_stress(axis)
+        yield f"momentum along {axis}", _largest(rest) * END / (mixture * speed)
+        rest = coupling * rock_rate + fluid * fluid_rate + probe.derivative("p", axis)
+        rest = rest + rock.drag * probe.value(f"v{index}_f")
+        yield f"momentum of the fluid along {axis}", _largest(rest) * END / (
+            mixture * speed
+        )
+    pressing = -rock.storage * (
+        rock.alpha * probe.divergence() + probe.divergence(suffix="_f")
+    )
+    rest = probe.derivative("p", "t") - pressing
+    yield "the pore pressure", _largest(rest) * END / stress
+    for axes in ("xx", "yy", "zz", "xy", "yz", "xz"):
+        rest = probe.derivative(f"s_{axes}", "t")
+        rest = rest - 2.0 * rock.mu * probe.strain_rate(axes)
+        if axes[0] == axes[1]:
+            rest = rest - rock.lambda_ * probe.divergence() + rock.alpha * pressing
+        yield f"Hooke's law of s_{axes}", _largest(rest) * END / stress
+
+
+def self_test():
+    """Hold the solutions against the equations they are meant to solve."""
+    cases = Path(__file__).resolve().parent / "cases"
+    media = {
+        "elastic": medium_of(cases / "material-elastic.yaml"),
+        "attenuating": medium_of(
+            cases / "material-faultmodes-viscoelastic.yaml", (3.0, 100.0, 3)
+        ),
+        "porous": medium_of(cases / "material-poroelastic-permeable.yaml"),
+    }
     failures = []
 
     def expect(what, value, limit):
@@ -572,87 +1018,38 @@ def self_test():
         if not value <= limit:
             failures.append(what)
 
-    for name, problem in PROBLEMS.items():
-        problem = problem()
-        state = fields(problem.displacement)
-        sizes = {
-            kind: max(
-                _largest(evaluate(state[q], r, y, t, side))
-                for q in QUANTITIES
-                if q[0] == kind
-            )
-            for kind in "sv"
-        }
-
-        def derivative(quantity, axis, step):
-            """By central differences of the fourth order, independent of the terms."""
-            total = 0.0
-            for shift, weight in ((1, 8.0), (-1, -8.0), (2, -1.0), (-2, 1.0)):
-                delta = shift * step
-                point = [r, y, t]
-                # x = side (X - r)
-                point["xyt".index(axis)] = point["xyt".index(axis)] + (
-                    -side * delta if axis == "x" else delta
-                )
-                total = total + weight * evaluate(state[quantity], *point, side)
-            return total / (12.0 * step)
-
-        space, time = 0.5, 1.0e-4
-        # rho dv/dt = div s, and Hooke's law of the rates; nothing depends on z
-        frequency = 1.0 / END
-        for velocity, (first, second) in {
-            "v1": ("s_xx", "s_xy"),
-            "v2": ("s_xy", "s_yy"),
-            "v3": ("s_xz", "s_yz"),
-        }.items():
-            rest = RHO * derivative(velocity, "t", time) - (
-                derivative(first, "x", space) + derivative(second, "y", space)
-            )
-            expect(
-                f"{name}: momentum along {velocity}",
-                _largest(rest) / (RHO * sizes["v"] * frequency),
-                1e-6,
-            )
-        v = {
-            (i, axis): derivative(f"v{i}", axis, space)
-            for i in (1, 2, 3)
-            for axis in "xy"
-        }
-        dilatation = LAMBDA * (v[1, "x"] + v[2, "y"])
-        rates = {
-            "s_xx": dilatation + 2.0 * MU * v[1, "x"],
-            "s_yy": dilatation + 2.0 * MU * v[2, "y"],
-            "s_zz": dilatation,
-            "s_xy": MU * (v[1, "y"] + v[2, "x"]),
-            "s_yz": MU * v[3, "y"],
-            "s_xz": MU * v[3, "x"],
-        }
-        for quantity, rate in rates.items():
-            rest = derivative(quantity, "t", time) - rate
-            expect(
-                f"{name}: Hooke's law of {quantity}",
-                _largest(rest) / (sizes["s"] * frequency),
-                1e-6,
-            )
+    for name, medium, kind in (
+        (f"{problem}, {kind}", medium, problem)
+        for kind, medium in media.items()
+        for problem in problems_of(medium)
+    ):
+        problem = PROBLEMS[kind](medium)
+        probe = _Probe(problem.waves)
+        laws = _porous_laws if isinstance(medium, PorousRock) else _solid_laws
+        for law, rest in laws(medium, probe):
+            expect(f"{name}: {law}", rest, 1e-6)
 
         # the period along x, and what is continuous across the fault: the traction and
-        # the velocity along x
+        # the velocity along x, and the pore pressure and the flow of the fluid
+        y, t = probe.y, probe.t
+        across = ("s_xx", "s_xy", "s_xz", "v1", "p", "v1_f")
         for place, distance, quantities in (
-            ("the ends of the box", 0.0, QUANTITIES),
-            ("the fault", X, ("s_xx", "s_xy", "s_xz", "v1")),
+            ("the ends of the box", 0.0, medium.quantities),
+            ("the fault", X, [q for q in across if q in medium.quantities]),
         ):
             gap = max(
                 _largest(
-                    evaluate(state[q], distance, y, t, 1.0)
-                    - evaluate(state[q], distance, y, t, -1.0)
+                    evaluate(problem.waves[q], distance, y, t, 1.0)
+                    - evaluate(problem.waves[q], distance, y, t, -1.0)
                 )
-                / sizes[q[0]]
+                / probe.size(QUANTITIES[6:] if q[0] == "v" else QUANTITIES[:6])
                 for q in quantities
             )
             expect(f"{name}: jump at {place}", gap, 1e-12)
 
         # the friction law: the fault slips along y against its strength
-        pressure = problem.pressure - problem.on_fault("s_xx", y, t)
+        stress = probe.size(QUANTITIES[:6])
+        pressure = problem.pressure - problem.on_fault("normal", y, t)
         path = problem.on_fault("slip-y", y, t) - problem.on_fault("slip-y", y, 0.0)
         friction = problem.static_friction - (
             problem.static_friction - problem.dynamic_friction
@@ -661,12 +1058,12 @@ def self_test():
         shear = shear + problem.on_fault("s_xy", y, t)
         expect(
             f"{name}: shear stress against the strength",
-            _largest(shear - friction * pressure) / sizes["s"],
+            _largest(shear - friction * pressure) / stress,
             1e-12,
         )
         expect(
             f"{name}: shear stress across the slip",
-            _largest(problem.on_fault("s_xz", y, t)) / sizes["s"],
+            _largest(problem.on_fault("s_xz", y, t)) / stress,
             1e-12,
         )
         if not pressure.min() > 0.0:
@@ -689,10 +1086,18 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     files = commands.add_parser("write", help="write the easi files of the cases")
     files.add_argument("directory")
+    files.add_argument("material", help="the material file of the cases")
+    files.add_argument(
+        "--attenuation",
+        nargs=3,
+        type=float,
+        metavar=("CENTRAL", "RATIO", "MECHANISMS"),
+        help="FreqCentral, FreqRatio and the number of mechanisms of an anelastic build",
+    )
     commands.add_parser("self-test", help="check the solutions")
     args = parser.parse_args(argv)
     if args.command == "write":
-        write(args.directory)
+        write(args.directory, medium_of(args.material, args.attenuation))
         return 0
     return self_test()
 

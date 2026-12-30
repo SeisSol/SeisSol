@@ -1145,6 +1145,190 @@
     "exact-wave-travelling-acoustic/acoustic/o6/single": {
       "stress": 0.00089,
       "velocity": 0.0012
+    },
+    "wave-periodic-fine/elastic/o2/double": {
+      "L2_rel": 0.55,
+      "LInf_rel": 1.8
+    },
+    "wave-periodic-fine/elastic/o3/double": {
+      "L2_rel": 0.099,
+      "LInf_rel": 0.59
+    },
+    "wave-periodic-fine/elastic/o3/double/s8": {
+      "L2_rel": 0.099,
+      "LInf_rel": 0.59
+    },
+    "wave-periodic-fine/elastic/o3/double/s32": {
+      "L2_rel": 0.1,
+      "LInf_rel": 0.61
+    },
+    "wave-periodic-fine/elastic/o4/double": {
+      "L2_rel": 0.0093,
+      "LInf_rel": 0.098
+    },
+    "wave-periodic-fine/elastic/o5/double": {
+      "L2_rel": 0.00084,
+      "LInf_rel": 0.014
+    },
+    "wave-periodic-fine/elastic/o6/double": {
+      "L2_rel": 4.6e-05,
+      "LInf_rel": 0.0013
+    },
+    "wave-periodic-fine/elastic/o7/double": {
+      "L2_rel": 3.2e-06,
+      "LInf_rel": 0.00011
+    },
+    "wave-periodic-fine/acoustic/o3/double": {
+      "L2_rel": 0.014,
+      "LInf_rel": 0.13
+    },
+    "wave-periodic-fine/acoustic/o4/double": {
+      "L2_rel": 0.0015,
+      "LInf_rel": 0.022
+    },
+    "wave-periodic-fine/acoustic/o6/double": {
+      "L2_rel": 7e-06,
+      "LInf_rel": 0.00028
+    },
+    "wave-periodic-fine/anisotropic/o3/double": {
+      "L2_rel": 0.15,
+      "LInf_rel": 0.81
+    },
+    "wave-periodic-fine/anisotropic/o4/double": {
+      "L2_rel": 0.014,
+      "LInf_rel": 0.15
+    },
+    "wave-periodic-fine/anisotropic/o6/double": {
+      "L2_rel": 7e-05,
+      "LInf_rel": 0.002
+    },
+    "wave-periodic-fine/poroelastic/o3/double": {
+      "L2_rel": 0.022,
+      "LInf_rel": 0.15
+    },
+    "wave-periodic-fine/poroelastic/o4/double": {
+      "L2_rel": 0.0024,
+      "LInf_rel": 0.027
+    },
+    "wave-periodic-fine/poroelastic/o6/double": {
+      "L2_rel": 1.5e-05,
+      "LInf_rel": 0.00038
+    },
+    "wave-periodic-fine/viscoelastic/o3/double": {
+      "L2_rel": 0.1,
+      "LInf_rel": 0.59
+    },
+    "wave-periodic-fine/viscoelastic/o4/double": {
+      "L2_rel": 0.0095,
+      "LInf_rel": 0.1
+    },
+    "wave-periodic-fine/viscoelastic/o6/double": {
+      "L2_rel": 4.7e-05,
+      "LInf_rel": 0.0014
+    },
+    "wave-periodic-fine/viscoacoustic/o3/double": {
+      "L2_rel": 0.014,
+      "LInf_rel": 0.13
+    },
+    "wave-periodic-fine/viscoacoustic/o4/double": {
+      "L2_rel": 0.0014,
+      "LInf_rel": 0.022
+    },
+    "wave-periodic-fine/viscoacoustic/o6/double": {
+      "L2_rel": 6.8e-06,
+      "LInf_rel": 0.00027
+    },
+    "wave-periodic-lts-fine/elastic/o2/double": {
+      "L2_rel": 0.63,
+      "LInf_rel": 2.2
+    },
+    "wave-periodic-lts-fine/elastic/o3/double": {
+      "L2_rel": 0.14,
+      "LInf_rel": 0.85
+    },
+    "wave-periodic-lts-fine/elastic/o3/double/s8": {
+      "L2_rel": 0.14,
+      "LInf_rel": 0.85
+    },
+    "wave-periodic-lts-fine/elastic/o3/double/s32": {
+      "L2_rel": 0.14,
+      "LInf_rel": 0.89
+    },
+    "wave-periodic-lts-fine/elastic/o4/double": {
+      "L2_rel": 0.017,
+      "LInf_rel": 0.19
+    },
+    "wave-periodic-lts-fine/elastic/o5/double": {
+      "L2_rel": 0.0019,
+      "LInf_rel": 0.028
+    },
+    "wave-periodic-lts-fine/elastic/o6/double": {
+      "L2_rel": 0.00015,
+      "LInf_rel": 0.0038
+    },
+    "wave-periodic-lts-fine/elastic/o7/double": {
+      "L2_rel": 1.2e-05,
+      "LInf_rel": 0.00037
+    },
+    "wave-periodic-lts-fine/acoustic/o3/double": {
+      "L2_rel": 0.024,
+      "LInf_rel": 0.23
+    },
+    "wave-periodic-lts-fine/acoustic/o4/double": {
+      "L2_rel": 0.0029,
+      "LInf_rel": 0.044
+    },
+    "wave-periodic-lts-fine/acoustic/o6/double": {
+      "L2_rel": 2.3e-05,
+      "LInf_rel": 0.00084
+    },
+    "wave-periodic-lts-fine/anisotropic/o3/double": {
+      "L2_rel": 0.19,
+      "LInf_rel": 1.2
+    },
+    "wave-periodic-lts-fine/anisotropic/o4/double": {
+      "L2_rel": 0.025,
+      "LInf_rel": 0.29
+    },
+    "wave-periodic-lts-fine/anisotropic/o6/double": {
+      "L2_rel": 0.00022,
+      "LInf_rel": 0.0058
+    },
+    "wave-periodic-lts-fine/poroelastic/o3/double": {
+      "L2_rel": 0.032,
+      "LInf_rel": 0.24
+    },
+    "wave-periodic-lts-fine/poroelastic/o4/double": {
+      "L2_rel": 0.0045,
+      "LInf_rel": 0.05
+    },
+    "wave-periodic-lts-fine/poroelastic/o6/double": {
+      "L2_rel": 4.4e-05,
+      "LInf_rel": 0.0011
+    },
+    "wave-periodic-lts-fine/viscoelastic/o3/double": {
+      "L2_rel": 0.14,
+      "LInf_rel": 0.86
+    },
+    "wave-periodic-lts-fine/viscoelastic/o4/double": {
+      "L2_rel": 0.017,
+      "LInf_rel": 0.19
+    },
+    "wave-periodic-lts-fine/viscoelastic/o6/double": {
+      "L2_rel": 0.00015,
+      "LInf_rel": 0.0039
+    },
+    "wave-periodic-lts-fine/viscoacoustic/o3/double": {
+      "L2_rel": 0.023,
+      "LInf_rel": 0.22
+    },
+    "wave-periodic-lts-fine/viscoacoustic/o4/double": {
+      "L2_rel": 0.0028,
+      "LInf_rel": 0.044
+    },
+    "wave-periodic-lts-fine/viscoacoustic/o6/double": {
+      "L2_rel": 2.3e-05,
+      "LInf_rel": 0.00083
     }
   }
 }

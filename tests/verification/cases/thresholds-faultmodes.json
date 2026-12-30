@@ -80,6 +80,48 @@
       "traction": 2.9e-08,
       "velocity": 1.1e-08
     },
+    "fault-modes-free/poroelastic/o3/double": {
+      "fluid-velocity": 0.0098,
+      "pore-pressure": 0.0058,
+      "slip-rate": 0.0014,
+      "stress": 0.005,
+      "traction": 0.0015,
+      "velocity": 0.0032
+    },
+    "fault-modes-free/poroelastic/o4/double": {
+      "fluid-velocity": 0.0012,
+      "pore-pressure": 0.00059,
+      "slip-rate": 0.00013,
+      "stress": 0.00056,
+      "traction": 9.2e-05,
+      "velocity": 0.00027
+    },
+    "fault-modes-free/poroelastic/o6/double": {
+      "fluid-velocity": 7.7e-06,
+      "pore-pressure": 2.2e-06,
+      "slip-rate": 4.9e-07,
+      "stress": 1.7e-06,
+      "traction": 2.1e-07,
+      "velocity": 7.8e-07
+    },
+    "fault-modes-free/viscoelastic/o3/double": {
+      "slip-rate": 0.0051,
+      "stress": 0.0082,
+      "traction": 0.0042,
+      "velocity": 0.0019
+    },
+    "fault-modes-free/viscoelastic/o4/double": {
+      "slip-rate": 0.00028,
+      "stress": 0.00054,
+      "traction": 0.00044,
+      "velocity": 0.00014
+    },
+    "fault-modes-free/viscoelastic/o6/double": {
+      "slip-rate": 8.7e-07,
+      "stress": 1.7e-06,
+      "traction": 1e-06,
+      "velocity": 2.9e-07
+    },
     "fault-modes-slide-lts/anisotropic/o2/double": {
       "slip-rate": 0.019,
       "stress": 0.046,
@@ -152,6 +194,48 @@
       "traction": 5.6e-08,
       "velocity": 3e-08
     },
+    "fault-modes-slide-lts/poroelastic/o3/double": {
+      "fluid-velocity": 0.0046,
+      "pore-pressure": 0.003,
+      "slip-rate": 0.0013,
+      "stress": 0.0026,
+      "traction": 0.0032,
+      "velocity": 0.0026
+    },
+    "fault-modes-slide-lts/poroelastic/o4/double": {
+      "fluid-velocity": 0.00042,
+      "pore-pressure": 0.00024,
+      "slip-rate": 7.9e-05,
+      "stress": 0.00022,
+      "traction": 0.0002,
+      "velocity": 0.00019
+    },
+    "fault-modes-slide-lts/poroelastic/o6/double": {
+      "fluid-velocity": 2.3e-06,
+      "pore-pressure": 7.7e-07,
+      "slip-rate": 3.2e-07,
+      "stress": 5.7e-07,
+      "traction": 5.7e-07,
+      "velocity": 5.8e-07
+    },
+    "fault-modes-slide-lts/viscoelastic/o3/double": {
+      "slip-rate": 0.0038,
+      "stress": 0.0039,
+      "traction": 0.004,
+      "velocity": 0.0027
+    },
+    "fault-modes-slide-lts/viscoelastic/o4/double": {
+      "slip-rate": 0.00017,
+      "stress": 0.00035,
+      "traction": 0.00037,
+      "velocity": 0.00019
+    },
+    "fault-modes-slide-lts/viscoelastic/o6/double": {
+      "slip-rate": 1.1e-06,
+      "stress": 1.5e-06,
+      "traction": 1.8e-06,
+      "velocity": 5.3e-07
+    },
     "fault-modes-slide/anisotropic/o2/double": {
       "slip-rate": 0.028,
       "stress": 0.036,
@@ -223,6 +307,48 @@
       "stress": 2.7e-08,
       "traction": 1.1e-08,
       "velocity": 9.1e-09
+    },
+    "fault-modes-slide/poroelastic/o3/double": {
+      "fluid-velocity": 0.0022,
+      "pore-pressure": 0.0015,
+      "slip-rate": 0.0014,
+      "stress": 0.0013,
+      "traction": 0.0012,
+      "velocity": 0.0017
+    },
+    "fault-modes-slide/poroelastic/o4/double": {
+      "fluid-velocity": 0.00018,
+      "pore-pressure": 0.00011,
+      "slip-rate": 5.9e-05,
+      "stress": 0.00011,
+      "traction": 6.8e-05,
+      "velocity": 0.00011
+    },
+    "fault-modes-slide/poroelastic/o6/double": {
+      "fluid-velocity": 8.3e-07,
+      "pore-pressure": 2.5e-07,
+      "slip-rate": 1.1e-07,
+      "stress": 1.9e-07,
+      "traction": 9.2e-08,
+      "velocity": 2e-07
+    },
+    "fault-modes-slide/viscoelastic/o3/double": {
+      "slip-rate": 0.0029,
+      "stress": 0.0022,
+      "traction": 0.0015,
+      "velocity": 0.0013
+    },
+    "fault-modes-slide/viscoelastic/o4/double": {
+      "slip-rate": 0.00013,
+      "stress": 0.00016,
+      "traction": 0.00013,
+      "velocity": 8.6e-05
+    },
+    "fault-modes-slide/viscoelastic/o6/double": {
+      "slip-rate": 4.8e-07,
+      "stress": 4.5e-07,
+      "traction": 3.5e-07,
+      "velocity": 1.8e-07
     },
     "fault-modes-weakening/anisotropic/o2/double": {
       "normal-stress": 0.0098,

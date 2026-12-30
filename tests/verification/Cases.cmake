@@ -12,7 +12,8 @@
 # Stage 0: does it run at all, and did it compute anything.
 # ---------------------------------------------------------------------------
 
-set(SEISSOL_WAVE_MATERIALS "equations=elastic|anisotropic|viscoelastic|poroelastic|acoustic")
+set(SEISSOL_WAVE_MATERIALS
+    "equations=elastic|anisotropic|viscoelastic|poroelastic|acoustic|viscoacoustic")
 
 foreach (mesh box48 skew48)
   seissol_add_minitest(
@@ -2147,6 +2148,11 @@ seissol_add_minitest(
     NO_SNAPSHOT
     ACTIVITY "v1:1e-12"
     LABELS convergence)
+
+# The planar wave oblique to the mesh, whose errors have to fall with the order of the configuration
+# on cells half as long: with the same time step for all cells, and in clusters.
+seissol_add_wave_order(NAME wave-periodic)
+seissol_add_wave_order(NAME wave-periodic-lts LTS)
 
 # ---------------------------------------------------------------------------
 # Waves with an exact solution, apart from the planar wave of the convergence

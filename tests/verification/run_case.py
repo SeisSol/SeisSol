@@ -682,6 +682,30 @@ ANALYSIS_VELOCITIES = {
 }
 
 
+def attenuation_band(parameters, capabilities):
+    """What a build with anelastic mechanisms fits them to: the band of the parameters,
+    by its center and its ratio, and their number; none for another build."""
+    if int(capabilities.get("mechanisms", 0)) == 0:
+        return None
+    return (
+        float(parameters.get("equations", "FreqCentral")),
+        float(parameters.get("equations", "FreqRatio")),
+        int(capabilities["mechanisms"]),
+    )
+
+
+def configuration_key(capabilities):
+    """The key of a configuration in the tables of thresholds. Fused simulations carry the
+    waves in phases of their own, and the largest error among them is not the one of a
+    single simulation; so they have keys of their own."""
+    key = "{}/o{}/{}".format(
+        capabilities["equations"], capabilities["order"], capabilities["precision"]
+    )
+    if capabilities["fused"] > 1:
+        key += "/s{}".format(capabilities["fused"])
+    return key
+
+
 def read_analysis(path, velocities=()):
     """Read ``<prefix>-analysis.csv``, which SeisSol writes at the end of a run.
 
@@ -3589,14 +3613,7 @@ def _command_exact(args):
         print(result["reason"][0])
         return SKIP_RETURN_CODE
     capabilities = json.loads(Path(args.capabilities).read_text(encoding="utf-8"))
-    # a build with anelastic mechanisms fits them to the band of the parameters
-    attenuation = None
-    if int(capabilities.get("mechanisms", 0)) > 0:
-        attenuation = (
-            float(parameters.get("equations", "FreqCentral")),
-            float(parameters.get("equations", "FreqRatio")),
-            int(capabilities["mechanisms"]),
-        )
+    attenuation = attenuation_band(parameters, capabilities)
     try:
         groups = (left, right)
         left = fault1d.medium_of(materials, left, attenuation)
@@ -3955,14 +3972,68 @@ def _command_strip(args):
     return 1 if problems else 0
 
 
-def _command_order(args):
-    """Hold the exact waves of a box with a slipping fault (see faultmodes.py) on two
-    meshes, the cells of the second half as long as those of the first, against the
-    order at which their errors have to fall from one to the other."""
+def planar_wave_errors(work, parameters, capabilities):
+    """The L2 errors that SeisSol reports at the end of a run, relative to its analytical
+    solution, by quantity; with fused simulations, the largest one among them."""
+    prefix = parameters.get("Output", "OutputFile") or "output/out"
+    norms = read_analysis(
+        work / f"{prefix}-analysis.csv",
+        ANALYSIS_VELOCITIES.get(capabilities["equations"], ()),
+    )
+    errors = {}
+    for variable, error in norms["L2_rel"].items():
+        name = f"quantity-{variable.split('[')[0]}"
+        errors[name] = max(error, errors.get(name, 0.0))
+    return errors
+
+
+def fault_modes_errors(work, parameters, capabilities, problem):
+    """The errors of the outputs of the fault and of the wave field at the end of a run of
+    one of the problems of faultmodes.py."""
     import faultmodes
 
+    medium = faultmodes.medium_of(
+        work / parameters.get("equations", "MaterialFileName"),
+        attenuation_band(parameters, capabilities),
+    )
+    problem = faultmodes.PROBLEMS[problem](medium)
+    prefix = parameters.get("Output", "OutputFile") or "output/out"
+    end = float(parameters.get("AbortCriteria", "EndTime"))
+    (volume,) = field_outputs(work, prefix, "volume")
+    errors = {}
+    for path, compare in (
+        (work / f"{prefix}-fault.xdmf", faultmodes.fault_errors),
+        (volume, faultmodes.cell_errors),
+    ):
+        times, points, attributes = read_elementwise(path)
+        if not math.isclose(times[-1], end, rel_tol=1e-12) or end != faultmodes.END:
+            raise SystemExit(
+                f"{path.name} ends at {times[-1]!r} and the run at {end!r}, but the "
+                f"solution is meant for {faultmodes.END!r}"
+            )
+        last = {name: values[-1] for name, values in attributes.items()}
+        errors.update(compare(problem, end, points, last))
+    return errors
+
+
+def order_bounds(name, order):
+    """Between which orders the error `name` has to fall from one mesh to one whose cells
+    are half as long, for a scheme of the order `order`: less than that one by 0.75, as
+    the meshes are coarse. It may be less by 1 in order 2, for which they are coarser
+    still, and for the velocity of a pore fluid relative to the rock ("fluid-velocity" of
+    faultmodes.py), which converges by about half an order less on finer meshes as well.
+    An error that falls much faster than that belongs to a run on the coarse mesh that
+    went wrong, such as one whose waves grow from step to step."""
+    missing = 1.0 if order == 2 or name == "fluid-velocity" else 0.75
+    return order - missing, order + 1.5
+
+
+def _command_order(args):
+    """Hold the same waves with an exact solution on two meshes, the cells of the second
+    half as long as those of the first, against the order at which their errors have to
+    fall from one to the other: the planar wave of a periodic mesh, or those of a box
+    with a slipping fault (see faultmodes.py)."""
     result = {"name": f"order-{args.name}"}
-    problem = faultmodes.PROBLEMS[args.problem]()
     errors = []
     for work, args.case_result in (
         (Path(args.coarse), args.coarse_result),
@@ -3975,53 +4046,113 @@ def _command_order(args):
         parameters = ParameterFile(
             (work / "parameters.par").read_text(encoding="utf-8")
         )
-        prefix = parameters.get("Output", "OutputFile") or "output/out"
-        end = float(parameters.get("AbortCriteria", "EndTime"))
-        (volume,) = field_outputs(work, prefix, "volume")
-        found = {}
-        for path, compare in (
-            (work / f"{prefix}-fault.xdmf", faultmodes.fault_errors),
-            (volume, faultmodes.cell_errors),
-        ):
-            times, points, attributes = read_elementwise(path)
-            if not math.isclose(times[-1], end, rel_tol=1e-12) or end != faultmodes.END:
-                raise SystemExit(
-                    f"{path.name} ends at {times[-1]!r} and the run at {end!r}, but the "
-                    f"solution is meant for {faultmodes.END!r}"
-                )
-            last = {name: values[-1] for name, values in attributes.items()}
-            found.update(compare(problem, end, points, last))
-        errors.append(found)
+        if args.problem == "planar-wave":
+            errors.append(planar_wave_errors(work, parameters, capabilities))
+        else:
+            errors.append(
+                fault_modes_errors(work, parameters, capabilities, args.problem)
+            )
 
-    # on meshes as coarse as these, the errors do not fall quite as fast yet
-    least = args.least_order or int(capabilities["order"]) - 0.75
+    order = int(capabilities["order"])
     coarse, fine = errors
     orders, problems = {}, []
-    for name in sorted(fine):
+    if coarse.keys() != fine.keys():
+        problems.append(
+            f"the runs have errors of {sorted(coarse)} and of {sorted(fine)}"
+        )
+    for name in sorted(coarse.keys() & fine.keys()):
         orders[name] = math.log2(coarse[name] / fine[name])
         print(
             f"{name}: an error of {coarse[name]:.3g}, and of {fine[name]:.3g} in cells "
             f"half as long: order {orders[name]:.2f}"
         )
-        if not orders[name] >= least:
+        least, most = order_bounds(name, order)
+        least = args.least_order or least
+        if not least <= orders[name] <= most:
             problems.append(
-                f"{name} converges with the order {orders[name]:.2f}, less than {least}"
+                f"{name} converges with the order {orders[name]:.2f}, which is not "
+                f"between {least} and {most}"
             )
 
-    key = "{}/{}/o{}/{}".format(
-        args.name,
-        capabilities["equations"],
-        capabilities["order"],
-        capabilities["precision"],
-    )
-    problems += judge_deviations(args.thresholds, key, fine, args.record)
+    key = f"{args.name}/{configuration_key(capabilities)}"
+    if args.thresholds:
+        problems += judge_deviations(args.thresholds, key, fine, args.record)
 
     result["status"] = "run"
     result["configuration"] = key
+    result["order"] = order
     result["deviations"] = fine
     result["orders"] = orders
     result["problems"] = problems
     record(args.result, result)
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
+    return 1 if problems else 0
+
+
+# from one order to the next one, the errors on the same mesh fall by a factor of ten to
+# twenty on the meshes of the cases, and by one of five from order 2 to 3
+LEAST_FACTOR_PER_ORDER = 4.0
+
+
+def _command_orders(args):
+    """Hold the errors of the same waves on the same mesh in several orders against each
+    other, for configurations that differ in nothing else. The errors are those that
+    run_case.py order has recorded, from one build or from several, or the thresholds of
+    whole tables, which the errors of every build stay below."""
+    families = {}
+
+    def add(key, errors):
+        # case/equations/o<order>/<precision>, where the table of the convergence cases
+        # leaves out the case
+        match = re.fullmatch(r"(?:([^/]+)/)?([a-z]+)/o(\d+)/(.+)", key)
+        case, equations, order, rest = match.groups()
+        case = (case or "convergence").removesuffix("-fine")
+        if args.cases and case not in args.cases:
+            return
+        family = families.setdefault(f"{case}/{equations}/{rest}", {})
+        # the largest error at a single point falls less regularly
+        family[int(order)] = {
+            name: error
+            for name, error in errors.items()
+            if error is not None and not name.startswith("LInf")
+        }
+
+    for path in args.results or ():
+        path = Path(path)
+        result = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        if result.get("status") == "run":
+            add(result["configuration"], result["deviations"])
+        else:
+            print(f"{path} has no errors to compare")
+    for path in args.thresholds or ():
+        table = json.loads(Path(path).read_text(encoding="utf-8"))
+        for key, errors in table["entries"].items():
+            add(key, errors)
+
+    count, problems = 0, []
+    for family, orders in sorted(families.items()):
+        steps = sorted(orders)
+        for low, high in zip(steps, steps[1:]):
+            factors = {
+                name: (orders[low][name] / orders[high][name]) ** (1.0 / (high - low))
+                for name in orders[low].keys() & orders[high].keys()
+            }
+            if not factors:
+                continue
+            count += 1
+            name = min(factors, key=factors.get)
+            text = (
+                f"{family}, order {low} to {high}: the errors fall by a factor of "
+                f"{factors[name]:.1f} per order or more ({name} from "
+                f"{orders[low][name]:.3g} to {orders[high][name]:.3g})"
+            )
+            print(text)
+            if not factors[name] >= LEAST_FACTOR_PER_ORDER:
+                problems.append(f"{text}, not by {LEAST_FACTOR_PER_ORDER:g}")
+    if count == 0:
+        print("skipped: there are no two orders to compare")
+        return SKIP_RETURN_CODE
     for problem in problems:
         print(f"error: {problem}", file=sys.stderr)
     return 1 if problems else 0
@@ -4846,11 +4977,7 @@ def _command_wave(args):
 
     deviations = {kind: error / scales[kind] for kind, error in errors.items()}
     # the case itself has a key in the same table, for the errors that SeisSol reports
-    key = "{}/{}/o{}/{}".format(
-        result["name"], equations, capabilities["order"], capabilities["precision"]
-    )
-    if capabilities["fused"] > 1:
-        key += "/s{}".format(capabilities["fused"])
+    key = f"{result['name']}/{configuration_key(capabilities)}"
     problems = judge_deviations(args.thresholds, key, deviations, args.record)
     result["configuration"] = key
     result["status"] = "run"
@@ -5441,11 +5568,13 @@ def main(argv=None):
 
     order = commands.add_parser(
         "order",
-        help="hold exact waves of a box with a slipping fault on two meshes against the order "
-        "at which their errors have to fall",
+        help="hold waves with an exact solution on two meshes against the order at which their "
+        "errors have to fall",
     )
     order.add_argument("--name", required=True)
-    order.add_argument("--problem", required=True, help="the problem of faultmodes.py")
+    order.add_argument(
+        "--problem", required=True, help="planar-wave, or a problem of faultmodes.py"
+    )
     for mesh in ("coarse", "fine"):
         order.add_argument(
             f"--{mesh}", required=True, help=f"working directory on the {mesh} mesh"
@@ -5455,9 +5584,9 @@ def main(argv=None):
         "--least-order",
         type=float,
         help="the order the errors have to fall with at least; by default that of the "
-        "configuration less 0.75",
+        "configuration less 0.75, or less 1 where order_bounds says so",
     )
-    order.add_argument("--thresholds", required=True)
+    order.add_argument("--thresholds")
     order.add_argument(
         "--record",
         action="store_true",
@@ -5466,6 +5595,22 @@ def main(argv=None):
     )
     order.add_argument("--result")
     order.set_defaults(func=_command_order)
+
+    orders = commands.add_parser(
+        "orders",
+        help="hold the errors of the same waves on the same mesh in several orders against each "
+        "other",
+    )
+    orders.add_argument(
+        "--results",
+        nargs="+",
+        help="what the command order has recorded, for each order",
+    )
+    orders.add_argument(
+        "--thresholds", nargs="+", help="tables of thresholds with several orders"
+    )
+    orders.add_argument("--cases", nargs="+", help="only these cases of the tables")
+    orders.set_defaults(func=_command_orders)
 
     plastic = commands.add_parser(
         "plastic",
