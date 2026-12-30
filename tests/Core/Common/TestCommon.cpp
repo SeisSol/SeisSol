@@ -7,6 +7,7 @@
 
 #include <doctest.h>
 
+#include "BitCast.t.h"
 #include "ConfigDispatch.t.h"
 #include "ConfigRegistry.t.h"
 #include "ConfigValue.t.h"
