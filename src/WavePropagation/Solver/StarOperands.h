@@ -279,6 +279,26 @@ void bindFaceCorrectorOperandsBatched(KernelT& krnl,
   }
 }
 
+/// Hands the kernel that takes the flux of the four faces of a cell from the numbers of their waves
+/// (FactoredFlux) those of the cells of a batch, from their own data.
+template <typename Cfg, typename KernelT>
+void bindFluxNumbersBatched(KernelT& krnl,
+                            const recording::BatchData<Real<Cfg>>& localIntegration) {
+  using real = Real<Cfg>;
+  using Data = LocalIntegrationData<Cfg>;
+  SEISSOL_ARRAY_OFFSET_ASSERT(Data, faceFluxNumbers);
+  for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+    SEISSOL_BIND_BATCH(krnl,
+                       faceFluxNumbers,
+                       localIntegration,
+                       SEISSOL_ARRAY_OFFSET(Data, faceFluxNumbers, face),
+                       face);
+  }
+  SEISSOL_OFFSET_ASSERT(Data, cellFluxNumbers);
+  SEISSOL_BIND_BATCH(
+      krnl, cellFluxNumbers, localIntegration, SEISSOL_OFFSET(Data, cellFluxNumbers));
+}
+
 /// Hands the lift of a fault face of the configuration `Cfg` the operator of one side, in
 /// whichever of the two shapes the face stores it (see FaultFluxLayout): the rotation of the
 /// face together with the scalars at its points, or the matrix the two fold into.

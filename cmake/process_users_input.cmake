@@ -205,6 +205,8 @@ set_property(CACHE DEVICE_CODEGEN PROPERTY STRINGS ${DEVICE_CODEGEN_OPTIONS})
 
 option(DEVICE_LAYOUT_RULE "Lay the tensors out as the GPU code generator asks for it: TensorForge has their columns start on 16 bytes and every tensor on 64, where the vector width of the architecture pads every column to 64 or 128. The cells take less memory then, on the host as well. Needs DEVICE_CODEGEN=tensorforge, and a TensorForge that states its rule" OFF)
 
+option(FACTORED_FLUX "Have the kernels of the GPU take the flux of a face in an isotropic solid from the few numbers of its waves instead of from a matrix (kernels/waveflux.py), in the cells whose flux is made of such numbers. Needs DEVICE_CODEGEN=tensorforge, and pays only with a TensorForge that can hand a thread a row of a trace with all its quantities" OFF)
+
 set(DEVICE_CODEGEN_SHARDS 0 CACHE STRING
     "Number of files the generated GPU routines are spread over, which compile at the same time (0: four per configuration)")
 
@@ -544,6 +546,12 @@ if (DEVICE_LAYOUT_RULE)
             "DEVICE_LAYOUT_RULE=ON decides what the tensors are padded to and start on: it cannot "
             "be combined with OVERRIDE_VECTORSIZE or OVERRIDE_ALIGNMENT.")
     endif()
+endif()
+
+if (FACTORED_FLUX AND (NOT WITH_GPU OR NOT ("tensorforge" IN_LIST AUTO_DEVICE_CODEGEN)))
+    message(FATAL_ERROR
+        "FACTORED_FLUX=ON adds a kernel for the GPU that only TensorForge generates well: it needs a "
+        "GPU build with DEVICE_CODEGEN=tensorforge.")
 endif()
 
 # check compute sub architecture (relevant only for GPU)

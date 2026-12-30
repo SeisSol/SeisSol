@@ -187,6 +187,15 @@ GPU-specific parameters
   host and the GPU: the kernels of the host load unaligned columns then. Needs ``DEVICE_CODEGEN=tensorforge`` with a
   TensorForge that states such a rule, and excludes ``OVERRIDE_VECTORSIZE`` and ``OVERRIDE_ALIGNMENT``. Checkpoints can be read
   only by builds with the same setting.
+- ``FACTORED_FLUX``: have the kernels of the GPU take the flux of a face from a few numbers instead of from a matrix; ``OFF`` by
+  default. In an isotropic solid (elastic or viscoelastic, with one material per cell), the flux of a face is made of its normal,
+  the impedances on both sides and the material of the cell: seven numbers per face and four per cell, where the four matrices of
+  an elastic cell have 324 entries. A cell keeps its matrices as well, for the host, and wherever they are not made of these
+  numbers: with a Rusanov flux, or at a face with a Dirichlet condition. Such cells go through the kernel with the matrices, and
+  the log says how many cells have the numbers. A fluid has only the matrices, which are small there. Needs
+  ``DEVICE_CODEGEN=tensorforge``, and pays only with a version that can hand each thread a row of a trace with all its quantities
+  (``TF_ROW_LANES``): the kernel has no exchange between threads then. The numbers of floating point operations that SeisSol
+  reports stay those of the matrices.
 - ``DEVICE_SHARED``: (default on) build the libraries with the code for the GPU as shared libraries
 - ``DEVICE_KERNEL_INFOPRINT``: print register/resource usage info for each compiled kernel while compiling SeisSol.
 - ``DEVICE_KERNEL_SAVETEMPS``: store the temporary output (e.g. PTX, AMDGCN ISA) of the GPU compilers. Useful e.g. for kernel debugging.

@@ -19,6 +19,10 @@
 #include "WavePropagation/Solver/Neighbor.h"
 #include "WavePropagation/Solver/WeightAdjustment.h"
 
+#ifdef ACL_DEVICE
+#include "WavePropagation/Solver/FaceTraces.h"
+#endif
+
 namespace seissol::kernels::solver::linearckanelastic {
 /// The neighbor integration of the anelastic solver: the fluxes go into extended unknowns (Qext) as
 /// in Local, which get folded into the unknowns and the memory variables at the end.
@@ -56,7 +60,7 @@ class Neighbor : public NeighborKernel<Cfg> {
 
 #ifdef ACL_DEVICE
   // the correctors of the four faces of a cell at once, with the side of each face as data
-  kernel::gpu_faceCorrectors<Cfg> deviceCorrectorsKrnlPrototype_;
+  kernels::BatchedFaceCorrectors<Cfg> deviceCorrectorsKrnlPrototype_;
   kernel::gpu_neighbor<Cfg> deviceNKrnlPrototype_;
 #endif
 };

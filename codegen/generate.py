@@ -191,6 +191,8 @@ def main():
     cmdLineParser.add_argument("--drQuadRule")
     cmdLineParser.add_argument("--factored_star", action="store_true", default=False)
     cmdLineParser.add_argument("--curvilinear", action="store_true", default=False)
+    # kernels of the device that take the flux of a face from numbers (FACTORED_FLUX)
+    cmdLineParser.add_argument("--factored_flux", action="store_true", default=False)
     cmdLineParser.add_argument("--executable_libxsmm", default="")
     cmdLineParser.add_argument("--executable_pspamm", default="")
     cmdLineParser.add_argument(
@@ -518,10 +520,12 @@ def main():
         "V3mTo2nTWDivM",
         "W",
         "Zinv",
+        "cellFluxNumbers",
         "dQane",
         "dQext",
         "exteriorMap",
         "exteriorOffset",
+        "faceFluxNumbers",
         "faceNormal",
         "faultState",
         "fluxBuffer",
@@ -734,6 +738,7 @@ def main():
             interface_pairs=adg.interface.pairs if adg.nodalMaterial else 0,
             fault_flux_indices=adg.faultFluxCoefficients(),
             fault_hands_traction=adg.faultHandsTraction(),
+            flux_numbers=adg.fluxNumbers(),
             weight_adjustable=adg.weightAdjustable(),
         )
 
@@ -881,6 +886,9 @@ def main():
                 "dynamicRupture::gpu_tractionTraces",
                 "dynamicRupture::nodalFlux",
                 "dynamicRupture::gpu_nodalFlux",
+                # the correctors of the faces from the numbers of their waves
+                # (see FactoredFlux in OperatorLayout.h)
+                "gpu_faceCorrectorsFactored",
                 # the predictor on the device: the derivatives in time, or in
                 # space and time at once, by one kernel or a chain of them
                 "gpu_derivative",

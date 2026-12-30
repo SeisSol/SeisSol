@@ -249,6 +249,9 @@ struct KernelNames {
   // the corrector of a face, from the two traces of the face
   struct FaceCorrectorTag {};
   static constexpr KernelName<FaceCorrectorTag> FaceCorrector{};
+  // the correctors of the faces of a cell from the numbers of their waves (see FactoredFlux)
+  struct FluxNumbersTag {};
+  static constexpr KernelName<FluxNumbersTag> FluxNumbers{};
   // the inverse weight of the medium of a weight-adjusted cell (see WeightAdjustable)
   struct WeightAdjustTag {};
   static constexpr KernelName<WeightAdjustTag> WeightAdjust{};
