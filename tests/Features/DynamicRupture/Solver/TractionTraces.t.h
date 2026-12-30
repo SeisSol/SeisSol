@@ -187,6 +187,7 @@ void handsTheImposedState() {
     const auto viewTinv = init::Tinv<Cfg>::view::create(rotations.into.data());
     init::TinvT<Cfg>::view::create(godunovData.dataTinvT)
         .forall([&](const auto* entry, auto& value) { value = viewTinv(entry[1], entry[0]); });
+    kernels::setTractionRotation<Cfg>(godunovData, rotations.outOf.data());
     const Eigen::MatrixXd outOfFault =
         faultflux::denseOf(init::T<Cfg>::view::create(rotations.outOf.data()),
                            tensor::T<Cfg>::Shape[0],

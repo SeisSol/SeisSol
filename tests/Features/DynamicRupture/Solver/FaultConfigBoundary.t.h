@@ -42,6 +42,7 @@
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Solver/FaultConfigBoundary.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
+#include "Features/DynamicRupture/Solver/TractionTraces.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/tensor.h"
@@ -243,7 +244,7 @@ std::vector<Matrix> rotationsAtPoints(bool bent) {
 }
 
 /// Hands a face, or the side of one, the rotation into the coordinates of the fault, which is bent
-/// only for a configuration whose cells may be curved.
+/// only for a configuration whose cells may be curved, and the one of a traction out of them.
 template <typename Cfg>
 void setRotation(DRGodunovData<Cfg>& godunovData, bool bent) {
   if constexpr (Curvilinear<Cfg>) {
@@ -259,6 +260,16 @@ void setRotation(DRGodunovData<Cfg>& godunovData, bool bent) {
         .forall([&](const auto* entry, auto& value) {
           value = static_cast<Real<Cfg>>(rotation(entry[1], entry[0]));
         });
+    if constexpr (FaultHandsTraction<Cfg> && model::MaterialOf<Cfg>::SupportsDR) {
+      const Matrix inverse = rotation.inverse();
+      std::array<Real<Cfg>, tensor::T<Cfg>::size()> matT{};
+      init::T<Cfg>::view::create(matT.data()).forall([&](const auto* entry, auto& value) {
+        if (entry[0] < inverse.rows() && entry[1] < inverse.cols()) {
+          value = static_cast<Real<Cfg>>(inverse(entry[0], entry[1]));
+        }
+      });
+      kernels::setTractionRotation<Cfg>(godunovData, matT.data());
+    }
   }
 }
 
