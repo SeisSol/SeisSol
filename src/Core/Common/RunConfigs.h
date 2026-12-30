@@ -38,7 +38,7 @@ struct RunConfigs {
   // many copies of the cells as needed
   std::size_t simulationCount{1};
   // the lower orders that the cells may compute in, and where they do
-  LowerOrders lowerOrders;
+  LowerOrders lowerOrders{};
 
   /// The configuration the cells of a mesh group compute in.
   [[nodiscard]] ConfigId configOfGroup(int group) const;
