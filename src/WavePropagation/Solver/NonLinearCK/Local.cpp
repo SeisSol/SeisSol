@@ -104,7 +104,7 @@ void Local<Cfg>::computeIntegral(real* timeIntegratedDoFs,
 template <typename Cfg>
 void Local<Cfg>::computeBatchedIntegral(
     SEISSOL_GPU_PARAM recording::ConditionalTable& dataTable,
-    SEISSOL_GPU_PARAM double timeStepWidth,
+    double /*timeStepWidth*/,
     SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
 #ifdef ACL_DEVICE
   using namespace seissol::recording;

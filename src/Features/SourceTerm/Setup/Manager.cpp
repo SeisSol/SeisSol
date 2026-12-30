@@ -183,12 +183,17 @@ model::MaterialOf<Cfg> materialAtSource(LTS::Storage& ltsStorage,
                                         const Eigen::Vector3d& xiEtaZeta) {
   const auto& ofCell = ltsStorage.lookup<LTS::MaterialData>(Cfg(), position);
   if constexpr (NodalMaterial<Cfg>) {
-    auto material = seissol::initializer::materialAtPoint<Cfg>(
-        ofCell, ltsStorage.lookup<LTS::NodalMaterialData>(Cfg(), position), xiEtaZeta);
+    const auto atPoint = [&] {
+      return seissol::initializer::materialAtPoint<Cfg>(
+          ofCell, ltsStorage.lookup<LTS::NodalMaterialData>(Cfg(), position), xiEtaZeta);
+    };
     if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Damage) {
+      auto material = atPoint();
       material.setDensity(ofCell.getDensity());
+      return material;
+    } else {
+      return atPoint();
     }
-    return material;
   } else {
     return ofCell;
   }

@@ -1076,10 +1076,13 @@ void FaultConfigBoundary<Cfg>::imposeBatch(
 
       // What the face saw of the trace of the side, behind the changes. The background, which it
       // does not know, is no wave that leaves the cell.
-      [[maybe_unused]] auto** seen = table(SideBatches::TraceOfSide, OfSide) + count;
+      [[maybe_unused]] const auto traceSeen = [&] {
+        return table(SideBatches::TraceOfSide, OfSide) + count;
+      };
       if constexpr (Kind == Handover::ChangeTraceAbsorbing) {
         const auto** toRead = own;
         if constexpr (TakesBackgroundOff<Cfg, SideCfg>) {
+          auto** seen = traceSeen();
           timeKernel.evaluateTraceBatched(coefficientsOf<SideCfg>().integral,
                                           tableOfConst(SideBatches::Derivatives, OfSide),
                                           seen,
@@ -1110,7 +1113,7 @@ void FaultConfigBoundary<Cfg>::imposeBatch(
         addRestTraces<SideCfg>(*globalData_,
                                tableOfConst(SideBatches::RestTrace, OfSide),
                                duration_,
-                               seen,
+                               traceSeen(),
                                count,
                                runtime);
       }

@@ -32,7 +32,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <utils/logger.h>
 #include <yateto.h>
 #include <yateto/InitTools.h>
 
@@ -41,6 +40,10 @@
 #include "Core/Memory/Batch/EncodedConstants.h"
 #include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/FaceTraces.h"
+#endif
+
+#ifndef ACL_DEVICE
+#include <utils/logger.h>
 #endif
 
 namespace seissol::kernels::solver::nonlinearck {
@@ -205,10 +208,10 @@ template <typename Cfg>
 void Spacetime<Cfg>::computeBatchedAder(
     SEISSOL_GPU_PARAM const StepCoefficients<Cfg>& coeffs,
     SEISSOL_GPU_PARAM double timeStepWidth,
-    SEISSOL_GPU_PARAM LTS::Layer& layer,
-    SEISSOL_GPU_PARAM LocalTmp<Cfg>& tmp,
+    LTS::Layer& /*layer*/,
+    LocalTmp<Cfg>& /*tmp*/,
     SEISSOL_GPU_PARAM recording::ConditionalTable& dataTable,
-    SEISSOL_GPU_PARAM bool updateDisplacement,
+    bool /*updateDisplacement*/,
     SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
 #ifdef ACL_DEVICE
   using namespace seissol::recording;
