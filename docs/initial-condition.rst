@@ -61,10 +61,10 @@ face and the times of a time step as the simulation runs. A program is compiled 
 called for every face; an easi file is evaluated through easi, which works but is much slower.
 
 A script reads ``x``, ``y``, ``z``, ``t``, the simulation index ``sim`` and the parameters of the
-material of the cell, by the names below; for the initial condition, but not at the boundary, also
-the mesh ``group``. A name that is none of these is an error at startup, which lists the names
-there are. An easi file reads the position, and the time with ``hastime``. For instance, a plane P
-wave along :math:`x` whose speed and amplitudes the material gives:
+material of the cell (see :ref:`script_material_parameters`); for the initial condition, but not at
+the boundary, also the mesh ``group``. A name that is none of these is an error at startup, which
+lists the names there are. An easi file reads the position, and the time with ``hastime``. For
+instance, a plane P wave along :math:`x` whose speed and amplitudes the material gives:
 
 .. code-block:: text
 
@@ -77,7 +77,17 @@ wave along :math:`x` whose speed and amplitudes the material gives:
   out s_yy = -lambda / c * a * sin(phase)
   out s_zz = -lambda / c * a * sin(phase)
 
+Besides the quantities, a script may give the memory variables of a viscoelastic or viscoacoustic
+material, one group per relaxation mechanism: ``theta1_xx``, ``theta1_yy``, ..., ``theta1_xz``,
+``theta2_xx``, ... (``theta1``, ``theta2``, ... for a viscoacoustic one). What it does not give is
+zero. With fused simulations, it is evaluated once for each simulation, which it can tell by
+``sim``. In a run of several materials, a script gives the quantities of each, and each configuration
+takes those of its material (see :ref:`several_configurations`).
+
 .. _script_material_parameters:
+
+Parameters of the material in scripts
+-------------------------------------
 
 The parameters of the material that scripts read -- here, at the boundaries
 (:doc:`boundary-conditions`) and in the outputs -- are those of its material file, by the same
@@ -106,13 +116,6 @@ names, and for every material ``mu`` and ``lambda``:
 
 For a viscoelastic or viscoacoustic material, ``mu`` and ``lambda`` are the moduli of the material
 file, not the unrelaxed ones that the solver computes from them.
-
-Besides the quantities, a script may give the memory variables of a viscoelastic or viscoacoustic
-material, one group per relaxation mechanism: ``theta1_xx``, ``theta1_yy``, ..., ``theta1_xz``,
-``theta2_xx``, ... (``theta1``, ``theta2``, ... for a viscoacoustic one). What it does not give is
-zero. With fused simulations, it is evaluated once for each simulation, which it can tell by
-``sim``. In a run of several materials, a script gives the quantities of each, and each configuration
-takes those of its material (see :ref:`several_configurations`).
 
 Hard-Coded Initial Conditions
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
