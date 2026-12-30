@@ -646,7 +646,7 @@ TEST_CASE_TEMPLATE_DEFINE("DR coupled time solve: a step of a face as with the s
   // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
   std::mt19937 rng(20261230);
   const auto check = [&](auto law, const std::array<double, 2>& states) {
-    using LawT = typename decltype(law)::type;
+    using LawT = decltype(law)::type;
     if constexpr (coupled::Solvable<Cfg, LawT>) {
       for (std::uint32_t repetition = 0; repetition < 20; ++repetition) {
         CAPTURE(repetition);
