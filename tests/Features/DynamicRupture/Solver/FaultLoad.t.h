@@ -391,6 +391,8 @@ void couplesTheLaw(const RandomFace<Cfg>& face, bool acrossFaultVelocities, std:
     Eigen::Vector3d slipOfStep = Eigen::Vector3d::Zero();
     double pathLength = 0;
     double work = 0;
+    // of what size the terms are that add up to the work, as its rounding errors follow them
+    double sizeOfWork = 0;
     for (std::size_t step = 0; step < misc::TimeSteps<Cfg>; ++step) {
       const double weight = args.timeWeights[step];
       const auto [average, jump] = reference(step, point);
@@ -400,6 +402,8 @@ void couplesTheLaw(const RandomFace<Cfg>& face, bool acrossFaultVelocities, std:
       slipOfStep += weight * jump;
       pathLength += weight * jump.norm();
       work += weight * average.template tail<2>().dot(jump.template tail<2>()) / face.stressScale;
+      const Eigen::Vector3d locked = face.impedance.eta.template topLeftCorner<3, 3>() * jump;
+      sizeOfWork += weight * (average.norm() + locked.norm()) * jump.norm() / face.stressScale;
     }
     const double area =
         face.godunovData.doubledSurfaceArea * spaceWeights[point / Cfg::NumSimulations];
@@ -408,7 +412,7 @@ void couplesTheLaw(const RandomFace<Cfg>& face, bool acrossFaultVelocities, std:
       CHECK(slip[i][point] == AbsApprox(Before + slipOfStep(i)).epsilon(Tolerance<Cfg>));
     }
     CHECK(energies.frictionalEnergy[point] / face.stressScale ==
-          AbsApprox(Before - area * work).epsilon(4 * Tolerance<Cfg>));
+          AbsApprox(Before - area * work).epsilon(Tolerance<Cfg> * (Before + area * sizeOfWork)));
     CHECK(energies.accumulatedSlip[point] ==
           AbsApprox(Before + (acrossFaultVelocities ? pathLength : 0.0)).epsilon(Tolerance<Cfg>));
   }
