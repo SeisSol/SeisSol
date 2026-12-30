@@ -26,6 +26,7 @@
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Modules/Modules.h"
+#include "Core/Numerical/ExactSum.h"
 #include "Core/Numerical/Quadrature.h"
 #include "Core/Parallel/MPI.h"
 #include "GeneratedCode/init.h"
@@ -56,7 +57,6 @@
 #include <cstdint>
 #include <cstdlib>
 #include <iomanip>
-#include <mpi.h>
 #include <optional>
 #include <ostream>
 #include <sstream>
@@ -188,21 +188,20 @@ void addVolumeEnergies(const LTS::Layer& layer,
   const auto allCount = partCount * simulationsPerPart;
   const auto energyCount = EnergyCountSingle * allCount;
 
-  std::vector<double> energyValuesData(energyCount);
-  std::vector<double> localGravitationalPotentialEnergyData(allCount);
-  auto* energyValues = energyValuesData.data();
-  auto* localGravitationalPotentialEnergy = localGravitationalPotentialEnergyData.data();
+  numerical::ThreadSums energySums(energyCount);
+  numerical::ThreadSums gravitationalPotentialEnergySums(allCount);
 
 #if !NVHPC_AVOID_OMP
 #pragma omp parallel for schedule(static)                                                          \
-    reduction(+ : localGravitationalPotentialEnergy[ : allCount], energyValues[ : energyCount])    \
-    shared(elements, vertices)
+    shared(elements, vertices, energySums, gravitationalPotentialEnergySums)
 #endif
   for (std::size_t cell = 0; cell < layer.size(); ++cell) {
     if (secondaryInformation[cell].duplicate > 0) {
       // skip duplicate cells
       continue;
     }
+    auto& energyValues = energySums.own();
+    auto& localGravitationalPotentialEnergy = gravitationalPotentialEnergySums.own();
     const auto elementId = secondaryInformation[cell].meshId;
     const double volume = MeshTools::volume(elements[elementId], vertices);
 
@@ -414,12 +413,13 @@ void addVolumeEnergies(const LTS::Layer& layer,
     for (std::size_t sim = 0; sim < simulationCount; ++sim) {
       const auto local = part * simulationsPerPart + sim;
       for (std::size_t i = 0; i < EnergyComputeT::EnergyCount; ++i) {
-        energies.energy(nameOf(EnergyComputeT::Energies[i].name), sim) +=
-            energyValues[local * EnergyComputeT::EnergyCount + i];
+        energies.add(nameOf(EnergyComputeT::Energies[i].name),
+                     sim,
+                     energySums.total(local * EnergyComputeT::EnergyCount + i));
       }
 
-      energies.energy(nameOf(GravitationalPotentialEnergy), sim) +=
-          localGravitationalPotentialEnergy[local];
+      energies.add(
+          nameOf(GravitationalPotentialEnergy), sim, gravitationalPotentialEnergySums.total(local));
     }
   }
 }
@@ -504,13 +504,14 @@ void EnergyOutput::processSyncPoint(double time) {
   seissolInstance_.engine().dofSync().syncDofs(time);
 
   computeEnergies();
-  reduceEnergies();
+  energiesStorage_.sumOverRanks();
   for (auto* contribution : contributions_) {
     contribution->energiesSummed(energiesStorage_, time);
   }
   if (isTerminalOutputEnabled_) {
     printEnergies();
   }
+  checkEnergies(time);
   // a feature may stop the run, e.g. once its faults are at rest (each decides on all ranks)
   bool stop = false;
   for (auto* contribution : contributions_) {
@@ -593,14 +594,8 @@ void EnergyOutput::computeEnergies() {
   }
 }
 
-void EnergyOutput::reduceEnergies() {
-  Mpi::mpi.allreduceContainer(energiesStorage_.values(), MPI_SUM);
-}
-
 void EnergyOutput::printEnergies() {
   const auto outputPrecision = terminalPrecision_;
-
-  std::vector<std::pair<std::size_t, std::string>> infnan;
 
   const auto shouldPrint = [](double thresholdValue) { return std::abs(thresholdValue) > 1.e-20; };
   for (size_t sim = 0; sim < simulationCount_; sim++) {
@@ -678,16 +673,22 @@ void EnergyOutput::printEnergies() {
           EnergyPrinting{.prefix = fusedPrefix, .precision = outputPrecision},
           volume);
     }
+  }
+}
 
+void EnergyOutput::checkEnergies(double time) const {
+  std::vector<std::pair<std::size_t, std::string>> infnan;
+  for (std::size_t sim = 0; sim < simulationCount_; ++sim) {
     for (const auto& descriptor : energiesStorage_.descriptors()) {
       if (!std::isfinite(energiesStorage_.energy(descriptor.name, sim))) {
         infnan.emplace_back(sim, std::string(descriptor.name));
       }
     }
   }
-
   if (!infnan.empty()) {
-    logError() << "Detected Inf/NaN in energies. Aborting. Inf/NaN values:" << infnan;
+    Mpi::mpi.leaveErrorToFirstRank();
+    logError() << "Detected Inf/NaN in energies at time" << time
+               << "s. Aborting. Inf/NaN values:" << infnan;
   }
 }
 

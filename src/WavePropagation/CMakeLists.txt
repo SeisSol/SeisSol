@@ -14,6 +14,7 @@ add_library(seissol-wavepropagation OBJECT
     Output/IntegrationStage.cpp
     Output/Receiver.cpp
     Output/ReceiverWriter.cpp
+    Output/StateCheck.cpp
     Output/SurfaceStorage.cpp
     Physics/Common.cpp
     Physics/anisotropic/Datastructures.cpp

@@ -79,6 +79,7 @@ We gratefully acknowledge the funding of the German Research Foundation (as part
   :caption: Setting Up Simulations
 
   configuration
+  command-line
   parameter-file
   initial-condition
   boundary-conditions

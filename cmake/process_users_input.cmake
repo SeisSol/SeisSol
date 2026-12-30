@@ -188,6 +188,8 @@ option(PROXY_PYBINDING "Enable pybind11 for proxy (everything will be compiled w
 
 option(BUILD_DOCS "Build the SeisSol Documentation" OFF)
 
+option(BUILD_MAN "Build the man pages of SeisSol" OFF)
+
 option(BUILD_DOXYGEN "Build the SeisSol Doxygen docs" OFF)
 
 set(LOG_LEVEL_MASTER "info" CACHE STRING "Log level for the code")

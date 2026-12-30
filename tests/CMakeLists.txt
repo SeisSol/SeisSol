@@ -244,6 +244,7 @@ seissol_add_mpi_test_module(core-mpi 4
     Core/Geometry/TestGeometryMPI.cpp
     Core/IO/TestIOMPI.cpp
     Core/Monitoring/TestMonitoringMPI.cpp
+    Core/Numerical/TestNumericalMPI.cpp
     Core/Parallel/TestParallelMPI.cpp
     Core/TimeStepping/TestTimeSteppingMPI.cpp
     WavePropagation/Setup/TestSetupMPI.cpp

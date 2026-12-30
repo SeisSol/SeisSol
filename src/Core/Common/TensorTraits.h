@@ -8,6 +8,8 @@
 #ifndef SEISSOL_SRC_CORE_COMMON_TENSORTRAITS_H_
 #define SEISSOL_SRC_CORE_COMMON_TENSORTRAITS_H_
 
+#include "Alignment.h"
+
 #include <cstddef>
 #include <utility>
 #include <yateto.h>
@@ -71,6 +73,15 @@ constexpr auto familySize(std::size_t alignedReals = 1) -> std::size_t {
   } else {
     return static_cast<std::size_t>(0);
   }
+}
+
+/// What an array starts on that the data of a cell keeps for the `size` reals of a tensor, or of a
+/// family: the generated kernels take one that is a whole number of vectors to start aligned (those
+/// for an NVIDIA GPU copy it in blocks of 16 bytes). Without the tensor, the array only holds the
+/// place of one (zeroGuard()), and no gap is left in front of it.
+template <typename RealT>
+constexpr auto operandAlignment(std::size_t size) -> std::size_t {
+  return size > 0 ? Alignment : alignof(RealT);
 }
 
 } // namespace seissol::kernels

@@ -21,7 +21,8 @@ namespace seissol::kernels::solver::linearck {
 /// mechanisms, how its memory variables act on its quantities, and how they relax.
 template <typename Cfg>
 struct LinearLocalData {
-  Real<Cfg> sourceMatrix[zeroGuard(kernels::size<tensor::ET<Cfg>>())]{};
+  alignas(kernels::operandAlignment<Real<Cfg>>(kernels::size<tensor::ET<Cfg>>()))
+      Real<Cfg> sourceMatrix[zeroGuard(kernels::size<tensor::ET<Cfg>>())]{};
 
   // the source term of the medium, if it has one
   [[nodiscard]] const auto& at(OperandOf<Cfg, tensor::ET> /*operand*/) const {

@@ -23,7 +23,8 @@ namespace seissol::kernels::solver::stp {
 /// systems in time (`Zinv`, one per quantity).
 template <typename Cfg>
 struct STPLocalData {
-  Real<Cfg> sourceMatrix[zeroGuard(kernels::size<tensor::ET<Cfg>>())]{};
+  alignas(kernels::operandAlignment<Real<Cfg>>(kernels::size<tensor::ET<Cfg>>()))
+      Real<Cfg> sourceMatrix[zeroGuard(kernels::size<tensor::ET<Cfg>>())]{};
 
   /// One entry per stiff source row, in the order the material declares them.
   // named like the tensor of the generated kernels that it feeds
@@ -31,8 +32,10 @@ struct STPLocalData {
   Real<Cfg> G[zeroGuard(model::MaterialOf<Cfg>::StiffSourceRows.size())]{};
 
   // named like the tensor it holds
-  // NOLINTNEXTLINE(readability-identifier-naming)
-  Real<Cfg> Zinv[zeroGuard(kernels::familySize<tensor::Zinv<Cfg>>())]{};
+  // NOLINTBEGIN(readability-identifier-naming)
+  alignas(kernels::operandAlignment<Real<Cfg>>(kernels::familySize<tensor::Zinv<Cfg>>()))
+      Real<Cfg> Zinv[zeroGuard(kernels::familySize<tensor::Zinv<Cfg>>())]{};
+  // NOLINTEND(readability-identifier-naming)
 
   /// The time step that `Zinv` holds for, that of the time cluster of the cell; for any other, the
   /// predictor computes the inverses anew. In double, as the two get compared closely.

@@ -307,10 +307,9 @@ void ReceiverClusterImpl<Cfg>::sampleReceiver(std::size_t cell,
           for (const auto quantity : quantities_) {
             const auto value = seissol::multisim::multisimWrap<Cfg>(qAtPoint, fused, quantity);
             if (!std::isfinite(value)) {
-              logError() << "Detected Inf/NaN in receiver output at" << receiver.position[0] << ","
-                         << receiver.position[1] << "," << receiver.position[2] << " in simulation"
-                         << sim << "."
-                         << "Aborting.";
+              logError() << "Detected Inf/NaN in receiver output at time" << receiverTime << "s at"
+                         << receiver.position[0] << "," << receiver.position[1] << ","
+                         << receiver.position[2] << "in simulation" << sim << ". Aborting.";
             }
             *target++ = value;
           }

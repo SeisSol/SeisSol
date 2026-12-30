@@ -23,6 +23,7 @@
 # import sys
 # sys.path.insert(0, os.path.abspath('.'))
 
+from docutils import nodes
 
 # -- Project information -----------------------------------------------------
 
@@ -150,7 +151,41 @@ latex_documents = [
 
 # One entry per manual page. List of tuples
 # (source start file, name, description, authors, manual section).
-man_pages = [(master_doc, "seissol", "SeisSol Documentation", [author], 1)]
+man_pages = [
+    ("command-line", "seissol", "earthquake dynamics and seismic waves", [author], 1),
+    ("miniapp", "proxyseissol", "performance of the kernels of SeisSol", [author], 1),
+    ("parameter-file", "seissol-parameters", "parameters of SeisSol", [author], 5),
+    (
+        "environment-variables",
+        "seissol-environment",
+        "environment variables of SeisSol",
+        [author],
+        7,
+    ),
+]
+
+# as man looks for them: man1/seissol.1
+man_make_section_directory = True
+
+
+def name_man_pages(app, doctree, _):
+    """In a man page, names the man pages that it refers to, and leaves the text of the other
+    references, which lead to pages of the manual that are none."""
+    if app.builder.name != "man":
+        return
+    names = {page: f"{name}({section})" for page, name, _, _, section in man_pages}
+    labels = app.env.domaindata["std"]["labels"].values()
+    pages = {f"#{target}": page for page, target, _ in labels}
+    for reference in list(doctree.findall(nodes.reference)):
+        if reference.get("internal"):
+            name = names.get(pages.get(reference.get("refuri")))
+            reference.replace_self(
+                nodes.strong("", name) if name else reference.children
+            )
+
+
+def setup(app):
+    app.connect("doctree-resolved", name_man_pages)
 
 
 # -- Options for Texinfo output ----------------------------------------------
