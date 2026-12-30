@@ -15,6 +15,7 @@
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Quantities.h"
+#include "WavePropagation/Physics/Relaxation.h"
 #include "WavePropagation/Physics/elastic/Datastructures.h"
 #include "WavePropagation/Physics/viscoelastic/Attenuation.h"
 #include "WavePropagation/WavePropagationParameters.h"
@@ -24,6 +25,8 @@
 #include <cmath>
 #include <cstddef>
 #include <functional>
+#include <limits>
+#include <numbers>
 #include <string>
 #include <unordered_map>
 #include <utils/logger.h>
@@ -103,10 +106,18 @@ struct ViscoElasticMaterial : public ElasticMaterial {
    * theta[2] = -2.0 * mu * Y_mu
    **/
   double theta[zeroGuard(Mechanisms)][3]{};
-  double qp{};
-  double qs{};
+  /// The quality factors of the P and the S waves up to the transition frequency `qTransition`
+  /// (Hz), and the powers of the frequency that they grow with from there on (see QualityFactor).
+  /// Without them, e.g. for a material file of an elastic solid, the waves lose nothing.
+  double qp{std::numeric_limits<double>::infinity()};
+  double qs{std::numeric_limits<double>::infinity()};
+  double qpExponent{0};
+  double qsExponent{0};
+  double qTransition{1};
 
   static const std::unordered_map<std::string, double ViscoElasticMaterial::*> ParameterMap;
+  /// The parameters that a material file may leave out, at their defaults then.
+  static const std::unordered_map<std::string, double ViscoElasticMaterial::*> OptionalParameterMap;
 
   ViscoElasticMaterial() = default;
   /// The values are rho, mu and lambda and, for each mechanism, omega and the three entries of
@@ -131,26 +142,26 @@ struct ViscoElasticMaterial : public ElasticMaterial {
 
   /// The material of a cell from the samples of its material at the quadrature points of the
   /// cell: `sample(i)` at the point i, of the weight `weights[i]` (on the reference tetrahedron,
-  /// whose volume is 1/6). The elastic material averaged as an
-  /// elastic one, with the mean quality factors.
+  /// whose volume is 1/6). The elastic material averaged as an elastic one, with the means of the
+  /// quality factors, their exponents and transition frequencies.
   static ViscoElasticMaterial
       averaged(const std::vector<double>& weights,
                const std::function<const ViscoElasticMaterial&(std::size_t)>& sample) {
-    double qpMean = 0.0;
-    double qsMean = 0.0;
-    for (std::size_t point = 0; point < weights.size(); ++point) {
-      const double weight = 6.0 * weights[point];
-      const auto& material = sample(point);
-      qpMean += material.qp * weight;
-      qsMean += material.qs * weight;
-    }
-
     const auto base = ElasticMaterial::averaged(
         weights, [&sample](std::size_t point) -> const ElasticMaterial& { return sample(point); });
 
     auto result = ViscoElasticMaterial(base);
-    result.qp = qpMean;
-    result.qs = qsMean;
+    for (const auto member : {&ViscoElasticMaterial::qp,
+                              &ViscoElasticMaterial::qs,
+                              &ViscoElasticMaterial::qpExponent,
+                              &ViscoElasticMaterial::qsExponent,
+                              &ViscoElasticMaterial::qTransition}) {
+      double mean = 0.0;
+      for (std::size_t point = 0; point < weights.size(); ++point) {
+        mean += sample(point).*member * (6.0 * weights[point]);
+      }
+      result.*member = mean;
+    }
     return result;
   }
 
@@ -196,19 +207,20 @@ struct ViscoElasticMaterial : public ElasticMaterial {
 
   /**
    * Whether the fitted mechanisms form a physically admissible generalized
-   * Maxwell body: every branch stiffness positive definite, and the relaxed
+   * Maxwell body: no branch stiffness with a negative eigenvalue, and the relaxed
    * moduli still positive.
    *
-   * alpha/beta in fitAttenuation come out of a least-squares solve and are not
-   * sign-constrained, so a poor Q/frequency-band combination can produce a fit
-   * that reproduces the target Q but is thermodynamically inconsistent. The
-   * energy output would then report a negative viscous dissipation.
+   * The fits of the P and the S waves have no negative coefficients, but they
+   * know nothing of each other: the compression, which takes what the P waves
+   * lose beyond their shear, can gain energy. Such a fit reproduces the target Q
+   * but is thermodynamically inconsistent, and the energy output would report a
+   * negative viscous dissipation.
    */
   [[nodiscard]] bool attenuationWellPosed() const {
     // a fluid has no shear modulus, and hence none that relaxes
     const bool solid = mu != 0.0;
     for (std::size_t mech = 0; mech < Mechanisms; ++mech) {
-      if ((solid && getDeltaMu(mech) <= 0) || getDeltaBulk(mech) <= 0 || omega[mech] <= 0) {
+      if ((solid && getDeltaMu(mech) < 0) || getDeltaBulk(mech) < 0 || omega[mech] <= 0) {
         return false;
       }
       // theta[0] must be the sum of the other two; a violation means theta was
@@ -221,17 +233,45 @@ struct ViscoElasticMaterial : public ElasticMaterial {
     return (!solid || getMuRelaxed() > 0) && getBulkRelaxed() > 0;
   }
 
+  [[nodiscard]] physics::QualityFactor qualityFactorP() const {
+    return {.quality = qp, .exponent = qpExponent, .transition = qTransition};
+  }
+  [[nodiscard]] physics::QualityFactor qualityFactorS() const {
+    return {.quality = qs, .exponent = qsExponent, .transition = qTransition};
+  }
+
+  /// The P waves and, in a solid, the S waves, once the attenuation has been fitted.
+  [[nodiscard]] std::vector<physics::AttenuatedWaves> attenuatedWaves() const {
+    std::vector<physics::AttenuatedWaves> waves{{.relaxation = {}, .target = qualityFactorP()}};
+    if (mu != 0.0) {
+      waves.push_back({.relaxation = {}, .target = qualityFactorS()});
+    }
+    for (std::size_t mech = 0; mech < Mechanisms; ++mech) {
+      const std::array<double, 2> coefficients{-theta[mech][0] / (lambda + 2 * mu),
+                                               getDeltaMu(mech) / mu};
+      for (std::size_t kind = 0; kind < waves.size(); ++kind) {
+        waves[kind].relaxation.frequencies.push_back(omega[mech]);
+        waves[kind].relaxation.coefficients.push_back(coefficients[kind]);
+      }
+    }
+    return waves;
+  }
+
   /// The quality factor of the P waves for which a compression loses nothing: a P wave loses
   /// (lambda + 2 mu) / Qp, of which the shear in it takes 4/3 mu / Qs. From there on, the
   /// compression would gain energy. (for the moduli at the central frequency, i.e. before the fit)
-  [[nodiscard]] double losslessCompressionQp() const {
-    return mu == 0.0 ? std::numeric_limits<double>::infinity() : 0.75 * (lambda + 2 * mu) / mu * qs;
+  [[nodiscard]] double losslessCompressionQp() const { return losslessCompressionQp(qs); }
+  /// The same, at a frequency for which the S waves have the quality factor `qualityS`.
+  [[nodiscard]] double losslessCompressionQp(double qualityS) const {
+    return mu == 0.0 ? std::numeric_limits<double>::infinity()
+                     : 0.75 * (lambda + 2 * mu) / mu * qualityS;
   }
 
   [[nodiscard]] MaterialType getMaterialType() const override { return Type; }
 
   void initialize(const initializer::parameters::WavePropagationParameters& parameters) override {
-    [[maybe_unused]] const double qpLimit = losslessCompressionQp();
+    // the largest Qp / Qs with which a compression loses energy
+    [[maybe_unused]] const double losslessRatio = losslessCompressionQp(1.0);
     physics::fitAttenuation<Mechanisms>(*this, parameters.freqCentral, parameters.freqRatio);
 
     if constexpr (Mechanisms > 0) {
@@ -244,12 +284,24 @@ struct ViscoElasticMaterial : public ElasticMaterial {
                        << "reproduce the target Q, but it is thermodynamically inconsistent:"
                        << "the reported viscous dissipation can become negative. Further"
                        << "occurrences are not reported.";
-          if (qp > 0.9 * qpLimit) {
-            logWarning() << "Here, Qp =" << qp << "is too large for Qs =" << qs
-                         << "since a compression gains energy from Qp = 3/4 (vp/vs)^2 Qs ="
-                         << qpLimit << "on. Stay some percent below that.";
+          // where in the band Qp is the largest compared to Qs
+          const auto ratioAt = [&](double omega) {
+            return qualityFactorP().at(omega) / qualityFactorS().at(omega);
+          };
+          const auto ends = physics::FrequencyBand{.central = parameters.freqCentral,
+                                                   .ratio = parameters.freqRatio}
+                                .frequencies(2);
+          const double omega = ratioAt(ends[1]) > ratioAt(ends[0]) ? ends[1] : ends[0];
+          if (ratioAt(omega) > 0.9 * losslessRatio) {
+            const double qsThere = qualityFactorS().at(omega);
+            logWarning() << "Here, Qp =" << qualityFactorP().at(omega)
+                         << "is too large for Qs =" << qsThere << "at"
+                         << omega / (2 * std::numbers::pi)
+                         << "Hz, since a compression gains energy from Qp = 3/4 (vp/vs)^2 Qs ="
+                         << losslessRatio * qsThere << "on. Stay some percent below that.";
           } else {
-            logWarning() << "Consider a different central frequency or frequency ratio.";
+            logWarning() << "Consider a different central frequency or frequency ratio, or smaller"
+                         << "exponents of the quality factors if there are any.";
           }
         }
       }
@@ -264,6 +316,13 @@ inline const std::unordered_map<std::string, double ViscoElasticMaterial<N>::*>
                                           {"mu", &ViscoElasticMaterial<N>::mu},
                                           {"Qp", &ViscoElasticMaterial<N>::qp},
                                           {"Qs", &ViscoElasticMaterial<N>::qs}};
+
+template <std::size_t N>
+inline const std::unordered_map<std::string, double ViscoElasticMaterial<N>::*>
+    ViscoElasticMaterial<N>::OptionalParameterMap{
+        {"Qp_exponent", &ViscoElasticMaterial<N>::qpExponent},
+        {"Qs_exponent", &ViscoElasticMaterial<N>::qsExponent},
+        {"Q_transition_frequency", &ViscoElasticMaterial<N>::qTransition}};
 
 template <std::size_t Mechanisms>
 struct MaterialTypeSelector<MaterialType::Viscoelastic, Mechanisms> {

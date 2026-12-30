@@ -85,6 +85,11 @@ class MaterialParameterDB {
 template <class T>
 std::vector<std::string> missingMaterialParameters(const std::set<std::string>& supplied);
 
+/// The parameters that a model which supplies @p supplied has of those that a model for materials
+/// of the type @p T may leave out, in the order of their names.
+template <class T>
+std::vector<std::string> suppliedOptionalParameters(const std::set<std::string>& supplied);
+
 } // namespace seissol::initializer
 
 #endif // SEISSOL_SRC_WAVEPROPAGATION_SETUP_MATERIALPARAMETERDB_H_

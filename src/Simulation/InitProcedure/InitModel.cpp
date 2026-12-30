@@ -13,6 +13,7 @@
 #include "Core/Common/ConfigValue.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Instrumentation.h"
+#include "Core/Data/DataReader.h"
 #include "Core/Data/SimulationFiles.h"
 #include "Core/Geometry/CellToVertexArray.h"
 #include "Core/Geometry/QueryGenerator.h"
@@ -33,10 +34,12 @@
 #include "Simulation/Parameters/ModelParameters.h"
 #include "Simulation/Parameters/SeisSolParameters.h"
 #include "Simulation/SeisSol.h"
+#include "WavePropagation/Output/AttenuationReport.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/Energy.h" // IWYU pragma: keep
 #include "WavePropagation/Physics/EnergyBase.h"
+#include "WavePropagation/Physics/Relaxation.h"
 #include "WavePropagation/Setup/BoundaryMappings.h"
 #include "WavePropagation/Setup/DirichletCondition.h"
 #include "WavePropagation/Setup/Engine.h"
@@ -78,7 +81,16 @@ std::vector<T> queryDB(const std::shared_ptr<seissol::initializer::QueryGenerato
   std::vector<T> vectorDB;
   seissol::initializer::MaterialParameterDB<T> parameterDB;
   parameterDB.setMaterialVector(&vectorDB);
-  parameterDB.evaluate(*seissol::data::buildReader(fileName, {"x", "y", "z"}, easi), *queryGen);
+  const auto model = seissol::data::buildReader(fileName, {"x", "y", "z"}, easi);
+  std::string optional;
+  for (const auto& name : seissol::initializer::suppliedOptionalParameters<T>(
+           seissol::data::suppliedParameters(*model))) {
+    optional += (optional.empty() ? "" : ", ") + name;
+  }
+  if (!optional.empty()) {
+    logInfo() << "The material has optional parameters:" << optional.c_str();
+  }
+  parameterDB.evaluate(*model, *queryGen);
   return vectorDB;
 }
 
@@ -131,6 +143,16 @@ void initializeCellMaterialOfConfig(
     for (size_t i = 0; i < materials.size(); ++i) {
       materials[i].initialize(seissolParams.wavePropagation);
     }
+  }
+  if constexpr (MaterialT::Mechanisms > 0) {
+    const physics::FrequencyBand band{.central = seissolParams.wavePropagation.freqCentral,
+                                      .ratio = seissolParams.wavePropagation.freqRatio};
+    physics::reportAttenuation(seissolParams.runConfigs.configs().size() == 1
+                                   ? std::string()
+                                   : configName(configValue(configIdOf<Cfg>())),
+                               MaterialT::Mechanisms,
+                               band,
+                               physics::attenuationDeviation(materialsDB, band));
   }
 
   logDebug() << "Setting cell materials in the storage (for interior and copy layers).";

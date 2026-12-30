@@ -122,6 +122,20 @@ when using an (isotropic) elastic, anisotropic (elastic), viscoelastic, and visc
      - |checkmark|
      -
      - P-wave and S-wave quality factors.
+   * - Qp_exponent, Qs_exponent
+     -
+     -
+     -
+     -
+     -
+     - Optional for V: the powers of the frequency that the quality factors grow with, see :ref:`attenuation-power-law`.
+   * - Q_transition_frequency
+     - Hz
+     -
+     -
+     -
+     -
+     - Optional for V: the frequency from which on they grow.
    * - bulkFriction
      -
      -

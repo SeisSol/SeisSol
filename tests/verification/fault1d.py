@@ -71,7 +71,8 @@ are meant to check:
   Green's function of the diffusion across a Gaussian shear zone, rather than a
   sum over wave numbers;
 * the mechanisms of an anelastic medium are those of docs/attenuation.rst,
-  fitted to the quality factors as Emmerich and Korn (1987) fit them;
+  fitted to the quality factors as Emmerich and Korn (1987) fit them, but by
+  the relative errors;
 * a porous medium follows the equations of Biot as de la Puente et al. (2008)
   pose them;
 * the plasticity is the viscoplastic relaxation of Drucker-Prager of Wollherr
@@ -225,8 +226,11 @@ def medium_of(maps, group, attenuation=None):
     """The medium of a group: rho, and either mu and lambda or the 21 c_ij of an
     anisotropic medium. In a build with anelastic mechanisms, `attenuation`
     gives FreqCentral, FreqRatio and the number of mechanisms, and the quality
-    factors Qp and Qs make the medium anelastic; the porosity and the rest of
-    the parameters of SeisSol's porous medium make it porous."""
+    factors Qp and Qs make the medium anelastic, growing with the powers
+    Qp_exponent and Qs_exponent of the frequency from Q_transition_frequency on
+    where the material has these; without quality factors, it is elastic there
+    as well. The porosity and the rest of the parameters of SeisSol's porous
+    medium make it porous."""
     values = dict(maps.get(None, {}))
     values.update(maps.get(group, {}))
     try:
@@ -249,8 +253,17 @@ def medium_of(maps, group, attenuation=None):
                     stiffness[i, j] = stiffness[j, i] = values[f"c{i + 1}{j + 1}"]
             return Medium(values["rho"], stiffness)
         anelasticity = None
-        if attenuation is not None:
-            anelasticity = Anelasticity(values["Qp"], values["Qs"], *attenuation)
+        if attenuation is not None and ("Qp" in values or "Qs" in values):
+            transition = values.get("Q_transition_frequency", 1.0)
+            anelasticity = Anelasticity(
+                quality_factor(
+                    values["Qp"], values.get("Qp_exponent", 0.0), transition
+                ),
+                quality_factor(
+                    values["Qs"], values.get("Qs_exponent", 0.0), transition
+                ),
+                *attenuation,
+            )
         return Medium.isotropic(
             values["rho"], values["mu"], values["lambda"], anelasticity
         )
@@ -284,9 +297,23 @@ def yieldless(medium, maps, group, relaxation):
 # --------------------------------------------------------------------------
 
 
+def quality_factor(quality, exponent=0.0, transition=1.0):
+    """The quality factor as a function of the angular frequency: `quality` up to
+    the frequency `transition` (Hz), growing as its power `exponent` from there
+    on."""
+
+    def at(omega):
+        above = np.maximum(np.asarray(omega) / (2.0 * math.pi * transition), 1.0)
+        return quality * above**exponent
+
+    return at
+
+
 class Anelasticity:
     """The mechanisms of an anelastic medium, as SeisSol sets them up
-    (docs/attenuation.rst).
+    (docs/attenuation.rst), for the quality factors `q_p` and `q_s` of the P and
+    the S waves: numbers, or functions of the angular frequency (see
+    quality_factor).
 
     The medium is a generalized Maxwell body whose L relaxation frequencies
     omega_l lie logarithmically equispaced from 2 pi FreqCentral /
@@ -295,14 +322,15 @@ class Anelasticity:
 
         M(s) = M_U psi(s),    psi(s) = 1 - sum_l Y_l omega_l / (s + omega_l),
 
-    for the Laplace variable s. The anelastic coefficients Y_l fit a constant
-    quality factor Q as Emmerich and Korn (1987) fit it: in the least-squares
-    sense at the 2 L - 1 frequencies omega_k equispaced as the relaxation
-    frequencies are, which are every other of them,
+    for the Laplace variable s. The anelastic coefficients Y_l fit the quality
+    factor Q(omega) as Emmerich and Korn (1987) fit it, at the 2 L - 1
+    frequencies omega_k equispaced as the relaxation frequencies are, which are
+    every other of them,
 
-        1 / Q = sum_l Y_l (omega_l omega_k + omega_l^2 / Q) / (omega_l^2 + omega_k^2),
+        1 / Q_k = sum_l Y_l (omega_l omega_k + omega_l^2 / Q_k) / (omega_l^2 + omega_k^2),
 
-    those of the P wave to Q_p, those of the S wave to Q_s. The moduli the
+    with Q_k = Q(omega_k), and with the least squares of the errors relative to
+    1 / Q_k; those of the P wave to Q_p, those of the S wave to Q_s. The moduli the
     medium states are those of the central frequency omega_0, at which the
     waves run at the speeds they give: the phase velocity
     1 / Re sqrt(rho / M(i omega_0)) is sqrt(M / rho) for the unrelaxed modulus
@@ -323,12 +351,14 @@ class Anelasticity:
             fitted = np.array([omega_0])
         self.frequencies = fitted[::2]
 
-        def coefficients(q):
-            q = float(q)
+        def coefficients(quality):
+            quality = quality(fitted) if callable(quality) else float(quality)
+            quality = np.broadcast_to(quality, (count,))[:, np.newaxis]
+            # each equation times its Q_k, which makes its error a relative one
             system = (
-                np.outer(fitted, self.frequencies) + self.frequencies**2 / q
+                quality * np.outer(fitted, self.frequencies) + self.frequencies**2
             ) / np.add.outer(fitted**2, self.frequencies**2)
-            return np.linalg.lstsq(system, np.full(count, 1.0 / q), rcond=None)[0]
+            return np.linalg.lstsq(system, np.ones(count), rcond=None)[0]
 
         def unrelaxed(values):
             psi = 1.0 - complex(

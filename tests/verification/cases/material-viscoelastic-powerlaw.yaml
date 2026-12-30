@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The solid of material-viscoelastic.yaml, whose quality factors grow with powers
+# of the frequency from a transition frequency on, which lies within the band of
+# the build (see SEISSOL_ANELASTIC_CENTRAL and SEISSOL_ANELASTIC_RATIO). Both
+# groups have powers and a transition of their own.
+!Any
+components:
+  - !GroupFilter
+    groups: 1
+    components: !ConstantMap
+      map:
+        rho:    2700.0
+        mu:     3.24e10
+        lambda: 3.24e10
+        Qp:     40.0
+        Qs:     20.0
+        Qp_exponent: 0.4
+        Qs_exponent: 0.6
+        Q_transition_frequency: 50.0
+  - !GroupFilter
+    groups: 2
+    components: !ConstantMap
+      map:
+        rho:    2700.0
+        mu:     1.62e10
+        lambda: 1.62e10
+        Qp:     30.0
+        Qs:     15.0
+        Qp_exponent: 0.2
+        Qs_exponent: 0.3
+        Q_transition_frequency: 20.0

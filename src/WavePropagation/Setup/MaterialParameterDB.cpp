@@ -58,11 +58,17 @@ bool canEvaluateFor(const std::set<std::string>& parameters) {
 template <typename MaterialT, typename SurrogateMaterialT>
 bool canEvaluateBySurrogate(const std::set<std::string>& parameters) {
   if constexpr (std::is_constructible_v<MaterialT, SurrogateMaterialT>) {
+    const auto isOfMaterialOnly = [&](const auto& parameter) {
+      return parameters.contains(parameter.first) &&
+             !SurrogateMaterialT::ParameterMap.contains(parameter.first);
+    };
+    if constexpr (requires { MaterialT::OptionalParameterMap; }) {
+      if (std::ranges::any_of(MaterialT::OptionalParameterMap, isOfMaterialOnly)) {
+        return false;
+      }
+    }
     return canEvaluateFor<SurrogateMaterialT>(parameters) &&
-           std::ranges::none_of(MaterialT::ParameterMap, [&](const auto& parameter) {
-             return parameters.contains(parameter.first) &&
-                    !SurrogateMaterialT::ParameterMap.contains(parameter.first);
-           });
+           std::ranges::none_of(MaterialT::ParameterMap, isOfMaterialOnly);
   } else {
     return false;
   }
@@ -186,6 +192,20 @@ std::vector<std::string> missingMaterialParameters(const std::set<std::string>& 
 }
 
 template <class T>
+std::vector<std::string> suppliedOptionalParameters(const std::set<std::string>& supplied) {
+  std::vector<std::string> names;
+  if constexpr (requires { T::OptionalParameterMap; }) {
+    for (const auto& [name, pointer] : T::OptionalParameterMap) {
+      if (supplied.contains(name)) {
+        names.push_back(name);
+      }
+    }
+  }
+  std::ranges::sort(names);
+  return names;
+}
+
+template <class T>
 void MaterialParameterDB<T>::evaluate(data::DataReader& model, const QueryGenerator& queryGen) {
   const auto supplied = data::suppliedParameters(model);
 
@@ -293,6 +313,8 @@ std::shared_ptr<QueryGenerator> getBestQueryGenerator(bool useCellHomogenizedMat
       bool, const CellToVertexArray&, std::size_t);                                                \
   template class MaterialParameterDB<seissol::model::MaterialOf<Cfg>>;                             \
   template std::vector<std::string> missingMaterialParameters<seissol::model::MaterialOf<Cfg>>(    \
+      const std::set<std::string>&);                                                               \
+  template std::vector<std::string> suppliedOptionalParameters<seissol::model::MaterialOf<Cfg>>(   \
       const std::set<std::string>&);
 // NOLINTEND(bugprone-macro-parentheses)
 SEISSOL_FOR_EACH_MATERIAL(SEISSOL_MATERIAL_INSTANTIATE)

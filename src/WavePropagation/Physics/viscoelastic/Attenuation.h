@@ -8,6 +8,8 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_VISCOELASTIC_ATTENUATION_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_VISCOELASTIC_ATTENUATION_H_
 
+#include "WavePropagation/Physics/Relaxation.h"
+
 #include <cstddef>
 
 namespace seissol::model {
@@ -17,15 +19,14 @@ struct ViscoElasticMaterial;
 
 namespace seissol::physics {
 
-/// The fit of the attenuation for a material with `mechanisms` relaxation mechanisms, at least one:
-/// takes the quality factors, writes the relaxation frequencies `omega` and the entries `theta` of
-/// the source matrix, and replaces the moduli by the unrelaxed ones. In a source file, as the
-/// decompositions of Eigen take long to compile.
+/// The fit of the attenuation in the band `band` for a material with `mechanisms` relaxation
+/// mechanisms, at least one: takes the quality factors of the P and the S waves, writes the
+/// relaxation frequencies `omega` and the entries `theta` of the source matrix, and replaces the
+/// moduli by the unrelaxed ones.
 void fitAttenuation(std::size_t mechanisms,
-                    double qp,
-                    double qs,
-                    double freqCentral,
-                    double freqRatio,
+                    const QualityFactor& qp,
+                    const QualityFactor& qs,
+                    const FrequencyBand& band,
                     double& lambda,
                     double& mu,
                     double* omega,
@@ -36,8 +37,14 @@ void fitAttenuation(seissol::model::ViscoElasticMaterial<Mechanisms>& vm,
                     double freqCentral,
                     double freqRatio) {
   if constexpr (Mechanisms > 0) {
-    fitAttenuation(
-        Mechanisms, vm.qp, vm.qs, freqCentral, freqRatio, vm.lambda, vm.mu, vm.omega, vm.theta);
+    fitAttenuation(Mechanisms,
+                   vm.qualityFactorP(),
+                   vm.qualityFactorS(),
+                   FrequencyBand{.central = freqCentral, .ratio = freqRatio},
+                   vm.lambda,
+                   vm.mu,
+                   vm.omega,
+                   vm.theta);
   }
 }
 

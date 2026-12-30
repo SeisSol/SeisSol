@@ -8,6 +8,8 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_VISCOACOUSTIC_ATTENUATION_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_VISCOACOUSTIC_ATTENUATION_H_
 
+#include "WavePropagation/Physics/Relaxation.h"
+
 #include <cstddef>
 
 namespace seissol::model {
@@ -17,14 +19,12 @@ struct ViscoAcousticMaterial;
 
 namespace seissol::physics {
 
-/// The fit of the attenuation for a material with `mechanisms` relaxation mechanisms, at least one:
-/// takes the quality factors, writes the relaxation frequencies `omega` and the entries `theta` of
-/// the source matrix, and replaces the moduli by the unrelaxed ones. In a source file, as the
-/// decompositions of Eigen take long to compile.
+/// The fit of the attenuation in the band `band` for a material with `mechanisms` relaxation
+/// mechanisms, at least one: takes the quality factor, writes the relaxation frequencies `omega`
+/// and the entries `theta` of the source matrix, and replaces the modulus by the unrelaxed one.
 void fitAttenuation(std::size_t mechanisms,
-                    double qp,
-                    double freqCentral,
-                    double freqRatio,
+                    const QualityFactor& qp,
+                    const FrequencyBand& band,
                     double& lambda,
                     double* omega,
                     double (*theta)[1]);
@@ -34,7 +34,12 @@ void fitAttenuation(seissol::model::ViscoAcousticMaterial<Mechanisms>& vm,
                     double freqCentral,
                     double freqRatio) {
   if constexpr (Mechanisms > 0) {
-    fitAttenuation(Mechanisms, vm.qp, freqCentral, freqRatio, vm.lambda, vm.omega, vm.theta);
+    fitAttenuation(Mechanisms,
+                   vm.qualityFactorP(),
+                   FrequencyBand{.central = freqCentral, .ratio = freqRatio},
+                   vm.lambda,
+                   vm.omega,
+                   vm.theta);
   }
 }
 

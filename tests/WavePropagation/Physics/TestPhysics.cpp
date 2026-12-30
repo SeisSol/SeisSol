@@ -17,4 +17,5 @@
 #include "MaterialInvariants.t.h"
 #include "PlaneWaveDispersion.t.h" // IWYU pragma: keep
 #include "Quantities.t.h"
+#include "Relaxation.t.h" // IWYU pragma: keep
 #include "ViscoAcousticMaterial.t.h"

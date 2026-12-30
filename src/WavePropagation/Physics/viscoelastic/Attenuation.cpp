@@ -7,102 +7,42 @@
 
 #include "Attenuation.h"
 
-#include <Eigen/Dense>
-#include <cmath>
+#include "WavePropagation/Physics/Relaxation.h"
+
+#include <algorithm>
 #include <cstddef>
-#include <cstdint>
-#include <math.h> // NOLINT(modernize-deprecated-headers)
+#include <numbers>
 
 namespace seissol::physics {
 
 void fitAttenuation(std::size_t mechanisms,
-                    double qp,
-                    double qs,
-                    double freqCentral,
-                    double freqRatio,
+                    const QualityFactor& qp,
+                    const QualityFactor& qs,
+                    const FrequencyBand& band,
                     double& lambda,
                     double& mu,
                     double* omega,
                     double (*theta)[3]) {
-  // (there is at least one mechanism)
-  const std::size_t kMax = 2 * mechanisms - 1;
+  const auto waveP = Relaxation::fit(mechanisms, qp, band);
+  const auto waveS = Relaxation::fit(mechanisms, qs, band);
+  std::ranges::copy(waveP.frequencies, omega);
 
-  const double w0 = 2 * M_PI * freqCentral;
-  const double wmin = w0 / std::sqrt(freqRatio);
+  // for anisotropy, use the following moduli here:
+  //    (c11+c22+c33) / 3 for lambda + 2 mu, and (c44+c55+c66) / 3 for mu
+  const double central = 2 * std::numbers::pi * band.central;
+  const double modulusP = waveP.unrelaxedModulus(lambda + 2 * mu, central);
+  const double modulusS = waveS.unrelaxedModulus(mu, central);
 
-  Eigen::VectorXd w(kMax);
-
-  if (mechanisms > 1) {
-    const double logwmin = std::log(wmin);
-    const double logfreqratio = std::log(freqRatio);
-    for (std::size_t i = 0; i < kMax; ++i) {
-      w(i) = std::exp(logwmin + (i / static_cast<double>(kMax - 1)) * logfreqratio);
-    }
-  } else {
-    w(0) = w0;
-  }
-
-  for (size_t i = 0; i < mechanisms; ++i) {
-    omega[i] = w(2 * i);
-  }
-
-  Eigen::MatrixXd matAP(kMax, mechanisms);
-  Eigen::MatrixXd matAS(kMax, mechanisms);
-
-  for (size_t i = 0; i < kMax; ++i) {
-    for (size_t j = 0; j < mechanisms; ++j) {
-      const double wjsq = w(2 * j) * w(2 * j);
-      const double wisq = w(i) * w(i);
-      const double norm = wjsq + wisq;
-      const double sc1 = w(2 * j) * w(i);
-      matAP(i, j) = (sc1 + wjsq / qp) / norm;
-      matAS(i, j) = (sc1 + wjsq / qs) / norm;
-    }
-  }
-
-  // conversions are to silence NVHPC
-  const Eigen::VectorXd qpinv = Eigen::VectorXd::Constant(static_cast<std::int64_t>(kMax), 1 / qp);
-  const Eigen::VectorXd qsinv = Eigen::VectorXd::Constant(static_cast<std::int64_t>(kMax), 1 / qs);
-
-  const auto matAPodc = matAP.completeOrthogonalDecomposition();
-  const auto matASodc = matAS.completeOrthogonalDecomposition();
-
-  Eigen::VectorXd alpha = matAPodc.solve(qpinv);
-  Eigen::VectorXd beta = matASodc.solve(qsinv);
-
-  // for anisotropy, use the following:
-  //    double var_p = (c11+c22+c33) / 3;
-  //    double var_mu = (c44+c55+c66) / 3;
-  // and replace it with
-  double psi1p = 1;
-  double psi2p = 0;
-  double psi1s = 1;
-  double psi2s = 0;
-  for (size_t i = 0; i < mechanisms; ++i) {
-    const double w0dw = w0 / w(2 * i);
-    const double w0dwsq1 = 1 + w0dw * w0dw;
-    psi1p = psi1p - alpha(i) / w0dwsq1;
-    psi2p = psi2p + alpha(i) * (w0dw / w0dwsq1);
-    psi1s = psi1s - beta(i) / w0dwsq1;
-    psi2s = psi2s + beta(i) * (w0dw / w0dwsq1);
-  }
-  const double rp = std::sqrt(psi1p * psi1p + psi2p * psi2p);
-  const double varP = (lambda + 2 * mu) * (rp + psi1p) / (2 * rp * rp);
-  const double rs = std::sqrt(psi1s * psi1s + psi2s * psi2s);
-  const double varMu = mu * (rs + psi1s) / (2 * rs * rs);
-  // replace end
-
-  const double varLambda = varP - 2 * varMu;
-  for (size_t i = 0; i < mechanisms; ++i) {
-    const double t1 = -varP * alpha(i);
-    const double t2 = -2.0 * varMu * beta(i);
+  for (std::size_t i = 0; i < mechanisms; ++i) {
+    const double t1 = -modulusP * waveP.coefficients[i];
+    const double t2 = -2.0 * modulusS * waveS.coefficients[i];
     theta[i][0] = t1;
     theta[i][1] = t1 - t2;
     theta[i][2] = t2;
   }
 
-  mu = varMu;
-  lambda = varLambda;
+  mu = modulusS;
+  lambda = modulusP - 2 * modulusS;
 }
 
 } // namespace seissol::physics

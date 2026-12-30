@@ -2270,6 +2270,15 @@ seissol_add_fault1d(NAME fault1d-viscoelastic-imposed FL 33 FAULT fault1d-impose
                     MESH fault1d-long REQUIRE equations=viscoelastic
                     SET "DynamicRupture.SlipRateOutputType=0"
                     LABELS convergence)
+# quality factors that grow with powers of the frequency, other ones on either side of the fault
+seissol_add_fault1d(NAME fault1d-viscoelastic-lsw-powerlaw FL 16 FAULT fault1d-lsw.yaml
+                    MESH fault1d-long-bimaterial MATERIAL material-viscoelastic-powerlaw.yaml
+                    REQUIRE equations=viscoelastic
+                    LABELS convergence)
+# without quality factors, the waves lose nothing
+seissol_add_fault1d(NAME fault1d-viscoelastic-lsw-lossless FL 16 FAULT fault1d-lsw.yaml
+                    MATERIAL material-elastic.yaml REQUIRE equations=viscoelastic
+                    LABELS convergence)
 
 # In a porous medium, the pore fluid, which a shear wave first leaves behind,
 # follows the skeleton as Darcy's friction drags it along: the density the wave

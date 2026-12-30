@@ -13,6 +13,7 @@
 #include "ExactSum.t.h" // IWYU pragma: keep
 #include "Functions.t.h"
 #include "GaussianNucleation.t.h"
+#include "LeastSquares.t.h" // IWYU pragma: keep
 #include "ODEInt.t.h"
 #include "PhiFunctions.t.h"
 #include "Projection.t.h"

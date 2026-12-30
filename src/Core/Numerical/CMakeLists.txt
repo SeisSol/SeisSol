@@ -9,6 +9,7 @@ add_library(seissol-numerical OBJECT
     Eigenvalues.cpp
     ExactSum.cpp
     Functions.cpp
+    LeastSquares.cpp
     ODEInt.cpp
     ODEVector.cpp
     Projection.cpp

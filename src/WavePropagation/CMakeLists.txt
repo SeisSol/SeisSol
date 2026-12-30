@@ -6,6 +6,7 @@
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
 add_library(seissol-wavepropagation OBJECT
+    Output/AttenuationReport.cpp
     Output/Checkpoint.cpp
     Output/DofSync.cpp
     Output/Energies.cpp
@@ -17,6 +18,7 @@ add_library(seissol-wavepropagation OBJECT
     Output/StateCheck.cpp
     Output/SurfaceStorage.cpp
     Physics/Common.cpp
+    Physics/Relaxation.cpp
     Physics/anisotropic/Datastructures.cpp
     Physics/poroelastic/Datastructures.cpp
     Physics/viscoacoustic/Attenuation.cpp

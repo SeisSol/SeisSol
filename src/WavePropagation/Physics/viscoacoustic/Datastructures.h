@@ -15,6 +15,7 @@
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Quantities.h"
+#include "WavePropagation/Physics/Relaxation.h"
 #include "WavePropagation/Physics/acoustic/Datastructures.h"
 #include "WavePropagation/Physics/viscoacoustic/Attenuation.h"
 #include "WavePropagation/WavePropagationParameters.h"
@@ -24,6 +25,7 @@
 #include <cmath>
 #include <cstddef>
 #include <functional>
+#include <limits>
 #include <string>
 #include <unordered_map>
 #include <utils/logger.h>
@@ -97,9 +99,17 @@ struct ViscoAcousticMaterial : public AcousticMaterial {
    * theta[0] = -lambda * Y_lambda
    **/
   double theta[zeroGuard(Mechanisms)][1]{};
-  double qp{};
+  /// The quality factor up to the transition frequency `qTransition` (Hz), and the power of the
+  /// frequency that it grows with from there on (see QualityFactor). Without it, e.g. for a
+  /// material file of an acoustic fluid, the waves lose nothing.
+  double qp{std::numeric_limits<double>::infinity()};
+  double qpExponent{0};
+  double qTransition{1};
 
   static const std::unordered_map<std::string, double ViscoAcousticMaterial::*> ParameterMap;
+  /// The parameters that a material file may leave out, at their defaults then.
+  static const std::unordered_map<std::string, double ViscoAcousticMaterial::*>
+      OptionalParameterMap;
 
   ViscoAcousticMaterial() = default;
   /// The values are rho and lambda and, for each mechanism, omega and theta, i.e. those of a
@@ -120,22 +130,24 @@ struct ViscoAcousticMaterial : public AcousticMaterial {
 
   /// The material of a cell from the samples of its material at the quadrature points of the
   /// cell: `sample(i)` at the point i, of the weight `weights[i]` (on the reference tetrahedron,
-  /// whose volume is 1/6). The acoustic material averaged as an
-  /// acoustic one, with the mean quality factor.
+  /// whose volume is 1/6). The acoustic material averaged as an acoustic one, with the means of
+  /// the quality factor, its exponent and its transition frequency.
   static ViscoAcousticMaterial
       averaged(const std::vector<double>& weights,
                const std::function<const ViscoAcousticMaterial&(std::size_t)>& sample) {
-    double qpMean = 0.0;
-    for (std::size_t point = 0; point < weights.size(); ++point) {
-      const double weight = 6.0 * weights[point];
-      qpMean += sample(point).qp * weight;
-    }
-
     const auto base = AcousticMaterial::averaged(
         weights, [&sample](std::size_t point) -> const AcousticMaterial& { return sample(point); });
 
     auto result = ViscoAcousticMaterial(base);
-    result.qp = qpMean;
+    for (const auto member : {&ViscoAcousticMaterial::qp,
+                              &ViscoAcousticMaterial::qpExponent,
+                              &ViscoAcousticMaterial::qTransition}) {
+      double mean = 0.0;
+      for (std::size_t point = 0; point < weights.size(); ++point) {
+        mean += sample(point).*member * (6.0 * weights[point]);
+      }
+      result.*member = mean;
+    }
     return result;
   }
 
@@ -169,21 +181,34 @@ struct ViscoAcousticMaterial : public AcousticMaterial {
 
   /**
    * Whether the fitted mechanisms form a physically admissible generalized
-   * Maxwell body: every branch stiffness positive definite, and the relaxed
+   * Maxwell body: no branch stiffness with a negative eigenvalue, and the relaxed
    * moduli still positive.
    *
-   * alpha/beta in fitAttenuation come out of a least-squares solve and are not
-   * sign-constrained, so a poor Q/frequency-band combination can produce a fit
-   * that reproduces the target Q but is thermodynamically inconsistent. The
-   * energy output would then report a negative viscous dissipation.
+   * The fit has no negative coefficients, but it does not bound their sum: with
+   * a very small quality factor, the mechanisms can take more than the whole
+   * modulus.
    */
   [[nodiscard]] bool attenuationWellPosed() const {
     for (std::size_t mech = 0; mech < Mechanisms; ++mech) {
-      if (getDeltaBulk(mech) <= 0 || omega[mech] <= 0) {
+      if (getDeltaBulk(mech) < 0 || omega[mech] <= 0) {
         return false;
       }
     }
     return getBulkRelaxed() > 0;
+  }
+
+  [[nodiscard]] physics::QualityFactor qualityFactorP() const {
+    return {.quality = qp, .exponent = qpExponent, .transition = qTransition};
+  }
+
+  /// The pressure waves, once the attenuation has been fitted.
+  [[nodiscard]] std::vector<physics::AttenuatedWaves> attenuatedWaves() const {
+    physics::AttenuatedWaves waves{.relaxation = {}, .target = qualityFactorP()};
+    for (std::size_t mech = 0; mech < Mechanisms; ++mech) {
+      waves.relaxation.frequencies.push_back(omega[mech]);
+      waves.relaxation.coefficients.push_back(getDeltaLambda(mech) / lambda);
+    }
+    return {waves};
   }
 
   [[nodiscard]] MaterialType getMaterialType() const override { return Type; }
@@ -200,8 +225,9 @@ struct ViscoAcousticMaterial : public AcousticMaterial {
                        << "positive definite, or non-positive relaxed moduli. The fit may still"
                        << "reproduce the target Q, but it is thermodynamically inconsistent:"
                        << "the reported viscous dissipation can become negative. Consider a"
-                       << "different central frequency or frequency ratio. Further occurrences"
-                       << "are not reported.";
+                       << "different central frequency or frequency ratio, or a smaller exponent of"
+                       << "the quality factor if there is one. Further occurrences are not"
+                       << "reported.";
         }
       }
     }
@@ -213,6 +239,12 @@ inline const std::unordered_map<std::string, double ViscoAcousticMaterial<N>::*>
     ViscoAcousticMaterial<N>::ParameterMap{{"rho", &ViscoAcousticMaterial<N>::rho},
                                            {"lambda", &ViscoAcousticMaterial<N>::lambda},
                                            {"Qp", &ViscoAcousticMaterial<N>::qp}};
+
+template <std::size_t N>
+inline const std::unordered_map<std::string, double ViscoAcousticMaterial<N>::*>
+    ViscoAcousticMaterial<N>::OptionalParameterMap{
+        {"Qp_exponent", &ViscoAcousticMaterial<N>::qpExponent},
+        {"Q_transition_frequency", &ViscoAcousticMaterial<N>::qTransition}};
 
 template <std::size_t Mechanisms>
 struct MaterialTypeSelector<MaterialType::Viscoacoustic, Mechanisms> {

@@ -21,6 +21,7 @@ Introduction
    can be manifold and do not have to follow similar physics.
 -  Q is not very frequency-dependent over a large range of (lower)
    frequencies but observations are ambiguous at higher frequencies.
+   It can grow with a power of the frequency there, see :ref:`attenuation-power-law`.
 -  Common choices are :math:`Q_s \sim 0.5 Q_p` and :math:`Q_s \sim 40-50V_s` (in km/s) (e.g.
    Olsen et al., 2009). :math:`Q_s = 100-200` for shallow sediments.
 -  :math:`Q_p` has a bound: a P wave shears the medium as well, and what the shear loses is given by :math:`Q_s`. The compression
@@ -39,9 +40,9 @@ Implementation
    Maxwell or Zener body.
 -  Each damping mechanism can be parametrized by its own relaxation
    frequency.
--  It aims at resolving a frequency-independent Q with an adequate
+-  It aims at resolving the given Q with an adequate
    number of anelastic functions and relaxation frequencies to cover the frequency range under interest.
-   Usually, 3 Maxwell bodies are enough for 5% error.
+   Usually, 3 Maxwell bodies are enough for 5% error over two decades of frequencies, see :ref:`attenuation-fit`.
 
 Stability with Local time stepping
 ----------------------------------
@@ -124,3 +125,116 @@ This leads  to :math:`f_1 = \mathrm{FreqCentral} / \sqrt{\mathrm{FreqRatio}}` an
 
 Outside of the frequency band :math:`f_1 - f_3`, Q goes to infinity, yielding
 elastic behavior.
+
+
+.. _attenuation-power-law:
+
+Quality factors that grow with the frequency
+--------------------------------------------
+
+In many regions, the quality factors grow with the frequency above about 1 Hz.
+SeisSol takes a common form of that (e.g. `Withers et al., 2015 <https://doi.org/10.1785/0120150020>`__): a constant up to a transition frequency :math:`f_T`, and a power of the frequency from there on,
+
+.. math::
+
+   Q(f) = \begin{cases}
+     Q_0 & f \leq f_T \\
+     Q_0 \, (f / f_T)^\gamma & f > f_T
+   \end{cases}
+
+The parameters ``Qp`` and ``Qs`` of the material file are :math:`Q_0` for the P and the S waves.
+Three more parameters are optional:
+
+-  ``Qp_exponent`` and ``Qs_exponent`` are the exponents :math:`\gamma` for the P and the S waves.
+   Without them, the quality factors are constant.
+   Observations lie between 0 and 1, and no relaxation can let a quality factor grow faster than the frequency itself.
+-  ``Q_transition_frequency`` is the transition frequency :math:`f_T` for both of them, in Hz.
+   It is 1 Hz by default.
+
+.. code:: yaml
+
+   !ConstantMap
+   map:
+     rho:                    2700.0
+     mu:                     3.24e10
+     lambda:                 3.24e10
+     Qp:                     100.0
+     Qs:                     50.0
+     Qp_exponent:            0.6
+     Qs_exponent:            0.6
+     Q_transition_frequency: 1.0
+
+The bound on :math:`Q_p` from above holds at every frequency.
+It is safe to take the same exponent for both waves.
+
+
+.. _attenuation-fit:
+
+How closely the attenuation follows the quality factors
+-------------------------------------------------------
+
+In every cell, each mechanism :math:`l`, of the relaxation frequency :math:`\omega_l = 2 \pi f_l`, takes a share :math:`Y_l` of the modulus of the P waves and another one of that of the S waves.
+These shares solve
+
+.. math::
+
+   \frac{1}{Q(\omega_k)} = \sum_l Y_l \, \frac{\omega_l \omega_k + \omega_l^2 / Q(\omega_k)}{\omega_l^2 + \omega_k^2}
+
+(`Emmerich and Korn, 1987 <https://doi.org/10.1190/1.1442386>`__) as well as possible at the relaxation frequencies and in the middle between any two of them: with the least squares of the errors, relative to :math:`1 / Q(\omega_k)`.
+None of the shares is negative, since such a mechanism would add energy to the waves of some frequencies.
+
+When SeisSol starts, it says how closely the attenuation follows the quality factors between the lowest and the highest relaxation frequency, in the worst cell:
+
+::
+
+   From 0.05 to 5 Hz, the attenuation by 3 relaxation mechanisms follows the quality factors to within 5.03 %.
+
+From 20 % on, that is a warning.
+More mechanisms or a smaller ``FreqRatio`` give a closer fit.
+The table shows the largest deviation for :math:`Q_0 = 50` and a transition frequency in the middle of the band:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Mechanisms
+     - ``FreqRatio``
+     - :math:`\gamma = 0`
+     - :math:`\gamma = 0.2`
+     - :math:`\gamma = 0.4`
+     - :math:`\gamma = 0.6`
+     - :math:`\gamma = 0.8`
+   * - 3
+     - 100
+     - 5 %
+     - 5 %
+     - 7 %
+     - 9 %
+     - 15 %
+   * - 3
+     - 1000
+     - 38 %
+     - 36 %
+     - 37 %
+     - 43 %
+     - 55 %
+   * - 4
+     - 1000
+     - 7 %
+     - 15 %
+     - 24 %
+     - 34 %
+     - 43 %
+   * - 5
+     - 1000
+     - 3 %
+     - 3 %
+     - 4 %
+     - 7 %
+     - 16 %
+   * - 8
+     - 10000
+     - 3 %
+     - 4 %
+     - 8 %
+     - 12 %
+     - 16 %

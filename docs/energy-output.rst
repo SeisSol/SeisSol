@@ -323,12 +323,15 @@ never inverts a :math:`6\times 6` matrix. With
    d^{(l)}_{ijkl}\,a_{ij}\,a_{kl}
      = \Delta K_l\,(\mathrm{tr}\,a)^2 + 2\,\delta\mu_l\,\|\mathrm{dev}\,a\|^2
 
-**Admissibility.** The least-squares fit in ``fitAttenuation`` does not constrain
-the signs of its coefficients, so a poor combination of :math:`Q` and frequency
-band can yield a fit that reproduces the target :math:`Q` while being
-thermodynamically inconsistent (a branch with :math:`\delta\mu_l \leq 0`, or
-non-positive relaxed moduli). The reported dissipation would then be negative.
-SeisSol checks this once during setup and warns; the remedy is a different central
+**Admissibility.** The fits in ``fitAttenuation`` have no negative coefficients, so
+neither the P waves nor the S waves gain energy from a mechanism. But they know
+nothing of each other, and the compression, which is what the P waves lose beyond
+their shear, can gain some (a branch with :math:`\Delta K_l < 0`): where :math:`Q_p`
+is close to its bound or above it (see :doc:`attenuation`), or for a poor combination
+of the quality factors and the frequency band. The fit then reproduces the target
+:math:`Q` while being thermodynamically inconsistent, and the reported dissipation can
+be negative. SeisSol checks this once during setup, together with the signs of the
+relaxed moduli, and warns; the remedy is a smaller :math:`Q_p`, or a different central
 frequency or frequency ratio.
 
 **Energy balance:**
