@@ -45,6 +45,11 @@ class SpacetimeKernel : public Kernel<Cfg> {
   /// none (see needsDerivatives). Otherwise, it writes them out for all cells of a layer.
   static constexpr bool KeepsDerivativesOnDevice = false;
 
+  /// Whether the device has a kernel that corrects a cell and predicts its next step along, for the
+  /// cells nobody else works on in between (see recording::JoinedStep). It then keeps the
+  /// derivatives as the predictor does.
+  static constexpr bool JoinsStepsOnDevice = false;
+
   /// The data of the faces of the boundary conditions of the layer the kernel computes (see
   /// Boundary), on the host: the free surface with gravity integrates its displacement there.
   void setBoundaryFaces(const BoundaryFacesOfLayer<Cfg>& faces) { boundaryFaces_ = faces; }

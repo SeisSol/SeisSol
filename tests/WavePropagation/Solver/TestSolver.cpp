@@ -9,6 +9,7 @@
 
 #include "ConfigBoundary.t.h"
 #include "FlopCounting.t.h"
+#include "JoinedStep.t.h"
 
 #ifdef SEISSOL_KERNELS_LINEARCKANELASTIC
 #include "AnelasticFold.t.h"

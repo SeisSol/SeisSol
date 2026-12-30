@@ -23,6 +23,10 @@ namespace seissol::solver {
 /// cells, whose meaning is up to the stage.
 using CellCounts = std::array<std::size_t, 2>;
 
+/// What a stage does with the unknowns of a cell that the correction has brought to the end of the
+/// step: nothing, reading them, or changing them.
+enum class CellAccess { None, Reads, Changes };
+
 /// What a cell cluster sees of a cell stage, whatever the configuration of its cells.
 class CellStageBase {
   public:
@@ -50,6 +54,13 @@ class CellStageBase {
   virtual void correctDevice(const StepParams& /*params*/,
                              bool /*recurring*/,
                              parallel::runtime::StreamRuntime& /*runtime*/) {}
+
+  /// What the stage does with the unknowns of the cell `cell`, in any of the corrections: where it
+  /// leaves them alone, the correction may already predict the next step of the cell. Asked once,
+  /// before the first step.
+  [[nodiscard]] virtual CellAccess accessTo(std::size_t /*cell*/) const {
+    return CellAccess::Changes;
+  }
 
   /// a correction gets planned, e.g. to count its FLOPs (also when a replay of a recording does the
   /// work on the device, instead of correctDevice())

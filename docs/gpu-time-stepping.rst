@@ -15,7 +15,8 @@ By default, SeisSol advances its time clusters on GPUs whenever they are ready,
 lets the clusters only enqueue their GPU work and wait for each other on the GPU (concurrent clusters),
 and exchanges the halo data between processes with (GPU-aware) MPI.
 The options on this page change how the steps get ordered, and how the GPU work of the clusters gets enqueued.
-The results are meant to stay bitwise identical whatever they are set to.
+The results are meant to stay bitwise identical whatever they are set to (but for ``SEISSOL_JOIN_STEPS``, with which
+they change by rounding).
 
 Concepts
 ~~~~~~~~
@@ -93,6 +94,10 @@ In a build without a GPU, the log warns about the GPU-only options that are set.
    * - ``SEISSOL_SCRATCHPAD_PER_LAYER=1``
      - GPU builds only. Give each layer scratchpads of its own, instead of sharing them between all layers.
        The log shows the memory needed either way.
+   * - ``SEISSOL_JOIN_STEPS=1``
+     - Experimental. With concurrent clusters: one kernel corrects a cell and predicts its next step, where nothing else
+       needs the cell in between (see below). A larger number asks for that many of these cells in a layer, unless all of
+       its cells are.
    * - ``SEISSOL_DEVICE_GRAPH_NODES=0``
      - GPU builds only. Capture all compute graphs from streams, instead of building them node by node where the device allows it.
        The log says which way the graphs get built. No super-timestep gets recorded then.
@@ -145,6 +150,29 @@ the data of the neighbors, for their latest writes (predictions, face work, rece
 prediction of a face cluster does nothing and waits for nothing. With ``SEISSOL_ACCESS_EVENTS=0``, every action waits
 for the latest action of each neighbor instead, which chains the copy and the interior layer of a cluster one after the
 other (their predictions, then their corrections), and all layers of neighboring time clusters as well.
+
+Joining the correction and the next prediction
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The correctors of the faces and the predictor are kernels over many cells each, and either of them reads the unknowns of a
+cell from the memory of the GPU and writes them back. With ``SEISSOL_JOIN_STEPS=1``, a single kernel does the work of both:
+the correction then leaves the unknowns, the time integral and the time derivatives of a cell as the prediction of the
+next step does, and that prediction only does what comes after the predictor (the boundary conditions, the traces of the
+cells on their faces, the point sources).
+
+That takes cells whose unknowns nobody needs at the end of the step. So the cells at a fault go on with the two kernels, and
+so do those with a receiver, those that plasticity or a sponge layer works on, and all cells if the wave field output
+integrates quantities over time (``IntegrationMask``). And no cell is predicted ahead beyond a synchronization point.
+The kernel exists for the elastic, the acoustic and the anisotropic medium with one material per cell, with TensorForge, on
+NVIDIA GPUs; the log says whether the run has one.
+In the loop statistics (see :ref:`run-summary`), it counts as part of the neighbor integration.
+
+A layer with cells of both kinds launches the two kernels for the ones, and the single kernel for the others. For few cells,
+these launches cost more than the single kernel saves, hence the number that ``SEISSOL_JOIN_STEPS`` can ask for.
+
+The single kernel rounds differently than the two. The last step before a synchronization point takes the two; so with
+other intervals of the outputs or checkpoints, or after a restart, the results change by rounding. With a number of cells
+to ask for, they also do with the number of processes.
 
 Recording super-timesteps
 ~~~~~~~~~~~~~~~~~~~~~~~~~

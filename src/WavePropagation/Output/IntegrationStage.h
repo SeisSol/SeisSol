@@ -32,6 +32,9 @@ class IntegrationStage : public seissol::solver::CellStage<Cfg> {
   void correctDevice(const seissol::solver::StepParams& params,
                      bool recurring,
                      parallel::runtime::StreamRuntime& runtime) override;
+  [[nodiscard]] seissol::solver::CellAccess accessTo(std::size_t /*cell*/) const override {
+    return seissol::solver::CellAccess::Reads;
+  }
 
   private:
   LTS::Layer& layer_;

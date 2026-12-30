@@ -15,6 +15,8 @@
 #include "Core/Memory/Descriptor/LTS.h"
 #include "GeneratedCode/configboundary.h"
 #include "WavePropagation/Physics/Common.h"
+#include "WavePropagation/Solver/Solver.h"
+#include "WavePropagation/Solver/SolverSelector.h"
 
 #include <array>
 #include <cstddef>
@@ -23,11 +25,26 @@
 
 namespace seissol::recording {
 
+/// Where the traces start that the correction of a layer of `cells` cells evaluates from what the
+/// neighbors with a larger time step wrote, in the memory of the time integrals of the layer, in
+/// reals: in place of the integrals, which the prediction has made its traces of by then; but
+/// behind them if `joinsSteps`, as the correction may then leave the integrals of the next step
+/// there (see JoinedStep).
+template <typename Cfg>
+constexpr std::size_t evaluatedTracesStart(std::size_t cells, bool joinsSteps) {
+  return kernels::Spacetime<Cfg>::JoinsStepsOnDevice && joinsSteps
+             ? cells * kernels::SolverOf<Cfg>::IntegralsSize
+             : 0;
+}
+
 /// Records the batches of the neighbor integration of a layer of the configuration `Cfg`.
 template <typename Cfg>
 class NeighIntegrationRecorder : public AbstractRecorder {
   public:
   using real = Real<Cfg>;
+
+  /// `joinsSteps`: see evaluatedTracesStart()
+  explicit NeighIntegrationRecorder(bool joinsSteps) : joinsSteps_(joinsSteps) {}
 
   void record(LTS::Layer& layer) override;
 
@@ -70,6 +87,8 @@ class NeighIntegrationRecorder : public AbstractRecorder {
   void recordConfigBoundaryBatches();
   /// The next `bytes` of the scratch of the faces between configurations.
   void* allocateConfigBoundaryScratch(std::size_t bytes);
+
+  bool joinsSteps_{false};
 
   // per cell and face: the trace of the neighbor over the time step of the cell; and the converted
   // trace of a neighbor whose face takes a corrector of its own, null where there is none (see

@@ -29,6 +29,7 @@
 #include "WavePropagation/Physics/InitialField.h"
 #include "WavePropagation/Solver/BoundaryStorage.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
+#include "WavePropagation/Solver/JoinedStep.h"
 #include "WavePropagation/Solver/Solver.h"
 
 #include <array>
@@ -36,6 +37,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace seissol::solver {
@@ -68,6 +70,9 @@ class WaveCluster : public CellCluster {
     //! the displacements of the faces of the surface (see SurfaceLTS), where the cells have such
     //! faces; laid out once the materials are known, after the clusters (see start())
     SurfaceLTS::Storage* surfaceStorage{nullptr};
+    //! the least number of cells whose next step a correction on the device predicts along (see
+    //! recording::joinedStep()); zero for never
+    std::size_t cellsToJoin{0};
   };
 
   WaveCluster(unsigned int clusterId,
@@ -89,6 +94,7 @@ class WaveCluster : public CellCluster {
   void finalize() override;
 
   [[nodiscard]] bool outputsAhead(long steps) const override;
+  [[nodiscard]] int workVariant(long steps) const override;
   [[nodiscard]] std::vector<parallel::runtime::StreamRuntime*> runtimes() override;
   void setTime(double time) override;
   void finishPhase() override;
@@ -103,7 +109,8 @@ class WaveCluster : public CellCluster {
   /// Before the steps from a synchronization point on: takes the displacements of the faces of the
   /// surface of the layer of the cluster from their storage, which is laid out after the clusters.
   /// The first time, it also counts the work of the corrections again: which faces take a second
-  /// corrector (CellLocalInformation::ownTraceFluxes) is known with the flux matrices alone.
+  /// corrector (CellLocalInformation::ownTraceFluxes) is known with the flux matrices alone. And it
+  /// finds the cells whose steps can be joined, as all cell stages and receivers are there by then.
   void start() override;
 
   std::function<void()> hostPrediction(const StepParams& params) override;
@@ -149,6 +156,14 @@ class WaveCluster : public CellCluster {
   /// the samplings of the receivers planned for the current step, in the order of the outputs
   [[nodiscard]] std::vector<kernels::ReceiverCluster::Sampling> plannedSamplings() const;
 
+  /// Whether the correction of the `steps`th step from now on may predict the one after it along,
+  /// for the cells whose steps can be joined: if it does not end at a synchronization point, and
+  /// the next step has the width of the cluster.
+  [[nodiscard]] bool mayPredictAhead(long steps) const;
+
+  /// the batches of the layer for a step that begins (or ends) with a joined kernel, or without one
+  [[nodiscard]] recording::ConditionalTable& batches(bool joined);
+
   void computeLocalIntegrationFlops();
   void computeNeighborIntegrationFlops();
   void computeFlops();
@@ -190,6 +205,14 @@ class WaveCluster : public CellCluster {
   std::array<std::size_t, static_cast<std::size_t>(ComputePart::NumComputeParts)> perfHandle_{};
   //! whether the cluster has started (see start())
   bool started_{false};
+
+  std::size_t cellsToJoin_{0};
+  //! the batches of the cells whose steps one kernel joins, if there are such cells
+  std::optional<recording::JoinedStep> joinedStep_;
+  //! whether the latest correction planned predicts their next step along, and whether the one
+  //! before the latest prediction planned did
+  bool predictsNext_{false};
+  bool predictedAhead_{false};
 
   unsigned regionComputeLocalIntegration_{};
   unsigned regionComputeNeighboringIntegration_{};

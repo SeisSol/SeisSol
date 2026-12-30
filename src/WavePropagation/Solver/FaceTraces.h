@@ -258,6 +258,25 @@ void writeFaceTracesBatched(const KernelT& prototype,
   krnl.execute();
 }
 
+/// Hands a device kernel with the correctors of the four faces of its cells the traces on both
+/// sides of these faces, as the batch `entry` of the cells has them (see
+/// recording::NeighIntegrationRecorder). Returns the number of the cells.
+template <typename Cfg, typename KernelT>
+std::size_t bindTracesBatched(KernelT& krnl, recording::BatchTable& entry) {
+  using namespace seissol::recording;
+  using real = Real<Cfg>;
+  auto* traces = entry.template get<real*>(inner_keys::Wp::Id::FaceTrace);
+  auto* neighborTraces = entry.template get<real*>(inner_keys::Wp::Id::FaceTraceNeighbor);
+  const auto cells = traces->getSize() / Cell::NumFaces;
+  for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+    krnl.faceTraces(face) =
+        internal::ofFace(const_cast<const real**>(traces->getDeviceDataPtr()), face, cells);
+    krnl.faceTracesNeighbor(face) =
+        internal::ofFace(const_cast<const real**>(neighborTraces->getDeviceDataPtr()), face, cells);
+  }
+  return cells;
+}
+
 /// applyFaceCorrectors on the device: one kernel applies the correctors of the four faces of every
 /// cell of the batch the recorder noted (see recording::NeighIntegrationRecorder);
 /// `bindTarget(krnl, entry)` hands the kernel what the cells lift into. A face that takes no
@@ -274,17 +293,13 @@ void applyFaceCorrectorsBatched(const KernelT& prototype,
   using namespace seissol::recording;
   using real = Real<Cfg>;
   const auto run = [&](recording::BatchTable& entry, auto operatorId, const auto& bindOperator) {
-    const auto pointers = [&](auto id) {
-      return const_cast<const real**>(entry.template get<real*>(id)->getDeviceDataPtr());
-    };
     KernelT krnl = prototype;
-    const auto cells = entry.template get<real*>(inner_keys::Wp::Id::FluxTarget)->getSize();
+    const auto cells = bindTracesBatched<Cfg>(krnl, entry);
     krnl.numElements = cells;
-    for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-      krnl.faceTraces(face) =
-          internal::ofFace(pointers(inner_keys::Wp::Id::FaceTrace), face, cells);
-      krnl.faceTracesNeighbor(face) =
-          internal::ofFace(pointers(inner_keys::Wp::Id::FaceTraceNeighbor), face, cells);
+    // (where some of the cells of a layer may take another kernel, see recording::JoinedStep)
+    if constexpr (requires { krnl.elementIndices; }) {
+      krnl.elementIndices =
+          entry.template get<unsigned>(inner_keys::Indices::Id::Cells)->getDeviceDataPtr();
     }
     bindOperator(krnl, entry.template get<real*>(operatorId)->getBatchData());
     bindTarget(krnl, entry);

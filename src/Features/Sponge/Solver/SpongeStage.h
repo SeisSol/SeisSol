@@ -55,6 +55,7 @@ class SpongeStage : public seissol::solver::CellStage<Cfg> {
                      bool recurring,
                      parallel::runtime::StreamRuntime& runtime) override;
   void countCorrection() override;
+  [[nodiscard]] seissol::solver::CellAccess accessTo(std::size_t cell) const override;
 
   private:
   monitoring::FlopCounter& flopCounter_;

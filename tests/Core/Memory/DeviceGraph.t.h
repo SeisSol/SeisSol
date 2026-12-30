@@ -24,6 +24,11 @@ TEST_CASE("Device graph keys hash all their fields" * doctest::test_suite("initi
   // keys only collide if the hash ignores withDisplacements
   CHECK_FALSE(key == keyWithDisplacements);
   CHECK(hash(key) != hash(keyWithDisplacements));
+
+  // the same for the steps that one kernel joins
+  CHECK(key.withJoinedStep(false) == key);
+  CHECK_FALSE(key == key.withJoinedStep(true));
+  CHECK(hash(key) != hash(key.withJoinedStep(true)));
 }
 
 } // namespace seissol::unit_test

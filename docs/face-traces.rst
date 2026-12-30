@@ -93,7 +93,9 @@ the two matrices (``splitGodunovStates``).
 The local integral writes the traces of a cell, the neighbour integral applies
 the correctors of all of its faces; on the device, one kernel writes the traces
 of the four faces of a cell, and one applies their four correctors, with the
-same operators for every cell.
+same operators for every cell. The device can also apply the correctors in one
+kernel with the predictor of the next step, for the cells that nothing else works
+on in between (``SEISSOL_JOIN_STEPS``, see :ref:`gpu-time-stepping`).
 
 Local time stepping
 -------------------

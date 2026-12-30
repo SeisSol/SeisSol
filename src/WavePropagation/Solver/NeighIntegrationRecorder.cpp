@@ -27,6 +27,7 @@
 #include "WavePropagation/Solver/ConfigBoundary.h"
 #include "WavePropagation/Solver/SolverBatches.h"
 #include "WavePropagation/Solver/SolverSelector.h"
+#include "WavePropagation/Solver/Spacetime.h"
 #include "WavePropagation/Solver/Storage.h"
 
 #include <algorithm>
@@ -34,6 +35,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <numeric>
 #include <type_traits>
 #include <utils/logger.h>
 #include <vector>
@@ -56,8 +58,9 @@ template <typename Cfg>
 void NeighIntegrationRecorder<Cfg>::recordNeighborTraces() {
   const auto* faceNeighborsDevice = currentLayer_->var<LTS::FaceNeighborsDevice>();
   const auto* cellInformation = currentLayer_->var<LTS::CellInformation>();
-  real* tracesScratch = static_cast<real*>(
-      currentLayer_->var<LTS::IntegratedDofsScratch>(Cfg(), AllocationPlace::Device));
+  real* tracesScratch = static_cast<real*>(currentLayer_->var<LTS::IntegratedDofsScratch>(
+                            Cfg(), AllocationPlace::Device)) +
+                        evaluatedTracesStart<Cfg>(currentLayer_->size(), joinsSteps_);
   real* zeroTrace = currentLayer_->var<LTS::ZeroFaceTrace>(Cfg(), AllocationPlace::Device);
 
   const auto size = currentLayer_->size();
@@ -279,6 +282,12 @@ void NeighIntegrationRecorder<Cfg>::recordFaceCorrectors() {
   (*currentTable_)[key].set(inner_keys::Wp::Id::FaceTraceNeighbor, neighborTracePtrs);
   (*currentTable_)[key].set(inner_keys::Wp::Id::FluxTarget, fluxTargetPtrs);
   (*currentTable_)[key].set(inner_keys::Wp::Id::LocalIntegrationData, localPtrs);
+  if constexpr (kernels::Spacetime<Cfg>::JoinsStepsOnDevice) {
+    // the kernel takes the numbers of its cells, as some of them may leave it (see JoinedStep)
+    std::vector<unsigned> cells(size);
+    std::iota(cells.begin(), cells.end(), 0U);
+    (*currentTable_)[key].set(inner_keys::Indices::Id::Cells, cells);
+  }
 
   if constexpr (NodalMaterial<Cfg>) {
     recordCoupledCorrectors(fluxTargetPtrs);

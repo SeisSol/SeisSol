@@ -25,6 +25,8 @@
 #ifdef ACL_DEVICE
 #include <Device/device.h>
 #include <iterator>
+#include <type_traits>
+#include <variant>
 #endif // ACL_DEVICE
 
 namespace seissol::kernels::solver::linearck {
@@ -42,6 +44,8 @@ class Spacetime : public SpacetimeKernel<Cfg> {
   /// derivatives on the chip (predictorKeepsDerivatives in codegen/kernels/aderdg/linearck.py).
   static constexpr bool KeepsDerivativesOnDevice =
       std::size(kernel::gpu_derivative<Cfg>::ExecutePtrs) > 1;
+  /// (joinsSteps in the same file)
+  static constexpr bool JoinsStepsOnDevice = !std::is_void_v<kernel::gpu_joinedStep<Cfg>>;
 #endif
 
   void setGlobalData(const CompoundGlobalData<Cfg>& global) override;
@@ -60,6 +64,21 @@ class Spacetime : public SpacetimeKernel<Cfg> {
                           bool updateDisplacement,
                           seissol::parallel::runtime::StreamRuntime& runtime) override;
 
+#ifdef ACL_DEVICE
+  /**
+   * @brief The correctors of the faces of a cell, and computeBatchedAder for its next step, in one
+   * kernel: for the cells of the batches `joined` (see recording::JoinedStep).
+   *
+   * @param coeffs What the predictor of the next step takes.
+   * @param dataTable The batches of the layer.
+   */
+  void computeBatchedJoinedStep(const StepCoefficients<Cfg>& coeffs,
+                                recording::ConditionalTable& dataTable,
+                                recording::ConditionalTable& joined,
+                                seissol::parallel::runtime::StreamRuntime& runtime)
+    requires JoinsStepsOnDevice;
+#endif
+
   void computeFaceDerivatives(const real* timeDerivativesOrSTP,
                               std::size_t face,
                               real* faceDerivatives) override;
@@ -77,7 +96,21 @@ class Spacetime : public SpacetimeKernel<Cfg> {
   kernel::fsgKernel<Cfg> fsgKernelPrototype_;
 
 #ifdef ACL_DEVICE
+  /// Runs the members `member` of a kernel that predicts cells of a layer side by side, each over
+  /// the cells of its batch in `table`, if there is one: the first member writes the derivatives
+  /// out, the second one keeps them. `bind(krnl, batch)` hands the kernel what it takes beyond
+  /// the operands of the predictor, which it finds in the batches of the layer, `dataTable`.
+  template <typename KernelT, typename BindT>
+  void predictCells(const KernelT& prototype,
+                    const StepCoefficients<Cfg>& coeffs,
+                    recording::ConditionalTable& dataTable,
+                    recording::ConditionalTable& table,
+                    seissol::parallel::runtime::StreamRuntime& runtime,
+                    const BindT& bind);
+
   kernel::gpu_derivative<Cfg> deviceKrnlPrototype_;
+  std::conditional_t<JoinsStepsOnDevice, kernel::gpu_joinedStep<Cfg>, std::monostate>
+      deviceJoinedStepKrnlPrototype_;
   kernel::gpu_faceDerivatives<Cfg> deviceFaceDerivativesKrnlPrototype_;
   kernel::gpu_fsgKernel<Cfg> deviceFsgKernelPrototype_;
   device::DeviceInstance& device_ = device::DeviceInstance::instance();
