@@ -1288,13 +1288,14 @@ set(SEISSOL_NORMAL_LINEAR "DynamicRupture.strengthNormalStress='linear'")
 set(SEISSOL_NO_NUCLEATION "DynamicRupture.s_0=1.0")
 
 # The fault breaks nearly at once, and weakens within a few metres of its front: a run has to say
-# that its mesh is too coarse for this (see docs/cohesive-zone.rst), on however many ranks and after
-# a restart. That the numbers are right is for the ruptures with an exact solution to show, on
-# fault2d-periodic.
+# that its mesh is too coarse for this, before the rupture and after it (see docs/cohesive-zone.rst),
+# on however many ranks and after a restart. That the numbers are right is for the ruptures with an
+# exact solution to show, on fault2d-periodic.
 set(SEISSOL_COARSE_COHESIVE_ZONE
+    "On 100 % of the area that can rupture, the faces of the faults are too large to resolve"
     "On 100 % of the area that has ruptured, the faces of the faults are too large to resolve")
 seissol_add_rupture(NAME rupture-lsw FL 16 FAULT fault-lsw.yaml
-                    EXPECT_LOG "${SEISSOL_COARSE_COHESIVE_ZONE}")
+                    EXPECT_LOG ${SEISSOL_COARSE_COHESIVE_ZONE})
 # the forced rupture time is a separate branch, taken only if the file
 # provides it; without nucleation it is the only thing breaking the fault
 seissol_add_rupture(NAME rupture-lsw-forced FL 16 FAULT fault-lsw-forced.yaml
@@ -1472,7 +1473,7 @@ seissol_add_rupture(NAME rest-rupture-rs-fvw-tp FL 103 FAULT fault-rs-fvw-tp.yam
 
 # rupture across rank boundaries: fault faces end up in the copy layer
 seissol_add_rupture(NAME rupture-lsw-mpi4 FL 16 FAULT fault-lsw.yaml RANKS 4
-                    EXPECT_LOG "${SEISSOL_COARSE_COHESIVE_ZONE}" LABELS mpi)
+                    EXPECT_LOG ${SEISSOL_COARSE_COHESIVE_ZONE} LABELS mpi)
 seissol_add_comparison(
     NAME bitwise-rupture-lsw-mpi4
     REFERENCE rupture-lsw
@@ -2025,7 +2026,7 @@ seissol_add_comparison(
     LABELS "bitwise;restart")
 
 seissol_add_rupture(NAME rupture-lsw-restart FL 16 FAULT fault-lsw.yaml RESTART 32
-                    EXPECT_LOG "${SEISSOL_COARSE_COHESIVE_ZONE}" LABELS restart)
+                    EXPECT_LOG ${SEISSOL_COARSE_COHESIVE_ZONE} LABELS restart)
 seissol_add_comparison(
     NAME bitwise-rupture-lsw-restart
     REFERENCE rupture-lsw

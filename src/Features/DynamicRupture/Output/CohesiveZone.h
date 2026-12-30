@@ -11,6 +11,7 @@
 #include "Core/Common/Constants.h"
 #include "Core/Common/Real.h"
 #include "Features/DynamicRupture/Misc.h"
+#include "Features/DynamicRupture/Physics/Weakening.h"
 #include "GeneratedCode/init.h"
 
 #include <Eigen/Dense>
@@ -98,6 +99,35 @@ std::optional<double> cohesiveZoneWidth(const Real<Cfg>* ruptureTime,
   const double slowness = std::sqrt(gradient.dot(metric.inverse() * gradient));
   const double speed = 1 / std::max(slowness, 1 / fastest);
   return speed * duration / area;
+}
+
+/// The speed of the ruptures that expectedCohesiveZoneWidth() is for, over that of the shear waves.
+constexpr double ExpectedRuptureSpeed = 0.9;
+
+/**
+ * The width (m) of the cohesive zone of a rupture that runs at ExpectedRuptureSpeed, across the
+ * direction of its slip, over a fault that weakens as `weakening` says: that of a front at rest
+ * (see Palmer and Rice, 1973, and Day et al., 2005), which narrows with the speed. `shearModulus`
+ * (Pa) is that of the material next to the fault.
+ */
+inline double expectedCohesiveZoneWidth(const friction_law::Weakening& weakening,
+                                        double shearModulus) {
+  const double atRest = 9 * std::numbers::pi / 32 * shearModulus * weakening.slip /
+                        (weakening.strength - weakening.residual);
+  return atRest * std::sqrt(1 - ExpectedRuptureSpeed * ExpectedRuptureSpeed);
+}
+
+/**
+ * Whether a rupture can spread over a fault that weakens as `weakening` says, under the shear
+ * stress `stress` (Pa) before it: if slip releases stress there, and enough of it for the strength
+ * that the rupture has to overcome. Barriers have a much higher strength; most ruptures stop where
+ * the stress is short of the strength by a few times what they release.
+ */
+inline bool canRupture(const friction_law::Weakening& weakening, double stress) {
+  constexpr double LargestStrengthExcess = 5;
+  const double released = stress - weakening.residual;
+  return released > 0 && weakening.strength > weakening.residual &&
+         weakening.strength - stress <= LargestStrengthExcess * released;
 }
 
 } // namespace seissol::dr::output

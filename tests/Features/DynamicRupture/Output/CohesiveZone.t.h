@@ -14,6 +14,7 @@
 #include "Core/Common/Real.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Output/CohesiveZone.h"
+#include "Features/DynamicRupture/Physics/Weakening.h"
 #include "GeneratedCode/init.h"
 #include "TestConfigs.h"
 
@@ -22,6 +23,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <numbers>
 
 namespace seissol::unit_test {
 
@@ -45,7 +47,7 @@ constexpr double Tolerance = 1e4 * std::numeric_limits<Real<Cfg>>::epsilon();
 
 /// Sets the time at every point of the face to what `time` gives for its place and simulation.
 template <typename Cfg, typename F>
-FaceTimes<Cfg> timesOf(F&& time) {
+FaceTimes<Cfg> timesOf(const F& time) {
   const auto points = init::quadpointsF64<Cfg>::view::create(init::quadpointsF64<Cfg>::Values);
   FaceTimes<Cfg> times{};
   for (std::size_t point = 0; point < dr::misc::NumBoundaryGaussPoints<Cfg>; ++point) {
@@ -62,9 +64,10 @@ FaceTimes<Cfg> timesOf(F&& time) {
 
 TEST_CASE("The size of a face is the edge of an equilateral triangle" *
           doctest::test_suite("dynamicrupture")) {
-  const dr::output::FaceJacobian equilateral{{50.0, 100.0}, {std::sqrt(3) * 50.0, 0.0}, {0.0, 0.0}};
+  const dr::output::FaceJacobian equilateral{
+      {50.0, 100.0}, {std::numbers::sqrt3 * 50.0, 0.0}, {0.0, 0.0}};
   const double area = dr::output::faceArea(equilateral);
-  CHECK(area == doctest::Approx(std::sqrt(3) / 4 * 100 * 100));
+  CHECK(area == doctest::Approx(std::numbers::sqrt3 / 4 * 100 * 100));
   CHECK(dr::output::faceSize(area) == doctest::Approx(100));
 }
 
@@ -77,6 +80,30 @@ TEST_CASE("The higher the order, the fewer faces a cohesive zone needs" *
   // (there are no others)
   CHECK(dr::output::requiredFaces(1) == dr::output::requiredFaces(2));
   CHECK(dr::output::requiredFaces(9) == dr::output::requiredFaces(8));
+}
+
+TEST_CASE("The width that a cohesive zone is expected to have" *
+          doctest::test_suite("dynamicrupture")) {
+  // the fault of TPV3 and TPV5, whose zone would be 620 m wide at rest (Day et al., 2005)
+  constexpr double ShearModulus = 32.04e9;
+  const dr::friction_law::Weakening weakening{.strength = 81.24e6, .residual = 63e6, .slip = 0.4};
+  const double atRest = 620.8;
+  CHECK(dr::output::expectedCohesiveZoneWidth(weakening, ShearModulus) ==
+        doctest::Approx(atRest * std::sqrt(1 - 0.9 * 0.9)).epsilon(1e-3));
+}
+
+TEST_CASE("Where a rupture can spread" * doctest::test_suite("dynamicrupture")) {
+  using dr::output::canRupture;
+  const dr::friction_law::Weakening weakening{.strength = 81.24e6, .residual = 63e6, .slip = 0.4};
+  // the initial stress of TPV5, and the one where its rupture starts
+  CHECK(canRupture(weakening, 70e6));
+  CHECK(canRupture(weakening, 81.6e6));
+  // a stress below that of a sliding fault, and hardly above it
+  CHECK_FALSE(canRupture(weakening, 62e6));
+  CHECK_FALSE(canRupture(weakening, 64e6));
+  // a barrier, and a fault that does not weaken
+  CHECK_FALSE(canRupture({.strength = 1.2e12, .residual = 63e6, .slip = 0.4}, 70e6));
+  CHECK_FALSE(canRupture({.strength = 60e6, .residual = 63e6, .slip = 0.4}, 70e6));
 }
 
 TEST_CASE_TEMPLATE_DEFINE("The width of the cohesive zone on a face" *

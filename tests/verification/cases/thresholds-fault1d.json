@@ -3956,6 +3956,7 @@
     },
     "fault2d-antiplane-lsw-bimaterial/anisotropic/o6/double": {
       "accumulated-slip": 0.0051,
+      "cohesive-zone-expected": 0.33,
       "cohesive-zone-median": 0.54,
       "cohesive-zone-narrow": 0.049,
       "direction": 0.00028,
@@ -3972,6 +3973,7 @@
     },
     "fault2d-antiplane-lsw-bimaterial/elastic/o6/double": {
       "accumulated-slip": 0.0051,
+      "cohesive-zone-expected": 0.33,
       "cohesive-zone-median": 0.54,
       "cohesive-zone-narrow": 0.049,
       "direction": 0.00028,
@@ -3988,6 +3990,7 @@
     },
     "fault2d-antiplane-lsw-healing/anisotropic/o6/double": {
       "accumulated-slip": 0.014,
+      "cohesive-zone-expected": 0.24,
       "cohesive-zone-median": 0.051,
       "cohesive-zone-narrow": 0.02,
       "direction": 1.1e-06,
@@ -4005,6 +4008,7 @@
     },
     "fault2d-antiplane-lsw-healing/elastic/o6/double": {
       "accumulated-slip": 0.014,
+      "cohesive-zone-expected": 0.24,
       "cohesive-zone-median": 0.051,
       "cohesive-zone-narrow": 0.02,
       "direction": 1.1e-06,
@@ -4022,6 +4026,7 @@
     },
     "fault2d-antiplane-lsw-tp/anisotropic/o6/double": {
       "accumulated-slip": 0.0027,
+      "cohesive-zone-expected": 0.4,
       "cohesive-zone-median": 0.056,
       "cohesive-zone-narrow": 0.06,
       "direction": 0.00014,
@@ -4040,6 +4045,7 @@
     },
     "fault2d-antiplane-lsw-tp/elastic/o6/double": {
       "accumulated-slip": 0.0027,
+      "cohesive-zone-expected": 0.4,
       "cohesive-zone-median": 0.056,
       "cohesive-zone-narrow": 0.06,
       "direction": 0.00014,
@@ -4090,6 +4096,7 @@
     },
     "fault2d-antiplane-relabel/anisotropic/o6/double": {
       "accumulated-slip": 0.0047,
+      "cohesive-zone-expected": 0.23,
       "cohesive-zone-median": 0.06,
       "cohesive-zone-narrow": 0.02,
       "direction": 0.00022,
@@ -4107,6 +4114,7 @@
     },
     "fault2d-antiplane-relabel/elastic/o6/double": {
       "accumulated-slip": 0.0047,
+      "cohesive-zone-expected": 0.23,
       "cohesive-zone-median": 0.06,
       "cohesive-zone-narrow": 0.02,
       "direction": 0.00022,
@@ -4152,6 +4160,7 @@
     },
     "fault2d-antiplane-rs-fvw-tp/anisotropic/o6/double": {
       "accumulated-slip": 0.0045,
+      "cohesive-zone-expected": 0.09,
       "cohesive-zone-median": 0.079,
       "cohesive-zone-narrow": 0.21,
       "direction": 8.2e-05,
@@ -4171,6 +4180,7 @@
     },
     "fault2d-antiplane-rs-fvw-tp/elastic/o6/double": {
       "accumulated-slip": 0.0045,
+      "cohesive-zone-expected": 0.09,
       "cohesive-zone-median": 0.079,
       "cohesive-zone-narrow": 0.21,
       "direction": 8.2e-05,
@@ -4190,6 +4200,7 @@
     },
     "fault2d-antiplane-rs-fvw/anisotropic/o6/double": {
       "accumulated-slip": 0.0041,
+      "cohesive-zone-expected": 0.26,
       "cohesive-zone-median": 0.09,
       "cohesive-zone-narrow": 0.16,
       "direction": 7.6e-05,
@@ -4207,6 +4218,7 @@
     },
     "fault2d-antiplane-rs-fvw/elastic/o6/double": {
       "accumulated-slip": 0.0041,
+      "cohesive-zone-expected": 0.26,
       "cohesive-zone-median": 0.09,
       "cohesive-zone-narrow": 0.16,
       "direction": 7.6e-05,
@@ -4280,6 +4292,7 @@
     },
     "fault2d-antiplane-surface/anisotropic/o6/double": {
       "accumulated-slip": 0.0045,
+      "cohesive-zone-expected": 0.23,
       "cohesive-zone-median": 0.039,
       "cohesive-zone-narrow": 0.02,
       "direction": 0.00019,
@@ -4297,6 +4310,7 @@
     },
     "fault2d-antiplane-surface/elastic/o6/double": {
       "accumulated-slip": 0.0045,
+      "cohesive-zone-expected": 0.23,
       "cohesive-zone-median": 0.039,
       "cohesive-zone-narrow": 0.02,
       "direction": 0.00019,
@@ -4314,6 +4328,7 @@
     },
     "fault2d-antiplane/anisotropic/o6/double": {
       "accumulated-slip": 0.0047,
+      "cohesive-zone-expected": 0.23,
       "cohesive-zone-median": 0.06,
       "cohesive-zone-narrow": 0.02,
       "direction": 0.00022,
@@ -4331,6 +4346,7 @@
     },
     "fault2d-antiplane/elastic/o6/double": {
       "accumulated-slip": 0.0047,
+      "cohesive-zone-expected": 0.23,
       "cohesive-zone-median": 0.06,
       "cohesive-zone-narrow": 0.02,
       "direction": 0.00022,
@@ -4348,6 +4364,7 @@
     },
     "fault2d-inplane-normal-average/elastic/o6/double": {
       "accumulated-slip": 0.013,
+      "cohesive-zone-expected": 0.29,
       "cohesive-zone-median": 0.02,
       "cohesive-zone-narrow": 0.039,
       "direction": 1e-06,
@@ -4364,6 +4381,7 @@
     },
     "fault2d-inplane-normal-linear/elastic/o6/double": {
       "accumulated-slip": 0.013,
+      "cohesive-zone-expected": 0.29,
       "cohesive-zone-median": 0.02,
       "cohesive-zone-narrow": 0.037,
       "direction": 1e-06,
@@ -4380,6 +4398,7 @@
     },
     "fault2d-inplane-supershear/anisotropic/o6/double": {
       "accumulated-slip": 0.0013,
+      "cohesive-zone-expected": 0.57,
       "cohesive-zone-median": 0.02,
       "cohesive-zone-narrow": 0.079,
       "direction": 3.6e-06,
@@ -4396,6 +4415,7 @@
     },
     "fault2d-inplane-supershear/elastic/o6/double": {
       "accumulated-slip": 0.0013,
+      "cohesive-zone-expected": 0.57,
       "cohesive-zone-median": 0.02,
       "cohesive-zone-narrow": 0.079,
       "direction": 3.6e-06,
@@ -4412,6 +4432,7 @@
     },
     "fault2d-inplane/anisotropic/o6/double": {
       "accumulated-slip": 0.013,
+      "cohesive-zone-expected": 0.29,
       "cohesive-zone-median": 0.02,
       "cohesive-zone-narrow": 0.032,
       "direction": 0.00018,
@@ -4428,6 +4449,7 @@
     },
     "fault2d-inplane/elastic/o6/double": {
       "accumulated-slip": 0.013,
+      "cohesive-zone-expected": 0.29,
       "cohesive-zone-median": 0.02,
       "cohesive-zone-narrow": 0.032,
       "direction": 0.00018,

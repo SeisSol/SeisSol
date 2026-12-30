@@ -213,6 +213,8 @@ void DynamicRuptureFeature::initOutputs(const solver::OutputSetup& setup) {
       convergence_.emplace(modules_, *parameters_, setup.mesh, storage_);
     }
     cohesiveZone_.emplace(modules_, setup.mesh, storage_, setup.simulationCount);
+    // (a restart loads its checkpoint later: the faults are in the state before the rupture)
+    cohesiveZone_->expect(*parameters_);
   }
 }
 
@@ -232,6 +234,7 @@ void DynamicRuptureFeature::summarize(monitoring::RunSummary& summary) {
     summary["faults"]["unconverged"] = convergence_->summary();
   }
   if (cohesiveZone_.has_value()) {
+    summary["faults"]["expectedCohesiveZone"] = cohesiveZone_->expected();
     summary["faults"]["cohesiveZone"] = cohesiveZone_->summary();
   }
 }

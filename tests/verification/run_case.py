@@ -3414,28 +3414,39 @@ def _antiplane_reference(solver, solution, points, positions, law, fastest):
     return reference
 
 
-def compare_cohesive_zone(reference, zones, simulations):
-    """The deviations of the widths of the cohesive zone that the summaries
-    `zones` of the run, one for each of its `simulations`, hold: of the median
-    along the fault and of the width that five per cent of it do not exceed,
-    from those of `reference` (see _antiplane_reference). SeisSol takes the
-    width per face of the fault, from the times of all its points. Nothing
-    where the friction law has no dynamic stress time."""
+def compare_cohesive_zone(reference, faults, simulations):
+    """The deviations of the widths of the cohesive zone that the summary
+    `faults` of the faults in the run holds for each of its `simulations`: of
+    the median along the fault and of the width that five per cent of it do
+    not exceed, from those of `reference` (see _antiplane_reference); and of
+    the width that SeisSol expects at the start of the run, which is that of a
+    fast rupture, from the latter of the two. SeisSol takes the width per face
+    of the fault, from the times of all its points. Nothing where the friction
+    law has no dynamic stress time."""
     import numpy as np
 
     widths = np.asarray(reference.get("cohesive-zone", []))
     widths = widths[np.isfinite(widths)]
     if not widths.size:
         return {}
+    zones = faults.get("cohesiveZone") or []
     if len(zones) != simulations:
         raise SystemExit("the summary of the run holds no cohesive zone")
-    deviations = {}
-    for name, share in (("median", 0.5), ("narrow", 0.05)):
-        exact = np.quantile(widths, share, method="inverted_cdf")
-        deviations[f"cohesive-zone-{name}"] = _largest(
-            abs(zone["width"][name] / exact - 1.0) for zone in zones
+    median, narrow = np.quantile(widths, (0.5, 0.05), method="inverted_cdf")
+    # (there are laws for which SeisSol expects nothing)
+    expected = faults.get("expectedCohesiveZone") or []
+    pairs = {
+        "median": [(zone["width"]["median"], median) for zone in zones],
+        "narrow": [(zone["width"]["narrow"], narrow) for zone in zones],
+        "expected": [(zone["width"]["median"], narrow) for zone in expected],
+    }
+    return {
+        f"cohesive-zone-{name}": _largest(
+            abs(width / exact - 1.0) for width, exact in found
         )
-    return deviations
+        for name, found in pairs.items()
+        if found
+    }
 
 
 def _reference_field(reference, position):
@@ -3657,8 +3668,9 @@ def _compare_antiplane_case(
         compare_antiplane(solver, reference, frame, faults, volumes, law, gauss)
         for faults, volumes in simulations
     )
-    zones = summary.get("faults", {}).get("cohesiveZone") or []
-    deviations.update(compare_cohesive_zone(reference, zones, len(simulations)))
+    deviations.update(
+        compare_cohesive_zone(reference, summary.get("faults", {}), len(simulations))
+    )
     unavailable = None
     if not any(gauss):
         unavailable = (
