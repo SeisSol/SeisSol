@@ -201,8 +201,9 @@ void LocalIntegrationRecorder<Cfg>::recordDisplacements() {
     return;
   }
   const auto* surfaceSlots = currentLayer_->var<LTS::SurfaceSlots>();
-  std::array<std::vector<real*>, Cell::NumFaces> iVelocitiesPtrs{{}};
-  std::array<std::vector<real*>, Cell::NumFaces> displacementsPtrs{};
+  auto* faceTraces = currentLayer_->var<LTS::FaceTracesDevice>(Cfg());
+  std::vector<real*> tracePtrs;
+  std::vector<real*> displacementsPtrs;
 
   const auto size = currentLayer_->size();
   for (std::size_t cell = 0; cell < size; ++cell) {
@@ -215,21 +216,20 @@ void LocalIntegrationRecorder<Cfg>::recordDisplacements() {
           FaceType::FreeSurfaceGravity;
 
       if (isRequired && notFreeSurfaceGravity) {
-        // gpu_addVelocity reads the three integrated velocities as a slice of I, which the kernel
-        // places itself (see the codegen surface_displacement.py), so it takes I where it starts
-        iVelocitiesPtrs[face].push_back(idofsPtrs_[cell]);
-        displacementsPtrs[face].push_back(deviceFaces_.displacements[surfaceSlots[cell][face]]);
+        // gpu_addVelocity reads the three integrated velocities as a slice of the trace, which the
+        // kernel places itself (see the codegen surface_displacement.py), so it takes the trace
+        // where it starts
+        tracePtrs.push_back(faceTraces[cell][face]);
+        displacementsPtrs.push_back(deviceFaces_.displacements[surfaceSlots[cell][face]]);
       }
     }
   }
 
-  for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-    if (!displacementsPtrs[face].empty()) {
-      const ConditionalKey key(*KernelNames::FaceDisplacements, *ComputationKind::None, face);
-      checkKey(key);
-      (*currentTable_)[key].set(inner_keys::Wp::Id::Ivelocities, iVelocitiesPtrs[face]);
-      (*currentTable_)[key].set(inner_keys::Wp::Id::FaceDisplacement, displacementsPtrs[face]);
-    }
+  if (!displacementsPtrs.empty()) {
+    const ConditionalKey key(*KernelNames::FaceDisplacements);
+    checkKey(key);
+    (*currentTable_)[key].set(inner_keys::Wp::Id::FaceTrace, tracePtrs);
+    (*currentTable_)[key].set(inner_keys::Wp::Id::FaceDisplacement, displacementsPtrs);
   }
 }
 

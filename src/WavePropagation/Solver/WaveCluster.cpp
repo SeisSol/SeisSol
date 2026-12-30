@@ -312,8 +312,8 @@ void WaveCluster<Cfg>::computeLocalIntegration(const StepParams& params) {
 
                 addVelocityKrnl.bindGlobals(*globalData_.onHost);
                 addVelocityKrnl.faceDisplacement = boundaryFaces_.displacements[surfaceSlots[face]];
-                addVelocityKrnl.I = integrationBuffer;
-                addVelocityKrnl.execute(face);
+                addVelocityKrnl.faceTrace = data.template get<LTS::FaceTraces>()[face];
+                addVelocityKrnl.execute();
               }
             }
           }
@@ -382,26 +382,23 @@ void WaveCluster<Cfg>::computeLocalIntegrationDevice(SEISSOL_GPU_PARAM const Ste
 
         localKernel_.computeBatchedIntegral(dataTable, timeStepWidth, streamRuntime);
 
-        for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-          const ConditionalKey key(*KernelNames::FaceDisplacements, *ComputationKind::None, face);
-          if (dataTable.contains(key)) {
-            auto& entry = dataTable[key];
-            // NOTE: the integrated velocities are not stored separately; the kernel reads them as a
-            // slice of the integrated dofs, whose start the recorded pointers are.
+        const ConditionalKey displacementKey(*KernelNames::FaceDisplacements);
+        if (dataTable.contains(displacementKey)) {
+          auto& entry = dataTable[displacementKey];
+          // the kernel reads the integrated velocities as a slice of the traces that the local
+          // integral has written, whose start the recorded pointers are
+          kernel::gpu_addVelocity<Cfg> displacementKrnl;
+          displacementKrnl.faceDisplacement =
+              entry.get<real*>(inner_keys::Wp::Id::FaceDisplacement)->getDeviceDataPtr();
+          displacementKrnl.faceTrace = const_cast<const real**>(
+              entry.get<real*>(inner_keys::Wp::Id::FaceTrace)->getDeviceDataPtr());
+          displacementKrnl.bindGlobals(*globalData_.onDevice);
 
-            kernel::gpu_addVelocity<Cfg> displacementKrnl;
-            displacementKrnl.faceDisplacement =
-                entry.get<real*>(inner_keys::Wp::Id::FaceDisplacement)->getDeviceDataPtr();
-            displacementKrnl.I = const_cast<const real**>(
-                entry.get<real*>(inner_keys::Wp::Id::Ivelocities)->getDeviceDataPtr());
-            displacementKrnl.bindGlobals(*globalData_.onDevice);
-
-            // Note: this kernel doesn't require tmp. memory
-            displacementKrnl.numElements =
-                entry.get<real*>(inner_keys::Wp::Id::FaceDisplacement)->getSize();
-            displacementKrnl.streamPtr = streamRuntime_.stream();
-            displacementKrnl.execute(face);
-          }
+          // Note: this kernel doesn't require tmp. memory
+          displacementKrnl.numElements =
+              entry.get<real*>(inner_keys::Wp::Id::FaceDisplacement)->getSize();
+          displacementKrnl.streamPtr = streamRuntime_.stream();
+          displacementKrnl.execute();
         }
 
         // what the cells leave on a face for a neighbor that does not read the trace of this step

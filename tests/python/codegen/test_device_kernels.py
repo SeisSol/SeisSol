@@ -285,3 +285,22 @@ def test_the_faces_of_a_cell_in_one_kernel(kernels, configuration):
         }
         values[target] = results(host, values_of(host, **operands))[target]
     assert_same({target: device}, {target: values[target]})
+
+
+@pytest.mark.parametrize("configuration", CONFIGURATIONS)
+def test_a_face_moves_with_its_cell(kernels, configuration):
+    """The displacement of a face takes the velocities from the trace that the cell leaves
+    there: they have to be those of the cell at the nodes of the face."""
+    of = kernels[configuration]
+    for face in range(4):
+        trace = of[f"::_faceTrace_{face}"]
+        values = values_of(trace)
+        move = of["::addVelocity"]
+        before = values_of(move, **results(trace, values))
+        found = results(move, before)["faceDisplacement"] - before["faceDisplacement"]
+
+        # the kernel of a surface with gravity takes the values of a cell at the nodes
+        constants = tensors(of[f"::_fsgKernel_{face}"])
+        atNodes = constants[f"V3mTo2nFace({face})"].values_as_ndarray()
+        expected = atNodes @ values["I"] @ before["selectVelocity"]
+        assert_same({"velocities": found}, {"velocities": expected})
