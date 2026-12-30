@@ -44,7 +44,7 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 # set hardware specific definition needed for seissol compilation
 # 'process_users_input' returns the following:
 #
-#       switches: HDF5, NETCDF, GRAPH_PARTITIONING_LIBS, MPI, OPENMP, ASAGI, MEMKIND,
+#       switches: HDF5, GRAPH_PARTITIONING_LIBS, MPI, OPENMP, ASAGI, MEMKIND,
 #                 PROXY_PYBINDING, ENABLE_PIC_COMPILATION, PREMULTIPLY_FLUX, SHARED
 #
 #       user input:   HOST_ARCH, DEVICE_ARCH, DEVICE_SUB_ARCH,
@@ -270,6 +270,11 @@ if (NUMA_AWARE_PINNING)
   target_link_libraries(seissol-common-properties INTERFACE NUMA::NUMA)
 endif()
 
+if (MPI)
+  set(HDF5_PREFER_PARALLEL True)
+endif()
+set(SEISSOL_HDF5_COMPONENTS C)
+
 if (ASAGI)
   find_package (asagi)
   if (NOT asagi_FOUND)
@@ -280,29 +285,21 @@ if (ASAGI)
 
   target_link_libraries(seissol-common-properties INTERFACE asagi::asagi)
   target_compile_definitions(seissol-common-properties INTERFACE USE_ASAGI)
-endif()
 
-#set(HDF5_PREFER_PARALLEL True)
-if (NETCDF)
-  find_package(NetCDF REQUIRED)
-  target_include_directories(seissol-common-properties INTERFACE ${NetCDF_INCLUDE_DIRS})
-  target_link_libraries(seissol-common-properties INTERFACE ${NetCDF_LIBRARY})
-  target_compile_definitions(seissol-common-properties INTERFACE USE_NETCDF)
+  # An ASAGI that can read its files with HDF5 tells so in its package config, and brings the
+  # libraries along that it uses. An older one reads them with NetCDF, which it leaves to our link
+  # if it is a static library, and with it the high-level library of HDF5.
+  if (NOT DEFINED asagi_HDF5)
+    find_package(NetCDF REQUIRED)
+    target_link_libraries(seissol-common-properties INTERFACE NetCDF::NetCDF)
+    list(APPEND SEISSOL_HDF5_COMPONENTS HL)
+  endif()
 endif()
 
 if (HDF5)
-  if (MPI)
-    set(HDF5_PREFER_PARALLEL True)
-  endif()
-  if (NETCDF)
-    find_package(HDF5 REQUIRED COMPONENTS C HL)
-    target_include_directories(seissol-common-properties INTERFACE ${HDF5_INCLUDE_DIRS})
-    target_link_libraries(seissol-common-properties INTERFACE ${HDF5_C_HL_LIBRARIES} ${HDF5_C_LIBRARIES})
-  else()
-    find_package(HDF5 REQUIRED COMPONENTS C)
-    target_include_directories(seissol-common-properties INTERFACE ${HDF5_INCLUDE_DIRS})
-    target_link_libraries(seissol-common-properties INTERFACE ${HDF5_C_LIBRARIES})
-  endif()
+  find_package(HDF5 REQUIRED COMPONENTS ${SEISSOL_HDF5_COMPONENTS})
+  target_include_directories(seissol-common-properties INTERFACE ${HDF5_INCLUDE_DIRS})
+  target_link_libraries(seissol-common-properties INTERFACE ${HDF5_C_HL_LIBRARIES} ${HDF5_C_LIBRARIES})
   target_compile_definitions(seissol-common-properties INTERFACE USE_HDF)
 
   # HDF5_PROVIDES_PARALLEL needed for Hdf5 2.0 upwards (cf. https://www.hdfgroup.org/2025/11/10/release-of-hdf5-2-0-0-newsletter-207/ )

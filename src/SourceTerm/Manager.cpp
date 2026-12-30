@@ -30,12 +30,14 @@
 #include "Memory/Tree/Layer.h"
 #include "Model/CommonDatastructures.h"
 #include "Model/Datastructures.h" // IWYU pragma: keep
+#include "NRFReader.h"
 #include "Numerical/BasisFunction.h"
 #include "Parallel/Helper.h"
 #include "Parallel/MPI.h"
 #include "PointSource.h"
 #include "Solver/Settings.h"
 #include "Solver/TimeStepping/TimeManager.h"
+#include "SourceTerm/NRF.h"
 #include "SourceTerm/Typedefs.h"
 
 #include <Eigen/Core>
@@ -45,18 +47,12 @@
 #include <cstddef>
 #include <cstring>
 #include <memory>
+#include <mpi.h>
 #include <string>
 #include <unordered_map>
 #include <utility>
 #include <utils/logger.h>
 #include <vector>
-
-#ifdef USE_NETCDF
-#include "NRFReader.h"
-#include "SourceTerm/NRF.h"
-
-#include <mpi.h>
-#endif
 
 #ifdef ACL_DEVICE
 #include "Common/Real.h"
@@ -106,7 +102,6 @@ struct SourceFile {
   std::vector<std::size_t> meshIds;
 };
 
-#if defined(USE_NETCDF) && !defined(NETCDF_PASSIVE)
 template <typename Cfg>
 void transformNRFSourceToInternalSource(const Subfault& subfault,
                                         const Offsets& offsets,
@@ -214,7 +209,6 @@ struct NrfFile : public SourceFile {
                                        sources.sampleRange[index]);
   }
 };
-#endif // defined(USE_NETCDF) && !defined(NETCDF_PASSIVE)
 
 struct FsrmFile : public SourceFile {
   FSRMSource fsrm;
@@ -530,13 +524,8 @@ void Manager::loadSources(seissol::initializer::parameters::PointSourceType sour
   auto sourceClusters = std::vector<std::unique_ptr<seissol::kernels::PointSourceCluster>>();
   if (sourceType == seissol::initializer::parameters::PointSourceType::NrfSource) {
     logInfo() << "Reading an NRF source (type 42).";
-#if defined(USE_NETCDF) && !defined(NETCDF_PASSIVE)
     sourceClusters =
         loadSourceFile<NrfFile>(fileName, mesh, ltsStorage, backmap, settings, memkind);
-#else
-    logError() << "NRF sources (type 42) need SeisSol to be linked with an (active) Netcdf "
-                  "library. However, this is not the case for this build.";
-#endif
   } else if (sourceType == seissol::initializer::parameters::PointSourceType::FsrmSource) {
     logInfo() << "Reading an FSRM source (type 50).";
     sourceClusters =

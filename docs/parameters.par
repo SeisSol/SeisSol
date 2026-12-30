@@ -136,7 +136,7 @@ samplechunk = 0 ! (hdf5 only) as receiversamplechunk in the output section
 
 &SourceType
 !Type = 50   ! 50: point source described by an ASCII file
-!Type = 42   ! 42: finite source in netcdf format
+!Type = 42   ! 42: finite source in NRF format (NetCDF-4, read with HDF5)
 !FileName = 'source_norm.dat'
 /
 

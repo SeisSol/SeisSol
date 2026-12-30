@@ -58,16 +58,14 @@ build)
 
   cmake --version
 
-  # without NetCDF, as on macOS. The snapshot references of the verification tests come from
-  # another environment, which this one deviates from by rounding; they run in the first
-  # configuration only. No NUMA-aware pinning (it is Linux-only), and mpiexec for the MPI tests, by
-  # default
+  # The snapshot references of the verification tests come from another environment, which this one
+  # deviates from by rounding; they run in the first configuration only. No NUMA-aware pinning (it is
+  # Linux-only), and mpiexec for the MPI tests, by default
   # shellcheck disable=SC2086
   cmake -S seissol -B build -GNinja \
     -DCMAKE_PREFIX_PATH="${DEPS}/hdf5;${DEPS}/easi" \
     ${MPI_HINTS} \
     -DGEMM_TOOLS_LIST=PSpaMM \
-    -DNETCDF=OFF \
     -DCOVERAGE=OFF \
     -DTESTING=ON \
     -DTESTING_GENERATED=ON \

@@ -34,14 +34,14 @@ cpu)
   # (the checkout of the job has no submodules)
   git -C .. submodule update --init
   export CMAKE_PREFIX_PATH="${CMAKE_PREFIX_PATH:-/opt/dependencies}"
-  cmake .. -DGEMM_TOOLS_LIST=none -DNETCDF=OFF -DASAGI=OFF -DHDF5=ON -DCMAKE_BUILD_TYPE=Debug \
+  cmake .. -DGEMM_TOOLS_LIST=none -DASAGI=OFF -DHDF5=ON -DCMAKE_BUILD_TYPE=Debug \
     -DTESTING=ON -DLOG_LEVEL=warning -DLOG_LEVEL_MASTER=info -DHOST_ARCH=hsw -DCONFIGS=ci-cpu \
     -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DGRAPH_PARTITIONING_LIBS=ptscotch
   make -j "$(ci_cpus)" seissol-codegen
   ;;
 gpu)
   CC=gcc CXX=g++ cmake .. -GNinja -DCMAKE_BUILD_TYPE=Debug -DTESTING=ON -DLOG_LEVEL=warning \
-    -DLOG_LEVEL_MASTER=info -DHOST_ARCH=hsw -DGEMM_TOOLS_LIST=none -DNETCDF=OFF -DASAGI=OFF -DHDF5=ON \
+    -DLOG_LEVEL_MASTER=info -DHOST_ARCH=hsw -DGEMM_TOOLS_LIST=none -DASAGI=OFF -DHDF5=ON \
     -DDEVICE_BACKEND=acpp -DDEVICE_ARCH=sm_75 -DDEVICE_CODEGEN=tensorforge -DCONFIGS=ci-gpu \
     -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
   ninja seissol-codegen

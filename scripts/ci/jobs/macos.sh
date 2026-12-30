@@ -35,13 +35,12 @@ build)
 
   cmake --version
 
-  # without NetCDF for consistency with the clang-tidy check. The snapshot references of the
-  # verification tests come from another environment, which this one deviates from by rounding, as
-  # the CPU CI (scripts/compile/compile-variants.yaml). They run in the first configuration only, as
-  # before the configurations were built into one executable; the CPU CI runs them in all.
+  # The snapshot references of the verification tests come from another environment, which this one
+  # deviates from by rounding, as the CPU CI (scripts/compile/compile-variants.yaml). They run in the
+  # first configuration only, as before the configurations were built into one executable; the CPU CI
+  # runs them in all.
   cmake .. -GNinja -DCMAKE_INSTALL_PREFIX="${INSTALL_PREFIX:-/opt/seissol}" \
     -DGEMM_TOOLS_LIST=PSpaMM \
-    -DNETCDF=OFF \
     -DCOVERAGE=OFF \
     -DTESTING=ON \
     -DTESTING_GENERATED=ON \

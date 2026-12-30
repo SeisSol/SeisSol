@@ -2556,39 +2556,37 @@ endforeach()
 # the shear modulus of the patch if it brings its own.
 # ---------------------------------------------------------------------------
 
-if (NETCDF)
-  foreach (motion slip opening)
-    foreach (format fsrm:50:1 nrf:42:4)
-      string(REPLACE ":" ";" format ${format})
-      list(GET format 0 name)
-      list(GET format 1 type)
-      list(GET format 2 ranks)
-      seissol_add_minitest(
-          NAME source-${motion}-${name}
-          MESH box48
-          PARAMETERS wave.par
-          STEPS 20
-          RANKS ${ranks}
-          SET ${SEISSOL_ZERO_STATE} "SourceType.Type=${type}"
-              "SourceType.FileName='source-${motion}-s{fused}.${name}'"
-          FILES "${SEISSOL_FINITE_SOURCES}/source-${motion}-s{fused}.${name}"
-          REQUIRE equations=elastic
-          ACTIVITY "v1|v2|v3:1e-12"
-          NO_SNAPSHOT
-          LABELS "smoke;source;nrf")
-      set_property(TEST verification.source-${motion}-${name}${SEISSOL_VERIFICATION_SUFFIX}
-                   APPEND PROPERTY FIXTURES_REQUIRED finite-sources)
-    endforeach()
-    seissol_add_comparison(
-        NAME identity-source-${motion}
-        REFERENCE source-${motion}-fsrm
-        CANDIDATE source-${motion}-nrf
-        TOLERANCE 1e-12
-        SINGLE_TOLERANCE 1e-4
-        SCALE column
-        LABELS "identity;source;nrf")
+foreach (motion slip opening)
+  foreach (format fsrm:50:1 nrf:42:4)
+    string(REPLACE ":" ";" format ${format})
+    list(GET format 0 name)
+    list(GET format 1 type)
+    list(GET format 2 ranks)
+    seissol_add_minitest(
+        NAME source-${motion}-${name}
+        MESH box48
+        PARAMETERS wave.par
+        STEPS 20
+        RANKS ${ranks}
+        SET ${SEISSOL_ZERO_STATE} "SourceType.Type=${type}"
+            "SourceType.FileName='source-${motion}-s{fused}.${name}'"
+        FILES "${SEISSOL_FINITE_SOURCES}/source-${motion}-s{fused}.${name}"
+        REQUIRE equations=elastic
+        ACTIVITY "v1|v2|v3:1e-12"
+        NO_SNAPSHOT
+        LABELS "smoke;source;nrf")
+    set_property(TEST verification.source-${motion}-${name}${SEISSOL_VERIFICATION_SUFFIX}
+                 APPEND PROPERTY FIXTURES_REQUIRED finite-sources)
   endforeach()
-endif()
+  seissol_add_comparison(
+      NAME identity-source-${motion}
+      REFERENCE source-${motion}-fsrm
+      CANDIDATE source-${motion}-nrf
+      TOLERANCE 1e-12
+      SINGLE_TOLERANCE 1e-4
+      SCALE column
+      LABELS "identity;source;nrf")
+endforeach()
 
 # ---------------------------------------------------------------------------
 # Where the run puts the mesh: it adds a displacement to the vertices of the

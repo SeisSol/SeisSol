@@ -20,7 +20,11 @@
 namespace seissol::io::reader::file {
 class Hdf5Reader {
   public:
+  //! @brief Reads files together with the other ranks of @p comm; each one gets a part of the rows.
   explicit Hdf5Reader(MPI_Comm comm);
+  //! @brief Reads whole files, and in this process only. That works without MPI, too, i.e. before
+  //! MPI_Init.
+  Hdf5Reader();
   void openFile(const std::string& name);
   void openGroup(const std::string& name);
   template <typename T>
@@ -78,6 +82,9 @@ class Hdf5Reader {
   void checkExistence(const std::string& name, const std::string& type);
 
   private:
+  //! Whether the ranks of a communicator read together.
+  [[nodiscard]] bool collective() const;
+
   std::stack<hid_t> handles_;
   MPI_Comm comm_;
 };

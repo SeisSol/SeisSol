@@ -118,6 +118,7 @@ Checking the NRF file
 ^^^^^^^^^^^^^^^^^^^^^
 
 You may manually inspect an NRF file to verify its correctness.
+NRF files are NetCDF-4 files, which are HDF5 files as well; hence, ``h5dump -d subfaults sources.nrf`` shows their content.
 If you have NetCDF installed, you may enter
 
 ::

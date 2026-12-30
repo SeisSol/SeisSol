@@ -90,7 +90,7 @@ yaml-cpp, Lua and easi (with Lua, which also evaluates ``!FunctionMap``), from t
       -DASAGI=OFF -DLUA=ON -DCMAKE_POSITION_INDEPENDENT_CODE=ON
     ninja -C easi/build install
 
-NetCDF (for ASAGI and for point sources in the NRF format) is available as ``netcdf-c/4.9.3-intel25-impi``,
+NetCDF (for ASAGI) is available as ``netcdf-c/4.9.3-intel25-impi``,
 by its path like HDF5; we have not tested it there.
 
 .. _supermuc-ng-phase2-igc:
@@ -154,7 +154,7 @@ of one node with ``ninja -j 96``, which takes about seven minutes.
     git clone --recursive https://github.com/SeisSol/SeisSol.git seissol
     cmake -S seissol -B seissol/build -GNinja -DCMAKE_BUILD_TYPE=Release \
       -DDEVICE_BACKEND=oneapi -DDEVICE_ARCH=pvc -DHOST_ARCH=skx \
-      -DPRECISION=single -DORDER=6 -DEQUATIONS=elastic -DNETCDF=OFF -DASAGI=OFF \
+      -DPRECISION=single -DORDER=6 -DEQUATIONS=elastic -DASAGI=OFF \
       -DUSE_GRAPH_CAPTURING=OFF \
       -DTensorForge_DIR=$(python3 -c "import tensorforge, os; print(os.path.dirname(tensorforge.__file__))")/share/cmake
     ninja -C seissol/build -j 96

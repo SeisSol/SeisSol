@@ -62,13 +62,11 @@ configure_file(
     COPYONLY
 )
 
-if (NETCDF)
-    configure_file(
-        ${CMAKE_CURRENT_SOURCE_DIR}/Reader/source_loh.nrf
-        ${CMAKE_CURRENT_BINARY_DIR}/Testing/source_loh.nrf
-        COPYONLY
-    )
-endif()
+configure_file(
+    ${CMAKE_CURRENT_SOURCE_DIR}/Reader/source_loh.nrf
+    ${CMAKE_CURRENT_BINARY_DIR}/Testing/source_loh.nrf
+    COPYONLY
+)
 
 configure_file("Setup.h.in"
                "${CMAKE_CURRENT_BINARY_DIR}/Setup.h")
@@ -187,10 +185,7 @@ seissol_add_test_module(physics         Physics/TestPhysics.cpp)
 seissol_add_test_module(resultwriter    ResultWriter/TestResultWriter.cpp)
 seissol_add_test_module(solver          Solver/TestSolver.cpp)
 seissol_add_test_module(sourceterm      SourceTerm/TestSourceTerm.cpp)
-
-if (NETCDF)
-    seissol_add_test_module(reader      Reader/ReaderTest.cpp)
-endif()
+seissol_add_test_module(reader          Reader/ReaderTest.cpp)
 
 # =============================================================================
 # Multi-rank MPI test targets (WS2)

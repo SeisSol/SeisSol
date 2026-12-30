@@ -38,6 +38,8 @@ hid_t _ehh(hid_t data, const char* file, int line) {
 namespace seissol::io::reader::file {
 
 Hdf5Reader::Hdf5Reader(MPI_Comm comm) : comm_(comm) {}
+Hdf5Reader::Hdf5Reader() : comm_(MPI_COMM_NULL) {}
+bool Hdf5Reader::collective() const { return comm_ != MPI_COMM_NULL; }
 void Hdf5Reader::checkExistence(const std::string& name, const std::string& type) {
   if (handles_.empty()) {
     // we're opening a file, i.e. we'd need to check for the existence here
@@ -56,13 +58,12 @@ void Hdf5Reader::checkExistence(const std::string& name, const std::string& type
 
 void Hdf5Reader::openFile(const std::string& name) {
   checkExistence(name, "file");
+  // no bounds for the version of the file format: some versions of HDF5 would refuse files with
+  // a newer one than the upper bound, even if they can read them
   const hid_t h5falist = _eh(H5Pcreate(H5P_FILE_ACCESS));
-#ifdef H5F_LIBVER_V18
-  _eh(H5Pset_libver_bounds(h5falist, H5F_LIBVER_V18, H5F_LIBVER_V18));
-#else
-  _eh(H5Pset_libver_bounds(h5falist, H5F_LIBVER_LATEST, H5F_LIBVER_LATEST));
-#endif
-  _eh(H5Pset_fapl_mpio(h5falist, comm_, MPI_INFO_NULL));
+  if (collective()) {
+    _eh(H5Pset_fapl_mpio(h5falist, comm_, MPI_INFO_NULL));
+  }
   const hid_t file = _eh(H5Fopen(name.c_str(), H5F_ACC_RDONLY, h5falist));
   _eh(H5Pclose(h5falist));
 
@@ -121,6 +122,10 @@ std::size_t Hdf5Reader::dataCount(const std::string& name) {
   _eh(H5Sclose(dataspace));
   _eh(H5Dclose(dataset));
 
+  if (!collective()) {
+    return dims[0];
+  }
+
   const int mpisize = seissol::Mpi::sizeOf(comm_);
   const int mpirank = seissol::Mpi::rankOf(comm_);
 
@@ -164,7 +169,9 @@ void Hdf5Reader::readDataRaw(void* data,
   checkExistence(name, "dataset");
   const hid_t h5alist = H5Pcreate(H5P_DATASET_XFER);
   _eh(h5alist);
-  _eh(H5Pset_dxpl_mpio(h5alist, H5FD_MPIO_COLLECTIVE));
+  if (collective()) {
+    _eh(H5Pset_dxpl_mpio(h5alist, H5FD_MPIO_COLLECTIVE));
+  }
 
   const hid_t dataset = _eh(H5Dopen(handles_.top(), name.c_str(), H5P_DEFAULT));
   const hid_t dataspace = _eh(H5Dget_space(dataset));
@@ -181,9 +188,12 @@ void Hdf5Reader::readDataRaw(void* data,
   }
 
   const std::size_t chunksize = std::max(1_UZ, 2'000'000'000_UZ / (targetType->size() * dimprod));
-  const std::size_t rounds =
-      seissol::Mpi::mpi.allreduce((count + chunksize - 1) / chunksize, MPI_MAX, comm_);
-  const std::size_t start = seissol::Mpi::mpi.scan(count, MPI_SUM, false, comm_);
+  std::size_t rounds = (count + chunksize - 1) / chunksize;
+  std::size_t start = 0;
+  if (collective()) {
+    rounds = seissol::Mpi::mpi.allreduce(rounds, MPI_MAX, comm_);
+    start = seissol::Mpi::mpi.scan(count, MPI_SUM, false, comm_);
+  }
 
   std::vector<hsize_t> nullstart(rank);
   std::vector<hsize_t> readcount(rank);

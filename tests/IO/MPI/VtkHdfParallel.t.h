@@ -158,6 +158,15 @@ TEST_CASE("IO/VtkHdf: unequal partitions produce one consistent grid" * doctest:
 
   hdf5.closeGroup();
   hdf5.closeFile();
+
+  // a reader without a communicator hands every rank the whole file as well
+  reader::file::Hdf5Reader alone;
+  alone.openFile(path);
+  alone.openGroup("VTKHDF");
+  CHECK(alone.readData<std::int64_t>("Connectivity") == connectivity);
+  CHECK(alone.readData<double>("Points") == points);
+  alone.closeGroup();
+  alone.closeFile();
 }
 
 /**
