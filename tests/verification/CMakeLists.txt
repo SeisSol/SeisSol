@@ -39,9 +39,9 @@ else()
   set(SEISSOL_CAP_SCIPY "false")
 endif()
 
-# The exact waves of seissol_add_fault_modes start from a function of space and time in an easi file,
-# for which easi needs Lua. Its package does not tell whether it has it; so parse such a function
-# with it. Where that is not possible, the cases are skipped, by the capability easi-lua.
+# The exact waves of seissol_add_fault_modes start from functions in an easi file, for which easi
+# needs Lua. Its package does not tell whether it has it; so parse such a function with it. Where that
+# is not possible, the cases are skipped, by the capability easi-lua.
 set(SEISSOL_CAP_EASI_LUA "false")
 if (CMAKE_CROSSCOMPILING AND NOT CMAKE_CROSSCOMPILING_EMULATOR)
   message(STATUS "Verification: cannot tell if easi has Lua when cross-compiling")
@@ -1285,14 +1285,16 @@ endfunction()
 # time (see faultmodes.py). They run on faultskew288, as NAME-coarse, and on
 # faultskew1152, whose cells are half as long, as NAME-fine, with half the time
 # step; with LTS, on meshes of cells of different size along the fault, in
-# clusters. run_case.py order holds the slip rate and the stresses on the fault,
-# and the waves in all cells, at the end of either run against the exact ones.
-# From one to the other, the errors have to fall with the order of the
-# configuration, less 0.75 for meshes this coarse, or with LEAST_ORDER, where the
-# friction law does not reach that; and those of the fine run have to stay below
-# the thresholds of cases/thresholds-faultmodes.json. In single precision, rounding
-# is all that is left of the errors. The start of the runs is a function in an
-# easi file, for which easi needs Lua.
+# clusters. run_case.py order holds the outputs of the fault and of the wave field
+# at the end of either run against the exact waves. From one to the other, the
+# errors have to fall with the order of the configuration, less 0.75 for meshes
+# this coarse, or with LEAST_ORDER, where the friction law does not reach that; and
+# those of the fine run have to stay below the thresholds of
+# cases/thresholds-faultmodes.json. In single precision, rounding is all that is
+# left of the errors. The waves at the start are functions in an
+# easi file, for which easi needs Lua. (With functions of the time as well, SeisSol
+# would compare the waves by itself; but these need easi 1.5, and not every machine
+# has it.)
 # ---------------------------------------------------------------------------
 
 function(seissol_add_fault_modes)
@@ -1328,7 +1330,7 @@ function(seissol_add_fault_modes)
         REQUIRE equations=elastic|anisotropic precision=double fused=1 easi-lua=true
         SET "IniCondition.cICType='easi'"
             "IniCondition.filename='faultmodes-${FM_PROBLEM}-initial.yaml'"
-            "IniCondition.hastime=1"
+            "IniCondition.hastime=0"
             "DynamicRupture.FL=16"
             "DynamicRupture.ModelFileName='faultmodes-${FM_PROBLEM}-fault.yaml'"
             "DynamicRupture.OutputPointType=4"
@@ -1337,6 +1339,9 @@ function(seissol_add_fault_modes)
             "Elementwise.OutputMask=1 1 1 1 1 1 0 1 1 1 1 0"
             "Elementwise.refinement_strategy=2"
             "Elementwise.refinement=1"
+            "Output.WaveFieldOutput=1"
+            "Output.TimeInterval=0.1220703125"
+            "Output.Refinement=2"
             "Output.RFileName='receiver-faultmodes.dat'"
             "Output.EnergyOutput=0"
         NO_SNAPSHOT

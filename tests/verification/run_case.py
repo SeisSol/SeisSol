@@ -3955,28 +3955,6 @@ def _command_strip(args):
     return 1 if problems else 0
 
 
-def wave_errors(path, equations):
-    """The errors of the velocities and of the stresses in all cells at the end of a
-    run, from ``<prefix>-analysis.csv``, in L2 and relative to the waves."""
-    velocities = ANALYSIS_VELOCITIES[equations]
-    norms = read_analysis(path, velocities)
-    errors = {}
-    for name in ("velocity", "stress"):
-        absolute = {
-            variable: value
-            for variable, value in norms["L2"].items()
-            if (int(variable) in velocities) == (name == "velocity")
-        }
-        # a component that the waves leave zero has no relative error
-        waves = [
-            absolute[variable] / relative
-            for variable, relative in norms["L2_rel"].items()
-            if variable in absolute and relative > 0.0
-        ]
-        errors[name] = math.hypot(*absolute.values()) / math.hypot(*waves)
-    return errors
-
-
 def _command_order(args):
     """Hold the exact waves of a box with a slipping fault (see faultmodes.py) on two
     meshes, the cells of the second half as long as those of the first, against the
@@ -3998,22 +3976,22 @@ def _command_order(args):
             (work / "parameters.par").read_text(encoding="utf-8")
         )
         prefix = parameters.get("Output", "OutputFile") or "output/out"
-        times, points, attributes = read_elementwise(work / f"{prefix}-fault.xdmf")
         end = float(parameters.get("AbortCriteria", "EndTime"))
-        if not math.isclose(times[-1], end, rel_tol=1e-12) or end != faultmodes.END:
-            raise SystemExit(
-                f"the output of the fault ends at {times[-1]!r} and the run at {end!r}, "
-                f"but the solution is meant for {faultmodes.END!r}"
-            )
-        last = {name: values[-1] for name, values in attributes.items()}
-        errors.append(
-            {
-                **faultmodes.fault_errors(problem, end, points, last),
-                **wave_errors(
-                    work / f"{prefix}-analysis.csv", capabilities["equations"]
-                ),
-            }
-        )
+        (volume,) = field_outputs(work, prefix, "volume")
+        found = {}
+        for path, compare in (
+            (work / f"{prefix}-fault.xdmf", faultmodes.fault_errors),
+            (volume, faultmodes.cell_errors),
+        ):
+            times, points, attributes = read_elementwise(path)
+            if not math.isclose(times[-1], end, rel_tol=1e-12) or end != faultmodes.END:
+                raise SystemExit(
+                    f"{path.name} ends at {times[-1]!r} and the run at {end!r}, but the "
+                    f"solution is meant for {faultmodes.END!r}"
+                )
+            last = {name: values[-1] for name, values in attributes.items()}
+            found.update(compare(problem, end, points, last))
+        errors.append(found)
 
     # on meshes as coarse as these, the errors do not fall quite as fast yet
     least = args.least_order or int(capabilities["order"]) - 0.75

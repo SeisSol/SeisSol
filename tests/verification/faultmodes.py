@@ -399,13 +399,13 @@ PROBLEMS = {"free": free, "slide": slide, "weakening": weakening}
 
 
 def _lua(quantities):
-    """The lines of an easi component that evaluates terms, given by the names of their
-    sums."""
+    """The lines of an easi component that evaluates terms at the start, given by the
+    names of their sums."""
     functions, sums = {}, {}
 
     def value(prefix, argument, function):
-        """The variable of a function of r, y or t, each of which is computed once, as
-        a factor of a product; none for a constant."""
+        """The variable of a function of r or y, each of which is computed once, as a
+        factor of a product; none for a constant."""
         if function == CONSTANT:
             return []
         names = functions.setdefault((prefix, argument), {})
@@ -417,8 +417,7 @@ def _lua(quantities):
             + (["side"] if term.odd else [])
             + value("a", "r", term.across)
             + value("b", 'x["y"]', term.along)
-            + value("c", 'x["t"]', term.time)
-            for term in terms
+            for term in combined(fixed(terms, "time", 0.0))
         ]
         sums[quantity] = " + ".join(map(" * ".join, products)) or "0.0"
 
@@ -451,8 +450,8 @@ def _lua(quantities):
 
 
 def write(directory):
-    """Write the initial state, which is the solution at any time as well, and the fault
-    of every problem, as faultmodes-<problem>-{initial,fault}.yaml."""
+    """Write the state at the start and the fault of every problem, as
+    faultmodes-<problem>-{initial,fault}.yaml."""
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     for name, problem in PROBLEMS.items():
@@ -487,22 +486,43 @@ def write(directory):
 # --------------------------------------------------------------------------
 
 
-def fault_errors(problem, time, points, attributes):
-    """The errors of the slip rate and of the traction that an elementwise output of the
-    fault has at its points, given by its attributes, a value per point each: as root mean
-    squares over the fault, relative to the slip rate and to the stresses of the waves
-    there. The output takes the friction coefficient from the quadrature point next to
-    each of its points; where that changes along the fault, this leaves an error of the
-    first order in the shear stress, so that the normal stress stands alone."""
+def _norm(values):
+    """The root of the sum of the mean squares of arrays."""
     import numpy as np
 
+    return math.sqrt(sum(float(np.mean(np.square(value))) for value in values))
+
+
+def cell_errors(problem, time, points, attributes):
+    """The errors of the velocities and of the stresses that an output of the wave field
+    has at its points, given by its attributes, a value per point each: as root mean
+    squares over the points, relative to the waves."""
+    import numpy as np
+
+    r, side = X - np.abs(points[:, 0]), np.where(points[:, 0] < 0.0, -1.0, 1.0)
+    waves = {
+        quantity: evaluate(terms, r, points[:, 1], time, side)
+        for quantity, terms in fields(problem.displacement).items()
+    }
+    errors = {}
+    for name, kind in (("velocity", "v"), ("stress", "s")):
+        exact = {q: values for q, values in waves.items() if q[0] == kind}
+        rest = _norm(attributes[q] - values for q, values in exact.items())
+        errors[name] = rest / _norm(exact.values())
+    return errors
+
+
+def fault_errors(problem, time, points, attributes):
+    """The errors of the slip rate and of the traction that an elementwise output of the
+    fault has at its points, in the same way, relative to the slip rate and to the
+    stresses of the waves there. The output takes the friction coefficient from the
+    quadrature point next to each of its points; where that changes along the fault, this
+    leaves an error of the first order in the shear stress, so that the normal stress
+    stands alone."""
     y = points[:, 1]
 
-    def norm(values):
-        return math.sqrt(sum(float(np.mean(np.square(value))) for value in values))
-
     def difference(columns):
-        return norm(
+        return _norm(
             attributes[column] - sign * problem.on_fault(quantity, y, time)
             for column, sign, quantity in columns
         )
@@ -518,9 +538,9 @@ def fault_errors(problem, time, points, attributes):
     stresses = [problem.on_fault(quantity, y, time) for quantity in QUANTITIES[:6]]
     return {
         "slip-rate": difference(slip_rate)
-        / norm(problem.on_fault(quantity, y, time) for _, _, quantity in slip_rate),
+        / _norm(problem.on_fault(quantity, y, time) for _, _, quantity in slip_rate),
         # (the shear stresses count twice in the norm of the tensor)
-        name: difference(traction) / norm(stresses + stresses[3:]),
+        name: difference(traction) / _norm(stresses + stresses[3:]),
     }
 
 

@@ -405,12 +405,12 @@ from the end of the fault (``slip``). Of one that stops, it takes the largest sl
 the receivers that are two widths beyond the start, relative to :math:`u(0)` as well
 (``slip-ahead``).
 
-The waves of ``faultmodes.py`` are compared at the end of the run. The errors of the
-velocities and of the stresses of all cells are those that SeisSol reports against its
-initial condition, in L2 and relative to the waves (``velocity`` and ``stress``); the
-slip rate and the traction come from the elementwise output of the fault, on faces
-split in four, as root mean squares over the fault, relative to the slip rate and to
-the stresses of the waves there (``slip-rate`` and ``traction``). In
+The waves of ``faultmodes.py`` are compared at the end of the run, at the points of
+two outputs and in the root mean square over these: the velocities and the stresses in
+the wave field output, on cells split in eight, relative to those of the waves
+(``velocity`` and ``stress``), and the slip rate and the traction in the elementwise
+output of the fault, on faces split in four, relative to the slip rate and to the
+stresses of the waves there (``slip-rate`` and ``traction``). In
 ``fault-modes-weakening``, the friction coefficient changes along the fault, and the
 output takes that of the Gauss point nearest to it, which leaves an error of the
 first order in space; so only the normal stress is compared there
