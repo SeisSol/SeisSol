@@ -396,8 +396,8 @@ endif()
 # to material-{equations}.yaml, and a build whose equation system has no such
 # file yet skips the case, which keeps that gap visible as well.
 #
-# The easi files of a case that runs in the set ci-cpu do without !FunctionMap and
-# !LuaMap: most CI jobs build easi without Lua and ImpalaJIT, which it needs for
+# The easi files of a case do without !FunctionMap and !LuaMap, which is checked
+# below: most CI jobs build easi without Lua and ImpalaJIT, which it needs for
 # them (scripts/ci/build-easi.sh). A cosine can be a !PolynomialMap. And an
 # !EvalModel does not go below a filter, such as !GroupFilter: easi before 1.5.2,
 # which the CI images have, then writes behind the end of its values.
@@ -430,6 +430,16 @@ endif()
 # the wave field and of the free surface instead of those of receiver.dat (see
 # seissol_add_output_check, which sets up such cases).
 # ---------------------------------------------------------------------------
+
+file(GLOB SEISSOL_CASE_MODELS "${CMAKE_CURRENT_SOURCE_DIR}/cases/*.yaml")
+foreach (file ${SEISSOL_CASE_MODELS})
+  file(STRINGS ${file} functions REGEX "^[^#]*!(FunctionMap|LuaMap)" LIMIT_COUNT 1)
+  if (functions)
+    message(FATAL_ERROR "${file} has functions (${functions}). The easi of most CI jobs cannot "
+                        "read them, so that the cases with this file would fail there. Please use "
+                        "e.g. an !AffineMap, a !PolynomialMap or a domain filter instead.")
+  endif()
+endforeach()
 
 function(seissol_add_minitest)
   cmake_parse_arguments(MT

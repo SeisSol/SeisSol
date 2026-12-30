@@ -5,12 +5,17 @@
 #
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
-# a sponge at x < 0 that is too weak to change anything (easi reads no exponents
-# in functions)
-!FunctionMap
-map:
-  damping: |
-    if (x < 0.0) {
-      return pow(10.0, -30.0);
-    }
-    return 0.0;
+# a sponge at x < 0 that is too weak to change anything
+!Any
+components:
+  - !AxisAlignedCuboidalDomainFilter
+    limits:
+      x: [-.inf, -1.0e-3]
+      y: [-.inf, .inf]
+      z: [-.inf, .inf]
+    components: !ConstantMap
+      map:
+        damping: 1.0e-30
+  - !ConstantMap
+    map:
+      damping: 0.0

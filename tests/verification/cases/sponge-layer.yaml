@@ -6,11 +6,22 @@
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
 # a sponge whose rate grows from the plane x = 0 on towards x = 50 to 1e6 per
-# second, at which a step of 6.1e-5 s would leave nothing of a wave
-!FunctionMap
-map:
-  damping: |
-    if (x > 0.0) {
-      return 400.0 * x * x;
-    }
-    return 0.0;
+# second, at which a step of 6.1e-5 s would leave nothing of a wave: 400 x^2
+!Any
+components:
+  - !AxisAlignedCuboidalDomainFilter
+    limits:
+      x: [0.0, .inf]
+      y: [-.inf, .inf]
+      z: [-.inf, .inf]
+    components: !AffineMap
+      matrix:
+        x: [1.0, 0.0, 0.0]
+      translation:
+        x: 0.0
+      components: !PolynomialMap
+        map:
+          damping: [400.0, 0.0, 0.0]
+  - !ConstantMap
+    map:
+      damping: 0.0
