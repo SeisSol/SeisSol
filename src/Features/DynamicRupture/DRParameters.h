@@ -29,7 +29,7 @@ enum class SlipRateOutputType : int {
 };
 
 /// how a rate-and-state law solves the time points of a step on the device: one after the other,
-/// or all at once (see GpuImpl/CoupledTimeSolve.h)
+/// or all at once (see CoupledTimeSolve.h)
 enum class RsTimeSolve : int {
   Sequential = 0,
   Coupled = 1,

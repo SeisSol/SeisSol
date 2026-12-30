@@ -22,9 +22,11 @@
 #include "Features/DynamicRupture/Solver/FrictionLaws/ThermalPressurization/NoTP.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <type_traits>
 
 namespace seissol::dr::friction_law {
@@ -212,10 +214,12 @@ class FastVelocityWeakeningLaw
            rs::arsinhexp(lx, details.cExpLog[pointIndex], details.cExp[pointIndex]);
   }
 
-  // --- the interface of the coupled solve of the time points of a step (see
-  // GpuImpl/CoupledTimeSolve.h): the arithmetic of stateVariableAt and updateMuFolded, split into
-  // the state of a time point and its friction coefficient, with the derivatives the coupled
+  // --- the interface of the coupled solve of the time points of a step (see CoupledTimeSolve.h):
+  // stateVariableAt and updateMuFolded, split into what follows from the slip rate of a time point
+  // alone, its state variable, and its friction coefficient, with the derivatives that the coupled
   // Newton step needs. Slopes by the slip rate are taken in log V (V times the derivative by V).
+  // The logarithm of the slip rate serves the steady state and the friction coefficient, and where
+  // the friction coefficient is large against a, neither needs another function.
 
   static constexpr bool SupportsCoupledTimeSolve = std::is_same_v<TPMethod, NoTP<Cfg>>;
   /// whether the state variable at the end of the step is resampled (see resampleStateVar)
@@ -224,33 +228,37 @@ class FastVelocityWeakeningLaw
   /// the parameters of a point
   struct CoupledParameters {
     real a{};
-    real b{};
+    real invA{};
+    /// b - a
+    real weakening{};
     real f0{};
     real muW{};
-    real srW{};
-    real sl0{};
-    real sr0{};
-    /// 1 / (2 V0), as updateMuFolded forms it
-    real cLin{};
+    /// 1 / V_w, 1 / L and 1 / V_0
+    real invSrW{};
+    real invSl0{};
+    real invSr0{};
   };
 
   SEISSOL_HOSTDEVICE static CoupledParameters
       coupledParameters(const FrictionLawData<Cfg>& data, std::size_t ltsFace, std::uint32_t i) {
+    constexpr auto One = static_cast<real>(1);
     CoupledParameters parameters{};
     parameters.a = data.a[ltsFace][i];
-    parameters.b = data.b[ltsFace][i];
+    parameters.invA = One / parameters.a;
+    parameters.weakening = data.b[ltsFace][i] - parameters.a;
     parameters.f0 = data.f0[ltsFace][i];
     parameters.muW = data.muW[ltsFace][i];
-    parameters.srW = data.srW[ltsFace][i];
-    parameters.sl0 = data.sl0[ltsFace][i];
-    parameters.sr0 = data.drParameters.rsSr0;
-    parameters.cLin = static_cast<real>(0.5) / data.drParameters.rsSr0;
+    parameters.invSrW = One / data.srW[ltsFace][i];
+    parameters.invSl0 = One / data.sl0[ltsFace][i];
+    parameters.invSr0 = One / data.drParameters.rsSr0;
     return parameters;
   }
 
-  /// what the state of a time point takes from its slip rate: the steady state, its slope, and
-  /// the relaxation over the interval
+  /// what follows from the slip rate of a time point alone: the steady state of the state variable
+  /// with its slope, and the relaxation over the interval
   struct CoupledStateStep {
+    /// log(V / V_0)
+    real logRate{};
     real steadyState{};
     real steadyStateSlope{};
     /// 1 - exp(-V dt / L), and V dt / L
@@ -261,25 +269,36 @@ class FastVelocityWeakeningLaw
   SEISSOL_HOSTDEVICE static CoupledStateStep
       coupledStateStep(const CoupledParameters& p, real slipRate, real timeIncrement) {
     using std::expm1;
-    using std::fmax;
     using std::log;
-    using std::pow;
-    using std::tanh;
-    const real raw = p.f0 - (p.b - p.a) * log(slipRate / p.sr0);
-    const real lowVelocityFriction = fmax(static_cast<real>(0), raw);
-    const real lowVelocitySlope = raw > static_cast<real>(0) ? -(p.b - p.a) : static_cast<real>(0);
-    const real x8 = misc::power<8>(slipRate / p.srW);
-    const real base = static_cast<real>(1) + x8;
-    const real root = pow(base, static_cast<real>(1.0 / 8.0));
-    const real steadyStateFriction = p.muW + (lowVelocityFriction - p.muW) / root;
-    const real rootSlope = x8 * root / base;
-    const real frictionSlope =
-        (lowVelocitySlope * root - (lowVelocityFriction - p.muW) * rootSlope) / (root * root);
-    const real c = steadyStateFriction / p.a;
+    constexpr auto Zero = static_cast<real>(0);
+    constexpr auto One = static_cast<real>(1);
     CoupledStateStep step{};
-    step.steadyState = p.a * rs::logsinhOver(slipRate * (static_cast<real>(0.5) / p.sr0), c);
-    step.steadyStateSlope = frictionSlope / tanh(c) - p.a;
-    step.slip = slipRate * (timeIncrement / p.sl0);
+    step.logRate = log(slipRate * p.invSr0);
+    // the steady-state friction mu_w + (f_LV - mu_w) (1 + (V / V_w)^8)^(-1/8), and its slope
+    const real raw = p.f0 - p.weakening * step.logRate;
+    // (bounded, so that the products with its reciprocal stay finite)
+    constexpr real Largest =
+        std::numeric_limits<real>::max() * std::numeric_limits<real>::epsilon();
+    const real x8 = std::min(misc::power<8>(slipRate * p.invSrW), Largest);
+    const real invRoot2 = rs::inverseSqrt(One + x8);
+    const real invRoot8 = rs::inverseSqrt(rs::inverseSqrt(invRoot2));
+    const real weakened = (std::max(raw, Zero) - p.muW) * invRoot8;
+    const real friction = p.muW + weakened;
+    // (x^8 / (1 + x^8) = 1 - 1 / (1 + x^8) loses digits where the fault does not weaken at all)
+    const real frictionSlope =
+        (raw > Zero ? -p.weakening * invRoot8 : Zero) - weakened * (x8 * (invRoot2 * invRoot2));
+    // a log(2 V_0 / V sinh(f_ss / a)) = f_ss + a log(1 - exp(-2 f_ss / a)) - a log(V / V_0)
+    const real c = friction * p.invA;
+    step.steadyState = friction - p.a * step.logRate;
+    step.steadyStateSlope = frictionSlope - p.a;
+    if (c < rs::asymptoticExponent<real>()) {
+      const real difference = -expm1(static_cast<real>(-2) * c);
+      step.steadyState += p.a * log(difference);
+      // coth(f_ss / a) = (2 - d) / d
+      step.steadyStateSlope =
+          frictionSlope * ((static_cast<real>(2) - difference) / difference) - p.a;
+    }
+    step.slip = slipRate * (timeIncrement * p.invSl0);
     step.relaxation = -expm1(-step.slip);
     return step;
   }
@@ -308,18 +327,17 @@ class FastVelocityWeakeningLaw
             (step.steadyState - stateVarReference) * step.slip * decay;
   }
 
-  /// the friction coefficient (updateMuFolded at the given state), V dmu / dV at that state, and
-  /// dmu / dPsi
-  SEISSOL_HOSTDEVICE static void coupledFriction(const CoupledParameters& p,
-                                                 real slipRate,
-                                                 real stateVariable,
-                                                 real& mu,
-                                                 real& slope,
-                                                 real& stateSlope) {
-    real q{};
-    rs::arsinhexpWithSlope(p.a, p.cLin, slipRate, stateVariable / p.a, mu, q);
-    slope = p.a * q;
-    stateSlope = q;
+  /// the friction coefficient at the state variable of a time point (updateMuFolded there)
+  SEISSOL_HOSTDEVICE static rs::FrictionAtPoint<real> coupledFriction(const CoupledParameters& p,
+                                                                      const CoupledStateStep& step,
+                                                                      real /*slipRate*/,
+                                                                      real stateVariable) {
+    rs::FrictionAtPoint<real> friction{};
+    rs::arsinhOfExponent(
+        p.a, stateVariable * p.invA + step.logRate, friction.mu, friction.stateSlope);
+    friction.slope = p.a * friction.stateSlope;
+    friction.terms = friction.stateSlope * (std::abs(stateVariable) + p.a * std::abs(step.logRate));
+    return friction;
   }
 
   /**

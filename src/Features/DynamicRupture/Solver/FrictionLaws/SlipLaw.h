@@ -74,9 +74,12 @@ class SlipLaw : public SlowVelocityWeakeningLaw<Cfg, SlipLaw<Cfg, TPMethod>, TPM
     const S logQuotient = vmath::log(localSl0) - log(localSlipRate);
     return stateVarReference * exp(exp1m * (logQuotient - vmath::log(stateVarReference)));
   }
-  /// what the state of a time point takes from its slip rate (see stateVariableAt and
+
+  /// what follows from the slip rate of a time point alone (see stateVariableAt and
   /// SlowVelocityWeakeningLaw::coupledFriction)
   struct CoupledStateStep {
+    /// log(V / V_0)
+    real logRate{};
     /// exp(-V dt / L), 1 - exp(-V dt / L), V dt / L, and log(L / V)
     real decay{};
     real relaxation{};
@@ -90,12 +93,13 @@ class SlipLaw : public SlowVelocityWeakeningLaw<Cfg, SlipLaw<Cfg, TPMethod>, TPM
     using std::exp;
     using std::expm1;
     using std::log;
-    const real preexp1 = -slipRate * (timeIncrement / p.sl0);
+    const real preexp1 = -slipRate * (timeIncrement * p.invSl0);
     CoupledStateStep step{};
+    step.logRate = log(slipRate * p.invSr0);
     step.decay = exp(preexp1);
     step.relaxation = -expm1(preexp1);
     step.slip = -preexp1;
-    step.logQuotient = static_cast<real>(std::log(p.sl0)) - log(slipRate);
+    step.logQuotient = -log(p.invSteadyTime) - step.logRate;
     return step;
   }
 

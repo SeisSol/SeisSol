@@ -13,6 +13,7 @@
 #include "Core/Common/Real.h"
 #include "Core/Numerical/Functions.h"
 #include "Features/DynamicRupture/Misc.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/CoupledTimeSolve.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawContext.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawDriver.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
@@ -24,6 +25,7 @@
 #include "WavePropagation/Physics/Datastructures.h"
 
 #include <algorithm>
+#include <utils/logger.h>
 
 namespace seissol::dr::friction_law::gpu {
 
@@ -47,8 +49,15 @@ class BaseFrictionSolver : public FrictionSolverDetails<Cfg> {
 
   ~BaseFrictionSolver() override = default;
 
+  /// A step at the point of a thread; with `Coupled`, all time points of the step at once (see
+  /// CoupledTimeSolve.h).
+  template <bool Coupled>
   SEISSOL_DEVICE static void evaluatePoint(FrictionLawContext<Cfg>& __restrict ctx) {
-    FrictionLawDriver<Cfg, Derived>::evaluate(ctx);
+    if constexpr (Coupled) {
+      coupled::FrictionLawDriver<Cfg, Derived>::evaluate(ctx);
+    } else {
+      FrictionLawDriver<Cfg, Derived>::evaluate(ctx);
+    }
   }
 
   void setupLayer(DynamicRupture::Layer& layerData,
@@ -70,6 +79,19 @@ class BaseFrictionSolver : public FrictionSolverDetails<Cfg> {
                 const FrictionSolver::FrictionTime& frictionTime,
                 const double* timeWeights,
                 seissol::parallel::runtime::StreamRuntime& runtime) override {
+    if constexpr (!coupled::Solvable<Cfg, Derived>) {
+      if (this->drParameters_.rsCoupledTimeSolve) {
+        static const bool Warned = [] {
+          logWarning() << "rstimesolve = 'coupled' does not cover this friction law in this "
+                          "configuration (only rate and state without thermal pressurization, in "
+                          "an elastic or viscoelastic material); its faces solve the time points "
+                          "of a step one after the other.";
+          return true;
+        }();
+        (void)Warned;
+      }
+    }
+
     if (this->currLayerSize_ == 0) {
       return;
     }

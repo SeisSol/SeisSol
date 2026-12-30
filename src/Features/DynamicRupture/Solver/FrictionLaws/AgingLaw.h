@@ -69,9 +69,12 @@ class AgingLaw : public SlowVelocityWeakeningLaw<Cfg, AgingLaw<Cfg, TPMethod>, T
     }
     return stateVarReference * exp(preexp1) + timeIncrement * weight;
   }
-  /// what the state of a time point takes from its slip rate (see stateVariableAt and
+
+  /// what follows from the slip rate of a time point alone (see stateVariableAt and
   /// SlowVelocityWeakeningLaw::coupledFriction)
   struct CoupledStateStep {
+    /// log(V / V_0)
+    real logRate{};
     real timeIncrement{};
     /// -V dt / L, exp of it, and the relaxation weight (1 - exp(-V dt / L)) / (V dt / L)
     real preexp1{};
@@ -84,9 +87,11 @@ class AgingLaw : public SlowVelocityWeakeningLaw<Cfg, AgingLaw<Cfg, TPMethod>, T
   SEISSOL_HOSTDEVICE static CoupledStateStep
       coupledStateStep(const ParametersT& p, real slipRate, real timeIncrement) {
     using std::exp;
+    using std::log;
     CoupledStateStep step{};
+    step.logRate = log(slipRate * p.invSr0);
     step.timeIncrement = timeIncrement;
-    step.preexp1 = -slipRate * (timeIncrement / p.sl0);
+    step.preexp1 = -slipRate * (timeIncrement * p.invSl0);
     step.weight = rs::relaxationWeight(-step.preexp1);
     step.series = -step.preexp1 * step.weight < static_cast<real>(0.5);
     step.decay = exp(step.preexp1);

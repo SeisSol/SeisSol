@@ -404,6 +404,22 @@ template <typename Cfg>
 struct ElasticPointQuantities {
   Real<Cfg> uPlus{}, vPlus{}, wPlus{}, nPlus{}, t1Plus{}, t2Plus{};
   Real<Cfg> uMinus{}, vMinus{}, wMinus{}, nMinus{}, t1Minus{}, t2Minus{};
+
+  /// adds those of a time point of the weight `weight`
+  SEISSOL_HOSTDEVICE void add(const ElasticPointQuantities& other, Real<Cfg> weight) {
+    uPlus += weight * other.uPlus;
+    vPlus += weight * other.vPlus;
+    wPlus += weight * other.wPlus;
+    nPlus += weight * other.nPlus;
+    t1Plus += weight * other.t1Plus;
+    t2Plus += weight * other.t2Plus;
+    uMinus += weight * other.uMinus;
+    vMinus += weight * other.vMinus;
+    wMinus += weight * other.wMinus;
+    nMinus += weight * other.nMinus;
+    t1Minus += weight * other.t1Minus;
+    t2Minus += weight * other.t2Minus;
+  }
 };
 
 /// the impedances of the point of a device thread, constant over a step (etaP damped)
@@ -468,8 +484,9 @@ SEISSOL_HOSTDEVICE inline void precomputeStressFromPointValues(
       z.etaS * (q.wMinus - q.wPlus + q.t2Plus * z.invZs + q.t2Minus * z.invZsNeig);
 }
 
-/// postcomputeImposedStateFromNewStress for an elastic or viscoelastic material, from loaded values
-/// (the same arithmetic, so the same results)
+/// postcomputeImposedStateFromNewStress for an elastic or viscoelastic material, from loaded
+/// values: those of a time point of the weight `weight`, or all of them integrated over the step
+/// (and the weight 1)
 template <typename Cfg, RangeType Type>
 SEISSOL_HOSTDEVICE inline void postcomputeImposedStateFromPointValues(
     ImposedState<Cfg, RangeExecutor<Type>::Exec>& __restrict state,
@@ -543,7 +560,8 @@ SEISSOL_HOSTDEVICE inline void subtractOwnTraces(
   }
 }
 
-/// subtractOwnTraces for one time point, of the weight `weight`, from loaded values
+/// subtractOwnTraces from loaded values: those of a time point of the weight `weight`, or all of
+/// them integrated over the step (and the weight 1)
 template <typename Cfg, RangeType Type>
 SEISSOL_HOSTDEVICE inline void
     subtractOwnTracesFromPointValues(ImposedState<Cfg, RangeExecutor<Type>::Exec>& __restrict state,

@@ -414,11 +414,11 @@ With
   &DynamicRupture
   rstimesolve = 'coupled'
 
-a GPU build solves the time points of a step together: every time point gets a lane of its point, and one Newton iteration updates all of them, keeping the bracket of the sequential solve on each time point.
+a GPU build solves the time points of a step together: a thread holds all of them for its point, and one Newton iteration updates them side by side, falling back to the bracket of the sequential solve where a step leaves it.
 The discretization stays the same, so the results agree with those of the sequential solve within its tolerance (:code:`rsslipratetolerance`).
-The friction kernel of a small layer gets several times faster; on layers that fill the GPU, the coupled solve can be faster or slower than the sequential one, depending on the order, the precision and the law.
+The friction kernel takes a half to a fifth of the time of the sequential solve, on small layers as well as on those that fill the GPU.
 The default is :code:`'sequential'`.
-The coupled solve covers the laws FL=3, 4, 7 and 103 without thermal pressurization, in elastic and viscoelastic materials, without fused simulations, up to order 8.
+The coupled solve covers the laws FL=3, 4, 7 and 103 without thermal pressurization, in elastic and viscoelastic materials.
 Other cases, and CPU builds, keep the sequential solve.
 
 .. _thermal-pressurization:

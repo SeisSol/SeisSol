@@ -11,9 +11,9 @@
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
 #include "Core/Parallel/Runtime/Stream.h"
-#include "CoupledTimeSolve.h"
 #include "FastVelocityWeakeningLaw.h"
 #include "Features/DynamicRupture/Misc.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/CoupledTimeSolve.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawContext.h"
 #include "ImposedSlipRates.h"
 #include "LinearSlipWeakening.h"
@@ -71,7 +71,9 @@ constexpr std::size_t MaxBlockSize = 1024;
 #define SEISSOL_GRID_CONSTANT
 #endif
 
-template <typename Cfg, typename T>
+// a thread for each point of the faces of a block; with `Coupled`, it solves for the time points of
+// the step at once
+template <typename Cfg, typename T, bool Coupled>
 // MinBlocksPerMultiprocessor blocks per multiprocessor: with the pointers of the layer in the
 // constant memory, nvcc keeps more values in registers (156 per thread for the fast velocity
 // weakening law) and would leave room for a single block. HIP reads the second bound as a minimum
@@ -100,37 +102,9 @@ __launch_bounds__(PaddedMultiple<Cfg>* seissol::dr::misc::NumPaddedPoints<Cfg>,
   ctx.pointIndex = threadIdx.x + threadIdx.y * Cfg::NumSimulations;
 
   if (ctx.ltsFace < elements) {
-    seissol::dr::friction_law::gpu::BaseFrictionSolver<Cfg, T>::evaluatePoint(ctx);
+    seissol::dr::friction_law::gpu::BaseFrictionSolver<Cfg, T>::template evaluatePoint<Coupled>(
+        ctx);
   }
-}
-
-template <typename Cfg>
-constexpr std::uint32_t CoupledLanes = coupled::lanesFor(seissol::dr::misc::TimeSteps<Cfg>);
-
-template <typename Cfg>
-constexpr std::uint32_t CoupledThreads =
-    coupled::facesOf<Cfg>() * CoupledLanes<Cfg> * coupled::pointsOf<Cfg>();
-
-// the time points of a step at once (see CoupledTimeSolve.h): the lanes of a point in x, the points
-// of a face in y, the faces of the block in z
-template <typename Cfg, typename T>
-__launch_bounds__(CoupledThreads<Cfg>) __global__
-    void flkernelcoupled(const std::size_t elements,
-                         const SEISSOL_GRID_CONSTANT FrictionLawArgs<Cfg> args,
-                         const SEISSOL_GRID_CONSTANT FrictionLawData<Cfg> data) {
-  __shared__ Real<Cfg> resampleBuffer[coupled::facesOf<Cfg>()]
-                                     [seissol::dr::misc::NumPaddedPoints<Cfg>];
-  const std::size_t ltsFace = blockIdx.x * coupled::facesOf<Cfg>() + threadIdx.z;
-  const coupled::PointLanes<CoupledLanes<Cfg>> lanes{};
-  coupled::evaluatePoint<Cfg, T>(data,
-                                 args,
-                                 ltsFace,
-                                 elements,
-                                 threadIdx.y,
-                                 threadIdx.x,
-                                 lanes,
-                                 resampleBuffer[threadIdx.z],
-                                 [] { __syncthreads(); });
 }
 } // namespace
 
@@ -167,30 +141,16 @@ void BaseFrictionSolver<Cfg, T>::evaluateKernel(seissol::parallel::runtime::Stre
   args.fullUpdateTime = fullUpdateTime;
   args.clock = this->clock_;
 
-  if constexpr (!coupled::Solvable<Cfg, T>) {
-    if (this->drParameters_.rsCoupledTimeSolve) {
-      static const bool Warned = [] {
-        logWarning() << "rstimesolve = 'coupled' does not cover this friction law in this "
-                        "configuration (only rate and state without thermal pressurization, in an "
-                        "elastic or viscoelastic material, without fused simulations); its faces "
-                        "solve the time points of a step one after the other.";
-        return true;
-      }();
-      (void)Warned;
-    }
-  }
   if constexpr (coupled::Solvable<Cfg, T>) {
     if (this->drParameters_.rsCoupledTimeSolve) {
-      constexpr std::size_t Faces = coupled::facesOf<Cfg>();
-      const dim3 coupledBlock(CoupledLanes<Cfg>, coupled::pointsOf<Cfg>(), Faces);
-      const dim3 coupledGrid((this->currLayerSize_ + Faces - 1) / Faces);
-      flkernelcoupled<Cfg, T>
-          <<<coupledGrid, coupledBlock, 0, stream>>>(this->currLayerSize_, args, this->dataHost_);
+      flkernelwrapper<Cfg, T, true>
+          <<<grid, block, 0, stream>>>(this->currLayerSize_, args, this->dataHost_);
       return;
     }
   }
 
-  flkernelwrapper<Cfg, T><<<grid, block, 0, stream>>>(this->currLayerSize_, args, this->dataHost_);
+  flkernelwrapper<Cfg, T, false>
+      <<<grid, block, 0, stream>>>(this->currLayerSize_, args, this->dataHost_);
 }
 
 #define SEISSOL_INSTANTIATE(Cfg)                                                                   \

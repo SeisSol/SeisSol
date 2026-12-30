@@ -149,49 +149,57 @@ class SlowVelocityWeakeningLaw
            rs::arsinhexp(lx, details.cExpLog[pointIndex], details.cExp[pointIndex]);
   }
 
-  // --- the interface of the coupled solve of the time points of a step (see
-  // GpuImpl/CoupledTimeSolve.h; FastVelocityWeakeningLaw explains it): the friction coefficient
-  // here, the state variable in the law (Derived::coupledStateStep and the functions next to it)
+  // --- the interface of the coupled solve of the time points of a step (see CoupledTimeSolve.h;
+  // FastVelocityWeakeningLaw explains it): the friction coefficient here, the state variable in
+  // the law (Derived::coupledStateStep and the functions next to it)
 
   static constexpr bool SupportsCoupledTimeSolve = std::is_same_v<TPMethod, NoTP<Cfg>>;
   static constexpr bool ResamplesStateVariable = false;
 
-  /// the parameters of a point; `cLin` is 1 / (2 V0)
+  /// the parameters of a point
   struct CoupledParameters {
     real a{};
+    real invA{};
     real b{};
     real f0{};
     real sl0{};
-    real sr0{};
-    real cLin{};
+    /// 1 / L, 1 / V_0, and V_0 / L
+    real invSl0{};
+    real invSr0{};
+    real invSteadyTime{};
   };
 
   SEISSOL_HOSTDEVICE static CoupledParameters
       coupledParameters(const FrictionLawData<Cfg>& data, std::size_t ltsFace, std::uint32_t i) {
+    constexpr auto One = static_cast<real>(1);
     CoupledParameters parameters{};
     parameters.a = data.a[ltsFace][i];
+    parameters.invA = One / parameters.a;
     parameters.b = data.b[ltsFace][i];
     parameters.f0 = data.f0[ltsFace][i];
     parameters.sl0 = data.sl0[ltsFace][i];
-    parameters.sr0 = data.drParameters.rsSr0;
-    parameters.cLin = static_cast<real>(0.5) / data.drParameters.rsSr0;
+    parameters.invSl0 = One / parameters.sl0;
+    parameters.invSr0 = One / data.drParameters.rsSr0;
+    parameters.invSteadyTime = data.drParameters.rsSr0 * parameters.invSl0;
     return parameters;
   }
 
-  /// the friction coefficient (updateMuFolded at the given state), V dmu / dV, and dmu / dPsi
-  SEISSOL_HOSTDEVICE static void coupledFriction(const CoupledParameters& p,
-                                                 real slipRate,
-                                                 real stateVariable,
-                                                 real& mu,
-                                                 real& slope,
-                                                 real& stateSlope) {
+  /// the friction coefficient at the state variable of a time point (updateMuFolded there);
+  /// `step.logRate` is log(V / V_0)
+  template <typename CoupledStateStepT>
+  SEISSOL_HOSTDEVICE static rs::FrictionAtPoint<real> coupledFriction(const CoupledParameters& p,
+                                                                      const CoupledStateStepT& step,
+                                                                      real /*slipRate*/,
+                                                                      real stateVariable) {
     using std::log;
-    const real log1 = log(p.sr0 * stateVariable / p.sl0);
-    const real cExpLog = (p.f0 + p.b * log1) / p.a;
+    const real evolution = p.b * log(p.invSteadyTime * stateVariable);
+    rs::FrictionAtPoint<real> friction{};
     real q{};
-    rs::arsinhexpWithSlope(p.a, p.cLin, slipRate, cExpLog, mu, q);
-    slope = p.a * q;
-    stateSlope = q * p.b / stateVariable;
+    rs::arsinhOfExponent(p.a, (p.f0 + evolution) * p.invA + step.logRate, friction.mu, q);
+    friction.slope = p.a * q;
+    friction.stateSlope = q * p.b / stateVariable;
+    friction.terms = q * (p.f0 + std::abs(evolution) + p.a * std::abs(step.logRate));
+    return friction;
   }
 
   /**
