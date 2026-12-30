@@ -137,6 +137,16 @@ TEST_CASE_TEMPLATE("Plasticity metrics" * doctest::test_suite("kernel"),
   const auto host = Plasticity::metrics(Executor::Host);
   const auto device = Plasticity::metrics(Executor::Device);
 
+  if constexpr (!model::MaterialOf<Cfg>::SupportsPlasticity) {
+    // a fluid has no plastic correction
+    for (const auto& estimate :
+         {host.cell, host.check, host.yield, device.cell, device.check, device.yield}) {
+      CHECK(estimate.hardwareFlop == 0);
+      CHECK(estimate.nonzeroFlop == 0);
+    }
+    return;
+  }
+
   SUBCASE("Every part of the correction takes FLOPs, of the hardware not fewer than nonzero ones") {
     for (const auto& estimate : {host.cell, host.check, host.yield, device.cell, device.yield}) {
       CHECK(estimate.nonzeroFlop > 0);
@@ -159,7 +169,13 @@ TEST_CASE_TEMPLATE("Plasticity metrics" * doctest::test_suite("kernel"),
     CHECK(device.yield.nonzeroFlop == host.yield.nonzeroFlop);
   }
 
-  SUBCASE("The parts of the one kernel of the device make up all that it does") {
+  SUBCASE("The parts of the one kernel make up all that it does") {
+    if constexpr (!std::is_void_v<kernel::plasticity<Cfg>>) {
+      const auto parts = host.cell + host.check + host.yield;
+      const auto kernel = PerformanceEstimate::fromKernel<kernel::plasticity<Cfg>>();
+      CHECK(parts.hardwareFlop == kernel.hardwareFlop);
+      CHECK(parts.nonzeroFlop == kernel.nonzeroFlop);
+    }
     if constexpr (KernelHardwareFlopSource == HardwareFlopSource::DeviceKernels &&
                   !std::is_void_v<kernel::gpu_plasticity<Cfg>>) {
       const auto parts = device.cell + device.check + device.yield;
@@ -345,6 +361,12 @@ TEST_CASE_TEMPLATE("Plasticity computePlasticity leaves the cells of a fluid unc
   CHECK(cell.plasticStrainUnchanged());
 }
 
+// the larger one of `largest` and `difference`; a NaN counts as infinite
+inline double raised(double largest, double difference) {
+  return std::max(largest,
+                  std::isnan(difference) ? std::numeric_limits<double>::infinity() : difference);
+}
+
 // ---------------------------------------------------------------------------
 // The yield margin: which cells need no check of their nodes
 // ---------------------------------------------------------------------------
@@ -358,6 +380,8 @@ class LoadedPlasticityCell {
   using real = Real<Cfg>;
 
   static constexpr std::size_t NumNodes = model::PlasticityData<Cfg>::PointCount;
+  static constexpr std::size_t NumModes = tensor::v<Cfg>::Shape[1];
+  static constexpr auto Components = static_cast<std::size_t>(model::plasticity::StressComponents);
 
   // a step that relaxes about a half of the stress beyond the yield
   static constexpr double RelaxationTime = 1.0;
@@ -532,6 +556,123 @@ TEST_CASE_TEMPLATE("Plasticity skips the check of the nodes only where none of t
   CHECK(checkedInVain > 0);
 }
 
+TEST_CASE_TEMPLATE("Plasticity corrects the nodes of a cell as the functions of a node do" *
+                       doctest::test_suite("kernel"),
+                   Cfg,
+                   SEISSOL_CONFIG_TYPES) {
+  if constexpr (!model::MaterialOf<Cfg>::SupportsPlasticity) {
+    return;
+  }
+  using real = Real<Cfg>;
+  using Cell = LoadedPlasticityCell<Cfg>;
+  constexpr auto Components = Cell::Components;
+  constexpr std::size_t NumNodes = tensor::v<Cfg>::Shape[0];
+  constexpr std::size_t NumModes = Cell::NumModes;
+  constexpr std::size_t NumQuantities = tensor::Q<Cfg>::Shape[multisim::BasisDim<Cfg> + 1];
+  const auto toNodes = init::v<Cfg>::view::create(init::v<Cfg>::Values);
+  const auto toModes = init::vInv<Cfg>::view::create(init::vInv<Cfg>::Values);
+  const double relaxation =
+      Cell::Plasticity::computeRelaxTime(Cell::RelaxationTime, Cell::TimeStep);
+
+  // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
+  std::mt19937 generator(20261229);
+  std::uniform_real_distribution<double> uniform(-1, 1);
+  std::size_t yieldingNodes = 0;
+  std::size_t otherNodes = 0;
+  for (int sample = 0; sample < 5; ++sample) {
+    const auto random = Cell::random(generator);
+    for (const double load : {1.1, 4.0, 40.0}) {
+      CAPTURE(sample);
+      CAPTURE(load);
+      auto before = random.scaledTo(load);
+
+      // the stresses that the correction rounds
+      double largest = 0;
+      for (const auto value : before.data().initialLoading) {
+        largest = std::max(largest, std::abs(static_cast<double>(value)));
+      }
+      for (const auto value : before.dofs) {
+        largest = std::max(largest, std::abs(static_cast<double>(value)));
+      }
+      const double stressTolerance = 1e2 * std::numeric_limits<real>::epsilon() * largest;
+      const double strainTolerance = stressTolerance * before.data().mufactor[0];
+
+      // the plastic strain of earlier steps
+      init::QStressNodal<Cfg>::view::create(before.pstrain.data())
+          .forall([&](const auto* /*entry*/, auto& value) {
+            value = static_cast<real>(uniform(generator) * largest * before.data().mufactor[0]);
+          });
+
+      auto after = before;
+      const auto outcome = after.run();
+      CHECK(outcome.checked);
+
+      // the same step node by node
+      auto loading = init::initialLoading<Cfg>::view::create(before.data().initialLoading);
+      auto cohesion =
+          init::meanStress<Cfg>::view::create(before.data().cohesionTimesCosAngularFriction);
+      auto friction = init::meanStress<Cfg>::view::create(before.data().sinAngularFriction);
+      auto mufactor = init::meanStress<Cfg>::view::create(before.data().mufactor);
+      auto dofsBefore = init::Q<Cfg>::view::create(before.dofs.data());
+      auto dofsAfter = init::Q<Cfg>::view::create(after.dofs.data());
+      auto strainBefore = init::QStressNodal<Cfg>::view::create(before.pstrain.data());
+      auto strainAfter = init::QStressNodal<Cfg>::view::create(after.pstrain.data());
+      auto etaAfter = init::QEtaNodal<Cfg>::view::create(after.pstrain.data() +
+                                                         tensor::QStressNodal<Cfg>::size());
+      bool yields = false;
+      double stressError = 0;
+      double strainError = 0;
+      double otherError = 0;
+      for (int sim = 0; sim < static_cast<int>(Cfg::NumSimulations); ++sim) {
+        const auto of = [&](auto& view) { return multisim::simtensor<Cfg>(view, sim); };
+        std::vector<std::array<double, Components>> released(NumNodes);
+        for (std::size_t node = 0; node < NumNodes; ++node) {
+          double stress[Components];
+          for (std::size_t i = 0; i < Components; ++i) {
+            stress[i] = of(loading)(node, i);
+            for (std::size_t mode = 0; mode < NumModes; ++mode) {
+              stress[i] += toNodes(node, mode) * of(dofsBefore)(mode, i);
+            }
+          }
+          const auto yield = model::plasticity::yieldOfNode<double>(
+              stress, of(cohesion)(node), of(friction)(node), relaxation);
+          double stressUpdate[Components];
+          double strainUpdate[Components];
+          const auto growth = model::plasticity::relaxNode<double>(
+              yield, of(mufactor)(node), stressUpdate, strainUpdate);
+          for (std::size_t i = 0; i < Components; ++i) {
+            released[node][i] = stressUpdate[i];
+            strainError = raised(strainError,
+                                 std::abs(of(strainBefore)(node, i) + strainUpdate[i] -
+                                          static_cast<double>(of(strainAfter)(node, i))));
+          }
+          strainError = raised(strainError, std::abs(growth - of(etaAfter)(node)));
+          yields = yields || yield.yields;
+          ++(yield.yields ? yieldingNodes : otherNodes);
+        }
+        for (std::size_t mode = 0; mode < NumModes; ++mode) {
+          for (std::size_t i = 0; i < NumQuantities; ++i) {
+            double expected = of(dofsBefore)(mode, i);
+            for (std::size_t node = 0; node < NumNodes && i < Components; ++node) {
+              expected += toModes(mode, node) * released[node][i];
+            }
+            const double difference = std::abs(expected - of(dofsAfter)(mode, i));
+            auto& error = i < Components ? stressError : otherError;
+            error = raised(error, difference);
+          }
+        }
+      }
+      CHECK(outcome.yielded == yields);
+      CHECK(stressError <= stressTolerance);
+      CHECK(strainError <= strainTolerance);
+      // (the correction concerns no other unknowns)
+      CHECK(otherError == 0);
+    }
+  }
+  CHECK(yieldingNodes > 0);
+  CHECK(otherNodes > 0);
+}
+
 TEST_CASE_TEMPLATE("Plasticity: the nodes of a cell yield right beyond its yield margin under the "
                    "worst stress" *
                        doctest::test_suite("kernel"),
@@ -692,13 +833,11 @@ TEST_CASE_TEMPLATE("The Drucker-Prager correction of a node" * doctest::test_sui
 
 #ifdef ACL_DEVICE
 // the largest difference of `values` to `expected`
-template <typename RealT>
-double largestDifference(const RealT* values, const RealT* expected, std::size_t count) {
+template <typename ArrayT>
+double largestDifference(const ArrayT& values, const ArrayT& expected) {
   double largest = 0;
-  for (std::size_t i = 0; i < count; ++i) {
-    const auto difference = std::abs(static_cast<double>(values[i]) - expected[i]);
-    // (a NaN counts as well)
-    largest = difference <= largest ? largest : difference;
+  for (std::size_t i = 0; i < values.size(); ++i) {
+    largest = raised(largest, std::abs(static_cast<double>(values[i]) - expected[i]));
   }
   return largest;
 }
@@ -793,11 +932,14 @@ void checkLayerOnDevice() {
   for (std::size_t cell = 0; cell < cellCount; ++cell) {
     CAPTURE(cell);
     const auto& expected = cells[cell];
+    auto actual = expected;
+    std::copy_n(dofs[cell], actual.dofs.size(), actual.dofs.begin());
+    std::copy_n(pstrain[cell], actual.pstrain.size(), actual.pstrain.begin());
     CHECK(stepsOnHost.data()[cell] == (Chain ? 0 : checkedOnHost[cell]));
     CHECK(stepsOnHost.data()[cellCount + cell] == yieldedOnHost[cell]);
     if (yieldedOnHost[cell] == 0) {
-      CHECK(std::equal(expected.dofs.begin(), expected.dofs.end(), dofs[cell]));
-      CHECK(std::equal(expected.pstrain.begin(), expected.pstrain.end(), pstrain[cell]));
+      CHECK(actual.dofs == expected.dofs);
+      CHECK(actual.pstrain == expected.pstrain);
       continue;
     }
     // the relaxation rounds relative to the total stress, and the strain is a part of it
@@ -808,9 +950,8 @@ void checkLayerOnDevice() {
     for (const auto value : expected.dofs) {
       stress = std::max(stress, std::abs(static_cast<double>(value)));
     }
-    CHECK(largestDifference(dofs[cell], expected.dofs.data(), expected.dofs.size()) <=
-          tolerance * stress);
-    CHECK(largestDifference(pstrain[cell], expected.pstrain.data(), expected.pstrain.size()) <=
+    CHECK(largestDifference(actual.dofs, expected.dofs) <= tolerance * stress);
+    CHECK(largestDifference(actual.pstrain, expected.pstrain) <=
           tolerance * stress * expected.data().mufactor[0]);
   }
   CHECK(std::count(yieldedOnHost.begin(), yieldedOnHost.end(), 0) > 0);

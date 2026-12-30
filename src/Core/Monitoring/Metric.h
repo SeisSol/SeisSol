@@ -60,6 +60,14 @@ struct PerformanceEstimate {
     return *this;
   }
 
+  /// What is left without `other`, a part of this estimate.
+  constexpr auto operator-(const PerformanceEstimate& other) const -> PerformanceEstimate {
+    return PerformanceEstimate{.hardwareFlop = hardwareFlop - other.hardwareFlop,
+                               .nonzeroFlop = nonzeroFlop - other.nonzeroFlop,
+                               .bytes = bytes - other.bytes,
+                               .kernelBytes = kernelBytes - other.kernelBytes};
+  }
+
   constexpr auto operator*(std::uint64_t other) const -> PerformanceEstimate {
     return PerformanceEstimate{.hardwareFlop = hardwareFlop * other,
                                .nonzeroFlop = nonzeroFlop * other,

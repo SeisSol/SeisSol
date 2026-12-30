@@ -46,6 +46,17 @@ PREDICTORS = {
     "spaceTimePredictor": ["gpu_spaceTimePredictor", CHAIN[0]],
 }
 
+# solids of all equations, whose plastic strain follows from other constants with a material
+# that varies in the cell
+SOLIDS = (
+    "elastic",
+    "anisotropic",
+    "anisotropic-nodal",
+    "poroelastic",
+    "viscoelastic",
+    "viscoelastic-fused",
+)
+
 
 @pytest.fixture(scope="module")
 def kernels(tmp_path_factory):
@@ -137,6 +148,33 @@ def test_a_kernel_computes_what_that_of_the_host_does(kernels, configuration):
         assert_same(results(device, values), results(host, values))
         compared += 1
     assert compared > 20
+
+
+@pytest.fixture(scope="module")
+def kernels_with_plasticity(tmp_path_factory):
+    """The kernels of the solids where TensorForge generates the plasticity as one."""
+    return generated_kernels(
+        tmp_path_factory.mktemp("plasticity"), names=SOLIDS, features=("staged_writes",)
+    )
+
+
+@pytest.mark.parametrize("configuration", SOLIDS)
+def test_the_plasticity_in_one_kernel(kernels_with_plasticity, configuration):
+    of = kernels_with_plasticity[configuration]
+    device, host = of["::gpu_plasticity"], of["::plasticity"]
+    huge = 1e10
+    for given, checked, yielded in (
+        ({"yieldMargin": huge}, 0, 0),
+        ({"cohesionTimesCosAngularFriction": huge, "sinAngularFriction": 0}, 1, 0),
+        ({}, 1, 1),
+    ):
+        values = values_of(device, host)
+        for name, value in given.items():
+            values[name] = np.full_like(values[name], value)
+        expected = results(host, values)
+        assert expected["checkedSteps"] - values["checkedSteps"] == checked
+        assert expected["yieldedSteps"] - values["yieldedSteps"] == yielded
+        assert_same(results(device, values), expected)
 
 
 @pytest.mark.parametrize("configuration", CONFIGURATIONS)

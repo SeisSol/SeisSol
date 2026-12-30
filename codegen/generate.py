@@ -880,7 +880,9 @@ def main():
                 "gpu_predictorOperator",
                 "gpu_predictorSystem",
                 "gpu_predictorFinish",
-                # the plasticity on the device: one kernel, or a chain of them
+                # the plasticity of a solid: one kernel, or a chain of them on the
+                # device
+                "plasticity",
                 "gpu_plasticity",
                 "gpu_plConvertToNodal",
                 "gpu_plConvertToModal",

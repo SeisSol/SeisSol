@@ -14,10 +14,13 @@
 #include <cmath>
 
 /**
- * The plastic correction at a node, once for the host and the device: the Drucker-Prager yield
- * criterion, and the relaxation of the stress beyond it towards the yield surface (Wollherr et al.,
- * 2018). The host evaluates the nodes of a cell in a loop, the device one node per thread; the
- * conversions between the modal and the nodal stresses stay with them.
+ * The plastic correction at a node: the Drucker-Prager yield criterion, and the relaxation of the
+ * stress beyond it towards the yield surface (Wollherr et al., 2018).
+ *
+ * The code generator writes the same for all nodes of a cell at once (kernels.plasticity.
+ * wholeCorrection in codegen), which is what the host runs, and the device with TensorForge. These
+ * functions are for the device with the other generators, one node per thread, and the unit tests
+ * hold the generated kernel against them.
  */
 namespace seissol::model::plasticity {
 

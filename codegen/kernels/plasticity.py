@@ -42,10 +42,9 @@ def largestNodalNorm(v, squaredNorms):
     return yf.sqrt(squaredNorms["l"]) * weights["l"]
 
 
-def wholeCorrection(aderdg, db, operands, squaredModes, weights):
-    """The plastic correction of a cell as one kernel, which does what
-    kernels::Plasticity::computePlasticity does on the host (see
-    model::plasticity for the yield criterion and the relaxation of a node):
+def wholeCorrection(aderdg, db, operands, squaredModes, weights, onDevice=False):
+    """The plastic correction of a cell as one kernel (see model::plasticity for
+    the yield criterion and the relaxation of a node):
 
     - a cell takes the bound of its stress alone where that stays within the
       yield margin,
@@ -117,6 +116,18 @@ def wholeCorrection(aderdg, db, operands, squaredModes, weights):
     def relax(lhs, rhs):
         return yf.assignIf(adjusts[""], lhs, rhs)
 
+    # The change of the stress in the modes: summed up on its own and added to the stress once, for
+    # the reason given in Local::computeIntegral. (The products on the device do so by themselves.)
+    release = db.vInv["kl"] * update["lp"]
+    if onDevice:
+        changes = [relax(stress["kp"], stress["kp"] + release)]
+    else:
+        change = tensor("plChange", (numModes, 6), alignStride=True, temporary=True)
+        changes = [
+            relax(change["kp"], release),
+            relax(stress["kp"], stress["kp"] + change["kp"]),
+        ]
+
     # (A square is taken entry by entry, not as a product of three tensors, which would be
     # contracted over the components of the transposed stresses: so no node needs another one.)
     return [
@@ -141,11 +152,15 @@ def wholeCorrection(aderdg, db, operands, squaredModes, weights):
         check(yields["k"], yf.greater(tau["k"], limit["k"])),
         check(adjusts[""], anyOf(yields["k"], "k")),
         relax(yieldedSteps[""], yf.add(yieldedSteps[""], 1)),
-        # the relaxation, which changes nothing at the nodes that do not yield
+        # the relaxation towards the yield stress; a node below it keeps its stress, tau / tau = 1
+        # (one without any stress, as those that pad the others, must not divide by it)
         relax(
             factor["k"],
             relaxation
-            * yf.where(yields["k"], yf.add(yf.div(limit["k"], tau["k"]), -1.0), 0.0),
+            * yf.add(
+                yf.div(yf.minimum(limit["k"], tau["k"]), yf.maximum(tau["k"], 1e-30)),
+                -1.0,
+            ),
         ),
         relax(update["kp"], factor["k"] * deviator["kp"]),
         # the plastic strain that the released stress turns into, and its norm
@@ -154,7 +169,7 @@ def wholeCorrection(aderdg, db, operands, squaredModes, weights):
         relax(weighted["kq"], growth["kq"] * secondInvariant["q"]),
         relax(growthSquared["k"], yf.sum(yf.mul(growth["kq"], weighted["kq"]), "q")),
         relax(eta["k"], eta["k"] + yf.sqrt(growthSquared["k"])),
-        relax(stress["kp"], stress["kp"] + db.vInv["kl"] * update["lp"]),
+        *changes,
     ]
 
 
@@ -168,10 +183,10 @@ def hasStresses(aderdg):
 def addKernels(
     generator, aderdg, matricesDir, PlasticityMethod, targets, deviceKernel=False
 ):
-    """The kernels of the plasticity. With `deviceKernel`, the device runs the
-    correction as one kernel, gpu_plasticity (see wholeCorrection), and
-    otherwise as a chain of kernels, with the yield criterion and the relaxation
-    written by hand. A fluid, which cannot yield, needs none on the device."""
+    """The kernels of the plasticity. The host runs the correction as one kernel
+    (see wholeCorrection), and so does the device with `deviceKernel`;
+    otherwise, it runs a chain of kernels, with the yield criterion and the
+    relaxation written by hand. A fluid, which cannot yield, needs none."""
     # Load matrices
     db = parseJSONMatrixFile(
         f"{matricesDir}/plasticity-{PlasticityMethod}-matrices-{aderdg.order}.json",
@@ -209,23 +224,6 @@ def addKernels(
         iShape,
         alignStride=True,
     )
-    meanStress = OptionalDimTensor(
-        "meanStress",
-        aderdg.Q.optName(),
-        aderdg.Q.optSize(),
-        aderdg.Q.optPos(),
-        (numNodes,),
-        alignStride=True,
-    )
-    secondInvariant = OptionalDimTensor(
-        "secondInvariant",
-        aderdg.Q.optName(),
-        aderdg.Q.optSize(),
-        aderdg.Q.optPos(),
-        (numNodes,),
-        alignStride=True,
-    )
-
     QEtaNodal = OptionalDimTensor(
         "QEtaNodal",
         aderdg.Q.optName(),
@@ -258,21 +256,6 @@ def addKernels(
         spp={(i,): str(1.0 / 2.0) if i < 3 else "1.0" for i in range(6)},
     )
 
-    generator.add(
-        "plComputeMean",
-        meanStress["k"] <= QStressNodal["kq"] * selectBulkAverage["q"],
-    )
-    generator.add(
-        "plSubtractMean",
-        QStressNodal["kp"]
-        <= QStressNodal["kp"] + meanStress["k"] * selectBulkNegative["p"],
-    )
-    generator.add(
-        "plComputeSecondInvariant",
-        secondInvariant["k"]
-        <= QStressNodal["kq"] * QStressNodal["kq"] * weightSecondInvariant["q"],
-    )
-
     # What the waves add to the stress at the nodes of a cell at most, in the norm
     # sqrt(0.5 s_ij s_ij): where that stays below the yield margin of the cell
     # (model::PlasticityData), none of its nodes yields.
@@ -300,6 +283,17 @@ def addKernels(
             stressBound[""] <= largestNodalNorm(db.v, squaredModes),
         ],
     )
+    if hasStresses(aderdg):
+        generator.add(
+            "plasticity",
+            wholeCorrection(
+                aderdg,
+                db,
+                (QStress, initialLoading, QEtaNodal),
+                squaredModes,
+                (selectBulkAverage, selectBulkNegative, weightSecondInvariant),
+            ),
+        )
     onDevice = "gpu" in targets and hasStresses(aderdg)
     if onDevice and deviceKernel:
         generator.add(
@@ -311,6 +305,7 @@ def addKernels(
                     (QStress, initialLoading, QEtaNodal),
                     squaredModes,
                     (selectBulkAverage, selectBulkNegative, weightSecondInvariant),
+                    onDevice=True,
                 )
             ),
             target="gpu",
@@ -388,12 +383,13 @@ def includeTensors(matricesDir, aderdg, PlasticityMethod, includeTensors):
 
     numNodes = db.v.shape()[0]
 
-    yieldFactor = OptionalDimTensor(
-        "yieldFactor",
+    # what holds one value per node: the parameters of the cells (model::PlasticityData)
+    meanStress = OptionalDimTensor(
+        "meanStress",
         aderdg.Q.optName(),
         aderdg.Q.optSize(),
         aderdg.Q.optPos(),
         (numNodes,),
         alignStride=True,
     )
-    includeTensors.add(yieldFactor)
+    includeTensors.add(meanStress)

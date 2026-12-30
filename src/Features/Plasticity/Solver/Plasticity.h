@@ -71,10 +71,10 @@ class Plasticity {
    * layer the corrections that checked its nodes, because some might yield, and behind these counts
    * those in which a node yielded.
    *
-   * The device runs one kernel of the code generator, which does the same as computePlasticity,
-   * where the generator can write it (kernels.plasticity.wholeCorrection in codegen). With the
-   * other generators, it runs a chain of three kernels, which checks the nodes of every cell and
-   * counts those that yielded only.
+   * As the host, the device runs one kernel of the code generator, if that one can write it for the
+   * device (kernels.plasticity.wholeCorrection in codegen). With the other generators, it runs a
+   * chain of three kernels, which checks the nodes of every cell and counts those that yielded
+   * only.
    */
   static void computePlasticityBatched(double timeStepWidth,
                                        double tV,
