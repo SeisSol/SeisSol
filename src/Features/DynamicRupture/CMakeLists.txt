@@ -27,7 +27,9 @@ add_library(seissol-dynamicrupture OBJECT
     Setup/Initializer/NonlinearDampingInitializer.cpp
     Setup/Initializer/RateAndStateInitializer.cpp
     Setup/Initializer/ThermalPressurizationInitializer.cpp
+    Setup/RateAndStateFactory.cpp
     Setup/ReadParameters.cpp
+    Setup/SlipWeakeningFactory.cpp
     Solver/DynamicRupture.cpp
     Solver/DynamicRuptureCluster.cpp
     Solver/DynamicRuptureClusterFactory.cpp
@@ -44,8 +46,11 @@ target_link_libraries(seissol-lib PUBLIC seissol-dynamicrupture)
 # The loops of the friction laws over the points of a face: GCC vectorizes them only if it may
 # evaluate both sides of a selection (which could raise a floating-point exception that the source
 # does not), and GCC and Clang the ones with square roots only if these need not set errno; see
-# Core/Numerical/VectorMath.h. The factory instantiates the friction laws.
+# Core/Numerical/VectorMath.h. The factories instantiate the friction laws.
 if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    set_source_files_properties(Setup/Factory.cpp PROPERTIES
-        COMPILE_OPTIONS "-fno-math-errno;-fno-trapping-math")
+    set_source_files_properties(
+        Setup/Factory.cpp
+        Setup/RateAndStateFactory.cpp
+        Setup/SlipWeakeningFactory.cpp
+        PROPERTIES COMPILE_OPTIONS "-fno-math-errno;-fno-trapping-math")
 endif()
