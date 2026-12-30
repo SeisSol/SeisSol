@@ -112,6 +112,11 @@ strengthNormalStress = 'point' ! the normal stress of the waves that the strengt
                               ! or its 'average' or 'linear' fit over the face (all friction laws with a strength)
 strengthNormalStressWeightExponent = 0 ! 0, 1 or 2: the larger, the more the fit follows the points at the
                               ! centre of the face
+frictionTimeRule = 'box'      ! how the slip rates at the time points of a step add up to the slip.
+                              ! 'box': each one holds since the time point before (first order in time)
+                              ! 'collocation': as a polynomial in time, of the order of the scheme
+                              ! (FL = 16 and 1058 only, without thermal pressurization)
+frictionTimeSweeps = 2        ! 'collocation' only: how often a step runs over its time points to find them
 
 rsmaxsliprateupdates = 60 ! maximum amount of Newton-Raphson steps for finding the slip-rate fixed-point (RSF only)
 rsstateupdates = 10 ! maximum amount of (outer) iterations the slip-rate and state fixed-point (RSF only). Each iteration includes a Newton-Raphson search for the slip rate.

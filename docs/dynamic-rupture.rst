@@ -249,6 +249,31 @@ The pattern starts most easily at an edge between two faces of the fault where o
 With at least three cells on each side of every such edge, it needs far higher friction coefficients.
 
 
+.. _friction-time-rule:
+
+The slip within a time step (linear slip weakening)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+In every time step, SeisSol solves the friction law at a few time points, as many as the order of the scheme.
+Between them, the slip rates found there add up to the slip, on which the strength depends.
+:code:`frictionTimeRule` in the :code:`DynamicRupture` namelist decides how:
+
+* With :code:`frictionTimeRule = 'box'` (the default), the slip rate of a time point holds over the time since the time point before, and the strength at a time point is the one that the slip up to the time point before leaves.
+  The strength lags behind the slip, so that the rupture runs a little late.
+  This error falls with the first order in the length of the time step, whatever the order of the scheme is.
+* With :code:`frictionTimeRule = 'collocation'`, the slip rate of a time step is the polynomial in time through its values at the time points, and the strength at a time point takes the slip there.
+  Where the solution is smooth and resolved by the mesh, the error then falls with the order of the scheme.
+  As the slip at a time point depends on the slip rates at all of them, the friction solve runs over the time points :code:`frictionTimeSweeps` times (2 by default, at least 1), first with the slip rate at the end of the time step before.
+  Each of these sweeps raises the order in time by one; two of them leave far less than the other errors of the scheme.
+
+In TPV5 with edges of 600 m, the rupture front comes later with :code:`'box'` than with :code:`'collocation'`, on average by 18 ms in order 3, 9 ms in order 4 and 4 ms in order 6.
+In orders 3 and 4, that is a tenth and a fifth of the whole delay on this mesh; most of the rest is the resolution in space.
+The friction solve takes about 1.1 to 1.8 times as long with two sweeps; whole runs of TPV5 took at most 2 % longer.
+
+The strength has to depend on the slip alone for that: :code:`'collocation'` works with linear slip weakening (:code:`FL=16`) and with the proxy of thermal pressurization (:code:`FL=1058`), but neither with :ref:`thermal pressurization<thermal-pressurization>` itself nor with the regularization of :code:`FL=6`.
+All other friction laws have the rule :code:`'box'` only.
+
+
 Visualization: SlipRateOutputType (default =1)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

@@ -37,6 +37,20 @@ enum class StateResampling : int {
   Full = 1,
 };
 
+/// How a friction law integrates the slip rate over a time step, whose friction it solves at a few
+/// time points, those of a Gauss quadrature. All laws have the first rule, and only linear slip
+/// weakening (FL 2, 16, 1058) without thermal pressurization has the second one, too.
+enum class FrictionTimeRule : int {
+  /// The slip rate of a time point holds from the time point before to it (for the last one, to the
+  /// end of the step), and the strength at a time point takes the slip that the points before
+  /// leave.
+  /// Of first order in the distance of the points.
+  Box = 0,
+  /// The slip rate is the polynomial through its values at the time points, and the strength at a
+  /// time point takes the slip there. Of the order of the scheme.
+  Collocation = 1,
+};
+
 /// The parameters of the faults of a run, as readDRParameters() takes them from the parameter file,
 /// most from its section `dynamicrupture`; in SI units. The initial pressure is that of thermal
 /// pressurization, negative like a compression. The friction solvers take what they need from
@@ -60,6 +74,10 @@ struct DRParameters {
   std::array<double, seissol::dr::MaxNucleations> t0{};
   std::array<double, seissol::dr::MaxNucleations> s0{};
   StateResampling stateResampling{StateResampling::Full};
+  FrictionTimeRule frictionTimeRule{FrictionTimeRule::Box};
+  /// with FrictionTimeRule::Collocation: how often a step runs over its time points, at least once;
+  /// what this leaves of the error falls with one order more in the length of the step each time
+  std::uint32_t frictionTimeSweeps{2};
   double tpProxyExponent{1.0 / 3.0};
   double rsF0{0.0};
   double rsB{0.0};

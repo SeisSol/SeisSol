@@ -359,6 +359,9 @@ struct FrictionLawParameters {
   /// project the increments of the state variable onto the polynomials of the face; see
   /// StateResampling
   bool resampleState{true};
+  /// how often a law with the collocation rule runs over the time points of a step; see
+  /// FrictionTimeRule
+  std::uint32_t timeSweeps{2};
 
   FrictionLawParameters() = default;
   explicit FrictionLawParameters(const seissol::initializer::parameters::DRParameters& parameters);

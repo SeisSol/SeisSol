@@ -31,6 +31,7 @@ class NoFault {
 
   // the slip rate of a sub-step is the one the friction solve finds at its time point
   static constexpr bool SlipRateAtIntervalEnds = false;
+  static constexpr bool CollocatesInTime = false;
 
   static void copySpecificStorageDataToLocal(FrictionLawData<Cfg>* /*data*/,
                                              DynamicRupture::Layer& /*layerData*/,

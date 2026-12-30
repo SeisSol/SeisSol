@@ -35,11 +35,19 @@ class FrictionSolver {
   public:
   virtual ~FrictionSolver() = default;
 
-  /// The sub-steps of a time step, as computeDeltaT() makes them: the distances (s) between the
-  /// time points at which the friction is solved, the first one from the start of the step on. The
-  /// last one reaches to the end of the step.
+  /// The sub-steps of a time step, as computeDeltaT() makes them.
   struct FrictionTime {
+    /// The distances (s) between the time points at which the friction is solved, the first one
+    /// from the start of the step on. The last one reaches to the end of the step.
     std::vector<double> deltaT;
+    /// For the slip rate as the polynomial through its values at the time points (see
+    /// FrictionTimeRule::Collocation), the times (s, from the start of the step on) that the slip
+    /// is needed at: the time points, and the end of the step.
+    std::vector<double> slipTimes;
+    /// The slip that the slip rate of the time point j adds to the one at the start of the step, up
+    /// to the time i of slipTimes and per slip rate (s), in slipIntegrals[i * misc::TimeSteps + j]:
+    /// the integral of the polynomial that is 1 at the time point j and 0 at the others.
+    std::vector<double> slipIntegrals;
   };
 
   virtual void setupLayer(DynamicRupture::Layer& layerData,

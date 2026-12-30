@@ -23,10 +23,10 @@ namespace seissol::dr::friction_law {
 /**
  * A time step of the friction law `LawT` at the points of a range of a face, on the host and the
  * device alike (see FrictionLawContext): for each sub-step, the stresses from the interpolated
- * unknowns, also that of which the law takes its strength (computeStrengthNormalStress), the
- * friction and the slip (LawT::updateFrictionAndSlip), the outputs and the imposed state; then the
- * energies. The law supplies the hooks:
- *   SlipRateAtIntervalEnds, preHook(ctx), updateFrictionAndSlip(ctx, timeIndex),
+ * unknowns, also that of which the law takes its strength (evaluateStresses), the friction and the
+ * slip (LawT::updateFrictionAndSlip), the outputs and the imposed state; then the energies. The law
+ * supplies the hooks:
+ *   SlipRateAtIntervalEnds, CollocatesInTime, preHook(ctx), updateFrictionAndSlip(ctx, timeIndex),
  *   dynamicStressQuantity(ctx), saveDynamicStressOutput(ctx, previous, times), postHook(ctx).
  */
 template <typename Cfg, typename LawT>
@@ -36,10 +36,6 @@ struct FrictionLawDriver {
   template <common::RangeType Type>
   SEISSOL_HOSTDEVICE static void evaluate(FrictionLawContext<Cfg, Type>& __restrict ctx) {
     if constexpr (model::MaterialOf<Cfg>::SupportsDR) {
-      const auto etaPDamp = ctx.data->drParameters.etaDampEnd > ctx.fullUpdateTime
-                                ? ctx.data->drParameters.etaDamp
-                                : static_cast<real>(1.0);
-
       const auto isFrictionEnergyRequired{ctx.data->drParameters.isFrictionEnergyRequired};
       const auto energiesFromAcrossFaultVelocities{
           ctx.data->drParameters.energiesFromAcrossFaultVelocities};
@@ -69,31 +65,16 @@ struct FrictionLawDriver {
         alignas(pointAlignment<Cfg, Type>()) const PointValues<Cfg, Type>
             previousDynamicStressQuantity = LawT::dynamicStressQuantity(ctx);
 
-        common::precomputeStressFromQInterpolated<Cfg, Type>(
-            ctx.faultStresses,
-            ctx.data->impAndEta[ctx.ltsFace],
-            ctx.data->impedanceMatrices[ctx.ltsFace],
-            ctx.data->qInterpolatedPlus[ctx.ltsFace],
-            ctx.data->qInterpolatedMinus[ctx.ltsFace],
-            etaPDamp,
-            timeIndex,
-            firstPoint(ctx));
+        // the box rule takes the stress sources at the end of the sub-step, which is the time point
+        // but in the last one
+        evaluateStresses(ctx,
+                         timeIndex,
+                         LawT::CollocatesInTime
+                             ? ctx.fullUpdateTime + ctx.args->slipTimes[timeIndex]
+                             : updateTime);
 
         common::initializeTractionResults<Cfg, Type>(
             ctx.faultStresses, ctx.tractionResults, firstPoint(ctx));
-
-        const auto sourceCount = ctx.data->drParameters.sourceCount;
-        common::computeInitialStress<Cfg, Type>(
-            ctx.initialStress,
-            &ctx.data->stressSourceInFaultCS[ctx.ltsFace * sourceCount],
-            &ctx.data->stressSourcePressure[ctx.ltsFace * sourceCount],
-            &ctx.data->stressSourceOnset[ctx.ltsFace * sourceCount],
-            &ctx.data->stressSourceRiseTime[ctx.ltsFace * sourceCount],
-            sourceCount,
-            updateTime,
-            firstPoint(ctx));
-
-        computeStrengthNormalStress(ctx);
 
         LawT::updateFrictionAndSlip(ctx, timeIndex);
 

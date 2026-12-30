@@ -101,7 +101,8 @@ FrictionLawParameters<RealT>::FrictionLawParameters(
       strengthNormalStress(parameters.strengthNormalStress),
       strengthNormalStressWeightExponent(parameters.strengthNormalStressWeightExponent),
       resampleState(parameters.stateResampling ==
-                    seissol::initializer::parameters::StateResampling::Full) {}
+                    seissol::initializer::parameters::StateResampling::Full),
+      timeSweeps(parameters.frictionTimeSweeps) {}
 
 template struct FrictionLawParameters<float>;
 template struct FrictionLawParameters<double>;

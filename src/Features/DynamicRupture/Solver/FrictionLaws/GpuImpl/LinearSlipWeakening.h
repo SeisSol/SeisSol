@@ -26,6 +26,10 @@ using BiMaterialFault = friction_law::BiMaterialFault<Cfg>;
 template <typename Cfg>
 using TPApprox = friction_law::TPApprox<Cfg>;
 template <typename Cfg>
+using CollocatedNoSpecialization = friction_law::Collocation<friction_law::NoSpecialization<Cfg>>;
+template <typename Cfg>
+using CollocatedTPApprox = friction_law::Collocation<friction_law::TPApprox<Cfg>>;
+template <typename Cfg>
 using Undamped = friction_law::Undamped<Cfg>;
 template <typename Cfg>
 using NonlinearDamping = friction_law::NonlinearDamping<Cfg>;

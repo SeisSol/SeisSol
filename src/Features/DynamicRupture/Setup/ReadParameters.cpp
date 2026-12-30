@@ -127,6 +127,16 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
     logInfo() << "The increments of the state variable on the fault are not resampled.";
   }
 
+  const auto frictionTimeRule = reader->readWithDefaultStringEnum<FrictionTimeRule>(
+      "frictiontimerule",
+      defaults.frictionTimeRule,
+      {{"box", FrictionTimeRule::Box}, {"collocation", FrictionTimeRule::Collocation}});
+  const auto frictionTimeSweeps =
+      reader->readWithDefault("frictiontimesweeps", defaults.frictionTimeSweeps);
+  if (frictionTimeSweeps == 0) {
+    logError() << "frictionTimeSweeps must be at least one.";
+  }
+
   const bool isRateAndState =
       (frictionLawType == FrictionLawType::RateAndStateAgingLaw) or
       (frictionLawType == FrictionLawType::RateAndStateSlipLaw) or
@@ -241,6 +251,21 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
         << " (FL = " << static_cast<int>(frictionLawType)
         << "). Set strengthNormalStress = 'point', or choose another friction law.";
   }
+  const bool canCollocateInTime =
+      (frictionLawType == FrictionLawType::LinearSlipWeakening or
+       frictionLawType == FrictionLawType::LinearSlipWeakeningTPApprox) and
+      not isThermalPressureOn;
+  if (isDynamicRuptureEnabled && frictionTimeRule == FrictionTimeRule::Collocation &&
+      !canCollocateInTime) {
+    logError() << utils::nospace
+               << "The slip rate as a polynomial in time (frictionTimeRule = 'collocation') needs "
+                  "linear slip weakening without regularization and without thermal pressurization "
+                  "(FL = 16 or 1058, thermalPress = 0) and does not go together with "
+               << seissol::dr::misc::frictionLawName(frictionLawType)
+               << " (FL = " << static_cast<int>(frictionLawType)
+               << ", thermalPress = " << (isThermalPressureOn ? 1 : 0)
+               << "). Set frictionTimeRule = 'box', or choose another friction law.";
+  }
   if (isDynamicRuptureEnabled && strengthNormalStress != StrengthNormalStress::Point) {
     for (const auto config : runConfigs.configs()) {
       const bool isFitted = dispatchConfig(
@@ -329,6 +354,8 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
                       .t0 = t0,
                       .s0 = s0,
                       .stateResampling = stateResampling,
+                      .frictionTimeRule = frictionTimeRule,
+                      .frictionTimeSweeps = frictionTimeSweeps,
                       .tpProxyExponent = tpProxyExponent,
                       .rsF0 = rsF0,
                       .rsB = rsB,

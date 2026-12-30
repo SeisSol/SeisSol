@@ -49,8 +49,7 @@ void BaseFrictionSolver<Cfg, T>::evaluateKernel(seissol::parallel::runtime::Stre
   args.tpInverseFourierCoefficients = this->devTpInverseFourierCoefficients_;
   args.tpGridPoints = this->devTpGridPoints_;
   args.heatSource = this->devHeatSource_;
-  std::copy_n(timeWeights, misc::TimeSteps<Cfg>, args.timeWeights);
-  std::copy_n(frictionTime.deltaT.data(), misc::TimeSteps<Cfg>, args.deltaT);
+  args.setTimePoints(frictionTime, timeWeights);
   args.fullUpdateTime = fullUpdateTime;
   args.clock = this->clock_;
 
@@ -98,6 +97,8 @@ void BaseFrictionSolver<Cfg, T>::evaluateKernel(seissol::parallel::runtime::Stre
   SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, BiMaterialFault, NoTP)                                   \
   SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, BiMaterialFault, ThermalPressurization)                  \
   SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, TPApprox, NoTP)                                          \
+  SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, CollocatedNoSpecialization, NoTP)                        \
+  SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, CollocatedTPApprox, NoTP)                                \
   template class BaseFrictionSolver<Cfg, AgingLaw<Cfg, NoTP<Cfg>>>;                                \
   template class BaseFrictionSolver<Cfg, SlipLaw<Cfg, NoTP<Cfg>>>;                                 \
   template class BaseFrictionSolver<Cfg, FastVelocityWeakeningLaw<Cfg, NoTP<Cfg>>>;                \

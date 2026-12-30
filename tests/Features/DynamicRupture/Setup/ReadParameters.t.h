@@ -98,6 +98,7 @@ TEST_CASE("readDRParameters defaults" * doctest::test_suite("initializer")) {
   CHECK(params.healingThreshold == doctest::Approx(-1.0));
   CHECK(params.nucleationCount == 1);
   CHECK(params.stateResampling == StateResampling::Full);
+  CHECK(params.frictionTimeRule == FrictionTimeRule::Box);
 }
 
 // ---------------------------------------------------------------------------
@@ -141,6 +142,37 @@ TEST_CASE("readDRParameters with a choice of the state resampling" *
   CHECK(resampling("  stateresampling: full\n") == StateResampling::Full);
   CHECK(resampling("  stateresampling: none\n") == StateResampling::None);
   CHECK(resampling("  stateresampling: None\n") == StateResampling::None);
+}
+
+// ---------------------------------------------------------------------------
+// readDRParameters: how the slip rate is integrated over a time step
+// ---------------------------------------------------------------------------
+
+TEST_CASE("readDRParameters with a choice of the friction time rule" *
+          doctest::test_suite("initializer")) {
+  const auto read = [](const std::string& entries) {
+    const YAML::Node node = YAML::Load("dynamicrupture:\n" + entries);
+    ParameterReader reader(node, "", false);
+    return readDRParameters(
+        &reader, RunConfigs{.config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1});
+  };
+
+  CHECK(read("  fl: 16\n").frictionTimeRule == FrictionTimeRule::Box);
+  CHECK(read("  fl: 16\n  frictiontimerule: box\n").frictionTimeRule == FrictionTimeRule::Box);
+
+  // linear slip weakening, under either number, and with the approximated thermal pressurization
+  for (const std::string law : {"2", "16", "1058"}) {
+    CAPTURE(law);
+    const auto params = read("  fl: " + law + "\n  frictiontimerule: Collocation\n");
+    CHECK(params.frictionTimeRule == FrictionTimeRule::Collocation);
+    CHECK(params.frictionTimeSweeps == 2);
+  }
+  CHECK(read("  fl: 16\n  frictiontimerule: collocation\n  frictiontimesweeps: 4\n")
+            .frictionTimeSweeps == 4);
+
+  // without a fault, there is nothing to refuse
+  CHECK(read("  fl: 0\n  frictiontimerule: collocation\n").frictionTimeRule ==
+        FrictionTimeRule::Collocation);
 }
 
 // ---------------------------------------------------------------------------
