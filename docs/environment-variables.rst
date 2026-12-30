@@ -146,7 +146,9 @@ filters, ``!Include``), ``!ConstantMap``, ``!AffineMap``, ``!PolynomialMap``, ``
 Impala of ``!FunctionMap`` and the Lua of ``!LuaMap`` (with the Lua frontend, below). A file with
 Lua outside the subset of the frontend, or with a grid that SeisSol cannot read, such as one in the
 classic format of NetCDF, which is not HDF5, is evaluated by easi; the log says so, and names the
-component and the line. In a grid of ``!ASAGI`` whose nodes are at different distances, the walker
+component and the line. An easi file that gives the state at an analytical boundary is always
+evaluated by easi. A build without easi (``EASI=OFF``) reads all other easi files, and stops with an
+error at these. In a grid of ``!ASAGI`` whose nodes are at different distances, the walker
 interpolates between the nodes where they are, as easi and ASAGI do from the versions on that know
 such grids; earlier ones (without ``ASAGI_HAS_COORDINATES`` in ``asagi.h``) place the nodes at equal
 distances between the two ends, which gives other values. The Impala of a

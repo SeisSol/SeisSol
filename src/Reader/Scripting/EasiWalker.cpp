@@ -535,7 +535,11 @@ class Walker {
     const std::string variable = node["var"] ? as<std::string>(node, "var") : std::string("data");
     const auto axes = datafield::asagiAxesOf(path, variable);
     if (!axes.has_value()) {
-      fail(node, "Could not open " + path + " with ASAGI.");
+      fail(node,
+           std::filesystem::exists(path)
+               ? "there is no grid `" + variable + "` to read in " + path +
+                     ", which has to be HDF5: NetCDF-4 is, the classic format of NetCDF is not"
+               : "there is no file " + path);
     }
     if (axes->size() != in.size()) {
       fail(node,

@@ -175,9 +175,9 @@ std::unique_ptr<DataReader> makeEasiReader(const std::string& path,
 }
 
 /// An easi file: translated into a program by the easi walker where it translates the file, else
-/// evaluated by easi, with a note that names the component it does not translate.
-/// SEISSOL_EASI=easi evaluates every file by easi; SEISSOL_EASI=check compares the program with
-/// easi at its first call, and falls back to easi where they differ.
+/// evaluated by easi, with a note that names the component it does not translate -- an error in a
+/// build without easi. SEISSOL_EASI=easi evaluates every file by easi; SEISSOL_EASI=check compares
+/// the program with easi at its first call, and falls back to easi where they differ.
 std::unique_ptr<DataReader> buildEasi(const std::string& path,
                                       const std::vector<std::string>& dimensions) {
   const char* given = std::getenv("SEISSOL_EASI");
@@ -188,6 +188,11 @@ std::unique_ptr<DataReader> buildEasi(const std::string& path,
   if (mode != "walker" && mode != "check") {
     logError() << "SEISSOL_EASI is easi, walker or check, not" << mode;
   }
+  if (mode == "check" && !EasiReader::Available) {
+    logError() << "SEISSOL_EASI=check compares with easi, which this build does not have"
+               << "(EASI=OFF).";
+  }
+  std::string reason;
   try {
     // the whole model once, so that what the walker does not translate shows now, not at a call
     EasiQuery query;
@@ -199,10 +204,20 @@ std::unique_ptr<DataReader> buildEasi(const std::string& path,
     logInfo() << "The easi file" << path << "is translated into a program (the easi walker).";
     return reader;
   } catch (const EasiUnsupported& error) {
-    logInfo() << "easi evaluates the file" << path << ":" << std::string(error.what());
+    reason = error.what();
+    if (EasiReader::Available) {
+      logInfo() << "easi evaluates the file" << path << ":" << reason;
+    }
   } catch (const EasiModelError& error) {
-    logWarning() << "The easi walker does not read the file" << path << ":"
-                 << std::string(error.what()) << "; easi evaluates it.";
+    reason = error.what();
+    if (EasiReader::Available) {
+      logWarning() << "The easi walker does not read the file" << path << ":" << reason
+                   << "; easi evaluates it.";
+    }
+  }
+  if (!EasiReader::Available) {
+    logError() << "The easi walker does not read the file" << path << ":" << reason
+               << "; easi may, but this build does not have it (EASI=OFF).";
   }
   return makeEasiReader(path, dimensions);
 }

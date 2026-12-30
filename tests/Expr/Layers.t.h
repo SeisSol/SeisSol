@@ -17,7 +17,6 @@
 #include "Reader/Datafield/Grid.h"
 #include "Reader/Datafield/InlineGrid.h"
 #include "Reader/Scripting/DataTable.h"
-#include "Reader/Scripting/EasiReader.h"
 
 #include <algorithm>
 #include <array>
@@ -32,6 +31,10 @@
 #include <string>
 #include <unistd.h>
 #include <vector>
+
+#ifdef USE_EASI
+#include "Reader/Scripting/EasiReader.h"
+#endif
 
 namespace seissol::expr::test {
 
@@ -372,6 +375,7 @@ TEST_SUITE("expr layers") {
           std::string::npos);
   }
 
+#ifdef USE_EASI
   TEST_CASE("layers step at the knots as easi's layered model does") {
     // the same layers through easi, lower and upper, at the knots and between them
     const std::string path = "seissol-test-layers-" + std::to_string(::getpid()) + ".yaml";
@@ -414,6 +418,7 @@ TEST_SUITE("expr layers") {
     }
     std::remove(path.c_str());
   }
+#endif
 
   TEST_CASE("a uniform axis steps as an axis of knots does") {
     // the ramp i + 10 j + 100 k over 8 nodes per axis, from 0 in steps of 1: previous along x,

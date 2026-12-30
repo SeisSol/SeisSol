@@ -11,6 +11,8 @@
 #include "Reader/Scripting/DataReader.h"
 
 #include <memory>
+#include <string>
+#include <vector>
 
 namespace easi {
 class Component;
@@ -21,10 +23,18 @@ class YAMLParser;
 namespace seissol::reader::scripting {
 
 /**
-    Reads data through an easi file.
+    Reads data through an easi file. In a build without easi, making one ends the run.
  */
 class EasiReader : public DataReader {
   public:
+  /// Whether this build has easi; without it, an easi file has to be one that the easi walker
+  /// translates (see buildReader()).
+#ifdef USE_EASI
+  static constexpr bool Available = true;
+#else
+  static constexpr bool Available = false;
+#endif
+
   ~EasiReader() override;
 
   EasiReader(const std::string& script, const std::vector<std::string>& inVars);
@@ -41,9 +51,11 @@ class EasiReader : public DataReader {
   void call(const scripting::DataTable& table) override;
 
   private:
+#ifdef USE_EASI
   std::unique_ptr<easi::Component> components_;
   std::unique_ptr<easi::AsagiReader> asagiReader_;
   std::unique_ptr<easi::YAMLParser> parser_;
+#endif
 
   std::vector<std::string> inVars_;
   std::vector<std::string> outVars_;

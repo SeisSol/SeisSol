@@ -248,4 +248,24 @@ void EasiReader::call(const scripting::DataTable& table) {
 
 } // namespace seissol::reader::scripting
 
+#else
+
+#include "Reader/Scripting/DataTable.h"
+
+#include <string>
+#include <utils/logger.h>
+#include <vector>
+
+namespace seissol::reader::scripting {
+
+EasiReader::~EasiReader() = default;
+
+EasiReader::EasiReader(const std::string& script, const std::vector<std::string>& /*inVars*/) {
+  logError() << "The file" << script << "is for easi, which this build does not have (EASI=OFF).";
+}
+
+void EasiReader::call(const scripting::DataTable& /*table*/) {}
+
+} // namespace seissol::reader::scripting
+
 #endif

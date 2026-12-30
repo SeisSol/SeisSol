@@ -1406,6 +1406,45 @@ TEST_CASE("easi walker: the special components give easi's bits" * doctest::test
   CHECK_THROWS_AS(static_cast<void>(sc::easiProgram(unknown, query)), sc::EasiModelError);
 }
 
+TEST_CASE("easi walker: a grid that cannot be read says why" * doctest::test_suite("reader")) {
+  const Files files;
+  writeAsagi(files.path("grid.nc"), {0.0F, 1.0F, 2.0F}, {0.0F, 1.0F}, roughMaterial);
+  // the same axes in the classic format, which is not HDF5
+  int file = 0;
+  REQUIRE(nc_create(files.path("classic.nc").c_str(), NC_CLOBBER, &file) == NC_NOERR);
+  int dims[2] = {};
+  int data = 0;
+  REQUIRE(nc_def_dim(file, "y", 2, &dims[0]) == NC_NOERR);
+  REQUIRE(nc_def_dim(file, "x", 3, &dims[1]) == NC_NOERR);
+  REQUIRE(nc_def_var(file, "data", NC_FLOAT, 2, dims, &data) == NC_NOERR);
+  REQUIRE(nc_close(file) == NC_NOERR);
+
+  const auto problem = [&](const std::string& grid, const std::string& variable) -> std::string {
+    std::string model = asagiModel(grid, "linear");
+    model.replace(model.find("var: data"), 9, "var: " + variable);
+    sc::EasiQuery query;
+    query.dimensions = {"x", "y", "z"};
+    query.parameters = {"rho", "mu"};
+    try {
+      static_cast<void>(sc::easiProgram(files.write("model.yaml", model), query));
+    } catch (const sc::EasiModelError& error) {
+      return error.what();
+    }
+    return {};
+  };
+  CHECK(problem("grid.nc", "data").empty());
+  CHECK(problem("nogrid.nc", "data").find("there is no file ") != std::string::npos);
+  CHECK(problem("nogrid.nc", "data").find("nogrid.nc") != std::string::npos);
+  for (const auto& [grid, variable] : std::vector<std::pair<std::string, std::string>>{
+           {"classic.nc", "data"}, {"grid.nc", "density"}}) {
+    CAPTURE(grid);
+    const std::string said = problem(grid, variable);
+    CAPTURE(said);
+    CHECK(said.find("there is no grid `" + variable + "` to read in ") != std::string::npos);
+    CHECK(said.find(grid + ", which has to be HDF5: NetCDF-4 is") != std::string::npos);
+  }
+}
+
 TEST_CASE("easi walker: a point no component accepts fails a check, as easi fails there" *
           doctest::test_suite("reader")) {
   const Files files;
