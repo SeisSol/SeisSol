@@ -394,8 +394,11 @@ with
 
 .. math::
   \begin{aligned}
-    \mu_{ss}(V) = \mu_w + \frac{f_0 - (b-a) \ln\left( \frac{V}{V_0} \right) - \mu_W}{\left( 1 + \left[ \frac{V}{V_W}\right]^8\right)^{1/8}}
-  \end{aligned}.
+    \mu_{ss}(V) &= \mu_w + \frac{\mu_{lv}(V) - \mu_w}{\left( 1 + \left[ \frac{V}{V_w}\right]^8\right)^{1/8}}, \\
+    \mu_{lv}(V) &= \max\left(0, f_0 - (b-a) \ln\left( \frac{V}{V_0} \right)\right).
+  \end{aligned}
+
+:math:`\mu_{ss}` is the friction coefficient of a fault that slips steadily: the one of the slip law, :math:`\mu_{lv}`, far below the slip rate :math:`V_w`, and :math:`\mu_w` far above it, as if the contacts on the fault lost their strength in flashes of heat (Rice, 2006).
 
 
 Note that from the merge of pull request `#306 <https://github.com/SeisSol/SeisSol/pull/306>`__ of March 17th, 2021 to the merge of pull request `#752 <https://github.com/SeisSol/SeisSol/pull/752>`__ of December 22nd, 2022, the state variable was enforced positive in this friction law.

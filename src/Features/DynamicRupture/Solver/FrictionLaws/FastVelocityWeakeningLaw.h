@@ -12,9 +12,9 @@
 #include "Core/Common/Real.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Numerical/VectorMath.h"
-#include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Physics/Dual.h"
 #include "Features/DynamicRupture/Physics/RateAndStateCommon.h"
+#include "Features/DynamicRupture/Physics/SteadyStateFriction.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawContext.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawData.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
@@ -87,20 +87,16 @@ class FastVelocityWeakeningLaw
                           real timeIncrement,
                           S localSlipRate) {
     using vmath::expm1;
-    using vmath::log;
-    const real localMuW = parameters.muW[pointIndex];
-    const real localSrW = parameters.srW[pointIndex];
     const real localA = parameters.a[pointIndex];
     const real localSl0 = parameters.sl0[pointIndex];
 
-    // low-velocity steady state friction coefficient
-    const S lowVelocityFriction =
-        rs::positivePart(parameters.f0[pointIndex] -
-                         (parameters.b[pointIndex] - localA) * log(localSlipRate / parameters.sr0));
-    const S steadyStateFrictionCoefficient =
-        localMuW +
-        (lowVelocityFriction - localMuW) /
-            eighthRoot(static_cast<real>(1.0) + misc::power<8>(localSlipRate / localSrW));
+    const rs::FlashHeatingCurve<real> steadyStateFriction{.a = localA,
+                                                          .b = parameters.b[pointIndex],
+                                                          .sr0 = parameters.sr0,
+                                                          .f0 = parameters.f0[pointIndex],
+                                                          .srW = parameters.srW[pointIndex],
+                                                          .muW = parameters.muW[pointIndex]};
+    const S steadyStateFrictionCoefficient = steadyStateFriction(localSlipRate);
     // TODO: check again, if double precision is necessary here (earlier, there were cancellation
     // issues)
     // stated over V / (2 V_0) rather than under 2 V_0 / V: the reciprocal's derivative is
