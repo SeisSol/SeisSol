@@ -125,9 +125,9 @@ Velocity models given as structured grids
        float z(z);
        material data(z, y, x) ;
    data:
-     x = 2, 2.5, 3 ; // Grid points in x-direction (must have the same spacing)
-     y = -1, 0 ; // Grid points in y-direction (must have the same spacing)
-     z = 0 ; // Grid points in z-direction (must have the same spacing)
+     x = 2, 2.5, 3.5 ; // Grid points in x-direction
+     y = -1, 0 ; // Grid points in y-direction
+     z = 0 ; // Grid points in z-direction
 
      data =
      {1, -1, 10}, // rho,mu,lambda for x0, y0, z0
@@ -137,6 +137,15 @@ Velocity models given as structured grids
      {5, -5, 14}, // rho,mu,lambda for x1, y1, z0
      {6, -6, 15} ; // rho,mu,lambda for x2, y1, z0
    }
+
+The coordinates of an axis have to be in order, ascending or descending, but their distances may differ (here in the
+x-direction): a grid can be finer near the surface or a fault than elsewhere. The interpolation of easi takes the
+distances into account.
+
+.. warning::
+   Different distances need newer versions of both, ASAGI and easi; those in the submodules of SeisSol support them. An
+   older ASAGI takes only the first and the last coordinate of an axis from the file, and puts the other points at equal
+   distances in between, without a warning. A newer one defines ``ASAGI_HAS_COORDINATES`` in its header ``asagi.h``.
 
 
 SeisSol parameter file

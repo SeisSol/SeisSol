@@ -39,11 +39,27 @@ else()
   set(SEISSOL_CAP_SCIPY "false")
 endif()
 
-# whether the material can come from a grid
+# Whether the material can come from a grid; and whether the points of that grid may have different
+# distances, which ASAGI tells in its header since it knows the coordinates.
+set(SEISSOL_CAP_ASAGI "false")
+set(SEISSOL_CAP_ASAGI_COORDINATES "false")
 if (ASAGI)
   set(SEISSOL_CAP_ASAGI "true")
-else()
-  set(SEISSOL_CAP_ASAGI "false")
+  if (ASAGI_FROM_SUBMODULE)
+    set(asagi_directories ${PROJECT_SOURCE_DIR}/submodules/ASAGI/include)
+  else()
+    get_target_property(asagi_directories asagi::asagi INTERFACE_INCLUDE_DIRECTORIES)
+  endif()
+  unset(SEISSOL_ASAGI_HEADER CACHE)
+  find_file(SEISSOL_ASAGI_HEADER asagi.h PATHS ${asagi_directories} NO_DEFAULT_PATH)
+  find_file(SEISSOL_ASAGI_HEADER asagi.h)
+  mark_as_advanced(SEISSOL_ASAGI_HEADER)
+  if (SEISSOL_ASAGI_HEADER)
+    file(STRINGS ${SEISSOL_ASAGI_HEADER} asagi_coordinates REGEX "define ASAGI_HAS_COORDINATES")
+    if (asagi_coordinates)
+      set(SEISSOL_CAP_ASAGI_COORDINATES "true")
+    endif()
+  endif()
 endif()
 
 set(SEISSOL_MINITEST_TIMEOUT 300 CACHE STRING
@@ -356,7 +372,7 @@ set_tests_properties(verification.sources PROPERTIES
                      FIXTURES_SETUP finite-sources
                      LABELS "verification;source;nrf")
 
-# A material on a grid, for the cases that read it with ASAGI (grids.py).
+# Materials on a grid, for the cases that read them with ASAGI (grids.py).
 set(SEISSOL_GRIDS ${CMAKE_CURRENT_BINARY_DIR}/grids)
 add_test(NAME verification.grids
          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/grids.py ${SEISSOL_GRIDS})

@@ -2590,11 +2590,12 @@ endforeach()
 
 # ---------------------------------------------------------------------------
 # A material that changes in space, from a grid that ASAGI reads, against the
-# same one from a formula (see grids.py). ASAGI holds the grid on every rank; or
-# with SEISSOL_ASAGI_MPI_MODE, the ranks share its blocks.
+# same one from a formula (see grids.py); the points of a grid may have
+# different distances. ASAGI holds the grid on every rank; or with
+# SEISSOL_ASAGI_MPI_MODE, the ranks share its blocks.
 # ---------------------------------------------------------------------------
 
-foreach (case affine:affine:1 grid:grid:1 grid-windows-mpi4:grid:4)
+foreach (case affine:affine:1 grid:grid:1 grid-windows-mpi4:grid:4 grid-uneven:grid-uneven:1)
   string(REPLACE ":" ";" case ${case})
   list(GET case 0 name)
   list(GET case 1 material)
@@ -2602,6 +2603,10 @@ foreach (case affine:affine:1 grid:grid:1 grid-windows-mpi4:grid:4)
   set(shared "")
   if (ranks GREATER 1)
     set(shared ENV "SEISSOL_ASAGI_MPI_MODE=WINDOWS" "SEISSOL_ASAGI_BLOCK_SIZE=2")
+  endif()
+  set(requirement "")
+  if (material STREQUAL "grid-uneven")
+    set(requirement asagi-coordinates=true)
   endif()
   seissol_add_minitest(
       NAME material-${name}
@@ -2613,21 +2618,24 @@ foreach (case affine:affine:1 grid:grid:1 grid-windows-mpi4:grid:4)
       ${shared}
       SET ${SEISSOL_SOURCES} "SourceType.FileName='source-s{fused}.fsrm'"
       FILES source-s{fused}.fsrm "${SEISSOL_GRIDS}/material-grid.nc"
-      REQUIRE equations=elastic asagi=true
+            "${SEISSOL_GRIDS}/material-grid-uneven.nc"
+      REQUIRE equations=elastic asagi=true ${requirement}
       ACTIVITY "v1|v2|v3:1e-12"
       NO_SNAPSHOT
       LABELS "smoke;asagi")
   set_property(TEST verification.material-${name}${SEISSOL_VERIFICATION_SUFFIX}
                APPEND PROPERTY FIXTURES_REQUIRED grids)
 endforeach()
-seissol_add_comparison(
-    NAME identity-material-grid
-    REFERENCE material-affine
-    CANDIDATE material-grid
-    TOLERANCE 1e-12
-    SINGLE_TOLERANCE 1e-4
-    SCALE column
-    LABELS "identity;asagi")
+foreach (material grid grid-uneven)
+  seissol_add_comparison(
+      NAME identity-material-${material}
+      REFERENCE material-affine
+      CANDIDATE material-${material}
+      TOLERANCE 1e-12
+      SINGLE_TOLERANCE 1e-4
+      SCALE column
+      LABELS "identity;asagi")
+endforeach()
 seissol_add_comparison(
     NAME bitwise-material-grid-windows-mpi4
     REFERENCE material-grid

@@ -6,13 +6,14 @@
 #
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
-"""Write the gridded material of the verification cases, as a netCDF-4 file for ASAGI.
+"""Write the gridded materials of the verification cases, as netCDF-4 files for ASAGI.
 
 ``material-grid.nc`` samples the parameters of ``cases/material-affine.yaml`` on
 a grid around the mesh box48. They change linearly in space, so that the linear
 interpolation between the grid points has to give them everywhere, up to
 rounding: the points and the values at them are exact in single precision, in
-which ASAGI holds the values.
+which ASAGI holds the values. ``material-grid-uneven.nc`` does the same on a
+grid whose points have different distances, and descend along one of the axes.
 
     python3 grids.py <directory>
 """
@@ -25,6 +26,11 @@ AXES = {
     "x": [-64.0, 0.0, 64.0],
     "y": [-64.0, -32.0, 0.0, 32.0, 64.0],
     "z": [-64.0 + 16.0 * index for index in range(9)],
+}
+UNEVEN_AXES = {
+    "x": [-64.0, -8.0, 24.0, 64.0],
+    "y": [64.0, 40.0, 0.0, -16.0, -64.0],
+    "z": [-66.0 + 2.0**index for index in range(1, 8)],
 }
 
 # the parameters as in material-affine.yaml: the slopes along x, y and z, and the value at the origin
@@ -65,6 +71,7 @@ def main():
     args = parser.parse_args()
     args.directory.mkdir(parents=True, exist_ok=True)
     write_grid(args.directory / "material-grid.nc", AXES)
+    write_grid(args.directory / "material-grid-uneven.nc", UNEVEN_AXES)
 
 
 if __name__ == "__main__":
