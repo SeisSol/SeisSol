@@ -238,6 +238,107 @@ TEST_CASE_TEMPLATE_DEFINE("DR RateAndState solves for the slip rate" *
   }
 }
 
+// In an anisotropic medium, the slip is not along the traction that the waves bring, but along what
+// their radiation leaves of it. And it takes normal stress away from the fault or adds some.
+TEST_CASE_TEMPLATE_DEFINE(
+    "DR RateAndState finds the direction of the slip in an anisotropic medium" *
+        doctest::test_suite("dynamicrupture"),
+    Cfg,
+    RateAndStateDirection) {
+  if constexpr (!rateandstate::IsIsotropic<Cfg>) {
+    using TestFace = rateandstate::Face<Cfg>;
+    using real = Real<Cfg>;
+    const double tolerance = rateandstate::strengthTolerance<Cfg>();
+    // normal, first, and second shear direction; symmetric and positive definite
+    constexpr std::array<double, 9> Eta{
+        8.1e6, 0.9e6, -0.6e6, 0.9e6, 4.6e6, 1.1e6, -0.6e6, 1.1e6, 5.9e6};
+    TestFace face;
+    std::copy(Eta.begin(), Eta.end(), std::begin(face.impedanceMatrices.eta));
+    const auto obliqueLoad = [](std::uint32_t point) {
+      return TestFace::isLoaded(point) ? -0.4 * TestFace::load(point) : 0;
+    };
+    dr::friction_law::forEachPoint(face.ctx, [&](std::uint32_t point) {
+      face.ctx.faultStresses.traction2[point] = static_cast<real>(obliqueLoad(point));
+    });
+    TestFace::Law::updateFrictionAndSlip(face.ctx, 0);
+
+    for (std::uint32_t point = 0; point < TestFace::NumPoints; ++point) {
+      CAPTURE(point);
+      const double traction1 =
+          TestFace::InitialTraction + (TestFace::isLoaded(point) ? TestFace::load(point) : 0);
+      const double traction2 = obliqueLoad(point);
+      const double slipRate1 = face.slipRate1[0][point];
+      const double slipRate2 = face.slipRate2[0][point];
+      const double slipRate = std::hypot(slipRate1, slipRate2);
+      const double left1 = traction1 - (Eta[4] * slipRate1 + Eta[7] * slipRate2);
+      const double left2 = traction2 - (Eta[5] * slipRate1 + Eta[8] * slipRate2);
+      const double normalStress =
+          TestFace::NormalStress - (Eta[3] * slipRate1 + Eta[6] * slipRate2);
+      CHECK(slipRate == doctest::Approx(face.slipRate[0][point]).epsilon(tolerance));
+      CHECK(std::hypot(left1, left2) == doctest::Approx(-face.mu[0][point] * normalStress)
+                                            .epsilon(tolerance)
+                                            .scale(std::hypot(traction1, traction2)));
+      CHECK(std::abs(left1 * slipRate2 - left2 * slipRate1) <=
+            tolerance * std::hypot(traction1, traction2) * slipRate);
+      if (TestFace::isLoaded(point)) {
+        // not along the traction of the waves
+        CHECK(std::abs(traction1 * slipRate2 - traction2 * slipRate1) >
+              0.01 * std::hypot(traction1, traction2) * slipRate);
+      }
+      CHECK(face.unconvergedSlipRates[0][point] == 0);
+      CHECK(face.unconvergedStates[0][point] == 0);
+    }
+  }
+}
+
+// Else, the sweeps could go back and forth between two neighboring directions forever.
+TEST_CASE_TEMPLATE_DEFINE(
+    "DR RateAndState keeps a direction of the slip that is off by rounding only" *
+        doctest::test_suite("dynamicrupture"),
+    Cfg,
+    RateAndStateSettledDirection) {
+  if constexpr (!rateandstate::IsIsotropic<Cfg>) {
+    using TestFace = rateandstate::Face<Cfg>;
+    using real = Real<Cfg>;
+    constexpr std::array<double, 9> Eta{
+        8.1e6, 0.9e6, -0.6e6, 0.9e6, 4.6e6, 1.1e6, -0.6e6, 1.1e6, 5.9e6};
+    TestFace face;
+    std::copy(Eta.begin(), Eta.end(), std::begin(face.impedanceMatrices.eta));
+    // so fast that the direction follows the impedance
+    std::fill(std::begin(face.slipRate1[0]), std::end(face.slipRate1[0]), static_cast<real>(5));
+    typename TestFace::Law::template Step<dr::friction_law::common::RangeType::CPU> step;
+    TestFace::Law::calcInitialVariables(face.ctx, step, 0);
+    const auto sweep = [&] { TestFace::Law::updateDirectionAndProjections(face.ctx, step); };
+    for (int i = 0; i < 30; ++i) {
+      sweep();
+    }
+    const auto found1 = step.slipDirection1;
+    const auto found2 = step.slipDirection2;
+
+    dr::friction_law::forEachPoint(face.ctx, [&](std::uint32_t point) {
+      step.slipDirection1[point] = std::nextafter(found1[point], static_cast<real>(2));
+      step.slipDirection2[point] = std::nextafter(found2[point], static_cast<real>(2));
+    });
+    sweep();
+    for (std::uint32_t point = 0; point < TestFace::NumPoints; ++point) {
+      CAPTURE(point);
+      CHECK(step.slipDirection1[point] == std::nextafter(found1[point], static_cast<real>(2)));
+      CHECK(step.slipDirection2[point] == std::nextafter(found2[point], static_cast<real>(2)));
+    }
+
+    // one that is off by more is not
+    dr::friction_law::forEachPoint(face.ctx, [&](std::uint32_t point) {
+      step.slipDirection1[point] = found1[point] + static_cast<real>(1e-3);
+    });
+    sweep();
+    for (std::uint32_t point = 0; point < TestFace::NumPoints; ++point) {
+      CAPTURE(point);
+      CHECK(step.slipDirection1[point] != found1[point] + static_cast<real>(1e-3));
+      CHECK(step.slipDirection1[point] == doctest::Approx(found1[point]).epsilon(5e-4));
+    }
+  }
+}
+
 TEST_CASE_TEMPLATE_DEFINE("DR RateAndState counts the solves that stop at their limits" *
                               doctest::test_suite("dynamicrupture"),
                           Cfg,
@@ -436,6 +537,8 @@ TEST_CASE_TEMPLATE_APPLY(RateAndStatePressurized, DynamicRuptureConfigs);
 TEST_CASE_TEMPLATE_APPLY(RateAndStateRegularized, DynamicRuptureConfigs);
 TEST_CASE_TEMPLATE_APPLY(RegularizedShearHeating, DynamicRuptureConfigs);
 TEST_CASE_TEMPLATE_APPLY(RateAndStateCounts, DynamicRuptureConfigs);
+TEST_CASE_TEMPLATE_APPLY(RateAndStateDirection, DynamicRuptureConfigs);
+TEST_CASE_TEMPLATE_APPLY(RateAndStateSettledDirection, DynamicRuptureConfigs);
 
 } // namespace seissol::unit_test
 

@@ -325,8 +325,6 @@ class RateAndState {
       FaceValue<Type, ImpedanceMatrices<Cfg>> impedanceMatrices =
           ctx.data->impedanceMatrices[ltsFace];
       forEachPoint(ctx, [&](std::uint32_t pointIndex) {
-        // without a branch, see updateStateVariableIterative
-        const bool keep = frozen != nullptr && (*frozen)[pointIndex] != 0;
         const real totalTraction1 =
             ctx.initialStress.traction1[pointIndex] + ctx.faultStresses.traction1[pointIndex];
         const real totalTraction2 =
@@ -349,6 +347,14 @@ class RateAndState {
                                                                            totalTraction1,
                                                                            totalTraction2,
                                                                            trialMagnitude);
+        // A direction that changes by no more than its rounding error has been found. Otherwise,
+        // the sweeps can go back and forth between two neighboring directions forever, and take
+        // the slip rate along by more than the tolerance of its fixed point.
+        constexpr real Rounding = 4 * std::numeric_limits<real>::epsilon();
+        const bool found = std::abs(updated1 - step.slipDirection1[pointIndex]) <= Rounding &&
+                           std::abs(updated2 - step.slipDirection2[pointIndex]) <= Rounding;
+        // without a branch, see updateStateVariableIterative
+        const bool keep = found || (frozen != nullptr && (*frozen)[pointIndex] != 0);
         // a direction that stays leaves all that follows from it as it is
         const real n1 = keep ? step.slipDirection1[pointIndex] : updated1;
         const real n2 = keep ? step.slipDirection2[pointIndex] : updated2;
