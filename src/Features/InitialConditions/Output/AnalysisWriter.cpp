@@ -25,6 +25,7 @@
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/HostData.h"
 #include "Core/Memory/Tree/Layer.h"
+#include "Core/Numerical/ExactSum.h"
 #include "Core/Numerical/Quadrature.h"
 #include "Core/Parallel/MPI.h"
 #include "Core/Parallel/OpenMP.h"
@@ -195,25 +196,23 @@ void AnalysisWriter::printAnalysisOf(double simulationTime,
     using ErrorArrayT = std::array<double, NumQuantities>;
     using MeshIdArrayT = std::array<unsigned int, NumQuantities>;
 
-    auto errL1Local = ErrorArrayT{0.0};
-    auto errL2Local = ErrorArrayT{0.0};
     auto errLInfLocal = ErrorArrayT{-1.0};
     auto elemLInfLocal = MeshIdArrayT{0};
-    auto analyticalL1Local = ErrorArrayT{0.0};
-    auto analyticalL2Local = ErrorArrayT{0.0};
     auto analyticalLInfLocal = ErrorArrayT{-1.0};
 
     // also functional with an enabled NVHPC_AVOID_OMP
     const int numThreads = OpenMP::threadCount();
     assert(numThreads > 0);
     // Allocate one array per thread to avoid synchronization.
-    auto errsL1Local = std::vector<ErrorArrayT>(numThreads);
-    auto errsL2Local = std::vector<ErrorArrayT>(numThreads);
     auto errsLInfLocal = std::vector<ErrorArrayT>(numThreads, {-1});
     auto elemsLInfLocal = std::vector<MeshIdArrayT>(numThreads);
-    auto analyticalsL1Local = std::vector<ErrorArrayT>(numThreads);
-    auto analyticalsL2Local = std::vector<ErrorArrayT>(numThreads);
     auto analyticalsLInfLocal = std::vector<ErrorArrayT>(numThreads, {-1});
+    // The integrals over the cells are exact sums, which depend neither on the threads nor on the
+    // partition.
+    numerical::ThreadSums errL1Sums(NumQuantities);
+    numerical::ThreadSums errL2Sums(NumQuantities);
+    numerical::ThreadSums analyticalL1Sums(NumQuantities);
+    numerical::ThreadSums analyticalL2Sums(NumQuantities);
 
     // Note: We iterate over mesh cells by id to avoid
     // cells that are duplicates.
@@ -237,10 +236,10 @@ void AnalysisWriter::printAnalysisOf(double simulationTime,
                                     fused,                                                         \
                                     quadratureWeights,                                             \
                                     elemsLInfLocal,                                                \
-                                    errsL2Local,                                                   \
-                                    errsL1Local,                                                   \
-                                    analyticalsL1Local,                                            \
-                                    analyticalsL2Local,                                            \
+                                    errL1Sums,                                                     \
+                                    errL2Sums,                                                     \
+                                    analyticalL1Sums,                                              \
+                                    analyticalL2Sums,                                              \
                                     analyticalsLInfLocal) firstprivate(quadraturePointsXyz)
 #endif
       for (std::size_t cell = 0; cell < layer->size(); ++cell) {
@@ -297,16 +296,20 @@ void AnalysisWriter::printAnalysisOf(double simulationTime,
 
         const auto numSub = seissol::multisim::simtensor<Cfg>(numericalSolution, fused);
 
+        auto errL1Cell = ErrorArrayT{0.0};
+        auto errL2Cell = ErrorArrayT{0.0};
+        auto analyticalL1Cell = ErrorArrayT{0.0};
+        auto analyticalL2Cell = ErrorArrayT{0.0};
         for (size_t i = 0; i < NumQuadPoints; ++i) {
           const auto curWeight = jacobiDet * quadratureWeights[i];
           for (std::size_t v = 0; v < quantityCount; ++v) {
             const double curError = std::abs(numSub(i, v) - analyticalSolution(i, v));
             const double curAnalytical = std::abs(analyticalSolution(i, v));
 
-            errsL1Local[curThreadId][v] += curWeight * curError;
-            errsL2Local[curThreadId][v] += curWeight * curError * curError;
-            analyticalsL1Local[curThreadId][v] += curWeight * curAnalytical;
-            analyticalsL2Local[curThreadId][v] += curWeight * curAnalytical * curAnalytical;
+            errL1Cell[v] += curWeight * curError;
+            errL2Cell[v] += curWeight * curError * curError;
+            analyticalL1Cell[v] += curWeight * curAnalytical;
+            analyticalL2Cell[v] += curWeight * curAnalytical * curAnalytical;
 
             if (curError > errsLInfLocal[curThreadId][v]) {
               errsLInfLocal[curThreadId][v] = curError;
@@ -316,15 +319,17 @@ void AnalysisWriter::printAnalysisOf(double simulationTime,
                 std::max(curAnalytical, analyticalsLInfLocal[curThreadId][v]);
           }
         }
+        for (std::size_t v = 0; v < quantityCount; ++v) {
+          errL1Sums.own()[v] += errL1Cell[v];
+          errL2Sums.own()[v] += errL2Cell[v];
+          analyticalL1Sums.own()[v] += analyticalL1Cell[v];
+          analyticalL2Sums.own()[v] += analyticalL2Cell[v];
+        }
       }
     }
 
     for (int i = 0; i < numThreads; ++i) {
       for (std::size_t v = 0; v < quantityCount; ++v) {
-        errL1Local[v] += errsL1Local[i][v];
-        errL2Local[v] += errsL2Local[i][v];
-        analyticalL1Local[v] += analyticalsL1Local[i][v];
-        analyticalL2Local[v] += analyticalsL2Local[i][v];
         if (errsLInfLocal[i][v] > errLInfLocal[v]) {
           errLInfLocal[v] = errsLInfLocal[i][v];
           elemLInfLocal[v] = elemsLInfLocal[i][v];
@@ -335,15 +340,11 @@ void AnalysisWriter::printAnalysisOf(double simulationTime,
 
     const auto& comm = mpi.comm();
 
-    // Reduce error over all MPI ranks (on rank 0).
-    auto errL1MPI = errL1Local;
-    auto errL2MPI = errL2Local;
-    auto analyticalL1MPI = analyticalL1Local;
-    auto analyticalL2MPI = analyticalL2Local;
-    mpi.reduceContainer(errL1MPI, MPI_SUM, 0, comm);
-    mpi.reduceContainer(errL2MPI, MPI_SUM, 0, comm);
-    mpi.reduceContainer(analyticalL1MPI, MPI_SUM, 0, comm);
-    mpi.reduceContainer(analyticalL2MPI, MPI_SUM, 0, comm);
+    // Reduce error over all MPI ranks.
+    const auto errL1MPI = numerical::sumOverRanks(errL1Sums);
+    const auto errL2MPI = numerical::sumOverRanks(errL2Sums);
+    const auto analyticalL1MPI = numerical::sumOverRanks(analyticalL1Sums);
+    const auto analyticalL2MPI = numerical::sumOverRanks(analyticalL2Sums);
 
     // Find maximum element and its location: the error and its rank.
     auto errLInfRecv = std::array<std::pair<double, int>, errLInfLocal.size()>{};

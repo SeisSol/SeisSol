@@ -9,6 +9,7 @@
 
 #include "BasisFunctions.t.h"
 #include "Eigenvalues.t.h"
+#include "ExactSum.t.h"
 #include "Functions.t.h"
 #include "GaussianNucleation.t.h"
 #include "ODEInt.t.h"

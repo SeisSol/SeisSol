@@ -74,8 +74,6 @@ class EnergyOutput : public Module {
 
   void computeEnergies();
 
-  void reduceEnergies();
-
   void printEnergies();
 
   void writeEnergies(double time);
