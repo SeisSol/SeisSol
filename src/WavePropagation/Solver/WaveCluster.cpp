@@ -58,6 +58,7 @@
 #include <vector>
 
 #ifdef ACL_DEVICE
+#include "Core/Common/ConfigRegistry.h"
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/DeviceGraph.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
@@ -546,7 +547,7 @@ void WaveCluster<Cfg>::computeNeighboringIntegrationDevice(
 
   const double timeStepWidth = params.timeStepSize;
   auto& table = clusterData_->getConditionalTable();
-  using StreamRuntime = seissol::parallel::runtime::StreamRuntime;
+  using seissol::parallel::runtime::StreamRuntime;
 
   // A step that comes again runs as one graph, from the traces of the neighbors to the stages of
   // the cells: each launch takes the host a while, and so do the gaps between them on the device.
