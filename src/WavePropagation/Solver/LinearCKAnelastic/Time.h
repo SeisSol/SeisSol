@@ -52,9 +52,6 @@ class Spacetime : public SpacetimeKernel<Cfg> {
   void computeFaceDerivatives(const real* timeDerivativesOrSTP,
                               std::size_t face,
                               real* faceDerivatives) override;
-  void computeBatchedFaceDerivatives(recording::ConditionalTable& dataTable,
-                                     seissol::parallel::runtime::StreamRuntime& runtime) override;
-
   [[nodiscard]] PerformanceEstimate metrics() const override;
   [[nodiscard]] PerformanceEstimate faceDerivativesMetrics() const override;
 
@@ -65,7 +62,6 @@ class Spacetime : public SpacetimeKernel<Cfg> {
 
 #ifdef ACL_DEVICE
   kernel::gpu_derivative<Cfg> deviceKrnlPrototype_;
-  kernel::gpu_faceDerivatives<Cfg> deviceFaceDerivativesKrnlPrototype_;
   kernel::gpu_fsgKernel<Cfg> deviceFsgKernelPrototype_;
   device::DeviceInstance& device_ = device::DeviceInstance::instance();
 #endif

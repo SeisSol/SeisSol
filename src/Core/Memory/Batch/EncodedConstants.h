@@ -155,6 +155,9 @@ struct Wp {
     // from the neighbor
     struct FaceBufferTag {};
     static constexpr BatchVariable<FaceBufferTag> FaceBuffer{};
+    // what a cell writes on its faces beside its traces (kernels::FaceWrites)
+    struct FaceWritesTag {};
+    static constexpr BatchVariable<FaceWritesTag> FaceWrites{};
   };
 };
 

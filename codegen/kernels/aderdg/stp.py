@@ -148,8 +148,8 @@ class STP(LinearCK):
             ]
         return self._faceDerivatives
 
-    def faceDerivativeStatements(self, face):
-        (trace,) = self.faceDerivativeTraces()
+    def faceDerivativeStatements(self, face, traces=None):
+        (trace,) = traces or self.faceDerivativeTraces()
         return [
             trace["mqt"]
             <= self.traceMatrix[face][self.t("ml")] * self.spaceTimePredictor["lqt"]

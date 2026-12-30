@@ -20,6 +20,10 @@
 
 #include <memory>
 
+#ifdef ACL_DEVICE
+#include "WavePropagation/Solver/FaceOutputs.h"
+#endif
+
 namespace seissol::kernels::solver::linearckanelastic {
 /// The local integration of the anelastic solver, which keeps the memory variables apart from the
 /// quantities: the volume integral and the fluxes go into extended unknowns (Qext), which get
@@ -39,6 +43,7 @@ class Local : public LocalKernel<Cfg> {
 
   void computeBatchedIntegral(recording::ConditionalTable& dataTable,
                               double timeStepWidth,
+                              bool resetBuffers,
                               seissol::parallel::runtime::StreamRuntime& runtime) override;
 
   void evaluateBatchedTimeDependentBc(recording::ConditionalTable& dataTable,
@@ -63,7 +68,7 @@ class Local : public LocalKernel<Cfg> {
 
 #ifdef ACL_DEVICE
   // the traces of the four faces of a cell at once, with the side of each face as data
-  kernel::gpu_faceTraces<Cfg> deviceFaceTracesKernelPrototype_;
+  kernels::FaceOutputs<Cfg> faceOutputs_;
   kernel::gpu_local<Cfg> deviceLocalKernelPrototype_;
   // folds the extended DOFs into the DOFs and the memory variables, as the neighbor integral does
   kernel::gpu_neighbor<Cfg> deviceFoldKrnlPrototype_;

@@ -48,7 +48,23 @@ def cloneOperand(tensor, name):
     `tensor`, for a kernel that reads several of it at once: the copies are
     laid out as the one a cell stores, so each can be bound to where the cell
     stores one of them."""
-    clone = Tensor(name, tensor.shape(), spp=tensor.spp().as_ndarray())
+    pattern = tensor.spp().as_ndarray()
+    if isinstance(tensor, OptionalDimTensor):
+        shape = tensor.shape()
+        if tensor.hasOptDim():
+            position = tensor.optPos()
+            shape = shape[:position] + shape[position + 1 :]
+        clone = OptionalDimTensor(
+            name,
+            tensor.optName(),
+            tensor.optSize(),
+            tensor.optPos(),
+            shape,
+            spp=pattern,
+            datatype=tensor.datatype,
+        )
+    else:
+        clone = Tensor(name, tensor.shape(), spp=pattern, datatype=tensor.datatype)
     layout = tensor.memoryLayout()
     # columns that fit the alignment were not necessarily padded to it: those of
     # a tensor that does not align may do so as well, and a layout rule then
@@ -1657,12 +1673,13 @@ class ADERDGBase(ABC):
                 reached = max(reached, int(rows.max()) + 1)
         return reached
 
-    def faceDerivativeStatements(self, face):
-        """The traces of the time derivatives on one face, see
-        faceDerivativeTraces, in the cell's own parametrisation of the face."""
+    def faceDerivativeStatements(self, face, traces=None):
+        """The traces of the time derivatives on one face, in the cell's own
+        parametrisation of the face, written into `traces` (the ones of
+        faceDerivativeTraces, unless a kernel writes several faces)."""
         statements = []
         for k, (trace, derivative) in enumerate(
-            zip(self.faceDerivativeTraces(), self.dQs)
+            zip(traces or self.faceDerivativeTraces(), self.dQs)
         ):
             matrix = (
                 self.faceTraceOfDegree(face, self.order - 1 - k)

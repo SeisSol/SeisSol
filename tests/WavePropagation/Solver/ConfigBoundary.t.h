@@ -398,10 +398,9 @@ void checkBatchedConversion() {
   auto* deviceConverted = static_cast<RealT*>(device.api().allocGlobMem(Size * sizeof(RealT)));
   upload(deviceTrace, trace.data(), trace.size());
   // the coupling matrix of the shared face, as on the host
-  std::vector<RealT*> deviceCoupling;
+  auto* deviceCoupling = static_cast<RealT*>(device.api().allocGlobMem(sizeof(coupling)));
   if constexpr (TakesCoupling<Cfg, NeighborCfg>) {
-    deviceCoupling = {static_cast<RealT*>(device.api().allocGlobMem(sizeof(coupling)))};
-    upload(deviceCoupling[0], coupling.data(), coupling.size());
+    upload(deviceCoupling, coupling.data(), coupling.size());
   }
   // the conversion writes all of it
   const std::vector<RealT> nan(Size, std::numeric_limits<RealT>::quiet_NaN());
@@ -409,12 +408,12 @@ void checkBatchedConversion() {
 
   {
     recording::ConditionalTable table;
-    std::vector<NeighborReal*> traces{deviceTrace};
-    std::vector<Canonical*> canonical{deviceCanonical};
+    const std::vector<NeighborReal*> traces{deviceTrace};
+    const std::vector<Canonical*> canonical{deviceCanonical};
     auto& toCanonical = table[kernels::configboundary::toCanonicalKey(configIdOf<NeighborCfg>())];
     toCanonical.set(recording::inner_keys::Wp::Id::FaceTrace, traces);
     toCanonical.set(recording::inner_keys::Wp::Id::CanonicalTrace, canonical);
-    std::vector<RealT*> converted{deviceConverted};
+    const std::vector<RealT*> converted{deviceConverted};
     const auto key =
         kernels::FamilyConvertible<Cfg, NeighborCfg>
             ? kernels::configboundary::fromCanonicalKey()
@@ -422,8 +421,9 @@ void checkBatchedConversion() {
     auto& fromCanonical = table[key];
     fromCanonical.set(recording::inner_keys::Wp::Id::CanonicalTrace, canonical);
     fromCanonical.set(recording::inner_keys::Wp::Id::FaceTraceNeighbor, converted);
-    if (!deviceCoupling.empty()) {
-      fromCanonical.set(recording::inner_keys::Wp::Id::Coupling, deviceCoupling);
+    if constexpr (TakesCoupling<Cfg, NeighborCfg>) {
+      fromCanonical.set(recording::inner_keys::Wp::Id::Coupling,
+                        std::vector<RealT*>{deviceCoupling});
     }
 
     parallel::runtime::StreamRuntime runtime;
@@ -438,9 +438,7 @@ void checkBatchedConversion() {
     CHECK(actual[i] == doctest::Approx(expected[i]).epsilon(tolerance).scale(1.0));
   }
 
-  for (auto* pointer : deviceCoupling) {
-    device.api().freeGlobMem(pointer);
-  }
+  device.api().freeGlobMem(deviceCoupling);
   device.api().freeGlobMem(deviceConverted);
   device.api().freeGlobMem(deviceCanonical);
   device.api().freeGlobMem(deviceTrace);

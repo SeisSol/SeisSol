@@ -80,10 +80,13 @@ class LocalKernel : public Kernel<Cfg> {
   /**
    * @brief computeIntegral for the batches the recorders noted, without the volume integral: on the
    * device, SpacetimeKernel::computeBatchedAder has applied that already. The analytical boundary
-   * is missing, too, which evaluateBatchedTimeDependentBc() adds.
+   * is missing, too, which evaluateBatchedTimeDependentBc() adds. On the other hand, it writes all
+   * that the cells leave on their faces (FaceOutputs), for which it takes `resetBuffers`: whether
+   * the step is the first one of those that a neighbor with a larger time step takes at once.
    */
   virtual void computeBatchedIntegral(recording::ConditionalTable& dataTable,
                                       double timeStepWidth,
+                                      bool resetBuffers,
                                       seissol::parallel::runtime::StreamRuntime& runtime) = 0;
 
   /**

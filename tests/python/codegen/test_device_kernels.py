@@ -154,16 +154,19 @@ def test_a_kernel_computes_what_that_of_the_host_does(kernels, configuration):
 
 
 @pytest.fixture(scope="module")
-def kernels_with_plasticity(tmp_path_factory):
-    """The kernels of the solids where TensorForge generates the plasticity as one."""
+def kernels_of_tensorforge(tmp_path_factory):
+    """The kernels of the solids with TensorForge, which generates the plasticity as one,
+    and so what a cell writes on its faces."""
     return generated_kernels(
-        tmp_path_factory.mktemp("plasticity"), names=SOLIDS, features=("staged_writes",)
+        tmp_path_factory.mktemp("tensorforge"),
+        names=SOLIDS,
+        features=("staged_writes",),
     )
 
 
 @pytest.mark.parametrize("configuration", SOLIDS)
-def test_the_plasticity_in_one_kernel(kernels_with_plasticity, configuration):
-    of = kernels_with_plasticity[configuration]
+def test_the_plasticity_in_one_kernel(kernels_of_tensorforge, configuration):
+    of = kernels_of_tensorforge[configuration]
     device, host = of["::gpu_plasticity"], of["::plasticity"]
     huge = 1e10
     for given, checked, yielded in (
@@ -285,6 +288,47 @@ def test_the_faces_of_a_cell_in_one_kernel(kernels, configuration):
         }
         values[target] = results(host, values_of(host, **operands))[target]
     assert_same({target: device}, {target: values[target]})
+
+
+@pytest.mark.parametrize("configuration", SOLIDS)
+def test_the_outputs_on_the_faces_in_one_kernel(kernels_of_tensorforge, configuration):
+    """What a cell writes on its faces: with flags for each face, that has to be what the
+    kernels of the host for each of the outputs write, and nothing without the flag."""
+    of = kernels_of_tensorforge[configuration]
+    device = of["::gpu_faceOutputs"]
+    host = {
+        face: (of[f"::_faceTrace_{face}"], of[f"::_faceDerivatives_{face}"])
+        for face in range(4)
+    }
+    values = values_of(device, of["::addVelocity"])
+    # (every selection of the four kinds comes to every face)
+    for selection in range(2**4):
+        expected = {}
+        for face, (trace, derivatives) in host.items():
+            written = [bool((selection + face) >> kind & 1) for kind in range(4)]
+            values |= {
+                f"faceWrites({face},{kind})": np.asarray(flag)
+                for kind, flag in enumerate(written)
+            }
+            ofDerivatives, copied, added, moved = written
+
+            ((_, trace),) = results(trace, values_of(trace)).items()
+            expected[f"faceTraces({face})"] = trace
+
+            buffer = trace if copied else values[f"faceBuffers({face})"]
+            expected[f"faceBuffers({face})"] = buffer + trace if added else buffer
+
+            for name, value in results(derivatives, values_of(derivatives)).items():
+                target = name.replace(
+                    "faceDerivatives(", f"faceBufferDerivatives({face},"
+                )
+                expected[target] = value if ofDerivatives else values[target]
+
+            target = f"faceDisplacements({face})"
+            before = {"faceTrace": trace, "faceDisplacement": values[target]}
+            after = results(of["::addVelocity"], values | before)["faceDisplacement"]
+            expected[target] = after if moved else values[target]
+        assert_same(results(device, values), expected)
 
 
 @pytest.mark.parametrize("configuration", CONFIGURATIONS)

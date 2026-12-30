@@ -466,7 +466,7 @@ void KernelBench<Cfg>::runLocalWOAderDevice() {
 
   const auto key = initializer::GraphKey(ComputeGraphType::StreamedVelocities, Timestep, false);
   runtime_.runGraph(key, layer, [&](auto& runtime) {
-    localKernel_.computeBatchedIntegral(dataTable, Timestep, runtime);
+    localKernel_.computeBatchedIntegral(dataTable, Timestep, true, runtime);
   });
 #endif
 }
@@ -483,7 +483,7 @@ void KernelBench<Cfg>::runLocalDevice() {
   runtime_.runGraph(key, layer, [&](auto& runtime) {
     spacetimeKernel_.computeBatchedAder(
         integrationCoeffs, Timestep, layer, tmp, dataTable, false, runtime);
-    localKernel_.computeBatchedIntegral(dataTable, Timestep, runtime);
+    localKernel_.computeBatchedIntegral(dataTable, Timestep, true, runtime);
   });
 #endif
 }

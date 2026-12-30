@@ -69,7 +69,7 @@ void Local<Cfg>::setGlobalData(const CompoundGlobalData<Cfg>& global) {
   boundary_.setGlobalData(global);
 
 #ifdef ACL_DEVICE
-  deviceFaceTracesKernelPrototype_.bindGlobals(*global.onDevice);
+  faceOutputs_.setGlobalData(*global.onDevice);
   deviceLocalKernelPrototype_.bindGlobals(*global.onDevice);
 #endif
 }
@@ -194,6 +194,7 @@ template <typename Cfg>
 void Local<Cfg>::computeBatchedIntegral(
     SEISSOL_GPU_PARAM recording::ConditionalTable& dataTable,
     SEISSOL_GPU_PARAM double timeStepWidth,
+    SEISSOL_GPU_PARAM bool resetBuffers,
     SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
 #ifdef ACL_DEVICE
 
@@ -220,8 +221,8 @@ void Local<Cfg>::computeBatchedIntegral(
         sizeof(real));
 
     // the trace of the time integral on every face, which the corrector of the cell reads together
-    // with the one its neighbor writes there
-    kernels::writeFaceTracesBatched<Cfg>(deviceFaceTracesKernelPrototype_, dataTable, runtime);
+    // with the one its neighbor writes there, and what else the cells leave on their faces
+    faceOutputs_.writeBatched(dataTable, resetBuffers, runtime);
 
     curvedSplit_.applyBatched(dataTable, runtime);
 

@@ -116,6 +116,19 @@ the quantities and the faces, without padding: the shape a kernel writes the
 four in at once, one product of the time integral with the four trace matrices
 stacked.
 
+On the device, a layer of many cells takes a kernel for each of these outputs, which
+runs over the faces that need it: the traces of the step, on all faces; those of the
+time derivatives; the copies into the buffers that cross to another rank; the sums;
+and the displacement of the faces of the surface, which follows from the trace as
+well (``FaceOutputs``). But with local time stepping, most kernels run for layers with
+few cells, in which the launch of a kernel takes longer than its work. Where TensorForge
+generates the kernels, a layer of up to 16384 cells therefore writes all of its outputs in
+one kernel (``faceOutputs``), in which each face has a flag for every output. On an
+NVIDIA B200, that takes 4 to 10 µs for a layer of up to 2000 cells, in the place of 13 to
+19 µs (one of ten faces with time derivatives, one of twenty with a copy, one of
+fifty with a displacement; orders 3 to 6, in single precision). For ten times as many
+cells, the two are as fast as each other.
+
 Configurations
 --------------
 

@@ -11,20 +11,18 @@
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Typedefs.h"
-#include "Core/Memory/Batch/Condition.h"
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/ConditionalTable.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
 #include "Core/Memory/Descriptor/LTS.h"
-#include "Core/Memory/LtsSetup.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "SolverRecording.h"
+#include "WavePropagation/Solver/FaceOutputs.h"
 #include "WavePropagation/Solver/LocalBoundary.h"
 #include "WavePropagation/Solver/SolverBatches.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/Storage.h"
 
-#include <array>
 #include <cassert>
 #include <cstddef>
 #include <vector>
@@ -40,8 +38,7 @@ void LocalIntegrationRecorder<Cfg>::record(LTS::Layer& layer) {
   // the boundary conditions that the local integral computes
   kernels::LocalBoundary<Cfg>::recordBatches(
       layer, dQPtrs_, idofsPtrs_, fluxTargets_, g_, hostFaces_, deviceFaces_);
-  recordFaceTraces();
-  recordDisplacements();
+  recordFaceOutputs();
 }
 
 template <typename Cfg>
@@ -75,7 +72,7 @@ void LocalIntegrationRecorder<Cfg>::recordTimeAndVolumeIntegrals() {
       integralsPtrs[cell] = static_cast<real*>(data.template get<LTS::Integrals>());
 
       // the time integral and the time derivatives of a cell stay in the scratch memory of the
-      // layer: what the cell leaves on its faces, it writes from there (recordFaceTraces)
+      // layer: what the cell leaves on its faces, it writes from there (recordFaceOutputs)
       idofsPtrs_[cell] = integratedDofsScratch + cell * kernels::SolverOf<Cfg>::IntegralsSize;
       dQPtrs_[cell] = derivativesScratch + cell * kernels::SolverOf<Cfg>::DerivativesSize;
 
@@ -119,118 +116,40 @@ void LocalIntegrationRecorder<Cfg>::recordTimeAndVolumeIntegrals() {
 }
 
 template <typename Cfg>
-void LocalIntegrationRecorder<Cfg>::recordFaceTraces() {
+void LocalIntegrationRecorder<Cfg>::recordFaceOutputs() {
+  const auto size = currentLayer_->size();
+  if (size == 0) {
+    return;
+  }
   auto* faceTraces = currentLayer_->var<LTS::FaceTracesDevice>(Cfg());
   auto* faceBuffers = currentLayer_->var<LTS::FaceBuffersDevice>(Cfg());
   const auto* cellInformation = currentLayer_->var<LTS::CellInformation>();
+  const auto* surfaceSlots = currentLayer_->var<LTS::SurfaceSlots>();
 
-  const auto size = currentLayer_->size();
-  // the four faces of every cell, face after face: the kernel that writes the traces of the four
-  // at once reads them so (kernels::writeFaceTracesBatched)
-  std::vector<real*> tracePtrs(Cell::NumFaces * size);
-  // by the face, the cells that write the traces of their time derivatives there
-  using PerFace = std::array<std::vector<real*>, Cell::NumFaces>;
-  PerFace derivativesPtrs{};
-  PerFace faceDerivativesPtrs{};
-  // a trace accumulated over the steps of a neighbor that takes fewer
-  std::vector<real*> accumulatedTracePtrs;
-  std::vector<real*> accumulatedBufferPtrs;
-  // a trace for a neighbor at the same step on another rank, copied into the buffer of the face
-  // that crosses there (see initializer::allocateTransferInfo)
-  std::vector<real*> crossingTracePtrs;
-  std::vector<real*> crossingBufferPtrs;
-
+  kernels::FaceOutputBatches<Cfg> batches(idofsPtrs_, dQPtrs_);
   for (std::size_t cell = 0; cell < size; ++cell) {
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+      auto* trace = faceTraces[cell][face];
       // the four traces of a cell lie one after the other (see initializer::allocateTransferInfo),
       // which a kernel that writes them as one block relies on
-      assert(faceTraces[cell][face] ==
-             faceTraces[cell][0] + face * kernels::SolverOf<Cfg>::FaceTraceSize);
-      tracePtrs[face * size + cell] = faceTraces[cell][face];
+      assert(trace == faceTraces[cell][0] + face * kernels::SolverOf<Cfg>::FaceTraceSize);
 
-      const auto type = cellInformation[cell].ltsSetup.faceBuffer(face);
-      if (type == BufferType::Derivatives) {
-        derivativesPtrs[face].push_back(dQPtrs_[cell]);
-        faceDerivativesPtrs[face].push_back(faceBuffers[cell][face]);
-      } else if (type == BufferType::AccumulatedIntegrals) {
-        accumulatedTracePtrs.push_back(faceTraces[cell][face]);
-        accumulatedBufferPtrs.push_back(faceBuffers[cell][face]);
-      } else if (type == BufferType::StepIntegrals &&
-                 faceBuffers[cell][face] != faceTraces[cell][face]) {
-        crossingTracePtrs.push_back(faceTraces[cell][face]);
-        crossingBufferPtrs.push_back(faceBuffers[cell][face]);
-      }
+      // (no layer without faces of the surface has displacements, see SurfaceLTS; and the condition
+      // with gravity moves its faces itself)
+      const bool moves = deviceFaces_.displacements != nullptr &&
+                         surfaceSlots[cell][face] != LTS::NoSurfaceSlot &&
+                         cellInformation[cell].faceTypes[face] != FaceType::FreeSurfaceGravity;
+      // (the trace for a neighbor at the same step is copied only where it crosses to another rank,
+      // see initializer::allocateTransferInfo)
+      batches.set(cell,
+                  face,
+                  trace,
+                  cellInformation[cell].ltsSetup.faceBuffer(face),
+                  faceBuffers[cell][face],
+                  moves ? deviceFaces_.displacements[surfaceSlots[cell][face]] : nullptr);
     }
   }
-
-  if (size > 0) {
-    const ConditionalKey key(*KernelNames::FaceTrace, *ComputationKind::None);
-    checkKey(key);
-    (*currentTable_)[key].set(inner_keys::Wp::Id::Idofs, idofsPtrs_);
-    (*currentTable_)[key].set(inner_keys::Wp::Id::FaceTrace, tracePtrs);
-  }
-
-  for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-    if (!faceDerivativesPtrs[face].empty()) {
-      const ConditionalKey key(*KernelNames::FaceTrace, *ComputationKind::WithDerivatives, face);
-      checkKey(key);
-      (*currentTable_)[key].set(inner_keys::Wp::Id::Derivatives, derivativesPtrs[face]);
-      (*currentTable_)[key].set(inner_keys::Wp::Id::FaceBuffer, faceDerivativesPtrs[face]);
-    }
-  }
-
-  if (!accumulatedBufferPtrs.empty()) {
-    const ConditionalKey key(*KernelNames::FaceTrace, *ComputationKind::WithLtsBuffers);
-    checkKey(key);
-    (*currentTable_)[key].set(inner_keys::Wp::Id::FaceTrace, accumulatedTracePtrs);
-    (*currentTable_)[key].set(inner_keys::Wp::Id::FaceBuffer, accumulatedBufferPtrs);
-  }
-
-  if (!crossingBufferPtrs.empty()) {
-    const ConditionalKey key(*KernelNames::FaceTrace, *ComputationKind::WithGtsBuffers);
-    checkKey(key);
-    (*currentTable_)[key].set(inner_keys::Wp::Id::FaceTrace, crossingTracePtrs);
-    (*currentTable_)[key].set(inner_keys::Wp::Id::FaceBuffer, crossingBufferPtrs);
-  }
-}
-
-template <typename Cfg>
-void LocalIntegrationRecorder<Cfg>::recordDisplacements() {
-  if (deviceFaces_.displacements == nullptr) {
-    // no faces of the surface (see SurfaceLTS)
-    return;
-  }
-  const auto* surfaceSlots = currentLayer_->var<LTS::SurfaceSlots>();
-  auto* faceTraces = currentLayer_->var<LTS::FaceTracesDevice>(Cfg());
-  std::vector<real*> tracePtrs;
-  std::vector<real*> displacementsPtrs;
-
-  const auto size = currentLayer_->size();
-  for (std::size_t cell = 0; cell < size; ++cell) {
-    auto dataHost = currentLayer_->cellRef<Cfg>(cell, AllocationPlace::Host);
-
-    for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-      const auto isRequired = surfaceSlots[cell][face] != LTS::NoSurfaceSlot;
-      const auto notFreeSurfaceGravity =
-          dataHost.template get<LTS::CellInformation>().faceTypes[face] !=
-          FaceType::FreeSurfaceGravity;
-
-      if (isRequired && notFreeSurfaceGravity) {
-        // gpu_addVelocity reads the three integrated velocities as a slice of the trace, which the
-        // kernel places itself (see the codegen surface_displacement.py), so it takes the trace
-        // where it starts
-        tracePtrs.push_back(faceTraces[cell][face]);
-        displacementsPtrs.push_back(deviceFaces_.displacements[surfaceSlots[cell][face]]);
-      }
-    }
-  }
-
-  if (!displacementsPtrs.empty()) {
-    const ConditionalKey key(*KernelNames::FaceDisplacements);
-    checkKey(key);
-    (*currentTable_)[key].set(inner_keys::Wp::Id::FaceTrace, tracePtrs);
-    (*currentTable_)[key].set(inner_keys::Wp::Id::FaceDisplacement, displacementsPtrs);
-  }
+  batches.record(*currentTable_, batches.merges());
 }
 
 #define SEISSOL_INSTANTIATE(Cfg) template class seissol::recording::LocalIntegrationRecorder<Cfg>;

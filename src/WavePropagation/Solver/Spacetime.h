@@ -100,14 +100,6 @@ class SpacetimeKernel : public Kernel<Cfg> {
                                       std::size_t face,
                                       real* faceDerivatives) = 0;
 
-  /**
-   * @brief computeFaceDerivatives for the batches the recorder noted by face, from the space-time
-   * evolution computeBatchedAder wrote (see recording::LocalIntegrationRecorder).
-   */
-  virtual void
-      computeBatchedFaceDerivatives(recording::ConditionalTable& dataTable,
-                                    seissol::parallel::runtime::StreamRuntime& runtime) = 0;
-
   [[nodiscard]] virtual PerformanceEstimate metrics() const = 0;
 
   /// The cost of computeFaceDerivatives on one face.
