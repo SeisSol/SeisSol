@@ -1,0 +1,300 @@
+{
+  "comment": [
+    "Thresholds for the errors of the waves of a box with a slipping fault on",
+    "the finer one of their two meshes, keyed by case and build configuration;",
+    "see faultmodes.py and seissol_add_fault_modes. The slip rate and the",
+    "traction, or the normal stress, are those on the fault, the velocity and",
+    "the stress those of all cells, at the end of the run and relative to the",
+    "exact ones."
+  ],
+  "entries": {
+    "fault-modes-free/anisotropic/o2/double": {
+      "slip-rate": 0.071,
+      "stress": 0.13,
+      "traction": 0.083,
+      "velocity": 0.036
+    },
+    "fault-modes-free/anisotropic/o3/double": {
+      "slip-rate": 0.0051,
+      "stress": 0.012,
+      "traction": 0.0038,
+      "velocity": 0.0026
+    },
+    "fault-modes-free/anisotropic/o4/double": {
+      "slip-rate": 0.00027,
+      "stress": 0.00078,
+      "traction": 0.0004,
+      "velocity": 0.00018
+    },
+    "fault-modes-free/anisotropic/o5/double": {
+      "slip-rate": 1.7e-05,
+      "stress": 4.5e-05,
+      "traction": 2.4e-05,
+      "velocity": 9.6e-06
+    },
+    "fault-modes-free/anisotropic/o6/double": {
+      "slip-rate": 9.1e-07,
+      "stress": 2.2e-06,
+      "traction": 9e-07,
+      "velocity": 4.6e-07
+    },
+    "fault-modes-free/anisotropic/o7/double": {
+      "slip-rate": 4e-08,
+      "stress": 8.8e-08,
+      "traction": 2.9e-08,
+      "velocity": 1.8e-08
+    },
+    "fault-modes-free/elastic/o2/double": {
+      "slip-rate": 0.071,
+      "stress": 0.13,
+      "traction": 0.083,
+      "velocity": 0.036
+    },
+    "fault-modes-free/elastic/o3/double": {
+      "slip-rate": 0.0051,
+      "stress": 0.012,
+      "traction": 0.0038,
+      "velocity": 0.0026
+    },
+    "fault-modes-free/elastic/o4/double": {
+      "slip-rate": 0.00027,
+      "stress": 0.00078,
+      "traction": 0.0004,
+      "velocity": 0.00018
+    },
+    "fault-modes-free/elastic/o5/double": {
+      "slip-rate": 1.7e-05,
+      "stress": 4.5e-05,
+      "traction": 2.4e-05,
+      "velocity": 9.6e-06
+    },
+    "fault-modes-free/elastic/o6/double": {
+      "slip-rate": 9.1e-07,
+      "stress": 2.2e-06,
+      "traction": 9e-07,
+      "velocity": 4.6e-07
+    },
+    "fault-modes-free/elastic/o7/double": {
+      "slip-rate": 4e-08,
+      "stress": 8.8e-08,
+      "traction": 2.9e-08,
+      "velocity": 1.8e-08
+    },
+    "fault-modes-slide-lts/anisotropic/o2/double": {
+      "slip-rate": 0.019,
+      "stress": 0.06,
+      "traction": 0.027,
+      "velocity": 0.052
+    },
+    "fault-modes-slide-lts/anisotropic/o3/double": {
+      "slip-rate": 0.004,
+      "stress": 0.0061,
+      "traction": 0.0039,
+      "velocity": 0.0039
+    },
+    "fault-modes-slide-lts/anisotropic/o4/double": {
+      "slip-rate": 0.00017,
+      "stress": 0.00051,
+      "traction": 0.00035,
+      "velocity": 0.00027
+    },
+    "fault-modes-slide-lts/anisotropic/o5/double": {
+      "slip-rate": 1.4e-05,
+      "stress": 3.7e-05,
+      "traction": 2.3e-05,
+      "velocity": 1.9e-05
+    },
+    "fault-modes-slide-lts/anisotropic/o6/double": {
+      "slip-rate": 1.2e-06,
+      "stress": 2.5e-06,
+      "traction": 1.7e-06,
+      "velocity": 1.2e-06
+    },
+    "fault-modes-slide-lts/anisotropic/o7/double": {
+      "slip-rate": 6e-08,
+      "stress": 1.6e-07,
+      "traction": 5.6e-08,
+      "velocity": 7.5e-08
+    },
+    "fault-modes-slide-lts/elastic/o2/double": {
+      "slip-rate": 0.019,
+      "stress": 0.06,
+      "traction": 0.027,
+      "velocity": 0.052
+    },
+    "fault-modes-slide-lts/elastic/o3/double": {
+      "slip-rate": 0.004,
+      "stress": 0.0061,
+      "traction": 0.0039,
+      "velocity": 0.0039
+    },
+    "fault-modes-slide-lts/elastic/o4/double": {
+      "slip-rate": 0.00017,
+      "stress": 0.00051,
+      "traction": 0.00035,
+      "velocity": 0.00027
+    },
+    "fault-modes-slide-lts/elastic/o5/double": {
+      "slip-rate": 1.4e-05,
+      "stress": 3.7e-05,
+      "traction": 2.3e-05,
+      "velocity": 1.9e-05
+    },
+    "fault-modes-slide-lts/elastic/o6/double": {
+      "slip-rate": 1.2e-06,
+      "stress": 2.5e-06,
+      "traction": 1.7e-06,
+      "velocity": 1.2e-06
+    },
+    "fault-modes-slide-lts/elastic/o7/double": {
+      "slip-rate": 6e-08,
+      "stress": 1.6e-07,
+      "traction": 5.6e-08,
+      "velocity": 7.5e-08
+    },
+    "fault-modes-slide/anisotropic/o2/double": {
+      "slip-rate": 0.028,
+      "stress": 0.042,
+      "traction": 0.019,
+      "velocity": 0.029
+    },
+    "fault-modes-slide/anisotropic/o3/double": {
+      "slip-rate": 0.0031,
+      "stress": 0.0033,
+      "traction": 0.0015,
+      "velocity": 0.0019
+    },
+    "fault-modes-slide/anisotropic/o4/double": {
+      "slip-rate": 0.00013,
+      "stress": 0.00021,
+      "traction": 0.00013,
+      "velocity": 0.00011
+    },
+    "fault-modes-slide/anisotropic/o5/double": {
+      "slip-rate": 1.1e-05,
+      "stress": 1.3e-05,
+      "traction": 6.6e-06,
+      "velocity": 6.6e-06
+    },
+    "fault-modes-slide/anisotropic/o6/double": {
+      "slip-rate": 5.2e-07,
+      "stress": 6.8e-07,
+      "traction": 3.3e-07,
+      "velocity": 3.2e-07
+    },
+    "fault-modes-slide/anisotropic/o7/double": {
+      "slip-rate": 2.3e-08,
+      "stress": 3.8e-08,
+      "traction": 1.1e-08,
+      "velocity": 1.9e-08
+    },
+    "fault-modes-slide/elastic/o2/double": {
+      "slip-rate": 0.028,
+      "stress": 0.042,
+      "traction": 0.019,
+      "velocity": 0.029
+    },
+    "fault-modes-slide/elastic/o3/double": {
+      "slip-rate": 0.0031,
+      "stress": 0.0033,
+      "traction": 0.0015,
+      "velocity": 0.0019
+    },
+    "fault-modes-slide/elastic/o4/double": {
+      "slip-rate": 0.00013,
+      "stress": 0.00021,
+      "traction": 0.00013,
+      "velocity": 0.00011
+    },
+    "fault-modes-slide/elastic/o5/double": {
+      "slip-rate": 1.1e-05,
+      "stress": 1.3e-05,
+      "traction": 6.6e-06,
+      "velocity": 6.6e-06
+    },
+    "fault-modes-slide/elastic/o6/double": {
+      "slip-rate": 5.2e-07,
+      "stress": 6.8e-07,
+      "traction": 3.3e-07,
+      "velocity": 3.2e-07
+    },
+    "fault-modes-slide/elastic/o7/double": {
+      "slip-rate": 2.3e-08,
+      "stress": 3.8e-08,
+      "traction": 1.1e-08,
+      "velocity": 1.9e-08
+    },
+    "fault-modes-weakening/anisotropic/o2/double": {
+      "normal-stress": 0.0098,
+      "slip-rate": 0.022,
+      "stress": 0.019,
+      "velocity": 0.016
+    },
+    "fault-modes-weakening/anisotropic/o3/double": {
+      "normal-stress": 0.00051,
+      "slip-rate": 0.0018,
+      "stress": 0.0019,
+      "velocity": 0.0014
+    },
+    "fault-modes-weakening/anisotropic/o4/double": {
+      "normal-stress": 5.4e-05,
+      "slip-rate": 0.00058,
+      "stress": 0.0003,
+      "velocity": 0.00052
+    },
+    "fault-modes-weakening/anisotropic/o5/double": {
+      "normal-stress": 3.4e-06,
+      "slip-rate": 0.00046,
+      "stress": 0.00022,
+      "velocity": 0.00042
+    },
+    "fault-modes-weakening/anisotropic/o6/double": {
+      "normal-stress": 1.9e-07,
+      "slip-rate": 0.0004,
+      "stress": 0.00019,
+      "velocity": 0.00036
+    },
+    "fault-modes-weakening/anisotropic/o7/double": {
+      "normal-stress": 1.5e-07,
+      "slip-rate": 0.00034,
+      "stress": 0.00017,
+      "velocity": 0.00032
+    },
+    "fault-modes-weakening/elastic/o2/double": {
+      "normal-stress": 0.0098,
+      "slip-rate": 0.022,
+      "stress": 0.019,
+      "velocity": 0.016
+    },
+    "fault-modes-weakening/elastic/o3/double": {
+      "normal-stress": 0.00051,
+      "slip-rate": 0.0018,
+      "stress": 0.0019,
+      "velocity": 0.0014
+    },
+    "fault-modes-weakening/elastic/o4/double": {
+      "normal-stress": 5.4e-05,
+      "slip-rate": 0.00058,
+      "stress": 0.0003,
+      "velocity": 0.00052
+    },
+    "fault-modes-weakening/elastic/o5/double": {
+      "normal-stress": 3.4e-06,
+      "slip-rate": 0.00046,
+      "stress": 0.00022,
+      "velocity": 0.00042
+    },
+    "fault-modes-weakening/elastic/o6/double": {
+      "normal-stress": 1.9e-07,
+      "slip-rate": 0.0004,
+      "stress": 0.00019,
+      "velocity": 0.00036
+    },
+    "fault-modes-weakening/elastic/o7/double": {
+      "normal-stress": 1.5e-07,
+      "slip-rate": 0.00034,
+      "stress": 0.00017,
+      "velocity": 0.00032
+    }
+  }
+}

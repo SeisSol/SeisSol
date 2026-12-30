@@ -2006,6 +2006,17 @@ set_tests_properties(verification.fault2d-antiplane-cross${SEISSOL_VERIFICATION_
 # rupture has to run on in the one, and to stop in the other.
 seissol_add_strip(NAME fault3d-strip-wide FAULT fault3d-strip-wide.yaml)
 seissol_add_strip(NAME fault3d-strip-narrow FAULT fault3d-strip-narrow.yaml)
+
+# Waves that are exact and smooth in space and time, in a box with a fault that slips all the time
+# (see faultmodes.py), for the order of convergence at a fault: without strength, and with a constant
+# friction while the normal stress changes. The friction law sums up the slip that weakens the fault
+# from the slip rates of the time points before, which leaves an error of the first order in the
+# distance of these points.
+seissol_add_fault_modes(NAME fault-modes-free PROBLEM free)
+seissol_add_fault_modes(NAME fault-modes-slide PROBLEM slide)
+seissol_add_fault_modes(NAME fault-modes-slide-lts PROBLEM slide LTS)
+seissol_add_fault_modes(NAME fault-modes-weakening PROBLEM weakening LEAST_ORDER 0.9)
+
 # Fast velocity weakening with thermal pressurization, whose pore pressure
 # rises by up to a fifth of the normal stress (see
 # fault2d-antiplane-rs-fvw-tp.yaml); the fault receivers report it and the

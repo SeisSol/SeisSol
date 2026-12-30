@@ -39,6 +39,54 @@ else()
   set(SEISSOL_CAP_SCIPY "false")
 endif()
 
+# The exact waves of seissol_add_fault_modes start from a function of space and time in an easi file,
+# for which easi needs Lua. Its package does not tell whether it has it; so parse such a function
+# with it. Where that is not possible, the cases are skipped, by the capability easi-lua.
+set(SEISSOL_CAP_EASI_LUA "false")
+if (CMAKE_CROSSCOMPILING AND NOT CMAKE_CROSSCOMPILING_EMULATOR)
+  message(STATUS "Verification: cannot tell if easi has Lua when cross-compiling")
+else()
+  # (an easi that is replaced is asked anew)
+  set(candidate "${easi_VERSION} ${easi_DIR}")
+  if (NOT SEISSOL_EASI_LUA_CHECKED STREQUAL candidate)
+    unset(SEISSOL_EASI_LUA_RUNS CACHE)
+    unset(SEISSOL_EASI_LUA_COMPILES CACHE)
+  endif()
+  set(source "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/easi_lua.cpp")
+  file(WRITE "${source}" [=[
+#include <easi/Component.h>
+#include <easi/YAMLParser.h>
+
+#include <exception>
+#include <iostream>
+#include <memory>
+
+int main() {
+  try {
+    easi::YAMLParser parser(3);
+    const std::unique_ptr<easi::Component> model(parser.parse(
+        YAML::Load("!LuaMap\nreturns: [a]\nfunction: |\n  function f(x) return {a = x['x']} end\n"),
+        {"x", "y", "z"}));
+    return 0;
+  } catch (const std::exception& error) {
+    std::cout << error.what() << std::endl;
+    return 1;
+  }
+}
+]=])
+  try_run(SEISSOL_EASI_LUA_RUNS SEISSOL_EASI_LUA_COMPILES
+          "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/easi_lua" "${source}"
+          LINK_LIBRARIES easi::easi
+          COMPILE_OUTPUT_VARIABLE compile_output)
+  if (NOT SEISSOL_EASI_LUA_COMPILES)
+    message(WARNING "Could not build the check for the Lua of easi:\n${compile_output}")
+  elseif (SEISSOL_EASI_LUA_RUNS STREQUAL "0")
+    set(SEISSOL_CAP_EASI_LUA "true")
+  endif()
+  set(SEISSOL_EASI_LUA_CHECKED "${candidate}" CACHE INTERNAL "The easi asked for its Lua")
+endif()
+message(STATUS "Verification: easi with Lua: ${SEISSOL_CAP_EASI_LUA}")
+
 set(SEISSOL_MINITEST_TIMEOUT 300 CACHE STRING
     "Timeout in seconds for a single verification case")
 set(SEISSOL_MINITEST_MPIEXEC_FLAGS "" CACHE STRING
@@ -150,9 +198,11 @@ foreach (preset box6 box48 skew48 fault48 faultskew48 fault1d fault1d-bimaterial
                 fault3d-strip)
   seissol_add_minimesh(NAME ${preset} PRESET ${preset})
 endforeach()
-# those of the waves with an exact solution (seissol_add_wave), with receivers of their own
+# those of the waves with an exact solution (seissol_add_wave, seissol_add_fault_modes), with
+# receivers of their own
 set(SEISSOL_WAVE_MESHES ocean96 ocean120-lts scholte108 snell48 lts120 lts120-near)
-foreach (preset ${SEISSOL_WAVE_MESHES})
+set(SEISSOL_FAULT_MODES_MESHES faultskew288 faultskew1152 faultskew288-lts faultskew1152-lts)
+foreach (preset ${SEISSOL_WAVE_MESHES} ${SEISSOL_FAULT_MODES_MESHES})
   seissol_add_minimesh(NAME ${preset} PRESET ${preset})
 endforeach()
 
@@ -214,6 +264,13 @@ add_test(NAME verification.minimesh.self-test
 set_tests_properties(verification.minimesh.self-test PROPERTIES
                      LABELS "verification;smoke")
 
+# the exact waves of a box with a fault, against the equations they solve
+add_test(NAME verification.faultmodes.self-test
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/faultmodes.py self-test)
+set_tests_properties(verification.faultmodes.self-test PROPERTIES
+                     LABELS "verification;smoke;dr")
+
 # the exact solution of the fault1d cases, against what is known in closed form
 add_test(NAME verification.fault1d.self-test
          COMMAND ${Python3_EXECUTABLE}
@@ -235,7 +292,8 @@ set_tests_properties(verification.antiplane.self-test PROPERTIES
 # whose case puts them at points of its outputs, of the meshes of the waves (below), and of the
 # ones that the run moves to where another one is; see minimesh.py locate
 get_property(meshes GLOBAL PROPERTY SEISSOL_MINIMESHES)
-list(REMOVE_ITEM meshes fault2d-surface box48-lts ${SEISSOL_WAVE_MESHES} ${SEISSOL_PLACED_MESHES})
+list(REMOVE_ITEM meshes fault2d-surface box48-lts ${SEISSOL_WAVE_MESHES}
+     ${SEISSOL_FAULT_MODES_MESHES} ${SEISSOL_PLACED_MESHES})
 set(mesh_files "")
 set(mesh_fixtures "")
 foreach (mesh ${meshes})
@@ -348,7 +406,8 @@ set_tests_properties(verification.faultreceivers3d-strip PROPERTIES
                      LABELS "verification;smoke;dr")
 
 # the receivers of the waves on meshes of their own, which lie in the box of each of them
-foreach (pair "ocean:ocean96;ocean120-lts" "interface:scholte108;snell48" "lts:lts120;lts120-near")
+foreach (pair "ocean:ocean96;ocean120-lts" "interface:scholte108;snell48" "lts:lts120;lts120-near"
+              "faultmodes:${SEISSOL_FAULT_MODES_MESHES}")
   string(REGEX MATCH "^[a-z]+" receivers "${pair}")
   string(REGEX REPLACE "^[a-z]+:" "" meshes "${pair}")
   set(mesh_files "")
@@ -377,6 +436,15 @@ if (NETCDF)
                        FIXTURES_SETUP finite-sources
                        LABELS "verification;source;nrf")
 endif()
+
+# The initial states and the faults of the exact waves of a box with a fault (faultmodes.py).
+set(SEISSOL_FAULT_MODES ${CMAKE_CURRENT_BINARY_DIR}/faultmodes)
+add_test(NAME verification.faultmodes
+         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/faultmodes.py
+                 write ${SEISSOL_FAULT_MODES})
+set_tests_properties(verification.faultmodes PROPERTIES
+                     FIXTURES_SETUP faultmodes
+                     LABELS "verification;dr")
 
 # ---------------------------------------------------------------------------
 # seissol_add_minitest(NAME <name> MESH <mesh> PARAMETERS <file>
@@ -1207,6 +1275,97 @@ function(seissol_add_strip)
       LABELS "verification;dr;exact;convergence")
   set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
       "    {\"name\": \"exact-${ST_NAME}\", \"mesh\": \"fault3d-strip\", \"requires\": []},\n")
+endfunction()
+
+# ---------------------------------------------------------------------------
+# seissol_add_fault_modes(NAME <name> PROBLEM free|slide|weakening
+#                         [LEAST_ORDER r] [LTS])
+#
+# Waves of a box with a slipping fault that are exact and smooth in space and
+# time (see faultmodes.py). They run on faultskew288, as NAME-coarse, and on
+# faultskew1152, whose cells are half as long, as NAME-fine, with half the time
+# step; with LTS, on meshes of cells of different size along the fault, in
+# clusters. run_case.py order holds the slip rate and the stresses on the fault,
+# and the waves in all cells, at the end of either run against the exact ones.
+# From one to the other, the errors have to fall with the order of the
+# configuration, less 0.75 for meshes this coarse, or with LEAST_ORDER, where the
+# friction law does not reach that; and those of the fine run have to stay below
+# the thresholds of cases/thresholds-faultmodes.json. In single precision, rounding
+# is all that is left of the errors. The start of the runs is a function in an
+# easi file, for which easi needs Lua.
+# ---------------------------------------------------------------------------
+
+function(seissol_add_fault_modes)
+  cmake_parse_arguments(FM "LTS" "NAME;PROBLEM;LEAST_ORDER" "" ${ARGN})
+  set(options "")
+  set(suffix "")
+  if (FM_LTS)
+    set(options LTS)
+    set(suffix "-lts")
+  endif()
+  set(judged "")
+  if (FM_LEAST_ORDER)
+    list(APPEND judged --least-order ${FM_LEAST_ORDER})
+  endif()
+  set(fixtures verification)
+  foreach (run "coarse|faultskew288|2.44140625e-04|500" "fine|faultskew1152|1.220703125e-04|1000")
+    string(REPLACE "|" ";" run "${run}")
+    list(GET run 0 name)
+    list(GET run 1 mesh)
+    list(GET run 2 step)
+    list(GET run 3 steps)
+    string(APPEND mesh ${suffix})
+    set(case ${FM_NAME}-${name})
+    seissol_add_minitest(
+        NAME ${case}
+        MESH ${mesh}
+        PARAMETERS rupture1d.par
+        FILES "${SEISSOL_FAULT_MODES}/faultmodes-${FM_PROBLEM}-initial.yaml"
+              "${SEISSOL_FAULT_MODES}/faultmodes-${FM_PROBLEM}-fault.yaml"
+              receiver-faultmodes.dat
+        TIMESTEP ${step}
+        STEPS ${steps}
+        REQUIRE equations=elastic|anisotropic precision=double fused=1 easi-lua=true
+        SET "IniCondition.cICType='easi'"
+            "IniCondition.filename='faultmodes-${FM_PROBLEM}-initial.yaml'"
+            "IniCondition.hastime=1"
+            "DynamicRupture.FL=16"
+            "DynamicRupture.ModelFileName='faultmodes-${FM_PROBLEM}-fault.yaml'"
+            "DynamicRupture.OutputPointType=4"
+            "DynamicRupture.SlipRateOutputType=0"
+            "Elementwise.printtimeinterval_sec=0.1220703125"
+            "Elementwise.OutputMask=1 1 1 1 1 1 0 1 1 1 1 0"
+            "Elementwise.refinement_strategy=2"
+            "Elementwise.refinement=1"
+            "Output.RFileName='receiver-faultmodes.dat'"
+            "Output.EnergyOutput=0"
+        NO_SNAPSHOT
+        ACTIVITY "v2:1e-2"
+        LABELS "dr;exact;convergence"
+        ${options})
+    # the files of the problem come from a test of their own
+    set_property(TEST verification.${case}${SEISSOL_VERIFICATION_SUFFIX}
+                 APPEND PROPERTY FIXTURES_REQUIRED faultmodes)
+    list(APPEND fixtures case.${SEISSOL_VERIFICATION_CONFIG}.${case})
+    list(APPEND judged
+         --${name} ${SEISSOL_VERIFICATION_DIR}/work/${case}
+         --${name}-result ${SEISSOL_VERIFICATION_DIR}/results/${case}.json)
+  endforeach()
+  add_test(NAME verification.order.${FM_NAME}${SEISSOL_VERIFICATION_SUFFIX}
+           COMMAND ${Python3_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/run_case.py order
+                   --name ${FM_NAME}
+                   --problem ${FM_PROBLEM}
+                   ${judged}
+                   --thresholds ${CMAKE_CURRENT_SOURCE_DIR}/cases/thresholds-faultmodes.json
+                   --result ${SEISSOL_VERIFICATION_DIR}/results/order-${FM_NAME}.json)
+  set_tests_properties(verification.order.${FM_NAME}${SEISSOL_VERIFICATION_SUFFIX} PROPERTIES
+      SKIP_RETURN_CODE 77
+      FIXTURES_REQUIRED "${fixtures}"
+      TIMEOUT ${SEISSOL_MINITEST_TIMEOUT}
+      LABELS "verification;dr;exact;convergence")
+  set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
+      "    {\"name\": \"order-${FM_NAME}\", \"mesh\": \"-\", \"requires\": []},\n")
 endfunction()
 
 # ---------------------------------------------------------------------------

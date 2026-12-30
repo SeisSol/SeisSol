@@ -3955,6 +3955,100 @@ def _command_strip(args):
     return 1 if problems else 0
 
 
+def wave_errors(path, equations):
+    """The errors of the velocities and of the stresses in all cells at the end of a
+    run, from ``<prefix>-analysis.csv``, in L2 and relative to the waves."""
+    velocities = ANALYSIS_VELOCITIES[equations]
+    norms = read_analysis(path, velocities)
+    errors = {}
+    for name in ("velocity", "stress"):
+        absolute = {
+            variable: value
+            for variable, value in norms["L2"].items()
+            if (int(variable) in velocities) == (name == "velocity")
+        }
+        # a component that the waves leave zero has no relative error
+        waves = [
+            absolute[variable] / relative
+            for variable, relative in norms["L2_rel"].items()
+            if variable in absolute and relative > 0.0
+        ]
+        errors[name] = math.hypot(*absolute.values()) / math.hypot(*waves)
+    return errors
+
+
+def _command_order(args):
+    """Hold the exact waves of a box with a slipping fault (see faultmodes.py) on two
+    meshes, the cells of the second half as long as those of the first, against the
+    order at which their errors have to fall from one to the other."""
+    import faultmodes
+
+    result = {"name": f"order-{args.name}"}
+    problem = faultmodes.PROBLEMS[args.problem]()
+    errors = []
+    for work, args.case_result in (
+        (Path(args.coarse), args.coarse_result),
+        (Path(args.fine), args.fine_result),
+    ):
+        case, returncode = case_to_judge(args, result)
+        if case is None:
+            return returncode
+        capabilities = case["capabilities"]
+        parameters = ParameterFile(
+            (work / "parameters.par").read_text(encoding="utf-8")
+        )
+        prefix = parameters.get("Output", "OutputFile") or "output/out"
+        times, points, attributes = read_elementwise(work / f"{prefix}-fault.xdmf")
+        end = float(parameters.get("AbortCriteria", "EndTime"))
+        if not math.isclose(times[-1], end, rel_tol=1e-12) or end != faultmodes.END:
+            raise SystemExit(
+                f"the output of the fault ends at {times[-1]!r} and the run at {end!r}, "
+                f"but the solution is meant for {faultmodes.END!r}"
+            )
+        last = {name: values[-1] for name, values in attributes.items()}
+        errors.append(
+            {
+                **faultmodes.fault_errors(problem, end, points, last),
+                **wave_errors(
+                    work / f"{prefix}-analysis.csv", capabilities["equations"]
+                ),
+            }
+        )
+
+    # on meshes as coarse as these, the errors do not fall quite as fast yet
+    least = args.least_order or int(capabilities["order"]) - 0.75
+    coarse, fine = errors
+    orders, problems = {}, []
+    for name in sorted(fine):
+        orders[name] = math.log2(coarse[name] / fine[name])
+        print(
+            f"{name}: an error of {coarse[name]:.3g}, and of {fine[name]:.3g} in cells "
+            f"half as long: order {orders[name]:.2f}"
+        )
+        if not orders[name] >= least:
+            problems.append(
+                f"{name} converges with the order {orders[name]:.2f}, less than {least}"
+            )
+
+    key = "{}/{}/o{}/{}".format(
+        args.name,
+        capabilities["equations"],
+        capabilities["order"],
+        capabilities["precision"],
+    )
+    problems += judge_deviations(args.thresholds, key, fine, args.record)
+
+    result["status"] = "run"
+    result["configuration"] = key
+    result["deviations"] = fine
+    result["orders"] = orders
+    result["problems"] = problems
+    record(args.result, result)
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
+    return 1 if problems else 0
+
+
 def plastic_relaxation(initial, cohesion, friction, relaxation, times):
     """The stress that a uniform state, the initial stress `initial` (a dict
     of s_xx to s_xz) of a Drucker-Prager material, adds to it at `times`,
@@ -5366,6 +5460,34 @@ def main(argv=None):
     )
     strip.add_argument("--result")
     strip.set_defaults(func=_command_strip)
+
+    order = commands.add_parser(
+        "order",
+        help="hold exact waves of a box with a slipping fault on two meshes against the order "
+        "at which their errors have to fall",
+    )
+    order.add_argument("--name", required=True)
+    order.add_argument("--problem", required=True, help="the problem of faultmodes.py")
+    for mesh in ("coarse", "fine"):
+        order.add_argument(
+            f"--{mesh}", required=True, help=f"working directory on the {mesh} mesh"
+        )
+        order.add_argument(f"--{mesh}-result", required=True)
+    order.add_argument(
+        "--least-order",
+        type=float,
+        help="the order the errors have to fall with at least; by default that of the "
+        "configuration less 0.75",
+    )
+    order.add_argument("--thresholds", required=True)
+    order.add_argument(
+        "--record",
+        action="store_true",
+        default=bool(os.environ.get("SEISSOL_RECORD_THRESHOLDS")),
+        help="print the errors of the finer mesh in a form that can be pasted into the table",
+    )
+    order.add_argument("--result")
+    order.set_defaults(func=_command_order)
 
     plastic = commands.add_parser(
         "plastic",

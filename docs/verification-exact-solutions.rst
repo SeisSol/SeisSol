@@ -40,12 +40,17 @@ elastic ones. With fused simulations, each
 simulation runs the case, and
 each is compared. The cases on ``fault2d-periodic``, which take minutes each,
 run in double precision, in order 6, without fused simulations only, and carry
-the label ``spectral`` as well; ``ctest -LE spectral`` leaves them out.
+the label ``spectral`` as well; ``ctest -LE spectral`` leaves them out. The cases
+``fault-modes-*`` are three tests each, a run on either of two meshes and the
+comparison of both, e.g. ``verification.order.fault-modes-free<elastic-o6-f64>``.
+They run in double precision without fused simulations, in any order, and where easi
+has Lua; without it, they are skipped.
 
-``fault1d.py self-test`` and ``antiplane.py self-test``
-(``verification.fault1d.self-test`` and ``verification.antiplane.self-test``)
-hold the exact solutions themselves against what is known in closed form or
-computed otherwise, such as finite differences of a single mode.
+``fault1d.py self-test``, ``antiplane.py self-test`` and ``faultmodes.py self-test``
+(``verification.fault1d.self-test``, ``verification.antiplane.self-test`` and
+``verification.faultmodes.self-test``) hold the exact solutions themselves against
+what is known in closed form or computed otherwise, such as finite differences of a
+single mode.
 
 The spectral solution of a case on ``fault2d-periodic`` is the same in every
 configuration that runs it. Its comparisons keep it at the receivers in
@@ -99,6 +104,14 @@ The meshes
    A fault of 800 m by 400 m, periodic along :math:`z` and open elsewhere, for
    a rupture that runs along :math:`y` in a strip of it, and is locked beside
    it. Its cells of 50 m need no more than order 4.
+
+``faultskew288``, ``faultskew1152``
+   A box of 1200 m across the fault and along :math:`y`, periodic in all directions,
+   in cells of 300 m and of 150 m, whose vertices are moved out of their lattice, so
+   that no cell is like another one, on either side of the fault. In
+   ``faultskew288-lts`` and ``faultskew1152-lts``, the cells along :math:`y` are of
+   half and of one and a half this size, for clusters of different time steps on
+   the fault.
 
 ``fault1d-dip60``, ``fault1d-dip30``, ``fault1d-flat``
    ``fault1d`` turned in space, for a fault that dips by 60 or 30 degrees and
@@ -226,6 +239,32 @@ The exact solutions
    :math:`G_0 > G_c`, however far it has come: there is a smallest width for it,
    which for a single strip is :math:`8 \mu G_c / (\pi \Delta\tau^2)`.
 
+``faultmodes.py``
+   Waves of a box with the fault :math:`x = 0` that are smooth in space and time,
+   while the fault slips all the time. The solutions above have a kink where the slip
+   starts, or a stress without a bound at the tip of a rupture, so that no method
+   converges to them with more than a low order. The box is periodic along all axes,
+   and :math:`2X` long both across the fault and along :math:`y`; nothing depends on
+   :math:`z`. With :math:`r = X - |x|`, :math:`k = \pi / X`, and the upper sign on the
+   side :math:`x > 0`, the displacement is made of
+
+   .. math::
+
+      u_z = \pm U \sin(q r) \cos(k y) \quad \text{and} \quad
+      u = \nabla \left( \pm F \sinh(p r) \sin(k y) \right)
+        + \nabla \times \left( G \cosh(q r) \cos(k y)\, e_z \right),
+
+   which slip along :math:`z` and along :math:`y`. As :math:`h'' = \gamma h` in time,
+   :math:`p^2 = k^2 + \gamma / c_p^2` and :math:`q^2 = k^2 + \gamma / c_s^2`. The
+   normal stress on the fault, which vanishes, sets :math:`F / G`, and the friction
+   sets :math:`\gamma`: with the slip :math:`S` of the waves, a fault without strength
+   leaves no shear stress to them, and one whose strength falls by :math:`W` per slip
+   leaves them :math:`-W S`, if the initial shear stress along the fault holds the
+   strength at the start. With constant friction :math:`f`, a standing P wave that
+   changes the normal stress on the fault by :math:`N` drives another one, with the
+   shear stress :math:`-f N`. In both cases with friction, a mode that does not depend
+   on :math:`y` keeps the slip rate positive.
+
 The cases
 ---------
 
@@ -288,6 +327,27 @@ Case                        FL     :math:`G_0 / G_c` What it has to do
 
 These two run in order 4, in double precision and without fused simulations only.
 
+The waves of ``faultmodes.py`` run with linear slip weakening (FL=16), and have to
+converge with the order in the last column, where :math:`N` is that of the
+configuration:
+
+============================ ==================================================== ===========
+Case                         What the fault does                                  Order
+============================ ==================================================== ===========
+``fault-modes-free``         slips along both directions without strength         :math:`N`
+``fault-modes-slide``        slips against constant friction while its normal     :math:`N`
+                             stress changes
+``fault-modes-slide-lts``    the same with local time stepping, in two clusters   :math:`N`
+``fault-modes-weakening``    weakens with the slip, short of its critical slip    1
+============================ ==================================================== ===========
+
+The last one shows the friction laws in time. They are solved at the time points of
+the quadrature of a time step, one after another, and take the slip that weakens the
+fault as a sum over the points before, each slip rate times the distance to the next
+point. So the strength lags behind, by an error of the first order in that distance.
+It is small as such, 0.03 % of the slip rate on the finer mesh in order 6, and takes
+waves as smooth as these to see.
+
 The imposed slip rate FL=35 imposes all of the slip within the sub-step of the
 onset: its slip rate, and the field it sends out, depend on the time step and
 converge to no function; it has no comparison. A fault between two different
@@ -345,6 +405,20 @@ from the end of the fault (``slip``). Of one that stops, it takes the largest sl
 the receivers that are two widths beyond the start, relative to :math:`u(0)` as well
 (``slip-ahead``).
 
+The waves of ``faultmodes.py`` are compared at the end of the run. The errors of the
+velocities and of the stresses of all cells are those that SeisSol reports against its
+initial condition, in L2 and relative to the waves (``velocity`` and ``stress``); the
+slip rate and the traction come from the elementwise output of the fault, on faces
+split in four, as root mean squares over the fault, relative to the slip rate and to
+the stresses of the waves there (``slip-rate`` and ``traction``). In
+``fault-modes-weakening``, the friction coefficient changes along the fault, and the
+output takes that of the Gauss point nearest to it, which leaves an error of the
+first order in space; so only the normal stress is compared there
+(``normal-stress``). Each error has to fall from the one mesh to the other, whose
+cells and time steps are half as large, with the order of the case, less 0.75, as
+meshes of four and of eight cells to a wavelength are coarse; in
+``fault-modes-weakening``, with an order of 0.9.
+
 On ``fault1d``, the cases compare the elementwise output as well, on faces
 split in four, under the names of the quantities of the receivers prefixed
 with ``elementwise-``. It takes its values from the degrees of freedom at the
@@ -398,4 +472,5 @@ rounding; the two builds in double precision, which run these cases, share the
 thresholds of the largest deviation among the four. The comparison prints its
 deviations in the form of the table with ``--record``, or with
 ``SEISSOL_RECORD_THRESHOLDS`` set; a change that moves them has to say so in
-the thresholds.
+the thresholds. Those for the errors of the waves of ``faultmodes.py`` on the finer
+mesh are in ``thresholds-faultmodes.json``, taken in the same way.
