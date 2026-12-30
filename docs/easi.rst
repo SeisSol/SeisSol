@@ -146,6 +146,10 @@ when using an (isotropic) elastic, anisotropic (elastic), viscoelastic, and visc
 
 .. [#] See :ref:`anisotropic` for more details.
 
+Anisotropic and viscoelastic runs take a file with the parameters of an elastic material as well: the material is then
+isotropic, or does not attenuate. If the file supplies some of the additional parameters, but not all of them, e.g.
+``Qp`` without ``Qs``, SeisSol stops and names the ones that are missing.
+
 Fault parameters (dynamic rupture)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

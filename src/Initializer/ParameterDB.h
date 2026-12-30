@@ -187,8 +187,9 @@ class MaterialParameterDB : public ParameterDB {
 
 /**
  * @brief The parameters that a model which supplies @p supplied lacks for materials of the type
- * @p T , as MaterialParameterDB evaluates it: none if it supplies those of T, or those of an
- * elastic or acoustic material that T can be made of; else the ones of T it does not supply.
+ * @p T , as MaterialParameterDB evaluates it: none if it supplies those of T, or no more of them
+ * than those of an elastic or acoustic material that T can be made of; else the ones of T it does
+ * not supply.
  */
 template <class T>
 std::vector<std::string> missingMaterialParameters(const std::set<std::string>& supplied);

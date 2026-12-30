@@ -81,13 +81,29 @@ bool canEvaluateFor(const std::set<std::string>& parameters) {
       [&](const auto& ptr) { return parameters.find(ptr.first) != parameters.end(); });
 }
 
+/// Whether a model that supplies `parameters` gives a material of the type SurrogateMaterialT that
+/// a MaterialT can be made of. If it supplies something that only a MaterialT has, it is meant for
+/// one, and has forgotten the rest.
+template <typename MaterialT, typename SurrogateMaterialT>
+bool canEvaluateBySurrogate(const std::set<std::string>& parameters) {
+  if constexpr (std::is_constructible_v<MaterialT, SurrogateMaterialT>) {
+    return canEvaluateFor<SurrogateMaterialT>(parameters) &&
+           std::ranges::none_of(MaterialT::ParameterMap, [&](const auto& parameter) {
+             return parameters.contains(parameter.first) &&
+                    !SurrogateMaterialT::ParameterMap.contains(parameter.first);
+           });
+  } else {
+    return false;
+  }
+}
+
 template <typename MaterialT, typename SurrogateMaterialT, typename... SurrogatesT>
 bool surrogateEvaluate(easi::Component& model,
                        const QueryGenerator& queryGen,
                        std::vector<MaterialT>* materials,
                        const std::set<std::string>& parameters) {
   if constexpr (std::is_constructible_v<MaterialT, SurrogateMaterialT>) {
-    if (canEvaluateFor<SurrogateMaterialT>(parameters)) {
+    if (canEvaluateBySurrogate<MaterialT, SurrogateMaterialT>(parameters)) {
       MaterialParameterDB<SurrogateMaterialT> edb;
       std::vector<SurrogateMaterialT> preMaterials;
       edb.setMaterialVector(&preMaterials);
@@ -685,18 +701,9 @@ template <typename T>
 std::vector<std::string> missingMaterialParameters(const std::set<std::string>& supplied) {
   // as MaterialParameterDB::evaluateModel takes the model: for the parameters of T, or else for
   // those of an elastic or acoustic material that T can be made of
-  if (canEvaluateFor<T>(supplied)) {
+  if (canEvaluateFor<T>(supplied) || canEvaluateBySurrogate<T, ElasticMaterial>(supplied) ||
+      canEvaluateBySurrogate<T, AcousticMaterial>(supplied)) {
     return {};
-  }
-  if constexpr (std::is_constructible_v<T, ElasticMaterial>) {
-    if (canEvaluateFor<ElasticMaterial>(supplied)) {
-      return {};
-    }
-  }
-  if constexpr (std::is_constructible_v<T, AcousticMaterial>) {
-    if (canEvaluateFor<AcousticMaterial>(supplied)) {
-      return {};
-    }
   }
   std::vector<std::string> missing;
   for (const auto& [name, pointer] : T::ParameterMap) {
