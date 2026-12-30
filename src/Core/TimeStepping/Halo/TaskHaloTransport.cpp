@@ -100,11 +100,11 @@ void TaskHaloTransport::startSend() {
   // NOLINTNEXTLINE(misc-const-correctness,bugprone-invalid-enum-default-initialization)
   omp_event_handle_t event{};
   engine_.created();
-  // (only the depend clause uses them)
+  // (only the depend clause uses them, which GCC and clang-tidy do not count as a use)
   // NOLINTNEXTLINE(clang-analyzer-deadcode.DeadStores)
-  const char* const* copies = copies_.data();
+  [[maybe_unused]] const char* const* copies = copies_.data();
   // NOLINTNEXTLINE(clang-analyzer-deadcode.DeadStores)
-  const std::size_t count = copies_.size();
+  [[maybe_unused]] const std::size_t count = copies_.size();
 #pragma omp task firstprivate(owner, transport, engine) detach(event)                              \
     depend(iterator(std::size_t i = 0 : count), in : copies[i][0])
   engine->enqueue(owner, transport, true, event);
