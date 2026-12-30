@@ -1148,6 +1148,286 @@ bool deviceGrids(const Program& program,
   return true;
 }
 
+// --- what a call reads and writes, back on the host ---------------------------
+
+std::size_t widthOf(reader::scripting::DataType type) {
+  switch (type) {
+  case reader::scripting::DataType::F32:
+  case reader::scripting::DataType::I32:
+    return 4;
+  case reader::scripting::DataType::F64:
+  case reader::scripting::DataType::I64:
+    break;
+  }
+  return 8;
+}
+
+double valueAt(const char* source, reader::scripting::DataType type) {
+  const auto fetch = [&](auto value) {
+    std::memcpy(&value, source, sizeof(value));
+    return static_cast<double>(value);
+  };
+  switch (type) {
+  case reader::scripting::DataType::F32:
+    return fetch(0.0F);
+  case reader::scripting::DataType::F64:
+    return fetch(0.0);
+  case reader::scripting::DataType::I32:
+    return fetch(std::int32_t{0});
+  case reader::scripting::DataType::I64:
+    return fetch(std::int64_t{0});
+  }
+  return 0.0;
+}
+
+/// `count` values of the type `type`, `stride` bytes apart from `source` on, that go to `to[0]`,
+/// `to[step]`, ... on the host. Those of one `allocation` lie in one allocation.
+struct Strip {
+  const char* source{nullptr};
+  reader::scripting::DataType type{reader::scripting::DataType::F64};
+  double* to{nullptr};
+  std::size_t allocation{0};
+  std::size_t count{1};
+  std::size_t stride{0};
+  std::size_t step{1};
+
+  /// the bytes from the first value to the end of the last
+  [[nodiscard]] std::size_t extent() const { return (count - 1) * stride + widthOf(type); }
+  /// Takes the values from a copy of them at `copy`.
+  void take(const char* copy) const {
+    for (std::size_t i = 0; i < count; ++i) {
+      to[i * step] = valueAt(copy + i * stride, type);
+    }
+  }
+};
+
+/// Reads what a call reads and writes at some of its points, wherever it lies: on the device
+/// through copies, or on the host.
+class PointReader {
+  public:
+  PointReader(GpuTarget target,
+              void* queue,
+              const std::function<bool(const void*)>& accessible,
+              const std::vector<std::size_t>& points)
+      : target_(target), queue_(queue), accessible_(&accessible), points_(&points) {}
+
+  /// The values of `column` at the points, values[k], through the base of the call (`moved`, where
+  /// non-null) or the bound one. False where the column has no address, or a copy fails.
+  [[nodiscard]] bool column(const ColumnBinding& column, const void* moved, double* values) {
+    if (!column.view.has_value()) {
+      return false;
+    }
+    const auto& view = *column.view;
+    const auto* cells = cellsOf(view.index, view.divisor);
+    if (cells == nullptr) {
+      return false;
+    }
+    const char* base =
+        static_cast<const char*>(moved != nullptr ? moved : view.base) + view.byteOffset;
+    std::vector<Strip> strips(points_->size());
+    for (std::size_t k = 0; k < strips.size(); ++k) {
+      strips[k].source =
+          base + (*cells)[k] * view.byteStride + ((*points_)[k] % view.divisor) * view.pointStride;
+      strips[k].type = column.tableType;
+      strips[k].to = values + k;
+    }
+    return read(strips);
+  }
+
+  /// The states of the points, values[state * points + k], from their bases for the call.
+  [[nodiscard]] bool states(const std::vector<reader::scripting::StateInput>& states,
+                            const std::vector<const void*>& bases,
+                            double* values) {
+    const std::size_t n = points_->size();
+    const auto addressOf = [&](std::size_t s, std::size_t cell, std::size_t k) {
+      return static_cast<const char*>(bases[s]) + cell * states[s].cellStride +
+             ((*points_)[k] % states[s].pointsPerCell) * states[s].pointStride;
+    };
+    // the states of a cell next to each other, as the derived outputs keep them: those of a point
+    // in one strip
+    const std::size_t distance = distanceOf(states, bases);
+    std::vector<Strip> strips;
+    strips.reserve(distance != 0 ? n : states.size() * n);
+    for (std::size_t s = 0; s < (distance != 0 ? 1 : states.size()); ++s) {
+      const auto* cells = cellsOf(states[s].cellIndex, states[s].pointsPerCell);
+      if (cells == nullptr) {
+        return false;
+      }
+      for (std::size_t k = 0; k < n; ++k) {
+        Strip strip;
+        strip.source = addressOf(s, (*cells)[k], k);
+        strip.type = states[s].type;
+        strip.to = values + s * n + k;
+        strip.allocation = s;
+        if (distance != 0) {
+          strip.count = states.size();
+          strip.stride = distance;
+          strip.step = n;
+        }
+        strips.push_back(strip);
+      }
+    }
+    return read(strips);
+  }
+
+  /// The coefficients of `block` of the cells of the points, which are cells of the point set here:
+  /// values[k * length + m], from its base for the call.
+  [[nodiscard]] bool coefficients(const reader::scripting::BlockInput& block,
+                                  const void* base,
+                                  std::size_t length,
+                                  double* values) {
+    const auto* cells = cellsOf(block.cellIndex, 1);
+    if (cells == nullptr) {
+      return false;
+    }
+    std::vector<Strip> strips(points_->size());
+    for (std::size_t k = 0; k < strips.size(); ++k) {
+      strips[k].source = static_cast<const char*>(base) + (*cells)[k] * block.cellStride;
+      strips[k].type = block.type;
+      strips[k].to = values + k * length;
+      strips[k].count = length;
+      strips[k].stride = block.modeStride;
+    }
+    return length == 0 || read(strips);
+  }
+
+  /// The values of `strips`. Those of one allocation that lie close together come in one copy,
+  /// which takes about as long to start as 64 KiB take to arrive.
+  [[nodiscard]] bool read(std::vector<Strip>& strips) const {
+    constexpr std::uintptr_t MaxGap = std::uintptr_t{1} << 16;
+    constexpr std::uintptr_t MaxBytes = std::uintptr_t{1} << 24;
+    const auto address = [](const Strip& strip) {
+      return reinterpret_cast<std::uintptr_t>(strip.source);
+    };
+    std::sort(strips.begin(), strips.end(), [&](const Strip& a, const Strip& b) {
+      return a.allocation != b.allocation ? a.allocation < b.allocation : address(a) < address(b);
+    });
+    std::vector<char> copied;
+    const auto copy = [&](const char* source, std::size_t bytes) {
+      copied.resize(bytes);
+      return copyFromDeviceFor(target_, copied.data(), source, bytes, queue_);
+    };
+    for (std::size_t from = 0; from < strips.size();) {
+      const Strip& first = strips[from];
+      if (!*accessible_ || !(*accessible_)(first.source)) {
+        first.take(first.source);
+        ++from;
+        continue;
+      }
+      std::uintptr_t end = address(first) + first.extent();
+      std::size_t to = from + 1;
+      for (; to < strips.size() && strips[to].allocation == first.allocation; ++to) {
+        const std::uintptr_t next = std::max(end, address(strips[to]) + strips[to].extent());
+        if (address(strips[to]) > end + MaxGap || next - address(first) > MaxBytes) {
+          break;
+        }
+        end = next;
+      }
+      if (copy(first.source, end - address(first))) {
+        for (std::size_t k = from; k < to; ++k) {
+          strips[k].take(copied.data() + (address(strips[k]) - address(first)));
+        }
+      } else {
+        // each by itself, where what lies between them cannot be read
+        for (std::size_t k = from; k < to; ++k) {
+          if (to - from == 1 || !copy(strips[k].source, strips[k].extent())) {
+            return false;
+          }
+          strips[k].take(copied.data());
+        }
+      }
+      from = to;
+    }
+    return true;
+  }
+
+  private:
+  /// The cells in memory that the points lie in: every `divisor` points are one, and `index`,
+  /// where non-null, says which it is there. Null where the index cannot be read.
+  [[nodiscard]] const std::vector<std::size_t>* cellsOf(const std::uint32_t* index,
+                                                        std::size_t divisor) {
+    const auto found = cells_.find({index, divisor});
+    if (found != cells_.end()) {
+      return &found->second;
+    }
+    std::vector<std::size_t> cells(points_->size());
+    for (std::size_t k = 0; k < cells.size(); ++k) {
+      cells[k] = (*points_)[k] / divisor;
+    }
+    if (index != nullptr) {
+      std::vector<double> entries(cells.size());
+      std::vector<Strip> strips(cells.size());
+      for (std::size_t k = 0; k < cells.size(); ++k) {
+        strips[k].source = reinterpret_cast<const char*>(index + cells[k]);
+        strips[k].type = reader::scripting::DataType::I32;
+        strips[k].to = &entries[k];
+      }
+      if (!read(strips)) {
+        return nullptr;
+      }
+      for (std::size_t k = 0; k < cells.size(); ++k) {
+        // read with a sign, which the entries do not have
+        cells[k] = static_cast<std::uint32_t>(static_cast<std::int64_t>(entries[k]));
+      }
+    }
+    return &cells_.emplace(std::pair{index, divisor}, std::move(cells)).first->second;
+  }
+
+  /// The bytes between two states that follow each other, where all lie alike and those of a cell
+  /// within its stride; else 0.
+  [[nodiscard]] static std::size_t
+      distanceOf(const std::vector<reader::scripting::StateInput>& states,
+                 const std::vector<const void*>& bases) {
+    const auto address = [&](std::size_t s) { return reinterpret_cast<std::uintptr_t>(bases[s]); };
+    if (states.size() < 2 || address(1) <= address(0)) {
+      return 0;
+    }
+    const std::uintptr_t distance = address(1) - address(0);
+    const auto& first = states.front();
+    for (std::size_t s = 0; s < states.size(); ++s) {
+      const auto& state = states[s];
+      if (state.type != first.type || state.pointsPerCell != first.pointsPerCell ||
+          state.cellStride != first.cellStride || state.pointStride != first.pointStride ||
+          state.cellIndex != first.cellIndex || address(s) != address(0) + s * distance) {
+        return 0;
+      }
+    }
+    const std::uintptr_t extent = (states.size() - 1) * distance + widthOf(first.type);
+    return extent <= first.cellStride ? distance : 0;
+  }
+
+  GpuTarget target_;
+  void* queue_;
+  const std::function<bool(const void*)>* accessible_;
+  const std::vector<std::size_t>* points_;
+  std::map<std::pair<const std::uint32_t*, std::size_t>, std::vector<std::size_t>> cells_;
+};
+
+/// The operands of the contractions of a call at some of its points, on the host and in binary64:
+/// the matrices, and of each block the coefficients of the cells the points lie in.
+struct HostOperands {
+  std::vector<std::vector<double>> matrices;
+  std::vector<std::vector<double>> blocks;
+  /// the cell of the point set -> its place in the blocks
+  std::vector<std::uint32_t> places;
+
+  [[nodiscard]] ContractOperands of(const Program& program, MatrixId matrix, BlockId block) const {
+    const auto m = static_cast<std::size_t>(matrix);
+    const auto b = static_cast<std::size_t>(block);
+    const auto& shape = program.matrices().at(m).shape;
+    ContractOperands operands;
+    operands.matrix = matrices.at(m).data();
+    operands.rows = shape.rows;
+    operands.cols = shape.cols;
+    operands.leadingDimension = shape.rows;
+    operands.block = blocks.at(b).data();
+    operands.cellStride = program.blocks().at(b).length * sizeof(double);
+    operands.modeStride = sizeof(double);
+    operands.cellIndex = places.data();
+    return operands;
+  }
+};
+
 // --- kernel ------------------------------------------------------------------
 
 class RtcGpuKernel final : public Kernel {
@@ -1238,6 +1518,7 @@ class RtcGpuKernel final : public Kernel {
       logError() << "expr: the kernel has a precompute stage that was never run; call "
                     "Kernel::precompute() from prepare().";
     }
+    const auto compared = comparedCall(args);
     if (!launch(function_.function, args)) {
       logError() << "expr: launching the compiled device kernel failed.";
     }
@@ -1246,16 +1527,8 @@ class RtcGpuKernel final : public Kernel {
       synchronize(args);
       reportFailures();
     }
-    // not a call that is recorded into a graph: it runs when that is launched
-    if (!checked_ && !recordedFor(target_, streamFor(args))) {
-      checked_ = true;
-      check(args);
-    } else if (!checked_ && !recorded_ && backendChecks()) {
-      recorded_ = true;
-      logInfo() << "expr: the first call of the" << name(kind()) << "kernel of program"
-                << fingerprintText(program_).c_str()
-                << "is recorded into a graph; the kernel is compared with the interpreter at its"
-                << "first call outside of one.";
+    if (compared.has_value()) {
+      compare(args, *compared);
     }
   }
 
@@ -1302,91 +1575,258 @@ class RtcGpuKernel final : public Kernel {
   }
 
   private:
-  /// The check of the first call (Backend.h, compareValues()) that is not recorded into a graph:
-  /// the inputs and outputs of a sample of its points, read back from the device, against the
-  /// perturbed reference of the interpreter. A program with state or contractions is not compared,
-  /// nor one whose columns cannot be read back.
-  void check(const KernelArgs& args) {
-    if (!backendChecks() || !program_.state().empty() || !program_.matrices().empty() ||
-        !program_.blocks().empty() || args.count == 0) {
-      return;
+  /// A call that is compared with the interpreter: its points, with their states before it, and how
+  /// many calls after the first one it is.
+  struct Compared {
+    CallPool pool;
+    std::vector<double> states;
+    std::size_t later{0};
+  };
+
+  /// The call `args`, where it is compared: the first one and, at the points of its sample, the
+  /// 1st, 2nd, 4th, 8th, ... call after it that reaches them, since from rest the first ones may
+  /// have nothing but zeros to compare. One that is recorded into a graph is not: it runs when that
+  /// is launched. For a program with state, this waits for the work before the call.
+  [[nodiscard]] std::optional<Compared> comparedCall(const KernelArgs& args) {
+    if (args.count == 0 || !checks_) {
+      return std::nullopt;
     }
+    Compared call;
+    {
+      const std::lock_guard<std::mutex> lock(checkMutex_);
+      if (checked_) {
+        if (!followed_.has_value() || args.first != followed_->first ||
+            args.count != followed_->count ||
+            !samePoints(*binding_,
+                        &args,
+                        followed_->pool.identities.front(),
+                        followed_->pool.points.front())) {
+          return std::nullopt;
+        }
+        const std::size_t calls = followed_->calls + 1;
+        const bool due = (calls & (calls - 1)) == 0;
+        if (due && recordedFor(target_, streamFor(args))) {
+          return std::nullopt;
+        }
+        followed_->calls = calls;
+        if (!due) {
+          return std::nullopt;
+        }
+        call.pool = followed_->pool;
+        call.later = calls;
+      } else if (recordedFor(target_, streamFor(args))) {
+        if (!recorded_) {
+          recorded_ = true;
+          logInfo() << "expr: the first call of the" << name(kind()) << "kernel of program"
+                    << fingerprintText(program_).c_str()
+                    << "is recorded into a graph; the kernel is compared with the interpreter at"
+                    << "its first call outside of one.";
+        }
+        return std::nullopt;
+      }
+      checked_ = true;
+    }
+    if (call.later == 0) {
+      // the points of the smallest hash of their identity, fewer where many states would have to
+      // be kept
+      constexpr std::size_t MaxValues = std::size_t{1} << 24;
+      const std::size_t most =
+          std::max<std::size_t>(64, MaxValues / std::max<std::size_t>(1, program_.state().size()));
+      const auto identity = identityOf(args);
+      call.pool = devicePool(args.first,
+                             args.count,
+                             identity,
+                             args.identity != nullptr || binding_->identified(),
+                             std::min(DevicePoolSize, most));
+    }
+    if (!program_.state().empty()) {
+      synchronize(args);
+      call.states.resize(program_.state().size() * call.pool.points.size());
+      PointReader reader(target_, queue_, accessible_, call.pool.points);
+      if (!reader.states(binding_->states(), stateBases(args), call.states.data())) {
+        return std::nullopt;
+      }
+    }
+    return call;
+  }
+
+  /// Compares the call `args`, which is launched, with the interpreter (Backend.h,
+  /// compareValues()), from what it read and wrote at the points of `call`, read back from the
+  /// device. Nothing where that cannot be read.
+  void compare(const KernelArgs& args, const Compared& call) {
     synchronize(args);
     // what a check found, before the interpreter finds it at the points it compares
     reportFailures();
-    // the pool: the points of the smallest hash of their identity
-    const bool given = args.identity != nullptr;
-    const std::function<std::uint64_t(std::size_t)> identity =
-        given ? std::function<std::uint64_t(std::size_t)>([&args](std::size_t point) {
-          return args.identity(args.identityContext, point);
-        })
-              : std::function<std::uint64_t(std::size_t)>(
-                    [this](std::size_t point) { return binding_->identity(point); });
-    CallPool pool = devicePool(args.first, args.count, identity, given || binding_->identified());
-    // the groups and the extreme values over all points of the call, from its columns copied back
-    // in one piece each, where it is not too large to
-    constexpr std::size_t ScanLimit = std::size_t{1} << 22;
-    if (args.count <= ScanLimit) {
-      const auto movedOf = [](void* const* bases, std::size_t count, std::size_t i) {
-        return i < count && bases != nullptr ? static_cast<const void*>(bases[i]) : nullptr;
-      };
-      bool readable = true;
-      std::vector<std::vector<double>> written(binding_->outputs().size());
-      for (std::size_t o = 0; o < written.size() && readable; ++o) {
-        readable = readColumn(binding_->outputs()[o],
-                              movedOf(args.outputs, args.outputCount, o),
-                              args.first,
-                              args.count,
-                              written[o]);
-      }
-      std::vector<double> groups;
-      for (std::size_t i = 0; i < program_.inputs().size() && readable; ++i) {
-        if (program_.inputs()[i].name == "group") {
-          const void* moved =
-              i < args.inputCount && args.inputs != nullptr ? args.inputs[i] : nullptr;
-          readable = readColumn(binding_->inputs()[i], moved, args.first, args.count, groups);
-        }
-      }
-      if (readable) {
-        scanValues(program_, args.first, args.count, identity, written, groups, pool);
+    CallPool pool = call.pool;
+    if (call.later == 0 && program_.state().empty()) {
+      scan(args, pool);
+    }
+    const std::size_t points = pool.points.size();
+    const std::size_t inputCount = binding_->inputs().size();
+    const std::size_t outputCount = binding_->outputs().size();
+    const std::size_t stateCount = binding_->states().size();
+    PointReader reader(target_, queue_, accessible_, pool.points);
+    std::vector<double> inputs(inputCount * points);
+    std::vector<double> written((outputCount + stateCount) * points);
+    for (std::size_t i = 0; i < inputCount; ++i) {
+      const void* moved = i < args.inputCount && args.inputs != nullptr ? args.inputs[i] : nullptr;
+      if (!reader.column(binding_->inputs()[i], moved, inputs.data() + i * points)) {
+        return;
       }
     }
-    const std::vector<std::size_t>& points = pool.points;
-    const std::size_t inputs = binding_->inputs().size();
-    const std::size_t outputs = binding_->outputs().size();
-    std::vector<double> inputValues(inputs * points.size());
-    std::vector<double> outputValues(outputs * points.size());
-    for (std::size_t k = 0; k < points.size(); ++k) {
-      for (std::size_t i = 0; i < inputs; ++i) {
-        const void* moved =
-            i < args.inputCount && args.inputs != nullptr ? args.inputs[i] : nullptr;
-        const auto value = readBack(binding_->inputs()[i], moved, points[k]);
-        if (!value.has_value()) {
-          return;
-        }
-        inputValues[i * points.size() + k] = *value;
+    for (std::size_t o = 0; o < outputCount; ++o) {
+      const void* moved =
+          o < args.outputCount && args.outputs != nullptr ? args.outputs[o] : nullptr;
+      if (!reader.column(binding_->outputs()[o], moved, written.data() + o * points)) {
+        return;
       }
-      for (std::size_t o = 0; o < outputs; ++o) {
-        const void* moved =
-            o < args.outputCount && args.outputs != nullptr ? args.outputs[o] : nullptr;
-        const auto value = readBack(binding_->outputs()[o], moved, points[k]);
-        if (!value.has_value()) {
-          return;
-        }
-        outputValues[o * points.size() + k] = *value;
+    }
+    if (stateCount > 0 && !reader.states(binding_->states(),
+                                         stateBases(args),
+                                         written.data() + outputCount * points)) {
+      return;
+    }
+    PoolOperands operands;
+    operands.states = call.states;
+    HostOperands contracted;
+    if (!program_.blocks().empty()) {
+      if (!readOperands(args, pool.points, contracted)) {
+        return;
       }
+      operands.contraction = [&](MatrixId matrix, BlockId block) {
+        return contracted.of(program_, matrix, block);
+      };
     }
     const auto comparison = compareValues(program_,
                                           *store_,
                                           pool,
-                                          inputValues,
-                                          outputValues,
+                                          inputs,
+                                          written,
                                           kind(),
                                           !lowered_.contracted(),
-                                          storedTypes(*binding_));
-    if (comparison.has_value()) {
-      reportComparison(program_, kind(), *comparison);
+                                          storedTypes(*binding_),
+                                          operands);
+    if (!comparison.has_value()) {
+      return;
     }
+    if (call.later > 0) {
+      reportLaterComparison(program_, kind(), *comparison, binding_, call.later);
+      return;
+    }
+    reportComparison(program_, kind(), *comparison, binding_, store_);
+    Followed followed;
+    followed.first = args.first;
+    followed.count = args.count;
+    followed.pool.points = comparison->points;
+    followed.pool.identities = comparison->identities;
+    followed.pool.scope = pool.scope;
+    followed.pool.followed = true;
+    const std::lock_guard<std::mutex> lock(checkMutex_);
+    followed_ = std::move(followed);
+  }
+
+  /// The identities of the points of the call: its own, where it gives them, else the table's.
+  [[nodiscard]] std::function<std::uint64_t(std::size_t)> identityOf(const KernelArgs& args) const {
+    if (args.identity != nullptr) {
+      return [&args](std::size_t point) { return args.identity(args.identityContext, point); };
+    }
+    return [this](std::size_t point) { return binding_->identity(point); };
+  }
+
+  /// Adds to `pool` what the rules over all points of the call choose, the groups and the extreme
+  /// values, from its columns copied back in one piece each, where it is not too large to.
+  void scan(const KernelArgs& args, CallPool& pool) const {
+    constexpr std::size_t ScanLimit = std::size_t{1} << 22;
+    if (args.count > ScanLimit) {
+      return;
+    }
+    std::vector<std::vector<double>> written(binding_->outputs().size());
+    for (std::size_t o = 0; o < written.size(); ++o) {
+      const void* moved =
+          o < args.outputCount && args.outputs != nullptr ? args.outputs[o] : nullptr;
+      if (!readColumn(binding_->outputs()[o], moved, args.first, args.count, written[o])) {
+        return;
+      }
+    }
+    std::vector<double> groups;
+    for (std::size_t i = 0; i < program_.inputs().size(); ++i) {
+      if (program_.inputs()[i].name == GroupChannelName) {
+        const void* moved =
+            i < args.inputCount && args.inputs != nullptr ? args.inputs[i] : nullptr;
+        if (!readColumn(binding_->inputs()[i], moved, args.first, args.count, groups)) {
+          return;
+        }
+      }
+    }
+    scanValues(program_, args.first, args.count, identityOf(args), written, groups, pool);
+  }
+
+  /// Where the states lie for the call `args`: where it or the table keeps them, or here.
+  [[nodiscard]] std::vector<const void*> stateBases(const KernelArgs& args) const {
+    const std::size_t width = lowered_.dataType() == ComputeType::F32 ? 4 : 8;
+    std::vector<const void*> bases(binding_->states().size());
+    for (std::size_t s = 0; s < bases.size(); ++s) {
+      if (!binding_->stateKept(s)) {
+        bases[s] = static_cast<const char*>(ownState_) + s * binding_->numPoints() * width;
+      } else {
+        const bool moved =
+            s < args.stateCount && args.states != nullptr && args.states[s] != nullptr;
+        bases[s] = moved ? args.states[s] : binding_->states()[s].base;
+      }
+    }
+    return bases;
+  }
+
+  /// Copies what the contractions of the call `args` read at `points` to `operands`. False where a
+  /// copy fails.
+  [[nodiscard]] bool readOperands(const KernelArgs& args,
+                                  const std::vector<std::size_t>& points,
+                                  HostOperands& operands) const {
+    // the cells of the points, each once
+    const std::size_t pointsPerCell = program_.pointsPerCell();
+    std::vector<std::size_t> cells;
+    for (const std::size_t point : points) {
+      cells.push_back(point / pointsPerCell);
+    }
+    std::sort(cells.begin(), cells.end());
+    cells.erase(std::unique(cells.begin(), cells.end()), cells.end());
+    operands.places.assign(cells.back() + 1, 0);
+    for (std::size_t k = 0; k < cells.size(); ++k) {
+      operands.places[cells[k]] = static_cast<std::uint32_t>(k);
+    }
+
+    PointReader reader(target_, queue_, accessible_, cells);
+    operands.blocks.resize(binding_->blocks().size());
+    for (std::size_t b = 0; b < operands.blocks.size(); ++b) {
+      const auto& block = binding_->blocks()[b];
+      const std::size_t length = program_.blocks()[b].length;
+      const bool moved = b < args.blockCount && args.blocks != nullptr && args.blocks[b] != nullptr;
+      operands.blocks[b].resize(cells.size() * length);
+      if (!reader.coefficients(
+              block, moved ? args.blocks[b] : block.base, length, operands.blocks[b].data())) {
+        return false;
+      }
+    }
+    operands.matrices.resize(binding_->matrices().size());
+    for (std::size_t m = 0; m < operands.matrices.size(); ++m) {
+      const auto& matrix = binding_->matrices()[m];
+      const bool moved =
+          m < args.matrixCount && args.matrices != nullptr && args.matrices[m] != nullptr;
+      const auto* base = static_cast<const char*>(moved ? args.matrices[m] : matrix.base);
+      operands.matrices[m].resize(matrix.rows * matrix.cols);
+      std::vector<Strip> columns(matrix.cols);
+      for (std::size_t c = 0; c < columns.size(); ++c) {
+        columns[c].source = base + c * matrix.leadingDimension * widthOf(matrix.type);
+        columns[c].type = matrix.type;
+        columns[c].to = operands.matrices[m].data() + c * matrix.rows;
+        columns[c].count = matrix.rows;
+        columns[c].stride = widthOf(matrix.type);
+      }
+      if (!reader.read(columns)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /// The work done up to the call `args`.
@@ -1431,21 +1871,10 @@ class RtcGpuKernel final : public Kernel {
         elements[e] = firstElement + e;
       }
     }
-    std::size_t width = 0;
-    switch (column.tableType) {
-    case reader::scripting::DataType::F32:
-    case reader::scripting::DataType::I32:
-      width = 4;
-      break;
-    case reader::scripting::DataType::F64:
-    case reader::scripting::DataType::I64:
-      width = 8;
-      break;
-    }
     const auto [lowest, highest] = std::minmax_element(elements.begin(), elements.end());
     const std::size_t from = view.byteOffset + *lowest * view.byteStride;
     const std::size_t to = view.byteOffset + *highest * view.byteStride +
-                           (view.divisor - 1) * view.pointStride + width;
+                           (view.divisor - 1) * view.pointStride + widthOf(column.tableType);
     if (to - from > MaxBytes) {
       return false;
     }
@@ -1458,66 +1887,11 @@ class RtcGpuKernel final : public Kernel {
     for (std::size_t k = 0; k < count; ++k) {
       const std::size_t point = first + k;
       const std::size_t element = elements[point / view.divisor - firstElement];
-      const char* at = bytes.data() + view.byteOffset + element * view.byteStride +
-                       (point % view.divisor) * view.pointStride - from;
-      const auto fetch = [&](auto value) {
-        std::memcpy(&value, at, sizeof(value));
-        return static_cast<double>(value);
-      };
-      switch (column.tableType) {
-      case reader::scripting::DataType::F32:
-        out[k] = fetch(0.0F);
-        break;
-      case reader::scripting::DataType::F64:
-        out[k] = fetch(0.0);
-        break;
-      case reader::scripting::DataType::I32:
-        out[k] = fetch(std::int32_t{0});
-        break;
-      case reader::scripting::DataType::I64:
-        out[k] = fetch(std::int64_t{0});
-        break;
-      }
+      out[k] = valueAt(bytes.data() + view.byteOffset + element * view.byteStride +
+                           (point % view.divisor) * view.pointStride - from,
+                       column.tableType);
     }
     return true;
-  }
-
-  /// The value of `column` at `point`, through the base of the call (`moved`, where non-null) or
-  /// the bound one, its offset and strides, and its index of cells, wherever they lie.
-  [[nodiscard]] std::optional<double>
-      readBack(const ColumnBinding& column, const void* moved, std::size_t point) const {
-    if (!column.view.has_value()) {
-      return std::nullopt;
-    }
-    const auto& view = *column.view;
-    std::size_t element = point / view.divisor;
-    if (view.index != nullptr) {
-      std::uint32_t entry = 0;
-      if (!read(&entry, view.index + element, sizeof(entry))) {
-        return std::nullopt;
-      }
-      element = entry;
-    }
-    const char* base = static_cast<const char*>(moved != nullptr ? moved : view.base);
-    const char* address = base + view.byteOffset + element * view.byteStride +
-                          (point % view.divisor) * view.pointStride;
-    const auto fetch = [&](auto value) -> std::optional<double> {
-      if (!read(&value, address, sizeof(value))) {
-        return std::nullopt;
-      }
-      return static_cast<double>(value);
-    };
-    switch (column.tableType) {
-    case reader::scripting::DataType::F32:
-      return fetch(0.0F);
-    case reader::scripting::DataType::F64:
-      return fetch(0.0);
-    case reader::scripting::DataType::I32:
-      return fetch(std::int32_t{0});
-    case reader::scripting::DataType::I64:
-      return fetch(std::int64_t{0});
-    }
-    return std::nullopt;
   }
 
   [[nodiscard]] void* allocate(std::size_t bytes, const char* what) const {
@@ -1631,9 +2005,21 @@ class RtcGpuKernel final : public Kernel {
   bool raise_{false};
   PointValues pointValues_;
   bool precomputed_{false};
+  /// whether the first call that is not recorded into a graph was there, which is compared with
+  /// the interpreter, and whether one before it was recorded; and then the calls after it that
+  /// reach the same points, with the points of its sample
+  struct Followed {
+    std::size_t first{0};
+    std::size_t count{0};
+    std::size_t calls{0};
+    CallPool pool;
+  };
+  std::mutex checkMutex_;
+  /// whether calls are compared at all (SEISSOL_EXPR_CHECK), asked for once
+  bool checks_{backendChecks()};
   bool checked_{false};
-  /// whether a call before the check was recorded into a graph
   bool recorded_{false};
+  std::optional<Followed> followed_;
   /// with the arguments through device memory (GpuLayout::indirect), the device copies of their
   /// static images
   std::mutex imagesMutex_;

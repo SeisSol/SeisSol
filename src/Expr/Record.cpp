@@ -381,6 +381,58 @@ std::string fingerprintText(const Program& program) {
   return buffer.data();
 }
 
+std::string checkText(const BackendComparison& found) {
+  std::string check =
+      found.deviating == 0
+          ? (found.perturbed && found.worstRatio > 0.0 ? "within the tolerance" : "the same bits")
+          : "deviates at " + std::to_string(found.deviating) + " values";
+  if (found.perturbed && (found.worstRatio > 0.0 || !found.unstable.empty())) {
+    check += ", at most " + std::to_string(found.worstRatio) + " of the tolerance, " +
+             std::to_string(found.unstable.size()) + " unstable points";
+  }
+  if (!found.worst.empty()) {
+    check += "; the largest: " + found.worst;
+  }
+  return check;
+}
+
+std::vector<Record::Point> samplePointsOf(const Record& record, const BackendComparison& found) {
+  const std::size_t n = found.points.size();
+  const std::size_t inputs = record.inputs.size() + record.states.size();
+  const std::size_t outputs = record.rows();
+  std::vector<Record::Point> points;
+  points.reserve(n);
+  for (std::size_t k = 0; k < n; ++k) {
+    Record::Point point;
+    point.rank = record.rank.value_or(0);
+    point.point = found.points[k];
+    point.identity = k < found.identities.size() ? found.identities[k] : found.points[k];
+    for (std::size_t i = 0; i < inputs && i * n + k < found.inputs.size(); ++i) {
+      point.inputs.push_back(found.inputs[i * n + k]);
+    }
+    for (std::size_t o = 0; o < outputs; ++o) {
+      point.interpreter.push_back(found.interpreter[o * n + k]);
+      if (record.backendValues) {
+        point.backend.push_back(found.backend[o * n + k]);
+      }
+      if (record.tolerances) {
+        point.tolerance.push_back(found.tolerance[o * n + k]);
+      }
+    }
+    points.push_back(std::move(point));
+  }
+  return points;
+}
+
+void setLastCall(Record& record, std::size_t calls, const std::string& outcome) {
+  constexpr const char* Key = "last call";
+  auto& head = record.head;
+  std::erase_if(head, [&](const auto& line) { return line.first == Key; });
+  head.emplace_back(Key,
+                    std::to_string(record.lastCall.size()) + " points, after " +
+                        std::to_string(calls) + " calls: " + outcome);
+}
+
 Record recordOf(const Program& program,
                 const std::string& backend,
                 const BackendComparison& found,
@@ -410,18 +462,7 @@ Record recordOf(const Program& program,
         record.head.emplace_back("stored " + program.outputs()[o].name, type);
       }
     }
-    std::string check =
-        found.deviating == 0
-            ? (found.perturbed && found.worstRatio > 0.0 ? "within the tolerance" : "the same bits")
-            : "deviates at " + std::to_string(found.deviating) + " values";
-    if (found.perturbed && (found.worstRatio > 0.0 || !found.unstable.empty())) {
-      check += ", at most " + std::to_string(found.worstRatio) + " of the tolerance, " +
-               std::to_string(found.unstable.size()) + " unstable points";
-    }
-    if (!found.worst.empty()) {
-      check += "; the largest: " + found.worst;
-    }
-    record.head.emplace_back("check", check);
+    record.head.emplace_back("check", checkText(found));
   }
   // a program with contractions as the record replays it: with their values as inputs, and without
   // the matrices and the blocks, which the core format does not have. The part of a derived output
@@ -460,28 +501,7 @@ Record recordOf(const Program& program,
   record.clamps = found.clamps;
   record.grids = found.grids;
 
-  const std::size_t n = found.points.size();
-  const std::size_t inputs = record.inputs.size() + record.states.size();
-  const std::size_t outputs = record.rows();
-  for (std::size_t k = 0; k < n; ++k) {
-    Record::Point point;
-    point.rank = rank;
-    point.point = found.points[k];
-    point.identity = k < found.identities.size() ? found.identities[k] : found.points[k];
-    for (std::size_t i = 0; i < inputs && i * n + k < found.inputs.size(); ++i) {
-      point.inputs.push_back(found.inputs[i * n + k]);
-    }
-    for (std::size_t o = 0; o < outputs; ++o) {
-      point.interpreter.push_back(found.interpreter[o * n + k]);
-      if (record.backendValues) {
-        point.backend.push_back(found.backend[o * n + k]);
-      }
-      if (record.tolerances) {
-        point.tolerance.push_back(found.tolerance[o * n + k]);
-      }
-    }
-    record.sample.push_back(std::move(point));
-  }
+  record.sample = samplePointsOf(record, found);
   for (std::size_t u = 0; u < found.unstable.size(); ++u) {
     record.unstable.emplace_back(found.unstable[u],
                                  u < found.unstableIdentities.size() ? found.unstableIdentities[u]
@@ -654,7 +674,7 @@ std::string printRecord(const Record& record) {
   }
   if (!record.lastCall.empty()) {
     out << "\n"
-        << LastCallPrefix
+        << LastCallPrefix << (record.tolerances ? " compared, of those" : "")
         << " that reached the points of the sample: per point its inputs and its states before "
            "it, and per output what the kernel gave and the interpreter gives from them\n";
     printPoints(record.lastCall);

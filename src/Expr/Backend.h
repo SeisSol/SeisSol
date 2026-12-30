@@ -12,6 +12,7 @@
 // specialised as it likes, because the tile layout is fixed by Binding.
 
 #include "Expr/Binding.h"
+#include "Expr/Interp.h"
 #include "Expr/Lower.h"
 #include "Expr/Program.h"
 #include "Reader/Datafield/Grid.h"
@@ -273,6 +274,9 @@ struct CallPool {
   std::vector<std::size_t> points;
   std::vector<std::uint64_t> identities;
   PoolScope scope;
+  /// Whether the pool is the sample of an earlier call, whose points a later one is compared at:
+  /// all of them are the sample of this one.
+  bool followed{false};
 };
 
 /// What the check of a compiled backend found at the first call of its kernel (the specification's
@@ -299,9 +303,9 @@ struct BackendComparison {
   std::string worst;
   /// Compared against the perturbed reference (a backend on a GPU): the tolerance of each value,
   /// [output][point], c = 2 times the largest deviation of the perturbed evaluations from the
-  /// reference, which are R = 8, and up to 64 while the backend lies beyond the tolerance of these;
-  /// the points where one of them decides a select otherwise than the reference (unstable); and
-  /// the largest ratio of a deviation of the backend to its tolerance.
+  /// reference, which are R = 8, and up to 512 while the backend lies beyond the tolerance of
+  /// these; the points where one of them decides a select otherwise than the reference (unstable);
+  /// and the largest ratio of a deviation of the backend to its tolerance.
   bool perturbed{false};
   std::vector<double> tolerance;
   std::vector<std::size_t> unstable;
@@ -334,13 +338,24 @@ struct BackendComparison {
                            bool perturbed = false,
                            const std::vector<double>* states = nullptr);
 
+/// What a program reads at the points of a pool beside its inputs, read back from a device.
+struct PoolOperands {
+  /// for a program with state, the states of the points before the call, [state][point] in the
+  /// order of Program::state()
+  std::vector<double> states;
+  /// for a program with contractions, the operands of one, on the host: those of the cells of the
+  /// points, which ContractOperands::cellIndex finds by the number of a point in the call
+  std::function<ContractOperands(MatrixId, BlockId)> contraction;
+};
+
 /// The same as for a backend on a GPU, from the inputs and outputs of the points of a pool read
 /// back by whoever can (the backend): inputs[input * points + k] in the order of Program::inputs(),
-/// backend[output * points + k]. The backend is one of `kind`; unless it computes as written
-/// (`strict`, BackendOptions::strict), it contracts products into sums, and does not round division
-/// and square root in binary32 correctly through OpenCL. `stored`: the types of the columns the
-/// outputs were read back from (storedTypes()), of the compute type where it is empty. Nothing for
-/// a program with state or contractions.
+/// backend[output * points + k], with the next states after the outputs. The backend is one of
+/// `kind`; unless it computes as written (`strict`, BackendOptions::strict), it contracts products
+/// into sums, and does not round division and square root in binary32 correctly through OpenCL.
+/// `stored`: the types of the columns the outputs were read back from (storedTypes()), of the
+/// compute type where it is empty. Nothing for a program with state or contractions whose operands
+/// `operands` does not have.
 [[nodiscard]] std::optional<BackendComparison>
     compareValues(const Program& program,
                   reader::datafield::GridStore& grids,
@@ -349,7 +364,17 @@ struct BackendComparison {
                   const std::vector<double>& backend,
                   BackendKind kind,
                   bool strict,
-                  const std::vector<reader::scripting::DataType>& stored = {});
+                  const std::vector<reader::scripting::DataType>& stored = {},
+                  const PoolOperands& operands = {});
+
+/// Whether the points of a call of a kernel of `binding` (with `args` null, of its table) are those
+/// of an earlier one, in which `point` had the identity `identity`: where the call names its
+/// points, by that name; else, where it moves no base of values per point (a per-call base of the
+/// coordinates of a face, say, makes the same index another point).
+[[nodiscard]] bool samePoints(const Binding& binding,
+                              const KernelArgs* args,
+                              std::uint64_t identity,
+                              std::size_t point);
 
 /// The types of the columns that `binding` stores the outputs of its program in, in their order. A
 /// program may compute in another one: the slip of a script (`FL = 36`) in binary64, for slip rates
@@ -433,13 +458,16 @@ void reportFailedPoints(const Program& program,
                         bool raise,
                         const PointValues& values);
 
-/// The pool of a call on a device, whose values are copied one by one: its 1024 points of the
-/// smallest hash of their identity, and their identities; the groups and the extreme values are
-/// chosen from it.
+/// The size of the pool of a call on a device, whose values are copied from there.
+inline constexpr std::size_t DevicePoolSize = 1024;
+
+/// The pool of a call on a device: its `size` points of the smallest hash of their identity, and
+/// their identities; the groups and the extreme values are chosen from it.
 [[nodiscard]] CallPool devicePool(std::size_t first,
                                   std::size_t count,
                                   const std::function<std::uint64_t(std::size_t)>& identity,
-                                  bool globalIdentities);
+                                  bool globalIdentities,
+                                  std::size_t size = DevicePoolSize);
 
 /// Where the evaluation records of the programs go (the specification's "Evaluation record"): one
 /// file per program and backend, written at the first call of its kernel, with the program in the
@@ -474,6 +502,17 @@ void reportComparison(const Program& program,
                       const Binding* binding = nullptr,
                       reader::datafield::GridStore* grids = nullptr);
 
+/// The same for a later call of a kernel on a device, the `calls`-th that reached the points of the
+/// sample of the first one, compared at these (CallPool::followed): warns where it deviates, and
+/// becomes the last call of the record of the first one, which is of the same `binding`, on disk at
+/// the end of the run (finishRecords()) or where it deviates. The host compares the last call of a
+/// run instead, whose values it can read at every call.
+void reportLaterComparison(const Program& program,
+                           BackendKind kind,
+                           const BackendComparison& found,
+                           const Binding* binding,
+                           std::size_t calls);
+
 /// What a consumer evaluates `program` for, which the records of `program` name in their head as
 /// `source`: the program as it was written, before the consumer rewrote it for its data (its
 /// contractions, its compute type), by the fingerprint that the output files name, say. Given
@@ -498,7 +537,8 @@ void recordConsumer(const Program& program,
 /// Completes the evaluation records at the end of a run: per record, the last call that reached
 /// the points of its sample (the specification's last call of a consumer that calls a program
 /// repeatedly), with what they read before it -- their states included -- and what the kernel
-/// gave, evaluated again by the interpreter where all a point reads is in the record.
+/// gave, evaluated again by the interpreter where all a point reads is in the record. Of a kernel
+/// on a device, it is the last call that was compared (reportLaterComparison()).
 void finishRecords();
 
 /// The points of a call of `count` points from `first` the check compares: all of them up to 64,

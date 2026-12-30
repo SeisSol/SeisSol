@@ -140,6 +140,18 @@ struct Record {
                               const std::vector<std::string>& build,
                               int rank);
 
+/// The points of the sample of `found`, with the columns that `record` has: what they read, and
+/// what the interpreter and the backend give.
+[[nodiscard]] std::vector<Record::Point> samplePointsOf(const Record& record,
+                                                        const BackendComparison& found);
+
+/// What a record says of the check of a compiled backend that found `found`.
+[[nodiscard]] std::string checkText(const BackendComparison& found);
+
+/// Says in the head of `record` of what its last call is (Record::lastCall): how many calls after
+/// the first one reached the points of the sample up to it, and what comparing it gave.
+void setLastCall(Record& record, std::size_t calls, const std::string& outcome);
+
 /// The text of `record`, which parseRecord() reads back.
 [[nodiscard]] std::string printRecord(const Record& record);
 

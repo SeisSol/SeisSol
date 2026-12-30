@@ -568,16 +568,25 @@ class ValuesTileIo final : public TileIo<T> {
   public:
   /// `states`, for a program with state: its states before, [state][point], which the next states
   /// follow the outputs in `outputs`. `rows`: which points of a call these are, for the message of
-  /// one that does not meet a check.
+  /// one that does not meet a check, and for `contraction`, which gives the operands of a
+  /// contraction (PoolOperands), for a program with some.
   ValuesTileIo(const std::vector<double>& inputs,
                std::size_t inputCount,
                std::size_t points,
                std::vector<double>& outputs,
                std::size_t outputCount,
                const std::vector<double>* states = nullptr,
-               const std::vector<std::size_t>* rows = nullptr)
+               const std::vector<std::size_t>* rows = nullptr,
+               const std::function<ContractOperands(MatrixId, BlockId)>* contraction = nullptr)
       : inputs_(&inputs), inputCount_(inputCount), points_(points), outputs_(&outputs),
-        outputCount_(outputCount), states_(states), rows_(rows) {}
+        outputCount_(outputCount), states_(states), rows_(rows), contraction_(contraction) {}
+
+  [[nodiscard]] ContractOperands contraction(MatrixId matrix, BlockId block) const override {
+    if (contraction_ == nullptr || !*contraction_) {
+      return TileIo<T>::contraction(matrix, block);
+    }
+    return (*contraction_)(matrix, block);
+  }
 
   [[nodiscard]] const std::size_t* points(std::size_t first) const override {
     return rows_ == nullptr ? nullptr : rows_->data() + first;
@@ -626,6 +635,7 @@ class ValuesTileIo final : public TileIo<T> {
   std::size_t outputCount_;
   const std::vector<double>* states_;
   const std::vector<std::size_t>* rows_;
+  const std::function<ContractOperands(MatrixId, BlockId)>* contraction_;
 };
 
 /// The states of `count` points from `first`, [state][point], read as the kernels keep them: in
@@ -675,9 +685,13 @@ struct Tracker {
   /// the first point of the call the sample is of, and whether a kernel follows the sample already
   std::size_t callFirst{0};
   bool followed{false};
+  /// whether the record has a last call which its file does not have yet: one of a kernel on a GPU,
+  /// compared when it was (reportLaterComparison())
+  bool unwritten{false};
 };
 
-/// The values of contractions at points of a call, [contraction][point] (defined below).
+/// The values of contractions at points of a call that the host reads, [contraction][point]
+/// (defined below).
 std::vector<double> contractionValues(const Program& program,
                                       const Contractions& contractions,
                                       const Binding& binding,
@@ -696,8 +710,7 @@ std::shared_ptr<Tracker>
 /// backend has to give the same bits, as the compiled CPU kernels do. The largest deviation per
 /// output goes to the log; a deviation is an error (SEISSOL_EXPR_CHECK).
 ///
-/// Not checked: a program with state, which the evaluation would advance twice; and a call whose
-/// outputs cannot be read back (a computed column).
+/// Not checked: a call whose outputs cannot be read back (a computed column).
 class CheckedKernel final : public Kernel {
   public:
   CheckedKernel(std::unique_ptr<Kernel> inner,
@@ -785,7 +798,8 @@ class CheckedKernel final : public Kernel {
     const auto lower = std::lower_bound(points.begin(), points.end(), first);
     const auto upper = std::lower_bound(lower, points.end(), first + count);
     if (lower == upper ||
-        !samePoints(args,
+        !samePoints(*binding_,
+                    args,
                     tracker_->record
                         .sample[tracker_->sample[static_cast<std::size_t>(lower - points.begin())]]
                         .identity,
@@ -857,35 +871,6 @@ class CheckedKernel final : public Kernel {
     ++tracker_->calls;
   }
 
-  /// Whether the points of a call are those of the sample, of which `point` has `identity`: where
-  /// the call names its points, by that name; else, where it moves no base of values per point
-  /// (a per-call base of the coordinates of a face, say, makes the same index another point).
-  [[nodiscard]] bool
-      samePoints(const KernelArgs* args, std::uint64_t identity, std::size_t point) const {
-    if (args == nullptr) {
-      return true;
-    }
-    if (args->identity != nullptr) {
-      return args->identity(args->identityContext, point) == identity;
-    }
-    for (std::size_t i = 0; i < args->inputCount && i < binding_->inputs().size(); ++i) {
-      const auto& view = binding_->inputs()[i].view;
-      // one value for all points moves no point
-      const bool single =
-          view.has_value() && (view->uniform || (view->byteStride == 0 && view->index == nullptr &&
-                                                 view->pointStride == 0));
-      if (args->inputs != nullptr && args->inputs[i] != nullptr && !single) {
-        return false;
-      }
-    }
-    for (std::size_t o = 0; o < args->outputCount; ++o) {
-      if (args->outputs != nullptr && args->outputs[o] != nullptr) {
-        return false;
-      }
-    }
-    return true;
-  }
-
   std::unique_ptr<Kernel> inner_;
   Program program_;
   Binding* binding_;
@@ -941,10 +926,9 @@ std::string hexOf(double x) {
   return buffer.data();
 }
 
-/// The size of the pool of a call, from which the sample of the record is chosen and on which
-/// the backend is checked: on the host, and on a device, from which every value is copied apart.
+/// The size of the pool of a call on the host, from which the sample of the record is chosen and
+/// on which the backend is checked.
 constexpr std::size_t PoolSize = 4096;
-constexpr std::size_t DevicePoolSize = 1024;
 /// The points of the smallest hash in the sample.
 constexpr std::size_t SmallestHashes = 64;
 
@@ -1191,18 +1175,18 @@ void interpretAt(const Program& program,
   interpreter.run(*io, points, persistent.data());
 }
 
-/// The values of the contractions `contractions` of `program` at `points` of a call, [contraction]
-/// [point], as the interpreter forms them from the operands the binding gives for the call: what a
-/// record keeps of a program with contractions, which it replays with them as inputs.
+/// The values of the contractions `contractions` of `program` at `points` points, [contraction]
+/// [point], as the interpreter forms them from what `makeIo(T, results)` gives, the TileIo of the
+/// points that reads and writes in T: what a record keeps of a program with contractions, which it
+/// replays with them as inputs.
+template <typename MakeIo>
 std::vector<double> contractionValues(const Program& program,
                                       const Contractions& contractions,
-                                      const Binding& binding,
-                                      const DataTable* table,
-                                      const KernelArgs* args,
-                                      const std::vector<std::size_t>& points,
-                                      GridStore& grids) {
+                                      std::size_t points,
+                                      GridStore& grids,
+                                      const MakeIo& makeIo) {
   std::vector<double> values;
-  if (contractions.nodes.empty() || points.empty()) {
+  if (contractions.nodes.empty() || points == 0) {
     return values;
   }
   const Program part = program.withRoots(contractions.names, contractions.nodes);
@@ -1212,11 +1196,8 @@ std::vector<double> contractionValues(const Program& program,
   const GridArrays* sampled = ids.empty() ? nullptr : &arrays;
   const auto run = [&](auto tag) {
     using T = decltype(tag);
-    const auto makeIo = [&](std::vector<double>& results) {
-      return std::make_unique<SampleTileIo<T>>(
-          binding, table, args, points, results, contractions.nodes.size());
-    };
-    interpretAt<T>(part, lowered, sampled, points.size(), InterpreterOptions{}, makeIo, values);
+    const auto make = [&](std::vector<double>& results) { return makeIo(tag, results); };
+    interpretAt<T>(part, lowered, sampled, points, InterpreterOptions{}, make, values);
   };
   if (lowered.dataType() == ComputeType::F32) {
     run(0.0F);
@@ -1224,6 +1205,21 @@ std::vector<double> contractionValues(const Program& program,
     run(0.0);
   }
   return values;
+}
+
+/// The same at `points` of a call, from the operands the binding gives for it.
+std::vector<double> contractionValues(const Program& program,
+                                      const Contractions& contractions,
+                                      const Binding& binding,
+                                      const DataTable* table,
+                                      const KernelArgs* args,
+                                      const std::vector<std::size_t>& points,
+                                      GridStore& grids) {
+  return contractionValues(
+      program, contractions, points.size(), grids, [&](auto tag, std::vector<double>& results) {
+        return std::make_unique<SampleTileIo<decltype(tag)>>(
+            binding, table, args, points, results, contractions.nodes.size());
+      });
 }
 
 /// How a backend computes otherwise than the interpreter, which the evaluations that give its
@@ -1295,9 +1291,11 @@ PoolReference interpret(const Program& program,
                         const std::vector<double>& backend,
                         const BackendArithmetic& arithmetic) {
   // R = 8, and more while a value of the backend lies beyond its tolerance: where two functions
-  // cancel, a few draws may all do so
+  // cancel, a few draws may all do so; and where the last rounding of a value hides what a function
+  // is off by, few draws show it. Of the million values of a filter (a thousand states at a
+  // thousand points), one in a hundred comparisons has some that take more than 50 runs.
   constexpr int Runs = 8;
-  constexpr int MostRuns = 64;
+  constexpr int MostRuns = 512;
   constexpr double Spread = 2.0;
   LowerOptions lowering;
   lowering.contract = arithmetic.contracted;
@@ -1469,7 +1467,7 @@ BackendComparison compareAt(const Program& program,
   }
 
   // the sample
-  for (std::size_t i = 0; i < std::min(SmallestHashes, pool); ++i) {
+  for (std::size_t i = 0; i < (callPool.followed ? pool : std::min(SmallestHashes, pool)); ++i) {
     chosen[byHash[i]] = true;
   }
   const auto group = std::find_if(program.inputs().begin(),
@@ -1911,6 +1909,10 @@ void finishRecords() {
   for (auto& [key, tracker] : state.trackers) {
     static_cast<void>(key);
     const std::lock_guard<std::mutex> trackerLock(tracker->mutex);
+    if (tracker->unwritten) {
+      tracker->unwritten = false;
+      writeText(tracker->path, printRecord(tracker->record));
+    }
     if (tracker->calls == 0) {
       continue;
     }
@@ -1976,14 +1978,7 @@ void finishRecords() {
     } else {
       outcome = "the interpreter";
     }
-    auto& head = record.head;
-    head.erase(std::remove_if(head.begin(),
-                              head.end(),
-                              [](const auto& line) { return line.first == "last call"; }),
-               head.end());
-    head.emplace_back("last call",
-                      std::to_string(n) + " points, after " + std::to_string(tracker->calls) +
-                          " calls: " + outcome);
+    setLastCall(record, tracker->calls, outcome);
     writeText(tracker->path, printRecord(record));
   }
 }
@@ -2043,6 +2038,47 @@ void reportComparison(const Program& program,
                << ". SEISSOL_EXPR_CHECK=warn lets the run go on with the compiled kernel.";
   } else {
     logWarning() << "expr:" << what.c_str();
+  }
+}
+
+void reportLaterComparison(const Program& program,
+                           BackendKind kind,
+                           const BackendComparison& found,
+                           const Binding* binding,
+                           std::size_t calls) {
+  const std::string name = seissol::expr::name(kind);
+  const std::string fingerprint = fingerprintOf(program);
+  if (found.deviating > 0) {
+    logWarning() << "expr: the" << name.c_str() << "kernel of program" << fingerprint.c_str()
+                 << "deviates from the interpreter beyond its tolerance at" << found.deviating
+                 << ("values of the call " + std::to_string(calls) +
+                     " after its first one; the largest, " + found.worst + ".")
+                        .c_str();
+  }
+  auto& state = records();
+  const std::lock_guard<std::mutex> lock(state.mutex);
+  const auto tracked = state.trackers.find(fingerprint + "-" + name);
+  if (tracked == state.trackers.end() || binding == nullptr ||
+      tracked->second->binding != binding) {
+    // the record is of a kernel of another binding, or there is none
+    return;
+  }
+  const std::lock_guard<std::mutex> trackerLock(tracked->second->mutex);
+  Record& record = tracked->second->record;
+  auto points = samplePointsOf(record, found);
+  if (!std::equal(points.begin(),
+                  points.end(),
+                  record.sample.begin(),
+                  record.sample.end(),
+                  [](const auto& a, const auto& b) { return a.identity == b.identity; })) {
+    return;
+  }
+  record.lastCall = std::move(points);
+  setLastCall(record, calls, checkText(found));
+  // the file at the end (finishRecords()), but for a deviation, after which there may be none
+  tracked->second->unwritten = found.deviating == 0;
+  if (found.deviating > 0) {
+    writeText(tracked->second->path, printRecord(record));
   }
 }
 
@@ -2175,19 +2211,43 @@ std::optional<BackendComparison> compareValues(const Program& program,
                                                const std::vector<double>& backend,
                                                BackendKind kind,
                                                bool strict,
-                                               const std::vector<DataType>& stored) {
+                                               const std::vector<DataType>& stored,
+                                               const PoolOperands& operands) {
   const auto& points = pool.points;
-  if (!program.state().empty() || !program.matrices().empty() || !program.blocks().empty() ||
-      points.empty()) {
+  const std::size_t stateCount = program.state().size();
+  const Contractions contractions = contractionsOf(program);
+  if (points.empty() || operands.states.size() != stateCount * points.size() ||
+      (!contractions.nodes.empty() && !operands.contraction)) {
     return std::nullopt;
   }
   const std::size_t inputCount = program.inputs().size();
   const std::size_t outputs = program.outputs().size();
+  // what a record has of a point: its inputs, the values of the contractions, and the states before
+  std::vector<double> reads = inputs;
+  const auto formed = contractionValues(
+      program, contractions, points.size(), grids, [&](auto tag, std::vector<double>& results) {
+        return std::make_unique<ValuesTileIo<decltype(tag)>>(inputs,
+                                                             inputCount,
+                                                             points.size(),
+                                                             results,
+                                                             contractions.nodes.size(),
+                                                             nullptr,
+                                                             &points,
+                                                             &operands.contraction);
+      });
+  reads.insert(reads.end(), formed.begin(), formed.end());
+  reads.insert(reads.end(), operands.states.begin(), operands.states.end());
   const auto makeIo = [&](auto tag) {
     using T = decltype(tag);
     return [&](std::vector<double>& results) -> std::unique_ptr<TileIo<T>> {
-      return std::make_unique<ValuesTileIo<T>>(
-          inputs, inputCount, points.size(), results, outputs, nullptr, &points);
+      return std::make_unique<ValuesTileIo<T>>(inputs,
+                                               inputCount,
+                                               points.size(),
+                                               results,
+                                               outputs,
+                                               &operands.states,
+                                               &points,
+                                               &operands.contraction);
     };
   };
   const auto makeFloat = makeIo(0.0F);
@@ -2198,7 +2258,35 @@ std::optional<BackendComparison> compareValues(const Program& program,
   arithmetic.contracted = !strict;
   // what OpenCL asks for in binary32, 2.5 and 3 ulp, unless its build asks for more
   arithmetic.quotientUlps = kind == BackendKind::RtcOpenCl && !strict ? 3 : 0;
-  return compareAt(program, grids, pool, inputs, backend, makeFloat, makeDouble, arithmetic);
+  return compareAt(program, grids, pool, reads, backend, makeFloat, makeDouble, arithmetic);
+}
+
+bool samePoints(const Binding& binding,
+                const KernelArgs* args,
+                std::uint64_t identity,
+                std::size_t point) {
+  if (args == nullptr) {
+    return true;
+  }
+  if (args->identity != nullptr) {
+    return args->identity(args->identityContext, point) == identity;
+  }
+  for (std::size_t i = 0; i < args->inputCount && i < binding.inputs().size(); ++i) {
+    const auto& view = binding.inputs()[i].view;
+    // one value for all points moves no point
+    const bool single =
+        view.has_value() && (view->uniform || (view->byteStride == 0 && view->index == nullptr &&
+                                               view->pointStride == 0));
+    if (args->inputs != nullptr && args->inputs[i] != nullptr && !single) {
+      return false;
+    }
+  }
+  for (std::size_t o = 0; o < args->outputCount; ++o) {
+    if (args->outputs != nullptr && args->outputs[o] != nullptr) {
+      return false;
+    }
+  }
+  return true;
 }
 
 std::vector<double> interpretValues(const Program& program,
@@ -2482,8 +2570,9 @@ std::vector<GridClamps> clampsAt(const Program& program,
 CallPool devicePool(std::size_t first,
                     std::size_t count,
                     const std::function<std::uint64_t(std::size_t)>& identity,
-                    bool globalIdentities) {
-  CallPool pool = poolOf(first, count, DevicePoolSize, identity);
+                    bool globalIdentities,
+                    std::size_t size) {
+  CallPool pool = poolOf(first, count, size, identity);
   pool.scope.globalIdentities = globalIdentities;
   return pool;
 }

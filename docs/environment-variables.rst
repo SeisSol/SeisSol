@@ -801,7 +801,7 @@ the GPU, so that the interpreter can evaluate it the same way. And its maths lib
 (through OpenCL in binary32, so are its division and its square root). So each value has a
 tolerance: twice the largest deviation from the script as written of eight evaluations by the
 interpreter, with the fused multiply-adds of the kernel and with every function of the maths library
-off by up to four ulp; where the kernel lies beyond that, up to 56 more evaluations may widen it. A
+off by up to four ulp; where the kernel lies beyond that, up to 504 more evaluations may widen it. A
 point where one of them decides a ``select`` otherwise counts as unstable. A kernel that still
 deviates stops the run with the point and both values (``SEISSOL_EXPR_CHECK=warn`` lets it go on
 with a warning, ``off`` skips the check). ``strict = 1`` in ``&scripts`` makes a GPU compute the
@@ -810,6 +810,13 @@ square root correctly rounded also through OpenCL, so that only its maths librar
 differ from those of the CPU -- for a run compared with a CPU run, where a condition near its
 threshold or a state that accumulates would otherwise decide or sum otherwise. The scripts evaluated
 once, at setup, run on the host, with the bits of the interpreter, on every build.
+
+For the check of a kernel on a GPU, SeisSol copies back what the points of the pool read -- their
+inputs, the states before the call, and for a derived output the coefficients of their cells -- and
+what the kernel wrote, the next states included. Where the wave field starts from rest, the first
+call of a script may have nothing but zeros to compare. So the kernel is compared again, at the
+points of the sample: at the 1st, 2nd, 4th, 8th and so on of the later calls that reach them. A
+deviation there is a warning. A call that a graph of a GPU replays is none of these.
 
 Every rank writes an evaluation record of every program a kernel evaluates into the directory
 ``<prefix>-records`` next to the outputs, one file per program, backend and rank, named after the
@@ -853,7 +860,8 @@ The contractions of a program that a consumer binds to the coefficients of the c
 output) are kept as inputs, with their values at the points, so that the program replays without
 the coefficients.
 A program called repeatedly (every time step, say) ends its record with the last call that reached
-the points of its sample, which SeisSol evaluates again with the interpreter at the end of the run.
+the points of its sample, which SeisSol evaluates again with the interpreter at the end of the run;
+on a GPU, with the last one that it compared.
 Where a consumer makes something of the values of a program -- the material of a cell, averaged
 over its points --, the record has that too, at the points of the sample.
 
