@@ -13,7 +13,6 @@
 #include "Memory/Descriptor/DynamicRupture.h"
 
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 

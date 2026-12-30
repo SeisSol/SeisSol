@@ -833,7 +833,7 @@ class RateAndStateBase : public BaseFrictionLaw<Cfg, RateAndStateBase<Cfg, Deriv
 
   /// tau * V, the shear heating of this step at the slip rate that the solve has found: under the
   /// normal stress that this heating leaves, as in the solve.
-  std::array<real, misc::NumPaddedPoints<Cfg>>
+  [[nodiscard]] std::array<real, misc::NumPaddedPoints<Cfg>>
       shearHeating(const std::array<real, misc::NumPaddedPoints<Cfg>>& normalStressStick,
                    const std::array<real, misc::NumPaddedPoints<Cfg>>& etaNormal,
                    const TPMethod::StepCoefficients& tpStep,
