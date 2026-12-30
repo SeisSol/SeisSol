@@ -152,7 +152,7 @@ void initializeCellMaterialOfConfig(
                                    : configName(configValue(configIdOf<Cfg>())),
                                MaterialT::Mechanisms,
                                band,
-                               physics::attenuationDeviation(materialsDB, band));
+                               physics::summarizeAttenuation(materialsDB, band));
   }
 
   logDebug() << "Setting cell materials in the storage (for interior and copy layers).";

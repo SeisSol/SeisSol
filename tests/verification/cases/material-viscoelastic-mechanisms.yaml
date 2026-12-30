@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The solid of material-viscoelastic.yaml with relaxation mechanisms in the place
+# of quality factors, about as strong. Neither their frequencies nor their
+# coefficients follow a rule, so they are not what a fit would give; those of
+# group 2 are not in order, and one lies above the band of the build (see
+# SEISSOL_ANELASTIC_CENTRAL and SEISSOL_ANELASTIC_RATIO).
+!Any
+components:
+  - !GroupFilter
+    groups: 1
+    components: !ConstantMap
+      map:
+        rho:    2700.0
+        mu:     3.24e10
+        lambda: 3.24e10
+        relaxation_frequency_1: 8.0
+        relaxation_frequency_2: 60.0
+        relaxation_frequency_3: 300.0
+        Yp_1:   0.025
+        Yp_2:   0.015
+        Yp_3:   0.04
+        Ys_1:   0.05
+        Ys_2:   0.02
+        Ys_3:   0.08
+  - !GroupFilter
+    groups: 2
+    components: !ConstantMap
+      map:
+        rho:    2700.0
+        mu:     1.62e10
+        lambda: 1.62e10
+        relaxation_frequency_1: 100.0
+        relaxation_frequency_2: 20.0
+        relaxation_frequency_3: 800.0
+        Yp_1:   0.02
+        Yp_2:   0.03
+        Yp_3:   0.03
+        Ys_1:   0.03
+        Ys_2:   0.06
+        Ys_3:   0.05

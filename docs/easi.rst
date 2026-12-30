@@ -136,6 +136,20 @@ when using an (isotropic) elastic, anisotropic (elastic), viscoelastic, and visc
      -
      -
      - Optional for V: the frequency from which on they grow.
+   * - Yp_1, Ys_1, ...
+     -
+     -
+     -
+     -
+     -
+     - For V, in the place of Qp and Qs: the shares of the relaxation mechanisms, see :ref:`attenuation-mechanisms`.
+   * - relaxation_frequency_1, ...
+     - Hz
+     -
+     -
+     -
+     -
+     - Optional with them: the frequencies of the mechanisms.
    * - bulkFriction
      -
      -

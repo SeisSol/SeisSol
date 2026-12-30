@@ -551,6 +551,10 @@ json::Value checkEasiModel(const std::string& parameter,
     report.problem("The easi model " + modelFile + " that " + parameter +
                    " names does not supply " + list + ", which " + what + " needs.");
   };
+  const auto hasMoreMechanismsThan = [&](const std::string& what) {
+    report.problem("The easi model " + modelFile + " that " + parameter +
+                   " names has more relaxation mechanisms than " + what + ".");
+  };
   const bool material = parameter.starts_with("equations.materialfilename");
   const bool plasticity = parameter.starts_with("equations.plasticityfilename") ||
                           (material && parameters.plasticity.enabled &&
@@ -561,8 +565,12 @@ json::Value checkEasiModel(const std::string& parameter,
       using MaterialT = model::MaterialOf<decltype(cfg)>;
       const auto name = configName(configValue(config));
       if (material) {
-        needs(missingMaterialParameters<MaterialT>(supplied),
-              "the material " + std::string(MaterialT::Text) + " of the configuration " + name);
+        const auto what =
+            "the material " + std::string(MaterialT::Text) + " of the configuration " + name;
+        needs(missingMaterialParameters<MaterialT>(supplied), what);
+        if (hasTooManyMechanisms<MaterialT>(supplied)) {
+          hasMoreMechanismsThan(what);
+        }
       }
       if (plasticity && parameters.plasticity.enabled && MaterialT::SupportsPlasticity) {
         needs(missingMaterialParameters<model::Plasticity>(supplied),

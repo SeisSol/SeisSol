@@ -228,9 +228,11 @@ def medium_of(maps, group, attenuation=None):
     gives FreqCentral, FreqRatio and the number of mechanisms, and the quality
     factors Qp and Qs make the medium anelastic, growing with the powers
     Qp_exponent and Qs_exponent of the frequency from Q_transition_frequency on
-    where the material has these; without quality factors, it is elastic there
-    as well. The porosity and the rest of the parameters of SeisSol's porous
-    medium make it porous."""
+    where the material has these; or the mechanisms themselves do, with their
+    coefficients Yp_1, Ys_1 and so on and, unless they are those of the band,
+    their frequencies relaxation_frequency_1 and so on. Without any of that, the
+    medium is elastic there as well. The porosity and the rest of the parameters
+    of SeisSol's porous medium make it porous."""
     values = dict(maps.get(None, {}))
     values.update(maps.get(group, {}))
     try:
@@ -253,7 +255,23 @@ def medium_of(maps, group, attenuation=None):
                     stiffness[i, j] = stiffness[j, i] = values[f"c{i + 1}{j + 1}"]
             return Medium(values["rho"], stiffness)
         anelasticity = None
-        if attenuation is not None and ("Qp" in values or "Qs" in values):
+        if attenuation is not None and "Yp_1" in values:
+            central, ratio, mechanisms = attenuation
+            numbers = range(1, int(mechanisms) + 1)
+            if "relaxation_frequency_1" in values:
+                frequencies = [
+                    2.0 * math.pi * values[f"relaxation_frequency_{number}"]
+                    for number in numbers
+                ]
+            else:
+                frequencies = band_frequencies(central, ratio, len(numbers))
+            anelasticity = Anelasticity.of_mechanisms(
+                frequencies,
+                [values[f"Yp_{number}"] for number in numbers],
+                [values[f"Ys_{number}"] for number in numbers],
+                central,
+            )
+        elif attenuation is not None and ("Qp" in values or "Qs" in values):
             transition = values.get("Q_transition_frequency", 1.0)
             anelasticity = Anelasticity(
                 quality_factor(
@@ -309,11 +327,22 @@ def quality_factor(quality, exponent=0.0, transition=1.0):
     return at
 
 
+def band_frequencies(central, ratio, count):
+    """`count` angular frequencies that are logarithmically equispaced from
+    2 pi `central` / sqrt(`ratio`) to 2 pi `central` sqrt(`ratio`), or the middle
+    one if it is one."""
+    middle = 2.0 * math.pi * float(central)
+    if count == 1:
+        return np.array([middle])
+    ratio = float(ratio)
+    return middle / math.sqrt(ratio) * ratio ** (np.arange(count) / (count - 1))
+
+
 class Anelasticity:
     """The mechanisms of an anelastic medium, as SeisSol sets them up
     (docs/attenuation.rst), for the quality factors `q_p` and `q_s` of the P and
     the S waves: numbers, or functions of the angular frequency (see
-    quality_factor).
+    quality_factor). `of_mechanisms` takes the mechanisms themselves.
 
     The medium is a generalized Maxwell body whose L relaxation frequencies
     omega_l lie logarithmically equispaced from 2 pi FreqCentral /
@@ -342,23 +371,40 @@ class Anelasticity:
         if mechanisms < 1:
             raise Unsupported("an anelastic medium takes at least one mechanism")
         count = 2 * mechanisms - 1
-        omega_0 = 2.0 * math.pi * float(central)
-        if mechanisms > 1:
-            ratio = float(ratio)
-            exponents = np.arange(count) / (count - 1)
-            fitted = omega_0 / math.sqrt(ratio) * ratio**exponents
-        else:
-            fitted = np.array([omega_0])
-        self.frequencies = fitted[::2]
+        fitted = band_frequencies(central, ratio, count)
+        frequencies = fitted[::2]
 
         def coefficients(quality):
             quality = quality(fitted) if callable(quality) else float(quality)
             quality = np.broadcast_to(quality, (count,))[:, np.newaxis]
             # each equation times its Q_k, which makes its error a relative one
             system = (
-                quality * np.outer(fitted, self.frequencies) + self.frequencies**2
-            ) / np.add.outer(fitted**2, self.frequencies**2)
+                quality * np.outer(fitted, frequencies) + frequencies**2
+            ) / np.add.outer(fitted**2, frequencies**2)
             return np.linalg.lstsq(system, np.ones(count), rcond=None)[0]
+
+        self._relax(frequencies, coefficients(q_p), coefficients(q_s), central)
+
+    @classmethod
+    def of_mechanisms(cls, frequencies, p_coefficients, s_coefficients, central):
+        """The medium with the relaxation frequencies `frequencies` (rad/s) and
+        the anelastic coefficients `p_coefficients` and `s_coefficients`, whose
+        moduli are those of the frequency `central` (Hz)."""
+        order = np.argsort(frequencies)
+        medium = cls.__new__(cls)
+        medium._relax(
+            *(
+                np.array(values, dtype=float)[order]
+                for values in (frequencies, p_coefficients, s_coefficients)
+            ),
+            central,
+        )
+        return medium
+
+    def _relax(self, frequencies, p_coefficients, s_coefficients, central):
+        """Sets the mechanisms, whose relaxation frequencies ascend."""
+        self.frequencies = frequencies
+        omega_0 = 2.0 * math.pi * float(central)
 
         def unrelaxed(values):
             psi = 1.0 - complex(
@@ -366,8 +412,8 @@ class Anelasticity:
             )
             return (abs(psi) + psi.real) / (2.0 * abs(psi) ** 2)
 
-        self.p_coefficients = coefficients(q_p)
-        self.s_coefficients = coefficients(q_s)
+        self.p_coefficients = p_coefficients
+        self.s_coefficients = s_coefficients
         self.p_factor = unrelaxed(self.p_coefficients)
         self.s_factor = unrelaxed(self.s_coefficients)
         if np.any(self.s_coefficients <= 0.0) or np.sum(self.s_coefficients) >= 1.0:

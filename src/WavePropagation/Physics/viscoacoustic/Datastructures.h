@@ -14,6 +14,7 @@
 #include "Core/Common/PreProcessorMacros.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
+#include "WavePropagation/Physics/GivenMechanisms.h"
 #include "WavePropagation/Physics/Quantities.h"
 #include "WavePropagation/Physics/Relaxation.h"
 #include "WavePropagation/Physics/acoustic/Datastructures.h"
@@ -105,6 +106,9 @@ struct ViscoAcousticMaterial : public AcousticMaterial {
   double qp{std::numeric_limits<double>::infinity()};
   double qpExponent{0};
   double qTransition{1};
+  /// The mechanisms, if the material file gives them directly. The quality factor does not count
+  /// then, and the file need not have it.
+  physics::GivenMechanisms<Mechanisms, 1> mechanisms;
 
   static const std::unordered_map<std::string, double ViscoAcousticMaterial::*> ParameterMap;
   /// The parameters that a material file may leave out, at their defaults then.
@@ -131,22 +135,30 @@ struct ViscoAcousticMaterial : public AcousticMaterial {
   /// The material of a cell from the samples of its material at the quadrature points of the
   /// cell: `sample(i)` at the point i, of the weight `weights[i]` (on the reference tetrahedron,
   /// whose volume is 1/6). The acoustic material averaged as an acoustic one, with the means of
-  /// the quality factor, its exponent and its transition frequency.
+  /// the quality factor, its exponent and its transition frequency, and of what the material file
+  /// gives of the mechanisms.
   static ViscoAcousticMaterial
       averaged(const std::vector<double>& weights,
                const std::function<const ViscoAcousticMaterial&(std::size_t)>& sample) {
     const auto base = AcousticMaterial::averaged(
         weights, [&sample](std::size_t point) -> const AcousticMaterial& { return sample(point); });
 
+    const auto mean = [&](const auto& valueOf) {
+      double sum = 0.0;
+      for (std::size_t point = 0; point < weights.size(); ++point) {
+        sum += valueOf(sample(point)) * (6.0 * weights[point]);
+      }
+      return sum;
+    };
     auto result = ViscoAcousticMaterial(base);
     for (const auto member : {&ViscoAcousticMaterial::qp,
                               &ViscoAcousticMaterial::qpExponent,
                               &ViscoAcousticMaterial::qTransition}) {
-      double mean = 0.0;
-      for (std::size_t point = 0; point < weights.size(); ++point) {
-        mean += sample(point).*member * (6.0 * weights[point]);
-      }
-      result.*member = mean;
+      result.*member = mean([&](const auto& material) { return material.*member; });
+    }
+    for (std::size_t i = 0; i < result.mechanisms.values.size(); ++i) {
+      result.mechanisms.values[i] =
+          mean([&](const auto& material) { return material.mechanisms.values[i]; });
     }
     return result;
   }
@@ -213,6 +225,8 @@ struct ViscoAcousticMaterial : public AcousticMaterial {
 
   [[nodiscard]] MaterialType getMaterialType() const override { return Type; }
 
+  [[nodiscard]] double maximumTimestep() const override { return mechanisms.maximumTimestep(); }
+
   void initialize(const initializer::parameters::WavePropagationParameters& parameters) override {
     physics::fitAttenuation<Mechanisms>(*this, parameters.freqCentral, parameters.freqRatio);
 
@@ -221,13 +235,14 @@ struct ViscoAcousticMaterial : public AcousticMaterial {
         // initialize() runs per cell, and from an OpenMP loop -- warn once
         static std::atomic<bool> warned{false};
         if (!warned.exchange(true)) {
-          logWarning() << "The attenuation fit produced at least one mechanism that is not"
-                       << "positive definite, or non-positive relaxed moduli. The fit may still"
-                       << "reproduce the target Q, but it is thermodynamically inconsistent:"
+          logWarning() << "At least one relaxation mechanism of a material is not positive"
+                       << "definite, or its relaxed moduli are not positive. The waves may still"
+                       << "attenuate as wanted, but this is thermodynamically inconsistent:"
                        << "the reported viscous dissipation can become negative. Consider a"
                        << "different central frequency or frequency ratio, or a smaller exponent of"
-                       << "the quality factor if there is one. Further occurrences are not"
-                       << "reported.";
+                       << "the quality factor if there is one; or, for mechanisms in the material"
+                       << "file, coefficients that are not negative and add up to less than 1."
+                       << "Further occurrences are not reported.";
         }
       }
     }

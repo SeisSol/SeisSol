@@ -34,6 +34,7 @@
 #include <set>
 #include <string>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 #include <utils/logger.h>
 #include <vector>
@@ -44,12 +45,52 @@ namespace seissol::initializer {
 
 namespace {
 
-template <typename SurrogateMaterialT>
-bool canEvaluateFor(const std::set<std::string>& parameters) {
-  return std::all_of(
-      SurrogateMaterialT::ParameterMap.begin(),
-      SurrogateMaterialT::ParameterMap.end(),
-      [&](const auto& ptr) { return parameters.find(ptr.first) != parameters.end(); });
+/// A material that attenuates by relaxation mechanisms, which a model can give directly.
+template <typename T>
+concept RelaxingMaterial = requires { T::mechanisms; };
+
+template <typename T>
+std::set<std::string> namesOf(const std::unordered_map<std::string, double T::*>& parameters) {
+  std::set<std::string> names;
+  for (const auto& [name, pointer] : parameters) {
+    names.insert(name);
+  }
+  return names;
+}
+
+/// All parameters that a model can supply for a T.
+template <typename T>
+std::set<std::string> possibleParameters() {
+  auto possible = namesOf<T>(T::ParameterMap);
+  if constexpr (requires { T::OptionalParameterMap; }) {
+    possible.merge(namesOf<T>(T::OptionalParameterMap));
+  }
+  if constexpr (RelaxingMaterial<T>) {
+    const auto ofMechanisms = decltype(T::mechanisms)::names();
+    possible.insert(ofMechanisms.begin(), ofMechanisms.end());
+  }
+  return possible;
+}
+
+/// The parameters that a model which supplies `supplied` needs for a T. If it gives relaxation
+/// mechanisms, these take the place of the quality factors.
+template <typename T>
+std::set<std::string> requiredParameters(const std::set<std::string>& supplied) {
+  auto required = namesOf<T>(T::ParameterMap);
+  if constexpr (RelaxingMaterial<T>) {
+    auto ofMechanisms = decltype(T::mechanisms)::required(supplied);
+    if (!ofMechanisms.empty()) {
+      required.erase("Qp");
+      required.erase("Qs");
+      required.merge(ofMechanisms);
+    }
+  }
+  return required;
+}
+
+template <typename T>
+bool canEvaluateFor(const std::set<std::string>& supplied) {
+  return std::ranges::includes(supplied, requiredParameters<T>(supplied));
 }
 
 /// Whether a model that supplies `parameters` gives a material of the type SurrogateMaterialT that
@@ -58,17 +99,10 @@ bool canEvaluateFor(const std::set<std::string>& parameters) {
 template <typename MaterialT, typename SurrogateMaterialT>
 bool canEvaluateBySurrogate(const std::set<std::string>& parameters) {
   if constexpr (std::is_constructible_v<MaterialT, SurrogateMaterialT>) {
-    const auto isOfMaterialOnly = [&](const auto& parameter) {
-      return parameters.contains(parameter.first) &&
-             !SurrogateMaterialT::ParameterMap.contains(parameter.first);
-    };
-    if constexpr (requires { MaterialT::OptionalParameterMap; }) {
-      if (std::ranges::any_of(MaterialT::OptionalParameterMap, isOfMaterialOnly)) {
-        return false;
-      }
-    }
     return canEvaluateFor<SurrogateMaterialT>(parameters) &&
-           std::ranges::none_of(MaterialT::ParameterMap, isOfMaterialOnly);
+           std::ranges::none_of(possibleParameters<MaterialT>(), [&](const auto& name) {
+             return parameters.contains(name) && !SurrogateMaterialT::ParameterMap.contains(name);
+           });
   } else {
     return false;
   }
@@ -182,32 +216,39 @@ std::vector<std::string> missingMaterialParameters(const std::set<std::string>& 
     return {};
   }
   std::vector<std::string> missing;
-  for (const auto& [name, pointer] : T::ParameterMap) {
-    if (!supplied.contains(name)) {
-      missing.push_back(name);
-    }
-  }
-  std::ranges::sort(missing);
+  std::ranges::set_difference(
+      requiredParameters<T>(supplied), supplied, std::back_inserter(missing));
   return missing;
 }
 
 template <class T>
 std::vector<std::string> suppliedOptionalParameters(const std::set<std::string>& supplied) {
   std::vector<std::string> names;
-  if constexpr (requires { T::OptionalParameterMap; }) {
-    for (const auto& [name, pointer] : T::OptionalParameterMap) {
-      if (supplied.contains(name)) {
-        names.push_back(name);
-      }
+  const auto required = requiredParameters<T>(supplied);
+  for (const auto& name : possibleParameters<T>()) {
+    if (supplied.contains(name) && !required.contains(name)) {
+      names.push_back(name);
     }
   }
-  std::ranges::sort(names);
   return names;
+}
+
+template <class T>
+bool hasTooManyMechanisms(const std::set<std::string>& supplied) {
+  if constexpr (RelaxingMaterial<T>) {
+    return decltype(T::mechanisms)::exceededBy(supplied);
+  } else {
+    return false;
+  }
 }
 
 template <class T>
 void MaterialParameterDB<T>::evaluate(data::DataReader& model, const QueryGenerator& queryGen) {
   const auto supplied = data::suppliedParameters(model);
+  if (hasTooManyMechanisms<T>(supplied)) {
+    logError() << "The material file has more relaxation mechanisms than the material"
+               << T::Text.c_str() << "of this build.";
+  }
 
   // the following code does:
   // * try to evaluate the model just normally
@@ -219,14 +260,33 @@ void MaterialParameterDB<T>::evaluate(data::DataReader& model, const QueryGenera
     const std::size_t numPoints = table.numPoints();
 
     std::vector<T> materialsFromQuery(numPoints);
-    for (const auto& [name, pointer] : T::ParameterMap) {
-      table.bindMemberView(name, data::Direction::Out, materialsFromQuery.data(), pointer);
-    }
-    // a parameter the material file may leave out keeps its default where it does
-    if constexpr (requires { T::OptionalParameterMap; }) {
-      for (const auto& [name, pointer] : T::OptionalParameterMap) {
-        if (supplied.contains(name)) {
+    // a parameter that the material file may leave out keeps its default where it does
+    const auto required = requiredParameters<T>(supplied);
+    const auto isRead = [&](const std::string& name) {
+      return required.contains(name) || supplied.contains(name);
+    };
+    const auto bind = [&](const std::unordered_map<std::string, double T::*>& parameters) {
+      for (const auto& [name, pointer] : parameters) {
+        if (isRead(name)) {
           table.bindMemberView(name, data::Direction::Out, materialsFromQuery.data(), pointer);
+        }
+      }
+    };
+    bind(T::ParameterMap);
+    if constexpr (requires { T::OptionalParameterMap; }) {
+      bind(T::OptionalParameterMap);
+    }
+    if constexpr (RelaxingMaterial<T>) {
+      static_assert(sizeof(T) % sizeof(double) == 0);
+      T none{}; // for a rank without any point
+      auto& first = materialsFromQuery.empty() ? none : materialsFromQuery.front();
+      const auto names = decltype(T::mechanisms)::names();
+      for (std::size_t i = 0; i < names.size(); ++i) {
+        if (isRead(names[i])) {
+          table.bindView(names[i],
+                         data::Direction::Out,
+                         &first.mechanisms.values[i],
+                         sizeof(T) / sizeof(double));
         }
       }
     }
@@ -315,7 +375,8 @@ std::shared_ptr<QueryGenerator> getBestQueryGenerator(bool useCellHomogenizedMat
   template std::vector<std::string> missingMaterialParameters<seissol::model::MaterialOf<Cfg>>(    \
       const std::set<std::string>&);                                                               \
   template std::vector<std::string> suppliedOptionalParameters<seissol::model::MaterialOf<Cfg>>(   \
-      const std::set<std::string>&);
+      const std::set<std::string>&);                                                               \
+  template bool hasTooManyMechanisms<seissol::model::MaterialOf<Cfg>>(const std::set<std::string>&);
 // NOLINTEND(bugprone-macro-parentheses)
 SEISSOL_FOR_EACH_MATERIAL(SEISSOL_MATERIAL_INSTANTIATE)
 #undef SEISSOL_MATERIAL_INSTANTIATE

@@ -21,7 +21,7 @@
 #include <cstddef>
 #include <limits>
 #include <numbers>
-#include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -228,6 +228,8 @@ TEST_CASE("The mean material of a cell has the mean attenuation" * doctest::test
   samples[1].qpExponent = 0.6;
   samples[1].qsExponent = 0.8;
   samples[1].qTransition = 3;
+  samples[0].mechanisms.values.fill(0.01);
+  samples[1].mechanisms.values.fill(0.05);
   // (the weights add up to the volume of the reference tetrahedron)
   const std::vector<double> weights{0.75 / 6, 0.25 / 6};
   const auto mean = model::ViscoElasticMaterial<3>::averaged(
@@ -237,9 +239,21 @@ TEST_CASE("The mean material of a cell has the mean attenuation" * doctest::test
   CHECK(mean.qpExponent == doctest::Approx(0.3));
   CHECK(mean.qsExponent == doctest::Approx(0.5));
   CHECK(mean.qTransition == doctest::Approx(1.5));
+  for (const auto value : mean.mechanisms.values) {
+    CHECK(value == doctest::Approx(0.02));
+  }
+
+  // nor does a mean come up with mechanisms that the material file does not give
+  for (auto& sample : samples) {
+    sample.mechanisms = {};
+  }
+  CHECK_FALSE(
+      model::ViscoElasticMaterial<3>::averaged(weights, [&](std::size_t point) -> const auto& {
+        return samples[point];
+      }).mechanisms.given());
 }
 
-TEST_CASE("The deviation of the attenuation is the largest one of the materials" *
+TEST_CASE("The report names the largest deviation of the attenuation" *
           doctest::test_suite("model")) {
   using namespace relaxation;
   std::vector<model::ViscoElasticMaterial<3>> materials(5, solid());
@@ -254,7 +268,11 @@ TEST_CASE("The deviation of the attenuation is the largest one of the materials"
     }
     // of two material files, the first one of which has no quality factors
     const std::vector files{std::vector(3, solid()), fitted};
-    return physics::attenuationDeviation(files, band).value();
+    const auto summary = physics::summarizeAttenuation(files, band);
+    for (const auto& range : summary.ranges) {
+      CHECK(range.lowest > range.highest);
+    }
+    return summary.deviation;
   };
   CHECK(deviationIn(materials, Band) == doctest::Approx(0.145).epsilon(0.05));
   materials[3].qsExponent = 0;
@@ -264,7 +282,99 @@ TEST_CASE("The deviation of the attenuation is the largest one of the materials"
         doctest::Approx(0.38).epsilon(0.05));
 
   const std::vector<std::vector<model::ViscoElasticMaterial<3>>> lossless{{solid(), solid()}};
-  CHECK_FALSE(physics::attenuationDeviation(lossless, Band));
+  CHECK(physics::summarizeAttenuation(lossless, Band).deviation < 0);
+}
+
+TEST_CASE("The mechanisms of a material file take the place of a fit" *
+          doctest::test_suite("model")) {
+  using namespace relaxation;
+  auto fitted = solid();
+  fitted.qp = 80;
+  fitted.qs = 40;
+  fitted.qpExponent = 0.3;
+  fitted.qsExponent = 0.6;
+
+  // what the fit finds, in the order of the names in the file
+  auto given = solid();
+  CHECK_FALSE(given.mechanisms.given());
+  const auto names = decltype(given.mechanisms)::names();
+  CHECK(names == std::vector<std::string>{"relaxation_frequency_1",
+                                          "relaxation_frequency_2",
+                                          "relaxation_frequency_3",
+                                          "Yp_1",
+                                          "Yp_2",
+                                          "Yp_3",
+                                          "Ys_1",
+                                          "Ys_2",
+                                          "Ys_3"});
+  const std::array fits{Relaxation::fit(3, fitted.qualityFactorP(), Band),
+                        Relaxation::fit(3, fitted.qualityFactorS(), Band)};
+  for (std::size_t kind = 0; kind < 2; ++kind) {
+    std::ranges::copy(fits[kind].coefficients, given.mechanisms.values.begin() + 3 * (1 + kind));
+  }
+  CHECK(given.mechanisms.given());
+  CHECK(std::isinf(given.maximumTimestep()));
+
+  physics::fitAttenuation(fitted, Band.central, Band.ratio);
+  const auto checkEqual = [&fitted](const model::ViscoElasticMaterial<3>& material) {
+    CHECK(material.lambda == doctest::Approx(fitted.lambda).epsilon(1e-14));
+    CHECK(material.mu == doctest::Approx(fitted.mu).epsilon(1e-14));
+    for (std::size_t mech = 0; mech < 3; ++mech) {
+      CHECK(material.omega[mech] == doctest::Approx(fitted.omega[mech]).epsilon(1e-14));
+      for (std::size_t i = 0; i < 3; ++i) {
+        CHECK(material.theta[mech][i] == doctest::Approx(fitted.theta[mech][i]).epsilon(1e-14));
+      }
+    }
+  };
+  auto atFittedFrequencies = given;
+  physics::fitAttenuation(atFittedFrequencies, Band.central, Band.ratio);
+  checkEqual(atFittedFrequencies);
+
+  // with their frequencies, the mechanisms do not depend on the band of the fit any more; but the
+  // moduli are still those at its center
+  const std::array frequencies{0.1, 1.0, 10.0};
+  std::ranges::copy(frequencies, given.mechanisms.values.begin());
+  CHECK(given.maximumTimestep() == doctest::Approx(0.25 / 10));
+  physics::fitAttenuation(given, Band.central, 3);
+  checkEqual(given);
+
+  // without quality factors to compare to, the report names those that follow
+  const std::vector<std::vector<model::ViscoElasticMaterial<3>>> materials{
+      {solid(), given, solid()}};
+  const auto summary = physics::summarizeAttenuation(materials, Band);
+  CHECK(summary.deviation < 0);
+  const auto omegas = Band.frequencies(200);
+  const std::array targets{fitted.qualityFactorP(), fitted.qualityFactorS()};
+  for (std::size_t kind = 0; kind < 2; ++kind) {
+    CHECK(summary.ranges[kind].lowest ==
+          doctest::Approx(targets[kind].at(omegas.front())).epsilon(0.1));
+    CHECK(summary.ranges[kind].highest ==
+          doctest::Approx(targets[kind].at(omegas.back())).epsilon(0.1));
+  }
+}
+
+TEST_CASE("The mechanisms of a fluid in a material file take the place of a fit" *
+          doctest::test_suite("model")) {
+  using namespace relaxation;
+  model::ViscoAcousticMaterial<2> fitted;
+  fitted.rho = 1000;
+  fitted.lambda = 2.25e9;
+  fitted.qp = 30;
+  auto given = fitted;
+  given.qp = std::numeric_limits<double>::infinity();
+  CHECK(
+      decltype(given.mechanisms)::names() ==
+      std::vector<std::string>{"relaxation_frequency_1", "relaxation_frequency_2", "Yp_1", "Yp_2"});
+  std::ranges::copy(Relaxation::fit(2, fitted.qualityFactorP(), Band).coefficients,
+                    given.mechanisms.values.begin() + 2);
+  physics::fitAttenuation(fitted, Band.central, Band.ratio);
+  physics::fitAttenuation(given, Band.central, Band.ratio);
+  CHECK(given.lambda == doctest::Approx(fitted.lambda).epsilon(1e-14));
+  CHECK(given.getDeltaBulk(0) > 0);
+  for (std::size_t mech = 0; mech < 2; ++mech) {
+    CHECK(given.omega[mech] == doctest::Approx(fitted.omega[mech]).epsilon(1e-14));
+    CHECK(given.getDeltaBulk(mech) == doctest::Approx(fitted.getDeltaBulk(mech)).epsilon(1e-14));
+  }
 }
 
 } // namespace seissol::unit_test

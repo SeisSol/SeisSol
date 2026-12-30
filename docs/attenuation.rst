@@ -238,3 +238,56 @@ The table shows the largest deviation for :math:`Q_0 = 50` and a transition freq
      - 8 %
      - 12 %
      - 16 %
+
+
+.. _attenuation-mechanisms:
+
+Relaxation mechanisms in the material file
+------------------------------------------
+
+A material file can also give the relaxation mechanisms themselves, for example those of another code or of a fit of your own.
+At the angular frequency :math:`\omega`, a modulus :math:`M` with the unrelaxed value :math:`M_U` is then
+
+.. math::
+
+   M(\omega) = M_U \left( 1 - \sum_l Y_l \, \frac{\omega_l}{\omega_l + i \omega} \right)
+
+The parameters are, for the mechanisms :math:`l = 1, 2, \ldots` up to ``NUMBER_OF_MECHANISMS``:
+
+-  ``Yp_1``, ``Yp_2`` and so on: the shares :math:`Y_l` for the modulus :math:`\lambda + 2 \mu` of the P waves.
+-  ``Ys_1``, ``Ys_2`` and so on: the shares :math:`Y_l` for the modulus :math:`\mu` of the S waves.
+   A viscoacoustic material does not have them.
+-  ``relaxation_frequency_1``, ``relaxation_frequency_2`` and so on: the relaxation frequencies :math:`f_l = \omega_l / (2 \pi)` in Hz, in any order.
+   They are optional.
+   Without them, the mechanisms have the frequencies that follow from ``FreqCentral`` and ``FreqRatio``.
+
+.. code:: yaml
+
+   !ConstantMap
+   map:
+     rho:                    2700.0
+     mu:                     3.24e10
+     lambda:                 3.24e10
+     relaxation_frequency_1: 0.05
+     relaxation_frequency_2: 0.5
+     relaxation_frequency_3: 5.0
+     Yp_1:                   0.016
+     Yp_2:                   0.013
+     Yp_3:                   0.017
+     Ys_1:                   0.032
+     Ys_2:                   0.025
+     Ys_3:                   0.034
+
+The parameters ``mu`` and ``lambda`` are still the moduli at the frequency ``FreqCentral``.
+``Qp`` and ``Qs`` have no effect and can be left out.
+If the file has them, SeisSol says how closely the mechanisms follow them; without them, it names the quality factors that result:
+
+::
+
+   From 0.05 to 5 Hz, the 3 relaxation mechanisms of the material file result in quality factors from 98 to 109 for the P waves and from 48.6 to 54 for the S waves.
+
+The material has to lose energy, whatever the waves do.
+So no share can be negative, those of the same waves have to add up to less than 1, and each mechanism has to take at least as much of a P wave as of the shear in it, :math:`Y^P_l (\lambda + 2 \mu) \geq \frac{4}{3} Y^S_l \mu`.
+SeisSol warns where that is not the case.
+
+The largest time step heeds the relaxation frequencies of the material file: in every cell, it is at most a quarter of the shortest period, :math:`0.25 / \max_l f_l`.

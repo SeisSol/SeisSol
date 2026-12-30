@@ -73,4 +73,48 @@ TEST_CASE_TEMPLATE("A material file of an elastic or acoustic material does for 
   }
 }
 
+TEST_CASE_TEMPLATE("A material file gives relaxation mechanisms instead of quality factors",
+                   Cfg,
+                   SEISSOL_CONFIG_TYPES) {
+  using MaterialT = model::MaterialOf<Cfg>;
+  CHECK_FALSE(
+      initializer::hasTooManyMechanisms<MaterialT>(materialparameterdb::parametersOf<MaterialT>()));
+  if constexpr (requires { MaterialT::mechanisms; }) {
+    using Mechanisms = decltype(MaterialT::mechanisms);
+    const auto missing = [](const std::set<std::string>& supplied) {
+      return initializer::missingMaterialParameters<MaterialT>(supplied);
+    };
+    auto supplied = materialparameterdb::parametersOf<MaterialT>();
+    supplied.erase("Qp");
+    supplied.erase("Qs");
+    // the coefficients come after the frequencies, and are enough
+    const auto names = Mechanisms::names();
+    const auto coefficients = names.begin() + MaterialT::Mechanisms;
+    supplied.insert(coefficients, names.end());
+    CHECK(missing(supplied).empty());
+    CHECK(initializer::suppliedOptionalParameters<MaterialT>(supplied).empty());
+
+    // each of them is needed, as is each frequency with one of them
+    auto incomplete = supplied;
+    incomplete.erase(names.back());
+    CHECK(missing(incomplete) == std::vector{names.back()});
+    auto withFrequencies = supplied;
+    withFrequencies.insert(names.front());
+    CHECK(missing(withFrequencies) == std::vector<std::string>(names.begin() + 1, coefficients));
+    withFrequencies.insert(names.begin(), coefficients);
+    CHECK(missing(withFrequencies).empty());
+
+    // quality factors can be there as well
+    supplied.insert("Qp");
+    CHECK(missing(supplied).empty());
+    CHECK(initializer::suppliedOptionalParameters<MaterialT>(supplied) ==
+          std::vector<std::string>{"Qp"});
+
+    // no mechanism goes unnoticed
+    CHECK_FALSE(initializer::hasTooManyMechanisms<MaterialT>(withFrequencies));
+    supplied.insert("Yp_" + std::to_string(MaterialT::Mechanisms + 1));
+    CHECK(initializer::hasTooManyMechanisms<MaterialT>(supplied));
+  }
+}
+
 } // namespace seissol::unit_test

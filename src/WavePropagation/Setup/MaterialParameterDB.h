@@ -90,6 +90,11 @@ std::vector<std::string> missingMaterialParameters(const std::set<std::string>& 
 template <class T>
 std::vector<std::string> suppliedOptionalParameters(const std::set<std::string>& supplied);
 
+/// Whether a model that supplies @p supplied gives more relaxation mechanisms than a material of
+/// the type @p T has.
+template <class T>
+bool hasTooManyMechanisms(const std::set<std::string>& supplied);
+
 } // namespace seissol::initializer
 
 #endif // SEISSOL_SRC_WAVEPROPAGATION_SETUP_MATERIALPARAMETERDB_H_

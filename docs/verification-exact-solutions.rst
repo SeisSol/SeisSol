@@ -137,7 +137,7 @@ The exact solutions
    :math:`M(s) = \mu_U (1 - \sum_l Y_l \omega_l / (s + \omega_l))` for the
    Laplace variable :math:`s`, with the mechanisms fitted to the quality
    factors as Emmerich and Korn (1987) fit them, constant ones and ones that
-   grow with the frequency, and so does the impedance
+   grow with the frequency, or given directly, and so does the impedance
    :math:`Z(s) = \sqrt{\rho M(s)}`. The fault takes :math:`\eta` of the
    unrelaxed media at once and the rest as a convolution with the slip rate,
    whose kernel, analytic but on cuts along the negative real axis, a

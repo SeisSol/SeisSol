@@ -15,17 +15,15 @@
 
 namespace seissol::physics {
 
-void fitAttenuation(std::size_t mechanisms,
-                    const QualityFactor& qp,
-                    const FrequencyBand& band,
+void setAttenuation(const Relaxation& relaxation,
+                    double central,
                     double& lambda,
                     double* omega,
                     double (*theta)[1]) {
-  const auto relaxation = Relaxation::fit(mechanisms, qp, band);
   std::ranges::copy(relaxation.frequencies, omega);
 
-  lambda = relaxation.unrelaxedModulus(lambda, 2 * std::numbers::pi * band.central);
-  for (std::size_t i = 0; i < mechanisms; ++i) {
+  lambda = relaxation.unrelaxedModulus(lambda, 2 * std::numbers::pi * central);
+  for (std::size_t i = 0; i < relaxation.coefficients.size(); ++i) {
     theta[i][0] = -lambda * relaxation.coefficients[i];
   }
 }

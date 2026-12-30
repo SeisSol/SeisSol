@@ -2275,6 +2275,11 @@ seissol_add_fault1d(NAME fault1d-viscoelastic-lsw-powerlaw FL 16 FAULT fault1d-l
                     MESH fault1d-long-bimaterial MATERIAL material-viscoelastic-powerlaw.yaml
                     REQUIRE equations=viscoelastic
                     LABELS convergence)
+# mechanisms that the material file gives directly
+seissol_add_fault1d(NAME fault1d-viscoelastic-lsw-mechanisms FL 16 FAULT fault1d-lsw.yaml
+                    MESH fault1d-long-bimaterial MATERIAL material-viscoelastic-mechanisms.yaml
+                    REQUIRE equations=viscoelastic mechanisms=3
+                    LABELS convergence)
 # without quality factors, the waves lose nothing
 seissol_add_fault1d(NAME fault1d-viscoelastic-lsw-lossless FL 16 FAULT fault1d-lsw.yaml
                     MATERIAL material-elastic.yaml REQUIRE equations=viscoelastic
