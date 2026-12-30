@@ -96,34 +96,19 @@ class DrainedDilatancy {
     return 0;
   }
 
-  /// Sets the pressure to the one at the slip rate `slipRate(pointIndex)`, but at the points that
-  /// `frozen` marks.
-  template <common::RangeType Type, typename ShearHeatingT, typename SlipRateT>
-  SEISSOL_HOSTDEVICE static void
-      updateFluidPressure(FrictionLawContext<Cfg, Type>& ctx,
-                          const ShearHeatingT& /*shearHeating*/,
-                          const SlipRateT& slipRate,
-                          const StepCoefficients<Type>& step,
-                          const PointArray<std::int32_t, Cfg, Type>* frozen = nullptr) {
-    forEachPoint(ctx, [&](std::uint32_t pointIndex) {
-      // without a branch, see RateAndState::updateStateVariableIterative
-      const bool keep = frozen != nullptr && (*frozen)[pointIndex] != 0;
-      const real pressure = fluidPressureOffset(step, pointIndex, slipRate(pointIndex));
-      const real previousPressure = ctx.data->pressure[ctx.ltsFace][pointIndex];
-      ctx.data->pressure[ctx.ltsFace][pointIndex] = keep ? previousPressure : pressure;
-    });
-  }
-
   /// Stores the pressure and the porosity after the sub-step, at the slip rate that the solve
-  /// settled on.
+  /// settled on, `slipRate(pointIndex)` (m/s).
   template <common::RangeType Type, typename ShearHeatingT, typename SlipRateT>
   SEISSOL_HOSTDEVICE static void finalizeFluidPressure(FrictionLawContext<Cfg, Type>& ctx,
-                                                       const ShearHeatingT& shearHeating,
+                                                       const ShearHeatingT& /*shearHeating*/,
                                                        const SlipRateT& slipRate,
                                                        std::uint32_t /*timeIndex*/,
                                                        const StepCoefficients<Type>& step) {
     SegallRiceDilatancy<Cfg>::store(ctx, slipRate, step.dilatancy);
-    updateFluidPressure(ctx, shearHeating, slipRate, step);
+    forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+      ctx.data->pressure[ctx.ltsFace][pointIndex] =
+          fluidPressureOffset(step, pointIndex, slipRate(pointIndex));
+    });
   }
 };
 

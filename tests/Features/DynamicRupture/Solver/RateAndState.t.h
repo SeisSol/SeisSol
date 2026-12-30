@@ -34,6 +34,7 @@
 #include <cstdint>
 #include <iterator>
 #include <limits>
+#include <type_traits>
 
 namespace seissol::unit_test {
 
@@ -282,6 +283,59 @@ TEST_CASE_TEMPLATE_DEFINE("DR RateAndState counts the solves that stop at their 
   }
 }
 
+// The pressure of the pore fluid at the end of a sub-step has the heat of the slip rate that the
+// solve finds, which takes the same pressure; also where a sub-step takes away much of the
+// strength.
+TEST_CASE_TEMPLATE_DEFINE("DR RateAndState solves for the slip rate under the pressure of its "
+                          "shear heating" *
+                              doctest::test_suite("dynamicrupture"),
+                          Cfg,
+                          RateAndStatePressurized) {
+  if constexpr (rateandstate::IsIsotropic<Cfg>) {
+    using real = Real<Cfg>;
+    using Pressure = dr::friction_law::ThermalPressurization<Cfg>;
+    constexpr double PressurePerKelvin = 0.1e6;
+    const double tolerance = 10 * rateandstate::strengthTolerance<Cfg>();
+
+    // `normalStress(point)` is the one that the strength takes
+    const auto check = [&](auto& face, const auto& normalStress) {
+      using TestFace = std::decay_t<decltype(face)>;
+      face.data.drParameters.undrainedTPResponse = static_cast<real>(PressurePerKelvin);
+      for (std::uint32_t timeIndex = 0; timeIndex < 2; ++timeIndex) {
+        CAPTURE(timeIndex);
+        TestFace::Law::updateFrictionAndSlip(face.ctx, timeIndex);
+        for (std::uint32_t point = 0; point < TestFace::NumPoints; ++point) {
+          CAPTURE(point);
+          const double traction =
+              TestFace::InitialTraction + (TestFace::isLoaded(point) ? TestFace::load(point) : 0);
+          CHECK(traction - TestFace::EtaS * face.slipRate[0][point] ==
+                doctest::Approx(-face.mu[0][point] * normalStress(point))
+                    .epsilon(tolerance)
+                    .scale(traction));
+          if (TestFace::isLoaded(point)) {
+            CHECK(face.pressure[0][point] < -20e6);
+          }
+          CHECK(face.unconvergedSlipRates[0][point] == 0);
+          CHECK(face.unconvergedStates[0][point] == 0);
+        }
+      }
+    };
+
+    rateandstate::Face<Cfg, dr::friction_law::ImmediateNormalStress<Cfg>, Pressure> face;
+    check(face, [&](std::uint32_t point) {
+      return decltype(face)::NormalStress - face.pressure[0][point];
+    });
+
+    rateandstate::Face<Cfg, dr::friction_law::RegularizedNormalStress<Cfg>, Pressure> regularized;
+    regularized.data.drParameters.vStar = 1;
+    regularized.data.drParameters.prakashLength =
+        static_cast<real>(4 * decltype(regularized)::Timestep);
+    check(regularized, [&](std::uint32_t point) {
+      return static_cast<double>(regularized.regularizedNormalStress[0][point]);
+    });
+  }
+}
+
 // The strength of a sub-step takes the regularized normal stress, which goes a part of the way to
 // the effective one; the other half of the points has no normal stress to regularize.
 TEST_CASE_TEMPLATE_DEFINE("DR RateAndState solves for the slip rate with a regularized normal "
@@ -514,6 +568,7 @@ TEST_CASE_TEMPLATE_DEFINE("DR RegularizedNormalStress resolves the shear heating
 }
 
 TEST_CASE_TEMPLATE_APPLY(RateAndStateSolve, DynamicRuptureConfigs);
+TEST_CASE_TEMPLATE_APPLY(RateAndStatePressurized, DynamicRuptureConfigs);
 TEST_CASE_TEMPLATE_APPLY(RateAndStateRegularized, DynamicRuptureConfigs);
 TEST_CASE_TEMPLATE_APPLY(RateAndStateDilatant, DynamicRuptureConfigs);
 TEST_CASE_TEMPLATE_APPLY(RateAndStateWarming, DynamicRuptureConfigs);

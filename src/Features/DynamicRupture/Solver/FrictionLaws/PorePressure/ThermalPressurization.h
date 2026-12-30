@@ -250,46 +250,24 @@ class ThermalPressurization {
     return step.temperatureOffset[pointIndex] + step.temperatureSlope[pointIndex] * shearHeating;
   }
 
-  /// Evaluate the affine law of the preceding pass at the shear heating tau * V that
-  /// `shearHeating(pointIndex)` gives, and at the slip rate `slipRate(pointIndex)` (m/s), but at
-  /// the points that `frozen` marks.
-  template <common::RangeType Type, typename ShearHeatingT, typename SlipRateT>
-  SEISSOL_HOSTDEVICE static void
-      updateFluidPressure(FrictionLawContext<Cfg, Type>& ctx,
-                          const ShearHeatingT& shearHeating,
-                          [[maybe_unused]] const SlipRateT& slipRate,
-                          const StepCoefficients<Type>& step,
-                          const PointArray<std::int32_t, Cfg, Type>* frozen = nullptr) {
-    const auto ltsFace = ctx.ltsFace;
-    forEachPoint(ctx, [&](std::uint32_t pointIndex) {
-      // without a branch, see RateAndState::updateStateVariableIterative
-      const bool keep = frozen != nullptr && (*frozen)[pointIndex] != 0;
-      const real tauV = shearHeating(pointIndex);
-      const real temperature = temperatureAt(step, pointIndex, tauV);
-      const real pressure = fluidPressureOffset(step, pointIndex, slipRate(pointIndex)) +
-                            step.pressureSlope[pointIndex] * tauV;
-      const real previousTemperature = ctx.data->temperature[ltsFace][pointIndex];
-      const real previousPressure = ctx.data->pressure[ltsFace][pointIndex];
-      ctx.data->temperature[ltsFace][pointIndex] = keep ? previousTemperature : temperature;
-      ctx.data->pressure[ltsFace][pointIndex] = keep ? previousPressure : pressure;
-    });
-  }
-
-  /// Advance the spectral state by the shear heating and the slip rate the solve settled on (see
-  /// updateFluidPressure), and store it.
+  /// Advance the spectral state by the shear heating tau * V and the slip rate (m/s) that the solve
+  /// settled on, which `shearHeating(pointIndex)` and `slipRate(pointIndex)` give, and store it,
+  /// the temperature and the pressure.
   template <common::RangeType Type, typename ShearHeatingT, typename SlipRateT>
   SEISSOL_HOSTDEVICE static void finalizeFluidPressure(FrictionLawContext<Cfg, Type>& ctx,
                                                        const ShearHeatingT& shearHeating,
-                                                       const SlipRateT& slipRate,
+                                                       [[maybe_unused]] const SlipRateT& slipRate,
                                                        std::uint32_t timeIndex,
                                                        const StepCoefficients<Type>& step) {
     const GridLoop<Type> grid(ctx, timeIndex);
 
+    alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> tauV{};
     alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> heating{};
     // the height of the profile of the pressure that the pores take away, times the half width
     [[maybe_unused]] alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> poreSuction{};
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
-      heating[pointIndex] = shearHeating(pointIndex) / grid.heatCapacity;
+      tauV[pointIndex] = shearHeating(pointIndex);
+      heating[pointIndex] = tauV[pointIndex] / grid.heatCapacity;
       if constexpr (DilatancyT::Active) {
         poreSuction[pointIndex] =
             DilatancyT::undrainedPressureDrop(step.dilatancy, pointIndex, slipRate(pointIndex)) /
@@ -321,7 +299,14 @@ class ThermalPressurization {
 
     // the coefficients of the preceding pass describe this very state, so the output follows from
     // them rather than from a second sum over the grid
-    updateFluidPressure(ctx, shearHeating, slipRate, step);
+    const auto ltsFace = ctx.ltsFace;
+    forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+      ctx.data->temperature[ltsFace][pointIndex] =
+          temperatureAt(step, pointIndex, tauV[pointIndex]);
+      ctx.data->pressure[ltsFace][pointIndex] =
+          fluidPressureOffset(step, pointIndex, slipRate(pointIndex)) +
+          step.pressureSlope[pointIndex] * tauV[pointIndex];
+    });
     if constexpr (DilatancyT::Active) {
       DilatancyT::store(ctx, slipRate, step.dilatancy);
     }

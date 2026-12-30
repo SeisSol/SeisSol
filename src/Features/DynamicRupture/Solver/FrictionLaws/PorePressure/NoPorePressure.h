@@ -63,14 +63,6 @@ class NoPorePressure {
   }
 
   template <common::RangeType Type, typename ShearHeatingT, typename SlipRateT>
-  SEISSOL_HOSTDEVICE static void
-      updateFluidPressure(FrictionLawContext<Cfg, Type>& /*ctx*/,
-                          const ShearHeatingT& /*shearHeating*/,
-                          const SlipRateT& /*slipRate*/,
-                          const StepCoefficients<Type>& /*step*/,
-                          const PointArray<std::int32_t, Cfg, Type>* /*frozen*/ = nullptr) {}
-
-  template <common::RangeType Type, typename ShearHeatingT, typename SlipRateT>
   SEISSOL_HOSTDEVICE static void finalizeFluidPressure(FrictionLawContext<Cfg, Type>& /*ctx*/,
                                                        const ShearHeatingT& /*shearHeating*/,
                                                        const SlipRateT& /*slipRate*/,

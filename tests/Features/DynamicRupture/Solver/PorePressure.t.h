@@ -367,39 +367,6 @@ TEST_CASE_TEMPLATE_DEFINE("Thermal pressurization of a face" *
       checkSteps<Cfg, RangeType::GPU, friction_law::SegallRiceDilatancy<Cfg>>(numWavenumbers);
     }
   }
-
-  SUBCASE("A frozen point keeps its temperature and pressure") {
-    using Pressurization = friction_law::ThermalPressurization<Cfg>;
-    constexpr auto Type = RangeType::CPU;
-    Faces<Cfg> faces(misc::DefaultTpGridPoints);
-    forEachRange<Type>(faces, 0, [&](auto& ctx) {
-      typename Pressurization::template StepCoefficients<Type> coefficients{};
-      Pressurization::prepareFluidPressure(ctx, 0, coefficients);
-      friction_law::PointArray<std::int32_t, Cfg, Type> frozen{};
-      frozen[1] = 1;
-      const auto slipRate = [&](std::uint32_t point) { return faces.slipRate(0, point); };
-      Pressurization::updateFluidPressure(
-          ctx,
-          [&](std::uint32_t point) { return faces.shearHeating(0, point); },
-          slipRate,
-          coefficients,
-          &frozen);
-      for (std::uint32_t point = 0; point < Faces<Cfg>::NumPoints; ++point) {
-        CAPTURE(point);
-        const auto tauV = faces.shearHeating(0, point);
-        const auto pressure =
-            Pressurization::fluidPressureOffset(coefficients, point, slipRate(point)) +
-            Pressurization::fluidPressureSlope(coefficients, point) * tauV;
-        if (point == 1) {
-          CHECK(faces.pressure[0].values[point] == 0);
-          CHECK(faces.temperature[0].values[point] == 0);
-        } else {
-          CHECK(faces.pressure[0].values[point] == doctest::Approx(pressure));
-          CHECK(faces.temperature[0].values[point] > faces.data.drParameters.initialTemperature);
-        }
-      }
-    });
-  }
 }
 
 TEST_CASE_TEMPLATE_DEFINE("The pores of a face open, and fluid comes in from the rock" *
@@ -410,31 +377,9 @@ TEST_CASE_TEMPLATE_DEFINE("The pores of a face open, and fluid comes in from the
   using namespace porepressure;
   using friction_law::common::RangeType;
 
-  SUBCASE("Against the solution in more digits") {
-    checkDrainage<Cfg, RangeType::CPU>();
-    checkDrainage<Cfg, RangeType::GPU>();
-  }
-
-  SUBCASE("A frozen point keeps its pressure") {
-    using Pressure = friction_law::DrainedDilatancy<Cfg>;
-    constexpr auto Type = RangeType::CPU;
-    Faces<Cfg> faces(1);
-    forEachRange<Type>(faces, 0, [&](auto& ctx) {
-      typename Pressure::template StepCoefficients<Type> coefficients{};
-      Pressure::prepareFluidPressure(ctx, 0, coefficients);
-      friction_law::PointArray<std::int32_t, Cfg, Type> frozen{};
-      frozen[1] = 1;
-      const auto slipRate = [&](std::uint32_t /*point*/) { return static_cast<Real<Cfg>>(1); };
-      Pressure::updateFluidPressure(ctx, slipRate, slipRate, coefficients, &frozen);
-      for (std::uint32_t point = 0; point < Faces<Cfg>::NumPoints; ++point) {
-        CAPTURE(point);
-        const bool changes = point != 1 && faces.dilatancyCoefficient[0].values[point] > 0;
-        CHECK((faces.pressure[0].values[point] > 0) == changes);
-        // that comes with the end of the step
-        CHECK(faces.porosity[0].values[point] == 0);
-      }
-    });
-  }
+  // against the solution in more digits
+  checkDrainage<Cfg, RangeType::CPU>();
+  checkDrainage<Cfg, RangeType::GPU>();
 }
 
 TEST_CASE_TEMPLATE_APPLY(ThermalPressurizationOfAFace, DynamicRuptureConfigs);

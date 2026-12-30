@@ -208,8 +208,10 @@ class RateAndState {
     // compute the final pressure of the pore fluid and normalStress
     PorePressureT::finalizeFluidPressure(
         ctx,
-        [&](std::uint32_t pointIndex) { return shearHeating(ctx, step, pointIndex); },
-        [&](std::uint32_t pointIndex) { return step.localSlipRate[pointIndex]; },
+        [&](std::uint32_t pointIndex) { return shearHeating(ctx, step, pressureStep, pointIndex); },
+        [&](std::uint32_t pointIndex) {
+          return ctx.data->slipRateMagnitude[ctx.ltsFace][pointIndex];
+        },
         timeIndex,
         pressureStep);
     updateDirectionAndProjections(ctx, step);
@@ -407,8 +409,8 @@ class RateAndState {
     // virtually unlimited number of outer fixed point iterations.
 
     // The pressurization of this step is affine in the shear heating, so one walk over the
-    // wavenumber grid covers every iteration below; what the iterations then do is evaluate two
-    // coefficients per point.
+    // wavenumber grid covers every iteration below. They need no pressure of their own: the inner
+    // solve takes the one that the shear heating at its trial slip rate leaves.
     PorePressureT::prepareFluidPressure(ctx, timeIndex, pressureStep);
 
     const typename LawT::Parameters parameters(ctx);
@@ -429,17 +431,7 @@ class RateAndState {
               static_cast<LawT::StateScalar>(step.localSlipRate[pointIndex])));
         });
       }
-      // the pressure and the normal stress of a converged point stay as well: with the thermal
-      // pressurization, they would go on following each other
-      PorePressureT::updateFluidPressure(
-          ctx,
-          [&](std::uint32_t pointIndex) { return shearHeating(ctx, step, pointIndex); },
-          [&](std::uint32_t pointIndex) { return step.localSlipRate[pointIndex]; },
-          pressureStep,
-          &convergedOuter);
-
       updateDirectionAndProjections(ctx, step, &convergedOuter);
-      updateNormalStress(ctx, step, &convergedOuter);
 
       // solve for new slip rate
       invertSlipRateIterative(
@@ -741,17 +733,7 @@ class RateAndState {
         // that moves the normal coupling and the pressurization out of the outer fixed point and
         // into this Newton. The dual carries d|sigma|/dV of the whole composition, including the
         // part that reaches through mu.
-        const Dual<real> sigma = StrengthT::at(
-            step.strengthValues,
-            pointIndex,
-            stickAt(step,
-                    PorePressureT::fluidPressureOffset(pressureStep, pointIndex, trial),
-                    trial,
-                    pointIndex),
-            PorePressureT::fluidPressureSlope(pressureStep, pointIndex),
-            trial,
-            mu);
-        const auto absSigmaDual = abs(sigma);
+        const auto absSigmaDual = abs(normalStressAt(step, pressureStep, pointIndex, trial, mu));
         absSigma[pointIndex] = absSigmaDual.value;
         dAbsSigma[pointIndex] = absSigmaDual.derivative;
         g[pointIndex] = -step.etaInv[pointIndex] * (absSigma[pointIndex] * muF[pointIndex] -
@@ -915,22 +897,17 @@ class RateAndState {
    *   sigma(V) = sigma_stick - V * etaNormal,   etaNormal = (eta * n)_n
    * For every isotropic material etaNormal is zero and this reduces to the previous formula.
    *
-   * The slip rate is taken from slipRateMagnitude, i.e. from the previous outer fixed-point
-   * iteration (or, on entry, from the previous time step). normalStressStick keeps the part that
-   * does not depend on it, so that the Newton solve can follow sigma(V) itself. The strength takes
-   * the normal stress that `StrengthT` makes of it. The points that `frozen` marks keep theirs
-   * (see updateStateVariableIterative).
+   * The slip rate is taken from slipRateMagnitude, i.e. from the previous time step or, after the
+   * solve, from this one, and so is the pressure of the pore fluid. normalStressStick keeps the
+   * part that does not depend on them, so that the Newton solve can follow sigma(V) itself. The
+   * strength takes the normal stress that `StrengthT` makes of it.
    */
   template <common::RangeType Type>
-  SEISSOL_HOSTDEVICE static void
-      updateNormalStress(FrictionLawContext<Cfg, Type>& ctx,
-                         Step<Type>& step,
-                         const PointArray<std::int32_t, Cfg, Type>* frozen = nullptr) {
+  SEISSOL_HOSTDEVICE static void updateNormalStress(FrictionLawContext<Cfg, Type>& ctx,
+                                                    Step<Type>& step) {
     const auto ltsFace = ctx.ltsFace;
     // Todo(SW): consider poroelastic materials together with thermal pressurization
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
-      // without a branch, see updateStateVariableIterative
-      const bool keep = frozen != nullptr && (*frozen)[pointIndex] != 0;
       // the stick keeps what does not follow this step's shear heating; the pressurization
       // enters where sigma is formed, so that the solve can resolve it instead of lagging it
       const real stick = ctx.strengthNormalStress[pointIndex];
@@ -938,18 +915,43 @@ class RateAndState {
                                          stick - PorePressureT::getFluidPressure(ctx, pointIndex) -
                                              ctx.data->slipRateMagnitude[ltsFace][pointIndex] *
                                                  step.etaNormal[pointIndex]);
-      step.normalStressStick[pointIndex] = keep ? step.normalStressStick[pointIndex] : stick;
-      const real ofStrength = StrengthT::at(step.strengthValues, pointIndex, normalStress);
-      step.normalStress[pointIndex] = keep ? step.normalStress[pointIndex] : ofStrength;
+      step.normalStressStick[pointIndex] = stick;
+      step.normalStress[pointIndex] = StrengthT::at(step.strengthValues, pointIndex, normalStress);
     });
   }
 
-  /// tau * V, the shear heating a point produces at the state of the step
+  /// tau * V, the shear heating of this step at the slip rate that the solve has found: under the
+  /// normal stress that this heating leaves, as in the solve.
   template <common::RangeType Type>
-  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static real shearHeating(
-      const FrictionLawContext<Cfg, Type>& ctx, const Step<Type>& step, std::uint32_t pointIndex) {
-    return -ctx.data->mu[ctx.ltsFace][pointIndex] * step.normalStress[pointIndex] *
-           step.localSlipRate[pointIndex];
+  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static real
+      shearHeating(const FrictionLawContext<Cfg, Type>& ctx,
+                   const Step<Type>& step,
+                   const PorePressureT::template StepCoefficients<Type>& pressureStep,
+                   std::uint32_t pointIndex) {
+    const real slipRate = ctx.data->slipRateMagnitude[ctx.ltsFace][pointIndex];
+    const real mu = ctx.data->mu[ctx.ltsFace][pointIndex];
+    return -mu * normalStressAt(step, pressureStep, pointIndex, slipRate, mu) * slipRate;
+  }
+
+  /// The normal stress that the strength takes at the slip rate `slipRate` with the friction
+  /// coefficient `mu`, with the pressure of the shear heating of this step.
+  template <common::RangeType Type, typename S>
+  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S
+      normalStressAt(const Step<Type>& step,
+                     const PorePressureT::template StepCoefficients<Type>& pressureStep,
+                     std::uint32_t pointIndex,
+                     S slipRate,
+                     S mu) {
+    return StrengthT::at(
+        step.strengthValues,
+        pointIndex,
+        stickAt(step,
+                PorePressureT::fluidPressureOffset(pressureStep, pointIndex, slipRate),
+                slipRate,
+                pointIndex),
+        PorePressureT::fluidPressureSlope(pressureStep, pointIndex),
+        slipRate,
+        mu);
   }
 
   /**
@@ -959,7 +961,7 @@ class RateAndState {
    * through the anisotropic coupling, which vanishes for every other material.
    * rs::effectiveNormalStress adds the pressurization by the shear heating of the
    * trial slip rate. The effective normal stress of updateNormalStress is no stick here: it already
-   * holds the pressure of the shear heating of the previous iterate.
+   * holds the pressure of a shear heating.
    */
   template <typename S, typename PressureT, common::RangeType Type>
   SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S stickAt(const Step<Type>& step,
