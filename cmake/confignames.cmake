@@ -51,8 +51,9 @@ set(SEISSOL_MATERIALS_WITHOUT_DR acoustic viscoacoustic)
 #
 # ci-nvhpc: what the CPU CI builds with NVHPC: the configurations of ci-cpu without the orders 4 and
 # 5, each in one precision only, and elastic in order 6 in both. NVHPC takes two to three times the
-# memory of GCC: with ci-cpu, the two largest source files alone (the matrices of the cells and the
-# factory of the friction laws) take 11 GB of the 16 GB that a runner has for all of its processes.
+# memory of GCC: even with these configurations, the largest source files take 5.4 GB (the matrices
+# of the cells) and 3.2 GB (each of the friction laws) of the 16 GB that a runner has for all of its
+# processes.
 #
 # ci-gpu: what the GPU CI builds with TensorForge, in both precisions: the six materials in order 6,
 # viscoelastic and viscoacoustic with 3 mechanisms, and elastic with 32 fused simulations in order 3.

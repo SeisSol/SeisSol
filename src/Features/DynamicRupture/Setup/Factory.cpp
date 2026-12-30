@@ -64,13 +64,17 @@ std::unique_ptr<AbstractFactory> makeFactory(const FactoryInput& input) {
   case misc::FrictionLawType::ImposedSlipRatesDelta:
     return std::make_unique<ImposedSlipRatesDeltaFactory>(input);
   case misc::FrictionLawType::LinearSlipWeakening:
+    return makeLinearSlipWeakening(input);
   case misc::FrictionLawType::LinearSlipWeakeningTPApprox:
-    return makeSlipWeakeningFactory(input);
+    return makeLinearSlipWeakeningTPApprox(input);
   case misc::FrictionLawType::RateAndStateAgingLaw:
+    return makeAgingLaw(input);
   case misc::FrictionLawType::RateAndStateSlipLaw:
+    return makeSlipLaw(input);
   case misc::FrictionLawType::RateAndStateSevereVelocityWeakening:
+    return makeSevereVelocityWeakening(input);
   case misc::FrictionLawType::RateAndStateFastVelocityWeakening:
-    return makeRateAndStateFactory(input);
+    return makeFastVelocityWeakening(input);
   case misc::FrictionLawType::RateAndStateAgingNucleation:
     logError() << "friction law 101 currently disabled";
     return nullptr;
