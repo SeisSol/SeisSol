@@ -95,6 +95,10 @@ struct DRParameters {
   double heatCapacity{0.0};
   double undrainedTPResponse{0.0};
   double initialTemperature{0.0};
+  /// The temperature (K) at which the contacts weaken by flashes of heat; the slip rate where the
+  /// fault weakens falls as the shear zone warms up towards it (see
+  /// dr::friction_law::rs::FlashTemperature). Infinite if the slip rate stays.
+  double weakeningTemperature{std::numeric_limits<double>::infinity()};
   double initialPressure{0.0};
   /// The storage of the shear zone, i.e. how much its porosity grows per unit of pressure (1/Pa),
   /// and the slip rate (m/s) in whose steady state its porosity starts.

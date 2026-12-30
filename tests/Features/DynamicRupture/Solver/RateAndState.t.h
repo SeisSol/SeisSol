@@ -16,6 +16,7 @@
 #include "Features/DynamicRupture/DRParameters.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Physics/Dual.h"
+#include "Features/DynamicRupture/Physics/TPCommon.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FastVelocityWeakeningLaw.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawContext.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawData.h"
@@ -23,6 +24,7 @@
 #include "Features/DynamicRupture/Solver/FrictionLaws/NormalStress.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/PorePressure/DrainedDilatancy.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/PorePressure/NoPorePressure.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/PorePressure/ThermalPressurization.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "TestConfigs.h"
 #include "WavePropagation/Physics/Datastructures.h"
@@ -66,6 +68,13 @@ struct Face {
   static constexpr double DilatancyStorage = 1e-10;
   static constexpr double DilatancySlipScale = 1e-3;
   static constexpr double DrainageTime = 2 * Timestep;
+  // a shear zone so thin that a step heats it by hundreds of kelvins, without an effect on its
+  // fluid
+  static constexpr std::uint32_t NumWavenumbers = dr::misc::DefaultTpGridPoints;
+  static constexpr double InitialTemperature = 483.15;
+  static constexpr double HalfWidth = 1e-4;
+  static constexpr double ThermalDiffusivity = 1e-6;
+  static constexpr double HeatCapacity = 2.7e6;
 
   alignas(Alignment) Points a{};
   alignas(Alignment) Points b{};
@@ -89,6 +98,14 @@ struct Face {
   alignas(Alignment) Points dilatancyCoefficient{};
   alignas(Alignment) Points dilatancySlipScale{};
   alignas(Alignment) Points drainageTime{};
+  alignas(Alignment) Points temperature{};
+  alignas(Alignment) Points halfWidthShearZone{};
+  alignas(Alignment) Points hydraulicDiffusivity{};
+  alignas(Alignment) real theta[NumWavenumbers][dr::misc::NumPaddedPoints<Cfg>]{};
+  alignas(Alignment) real pressureSpectrum[NumWavenumbers][dr::misc::NumPaddedPoints<Cfg>]{};
+  dr::friction_law::tp::GridPoints<real> gridPoints{NumWavenumbers};
+  dr::friction_law::tp::InverseFourierCoefficients<real> inverseFourierCoefficients{NumWavenumbers};
+  dr::friction_law::tp::GaussianHeatSource<real> heatSource{NumWavenumbers};
   alignas(Alignment) Counts unconvergedSlipRates{};
   alignas(Alignment) Counts unconvergedStates{};
   dr::ImpedancesAndEta<Cfg> impAndEta{};
@@ -113,6 +130,9 @@ struct Face {
     fill(dilatancyCoefficient, DilatancyCoefficient);
     fill(dilatancySlipScale, DilatancySlipScale);
     fill(drainageTime, DrainageTime);
+    fill(temperature, InitialTemperature);
+    fill(halfWidthShearZone, HalfWidth);
+    fill(hydraulicDiffusivity, 4 * ThermalDiffusivity);
     // the state variable with which the fault creeps under the initial traction
     fill(stateVariable,
          A * std::log(2 * ReferenceSlipRate / InitialSlipRate *
@@ -124,6 +144,10 @@ struct Face {
     parameters.rsSr0 = ReferenceSlipRate;
     parameters.dilatancyStorage = DilatancyStorage;
     parameters.dilatancyReferenceSlipRate = ReferenceSlipRate;
+    parameters.initialTemperature = InitialTemperature;
+    parameters.thermalDiffusivity = ThermalDiffusivity;
+    parameters.heatCapacity = HeatCapacity;
+    parameters.tpGridPoints = NumWavenumbers;
     data.drParameters = dr::FrictionLawParameters<real>(parameters);
     data.impAndEta = &impAndEta;
     data.impedanceMatrices = &impedanceMatrices;
@@ -149,10 +173,18 @@ struct Face {
     data.dilatancyCoefficient = dilatancyCoefficient;
     data.dilatancySlipScale = dilatancySlipScale;
     data.drainageTime = drainageTime;
+    data.temperature = temperature;
+    data.halfWidthShearZone = halfWidthShearZone;
+    data.hydraulicDiffusivity = hydraulicDiffusivity;
+    data.theta = theta;
+    data.pressureSpectrum = pressureSpectrum;
     data.unconvergedSlipRates = unconvergedSlipRates;
     data.unconvergedStates = unconvergedStates;
 
     args.data = &data;
+    args.tpGridPoints = gridPoints.data().data();
+    args.tpInverseFourierCoefficients = inverseFourierCoefficients.data().data();
+    args.heatSource = heatSource.data().data();
     std::fill(std::begin(args.deltaT), std::end(args.deltaT), static_cast<real>(Timestep));
     ctx.data = &data;
     ctx.args = &args;
@@ -364,6 +396,73 @@ TEST_CASE_TEMPLATE_DEFINE("DR RateAndState solves for the slip rate while the po
   }
 }
 
+// The slip rate where the fault weakens falls with the temperature that the slip of the same step
+// leaves.
+TEST_CASE_TEMPLATE_DEFINE("DR RateAndState solves for the slip rate while the shear zone warms up" *
+                              doctest::test_suite("dynamicrupture"),
+                          Cfg,
+                          RateAndStateWarming) {
+  if constexpr (rateandstate::IsIsotropic<Cfg>) {
+    using real = Real<Cfg>;
+    using TestFace = rateandstate::Face<Cfg,
+                                        dr::friction_law::ImmediateNormalStress<Cfg>,
+                                        dr::friction_law::ThermalPressurization<Cfg>>;
+    constexpr double Range = 690;
+    // about the slip rate of the loaded points, whose state variable follows it within a step
+    constexpr double WeakeningSlipRate = 5;
+    constexpr double SlipScale = 4e-3;
+    TestFace face;
+    TestFace cold;
+    face.data.drParameters.inverseFlashRange = static_cast<real>(1 / Range);
+    for (auto* each : {&face, &cold}) {
+      std::fill(
+          std::begin(each->srW[0]), std::end(each->srW[0]), static_cast<real>(WeakeningSlipRate));
+      std::fill(std::begin(each->sl0[0]), std::end(each->sl0[0]), static_cast<real>(SlipScale));
+      TestFace::Law::updateFrictionAndSlip(each->ctx, 0);
+    }
+
+    const double tolerance = 10 * rateandstate::strengthTolerance<Cfg>();
+    const double initialState =
+        TestFace::A *
+        std::log(2 * TestFace::ReferenceSlipRate / TestFace::InitialSlipRate *
+                 std::sinh(-TestFace::InitialTraction / TestFace::NormalStress / TestFace::A));
+    for (std::uint32_t point = 0; point < TestFace::NumPoints; ++point) {
+      CAPTURE(point);
+      const double slipRate = face.slipRate[0][point];
+      const double warming = face.temperature[0][point] - TestFace::InitialTemperature;
+      CAPTURE(slipRate);
+      CAPTURE(warming);
+      const double share = std::max(0.0, 1 - warming / Range);
+      // (the law takes no slip rate that is smaller by more than this)
+      const double ratio = slipRate / std::max(WeakeningSlipRate * share * share, 1e-4 * slipRate);
+      const double low = 0.6 - 0.004 * std::log(slipRate / TestFace::ReferenceSlipRate);
+      const double steadyFriction = 0.2 + (low - 0.2) / std::pow(1 + std::pow(ratio, 8), 0.125);
+      const double steadyState = TestFace::A * std::log(2 * TestFace::ReferenceSlipRate / slipRate *
+                                                        std::sinh(steadyFriction / TestFace::A));
+      const double state =
+          initialState -
+          (steadyState - initialState) * std::expm1(-slipRate * TestFace::Timestep / SlipScale);
+      const double friction =
+          TestFace::A *
+          std::asinh(slipRate / (2 * TestFace::ReferenceSlipRate) * std::exp(state / TestFace::A));
+      CHECK(face.mu[0][point] == doctest::Approx(friction).epsilon(tolerance));
+
+      const double traction =
+          TestFace::InitialTraction + (TestFace::isLoaded(point) ? TestFace::load(point) : 0);
+      CHECK(traction - TestFace::EtaS * slipRate ==
+            doctest::Approx(-friction * TestFace::NormalStress).epsilon(tolerance).scale(traction));
+      if (TestFace::isLoaded(point)) {
+        CHECK(warming > 100);
+        CHECK(slipRate > 1.05 * cold.slipRate[0][point]);
+      } else {
+        CHECK(slipRate == doctest::Approx(TestFace::InitialSlipRate).epsilon(0.01));
+      }
+      CHECK(face.unconvergedSlipRates[0][point] == 0);
+      CHECK(face.unconvergedStates[0][point] == 0);
+    }
+  }
+}
+
 // The normal stress that the strength takes while the shear heating lifts the pressure of the pore
 // fluid, at a trial slip rate: it solves its equation, and its derivative is that of the solution.
 TEST_CASE_TEMPLATE_DEFINE("DR RegularizedNormalStress resolves the shear heating" *
@@ -417,6 +516,7 @@ TEST_CASE_TEMPLATE_DEFINE("DR RegularizedNormalStress resolves the shear heating
 TEST_CASE_TEMPLATE_APPLY(RateAndStateSolve, DynamicRuptureConfigs);
 TEST_CASE_TEMPLATE_APPLY(RateAndStateRegularized, DynamicRuptureConfigs);
 TEST_CASE_TEMPLATE_APPLY(RateAndStateDilatant, DynamicRuptureConfigs);
+TEST_CASE_TEMPLATE_APPLY(RateAndStateWarming, DynamicRuptureConfigs);
 TEST_CASE_TEMPLATE_APPLY(RegularizedShearHeating, DynamicRuptureConfigs);
 TEST_CASE_TEMPLATE_APPLY(RateAndStateCounts, DynamicRuptureConfigs);
 

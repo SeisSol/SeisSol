@@ -72,6 +72,8 @@ are meant to check:
 * thermal pressurization is the convolution of the frictional heating with the
   Green's function of the diffusion across a Gaussian shear zone, rather than a
   sum over wave numbers;
+* the slip rate above which flashes of heat weaken the contacts of the fault
+  falls with the temperature of the shear zone as Noda et al. (2009) state it;
 * the dilatancy is that of Segall and Rice (1995), whose porosity is a further
   unknown of the differential equation, and the pressure that it takes from the
   pore fluid a convolution with what the flow of the fluid leaves of it;
@@ -1135,7 +1137,9 @@ class SlipWeakening:
                 weakening = 1.0
         return self.mu_s - (self.mu_s - self.mu_d) * weakening
 
-    def evaluate(self, t, state, normal, shear, eta, pressure, coupling=0.0):
+    def evaluate(
+        self, t, state, normal, shear, eta, pressure, coupling=0.0, warming=0.0
+    ):
         friction = self.friction(t, state)
         effective = normal + pressure
         if self.regularization is not None:
@@ -1189,6 +1193,12 @@ class RateAndState:
     locked there. With the regularization, the friction coefficient acts on a
     state of the fault, which relaxes towards max(0, sigma_eff + k V), in the
     place of sigma_eff + k V.
+
+    FL=103 weakens above the slip rate V_w, as the contacts of the fault heat up
+    in flashes, to the temperature T_w=rs_weakeningTemp that weakens them. If it
+    is given, V_w falls while the shear zone of thermal pressurization warms up
+    from T_0 to T (Rice, 2006; Noda et al., 2009, eq. 4):
+    V_w(T) = V_w(T_0) ((T_w - T) / (T_w - T_0))^2, and zero from T_w on.
     """
 
     def __init__(self, law, inputs, loading, regularization=None):
@@ -1202,6 +1212,12 @@ class RateAndState:
         if law == 103:
             self.mu_w = inputs.get("rs_muw", "RS_muw", "mu_w")
             self.v_w = inputs.get("rs_srW")
+            # T_w - T_0
+            self.flash_range = math.inf
+            if inputs.has("rs_weakeningTemp"):
+                self.flash_range = inputs.get("rs_weakeningTemp") - inputs.get(
+                    "tp_iniTemp", "iniTemp"
+                )
         initial_rate = math.hypot(
             inputs.get("rs_iniSlipRate1"), inputs.get("rs_iniSlipRate2")
         )
@@ -1308,7 +1324,12 @@ class RateAndState:
             u = candidate
         return math.exp(u)
 
-    def state_rate(self, rate, psi):
+    def weakening_rate(self, warming):
+        """The slip rate V_w of FL=103 above which the fault weakens, with the
+        shear zone warmer by `warming` (K) than at the start."""
+        return self.v_w * max(0.0, 1.0 - warming / self.flash_range) ** 2
+
+    def state_rate(self, rate, psi, warming=0.0):
         if self.law == 3:
             return 1.0 - rate * psi / self.length
         if self.law == 7:
@@ -1319,11 +1340,16 @@ class RateAndState:
         # FL=103
         ratio = rate / self.v0
         f_lv = self.f0 - (self.b - self.a) * math.log(ratio)
-        mu_ss = self.mu_w + (f_lv - self.mu_w) / (1.0 + (rate / self.v_w) ** 8) ** 0.125
+        # (1 + (V / V_w)^8)^(-1/8), which is zero where V_w is
+        v_w = self.weakening_rate(warming)
+        share = v_w / (v_w**8 + rate**8) ** 0.125
+        mu_ss = self.mu_w + (f_lv - self.mu_w) * share
         psi_ss = self.a * (math.log(2.0) - math.log(ratio) + _log_sinh(mu_ss / self.a))
         return -rate / self.length * (psi - psi_ss)
 
-    def evaluate(self, t, state, normal, shear, eta, pressure, coupling=0.0):
+    def evaluate(
+        self, t, state, normal, shear, eta, pressure, coupling=0.0, warming=0.0
+    ):
         sigma = -(normal + pressure)
         psi = state[3]
         if self.regularization is None:
@@ -1348,7 +1374,7 @@ class RateAndState:
             "heating": traction * rate,
             "state": psi,
         }
-        extra = [self.state_rate(rate, psi)]
+        extra = [self.state_rate(rate, psi, warming)]
         if self.regularization is not None:
             target = max(0.0, sigma + coupling * rate)
             extra.append(self.regularization.change(rate, pressing, target))
@@ -1840,7 +1866,9 @@ class Problem:
             }
         )
 
-    def _rates(self, t, state, pressure, memory=None):
+    def _rates(self, t, state, shear_zone, memory=None):
+        # how much warmer the shear zone is than at the start, and its pressure
+        warming, pressure = shear_zone
         normal, along_y, along_z = self.loading(t)
         # what the pore fluid takes off the normal stress: that of the medium,
         # and that of the shear zone
@@ -1857,7 +1885,14 @@ class Problem:
             eta = float(direction @ self.eta_shear @ direction)
             coupling = float(self.eta_normal @ direction)
             result, extra = self.friction.evaluate(
-                t, state, normal, float(direction @ load), eta, pressure, coupling
+                t,
+                state,
+                normal,
+                float(direction @ load),
+                eta,
+                pressure,
+                coupling,
+                warming,
             )
             rate = result["slip-rate"]
             if self.isotropic or rate == 0.0:
@@ -1908,8 +1943,8 @@ class Problem:
             return temperature, pressure
 
         def observe(t, state, memory):
-            temperature, pressure = shear_zone()
-            rates, result, direction, _ = self._rates(t, state, pressure, memory)
+            temperature, pressure = zone = shear_zone()
+            rates, result, direction, _ = self._rates(t, state, zone, memory)
             row = dict(result)
             row["time"] = t
             # as SeisSol's Pn0 states it: less the pore pressure of the shear
@@ -1946,9 +1981,11 @@ class Problem:
                     probe = [s + scale * k for s, k in zip(state, slopes[previous])]
                     if memory is not None:
                         probe_memory = memory + scale * changes[previous]
-                _, pressure = shear_zone(fraction, current, opening)
                 rates, result, _, change = self._rates(
-                    t + fraction * step, probe, pressure, probe_memory
+                    t + fraction * step,
+                    probe,
+                    shear_zone(fraction, current, opening),
+                    probe_memory,
                 )
                 current = result["heating"]
                 if dilatancy is not None:
@@ -2583,7 +2620,82 @@ def self_test():
         1e-8,
     )
 
-    # the same while the pores open: without a flow, the pressure falls by the
+    # FL=103 weakens above a slip rate that falls while the shear zone warms up:
+    # the state variable rests where the friction coefficient is that of the
+    # steady state, and that is mu_w from the weakening temperature on, however
+    # slowly the fault slips; the warmer the fault, the faster it slips, and a
+    # temperature out of reach changes nothing
+    hot_fault = {
+        "s_xx": -120.0e6,
+        "s_xy": 40.0e6,
+        "nuc_xy": 45.0e6,
+        "rs_a": 0.01,
+        "rs_sl0": 0.2,
+        "rs_srW": 3.0,
+        "tp_halfWidthShearZone": 0.005,
+        "tp_hydraulicDiffusivity": 4.0e-4,
+    }
+    heated = parameters | {
+        "FL": 103,
+        "rs_b": 0.014,
+        "rs_muW": 0.2,
+        "thermalPress": 1,
+        "tp_iniTemp": 483.15,
+        "tp_iniPressure": 0.0,
+        "tp_thermalDiffusivity": 1.0e-6,
+        "tp_heatCapacity": 2.7e6,
+        "tp_undrainedTPResponse": 0.1e6,
+    }
+
+    def flashes(weakening_temperature, width=5e-5):
+        given = heated | {"rs_weakeningTemp": weakening_temperature}
+        problem = Problem(given, hot_fault, medium, medium)
+        return problem.friction, problem.solve(0.125, width)
+
+    law, warming = flashes(1173.15)
+    drift = 0.0
+    for temperature, rate, slowest in (
+        (483.15, 1.0, 3.0),
+        (483.15 + 0.5 * 690.0, 1.0, 0.75),
+        (483.15 + 0.9 * 690.0, 0.02, 0.03),
+        (1173.15, 1e-9, 0.0),
+        (1500.0, 1.0, 0.0),
+    ):
+        low = 0.6 - 0.004 * math.log(rate / 1e-6)
+        friction = 0.2
+        if slowest > 0.0:
+            friction += (low - 0.2) / (1.0 + (rate / slowest) ** 8) ** 0.125
+        rest = 0.01 * math.log(2e-6 / rate * math.sinh(friction / 0.01))
+        pace = law.state_rate(rate, rest, temperature - 483.15)
+        drift = max(drift, abs(pace) * 0.2 / rate)
+    check("the steady state of FL=103 in a warm shear zone", drift, 1e-13)
+    halved = flashes(1173.15, 2.5e-5)[1]
+    for name in ("slip-rate", "temperature"):
+        check(
+            f"{name} of FL=103 with a weakening temperature with half the step",
+            float(
+                np.max(np.abs(warming[name] - halved[name][::2]))
+                / np.max(np.abs(halved[name]))
+            ),
+            1e-6,
+        )
+    plain = Problem(heated, hot_fault, medium, medium).solve(0.125, 5e-5)
+    check(
+        "a warm shear zone weakens the fault, the sooner the lower the temperature",
+        float(
+            not 1.2 * plain["slip"][-1]
+            < 1.1 * warming["slip"][-1]
+            < 0.9 * flashes(700.0)[1]["slip"][-1]
+        ),
+        0.5,
+    )
+    check(
+        "no weakening by a temperature out of reach",
+        float(np.max(np.abs(flashes(1e30)[1]["slip-rate"] - plain["slip-rate"]))),
+        1e-12,
+    )
+
+    # the aging law while the pores open: without a flow, the pressure falls by the
     # porosity over the storage, which strengthens the fault; and pores that do not
     # open change nothing
     pores = {"dilatancy": 1, "dil_storage": 1e-10, "dil_referenceSlipRate": 1e-6}

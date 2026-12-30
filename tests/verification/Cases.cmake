@@ -1473,6 +1473,12 @@ seissol_add_rupture(NAME rupture-imposed-yoffe-normal-average FL 33 FAULT fault-
 seissol_add_rupture(NAME rupture-imposed-yoffe-regularized FL 33 FAULT fault-imposed.yaml
                     SET "DynamicRupture.SlipRateOutputType=0" ${SEISSOL_REGULARIZED}
                     EXPECT_FAILURE "needs a friction law that has a strength")
+seissol_add_rupture(NAME rupture-rs-fvw-weakening-temperature FL 103 FAULT fault-rs-fvw.yaml
+                    SET ${SEISSOL_RS_FVW} "DynamicRupture.rs_weakeningTemp=1173.15"
+                    EXPECT_FAILURE "computes the temperature of the shear zone")
+seissol_add_rupture(NAME rupture-rs-fvw-tp-cold-contacts FL 103 FAULT fault-rs-fvw-tp.yaml
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} "DynamicRupture.rs_weakeningTemp=300.0"
+                    EXPECT_FAILURE "has to be higher than the initial temperature")
 seissol_add_rupture(NAME rupture-lsw-dilatancy FL 16 FAULT fault-lsw.yaml
                     SET ${SEISSOL_DILATANCY}
                     EXPECT_FAILURE "needs a rate-and-state friction law")
@@ -2512,6 +2518,13 @@ seissol_add_fault1d(NAME fault1d-rs-fvw-tp-equal FL 103 FAULT fault1d-rs-fvw-tp.
                     STEPS 2048 SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_FAULT1D_TP_OUTPUT}
                         "DynamicRupture.tp_thermalDiffusivity=4.0e-4"
                     LABELS convergence)
+# The slip rate where the fault weakens, 3 m/s at first, falls while the shear zone warms up: to
+# 0.2 m/s within the run.
+seissol_add_fault1d(NAME fault1d-rs-fvw-tp-warming FL 103
+                    FAULT fault1d-rs-fvw-tp-warming.yaml STEPS 2048
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} "DynamicRupture.rs_weakeningTemp=1173.15"
+                        ${SEISSOL_FAULT1D_TP_OUTPUT}
+                    LABELS convergence)
 # The friction coefficient of rate and state acts on the regularized normal stress. With the aging
 # and the slip law, the nucleation takes a part of the compression, and at rest the fault follows it
 # within pc_prakashLength / pc_vstar, 50 ms here; the other two laws lose the normal stress to the
@@ -2562,6 +2575,13 @@ seissol_add_fault1d(NAME fault1d-rs-fvw-tp-dilatancy-regularized FL 103
                     FAULT fault1d-rs-fvw-tp-dilatancy.yaml STEPS 2048
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_DILATANCY}
                         ${SEISSOL_REGULARIZED} ${SEISSOL_FAULT1D_TP_OUTPUT}
+                    LABELS convergence)
+# the same with contacts that need no slip any more to weaken once the shear zone is at 700 K, which
+# happens within the run
+seissol_add_fault1d(NAME fault1d-rs-fvw-tp-overheated FL 103
+                    FAULT fault1d-rs-fvw-tp-warming.yaml STEPS 2048
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} "DynamicRupture.rs_weakeningTemp=700.0"
+                        ${SEISSOL_DILATANCY} ${SEISSOL_REGULARIZED} ${SEISSOL_FAULT1D_TP_OUTPUT}
                     LABELS convergence)
 foreach (law yoffe:33 gaussian:34)
   string(REPLACE ":" ";" law ${law})

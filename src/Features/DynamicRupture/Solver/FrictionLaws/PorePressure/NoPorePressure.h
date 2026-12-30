@@ -27,6 +27,7 @@ class NoPorePressure {
   using real = Real<Cfg>;
 
   static constexpr bool Active = false;
+  static constexpr bool HasTemperature = false;
   /// whether the slip opens pores
   static constexpr bool Dilates = false;
 

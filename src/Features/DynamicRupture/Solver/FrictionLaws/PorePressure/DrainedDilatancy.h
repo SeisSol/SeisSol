@@ -41,6 +41,7 @@ class DrainedDilatancy {
 
   static constexpr bool Active = true;
   static constexpr bool Dilates = true;
+  static constexpr bool HasTemperature = false;
 
   /// what a sub-step keeps of the points of a range
   template <common::RangeType Type>

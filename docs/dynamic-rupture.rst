@@ -546,6 +546,34 @@ with
 
 :math:`\mu_{ss}` is the friction coefficient of a fault that slips steadily: the one of the slip law, :math:`\mu_{lv}`, far below the slip rate :math:`V_w`, and :math:`\mu_w` far above it, as if the contacts on the fault lost their strength in flashes of heat (Rice, 2006).
 
+.. _weakening-temperature:
+
+A contact weakens when it reaches a temperature :math:`T_w`, for which the less heat is missing, the warmer the shear zone around it already is.
+So :math:`V_w` should fall while the fault slips and heats up.
+With :ref:`thermal pressurization<thermal-pressurization>`, SeisSol computes the temperature :math:`T` of the shear zone, and takes that into account if the :code:`DynamicRupture` namelist gives :math:`T_w`:
+
+.. code-block:: Fortran
+
+  &DynamicRupture
+  thermalPress = 1
+  rs_weakeningTemp = 1173.15           ! T_w [K]
+
+:math:`V_w` is then the one of Noda et al. (2009, `Journal of Geophysical Research <https://doi.org/10.1029/2008JB006143>`__, eq. 4),
+
+.. math::
+
+  V_w(T) = V_w(T_0) \left( \frac{T_w - T}{T_w - T_0} \right)^2 \quad \text{for } T < T_w,
+
+and zero from :math:`T_w` on, where the fault is as weak as :math:`\mu_w` at any slip rate.
+:code:`rs_srW` is :math:`V_w(T_0)`, the one at the initial temperature :math:`T_0`, :code:`tp_iniTemp`.
+Noda et al. (2009) take :math:`T_w` = 900 °C, and find a :math:`V_w` of 0.17 m/s at 210 °C.
+Without :code:`rs_weakeningTemp`, :math:`V_w` stays as it is.
+
+Two things to keep in mind:
+
+* The model describes single contacts that are much hotter than the rock around them. Where the whole shear zone comes close to :math:`T_w`, it leaves its range, and the rock melts or decomposes.
+* The formula keeps all properties of the rock but its temperature. In the laboratory, :math:`V_w` of quartzite, granite and gabbro did not fall, but grew by about 30 % when the fault had been heated from 25 °C to 240 °C or more before it slipped, which Passelègue et al. (2014, `Geophysical Research Letters <https://doi.org/10.1002/2013GL058374>`__) put down to contacts that soften with the temperature, among others.
+
 
 Note that from the merge of pull request `#306 <https://github.com/SeisSol/SeisSol/pull/306>`__ of March 17th, 2021 to the merge of pull request `#752 <https://github.com/SeisSol/SeisSol/pull/752>`__ of December 22nd, 2022, the state variable was enforced positive in this friction law.
 This enforcement aimed at avoiding the state variable getting negative because of Gibbs effects when projecting the state increment onto the modal basis functions (resampling matrix).
@@ -592,6 +620,8 @@ What heats the shear zone is the strength of the fault times the slip rate.
 The strength of linear slip weakening contains the cohesion, which heats as the friction does, but which the pore pressure does not lower.
 The traction of the :ref:`nonlinear radiation damping<nonlinear-radiation-damping>` does not heat: it stands for what yields off the fault.
 With the :ref:`regularization after Prakash and Clifton<prakash-clifton>`, a change of the pore pressure reaches the strength like one of the normal stress, that is, over the time :math:`L / (|V| + v^*)`.
+
+The temperature can also :ref:`lower the slip rate<weakening-temperature>` above which strong velocity weakening (:code:`FL=103`) sets in.
 
 TP generates 2 additional on-fault outputs: Pore pressure and temperature (see fault output).
 

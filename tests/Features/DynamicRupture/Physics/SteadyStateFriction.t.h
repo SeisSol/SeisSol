@@ -102,6 +102,93 @@ TEST_CASE_TEMPLATE("DR SteadyStateFriction slope of flash heating" *
   }
 }
 
+TEST_CASE_TEMPLATE("DR SteadyStateFriction in a warm shear zone" *
+                       doctest::test_suite("dynamicrupture"),
+                   T,
+                   float,
+                   double) {
+  using namespace steadystatefriction;
+  const auto curve = tpv104<T>();
+  const auto reference = tpv104<double>();
+  constexpr double Epsilon = 100 * std::numeric_limits<T>::epsilon();
+  // the contacts of Noda et al. (2009) weaken at 900 degrees Celsius, on a fault of 210 at first
+  constexpr double Initial = 483.15;
+  constexpr double Range = 690;
+  const rs::FlashTemperature<T> flash{.initial = T(Initial), .inverseRange = T(1 / Range)};
+  // the slip rate of the weakening while the slip rate changes the temperature by `heating` (K s/m)
+  const auto weakening = [&](double temperature, double heating) {
+    return flash.weakeningSlipRate(curve.srW,
+                                   Dual<T>{static_cast<T>(temperature), static_cast<T>(heating)});
+  };
+
+  SUBCASE("the slip rate of the weakening falls with the square of the heat that is missing") {
+    for (const double share : {1.0, 0.75, 0.5, 0.125}) {
+      CAPTURE(share);
+      const auto slipRate = weakening(Initial + Range * (1 - share), 2.0);
+      // (the difference of the temperatures is rounded as the temperatures are)
+      CHECK(slipRate.value ==
+            doctest::Approx(reference.srW * share * share).epsilon(Epsilon / share));
+      CHECK(slipRate.derivative ==
+            doctest::Approx(-2 * reference.srW * share / Range * 2.0).epsilon(Epsilon / share));
+    }
+    for (const double beyond : {1.0, 1e4}) {
+      CAPTURE(beyond);
+      const auto slipRate = weakening(Initial + Range + beyond, 2.0);
+      CHECK(slipRate.value == 0);
+      CHECK(slipRate.derivative == 0);
+    }
+  }
+
+  SUBCASE("it stays without a weakening temperature") {
+    const rs::FlashTemperature<T> none{.initial = T(Initial), .inverseRange = T(0)};
+    for (const double slipRate : {1e-9, 0.1, 20.0}) {
+      CAPTURE(slipRate);
+      const T weakeningSlipRate = none.weakeningSlipRate(curve.srW, T(5000));
+      CHECK(weakeningSlipRate == curve.srW);
+      CHECK(curve.at(static_cast<T>(slipRate), weakeningSlipRate) ==
+            curve(static_cast<T>(slipRate)));
+    }
+  }
+
+  SUBCASE("the slope has the part of the slip rate that heats") {
+    for (const double share : {1.0, 0.5, 0.125}) {
+      for (const double slipRate : {1e-9, 1e-3, 0.02, 0.1, 1.0}) {
+        CAPTURE(share);
+        CAPTURE(slipRate);
+        // the hotter, the faster the fault slips
+        const double heating = 0.1 * Range / slipRate;
+        const double weakeningSlipRate = reference.srW * share * share;
+        const double ratio = slipRate / weakeningSlipRate;
+        const double power = std::pow(ratio, 8);
+        const double root = std::pow(1 + power, 0.125);
+        const double excess = lowVelocityFriction(reference, slipRate) - reference.muW;
+        // V times the slope: of the logarithm, and of the root by the ratio, which grows with the
+        // slip rate and with the temperature
+        const double expected =
+            (-(reference.b - reference.a) - excess * power / (1 + power) * (1 + 2 * 0.1 / share)) /
+            root;
+
+        const auto friction = curve.at(Dual<T>{static_cast<T>(slipRate), T(1)},
+                                       weakening(Initial + Range * (1 - share), heating));
+        CHECK(friction.value ==
+              doctest::Approx(reference.muW + excess / root).epsilon(Epsilon / share));
+        CHECK(friction.derivative * static_cast<T>(slipRate) ==
+              doctest::Approx(expected).epsilon(20 * Epsilon / share));
+      }
+    }
+  }
+
+  SUBCASE("fully weakened where no heat is missing") {
+    for (const double slipRate : {1e-9, 1e-3, 1.0, 100.0}) {
+      CAPTURE(slipRate);
+      const auto friction = curve.at(Dual<T>{static_cast<T>(slipRate), T(1)}, Dual<T>(T(0)));
+      CHECK(friction.value == doctest::Approx(reference.muW).epsilon(5e-4));
+      CHECK(friction.derivative * static_cast<T>(slipRate) ==
+            doctest::Approx(0.0).epsilon(1e-5).scale(1.0));
+    }
+  }
+}
+
 TEST_CASE_TEMPLATE("DR SteadyStateFriction from the state variable" *
                        doctest::test_suite("dynamicrupture"),
                    T,

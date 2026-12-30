@@ -16,6 +16,7 @@
 #include "Features/DynamicRupture/Output/FaultOutputParameters.h"
 #include "Features/DynamicRupture/Setup/ReadParameters.h"
 
+#include <cmath>
 #include <set>
 #include <string>
 #include <utility>
@@ -446,6 +447,66 @@ TEST_CASE("readDRParameters needs no regularization without a fault" *
 
   CHECK_FALSE(params.isDynamicRuptureEnabled);
   CHECK_FALSE(params.isPrakashCliftonOn);
+}
+
+// ---------------------------------------------------------------------------
+// readDRParameters: the temperature that weakens the contacts on the fault
+// ---------------------------------------------------------------------------
+
+TEST_CASE("readDRParameters takes a weakening temperature with thermal pressurization" *
+          doctest::test_suite("initializer")) {
+  for (const bool given : {false, true}) {
+    CAPTURE(given);
+    YAML::Node node = YAML::Load(R"(
+      dynamicrupture:
+        fl: 103
+        modelfilename: fault.yaml
+        rs_f0: 0.6
+        rs_b: 0.012
+        rs_sr0: 1.0e-6
+        rs_muw: 0.2
+        rs_inisliprate1: 1.0e-16
+        rs_inisliprate2: 0.0
+        thermalpress: 1
+        tp_initemp: 483.15
+        tp_inipressure: -80.0e6
+        tp_thermaldiffusivity: 1.0e-6
+        tp_heatcapacity: 2.7e6
+        tp_undrainedtpresponse: 0.1e6
+    )");
+    if (given) {
+      node["dynamicrupture"]["rs_weakeningtemp"] = 1173.15;
+    }
+    ParameterReader reader(node, "", false);
+    const auto params = readDRParameters(
+        &reader, RunConfigs{.config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1});
+
+    CHECK(params.isDynamicRuptureEnabled);
+    const dr::FrictionLawParameters<double> lawParameters(params);
+    if (given) {
+      CHECK(params.weakeningTemperature == 1173.15);
+      CHECK(lawParameters.inverseFlashRange == doctest::Approx(1.0 / 690.0));
+    } else {
+      CHECK(std::isinf(params.weakeningTemperature));
+      CHECK(lawParameters.inverseFlashRange == 0);
+    }
+  }
+}
+
+TEST_CASE("readDRParameters needs no weakening temperature without a fault" *
+          doctest::test_suite("initializer")) {
+  // a law that does not take the temperature, which is an error if there is a fault
+  const YAML::Node node = YAML::Load(R"(
+    dynamicrupture:
+      fl: 16
+      rs_weakeningtemp: 1173.15
+  )");
+  ParameterReader reader(node, "", false);
+  const auto params = readDRParameters(
+      &reader, RunConfigs{.config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1});
+
+  CHECK_FALSE(params.isDynamicRuptureEnabled);
+  CHECK(std::isinf(params.weakeningTemperature));
 }
 
 // ---------------------------------------------------------------------------

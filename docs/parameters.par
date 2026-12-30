@@ -123,6 +123,9 @@ dilatancy = 0                 ! 1: the slip opens pores in the shear zone, which
 dil_storage = 1.0e-10         ! dilatancy = 1 only: how much the porosity of the shear zone takes up per unit of
                               ! pressure [1/Pa]
 dil_referenceSlipRate = 1.0e-9 ! dilatancy = 1 only: the slip rate in whose steady state the porosity starts [m/s]
+!rs_weakeningTemp = 1173.15   ! FL = 103 with thermalPress = 1 only: the temperature [K] that weakens the contacts on
+                              ! the fault. The slip rate rs_srW, then the one at tp_iniTemp, falls as the shear
+                              ! zone warms up towards it; without this parameter, rs_srW stays
 frictionTimeRule = 'box'      ! how the slip rates at the time points of a step add up to the slip.
                               ! 'box': each one holds since the time point before (first order in time)
                               ! 'collocation': as a polynomial in time, of the order of the scheme

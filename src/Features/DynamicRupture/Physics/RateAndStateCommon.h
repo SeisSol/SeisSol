@@ -167,6 +167,12 @@ SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE constexpr T positivePart(T x) {
   return valueOf(x) > 0 ? x : T(0);
 }
 
+/// max(x, y) in the same way; of two equal numbers x, with its derivative
+template <typename T>
+SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE constexpr T larger(T x, T y) {
+  return valueOf(x) >= valueOf(y) ? x : y;
+}
+
 /**
   The mean of exp(-s) over the interval from zero to z, (1 - exp(-z)) / z.
 

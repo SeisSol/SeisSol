@@ -30,7 +30,9 @@ namespace seissol::dr::friction_law {
 /// the fault slips, the state variable (without a unit) approaches its steady state, in which the
 /// friction coefficient falls towards muW above the slip rate srW. `PorePressureT` computes the
 /// pressure of the pore fluid (NoPorePressure, ThermalPressurization), and `NormalStressT` says how
-/// the strength follows the normal stress (ImmediateNormalStress, RegularizedNormalStress).
+/// the strength follows the normal stress (ImmediateNormalStress, RegularizedNormalStress). Where
+/// `PorePressureT` knows the temperature of the shear zone, srW falls with it, if the parameters
+/// say so (rs::FlashTemperature).
 template <typename Cfg, typename PorePressureT, typename NormalStressT = ImmediateNormalStress<Cfg>>
 class FastVelocityWeakeningLaw
     : public RateAndState<Cfg,
@@ -51,11 +53,14 @@ class FastVelocityWeakeningLaw
   struct Parameters : public RateAndStateParameters<Cfg> {
     const real* __restrict muW;
     const real* __restrict srW;
+    rs::FlashTemperature<real> flashTemperature;
 
     template <common::RangeType Type>
     SEISSOL_HOSTDEVICE explicit Parameters(const FrictionLawContext<Cfg, Type>& ctx)
         : RateAndStateParameters<Cfg>(ctx), muW(ctx.data->muW[ctx.ltsFace]),
-          srW(ctx.data->srW[ctx.ltsFace]) {}
+          srW(ctx.data->srW[ctx.ltsFace]),
+          flashTemperature{.initial = ctx.data->drParameters.initialTemperature,
+                           .inverseRange = ctx.data->drParameters.inverseFlashRange} {}
   };
 
   /// the precision the state variable of this law is stated in
@@ -67,6 +72,9 @@ class FastVelocityWeakeningLaw
 
   /// the state variable of this law is about as large as a friction coefficient at all times
   static constexpr bool BuffersStateChange = true;
+
+  /// for the slip rate where the fault weakens
+  static constexpr bool TakesTemperature = PorePressureT::HasTemperature;
 
   /**
    * Integrates the state variable ODE in time
@@ -80,17 +88,19 @@ class FastVelocityWeakeningLaw
    * @param stateVarReference \f$ \Psi_0 \f$
    * @param timeIncrement \f$ t \f$
    * @param localSlipRate \f$ V \f$
+   * @param temperature the temperature of the shear zone, if the law takes it (TakesTemperature)
    * @return \f$ \Psi(t) - \Psi_0 \f$
    */
   /// generic over the scalar the slip rate arrives in, so that the inversion can differentiate
   /// the state variable by the very slip rate it is solving for
-  template <typename S>
+  template <typename S, typename... TemperatureT>
   SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S
       stateVariableChange(const Parameters& parameters,
                           std::uint32_t pointIndex,
                           real stateVarReference,
                           real timeIncrement,
-                          S localSlipRate) {
+                          S localSlipRate,
+                          TemperatureT... temperature) {
     using vmath::expm1;
     const real localA = parameters.a[pointIndex];
     const real localSl0 = parameters.sl0[pointIndex];
@@ -101,7 +111,8 @@ class FastVelocityWeakeningLaw
                                                           .f0 = parameters.f0[pointIndex],
                                                           .srW = parameters.srW[pointIndex],
                                                           .muW = parameters.muW[pointIndex]};
-    const S steadyStateFrictionCoefficient = steadyStateFriction(localSlipRate);
+    const S steadyStateFrictionCoefficient =
+        frictionOf(steadyStateFriction, parameters, localSlipRate, temperature...);
     // TODO: check again, if double precision is necessary here (earlier, there were cancellation
     // issues)
     // stated over V / (2 V_0) rather than under 2 V_0 / V: the reciprocal's derivative is
@@ -122,29 +133,38 @@ class FastVelocityWeakeningLaw
     return (steadyStateStateVariable - stateVarReference) * exp1m;
   }
 
-  /// the state variable after the time increment
-  template <typename S>
+  /// the state variable after the time increment, with the arguments of stateVariableChange
+  template <typename S, typename... TemperatureT>
   SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S stateVariableAt(const Parameters& parameters,
                                                                     std::uint32_t pointIndex,
                                                                     real stateVarReference,
                                                                     real timeIncrement,
-                                                                    S localSlipRate) {
-    return stateVarReference +
-           stateVariableChange(
-               parameters, pointIndex, stateVarReference, timeIncrement, localSlipRate);
+                                                                    S localSlipRate,
+                                                                    TemperatureT... temperature) {
+    return stateVarReference + stateVariableChange(parameters,
+                                                   pointIndex,
+                                                   stateVarReference,
+                                                   timeIncrement,
+                                                   localSlipRate,
+                                                   temperature...);
   }
 
   /// The friction coefficient at a slip rate, with the state variable evaluated at that very slip
   /// rate. Both dependencies travel through the scalar, so a dual number comes back carrying
-  /// d(mu)/dV of the composition.
-  template <typename S>
+  /// d(mu)/dV of the composition; so does the temperature, if the law takes it.
+  template <typename S, typename... TemperatureT>
   SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S updateMuFolded(const Parameters& parameters,
                                                                    std::uint32_t pointIndex,
                                                                    S slipRate,
                                                                    real stateVarReference,
-                                                                   real timeIncrement) {
-    const auto stateVariable = stateVariableAt(
-        parameters, pointIndex, stateVarReference, timeIncrement, dualCast<StateScalar>(slipRate));
+                                                                   real timeIncrement,
+                                                                   TemperatureT... temperature) {
+    const auto stateVariable = stateVariableAt(parameters,
+                                               pointIndex,
+                                               stateVarReference,
+                                               timeIncrement,
+                                               dualCast<StateScalar>(slipRate),
+                                               temperature...);
 
     const S localStateVariable = dualCast<real>(stateVariable);
     const real localA = parameters.a[pointIndex];
@@ -226,6 +246,26 @@ class FastVelocityWeakeningLaw
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
       ctx.data->stateVariable[ltsFace][pointIndex] += resampledDeltaStateVar[pointIndex];
     });
+  }
+
+  private:
+  /// the friction coefficient of the steady state `curve` at the slip rate `slipRate` (m/s)
+  template <typename S>
+  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S frictionOf(
+      const rs::FlashHeatingCurve<real>& curve, const Parameters& /*parameters*/, S slipRate) {
+    static_assert(!TakesTemperature, "the law needs the temperature of the shear zone");
+    return curve(slipRate);
+  }
+
+  /// the same with the shear zone at the temperature `temperature` (K)
+  template <typename S>
+  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S
+      frictionOf(const rs::FlashHeatingCurve<real>& curve,
+                 const Parameters& parameters,
+                 S slipRate,
+                 S temperature) {
+    return curve.at(slipRate,
+                    parameters.flashTemperature.weakeningSlipRate(curve.srW, temperature));
   }
 };
 

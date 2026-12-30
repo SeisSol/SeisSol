@@ -122,7 +122,8 @@ struct RateAndStateParameters {
  *   copyLawStorageToLocal(data, layerData, place),
  *   stateVariableAt(parameters, pointIndex, stateVarReference, timeIncrement, slipRate), and, if it
  *   sets BuffersStateChange, stateVariableChange with the same arguments,
- *   updateMuFolded(parameters, pointIndex, slipRate, stateVarReference, timeIncrement),
+ *   updateMuFolded(parameters, pointIndex, slipRate, stateVarReference, timeIncrement), and, if it
+ *   sets TakesTemperature, the temperature of the shear zone as the last argument of both,
  *   getMuDetails(ctx, parameters), updateMu(parameters, pointIndex, slipRate, details),
  *   resampleStateVar(ctx).
  * `PorePressureT` (NoPorePressure, ThermalPressurization, DrainedDilatancy) computes the pressure
@@ -153,6 +154,10 @@ class RateAndState {
   /// variable stays of the same magnitude over a step: where it falls by decades, the change would
   /// keep the rounding error of the state variable that the step started from.
   static constexpr bool BuffersStateChange = false;
+
+  /// Whether the law takes the temperature of the shear zone, which `PorePressureT` has to know
+  /// then. It takes the one at the end of the sub-step, at the slip rate that it is asked for.
+  static constexpr bool TakesTemperature = false;
 
   static void copySpecificStorageDataToLocal(FrictionLawData<Cfg>* data,
                                              DynamicRupture::Layer& layerData,
@@ -374,6 +379,8 @@ class RateAndState {
                                    std::uint32_t timeIndex) {
     static_assert(LawT::FoldsStateVariable || !LawT::BuffersStateChange,
                   "a change has to be added to the buffer once per sub-step, not per iteration");
+    static_assert(LawT::BuffersStateChange || !LawT::TakesTemperature,
+                  "only the change of a buffered state variable takes the temperature");
     const auto ltsFace = ctx.ltsFace;
     const real timeIncrement = ctx.args->deltaT[timeIndex];
     alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> testSlipRate{};
@@ -516,7 +523,15 @@ class RateAndState {
       // SV from mean slip rate in tmp
       const auto meanSlipRate = static_cast<LawT::StateScalar>(step.localSlipRate[pointIndex]);
       const real reference = step.stateVarReference[pointIndex];
-      if constexpr (LawT::BuffersStateChange) {
+      if constexpr (LawT::TakesTemperature) {
+        ctx.stateVariableBuffer[pointIndex] += static_cast<real>(
+            LawT::stateVariableChange(parameters,
+                                      pointIndex,
+                                      reference,
+                                      deltaT,
+                                      meanSlipRate,
+                                      PorePressureT::getTemperature(ctx, pointIndex)));
+      } else if constexpr (LawT::BuffersStateChange) {
         ctx.stateVariableBuffer[pointIndex] += static_cast<real>(
             LawT::stateVariableChange(parameters, pointIndex, reference, deltaT, meanSlipRate));
       } else {
@@ -541,7 +556,14 @@ class RateAndState {
       const real slipRateMagnitude = ctx.data->slipRateMagnitude[ltsFace][pointIndex];
       // update LocMu for next strength determination, only needed for last update
       real mu{};
-      if constexpr (LawT::FoldsStateVariable) {
+      if constexpr (LawT::TakesTemperature) {
+        mu = LawT::updateMuFolded(parameters,
+                                  pointIndex,
+                                  slipRateMagnitude,
+                                  step.stateVarReference[pointIndex],
+                                  deltaT,
+                                  PorePressureT::getTemperature(ctx, pointIndex));
+      } else if constexpr (LawT::FoldsStateVariable) {
         mu = LawT::updateMuFolded(
             parameters, pointIndex, slipRateMagnitude, step.stateVarReference[pointIndex], deltaT);
       } else {
@@ -709,8 +731,7 @@ class RateAndState {
         const Dual<real> trial(x, static_cast<real>(1.0));
         Dual<real> mu{};
         if constexpr (LawT::FoldsStateVariable) {
-          mu = LawT::updateMuFolded(
-              parameters, pointIndex, trial, step.stateVarReference[pointIndex], timeIncrement);
+          mu = foldedMuAt(parameters, step, pressureStep, pointIndex, timeIncrement, trial);
         } else {
           mu = LawT::updateMu(parameters, pointIndex, trial, details);
         }
@@ -832,11 +853,8 @@ class RateAndState {
       }
       real mu{};
       if constexpr (LawT::FoldsStateVariable) {
-        mu = LawT::updateMuFolded(parameters,
-                                  pointIndex,
-                                  slipRateTest[pointIndex],
-                                  step.stateVarReference[pointIndex],
-                                  timeIncrement);
+        mu = foldedMuAt(
+            parameters, step, pressureStep, pointIndex, timeIncrement, slipRateTest[pointIndex]);
       } else {
         mu = LawT::updateMu(parameters, pointIndex, slipRateTest[pointIndex], details);
       }
@@ -847,6 +865,34 @@ class RateAndState {
       convergedInner[pointIndex] =
           frozen[pointIndex] != 0 ? convergedInner[pointIndex] : converged[pointIndex];
     });
+  }
+
+  /// The friction coefficient of a law that folds its state variable, at the trial slip rate
+  /// `slipRate` of a sub-step, a real or a number that carries its derivative.
+  template <common::RangeType Type, typename ParametersT, typename S>
+  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S foldedMuAt(
+      const ParametersT& parameters,
+      const Step<Type>& step,
+      [[maybe_unused]] const PorePressureT::template StepCoefficients<Type>& pressureStep,
+      std::uint32_t pointIndex,
+      real timeIncrement,
+      S slipRate) {
+    const real reference = step.stateVarReference[pointIndex];
+    if constexpr (LawT::TakesTemperature) {
+      // The slip rate leaves this traction on the fault. It is the strength at the root of the
+      // solve, so that the temperature is the one of the shear heating there.
+      const S traction =
+          step.absoluteShearTraction[pointIndex] - slipRate / step.etaInv[pointIndex];
+      return LawT::updateMuFolded(
+          parameters,
+          pointIndex,
+          slipRate,
+          reference,
+          timeIncrement,
+          PorePressureT::temperatureAt(pressureStep, pointIndex, traction * slipRate));
+    } else {
+      return LawT::updateMuFolded(parameters, pointIndex, slipRate, reference, timeIncrement);
+    }
   }
 
   /// the coefficients of mu precomputed from the state variable of the points; empty for a law that

@@ -131,10 +131,11 @@ The exact solutions
    without, for the rate-and-state laws FL=3, 4, 7 and 103, for all of these
    with the Prakash-Clifton regularization or without, for all but the proxy
    with thermal pressurization or without, for those of rate and state with the
-   dilatancy of the shear zone or without, and for the imposed slip rates FL=33
-   and 34. The friction laws follow :doc:`dynamic-rupture` and
-   :doc:`slip-rate-on-dr` and the publications they point to, not the code they
-   are meant to check.
+   dilatancy of the shear zone or without, for FL=103 with a slip rate of the
+   weakening that falls with the temperature of the shear zone or without, and
+   for the imposed slip rates FL=33 and 34. The friction laws follow
+   :doc:`dynamic-rupture` and :doc:`slip-rate-on-dr` and the publications they
+   point to, not the code they are meant to check.
 
    In an anelastic medium (:doc:`attenuation`), the shear modulus relaxes as
    :math:`M(s) = \mu_U (1 - \sum_l Y_l \omega_l / (s + \omega_l))` for the
@@ -209,6 +210,10 @@ Case                                                   What it adds
                                                        and the fluid
 ``fault1d-lsw-traction``, ``-traction-*``              the stresses as tractions along the strike and the dip
 ``fault1d-lsw-unstressed``                             a fault without strength and traction at the start
+``fault1d-rs-fvw-tp-warming``, ``-tp-overheated``      a slip rate of the weakening that falls while the shear
+                                                       zone warms up, and vanishes in the second case, which
+                                                       has the dilatancy and the Prakash-Clifton
+                                                       regularization as well
 ``fault1d-*-damping``                                  nonlinear radiation damping: slip weakening, in tilted,
                                                        anelastic and porous media as well, its proxy of thermal
                                                        pressurization, and its Prakash-Clifton regularization

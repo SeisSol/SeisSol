@@ -85,6 +85,7 @@ FrictionLawParameters<RealT>::FrictionLawParameters(
       thermalDiffusivity(parameters.thermalDiffusivity), heatCapacity(parameters.heatCapacity),
       undrainedTPResponse(parameters.undrainedTPResponse),
       initialTemperature(parameters.initialTemperature),
+      inverseFlashRange(1.0 / (parameters.weakeningTemperature - parameters.initialTemperature)),
       initialPressure(parameters.initialPressure), dilatancyStorage(parameters.dilatancyStorage),
       dilatancyReferenceSlipRate(parameters.dilatancyReferenceSlipRate), vStar(parameters.vStar),
       prakashLength(parameters.prakashLength), dampingExponent(parameters.dampingExponent),

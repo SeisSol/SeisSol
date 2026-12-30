@@ -45,10 +45,52 @@ struct FlashHeatingCurve {
   /// the friction coefficient at the slip rate `slipRate` (m/s)
   template <typename S>
   SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE S operator()(S slipRate) const {
+    return atRatio(slipRate, slipRate / srW);
+  }
+
+  /// The same with the slip rate `weakeningSlipRate` (m/s) in the place of srW. It may fall to
+  /// zero; the fault is fully weakened then.
+  template <typename S>
+  [[nodiscard]] SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE S at(S slipRate,
+                                                              S weakeningSlipRate) const {
+    // The eighth power of a larger ratio of the two leaves the range of single precision. All but
+    // a ten-thousandth of the weakening has happened there.
+    constexpr T SmallestShare = 1e-4;
+    return atRatio(slipRate, slipRate / larger(weakeningSlipRate, slipRate * SmallestShare));
+  }
+
+  private:
+  /// the friction coefficient at the slip rate `slipRate` (m/s), which is `ratio` times the one
+  /// above which the fault weakens
+  template <typename S>
+  [[nodiscard]] SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE S atRatio(S slipRate, S ratio) const {
     using vmath::log;
     const S lowVelocityFriction = positivePart(f0 - (b - a) * log(slipRate / sr0));
-    return muW + (lowVelocityFriction - muW) /
-                     eighthRoot(static_cast<T>(1.0) + misc::power<8>(slipRate / srW));
+    return muW +
+           (lowVelocityFriction - muW) / eighthRoot(static_cast<T>(1.0) + misc::power<8>(ratio));
+  }
+};
+
+/**
+ * How the slip rate \f$ V_w \f$ of FlashHeatingCurve falls while the shear zone warms up (Rice,
+ * 2006; Noda et al., 2009, doi:10.1029/2008JB006143, eq. 4): the warmer a contact is when it forms,
+ * the sooner its flash of heat reaches the temperature \f$ T_w \f$ that weakens it,
+ * \f[ V_w(T) = V_w(T_0) \left( \frac{T_w - T}{T_w - T_0} \right)^2. \f]
+ */
+template <typename T>
+struct FlashTemperature {
+  /// the temperature \f$ T_0 \f$ (K) that the slip rate is given at
+  T initial{};
+  /// \f$ 1 / (T_w - T_0) \f$ (1/K); zero if the slip rate does not depend on the temperature
+  T inverseRange{};
+
+  /// \f$ V_w \f$ (m/s) at the temperature `temperature` (K) of the shear zone; it vanishes from
+  /// \f$ T_w \f$ on. `srW` is the one at \f$ T_0 \f$.
+  template <typename S>
+  [[nodiscard]] SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE S weakeningSlipRate(T srW,
+                                                                             S temperature) const {
+    const S share = positivePart(static_cast<T>(1.0) - (temperature - initial) * inverseRange);
+    return srW * (share * share);
   }
 };
 

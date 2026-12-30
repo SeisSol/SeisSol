@@ -110,6 +110,7 @@ class ThermalPressurization {
 
   static constexpr bool Active = true;
   static constexpr bool Dilates = DilatancyT::Active;
+  static constexpr bool HasTemperature = true;
 
   template <common::RangeType Type>
   using StepCoefficients = FluidPressureStep<Cfg, Type, DilatancyT>;
@@ -134,6 +135,13 @@ class ThermalPressurization {
   SEISSOL_HOSTDEVICE static real getFluidPressure(const FrictionLawContext<Cfg, Type>& ctx,
                                                   std::uint32_t pointIndex) {
     return ctx.data->pressure[ctx.ltsFace][pointIndex];
+  }
+
+  /// the temperature of the shear zone (K)
+  template <common::RangeType Type>
+  SEISSOL_HOSTDEVICE static real getTemperature(const FrictionLawContext<Cfg, Type>& ctx,
+                                                std::uint32_t pointIndex) {
+    return ctx.data->temperature[ctx.ltsFace][pointIndex];
   }
 
   /**
@@ -234,6 +242,14 @@ class ThermalPressurization {
     return step.pressureSlope[pointIndex];
   }
 
+  /// the same law for the temperature (K), at the shear heating `shearHeating` = tau * V, a real or
+  /// a number that carries its derivative
+  template <common::RangeType Type, typename S>
+  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S
+      temperatureAt(const StepCoefficients<Type>& step, std::uint32_t pointIndex, S shearHeating) {
+    return step.temperatureOffset[pointIndex] + step.temperatureSlope[pointIndex] * shearHeating;
+  }
+
   /// Evaluate the affine law of the preceding pass at the shear heating tau * V that
   /// `shearHeating(pointIndex)` gives, and at the slip rate `slipRate(pointIndex)` (m/s), but at
   /// the points that `frozen` marks.
@@ -249,8 +265,7 @@ class ThermalPressurization {
       // without a branch, see RateAndState::updateStateVariableIterative
       const bool keep = frozen != nullptr && (*frozen)[pointIndex] != 0;
       const real tauV = shearHeating(pointIndex);
-      const real temperature =
-          step.temperatureOffset[pointIndex] + step.temperatureSlope[pointIndex] * tauV;
+      const real temperature = temperatureAt(step, pointIndex, tauV);
       const real pressure = fluidPressureOffset(step, pointIndex, slipRate(pointIndex)) +
                             step.pressureSlope[pointIndex] * tauV;
       const real previousTemperature = ctx.data->temperature[ltsFace][pointIndex];

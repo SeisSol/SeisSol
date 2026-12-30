@@ -195,6 +195,20 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
   const auto initialPressure = reader->readIfRequiredAlternatives<double>(
       {"tp_inipressure", "inipressure"}, isThermalPressureOn);
 
+  // the temperature that it needs is the one of the shear zone of the thermal pressurization
+  const auto weakeningTemperatureRequested = reader->read<double>("rs_weakeningtemp");
+  const bool takesWeakeningTemperature =
+      isThermalPressureOn && frictionLawType == FrictionLawType::RateAndStateFastVelocityWeakening;
+  const auto weakeningTemperature =
+      takesWeakeningTemperature
+          ? weakeningTemperatureRequested.value_or(defaults.weakeningTemperature)
+          : defaults.weakeningTemperature;
+  if (takesWeakeningTemperature && !(weakeningTemperature > initialTemperature)) {
+    logError() << "The weakening temperature rs_weakeningTemp =" << weakeningTemperature
+               << "K has to be higher than the initial temperature tp_iniTemp ="
+               << initialTemperature << "K of the fault.";
+  }
+
   const auto dilatancyStorage = reader->readIfRequired<double>("dil_storage", isDilatancyOn);
   const auto dilatancyReferenceSlipRate =
       reader->readIfRequired<double>("dil_referencesliprate", isDilatancyOn);
@@ -264,6 +278,18 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
                << seissol::dr::misc::frictionLawName(frictionLawType)
                << " (FL = " << static_cast<int>(frictionLawType)
                << "). Set thermalPress = 0, or choose another friction law.";
+  }
+  if (isDynamicRuptureEnabled && weakeningTemperatureRequested.has_value() &&
+      !takesWeakeningTemperature) {
+    logError()
+        << utils::nospace
+        << "The weakening temperature rs_weakeningTemp needs the rate-and-state friction law "
+           "with fast velocity weakening (FL = 103), and the thermal pressurization "
+           "(thermalPress = 1), which computes the temperature of the shear zone. This run "
+           "has "
+        << seissol::dr::misc::frictionLawName(frictionLawType)
+        << " (FL = " << static_cast<int>(frictionLawType) << ") "
+        << (isThermalPressureOn ? "with" : "without") << " thermal pressurization.";
   }
   if (isDynamicRuptureEnabled && dilatancyRequested && !isRateAndState) {
     logError() << utils::nospace
@@ -422,6 +448,7 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
                       .heatCapacity = heatCapacity,
                       .undrainedTPResponse = undrainedTPResponse,
                       .initialTemperature = initialTemperature,
+                      .weakeningTemperature = weakeningTemperature,
                       .initialPressure = initialPressure,
                       .dilatancyStorage = dilatancyStorage,
                       .dilatancyReferenceSlipRate = dilatancyReferenceSlipRate,

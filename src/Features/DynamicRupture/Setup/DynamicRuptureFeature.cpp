@@ -32,6 +32,7 @@
 #include "WavePropagation/Output/DofSync.h"
 
 #include <cassert>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -93,6 +94,11 @@ DynamicRuptureFeature::DynamicRuptureFeature(
   logInfo() << "Friction law:" << misc::frictionLawName(parameters_->frictionLawType) << "("
             << static_cast<int>(parameters_->frictionLawType) << ")";
   logInfo() << "Thermal pressurization:" << (parameters_->isThermalPressureOn ? "on" : "off");
+  if (std::isfinite(parameters_->weakeningTemperature)) {
+    logInfo() << "Weakening temperature of the contacts on the fault:"
+              << parameters_->weakeningTemperature
+              << "K. The slip rate where the fault weakens falls as the shear zone warms up.";
+  }
   logInfo() << "Dilatancy of the shear zone:" << (parameters_->isDilatancyOn ? "on" : "off");
   logInfo() << "Nonlinear radiation damping:" << (parameters_->isNonlinearDampingOn ? "on" : "off");
   logInfo() << "Prakash-Clifton regularization:"

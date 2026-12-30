@@ -331,6 +331,8 @@ struct FrictionLawParameters {
   RealT heatCapacity{0.0};
   RealT undrainedTPResponse{0.0};
   RealT initialTemperature{0.0};
+  /// 1 / (T_w - T_0) (1/K), see rs::FlashTemperature; zero if the weakening temperature is infinite
+  RealT inverseFlashRange{0.0};
   RealT initialPressure{0.0};
   /// the storage (1/Pa) and the reference slip rate (m/s) of the dilatancy; see
   /// SegallRiceDilatancy
