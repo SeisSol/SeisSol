@@ -5,6 +5,9 @@
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
+// (a batch keeps a copy of itself in the memory of the device, so there are none without one)
+#ifdef ACL_DEVICE
+
 #include <doctest.h>
 
 #include "Core/Common/Constants.h"
@@ -160,3 +163,5 @@ TEST_CASE("The batches of a layer where one kernel joins the steps of all cells"
 }
 
 } // namespace seissol::unit_test
+
+#endif // ACL_DEVICE
