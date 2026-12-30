@@ -164,6 +164,13 @@ seissol_add_plastic_relaxation(NAME plasticity-relaxation-anisotropic
                                MATERIAL material-fault1d-anisotropic.yaml
                                REQUIRE equations=anisotropic
                                SET "equations.Tv=4.8828125e-04")
+# the pressure in the pores takes from the mean stress, on which the yield depends
+seissol_add_plastic_relaxation(NAME plasticity-relaxation-pressurized
+                               REQUIRE equations=poroelastic
+                               SET "equations.Tv=4.8828125e-04" "IniCondition.cICType='easi'"
+                                   "IniCondition.hasTime=0"
+                                   "IniCondition.filename='inicondition-pressurized.yaml'"
+                               FILES inicondition-pressurized.yaml)
 # A planar wave through Drucker-Prager parameters without a yield relaxes as in
 # a Maxwell body, with Tv a quarter of the period of its S wave; its stresses
 # fall to a seventh over the 512 steps, and the split of the steps leaves them

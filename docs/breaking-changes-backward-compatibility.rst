@@ -144,9 +144,13 @@ rate-and-state laws and the initial strength of the Prakash-Clifton regularizati
 leave it out as well, so that the rupture changes with these laws where the initial state or a
 nucleation in effect at the start has a pore pressure. In media without pores, the results stay.
 
-The plastic strain of anisotropic solids
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-(since the plasticity takes the compliance of the solid)
+The plasticity of porous and of anisotropic solids
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the plasticity takes the pressure in the pores and the compliance of the solid)
+
+A poroelastic solid yields by its effective stress, to which the pressure of the waves in the pores
+belongs. It used to yield by the total stress, so that a rising pressure in the pores did not weaken
+it.
 
 The plastic strain of an anisotropic solid follows from the released stress by the compliance of the
 solid. It used to be the released stress over twice the mean shear modulus, as in an isotropic one;

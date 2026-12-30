@@ -73,6 +73,11 @@ stress down as in an isotropic solid. The plastic strain follows from the releas
 compliance of the anisotropic solid, the inverse of its stiffness; it need not be a deviator. The
 plastic moment of the :doc:`energy-output` takes the mean shear modulus.
 
+**Poroelastic.** The solid yields by its effective stress :math:`\sigma_{ij} + p \delta_{ij}`: the
+pressure :math:`p` of the fluid in the pores carries a part of the load, and the strength falls as it
+rises. SeisSol adds the pressure of the waves; the initial stress of the easi file has to be an
+effective one, which contains the initial pressure in the pores already.
+
 Output
 ------
 

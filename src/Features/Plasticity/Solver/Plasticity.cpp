@@ -13,16 +13,20 @@
 #include "Config.h"
 #include "Core/Common/Executor.h"
 #include "Core/Common/Marker.h"
+#include "Core/Common/Real.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/Monitoring/Metric.h"
 #include "Core/Parallel/Runtime/Stream.h"
+#include "Features/Plasticity/Physics/DruckerPrager.h"
 #include "Features/Plasticity/Physics/Plasticity.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Datastructures.h"
+#include "WavePropagation/Physics/Quantities.h"
 
 #include <cassert>
+#include <cstddef>
 #include <cstdint>
 
 #ifdef ACL_DEVICE
@@ -34,7 +38,6 @@
 #include "Features/Plasticity/Solver/Storage.h"
 #include "WavePropagation/Solver/Storage.h"
 
-#include <cstddef>
 #include <type_traits>
 using namespace device;
 #endif
@@ -62,6 +65,24 @@ PlasticityEstimate estimateOf() {
   return {.cell = toBound, .check = toCheck - toBound, .yield = done(true, true) - toCheck};
 }
 
+/// Where the quantity `quantity` starts in the unknowns of a cell, which hold the modes of one
+/// after those of the other.
+template <typename Cfg>
+constexpr std::size_t offsetOf(std::size_t quantity) {
+  return quantity * (tensor::QStress<Cfg>::size() / model::plasticity::StressComponents);
+}
+
+/// Binds what the correction by the kernel `krnl` needs of the unknowns `dofs` of a cell besides
+/// the stress: the pressure in the pores of a porous solid.
+template <typename Cfg, typename KernelT>
+void bindFurther(KernelT& krnl, Real<Cfg>* dofs) {
+  constexpr auto Groups = model::MaterialOf<Cfg>::PrimaryGroups;
+  if constexpr (requires { krnl.QPressure; }) {
+    krnl.QPressure =
+        dofs + offsetOf<Cfg>(model::roleOffset(Groups, model::FaceRole::ExtraTraction));
+  }
+}
+
 } // namespace
 
 template <typename Cfg>
@@ -80,6 +101,7 @@ PlasticityOutcome
     krnl.bindGlobals(*global);
     krnl.oneMinusIntegratingFactor = oneMinusIntegratingFactor;
     krnl.QStress = degreesOfFreedom;
+    bindFurther<Cfg>(krnl, degreesOfFreedom);
     krnl.pstrain = pstrain;
     krnl.QEtaNodal = pstrain + tensor::QStressNodal<Cfg>::size();
     krnl.initialLoading = plasticityData->initialLoading;
@@ -135,8 +157,13 @@ void Plasticity<Cfg>::computePlasticityBatched(
     kernel::gpu_plasticity<Cfg> krnl;
     krnl.bindGlobals(*global);
     krnl.oneMinusIntegratingFactor = oneMinusIntegratingFactor;
-    krnl.QStress = reinterpret_cast<real*>(layer.var<LTS::Dofs>(Cfg(), OnDevice));
+    auto* dofs = reinterpret_cast<real*>(layer.var<LTS::Dofs>(Cfg(), OnDevice));
+    krnl.QStress = dofs;
     krnl.stride_QStress = tensor::Q<Cfg>::size();
+    bindFurther<Cfg>(krnl, dofs);
+    if constexpr (requires { krnl.QPressure; }) {
+      krnl.stride_QPressure = tensor::Q<Cfg>::size();
+    }
     krnl.pstrain = strains;
     krnl.stride_pstrain = StrainDistance;
     krnl.QEtaNodal = strains + tensor::QStressNodal<Cfg>::size();
@@ -167,6 +194,10 @@ void Plasticity<Cfg>::computePlasticityBatched(
                   "nodal stresses and Vandermonde matrix must have the same number of nodes");
     static_assert(tensor::Q<Cfg>::Shape[multisim::BasisDim<Cfg>] == tensor::v<Cfg>::Shape[1],
                   "modal dofs and Vandermonde matrix must have the same number of basis functions");
+    // (the code generators that need the chain refuse a porous solid anyway, by its other kernels)
+    static_assert(model::roleExtent(model::MaterialOf<Cfg>::PrimaryGroups,
+                                    model::FaceRole::ExtraTraction) == 0,
+                  "the chain of kernels leaves the pressure in the pores out");
 
     auto* stream = runtime.stream();
     auto* isAdjustableVector = layer.var<LTSPlasticity::FlagScratch>(OnDevice);

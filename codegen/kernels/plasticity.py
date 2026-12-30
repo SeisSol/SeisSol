@@ -42,6 +42,27 @@ def largestNodalNorm(v, squaredNorms):
     return yf.sqrt(squaredNorms["l"]) * weights["l"]
 
 
+def ofModes(aderdg, name, quantities=(), **kwargs):
+    """A tensor of so many `quantities` in the modes of a cell, laid out like
+    the unknowns."""
+    return OptionalDimTensor(
+        name,
+        aderdg.Q.optName(),
+        aderdg.Q.optSize(),
+        aderdg.Q.optPos(),
+        (aderdg.num3DBasisFunctions(), *quantities),
+        alignStride=True,
+        **kwargs,
+    )
+
+
+def porePressure(aderdg):
+    """The pressure of the fluid in a porous solid, one of the unknowns, or None."""
+    if not any(group.name == "p" for group in aderdg.primaryGroups()):
+        return None
+    return ofModes(aderdg, "QPressure")
+
+
 def compliance(aderdg, numNodes):
     """What gives the strain of a stress that the relaxation releases.
 
@@ -83,11 +104,15 @@ def wholeCorrection(aderdg, db, operands, squaredModes, weights, onDevice=False)
     - and, where a node yields, the relaxation, the growth of the plastic
       strain and the change of the modal stress.
 
+    The stress that yields is the effective one, to which the pressure in the
+    pores adds.
+
     The stresses at the nodes stay within the kernel. It counts the steps of
     the second and of the third kind of each cell."""
     stress, loading, eta = operands
     bulkAverage, bulkNegative, secondInvariant = weights
-    numNodes, numModes = db.v.shape()
+    numNodes = db.v.shape()[0]
+    pressure = porePressure(aderdg)
 
     def tensor(name, shape=(), **kwargs):
         return OptionalDimTensor(
@@ -120,9 +145,7 @@ def wholeCorrection(aderdg, db, operands, squaredModes, weights, onDevice=False)
     # 1 - exp(-dt / Tv)
     relaxation = Scalar("oneMinusIntegratingFactor")
 
-    weightedModes = tensor(
-        "plWeightedModes", (numModes, 6), alignStride=True, temporary=True
-    )
+    weightedModes = ofModes(aderdg, "plWeightedModes", (6,), temporary=True)
     bound = tensor("plBound", temporary=True)
     exceeds = tensor("plExceeds", temporary=True, datatype=Datatype.BOOL)
     mayYield = Tensor("plMayYield", (), temporary=True, datatype=Datatype.BOOL)
@@ -152,24 +175,33 @@ def wholeCorrection(aderdg, db, operands, squaredModes, weights, onDevice=False)
     if onDevice:
         changes = [relax(stress["kp"], stress["kp"] + release)]
     else:
-        change = tensor("plChange", (numModes, 6), alignStride=True, temporary=True)
+        change = ofModes(aderdg, "plChange", (6,), temporary=True)
         changes = [
             relax(change["kp"], release),
             relax(stress["kp"], stress["kp"] + change["kp"]),
         ]
 
+    # the effective stress of the waves
+    effective, ofPressure = stress, []
+    if pressure is not None:
+        effective = ofModes(aderdg, "plEffective", (6,), temporary=True)
+        ofPressure = [
+            effective["lp"] <= stress["lp"] + -1.0 * pressure["l"] * bulkNegative["p"],
+        ]
+
     # (A square is taken entry by entry, not as a product of three tensors, which would be
     # contracted over the components of the transposed stresses: so no node needs another one.)
     return [
+        *ofPressure,
         # (cf. plBoundStress)
-        weightedModes["lq"] <= stress["lq"] * secondInvariant["q"],
-        squaredModes["l"] <= yf.sum(yf.mul(stress["lq"], weightedModes["lq"]), "q"),
+        weightedModes["lq"] <= effective["lq"] * secondInvariant["q"],
+        squaredModes["l"] <= yf.sum(yf.mul(effective["lq"], weightedModes["lq"]), "q"),
         bound[""] <= largestNodalNorm(db.v, squaredModes),
         exceeds[""] <= yf.greater(bound[""], yieldMargin[""]),
         mayYield[""] <= anyOf(exceeds[""], ""),
         check(checkedSteps[""], yf.add(checkedSteps[""], 1)),
         # the total stress and its deviator, and the yield criterion
-        check(total["kp"], db.v["kl"] * stress["lp"] + loading["kp"]),
+        check(total["kp"], db.v["kl"] * effective["lp"] + loading["kp"]),
         check(mean["k"], total["kq"] * bulkAverage["q"]),
         check(deviator["kp"], total["kp"] + mean["k"] * bulkNegative["p"]),
         check(weighted["kq"], deviator["kq"] * secondInvariant["q"]),

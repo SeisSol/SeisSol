@@ -4001,7 +4001,7 @@ def _command_exact(args):
     return 1 if problems else 0
 
 
-def plastic_relaxation(medium, values, relaxation, step, steps):
+def plastic_relaxation(medium, values, pressure, relaxation, step, steps):
     """The stress, the plastic strain and its eta that a uniform state at rest
     of the Drucker-Prager material `values` gets at the end of each of `steps`
     timesteps of the length `step`, one row more than steps with the start: the
@@ -4011,14 +4011,15 @@ def plastic_relaxation(medium, values, relaxation, step, steps):
     initial one.
 
     The yield is tau_c = max(0, c cos(phi) - sigma_m sin(phi)), with
-    phi = atan(bulkFriction), the cohesion c and the mean stress sigma_m, and
+    phi = atan(bulkFriction), the cohesion c and the mean sigma_m of the
+    effective stress, to which the `pressure` of a pore fluid adds, and
     tau = sqrt(J2) of the deviator s. Beyond it, the relaxation turns
     tau - tau_c down by exp(-dt / T_v) in each step, along s, and leaves the
-    mean stress. The stress it releases becomes plastic strain by the
-    compliance of the medium; the norm of its growth, sqrt(e : e / 2), sums up
-    to eta. Nothing else changes the stress, not even the mechanisms of an
-    anelastic medium, as the total strain rests: that is the exponential decay
-    at the end of every step, where the volume receivers sample."""
+    mean stress and the pressure. The stress it releases becomes plastic strain
+    by the compliance of the medium; the norm of its growth, sqrt(e : e / 2),
+    sums up to eta. Nothing else changes the stress, not even the mechanisms of
+    an anelastic medium, as the total strain rests: that is the exponential
+    decay at the end of every step, where the volume receivers sample."""
     import numpy as np
 
     # the entries of a symmetric tensor as fault1d.Medium has them
@@ -4041,9 +4042,9 @@ def plastic_relaxation(medium, values, relaxation, step, steps):
     stress, strain, eta = np.zeros((3, 3)), np.zeros((3, 3)), 0.0
     states = [(stress, strain, eta)]
     for _ in range(steps):
-        total = initial + stress
-        mean = np.trace(total) / 3.0
-        deviator = total - mean * unit
+        effective = initial + stress + pressure * unit
+        mean = np.trace(effective) / 3.0
+        deviator = effective - mean * unit
         tau = math.sqrt(0.5 * np.sum(deviator * deviator))
         limit = max(0.0, cohesion * math.cos(angle) - mean * math.sin(angle))
         if tau > limit:
@@ -4274,12 +4275,22 @@ def _command_plastic(args):
         times, series = energies[(key, 0)]
         return np.asarray(times), np.asarray(series)
 
-    if initial.lower() == "zero":
-        # a uniform state beyond the yield; everything holds to rounding
+    if initial.lower() in ("zero", "easi"):
+        # a uniform state beyond the yield, in the pores under the pressure that easi gives;
+        # everything holds to rounding
+        pressure = 0.0
+        if initial.lower() == "easi":
+            state = fault1d.read_constant_maps(
+                work / parameters.get("IniCondition", "filename")
+            )[None]
+            pressure = float(state.pop("p"))
+            if any(float(value) != 0.0 for value in state.values()):
+                raise SystemExit("the state has an exact solution at rest only")
         end = float(parameters.get("AbortCriteria", "EndTime"))
         stress, strain, eta = plastic_relaxation(
             medium,
             values,
+            pressure,
             relaxation,
             step,
             round(end / step),

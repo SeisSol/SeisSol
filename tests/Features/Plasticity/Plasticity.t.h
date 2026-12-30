@@ -27,6 +27,7 @@
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Physics/Quantities.h"
 #include "WavePropagation/Physics/anisotropic/Datastructures.h"
 #include "WavePropagation/Physics/elastic/Datastructures.h"
 
@@ -450,6 +451,11 @@ class LoadedPlasticityCell {
   static constexpr std::size_t NumModes = tensor::v<Cfg>::Shape[1];
   static constexpr auto Components = static_cast<std::size_t>(model::plasticity::StressComponents);
 
+  // the pressure in the pores of a porous solid, among the unknowns
+  static constexpr auto Groups = model::MaterialOf<Cfg>::PrimaryGroups;
+  static constexpr bool Porous = model::roleExtent(Groups, model::FaceRole::ExtraTraction) > 0;
+  static constexpr std::size_t Pressure = model::roleOffset(Groups, model::FaceRole::ExtraTraction);
+
   // a step that relaxes about a half of the stress beyond the yield
   static constexpr double RelaxationTime = 1.0;
   static constexpr double TimeStep = 0.7;
@@ -554,10 +560,23 @@ class LoadedPlasticityCell {
   // the bound of the stress of the dofs over the yield margin, the largest one of the simulations
   [[nodiscard]] double boundOverMargin() const {
     alignas(Alignment) real stressBound[tensor::stressBound<Cfg>::size()]{};
+    alignas(Alignment) auto effective = dofs;
+    if constexpr (Porous) {
+      // (the pressure in the pores takes a part of the pressure off the solid)
+      auto view = init::Q<Cfg>::view::create(effective.data());
+      for (int sim = 0; sim < static_cast<int>(Cfg::NumSimulations); ++sim) {
+        auto ofSimulation = multisim::simtensor<Cfg>(view, sim);
+        for (std::size_t mode = 0; mode < NumModes; ++mode) {
+          for (std::size_t i = 0; i < 3; ++i) {
+            ofSimulation(mode, i) += ofSimulation(mode, Pressure);
+          }
+        }
+      }
+    }
     const GlobalData<Cfg> global = seissol::Pool<Cfg>::host();
     kernel::plBoundStress<Cfg> kernel;
     kernel.bindGlobals(global);
-    kernel.QStress = dofs.data();
+    kernel.QStress = effective.data();
     kernel.stressBound = stressBound;
     kernel.execute();
     double largest = 0;
@@ -667,7 +686,8 @@ TEST_CASE_TEMPLATE("Plasticity corrects the nodes of a cell as the functions of 
   constexpr auto Components = Cell::Components;
   constexpr std::size_t NumNodes = tensor::v<Cfg>::Shape[0];
   constexpr std::size_t NumModes = Cell::NumModes;
-  constexpr std::size_t NumQuantities = tensor::Q<Cfg>::Shape[multisim::BasisDim<Cfg> + 1];
+  // (without memory variables, which may follow them)
+  constexpr std::size_t NumQuantities = model::totalExtent(Cell::Groups);
   const auto toNodes = init::v<Cfg>::view::create(init::v<Cfg>::Values);
   const auto toModes = init::vInv<Cfg>::view::create(init::vInv<Cfg>::Values);
   const double relaxation =
@@ -731,6 +751,10 @@ TEST_CASE_TEMPLATE("Plasticity corrects the nodes of a cell as the functions of 
             stress[i] = of(loading)(node, i);
             for (std::size_t mode = 0; mode < NumModes; ++mode) {
               stress[i] += toNodes(node, mode) * of(dofsBefore)(mode, i);
+              if constexpr (Cell::Porous) {
+                // (what the solid carries is the stress without the pressure in the pores)
+                stress[i] += i < 3 ? toNodes(node, mode) * of(dofsBefore)(mode, Cell::Pressure) : 0;
+              }
             }
           }
           const auto yield = model::plasticity::yieldOfNode<double>(

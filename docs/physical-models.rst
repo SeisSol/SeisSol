@@ -115,7 +115,7 @@ Cells of different materials are face neighbors through several configurations i
 
 The implementation of poroelasticity is tested for point sources, material interfaces and free-surfaces.
 Dynamic rupture is tested on planar faults that slip uniformly (see :doc:`verification-exact-solutions`); its friction acts on the effective normal stress, and the fault file has to give the pore pressure on the fault (see :ref:`faults-in-porous-media`).
-Plasticity acts on the total stress so far, and leaves the pressure in the pores out (see :ref:`off-fault-plasticity`).
+Plasticity acts on the effective stress (see :ref:`off-fault-plasticity`); it is tested on a uniform stress that relaxes under a pressure in the pores.
 
 
 
