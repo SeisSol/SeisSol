@@ -62,8 +62,9 @@ std::vector<std::unique_ptr<Sensor>> nodeSensors(const std::string& root, bool d
       break;
     }
     case Vendor::Intel: {
-      auto intel = levelZeroSensors();
-      append(sensors, intel.empty() ? hwmonGpuSensors(root) : std::move(intel));
+      // the files of the driver first, which count the same without a library to load
+      auto intel = hwmonGpuSensors(root);
+      append(sensors, intel.empty() ? levelZeroSensors() : std::move(intel));
       break;
     }
     }
