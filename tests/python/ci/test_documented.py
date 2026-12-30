@@ -94,6 +94,16 @@ def test_an_environment_variable(tmp_path):
     assert missing(tmp_path / "b", code, "SEISSOL_COMMTHREAD=0, CUDA_QUEUES") == []
 
 
+def test_an_option_of_a_program(tmp_path):
+    code = 'args.addOption("check-depth", 0, "depth"); args.addEnumOption(\n "mode", modes);'
+    assert missing(tmp_path / "a", code, "``--check``, ``-m``, ``---mode``") == [
+        ("option", "--check-depth"),
+        ("option", "--mode"),
+    ]
+    page = "``--check-depth=files``\n\n.. option:: -m MODE, --mode=MODE\n"
+    assert missing(tmp_path / "b", code, page) == []
+
+
 def test_a_build_option(tmp_path):
     cmake = (
         'option(LTO "optimize" OFF)\n'

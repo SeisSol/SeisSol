@@ -46,6 +46,23 @@ seissol_add_minitest(
     ACTIVITY "v1:1e-12"
     LABELS "smoke;threads")
 
+# With a time step far beyond the largest stable one, the waves grow until they are infinite. That
+# ends the run at the next output of the energies, which have been finite before.
+seissol_add_minitest(
+    NAME unstable-box48-mpi4
+    MESH box48
+    PARAMETERS wave.par
+    STEPS 1000
+    TIMESTEP 0.015625
+    RANKS 4
+    SET "Discretization.CFL=1000"
+        "Output.ReceiverOutput=0"
+        "Output.EnergyOutput=1"
+        "Output.EnergyOutputInterval=0.15625"
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    EXPECT_FAILURE "Detected Inf/NaN .* in the wave field at time [^ ]+ s: in [1-9][0-9]* of 48 cells.* At time [^ ]+ s, all values were finite"
+    LABELS "smoke;mpi")
+
 # The mesh of box48 in other units and at another place, which the displacement and the scaling
 # of the mesh put right, for the time steps of the cells as well.
 seissol_add_minitest(
@@ -2452,23 +2469,25 @@ seissol_add_comparison(
     LABELS "bitwise;mpi;dr;flux")
 
 # The energy output, which sums over the cells and the faces of a rank and then
-# over the ranks, in another order on another number of them or of threads; the
+# over the ranks, in another order on another number of them or of threads: the
+# sums are exact, so that the energies agree bit by bit, as the waves do. The
 # cases of its own keep the parameters of the others, and with them their
-# snapshots. The momentum is reported, but not judged (see
-# run_case.compare_energies).
+# snapshots.
 set(SEISSOL_ENERGY_OUTPUT "Output.EnergyOutput=1" "Output.EnergyOutputInterval=9.765625e-04")
+# the energies in the medium and in the sponge are rounded on their own, and so
+# add up to those of a run without a sponge only up to this
 set(SEISSOL_ENERGY_SUMS 1e-13)
 seissol_add_rupture(NAME rupture-lsw-energy FL 16 FAULT fault-lsw.yaml
                     SET ${SEISSOL_ENERGY_OUTPUT} NO_SNAPSHOT LABELS energy)
 seissol_add_rupture(NAME rupture-lsw-energy-mpi4 FL 16 FAULT fault-lsw.yaml RANKS 4
                     SET ${SEISSOL_ENERGY_OUTPUT} LABELS "energy;mpi")
 seissol_add_comparison(
-    NAME identity-rupture-lsw-energy-mpi4
+    NAME bitwise-rupture-lsw-energy-mpi4
     REFERENCE rupture-lsw-energy
     CANDIDATE rupture-lsw-energy-mpi4
     TOLERANCE 0
-    ENERGIES ${SEISSOL_ENERGY_SUMS}
-    LABELS "identity;mpi;dr;energy")
+    ENERGIES 0
+    LABELS "bitwise;mpi;dr;energy")
 seissol_add_rupture(NAME rupture-rs-fvw-tp-energy FL 103 FAULT fault-rs-fvw-tp.yaml
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_ENERGY_OUTPUT}
                     NO_SNAPSHOT LABELS energy)
@@ -2476,12 +2495,12 @@ seissol_add_rupture(NAME rupture-rs-fvw-tp-energy-threads4 FL 103 FAULT fault-rs
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_ENERGY_OUTPUT} THREADS 4
                     LABELS "energy;threads")
 seissol_add_comparison(
-    NAME identity-rupture-rs-fvw-tp-energy-threads4
+    NAME bitwise-rupture-rs-fvw-tp-energy-threads4
     REFERENCE rupture-rs-fvw-tp-energy
     CANDIDATE rupture-rs-fvw-tp-energy-threads4
     TOLERANCE 0
-    ENERGIES ${SEISSOL_ENERGY_SUMS}
-    LABELS "identity;threads;dr;energy")
+    ENERGIES 0
+    LABELS "bitwise;threads;dr;energy")
 
 # The sponge (see docs/sponge.rst), held against the run without one. The steps of a linear medium
 # are linear: with one rate everywhere, its waves are those of the run without times exp(-rate t),

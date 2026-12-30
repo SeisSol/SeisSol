@@ -43,6 +43,19 @@ namespace seissol::unit_test {
 
 namespace enginetest {
 
+/// Sets up the device of this rank (in a GPU build), once in the process.
+inline void setUpDevice() {
+#ifdef ACL_DEVICE
+  static const bool DeviceReady = [] {
+    const auto& device = ::device::DeviceInstance::instance();
+    device.api().setDevice(0);
+    device.api().initialize();
+    return true;
+  }();
+  CHECK(DeviceReady);
+#endif
+}
+
 /// The wave speeds of the rows of cubes along y: three time clusters with a rate of 2, the time
 /// steps of neighboring rows (periodically) at most one cluster apart, and none of their ratios a
 /// power of two, which could fall on either side of a cluster boundary.
@@ -92,19 +105,6 @@ inline solver::BoxSimulationSpec spec() {
   return solver::BoxSimulationSpec{
       .cubes = {3, 4, 3}, .waveSpeeds = WaveSpeeds, .rate = 2, .cfl = 0.5};
 }
-
-#ifdef ACL_DEVICE
-/// Initializes the device of the ranks, once in the process.
-inline void initializeDevice() {
-  static const bool DeviceReady = [] {
-    const auto& device = ::device::DeviceInstance::instance();
-    device.api().setDevice(0);
-    device.api().initialize();
-    return true;
-  }();
-  CHECK(DeviceReady);
-}
-#endif
 
 /**
  * Sets up and runs the simulation in the configuration `config` on all ranks: the box of spec(),
@@ -159,9 +159,7 @@ inline Outcome simulate(ConfigId config) {
 
 TEST_CASE("The core and the wave propagation run a simulation on their own" *
           doctest::test_suite("engine")) {
-#ifdef ACL_DEVICE
-  enginetest::initializeDevice();
-#endif
+  enginetest::setUpDevice();
   bool twice = true;
   forEachConfig([&](auto cfg) {
     using Cfg = decltype(cfg);
@@ -193,9 +191,7 @@ TEST_CASE("The core and the wave propagation run a simulation on their own" *
 
 TEST_CASE("The clusters wait for those that hold face neighbors of their cells, and no others" *
           doctest::test_suite("engine")) {
-#ifdef ACL_DEVICE
-  enginetest::initializeDevice();
-#endif
+  enginetest::setUpDevice();
   forEachConfig([&](auto cfg) {
     const auto config = configIdOf<decltype(cfg)>();
     CAPTURE(config);

@@ -39,6 +39,8 @@
 #include "Features/InitialConditions/Output/AnalysisWriter.h"
 #include "Simulation/EnergyOutput.h"
 #include "Simulation/SeisSol.h"
+#include "WavePropagation/Output/StateCheck.h"
+#include "WavePropagation/Solver/Storage.h"
 
 #include <algorithm>
 #include <cassert>
@@ -258,6 +260,29 @@ void Simulator::simulate(SeisSol& seissolInstance) {
   const bool snapshots =
       modules.outputWorkerRunning() && keepOutputSnapshots(seissolInstance.env());
 
+  // Infinite values and NaNs in the waves end the run, before an output or a checkpoint takes them
+  // up; what the run has written until then is finished first.
+  const auto& cells = seissolInstance.engine().ltsStorage();
+  writer::StateCheck stateCheck(cells,
+                                seissolInstance.meshReader(),
+                                seissolInstance.engine().simulationSettings().simulationCount);
+  const auto checkState = [&stateCheck, &modules](double time, bool onHost) {
+    const auto broken = stateCheck.check(time, onHost);
+    if (!broken.has_value()) {
+      return;
+    }
+    modules.callHook<ModuleHook::SimulationEnd>();
+    Mpi::mpi.leaveErrorToFirstRank();
+    logError() << broken->c_str()
+               << "The section \"Inf and NaN\" of the known issues in the documentation says what "
+                  "can cause them. Aborting.";
+  };
+  // on a device, the host has the waves only where something reads them
+  const auto wavesOnHost = [&cells](const initializer::HostData& hostData) {
+    return !isDeviceOn() || hostData.contains<LTS::Dofs>(cells);
+  };
+  checkState(currentTime_, true);
+
   // Write initial wave field snapshot
   if (checkpoint_) {
     modules.callSimulationStartHook(currentTime_);
@@ -340,13 +365,20 @@ void Simulator::simulate(SeisSol& seissolInstance) {
     // with the next epoch
     const bool fromSnapshot =
         snapshots && modules.processesAsynchronouslyAt(currentTime_, timeTolerance);
-    timeManager.synchronizeToHost(modules.hostDataAt(currentTime_, timeTolerance), fromSnapshot);
+    const auto hostData = modules.hostDataAt(currentTime_, timeTolerance);
+    timeManager.synchronizeToHost(hostData, fromSnapshot);
 
     // Check all synchronization point hooks and set the new upcoming time
     upcomingTime = std::min(
-        finalTime_, modules.callSyncHook(currentTime_, timeTolerance, false, [&timeManager] {
-          timeManager.copySnapshotToHost();
-        }));
+        finalTime_,
+        modules.callSyncHook(
+            currentTime_,
+            timeTolerance,
+            false,
+            [&timeManager, &checkState, time = currentTime_, onHost = wavesOnHost(hostData)] {
+              timeManager.copySnapshotToHost();
+              checkState(time, onHost);
+            }));
     if (!modules.outputWorkerRunning()) {
       aborted_ = aborted_ || abortRequested_;
     }
@@ -399,6 +431,7 @@ void Simulator::simulate(SeisSol& seissolInstance) {
   auto hostData = modules.hostDataAt(currentTime_, timeTolerance, true);
   hostData.merge(seissolInstance.analysisWriter().hostData());
   timeManager.synchronizeToHost(hostData, false);
+  checkState(currentTime_, wavesOnHost(hostData));
 
   modules.callSyncHook(currentTime_, timeTolerance, true);
   // the outputs end on the main thread, and so does the work on the host for the device
