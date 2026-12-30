@@ -46,6 +46,23 @@ seissol_add_minitest(
     ACTIVITY "v1:1e-12"
     LABELS "smoke;threads")
 
+# With a time step far beyond the largest stable one, the waves grow until they are infinite. That
+# ends the run at the next output of the energies, which have been finite before.
+seissol_add_minitest(
+    NAME unstable-box48-mpi4
+    MESH box48
+    PARAMETERS wave.par
+    STEPS 1000
+    TIMESTEP 0.015625
+    RANKS 4
+    SET "Discretization.CFL=1000"
+        "Output.ReceiverOutput=0"
+        "Output.EnergyOutput=1"
+        "Output.EnergyOutputInterval=0.15625"
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    EXPECT_FAILURE "Detected Inf/NaN .* in the wave field at time [^ ]+ s: in [1-9][0-9]* of 48 cells.* At time [^ ]+ s, all values were finite"
+    LABELS "smoke;mpi")
+
 # The mesh of box48 in other units and at another place, which the displacement and the scaling
 # of the mesh put right, for the time steps of the cells as well.
 seissol_add_minitest(

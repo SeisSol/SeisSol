@@ -76,6 +76,9 @@ class EnergyOutput : public Module {
 
   void printEnergies();
 
+  /// Ends the run if any energy of the time `time` is infinite or NaN. Collective.
+  void checkEnergies(double time) const;
+
   void writeEnergies(double time);
 
   seissol::SeisSol& seissolInstance_;

@@ -353,6 +353,7 @@ void EnergyOutput::processSyncPoint(double time) {
   if (isTerminalOutputEnabled_) {
     printEnergies();
   }
+  checkEnergies(time);
   // a feature may stop the run, e.g. once its faults are at rest (each decides on all ranks)
   bool stop = false;
   for (auto* contribution : contributions_) {
@@ -424,8 +425,6 @@ void EnergyOutput::computeEnergies() {
 
 void EnergyOutput::printEnergies() {
   const auto outputPrecision = terminalPrecision_;
-
-  std::vector<std::pair<std::size_t, std::string>> infnan;
 
   const auto shouldPrint = [](double thresholdValue) { return std::abs(thresholdValue) > 1.e-20; };
   for (size_t sim = 0; sim < simulationCount_; sim++) {
@@ -503,16 +502,22 @@ void EnergyOutput::printEnergies() {
           EnergyPrinting{.prefix = fusedPrefix, .precision = outputPrecision},
           volume);
     }
+  }
+}
 
+void EnergyOutput::checkEnergies(double time) const {
+  std::vector<std::pair<std::size_t, std::string>> infnan;
+  for (std::size_t sim = 0; sim < simulationCount_; ++sim) {
     for (const auto& descriptor : energiesStorage_.descriptors()) {
       if (!std::isfinite(energiesStorage_.energy(descriptor.name, sim))) {
         infnan.emplace_back(sim, std::string(descriptor.name));
       }
     }
   }
-
   if (!infnan.empty()) {
-    logError() << "Detected Inf/NaN in energies. Aborting. Inf/NaN values:" << infnan;
+    Mpi::mpi.leaveErrorToFirstRank();
+    logError() << "Detected Inf/NaN in energies at time" << time
+               << "s. Aborting. Inf/NaN values:" << infnan;
   }
 }
 
