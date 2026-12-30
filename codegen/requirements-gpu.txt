@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The Python packages that the code generation for GPUs needs in addition to requirements.txt; with
+# DEVICE_CODEGEN=gemmforge-chainforge, those of requirements-gemmforge.txt take their place.
+# TensorForge has no releases; this is its main branch.
+tensorforge @ git+https://github.com/SeisSol/tensorforge.git

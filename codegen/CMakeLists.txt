@@ -116,7 +116,11 @@ set(GENERATE_ARGS "${CMAKE_COMMAND}" -E env "PYTHONPATH=${CODEGEN_PYTHONPATH}"
 
 # find out which files will be generated
 execute_process(COMMAND ${GENERATE_ARGS} "--mode" "collect"
-     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+     RESULT_VARIABLE GENERATE_STATUS)
+if (NOT GENERATE_STATUS EQUAL 0)
+  message(FATAL_ERROR "The code generation stopped with an error, see above (run with ${Python3_EXECUTABLE}).")
+endif()
 
 file(READ "${CMAKE_CURRENT_BINARY_DIR}/GeneratedCode/targets.json" SEISSOL_CODEGEN_TARGETS)
 
