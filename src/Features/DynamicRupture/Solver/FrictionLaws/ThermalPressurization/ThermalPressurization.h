@@ -183,45 +183,18 @@ class ThermalPressurization {
     return step.pressureSlope[pointIndex];
   }
 
-  /// Evaluate the affine law of the preceding pass at the shear heating of the given state, but at
-  /// the points that `frozen` marks.
-  template <common::RangeType Type>
-  SEISSOL_HOSTDEVICE static void
-      applyShearHeating(FrictionLawContext<Cfg, Type>& ctx,
-                        const PointValues<Cfg, Type>& normalStress,
-                        const PointValues<Cfg, Type>& slipRateMagnitude,
-                        const StepCoefficients<Type>& step,
-                        const PointArray<std::int32_t, Cfg, Type>* frozen = nullptr) {
-    const auto ltsFace = ctx.ltsFace;
-    forEachPoint(ctx, [&](std::uint32_t pointIndex) {
-      if (frozen != nullptr && (*frozen)[pointIndex] != 0) {
-        return;
-      }
-      const real tauV = shearHeating(ctx.data->mu[ltsFace][pointIndex],
-                                     normalStress[pointIndex],
-                                     slipRateMagnitude[pointIndex]);
-      ctx.data->temperature[ltsFace][pointIndex] =
-          step.temperatureOffset[pointIndex] + step.temperatureSlope[pointIndex] * tauV;
-      ctx.data->pressure[ltsFace][pointIndex] =
-          step.pressureOffset[pointIndex] + step.pressureSlope[pointIndex] * tauV;
-    });
-  }
-
-  /// Advance the spectral state by the shear heating the solve settled on, and store it.
-  template <common::RangeType Type>
-  SEISSOL_HOSTDEVICE static void
-      finalizeFluidPressure(FrictionLawContext<Cfg, Type>& ctx,
-                            const PointValues<Cfg, Type>& normalStress,
-                            const PointValues<Cfg, Type>& slipRateMagnitude,
-                            std::uint32_t timeIndex,
-                            const StepCoefficients<Type>& step) {
+  /// Advance the spectral state by the shear heating tau * V that the solve settled on, which
+  /// `shearHeating(pointIndex)` gives, and store it, the temperature and the pressure.
+  template <common::RangeType Type, typename ShearHeatingT>
+  SEISSOL_HOSTDEVICE static void finalizeFluidPressure(FrictionLawContext<Cfg, Type>& ctx,
+                                                       const ShearHeatingT& shearHeating,
+                                                       std::uint32_t timeIndex,
+                                                       const StepCoefficients<Type>& step) {
     const real deltaT = ctx.args->deltaT[timeIndex];
     const auto ltsFace = ctx.ltsFace;
 
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
-      const real tauV = shearHeating(ctx.data->mu[ltsFace][pointIndex],
-                                     normalStress[pointIndex],
-                                     slipRateMagnitude[pointIndex]);
+      const real tauV = shearHeating(pointIndex);
 
       const GridLoop grid(ctx, deltaT, pointIndex);
 
@@ -304,11 +277,6 @@ class ThermalPressurization {
           theta(&ctx.data->theta[static_cast<std::size_t>(ctx.ltsFace) * count][pointIndex]),
           sigma(&ctx.data->sigma[static_cast<std::size_t>(ctx.ltsFace) * count][pointIndex]) {}
   };
-
-  /// tau * V, the shear heating a point produces at the given state
-  SEISSOL_HOSTDEVICE static real shearHeating(real mu, real normalStress, real slipRate) {
-    return -mu * normalStress * slipRate;
-  }
 };
 
 } // namespace seissol::dr::friction_law
