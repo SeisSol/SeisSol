@@ -18,6 +18,7 @@
 
 #include <array>
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -107,6 +108,11 @@ struct AnisotropicMaterial : public Material {
   ~AnisotropicMaterial() override;
 
   void getFullStiffnessTensor(std::array<double, 81>& fullTensor) const override;
+
+  /// The compliance, the inverse of the stiffness: S[i][j] gives the strain i of the stress j, both
+  /// in the order of the quantities, where a shear strain counts both entries of the tensor. Not
+  /// there for a stiffness that is not positive definite, e.g. that of a fluid.
+  [[nodiscard]] std::optional<std::array<std::array<double, 6>, 6>> getCompliance() const;
 
   /// The largest wave speed in 200 sampled directions; the one in all directions can be slightly
   /// larger.

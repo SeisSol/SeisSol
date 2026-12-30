@@ -496,14 +496,23 @@ P wave and the S wave of a poroelastic one, below and above Biot's frequency.
 
 ``plasticity-relaxation`` starts from a uniform stress beyond the yield of a
 Drucker-Prager material (``plasticity-overstress.yaml``) on a periodic mesh,
-where nothing sends out a wave: the stress relaxes towards the yield, by
-:math:`\exp(-\Delta t / T_v)` in each step, as ``run_case.py plastic``
-computes in closed form, to rounding; ``plasticity-relaxation-instant``
-relaxes within a step. The stress the relaxation releases, over :math:`2\mu`,
-is the plastic strain, whose accumulated measure :math:`\eta` the plastic
-moment of the energy output integrates; it, the strain energy, and the plastic
-strain that the wave field output writes (``ep_*`` and ``eta``) hold to rounding
-as well.
+in every kind of solid, where nothing sends out a wave: the stress relaxes
+towards the yield, by :math:`\exp(-\Delta t / T_v)` in each step, as
+``run_case.py plastic`` computes it, to rounding;
+``plasticity-relaxation-instant`` relaxes within a step. The stress the
+relaxation releases turns into plastic strain, whose accumulated measure
+:math:`\eta` the plastic moment of the energy output integrates; it, the
+strain energy, and the plastic strain that the wave field output writes
+(``ep_*`` and ``eta``) hold to rounding as well. Three more cases do so where
+the solid matters (see :ref:`off-fault-plasticity`):
+
+- ``plasticity-relaxation-anisotropic`` in a solid without any symmetry, in
+  which the released shear stress turns into plastic strain of all components;
+- ``plasticity-relaxation-pressurized`` with a pressure of 4 MPa in the pores of
+  a poroelastic solid, which lowers the yield;
+- ``plasticity-relaxation-attenuated`` with ``AttenuationStrain = 'elastic'``
+  in a viscoelastic solid, whose mechanisms then follow the strain that is not
+  plastic, and give back a part of the stress.
 
 ``plasticity-wave`` sends the planar wave through Drucker-Prager parameters
 without cohesion, friction and initial stress (``plasticity-maxwell.yaml``):

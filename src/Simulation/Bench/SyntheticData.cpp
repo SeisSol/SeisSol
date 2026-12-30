@@ -396,8 +396,8 @@ void SyntheticData<Cfg>::initPlasticity() {
   // cells.
   const auto cohesion =
       plasticity_ == CellPlasticity::Yield ? static_cast<real>(0) : static_cast<real>(1e20);
-  // 1 / (2 mu), with the shear modulus of crustal rock (32 GPa)
-  const auto muFactor = static_cast<real>(1.0 / (2.0 * 3.2e10));
+  // the strain of a stress, with the shear modulus of crustal rock (32 GPa)
+  const auto compliance = static_cast<real>(1.0 / (2.0 * 3.2e10));
 
 #pragma omp parallel for schedule(static)
   for (std::size_t cell = 0; cell < layer.size(); ++cell) {
@@ -408,7 +408,7 @@ void SyntheticData<Cfg>::initPlasticity() {
               std::end(data.cohesionTimesCosAngularFriction),
               cohesion);
     std::fill(std::begin(data.sinAngularFriction), std::end(data.sinAngularFriction), 0);
-    std::fill(std::begin(data.mufactor), std::end(data.mufactor), muFactor);
+    std::fill(std::begin(data.compliance), std::end(data.compliance), compliance);
     data.updateYieldMargin();
   }
 }

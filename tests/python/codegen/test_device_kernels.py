@@ -25,6 +25,7 @@ from kernel_values import (
     run,
     tensors_of,
 )
+from kernels import plasticity
 
 # how the kernel of the four faces of a cell names the operands of one of them
 OF_FACE = {
@@ -45,6 +46,19 @@ PREDICTORS = {
     "derivative": ["gpu_derivative"],
     "spaceTimePredictor": ["gpu_spaceTimePredictor", CHAIN[0]],
 }
+
+# solids of all equations, whose plastic strain follows from other constants with a material
+# that varies in the cell
+SOLIDS = (
+    "elastic",
+    "anisotropic",
+    "anisotropic-nodal",
+    "poroelastic",
+    "viscoelastic",
+    "viscoelastic-nodal",
+    "viscoelastic-fused",
+    "viscoelastic-fused-nodal",
+)
 
 
 @pytest.fixture(scope="module")
@@ -137,6 +151,60 @@ def test_a_kernel_computes_what_that_of_the_host_does(kernels, configuration):
         assert_same(results(device, values), results(host, values))
         compared += 1
     assert compared > 20
+
+
+@pytest.fixture(scope="module")
+def kernels_with_plasticity(tmp_path_factory):
+    """The kernels of the solids where TensorForge generates the plasticity as one."""
+    return generated_kernels(
+        tmp_path_factory.mktemp("plasticity"), names=SOLIDS, features=("staged_writes",)
+    )
+
+
+@pytest.mark.parametrize("configuration", SOLIDS)
+def test_the_plasticity_in_one_kernel(kernels_with_plasticity, configuration):
+    of = kernels_with_plasticity[configuration]
+    device, host = of["::gpu_plasticity"], of["::plasticity"]
+    huge = 1e10
+    for given, checked, yielded in (
+        ({"yieldMargin": huge}, 0, 0),
+        ({"cohesionTimesCosAngularFriction": huge, "sinAngularFriction": 0}, 1, 0),
+        ({}, 1, 1),
+    ):
+        values = values_of(device, host)
+        for name, value in given.items():
+            values[name] = np.full_like(values[name], value)
+        expected = results(host, values)
+        assert expected["checkedSteps"] - values["checkedSteps"] == checked
+        assert expected["yieldedSteps"] - values["yieldedSteps"] == yielded
+        assert_same(results(device, values), expected)
+
+
+def test_the_plasticity_hands_over_what_it_releases(tmp_path, monkeypatch):
+    """The kernel of the device may do something else with the change of the unknowns than to add
+    it to them; here, it does just that."""
+    correction = plasticity.wholeCorrection
+
+    def added(aderdg, db, operands, *args, onDevice=False):
+        stress, memory = operands[0], plasticity.memoryVariables(aderdg)
+
+        def released(change, memoryChange, relax):
+            yield relax(stress["kp"], stress["kp"] + change)
+            if memory is not None:
+                yield relax(memory["kpm"], memory["kpm"] + memoryChange)
+
+        return correction(
+            aderdg, db, operands, *args, onDevice, released if onDevice else None
+        )
+
+    monkeypatch.setattr(plasticity, "wholeCorrection", added)
+    names = ("elastic", "viscoelastic", "viscoelastic-fused-nodal")
+    kernels = generated_kernels(tmp_path, names=names, features=("staged_writes",))
+    for name in names:
+        device = kernels[name]["::gpu_plasticity"]
+        host = kernels[name]["::plasticity"]
+        values = values_of(device, host)
+        assert_same(results(device, values), results(host, values))
 
 
 @pytest.mark.parametrize("configuration", CONFIGURATIONS)
