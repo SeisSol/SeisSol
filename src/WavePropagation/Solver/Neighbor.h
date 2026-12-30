@@ -61,7 +61,7 @@ class NeighborKernel : public Kernel<Cfg> {
    * (see recording::NeighIntegrationRecorder): both of the parts below.
    *
    * The traces of the neighbors have to be there before (see
-   * TimeCommon::computeBatchedNeighborTraces() and ConfigBoundary::computeBatchedNeighborTraces()).
+   * TimeCommon::computeBatchedNeighborTraces() and ConfigBoundary::computeBatchedFromCanonical()).
    */
   void computeBatchedNeighborsIntegral(recording::ConditionalTable& table,
                                        seissol::parallel::runtime::StreamRuntime& runtime) {

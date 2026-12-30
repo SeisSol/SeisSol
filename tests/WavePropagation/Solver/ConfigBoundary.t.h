@@ -416,8 +416,12 @@ void checkBatchedConversion() {
       fromCanonical.set(recording::inner_keys::Wp::Id::Coupling, deviceCoupling);
     }
 
+    REQUIRE(boundary.hasBatchedCanonical(table, configIdOf<NeighborCfg>()));
     parallel::runtime::StreamRuntime runtime;
-    boundary.computeBatchedNeighborTraces(table, runtime);
+    runtime.env([&](void* stream) {
+      boundary.computeBatchedCanonical(table, configIdOf<NeighborCfg>(), stream);
+    });
+    boundary.computeBatchedFromCanonical(table, runtime);
     runtime.wait();
   }
 
