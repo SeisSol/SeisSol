@@ -82,10 +82,6 @@ struct Wp {
     static constexpr BatchVariable<GodunovTag> Godunov{};
     struct FluxSolverTag {};
     static constexpr BatchVariable<FluxSolverTag> FluxSolver{};
-    // the integrated dofs of a cell with a surface face, whose velocities gpu_addVelocity
-    // reads as a slice
-    struct IvelocitiesTag {};
-    static constexpr BatchVariable<IvelocitiesTag> Ivelocities{};
     struct FaceDisplacementTag {};
     static constexpr BatchVariable<FaceDisplacementTag> FaceDisplacement{};
     struct NodalStressTensorTag {};

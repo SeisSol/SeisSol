@@ -109,14 +109,21 @@ def addKernels(generator, aderdg, include_tensors, targets):
             target=target,
         )
 
-    addVelocity = (
-        lambda f: faceDisplacement["kp"]
-        <= faceDisplacement["kp"]
-        + aderdg.db.V3mTo2nFace[f][aderdg.t("kl")]
-        * aderdg.I["lq"]
-        * aderdg.selectVelocity["qp"]
+    # What a step adds to the displacement of a face: the velocities at the nodes of
+    # the face, integrated over the step. The cell has left them on the face
+    # already, as the trace of its time integral (ADERDGBase._configureTraces); in
+    # its own parametrisation of the face, as the nodes are, so that all faces take
+    # the same matrix, and one kernel does those of a layer.
+    def addVelocity(velocities):
+        return (
+            faceDisplacement["kp"]
+            <= faceDisplacement["kp"] + aderdg.db.V2mTo2n[aderdg.t("kl")] * velocities
+        )
+
+    generator.add(
+        "addVelocity",
+        addVelocity(aderdg.faceTrace["lq"] * aderdg.selectVelocity["qp"]),
     )
-    generator.addFamily("addVelocity", simpleParameterSpace(4), addVelocity)
 
     numQuadratureNodes = (aderdg.order + 1) ** 2
     rotatedFaceDisplacementAtQuadratureNodes = OptionalDimTensor(
@@ -177,10 +184,10 @@ def addKernels(generator, aderdg, include_tensors, targets):
     if "gpu" in targets:
         name_prefix = generate_kernel_name_prefix(target="gpu")
 
-        # The three velocities are consecutive columns of I. A device kernel reads them as a slice
-        # of I, where the CPU one above multiplies with selectVelocity: the slice tells the
-        # generated code where they start and how that start is aligned, which a pointer into I
-        # handed over in their place would not.
+        # The three velocities are consecutive columns of the trace. A device kernel reads them as
+        # a slice of it, where the CPU one above multiplies with selectVelocity: the slice tells
+        # the generated code where they start and how that start is aligned, which a pointer into
+        # the trace handed over in their place would not.
         selection = aderdg.mapToVelocities()[:, :3]
         velocityRows = np.nonzero(selection.any(axis=1))[0]
         velocityOffset = int(velocityRows[0])
@@ -191,16 +198,11 @@ def addKernels(generator, aderdg, include_tensors, targets):
             np.array_equal(selection[velocityOffset : velocityOffset + 3], np.eye(3))
         ), "the velocities are three consecutive quantities, in order"
 
-        addVelocity = lambda f: faceDisplacement["kp"] <= faceDisplacement[
-            "kp"
-        ] + aderdg.db.V3mTo2nFace[f][aderdg.t("kl")] * aderdg.I["lp"].subslice(
-            "p", velocityOffset, velocityOffset + 3
-        )
-
-        generator.addFamily(
+        generator.add(
             f"{name_prefix}addVelocity",
-            simpleParameterSpace(4),
-            addVelocity,
+            addVelocity(
+                aderdg.faceTrace["lp"].subslice("p", velocityOffset, velocityOffset + 3)
+            ),
             target="gpu",
         )
 

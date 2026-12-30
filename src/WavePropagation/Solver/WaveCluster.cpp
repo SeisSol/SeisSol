@@ -363,8 +363,8 @@ void WaveCluster<Cfg>::computeLocalIntegration(const StepParams& params) {
 
                 addVelocityKrnl.bindGlobals(*globalData_.onHost);
                 addVelocityKrnl.faceDisplacement = boundaryFaces_.displacements[surfaceSlots[face]];
-                addVelocityKrnl.I = integrationBuffer;
-                addVelocityKrnl.execute(face);
+                addVelocityKrnl.faceTrace = data.template get<LTS::FaceTraces>()[face];
+                addVelocityKrnl.execute();
               }
             }
           }
@@ -432,63 +432,56 @@ void WaveCluster<Cfg>::computeLocalIntegrationDevice(SEISSOL_GPU_PARAM const Ste
             integrationCoeffs, timeStepWidth, *clusterData_, tmp, dataTable, true, streamRuntime);
 
         // What the prediction alone goes into: the local integral, with the traces of this step;
-        // per face, the velocities the displacements add up; and per face, the traces of the time
-        // derivatives for a neighbor that evaluates them itself.
-        const auto velocitiesKey = [](std::size_t face) {
-          return ConditionalKey(*KernelNames::FaceDisplacements, *ComputationKind::None, face);
-        };
-        constexpr std::size_t LocalIntegral = 2 * Cell::NumFaces;
+        // and per face, the traces of the time derivatives for a neighbor that evaluates them
+        // itself.
+        constexpr std::size_t LocalIntegral = Cell::NumFaces;
         streamRuntime.envShort(
             LocalIntegral + 1,
-            [&](void* stream, std::size_t part) {
+            [&](void* /*stream*/, std::size_t part) {
               if (part == LocalIntegral) {
                 localKernel_.computeBatchedIntegral(dataTable, timeStepWidth, streamRuntime);
-              } else if (part >= Cell::NumFaces) {
-                spacetimeKernel_.computeBatchedFaceDerivatives(
-                    dataTable, part - Cell::NumFaces, streamRuntime);
               } else {
-                const ConditionalKey key = velocitiesKey(part);
-                auto& entry = dataTable[key];
-                // NOTE: the integrated velocities are not stored separately; the kernel reads them
-                // as a slice of the integrated dofs, whose start the recorded pointers are.
-
-                kernel::gpu_addVelocity<Cfg> displacementKrnl;
-                displacementKrnl.faceDisplacement =
-                    entry.get<real*>(inner_keys::Wp::Id::FaceDisplacement)->getDeviceDataPtr();
-                displacementKrnl.I = const_cast<const real**>(
-                    entry.get<real*>(inner_keys::Wp::Id::Ivelocities)->getDeviceDataPtr());
-                displacementKrnl.bindGlobals(*globalData_.onDevice);
-
-                // Note: this kernel doesn't require tmp. memory
-                displacementKrnl.numElements =
-                    entry.get<real*>(inner_keys::Wp::Id::FaceDisplacement)->getSize();
-                displacementKrnl.streamPtr = stream;
-                displacementKrnl.execute(part);
+                spacetimeKernel_.computeBatchedFaceDerivatives(dataTable, part, streamRuntime);
               }
             },
             [&](std::size_t part) {
-              return part == LocalIntegral ||
-                     dataTable.contains(part >= Cell::NumFaces
-                                            ? kernels::faceDerivativesKey(part - Cell::NumFaces)
-                                            : velocitiesKey(part));
+              return part == LocalIntegral || dataTable.contains(kernels::faceDerivativesKey(part));
             });
 
-        // The traces of this step, for a neighbor that does not read them where the cell wrote
-        // them: accumulated over the steps the neighbor takes at once, or, for a neighbor at the
-        // same step on another rank, in the buffer of the face that crosses there.
-        const std::array<ConditionalKey, 2> bufferKeys{
+        // What reads the traces of this step: the displacements, which add up the velocities; and
+        // the buffers for a neighbor that does not read the traces where the cell wrote them,
+        // accumulated over the steps the neighbor takes at once, or, for a neighbor at the same
+        // step on another rank, in the buffer of the face that crosses there.
+        const std::array<ConditionalKey, 3> readerKeys{
             ConditionalKey(*KernelNames::FaceTrace, *ComputationKind::WithLtsBuffers),
-            ConditionalKey(*KernelNames::FaceTrace, *ComputationKind::WithGtsBuffers)};
+            ConditionalKey(*KernelNames::FaceTrace, *ComputationKind::WithGtsBuffers),
+            ConditionalKey(*KernelNames::FaceDisplacements)};
+        constexpr std::size_t LtsBuffers = 0;
+        constexpr std::size_t Displacements = 2;
         streamRuntime.envShort(
-            bufferKeys.size(),
+            readerKeys.size(),
             [&](void* stream, std::size_t part) {
-              auto& entry = dataTable[bufferKeys[part]];
+              auto& entry = dataTable[readerKeys[part]];
               const auto** traces = const_cast<const real**>(
                   entry.get<real*>(inner_keys::Wp::Id::FaceTrace)->getDeviceDataPtr());
-              auto** buffers = entry.get<real*>(inner_keys::Wp::Id::FaceBuffer)->getDeviceDataPtr();
-              const auto count = entry.get<real*>(inner_keys::Wp::Id::FaceBuffer)->getSize();
-              const bool accumulates = part == 0 && !resetBuffers;
+              const auto count = entry.get<real*>(inner_keys::Wp::Id::FaceTrace)->getSize();
+              if (part == Displacements) {
+                // the kernel reads the integrated velocities as a slice of the traces, whose start
+                // the recorded pointers are
+                kernel::gpu_addVelocity<Cfg> displacementKrnl;
+                displacementKrnl.faceDisplacement =
+                    entry.get<real*>(inner_keys::Wp::Id::FaceDisplacement)->getDeviceDataPtr();
+                displacementKrnl.faceTrace = traces;
+                displacementKrnl.bindGlobals(*globalData_.onDevice);
 
+                // Note: this kernel doesn't require tmp. memory
+                displacementKrnl.numElements = count;
+                displacementKrnl.streamPtr = stream;
+                displacementKrnl.execute();
+                return;
+              }
+              auto** buffers = entry.get<real*>(inner_keys::Wp::Id::FaceBuffer)->getDeviceDataPtr();
+              const bool accumulates = part == LtsBuffers && !resetBuffers;
               if (accumulates) {
                 device_.algorithms().accumulateBatchedData(
                     traces, buffers, kernels::SolverOf<Cfg>::FaceTraceSize, count, stream);
@@ -497,7 +490,7 @@ void WaveCluster<Cfg>::computeLocalIntegrationDevice(SEISSOL_GPU_PARAM const Ste
                     traces, buffers, kernels::SolverOf<Cfg>::FaceTraceSize, count, stream);
               }
             },
-            [&](std::size_t part) { return dataTable.contains(bufferKeys[part]); });
+            [&](std::size_t part) { return dataTable.contains(readerKeys[part]); });
       },
       isRecurringTimestep(timeStepWidth));
 
