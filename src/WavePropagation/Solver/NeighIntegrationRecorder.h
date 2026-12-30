@@ -63,10 +63,10 @@ class NeighIntegrationRecorder : public AbstractRecorder {
 
   private:
   /// The trace of the neighbor on each face of each cell over the time step of the cell, which the
-  /// corrector of the face reads: what the neighbor wrote there, the trace of zeros of the layer on
-  /// a face without neighbor, or for a neighbor that takes a larger time step the traces of its
-  /// time derivatives evaluated over the interval of the cell, into the scratch memory of the
-  /// layer.
+  /// corrector of the face reads: what the neighbor wrote there, the traction of a fault that hands
+  /// the cell that (FaultHandsTraction), the trace of zeros of the layer on any other face without
+  /// neighbor, or for a neighbor that takes a larger time step the traces of its time derivatives
+  /// evaluated over the interval of the cell, into the scratch memory of the layer.
   void recordNeighborTraces();
   void recordFaceCorrectors();
   /// The correctors of the faces of a companion towards a medium of another kind (see
@@ -75,6 +75,7 @@ class NeighIntegrationRecorder : public AbstractRecorder {
   /// The second run of the correctors of the cells with a face whose flux has a part in their own
   /// trace alone (CellLocalInformation::ownTraceFluxes), with that trace there and zeros elsewhere.
   void recordOwnTraceCorrectors(const std::vector<real*>& fluxTargets);
+  /// The lifts of the states that faults impose (kernels::FaultLift).
   void recordDynamicRuptureFluxes();
 
   /// Records the face `face` of the cell `cell`, whose neighbor computes in another configuration

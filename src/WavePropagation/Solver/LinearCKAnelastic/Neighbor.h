@@ -15,12 +15,9 @@
 #include "GeneratedCode/kernel.h"
 #include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/CoupledCorrector.h"
+#include "WavePropagation/Solver/FaultLift.h"
 #include "WavePropagation/Solver/Neighbor.h"
 #include "WavePropagation/Solver/WeightAdjustment.h"
-
-#ifdef ACL_DEVICE
-#include <Device/device.h>
-#endif
 
 namespace seissol::kernels::solver::linearckanelastic {
 /// The neighbor integration of the anelastic solver: the fluxes go into extended unknowns (Qext) as
@@ -54,17 +51,16 @@ class Neighbor : public NeighborKernel<Cfg> {
   protected:
   kernel::faceCorrector<Cfg> correctorKrnlPrototype_;
   kernel::neighbor<Cfg> nKrnlPrototype_;
-  dynamicRupture::kernel::nodalFlux<Cfg> drKrnlPrototype_;
   // the faces of a companion towards a medium of another kind
   CoupledCorrectorT<Cfg> coupledCorrector_;
+  // the faces of faults that hand the cells the state the friction law imposes
+  FaultLiftT<Cfg> faultLift_;
   WeightAdjustmentT<Cfg> weightAdjustment_;
 
 #ifdef ACL_DEVICE
   // the correctors of the four faces of a cell at once, with the side of each face as data
   kernel::gpu_faceCorrectors<Cfg> deviceCorrectorsKrnlPrototype_;
   kernel::gpu_neighbor<Cfg> deviceNKrnlPrototype_;
-  dynamicRupture::kernel::gpu_nodalFlux<Cfg> deviceDrKrnlPrototype_;
-  device::DeviceInstance& device_ = device::DeviceInstance::instance();
 #endif
 };
 } // namespace seissol::kernels::solver::linearckanelastic

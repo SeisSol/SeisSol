@@ -15,6 +15,7 @@
 #include "Core/Memory/LtsSetup.h"
 #include "Core/Memory/Typedefs.h"
 #include "GeneratedCode/tensor.h"
+#include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/Solver.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 
@@ -29,8 +30,9 @@ struct TimeCommon {
    * the face reads: what the neighbor wrote there where that is a trace over the time step already
    * (LtsSetup::neighborBuffer is StepIntegrals or AccumulatedIntegrals), or the traces of its time
    * derivatives evaluated over the interval of the cell (Derivatives), which a neighbor writes that
-   * takes a larger time step; the zero trace of the layer on a face without neighbor, whose
-   * corrector applies the cell's own trace alone.
+   * takes a larger time step; the trace of the traction that a fault imposes, where it hands the
+   * cell that (FaultHandsTraction); the zero trace of the layer on any other face without neighbor,
+   * whose corrector applies the cell's own trace alone.
    *
    * @param time the evaluation of time derivatives
    * @param cellInformation the information of the cell: its LTS setup, the types of its faces, and
@@ -39,15 +41,17 @@ struct TimeCommon {
    * @param subtimeCoeffs the time integration coefficients of the interval of the cell within the
    * time step of a neighbor that takes a larger one
    * @param faceNeighbors what the four neighbors wrote on the faces (LTS::FaceNeighbors).
+   * @param drMapping what the faces of faults take from there (LTS::DRMapping).
    * @param zeroTrace a trace of zeros (LTS::ZeroFaceTrace).
    * @param traceBuffers memory where an evaluated trace goes. Ensure thread safety!
    * @param neighborTraces the four traces over the time step of the cell (either in faceNeighbors,
-   * in traceBuffers, or zeroTrace).
+   * in the storage of the faults, in traceBuffers, or zeroTrace).
    **/
   static void computeNeighborTraces(Time<Cfg>& time,
                                     const CellLocalInformation& cellInformation,
                                     const TimeCoefficients<Cfg>& subtimeCoeffs,
                                     const std::array<void*, Cell::NumFaces>& faceNeighbors,
+                                    const std::array<CellDRMapping<Cfg>, Cell::NumFaces>& drMapping,
                                     const real* zeroTrace,
                                     const std::array<real*, Cell::NumFaces>& traceBuffers,
                                     std::array<const real*, Cell::NumFaces>& neighborTraces);

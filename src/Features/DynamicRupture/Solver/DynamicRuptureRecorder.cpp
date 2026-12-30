@@ -17,6 +17,7 @@
 #include "Features/DynamicRupture/Solver/FaultConfigBoundary.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "Features/DynamicRupture/Typedefs.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 
 #include <cstddef>
@@ -30,6 +31,9 @@ template <typename Cfg>
 void DynamicRuptureRecorder<Cfg>::record(DynamicRupture::Layer& layer) {
   setUpContext(layer);
   recordSpaceInterpolation();
+  if (FaultHandsTraction<Cfg>) {
+    recordTractionTraces();
+  }
 }
 
 template <typename Cfg>
@@ -80,6 +84,35 @@ void DynamicRuptureRecorder<Cfg>::recordSpaceInterpolation() {
     (*currentTable_)[key].set(inner_keys::Dr::Id::QInterpolated, qInterpolatedPtrs);
     (*currentTable_)[key].set(inner_keys::Dr::Id::TinvT, tInvTPtrs);
   }
+}
+
+template <typename Cfg>
+void DynamicRuptureRecorder<Cfg>::recordTractionTraces() {
+  const auto size = currentLayer_->size();
+  if (size == 0) {
+    return;
+  }
+  auto* godunovData =
+      currentLayer_->var<DynamicRupture::GodunovData>(Cfg(), AllocationPlace::Device);
+  auto* imposedStates =
+      currentLayer_->var<DynamicRupture::ImposedStatePlus>(Cfg(), AllocationPlace::Device);
+  auto* tractionTraces =
+      currentLayer_->var<DynamicRupture::TractionTraces>(Cfg(), AllocationPlace::Device);
+
+  // all faces of the layer; the friction law imposes the same traction on both sides
+  std::vector<real*> tInvTPtrs(size);
+  std::vector<real*> imposedStatePtrs(size);
+  std::vector<real*> tractionTracePtrs(size);
+  for (std::size_t face = 0; face < size; ++face) {
+    tInvTPtrs[face] = godunovData[face].dataTinvT;
+    imposedStatePtrs[face] = &imposedStates[face][0];
+    tractionTracePtrs[face] = &tractionTraces[face][0][0];
+  }
+
+  auto& batch = (*currentTable_)[ConditionalKey(*KernelNames::DrTraction)];
+  batch.set(inner_keys::Dr::Id::TinvT, tInvTPtrs);
+  batch.set(inner_keys::Dr::Id::ImposedState, imposedStatePtrs);
+  batch.set(inner_keys::Dr::Id::TractionTraces, tractionTracePtrs);
 }
 
 #define SEISSOL_INSTANTIATE(Cfg) template class seissol::recording::DynamicRuptureRecorder<Cfg>;

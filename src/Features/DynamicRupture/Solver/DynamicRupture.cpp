@@ -76,10 +76,12 @@ void DynamicRupture<Cfg>::spaceTimeInterpolation(
   // The lift of the fault into a cell is indexed by the side and the face relation. Relation 0
   // addresses the plus side, relation 1 the minus side at a zero face orientation index, which the
   // canonical vertex numbering guarantees on every interior face.
-  static_assert(std::size(dynamicRupture::kernel::nodalFlux<Cfg>::ExecutePtrs) ==
-                Cell::NumFaces * dr::misc::NumFaceRelations);
-  static_assert(std::size(tensor::V3mTo2nTWDivM<Cfg>::Size) ==
-                Cell::NumFaces * dr::misc::NumFaceRelations);
+  if constexpr (!FaultHandsTraction<Cfg>) {
+    static_assert(std::size(dynamicRupture::kernel::nodalFlux<Cfg>::ExecutePtrs) ==
+                  Cell::NumFaces * dr::misc::NumFaceRelations);
+    static_assert(std::size(tensor::V3mTo2nTWDivM<Cfg>::Size) ==
+                  Cell::NumFaces * dr::misc::NumFaceRelations);
+  }
 
   assert(timeDerivativePlus != nullptr);
   assert(timeDerivativeMinus != nullptr);

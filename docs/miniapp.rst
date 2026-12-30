@@ -100,7 +100,7 @@ Modes
 
 The proxy runs the kernels in one of three modes (``--mode``):
 
-- ``kernel`` (the default): each kernel runs over all cells or faces on its own, with nothing of what a simulation does around it. ``godunov_dr`` is the space-time interpolation of the fault faces alone.
+- ``kernel`` (the default): each kernel runs over all cells or faces on its own, with nothing of what a simulation does around it. ``godunov_dr`` is the space-time interpolation of the fault faces, and what they hand their cells (see :doc:`face-traces`), without the friction law.
 - ``cluster``: the loops of the clusters of a simulation run, with all they do around the kernels, step by step and outside of the time stepping. ``local`` is the prediction of a cluster of cells, ``neigh`` its correction, and ``godunov_dr`` the work of a cluster of fault faces, the friction law included (a fault without friction). With ``--plasticity elastic`` or ``--plasticity yield``, the cells have a plasticity, which their correction runs: cells that stay within the yield surface, or cells that yield in every step.
 - ``engine``: whole time steps (the kernels ``all`` only) of a simulation of the wave propagation, which the time manager of SeisSol steps, with local time stepping and, on several ranks, the exchange of the halos.
   The cells are those of a periodic box of cubes, each cut into six tetrahedra, with about the given number of cells on each rank (a slab of the box along x).

@@ -515,6 +515,7 @@ def main():
         "Iane",
         "Qane",
         "Qext",
+        "V3mTo2nTWDivM",
         "W",
         "Zinv",
         "dQane",
@@ -733,6 +734,7 @@ def main():
             flux_decomposes=adg.fluxDecomposes() and not adg.curvilinear,
             interface_pairs=adg.interface.pairs if adg.nodalMaterial else 0,
             fault_flux_indices=adg.faultFluxCoefficients(),
+            fault_hands_traction=adg.faultHandsTraction(),
             weight_adjustable=adg.weightAdjustable(),
         )
 
@@ -874,6 +876,12 @@ def main():
                     )
                 ),
                 "dynamicRupture::gpu_evaluateAndRotateTraceAtInterpolationPoints",
+                # what a cell takes of a fault: the traction, or the state that the
+                # friction law imposes (see FaultHandsTraction in OperatorLayout.h)
+                "dynamicRupture::tractionTraces",
+                "dynamicRupture::gpu_tractionTraces",
+                "dynamicRupture::nodalFlux",
+                "dynamicRupture::gpu_nodalFlux",
                 # the predictor on the device: the derivatives in time, or in
                 # space and time at once, by one kernel or a chain of them
                 "gpu_derivative",

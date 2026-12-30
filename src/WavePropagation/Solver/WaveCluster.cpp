@@ -38,6 +38,7 @@
 #include "GeneratedCode/kernel.h"
 #include "WavePropagation/Output/Receiver.h"
 #include "WavePropagation/Output/SurfaceStorage.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/BoundaryStorage.h"
 #include "WavePropagation/Solver/Interface.h"
 #include "WavePropagation/Solver/JoinedStep.h"
@@ -215,9 +216,14 @@ void WaveCluster<Cfg>::deviceCorrection(const StepParams& params) {
 
 template <typename Cfg>
 bool WaveCluster<Cfg>::correctsAheadOfFaces() const {
-  // (an output on a face of dynamic rupture reads the unknowns of the cells, which their correction
-  // changes)
-  return isDeviceOn() && faultFaces_ && !facesSampleOutputs();
+  if constexpr (FaultHandsTraction<Cfg>) {
+    // the correctors take the traction of a fault as the trace of a neighbor
+    return false;
+  } else {
+    // (an output on a face of dynamic rupture reads the unknowns of the cells, which their
+    // correction changes)
+    return isDeviceOn() && faultFaces_ && !facesSampleOutputs();
+  }
 }
 
 template <typename Cfg>
@@ -845,6 +851,7 @@ void WaveCluster<Cfg>::computeNeighboringIntegration(const StepParams& params) {
           data.template get<LTS::CellInformation>(),
           subtimeCoeffs,
           faceNeighbors[cell],
+          data.template get<LTS::DRMapping>(),
           zeroTrace,
           traceBuffers,
           neighborTraces);

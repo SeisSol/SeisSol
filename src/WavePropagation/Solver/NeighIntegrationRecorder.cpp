@@ -51,13 +51,16 @@ void NeighIntegrationRecorder<Cfg>::record(LTS::Layer& layer) {
   recordNeighborTraces();
   recordConfigBoundaryBatches();
   recordFaceCorrectors();
-  recordDynamicRuptureFluxes();
+  if (!FaultHandsTraction<Cfg>) {
+    recordDynamicRuptureFluxes();
+  }
 }
 
 template <typename Cfg>
 void NeighIntegrationRecorder<Cfg>::recordNeighborTraces() {
   const auto* faceNeighborsDevice = currentLayer_->var<LTS::FaceNeighborsDevice>();
   const auto* cellInformation = currentLayer_->var<LTS::CellInformation>();
+  const auto* drMappingDevice = currentLayer_->var<LTS::DRMappingDevice>(Cfg());
   real* tracesScratch = static_cast<real*>(currentLayer_->var<LTS::IntegratedDofsScratch>(
                             Cfg(), AllocationPlace::Device)) +
                         evaluatedTracesStart<Cfg>(currentLayer_->size(), joinsSteps_);
@@ -79,7 +82,10 @@ void NeighIntegrationRecorder<Cfg>::recordNeighborTraces() {
     const auto& ltsSetup = cellInformation[cell].ltsSetup;
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
       auto* neighborBuffer = static_cast<real*>(faceNeighborsDevice[cell][face]);
-      if (cellInformation[cell].faceTypes[face] != FaceType::Regular) {
+      if (FaultHandsTraction<Cfg> &&
+          cellInformation[cell].faceTypes[face] == FaceType::DynamicRupture) {
+        neighborTraces_[cell][face] = drMappingDevice[cell][face].tractionTrace;
+      } else if (cellInformation[cell].faceTypes[face] != FaceType::Regular) {
         neighborTraces_[cell][face] = zeroTrace;
       } else if (!kernels::traceCompatible(configIdOf<Cfg>(),
                                            cellInformation[cell].neighborConfigIds[face])) {

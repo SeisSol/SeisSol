@@ -873,11 +873,29 @@ void setFaultAbsorption(
   }
 }
 
-/// What the face or the side `index` of a layer has in `data` on the device; null in a build for
-/// the host alone, which holds no copy there.
-template <typename DataT>
-auto onDevice(DataT* data, std::size_t index) -> decltype(&data[index][0]) {
-  return data == nullptr ? nullptr : &data[index][0];
+/// What a cell applies of the face or of the side `index` of a layer on its side `sideOfCell`: the
+/// traction as the trace of a neighbor (FaultHandsTraction), or the state that the face imposes and
+/// its lift, of the plus side with the relation `faceRelation` 0 and of the minus side with 1. All
+/// from the memory of the layer on the host or from that on the device, which a build for the host
+/// alone does not have: the pointers to it are null there, and so are those of the mapping.
+template <typename Cfg>
+CellDRMapping<Cfg> faultMapping(std::int8_t sideOfCell,
+                                std::int8_t faceRelation,
+                                DynamicRupture::TractionTraceArray<Cfg>* tractionTraces,
+                                DynamicRupture::QInterpolatedArray<Cfg>* imposedStates,
+                                DynamicRupture::FluxSolverArray<Cfg>* fluxSolvers,
+                                std::size_t index) {
+  CellDRMapping<Cfg> mapping{.side = sideOfCell, .faceRelation = faceRelation};
+  if (tractionTraces == nullptr) {
+    return mapping;
+  }
+  if constexpr (FaultHandsTraction<Cfg>) {
+    mapping.tractionTrace = tractionTraces[index][faceRelation];
+  } else {
+    mapping.godunov = imposedStates[index];
+    mapping.fluxSolver = fluxSolvers[index];
+  }
+  return mapping;
 }
 
 /// The matrices of the fault faces of a layer of the configuration `Cfg`; where the material varies
@@ -909,12 +927,15 @@ void initializeFacesOfLayer(DynamicRupture::Layer& layer,
       layer.var<DynamicRupture::ImposedStatePlus>(Cfg(), AllocationPlace::Host);
   auto* imposedStateMinus =
       layer.var<DynamicRupture::ImposedStateMinus>(Cfg(), AllocationPlace::Host);
+  auto* tractionTraces = layer.var<DynamicRupture::TractionTraces>(Cfg(), AllocationPlace::Host);
   auto* fluxSolverPlus = layer.var<DynamicRupture::FluxSolverPlus>(Cfg(), AllocationPlace::Host);
   auto* fluxSolverMinus = layer.var<DynamicRupture::FluxSolverMinus>(Cfg(), AllocationPlace::Host);
   auto* imposedStatePlusDevice =
       layer.var<DynamicRupture::ImposedStatePlus>(Cfg(), AllocationPlace::Device);
   auto* imposedStateMinusDevice =
       layer.var<DynamicRupture::ImposedStateMinus>(Cfg(), AllocationPlace::Device);
+  auto* tractionTracesDevice =
+      layer.var<DynamicRupture::TractionTraces>(Cfg(), AllocationPlace::Device);
   auto* fluxSolverPlusDevice =
       layer.var<DynamicRupture::FluxSolverPlus>(Cfg(), AllocationPlace::Device);
   auto* fluxSolverMinusDevice =
@@ -959,18 +980,19 @@ void initializeFacesOfLayer(DynamicRupture::Layer& layer,
     /// What the cells apply of the face; a cell in another configuration has its own (see
     /// initializeSidesOfLayer)
     if (plusInConfig) {
-      mapFaultSide<Cfg>(ltsStorage,
-                        backmap,
-                        face.element,
-                        copy,
-                        CellDRMapping<Cfg>{.side = face.side,
-                                           .faceRelation = 0,
-                                           .godunov = imposedStatePlus[ltsFace],
-                                           .fluxSolver = fluxSolverPlus[ltsFace]},
-                        CellDRMapping<Cfg>{.side = face.side,
-                                           .faceRelation = 0,
-                                           .godunov = onDevice(imposedStatePlusDevice, ltsFace),
-                                           .fluxSolver = onDevice(fluxSolverPlusDevice, ltsFace)});
+      mapFaultSide<Cfg>(
+          ltsStorage,
+          backmap,
+          face.element,
+          copy,
+          faultMapping<Cfg>(
+              face.side, 0, tractionTraces, imposedStatePlus, fluxSolverPlus, ltsFace),
+          faultMapping<Cfg>(face.side,
+                            0,
+                            tractionTracesDevice,
+                            imposedStatePlusDevice,
+                            fluxSolverPlusDevice,
+                            ltsFace));
     }
     if (minusInConfig) {
       const auto faceRelation = static_cast<std::int8_t>(information.faceRelation);
@@ -978,14 +1000,18 @@ void initializeFacesOfLayer(DynamicRupture::Layer& layer,
                         backmap,
                         face.neighborElement,
                         copy,
-                        CellDRMapping<Cfg>{.side = face.neighborSide,
-                                           .faceRelation = faceRelation,
-                                           .godunov = imposedStateMinus[ltsFace],
-                                           .fluxSolver = fluxSolverMinus[ltsFace]},
-                        CellDRMapping<Cfg>{.side = face.neighborSide,
-                                           .faceRelation = faceRelation,
-                                           .godunov = onDevice(imposedStateMinusDevice, ltsFace),
-                                           .fluxSolver = onDevice(fluxSolverMinusDevice, ltsFace)});
+                        faultMapping<Cfg>(face.neighborSide,
+                                          faceRelation,
+                                          tractionTraces,
+                                          imposedStateMinus,
+                                          fluxSolverMinus,
+                                          ltsFace),
+                        faultMapping<Cfg>(face.neighborSide,
+                                          faceRelation,
+                                          tractionTracesDevice,
+                                          imposedStateMinusDevice,
+                                          fluxSolverMinusDevice,
+                                          ltsFace));
     }
 
     /// Transformation matrices. A side whose cell is weight-adjusted lifts without material, as its
@@ -1018,24 +1044,27 @@ void initializeFacesOfLayer(DynamicRupture::Layer& layer,
       }
     }
 
-    /// The lift of the cells
-    if (plusInConfig) {
-      const auto& ofCell = materialAs<Cfg>(materials[0]);
-      setFaultLift<Cfg>(fluxSolverPlus[ltsFace],
-                        faultFace,
-                        0,
-                        materialAtPoints<Cfg, Cfg>(ofCell, samples, copy, meshFace, 0),
-                        ofCell,
-                        weightAdjusted[0]);
-    }
-    if (minusInConfig) {
-      const auto& ofCell = materialAs<Cfg>(materials[1]);
-      setFaultLift<Cfg>(fluxSolverMinus[ltsFace],
-                        faultFace,
-                        1,
-                        materialAtPoints<Cfg, Cfg>(ofCell, samples, copy, meshFace, 1),
-                        ofCell,
-                        weightAdjusted[1]);
+    /// The lift of the cells, which the correctors of their faces are where the fault hands them
+    /// the traction
+    if constexpr (!FaultHandsTraction<Cfg>) {
+      if (plusInConfig) {
+        const auto& ofCell = materialAs<Cfg>(materials[0]);
+        setFaultLift<Cfg>(fluxSolverPlus[ltsFace],
+                          faultFace,
+                          0,
+                          materialAtPoints<Cfg, Cfg>(ofCell, samples, copy, meshFace, 0),
+                          ofCell,
+                          weightAdjusted[0]);
+      }
+      if (minusInConfig) {
+        const auto& ofCell = materialAs<Cfg>(materials[1]);
+        setFaultLift<Cfg>(fluxSolverMinus[ltsFace],
+                          faultFace,
+                          1,
+                          materialAtPoints<Cfg, Cfg>(ofCell, samples, copy, meshFace, 1),
+                          ofCell,
+                          weightAdjusted[1]);
+      }
     }
   }
 }
@@ -1053,8 +1082,11 @@ void initializeSidesOfLayer(FaultSides::Layer& layer,
     const auto& fault = meshReader.getFault();
     const auto* sideInformation = layer.var<FaultSides::SideInformation>();
     auto* imposedState = layer.var<FaultSides::ImposedState>(Cfg(), AllocationPlace::Host);
+    auto* tractionTraces = layer.var<FaultSides::TractionTraces>(Cfg(), AllocationPlace::Host);
     auto* fluxSolver = layer.var<FaultSides::FluxSolver>(Cfg(), AllocationPlace::Host);
     auto* imposedStateDevice = layer.var<FaultSides::ImposedState>(Cfg(), AllocationPlace::Device);
+    auto* tractionTracesDevice =
+        layer.var<FaultSides::TractionTraces>(Cfg(), AllocationPlace::Device);
     auto* fluxSolverDevice = layer.var<FaultSides::FluxSolver>(Cfg(), AllocationPlace::Device);
     auto* godunovData = layer.var<FaultSides::GodunovData>(Cfg());
     auto* absorption = layer.var<FaultSides::Absorption>(Cfg());
@@ -1069,18 +1101,19 @@ void initializeSidesOfLayer(FaultSides::Layer& layer,
       const auto& face = fault[meshFace];
       const auto sideOfCell = side == 0 ? face.side : face.neighborSide;
       const auto faceRelation = static_cast<std::int8_t>(side);
-      mapFaultSide<Cfg>(ltsStorage,
-                        backmap,
-                        side == 0 ? face.element : face.neighborElement,
-                        copy,
-                        CellDRMapping<Cfg>{.side = sideOfCell,
-                                           .faceRelation = faceRelation,
-                                           .godunov = imposedState[ltsSide],
-                                           .fluxSolver = fluxSolver[ltsSide]},
-                        CellDRMapping<Cfg>{.side = sideOfCell,
-                                           .faceRelation = faceRelation,
-                                           .godunov = onDevice(imposedStateDevice, ltsSide),
-                                           .fluxSolver = onDevice(fluxSolverDevice, ltsSide)});
+      mapFaultSide<Cfg>(
+          ltsStorage,
+          backmap,
+          side == 0 ? face.element : face.neighborElement,
+          copy,
+          faultMapping<Cfg>(
+              sideOfCell, faceRelation, tractionTraces, imposedState, fluxSolver, ltsSide),
+          faultMapping<Cfg>(sideOfCell,
+                            faceRelation,
+                            tractionTracesDevice,
+                            imposedStateDevice,
+                            fluxSolverDevice,
+                            ltsSide));
 
       const auto weightAdjusted = weightAdjustedAtFault(ltsStorage, backmap, face, copy);
       const auto faultFace = faultFaceOf<Cfg>(meshReader, meshFace, weightAdjusted);
@@ -1089,8 +1122,10 @@ void initializeSidesOfLayer(FaultSides::Layer& layer,
       const auto materials = materialsAtFault(ltsStorage, backmap, face, copy);
       const auto& ofCell = materialAs<Cfg>(materials[side]);
       const auto atPoints = materialAtPoints<Cfg, Cfg>(ofCell, samples, copy, meshFace, side);
-      setFaultLift<Cfg>(
-          fluxSolver[ltsSide], faultFace, side, atPoints, ofCell, weightAdjusted[side]);
+      if constexpr (!FaultHandsTraction<Cfg>) {
+        setFaultLift<Cfg>(
+            fluxSolver[ltsSide], faultFace, side, atPoints, ofCell, weightAdjusted[side]);
+      }
       setFaultAbsorption<Cfg>(absorption[ltsSide], atPoints, faultFace.bond);
     }
   }

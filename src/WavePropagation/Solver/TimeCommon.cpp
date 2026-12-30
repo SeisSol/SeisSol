@@ -17,6 +17,8 @@
 #include "Core/Memory/Batch/ConditionalTable.h"
 #include "Core/Memory/CellLocalInformation.h"
 #include "Core/Memory/LtsSetup.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
 #include "WavePropagation/Solver/Solver.h"
 #include "WavePropagation/Solver/SolverSelector.h"
@@ -56,12 +58,15 @@ void TimeCommon<Cfg>::computeNeighborTraces(
     const CellLocalInformation& cellInformation,
     const TimeCoefficients<Cfg>& subtimeCoeffs,
     const std::array<void*, Cell::NumFaces>& faceNeighbors,
+    const std::array<CellDRMapping<Cfg>, Cell::NumFaces>& drMapping,
     const real* zeroTrace,
     const std::array<real*, Cell::NumFaces>& traceBuffers,
     std::array<const real*, Cell::NumFaces>& neighborTraces) {
   const auto& ltsSetup = cellInformation.ltsSetup;
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-    if (cellInformation.faceTypes[face] != FaceType::Regular) {
+    if (FaultHandsTraction<Cfg> && cellInformation.faceTypes[face] == FaceType::DynamicRupture) {
+      neighborTraces[face] = drMapping[face].tractionTrace;
+    } else if (cellInformation.faceTypes[face] != FaceType::Regular) {
       neighborTraces[face] = zeroTrace;
     } else if (cellInformation.neighborConfigIds[face] != configIdOf<Cfg>() &&
                !traceCompatible(configIdOf<Cfg>(), cellInformation.neighborConfigIds[face])) {

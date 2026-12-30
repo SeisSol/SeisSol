@@ -117,7 +117,8 @@ class WaveCluster : public CellCluster {
   void devicePrediction(const StepParams& params) override;
   void hostCorrection(const StepParams& params) override;
   void deviceCorrection(const StepParams& params) override;
-  /// the correctors of the faces between the cells need not wait for the faces of dynamic rupture
+  /// the correctors of the faces between the cells need not wait for the faces of dynamic rupture,
+  /// unless these hand the cells a traction (FaultHandsTraction)
   [[nodiscard]] bool correctsAheadOfFaces() const override;
   bool planPrediction(const StepParams& params) override;
   void planCorrection(const StepParams& params) override;

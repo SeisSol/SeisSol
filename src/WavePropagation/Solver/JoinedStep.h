@@ -49,9 +49,9 @@ JoinedStep divideBatches(ConditionalTable& table, const std::vector<bool>& joins
 /**
  * Divides the batches of a layer of the configuration `Cfg`, once they are recorded: the steps of a
  * cell can be joined if nobody but the kernels of the wave propagation works on its field, which
- * `untouched` tells, and if it has no face of dynamic rupture, whose flux comes after the
- * correctors. Nothing if there is no such cell, or no kernel for it; or if there are fewer than
- * `leastCells` of them besides others, whose correctors and predictor are launches of their own.
+ * `untouched` tells. Nothing if there is no such cell, or no kernel for it; or if there are fewer
+ * than `leastCells` of them besides others, whose correctors and predictor are launches of their
+ * own.
  */
 template <typename Cfg>
 std::optional<JoinedStep> joinedStep(LTS::Layer& layer,

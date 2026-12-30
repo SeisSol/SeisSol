@@ -2531,9 +2531,10 @@ seissol_add_comparison(
     TOLERANCE 0
     LABELS "bitwise;mpi;dr")
 
-# On a GPU, one kernel can correct a cell and predict its next step along (SEISSOL_JOIN_STEPS), but
-# not at a fault, whose flux comes after the ones of the other faces: the same run to rounding, and
-# the same bits for any number of ranks.
+# On a GPU, one kernel can correct a cell and predict its next step along (SEISSOL_JOIN_STEPS), also
+# at a fault, whose traction the cells read as the trace of a neighbor: the same run to rounding,
+# relative to the largest value of a column (as for the welded fault), and the same bits for any
+# number of ranks.
 foreach (ranks 1 4)
   seissol_add_rupture(NAME rupture-lsw-joined-mpi${ranks} FL 16 FAULT fault-lsw.yaml RANKS ${ranks}
                       NO_SNAPSHOT REQUIRE device-backend!=none
@@ -2545,6 +2546,7 @@ seissol_add_comparison(
     CANDIDATE rupture-lsw-joined-mpi1
     TOLERANCE 1e-10
     SINGLE_TOLERANCE 1e-3
+    SCALE column
     LABELS "identity;dr")
 seissol_add_comparison(
     NAME bitwise-rupture-lsw-joined-mpi4

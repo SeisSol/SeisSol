@@ -869,6 +869,7 @@ def generate_layout(
     flux_decomposes: bool = True,
     interface_pairs: int = 0,
     fault_flux_indices=(),
+    fault_hands_traction: bool = False,
     weight_adjustable: bool = False,
 ) -> None:
     """Write how the configuration `key` stores the operator of a cell and the
@@ -963,6 +964,14 @@ def generate_layout(
         lines.append(
             "inline constexpr std::array<std::size_t, 0> FaultFluxCoefficientIndices{};\n\n"
         )
+
+    lines += [
+        "// whether a fault face hands its cells the traction instead, as the\n",
+        "// trace of a neighbor (the kernel tractionTraces)\n",
+        "inline constexpr bool FaultHandsTraction = "
+        f"{'true' if fault_hands_traction else 'false'};\n",
+        "\n",
+    ]
 
     lines += [
         "// whether a face carries its flux in its interface variables at its\n",

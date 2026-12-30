@@ -69,7 +69,8 @@ class NeighborKernel : public Kernel<Cfg> {
     computeBatchedFaultFluxes(table, runtime);
   }
 
-  /// The first part: the correctors of the faces, which do not need the flux the fault supplies.
+  /// The first part: the correctors of the faces. They do not need the flux the fault supplies, but
+  /// the traction where it hands the cells that (FaultHandsTraction).
   virtual void computeBatchedFaceCorrectors(recording::ConditionalTable& table,
                                             seissol::parallel::runtime::StreamRuntime& runtime) = 0;
 

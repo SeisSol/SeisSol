@@ -8,7 +8,6 @@
 #include "JoinedStep.h"
 
 #include "Config.h"
-#include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Real.h"
 #include "Core/Memory/Batch/ConditionalKey.h"
@@ -16,6 +15,7 @@
 #include "Core/Memory/Batch/EncodedConstants.h"
 #include "Core/Memory/Batch/Table.h"
 #include "Core/Memory/Descriptor/LTS.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/Solver.h"
 
 #include <algorithm>
@@ -123,14 +123,12 @@ std::optional<JoinedStep> joinedStep(LTS::Layer& layer,
                                      std::size_t leastCells,
                                      const std::function<bool(std::size_t cell)>& untouched) {
   if constexpr (kernels::Spacetime<Cfg>::JoinsStepsOnDevice) {
-    const auto* cellInformation = layer.var<LTS::CellInformation>();
+    // a cell at a fault has no flux beside those of its correctors
+    static_assert(FaultHandsTraction<Cfg>);
     std::vector<bool> joins(layer.size());
     std::size_t count = 0;
     for (std::size_t cell = 0; cell < layer.size(); ++cell) {
-      const bool atFault = std::ranges::any_of(cellInformation[cell].faceTypes, [](auto type) {
-        return type == FaceType::DynamicRupture;
-      });
-      joins[cell] = !atFault && untouched(cell);
+      joins[cell] = untouched(cell);
       count += joins[cell] ? 1 : 0;
     }
     if (count > 0 && (count >= leastCells || count == layer.size())) {

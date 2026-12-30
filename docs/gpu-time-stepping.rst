@@ -160,9 +160,9 @@ the correction then leaves the unknowns, the time integral and the time derivati
 next step does, and that prediction only does what comes after the predictor (the boundary conditions, the traces of the
 cells on their faces, the point sources).
 
-That takes cells whose unknowns nobody needs at the end of the step. So the cells at a fault go on with the two kernels, and
-so do those with a receiver, those that plasticity or a sponge layer works on, and all cells if the wave field output
-integrates quantities over time (``IntegrationMask``). And no cell is predicted ahead beyond a synchronization point.
+That takes cells whose unknowns nobody needs at the end of the step. So the cells with a receiver go on with the two
+kernels, and so do those that plasticity or a sponge layer works on, and all cells if the wave field output integrates
+quantities over time (``IntegrationMask``). And no cell is predicted ahead beyond a synchronization point.
 The kernel exists for the elastic, the acoustic and the anisotropic medium with one material per cell, with TensorForge, on
 NVIDIA GPUs; the log says whether the run has one.
 In the loop statistics (see :ref:`run-summary`), it counts as part of the neighbor integration.

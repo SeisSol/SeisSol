@@ -53,6 +53,7 @@ set(_pytest_codegen_files
     test_integration.py
     test_device_kernels.py
     test_configboundary.py
+    test_fault_traction.py
     test_depfile.py
     test_generate_cli.py
     test_generate_goldenfile.py

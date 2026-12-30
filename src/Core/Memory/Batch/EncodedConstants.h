@@ -191,6 +191,12 @@ struct Dr {
     // the state of a side at the points of the fault face
     struct QInterpolatedTag {};
     static constexpr BatchVariable<QInterpolatedTag> QInterpolated{};
+    // the state that the friction law imposes on a side, and the traction of it as traces for the
+    // cells of both sides
+    struct ImposedStateTag {};
+    static constexpr BatchVariable<ImposedStateTag> ImposedState{};
+    struct TractionTracesTag {};
+    static constexpr BatchVariable<TractionTracesTag> TractionTraces{};
   };
 };
 
@@ -228,6 +234,9 @@ struct KernelNames {
   static constexpr KernelName<SpongeTag> Sponge{};
   struct DrSpaceMapTag {};
   static constexpr KernelName<DrSpaceMapTag> DrSpaceMap{};
+  // the traction that a fault hands its cells (see FaultHandsTraction)
+  struct DrTractionTag {};
+  static constexpr KernelName<DrTractionTag> DrTraction{};
   struct BoundaryConditionsTag {};
   static constexpr KernelName<BoundaryConditionsTag> BoundaryConditions{};
   // the time integrals of the neighbors of another configuration

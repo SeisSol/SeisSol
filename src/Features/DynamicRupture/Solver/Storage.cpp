@@ -29,6 +29,7 @@ void DynamicRupture::addTo(Storage& storage) {
   storage.add<OtherSides>(mask, Alignment, AllocationMode::HostOnly, true);
   storage.add<ImposedStatePlus>(mask, PagesizeHeap, allocationModeDR());
   storage.add<ImposedStateMinus>(mask, PagesizeHeap, allocationModeDR());
+  storage.add<TractionTraces>(mask, Alignment, allocationModeDR());
   storage.add<GodunovData>(mask, Alignment, allocationModeDR());
   storage.add<FluxSolverPlus>(mask, Alignment, allocationModeDR());
   storage.add<FluxSolverMinus>(mask, Alignment, allocationModeDR());
@@ -202,6 +203,7 @@ void FaultSides::addTo(Storage& storage) {
   Faces::addTo(storage);
   storage.add<SideInformation>(mask, Alignment, AllocationMode::HostOnly, true);
   storage.add<ImposedState>(mask, PagesizeHeap, allocationModeDR());
+  storage.add<TractionTraces>(mask, Alignment, allocationModeDR());
   storage.add<FluxSolver>(mask, Alignment, allocationModeDR());
   storage.add<GodunovData>(mask, Alignment, allocationModeDR());
   storage.add<Absorption>(mask, Alignment, allocationModeDR());
