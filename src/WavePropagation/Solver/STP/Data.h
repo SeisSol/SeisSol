@@ -31,9 +31,10 @@ struct STPLocalData {
   Real<Cfg> G[zeroGuard(model::MaterialOf<Cfg>::StiffSourceRows.size())]{};
 
   // named like the tensor it holds
-  // NOLINTNEXTLINE(readability-identifier-naming)
+  // NOLINTBEGIN(readability-identifier-naming)
   alignas(kernels::operandAlignment<Real<Cfg>>(kernels::familySize<tensor::Zinv<Cfg>>()))
       Real<Cfg> Zinv[zeroGuard(kernels::familySize<tensor::Zinv<Cfg>>())]{};
+  // NOLINTEND(readability-identifier-naming)
 
   /// The time step that `Zinv` holds for, that of the time cluster of the cell; for any other, the
   /// predictor computes the inverses anew. In double, as the two get compared closely.
