@@ -144,8 +144,12 @@ filters, ``!Include``), ``!ConstantMap``, ``!AffineMap``, ``!PolynomialMap``, ``
 ``!LayeredModel``, the grids (``!ASAGI``, ``!SCECFile``), the special components
 (``!STRESS_STR_DIP_SLIP_AM``, ``!OptimalStress``, ``!AndersonianStress``, by easi's formulas), the
 Impala of ``!FunctionMap`` and the Lua of ``!LuaMap`` (with the Lua frontend, below). A file with
-Lua outside the subset of the frontend, or with a grid of ASAGI whose coordinates decrease, easi
-evaluates, which the log says, naming the component and the line. The Impala of a
+Lua outside the subset of the frontend, or with a grid that SeisSol cannot read, such as one in the
+classic format of NetCDF, which is not HDF5, is evaluated by easi; the log says so, and names the
+component and the line. In a grid of ``!ASAGI`` whose nodes are at different distances, the walker
+interpolates between the nodes where they are, as easi and ASAGI do from the versions on that know
+such grids; earlier ones (without ``ASAGI_HAS_COORDINATES`` in ``asagi.h``) place the nodes at equal
+distances between the two ends, which gives other values. The Impala of a
 ``!FunctionMap`` means what it meant with ImpalaJIT (easi 1.4 and earlier), as in C: ``a - b + c``
 is ``(a - b) + c``, an assignment to an input changes it for the rest of the function, every other
 variable is local to the function, and ``min``, ``max`` and ``abs`` are ``fmin``, ``fmax`` and
@@ -478,12 +482,17 @@ members otherwise -- in another order, by other names, or more of them -- SeisSo
 grid: ``components = ("rho", "lambda", "mu")`` of a file of ``rho``, ``mu`` and ``lambda`` reads
 the file's ``mu`` as ``lambda``.
 
-An axis need not be uniform. ``axes = ("uniform", "knots")`` declares the second axis of a file as
-knots: SeisSol reads its coordinate variable whole -- finite and strictly increasing, at most
-2^24 values -- and a sample finds its cell by a binary search of a fixed number of steps; a
-coordinate variable that is not uniform without that declaration is sampled with the mean spacing
-between its ends, as ASAGI and easi sample it, with a warning. A grid may also give its data itself,
-a table of layers, say:
+The nodes of an axis lie at the coordinates of its coordinate variable, the variable that has the
+name of the dimension; those of a dimension without one lie at 0, 1, 2 and so on. The coordinates of
+a file may increase or decrease: SeisSol turns an axis round that decreases, with its values, so
+that for a script (and for ``"previous"`` and ``"next"``) every axis increases. Coordinates that do
+neither are an error. The distances of the nodes may differ as well, which the script has to say:
+``axes = ("uniform", "knots")`` declares the second axis of a file as knots, at most 2^24 of them,
+among which a sample finds its cell by a binary search of a fixed number of steps. An axis whose
+distances differ by more than the rounding of the file, and that is not declared so, is an error; it
+names the axis and the declaration that fits the file.
+
+A grid may also give its data itself, a table of layers, say:
 
 .. code-block:: text
 
@@ -581,11 +590,11 @@ gives none, the interpolation is linear, the boundary clamps, and the variable o
      ...
    end
 
-``time = k`` makes
-axis ``k`` time, which must be the slowest dimension of the file, i.e. the last axis: the script
-passes the time as that coordinate, and SeisSol keeps a window of slices along it in memory, which
-it moves at synchronization points as the simulation advances. For example, the velocity of a wall
-(the nonlinear Dirichlet boundary) from a time series ``v(t)``:
+``time = k`` makes axis ``k`` time, which must be the slowest dimension of the file, i.e. the last
+axis, and whose coordinates must increase, at equal distances: the script passes the time as that
+coordinate, and SeisSol keeps a window of slices along it in memory, which it moves at
+synchronization points as the simulation advances. For example, the velocity of a wall (the
+nonlinear Dirichlet boundary) from a time series ``v(t)``:
 
 .. code-block:: text
 

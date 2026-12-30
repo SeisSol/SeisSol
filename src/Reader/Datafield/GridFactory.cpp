@@ -42,8 +42,8 @@ const char* describe(AsagiLiteGrid::Error error) {
     return "the variable is not 32- or 64-bit floating point";
   case AsagiLiteGrid::Error::AllocationFailed:
     return "memory for the resident window could not be allocated";
-  case AsagiLiteGrid::Error::BadKnots:
-    return "its axes are not as declared (see the warning before)";
+  case AsagiLiteGrid::Error::BadAxes:
+    return "its axes are not those of a grid, or not as declared (see the warning before)";
   }
   return "an unknown error occurred";
 }

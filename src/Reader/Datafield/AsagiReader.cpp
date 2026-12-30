@@ -8,7 +8,9 @@
 #include "AsagiReader.h"
 
 #include "Monitoring/Instrumentation.h"
+#include "Reader/Datafield/AsagiLite.h"
 #include "Reader/Datafield/AsagiModule.h"
+#include "Reader/Datafield/Grid.h"
 
 #include <cstddef>
 #include <mpi.h>
@@ -21,6 +23,32 @@
 #endif
 
 namespace seissol::asagi {
+
+#if defined(USE_ASAGI) && !defined(ASAGI_HAS_COORDINATES)
+namespace {
+
+/// Says so where the nodes of a grid lie at different distances, which this ASAGI does not know: it
+/// reads the first and the last coordinate of an axis only, and puts the nodes at equal distances
+/// in between, without a word.
+void warnOfUnevenAxes(const std::string& file, const std::string& variable) {
+  const auto axes = reader::datafield::asagiAxesOf(file, variable);
+  if (!axes.has_value()) {
+    return;
+  }
+  for (std::size_t d = 0; d < axes->size(); ++d) {
+    if ((*axes)[d].kind != reader::datafield::AxisKind::Uniform) {
+      logWarning() << "The nodes of" << variable.c_str() << "in" << file
+                   << "lie at different distances along axis" << d
+                   << ", but the ASAGI of this build puts them at equal ones: the values are those "
+                      "of other places. A newer ASAGI and easi, sderiv, and the easi walker "
+                      "(SEISSOL_EASI=walker) interpolate between the nodes of the file.";
+    }
+  }
+}
+
+} // namespace
+#endif
+
 /**
  *
  * @param file File name of the netCDF file
@@ -117,6 +145,9 @@ namespace seissol::asagi {
     logError() << "Could not open " << file << " with ASAGI.";
     return nullptr;
   }
+#ifndef ASAGI_HAS_COORDINATES
+  warnOfUnevenAxes(file, varname);
+#endif
 
   return grid;
 #else

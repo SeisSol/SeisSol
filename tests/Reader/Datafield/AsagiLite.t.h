@@ -17,9 +17,11 @@
 #include "TestHelper.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <mpi.h>
 #include <netcdf.h>
 #include <optional>
@@ -77,6 +79,104 @@ class LinearInTime {
   private:
   std::string path_;
 };
+
+/// A dimension of a file: its name, and where its nodes are, which the file says or not.
+struct FileAxis {
+  std::string name;
+  std::vector<double> nodes;
+  bool given{true};
+};
+
+/// A NetCDF file of the variable `variable` over the dimensions `axes`, the slowest first, with the
+/// values `values`: the nodes in the order of the file, the components of a node side by side.
+/// More than one component are the members of a compound. Removed at the end of the scope.
+class GridFile {
+  public:
+  GridFile(const std::string& variable,
+           const std::vector<FileAxis>& axes,
+           const std::vector<double>& values,
+           bool singlePrecision = false)
+      : path_("seissol-test-asagilite-grid-" + std::to_string(::getpid()) + ".nc") {
+    int file = 0;
+    REQUIRE(nc_create(path_.c_str(), NC_NETCDF4 | NC_CLOBBER, &file) == NC_NOERR);
+    std::vector<int> dims(axes.size());
+    std::size_t nodes = 1;
+    for (std::size_t d = 0; d < axes.size(); ++d) {
+      REQUIRE(nc_def_dim(file, axes[d].name.c_str(), axes[d].nodes.size(), &dims[d]) == NC_NOERR);
+      nodes *= axes[d].nodes.size();
+    }
+    const std::size_t components = values.size() / nodes;
+    const nc_type element = singlePrecision ? NC_FLOAT : NC_DOUBLE;
+    const std::size_t size = singlePrecision ? sizeof(float) : sizeof(double);
+    nc_type type = element;
+    if (components > 1) {
+      REQUIRE(nc_def_compound(file, components * size, "node", &type) == NC_NOERR);
+      for (std::size_t c = 0; c < components; ++c) {
+        const std::string member = "c" + std::to_string(c);
+        REQUIRE(nc_insert_compound(file, type, member.c_str(), c * size, element) == NC_NOERR);
+      }
+    }
+    std::vector<int> coordinates(axes.size());
+    for (std::size_t d = 0; d < axes.size(); ++d) {
+      if (axes[d].given) {
+        REQUIRE(nc_def_var(file, axes[d].name.c_str(), NC_DOUBLE, 1, &dims[d], &coordinates[d]) ==
+                NC_NOERR);
+      }
+    }
+    int data = 0;
+    REQUIRE(nc_def_var(
+                file, variable.c_str(), type, static_cast<int>(axes.size()), dims.data(), &data) ==
+            NC_NOERR);
+    REQUIRE(nc_enddef(file) == NC_NOERR);
+    for (std::size_t d = 0; d < axes.size(); ++d) {
+      if (axes[d].given) {
+        REQUIRE(nc_put_var_double(file, coordinates[d], axes[d].nodes.data()) == NC_NOERR);
+      }
+    }
+    std::vector<float> singles(values.size());
+    std::transform(values.begin(), values.end(), singles.begin(), [](double value) {
+      return static_cast<float>(value);
+    });
+    REQUIRE(nc_put_var(file,
+                       data,
+                       singlePrecision ? static_cast<const void*>(singles.data())
+                                       : static_cast<const void*>(values.data())) == NC_NOERR);
+    REQUIRE(nc_close(file) == NC_NOERR);
+  }
+  ~GridFile() { std::remove(path_.c_str()); }
+  GridFile(const GridFile&) = delete;
+  GridFile& operator=(const GridFile&) = delete;
+  GridFile(GridFile&&) = delete;
+  GridFile& operator=(GridFile&&) = delete;
+
+  [[nodiscard]] const std::string& path() const { return path_; }
+
+  private:
+  std::string path_;
+};
+
+/// The values of the nodes of `view`, axis 0 fastest, the components of a node side by side.
+std::vector<double> valuesOf(const df::ArrayView& view) {
+  std::vector<double> values;
+  std::array<unsigned, df::MaxGridDimensions> at{};
+  unsigned d = 0;
+  while (d < view.dimensions) {
+    std::size_t node = 0;
+    for (unsigned k = 0; k < view.dimensions; ++k) {
+      node += at[k] * view.stride[k];
+    }
+    for (unsigned c = 0; c < view.components; ++c) {
+      const std::size_t place = node + c * view.componentStride;
+      values.push_back(view.type == df::ElementType::Float
+                           ? static_cast<double>(static_cast<const float*>(view.data)[place])
+                           : static_cast<const double*>(view.data)[place]);
+    }
+    for (d = 0; d < view.dimensions && ++at[d] == view.num[d]; ++d) {
+      at[d] = 0;
+    }
+  }
+  return values;
+}
 
 } // namespace
 
@@ -490,22 +590,282 @@ TEST_CASE("Datafield AsagiLite: an axis declared knots reads its coordinates who
     CHECK_THROWS_AS(grid.sample(point, &out), std::invalid_argument);
   }
   {
-    // undeclared, the axis is uniform, by the mean spacing between its ends (as ASAGI has it)
+    // an axis that decreases is turned round, and one at equal distances may be knots as well
     df::AsagiLiteGrid grid;
-    REQUIRE(open(grid, "rho", {}) == df::AsagiLiteGrid::Error::Success);
-    CHECK(grid.arrayView()->knots[1] == nullptr);
-    CHECK(grid.arrayView()->deltaInv[1] == 1.0 / 500.0);
+    REQUIRE(open(grid, "up", {AxisKind::Knots, AxisKind::Knots}) ==
+            df::AsagiLiteGrid::Error::Success);
+    const df::ArrayView* view = grid.arrayView();
+    REQUIRE(view->knots[1] != nullptr);
+    CHECK(view->knots[1][0] == 1.0);
+    CHECK(view->knots[1][2] == 3.0);
+    CHECK(valuesOf(*view) == std::vector<double>{2900.0, 3300.0, 2500.0, 2650.0, 2000.0, 2100.0});
   }
   {
-    // declarations of another number of axes than the file has, and knots that decrease
+    // declarations that are not the file's: nodes at different distances which are not said to be,
+    // and another number of axes
     df::AsagiLiteGrid grid;
-    CHECK(open(grid, "rho", {AxisKind::Knots}) == df::AsagiLiteGrid::Error::BadKnots);
-    CHECK(open(grid, "up", {AxisKind::Uniform, AxisKind::Knots}) ==
-          df::AsagiLiteGrid::Error::BadKnots);
-    CHECK(open(grid, "up", {AxisKind::Knots, AxisKind::Uniform}) ==
-          df::AsagiLiteGrid::Error::Success);
+    CHECK(open(grid, "rho", {}) == df::AsagiLiteGrid::Error::BadAxes);
+    CHECK(open(grid, "rho", {AxisKind::Knots, AxisKind::Uniform}) ==
+          df::AsagiLiteGrid::Error::BadAxes);
+    CHECK(open(grid, "rho", {AxisKind::Knots}) == df::AsagiLiteGrid::Error::BadAxes);
+    CHECK(open(grid, "up", {}) == df::AsagiLiteGrid::Error::Success);
   }
   std::remove(path.c_str());
+}
+
+TEST_CASE("Datafield AsagiLite: an axis whose coordinates decrease is turned round") {
+  // the same grid in a file whose axes increase, and in files of which some decrease, which have
+  // their values in the opposite order along these: read, they are one grid
+  const std::vector<std::vector<double>> nodes = {
+      {-10.0, -7.0, -1.0, 0.0}, {0.0, 1.0, 2.0}, {0.0, 0.5, 1.0, 1.5, 2.0}};
+  const std::vector<std::string> names = {"z", "y", "x"};
+  using df::AxisKind;
+  for (const bool single : {false, true}) {
+    for (const std::size_t components : {1, 2}) {
+      std::vector<double> expected;
+      df::ArrayView up;
+      df::AsagiLiteGrid first;
+      for (unsigned turned = 0; turned < 8; ++turned) {
+        CAPTURE(single);
+        CAPTURE(components);
+        CAPTURE(turned);
+        const auto down = [&](std::size_t d) { return ((turned >> d) & 1U) != 0; };
+        std::vector<FileAxis> axes;
+        for (std::size_t d = 0; d < 3; ++d) {
+          axes.push_back(FileAxis{names[d], nodes[d]});
+          if (down(d)) {
+            std::reverse(axes[d].nodes.begin(), axes[d].nodes.end());
+          }
+        }
+        std::vector<double> values;
+        for (std::size_t k = 0; k < 4; ++k) {
+          for (std::size_t j = 0; j < 3; ++j) {
+            for (std::size_t i = 0; i < 5; ++i) {
+              const std::size_t node =
+                  ((down(0) ? 3 - k : k) * 3 + (down(1) ? 2 - j : j)) * 5 + (down(2) ? 4 - i : i);
+              for (std::size_t c = 0; c < components; ++c) {
+                values.push_back(static_cast<double>(10 * node + c));
+              }
+            }
+          }
+        }
+        const GridFile file("v", axes, values, single);
+        df::AsagiLiteGrid other;
+        df::AsagiLiteGrid& grid = turned == 0 ? first : other;
+        REQUIRE(grid.open(file.path(),
+                          "v",
+                          df::Interpolation::Linear,
+                          df::BoundaryMode::Clamp,
+                          std::nullopt,
+                          {AxisKind::Uniform, AxisKind::Uniform, AxisKind::Knots}) ==
+                df::AsagiLiteGrid::Error::Success);
+        const df::ArrayView* view = grid.arrayView();
+        REQUIRE(view != nullptr);
+        REQUIRE(view->dimensions == 3);
+        REQUIRE(view->components == components);
+        if (turned == 0) {
+          up = *view;
+          expected = values;
+        }
+        CHECK(valuesOf(*view) == expected);
+        for (unsigned d = 0; d < 3; ++d) {
+          CHECK(view->min[d] == up.min[d]);
+          CHECK(view->deltaInv[d] == up.deltaInv[d]);
+        }
+        CHECK(view->min[0] == 0.0);
+        CHECK(view->deltaInv[0] == 2.0);
+        CHECK(view->min[2] == -10.0);
+        for (std::size_t k = 0; k < 4; ++k) {
+          CHECK(view->knots[2][k] == nodes[0][k]);
+        }
+        CHECK(view->inverseSpacings[2][1] == 1.0 / 6.0);
+
+        // and what the walker of easi's files sees of it
+        const auto described = df::asagiAxesOf(file.path(), "v");
+        REQUIRE(described.has_value());
+        REQUIRE(described->size() == 3);
+        for (std::size_t d = 0; d < 3; ++d) {
+          const auto& axis = (*described)[d];
+          CHECK(axis.nodes == nodes[2 - d].size());
+          CHECK(axis.kind == std::optional(d == 2 ? AxisKind::Knots : AxisKind::Uniform));
+          CHECK(axis.lower == nodes[2 - d].front());
+          CHECK(axis.upper == nodes[2 - d].back());
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE("Datafield AsagiLite: a window over a file whose axis in space decreases") {
+  // z(t, x) = t + 10 x at t = 0, 1, ... and x = 1, 0
+  constexpr std::size_t Slices = 12;
+  std::vector<double> times;
+  std::vector<double> values;
+  for (std::size_t i = 0; i < Slices; ++i) {
+    times.push_back(static_cast<double>(i));
+    values.push_back(static_cast<double>(i) + 10.0);
+    values.push_back(static_cast<double>(i));
+  }
+  const GridFile file("z", {{"t", times}, {"x", {1.0, 0.0}}}, values);
+  df::AsagiLiteGrid grid;
+  REQUIRE(grid.open(file.path(), "z", df::Interpolation::Linear, df::BoundaryMode::Clamp, 1) ==
+          df::AsagiLiteGrid::Error::Success);
+  REQUIRE(grid.resizeWindow(5) == df::AsagiLiteGrid::Error::Success);
+  // forward, a jump over the window, and back
+  for (const double time : {0.0, 1.0, 2.0, 3.5, 10.5, 9.0, 1.25}) {
+    CAPTURE(time);
+    REQUIRE(grid.advanceTo(time) == df::AsagiLiteGrid::Error::Success);
+    for (const double x : {0.0, 0.25, 1.0}) {
+      const double point[2] = {x, time};
+      double value = 0;
+      grid.sample(point, &value);
+      CHECK(value == time + 10.0 * x);
+    }
+  }
+}
+
+TEST_CASE("Datafield AsagiLite: the nodes of a dimension without coordinates count from zero") {
+  // z(y, x), of which the file says where the nodes are for both, one or none of its dimensions
+  const std::vector<double> y = {5.0, 7.0, 9.0};
+  const std::vector<double> x = {2.0, 4.0, 6.0, 8.0};
+  std::vector<double> values;
+  for (std::size_t k = 0; k < 12; ++k) {
+    values.push_back(static_cast<double>(k));
+  }
+  for (const bool withY : {true, false}) {
+    for (const bool withX : {true, false}) {
+      CAPTURE(withY);
+      CAPTURE(withX);
+      const GridFile file("z", {{"y", y, withY}, {"x", x, withX}}, values);
+      df::AsagiLiteGrid grid;
+      REQUIRE(
+          grid.open(
+              file.path(), "z", df::Interpolation::Linear, df::BoundaryMode::Clamp, std::nullopt) ==
+          df::AsagiLiteGrid::Error::Success);
+      const df::ArrayView* view = grid.arrayView();
+      REQUIRE(view != nullptr);
+      REQUIRE(view->dimensions == 2);
+      CHECK(view->components == 1);
+      CHECK(view->min[0] == (withX ? 2.0 : 0.0));
+      CHECK(view->deltaInv[0] == (withX ? 0.5 : 1.0));
+      CHECK(view->min[1] == (withY ? 5.0 : 0.0));
+      CHECK(view->deltaInv[1] == (withY ? 0.5 : 1.0));
+      // in the middle of the cell from node 1 of y and node 2 of x on
+      const double point[2] = {withX ? 7.0 : 2.5, withY ? 8.0 : 1.5};
+      double value = 0;
+      grid.sample(point, &value);
+      CHECK(value == 8.5);
+      const auto axes = df::asagiAxesOf(file.path(), "z");
+      REQUIRE(axes.has_value());
+      REQUIRE(axes->size() == 2);
+      CHECK((*axes)[0].lower == (withX ? 2.0 : 0.0));
+      CHECK((*axes)[0].upper == (withX ? 8.0 : 3.0));
+      CHECK((*axes)[1].lower == (withY ? 5.0 : 0.0));
+      CHECK((*axes)[1].upper == (withY ? 9.0 : 2.0));
+      // the names of the dimensions are the file's in any case
+      CHECK(grid.axisInfo()[0].dimension == "x");
+      CHECK(grid.axisInfo()[1].dimension == "y");
+    }
+  }
+  // knots are the coordinates of the file, which has none here
+  const GridFile without("z", {{"y", y}, {"x", x, false}}, values);
+  df::AsagiLiteGrid grid;
+  CHECK(grid.open(without.path(),
+                  "z",
+                  df::Interpolation::Linear,
+                  df::BoundaryMode::Clamp,
+                  std::nullopt,
+                  {df::AxisKind::Knots, df::AxisKind::Uniform}) ==
+        df::AsagiLiteGrid::Error::BadAxes);
+}
+
+TEST_CASE("Datafield AsagiLite: a variable that has the name of a dimension") {
+  std::vector<double> values;
+  for (std::size_t k = 0; k < 12; ++k) {
+    values.push_back(static_cast<double>(k));
+  }
+  const auto open = [](df::AsagiLiteGrid& grid, const std::string& path, const std::string& name) {
+    return grid.open(path, name, df::Interpolation::Linear, df::BoundaryMode::Clamp, std::nullopt);
+  };
+  {
+    // of its second one: netCDF-4 keeps the variable apart from the scale of the dimension
+    const GridFile file("x", {{"y", {5.0, 7.0, 9.0}}, {"x", {0.0, 1.0, 2.0, 3.0}, false}}, values);
+    df::AsagiLiteGrid grid;
+    REQUIRE(open(grid, file.path(), "x") == df::AsagiLiteGrid::Error::Success);
+    const df::ArrayView* view = grid.arrayView();
+    REQUIRE(view->dimensions == 2);
+    CHECK(valuesOf(*view) == values);
+    CHECK(view->min[1] == 5.0);
+    CHECK(df::asagiValuesOf(file.path(), "x") == std::optional<std::size_t>(12));
+  }
+  {
+    // of its first one: the variable is the scale of this dimension itself, to which HDF5 attaches
+    // none, so that the file does not say where the nodes of its other dimensions are
+    const GridFile file("y", {{"y", {5.0, 7.0, 9.0}, false}, {"x", {0.0, 1.0, 2.0, 3.0}}}, values);
+    df::AsagiLiteGrid grid;
+    CHECK(open(grid, file.path(), "y") == df::AsagiLiteGrid::Error::BadAxes);
+    CHECK_FALSE(df::asagiAxesOf(file.path(), "y").has_value());
+  }
+}
+
+TEST_CASE("Datafield AsagiLite: the declaration of an axis has to be that of the file") {
+  using df::AxisKind;
+  using Error = df::AsagiLiteGrid::Error;
+  constexpr double Nan = std::numeric_limits<double>::quiet_NaN();
+  constexpr double Inf = std::numeric_limits<double>::infinity();
+  struct Case {
+    std::vector<double> nodes;
+    std::vector<AxisKind> axes;
+    bool time;
+    Error expected;
+    std::optional<AxisKind> kind;
+  };
+  const std::vector<Case> cases = {
+      // at equal distances, one node too, which may be declared knots as well
+      {{0, 1, 2, 3}, {}, false, Error::Success, AxisKind::Uniform},
+      {{3, 2, 1, 0}, {AxisKind::Uniform}, false, Error::Success, AxisKind::Uniform},
+      {{0, 1, 2, 3}, {AxisKind::Knots}, false, Error::Success, AxisKind::Uniform},
+      {{5}, {}, false, Error::Success, AxisKind::Uniform},
+      {{5}, {AxisKind::Knots}, false, Error::Success, AxisKind::Uniform},
+      // the rounding of a file that has few digits
+      {{0, 0.3333, 0.6667, 1}, {}, false, Error::Success, AxisKind::Uniform},
+      // at different ones, up and down
+      {{0, 1, 3}, {}, false, Error::BadAxes, AxisKind::Knots},
+      {{0, 1, 3}, {AxisKind::Uniform}, false, Error::BadAxes, AxisKind::Knots},
+      {{0, 1, 3}, {AxisKind::Knots}, false, Error::Success, AxisKind::Knots},
+      {{3, 1, 0}, {}, false, Error::BadAxes, AxisKind::Knots},
+      {{3, 1, 0}, {AxisKind::Knots}, false, Error::Success, AxisKind::Knots},
+      // the first distance is the mean of all of them
+      {{0, 1, 1.5, 3, 4}, {}, false, Error::BadAxes, AxisKind::Knots},
+      // coordinates of no axis
+      {{0, 1, 1, 3}, {AxisKind::Knots}, false, Error::BadAxes, std::nullopt},
+      {{0, 2, 1, 3.5}, {}, false, Error::BadAxes, std::nullopt},
+      {{0, 1, 0}, {AxisKind::Knots}, false, Error::BadAxes, std::nullopt},
+      {{0, Nan, 2}, {}, false, Error::BadAxes, std::nullopt},
+      {{0, 1, Inf}, {AxisKind::Knots}, false, Error::BadAxes, std::nullopt},
+      // a time axis increases at equal distances
+      {{0, 1, 2}, {}, true, Error::Success, AxisKind::Uniform},
+      {{2, 1, 0}, {}, true, Error::BadAxes, AxisKind::Uniform},
+      {{0, 1, 3}, {}, true, Error::BadAxes, AxisKind::Knots},
+      {{0, 1, 3}, {AxisKind::Knots}, true, Error::BadAxes, AxisKind::Knots},
+      {{0, 1, 2}, {AxisKind::Knots}, true, Error::BadAxes, AxisKind::Uniform},
+  };
+  for (std::size_t k = 0; k < cases.size(); ++k) {
+    CAPTURE(k);
+    const auto& [nodes, axes, time, expected, kind] = cases[k];
+    const GridFile file("v", {{"a", nodes}}, std::vector<double>(nodes.size(), 1.0));
+    df::AsagiLiteGrid grid;
+    CHECK(grid.open(file.path(),
+                    "v",
+                    df::Interpolation::Linear,
+                    df::BoundaryMode::Clamp,
+                    time ? std::optional(0) : std::nullopt,
+                    axes) == expected);
+    const auto described = df::asagiAxesOf(file.path(), "v");
+    REQUIRE(described.has_value());
+    REQUIRE(described->size() == 1);
+    CHECK((*described)[0].kind == kind);
+  }
 }
 
 } // namespace seissol::unit_test

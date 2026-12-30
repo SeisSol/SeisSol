@@ -27,9 +27,14 @@
 //
 // The Lua of an !LuaMap, and the Lua easi makes of the Impala of a !FunctionMap (ImpalaToLua.h),
 // the Lua frontend translates (LuaFrontend.h), as easi runs them. Every component of easi 1.7 is
-// translated; what the walker does not translate -- Lua beyond the subset of the frontend, a grid
-// of ASAGI whose coordinates decrease -- it refuses with EasiUnsupported, naming the component and
-// the line; the caller evaluates the file with easi then (buildReader()).
+// translated; what the walker does not translate -- Lua beyond the subset of the frontend -- it
+// refuses with EasiUnsupported, naming the component and the line; the caller evaluates the file
+// with easi then (buildReader()).
+//
+// The walker reads the coordinates of a grid of ASAGI, since an axis whose nodes lie at different
+// distances is sampled otherwise than a uniform one. Such an axis gives what easi gives with an
+// ASAGI that has whole axes (ASAGI_HAS_COORDINATES); an earlier one puts the nodes at equal
+// distances between the ends, whatever the file says.
 
 #include "Expr/Program.h"
 #include "Reader/Scripting/DataReader.h"

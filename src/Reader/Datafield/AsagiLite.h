@@ -16,6 +16,7 @@
 #include "Interpolation.h"
 
 #include <hdf5.h>
+#include <limits>
 #include <mpi.h>
 #include <optional>
 #include <string>
@@ -23,6 +24,28 @@
 #include <vector>
 
 namespace seissol::reader::datafield {
+
+/// An axis of the grid of a file as ASAGI has it: how many nodes, whether they are uniform or knots
+/// (axisKindOf(); nothing where the coordinates of the file are those of no axis), and its bounds,
+/// from the lowest coordinate to the highest -- none where the axis has a single node, whose value
+/// is that of every point. Without a coordinate variable, the nodes count from zero.
+struct AsagiAxis {
+  std::size_t nodes{1};
+  std::optional<AxisKind> kind{AxisKind::Uniform};
+  double lower{-std::numeric_limits<double>::infinity()};
+  double upper{std::numeric_limits<double>::infinity()};
+};
+
+/// The axes of the grid of `variable` in `file`, in grid order (the fastest dimension of the file
+/// first, without a component axis), as ASAGI reads them; nothing where the file or the variable
+/// cannot be read.
+[[nodiscard]] std::optional<std::vector<AsagiAxis>> asagiAxesOf(const std::string& file,
+                                                                const std::string& variable);
+
+/// How many values `variable` has in `file`, every component of every node; nothing where the file
+/// or the variable cannot be read.
+[[nodiscard]] std::optional<std::size_t> asagiValuesOf(const std::string& file,
+                                                       const std::string& variable);
 
 /// Replacement for an ASAGI grid that loads a NetCDF-4/HDF5 file once into
 /// memory and serves local lookups afterwards.
@@ -52,6 +75,15 @@ namespace seissol::reader::datafield {
 ///   - Vector grid: shape `[d_0, ..., d_{N-1}, M]`
 ///   - Compound grid: shape `[d_0, ..., d_{N-1}]` of a compound of M floating-point members of
 ///     one size, ASAGI's form; the members are the components, in their order
+/// The last dimension is that of the components where it has no dimension scale at all. netCDF-4
+/// gives every dimension one, a placeholder where the file has no coordinate variable: such a
+/// dimension is an axis whose nodes count from zero, as for ASAGI.
+///
+/// COORDINATES: those of an axis increase or decrease in the file; the nodes of an axis whose
+/// coordinates decrease are turned round as they are read, so that every axis of the grid
+/// increases. Where the distances of the nodes differ (axisKindOf()), the declaration has to say
+/// so (AxisKind::Knots), because the lookup of such an axis is another one; open() refuses the file
+/// otherwise.
 ///
 /// AXIS ORDER: the file order above is the reverse of the grid axis order this
 /// class exposes through Grid (see Grid.h). The reversal happens exactly once,
@@ -75,25 +107,6 @@ namespace seissol::reader::datafield {
 /// ring buffer, would avoid the memmove but put modular arithmetic on the time
 /// axis into the innermost sampling loop, which is a bad trade for a window of
 /// a handful of slices.
-/// An axis of the grid of a file as ASAGI sees it: the first and the last value of its coordinate
-/// variable (0 and nodes - 1 without one), and its nodes.
-struct AsagiAxis {
-  double first{0.0};
-  double last{0.0};
-  std::size_t nodes{1};
-};
-
-/// The axes of the grid of `variable` in `file`, in grid order (the fastest dimension of the file
-/// first, without a component axis), as ASAGI reads them; nothing where the file or the variable
-/// cannot be read.
-[[nodiscard]] std::optional<std::vector<AsagiAxis>> asagiAxesOf(const std::string& file,
-                                                                const std::string& variable);
-
-/// How many values `variable` has in `file`, every component of every node; nothing where the file
-/// or the variable cannot be read.
-[[nodiscard]] std::optional<std::size_t> asagiValuesOf(const std::string& file,
-                                                       const std::string& variable);
-
 class AsagiLiteGrid final : public Grid {
   public:
   /// Up to 3 spatial dimensions plus one component dimension.
@@ -112,9 +125,10 @@ class AsagiLiteGrid final : public Grid {
     BadRank,
     BadElementType,
     AllocationFailed,
-    /// an axis declared knots without a coordinate variable of finite, strictly increasing values,
-    /// or declarations of another number of axes than the file has
-    BadKnots,
+    /// coordinates that neither increase nor decrease, or nodes at different distances without a
+    /// declaration of knots; knots without a coordinate variable; a time axis that does not
+    /// increase uniformly; or declarations of another number of axes than the file has
+    BadAxes,
   };
 
   AsagiLiteGrid() noexcept = default;
@@ -141,8 +155,8 @@ class AsagiLiteGrid final : public Grid {
   /// Opens the file and reads its metadata. A static grid is fully loaded here.
   /// A time-dependent one is not: call resizeWindow() once the window size is
   /// known, which is what GridStore::load() does after applying its budget.
-  /// `axes` (grid order) declares which axes are knots: those read their coordinate variable
-  /// whole, and a lookup searches it (ArrayView::knots); none declares every axis uniform.
+  /// `axes` (grid order) declares which axes are knots, whose coordinates a lookup searches
+  /// (ArrayView::knots); none declares every axis uniform.
   Error open(const std::string& filename,
              const std::string& varname = "z",
              Interpolation interp = Interpolation::Linear,
@@ -219,12 +233,15 @@ class AsagiLiteGrid final : public Grid {
   // ---------- file-order metadata, slowest dimension first ----------
   std::array<std::size_t, MaxFileDimensions> size_{{1, 1, 1, 1}};
   std::array<std::size_t, MaxFileDimensions> stride_{{0, 0, 0, 0}};
+  /// the lowest coordinate
   std::array<double, MaxFileDimensions> offset_{{0.0, 0.0, 0.0, 0.0}};
   /// Reciprocal of the mean spacing between the ends, formed as 1.0 / ((v[n-1] - v[0]) / (n - 1)),
   /// as ASAGI derives it. See the
   /// geometry-derivation note in Grid.h for why it is not (n-1)/(v[n-1]-v[0]).
   std::array<double, MaxFileDimensions> deltaInv_{{1.0, 1.0, 1.0, 1.0}};
   std::array<double, MaxFileDimensions> delta_{{1.0, 1.0, 1.0, 1.0}};
+  /// whether the coordinates decrease in the file: readSlices() turns the nodes round
+  std::array<bool, MaxFileDimensions> descends_{{false, false, false, false}};
   /// Set when the last file dimension carries no HDF5 dimension scale, which is
   /// how a vector grid is told apart from an N+1-dimensional scalar grid.
   bool hasComponentAxis_ = false;

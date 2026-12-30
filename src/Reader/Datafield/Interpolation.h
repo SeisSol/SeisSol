@@ -24,11 +24,25 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace seissol::reader::datafield {
 
 enum class ElementType : std::uint8_t { Float, Double };
+
+/// Whether the axis whose nodes a file puts at `coordinates` is uniform or one of knots; nothing
+/// where it is no axis, because the coordinates neither increase nor decrease, or one of them is
+/// not finite. A single node is uniform, wherever it is.
+///
+/// Uniform means equal distances up to the rounding of the file: a thousandth of the mean distance,
+/// for coordinates of few digits, and, where every coordinate is a number of binary32, what the
+/// rounding to it can have moved them by. The distances are compared as well as the positions. A
+/// coordinate of a map in metres can be off by a good part of the distance of two nodes, so that a
+/// missing row would pass for rounding, by the positions alone; the distance next to it is twice
+/// the others'. This is the rule of ASAGI (from the version on that defines ASAGI_HAS_COORDINATES):
+/// an axis is uniform for both or for neither.
+[[nodiscard]] std::optional<AxisKind> axisKindOf(const std::vector<double>& coordinates);
 
 /// One-dimensional weights of the scheme at local coordinate s in [0, 1].
 /// Writes kernelOf(type).width entries.
@@ -56,9 +70,8 @@ struct ArrayView {
 
   double min[MaxGridDimensions]{};
   /// Reciprocal of the axis spacing, formed once as 1.0 / delta — see the
-  /// geometry-derivation note in Grid.h. Zero marks a degenerate axis
-  /// (num == 1, or a coordinate variable that does not increase), which then
-  /// always samples index 0.
+  /// geometry-derivation note in Grid.h. Zero marks an axis of a single node
+  /// (num == 1), which every point samples.
   double deltaInv[MaxGridDimensions]{};
   unsigned num[MaxGridDimensions]{};
   /// Element stride along each grid axis.

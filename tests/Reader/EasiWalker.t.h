@@ -36,6 +36,7 @@
 #include <easi/YAMLParser.h>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
@@ -51,6 +52,10 @@
 #include <utility>
 #include <utils/env.h>
 #include <vector>
+
+#ifdef USE_ASAGI
+#include <asagi.h>
+#endif
 
 #if __has_include(<easi/util/ImpalaHandler.h>)
 #include <easi/util/ImpalaHandler.h>
@@ -247,26 +252,27 @@ inline void asagiModule() {
   static_cast<void>(Made);
 }
 
-/// A NetCDF file of an ASAGI grid over x and y (0 to 0.8 by 0.1 in binary32, 0 to 3 by 1) of the
-/// components
-/// rho and mu, as ASAGI has them: a compound of their values per node; values that no
-/// interpolation reproduces exactly.
-inline void writeAsagi(const std::string& path) {
+/// A NetCDF file of an ASAGI grid of the components rho and mu, as ASAGI has them: a compound of
+/// their values per node, those `valueAt` gives for the nodes i along x and j along y of the file,
+/// which lie at `xs` and `ys`.
+inline void
+    writeAsagi(const std::string& path,
+               const std::vector<float>& xs,
+               const std::vector<float>& ys,
+               const std::function<std::array<double, 2>(std::size_t, std::size_t)>& valueAt) {
   struct Material {
     float rho;
     float mu;
   };
   int file = 0;
   REQUIRE(nc_create(path.c_str(), NC_NETCDF4 | NC_CLOBBER, &file) == NC_NOERR);
-  constexpr std::size_t Nx = 9;
-  constexpr std::size_t Ny = 4;
   int material = 0;
   REQUIRE(nc_def_compound(file, sizeof(Material), "material", &material) == NC_NOERR);
   REQUIRE(nc_insert_compound(file, material, "rho", offsetof(Material, rho), NC_FLOAT) == NC_NOERR);
   REQUIRE(nc_insert_compound(file, material, "mu", offsetof(Material, mu), NC_FLOAT) == NC_NOERR);
   int dims[2] = {};
-  REQUIRE(nc_def_dim(file, "y", Ny, &dims[0]) == NC_NOERR);
-  REQUIRE(nc_def_dim(file, "x", Nx, &dims[1]) == NC_NOERR);
+  REQUIRE(nc_def_dim(file, "y", ys.size(), &dims[0]) == NC_NOERR);
+  REQUIRE(nc_def_dim(file, "x", xs.size(), &dims[1]) == NC_NOERR);
   int y = 0;
   int x = 0;
   int data = 0;
@@ -274,28 +280,50 @@ inline void writeAsagi(const std::string& path) {
   REQUIRE(nc_def_var(file, "x", NC_FLOAT, 1, &dims[1], &x) == NC_NOERR);
   REQUIRE(nc_def_var(file, "data", material, 2, dims, &data) == NC_NOERR);
   REQUIRE(nc_enddef(file) == NC_NOERR);
-  std::vector<float> ys(Ny);
-  std::vector<float> xs(Nx);
-  for (std::size_t j = 0; j < Ny; ++j) {
-    ys[j] = static_cast<float>(j);
-  }
-  // not exact in binary: the spacing is the mean between the ends, as ASAGI derives it
-  for (std::size_t i = 0; i < Nx; ++i) {
-    xs[i] = 0.1F * static_cast<float>(i);
-  }
-  std::vector<Material> values(Ny * Nx);
-  for (std::size_t j = 0; j < Ny; ++j) {
-    for (std::size_t i = 0; i < Nx; ++i) {
-      const auto a = static_cast<double>(i);
-      const auto b = static_cast<double>(j);
-      values[j * Nx + i] = Material{static_cast<float>(2600.0 + 37.3 * std::sin(0.7 * a + 1.3 * b)),
-                                    static_cast<float>(3.1e10 + 1.7e9 * std::cos(0.4 * a * b))};
+  std::vector<Material> values;
+  for (std::size_t j = 0; j < ys.size(); ++j) {
+    for (std::size_t i = 0; i < xs.size(); ++i) {
+      const auto [rho, mu] = valueAt(i, j);
+      values.push_back(Material{static_cast<float>(rho), static_cast<float>(mu)});
     }
   }
   REQUIRE(nc_put_var_float(file, y, ys.data()) == NC_NOERR);
   REQUIRE(nc_put_var_float(file, x, xs.data()) == NC_NOERR);
   REQUIRE(nc_put_var(file, data, values.data()) == NC_NOERR);
   REQUIRE(nc_close(file) == NC_NOERR);
+}
+
+/// Values of rho and mu that no interpolation reproduces exactly.
+inline std::array<double, 2> roughMaterial(std::size_t i, std::size_t j) {
+  const auto a = static_cast<double>(i);
+  const auto b = static_cast<double>(j);
+  return {2600.0 + 37.3 * std::sin(0.7 * a + 1.3 * b), 3.1e10 + 1.7e9 * std::cos(0.4 * a * b)};
+}
+
+/// An easi file that samples the grid `grid` (writeAsagi()) with `interpolation`, and beyond it has
+/// constants.
+inline std::string asagiModel(const std::string& grid, const std::string& interpolation) {
+  return "!AffineMap\n"
+         "matrix:\n"
+         "  x: [1.0, 0.0, 0.0]\n"
+         "  y: [0.0, 1.0, 0.0]\n"
+         "translation:\n"
+         "  x: 0.0\n"
+         "  y: 0.0\n"
+         "components:\n"
+         "  - !ASAGI\n"
+         "    file: " +
+         grid +
+         "\n"
+         "    parameters: [rho, mu]\n"
+         "    var: data\n"
+         "    interpolation: " +
+         interpolation +
+         "\n"
+         "  - !ConstantMap\n"
+         "    map:\n"
+         "      rho: 1.0\n"
+         "      mu: 2.0\n";
 }
 
 /// Evaluates `program` with the interpreter at `points`, and gives the points that fail a check,
@@ -685,39 +713,96 @@ TEST_CASE("easi walker: an evaluated model and an included file" * doctest::test
 TEST_CASE("easi walker: a grid of ASAGI samples as easi's" * doctest::test_suite("reader")) {
   asagiModule();
   const Files files;
-  writeAsagi(files.path("grid.nc"));
+  // x not exact in binary: the spacing is the mean between the ends, as ASAGI derives it
+  std::vector<float> xs(9);
+  for (std::size_t i = 0; i < xs.size(); ++i) {
+    xs[i] = 0.1F * static_cast<float>(i);
+  }
+  const std::vector<float> ys = {0.0F, 1.0F, 2.0F, 3.0F};
+  // the coordinates in the file increase, or those of one axis or of both decrease
+  for (int down = 0; down < 4; ++down) {
+    CAPTURE(down);
+    auto xsInFile = xs;
+    auto ysInFile = ys;
+    if ((down & 1) != 0) {
+      std::reverse(xsInFile.begin(), xsInFile.end());
+    }
+    if ((down & 2) != 0) {
+      std::reverse(ysInFile.begin(), ysInFile.end());
+    }
+    // a file of its own: ASAGI may still hold the one before
+    const std::string grid = "grid" + std::to_string(down) + ".nc";
+    writeAsagi(files.path(grid), xsInFile, ysInFile, roughMaterial);
+    for (const std::string interpolation : {"nearest", "linear", "cubic"}) {
+      if (interpolation == "cubic" && !EasiKernel) {
+        continue;
+      }
+      CAPTURE(interpolation);
+      const std::string path = files.write("asagi.yaml", asagiModel(grid, interpolation));
+      // within the grid, beyond it (where the next component takes the point), and on its nodes
+      // and its bounds
+      sameAsEasi(
+          path,
+          {"rho", "mu"},
+          pointsIn(-0.5, 3.5, {0.0, 0.1, 0.3, 0.8, 1.0, 3.0, static_cast<double>(0.8F)}, 2000),
+          interpolation == "nearest" ? 0.0 : GridUlps);
+    }
+  }
+}
+
+TEST_CASE("easi walker: a grid of ASAGI whose nodes lie at different distances" *
+          doctest::test_suite("reader")) {
+  asagiModule();
+  const Files files;
+  // rho is linear in x and y, which linear interpolation gives back only between the nodes of the
+  // file, x of which are at equal distances and y are not
+  const std::vector<float> xs = {0.0F, 0.5F, 1.0F, 1.5F, 2.0F, 2.5F};
+  const std::vector<float> ys = {3.0F, 2.75F, 2.0F, 0.5F, -1.0F};
+  writeAsagi(files.path("grid.nc"), xs, ys, [&](std::size_t i, std::size_t j) {
+    return std::array<double, 2>{2600.0 + 8.0 * static_cast<double>(xs[i]) -
+                                     16.0 * static_cast<double>(ys[j]),
+                                 roughMaterial(i, j)[1]};
+  });
+  const auto points = pointsIn(-1.0, 3.0, {0.0, 0.5, 2.375, 2.75}, 1000);
   for (const std::string interpolation : {"nearest", "linear", "cubic"}) {
     if (interpolation == "cubic" && !EasiKernel) {
       continue;
     }
     CAPTURE(interpolation);
-    const std::string path = files.write("asagi-" + interpolation + ".yaml",
-                                         "!AffineMap\n"
-                                         "matrix:\n"
-                                         "  x: [1.0, 0.0, 0.0]\n"
-                                         "  y: [0.0, 1.0, 0.0]\n"
-                                         "translation:\n"
-                                         "  x: 0.0\n"
-                                         "  y: 0.0\n"
-                                         "components:\n"
-                                         "  - !ASAGI\n"
-                                         "    file: grid.nc\n"
-                                         "    parameters: [rho, mu]\n"
-                                         "    var: data\n"
-                                         "    interpolation: " +
-                                             interpolation +
-                                             "\n"
-                                             "  - !ConstantMap\n"
-                                             "    map:\n"
-                                             "      rho: 1.0\n"
-                                             "      mu: 2.0\n");
-    // within the grid, beyond it (where the next component takes the point), and on its nodes
-    // and its bounds
-    sameAsEasi(path,
-               {"rho", "mu"},
-               pointsIn(-0.5, 3.5, {0.0, 0.1, 0.3, 0.8, 1.0, 3.0, static_cast<double>(0.8F)}, 2000),
-               interpolation == "nearest" ? 0.0 : GridUlps);
+    const std::string path = files.write("asagi.yaml", asagiModel("grid.nc", interpolation));
+    sc::EasiQuery query;
+    query.dimensions = {"x", "y", "z"};
+    query.parameters = {"rho", "mu"};
+    const auto program = sc::easiProgram(path, query);
+    REQUIRE(program.grids().size() == 1);
+    CHECK(program.grids()[0].axisOf(0) == reader::datafield::AxisKind::Uniform);
+    CHECK(program.grids()[0].axisOf(1) == reader::datafield::AxisKind::Knots);
+    if (interpolation == "linear") {
+      sc::EasiProgramReader walker(path, {"x", "y", "z"}, nullptr);
+      const auto rho = valuesOf(walker, points, {"rho"})[0];
+      for (std::size_t k = 0; k < points.size(); ++k) {
+        const double x = points.x[k];
+        const double y = points.y[k];
+        const bool inside = x >= 0.0 && x <= 2.5 && y >= -1.0 && y <= 3.0;
+        CAPTURE(x);
+        CAPTURE(y);
+        CHECK(rho[k] == doctest::Approx(inside ? 2600.0 + 8.0 * x - 16.0 * y : 1.0).epsilon(1e-14));
+      }
+    }
+#ifdef ASAGI_HAS_COORDINATES
+    // an ASAGI before puts the nodes at equal distances
+    sameAsEasi(path, {"rho", "mu"}, points);
+#endif
   }
+
+  // the coordinates of no axis: easi says what is wrong with them
+  writeAsagi(files.path("scattered.nc"), xs, {3.0F, 1.0F, 2.0F, 0.5F, -1.0F}, roughMaterial);
+  sc::EasiQuery query;
+  query.dimensions = {"x", "y", "z"};
+  query.parameters = {"rho", "mu"};
+  CHECK_THROWS_AS(static_cast<void>(sc::easiProgram(
+                      files.write("asagi.yaml", asagiModel("scattered.nc", "linear")), query)),
+                  sc::EasiModelError);
 }
 
 TEST_CASE("easi walker: Impala as easi reads it, its chains included" *

@@ -20,6 +20,7 @@
 #include <functional>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <random>
 #include <vector>
 
@@ -254,6 +255,61 @@ const char* nameOf(Interpolation t) {
 }
 
 } // namespace datafield_test
+
+TEST_CASE("Datafield: whether the nodes of an axis are at equal distances") {
+  constexpr double Nan = std::numeric_limits<double>::quiet_NaN();
+  constexpr double Inf = std::numeric_limits<double>::infinity();
+  const auto kindOf = [](const std::vector<double>& nodes) {
+    // whichever way they are in the file
+    const auto kind = axisKindOf(nodes);
+    CHECK(axisKindOf(std::vector<double>(nodes.rbegin(), nodes.rend())) == kind);
+    return kind;
+  };
+  // nodes from `first` on, `delta` apart, as a file in binary32 has them
+  const auto rounded = [](double first, double delta, std::size_t count) {
+    std::vector<double> nodes(count);
+    for (std::size_t i = 0; i < count; ++i) {
+      nodes[i] = static_cast<double>(static_cast<float>(first + delta * static_cast<double>(i)));
+    }
+    return nodes;
+  };
+  CHECK(kindOf({}) == AxisKind::Uniform);
+  CHECK(kindOf({3.0}) == AxisKind::Uniform);
+  CHECK(kindOf({Nan}) == AxisKind::Uniform);
+  CHECK(kindOf({3.0, 5.0}) == AxisKind::Uniform);
+  CHECK(kindOf({0.0, 1.0, 3.0}) == AxisKind::Knots);
+  // the first distance is the mean of all of them
+  CHECK(kindOf({0.0, 1.0, 1.5, 3.0, 4.0}) == AxisKind::Knots);
+
+  // the axes of maps in binary32: degrees, 15 arcseconds apart, and metres, where a coordinate is
+  // off by up to a quarter of a metre
+  const auto degrees = rounded(45.25, 15.0 / 3600.0, 4801);
+  CHECK(kindOf(degrees) == AxisKind::Uniform);
+  const auto metres = rounded(4.4e6, 1.3, 5000);
+  CHECK(kindOf(metres) == AxisKind::Uniform);
+  // one of their rows is missing, or is there at a wrong place
+  for (auto nodes : {degrees, metres}) {
+    auto moved = nodes;
+    moved[1000] = static_cast<double>(static_cast<float>(0.7 * nodes[999] + 0.3 * nodes[1000]));
+    CHECK(kindOf(moved) == AxisKind::Knots);
+    nodes.erase(nodes.begin() + 1000);
+    CHECK(kindOf(nodes) == AxisKind::Knots);
+  }
+  // nodes closer to each other than the rounding, which puts some at the same place
+  CHECK(kindOf(rounded(4.4e6, 0.2, 100)) == AxisKind::Uniform);
+
+  // few digits, a thousandth of the distance at most
+  CHECK(kindOf({0.0, 0.3333, 0.6667, 1.0}) == AxisKind::Uniform);
+  CHECK(kindOf({0.0, 0.33, 0.67, 1.0}) == AxisKind::Knots);
+
+  // what is no axis
+  CHECK(kindOf({1.0, 1.0}) == std::nullopt);
+  CHECK(kindOf({0.0, 1.0, 0.0}) == std::nullopt);
+  CHECK(kindOf({0.0, 1.0, 1.0, 3.0}) == std::nullopt);
+  CHECK(kindOf({0.0, 2.0, 1.0, 4.0}) == std::nullopt);
+  CHECK(kindOf({0.0, Nan, 2.0}) == std::nullopt);
+  CHECK(kindOf({0.0, 1.0, Inf}) == std::nullopt);
+}
 
 TEST_CASE("Datafield interpolation matches the easi reference") {
   using namespace datafield_test;

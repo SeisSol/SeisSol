@@ -8,15 +8,86 @@
 
 #include "Grid.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <optional>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
 namespace seissol::reader::datafield {
+
+namespace {
+
+bool isBinary32(double x) {
+  return std::abs(x) <= static_cast<double>(std::numeric_limits<float>::max()) &&
+         static_cast<double>(static_cast<float>(x)) == x;
+}
+
+/// How far a number can lie from `x`, the number of binary32 it was rounded to: half the distance
+/// to the next one, away from zero.
+double roundingTo32(double x) {
+  const float size = std::abs(static_cast<float>(x));
+  const float next = std::nextafter(size, std::numeric_limits<float>::infinity());
+  return 0.5 * (static_cast<double>(next) - static_cast<double>(size));
+}
+
+/// Whether `coordinates`, at least two, lie `mean` apart up to the rounding of the file.
+bool areEquallySpaced(const std::vector<double>& coordinates, double mean) {
+  const bool rounded = std::all_of(coordinates.begin(), coordinates.end(), isBinary32);
+  const auto rounding = [&](double x) { return rounded ? roundingTo32(x) : 0.0; };
+  const double first = coordinates.front();
+  const double digits = 1e-3 * std::abs(mean);
+  // the mean comes from the ends, which are rounded as well
+  const double ends = std::max(rounding(first), rounding(coordinates.back()));
+  const double endsPerCell = 2.0 * ends / static_cast<double>(coordinates.size() - 1);
+  for (std::size_t i = 0; i < coordinates.size(); ++i) {
+    const double x = coordinates[i];
+    const double error = digits + rounding(x);
+    if (!(std::abs(x - (first + mean * static_cast<double>(i))) <= error + ends)) {
+      return false;
+    }
+    if (i == 0) {
+      continue;
+    }
+    const double before = coordinates[i - 1];
+    if (!(std::abs(x - before - mean) <= error + digits + rounding(before) + endsPerCell)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+} // namespace
+
+std::optional<AxisKind> axisKindOf(const std::vector<double>& coordinates) {
+  if (coordinates.size() < 2) {
+    return AxisKind::Uniform;
+  }
+  if (!std::all_of(
+          coordinates.begin(), coordinates.end(), [](double x) { return std::isfinite(x); })) {
+    return std::nullopt;
+  }
+  const double mean =
+      (coordinates.back() - coordinates.front()) / static_cast<double>(coordinates.size() - 1);
+  if (mean == 0.0) {
+    return std::nullopt;
+  }
+  if (areEquallySpaced(coordinates, mean)) {
+    return AxisKind::Uniform;
+  }
+  for (std::size_t i = 1; i < coordinates.size(); ++i) {
+    const double step = coordinates[i] - coordinates[i - 1];
+    if (!(mean > 0.0 ? step > 0.0 : step < 0.0)) {
+      return std::nullopt;
+    }
+  }
+  return AxisKind::Knots;
+}
 
 void interpolationWeights(Interpolation type, double s, double* weights) {
   switch (type) {

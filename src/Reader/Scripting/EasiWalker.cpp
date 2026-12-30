@@ -41,6 +41,10 @@
 #include <vector>
 #include <yaml-cpp/yaml.h>
 
+#ifdef USE_ASAGI
+#include <asagi.h>
+#endif
+
 namespace seissol::reader::scripting {
 
 namespace {
@@ -538,17 +542,47 @@ class Walker {
            "ASAGI requires " + std::to_string(axes->size()) + "D input (got " + listOf(keysOf(in)) +
                ").");
     }
-    for (const auto& axis : *axes) {
-      if (axis.nodes > 1 && !(axis.first < axis.last)) {
-        throw EasiUnsupported(where(node) + ": a grid of ASAGI whose coordinates decrease");
+    for (std::size_t d = 0; d < axes->size(); ++d) {
+      if (!(*axes)[d].kind.has_value()) {
+        fail(node,
+             "the coordinates of axis " + std::to_string(d) + " of " + variable + " in " + path +
+                 " neither increase nor decrease");
       }
     }
     return *axes;
   }
 
-  /// A grid of ASAGI, sampled at the dimensions of `in` in their order, as easi samples it.
+  /// Says once per component and run where the nodes of a grid lie at different distances, unless
+  /// the ASAGI of this build knows it (ASAGI_HAS_COORDINATES): an earlier one puts them at equal
+  /// distances, and easi's values are others then.
+  void warnUneven([[maybe_unused]] const YAML::Node& node,
+                  [[maybe_unused]] const std::vector<datafield::AsagiAxis>& axes) const {
+#ifndef ASAGI_HAS_COORDINATES
+    static std::mutex mutex;
+    static std::set<std::string> warned;
+    const std::lock_guard<std::mutex> lock(mutex);
+    if (!warned.insert(where(node)).second) {
+      return;
+    }
+    std::string uneven;
+    for (std::size_t d = 0; d < axes.size(); ++d) {
+      if (axes[d].kind == datafield::AxisKind::Knots) {
+        uneven += (uneven.empty() ? "" : ", ") + std::to_string(d);
+      }
+    }
+    logWarning() << "easi:" << where(node) << ": the nodes of" << as<std::string>(node, "file")
+                 << "lie at different distances along axis" << uneven.c_str()
+                 << ". The walker interpolates between them where they are; easi with an ASAGI "
+                    "before ASAGI_HAS_COORDINATES puts them at equal distances, and gives other "
+                    "values.";
+#endif
+  }
+
+  /// A grid of ASAGI, sampled at the dimensions of `in` in their order, as easi samples it: an axis
+  /// whose nodes lie at different distances is one of knots, which the easi file does not say, but
+  /// its grid does.
   Values grid(const YAML::Node& node, const Values& in) {
-    static_cast<void>(asagiAxes(node, in));
+    const auto axes = asagiAxes(node, in);
     const auto parameters = as<std::vector<std::string>>(node, "parameters");
     const std::string interpolation = gridInterpolation(node);
     datafield::GridSpec spec;
@@ -558,6 +592,15 @@ class Walker {
     spec.components = parameters;
     spec.interpolation = {interpolation};
     spec.boundary = {"clamp"};
+    if (std::any_of(axes.begin(), axes.end(), [](const auto& axis) {
+          return axis.kind == datafield::AxisKind::Knots;
+        })) {
+      warnUneven(node, axes);
+      for (const auto& axis : axes) {
+        spec.axes.emplace_back(
+            datafield::spelling(axis.kind.value_or(datafield::AxisKind::Uniform)));
+      }
+    }
     datafield::GridDesc desc;
     try {
       desc = datafield::gridDescOf(spec);
@@ -957,24 +1000,16 @@ class Walker {
       return pw(Fn::Le, distance, konst(radius * radius));
     }
     if (tag == "!ASAGI") {
-      // within the grid, as ASAGI bounds it: from the first coordinate by its scaling, a dimension
-      // of one node unbounded (Level::open())
+      // within the grid, as ASAGI bounds it: a dimension of one node is unbounded
       const auto axes = asagiAxes(node, in);
       NodeId accepted = NoNode;
       std::size_t d = 0;
       for (const auto& [dimension, value] : in) {
         const auto& axis = axes[d++];
-        double lo = -std::numeric_limits<double>::infinity();
-        double hi = std::numeric_limits<double>::infinity();
-        if (axis.nodes > 1) {
-          const double scaling = (axis.last - axis.first) / static_cast<double>(axis.nodes - 1);
-          const double far = axis.first + scaling * static_cast<double>(axis.nodes - 1);
-          lo = std::min(axis.first, far);
-          hi = std::max(axis.first, far);
-        }
-        accepted =
-            both(accepted,
-                 pw(Fn::And, pw(Fn::Le, konst(lo), value.node), pw(Fn::Le, value.node, konst(hi))));
+        accepted = both(accepted,
+                        pw(Fn::And,
+                           pw(Fn::Le, konst(axis.lower), value.node),
+                           pw(Fn::Le, value.node, konst(axis.upper))));
       }
       return accepted;
     }

@@ -18,9 +18,10 @@
 #include <cstring>
 #include <hdf5.h>
 #include <hdf5_hl.h>
+#include <limits>
 #include <mpi.h>
-#include <new>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -137,28 +138,6 @@ using DsetGuard = HidGuard<H5Dclose>;
 using SpaceGuard = HidGuard<H5Sclose>;
 using TypeGuard = HidGuard<H5Tclose>;
 
-// ---------- Dimension scale -> coordinate variable name ----------
-
-struct ScaleNameSink {
-  std::string name;
-  bool found = false;
-};
-
-herr_t collectFirstScale(hid_t /*did*/, unsigned /*dim*/, hid_t scaleId, void* op) noexcept {
-  auto* sink = static_cast<ScaleNameSink*>(op);
-  if (sink->found) {
-    return 0;
-  }
-  char buf[1024]{};
-  const ssize_t n = H5Iget_name(scaleId, buf, sizeof(buf));
-  if (n > 0) {
-    sink->name.assign(buf, static_cast<std::size_t>(n));
-    sink->found = true;
-    return 1; // stop iteration
-  }
-  return 0;
-}
-
 /// The string attribute `name` of `object`, of fixed or variable length; empty where it has none.
 std::string stringAttribute(hid_t object, const char* name) {
   if (H5Aexists(object, name) <= 0) {
@@ -194,42 +173,177 @@ std::string stringAttribute(hid_t object, const char* name) {
   return value;
 }
 
-bool readCoordScalar(hid_t cdset, hsize_t idx, double& out) noexcept {
-  const SpaceGuard fspace{H5Dget_space(cdset)};
-  if (!fspace.ok()) {
-    return false;
+// ---------- The dimensions of a variable ----------
+
+/// What a file says of a dimension of a variable.
+struct FileDimension {
+  /// whether a dimension scale is attached to it
+  bool scaled = false;
+  /// its name, and the attributes of its coordinate variable
+  GridAxisInfo info;
+  /// the coordinates of its nodes, in the order of the file; empty where the file has none
+  std::vector<double> coordinates;
+  /// whether there is a coordinate variable that does not give a number per node
+  bool unreadable = false;
+};
+
+/// The name of the first dimension scale into the string `op`.
+herr_t collectFirstScale(hid_t /*did*/, unsigned /*dim*/, hid_t scaleId, void* op) noexcept {
+  char buf[1024]{};
+  const ssize_t n = H5Iget_name(scaleId, buf, sizeof(buf));
+  if (n > 0) {
+    *static_cast<std::string*>(op) = buf;
+    return 1; // stop iteration
   }
-  const hsize_t one = 1;
-  const SpaceGuard mspace{H5Screate_simple(1, &one, nullptr)};
-  if (!mspace.ok()) {
-    return false;
-  }
-  if (H5Sselect_hyperslab(fspace.id(), H5S_SELECT_SET, &idx, nullptr, &one, nullptr) < 0) {
-    return false;
-  }
-  return H5Dread(cdset, H5T_NATIVE_DOUBLE, mspace.id(), fspace.id(), H5P_DEFAULT, &out) >= 0;
+  return 0;
 }
 
-/// The whole coordinate variable `cdset` of `count` values, or nothing where it has another
-/// number of values or cannot be read.
-std::optional<std::vector<double>> readCoordinates(hid_t cdset, std::size_t count) noexcept {
+/// The first `count` values of the coordinate variable `cdset`; nothing where it has fewer, or
+/// cannot be read as numbers.
+std::optional<std::vector<double>> readCoordinates(hid_t cdset, std::size_t count) {
   const SpaceGuard fspace{H5Dget_space(cdset)};
   if (!fspace.ok() || H5Sget_simple_extent_ndims(fspace.id()) != 1) {
     return std::nullopt;
   }
   hsize_t extent = 0;
   H5Sget_simple_extent_dims(fspace.id(), &extent, nullptr);
-  if (static_cast<std::size_t>(extent) != count) {
+  const hsize_t start = 0;
+  const auto wanted = static_cast<hsize_t>(count);
+  if (extent < wanted) {
     return std::nullopt;
   }
-  try {
-    std::vector<double> values(count);
-    if (H5Dread(cdset, H5T_NATIVE_DOUBLE, H5S_ALL, H5S_ALL, H5P_DEFAULT, values.data()) < 0) {
-      return std::nullopt;
-    }
-    return values;
-  } catch (const std::bad_alloc&) {
+  const SpaceGuard mspace{H5Screate_simple(1, &wanted, nullptr)};
+  std::vector<double> values(count);
+  if (!mspace.ok() ||
+      H5Sselect_hyperslab(fspace.id(), H5S_SELECT_SET, &start, nullptr, &wanted, nullptr) < 0 ||
+      H5Dread(cdset, H5T_NATIVE_DOUBLE, mspace.id(), fspace.id(), H5P_DEFAULT, values.data()) < 0) {
     return std::nullopt;
+  }
+  return values;
+}
+
+/// Dimension `dimension` of `dataset`, of `nodes` nodes, as `file` describes it.
+FileDimension dimensionOf(hid_t file, hid_t dataset, unsigned dimension, std::size_t nodes) {
+  FileDimension found;
+  std::string scale;
+  H5DSiterate_scales(dataset, dimension, nullptr, collectFirstScale, &scale);
+  if (scale.empty()) {
+    return found;
+  }
+  found.scaled = true;
+  found.info.dimension = scale.size() > 1 && scale[0] == '/' ? scale.substr(1) : scale;
+  const DsetGuard variable{H5Dopen2(file, scale.c_str(), H5P_DEFAULT)};
+  if (!variable.ok()) {
+    found.unreadable = true;
+    return found;
+  }
+  // netCDF-4 gives a dimension without a coordinate variable a scale as well, whose values are
+  // zeros and mean nothing; only its name tells it apart
+  constexpr std::string_view Placeholder = "This is a netCDF dimension but not a netCDF variable.";
+  if (stringAttribute(variable.id(), "NAME").compare(0, Placeholder.size(), Placeholder) == 0) {
+    return found;
+  }
+  found.info.units = stringAttribute(variable.id(), "units");
+  found.info.positive = stringAttribute(variable.id(), "positive");
+  found.info.standardName = stringAttribute(variable.id(), "standard_name");
+  if (auto coordinates = readCoordinates(variable.id(), nodes)) {
+    found.coordinates = std::move(*coordinates);
+  } else {
+    found.unreadable = true;
+  }
+  return found;
+}
+
+/// Whether `dataset` is a dimension scale itself, as netCDF-4 makes a variable that has the name of
+/// its first dimension. HDF5 attaches no scales to a scale, so that nothing says where the nodes of
+/// such a variable are.
+bool isScale(hid_t dataset) { return H5DSis_scale(dataset) > 0; }
+
+/// The nodes of an axis: `origin` the lowest coordinate, `delta` the mean distance, and whether the
+/// file has them from the highest coordinate to the lowest.
+struct AxisNodes {
+  double origin = 0.0;
+  double delta = 1.0;
+  bool descends = false;
+  /// uniform or knots; nothing for coordinates that are those of no axis
+  std::optional<AxisKind> kind = AxisKind::Uniform;
+};
+
+/// The nodes of an axis of the `nodes` nodes at `coordinates`, or, without coordinates, at 0, 1 and
+/// so on. The mean distance is ASAGI's, with which easi samples the file, and so is the lowest
+/// coordinate of a decreasing axis, from the first one by that distance; matching them is the whole
+/// point (see the geometry-derivation note in Grid.h). A single node has no distance: every point
+/// samples it.
+AxisNodes nodesOf(const std::vector<double>& coordinates, std::size_t nodes) {
+  AxisNodes axis;
+  if (!coordinates.empty()) {
+    axis.origin = coordinates.front();
+    axis.kind = axisKindOf(coordinates);
+  }
+  if (nodes < 2) {
+    axis.delta = 0.0;
+    return axis;
+  }
+  if (!coordinates.empty()) {
+    const auto cells = static_cast<double>(nodes - 1);
+    const double scaling = (coordinates.back() - coordinates.front()) / cells;
+    axis.descends = scaling < 0.0;
+    axis.delta = std::abs(scaling);
+    if (axis.descends) {
+      axis.origin =
+          axis.kind == AxisKind::Knots ? coordinates.back() : coordinates.front() + scaling * cells;
+    }
+  }
+  return axis;
+}
+
+/// The file `path`, to look at: negative for one that is not there or no HDF5 file, about which
+/// HDF5 prints nothing here.
+hid_t openQuietly(const std::string& path) {
+  H5E_auto2_t report = nullptr;
+  void* data = nullptr;
+  const bool known = H5Eget_auto2(H5E_DEFAULT, &report, &data) >= 0;
+  if (known) {
+    H5Eset_auto2(H5E_DEFAULT, nullptr, nullptr);
+  }
+  const hid_t file = H5Fopen(path.c_str(), H5F_ACC_RDONLY, H5P_DEFAULT);
+  if (known) {
+    H5Eset_auto2(H5E_DEFAULT, report, data);
+  }
+  return file;
+}
+
+/// The data set of the variable `name` of `file`. netCDF-4 stores one that has the name of a
+/// dimension, but not its coordinates, under another name: under its own lies the scale of the
+/// dimension then.
+hid_t openVariable(hid_t file, const std::string& name) {
+  const auto group = name.rfind('/') + 1; // 0 without a group
+  const std::string apart = name.substr(0, group) + "_nc4_non_coord_" + name.substr(group);
+  if (H5Lexists(file, apart.c_str(), H5P_DEFAULT) > 0) {
+    return H5Dopen2(file, apart.c_str(), H5P_DEFAULT);
+  }
+  return H5Dopen2(file, name.c_str(), H5P_DEFAULT);
+}
+
+/// A dimension of `nodes` nodes whose coordinates decrease in the file, `stride` values apart.
+struct Turned {
+  std::size_t nodes;
+  std::size_t stride;
+};
+
+/// Puts the nodes of the dimensions `turned` of the `count` values at `values` in the opposite
+/// order.
+template <typename T>
+void turnRound(T* values, std::size_t count, const std::vector<Turned>& turned) {
+  for (const auto& [nodes, stride] : turned) {
+    const std::size_t line = nodes * stride;
+    for (std::size_t first = 0; first < count; first += line) {
+      T* low = values + first;
+      T* high = low + line - stride;
+      for (; low < high; low += stride, high -= stride) {
+        std::swap_ranges(low, low + stride, high);
+      }
+    }
   }
 }
 
@@ -245,6 +359,9 @@ struct DistributeReadCtx {
   /// the broadcast moves the slice and not the whole buffer.
   hid_t fileSpace;
   hid_t memSpace;
+  /// the dimensions to turn round, once the values are read
+  const std::vector<Turned>& turned;
+  ElementType type;
   AsagiLiteGrid::Owner owner;
   MPI_Comm comm;
   MPI_Comm nodeComm;
@@ -293,6 +410,10 @@ bool distributeRead(const DistributeReadCtx& c) noexcept {
   if (readsItself) {
     if (H5Dread(c.dset, c.memType, c.memSpace, c.fileSpace, H5P_DEFAULT, c.data) < 0) {
       readOk = 0;
+    } else if (c.type == ElementType::Float) {
+      turnRound(static_cast<float*>(c.data), c.bytes / sizeof(float), c.turned);
+    } else {
+      turnRound(static_cast<double*>(c.data), c.bytes / sizeof(double), c.turned);
     }
   }
 
@@ -317,12 +438,12 @@ bool distributeRead(const DistributeReadCtx& c) noexcept {
 
 std::optional<std::vector<AsagiAxis>> asagiAxesOf(const std::string& file,
                                                   const std::string& variable) {
-  const FileGuard handle{H5Fopen(file.c_str(), H5F_ACC_RDONLY, H5P_DEFAULT)};
+  const FileGuard handle{openQuietly(file)};
   if (!handle.ok()) {
     return std::nullopt;
   }
-  const DsetGuard dataset{H5Dopen2(handle.id(), variable.c_str(), H5P_DEFAULT)};
-  if (!dataset.ok()) {
+  const DsetGuard dataset{openVariable(handle.id(), variable)};
+  if (!dataset.ok() || isScale(dataset.id())) {
     return std::nullopt;
   }
   const SpaceGuard space{H5Dget_space(dataset.id())};
@@ -336,20 +457,26 @@ std::optional<std::vector<AsagiAxis>> asagiAxesOf(const std::string& file,
   const bool compound = H5Tget_class(type.id()) == H5T_COMPOUND;
   std::vector<AsagiAxis> axes;
   for (int i = 0; i < ndims; ++i) {
-    ScaleNameSink sink;
-    H5DSiterate_scales(dataset.id(), static_cast<unsigned>(i), nullptr, collectFirstScale, &sink);
     const auto nodes = static_cast<std::size_t>(dims[i]);
+    const auto dimension = dimensionOf(handle.id(), dataset.id(), static_cast<unsigned>(i), nodes);
     // the component axis of a vector grid, as open() tells it
-    if (!sink.found && i + 1 == ndims && ndims > 1 && !compound) {
+    if (!dimension.scaled && i + 1 == ndims && ndims > 1 && !compound) {
       continue;
     }
-    AsagiAxis axis{0.0, static_cast<double>(nodes) - 1.0, nodes};
-    if (sink.found) {
-      const DsetGuard coordinate{H5Dopen2(handle.id(), sink.name.c_str(), H5P_DEFAULT)};
-      if (coordinate.ok()) {
-        readCoordScalar(coordinate.id(), 0, axis.first);
-        readCoordScalar(coordinate.id(), nodes - 1, axis.last);
-      }
+    const auto found = nodesOf(dimension.coordinates, nodes);
+    AsagiAxis axis;
+    axis.nodes = nodes;
+    axis.kind = found.kind;
+    if (nodes > 1) {
+      // ASAGI bounds a uniform axis from its first coordinate on, by the mean distance
+      const auto& x = dimension.coordinates;
+      const auto cells = static_cast<double>(nodes - 1);
+      const double first = x.empty() ? 0.0 : x.front();
+      const double last = found.kind == AxisKind::Uniform
+                              ? first + (found.descends ? -found.delta : found.delta) * cells
+                              : x.back();
+      axis.lower = std::min(first, last);
+      axis.upper = std::max(first, last);
     }
     axes.push_back(axis);
   }
@@ -358,11 +485,11 @@ std::optional<std::vector<AsagiAxis>> asagiAxesOf(const std::string& file,
 }
 
 std::optional<std::size_t> asagiValuesOf(const std::string& file, const std::string& variable) {
-  const FileGuard handle{H5Fopen(file.c_str(), H5F_ACC_RDONLY, H5P_DEFAULT)};
+  const FileGuard handle{openQuietly(file)};
   if (!handle.ok()) {
     return std::nullopt;
   }
-  const DsetGuard dataset{H5Dopen2(handle.id(), variable.c_str(), H5P_DEFAULT)};
+  const DsetGuard dataset{openVariable(handle.id(), variable)};
   if (!dataset.ok()) {
     return std::nullopt;
   }
@@ -392,6 +519,7 @@ void AsagiLiteGrid::resetMetadata() noexcept {
   offset_ = {{0.0, 0.0, 0.0, 0.0}};
   deltaInv_ = {{1.0, 1.0, 1.0, 1.0}};
   delta_ = {{1.0, 1.0, 1.0, 1.0}};
+  descends_ = {{false, false, false, false}};
   hasComponentAxis_ = false;
   members_ = 0;
   window_ = TimeWindow{};
@@ -486,7 +614,7 @@ AsagiLiteGrid::Error AsagiLiteGrid::open(const std::string& filename,
   if (fileId_ < 0) {
     return Error::IoError;
   }
-  dsetId_ = H5Dopen2(fileId_, varname.c_str(), H5P_DEFAULT);
+  dsetId_ = openVariable(fileId_, varname);
   if (dsetId_ < 0) {
     close();
     return Error::IoError;
@@ -565,158 +693,119 @@ AsagiLiteGrid::Error AsagiLiteGrid::open(const std::string& filename,
     stride_[i - 1] = stride_[i] * size_[i];
   }
 
-  // -------- Coordinate variables -> offset/delta --------
+  // -------- Axes --------
   //
-  // `delta` is the mean spacing between the ends, (v[n-1] - v[0]) / (n - 1), and the
-  // reciprocal is formed as 1.0 / delta: ASAGI's derivation (NetCdfReader::getScaling()), with
-  // which easi samples the file, and matching it is the whole point. See the geometry-derivation
-  // note in Grid.h.
-  fileAxes_.assign(ndims_, GridAxisInfo{});
-  // per file dimension its coordinate variable, and the extent its first spacing implies where
-  // that is not the extent of the file
-  std::vector<std::string> scales(ndims_);
-  std::vector<std::optional<long>> nonUniform(ndims_);
-  for (std::size_t i = 0; i < ndims_; ++i) {
-    ScaleNameSink sink;
-    H5DSiterate_scales(dsetRaw, static_cast<unsigned>(i), nullptr, collectFirstScale, &sink);
-    if (sink.found) {
-      fileAxes_[i].dimension =
-          sink.name.size() > 1 && sink.name[0] == '/' ? sink.name.substr(1) : sink.name;
-      scales[i] = sink.name;
-    }
-
-    // A trailing dimension with no dimension scale is the component axis of a
-    // vector grid -- there is no coordinate to interpolate along it. This is the
-    // only signal in the file that tells [d_0..d_{N-1}, M] apart from an
-    // (N+1)-dimensional scalar grid.
-    if (!sink.found && i + 1 == ndims_ && ndims_ > 1 && members_ == 0) {
-      hasComponentAxis_ = true;
-      offset_[i] = 0.0;
-      delta_[i] = 1.0;
-      deltaInv_[i] = 1.0;
-      continue;
-    }
-
-    const auto degenerate = [&](double origin) {
-      offset_[i] = origin;
-      delta_[i] = 0.0;
-      deltaInv_[i] = 0.0;
-    };
-    const auto unitless = [&]() {
-      offset_[i] = 0.0;
-      delta_[i] = 1.0;
-      deltaInv_[i] = 1.0;
-    };
-
-    if (!sink.found) {
-      unitless();
-      continue;
-    }
-    const DsetGuard coord{H5Dopen2(fidRaw, sink.name.c_str(), H5P_DEFAULT)};
-    if (!coord.ok()) {
-      unitless();
-      continue;
-    }
-    fileAxes_[i].units = stringAttribute(coord.id(), "units");
-    fileAxes_[i].positive = stringAttribute(coord.id(), "positive");
-    fileAxes_[i].standardName = stringAttribute(coord.id(), "standard_name");
-    double v0 = 0.0;
-    double v1 = 0.0;
-    if (!readCoordScalar(coord.id(), 0, v0)) {
-      unitless();
-      continue;
-    }
-    if (size_[i] <= 1) {
-      degenerate(v0);
-      continue;
-    }
-    double vN = 0.0;
-    if (!readCoordScalar(coord.id(), size_[i] - 1, vN) || !(std::isfinite(vN - v0)) || vN == v0) {
-      degenerate(v0);
-      continue;
-    }
-    // ASAGI's scaling, with which easi samples the file: the mean spacing between the ends
-    offset_[i] = v0;
-    delta_[i] = (vN - v0) / static_cast<double>(size_[i] - 1);
-    deltaInv_[i] = 1.0 / delta_[i];
-
-    // Cross-check the uniformity assumption: if the first spacing does not reach the far end
-    // within half a spacing, the axis is not uniform and the uniform-grid model does not hold for
-    // this file. Keep the HDF5 extent -- it is known exactly -- and say so, rather than silently
-    // interpolating on a geometry that is not there.
-    if (readCoordScalar(coord.id(), 1, v1) && std::isfinite(v1 - v0) && v1 != v0) {
-      const long reconstructed = std::lround((vN - v0) / (v1 - v0)) + 1;
-      if (reconstructed != static_cast<long>(size_[i])) {
-        nonUniform[i] = reconstructed;
-      }
-    }
+  // The geometry of an axis from its coordinate variable (nodesOf()), and whether the declaration
+  // is that of the file: the lookups are written for the axes it declares, uniform or of knots.
+  if (isScale(dsetRaw)) {
+    logWarning() << "AsagiLite:" << filename << ":" << varname.c_str()
+                 << "has the name of its first dimension, so that the file gives no coordinates "
+                    "for its values; rename the variable or the dimension.";
+    close();
+    return Error::BadAxes;
   }
-
-  // -------- Axes of knots --------
-  //
-  // An axis declared knots reads its coordinate variable whole: a lookup searches it. The others
-  // stay uniform, from the mean spacing between their ends; one that is not is worth a warning.
+  std::vector<FileDimension> dimensions;
+  fileAxes_.clear();
+  for (std::size_t i = 0; i < ndims_; ++i) {
+    dimensions.push_back(dimensionOf(fidRaw, dsetRaw, static_cast<unsigned>(i), size_[i]));
+    fileAxes_.push_back(dimensions.back().info);
+  }
+  // A trailing dimension with no dimension scale is the component axis of a vector grid -- there is
+  // no coordinate to interpolate along it. This is the only signal in the file that tells
+  // [d_0..d_{N-1}, M] apart from an (N+1)-dimensional scalar grid.
+  hasComponentAxis_ = ndims_ > 1 && members_ == 0 && !dimensions.back().scaled;
   const std::size_t nspatial = ndims_ - (hasComponentAxis_ ? 1 : 0);
   if (!axes_.empty() && axes_.size() != nspatial) {
-    logWarning() << "AsagiLite:" << filename << "declares" << axes_.size() << "axes of" << varname
-                 << ", which has" << nspatial << ".";
+    logWarning() << "AsagiLite:" << filename << ": the declaration has" << axes_.size() << "axes,"
+                 << varname.c_str() << "has" << nspatial;
     close();
-    return Error::BadKnots;
+    return Error::BadAxes;
+  }
+  std::vector<AxisNodes> found(nspatial);
+  for (std::size_t d = 0; d < nspatial; ++d) {
+    const std::size_t f = nspatial - 1 - d;
+    found[d] = nodesOf(dimensions[f].coordinates, size_[f]);
   }
   for (std::size_t d = 0; d < nspatial; ++d) {
     const std::size_t f = nspatial - 1 - d;
-    if (d >= axes_.size() || axes_[d] != AxisKind::Knots) {
-      if (nonUniform[f].has_value()) {
-        logWarning() << "AsagiLite:" << filename << "axis" << f << "of" << varname
-                     << "is not uniform: extent is" << size_[f]
-                     << "points but the first spacing implies" << *nonUniform[f]
-                     << ". Sampling will use the mean spacing between its ends and the true"
-                     << "extent; an axis of knots (axes in its declaration) samples it as it is.";
+    auto& nodes = dimensions[f].coordinates;
+    const auto& axis = found[d];
+    const std::string name =
+        "axis " + std::to_string(d) +
+        (fileAxes_[f].dimension.empty() ? std::string() : " (" + fileAxes_[f].dimension + ")") +
+        " of " + varname;
+    const auto problem = [&](const std::string& what) {
+      logWarning() << "AsagiLite:" << filename << ":" << (name + " " + what + ".").c_str();
+      close();
+      return Error::BadAxes;
+    };
+    if (size_[f] == 0) {
+      return problem("has no nodes");
+    }
+    if (dimensions[f].unreadable) {
+      logWarning() << "AsagiLite:" << filename << ": the coordinates of" << name.c_str()
+                   << "cannot be read as a number per node; its nodes count from zero.";
+    }
+    if (!axis.kind.has_value()) {
+      return problem("has coordinates that neither increase nor decrease");
+    }
+    const bool isTime = timeAxis_.has_value() && static_cast<std::size_t>(*timeAxis_) == d;
+    if (isTime && (axis.kind != AxisKind::Uniform || axis.descends)) {
+      return problem("is the time axis, whose coordinates have to increase, at equal distances "
+                     "(without `time` in the declaration, SeisSol reads the whole file, and any "
+                     "axis will do)");
+    }
+    const bool declared = d < axes_.size() && axes_[d] == AxisKind::Knots;
+    if (axis.kind == AxisKind::Knots && !declared) {
+      double shortest = std::numeric_limits<double>::infinity();
+      double longest = 0.0;
+      for (std::size_t k = 1; k < nodes.size(); ++k) {
+        shortest = std::min(shortest, std::abs(nodes[k] - nodes[k - 1]));
+        longest = std::max(longest, std::abs(nodes[k] - nodes[k - 1]));
       }
+      std::string fitting;
+      for (const auto& each : found) {
+        fitting += (fitting.empty() ? "\"" : ", \"") +
+                   std::string(spelling(each.kind.value_or(AxisKind::Uniform))) + '"';
+      }
+      std::ostringstream what;
+      what << "has nodes at different distances, from " << shortest << " to " << longest
+           << ", which the declaration has to say: axes = (" << fitting << ")";
+      return problem(what.str());
+    }
+    offset_[f] = axis.origin;
+    delta_[f] = axis.delta;
+    deltaInv_[f] = axis.delta > 0.0 ? 1.0 / axis.delta : 0.0;
+    descends_[f] = axis.descends;
+    if (!declared) {
       continue;
     }
-    const auto problem = [&](const std::string& what) {
-      logWarning() << "AsagiLite:" << filename << "declares axis" << d << "of" << varname
-                   << "knots, but" << what << ".";
-      close();
-      return Error::BadKnots;
-    };
-    if (timeAxis_.has_value() && static_cast<std::size_t>(*timeAxis_) == d) {
-      return problem("it is the time axis, which is uniform");
+    if (isTime) {
+      return problem("is declared knots, but it is the time axis, which is uniform");
     }
-    if (size_[f] > MaxKnotsOfFile) {
-      return problem("it has " + std::to_string(size_[f]) + " knots, more than " +
-                     std::to_string(MaxKnotsOfFile));
+    if (nodes.empty()) {
+      return problem("is declared knots, but the file has no coordinates for it");
     }
-    if (scales[f].empty()) {
-      return problem("the file has no coordinate variable for it");
+    if (nodes.size() > MaxKnotsOfFile) {
+      return problem("is declared knots, of which it has " + std::to_string(nodes.size()) +
+                     ", more than " + std::to_string(MaxKnotsOfFile));
     }
-    const DsetGuard coord{H5Dopen2(fidRaw, scales[f].c_str(), H5P_DEFAULT)};
-    std::optional<std::vector<double>> knots;
-    if (coord.ok()) {
-      knots = readCoordinates(coord.id(), size_[f]);
-    }
-    if (!knots.has_value()) {
-      return problem("its coordinate variable " + scales[f] + " cannot be read as " +
-                     std::to_string(size_[f]) + " values");
-    }
-    for (std::size_t k = 0; k < knots->size(); ++k) {
-      if (!std::isfinite((*knots)[k])) {
-        return problem("its knot " + std::to_string(k) + " is not finite");
-      }
-      if (k > 0 && !((*knots)[k - 1] < (*knots)[k])) {
-        return problem("its knots do not increase strictly, at knot " + std::to_string(k));
-      }
+    if (axis.descends) {
+      std::reverse(nodes.begin(), nodes.end());
     }
     inverseSpacings_[d].clear();
-    for (std::size_t k = 0; k + 1 < knots->size(); ++k) {
-      inverseSpacings_[d].push_back(1.0 / ((*knots)[k + 1] - (*knots)[k]));
+    for (std::size_t k = 0; k + 1 < nodes.size(); ++k) {
+      if (!(nodes[k] < nodes[k + 1])) {
+        // equal distances but for the rounding of the file, which is larger than they are
+        return problem("is declared knots, but two of them are equal, " + std::to_string(nodes[k]));
+      }
+      inverseSpacings_[d].push_back(1.0 / (nodes[k + 1] - nodes[k]));
     }
     // a lookup reads the spacing of its cell, the first of a single knot as well
     if (inverseSpacings_[d].empty()) {
       inverseSpacings_[d].push_back(0.0);
     }
-    knots_[d] = std::move(*knots);
+    knots_[d] = std::move(nodes);
   }
 
   buildView();
@@ -910,6 +999,12 @@ AsagiLiteGrid::Error
     memSpace = mspace.id();
   }
 
+  std::vector<Turned> turned;
+  for (std::size_t i = 0; i < ndims_; ++i) {
+    if (descends_[i]) {
+      turned.push_back(Turned{size_[i], stride_[i]});
+    }
+  }
   const DistributeReadCtx ctx{
       /*dset=*/dsetId_,
       /*data=*/dest,
@@ -917,6 +1012,8 @@ AsagiLiteGrid::Error
       /*memType=*/memType,
       /*fileSpace=*/fileSpace,
       /*memSpace=*/memSpace,
+      /*turned=*/turned,
+      /*type=*/elemType_,
       /*owner=*/owner_,
       /*comm=*/comm_,
       /*nodeComm=*/nodeComm_,

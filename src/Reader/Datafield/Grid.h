@@ -80,7 +80,8 @@ enum class Interpolation : std::uint8_t { Nearest, Linear, Cubic, Previous, Next
 
 // The nodes of an axis: uniform (its first node, its spacing and their number), or knots, a list
 // of strictly increasing, finite coordinates -- a layered model, a file of non-uniform coordinates.
-// A lookup locates a coordinate among knots by a binary search.
+// A lookup locates a coordinate among knots by a binary search. An axis of a file whose coordinates
+// decrease is turned round when it is read, values and all: in memory every axis increases.
 enum class AxisKind : std::uint8_t { Uniform, Knots };
 
 // The most knots an axis of knots of a file can have: what the binary search of a written-out
@@ -199,10 +200,12 @@ enum class BoundaryMode : std::uint8_t { Clamp, Fail };
 // quarter of all inputs.
 //
 // `num` stays the HDF5 extent rather than easi's `lround((max-min)/delta) + 1`,
-// because the extent is known exactly here and the reconstruction is not. Where
-// the two disagree the coordinate axis is not uniform to within half a spacing,
-// the uniform-grid model does not hold for that file, and the backend should
-// logWarning rather than silently pick one.
+// because the extent is known exactly here and the reconstruction is not.
+//
+// Neither derivation says whether the nodes are at equal distances at all.
+// axisKindOf() (Interpolation.h) does, and an axis of a file whose nodes are not
+// has to be declared an axis of knots: anything else would sample every point
+// but those at the two ends from the wrong place.
 
 // ============================================================================
 // CROSS-PATH TOLERANCE  --  why this is not a bitwise criterion

@@ -446,14 +446,16 @@ TEST_SUITE("expr layers") {
   }
 
   TEST_CASE("a file whose axis is declared knots samples it as an inline grid of its data") {
-    // rho(depth, x) over the depths 0, 100 and 1000 and x = 0 and 1: the depth axis is not
-    // uniform; declared knots, the file samples bit for bit as the same data inline does
+    // rho(depth, x) over depths that are not uniform and x = 0, 1 and 2; declared knots, the file
+    // samples bit for bit as the same data inline does, whichever way its axes are
     const std::string path = "seissol-test-layers-" + std::to_string(::getpid()) + ".nc";
-    const std::vector<double> depths = {0.0, 100.0, 1000.0};
-    const std::vector<double> xs = {0.0, 1.0};
+    const std::vector<double> depths = {0.0, 100.0, 1000.0, 1300.0, 5000.0};
+    const std::vector<double> xs = {0.0, 1.0, 2.0};
     // depth-major in the file: rho(depth, x)
-    const std::vector<double> rho = {2000.0, 2100.0, 2500.0, 2650.0, 2900.0, 3300.0};
-    {
+    const auto rhoAt = [](std::size_t k, std::size_t i) {
+      return 2000.0 + 500.0 * static_cast<double>(k) + 100.0 * static_cast<double>(i * i + k * i);
+    };
+    const auto write = [&](bool down) {
       int file = 0;
       REQUIRE(nc_create(path.c_str(), NC_NETCDF4 | NC_CLOBBER, &file) == NC_NOERR);
       int dims[2] = {};
@@ -466,41 +468,70 @@ TEST_SUITE("expr layers") {
       REQUIRE(nc_def_var(file, "x", NC_DOUBLE, 1, &dims[1], &x) == NC_NOERR);
       REQUIRE(nc_def_var(file, "rho", NC_DOUBLE, 2, dims, &values) == NC_NOERR);
       REQUIRE(nc_enddef(file) == NC_NOERR);
-      REQUIRE(nc_put_var_double(file, depth, depths.data()) == NC_NOERR);
-      REQUIRE(nc_put_var_double(file, x, xs.data()) == NC_NOERR);
+      auto depthsInFile = depths;
+      auto xsInFile = xs;
+      std::vector<double> rho;
+      for (std::size_t k = 0; k < depths.size(); ++k) {
+        for (std::size_t i = 0; i < xs.size(); ++i) {
+          rho.push_back(down ? rhoAt(depths.size() - 1 - k, xs.size() - 1 - i) : rhoAt(k, i));
+        }
+      }
+      if (down) {
+        std::reverse(depthsInFile.begin(), depthsInFile.end());
+        std::reverse(xsInFile.begin(), xsInFile.end());
+      }
+      REQUIRE(nc_put_var_double(file, depth, depthsInFile.data()) == NC_NOERR);
+      REQUIRE(nc_put_var_double(file, x, xsInFile.data()) == NC_NOERR);
       REQUIRE(nc_put_var_double(file, values, rho.data()) == NC_NOERR);
       REQUIRE(nc_close(file) == NC_NOERR);
-    }
-    const std::string schemes =
-        "interpolation = (\"linear\", \"previous\"), boundary = \"clamp\")\n";
-    const Program fromFile =
-        loadCore("#!sderiv 1\nin x, z\ndataset m (kind = \"asagi\", path = \"" + path +
-                     "\", variable = \"rho\", components = (\"rho\"), axes = "
-                     "(\"uniform\", \"knots\"), " +
-                     schemes + "def t0 = m.rho(x, z)\nout rho = t0\n",
-                 "");
+    };
     // the grid axes in the opposite order of the dimensions of the file: x, then depth
-    const Program inlined = loadCore(
-        "#!sderiv 1\nin x, z\ndataset m (kind = \"inline\", components = (\"rho\"), knots = ((0, "
-        "1), "
-        "(0, 100, 1000)), values = (((2000), (2100)), ((2500), (2650)), ((2900), (3300))), " +
-            schemes + "def t0 = m.rho(x, z)\nout rho = t0\n",
-        "");
+    std::string values;
+    for (std::size_t k = 0; k < depths.size(); ++k) {
+      values += k == 0 ? "(" : ", (";
+      for (std::size_t i = 0; i < xs.size(); ++i) {
+        values += (i == 0 ? "(" : ", (") + std::to_string(rhoAt(k, i)) + ")";
+      }
+      values += ")";
+    }
     const double nan = std::numeric_limits<double>::quiet_NaN();
-    const std::vector<double> x = {0.5, 0.25, 0.0, 1.0, 0.75, -1.0, 2.0, nan, 0.5};
-    const std::vector<double> z = {50.0, 100.0, 550.0, 1000.0, 2000.0, -5.0, 100.5, 0.0, nan};
-    const auto expected = evaluateAt(inlined, {x, z});
-    // previous along the depth: the layer above, a point on a knot in the layer above it
-    CHECK(expected[0] == 2050.0);
-    CHECK(expected[1] == 2025.0);
-    CHECK(expected[2] == 2500.0);
-    CHECK(expected[3] == 2650.0);
-    const auto interpreted = evaluateAt(fromFile, {x, z});
-    CHECK(bitwiseEqual(interpreted, expected));
-    BackendKind used = BackendKind::Interpreter;
-    const auto compiled = evaluateAt(fromFile, {x, z}, BackendKind::RtcCpu, &used);
-    if (used == BackendKind::RtcCpu) {
-      CHECK(bitwiseEqual(compiled, expected));
+    const std::vector<double> x = {0.5, 0.25, 0.0, 1.0, 0.75, -1.0, 2.0, nan, 0.5, 1.5, 1.25};
+    const std::vector<double> z = {
+        50.0, 100.0, 550.0, 1000.0, 2000.0, -5.0, 100.5, 0.0, nan, 1150.0, 6000.0};
+    for (const std::string along : {"previous", "next", "nearest", "linear", "cubic"}) {
+      CAPTURE(along);
+      const std::string schemes =
+          "interpolation = (\"linear\", \"" + along + "\"), boundary = \"clamp\")\n";
+      const Program inlined =
+          loadCore("#!sderiv 1\nin x, z\ndataset m (kind = \"inline\", components = (\"rho\"), "
+                   "knots = ((0, 1, 2), (0, 100, 1000, 1300, 5000)), values = (" +
+                       values + "), " + schemes + "def t0 = m.rho(x, z)\nout rho = t0\n",
+                   "");
+      const auto expected = evaluateAt(inlined, {x, z});
+      if (along == "previous") {
+        // the layer above, a point on a knot in the layer above it
+        CHECK(expected[0] == 0.5 * (rhoAt(0, 0) + rhoAt(0, 1)));
+        CHECK(expected[1] == 0.75 * rhoAt(0, 0) + 0.25 * rhoAt(0, 1));
+        CHECK(expected[2] == rhoAt(1, 0));
+        CHECK(expected[3] == rhoAt(1, 1));
+      }
+      const Program fromFile =
+          loadCore("#!sderiv 1\nin x, z\ndataset m (kind = \"asagi\", path = \"" + path +
+                       "\", variable = \"rho\", components = (\"rho\"), axes = "
+                       "(\"uniform\", \"knots\"), " +
+                       schemes + "def t0 = m.rho(x, z)\nout rho = t0\n",
+                   "");
+      for (const bool down : {false, true}) {
+        CAPTURE(down);
+        write(down);
+        const auto interpreted = evaluateAt(fromFile, {x, z});
+        CHECK(bitwiseEqual(interpreted, expected));
+        BackendKind used = BackendKind::Interpreter;
+        const auto compiled = evaluateAt(fromFile, {x, z}, BackendKind::RtcCpu, &used);
+        if (used == BackendKind::RtcCpu) {
+          CHECK(bitwiseEqual(compiled, expected));
+        }
+      }
     }
     std::remove(path.c_str());
   }
