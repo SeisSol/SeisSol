@@ -84,7 +84,8 @@ DynamicRuptureFeature::DynamicRuptureFeature(
     std::size_t copyCount,
     GlobalDataStore& globalData,
     double endTime)
-    : parameters_(std::make_shared<seissol::initializer::parameters::DRParameters>(parameters)),
+    : modules_(run.modules()),
+      parameters_(std::make_shared<seissol::initializer::parameters::DRParameters>(parameters)),
       energies_(storage_, globalData, outputs.stop), copyCount_(copyCount),
       combineThreshold_(run.env().getOptional<std::size_t>("ICCOMBINE_DR")) {
   logInfo() << "Initialize Friction Model";
@@ -207,6 +208,9 @@ void DynamicRuptureFeature::initOutputs(const solver::OutputSetup& setup) {
     output_->setLtsData(setup.cells, setup.backmap, storage_);
     output_->setBackupTimeStamp(setup.backupTimeStamp);
     output_->init();
+    if (storage_.has<LTSRateAndState::UnconvergedSlipRates>()) {
+      convergence_.emplace(modules_, *parameters_, setup.mesh, storage_);
+    }
   }
 }
 

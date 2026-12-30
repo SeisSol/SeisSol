@@ -50,7 +50,8 @@ double Module::extraSyncPointAfter(double time) const {
 bool Module::dueAt(double currentTime, double timeTolerance, bool forceSyncPoint) const {
   // a duplicate of the last synchronization point is none
   return std::abs(currentTime - lastSyncPoint_) >= timeTolerance &&
-         (forceSyncPoint || std::abs(currentTime - nextSyncPoint()) < timeTolerance);
+         (forceSyncPoint || followsSyncPoints_ ||
+          std::abs(currentTime - nextSyncPoint()) < timeTolerance);
 }
 
 void Module::setSimulationStartTime(double time) {
@@ -88,5 +89,10 @@ void Module::setSyncInterval(double interval) {
 void Module::addExtraSyncPoints(const std::vector<double>& points) {
   extraSyncPoints_.insert(extraSyncPoints_.end(), points.begin(), points.end());
   std::ranges::sort(extraSyncPoints_);
+}
+
+void Module::followSyncPoints() {
+  setSyncInterval(std::numeric_limits<double>::infinity());
+  followsSyncPoints_ = true;
 }
 } // namespace seissol

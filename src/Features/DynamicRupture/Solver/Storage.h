@@ -24,6 +24,8 @@
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 
+#include <cstdint>
+
 namespace seissol {
 
 inline auto allocationModeDR() {
@@ -64,6 +66,8 @@ struct DynamicRupture {
   using PointReals = Real<Cfg>[dr::misc::NumPaddedPoints<Cfg>];
   template <typename Cfg>
   using PointFlags = bool[dr::misc::NumPaddedPoints<Cfg>];
+  template <typename Cfg>
+  using PointCounts = std::uint32_t[dr::misc::NumPaddedPoints<Cfg>];
   template <typename Cfg>
   using PointStresses = Real<Cfg>[6][dr::misc::NumPaddedPoints<Cfg>];
   template <typename Cfg>
@@ -226,10 +230,12 @@ struct LTSRateAndState : public DynamicRupture {
   struct RsMuW : public initializer::VariantVariable<PointReals> {};
   /// the parameter b of the law, which scales the effect of the state variable, per point
   struct RsB : public initializer::VariantVariable<PointReals> {};
-  /// whether the Newton iterations for the slip rate have all converged so far, per point
-  struct ConvergenceInner : public initializer::VariantVariable<PointFlags> {};
-  /// whether the iterations of slip rate and state variable have all converged so far, per point
-  struct ConvergenceOuter : public initializer::VariantVariable<PointFlags> {};
+  /// in how many sub-steps so far the Newton iteration for the slip rate has stopped at its limit
+  /// without converging, per point
+  struct UnconvergedSlipRates : public initializer::VariantVariable<PointCounts> {};
+  /// the same for the iteration of the slip rate and what depends on it: the state variable, the
+  /// pressure and the direction of the slip
+  struct UnconvergedStates : public initializer::VariantVariable<PointCounts> {};
 
   explicit LTSRateAndState(const initializer::parameters::DRParameters* parameters)
       : DynamicRupture(parameters) {}

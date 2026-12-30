@@ -62,8 +62,8 @@ void RateAndStateInitializer::deriveInitialState(DynamicRupture::Storage& drStor
       auto* rsMuW = layer.var<LTSRateAndState::RsMuW>(Cfg());
       auto* rsB = layer.var<LTSRateAndState::RsB>(Cfg());
 
-      auto* convergenceInner = layer.var<LTSRateAndState::ConvergenceInner>(Cfg());
-      auto* convergenceOuter = layer.var<LTSRateAndState::ConvergenceOuter>(Cfg());
+      auto* unconvergedSlipRates = layer.var<LTSRateAndState::UnconvergedSlipRates>(Cfg());
+      auto* unconvergedStates = layer.var<LTSRateAndState::UnconvergedStates>(Cfg());
 
       // the stress the fault starts out under, which is every source that is in effect at the
       // beginning of the simulation and not only the initial state
@@ -88,8 +88,8 @@ void RateAndStateInitializer::deriveInitialState(DynamicRupture::Storage& drStor
           slipRate1[ltsFace][pointIndex] = drParameters_->rsInitialSlipRate1;
           slipRate2[ltsFace][pointIndex] = drParameters_->rsInitialSlipRate2;
 
-          convergenceInner[ltsFace][pointIndex] = true;
-          convergenceOuter[ltsFace][pointIndex] = true;
+          unconvergedSlipRates[ltsFace][pointIndex] = 0;
+          unconvergedStates[ltsFace][pointIndex] = 0;
 
           if (rsF0Param) {
             rsF0[ltsFace][pointIndex] = drParameters_->rsF0;

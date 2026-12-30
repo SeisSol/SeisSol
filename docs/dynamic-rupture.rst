@@ -303,6 +303,15 @@ SeisSol chooses the initial state variable :math:`\psi_0` such that the fault sl
 
 Here, :math:`\sigma_{n,0}` is the normal stress the friction law acts on: with thermal pressurization, the effective normal stress :math:`\sigma_n - P_f`, with the initial pore pressure :math:`P_f =` :code:`tp_iniPressure` (see :ref:`thermal pressurization<thermal-pressurization>`).
 
+In every sub time step, SeisSol solves for the slip rate and the state variable in two nested iterations:
+the inner one finds the slip rate for a given state variable with Newton's method (at most :code:`rsMaxSlipRateUpdates` steps, 60 by default, up to the relative tolerance :code:`rsSlipRateTolerance`),
+and the outer one updates the state variable with it (at most :code:`rsStateUpdates` times, 10 by default, up to the relative tolerance :code:`rsStateTolerance`).
+Where an iteration stops at its limit without having converged, the run goes on with what it has found so far.
+SeisSol counts such solves for every point of the faults, also across restarts, and says in the log how many there are and on which face most of them lie:
+for the first time when there are any, then each time their number has at least doubled, and at the end of the run.
+If there are none, the log says at the end that ``the friction solve has converged at all points of the faults in all time steps``.
+A few unconverged solves while a rupture front passes hardly matter; many of them call for higher limits, or for a closer look at the parameters and the resolution around the place that the log names.
+
 Aging law (:code:`FL=3`)
 -------------------------
 Reference benchmarks: TVP101 and TPV102

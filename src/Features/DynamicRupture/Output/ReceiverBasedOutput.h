@@ -132,8 +132,6 @@ class ReceiverOutput {
   seissol::geometry::MeshReader* meshReader_{nullptr};
   const seissol::initializer::parameters::DRParameters* drParameters_{nullptr};
   ::seissol::initializer::StorageBackmap<1>* faceToLtsMap_{nullptr};
-
-  bool printRSFWarning_{false};
 };
 
 /**
@@ -173,7 +171,6 @@ class ReceiverOutputImpl : public ReceiverOutput {
     /// where the time of the output lies within its time step, from 0 at the start to 1 at the
     /// end; the friction state gets interpolated with it
     double positionInStep{1};
-    bool* printWarning{nullptr};
 
     std::size_t index{};
     std::size_t faceId{};
@@ -329,8 +326,6 @@ class ReceiverOutputImpl : public ReceiverOutput {
   void adjustRotatedUpdatedStress(const LocalInfo<Cfg>& /*local*/,
                                   std::array<double, 6>& /*rotatedUpdatedStress*/,
                                   const std::array<double, 6>& /*rotatedStress*/) {}
-  template <typename Cfg>
-  void handleNonConvergence(LocalInfo<Cfg>& local) {}
 
   protected:
   template <typename Cfg>

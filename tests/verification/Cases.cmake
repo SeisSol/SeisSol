@@ -1344,6 +1344,13 @@ seissol_add_comparison(
     CANDIDATE rupture-rs-aging-former-names
     TOLERANCE 0
     LABELS "bitwise;dr")
+# limits far below the defaults, at which the friction solve stops before it has converged: the log
+# says how often, and where
+seissol_add_rupture(NAME rupture-rs-aging-unconverged FL 3 FAULT fault-rs.yaml
+                    SET ${SEISSOL_RS} "DynamicRupture.rsMaxSlipRateUpdates=2"
+                        "DynamicRupture.rsStateUpdates=1"
+                    NO_SNAPSHOT
+                    EXPECT_LOG "the friction solve has stopped at its limits [1-9][0-9]* times")
 # a friction of 0.625 is beyond what this law holds at the initial slip rate in
 # a non-negative state; see its fault files
 seissol_add_rupture(NAME rupture-rs-svw FL 7 FAULT fault-rs-svw.yaml

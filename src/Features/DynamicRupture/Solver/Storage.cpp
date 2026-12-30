@@ -116,16 +116,16 @@ void LTSRateAndState::addTo(Storage& storage) {
   storage.add<RsF0>(mask, Alignment, allocationModeDR(), true);
   storage.add<RsMuW>(mask, Alignment, allocationModeDR(), true);
   storage.add<RsB>(mask, Alignment, allocationModeDR(), true);
-  storage.add<ConvergenceInner>(mask, Alignment, allocationModeDR());
-  storage.add<ConvergenceOuter>(mask, Alignment, allocationModeDR());
+  storage.add<UnconvergedSlipRates>(mask, Alignment, allocationModeDR());
+  storage.add<UnconvergedStates>(mask, Alignment, allocationModeDR());
 }
 
 void LTSRateAndState::registerCheckpointVariables(
     io::instance::checkpoint::CheckpointManager& manager, Storage& storage) const {
   DynamicRupture::registerCheckpointVariables(manager, storage);
   manager.registerData<StateVariable>("stateVariable", storage);
-  manager.registerData<ConvergenceInner>("convergenceInner", storage);
-  manager.registerData<ConvergenceOuter>("convergenceOuter", storage);
+  manager.registerData<UnconvergedSlipRates>("unconvergedSlipRates", storage);
+  manager.registerData<UnconvergedStates>("unconvergedStates", storage);
 }
 
 void LTSRateAndStateFastVelocityWeakening::addTo(Storage& storage) {

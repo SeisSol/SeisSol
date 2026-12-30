@@ -345,7 +345,6 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
     local.state = outputData.get();
     local.time = time;
     local.positionInStep = positionInStep;
-    local.printWarning = &this->printRSFWarning_;
 
     local.waveSpeedsPlus =
         &local.layer->template var<DynamicRupture::WaveSpeedsPlus>()[local.ltsId];
@@ -494,8 +493,6 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
         local.fluidPressure = derived().computeFluidPressure(local);
 
         takeSimulation();
-
-        derived().handleNonConvergence(local);
 
         this->computeLocalStresses(local);
         const double strength = derived().computeLocalStrength(local);

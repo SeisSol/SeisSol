@@ -152,8 +152,8 @@ class RateAndState {
     data->f0 = layerData.var<LTSRateAndState::RsF0>(Cfg(), place);
     data->muW = layerData.var<LTSRateAndState::RsMuW>(Cfg(), place);
     data->b = layerData.var<LTSRateAndState::RsB>(Cfg(), place);
-    data->convergenceInner = layerData.var<LTSRateAndState::ConvergenceInner>(Cfg(), place);
-    data->convergenceOuter = layerData.var<LTSRateAndState::ConvergenceOuter>(Cfg(), place);
+    data->unconvergedSlipRates = layerData.var<LTSRateAndState::UnconvergedSlipRates>(Cfg(), place);
+    data->unconvergedStates = layerData.var<LTSRateAndState::UnconvergedStates>(Cfg(), place);
     LawT::copyLawStorageToLocal(data, layerData, place);
     TPMethod::copyStorageToLocal(data, layerData, place);
   }
@@ -365,6 +365,8 @@ class RateAndState {
     // the other points of its face (host) or warp (device) iterate on, so that its result does not
     // depend on the points it is evaluated with. int not bool: keeps ICX SIMD happy
     PointArray<std::int32_t, Cfg, Type> convergedOuter{};
+    // whether the last Newton iteration of a point has converged
+    PointArray<std::int32_t, Cfg, Type> convergedInner{};
 
     // use:
     // - (inner loop) Newton-Raphson to find the fixed point slip rate with a _fixed_ state and
@@ -416,7 +418,8 @@ class RateAndState {
       updateNormalStress(ctx, step, &convergedOuter);
 
       // solve for new slip rate
-      invertSlipRateIterative(ctx, step, tpStep, timeIncrement, testSlipRate, convergedOuter);
+      invertSlipRateIterative(
+          ctx, step, tpStep, timeIncrement, testSlipRate, convergedOuter, convergedInner);
 
       // Relative, like the criterion of the inner solve: the slip rates this loop walks
       // through span twenty decades, and a fixed step in m/s is a different demand at every
@@ -458,9 +461,26 @@ class RateAndState {
       deviceBarrier(ctx);
     }
 
-    // update (outer) (non-)convergence
+    countUnconverged(ctx, convergedInner, ctx.data->unconvergedSlipRates[ltsFace]);
+    countUnconverged(ctx, convergedOuter, ctx.data->unconvergedStates[ltsFace]);
+  }
+
+  /// Adds one to the counts of the points of the range that `converged` does not mark.
+  template <common::RangeType Type>
+  SEISSOL_HOSTDEVICE static void
+      countUnconverged(FrictionLawContext<Cfg, Type>& ctx,
+                       const PointArray<std::int32_t, Cfg, Type>& converged,
+                       std::uint32_t* __restrict counts) {
+    if constexpr (Type == common::RangeType::CPU) {
+      // mostly, the counts of the face need not be touched
+      if (allPoints(ctx, converged)) {
+        return;
+      }
+    }
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
-      ctx.data->convergenceOuter[ltsFace][pointIndex] &= (convergedOuter[pointIndex] != 0);
+      if (converged[pointIndex] == 0) {
+        ++counts[pointIndex];
+      }
     });
   }
 
@@ -585,6 +605,8 @@ class RateAndState {
    * reachable in finite precision: xacc is clamped to a few ulp, and an iterate whose residual has
    * sunk into the rounding noise of its own evaluation counts as converged, because no further step
    * can be told from noise.
+   * At the points that `frozen` does not mark, sets `slipRateTest` to the slip rate and
+   * `convergedInner` to whether the iteration has converged.
    */
   template <common::RangeType Type>
   SEISSOL_HOSTDEVICE static void
@@ -593,7 +615,8 @@ class RateAndState {
                               const TPMethod::template StepCoefficients<Type>& tpStep,
                               real timeIncrement,
                               PointValues<Cfg, Type>& slipRateTest,
-                              const PointArray<std::int32_t, Cfg, Type>& frozen) {
+                              const PointArray<std::int32_t, Cfg, Type>& frozen,
+                              PointArray<std::int32_t, Cfg, Type>& convergedInner) {
     const auto ltsFace = ctx.ltsFace;
     const typename LawT::Parameters parameters(ctx);
 
@@ -774,8 +797,6 @@ class RateAndState {
     }
 
     // publish mu consistent with the accepted slip rate
-    // in case of non-convergence, flag the offending lanes -- but now
-    // keyed on the x-criterion, consistent with the termination test above
     forEachPoint<rs_detail::VectorizeStrict>(ctx, [&](std::uint32_t pointIndex) {
       if constexpr (Type == common::RangeType::GPU) {
         // on the host, the points of a face are evaluated together, whether frozen or not
@@ -796,11 +817,9 @@ class RateAndState {
       const real previousMu = ctx.data->mu[ltsFace][pointIndex];
       ctx.data->mu[ltsFace][pointIndex] = frozen[pointIndex] != 0 ? previousMu : mu;
     });
-    // on its own: the stores of single bytes keep a loop from being vectorized
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
-      if (frozen[pointIndex] == 0) {
-        ctx.data->convergenceInner[ltsFace][pointIndex] &= (converged[pointIndex] != 0);
-      }
+      convergedInner[pointIndex] =
+          frozen[pointIndex] != 0 ? convergedInner[pointIndex] : converged[pointIndex];
     });
   }
 

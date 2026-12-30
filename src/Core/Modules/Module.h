@@ -39,6 +39,9 @@ class Module {
   /** The last time when syncPoint was called */
   double lastSyncPoint_;
 
+  /** Whether every synchronization point of the run is one of this module */
+  bool followsSyncPoints_{false};
+
   /** The first of the extra synchronization points after `time`; infinity if there is none */
   [[nodiscard]] double extraSyncPointAfter(double time) const;
 
@@ -171,6 +174,12 @@ class Module {
    * setSimulationStartTime(). One that coincides with a point of the interval makes no second one.
    */
   void addExtraSyncPoints(const std::vector<double>& points);
+
+  /**
+   * Makes every synchronization point of the run one of this module as well, without adding any to
+   * the run; instead of an interval of its own (see setSyncInterval()).
+   */
+  void followSyncPoints();
 };
 
 } // namespace seissol

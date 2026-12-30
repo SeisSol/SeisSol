@@ -15,6 +15,8 @@
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/tensor.h"
 
+#include <cstdint>
+
 namespace seissol::dr::friction_law {
 
 /**
@@ -80,8 +82,8 @@ struct FrictionLawData {
   const real (*__restrict f0)[misc::NumPaddedPoints<Cfg>]{};
   const real (*__restrict muW)[misc::NumPaddedPoints<Cfg>]{};
   const real (*__restrict b)[misc::NumPaddedPoints<Cfg>]{};
-  bool (*__restrict convergenceInner)[misc::NumPaddedPoints<Cfg>]{};
-  bool (*__restrict convergenceOuter)[misc::NumPaddedPoints<Cfg>]{};
+  std::uint32_t (*__restrict unconvergedSlipRates)[misc::NumPaddedPoints<Cfg>]{};
+  std::uint32_t (*__restrict unconvergedStates)[misc::NumPaddedPoints<Cfg>]{};
 
   // R+S FVW
   const real (*__restrict srW)[misc::NumPaddedPoints<Cfg>]{};

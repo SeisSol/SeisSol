@@ -847,6 +847,10 @@ function(seissol_add_output_check)
   endforeach()
 endfunction()
 
+# What the log says at the end of a run with a rate-and-state law whose solve has converged at all
+# points of the faults in all time steps (see docs/dynamic-rupture.rst).
+set(SEISSOL_FRICTION_CONVERGED "The friction solve has converged at all points of the faults")
+
 # ---------------------------------------------------------------------------
 # seissol_add_rupture(NAME <name> FL <law> FAULT <file> [SET ...] [ENV ...] [MESH mesh]
 #                     [RANKS n] [THREADS n] [EXPECT_FAILURE regex] [EXPECT_ZERO]
@@ -857,7 +861,8 @@ endfunction()
 #
 # A case of a friction law on fault48 (see the friction laws in Cases.cmake),
 # whose fault has to slip, unless EXPECT_ZERO, ACTIVITY or AT_MOST says otherwise.
-# REQUIRE adds to the elastic build every such case requires.
+# REQUIRE adds to the elastic build every such case requires. With a rate-and-state law, the log has
+# to say that the friction solve has converged, unless EXPECT_LOG says something else.
 # ---------------------------------------------------------------------------
 
 function(seissol_add_rupture)
@@ -892,6 +897,10 @@ function(seissol_add_rupture)
   endif()
   if (RUP_NO_SNAPSHOT)
     list(APPEND options NO_SNAPSHOT)
+  endif()
+  # the friction solve of a rate-and-state law converges, unless a case says otherwise
+  if (RUP_FL MATCHES "^(3|4|7|101|103)$" AND NOT RUP_EXPECT_LOG AND NOT RUP_EXPECT_FAILURE)
+    set(RUP_EXPECT_LOG "${SEISSOL_FRICTION_CONVERGED}")
   endif()
   foreach (option ENV EXPECT_LOG EXPECT_SUMMARY)
     if (RUP_${option})
@@ -1157,6 +1166,9 @@ function(seissol_add_fault1d)
   set(F1D_OPTIONS "")
   if (F1D_LTS)
     set(F1D_OPTIONS LTS)
+  endif()
+  if (F1D_FL MATCHES "^(3|4|7|101|103)$")
+    list(APPEND F1D_OPTIONS EXPECT_LOG "${SEISSOL_FRICTION_CONVERGED}")
   endif()
   seissol_add_minitest(
       NAME ${F1D_NAME}

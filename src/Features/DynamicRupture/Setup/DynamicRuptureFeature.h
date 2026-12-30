@@ -12,10 +12,12 @@
 #include "Core/IO/Instance/Checkpoint/CheckpointManager.h"
 #include "Core/Kernels/GlobalDataStore.h"
 #include "Core/Memory/Descriptor/LTS.h"
+#include "Core/Modules/Modules.h"
 #include "Core/Run/Context.h"
 #include "Core/TimeStepping/Compute/FaceClusterFactory.h"
 #include "Core/TimeStepping/Feature.h"
 #include "Features/DynamicRupture/DRParameters.h"
+#include "Features/DynamicRupture/Output/ConvergenceReport.h"
 #include "Features/DynamicRupture/Output/FaultEnergies.h"
 #include "Features/DynamicRupture/Output/FaultOutputParameters.h"
 #include "Features/DynamicRupture/Output/OutputManager.h"
@@ -86,7 +88,8 @@ class DynamicRuptureFeature : public solver::Feature, public writer::EnergyContr
 
   void synchronizeTo(seissol::initializer::AllocationPlace place, void* stream) override;
 
-  /// the outputs on the faults: their whole surface and their receivers
+  /// the outputs on the faults: their whole surface and their receivers; and in the log, where the
+  /// solve of the friction law does not converge
   void initOutputs(const solver::OutputSetup& setup) override;
 
   /// keeps the state of the faults at the start, which the samples of their receivers in the first
@@ -132,6 +135,7 @@ class DynamicRuptureFeature : public solver::Feature, public writer::EnergyContr
   [[nodiscard]] output::OutputManager& outputs() { return *output_; }
 
   private:
+  Modules& modules_;
   std::shared_ptr<seissol::initializer::parameters::DRParameters> parameters_;
   DynamicRupture::Storage storage_;
   output::FaultEnergies energies_;
@@ -140,6 +144,8 @@ class DynamicRuptureFeature : public solver::Feature, public writer::EnergyContr
   std::unique_ptr<dr::initializer::BaseDRInitializer> initializer_;
   friction_law::FrictionSolverFactory frictionLaw_;
   std::unique_ptr<output::OutputManager> output_;
+  //! for the laws that iterate, the rate-and-state ones
+  std::optional<output::ConvergenceReport> convergence_;
   std::size_t copyCount_;
   //! SEISSOL_ICCOMBINE_DR: below how many faces the two layers of a time cluster get combined;
   //! unless it is set, the faces follow the cells

@@ -8,7 +8,6 @@
 #ifndef SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_RATEANDSTATE_H_
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_RATEANDSTATE_H_
 
-#include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Output/ReceiverBasedOutput.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 
@@ -41,41 +40,9 @@ class RateAndState : public ReceiverOutputImpl<RateAndState> {
     local.slipRateTangent2 = stateAt<DynamicRupture::SlipRate2>(local, local.gpIndex);
   }
 
-  template <typename Cfg>
-  void handleNonConvergence(LocalInfo<Cfg>& local) {
-    const auto* inner = getCellData<LTSRateAndState::ConvergenceInner>(local);
-    const auto* outer = getCellData<LTSRateAndState::ConvergenceOuter>(local);
-    std::vector<std::size_t> failuresInner;
-    std::vector<std::size_t> failuresOuter;
-    for (std::size_t i = 0; i < misc::NumBoundaryGaussPoints<Cfg>; ++i) {
-      const auto index = i * Cfg::NumSimulations + local.fusedIndex;
-      if (!inner[index]) {
-        failuresInner.push_back(i);
-      }
-      if (!outer[index]) {
-        failuresOuter.push_back(i);
-      }
-    }
-
-    if (!(failuresInner.empty() && failuresOuter.empty())) {
-      const auto& point = local.state->receivers[local.index].global;
-      auto& printWarning = *local.printWarning;
-      if (!printWarning) {
-        logWarning(true)
-            << "A rate and state cell failed to converge at the given settings; at the cell around"
-            << point << "at simulation time" << local.time
-            << "s. PointIDs of failure (inner, outer loop failures):" << failuresInner
-            << failuresOuter;
-        printWarning = true;
-      }
-    }
-  }
-
   [[nodiscard]] std::vector<std::size_t> getOutputVariables() const override {
     auto baseVector = ReceiverOutputImpl::getOutputVariables();
     baseVector.push_back(drStorage_->info<LTSRateAndState::StateVariable>().index);
-    baseVector.push_back(drStorage_->info<LTSRateAndState::ConvergenceInner>().index);
-    baseVector.push_back(drStorage_->info<LTSRateAndState::ConvergenceOuter>().index);
     // for the slip rate (see updateLocalTractions)
     baseVector.push_back(drStorage_->info<DynamicRupture::SlipRate1>().index);
     baseVector.push_back(drStorage_->info<DynamicRupture::SlipRate2>().index);
