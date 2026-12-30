@@ -493,8 +493,9 @@ class DamageADERDG(NonLinearCK):
         scaled with, the average of its two sides included, with half the
         surface Jacobian of the point in the place of the area of the face, and
         without 1 / J, which comes in through the weight); see traceCorrector. Which of the faces a face is
-        -- with a neighbour, a free surface, an outflow -- and which flux it
-        dissipates with, the face says in nine scalars (curvedFaceKind).
+        -- with a neighbour, a mirror (a free surface, a wall), an outflow -- and
+        which flux it dissipates with, the face says in a few scalars
+        (curvedFaceKind).
 
         A cell of the companion that is straight-sided takes the same path,
         with a metric and a J that are the same at every point; it computes
@@ -523,14 +524,19 @@ class DamageADERDG(NonLinearCK):
         self.curvedWeight = Tensor("curvedWeight", (nodes,))
         self.curvedFaceNormal = Tensor("curvedFaceNormal", (faceNodes, 3))
         self.curvedFaceScale = Tensor("curvedFaceScale", (faceNodes,))
-        # neighbour, own, mirror; the weights of the jumps of the strain and of
-        # the velocity themselves, of the strain rows and of the velocity rows
-        # of either family of the upwind flux, and of the strain in the plane
-        # of the face; and the inverse density of the cell (see traceCorrector)
+        # neighbour, own trace and own velocity, and what a mirror takes off the
+        # traction, off its normal part, and off the normal velocity; the
+        # weights of the jumps of the strain and of the velocity themselves, of
+        # the strain rows and of the velocity rows of either family of the
+        # upwind flux, and of the strain in the plane of the face; and the
+        # inverse density of the cell (see traceCorrector)
         self.CurvedFaceKindNames = (
             "kindNeighbor",
             "kindOwn",
+            "kindOwnVelocity",
             "kindMirror",
+            "kindMirrorNormal",
+            "kindMirrorVelocity",
             "kindRusanovStrain",
             "kindRusanovVelocity",
             "kindPressureStrain",
@@ -623,6 +629,7 @@ class DamageADERDG(NonLinearCK):
                 "strainNormalNormal": face("curvedStrainNormalNormal"),
                 "stressNormal": face("curvedStressNormal", (3,)),
                 "stressNormalNormal": face("curvedStressNormalNormal"),
+                "ownVelocityNormal": face("curvedOwnVelocityNormal"),
                 "otherStrain": face("curvedOtherStrain", (6,)),
                 "otherVelocity": face("curvedOtherVelocity", (3,)),
                 "otherStress": face("curvedOtherStress", (6,)),
@@ -2068,11 +2075,13 @@ class DamageADERDG(NonLinearCK):
 
         The other side is the neighbour's trace, read through the reflection of
         the face, which is a trace of zeros for an outflow face, as for any face
-        without a neighbour (assembleTabulatedFaceFlux on the host); at a free
-        surface, the cell's own trace with the traction of both of its tensors
-        negated in the frame of the point. Which, the face says in
-        curvedFaceKind, as it says which flux and the moduli and the density it
-        scales with.
+        without a neighbour (assembleTabulatedFaceFlux on the host); or a mirror
+        image of the cell's own trace, with the traction of both of its tensors
+        negated in the frame of the point where the solid moves freely, as at a
+        free surface, and the velocity where it is held, as at a wall: both in
+        the plane of the face and along its normal (model::FaceMirror on the
+        host). Which, the face says in curvedFaceKind, as it says which flux and
+        the moduli and the density it scales with.
         """
         if not self.curvedCells:
             return super().traceCorrector(face, ownTrace, neighborTrace, operands)
@@ -2144,17 +2153,18 @@ class DamageADERDG(NonLinearCK):
             t["own"]["iq"] <= toFace * own["mq"],
             t["reflected"]["iq"] <= toFace * reflected["mq"],
             t["normalNormal"]["ic"] <= toVoigt["abc"] * normal["ia"] * normal["ib"],
-            # the traction of the own strain and stress on the face of the point:
-            # the components of their tensors a free surface negates
+            # the traction of the own strain and stress on the face of the point,
+            # and the own velocity along its normal: what a mirror negates
             t["strainNormal"]["ib"]
             <= ownAt(strain, "c") * toTensor["cab"] * normal["ia"],
             t["strainNormalNormal"]["i"] <= t["strainNormal"]["ib"] * normal["ib"],
             t["stressNormal"]["ib"]
             <= ownAt(stress, "c") * toTensor["cab"] * normal["ia"],
             t["stressNormalNormal"]["i"] <= t["stressNormal"]["ib"] * normal["ib"],
-            # the other side: the neighbour, or a ghost of the own trace, mirrored
-            # as X - 2 (n (x) Xn + Xn (x) n - (n.Xn) n (x) n) where it is a free
-            # surface
+            t["ownVelocityNormal"]["i"] <= ownAt(velocity, "a") * normal["ia"],
+            # the other side: the neighbour, or a mirror image of the own trace, as
+            # X - 2 f (n (x) Xn + Xn (x) n) + 2 f' (n.Xn) n (x) n and
+            # (1 - 2 h) v + 2 h' (n.v) n (initializeCurvedFace on the host)
             t["otherStrain"]["ic"]
             <= kind["kindNeighbor"] * reflectedAt(strain, "c")
             + kind["kindOwn"] * ownAt(strain, "c")
@@ -2164,12 +2174,16 @@ class DamageADERDG(NonLinearCK):
             * normal["ia"]
             * t["strainNormal"]["ib"]
             + 2.0
-            * kind["kindMirror"]
+            * kind["kindMirrorNormal"]
             * t["strainNormalNormal"]["i"]
             * t["normalNormal"]["ic"],
             t["otherVelocity"]["ia"]
             <= kind["kindNeighbor"] * reflectedAt(velocity, "a")
-            + kind["kindOwn"] * ownAt(velocity, "a"),
+            + kind["kindOwnVelocity"] * ownAt(velocity, "a")
+            + 2.0
+            * kind["kindMirrorVelocity"]
+            * t["ownVelocityNormal"]["i"]
+            * normal["ia"],
             t["otherStress"]["ic"]
             <= kind["kindNeighbor"] * reflectedAt(stress, "c")
             + kind["kindOwn"] * ownAt(stress, "c")
@@ -2179,7 +2193,7 @@ class DamageADERDG(NonLinearCK):
             * normal["ia"]
             * t["stressNormal"]["ib"]
             + 2.0
-            * kind["kindMirror"]
+            * kind["kindMirrorNormal"]
             * t["stressNormalNormal"]["i"]
             * t["normalNormal"]["ic"],
             sumVelocity["ia"] <= ownAt(velocity, "a") + t["otherVelocity"]["ia"],

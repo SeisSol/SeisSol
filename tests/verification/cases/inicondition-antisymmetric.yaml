@@ -1,0 +1,50 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The state of the other symmetry at the plane x = 0: it is the mirror image of its
+# opposite. What inicondition-symmetric.yaml has even in x is odd here, and the
+# other way round. The strain of a damaged solid damages it otherwise than the
+# opposite strain does, so that it has this symmetry only without any damage.
+!Switch
+[v1, s_xy, s_xz, v1_f, eps_xy, eps_xz]: !AffineMap
+  matrix:
+    s: [0.0, 0.01, -0.007]
+  translation:
+    s: 0.0
+  components: !PolynomialMap
+    map:
+      v1: [-3.0e-1, 5.0e-1, 2.0e-1]
+      s_xy: [2.0e6, -1.1e7, -9.0e6]
+      s_xz: [3.0e6, 4.0e6, -3.0e6]
+      v1_f: [-2.0e-2, 1.0e-2, 1.0e-2]
+      eps_xy: [1.0e-4, -2.0e-4, -3.0e-4]
+      eps_xz: [2.0e-4, 1.0e-4, -1.0e-4]
+[v2, v3, s_xx, s_yy, s_zz, s_yz, pprime, p, v2_f, v3_f, eps_xx, eps_yy, eps_zz, eps_yz]: !AffineMap
+  matrix:
+    s: [0.01, 0.0, 0.0]
+  translation:
+    s: 0.0
+  components: !PolynomialMap
+    map:
+      v2: [-7.0e-1, 0.0]
+      v3: [4.0e-1, 0.0]
+      s_xx: [9.0e6, 0.0]
+      s_yy: [-5.0e6, 0.0]
+      s_zz: [3.0e6, 0.0]
+      s_yz: [-4.0e6, 0.0]
+      pprime: [6.0e6, 0.0]
+      p: [1.0e6, 0.0]
+      v2_f: [2.0e-2, 0.0]
+      v3_f: [-1.0e-2, 0.0]
+      eps_xx: [4.0e-4, 0.0]
+      eps_yy: [-3.0e-4, 0.0]
+      eps_zz: [1.0e-4, 0.0]
+      eps_yz: [2.0e-4, 0.0]
+[alpha, breakage]: !ConstantMap
+  map:
+    alpha: 0.0
+    breakage: 0.0

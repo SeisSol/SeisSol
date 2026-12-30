@@ -1,0 +1,68 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# All ways to hold a solid at an outer face of mat48-dirichlet, or to let it move
+# freely, along the normal of the face (x, in its frame) and in its plane: the
+# state outside has the velocity along a direction the other way round, so that
+# there is none at the face itself, or the traction along it.
+!Any
+components:
+  # the top moves freely
+  - !AxisAlignedCuboidalDomainFilter
+    limits:
+      x: [-.inf, .inf]
+      y: [-.inf, .inf]
+      z: [45.0, .inf]
+    components: !ConstantMap
+      map:
+        frame:          1.0
+        map_v1_v1:      1.0
+        map_v2_v2:      1.0
+        map_v3_v3:      1.0
+        map_s_xx_s_xx: -1.0
+        map_s_xy_s_xy: -1.0
+        map_s_xz_s_xz: -1.0
+  # the bottom is held: a rigid wall
+  - !AxisAlignedCuboidalDomainFilter
+    limits:
+      x: [-.inf, .inf]
+      y: [-.inf, .inf]
+      z: [-.inf, -45.0]
+    components: !ConstantMap
+      map:
+        frame:          1.0
+        map_v1_v1:     -1.0
+        map_v2_v2:     -1.0
+        map_v3_v3:     -1.0
+        map_s_xx_s_xx:  1.0
+        map_s_xy_s_xy:  1.0
+        map_s_xz_s_xz:  1.0
+  # the ends along x slide along a smooth wall, or a plane of symmetry
+  - !AxisAlignedCuboidalDomainFilter
+    limits:
+      x: [-.inf, .inf]
+      y: [-45.0, 45.0]
+      z: [-.inf, .inf]
+    components: !ConstantMap
+      map:
+        frame:          1.0
+        map_v1_v1:     -1.0
+        map_v2_v2:      1.0
+        map_v3_v3:      1.0
+        map_s_xx_s_xx:  1.0
+        map_s_xy_s_xy: -1.0
+        map_s_xz_s_xz: -1.0
+  # the ends along y move along their normal alone
+  - !ConstantMap
+    map:
+      frame:          1.0
+      map_v1_v1:      1.0
+      map_v2_v2:     -1.0
+      map_v3_v3:     -1.0
+      map_s_xx_s_xx: -1.0
+      map_s_xy_s_xy:  1.0
+      map_s_xz_s_xz:  1.0

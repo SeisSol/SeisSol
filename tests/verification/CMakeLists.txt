@@ -163,6 +163,7 @@ foreach (preset box6 box48 skew48 fault48 faultskew48 fault1d fault1d-bimaterial
                 fault1d-bimaterial-bent fault1d-long-bimaterial-bent matfault48-bent
                 periodic216-fault-bent surface96-bent fault1d-curved fault1d-periodic-curved
                 layer192 layer192-sphere ring432 ring432-fault
+                half48 mirrored96 half48-bent mirrored96-bent
                 periodic324-lts periodic324-lts-bent periodic324-lts-fault-bent box324-lts
                 box324-lts-bent)
   seissol_add_minimesh(NAME ${preset} PRESET ${preset})
@@ -282,12 +283,12 @@ set_tests_properties(verification.ring.self-test PROPERTIES
 
 # every receiver strictly inside a cell of every mesh, but of fault2d-surface, whose cases take
 # receivers of their own (below), as it is the half y > 0 of fault2d-periodic, and those of the
-# layers and the rings do, of box48-lts, whose case puts them at points of its outputs, of the meshes of the
-# waves (below), and of the ones that the run moves to where another one is (box48-small and those of
-# SEISSOL_PLACED_MESHES); see minimesh.py locate
+# layers, the rings and the halves x < 0 (half48) do, of box48-lts, whose case puts them at points of its
+# outputs, of the meshes of the waves (below), and of the ones that the run moves to where another one is
+# (box48-small and those of SEISSOL_PLACED_MESHES); see minimesh.py locate
 get_property(meshes GLOBAL PROPERTY SEISSOL_MINIMESHES)
 list(REMOVE_ITEM meshes fault2d-surface box48-lts box48-small layer192 layer192-sphere ring432 ring432-fault
-     ${SEISSOL_WAVE_MESHES} ${SEISSOL_PLACED_MESHES})
+     half48 half48-bent ${SEISSOL_WAVE_MESHES} ${SEISSOL_PLACED_MESHES})
 set(mesh_files "")
 set(mesh_fixtures "")
 foreach (mesh ${meshes})
@@ -331,6 +332,21 @@ add_test(NAME verification.receivers-ocean-layer
                  ${SEISSOL_MINIMESH_DIR}/layer192-sphere.puml.h5)
 set_tests_properties(verification.receivers-ocean-layer PROPERTIES
                      FIXTURES_REQUIRED "minimesh.layer192;minimesh.layer192-sphere"
+                     LABELS "verification;smoke")
+
+# the receivers of the halves x < 0, which their comparisons look for in the whole as well
+set(half_files "")
+set(half_fixtures "")
+foreach (mesh half48 mirrored96 half48-bent mirrored96-bent)
+  list(APPEND half_files ${SEISSOL_MINIMESH_DIR}/${mesh}.puml.h5)
+  list(APPEND half_fixtures minimesh.${mesh})
+endforeach()
+add_test(NAME verification.receivers-symmetric
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/minimesh.py locate
+                 ${CMAKE_CURRENT_SOURCE_DIR}/cases/receiver-symmetric.dat ${half_files})
+set_tests_properties(verification.receivers-symmetric PROPERTIES
+                     FIXTURES_REQUIRED "${half_fixtures}"
                      LABELS "verification;smoke")
 
 # the receivers of the patchworks, on the presets their meshes are made of

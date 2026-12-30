@@ -42,7 +42,7 @@ Overview
    * - ``dirichlet``
      - 4
      - The exterior state is an affine function of the interior one, read from a
-       file.
+       file: walls, planes of symmetry, prescribed states.
    * - ``outflow``
      - 5
      - Absorbing: outgoing waves leave, nothing comes back in.
@@ -194,7 +194,8 @@ rigid wall below is one everywhere on a sphere.
 Examples
 ~~~~~~~~
 
-A rigid wall, which reflects the normal velocity and lets the tangential motion slide:
+What has the opposite sign in the state outside vanishes at the face. A smooth wall, along which
+a fluid slides, turns the normal velocity around:
 
 .. code-block:: yaml
 
@@ -203,8 +204,8 @@ A rigid wall, which reflects the normal velocity and lets the tangential motion 
       frame: 1
       map_v1_v1: -1.0
 
-A symmetry plane, which additionally releases the shear tractions, so that half of a
-symmetric domain can be meshed:
+A solid slides along a smooth wall if there is no shear traction either. This is also its
+plane of symmetry, so that half of a symmetric domain can be meshed:
 
 .. code-block:: yaml
 
@@ -216,7 +217,37 @@ symmetric domain can be meshed:
       map_s_xz_s_xz: -1.0
 
 In a run with a solid and a fluid, this file serves both: the fluid has no shear traction and
-takes the first term only.
+takes the first term only. A porous solid needs ``map_v1_f_v1_f: -1.0`` as well, as no fluid
+crosses the plane.
+
+A rigid wall holds a solid in all directions:
+
+.. code-block:: yaml
+
+  !ConstantMap
+    map:
+      frame: 1
+      map_v1_v1: -1.0
+      map_v2_v2: -1.0
+      map_v3_v3: -1.0
+
+Where the mirror image has the opposite motion, the plane between the two is another plane of
+symmetry, which holds a solid in its plane and lets it move freely along its normal:
+
+.. code-block:: yaml
+
+  !ConstantMap
+    map:
+      frame: 1
+      map_v2_v2: -1.0
+      map_v3_v3: -1.0
+      map_s_xx_s_xx: -1.0
+
+A porous solid needs ``map_p_p: -1.0`` as well.
+
+Along each of the three directions, a solid needs a condition for its velocity or for its
+traction. Where the state outside has both as they are inside, e.g. in the plane of a wall that
+is given by the term ``map_v1_v1`` alone, there is none at all, and the face can let energy in.
 
 A prescribed normal traction, stated globally on a boundary whose normal is the x
 axis:
@@ -226,6 +257,34 @@ axis:
   !ConstantMap
     map:
       const_s_xx: 1.0e6
+
+.. _boundary_damaged_solids:
+
+Damaged solids
+~~~~~~~~~~~~~~
+
+The state of a :doc:`damaged solid <damage>` holds the strain in place of the stress, and its terms
+have the names of its components, ``eps_xx`` to ``eps_xz``. A condition can hold such a solid at a
+face or let it move freely there, along the normal of the face and along each of the two directions
+in it, but do nothing else. Along each of the three, it turns around either the velocity (``v1``,
+``v2``, ``v3``) or the strain between this direction and the normal (``eps_xx``, ``eps_xy``,
+``eps_xz``), which stands for the traction along it. So the rigid wall is the one above, and the
+plane of symmetry is
+
+.. code-block:: yaml
+
+  !ConstantMap
+    map:
+      frame: 1
+      map_v1_v1: -1.0
+      map_eps_xy_eps_xy: -1.0
+      map_eps_xz_eps_xz: -1.0
+
+SeisSol stops at the start with any other condition at a damaged cell, among them all with an
+offset. A curved face has to treat the two directions in it alike, and to state its condition in its
+own frame, unless it is the same in every frame, as that of the rigid wall is. Where the boundaries
+hold the background stress (``heldbackground``, see :doc:`damage`), the traction that vanishes is
+the one without it.
 
 Analytical
 ----------

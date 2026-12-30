@@ -477,6 +477,20 @@ cases of their own:
    A wave in a box with a Dirichlet condition in the global coordinates: the velocity
    along the first axis turns around at the outer faces, plus a constant one.
 
+``symmetric-*`` and ``antisymmetric-*``
+   A plane of symmetry: a box by itself (``*-half``), and with its mirror image behind that
+   plane (``*-whole``), from a state that is its own image, and from one that is the opposite of
+   its image. ``minimesh.py`` mirrors the box cell by cell (``Spec.mirrored``), so that the box is
+   the half of the whole up to rounding (``identity-symmetric*``, ``identity-antisymmetric*``),
+   also where its cells are curved, and where the motion damages the solid. An anisotropic
+   material of the suite has neither symmetry.
+
+``walls-damage``
+   The six outer faces of a box hold a damaged solid or let it move freely, along their normal
+   and in their plane, in all four combinations. While its strain is too small to damage it, it
+   does what the elastic solid does (``identity-walls-damage-elastic``), whose condition is
+   stated with the stress.
+
 ``gravity-layer192``
    A layer of a fluid under its surface with gravity, between rigid walls, which are a
    Dirichlet condition in the coordinates of the faces. Gravity is so strong that the

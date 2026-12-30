@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A plane of symmetry of a solid: the state outside is the mirror image of the
+# one inside. The velocity along the normal of the face is the other way round,
+# and so is the shear traction, so that there is neither at the face itself. x
+# is along the normal, as the condition is stated in the frame of the face.
+!ConstantMap
+map:
+  frame:          1.0
+  map_v1_v1:     -1.0
+  map_s_xy_s_xy: -1.0
+  map_s_xz_s_xz: -1.0

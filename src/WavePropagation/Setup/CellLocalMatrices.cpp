@@ -17,6 +17,7 @@
 #include "Core/Common/Real.h"
 #include "Core/Geometry/CellGeometry.h"
 #include "Core/Geometry/CellTransform.h"
+#include "Core/Geometry/FaceTransform.h"
 #include "Core/Geometry/MeshDefinition.h"
 #include "Core/Geometry/MeshReader.h"
 #include "Core/Geometry/MeshTools.h"
@@ -45,6 +46,7 @@
 #include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
+#include "WavePropagation/Solver/NonLinearCK/FaceMirror.h"
 #include "WavePropagation/Solver/Solver.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/Storage.h"
@@ -229,6 +231,48 @@ void setCoupledFace(LTS::Storage& ltsStorage,
 
   FaceFlux::template setCoupled<NeighborCfg>(
       normals, own, neighbor, conductance, material.rho, background, coupling);
+}
+
+/// The mirror that the Dirichlet condition `dirichlet` of the face `face` of a damaged cell of the
+/// configuration `Cfg` states. There is no other condition for such a cell, which folds that of a
+/// face into the signs of what it transports.
+template <typename Cfg>
+model::FaceMirror mirrorOfDirichletFace(const DirichletFace<Cfg>& dirichlet,
+                                        const geometry::FaceTransform& face) {
+  const auto mirror = model::mirrorOf<Cfg>(dirichlet.dirichletMap, dirichlet.dirichletOffset);
+  // the tangents of a curved face turn from point to point
+  if (!mirror.has_value() || (MayBeCurved<Cfg> && mirror->held[1] != mirror->held[2])) {
+    const auto center = face.center();
+    logError() << "The Dirichlet condition at the face around" << center(0) << center(1)
+               << center(2)
+               << "belongs to a damaged cell, which can only be held or move freely there: along "
+                  "the normal and the tangents of the face, its map has to negate either the "
+                  "velocity (v1; v2, v3 with frame: 1) or the strain between them and the normal "
+                  "(eps_xx; eps_xy, eps_xz), and nothing else. A curved face treats its two "
+                  "tangents alike.";
+  }
+  return mirror.value_or(model::FaceMirror{});
+}
+
+/// The mirror behind the face `face` of a damaged cell: a free surface leaves the solid free in all
+/// directions, and a Dirichlet condition states it, the one at `slot` of those of the layer,
+/// `dirichletFaces`. The faces of the other types have none.
+template <typename Cfg>
+std::optional<model::FaceMirror> mirrorOfFace(FaceType faceType,
+                                              const geometry::FaceTransform& face,
+                                              const DirichletFace<Cfg>* dirichletFaces,
+                                              std::uint32_t slot) {
+  if (faceType == FaceType::FreeSurface) {
+    return model::FaceMirror{};
+  }
+  if (faceType != FaceType::Dirichlet) {
+    return {};
+  }
+  if (dirichletFaces == nullptr) {
+    logError() << "A Dirichlet face needs the data of its condition, which this setup of the cells "
+                  "does not have.";
+  }
+  return mirrorOfDirichletFace<Cfg>(dirichletFaces[slot], face);
 }
 
 /// Where the faces that take the flux of a rule of the face map (of the parameter file without one)
@@ -518,6 +562,11 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
           const auto setting = regular || requested.flux == parameters::NumericalFlux::Rusanov
                                    ? requested
                                    : parameters::FluxSetting{};
+          const auto mirror =
+              mirrorOfFace<Cfg>(cellInformation[cell].faceTypes[side],
+                                *geometry::faceTransformOf(meshId, side, meshReader),
+                                dirichletFaces,
+                                boundarySlots[cell][side]);
           Setup::assembleTabulatedFaceFlux(cellInformation[cell].faceTypes[side],
                                            side,
                                            surface,
@@ -527,6 +576,7 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
                                            tangent2,
                                            materialLocal,
                                            *material[cell].neighbor[side],
+                                           mirror,
                                            localIntegration[cell].nApNm1[side],
                                            neighboringIntegration[cell].nAmNm1[side],
                                            neighboringIntegration[cell].specific.nAmNm1Shear[side],
@@ -535,11 +585,11 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
             // where the cell may be curved, its corrector takes the flux of the face at the points
             // of the face, with its normal and its scale there (the pair above is not read)
             Setup::initializeCurvedFace(
-                cellInformation[cell].faceTypes[side],
                 side,
                 *seissol::geometry::faceTransformOf(meshId, side, meshReader),
                 materialLocal,
                 *material[cell].neighbor[side],
+                mirror,
                 setting,
                 &localIntegration[cell].specific);
           }

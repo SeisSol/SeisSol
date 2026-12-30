@@ -71,10 +71,6 @@ struct Solver {
       return faceTypeUnsupported("the surface elevation is imposed on the quantities of the "
                                  "Riemann problem, which is not what this solver transports");
     }
-    if (faceType == FaceType::Dirichlet) {
-      return faceTypeUnsupported("the Dirichlet datum is folded into the rows of the local flux "
-                                 "solver, and a transported tensor has more than those rows");
-    }
     if (faceType == FaceType::Analytical) {
       return faceTypeUnsupported("this predictor evaluates no time-dependent boundary condition");
     }

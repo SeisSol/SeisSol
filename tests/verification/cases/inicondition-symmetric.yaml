@@ -1,0 +1,52 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A state that is its own mirror image at the plane x = 0: the velocity along x
+# and the shear stress between x and another direction are odd in x, and all else
+# is even, here the same all along x. A damaged solid reads its strain, which is
+# large enough for its damage to grow in material-damage-rupture.yaml. (All of it
+# is of the second degree at most: the projection onto a curved cell is exact
+# then, so that the images of the cells have the images of their states.)
+!Switch
+[v1, s_xy, s_xz, v1_f, eps_xy, eps_xz]: !AffineMap
+  matrix:
+    s: [0.01, 0.0, 0.0]
+  translation:
+    s: 0.0
+  components: !PolynomialMap
+    map:
+      v1: [-7.0e-1, 0.0]
+      s_xy: [9.0e6, 0.0]
+      s_xz: [-5.0e6, 0.0]
+      v1_f: [2.0e-2, 0.0]
+      eps_xy: [4.0e-4, 0.0]
+      eps_xz: [-3.0e-4, 0.0]
+[v2, v3, s_xx, s_yy, s_zz, s_yz, pprime, p, v2_f, v3_f, eps_xx, eps_yy, eps_zz, eps_yz]: !AffineMap
+  matrix:
+    s: [0.0, 0.01, -0.007]
+  translation:
+    s: 0.0
+  components: !PolynomialMap
+    map:
+      v2: [-3.0e-1, 5.0e-1, 2.0e-1]
+      v3: [1.0e-1, -8.0e-1, 1.0e-1]
+      s_xx: [2.0e6, -1.1e7, -9.0e6]
+      s_yy: [-1.0e6, 6.0e6, 7.0e6]
+      s_zz: [3.0e6, 4.0e6, -3.0e6]
+      s_yz: [-2.0e6, 2.0e6, 8.0e6]
+      pprime: [1.0e6, -6.0e6, 1.0e6]
+      p: [-2.0e5, 1.0e6, 3.0e5]
+      v2_f: [-2.0e-2, 1.0e-2, 1.0e-2]
+      v3_f: [1.0e-2, -3.0e-2, 2.0e-2]
+      eps_xx: [1.0e-4, -2.0e-4, -3.0e-4]
+      eps_yy: [-1.0e-4, 1.0e-4, 4.0e-4]
+      eps_zz: [2.0e-4, 1.0e-4, -1.0e-4]
+      eps_yz: [-1.0e-4, 1.0e-4, 3.0e-4]
+[alpha, breakage]: !ConstantMap
+  map:
+    alpha: 0.1
+    breakage: 0.0

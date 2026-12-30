@@ -1238,7 +1238,7 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
   elseif (media MATCHES "^(poro-fluid|fluid-poro)$")
     set(free poro-fluid)
   endif()
-  # (the solver of a damaged solid has no Dirichlet condition)
+  # (a damaged solid states its condition with other names, see boundary-walls-damage.yaml)
   if (free AND NOT "${near}:${far}" MATCHES "damage-")
     set(tolerance 1e-9)
     if (snapshot)
@@ -1590,7 +1590,7 @@ elseif (SEISSOL_CAP_MATERIALS STREQUAL "damage")
   set(media solid-uniform)
 endif()
 seissol_add_steady(NAME ${media} MEDIA ${media} REQUIRE variant=curved)
-# (the solver of a damaged solid has no Dirichlet condition)
+# (a Dirichlet condition holds a damaged solid or lets it go, but does not move it)
 seissol_add_steady(NAME ${media} MEDIA ${media} DIRICHLET
                    REQUIRE variant=curved "equations!=damage")
 if (SEISSOL_CAP_MATERIALS STREQUAL "damage")
@@ -2095,6 +2095,75 @@ seissol_add_with_companions(
     NO_SNAPSHOT
     ACTIVITY "v1:1e-12"
     LABELS smoke)
+
+# A plane of symmetry as a boundary: a box (half48) by itself, and with its mirror image behind that
+# plane (mirrored96), both from a state with this symmetry. The cells of the box and those of the
+# image compute at points that are images of each other, so that the box by itself does what it does
+# as one half of the whole, also where its cells are curved, and where the motion damages the solid.
+# Then the same with the other symmetry, in which the image has the opposite state. The first holds
+# the solid along the normal of the plane, and the second in the plane. (An anisotropic material of
+# the suite has neither symmetry.)
+set(symmetric_medium solid)
+set(symmetric_fluxes godunov)
+set(antisymmetric_fluxes godunov)
+set(symmetric_settings ACTIVITY "v1|v2:1e-2")
+set(antisymmetric_settings ACTIVITY "v1|v2:1e-2")
+if (SEISSOL_CAP_MATERIALS MATCHES "acoustic")
+  set(symmetric_medium fluid)
+elseif (SEISSOL_CAP_MATERIALS STREQUAL "poroelastic")
+  set(symmetric_medium poro)
+elseif (SEISSOL_CAP_MATERIALS STREQUAL "damage")
+  set(symmetric_medium damage)
+  # A damaged cell takes the flux of the run at its boundaries as well. (Rusanov's damps the jump of
+  # the strain in the plane of the face, too. The opposite image has that strain the other way
+  # round, but not the state behind the face, whose condition does not concern it.)
+  list(APPEND symmetric_fluxes rusanov)
+  # The damage, which starts at 0.1, grows; but it has only the first symmetry, so that the solid
+  # stays whole with the other.
+  set(symmetric_settings MATERIAL material-damage-rupture.yaml ACTIVITY "v1|v2:1e-2" "alpha:0.2")
+  list(APPEND antisymmetric_settings MATERIAL material-matched-solid-solid.yaml)
+endif()
+foreach (symmetry symmetric antisymmetric)
+  foreach (shape "" -bent)
+    set(variant "")
+    if (shape)
+      set(variant "variant=curved")
+    endif()
+    foreach (flux ${${symmetry}_fluxes})
+      set(suffix "${shape}")
+      if (flux STREQUAL "rusanov")
+        string(APPEND suffix -rusanov)
+      endif()
+      set(symmetric
+          PARAMETERS wave.par
+          ${${symmetry}_settings}
+          FILES inicondition-${symmetry}.yaml receiver-symmetric.dat
+          STEPS 20
+          SET "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+              "IniCondition.filename='inicondition-${symmetry}.yaml'"
+              "Output.RFileName='receiver-symmetric.dat'" "equations.numflux='${flux}'"
+          REQUIRE "equations!=anisotropic" ${variant}
+          NO_SNAPSHOT
+          LABELS smoke)
+      set(condition boundary-${symmetry}-${symmetric_medium}.yaml)
+      seissol_add_minitest(NAME ${symmetry}${suffix}-whole MESH mirrored96${shape} ${symmetric})
+      seissol_add_minitest(
+          NAME ${symmetry}${suffix}-half
+          MESH half48${shape}
+          ${symmetric}
+          SET "equations.BoundaryFileName='${condition}'"
+          FILES ${condition})
+      seissol_add_comparison(
+          NAME identity-${symmetry}${suffix}
+          REFERENCE ${symmetry}${suffix}-whole
+          CANDIDATE ${symmetry}${suffix}-half
+          TOLERANCE 1e-9
+          SINGLE_TOLERANCE 1e-4
+          SCALE vector
+          LABELS identity)
+    endforeach()
+  endforeach()
+endforeach()
 
 set(SEISSOL_GRAVITY
     PARAMETERS wave.par
@@ -4115,6 +4184,66 @@ if (SEISSOL_CAP_MATERIALS STREQUAL "damage")
       SCALE vector
       COLUMNS v1 v2 v3
       LABELS "identity;source;damage")
+
+  # The same between faces that hold the solid or let it move freely, along their normal and in their
+  # plane (boundary-walls-*.yaml): a damaged cell folds the mirror image of its own state, which a
+  # Dirichlet condition states there, into the matrices of the face; an elastic cell applies the
+  # condition itself. (Curved cells of the two media differ by the error of their schemes.)
+  set(walls
+      MESH mat48-dirichlet
+      PARAMETERS wave.par
+      MATERIAL material-matched-solid-solid.yaml
+      STEPS 40
+      SET ${SEISSOL_ZERO_STATE}
+      SOURCES 12
+      NO_SNAPSHOT
+      ACTIVITY "v1|v2|v3:1e-12"
+      LABELS "smoke;source;damage")
+  seissol_add_minitest(
+      NAME walls-damage
+      ${walls}
+      SET "equations.BoundaryFileName='boundary-walls-damage.yaml'"
+      FILES boundary-walls-damage.yaml)
+  seissol_add_minitest(
+      NAME walls-damage-elastic
+      ${walls}
+      REQUIRE configurations=${config}
+      SET "equations.Configuration='${config}'"
+          "equations.BoundaryFileName='boundary-walls-solid.yaml'"
+      FILES boundary-walls-solid.yaml)
+  seissol_add_comparison(
+      NAME identity-walls-damage-elastic
+      REFERENCE walls-damage
+      CANDIDATE walls-damage-elastic
+      TOLERANCE 1e-9
+      SINGLE_TOLERANCE 1e-4
+      SCALE vector
+      COLUMNS v1 v2 v3
+      LABELS "identity;source;damage")
+
+  # It takes no other condition, such as one that drives it.
+  seissol_add_minitest(
+      NAME reject-damage-dirichlet
+      MESH box48-dirichlet
+      PARAMETERS wave.par
+      MATERIAL material-matched-solid-solid.yaml
+      STEPS 2
+      SET ${SEISSOL_ZERO_STATE} "equations.BoundaryFileName='boundary-v1.yaml'"
+      FILES boundary-v1.yaml
+      EXPECT_FAILURE "belongs to a damaged cell, which can only be held or move freely"
+      LABELS "smoke;damage")
+  # Nor one stated in the global coordinates along a curved face, whose normal and tangents turn.
+  seissol_add_minitest(
+      NAME reject-damage-dirichlet-bent
+      MESH mat48-dirichlet-bent
+      PARAMETERS wave.par
+      MATERIAL material-matched-solid-solid.yaml
+      STEPS 2
+      SET ${SEISSOL_ZERO_STATE} "equations.BoundaryFileName='boundary-free-global.yaml'"
+      FILES boundary-free-global.yaml
+      REQUIRE variant=curved
+      EXPECT_FAILURE "is stated in the global coordinates, and so differs from point to point"
+      LABELS "smoke;damage;curved")
 endif()
 
 # Riemann problems of the damaged solid of damage-anisotropy-30 along x, with a

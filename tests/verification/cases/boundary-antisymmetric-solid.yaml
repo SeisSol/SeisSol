@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A plane of the other symmetry of a solid: the state outside is the mirror image
+# of the opposite of the one inside. The velocity in the plane of the face and the
+# normal stress are the other way round, so that there is neither at the face
+# itself: it holds the solid in its plane, and lets it move along its normal.
+!ConstantMap
+map:
+  frame:          1.0
+  map_v2_v2:     -1.0
+  map_v3_v3:     -1.0
+  map_s_xx_s_xx: -1.0

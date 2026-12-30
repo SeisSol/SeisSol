@@ -172,6 +172,12 @@ class Spec:
     # cubes, each by its position in the lattice, that are left out; the faces
     # around them are absorbing
     holes: tuple = ()
+    # whether the half beyond the middle of the mesh along x, a plane of the
+    # lattice, is the mirror image of the half before it. A cell and its image
+    # number their vertices alike, so that SeisSol computes both at points that
+    # are images of each other: a state with this symmetry keeps it, and the near
+    # half alone, with a plane of symmetry as its far end, computes the same.
+    mirrored: bool = False
 
     def resolved_origin(self):
         if self.origin is not None:
@@ -213,6 +219,22 @@ class Spec:
     def curved(self):
         """Whether the cells of the mesh are curved."""
         return bool(self.bend or self.sphere or self.cylinder)
+
+    def middle(self):
+        """The coordinate of the middle of the mesh along x."""
+        return self.resolved_origin()[0] + 0.5 * self.size[0]
+
+    def near_half(self):
+        """The half of a mirrored mesh before its middle along x, which stays a
+        plane where the cells are curved."""
+        return replace(
+            self,
+            mirrored=False,
+            cells=(self.cells[0] // 2, *self.cells[1:]),
+            size=(0.5 * self.size[0], *self.size[1:]),
+            origin=self.resolved_origin(),
+            boundary=(*self.boundary, ("xmax", FACE_TYPES["outflow"])),
+        )
 
     def placed(self):
         """Whether the run moves the vertices of the file."""
@@ -644,6 +666,25 @@ for _name, _faults in BENT.items():
     )
 del _name, _faults
 
+# a box and its mirror image behind the plane x = 0, and the box alone, whose end there is a plane of
+# symmetry, if the case makes the Dirichlet faces such; with straight cells, and with curved ones,
+# which leave the plane one
+PRESETS["half48"] = Spec(
+    name="half48",
+    origin=(-100.0, -50.0, -50.0),
+    boundary=(("all", 1), ("xmin", 5), ("xmax", 4)),
+)
+PRESETS["mirrored96"] = Spec(
+    name="mirrored96",
+    cells=(4, 2, 2),
+    size=(200.0, 100.0, 100.0),
+    boundary=(("all", 1), ("xmin", 5), ("xmax", 5)),
+    mirrored=True,
+)
+for _name in ("half48", "mirrored96"):
+    PRESETS[f"{_name}-bent"] = replace(PRESETS[_name], name=f"{_name}-bent", bend=0.03)
+del _name
+
 # the fault and the outflow planes of fault1d bent with their cells
 PRESETS["fault1d-curved"] = replace(
     PRESETS["fault1d-bent"], name="fault1d-curved", bend_faults=True, bend_planes=True
@@ -910,6 +951,13 @@ def _wind(spec, points):
 
 def _curve(spec, points):
     """The points of a mesh where its curved cells have them."""
+    if spec.mirrored:
+        beyond = points[:, 0] > spec.middle()
+        near = np.array(points, dtype=np.float64)
+        near[beyond, 0] = 2.0 * spec.middle() - near[beyond, 0]
+        near = _curve(spec.near_half(), near)
+        near[beyond, 0] = 2.0 * spec.middle() - near[beyond, 0]
+        return near
     if spec.bend:
         points = _bend(spec, points)
     if spec.sphere:
@@ -937,16 +985,22 @@ def _kuhn_cells(spec):
     global lattice order, which is translation invariant. It also puts a face
     on every cube face and nowhere else inside a coordinate plane, so a fault
     plane on the grid catches exactly the faces meant for it.
+
+    The cubes of a mirrored half (Spec.mirrored) are split as their images are:
+    the diagonals on the plane between the halves are those of both.
     """
     nx, ny, nz = spec.cells
+    if spec.mirrored and nx % 2:
+        raise ValueError(f"{spec.name}: no plane of the lattice halves the mesh")
     vid = _vertex_ids(spec)
     cells = []
     for i in range(nx):
+        image = spec.mirrored and 2 * i >= nx
         for j in range(ny):
             for k in range(nz):
                 if (i, j, k) in spec.holes:
                     continue
-                base = np.array((i, j, k), dtype=np.int64)
+                base = np.array((nx - 1 - i if image else i, j, k), dtype=np.int64)
                 for path in permutations(range(3)):
                     corners = [base.copy()]
                     walk = base.copy()
@@ -955,6 +1009,8 @@ def _kuhn_cells(spec):
                         walk[axis] += 1
                         corners.append(walk)
                     corners.append(base + 1)
+                    if image:
+                        corners = [(nx - a, b, c) for a, b, c in corners]
                     cells.append(((i, j, k), tuple(vid(*c) for c in corners)))
     return cells
 
@@ -1070,7 +1126,8 @@ def _assign_identify(spec, lattice):
 
 
 def _relabel(spec, coords, lattice, connect):
-    """Give the vertices new ids in a random order, seeded by spec.relabel.
+    """Give the vertices new ids: in a random order, seeded by spec.relabel, or,
+    of a mirrored mesh, each vertex the one next to that of its image.
 
     The vertices keep their positions and the cells their vertices; only the
     ids change, and with them the order in which SeisSol numbers the vertices
@@ -1078,7 +1135,7 @@ def _relabel(spec, coords, lattice, connect):
     connectivity under the new ids, and a map of the classes of identified
     vertices of a periodic mesh to new ids, since SeisSol takes those as the
     ids of the vertices there."""
-    new_of_old = _shuffled(lattice, spec.relabel)
+    new_of_old = _new_ids(spec, lattice, spec.relabel)
     relabelled_coords = np.empty_like(coords)
     relabelled_coords[new_of_old] = coords
     relabelled_lattice = np.empty_like(lattice)
@@ -1099,16 +1156,21 @@ def _relabel(spec, coords, lattice, connect):
             dtype=np.int64,
         )
         # the classes are numbered as _assign_identify numbers them
-        classes = _shuffled(reduced, spec.relabel + 1)
+        classes = _new_ids(spec, reduced, spec.relabel + 1)
     return relabelled_coords, relabelled_lattice, new_of_old[connect], classes
 
 
-def _shuffled(points, seed):
+def _new_ids(spec, points, seed):
     """New ids for lattice points, in an order that a hash of each point and
     the seed fixes, so that it depends on neither the order in which they are
-    listed nor a random number generator of a library; returns the new id of
-    each point."""
-    keys = [_jitter(point, 3, seed) for point in points]
+    listed nor a random number generator of a library; or, of a mirrored mesh,
+    in the order of the points of its near half, each followed by its image.
+    Returns the new id of each point."""
+    if spec.mirrored:
+        far = spec.cells[0]
+        keys = [(min(i, far - i), j, k, 2 * i > far) for i, j, k in points.tolist()]
+    else:
+        keys = [_jitter(point, 3, seed) for point in points]
     order = sorted(range(len(keys)), key=lambda n: (keys[n], n))
     new_of_old = np.empty(len(keys), dtype=np.int64)
     new_of_old[order] = np.arange(len(keys))
@@ -1126,7 +1188,7 @@ def build(spec):
     connect = np.array([cells[n][1] for n in permutation], dtype=np.int64)
     connect = _fix_orientation(coords, connect)
     classes = None
-    if spec.relabel:
+    if spec.relabel or spec.mirrored:
         coords, lattice, connect, classes = _relabel(spec, coords, lattice, connect)
     identify = _assign_identify(spec, lattice)
     if classes is not None:
@@ -2104,6 +2166,27 @@ def _command_check(args):
     return 1 if failed else 0
 
 
+def _numbered_cells(mesh, middle=None):
+    """The cells of a mesh by the places of their vertices in the order of their ids,
+    and of the midpoints of their edges, where the mesh is curved; with `middle`, those
+    of the mirror image behind the plane x = middle."""
+    coords = np.array(mesh.coords)
+    midpoints = None if mesh.midpoints is None else np.array(mesh.midpoints)
+    if middle is not None:
+        coords[:, 0] = 2.0 * middle - coords[:, 0]
+        if midpoints is not None:
+            midpoints[:, :, 0] = 2.0 * middle - midpoints[:, :, 0]
+    cells = set()
+    for number, vertices in enumerate(mesh.connect):
+        places = coords[np.sort(vertices)].ravel()
+        if midpoints is not None:
+            edges = [tuple(sorted(vertices[list(edge)])) for edge in GMSH_EDGES]
+            order = sorted(range(len(edges)), key=edges.__getitem__)
+            places = np.append(places, midpoints[number][order])
+        cells.add(tuple(np.round(places, 9) + 0.0))
+    return cells
+
+
 def _command_self_test(args):
     failed = False
     with tempfile.TemporaryDirectory() as directory:
@@ -2145,6 +2228,17 @@ def _command_self_test(args):
             failed = True
         else:
             print(f"[ok] {name}: rupture faces on {len(pairs)} pairs of sides")
+    # a mirrored mesh is its near half and the image of that, vertex by vertex
+    for name, spec in PRESETS.items():
+        if not spec.mirrored:
+            continue
+        near = build(spec.near_half())
+        halves = _numbered_cells(near) | _numbered_cells(near, spec.middle())
+        if _numbered_cells(build(spec)) != halves:
+            print(f"[FAILED] {name}: not a half and its mirror image", file=sys.stderr)
+            failed = True
+        else:
+            print(f"[ok] {name}: a half and its mirror image")
     return 1 if failed else 0
 
 

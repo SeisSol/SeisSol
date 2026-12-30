@@ -25,6 +25,7 @@
 #include "WavePropagation/Physics/Quantities.h"
 #include "WavePropagation/Physics/RiemannDamping.h"
 #include "WavePropagation/Solver/NonLinearCK/Data.h"
+#include "WavePropagation/Solver/NonLinearCK/FaceMirror.h"
 #include "WavePropagation/Solver/NonLinearCK/Solver.h"
 #include "WavePropagation/WavePropagationParameters.h"
 
@@ -34,6 +35,7 @@
 #include <cmath>
 #include <cstddef>
 #include <initializer_list>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -438,7 +440,8 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
   }
 
   /// `materialNeighbor` is the material on the other side of the face, or that of the cell where
-  /// there is none.
+  /// there is none. `mirror` is the condition of a face at the boundary behind which the state is a
+  /// mirror image of the one in front of it (FaceMirror).
   static void assembleTabulatedFaceFlux(FaceType faceType,
                                         std::size_t /*side*/,
                                         double surface,
@@ -448,6 +451,7 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
                                         const CoordinateT& tangent2,
                                         const MaterialT& materialLocal,
                                         const Material& materialNeighbor,
+                                        const std::optional<FaceMirror>& mirror,
                                         real* aPlusT,
                                         real* aMinusT,
                                         real* aMinusTShear,
@@ -465,11 +469,9 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
     // face takes that as its ghost state, the state at rest: it applies the pair of a face with a
     // neighbour, so that what reaches it leaves through the dissipation of its flux, as the
     // absorbing boundary of a linear medium does. (The local state on both sides instead would
-    // dissipate nothing, and at order 6 the scheme grows from such a face.) A free surface needs a
-    // mirror, folded into the pair, and the mirror needs the rotation of the transported
-    // quantities.
+    // dissipate nothing, and at order 6 the scheme grows from such a face.) A face with a mirror
+    // folds it into the pair, and the mirror needs the rotation of the transported quantities.
     const bool outflow = faceType == FaceType::Outflow;
-    const bool freeSurface = faceType == FaceType::FreeSurface;
 
     // A fault carries its own flux, imposed by the friction it is
     // under, so the pair of a rupture face is zero on both matrices
@@ -477,7 +479,7 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
     // says the same thing by scaling its flux solver with zero.
     const bool rupture = faceType == FaceType::DynamicRupture;
 
-    if (faceType != FaceType::Regular && !outflow && !freeSurface && !rupture) {
+    if (faceType != FaceType::Regular && !outflow && !mirror.has_value() && !rupture) {
       logError() << "The nonlinear solver has no ghost rule for face type"
                  << static_cast<int>(faceType) << "yet.";
     }
@@ -525,17 +527,19 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
       }
     }
 
-    if (freeSurface) {
-      // The traction of the face has to vanish, and with the stress
-      // transported the condition is that and nothing else: a ghost
-      // state whose traction is the negated local one averages to
-      // zero traction, and its velocity is the local one, so the
-      // jump the dissipation sees is the traction alone.
+    if (mirror.has_value()) {
+      // Where the solid moves freely, the traction of the face has to
+      // vanish, and with the stress transported the condition is that
+      // and nothing else: a ghost state whose traction is the negated
+      // local one averages to zero traction, and its velocity is the
+      // local one, so the jump the dissipation sees is the traction
+      // alone. Where the solid is held, the velocity takes the place of
+      // the traction, and the other way round.
       //
-      // Negating a traction is a reflection in the face-local frame,
-      // so the map is the rotation there, the signs, and the rotation
-      // back. It is folded into the pair here, which is why a free
-      // surface costs a regular face's arithmetic afterwards.
+      // Negating a traction or a velocity is a reflection in the
+      // face-local frame, so the map is the rotation there, the signs,
+      // and the rotation back. It is folded into the pair here, which is
+      // why such a face costs a regular one's arithmetic afterwards.
       real toGlobalData[tensor::ghostMap<Cfg>::size()]{};
       real toFaceData[tensor::ghostMap<Cfg>::size()]{};
       auto toGlobal = init::ghostMap<Cfg>::view::create(toGlobalData);
@@ -547,13 +551,16 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
       model::detail::writeRotationBlocks<true>(
           MaterialT::TransportGroups, normal, tangent1, tangent2, toFace);
 
-      std::array<real, tensor::ghostMap<Cfg>::Shape[0]> mirror{};
-      mirror.fill(1.0);
+      std::array<real, tensor::ghostMap<Cfg>::Shape[0]> signs{};
+      signs.fill(1.0);
       std::size_t offset = 0;
       for (const auto& group : MaterialT::TransportGroups) {
-        if (group.kind == model::QuantityKind::SymTensor2) {
-          for (const auto component : model::SymTensor2Traction) {
-            mirror[offset + component] = -1.0;
+        for (std::size_t direction = 0; direction < Cell::Dim; ++direction) {
+          const bool held = mirror->held[direction];
+          if (group.kind == model::QuantityKind::SymTensor2 && !held) {
+            signs[offset + model::SymTensor2Traction[direction]] = -1.0;
+          } else if (group.role == model::FaceRole::Velocity && held) {
+            signs[offset + direction] = -1.0;
           }
         }
         offset += group.extent();
@@ -566,7 +573,7 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
         for (std::size_t column = 0; column < tensor::ghostMap<Cfg>::Shape[1]; ++column) {
           real sum = 0.0;
           for (std::size_t k = 0; k < tensor::ghostMap<Cfg>::Shape[0]; ++k) {
-            sum += toGlobal(row, k) * mirror[k] * toFace(k, column);
+            sum += toGlobal(row, k) * signs[k] * toFace(k, column);
           }
           ghost(row, column) = sum;
         }
@@ -604,7 +611,10 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
   enum class CurvedFaceKind : std::size_t {
     Neighbor = 0,
     Own,
+    OwnVelocity,
     Mirror,
+    MirrorNormal,
+    MirrorVelocity,
     RusanovStrain,
     RusanovVelocity,
     PressureStrain,
@@ -695,15 +705,15 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
   /// which the weight of the cell carries: what the pair of a straight face is scaled with
   /// (assembleTabulatedFaceFlux, whose surface is the area, half the surface Jacobian) times J. And
   /// what the face is (CurvedFaceKind): which side the flux reads as the other one -- the
-  /// neighbour, or the cell's own trace, mirrored at a free surface -- which flux dissipates, with
+  /// neighbour, or the mirror image `mirror` of the cell's own trace -- which flux dissipates, with
   /// the moduli of the undamaged materials on both sides as on a straight face, and the density.
   template <typename FaceTransformT>
   static void
-      initializeCurvedFace(FaceType faceType,
-                           std::size_t side,
+      initializeCurvedFace(std::size_t side,
                            const FaceTransformT& face,
                            const MaterialT& material,
                            const Material& materialNeighbor,
+                           const std::optional<FaceMirror>& mirror,
                            const initializer::parameters::FluxSetting& flux,
                            kernels::solver::nonlinearck::NonLinearLocalData<Cfg>* localData) {
     if constexpr (CurvedParameters<Cfg>) {
@@ -722,18 +732,32 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
         }
       }
 
-      // an outflow face reads the trace of zeros a face without a neighbour reads (see
-      // assembleTabulatedFaceFlux), a free surface the mirror of its own
-      const bool freeSurface = faceType == FaceType::FreeSurface;
-      const bool neighbor = !freeSurface;
       const auto set = [&](CurvedFaceKind which, double value) {
         kind(static_cast<std::size_t>(which)) = static_cast<real>(value);
       };
       const double lambda = material.getLambdaBar();
       const double mu = material.getMuBar();
-      set(CurvedFaceKind::Neighbor, neighbor ? 1.0 : 0.0);
-      set(CurvedFaceKind::Own, neighbor ? 0.0 : 1.0);
-      set(CurvedFaceKind::Mirror, freeSurface ? 1.0 : 0.0);
+      // An outflow face reads the trace of zeros a face without a neighbour reads (see
+      // assembleTabulatedFaceFlux), a face with a mirror the image of its own. That one takes the
+      // traction t of the strain and the stress twice off where the solid moves freely, and the
+      // velocity where it is held: with the normal n, and with f and h, which are one or zero, for
+      // the plane of the face and f_n and h_n for the normal,
+      //   X - 2 f (n (x) t + t (x) n) + (4 f - 2 f_n) (n.t) n (x) n  and
+      //   (1 - 2 h) v + 2 (h - h_n) (n.v) n.
+      set(CurvedFaceKind::Neighbor, mirror.has_value() ? 0.0 : 1.0);
+      set(CurvedFaceKind::Own, mirror.has_value() ? 1.0 : 0.0);
+      set(CurvedFaceKind::OwnVelocity, 0.0);
+      set(CurvedFaceKind::Mirror, 0.0);
+      set(CurvedFaceKind::MirrorNormal, 0.0);
+      set(CurvedFaceKind::MirrorVelocity, 0.0);
+      if (mirror.has_value()) {
+        const double held = mirror->held[1] ? 1.0 : 0.0;
+        const double heldAlongNormal = mirror->held[0] ? 1.0 : 0.0;
+        set(CurvedFaceKind::OwnVelocity, 1.0 - 2.0 * held);
+        set(CurvedFaceKind::Mirror, 1.0 - held);
+        set(CurvedFaceKind::MirrorNormal, 2.0 * (1.0 - held) - (1.0 - heldAlongNormal));
+        set(CurvedFaceKind::MirrorVelocity, held - heldAlongNormal);
+      }
       // The jump of the strain in the plane of the face (writeUpwindDissipation) is that of the
       // strain, minus its parts at the normal, plus the trace of the rest times the identity and
       // times the square of the normal.

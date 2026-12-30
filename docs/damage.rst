@@ -341,7 +341,8 @@ initial strain, :math:`\sigma^0 = \lambda_0 \operatorname{tr}(\epsilon^0)
 frees the total stress: a background with a traction on the surface, such as a
 uniform one whose vertical normal stress is not zero, is then not at rest
 there, and the surface releases it as waves from the first timestep on, and so
-does an absorbing boundary. On (``heldbackground = 1``), the stress a cell
+does an absorbing boundary, or a plane of symmetry with a background that shears
+along it. On (``heldbackground = 1``), the stress a cell
 transports is its perturbation of :math:`\sigma^0`: a free surface frees the
 perturbation, the background stays there as if an outer load held it, and a
 fault takes it as its initial stress, on top of the one of its fault file
@@ -488,7 +489,8 @@ What is supported
 
 +-------------------------------------------+--------------------------------------------------+
 | Boundary conditions                       | regular, periodic, outflow (absorbing), free     |
-|                                           | surface                                          |
+|                                           | surface, walls and planes of symmetry (see       |
+|                                           | :ref:`boundary_damaged_solids`)                  |
 +-------------------------------------------+--------------------------------------------------+
 | Sponge (see :doc:`sponge`)                | yes; it takes the waves, not the damage          |
 +-------------------------------------------+--------------------------------------------------+
@@ -670,7 +672,8 @@ of the rule it is integrated with, with its normal and its surface Jacobian
 there: half of the flux of the normal applied to the two sides, and the
 dissipation that the flux of the run forms from that normal; at a
 free surface the other side is the own trace with the traction of its strain and
-of its stress negated in the frame of the point. The flux is linear in what a cell
+of its stress negated in the frame of the point, and at a wall it has the velocity
+negated along the directions in which the wall holds the solid. The flux is linear in what a cell
 transports, so the split of the volume term that the linear media need on a
 curved cell is not needed here. A uniform pre-strain whose background stress a
 periodic box of curved cells carries in full stays at rest to 7e-15 m/s

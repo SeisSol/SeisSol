@@ -16,6 +16,7 @@
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/Datastructures.h"
+#include "WavePropagation/Solver/NonLinearCK/FaceMirror.h"
 #include "WavePropagation/Solver/Setup.h"
 #include "WavePropagation/Solver/Solver.h"
 #include "WavePropagation/Solver/SolverSelector.h"
@@ -26,6 +27,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <optional>
 #include <type_traits>
 #include <vector>
 
@@ -181,16 +183,57 @@ inline Eigen::Matrix3d faceFrame(const Face& face) {
   return frame;
 }
 
+/// The components of the tensor `tensor` in Voigt order.
+inline Eigen::Matrix<double, 6, 1> voigt(const Eigen::Matrix3d& tensor) {
+  Eigen::Matrix<double, 6, 1> components;
+  components << tensor(0, 0), tensor(1, 1), tensor(2, 2), tensor(0, 1), tensor(1, 2), tensor(0, 2);
+  return components;
+}
+
+/// The strain or stress `tensor` (Voigt) on the other side of a mirror in the face with the
+/// coordinates `frame`: the part between the normal and a direction has the opposite sign where the
+/// solid is free along this direction.
+inline Eigen::Matrix<double, 6, 1> mirrored(const Eigen::Matrix<double, 6, 1>& tensor,
+                                            const Eigen::Matrix3d& frame,
+                                            const model::FaceMirror& mirror) {
+  Eigen::Matrix3d full;
+  for (Eigen::Index i = 0; i < 3; ++i) {
+    full.col(i) = traction(tensor, Eigen::Vector3d::Unit(i));
+  }
+  Eigen::Matrix3d inFace = frame * full * frame.transpose();
+  for (std::size_t direction = 0; direction < 3; ++direction) {
+    if (!mirror.held[direction]) {
+      const auto i = static_cast<Eigen::Index>(direction);
+      inFace(0, i) = -inFace(0, i);
+      inFace(i, 0) = inFace(0, i);
+    }
+  }
+  return voigt(frame.transpose() * inFace * frame);
+}
+
+/// The mirror number `number` of the eight: the solid is held along the normal and along each of
+/// the tangents, or not.
+inline model::FaceMirror mirrorNumber(std::size_t number) {
+  model::FaceMirror mirror;
+  for (std::size_t direction = 0; direction < 3; ++direction) {
+    mirror.held[direction] = ((number >> direction) & 1U) != 0;
+  }
+  return mirror;
+}
+
 /// Checks that a face of a damaged cell of the configuration `Cfg` and the density `rho` adds the
 /// rate `rate` to its state that the traction `faceTraction` and the velocity `faceVelocity` at the
 /// face give: the rate of the velocity is minus the traction over the density, the one of the
-/// strain minus the symmetric gradient of the velocity, both times the scale of the face.
+/// strain minus the symmetric gradient of the velocity, both times the scale of the face; up to
+/// rounding, relative to a traction and a velocity of the sizes `tractionSize` and `velocitySize`.
 template <typename Cfg>
 void checkFaceRate(const std::vector<double>& rate,
                    const Face& face,
                    double rho,
                    const Eigen::Vector3d& faceTraction,
-                   const Eigen::Vector3d& faceVelocity) {
+                   const Eigen::Vector3d& faceVelocity,
+                   double tractionSize,
+                   double velocitySize) {
   using Material = model::MaterialOf<Cfg>;
   constexpr auto StrainRow = model::roleOffset(Material::PrimaryGroups, model::FaceRole::Traction);
   constexpr auto VelocityRow =
@@ -206,13 +249,13 @@ void checkFaceRate(const std::vector<double>& rate,
                                          symmetric(0, 1),
                                          symmetric(1, 2),
                                          symmetric(0, 2)};
-  const double strainScale = std::abs(faceScale) * faceVelocity.norm();
+  const double strainScale = std::abs(faceScale) * velocitySize;
   for (std::size_t i = 0; i < 6; ++i) {
     CAPTURE(i);
     CHECK(rate[StrainRow + i] ==
           doctest::Approx(-faceScale * strainRate[i]).epsilon(1e-10).scale(strainScale));
   }
-  const double velocityScale = std::abs(faceScale) * faceTraction.norm() / rho;
+  const double velocityScale = std::abs(faceScale) * tractionSize / rho;
   for (std::size_t i = 0; i < 3; ++i) {
     CAPTURE(i);
     CHECK(rate[VelocityRow + i] ==
@@ -279,6 +322,7 @@ TEST_CASE("Both sides of a face between damaged cells of two materials find the 
                                          side.tangent2,
                                          ownMaterial,
                                          neighborMaterial,
+                                         std::nullopt,
                                          pair.constant.data(),
                                          pair.pressure.data(),
                                          pair.shear.data(),
@@ -330,13 +374,17 @@ TEST_CASE("Both sides of a face between damaged cells of two materials find the 
                                          face,
                                          material.rho,
                                          faceTraction,
-                                         faceVelocity);
+                                         faceVelocity,
+                                         faceTraction.norm(),
+                                         faceVelocity.norm());
       // on the other side, the traction acts on the opposite normal
       damagefaceflux::checkFaceRate<Cfg>(rateOf(turned, soft, material, neighbor, own),
                                          turned,
                                          soft.rho,
                                          -faceTraction,
-                                         faceVelocity);
+                                         faceVelocity,
+                                         faceTraction.norm(),
+                                         faceVelocity.norm());
     }
   });
 }
@@ -382,6 +430,7 @@ TEST_CASE("The Rusanov flux between two damaged materials becomes the one within
                                          face.tangent2,
                                          material,
                                          neighborMaterial,
+                                         std::nullopt,
                                          pair.constant.data(),
                                          pair.pressure.data(),
                                          pair.shear.data(),
@@ -480,6 +529,7 @@ TEST_CASE("A face between damaged cells takes energy out of any jump") {
                                          side.tangent2,
                                          material,
                                          neighborMaterial,
+                                         std::nullopt,
                                          pair.constant.data(),
                                          pair.pressure.data(),
                                          pair.shear.data(),
@@ -538,6 +588,166 @@ TEST_CASE("A face between damaged cells takes energy out of any jump") {
         const auto neighbor = energyRate(
             turned, soft, stiff, neighborStrain, neighborVelocity, ownStrain, ownVelocity);
         CHECK(own[0] + neighbor[0] <= 1e-12 * (own[1] + neighbor[1]));
+      }
+    }
+  });
+}
+
+TEST_CASE("A face that holds a damaged solid, or lets it move freely, finds its mirror image") {
+  // The pair of such a face reads no neighbor, and gives what that of a face between two cells
+  // gives with the image as the other side. The velocity is zero at the face where the solid is
+  // held, and so is the traction where it is free.
+  damagefaceflux::FluxSetting flux{};
+  bool godunov = false;
+  SUBCASE("with the Godunov flux") { godunov = true; }
+  SUBCASE("with the Rusanov flux") { flux.flux = damagefaceflux::NumericalFlux::Rusanov; }
+  SUBCASE("with a flux of all parts") { flux = damagefaceflux::mixedFlux(); }
+
+  forEachConfig([&](auto cfg) {
+    using Cfg = decltype(cfg);
+    if constexpr (kernels::FluxSolverFromTable<Cfg> && std::is_same_v<Real<Cfg>, double>) {
+      CAPTURE(configName(configValue(configIdOf<Cfg>())));
+      using Setup = model::SolverSetup<kernels::SolverOf<Cfg>, model::MaterialOf<Cfg>>;
+      const auto material = damagefaceflux::damagedMaterial();
+      const auto face = damagefaceflux::generalFace();
+      const auto frame = damagefaceflux::faceFrame(face);
+      const Eigen::Vector3d normal = frame.row(0).transpose();
+
+      Eigen::Matrix<double, 6, 1> strain;
+      strain << 1.1e-4, -0.7e-4, 0.4e-4, 0.3e-4, -0.5e-4, 0.2e-4;
+      const auto stress = damagefaceflux::undamagedStress(material, strain);
+      const Eigen::Vector3d velocity(0.31, -0.12, 0.57);
+      const auto own = damagefaceflux::transported<Cfg>(stress, velocity, strain);
+      // the speeds of a step, lowered by the damage
+      const double softening = 0.8;
+      const double pressureSpeed = softening * material.getPWaveSpeed();
+      const double shearSpeed = softening * material.getSWaveSpeed();
+
+      const auto rateOf = [&](FaceType faceType,
+                              const std::optional<model::FaceMirror>& mirror,
+                              const std::vector<double>& neighbor) {
+        damagefaceflux::FacePair<Cfg> pair;
+        Setup::assembleTabulatedFaceFlux(faceType,
+                                         0,
+                                         damagefaceflux::Surface,
+                                         damagefaceflux::Volume,
+                                         face.normal,
+                                         face.tangent1,
+                                         face.tangent2,
+                                         material,
+                                         material,
+                                         mirror,
+                                         pair.constant.data(),
+                                         pair.pressure.data(),
+                                         pair.shear.data(),
+                                         flux);
+        return damagefaceflux::faceRate<Cfg>(pair, own, neighbor, pressureSpeed, shearSpeed);
+      };
+
+      for (std::size_t number = 0; number < 8; ++number) {
+        CAPTURE(number);
+        const auto mirror = damagefaceflux::mirrorNumber(number);
+        const auto faceType = number == 0 ? FaceType::FreeSurface : FaceType::Dirichlet;
+        const auto rate = rateOf(faceType, mirror, std::vector<double>(own.size()));
+
+        Eigen::Vector3d inFace = frame * velocity;
+        for (std::size_t direction = 0; direction < 3; ++direction) {
+          const auto i = static_cast<Eigen::Index>(direction);
+          inFace(i) = mirror.held[direction] ? -inFace(i) : inFace(i);
+        }
+        const auto image =
+            damagefaceflux::transported<Cfg>(damagefaceflux::mirrored(stress, frame, mirror),
+                                             frame.transpose() * inFace,
+                                             damagefaceflux::mirrored(strain, frame, mirror));
+        const auto between = rateOf(FaceType::Regular, std::nullopt, image);
+        REQUIRE(rate.size() == between.size());
+        // the rates of the strain and those of the velocity differ in their scale
+        constexpr auto VelocityRow =
+            model::roleOffset(model::MaterialOf<Cfg>::PrimaryGroups, model::FaceRole::Velocity);
+        const double faceScale = 2.0 * damagefaceflux::Surface / (6.0 * damagefaceflux::Volume);
+        const double strainScale = faceScale * velocity.norm();
+        const double velocityScale = faceScale * stress.norm() / material.rho;
+        for (std::size_t i = 0; i < rate.size(); ++i) {
+          CAPTURE(i);
+          CHECK(rate[i] == doctest::Approx(between[i])
+                               .epsilon(1e-12)
+                               .scale(i < VelocityRow ? strainScale : velocityScale));
+        }
+
+        if (godunov) {
+          const Eigen::Vector3d tractions = frame * damagefaceflux::traction(stress, normal);
+          const Eigen::Vector3d velocities = frame * velocity;
+          Eigen::Vector3d faceTraction = Eigen::Vector3d::Zero();
+          Eigen::Vector3d faceVelocity = Eigen::Vector3d::Zero();
+          for (std::size_t direction = 0; direction < 3; ++direction) {
+            const auto i = static_cast<Eigen::Index>(direction);
+            const double impedance = material.rho * (direction == 0 ? material.getPWaveSpeed()
+                                                                    : material.getSWaveSpeed());
+            if (mirror.held[direction]) {
+              faceTraction(i) = tractions(i) - softening * impedance * velocities(i);
+            } else {
+              faceVelocity(i) = velocities(i) - softening * tractions(i) / impedance;
+            }
+          }
+          damagefaceflux::checkFaceRate<Cfg>(rate,
+                                             face,
+                                             material.rho,
+                                             frame.transpose() * faceTraction,
+                                             frame.transpose() * faceVelocity,
+                                             tractions.norm(),
+                                             velocities.norm());
+        }
+      }
+    }
+  });
+}
+
+TEST_CASE("A Dirichlet condition of a damaged cell is a mirror, or none") {
+  forEachConfig([&](auto cfg) {
+    using Cfg = decltype(cfg);
+    if constexpr (kernels::FluxSolverFromTable<Cfg>) {
+      CAPTURE(configName(configValue(configIdOf<Cfg>())));
+      using real = Real<Cfg>;
+      constexpr auto Groups = model::MaterialOf<Cfg>::PrimaryGroups;
+      constexpr auto Strain = model::roleOffset(Groups, model::FaceRole::Traction);
+      constexpr auto Velocity = model::roleOffset(Groups, model::FaceRole::Velocity);
+      std::vector<real> offset(tensor::dirichletOffset<Cfg>::size());
+
+      for (std::size_t number = 0; number < 8; ++number) {
+        CAPTURE(number);
+        const auto expected = damagefaceflux::mirrorNumber(number);
+        std::vector<real> data(tensor::dirichletMap<Cfg>::size());
+        auto map = init::dirichletMap<Cfg>::view::create(data.data());
+        map.setZero();
+        for (std::size_t i = 0; i < map.shape(0); ++i) {
+          map(i, i) = 1;
+        }
+        // the identity leaves everything as it is, and is no mirror
+        CHECK(!model::mirrorOf<Cfg>(data.data(), offset.data()).has_value());
+        for (std::size_t direction = 0; direction < 3; ++direction) {
+          const auto turned = expected.held[direction]
+                                  ? Velocity + direction
+                                  : Strain + model::SymTensor2Traction[direction];
+          map(turned, turned) = -1;
+        }
+        const auto mirror = model::mirrorOf<Cfg>(data.data(), offset.data());
+        REQUIRE(mirror.has_value());
+        CHECK(mirror->held == expected.held);
+
+        // no other term, and no offset
+        for (std::size_t i = 0; i < model::totalExtent(Groups); ++i) {
+          for (std::size_t j = 0; j < model::totalExtent(Groups); ++j) {
+            CAPTURE(i);
+            CAPTURE(j);
+            const auto before = map(i, j);
+            map(i, j) += static_cast<real>(0.25);
+            CHECK(!model::mirrorOf<Cfg>(data.data(), offset.data()).has_value());
+            map(i, j) = before;
+          }
+        }
+        offset[Velocity] = static_cast<real>(1e-3);
+        CHECK(!model::mirrorOf<Cfg>(data.data(), offset.data()).has_value());
+        offset[Velocity] = 0;
       }
     }
   });
