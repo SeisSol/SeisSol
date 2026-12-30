@@ -169,7 +169,10 @@ struct BatchTracesKernel {
   void visitOperands(VisitorT& visit) {
     for (unsigned face = 0; face < trace.size(); ++face) {
       visit(KernelOperand<TraceTensor, Access::Read>{},
-            yateto::BatchMember{trace[face], traceOffset[face], nullptr, nullptr},
+            yateto::BatchMember<const double**>{.data = trace[face],
+                                                .extraOffset = traceOffset[face],
+                                                .stride = nullptr,
+                                                .slot = nullptr},
             face);
     }
   }

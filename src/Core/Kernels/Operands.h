@@ -245,6 +245,10 @@ struct HeldInBatch {
   [[nodiscard]] auto
       inBatch(recording::BatchTable* batch, OperandT operand, IndexT... index) const {
     auto place = placeOf<Cfg>(batch, variable);
+    if (place.data.first == nullptr) {
+      // a batch without cells
+      return place;
+    }
     // where the first record has the operand: an address on the device, which nothing here reads
     const auto& record = *reinterpret_cast<const RecordT*>(place.data.first);
     decltype(auto) held =

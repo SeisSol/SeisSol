@@ -39,8 +39,6 @@
 #include <yateto.h>
 
 #ifdef ACL_DEVICE
-#include "Core/Memory/Batch/ConditionalKey.h"
-#include "Core/Memory/Batch/EncodedConstants.h"
 #include "Core/Memory/Batch/Table.h"
 #include "WavePropagation/Solver/WeightAdjustment.h"
 #endif
