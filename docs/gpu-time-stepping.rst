@@ -126,6 +126,10 @@ and all further ones replay it, while the clusters only keep their books on the 
 All values that change from step to step are read on the GPU: the current time from a clock of each cluster,
 and the outputs decide about their samples when their work runs.
 Hence, the receivers and fault receivers copy their data to the host in every step in this mode.
+The scripts of the outputs that follow the time steps (see :ref:`derived_outputs`) are the exception: they get the
+time of each step from the host. With one of them, no super-timestep gets replayed, and a warning says so.
+A script that says when it is called (``every``, see :ref:`there <script_every>`) runs only at synchronization points,
+whose super-timesteps are never replayed, so it does not stand in the way.
 
 The stream runtimes of the clusters and of their outputs build a recording together, node by node:
 where the work of one of them waits for that of another, the graph gets an edge, no event.

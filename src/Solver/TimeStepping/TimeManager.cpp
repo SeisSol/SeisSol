@@ -945,12 +945,14 @@ void TimeManager::followPlan() {
     // decide on the super-timestep before any of its host parts has run
     bool outputsAhead = false;
     bool hostWork = false;
+    bool stepBoundWork = false;
     // a replay repeats the step sizes of its recording, which the key stands for
     bool regularSteps = true;
     SuperStepRecorder::Key key;
     for (std::size_t cluster = 0; cluster < clusters_.size(); ++cluster) {
       outputsAhead = outputsAhead || clusters_[cluster]->outputsAhead(steps[cluster]);
       hostWork = hostWork || clusters_[cluster]->hostWork();
+      stepBoundWork = stepBoundWork || clusters_[cluster]->stepBoundWork();
       regularSteps = regularSteps && clusters_[cluster]->regularStepsAhead(steps[cluster]);
       key.push_back(clusters_[cluster]->nextTimeStepSize());
     }
@@ -958,7 +960,8 @@ void TimeManager::followPlan() {
       key.push_back(ghost->nextTimeStepSize());
     }
     const bool full = superTimestep.beforeSync;
-    const bool replayable = replay_ && full && regularSteps && !outputsAhead && !hostWork;
+    const bool replayable =
+        replay_ && full && regularSteps && !outputsAhead && !hostWork && !stepBoundWork;
     const bool reuse = graphMode_ != SuperStepGraphMode::Rebuild;
     const bool replayNow = reuse && replayable && recorder_->has(key);
     // recorded to be replayed later, or else (with the experimental modes) launched once
@@ -1165,9 +1168,19 @@ void TimeManager::setReceiverClusters(writer::ReceiverWriter& receiverWriter) {
   }
 }
 
-void TimeManager::addCorrectionHook(const CellClusterInterface::CorrectionHook& hook) {
+void TimeManager::addCorrectionHook(const CellClusterInterface::CorrectionHook& hook,
+                                    bool betweenSyncs) {
+  const auto stepBound = [&] {
+    return std::ranges::any_of(clusters_, [](const auto* c) { return c->stepBoundWork(); });
+  };
+  const bool before = stepBound();
   for (auto& cluster : cellClusters_) {
-    cluster->addCorrectionHook(hook);
+    cluster->addCorrectionHook(hook, betweenSyncs);
+  }
+  if (replay_ && graphMode_ != SuperStepGraphMode::Rebuild && !before && stepBound()) {
+    logWarning() << "A script of the outputs follows the time steps; no super-timestep gets"
+                 << "replayed, as a recording would repeat the times of the steps it was made of."
+                 << "(A script that says when it is called, by every, does not stand in the way.)";
   }
 }
 

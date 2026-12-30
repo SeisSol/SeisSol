@@ -483,7 +483,8 @@ void evaluateDerived(seissol::SeisSol& seissolInstance,
                 (std::isinf(next) && calls->dueAt(time, timeManager.getTimeTolerance(), false))) {
               output->step(layer, time, next, stream);
             }
-          });
+          },
+          calls == nullptr);
     }
   }
 }

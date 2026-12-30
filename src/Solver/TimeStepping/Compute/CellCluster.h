@@ -75,7 +75,10 @@ class CellClusterInterface : public AbstractTimeCluster {
   /// outputs and the checkpoints are written at the synchronization points.
   using CorrectionHook = std::function<void(std::size_t, double, double, void*)>;
 
-  virtual void addCorrectionHook(const CorrectionHook& hook) = 0;
+  /// `betweenSyncs` says whether the hook also has work after the steps that end before the next
+  /// synchronization point. What it enqueues keeps the times it was called with, so a recording of
+  /// these steps cannot stand for later ones (see stepBoundWork()).
+  virtual void addCorrectionHook(const CorrectionHook& hook, bool betweenSyncs) = 0;
 
   [[nodiscard]] virtual std::size_t layerId() const = 0;
 };
@@ -158,6 +161,8 @@ class CellCluster : public CellClusterInterface {
   kernels::ReceiverCluster* receiverCluster_{nullptr};
 
   std::vector<CorrectionHook> correctionHooks_;
+  //! whether one of them has work between two synchronization points
+  bool hooksBetweenSyncs_{false};
 
   seissol::memory::MemkindArray<std::size_t> conditionalCounterHost_;
   seissol::memory::MemkindArray<std::size_t> conditionalCounterDevice_;
@@ -307,7 +312,10 @@ class CellCluster : public CellClusterInterface {
     }
   }
 
-  void addCorrectionHook(const CorrectionHook& hook) override { correctionHooks_.push_back(hook); }
+  void addCorrectionHook(const CorrectionHook& hook, bool betweenSyncs) override {
+    correctionHooks_.push_back(hook);
+    hooksBetweenSyncs_ = hooksBetweenSyncs_ || betweenSyncs;
+  }
 
   void reset() override;
 
@@ -324,6 +332,7 @@ class CellCluster : public CellClusterInterface {
   public:
   [[nodiscard]] bool outputsAhead(long steps) const override;
   [[nodiscard]] bool hostWork() const override;
+  [[nodiscard]] bool stepBoundWork() const override { return hooksBetweenSyncs_; }
   [[nodiscard]] std::vector<parallel::runtime::StreamRuntime*> runtimes() override;
 
   protected:

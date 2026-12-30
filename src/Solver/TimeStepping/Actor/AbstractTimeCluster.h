@@ -324,6 +324,14 @@ class AbstractTimeCluster {
   [[nodiscard]] virtual bool hostWork() const { return false; }
 
   /**
+   * Whether the device work of the steps between two synchronization points holds values of its
+   * step that the host has put there, such as the time a script of the outputs is given. All other
+   * work reads what changes from step to step on the device (see ClusterClock). A recording repeats
+   * the values of the steps it was made of, so it must not stand for any others.
+   */
+  [[nodiscard]] virtual bool stepBoundWork() const { return false; }
+
+  /**
    * Lets the outputs decide about their samples when the work of a step runs, instead of in the
    * host part of the step; they then do not make a step irregular.
    */

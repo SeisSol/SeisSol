@@ -270,8 +270,9 @@ class TimeManager {
    */
   void setReceiverClusters(writer::ReceiverWriter& receiverWriter);
 
-  /// Adds a hook to run after every correction of every cluster (see CellClusterInterface).
-  void addCorrectionHook(const CellClusterInterface::CorrectionHook& hook);
+  /// Adds a hook to run after every correction of every cluster (see CellClusterInterface). With
+  /// one that has work between two synchronization points, no super-timestep gets replayed.
+  void addCorrectionHook(const CellClusterInterface::CorrectionHook& hook, bool betweenSyncs);
 
   /**
    * Sets the initial time (time DOFS/DOFs/receivers) of all time clusters.
