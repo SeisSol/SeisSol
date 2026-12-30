@@ -57,6 +57,8 @@ The section ``equations`` of the parameter file has the parameters
   each of its points.
 - ``PlasticityDisabledGroups``: the groups of the mesh, separated by commas, whose cells do not
   yield.
+- ``AttenuationStrain``: ``'total'`` (the default) or ``'elastic'``, for viscoelastic cells; see
+  below.
 
 The easi file gives the cohesion ``plastCo`` in Pa, the coefficient of friction ``bulkFriction``,
 which is :math:`\tan\phi`, and the initial stress ``s_xx``, ``s_yy``, ``s_zz``, ``s_xy``, ``s_yz``
@@ -77,6 +79,36 @@ plastic moment of the :doc:`energy-output` takes the mean shear modulus.
 pressure :math:`p` of the fluid in the pores carries a part of the load, and the strength falls as it
 rises. SeisSol adds the pressure of the waves; the initial stress of the easi file has to be an
 effective one, which contains the initial pressure in the pores already.
+
+**Viscoelastic.** The mechanisms of the :ref:`attenuation` take stress off a solid for its strain,
+and ``AttenuationStrain`` says for which one:
+
+- With ``'total'``, for the plastic strain as well. Where a solid keeps yielding, its stress then
+  falls below the yield stress, the further, the more it yields and the lower its quality factor is.
+- With ``'elastic'``, only for the strain that is not plastic. What yields keeps the yield stress, but
+  for the share of the elastic strain that relaxes.
+
+An example: a shear up to ten times the strain at the yield, within one second, which then stays for
+nine seconds, with mechanisms from 0.05 to 5 Hz. The stress at the end, over the yield stress, is
+
+.. list-table::
+   :header-rows: 1
+
+   * - :math:`Q_s`
+     - ``'total'``
+     - ``'elastic'``
+   * - 20
+     - 0.26
+     - 0.93
+   * - 50
+     - 0.67
+     - 0.97
+   * - 100
+     - 0.83
+     - 0.99
+   * - 300
+     - 0.94
+     - 1.00
 
 Output
 ------

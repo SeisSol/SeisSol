@@ -4001,7 +4001,9 @@ def _command_exact(args):
     return 1 if problems else 0
 
 
-def plastic_relaxation(medium, values, pressure, relaxation, step, steps):
+def plastic_relaxation(
+    medium, values, pressure, relaxation, step, steps, order, driven=True
+):
     """The stress, the plastic strain and its eta that a uniform state at rest
     of the Drucker-Prager material `values` gets at the end of each of `steps`
     timesteps of the length `step`, one row more than steps with the start: the
@@ -4017,9 +4019,23 @@ def plastic_relaxation(medium, values, pressure, relaxation, step, steps):
     tau - tau_c down by exp(-dt / T_v) in each step, along s, and leaves the
     mean stress and the pressure. The stress it releases becomes plastic strain
     by the compliance of the medium; the norm of its growth, sqrt(e : e / 2),
-    sums up to eta. Nothing else changes the stress, not even the mechanisms of
-    an anelastic medium, as the total strain rests: that is the exponential
-    decay at the end of every step, where the volume receivers sample."""
+    sums up to eta. As long as nothing else changes the stress, that is the
+    exponential decay at the end of every step, where the volume receivers
+    sample.
+
+    In an anelastic medium, something else does. Its mechanisms take up the
+    strain eps - eps_p that is not plastic,
+
+        zeta_l' = omega_l (eps' - eps_p' - zeta_l),
+        sigma' = C (eps' - eps_p') - sum_l C_l zeta_l,
+
+    where C_l is the share Y_l of the unrelaxed stiffness C (see
+    fault1d.Anelasticity): what the stress loses to the plastic strain comes
+    back in part, as after any strain. The total strain eps rests. SeisSol takes
+    a step without the plastic strain first, by the Taylor series of its `order`
+    in time, and the plastic strain after it. With `driven` false, the
+    mechanisms take up all of eps instead (equations.AttenuationStrain)."""
+    import fault1d
     import numpy as np
 
     # the entries of a symmetric tensor as fault1d.Medium has them
@@ -4039,9 +4055,29 @@ def plastic_relaxation(medium, values, pressure, relaxation, step, steps):
         initial[i, j] = initial[j, i] = float(values.get(name, 0.0))
     angle = math.atan(float(values["bulkFriction"]))
     cohesion = float(values["plastCo"])
+    mechanisms = []
+    if isinstance(medium.dispersion, fault1d.Anelasticity):
+        modulus, mu = medium.stiffness[0, 0], medium.stiffness[5, 5]
+        for omega, p, s in zip(
+            medium.dispersion.frequencies,
+            medium.dispersion.p_coefficients,
+            medium.dispersion.s_coefficients,
+        ):
+            mechanisms.append((omega, modulus * p - 2.0 * mu * s, 2.0 * mu * s))
+
     stress, strain, eta = np.zeros((3, 3)), np.zeros((3, 3)), 0.0
+    zeta = [np.zeros((3, 3)) for _ in mechanisms]
     states = [(stress, strain, eta)]
     for _ in range(steps):
+        for index, (omega, bulk, shear) in enumerate(mechanisms):
+            series = sum(
+                (-omega) ** k * step ** (k + 1) / math.factorial(k + 1)
+                for k in range(order)
+            )
+            integral = series * zeta[index]
+            stress = stress - bulk * np.trace(integral) * unit - shear * integral
+            zeta[index] = zeta[index] - omega * integral
+
         effective = initial + stress + pressure * unit
         mean = np.trace(effective) / 3.0
         deviator = effective - mean * unit
@@ -4053,6 +4089,10 @@ def plastic_relaxation(medium, values, pressure, relaxation, step, steps):
             stress = stress - released
             strain = strain + growth
             eta += math.sqrt(0.5 * np.sum(growth * growth))
+            if driven:
+                zeta = [
+                    of - omega * growth for of, (omega, _, _) in zip(zeta, mechanisms)
+                ]
         states.append((stress, strain, eta))
     return tuple(np.array(part) for part in zip(*states))
 
@@ -4287,6 +4327,7 @@ def _command_plastic(args):
             if any(float(value) != 0.0 for value in state.values()):
                 raise SystemExit("the state has an exact solution at rest only")
         end = float(parameters.get("AbortCriteria", "EndTime"))
+        strain_kind = parameters.get("equations", "AttenuationStrain") or "total"
         stress, strain, eta = plastic_relaxation(
             medium,
             values,
@@ -4294,6 +4335,8 @@ def _command_plastic(args):
             relaxation,
             step,
             round(end / step),
+            int(capabilities["order"]),
+            strain_kind.strip("'\"").lower() == "elastic",
         )
         # what the plasticity releases in all
         scale = math.sqrt(0.5 * float(np.max(np.sum(stress * stress, axis=(1, 2)))))

@@ -11,6 +11,8 @@
 #include "Config.h"
 #include "Core/Common/Executor.h"
 #include "Core/Common/Marker.h"
+#include "Core/Common/Real.h"
+#include "Core/Common/TensorTraits.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/MemoryAllocator.h"
 #include "Core/Memory/Tree/Layer.h"
@@ -21,6 +23,7 @@
 #include "Core/TimeStepping/Compute/CellStage.h"
 #include "Features/Plasticity/Solver/Plasticity.h"
 #include "Features/Plasticity/Solver/Storage.h"
+#include "GeneratedCode/tensor.h"
 #include "WavePropagation/Solver/Storage.h"
 
 #include <cstddef>
@@ -82,10 +85,15 @@ seissol::solver::CellCounts PlasticityStage<Cfg>::correctCell(std::size_t cell,
   if (!data.template get<LTS::CellInformation>().plasticityEnabled) {
     return {};
   }
+  Real<Cfg>* memory = nullptr;
+  if constexpr (size<tensor::Qane<Cfg>>() > 0) {
+    memory = data.template get<LTS::DofsAne>();
+  }
   const auto outcome = Plasticity<Cfg>::computePlasticity(oneMinusIntegratingFactor_,
                                                           globalData_.onHost,
                                                           &plasticity_[cell],
                                                           data.template get<LTS::Dofs>(),
+                                                          memory,
                                                           pstrain_[cell]);
   return {outcome.checked ? 1U : 0U, outcome.yielded ? 1U : 0U};
 }

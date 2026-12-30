@@ -57,13 +57,16 @@ class Plasticity {
   /** The plastic correction of a cell. The relaxation of a step of the time tV turns the stress
    * beyond the yield down by 1 - `oneMinusIntegratingFactor`, see computeRelaxTime. The nodes only
    * get checked where the stress of the waves exceeds the yield margin of the cell (see
-   * PlasticityData::updateYieldMargin), as none of them yields otherwise.
+   * PlasticityData::updateYieldMargin), as none of them yields otherwise. `memory` are the memory
+   * variables of a solver that keeps those of an attenuating material apart (LTS::DofsAne), else
+   * unused.
    */
   static PlasticityOutcome
       computePlasticity(real oneMinusIntegratingFactor,
                         const GlobalData<Cfg>* global,
                         const seissol::model::PlasticityData<Cfg>* plasticityData,
                         real degreesOfFreedom[tensor::Q<Cfg>::size()],
+                        real* memory,
                         real* pstrain);
 
   /** The plastic correction of the cells of `layer` with plasticity on the device, for a step of

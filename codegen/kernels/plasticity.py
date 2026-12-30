@@ -56,6 +56,17 @@ def ofModes(aderdg, name, quantities=(), **kwargs):
     )
 
 
+def memoryVariables(aderdg):
+    """The memory variables of an attenuating solid, six for each mechanism, or
+    None: a tensor of their own for the solver linearckanelastic, and the last
+    of the unknowns for linearck, laid out alike."""
+    if not any(
+        group.kind == QuantityKind.SYM_TENSOR2 for group in aderdg.mechanismGroups()
+    ):
+        return None
+    return ofModes(aderdg, "QMemory", (6, aderdg.numMechanisms))
+
+
 def porePressure(aderdg):
     """The pressure of the fluid in a porous solid, one of the unknowns, or None."""
     if not any(group.name == "p" for group in aderdg.primaryGroups()):
@@ -102,10 +113,13 @@ def wholeCorrection(aderdg, db, operands, squaredModes, weights, onDevice=False)
     - and otherwise the total stress at the nodes and the yield criterion
       there,
     - and, where a node yields, the relaxation, the growth of the plastic
-      strain and the change of the modal stress.
+      strain and the change of the unknowns in the modes.
 
     The stress that yields is the effective one, to which the pressure in the
-    pores adds.
+    pores adds. The mechanisms of an attenuating solid take up the strain that
+    is not plastic, so that their memory variables z_m, with
+    z_m' = omega_m (e' - z_m), lose omega_m times the growth of the plastic
+    strain (see plMemoryRate).
 
     The stresses at the nodes stay within the kernel. It counts the steps of
     the second and of the third kind of each cell."""
@@ -113,6 +127,7 @@ def wholeCorrection(aderdg, db, operands, squaredModes, weights, onDevice=False)
     bulkAverage, bulkNegative, secondInvariant = weights
     numNodes = db.v.shape()[0]
     pressure = porePressure(aderdg)
+    memory = memoryVariables(aderdg)
 
     def tensor(name, shape=(), **kwargs):
         return OptionalDimTensor(
@@ -172,7 +187,7 @@ def wholeCorrection(aderdg, db, operands, squaredModes, weights, onDevice=False)
     # The change of the stress in the modes: summed up on its own and added to the stress once, for
     # the reason given in Local::computeIntegral. (The products on the device do so by themselves.)
     release = db.vInv["kl"] * update["lp"]
-    if onDevice:
+    if onDevice and memory is None:
         changes = [relax(stress["kp"], stress["kp"] + release)]
     else:
         change = ofModes(aderdg, "plChange", (6,), temporary=True)
@@ -180,6 +195,18 @@ def wholeCorrection(aderdg, db, operands, squaredModes, weights, onDevice=False)
             relax(change["kp"], release),
             relax(stress["kp"], stress["kp"] + change["kp"]),
         ]
+        if memory is not None:
+            # what the memory variables of a mechanism take of the released stress, which is its
+            # strain, or where the material varies inside the cell, of the strain itself
+            taken = change
+            if aderdg.nodalMaterial:
+                taken = ofModes(aderdg, "plReleasedStrain", (6,), temporary=True)
+                strain_released = -1.0 * db.vInv["kl"] * growth["lp"]
+                changes.append(relax(taken["kp"], strain_released))
+            rate = Tensor("plMemoryRate", (aderdg.numMechanisms,))
+            changes.append(
+                relax(memory["kpm"], memory["kpm"] + taken["kp"] * rate["m"])
+            )
 
     # the effective stress of the waves
     effective, ofPressure = stress, []

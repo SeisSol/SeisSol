@@ -10,13 +10,16 @@
 #include "Alignment.h"
 #include "Config.h"
 #include "Core/Common/ConfigDispatch.h"
+#include "Core/Common/Constants.h"
 #include "Core/Common/Executor.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
+#include "Core/Common/TensorTraits.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/Monitoring/Metric.h"
 #include "Features/Plasticity/Physics/DruckerPrager.h"
 #include "Features/Plasticity/Physics/Plasticity.h"
+#include "Features/Plasticity/PlasticityParameters.h"
 #include "Features/Plasticity/Solver/Plasticity.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/kernel.h"
@@ -230,7 +233,8 @@ std::array<double, model::plasticity::StressComponents>
 }
 
 // a solid of the material of `Cfg` with random constants, which vary with the direction where the
-// material is an anisotropic one
+// material is an anisotropic one; the mechanisms of an attenuating one have the same frequencies in
+// all of them, as in a run
 template <typename Cfg>
 model::MaterialOf<Cfg> randomSolid(std::mt19937& generator) {
   std::uniform_real_distribution<double> modulus(2e10, 4e10);
@@ -254,6 +258,15 @@ model::MaterialOf<Cfg> randomSolid(std::mt19937& generator) {
           constant += a[i][k] * a[j][k];
         }
       }
+    }
+    return material;
+  } else if constexpr (model::PlasticityData<Cfg>::Mechanisms > 0) {
+    auto material = isotropicSolid<Cfg>(mu, lambda);
+    double frequency = 0.3;
+    for (std::size_t mechanism = 0; mechanism < model::PlasticityData<Cfg>::Mechanisms;
+         ++mechanism) {
+      material.omega[mechanism] = frequency;
+      frequency *= 10;
     }
     return material;
   } else {
@@ -307,9 +320,11 @@ class ShearedPlasticityCell {
     const auto material = isotropicSolid<Cfg>(Mu, Mu);
     std::array<const model::MaterialOf<Cfg>*, NumNodes> materials{};
     materials.fill(&material);
-    const model::PlasticityData<Cfg> plasticityData(perSimulation, materials, true);
+    const model::PlasticityData<Cfg> plasticityData(
+        perSimulation, materials, true, initializer::parameters::AttenuationStrain::Total);
 
     dofs_.fill(0);
+    memory_.fill(0);
     pstrain_.fill(0);
     const GlobalData<Cfg> global = seissol::Pool<Cfg>::host();
     return Plasticity::computePlasticity(
@@ -317,6 +332,7 @@ class ShearedPlasticityCell {
         &global,
         &plasticityData,
         dofs_.data(),
+        memory_.data(),
         pstrain_.data());
   }
 
@@ -343,6 +359,7 @@ class ShearedPlasticityCell {
 
   private:
   alignas(Alignment) std::array<real, tensor::Q<Cfg>::size()> dofs_{};
+  alignas(Alignment) std::array<real, zeroGuard(kernels::size<tensor::Qane<Cfg>>())> memory_{};
   alignas(Alignment)
       std::array<real,
                  tensor::QStressNodal<Cfg>::size() + tensor::QEtaNodal<Cfg>::size()> pstrain_{};
@@ -447,6 +464,8 @@ class LoadedPlasticityCell {
   using Plasticity = seissol::kernels::Plasticity<Cfg>;
   using real = Real<Cfg>;
 
+  using AttenuationStrain = initializer::parameters::AttenuationStrain;
+
   static constexpr std::size_t NumNodes = model::PlasticityData<Cfg>::PointCount;
   static constexpr std::size_t NumModes = tensor::v<Cfg>::Shape[1];
   static constexpr auto Components = static_cast<std::size_t>(model::plasticity::StressComponents);
@@ -455,6 +474,11 @@ class LoadedPlasticityCell {
   static constexpr auto Groups = model::MaterialOf<Cfg>::PrimaryGroups;
   static constexpr bool Porous = model::roleExtent(Groups, model::FaceRole::ExtraTraction) > 0;
   static constexpr std::size_t Pressure = model::roleOffset(Groups, model::FaceRole::ExtraTraction);
+
+  // the mechanisms of an attenuating solid, and the memory variables which the solver keeps apart
+  // from the other unknowns, if it does
+  static constexpr std::size_t Mechanisms = model::PlasticityData<Cfg>::Mechanisms;
+  static constexpr std::size_t MemorySize = kernels::size<tensor::Qane<Cfg>>();
 
   // a step that relaxes about a half of the stress beyond the yield
   static constexpr double RelaxationTime = 1.0;
@@ -494,13 +518,17 @@ class LoadedPlasticityCell {
             std::vector<model::MaterialOf<Cfg>>(NumNodes, isotropicSolid<Cfg>(3.0e10, 3.0e10))) {}
 
   LoadedPlasticityCell(const std::vector<model::Plasticity>& parameters,
-                       const std::vector<model::MaterialOf<Cfg>>& materials)
-      : materials(materials), data_(pointers(parameters), pointersToMaterials(materials), true) {}
+                       const std::vector<model::MaterialOf<Cfg>>& materials,
+                       AttenuationStrain attenuationStrain = AttenuationStrain::Elastic)
+      : materials(materials),
+        data_(pointers(parameters), pointersToMaterials(materials), true, attenuationStrain) {}
 
   // a cell under a random stress of the waves, with a loading, a strength and a material that vary
-  // from node to node (but one material is all that an anisotropic cell holds, unless it may vary
-  // inside the cells of the configuration)
-  static LoadedPlasticityCell random(std::mt19937& generator) {
+  // from node to node (but one material is all that an anisotropic or an attenuating cell holds,
+  // unless it may vary inside the cells of the configuration)
+  static LoadedPlasticityCell
+      random(std::mt19937& generator,
+             AttenuationStrain attenuationStrain = AttenuationStrain::Elastic) {
     const auto uniform = [&](double from, double to) {
       return std::uniform_real_distribution<double>(from, to)(generator);
     };
@@ -521,21 +549,68 @@ class LoadedPlasticityCell {
     materialsOfNodes.reserve(NumNodes);
     for (std::size_t node = 0; node < NumNodes; ++node) {
       constexpr bool OneForAll =
-          model::PlasticityData<Cfg>::AnisotropicCompliance && !NodalMaterial<Cfg>;
+          (model::PlasticityData<Cfg>::AnisotropicCompliance || Mechanisms > 0) &&
+          !NodalMaterial<Cfg>;
       if (OneForAll && node > 0) {
         materialsOfNodes.push_back(materialsOfNodes.front());
       } else {
         materialsOfNodes.push_back(randomSolid<Cfg>(generator));
       }
     }
-    LoadedPlasticityCell cell(parametersOfNodes, materialsOfNodes);
+    LoadedPlasticityCell cell(parametersOfNodes, materialsOfNodes, attenuationStrain);
     // (what pads the columns, which the view covers as well, stays zero, as in a simulation)
     init::Q<Cfg>::view::create(cell.dofs.data()).forall([&](const auto* entry, auto& value) {
       if (entry[0] < tensor::Q<Cfg>::Shape[0]) {
         value = static_cast<real>(uniform(-1, 1));
       }
     });
+    // (these are strains times the frequency of their mechanism)
+    cell.forEachMemoryVariable([&](const auto&... index) {
+      cell.memoryVariable(index...) =
+          static_cast<real>(uniform(-1, 1) * cell.largestCompliance() * cell.frequency(index...));
+    });
     return cell;
+  }
+
+  // a memory variable: the solver either keeps them apart, or behind the other unknowns
+  [[nodiscard]] real&
+      memoryVariable(int sim, std::size_t mode, std::size_t component, std::size_t mechanism) {
+    if constexpr (MemorySize > 0) {
+      auto view = init::Qane<Cfg>::view::create(memory.data());
+      return multisim::simtensor<Cfg>(view, sim)(mode, component, mechanism);
+    } else {
+      auto view = init::Q<Cfg>::view::create(dofs.data());
+      return multisim::simtensor<Cfg>(view, sim)(
+          mode, model::totalExtent(Groups) + Components * mechanism + component);
+    }
+  }
+
+  // the frequency of the mechanism of this memory variable
+  [[nodiscard]] double frequency(int /*sim*/,
+                                 std::size_t /*mode*/,
+                                 std::size_t /*component*/,
+                                 [[maybe_unused]] std::size_t mechanism) const {
+    if constexpr (Mechanisms > 0) {
+      return materials.front().omega[mechanism];
+    } else {
+      return 1;
+    }
+  }
+
+  // calls `function(sim, mode, component, mechanism)` for all memory variables
+  template <typename FunctionT>
+  static void forEachMemoryVariable(const FunctionT& function) {
+    if constexpr (Mechanisms > 0) {
+      for (int sim = 0; sim < static_cast<int>(Cfg::NumSimulations); ++sim) {
+        for (std::size_t mechanism = 0; mechanism < Mechanisms; ++mechanism) {
+          for (std::size_t component = 0; component < Components; ++component) {
+            for (std::size_t mode = 0; mode < NumModes; ++mode) {
+              function(sim, mode, component, mechanism);
+            }
+          }
+        }
+      }
+    }
   }
 
   // the cell with its stress scaled such that the bound of it is `load` times the yield margin
@@ -543,6 +618,9 @@ class LoadedPlasticityCell {
     auto cell = *this;
     const double scale = 1 / boundOverMargin();
     for (auto& value : cell.dofs) {
+      value = static_cast<real>(value * scale * load);
+    }
+    for (auto& value : cell.memory) {
       value = static_cast<real>(value * scale * load);
     }
     return cell;
@@ -594,6 +672,7 @@ class LoadedPlasticityCell {
         &global,
         &data_,
         dofs.data(),
+        memory.data(),
         pstrain.data());
   }
 
@@ -611,6 +690,7 @@ class LoadedPlasticityCell {
   // the material at every node
   std::vector<model::MaterialOf<Cfg>> materials;
   alignas(Alignment) std::array<real, tensor::Q<Cfg>::size()> dofs{};
+  alignas(Alignment) std::array<real, zeroGuard(MemorySize)> memory{};
   alignas(Alignment)
       std::array<real,
                  tensor::QStressNodal<Cfg>::size() + tensor::QEtaNodal<Cfg>::size()> pstrain{};
@@ -664,6 +744,7 @@ TEST_CASE_TEMPLATE("Plasticity skips the check of the nodes only where none of t
       CHECK(expected.checked);
       CHECK(outcome.yielded == expected.yielded);
       CHECK(guarded.dofs == reference.dofs);
+      CHECK(guarded.memory == reference.memory);
       CHECK(guarded.pstrain == reference.pstrain);
       yielded += outcome.yielded ? 1 : 0;
       checkedInVain += outcome.checked && !outcome.yielded ? 1 : 0;
@@ -698,8 +779,11 @@ TEST_CASE_TEMPLATE("Plasticity corrects the nodes of a cell as the functions of 
   std::uniform_real_distribution<double> uniform(-1, 1);
   std::size_t yieldingNodes = 0;
   std::size_t otherNodes = 0;
-  for (int sample = 0; sample < 5; ++sample) {
-    const auto random = Cell::random(generator);
+  for (int sample = 0; sample < 6; ++sample) {
+    // whether the mechanisms of an attenuating solid leave the plastic strain out
+    const bool elastic = sample % 2 == 0;
+    const auto random = Cell::random(
+        generator, elastic ? Cell::AttenuationStrain::Elastic : Cell::AttenuationStrain::Total);
     for (const double load : {1.1, 4.0, 40.0}) {
       CAPTURE(sample);
       CAPTURE(load);
@@ -742,9 +826,12 @@ TEST_CASE_TEMPLATE("Plasticity corrects the nodes of a cell as the functions of 
       double strainError = 0;
       double otherError = 0;
       double stiffnessError = 0;
+      // the growth of the plastic strain in the modes
+      std::vector<std::vector<std::array<double, Components>>> growthOfModes;
       for (int sim = 0; sim < static_cast<int>(Cfg::NumSimulations); ++sim) {
         const auto of = [&](auto& view) { return multisim::simtensor<Cfg>(view, sim); };
         std::vector<std::array<double, Components>> released(NumNodes);
+        growthOfModes.emplace_back(NumModes);
         for (std::size_t node = 0; node < NumNodes; ++node) {
           double stress[Components];
           for (std::size_t i = 0; i < Components; ++i) {
@@ -773,6 +860,9 @@ TEST_CASE_TEMPLATE("Plasticity corrects the nodes of a cell as the functions of 
           }
           for (std::size_t i = 0; i < Components; ++i) {
             released[node][i] = stressUpdate[i];
+            for (std::size_t mode = 0; mode < NumModes; ++mode) {
+              growthOfModes[sim][mode][i] += toModes(mode, node) * strainUpdate[i];
+            }
             strainError = raised(strainError,
                                  std::abs(of(strainBefore)(node, i) + strainUpdate[i] -
                                           static_cast<double>(of(strainAfter)(node, i))));
@@ -793,9 +883,19 @@ TEST_CASE_TEMPLATE("Plasticity corrects the nodes of a cell as the functions of 
           }
         }
       }
+      // the mechanisms relax towards the strain that is not plastic, and thus lose this one
+      double memoryError = 0;
+      Cell::forEachMemoryVariable([&](int sim, std::size_t mode, std::size_t i, std::size_t m) {
+        const double omega = before.frequency(sim, mode, i, m);
+        const double expected = before.memoryVariable(sim, mode, i, m) / omega -
+                                (elastic ? growthOfModes[sim][mode][i] : 0);
+        memoryError =
+            raised(memoryError, std::abs(expected - after.memoryVariable(sim, mode, i, m) / omega));
+      });
       CHECK(outcome.yielded == yields);
       CHECK(stressError <= stressTolerance);
       CHECK(strainError <= strainTolerance);
+      CHECK(memoryError <= strainTolerance);
       CHECK(stiffnessError <= stressTolerance);
       // (the correction concerns no other unknowns)
       CHECK(otherError == 0);
@@ -1031,11 +1131,15 @@ void checkLayerOnDevice() {
   storage.allocateBuckets();
   auto* cellInformation = layer.template var<LTS::CellInformation>();
   auto* dofs = layer.template var<LTS::Dofs>(Cfg());
+  auto* memory = layer.template var<LTS::DofsAne>(Cfg());
   auto* pstrain = layer.template var<LTSPlasticity::PStrain>(Cfg());
   auto* plasticity = layer.template var<LTSPlasticity::Plasticity>(Cfg());
   for (std::size_t cell = 0; cell < cellCount; ++cell) {
     cellInformation[cell].plasticityEnabled = isPlastic(cell);
     std::copy(cells[cell].dofs.begin(), cells[cell].dofs.end(), dofs[cell]);
+    if constexpr (Cell::MemorySize > 0) {
+      std::copy(cells[cell].memory.begin(), cells[cell].memory.end(), memory[cell]);
+    }
     std::copy(cells[cell].pstrain.begin(), cells[cell].pstrain.end(), pstrain[cell]);
     plasticity[cell] = cells[cell].data();
   }
@@ -1079,14 +1183,18 @@ void checkLayerOnDevice() {
   const double tolerance = 1e3 * std::numeric_limits<real>::epsilon();
   for (std::size_t cell = 0; cell < cellCount; ++cell) {
     CAPTURE(cell);
-    const auto& expected = cells[cell];
+    auto& expected = cells[cell];
     auto actual = expected;
     std::copy_n(dofs[cell], actual.dofs.size(), actual.dofs.begin());
+    if constexpr (Cell::MemorySize > 0) {
+      std::copy_n(memory[cell], actual.memory.size(), actual.memory.begin());
+    }
     std::copy_n(pstrain[cell], actual.pstrain.size(), actual.pstrain.begin());
     CHECK(stepsOnHost.data()[cell] == (Chain ? 0 : checkedOnHost[cell]));
     CHECK(stepsOnHost.data()[cellCount + cell] == yieldedOnHost[cell]);
     if (yieldedOnHost[cell] == 0) {
       CHECK(actual.dofs == expected.dofs);
+      CHECK(actual.memory == expected.memory);
       CHECK(actual.pstrain == expected.pstrain);
       continue;
     }
@@ -1101,6 +1209,12 @@ void checkLayerOnDevice() {
     CHECK(largestDifference(actual.dofs, expected.dofs) <= tolerance * stress);
     CHECK(largestDifference(actual.pstrain, expected.pstrain) <=
           tolerance * stress * expected.largestCompliance());
+    double memoryError = 0;
+    Cell::forEachMemoryVariable([&](const auto&... index) {
+      const double difference = actual.memoryVariable(index...) - expected.memoryVariable(index...);
+      memoryError = raised(memoryError, std::abs(difference) / expected.frequency(index...));
+    });
+    CHECK(memoryError <= tolerance * stress * expected.largestCompliance());
   }
   CHECK(std::count(yieldedOnHost.begin(), yieldedOnHost.end(), 0) > 0);
   CHECK(std::count(yieldedOnHost.begin(), yieldedOnHost.end(), Steps) > 0);

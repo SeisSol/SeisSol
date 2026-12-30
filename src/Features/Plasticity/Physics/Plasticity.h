@@ -9,15 +9,19 @@
 #define SEISSOL_SRC_FEATURES_PLASTICITY_PHYSICS_PLASTICITY_H_
 
 #include "Alignment.h"
+#include "Core/Common/Constants.h"
 #include "Core/Common/Marker.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
+#include "Core/Common/TensorTraits.h"
 #include "Features/Plasticity/Physics/DruckerPrager.h"
 #include "Features/Plasticity/Physics/PlasticityQuantities.h"
+#include "Features/Plasticity/PlasticityParameters.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Datastructures.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 
 #include <algorithm>
 #include <array>
@@ -40,6 +44,8 @@ struct PlasticityData {
   /// The dimensions of the compliance: that of an anisotropic material is one matrix for the cell
   /// (2), or where the material varies inside it one at every node (3).
   static constexpr std::size_t ComplianceDimensions = std::size(tensor::plCompliance<Cfg>::Shape);
+  /// The mechanisms of an attenuating solid, whose memory variables change with the plastic strain.
+  static constexpr std::size_t Mechanisms = kernels::size<tensor::plMemoryRate<Cfg>>();
 
   // initial loading (stress tensor)
   alignas(Alignment) Real<Cfg> initialLoading[tensor::initialLoading<Cfg>::size()]{};
@@ -52,15 +58,23 @@ struct PlasticityData {
   // codegen).
   alignas(Alignment) Real<Cfg> compliance[tensor::plCompliance<Cfg>::size()]{};
 
+  // How much the memory variables of each mechanism take of the stress that the relaxation
+  // releases, or where the material varies inside the cell, of the strain of this stress (see
+  // kernels.plasticity.wholeCorrection in codegen): none, where the attenuation acts on the total
+  // strain.
+  Real<Cfg> memoryRate[zeroGuard(Mechanisms)]{};
+
   // what the waves may add to the stress at the nodes, in the norm |s| = sqrt(0.5 s_ij s_ij),
   // without any of the nodes yielding, for every simulation (see updateYieldMargin)
   Real<Cfg> yieldMargin[Cfg::NumSimulations]{};
 
   /// The plasticity of a cell with the parameters `plasticity` of its fused simulations (at its
-  /// nodes, or one for the cell unless `pointwise`) and the material `materials` at its nodes.
+  /// nodes, or one for the cell unless `pointwise`) and the material `materials` at its nodes,
+  /// whose attenuation, if it has one, acts on the strain `attenuationStrain`.
   PlasticityData(const std::array<const Plasticity*, Cfg::NumSimulations>& plasticity,
                  const std::array<const MaterialOf<Cfg>*, PointCount>& materials,
-                 bool pointwise) {
+                 bool pointwise,
+                 initializer::parameters::AttenuationStrain attenuationStrain) {
     auto initialLoadingV = init::initialLoading<Cfg>::view::create(initialLoading);
     initialLoadingV.setZero();
 
@@ -96,7 +110,23 @@ struct PlasticityData {
     }
 
     setCompliance(materials);
+    if (attenuationStrain == initializer::parameters::AttenuationStrain::Elastic) {
+      setMemoryRate(*materials[0]);
+    }
     updateYieldMargin();
+  }
+
+  /// Sets what the mechanisms of the material `material` of the cell take of its plastic strain:
+  /// their relaxation frequencies omega, by which the memory variables z obey
+  /// z' = omega (strain' - plastic strain' - z). One material in the cell has the strain of a
+  /// released stress as a multiple of it.
+  void setMemoryRate([[maybe_unused]] const MaterialOf<Cfg>& material) {
+    if constexpr (Mechanisms > 0) {
+      const double strain = NodalMaterial<Cfg> ? 1.0 : 1.0 / (2.0 * material.getMuBar());
+      for (std::size_t i = 0; i < Mechanisms; ++i) {
+        memoryRate[i] = strain * material.omega[i];
+      }
+    }
   }
 
   /// Sets what gives the strain of a released stress, for the material `materials` at the nodes.

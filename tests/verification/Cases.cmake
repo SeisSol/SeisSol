@@ -156,7 +156,9 @@ seissol_add_minitest(
 # A uniform stress beyond the yield relaxes towards it by exp(-dt / Tv) in every
 # step, which plasticity-relaxation holds to rounding in every solid, over eight
 # relaxation times and in a single step each. In the anisotropic solid without any
-# symmetry, the shear stress it loses turns into plastic strain of all six components.
+# symmetry, the shear stress it loses turns into plastic strain of all six components;
+# and where the mechanisms of an attenuating solid take up the strain that is not
+# plastic, a part of the stress comes back.
 seissol_add_plastic_relaxation(NAME plasticity-relaxation SET "equations.Tv=4.8828125e-04")
 seissol_add_plastic_relaxation(NAME plasticity-relaxation-instant STEPS 8
                                SET "equations.Tv=7.62939453125e-06")
@@ -164,6 +166,10 @@ seissol_add_plastic_relaxation(NAME plasticity-relaxation-anisotropic
                                MATERIAL material-fault1d-anisotropic.yaml
                                REQUIRE equations=anisotropic
                                SET "equations.Tv=4.8828125e-04")
+seissol_add_plastic_relaxation(NAME plasticity-relaxation-attenuated
+                               REQUIRE equations=viscoelastic
+                               SET "equations.Tv=4.8828125e-04"
+                                   "equations.AttenuationStrain='elastic'")
 # the pressure in the pores takes from the mean stress, on which the yield depends
 seissol_add_plastic_relaxation(NAME plasticity-relaxation-pressurized
                                REQUIRE equations=poroelastic

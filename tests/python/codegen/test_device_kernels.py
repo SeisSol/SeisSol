@@ -54,7 +54,9 @@ SOLIDS = (
     "anisotropic-nodal",
     "poroelastic",
     "viscoelastic",
+    "viscoelastic-nodal",
     "viscoelastic-fused",
+    "viscoelastic-fused-nodal",
 )
 
 

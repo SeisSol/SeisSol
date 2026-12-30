@@ -503,13 +503,16 @@ towards the yield, by :math:`\exp(-\Delta t / T_v)` in each step, as
 relaxation releases turns into plastic strain, whose accumulated measure
 :math:`\eta` the plastic moment of the energy output integrates; it, the
 strain energy, and the plastic strain that the wave field output writes
-(``ep_*`` and ``eta``) hold to rounding as well. Two more cases do so where
+(``ep_*`` and ``eta``) hold to rounding as well. Three more cases do so where
 the solid matters (see :ref:`off-fault-plasticity`):
 
 - ``plasticity-relaxation-anisotropic`` in a solid without any symmetry, in
   which the released shear stress turns into plastic strain of all components;
 - ``plasticity-relaxation-pressurized`` with a pressure of 4 MPa in the pores of
-  a poroelastic solid, which lowers the yield.
+  a poroelastic solid, which lowers the yield;
+- ``plasticity-relaxation-attenuated`` with ``AttenuationStrain = 'elastic'``
+  in a viscoelastic solid, whose mechanisms then follow the strain that is not
+  plastic, and give back a part of the stress.
 
 ``plasticity-wave`` sends the planar wave through Drucker-Prager parameters
 without cohesion, friction and initial stress (``plasticity-maxwell.yaml``):
