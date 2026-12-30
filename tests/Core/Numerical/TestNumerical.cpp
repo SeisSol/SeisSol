@@ -8,9 +8,9 @@
 #include <doctest.h>
 
 #include "BasisFunctions.t.h"
-#include "Bounded.t.h"
+#include "Bounded.t.h" // IWYU pragma: keep
 #include "Eigenvalues.t.h"
-#include "ExactSum.t.h"
+#include "ExactSum.t.h" // IWYU pragma: keep
 #include "Functions.t.h"
 #include "GaussianNucleation.t.h"
 #include "ODEInt.t.h"
