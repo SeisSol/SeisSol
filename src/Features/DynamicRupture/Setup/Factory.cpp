@@ -182,6 +182,28 @@ using LinearSlipWeakeningTPApproxFactory =
                          WithoutTP,
                          DampingT>;
 
+/// The two laws that can take the slip rate as a polynomial in time
+/// (FrictionTimeRule::Collocation), with that; there is none with thermal pressurization.
+template <typename DampingT>
+using LinearSlipWeakeningCollocationFactory =
+    SlipWeakeningFactory<seissol::LTSLinearSlipWeakening,
+                         initializer::LinearSlipWeakeningInitializer,
+                         friction_law_cpu::CollocatedNoSpecialization,
+                         friction_law_gpu::CollocatedNoSpecialization,
+                         output::LinearSlipWeakening,
+                         WithoutTP,
+                         DampingT>;
+
+template <typename DampingT>
+using LinearSlipWeakeningTPApproxCollocationFactory =
+    SlipWeakeningFactory<seissol::LTSLinearSlipWeakening,
+                         initializer::LinearSlipWeakeningInitializer,
+                         friction_law_cpu::CollocatedTPApprox,
+                         friction_law_gpu::CollocatedTPApprox,
+                         output::LinearSlipWeakening,
+                         WithoutTP,
+                         DampingT>;
+
 template <typename TP>
 using RateAndStateAgingFactory =
     LawFactory<typename TP::template Storage<seissol::LTSRateAndState>,
@@ -284,6 +306,9 @@ template <typename... Args>
 std::unique_ptr<AbstractFactory>
     makeFactory(const std::shared_ptr<seissol::initializer::parameters::DRParameters>& drParameters,
                 const Args&... args) {
+  // readDRParameters refuses it for all laws that do not have it
+  const bool collocates = drParameters->frictionTimeRule ==
+                          seissol::initializer::parameters::FrictionTimeRule::Collocation;
   switch (drParameters->frictionLawType) {
   case seissol::dr::misc::FrictionLawType::NoFault:
     return std::make_unique<NoFaultFactory>(drParameters, args...);
@@ -294,10 +319,17 @@ std::unique_ptr<AbstractFactory>
   case seissol::dr::misc::FrictionLawType::ImposedSlipRatesDelta:
     return std::make_unique<ImposedSlipRatesDeltaFactory>(drParameters, args...);
   case seissol::dr::misc::FrictionLawType::LinearSlipWeakening:
+    if (collocates) {
+      return makeDampingFactory<LinearSlipWeakeningCollocationFactory>(drParameters, args...);
+    }
     return makeTPAndDampingFactory<LinearSlipWeakeningFactory>(drParameters, args...);
   case seissol::dr::misc::FrictionLawType::LinearSlipWeakeningBimaterial:
     return makeTPAndDampingFactory<LinearSlipWeakeningBimaterialFactory>(drParameters, args...);
   case seissol::dr::misc::FrictionLawType::LinearSlipWeakeningTPApprox:
+    if (collocates) {
+      return makeDampingFactory<LinearSlipWeakeningTPApproxCollocationFactory>(drParameters,
+                                                                               args...);
+    }
     return makeDampingFactory<LinearSlipWeakeningTPApproxFactory>(drParameters, args...);
   case seissol::dr::misc::FrictionLawType::RateAndStateAgingLaw:
     return makeTPFactory<RateAndStateAgingFactory>(drParameters, args...);

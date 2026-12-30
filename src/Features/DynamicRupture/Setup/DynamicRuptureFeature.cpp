@@ -93,6 +93,11 @@ DynamicRuptureFeature::DynamicRuptureFeature(
             << static_cast<int>(parameters_->frictionLawType) << ")";
   logInfo() << "Thermal pressurization:" << (parameters_->isThermalPressureOn ? "on" : "off");
   logInfo() << "Nonlinear radiation damping:" << (parameters_->isNonlinearDampingOn ? "on" : "off");
+  if (parameters_->frictionTimeRule ==
+      seissol::initializer::parameters::FrictionTimeRule::Collocation) {
+    logInfo() << "The slip rate is a polynomial in time;" << parameters_->frictionTimeSweeps
+              << "sweeps over the time points of a step find it.";
+  }
 
   // the variables of the faces, their initial state and the friction law, as the friction law of
   // the parameters has them; the faults come from the mesh, their parameters from their files

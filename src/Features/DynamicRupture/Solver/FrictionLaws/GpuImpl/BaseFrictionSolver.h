@@ -23,8 +23,6 @@
 #include "GeneratedCode/init.h"
 #include "WavePropagation/Physics/Datastructures.h"
 
-#include <algorithm>
-
 namespace seissol::dr::friction_law::gpu {
 
 // what a friction law works on at the point of a thread (see friction_law::FrictionLawContext)

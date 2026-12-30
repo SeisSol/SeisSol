@@ -1267,6 +1267,7 @@ set(SEISSOL_TP
 set(SEISSOL_DAMPING "DynamicRupture.nonlinearRadiationDamping=1")
 set(SEISSOL_NORMAL_AVERAGE "DynamicRupture.strengthNormalStress='average'")
 set(SEISSOL_NORMAL_LINEAR "DynamicRupture.strengthNormalStress='linear'")
+set(SEISSOL_COLLOCATION "DynamicRupture.frictionTimeRule='collocation'")
 # delays the nucleation stress past the end of the run
 set(SEISSOL_NO_NUCLEATION "DynamicRupture.s_0=1.0")
 
@@ -1318,6 +1319,14 @@ seissol_add_rupture(NAME rupture-lsw-normal-linear FL 16 FAULT fault-lsw.yaml NO
 seissol_add_rupture(NAME rupture-lsw-bimaterial-tp-damping-normal-average FL 6
                     FAULT fault-lsw-tp-damping.yaml NO_SNAPSHOT
                     SET ${SEISSOL_LSW_TERMS} ${SEISSOL_NORMAL_AVERAGE})
+# the slip rate as a polynomial in time, alone and with these terms; fault1d holds it against exact
+# solutions
+seissol_add_rupture(NAME rupture-lsw-collocation FL 16 FAULT fault-lsw.yaml NO_SNAPSHOT
+                    SET ${SEISSOL_COLLOCATION})
+seissol_add_rupture(NAME rupture-lsw-tpapprox-collocation-damping FL 1058
+                    FAULT fault-lsw-damping.yaml NO_SNAPSHOT
+                    SET ${SEISSOL_COLLOCATION} "DynamicRupture.frictionTimeSweeps=3"
+                        ${SEISSOL_DAMPING} "DynamicRupture.nrd_exponent=4" ${SEISSOL_NORMAL_AVERAGE})
 
 # the fault files can also be given for each simulation by itself, without one for all
 seissol_add_rupture(NAME rupture-lsw-file0 FL 16 FAULT fault-lsw.yaml
@@ -1401,6 +1410,25 @@ seissol_add_rupture(NAME rupture-rs-fvw-damping FL 103 FAULT fault-rs-fvw.yaml
 seissol_add_rupture(NAME rupture-imposed-yoffe-normal-average FL 33 FAULT fault-imposed.yaml
                     SET "DynamicRupture.SlipRateOutputType=0" ${SEISSOL_NORMAL_AVERAGE}
                     EXPECT_FAILURE "only with a friction law that has a strength")
+# only a strength that depends on the slip alone can take the slip rate as a polynomial in time
+foreach (case bimaterial:6:fault-lsw.yaml tp:16:fault-lsw-tp.yaml rs-fvw:103:fault-rs-fvw.yaml)
+  string(REPLACE ":" ";" case ${case})
+  list(GET case 0 name)
+  list(GET case 1 number)
+  list(GET case 2 fault)
+  set(parameters ${SEISSOL_COLLOCATION})
+  if (name STREQUAL "bimaterial")
+    list(APPEND parameters "DynamicRupture.pc_vstar=0.1" "DynamicRupture.pc_prakashLength=0.1")
+  elseif (name STREQUAL "tp")
+    list(APPEND parameters ${SEISSOL_TP})
+  elseif (name STREQUAL "rs-fvw")
+    list(APPEND parameters ${SEISSOL_RS_FVW})
+  endif()
+  seissol_add_rupture(NAME rupture-${name}-collocation FL ${number} FAULT ${fault}
+                      SET ${parameters}
+                      EXPECT_FAILURE
+                      "needs linear slip weakening without regularization and without thermal")
+endforeach()
 
 # the parameters alone tell that a file is missing, long before the output opens it
 seissol_add_rupture(NAME reject-rupture-receivers-file FL 16 FAULT fault-lsw.yaml
@@ -2018,6 +2046,17 @@ seissol_add_comparison(
     TOLERANCE 0
     RESTARTED 0.5
     LABELS "bitwise;restart;dr")
+# the first sweep over the time points of a step starts from the slip rate that the step before has
+# left
+seissol_add_rupture(NAME rupture-lsw-collocation-restart FL 16 FAULT fault-lsw.yaml
+                    SET ${SEISSOL_COLLOCATION} RESTART 32 NO_SNAPSHOT LABELS restart)
+seissol_add_comparison(
+    NAME bitwise-rupture-lsw-collocation-restart
+    REFERENCE rupture-lsw-collocation
+    CANDIDATE rupture-lsw-collocation-restart
+    TOLERANCE 0
+    RESTARTED 0.5
+    LABELS "bitwise;restart;dr")
 # the regularized strength together with the state of the thermal pressurization
 seissol_add_rupture(NAME rupture-lsw-bimaterial-tp-damping-restart FL 6
                     FAULT fault-lsw-tp-damping.yaml SET ${SEISSOL_LSW_TERMS} RESTART 32 NO_SNAPSHOT
@@ -2292,6 +2331,22 @@ seissol_add_fault1d(NAME fault1d-lsw-damping FL 16 FAULT fault1d-lsw-damping.yam
 seissol_add_fault1d(NAME fault1d-lsw-tpapprox-damping FL 1058 FAULT fault1d-lsw-damping.yaml
                     SET ${SEISSOL_DAMPING} "DynamicRupture.nrd_exponent=16"
                     LABELS convergence)
+# The slip rate as a polynomial in time. What is left of the errors comes from the steps in which
+# the fault begins to slip or reaches the critical slip, where the slip rate has a kink.
+seissol_add_fault1d(NAME fault1d-lsw-collocation FL 16 FAULT fault1d-lsw.yaml
+                    SET ${SEISSOL_COLLOCATION}
+                        ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK}
+                    LABELS convergence)
+seissol_add_fault1d(NAME fault1d-lsw-forced-collocation FL 16 FAULT fault1d-lsw-forced.yaml
+                    SET ${SEISSOL_COLLOCATION} ${SEISSOL_NO_NUCLEATION}
+                        "DynamicRupture.t_0=3.125e-02"
+                    LABELS convergence)
+seissol_add_fault1d(NAME fault1d-lsw-tpapprox-collocation FL 1058 FAULT fault1d-lsw.yaml
+                    SET ${SEISSOL_COLLOCATION}
+                    LABELS convergence)
+seissol_add_fault1d(NAME fault1d-lsw-damping-collocation FL 16 FAULT fault1d-lsw-damping.yaml
+                    SET ${SEISSOL_COLLOCATION} ${SEISSOL_DAMPING} "DynamicRupture.nrd_exponent=4"
+                    LABELS convergence)
 seissol_add_fault1d(NAME fault1d-lsw-bimaterial-damping FL 6 FAULT fault1d-lsw-damping.yaml
                     MESH fault1d-bimaterial
                     SET ${SEISSOL_DAMPING} "DynamicRupture.nrd_exponent=2"
@@ -2547,6 +2602,9 @@ endforeach()
 set(SEISSOL_ENERGY_AT_END "Output.EnergyOutputInterval=1.0e100")
 seissol_add_fault1d(NAME fault1d-lsw-lts FL 16 FAULT fault1d-lsw.yaml MESH fault1d-lts LTS
                     SET ${SEISSOL_ENERGY_AT_END}
+                    LABELS "convergence;lts")
+seissol_add_fault1d(NAME fault1d-lsw-collocation-lts FL 16 FAULT fault1d-lsw.yaml MESH fault1d-lts
+                    LTS SET ${SEISSOL_COLLOCATION} ${SEISSOL_ENERGY_AT_END}
                     LABELS "convergence;lts")
 seissol_add_fault1d(NAME fault1d-rs-fvw-tp-lts FL 103 FAULT fault1d-rs-fvw-tp.yaml
                     MESH fault1d-lts LTS STEPS 2048

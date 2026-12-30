@@ -38,6 +38,16 @@ namespace seissol::dr::friction_law {
  * the thermal pressurization `TPMethod` supplies the pressure of the pore fluid (NoTP,
  * ThermalPressurization); the damping `DampingT` adds a traction that depends on the slip rate
  * (NonlinearDamping), or none (Undamped).
+ *
+ * The friction coefficient depends on the slip, which the slip rates at the time points of a step
+ * add up to by one of two rules (see FrictionTimeRule). The box rule needs a single run over the
+ * time points: the slip rate of a time point holds over its sub-step, and the friction coefficient
+ * at the end of a sub-step is the one that the next time point takes. With the collocation rule,
+ * whose laws have the specialization Collocation, the slip at a time point depends on the slip
+ * rates at all of them. The step then runs over them several times
+ * (DRParameters::frictionTimeSweeps), always with the slip rates found last (ctx.slipRates), at
+ * first with the one that the step before has ended with. preHook does so for all sweeps but the
+ * last one, which is the loop of FrictionLawDriver.
  */
 template <typename Cfg, typename SpecializationT, typename TPMethod, typename DampingT>
 class LinearSlipWeakening {
@@ -46,6 +56,9 @@ class LinearSlipWeakening {
 
   // the slip rate of a sub-step is the one the friction solve finds at its time point
   static constexpr bool SlipRateAtIntervalEnds = false;
+  static constexpr bool CollocatesInTime = SpecializationT::CollocatesInTime;
+  static_assert(!CollocatesInTime || !TPMethod::Active,
+                "The pressurization of the pore fluid evolves from one sub-step to the next.");
 
   static void copySpecificStorageDataToLocal(FrictionLawData<Cfg>* data,
                                              DynamicRupture::Layer& layerData,
@@ -62,7 +75,78 @@ class LinearSlipWeakening {
   }
 
   template <common::RangeType Type>
-  SEISSOL_HOSTDEVICE static void preHook(FrictionLawContext<Cfg, Type>& /*ctx*/) {}
+  SEISSOL_HOSTDEVICE static void preHook(FrictionLawContext<Cfg, Type>& ctx) {
+    if constexpr (CollocatesInTime) {
+      predictSlipRates(ctx);
+    }
+  }
+
+  /// With the collocation rule: finds the slip rates that the last sweep over the time points
+  /// starts from, by all sweeps before it.
+  template <common::RangeType Type>
+  SEISSOL_HOSTDEVICE static void predictSlipRates(FrictionLawContext<Cfg, Type>& ctx) {
+    constexpr uint32_t TimeSteps = misc::TimeSteps<Cfg>;
+    const auto ltsFace = ctx.ltsFace;
+    const auto sweeps = ctx.data->drParameters.timeSweeps;
+
+    forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+      ctx.initialSlip[pointIndex] = ctx.data->accumulatedSlipMagnitude[ltsFace][pointIndex];
+    });
+    takeSlipRate(ctx, 0, ctx.data->slipRateMagnitude[ltsFace], true);
+    if (sweeps == 1) {
+      return;
+    }
+
+    // what the sweeps do not change
+    const typename TPMethod::template StepCoefficients<Type> tpStep{};
+    alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> traction1[TimeSteps]{};
+    alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> traction2[TimeSteps]{};
+    alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> normalStress[TimeSteps]{};
+    for (uint32_t timeIndex = 0; timeIndex < TimeSteps; ++timeIndex) {
+      evaluateStresses(ctx, timeIndex, ctx.fullUpdateTime + ctx.args->slipTimes[timeIndex]);
+      forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+        traction1[timeIndex][pointIndex] =
+            ctx.initialStress.traction1[pointIndex] + ctx.faultStresses.traction1[pointIndex];
+        traction2[timeIndex][pointIndex] =
+            ctx.initialStress.traction2[pointIndex] + ctx.faultStresses.traction2[pointIndex];
+        normalStress[timeIndex][pointIndex] = ctx.strengthNormalStress[pointIndex];
+      });
+    }
+
+    FaceValue<Type, ImpedancesAndEta<Cfg>> impAndEta = ctx.data->impAndEta[ltsFace];
+    FaceValue<Type, ImpedanceMatrices<Cfg>> impedanceMatrices =
+        ctx.data->impedanceMatrices[ltsFace];
+    for (std::uint32_t sweep = 1; sweep < sweeps; ++sweep) {
+      // the one at the time point before
+      alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> slipRate{};
+      forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+        slipRate[pointIndex] = ctx.data->slipRateMagnitude[ltsFace][pointIndex];
+      });
+      for (uint32_t timeIndex = 0; timeIndex < TimeSteps; ++timeIndex) {
+        alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> slip{};
+        calcSlip(ctx, timeIndex, slip);
+        calcStateVariableHook(ctx, slip, ctx.fullUpdateTime + ctx.args->slipTimes[timeIndex]);
+        frictionFunctionHook(ctx, slipRate);
+        forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+          ctx.normalStressBuffer[pointIndex] = normalStress[timeIndex][pointIndex];
+        });
+        calcStrengthHook(ctx, timeIndex);
+        forEachPoint<!DampingT::Active>(ctx, [&](std::uint32_t pointIndex) {
+          PointSolution solution{};
+          solvePoint(ctx,
+                     impAndEta,
+                     impedanceMatrices,
+                     tpStep,
+                     pointIndex,
+                     traction1[timeIndex][pointIndex],
+                     traction2[timeIndex][pointIndex],
+                     solution);
+          slipRate[pointIndex] = solution.slipRate;
+        });
+        takeSlipRate(ctx, timeIndex, slipRate, sweep == 1);
+      }
+    }
+  }
 
   template <common::RangeType Type>
   SEISSOL_HOSTDEVICE static void postHook(FrictionLawContext<Cfg, Type>& /*ctx*/) {}
@@ -70,6 +154,15 @@ class LinearSlipWeakening {
   template <common::RangeType Type>
   SEISSOL_HOSTDEVICE static void updateFrictionAndSlip(FrictionLawContext<Cfg, Type>& ctx,
                                                        uint32_t timeIndex) {
+    const auto ltsFace = ctx.ltsFace;
+    if constexpr (CollocatesInTime) {
+      // the friction coefficient at the time point
+      alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> slip{};
+      calcSlip(ctx, timeIndex, slip);
+      calcStateVariableHook(ctx, slip, ctx.fullUpdateTime + ctx.args->slipTimes[timeIndex]);
+      frictionFunctionHook(ctx, ctx.data->slipRateMagnitude[ltsFace]);
+    }
+
     // the pressurization of this step of this face
     alignas(pointAlignment<Cfg, Type>()) typename TPMethod::template StepCoefficients<Type>
         tpStep{};
@@ -93,10 +186,63 @@ class LinearSlipWeakening {
         },
         timeIndex,
         tpStep);
-    // integrate state variable in time
-    calcStateVariableHook(ctx, timeIndex);
-    // compute friction coefficient based on state variable and slip
-    frictionFunctionHook(ctx);
+
+    // the slip at the end of the sub-step
+    const bool isLast = timeIndex + 1 == misc::TimeSteps<Cfg>;
+    if constexpr (CollocatesInTime) {
+      takeSlipRate(ctx,
+                   timeIndex,
+                   ctx.data->slipRateMagnitude[ltsFace],
+                   ctx.data->drParameters.timeSweeps == 1);
+      calcSlip(ctx,
+               isLast ? misc::TimeSteps<Cfg> : timeIndex,
+               ctx.data->accumulatedSlipMagnitude[ltsFace]);
+    } else {
+      integrateSlip(ctx, timeIndex);
+    }
+
+    // the friction coefficient there, for the next sub-step; with the collocation rule, which
+    // begins every one with a coefficient of its own, only the one that the step leaves
+    if (!CollocatesInTime || isLast) {
+      real time = ctx.fullUpdateTime;
+      for (uint32_t i = 0; i <= timeIndex; ++i) {
+        time += ctx.args->deltaT[i];
+      }
+      calcStateVariableHook(ctx, ctx.data->accumulatedSlipMagnitude[ltsFace], time);
+      frictionFunctionHook(ctx, ctx.data->slipRateMagnitude[ltsFace]);
+    }
+  }
+
+  /// With the collocation rule: takes the slip rate `slipRate` of the time point `timeIndex` into
+  /// the slip; and, as a guess, for the time points after it if `forLaterOnes`.
+  template <common::RangeType Type, typename ValuesT>
+  SEISSOL_HOSTDEVICE static void takeSlipRate(FrictionLawContext<Cfg, Type>& ctx,
+                                              uint32_t timeIndex,
+                                              const ValuesT& slipRate,
+                                              bool forLaterOnes) {
+    SpecializationT::resampleSlipRate(ctx, slipRate, ctx.slipRates[timeIndex]);
+    if (forLaterOnes) {
+      for (uint32_t later = timeIndex + 1; later < misc::TimeSteps<Cfg>; ++later) {
+        forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+          ctx.slipRates[later][pointIndex] = ctx.slipRates[timeIndex][pointIndex];
+        });
+      }
+    }
+  }
+
+  /// With the collocation rule: the slip `slip` at the time `moment` of
+  /// FrictionLawArgs::slipTimes, with the slip rates known so far.
+  template <common::RangeType Type, typename ValuesT>
+  SEISSOL_HOSTDEVICE static void
+      calcSlip(const FrictionLawContext<Cfg, Type>& ctx, uint32_t moment, ValuesT& slip) {
+    alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> sum = ctx.initialSlip;
+    for (uint32_t i = 0; i < misc::TimeSteps<Cfg>; ++i) {
+      const real integral = ctx.args->slipIntegrals[moment][i];
+      forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+        sum[pointIndex] += integral * ctx.slipRates[i][pointIndex];
+      });
+    }
+    forEachPoint(ctx, [&](std::uint32_t pointIndex) { slip[pointIndex] = sum[pointIndex]; });
   }
 
   /// The effective normal stress that the strength takes, before the fault slips in the sub-step:
@@ -156,6 +302,77 @@ class LinearSlipWeakening {
     });
   }
 
+  /// What the friction solve finds at a point.
+  struct PointSolution {
+    real slipRate{};
+    /// The traction along the slip. `divisor` is its magnitude where the fault slips, which the
+    /// strength, the damping and the radiated waves take up together.
+    real traction1{};
+    real traction2{};
+    real divisor{};
+    /// the strength at the slip rate
+    real strength{};
+  };
+
+  /**
+   * Solves for the slip rate of the point `pointIndex` under the tractions `totalTraction1` and
+   * `totalTraction2`, with the strength at rest (ctx.strengthBuffer) and how the slip changes it.
+   */
+  template <common::RangeType Type>
+  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static void
+      solvePoint(const FrictionLawContext<Cfg, Type>& ctx,
+                 const ImpedancesAndEta<Cfg>& impAndEta,
+                 const ImpedanceMatrices<Cfg>& impedanceMatrices,
+                 const TPMethod::template StepCoefficients<Type>& tpStep,
+                 std::uint32_t pointIndex,
+                 real totalTraction1,
+                 real totalTraction2,
+                 PointSolution& solution) {
+    // calculate absolute value of stress in Y and Z direction
+    const real absoluteTraction = misc::magnitude(totalTraction1, totalTraction2);
+
+    if constexpr (TPMethod::Active || DampingT::Active ||
+                  model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
+      std::conditional_t<TPMethod::Active, PressurizedStrength<real>, FaultStrength<real>>
+          strength{};
+      strength.atRest = ctx.strengthBuffer[pointIndex];
+      strength.slope = ctx.strengthSlopeBuffer[pointIndex];
+      if constexpr (TPMethod::Active) {
+        strength.pressurization = -TPMethod::fluidPressureSlope(tpStep, pointIndex);
+        strength.floor = strength.atRest + strength.slope * ctx.normalStressBuffer[pointIndex];
+      }
+      common::SlipRateSolution<Cfg> slip{};
+      common::solveSlipRate<Cfg>(impAndEta,
+                                 impedanceMatrices,
+                                 totalTraction1,
+                                 totalTraction2,
+                                 absoluteTraction,
+                                 strength,
+                                 DampingT::at(ctx, pointIndex),
+                                 slip);
+      solution.slipRate = slip.slipRate;
+      solution.traction1 = slip.direction1 * slip.projectedTraction;
+      solution.traction2 = slip.direction2 * slip.projectedTraction;
+      solution.divisor = (TPMethod::Active || DampingT::Active)
+                             ? slip.projectedTraction
+                             : strength.atRest + slip.etaEff * slip.slipRate;
+      solution.strength = slip.strength;
+    } else {
+      const real strength = ctx.strengthBuffer[pointIndex];
+      const real eta = common::projectEta<Cfg>(
+          impAndEta, impedanceMatrices, totalTraction1, totalTraction2, absoluteTraction);
+      const real invEta = common::projectInvEta<Cfg>(
+          impAndEta, impedanceMatrices, totalTraction1, totalTraction2, absoluteTraction);
+      solution.slipRate = std::max(static_cast<real>(0.0), (absoluteTraction - strength) * invEta);
+      solution.traction1 = totalTraction1;
+      solution.traction2 = totalTraction2;
+      solution.divisor = strength + eta * solution.slipRate;
+      solution.strength = strength;
+    }
+    // A fault without strength that carries no traction does not slip, and its divisor is zero.
+    solution.divisor = std::max(solution.divisor, std::numeric_limits<real>::min());
+  }
+
   /**
    *  compute the slip rate and the traction from the fault strength, the damping and fault stresses
    *  also updates the directional slip1 and slip2, and the strength to the one at the slip rate
@@ -165,7 +382,9 @@ class LinearSlipWeakening {
       calcSlipRateAndTraction(FrictionLawContext<Cfg, Type>& ctx,
                               const TPMethod::template StepCoefficients<Type>& tpStep,
                               uint32_t timeIndex) {
-    const auto deltaT{ctx.args->deltaT[timeIndex]};
+    // how long the slip rate counts
+    const auto duration{CollocatesInTime ? ctx.args->timeWeights[timeIndex]
+                                         : ctx.args->deltaT[timeIndex]};
     const auto ltsFace = ctx.ltsFace;
     FaceValue<Type, ImpedancesAndEta<Cfg>> impAndEta = ctx.data->impAndEta[ltsFace];
     FaceValue<Type, ImpedanceMatrices<Cfg>> impedanceMatrices =
@@ -173,65 +392,23 @@ class LinearSlipWeakening {
 
     // the damped solve iterates point by point
     forEachPoint<!DampingT::Active>(ctx, [&](std::uint32_t pointIndex) {
-      // calculate absolute value of stress in Y and Z direction
-      const real totalTraction1 =
-          ctx.initialStress.traction1[pointIndex] + ctx.faultStresses.traction1[pointIndex];
-      const real totalTraction2 =
-          ctx.initialStress.traction2[pointIndex] + ctx.faultStresses.traction2[pointIndex];
-      const real absoluteTraction = misc::magnitude(totalTraction1, totalTraction2);
-
-      // the slip rate, and the traction along the slip; `divisor` is its magnitude where the fault
-      // slips, which the strength, the damping and the radiated waves take up together
-      real slipRateMagnitude{};
-      real dirTraction1{};
-      real dirTraction2{};
-      real divisor{};
-
-      if constexpr (TPMethod::Active || DampingT::Active ||
-                    model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
-        std::conditional_t<TPMethod::Active, PressurizedStrength<real>, FaultStrength<real>>
-            strength{};
-        strength.atRest = ctx.strengthBuffer[pointIndex];
-        strength.slope = ctx.strengthSlopeBuffer[pointIndex];
-        if constexpr (TPMethod::Active) {
-          strength.pressurization = -TPMethod::fluidPressureSlope(tpStep, pointIndex);
-          strength.floor = strength.atRest + strength.slope * ctx.normalStressBuffer[pointIndex];
-        }
-        common::SlipRateSolution<Cfg> solution{};
-        common::solveSlipRate<Cfg>(impAndEta,
-                                   impedanceMatrices,
-                                   totalTraction1,
-                                   totalTraction2,
-                                   absoluteTraction,
-                                   strength,
-                                   DampingT::at(ctx, pointIndex),
-                                   solution);
-        slipRateMagnitude = solution.slipRate;
-        dirTraction1 = solution.direction1 * solution.projectedTraction;
-        dirTraction2 = solution.direction2 * solution.projectedTraction;
-        divisor = (TPMethod::Active || DampingT::Active)
-                      ? solution.projectedTraction
-                      : strength.atRest + solution.etaEff * slipRateMagnitude;
-        ctx.strengthBuffer[pointIndex] = solution.strength;
-      } else {
-        const real strength = ctx.strengthBuffer[pointIndex];
-        const real eta = common::projectEta<Cfg>(
-            impAndEta, impedanceMatrices, totalTraction1, totalTraction2, absoluteTraction);
-        const real invEta = common::projectInvEta<Cfg>(
-            impAndEta, impedanceMatrices, totalTraction1, totalTraction2, absoluteTraction);
-        slipRateMagnitude =
-            std::max(static_cast<real>(0.0), (absoluteTraction - strength) * invEta);
-        dirTraction1 = totalTraction1;
-        dirTraction2 = totalTraction2;
-        divisor = strength + eta * slipRateMagnitude;
-      }
-      // A fault without strength that carries no traction does not slip, and its divisor is zero.
-      divisor = std::max(divisor, std::numeric_limits<real>::min());
+      PointSolution solution{};
+      solvePoint(ctx,
+                 impAndEta,
+                 impedanceMatrices,
+                 tpStep,
+                 pointIndex,
+                 ctx.initialStress.traction1[pointIndex] + ctx.faultStresses.traction1[pointIndex],
+                 ctx.initialStress.traction2[pointIndex] + ctx.faultStresses.traction2[pointIndex],
+                 solution);
+      ctx.strengthBuffer[pointIndex] = solution.strength;
 
       // calculate slip rates
-      ctx.data->slipRateMagnitude[ltsFace][pointIndex] = slipRateMagnitude;
-      ctx.data->slipRate1[ltsFace][pointIndex] = slipRateMagnitude * dirTraction1 / divisor;
-      ctx.data->slipRate2[ltsFace][pointIndex] = slipRateMagnitude * dirTraction2 / divisor;
+      ctx.data->slipRateMagnitude[ltsFace][pointIndex] = solution.slipRate;
+      ctx.data->slipRate1[ltsFace][pointIndex] =
+          solution.slipRate * solution.traction1 / solution.divisor;
+      ctx.data->slipRate2[ltsFace][pointIndex] =
+          solution.slipRate * solution.traction2 / solution.divisor;
 
       const auto [tU1, tU2] = common::matmulEta<Cfg>(impAndEta,
                                                      impedanceMatrices,
@@ -255,45 +432,47 @@ class LinearSlipWeakening {
       ctx.data->traction2[ltsFace][pointIndex] = ctx.tractionResults.traction2[pointIndex];
 
       // update directional slip
-      ctx.data->slip1[ltsFace][pointIndex] += ctx.data->slipRate1[ltsFace][pointIndex] * deltaT;
-      ctx.data->slip2[ltsFace][pointIndex] += ctx.data->slipRate2[ltsFace][pointIndex] * deltaT;
+      ctx.data->slip1[ltsFace][pointIndex] += ctx.data->slipRate1[ltsFace][pointIndex] * duration;
+      ctx.data->slip2[ltsFace][pointIndex] += ctx.data->slipRate2[ltsFace][pointIndex] * duration;
     });
   }
 
-  /**
-   * integrates the slip rate in time to the slip, which is the state variable of the law (divided
-   * by the critical distance), and lets the forced rupture time weaken the fault as well
-   */
+  /// With the box rule: adds the slip of the sub-step, over which the slip rate is the one that the
+  /// friction solve has found at its time point.
   template <common::RangeType Type>
-  SEISSOL_HOSTDEVICE static void calcStateVariableHook(FrictionLawContext<Cfg, Type>& ctx,
-                                                       uint32_t timeIndex) {
+  SEISSOL_HOSTDEVICE static void integrateSlip(FrictionLawContext<Cfg, Type>& ctx,
+                                               uint32_t timeIndex) {
     const auto deltaT{ctx.args->deltaT[timeIndex]};
-    const auto riseTime{ctx.data->drParameters.forcedRuptureRiseTime};
-    const auto tpProxyExponent{ctx.data->drParameters.tpProxyExponent};
     const auto ltsFace = ctx.ltsFace;
 
     alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> resampledSlipRate{};
     SpecializationT::resampleSlipRate(ctx, ctx.data->slipRateMagnitude[ltsFace], resampledSlipRate);
 
-    real time = ctx.fullUpdateTime;
-    for (uint32_t i = 0; i <= timeIndex; ++i) {
-      time += ctx.args->deltaT[i];
-    }
+    forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+      const auto update = resampledSlipRate[pointIndex] * deltaT;
+      ctx.data->accumulatedSlipMagnitude[ltsFace][pointIndex] += update;
+    });
+  }
+
+  /**
+   * the state variable of the law: the slip `slip`, divided by the critical distance; the forced
+   * rupture weakens the fault at the time `time` as well
+   */
+  template <common::RangeType Type, typename ValuesT>
+  SEISSOL_HOSTDEVICE static void
+      calcStateVariableHook(FrictionLawContext<Cfg, Type>& ctx, const ValuesT& slip, real time) {
+    const auto riseTime{ctx.data->drParameters.forcedRuptureRiseTime};
+    const auto tpProxyExponent{ctx.data->drParameters.tpProxyExponent};
+    const auto ltsFace = ctx.ltsFace;
 
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
       auto& stateVariable = ctx.stateVariableBuffer[pointIndex];
       const real forcedRuptureTime = ctx.data->forcedRuptureTime[ltsFace][pointIndex];
 
-      // integrate slip rate to get slip = state variable
-      const auto update = resampledSlipRate[pointIndex] * deltaT;
-      ctx.data->accumulatedSlipMagnitude[ltsFace][pointIndex] += update;
-
       // Actually slip is already the stateVariable for this FL, but to simplify the next equations
       // we divide it here by the critical distance.
       stateVariable = SpecializationT::stateVariableHook(
-          ctx.data->accumulatedSlipMagnitude[ltsFace][pointIndex],
-          ctx.data->dC[ltsFace][pointIndex],
-          tpProxyExponent);
+          slip[pointIndex], ctx.data->dC[ltsFace][pointIndex], tpProxyExponent);
 
       // Forced rupture time
       real f2 = 0.0;
@@ -312,9 +491,11 @@ class LinearSlipWeakening {
   /**
    * evaluate friction law: updated mu -> friction law
    * for example see Carsten Uphoff's thesis: Eq. 2.45
+   * The fault heals where the slip rate, `slipRate` at last, has fallen below the threshold.
    */
-  template <common::RangeType Type>
-  SEISSOL_HOSTDEVICE static void frictionFunctionHook(FrictionLawContext<Cfg, Type>& ctx) {
+  template <common::RangeType Type, typename ValuesT>
+  SEISSOL_HOSTDEVICE static void frictionFunctionHook(FrictionLawContext<Cfg, Type>& ctx,
+                                                      const ValuesT& slipRate) {
     const auto healingThreshold{ctx.data->drParameters.healingThreshold};
     const auto ltsFace = ctx.ltsFace;
 
@@ -323,10 +504,10 @@ class LinearSlipWeakening {
       const real muS = ctx.data->muS[ltsFace][pointIndex];
       const real muD = ctx.data->muD[ltsFace][pointIndex];
       const real peakSlipRate = ctx.data->peakSlipRate[ltsFace][pointIndex];
-      const real slipRateMagnitude = ctx.data->slipRateMagnitude[ltsFace][pointIndex];
 
       // instantaneous healing
-      const bool healed = peakSlipRate > healingThreshold && slipRateMagnitude < healingThreshold;
+      const bool healed =
+          peakSlipRate > healingThreshold && slipRate[pointIndex] < healingThreshold;
       ctx.data->mu[ltsFace][pointIndex] = healed ? muS : muS - (muS - muD) * stateVariable;
       ctx.stateVariableBuffer[pointIndex] = healed ? static_cast<real>(0.0) : stateVariable;
     });
@@ -376,6 +557,9 @@ class NoSpecialization {
   public:
   using real = Real<Cfg>;
 
+  /// whether the law takes the slip rate as a polynomial in time (see Collocation)
+  static constexpr bool CollocatesInTime = false;
+
   static void copyStorageToLocal(FrictionLawData<Cfg>* /*data*/,
                                  DynamicRupture::Layer& /*layerData*/,
                                  seissol::initializer::AllocationPlace /*place*/) {}
@@ -387,11 +571,10 @@ class NoSpecialization {
    * ConvergenceOrder - 1, and then evaluates the polynomial at the quadrature points. With
    * stateresampling = 'none', the slip rate stays as it is.
    */
-  template <common::RangeType Type>
-  SEISSOL_HOSTDEVICE static void
-      resampleSlipRate(FrictionLawContext<Cfg, Type>& ctx,
-                       const real (&slipRateMagnitude)[dr::misc::NumPaddedPoints<Cfg>],
-                       PointValues<Cfg, Type>& resampledSlipRate) {
+  template <common::RangeType Type, typename ValuesT>
+  SEISSOL_HOSTDEVICE static void resampleSlipRate(FrictionLawContext<Cfg, Type>& ctx,
+                                                  const ValuesT& slipRateMagnitude,
+                                                  PointValues<Cfg, Type>& resampledSlipRate) {
     if (ctx.data->drParameters.resampleState) {
       resample(ctx, slipRateMagnitude, resampledSlipRate);
     } else {
@@ -450,6 +633,8 @@ class BiMaterialFault {
   public:
   using real = Real<Cfg>;
 
+  static constexpr bool CollocatesInTime = false;
+
   static void copyStorageToLocal(FrictionLawData<Cfg>* data,
                                  DynamicRupture::Layer& layerData,
                                  seissol::initializer::AllocationPlace place) {
@@ -462,11 +647,10 @@ class BiMaterialFault {
    * together with Prakash-Clifton regularization, so for the BiMaterialFault specialization, we
    * replace the resampling with a simple copy.
    */
-  template <common::RangeType Type>
-  SEISSOL_HOSTDEVICE static void
-      resampleSlipRate(FrictionLawContext<Cfg, Type>& ctx,
-                       const real (&slipRateMagnitude)[dr::misc::NumPaddedPoints<Cfg>],
-                       PointValues<Cfg, Type>& resampledSlipRate) {
+  template <common::RangeType Type, typename ValuesT>
+  SEISSOL_HOSTDEVICE static void resampleSlipRate(FrictionLawContext<Cfg, Type>& ctx,
+                                                  const ValuesT& slipRateMagnitude,
+                                                  PointValues<Cfg, Type>& resampledSlipRate) {
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
       resampledSlipRate[pointIndex] = slipRateMagnitude[pointIndex];
     });
@@ -530,6 +714,8 @@ class TPApprox {
   public:
   using real = Real<Cfg>;
 
+  static constexpr bool CollocatesInTime = false;
+
   static void copyStorageToLocal(FrictionLawData<Cfg>* /*data*/,
                                  DynamicRupture::Layer& /*layerData*/,
                                  seissol::initializer::AllocationPlace /*place*/) {}
@@ -537,11 +723,10 @@ class TPApprox {
   /**
    * The slip rate as it is, not resampled
    */
-  template <common::RangeType Type>
-  SEISSOL_HOSTDEVICE static void
-      resampleSlipRate(FrictionLawContext<Cfg, Type>& ctx,
-                       const real (&slipRateMagnitude)[dr::misc::NumPaddedPoints<Cfg>],
-                       PointValues<Cfg, Type>& resampledSlipRate) {
+  template <common::RangeType Type, typename ValuesT>
+  SEISSOL_HOSTDEVICE static void resampleSlipRate(FrictionLawContext<Cfg, Type>& ctx,
+                                                  const ValuesT& slipRateMagnitude,
+                                                  PointValues<Cfg, Type>& resampledSlipRate) {
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
       resampledSlipRate[pointIndex] = slipRateMagnitude[pointIndex];
     });
@@ -577,6 +762,18 @@ class TPApprox {
                                                    real /*prakashLength*/) {
     return static_cast<real>(1.0);
   }
+};
+
+/**
+ * The specialization `SpecializationT` in a law that takes the slip rate of a time step as a
+ * polynomial in time (FrictionTimeRule::Collocation; see LinearSlipWeakening). It is a type of its
+ * own, so that the laws with the box rule do without all of it. The strength has to depend on the
+ * slip alone: not for BiMaterialFault, whose strength evolves from one sub-step to the next.
+ */
+template <typename SpecializationT>
+class Collocation : public SpecializationT {
+  public:
+  static constexpr bool CollocatesInTime = true;
 };
 
 } // namespace seissol::dr::friction_law

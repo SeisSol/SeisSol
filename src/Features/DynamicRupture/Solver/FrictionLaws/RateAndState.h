@@ -134,6 +134,7 @@ class RateAndState {
 
   // the slip rate of a sub-step is the one the friction solve finds at its time point
   static constexpr bool SlipRateAtIntervalEnds = false;
+  static constexpr bool CollocatesInTime = false;
 
   /// Whether the buffer of a step holds the change of the state variable since the start of the
   /// step, to be added to it once at the end, instead of the state variable itself. The changes
