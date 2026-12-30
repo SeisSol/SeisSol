@@ -240,8 +240,9 @@ struct LaneResult {
   /// the state variable at the time point
   RealT stateVariable{};
   RealT mu{};
-  /// the state variable at the end of the step (that of the last time point), on every lane
-  RealT stateVariableEnd{};
+  /// the state variable at the end of the step (that of the last time point), on every lane; for a
+  /// law with BuffersStateChange, its change over the step
+  RealT stateVariableBuffer{};
   /// whether all time points of the point converged
   bool converged{};
 };
@@ -283,7 +284,8 @@ SEISSOL_DEVICE inline LaneResult<RealT> solve(const PointLanes<Lanes>& lanes,
   bool frozen = lane >= TimePoints || !active;
 
   RealT psi = stateVariable0;
-  RealT psiEnd = stateVariable0;
+  // as FrictionLawContext::stateVariableBuffer
+  RealT buffer = LawT::BuffersStateChange ? static_cast<RealT>(0) : stateVariable0;
   RealT mu = 0;
 
   for (std::uint32_t iteration = 0; iteration < maxIterations; ++iteration) {
@@ -292,13 +294,19 @@ SEISSOL_DEVICE inline LaneResult<RealT> solve(const PointLanes<Lanes>& lanes,
     const auto step = LawT::coupledStateStep(parameters, v, in.deltaT);
     RealT before = stateVariable0;
     RealT running = stateVariable0;
+    [[maybe_unused]] RealT change = 0;
 #pragma unroll
     for (std::uint32_t j = 0; j < TimePoints; ++j) {
-      running = lanes.fromLane(LawT::coupledState(step, running), j);
+      if constexpr (LawT::BuffersStateChange) {
+        change = lanes.fromLane(change + LawT::coupledStateChange(step, running), j);
+        running = stateVariable0 + change;
+      } else {
+        running = lanes.fromLane(LawT::coupledState(step, running), j);
+      }
       before = lane == j + 1 ? running : before;
       psi = lane == j ? running : psi;
     }
-    psiEnd = running;
+    buffer = LawT::BuffersStateChange ? change : running;
     RealT vDpsi{};
     RealT decay{};
     LawT::coupledStateDerivatives(step, before, psi, vDpsi, decay);
@@ -395,7 +403,7 @@ SEISSOL_DEVICE inline LaneResult<RealT> solve(const PointLanes<Lanes>& lanes,
   result.slipRate = v;
   result.stateVariable = psi;
   result.mu = mu;
-  result.stateVariableEnd = psiEnd;
+  result.stateVariableBuffer = buffer;
   result.converged = (lanes.ballot(frozen) & TimeMask) == TimeMask;
   return result;
 }
@@ -428,6 +436,8 @@ SEISSOL_DEVICE inline void evaluatePoint(const FrictionLawData<Cfg>& data,
   constexpr std::uint32_t Points = misc::NumPaddedPoints<Cfg>;
   constexpr std::uint32_t LaunchedPoints = pointsOf<Cfg>();
   constexpr auto Exec = common::RangeExecutor<common::RangeType::GPU>::Exec;
+  static_assert(LawT::ResamplesStateVariable == LawT::BuffersStateChange,
+                "what is resampled is the change of the state variable over the step");
 
   const bool stores = face < faces && point < Points;
   const std::size_t ltsFace = face < faces ? face : faces - 1;
@@ -515,7 +525,6 @@ SEISSOL_DEVICE inline void evaluatePoint(const FrictionLawData<Cfg>& data,
                static_cast<real>(4) * std::numeric_limits<real>::epsilon()),
       TimePoints * dr.rsMaxNumberSlipRateUpdates,
       stores && pointIndex < misc::NumBoundaryGaussPoints<Cfg>);
-  const real stateVariableEnd = result.stateVariableEnd;
 
   // RateAndState::calcSlipRateAndTraction at the time point of the lane
   const real v = result.slipRate;
@@ -695,10 +704,10 @@ SEISSOL_DEVICE inline void evaluatePoint(const FrictionLawData<Cfg>& data,
       data.energyData[ltsFace].timeSinceSlipRateBelowThreshold[pointIndex] = timeSince;
     }
     if constexpr (LawT::ResamplesStateVariable) {
-      // its change in the step, resampled over the points of the face (see resampleStateVar)
-      resampleBuffer[pointIndex] = stateVariableEnd - stateVariable0;
+      // over the points of the face (see resampleStateVar)
+      resampleBuffer[pointIndex] = result.stateVariableBuffer;
     } else {
-      data.stateVariable[ltsFace][pointIndex] = stateVariableEnd;
+      data.stateVariable[ltsFace][pointIndex] = result.stateVariableBuffer;
     }
   }
 

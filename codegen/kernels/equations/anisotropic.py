@@ -15,6 +15,9 @@ class AnisotropicADERDG(ElasticADERDG):
     def name(self):
         return "anisotropic"
 
+    def isIsotropic(self):
+        return False
+
     def fluxDecomposes(self):
         """The scalars a face would carry are what an isotropic Riemann problem
         leaves. An anisotropic one has no such split: over a hundred material

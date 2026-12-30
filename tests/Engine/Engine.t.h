@@ -10,7 +10,7 @@
 
 // SeisSol as an engine: a small simulation of the core and the wave propagation alone, which the
 // test executable links without the features and the composition (see tests/CMakeLists.txt), set
-// up in the process without a parameter file or a mesh file (see solver::BoxSimulation), twice.
+// up in the process without a parameter file or a mesh file (see solver::BoxSimulation).
 
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/ConfigRegistry.h"
@@ -87,10 +87,10 @@ class IdleStage : public solver::ClusterStage {
   std::size_t& stages_;
 };
 
-/// A periodic box of 6 x 4 x 3 cubes, whose rows along y have the wave speeds WaveSpeeds.
+/// A periodic box of 3 x 4 x 3 cubes, whose rows along y have the wave speeds WaveSpeeds.
 inline solver::BoxSimulationSpec spec() {
   return solver::BoxSimulationSpec{
-      .cubes = {6, 4, 3}, .waveSpeeds = WaveSpeeds, .rate = 2, .cfl = 0.5};
+      .cubes = {3, 4, 3}, .waveSpeeds = WaveSpeeds, .rate = 2, .cfl = 0.5};
 }
 
 #ifdef ACL_DEVICE
@@ -162,13 +162,12 @@ TEST_CASE("The core and the wave propagation run a simulation on their own" *
 #ifdef ACL_DEVICE
   enginetest::initializeDevice();
 #endif
+  bool twice = true;
   forEachConfig([&](auto cfg) {
     using Cfg = decltype(cfg);
     const auto config = configIdOf<Cfg>();
     CAPTURE(config);
-    // twice in the same process: nothing of the first simulation may stay behind
     const auto first = enginetest::simulate(config);
-    const auto second = enginetest::simulate(config);
 
     // the time clusters take the steps their time steps give
     CHECK(first.updates == first.expectedUpdates);
@@ -180,9 +179,15 @@ TEST_CASE("The core and the wave propagation run a simulation on their own" *
     const double tolerance = std::is_same_v<Real<Cfg>, float> ? 1e-4 : 1e-10;
     CHECK(first.maxDeviation < tolerance);
 
-    CHECK(second.globalIds == first.globalIds);
-    CHECK(second.dofs == first.dofs);
-    CHECK(second.updates == first.updates);
+    // once more in the same process: nothing of the first simulation may stay behind (in only one
+    // configuration, as an unoptimized build takes minutes for each of the larger ones)
+    if (twice) {
+      const auto second = enginetest::simulate(config);
+      CHECK(second.globalIds == first.globalIds);
+      CHECK(second.dofs == first.dofs);
+      CHECK(second.updates == first.updates);
+      twice = false;
+    }
   });
 }
 

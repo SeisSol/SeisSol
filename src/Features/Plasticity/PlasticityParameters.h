@@ -8,9 +8,18 @@
 #ifndef SEISSOL_SRC_FEATURES_PLASTICITY_PLASTICITYPARAMETERS_H_
 #define SEISSOL_SRC_FEATURES_PLASTICITY_PLASTICITYPARAMETERS_H_
 
+#include <cstdint>
 #include <unordered_set>
 
 namespace seissol::initializer::parameters {
+
+/// The strain that the mechanisms of an attenuating solid take up.
+enum class AttenuationStrain : std::uint8_t {
+  /// all of the strain, also the plastic one
+  Total,
+  /// the strain that is not plastic: a solid that flows at its yield stress keeps this stress
+  Elastic
+};
 
 /// The off-fault plasticity of a run (section `equations`).
 struct PlasticityParameters {
@@ -21,6 +30,8 @@ struct PlasticityParameters {
   std::unordered_set<int> disabledGroups;
   /// the relaxation time [s]; zero for a return to the yield surface in every step
   double tv{0.1};
+  /// what the attenuation of a solid acts on where it yields
+  AttenuationStrain attenuationStrain{AttenuationStrain::Total};
 };
 
 } // namespace seissol::initializer::parameters

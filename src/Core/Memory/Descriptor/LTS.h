@@ -31,8 +31,6 @@ namespace seissol::LTS { // NOLINT(readability-identifier-naming)
 /// stays on the host (`Constant`) or that a device needs as well (`ConstantShared`), the buffers
 /// that MPI sends and receives (`TimebucketHalo`), and so on.
 enum class AllocationPreset {
-  Global,
-  Timedofs,
   Constant,
   Dofs,
   TimedofsConstant,
@@ -50,8 +48,6 @@ inline auto allocationModeWP(AllocationPreset preset) {
   using namespace seissol::initializer;
   if constexpr (!isDeviceOn()) {
     switch (preset) {
-    case AllocationPreset::Global:
-      [[fallthrough]];
     case AllocationPreset::TimedofsConstant:
       return AllocationMode::HostOnlyHBM;
     case AllocationPreset::Plasticity:
@@ -61,8 +57,6 @@ inline auto allocationModeWP(AllocationPreset preset) {
     case AllocationPreset::Timebucket:
       [[fallthrough]];
     case AllocationPreset::TimebucketHalo:
-      [[fallthrough]];
-    case AllocationPreset::Timedofs:
       return (MaxOrder <= 7 ? AllocationMode::HostOnlyHBM : AllocationMode::HostOnly);
     case AllocationPreset::Constant:
       [[fallthrough]];
@@ -81,8 +75,6 @@ inline auto allocationModeWP(AllocationPreset preset) {
                                              : AllocationMode::HostDeviceSplitPinned;
 
     switch (preset) {
-    case AllocationPreset::Global:
-      [[fallthrough]];
     case AllocationPreset::Constant:
       [[fallthrough]];
     case AllocationPreset::TimedofsConstant:

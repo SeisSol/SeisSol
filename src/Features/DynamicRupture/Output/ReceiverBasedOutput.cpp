@@ -425,7 +425,6 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
                "a receiver is not within any tetrahedron adjacent to a fault");
 
         local.gpIndex = outputData->receivers[i].gpIndex;
-        local.internalGpIndexFused = outputData->receivers[i].internalGpIndexFused;
 
         local.frictionCoefficient = stateAt<DynamicRupture::Mu>(local, local.gpIndex);
         local.stateVariable = derived().computeStateVariable(local);

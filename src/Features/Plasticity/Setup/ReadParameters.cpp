@@ -36,10 +36,16 @@ PlasticityParameters readPlasticityParameters(ParameterReader* baseReader) {
 
   const double tv = reader->readWithDefault("tv", defaults.tv);
 
+  const auto attenuationStrain = reader->readWithDefaultStringEnum<AttenuationStrain>(
+      "attenuationstrain",
+      defaults.attenuationStrain,
+      {{"total", AttenuationStrain::Total}, {"elastic", AttenuationStrain::Elastic}});
+
   return PlasticityParameters{.enabled = plasticity,
                               .pointwise = plasticityPointwise,
                               .disabledGroups = plasticityDisabledGroups,
-                              .tv = tv};
+                              .tv = tv,
+                              .attenuationStrain = attenuationStrain};
 }
 
 } // namespace seissol::initializer::parameters

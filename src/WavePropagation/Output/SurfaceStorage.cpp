@@ -19,7 +19,6 @@ void SurfaceLTS::addTo(Storage& storage) {
   const seissol::initializer::LayerMask ghostMask(Ghost);
   Faces::addTo(storage);
   storage.add<MeshId>(ghostMask, Alignment, initializer::AllocationMode::HostOnly);
-  storage.add<CopyId>(ghostMask, Alignment, initializer::AllocationMode::HostOnly);
   storage.add<LocationFlag>(ghostMask, Alignment, initializer::AllocationMode::HostOnly);
 
   storage.add<DisplacementDofs>(ghostMask, PagesizeHeap, allocationModeBoundary());

@@ -105,6 +105,12 @@ void setTransposed(View& view, const Eigen::MatrixXd& matrix) {
   }
 }
 
+/// Whether the cells of the configuration `config` take their flux in the interface variables. (A
+/// lambda for it within the loop over the cells ends NVHPC 24.9 with an internal error.)
+bool hasInterfaceFlux(ConfigId config) {
+  return dispatchConfig(config, [](auto cfg) { return InterfaceFlux<decltype(cfg)>; });
+}
+
 /// The material of the neighbor at `position`, a cell of the configuration `NeighborCfg`, at the
 /// points of a face of a cell of the companion `Cfg`: its samples there, `faceSamples`, where its
 /// material may vary inside it, else its one material. `relation` is the neighbor's side of the
@@ -481,9 +487,7 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
                                        ltsStorage.lookup<LTS::SecondaryInformation>(neighbor).group,
                                        nearFault);
           weightAdjustedFace |= ltsStorage.lookup<LTS::CellInformation>(neighbor).weightAdjusted;
-          dispatchConfig(neighborConfig, [&](auto config) {
-            interfaceFluxFace |= InterfaceFlux<decltype(config)>;
-          });
+          interfaceFluxFace |= hasInterfaceFlux(neighborConfig);
         }
         const auto& requested = parameters.fluxOfRule(rule, nearFault);
 

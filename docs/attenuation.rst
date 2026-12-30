@@ -51,6 +51,12 @@ Practically, we found that if the maximum timestep is below :math:`0.25 T_3` wit
 This is done by default by SeisSol when attenuation is turned on, and the parameter ``FixTimeStep`` of the the ``&Discretization`` namelist (main parameter file) is not set.
 If SeisSol is yet unstable, further decrease of the maximum timestep can be tried by manually setting the value of ``FixTimeStep``.
 
+With plasticity
+---------------
+
+Where a solid yields, the mechanisms act on its whole strain, or, with ``AttenuationStrain = 'elastic'`` in the ``&equations`` namelist,
+on the strain that is not plastic: see :ref:`off-fault-plasticity`.
+
 Compiling
 ---------
 

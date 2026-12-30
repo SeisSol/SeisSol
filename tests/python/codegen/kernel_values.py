@@ -81,9 +81,12 @@ class Recorder:
         return {}
 
 
-def generated_kernels(directory, simulations=1, basis=NAMES[0]):
-    """The kernels of each of the CONFIGURATIONS by their names, for so many fused
-    simulations and in the given basis; `directory` takes what generate.py writes."""
+def generated_kernels(
+    directory, simulations=1, basis=NAMES[0], names=(*CONFIGURATIONS,), features=()
+):
+    """The kernels of each of the CONFIGURATIONS in `names` by their names, for so many
+    fused simulations, in the given basis, and for a TensorForge with these features;
+    `directory` takes what generate.py writes."""
     configs = directory / "configs.json"
     configs.write_text(
         json.dumps(
@@ -99,13 +102,10 @@ def generated_kernels(directory, simulations=1, basis=NAMES[0]):
                     "multipleSimulations": simulations,
                 }
                 | (options[0] if options else {})
-                for name, (
-                    equations,
-                    solver,
-                    order,
-                    mechanisms,
-                    *options,
-                ) in CONFIGURATIONS.items()
+                for name in names
+                for equations, solver, order, mechanisms, *options in [
+                    CONFIGURATIONS[name]
+                ]
             ]
         )
     )
@@ -131,6 +131,7 @@ def generated_kernels(directory, simulations=1, basis=NAMES[0]):
     tensorforge = SimpleNamespace(
         use_fusedgemm_cost=lambda: False,
         get_routine_generator=lambda yateto: SimpleNamespace(INTERFACE_VERSION=8),
+        supports=lambda feature, backend: feature in features,
     )
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(generate, "MetaGenerator", Recorder)
@@ -140,7 +141,7 @@ def generated_kernels(directory, simulations=1, basis=NAMES[0]):
         patch.setattr(sys, "argv", ["generate.py", *command])
         generate.main()
         generators = Recorder.generators
-    return {name: named_kernels(generators[name]) for name in CONFIGURATIONS}
+    return {name: named_kernels(generators[name]) for name in names}
 
 
 def named_kernels(generator: Generator):
@@ -218,20 +219,27 @@ def evaluate(node, values):
 
 
 def run(statements, values):
-    """The values of the tensors that the kernel writes."""
+    """The values of the tensors that the kernel writes, as they were where the condition of
+    a statement does not hold."""
     # (an array for a scalar as well, which the statements then write to)
     values = {name: np.array(value) for name, value in values.items()}
     written = {}
+    # which tensors hold a value of the kernel: a condition that was not computed does not hold
+    computed = {}
     for statement in statements:
-        assert statement.condition() is True
         target, expression = statement.leftTerm(), statement.rightTerm()
-        result = evaluate(expression, values)
-        evaluate(target, values)[...] = aligned(
-            result, expression.indices, target.indices
-        )
         tensor = target.viewed().tensor
-        # nothing is stored where the tensor has no entries
-        values[tensor.name()] *= pattern(tensor)
+        condition = statement.condition()
+        computed[tensor.name()] = condition is True or bool(
+            computed.get(condition.name(), True) and evaluate(condition, values)
+        )
+        if computed[tensor.name()]:
+            result = evaluate(expression, values)
+            evaluate(target, values)[...] = aligned(
+                result, expression.indices, target.indices
+            )
+            # nothing is stored where the tensor has no entries
+            values[tensor.name()] *= pattern(tensor)
         written[tensor.name()] = values[tensor.name()]
     return written
 
@@ -243,4 +251,9 @@ def random_value(name, tensor):
     if tensor.values() is not None:
         return tensor.values_as_ndarray()
     seed = np.random.default_rng(zlib.crc32(name.encode()))
-    return seed.uniform(0.5, 1.5, tensor.shape()) * pattern(tensor)
+    datatype = tensor.datatype
+    if datatype is None or datatype.isFloat():
+        return seed.uniform(0.5, 1.5, tensor.shape()) * pattern(tensor)
+    # a number of steps, or whether something holds
+    value = seed.integers(0, 2 if datatype.isBool() else 100, tensor.shape())
+    return np.asarray(value, dtype=datatype.nptype()) * pattern(tensor)

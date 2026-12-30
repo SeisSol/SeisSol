@@ -409,6 +409,7 @@ void KernelBench<Cfg>::runPlasticity() {
   const auto* plasticity = layer.var<LTSPlasticity::Plasticity>(Cfg());
   auto* pstrain = layer.var<LTSPlasticity::PStrain>(Cfg());
   real(*dofs)[tensor::Q<Cfg>::size()] = layer.var<LTS::Dofs>(Cfg());
+  auto* memory = layer.var<LTS::DofsAne>(Cfg());
   const auto* global = &data_.globalData().template onHost<Cfg>();
   const auto oneMinusIntegratingFactor =
       static_cast<real>(kernels::Plasticity<Cfg>::computeRelaxTime(RelaxationTime, Timestep));
@@ -418,8 +419,12 @@ void KernelBench<Cfg>::runPlasticity() {
     LIKWID_MARKER_START("plasticity");
 #pragma omp for schedule(static)
     for (std::size_t cell = 0; cell < layer.size(); ++cell) {
-      kernels::Plasticity<Cfg>::computePlasticity(
-          oneMinusIntegratingFactor, global, &plasticity[cell], dofs[cell], pstrain[cell]);
+      kernels::Plasticity<Cfg>::computePlasticity(oneMinusIntegratingFactor,
+                                                  global,
+                                                  &plasticity[cell],
+                                                  dofs[cell],
+                                                  memory == nullptr ? nullptr : memory[cell],
+                                                  pstrain[cell]);
     }
     LIKWID_MARKER_STOP("plasticity");
   }

@@ -281,7 +281,6 @@ XdmfWriter::XdmfWriter(const std::string& name,
     pointSourceCount_ = localElementCount;
     pointsPerSource_ = pointsPerElement_;
   }
-  globalPointCount_ = globalElementCount_ * pointsPerElement_;
 
   if (binary_ && compress_ > 0) {
     logWarning() << "Compression was requested for the" << name

@@ -132,6 +132,7 @@ We gratefully acknowledge the funding of the German Research Foundation (as part
   performance-measurement
   strong-scaling
   attenuation
+  off-fault-plasticity
   physical-models
   scaling
   known-issues
