@@ -19,6 +19,7 @@
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Physics/FaultSkin.h"
 #include "Features/DynamicRupture/Physics/FaultStrength.h"
+#include "Features/DynamicRupture/Physics/RoughnessDrag.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Datastructures.h"
@@ -546,6 +547,40 @@ SEISSOL_HOSTDEVICE inline void computeInitialStress(
       initialStress.traction2[i] += stressSourceInFaultCS[source][Traction2Index][i] * fraction;
       initialStress.fluidPressure[i] += stressSourcePressure[source][i] * fraction;
     }
+  }
+}
+
+/**
+ * Takes the drag of the roughness (see drag::RoughnessDrag) off the shear stress of the sources:
+ * the friction has the rest to hold or to slip against. The drag is that of the slip which the
+ * sub-steps before leave.
+ *
+ * @param[in,out] initialStress the sum of the sources at the points of the range
+ * @param[in] stiffness how much the drag grows per slip, per point of the face
+ * @param[in] limit the largest drag, per point of the face
+ * @param[in] slip1 the slip along the first tangent of the face, per point
+ * @param[in] slip2 the slip along the second tangent of the face, per point
+ * @param[in] startIndex the first point of the range
+ */
+template <typename Cfg, RangeType Type = RangeType::CPU>
+SEISSOL_HOSTDEVICE inline void
+    dragSlip(FaultStresses<Cfg, RangeExecutor<Type>::Exec>& __restrict initialStress,
+             const Real<Cfg> (&__restrict stiffness)[misc::NumPaddedPoints<Cfg>],
+             const Real<Cfg> (&__restrict limit)[misc::NumPaddedPoints<Cfg>],
+             const Real<Cfg> (&__restrict slip1)[misc::NumPaddedPoints<Cfg>],
+             const Real<Cfg> (&__restrict slip2)[misc::NumPaddedPoints<Cfg>],
+             uint32_t startIndex = 0) {
+  using Range = NumPoints<Cfg, Type>::Range;
+
+#ifndef ACL_DEVICE
+#pragma omp simd
+#endif
+  for (auto index = Range::Start; index < Range::End; index += Range::Step) {
+    const auto i{startIndex + index};
+    const drag::RoughnessDrag<Real<Cfg>> roughness{.stiffness = stiffness[i], .limit = limit[i]};
+    const auto dragPerSlip = roughness.perSlip(misc::magnitude(slip1[i], slip2[i]));
+    initialStress.traction1[i] -= dragPerSlip * slip1[i];
+    initialStress.traction2[i] -= dragPerSlip * slip2[i];
   }
 }
 

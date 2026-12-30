@@ -1414,6 +1414,24 @@ class PrakashClifton:
         return -(rate + self.v_star) / self.length * (value - target)
 
 
+class RoughnessDrag:
+    """The drag of the roughness that the mesh of a fault does not resolve
+    (roughnessDrag=1), after Fang and Dunham (2013): a traction against the
+    slip D of the magnitude min(k |D|, limit), which the fault carries in
+    addition to its strength. It does not heat the shear zone.
+    """
+
+    def __init__(self, inputs):
+        self.stiffness = inputs.get("drag_stiffness")
+        self.limit = inputs.get("drag_limit", default=math.inf)
+
+    def __call__(self, slip):
+        size = math.hypot(*slip)
+        if size == 0.0:
+            return np.zeros(2)
+        return min(self.stiffness * size, self.limit) / size * np.array(slip)
+
+
 class SlipWeakening:
     """Linear slip weakening (FL=16) and its TP proxy (FL=1058), optionally
     with a NonlinearDamping and with the regularization PrakashClifton, and,
@@ -2111,6 +2129,13 @@ class Problem:
             if self.law not in (3, 4, 7, 103):
                 raise Unsupported("the dilatancy takes rate and state")
             self.dilatancy = Dilatancy(self.inputs, self.thermal)
+        self.drag = None
+        if int(self.inputs.get("roughnessDrag", default=0)):
+            if self.law not in (16, 1058, 3, 4, 7, 103):
+                raise Unsupported(
+                    "the drag of the roughness takes a law with a strength"
+                )
+            self.drag = RoughnessDrag(self.inputs)
         damping = None
         if int(self.inputs.get("nonlinearRadiationDamping", default=0)):
             if self.law not in (16, 1058):
@@ -2238,6 +2263,11 @@ class Problem:
         if memory is not None:
             # what the relaxing media take off the traction so far
             load = load - self.relaxation.history(memory)
+        drag = np.zeros(2)
+        if self.drag is not None:
+            # the friction has the rest to hold or to slip against
+            drag = self.drag(state[:2])
+            load = load - drag
         shear = math.hypot(load[0], load[1])
         direction = load / shear if shear > 0.0 else np.array((1.0, 0.0))
         if not self.isotropic and self._direction is not None:
@@ -2271,6 +2301,10 @@ class Problem:
         else:
             raise Unsupported("the direction of the slip does not settle")
         self._direction = direction
+        if self.drag is not None:
+            # the fault carries the strength and the drag
+            carried = result["traction"] * direction + drag
+            result["traction"] = math.hypot(carried[0], carried[1])
         rates = [rate * direction[0], rate * direction[1], rate] + extra
         if self.dilatancy is not None:
             rates.append(self.dilatancy.opening(rate, state[-1]))
@@ -2737,6 +2771,55 @@ def self_test():
         "the slip rate of the weakened fault with a quadratic damping",
         abs(series["slip-rate"][-1] - exact_rate) / exact_rate,
         1e-14,
+    )
+
+    # the drag of the roughness: under a constant overload x = tau - tau_d and a
+    # constant friction, the slip rises to x / k as 1 - exp(-k t / eta), or once
+    # the drag has reached its limit, at the rate (x - limit) / eta
+    x, stiffness, limit = tau - mu_d * sigma, 5.0e7, 1.2e7
+    fault = {"s_xx": -sigma, "s_xy": tau, "mu_s": mu_d, "mu_d": mu_d, "d_c": d_c}
+    fault.update({"drag_stiffness": stiffness, "drag_limit": limit})
+    problem = Problem({"FL": 16, "roughnessDrag": 1}, fault, medium, medium)
+    series = problem.solve(0.2, 1e-5)
+    limited = eta / stiffness * math.log(x / (x - limit))
+    exact = np.where(
+        series["time"] < limited,
+        -x / stiffness * np.expm1(-stiffness * series["time"] / eta),
+        limit / stiffness + (x - limit) / eta * (series["time"] - limited),
+    )
+    check(
+        "the drag of the roughness up to its limit",
+        float(np.max(np.abs(series["slip"] - exact)) / np.max(exact)),
+        1e-7,
+    )
+    # and without friction, under a traction that the nucleation turns, the slip
+    # vector D follows eta dD/dt = T(t) - k D
+    fault = {"s_xx": -sigma, "s_xy": 3.0e6, "s_xz": -4.0e6, "nuc_xy": -9.0e6}
+    fault.update({"mu_s": 0.0, "mu_d": 0.0, "d_c": d_c, "drag_stiffness": stiffness})
+    end = 0.2
+    problem = Problem({"FL": 16, "roughnessDrag": 1, "t_0": 0.1}, fault, medium, medium)
+    series = problem.solve(end, 1e-4)
+    nodes, weights = np.polynomial.legendre.leggauss(40)
+    exact = np.zeros(2)
+    for start in (0.0, 0.1):
+        for node, weight in zip(start + 0.05 * (nodes + 1.0), 0.05 * weights):
+            exact += (
+                weight
+                * math.exp(-stiffness * (end - node) / eta)
+                / eta
+                * np.array(problem.loading(node)[1:])
+            )
+    check(
+        "the drag of the roughness on a slip that turns",
+        abs(series["slip"][-1] - math.hypot(*exact)) / math.hypot(*exact),
+        1e-7,
+    )
+    # the traction that the fault carries is the drag alone
+    check(
+        "the traction of a fault that only its roughness holds",
+        float(np.max(np.abs(series["traction"] - stiffness * series["slip"])))
+        / float(np.max(series["traction"])),
+        1e-12,
     )
 
     # thermal pressurization of a shear zone that neither the heat nor the fluid

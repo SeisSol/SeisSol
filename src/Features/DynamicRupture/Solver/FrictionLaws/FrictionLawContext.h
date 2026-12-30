@@ -402,8 +402,9 @@ SEISSOL_HOSTDEVICE inline void computeStrengthNormalStress(FrictionLawContext<Cf
 /**
  * Evaluates the stresses at the points of the range of `ctx` if the fault did not slip: those that
  * the waves bring at the time point `timeIndex` of the step (ctx.faultStresses), those of the
- * stress sources at the time `time` (ctx.initialStress), and the normal stress from which the
- * strength is computed (see computeStrengthNormalStress).
+ * stress sources at the time `time` less the drag of the roughness, if there is one
+ * (ctx.initialStress), and the normal stress from which the strength is computed (see
+ * computeStrengthNormalStress).
  */
 template <typename Cfg, common::RangeType Type>
 SEISSOL_HOSTDEVICE inline void
@@ -440,6 +441,14 @@ SEISSOL_HOSTDEVICE inline void
       sourceCount,
       time,
       firstPoint(ctx));
+  if (ctx.data->dragStiffness != nullptr) {
+    common::dragSlip<Cfg, Type>(ctx.initialStress,
+                                ctx.data->dragStiffness[ctx.ltsFace],
+                                ctx.data->dragLimit[ctx.ltsFace],
+                                ctx.data->slip1[ctx.ltsFace],
+                                ctx.data->slip2[ctx.ltsFace],
+                                firstPoint(ctx));
+  }
 
   computeStrengthNormalStress(ctx);
 }

@@ -57,6 +57,10 @@ struct FrictionLawData {
   const real (*__restrict stressSourceOnset)[misc::NumPaddedPoints<Cfg>]{};
   const real (*__restrict stressSourceRiseTime)[misc::NumPaddedPoints<Cfg>]{};
 
+  // the drag of the roughness of the fault; null without one
+  const real (*__restrict dragStiffness)[misc::NumPaddedPoints<Cfg>]{};
+  const real (*__restrict dragLimit)[misc::NumPaddedPoints<Cfg>]{};
+
   // be careful only for some FLs initialized:
   real (*__restrict dynStressTime)[misc::NumPaddedPoints<Cfg>]{};
   bool (*__restrict dynStressTimePending)[misc::NumPaddedPoints<Cfg>]{};
@@ -152,6 +156,10 @@ void copyCommonStorageToLocal(FrictionLawData<Cfg>* data,
   data->stressSourcePressure = layerData.var<DynamicRupture::StressSourcePressure>(Cfg(), place);
   data->stressSourceOnset = layerData.var<DynamicRupture::StressSourceOnset>(Cfg(), place);
   data->stressSourceRiseTime = layerData.var<DynamicRupture::StressSourceRiseTime>(Cfg(), place);
+  if (layerData.has<DynamicRupture::DragStiffness>()) {
+    data->dragStiffness = layerData.var<DynamicRupture::DragStiffness>(Cfg(), place);
+    data->dragLimit = layerData.var<DynamicRupture::DragLimit>(Cfg(), place);
+  }
 }
 
 } // namespace seissol::dr::friction_law

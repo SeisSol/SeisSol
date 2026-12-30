@@ -54,8 +54,11 @@ struct DynamicRupture {
   DynamicRupture() = default;
   /// the stress sources of a face: every configured nucleation, then the initial state
   std::size_t stressSourceCount{1};
+  /// whether the roughness of the faults drags on their slip
+  bool hasRoughnessDrag{false};
   explicit DynamicRupture(const initializer::parameters::DRParameters* parameters)
-      : stressSourceCount(dr::stressSourceCount(*parameters)) {}
+      : stressSourceCount(dr::stressSourceCount(*parameters)),
+        hasRoughnessDrag(parameters->isRoughnessDragOn) {}
 
   virtual ~DynamicRupture() = default;
 
@@ -119,6 +122,11 @@ struct DynamicRupture {
   struct ImpedanceMatrices : public initializer::VariantVariable<seissol::dr::ImpedanceMatrices> {};
   /// how much the fault holds back the pore fluid of a porous medium; see dr::FaultSkin
   struct Skin : public initializer::VariantVariable<FaceSkin> {};
+  /// how much the drag of the roughness grows per slip (Pa/m), per point; only with a drag (see
+  /// dr::friction_law::drag::RoughnessDrag)
+  struct DragStiffness : public initializer::VariantVariable<PointReals> {};
+  /// the largest drag of the roughness (Pa), per point; only with a drag
+  struct DragLimit : public initializer::VariantVariable<PointReals> {};
   /// the stress (Pa) of every source of this face, per point, in the coordinates of the face: the
   /// nucleations, then the initial state; see dr::stressSourceCount
   struct StressSourceInFaultCS : public initializer::VariantVariable<PointStresses> {};

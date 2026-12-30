@@ -206,6 +206,10 @@ You must not specify both.
      - m / (Pa s)
      - all, in a poroelastic medium only
      - Hydraulic conductance of the core of the fault; optional, without it the pore pressure is the same on both sides (see :ref:`permeability-of-the-fault`).
+   * - drag_stiffness, drag_limit
+     - Pa/m, Pa
+     - 2, 3, 4, 6, 7, 16, 103, 1058, with ``roughnessDrag = 1`` only
+     - How much the drag of the roughness grows per slip, and its largest value (optional; see :ref:`roughness-drag`).
 
 Debugging easi script
 ---------------------

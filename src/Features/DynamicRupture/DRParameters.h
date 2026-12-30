@@ -65,6 +65,8 @@ struct DRParameters {
   /// whether the slip opens pores in the shear zone (see dr::friction_law::dilatancy), with
   /// dilatancyStorage and dilatancyReferenceSlipRate
   bool isDilatancyOn{false};
+  /// whether the roughness of the faults drags on their slip (see dr::friction_law::drag)
+  bool isRoughnessDragOn{false};
   bool isFrictionEnergyRequired{false};
   bool isCheckAbortCriteraEnabled{false};
   bool energiesFromAcrossFaultVelocities{false};

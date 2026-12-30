@@ -94,8 +94,9 @@ class BaseDRInitializer {
   virtual void deriveInitialState(DynamicRupture::Storage& drStorage);
 
   /**
-   * The parameters of the friction law that the fault files give per point, besides the stresses,
-   * by their names there: where they go in the storage, for the faces of `layer`.
+   * The parameters that the fault files give per point besides the stresses, by their names there:
+   * those of the friction law (see addAdditionalParameters()) and of the drag of the roughness,
+   * with where they go in the storage, for the faces of `layer`.
    */
   std::unordered_map<std::string, void*> lawParameters(DynamicRupture::Layer& layer);
 
@@ -103,7 +104,7 @@ class BaseDRInitializer {
   /**
    * Reads the parameters of the faults from the fault files, at the points of the faces of the
    * mesh: the initial and the nucleation stresses, which it rotates to the coordinate systems of
-   * the faces, and the parameters of the friction law (see addAdditionalParameters()).
+   * the faces, and the others (see lawParameters()).
    */
   virtual void readFault(DynamicRupture::Storage& drStorage);
 

@@ -39,6 +39,7 @@ add_library(seissol-dynamicrupture OBJECT
     Setup/Initializer/NonlinearDampingInitializer.cpp
     Setup/Initializer/RateAndStateInitializer.cpp
     Setup/Initializer/RegularizedNormalStressInitializer.cpp
+    Setup/Initializer/RoughnessDragInitializer.cpp
     Setup/Initializer/ThermalPressurizationInitializer.cpp
     Setup/ReadParameters.cpp
     Solver/DynamicRupture.cpp

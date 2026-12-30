@@ -108,6 +108,9 @@ nonlinearRadiationDamping = 0 ! 1: a shear traction that grows with the slip rat
                               ! Needs nrd_stress and nrd_slipRate in the yaml file of the fault
 nrd_exponent = 16             ! exponent (at least 1) of the nonlinear radiation damping; the larger, the sharper
                               ! it sets in at the slip rate nrd_slipRate
+roughnessDrag = 0             ! 1: the roughness that the mesh does not resolve drags on the slip in addition to the
+                              ! friction (all friction laws with a strength). Needs drag_stiffness in the yaml file
+                              ! of the fault, which may limit the drag by drag_limit
 strengthNormalStress = 'point' ! the normal stress of the waves that the strength takes: the one at the 'point',
                               ! or its 'average' or 'linear' fit over the face (all friction laws with a strength)
 strengthNormalStressWeightExponent = 0 ! 0, 1 or 2: the larger, the more the fit follows the points at the

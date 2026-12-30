@@ -19,6 +19,7 @@
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Setup/FaultParameterDB.h"
 #include "Features/DynamicRupture/Setup/Initializer/FaultSkins.h"
+#include "Features/DynamicRupture/Setup/Initializer/RoughnessDragInitializer.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/general/init.h"
@@ -210,12 +211,19 @@ void BaseDRInitializer::deriveInitialState(DynamicRupture::Storage& drStorage) {
   for (auto& layer : drStorage.leaves(Ghost)) {
     initializeOtherVariables(layer);
   }
+  if (drParameters_->isRoughnessDragOn) {
+    RoughnessDragInitializer::deriveInitialState(drStorage);
+  }
 }
 
 std::unordered_map<std::string, void*>
     BaseDRInitializer::lawParameters(DynamicRupture::Layer& layer) {
   std::unordered_map<std::string, void*> parameterToStorageMap;
   addAdditionalParameters(parameterToStorageMap, layer);
+  if (drParameters_->isRoughnessDragOn) {
+    RoughnessDragInitializer::addAdditionalParameters(
+        parameterToStorageMap, layer, faultParameterNames_);
+  }
   return parameterToStorageMap;
 }
 
@@ -351,8 +359,7 @@ void BaseDRInitializer::readFault(DynamicRupture::Storage& drStorage) {
         }
       }
 
-      // get additional parameters (for derived friction laws)
-      addAdditionalParameters(parameterToStorageMap, layer);
+      parameterToStorageMap.merge(lawParameters(layer));
 
       requestParameters<Cfg>(faultParameterDB, layer, parameterToStorageMap);
 

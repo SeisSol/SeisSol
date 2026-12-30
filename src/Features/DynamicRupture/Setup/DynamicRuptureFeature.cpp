@@ -103,6 +103,8 @@ DynamicRuptureFeature::DynamicRuptureFeature(
   logInfo() << "Nonlinear radiation damping:" << (parameters_->isNonlinearDampingOn ? "on" : "off");
   logInfo() << "Prakash-Clifton regularization:"
             << (parameters_->isPrakashCliftonOn ? "on" : "off");
+  logInfo() << "Drag of the roughness of the faults:"
+            << (parameters_->isRoughnessDragOn ? "on" : "off");
   if (parameters_->frictionTimeRule ==
       seissol::initializer::parameters::FrictionTimeRule::Collocation) {
     logInfo() << "The slip rate is a polynomial in time;" << parameters_->frictionTimeSweeps

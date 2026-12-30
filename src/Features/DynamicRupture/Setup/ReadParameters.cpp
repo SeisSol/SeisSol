@@ -97,6 +97,8 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
   const auto dilatancyRequested = reader->readWithDefault("dilatancy", defaults.isDilatancyOn);
   const auto nonlinearDampingRequested =
       reader->readWithDefault("nonlinearradiationdamping", defaults.isNonlinearDampingOn);
+  const auto roughnessDragRequested =
+      reader->readWithDefault("roughnessdrag", defaults.isRoughnessDragOn);
   const auto healingThreshold =
       reader->readWithDefault("lsw_healingthreshold", defaults.healingThreshold);
   using seissol::dr::misc::StrengthNormalStress;
@@ -175,6 +177,7 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
   const bool isNonlinearDampingOn = nonlinearDampingRequested && isSlipWeakening;
   const bool hasStrength = isRateAndState || isSlipWeakening;
   const bool isPrakashCliftonOn = prakashCliftonRequested && hasStrength;
+  const bool isRoughnessDragOn = roughnessDragRequested && hasStrength;
   const auto strengthNormalStress =
       hasStrength ? strengthNormalStressRequested : StrengthNormalStress::Point;
 
@@ -341,6 +344,21 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
                << " (FL = " << static_cast<int>(frictionLawType)
                << "). Set prakashClifton = 0, or choose another friction law.";
   }
+  if (isDynamicRuptureEnabled && roughnessDragRequested && !hasStrength) {
+    logError() << utils::nospace
+               << "The drag of the roughness of the faults (roughnessDrag = 1) needs a friction "
+                  "law that has a strength (FL = 16, 1058, 3, 4, 7 or 103) and has no effect with "
+               << seissol::dr::misc::frictionLawName(frictionLawType)
+               << " (FL = " << static_cast<int>(frictionLawType)
+               << "). Set roughnessDrag = 0, or choose another friction law.";
+  }
+  if (isDynamicRuptureEnabled && isRoughnessDragOn &&
+      frictionTimeRule == FrictionTimeRule::Collocation) {
+    logError() << "The drag of the roughness of the faults (roughnessDrag = 1) takes the slip at "
+                  "the start of every sub-step, and does not go together with the slip rate as a "
+                  "polynomial in time (frictionTimeRule = 'collocation'). Set frictionTimeRule = "
+                  "'box'.";
+  }
   const bool canCollocateInTime =
       (frictionLawType == FrictionLawType::LinearSlipWeakening or
        frictionLawType == FrictionLawType::LinearSlipWeakeningTPApprox) and
@@ -437,6 +455,7 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
                       .isNonlinearDampingOn = isNonlinearDampingOn,
                       .isPrakashCliftonOn = isPrakashCliftonOn,
                       .isDilatancyOn = isDilatancyOn,
+                      .isRoughnessDragOn = isRoughnessDragOn,
                       .isFrictionEnergyRequired = isFrictionEnergyRequired,
                       .isCheckAbortCriteraEnabled = isCheckAbortCriteraEnabled,
                       .energiesFromAcrossFaultVelocities = energiesFromAcrossFaultVelocities,

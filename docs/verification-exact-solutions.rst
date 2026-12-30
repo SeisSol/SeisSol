@@ -129,11 +129,12 @@ The exact solutions
    slip weakening (FL=16), with a forced rupture time, and its proxy of thermal
    pressurization (FL=1058), both with a nonlinear radiation damping or
    without, for the rate-and-state laws FL=3, 4, 7 and 103, for all of these
-   with the Prakash-Clifton regularization or without, for all but the proxy
-   with thermal pressurization or without, for those of rate and state with the
-   dilatancy of the shear zone or without, for FL=103 with a slip rate of the
-   weakening that falls with the temperature of the shear zone or without, and
-   for the imposed slip rates FL=33 and 34. The friction laws follow
+   with the Prakash-Clifton regularization or without, and with the drag of the
+   roughness or without, for all but the proxy with thermal pressurization or
+   without, for those of rate and state with the dilatancy of the shear zone or
+   without, for FL=103 with a slip rate of the weakening that falls with the
+   temperature of the shear zone or without, and for the imposed slip rates
+   FL=33 and 34. The friction laws follow
    :doc:`dynamic-rupture` and :doc:`slip-rate-on-dr` and the publications they
    point to, not the code they are meant to check.
 
@@ -230,6 +231,9 @@ Case                                                   What it adds
 ``fault1d-*-damping``                                  nonlinear radiation damping: slip weakening, in tilted,
                                                        anelastic and porous media as well, its proxy of thermal
                                                        pressurization, and its Prakash-Clifton regularization
+``fault1d-*-rough``                                    the drag of the roughness: slip weakening under a load
+                                                       that turns, in an anisotropic medium as well, and fast
+                                                       velocity weakening with a drag that reaches its limit
 ``fault1d-lsw-tp``, ``fault1d-lsw-tp-damping``         slip weakening with thermal pressurization, alone and
                                                        next to the nonlinear radiation damping
 ``fault1d-lsw-bimaterial-tp``                          the Prakash-Clifton regularization with it

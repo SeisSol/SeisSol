@@ -640,6 +640,12 @@ class Layer {
     return memoryContainer_[index].get(place);
   }
 
+  /// Whether the storage has the variable (bucket, scratchpad) `StorageT`.
+  template <typename StorageT>
+  [[nodiscard]] bool has() const {
+    return slots_.has<StorageT>();
+  }
+
   template <typename StorageT>
   StorageT::Type* var(AllocationPlace place = AllocationPlace::Host) {
     const auto index = slots_.slot<StorageT>();

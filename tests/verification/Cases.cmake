@@ -1368,6 +1368,7 @@ set(SEISSOL_DILATANCY
     "DynamicRupture.dil_storage=1.0e-10"
     "DynamicRupture.dil_referenceSlipRate=1.0e-6")
 set(SEISSOL_DAMPING "DynamicRupture.nonlinearRadiationDamping=1")
+set(SEISSOL_DRAG "DynamicRupture.roughnessDrag=1")
 set(SEISSOL_NORMAL_AVERAGE "DynamicRupture.strengthNormalStress='average'")
 set(SEISSOL_NORMAL_LINEAR "DynamicRupture.strengthNormalStress='linear'")
 set(SEISSOL_COLLOCATION "DynamicRupture.frictionTimeRule='collocation'")
@@ -1420,6 +1421,12 @@ seissol_add_rupture(NAME rupture-lsw-damping FL 16 FAULT fault-lsw-damping.yaml 
                     SET ${SEISSOL_DAMPING} "DynamicRupture.nrd_exponent=4")
 seissol_add_rupture(NAME rupture-lsw-undamped FL 16 FAULT fault-lsw-undamped.yaml NO_SNAPSHOT
                     SET ${SEISSOL_DAMPING} "DynamicRupture.nrd_exponent=4")
+# The drag of the roughness has exact solutions on fault1d as well; without a stiffness, it changes
+# nothing at all.
+seissol_add_rupture(NAME rupture-lsw-rough FL 16 FAULT fault-lsw-rough.yaml NO_SNAPSHOT
+                    SET ${SEISSOL_DRAG})
+seissol_add_rupture(NAME rupture-lsw-smooth FL 16 FAULT fault-lsw-smooth.yaml NO_SNAPSHOT
+                    SET ${SEISSOL_DRAG})
 # thermal pressurization, which fault1d holds against its exact solution as well; and all that a
 # slip weakening law takes at once
 set(SEISSOL_LSW_TERMS
@@ -1558,6 +1565,15 @@ seissol_add_rupture(NAME rupture-imposed-yoffe-pressure-maximum FL 33 FAULT faul
 seissol_add_rupture(NAME rupture-imposed-yoffe-regularized FL 33 FAULT fault-imposed.yaml
                     SET "DynamicRupture.SlipRateOutputType=0" ${SEISSOL_REGULARIZED}
                     EXPECT_FAILURE "needs a friction law that has a strength")
+seissol_add_rupture(NAME rupture-imposed-yoffe-rough FL 33 FAULT fault-imposed.yaml
+                    SET "DynamicRupture.SlipRateOutputType=0" ${SEISSOL_DRAG}
+                    EXPECT_FAILURE "needs a friction law that has a strength")
+seissol_add_rupture(NAME rupture-lsw-rough-negative FL 16 FAULT fault-lsw-rough-negative.yaml
+                    SET ${SEISSOL_DRAG}
+                    EXPECT_FAILURE "It has to be zero, for no drag there, or positive")
+seissol_add_rupture(NAME rupture-lsw-rough-collocation FL 16 FAULT fault-lsw-rough.yaml
+                    SET ${SEISSOL_DRAG} ${SEISSOL_COLLOCATION}
+                    EXPECT_FAILURE "takes the slip at the start of every sub-step")
 seissol_add_rupture(NAME rupture-rs-fvw-weakening-temperature FL 103 FAULT fault-rs-fvw.yaml
                     SET ${SEISSOL_RS_FVW} "DynamicRupture.rs_weakeningTemp=1173.15"
                     EXPECT_FAILURE "computes the temperature of the shear zone")
@@ -2227,6 +2243,16 @@ seissol_add_comparison(
     TOLERANCE 0
     RESTARTED 0.5
     LABELS "bitwise;restart;dr")
+# the drag of the roughness follows the slip, which a checkpoint has anyway
+seissol_add_rupture(NAME rupture-lsw-rough-restart FL 16 FAULT fault-lsw-rough.yaml
+                    SET ${SEISSOL_DRAG} RESTART 32 NO_SNAPSHOT LABELS restart)
+seissol_add_comparison(
+    NAME bitwise-rupture-lsw-rough-restart
+    REFERENCE rupture-lsw-rough
+    CANDIDATE rupture-lsw-rough-restart
+    TOLERANCE 0
+    RESTARTED 0.5
+    LABELS "bitwise;restart;dr")
 # the first sweep over the time points of a step starts from the slip rate that the step before has
 # left
 seissol_add_rupture(NAME rupture-lsw-collocation-restart FL 16 FAULT fault-lsw.yaml
@@ -2449,6 +2475,12 @@ seissol_add_comparison(
     SINGLE_TOLERANCE ${SEISSOL_RUPTURE_ROUNDING_SINGLE_lsw}
     SCALE column
     LABELS "identity;dr")
+seissol_add_comparison(
+    NAME identity-rupture-lsw-smooth
+    REFERENCE rupture-lsw
+    CANDIDATE rupture-lsw-smooth
+    TOLERANCE 0
+    LABELS "identity;dr")
 foreach (law lsw rs-fvw-tp)
   seissol_add_comparison(
       NAME identity-rupture-${law}-relabel
@@ -2538,6 +2570,11 @@ seissol_add_fault1d(NAME fault1d-lsw-damping FL 16 FAULT fault1d-lsw-damping.yam
 seissol_add_fault1d(NAME fault1d-lsw-tpapprox-damping FL 1058 FAULT fault1d-lsw-damping.yaml
                     SET ${SEISSOL_DAMPING} "DynamicRupture.nrd_exponent=16"
                     LABELS convergence)
+# the drag of the roughness, which points against the slip so far and not against the slip rate
+seissol_add_fault1d(NAME fault1d-lsw-rough FL 16 FAULT fault1d-lsw-rough.yaml
+                    SET ${SEISSOL_DRAG}
+                        ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK}
+                    LABELS convergence)
 # The slip rate as a polynomial in time. What is left of the errors comes from the steps in which
 # the fault begins to slip or reaches the critical slip, where the slip rate has a kink.
 seissol_add_fault1d(NAME fault1d-lsw-collocation FL 16 FAULT fault1d-lsw.yaml
@@ -2587,6 +2624,8 @@ seissol_add_fault1d(NAME fault1d-rs-svw-tp FL 7 FAULT fault1d-rs-svw-tp.yaml
                     LABELS convergence)
 seissol_add_fault1d(NAME fault1d-rs-fvw FL 103 FAULT fault1d-rs-fvw.yaml
                     STEPS 2048 SET ${SEISSOL_RS_FVW} LABELS convergence)
+seissol_add_fault1d(NAME fault1d-rs-fvw-rough FL 103 FAULT fault1d-rs-fvw-rough.yaml
+                    STEPS 2048 SET ${SEISSOL_RS_FVW} ${SEISSOL_DRAG} LABELS convergence)
 seissol_add_fault1d(NAME fault1d-rs-fvw-tp FL 103 FAULT fault1d-rs-fvw-tp.yaml
                     STEPS 2048 SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_FAULT1D_TP_OUTPUT}
                         ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_TP_MASK}
@@ -2687,6 +2726,10 @@ seissol_add_fault1d(NAME fault1d-anisotropic-lsw-damping FL 16
                     FAULT fault1d-lsw-oblique-damping.yaml
                     MATERIAL material-fault1d-anisotropic.yaml REQUIRE equations=anisotropic
                     SET ${SEISSOL_DAMPING} "DynamicRupture.nrd_exponent=4"
+                    LABELS convergence)
+seissol_add_fault1d(NAME fault1d-anisotropic-lsw-rough FL 16 FAULT fault1d-lsw-rough.yaml
+                    MATERIAL material-fault1d-anisotropic.yaml REQUIRE equations=anisotropic
+                    SET ${SEISSOL_DRAG}
                     LABELS convergence)
 # FL=6 on the mesh of one medium: the strength follows the normal stress that the slip changes
 seissol_add_fault1d(NAME fault1d-anisotropic-lsw-regularized FL 6

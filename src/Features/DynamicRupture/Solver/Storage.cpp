@@ -38,6 +38,10 @@ void DynamicRupture::addTo(Storage& storage) {
   storage.add<ImpAndEta>(mask, Alignment, allocationModeDR(), true);
   storage.add<ImpedanceMatrices>(mask, Alignment, allocationModeDR(), true);
   storage.add<Skin>(mask, Alignment, allocationModeDR(), true);
+  if (hasRoughnessDrag) {
+    storage.add<DragStiffness>(mask, Alignment, allocationModeDR(), true);
+    storage.add<DragLimit>(mask, Alignment, allocationModeDR(), true);
+  }
   storage.add<RuptureTime>(mask, Alignment, allocationModeDR());
 
   // NOTE: the number of stress sources per face is passed here.

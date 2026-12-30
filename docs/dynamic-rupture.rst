@@ -801,6 +801,50 @@ The damping leaves the friction coefficient as it is.
 The shear tractions of the fault output are those on the fault, that is, where it slips, the strength and the damping together; the frictional work of the energy output includes what the damping dissipates.
 The damping is not to be confused with ``etadamp``, which scales the normal stress that the waves bring to the fault.
 
+.. _roughness-drag:
+
+Drag of the roughness
+~~~~~~~~~~~~~~~~~~~~~
+
+Natural faults are rough at all scales, and a mesh follows the longest wavelengths at best.
+Once a rough fault has slipped, its two sides do not fit any more: the rock around the bumps has to deform, and resists the slip in addition to the friction.
+Fang and Dunham (2013), `Journal of Geophysical Research: Solid Earth <https://doi.org/10.1002/jgrb.50262>`__, derive this resistance for elastic rock, on average over the bumps.
+It grows with the slip :math:`D`,
+
+.. math::
+
+  \tau_\mathrm{drag} = k D, \qquad k = \frac{8 \pi^3 \alpha^2}{\lambda_{min}} \frac{G}{1 - \nu},
+
+where :math:`G` is the shear modulus and :math:`\nu` Poisson's ratio.
+The roughness has the ratio :math:`\alpha` of the amplitude to the wavelength, :math:`10^{-3}` to :math:`10^{-2}` on natural faults, for all wavelengths down to :math:`\lambda_{min}`, which is to be longer than the slip.
+With :math:`G / (1 - \nu)` = 40 GPa and wavelengths down to 100 m, the drag is 0.1 to 10 MPa per metre of slip.
+If the fault of the mesh is rough itself, down to the wavelength :math:`\lambda_{mesh}`, only the shorter ones are missing, and :math:`1 / \lambda_{min} - 1 / \lambda_{mesh}` takes the place of :math:`1 / \lambda_{min}`.
+
+:code:`roughnessDrag = 1` in the :code:`DynamicRupture` namelist adds the drag to a friction law that has a strength; with an imposed slip rate, SeisSol stops with an error.
+
+.. code-block:: Fortran
+
+  &DynamicRupture
+  roughnessDrag = 1                    ! Drag of the roughness 0: inactive; 1: active
+
+The stiffness :math:`k` may vary along the fault, and has to be specified in the dynamic rupture yaml file.
+Where it is zero, there is no drag.
+The rock around the bumps yields before it carries more than its strength; the optional parameter :code:`drag_limit` is the largest drag.
+
+.. code-block:: YAML
+
+  !ConstantMap
+  map:
+    drag_stiffness: 1.0e6 # k [Pa/m]
+    drag_limit: 2.0e7     # [Pa]; optional, without it the drag has no limit
+
+The drag points against the slip that the fault has reached, also where it slips in another direction at the moment, and becomes smaller again if the fault slips back.
+It leaves the friction coefficient as it is, and does not heat the shear zone.
+The shear tractions of the fault output are those on the fault, that is, where it slips, the strength and the drag together; the frictional work of the energy output includes the work against the drag.
+
+Every sub-step of the friction solve takes the slip that the one before has left, so that the drag is of first order in time; :ref:`frictionTimeRule = 'collocation'<friction-time-rule>` is refused.
+This is stable for :math:`k \delta t < 2 \eta`, where :math:`\delta t` is the length of a sub-step and :math:`\eta = (1/Z^+ + 1/Z^-)^{-1}` the radiation damping of the shear impedances :math:`Z = \rho c_s` on both sides: up to about :math:`10^{10}` Pa/m for a sub-step of a millisecond.
+
 
 Nucleation
 ~~~~~~~~~~~~~~~~~~~~~~

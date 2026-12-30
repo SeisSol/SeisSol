@@ -35,6 +35,7 @@
 #include "Features/DynamicRupture/Physics/FaultSkin.h"
 #include "Features/DynamicRupture/Physics/FaultStrength.h"
 #include "Features/DynamicRupture/Physics/NonlinearDamping.h"
+#include "Features/DynamicRupture/Physics/RoughnessDrag.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "Features/DynamicRupture/Typedefs.h"
@@ -797,8 +798,25 @@ template <typename Cfg>
 void ReceiverOutputImpl<Derived>::updateLocalTractions(LocalInfo<Cfg>& local,
                                                        double strength,
                                                        double strengthSlope) {
-  const auto component1 = local.iniTraction1 + local.faceAlignedStress12;
-  const auto component2 = local.iniTraction2 + local.faceAlignedStress13;
+  // the shear stress of the sources that is left for the friction to hold or to slip against: the
+  // drag of the roughness takes a part of it (see friction_law::common::dragSlip)
+  auto initial1 = local.iniTraction1;
+  auto initial2 = local.iniTraction2;
+  if (drParameters_->isRoughnessDragOn) {
+    const auto* const stiffness =
+        local.layer->template var<DynamicRupture::DragStiffness>(Cfg())[local.ltsId];
+    const auto* const limit =
+        local.layer->template var<DynamicRupture::DragLimit>(Cfg())[local.ltsId];
+    const friction_law::drag::RoughnessDrag<double> roughness{.stiffness = stiffness[local.gpIndex],
+                                                              .limit = limit[local.gpIndex]};
+    const auto slip1 = stateAt<DynamicRupture::Slip1>(local, local.gpIndex);
+    const auto slip2 = stateAt<DynamicRupture::Slip2>(local, local.gpIndex);
+    const auto dragPerSlip = roughness.perSlip(misc::magnitude(slip1, slip2));
+    initial1 -= dragPerSlip * slip1;
+    initial2 -= dragPerSlip * slip2;
+  }
+  const auto component1 = initial1 + local.faceAlignedStress12;
+  const auto component2 = initial2 + local.faceAlignedStress13;
   const auto tracEla = misc::magnitude(component1, component2);
 
   // the very solve the friction laws run, in their precision, so the reconstruction cannot drift
@@ -840,14 +858,12 @@ void ReceiverOutputImpl<Derived>::updateLocalTractions(LocalInfo<Cfg>& local,
     solveAndApply(friction_law::nrd::NoDamping{});
   } else {
     if (tracEla > std::abs(strength)) {
-      local.updatedTraction1 =
-          ((local.iniTraction1 + local.faceAlignedStress12) / tracEla) * strength;
-      local.updatedTraction2 =
-          ((local.iniTraction2 + local.faceAlignedStress13) / tracEla) * strength;
+      local.updatedTraction1 = (component1 / tracEla) * strength;
+      local.updatedTraction2 = (component2 / tracEla) * strength;
 
       // update stress change
-      local.updatedTraction1 -= local.iniTraction1;
-      local.updatedTraction2 -= local.iniTraction2;
+      local.updatedTraction1 -= initial1;
+      local.updatedTraction2 -= initial2;
 
       // the shear block of eta is a multiple of the identity for every material with an isotropic
       // frame -- poroelasticity included, where the fluid column does not reach the shear rows
