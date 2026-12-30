@@ -403,6 +403,11 @@ def _written(statements):
     return [statement.leftTerm().viewed().name() for statement in statements]
 
 
+def _members(kernel):
+    """The statements of every member of a family, or those of a kernel alone."""
+    return list(kernel.values()) if isinstance(kernel, dict) else [kernel]
+
+
 class TestFusedVolume:
     """Where the operator is one per cell, the predictor of the host hands the
     corrector its volume term, the field at the end of the step less the one at
@@ -511,7 +516,8 @@ class TestFusedVolume:
             # the last kernel of the chain, where the predictor is one
             predictor = "gpu_predictorFinish" if nodal else "gpu_spaceTimePredictor"
         target = "Qext" if solver == "linearckanelastic" else "Q"
-        assert _written(recorder.kernels[predictor])[-1] == target
+        for statements in _members(recorder.kernels[predictor]):
+            assert _written(statements)[-1] == target
 
 
 class TestLeftFactor:
@@ -1041,20 +1047,21 @@ class TestSumsBeforeTheField:
         recorder = _KernelRecorder()
         adg.addTime(recorder, ["cpu", "gpu"])
         adg.addTraces(recorder, ["cpu", "gpu"])
-        statements = recorder.kernels[kernel]
-        assert _written(statements).count("Q") == 1
-        field, *added = statements[-1].rightTerm()
-        assert field.name() == "Q"
-        assert len(added) == 1
+        for statements in _members(recorder.kernels[kernel]):
+            assert _written(statements).count("Q") == 1
+            field, *added = statements[-1].rightTerm()
+            assert field.name() == "Q"
+            assert len(added) == 1
 
 
 class TestOwnAddressing:
     """The kernels of the device that run over all cells of a layer find what a
     cell holds by the number of the cell, at a distance from cell to cell that
-    they take as an argument, where the code generator can (own_addressing).
-    What a cell finds elsewhere, and every operand of the kernels that run over
-    some of the cells only, stays in tables of pointers; so does everything on
-    the host, and without own_addressing."""
+    they take as an argument, where the code generator can (own_addressing); so
+    do those that take the numbers of their cells from a list. What a cell finds
+    elsewhere, and every operand of the other kernels that run over some of the
+    cells only, stays in tables of pointers; so does everything on the host, and
+    without own_addressing."""
 
     @staticmethod
     def _generated(equation, solver, numMechanisms=0, own=True, **more):
@@ -1089,11 +1096,14 @@ class TestOwnAddressing:
         return recorder.kernels
 
     @staticmethod
-    def _operands(statements):
+    def _operands(statements, listed=False):
         """The families of the operands that differ from cell to cell: the
-        ones found by the number of the cell, and the ones found in a table."""
+        ones found by the number of the cell, and the ones found in a table.
+        With `listed`, the kernel has to take the numbers from a list."""
         from yateto.ast.node import IndexedTensor
-        from yateto.type import RUNTIME, strided
+        from yateto.type import RUNTIME, indexed, strided
+
+        numbered = indexed(stride=RUNTIME) if listed else strided(stride=RUNTIME)
 
         byNumber, inTables = set(), set()
 
@@ -1105,7 +1115,7 @@ class TestOwnAddressing:
                     or tensor.is_compute_constant()
                     or tensor.isPassedByValue()
                 ):
-                    if tensor.addressing == strided(stride=RUNTIME):
+                    if tensor.addressing == numbered:
                         byNumber.add(tensor.baseName())
                     else:
                         inTables.add(tensor.baseName())
@@ -1119,7 +1129,6 @@ class TestOwnAddressing:
     @pytest.mark.parametrize(
         "equation, solver, mechanisms, kernel, operands",
         [
-            ("elastic", "linearck", 0, "derivative", {"Q", "I", "dQ"}),
             (
                 "viscoelastic",
                 "linearckanelastic",
@@ -1164,6 +1173,17 @@ class TestOwnAddressing:
         assert operands <= byNumber
 
     @pytest.mark.parametrize("nodal", [False, True])
+    def test_the_predictor_takes_the_numbers_of_its_cells(self, nodal):
+        """Some cells of a layer write their derivatives, and the others keep
+        them. Not every cell has a place for them, so they stay in a table."""
+        generated = self._generated("elastic", "linearck", material_nodal=nodal)
+        writing, keeping = _members(generated["gpu_derivative"])
+        for statements, inTables in ((writing, {"dQ"}), (keeping, set())):
+            byNumber, found = self._operands(statements, listed=True)
+            assert {"Q", "I"} <= byNumber
+            assert found == inTables
+
+    @pytest.mark.parametrize("nodal", [False, True])
     def test_the_traces_stay_in_tables(self, nodal):
         generated = self._generated("elastic", "linearck", material_nodal=nodal)
         assert self._operands(generated["gpu_faceTraces"]) == ({"I"}, {"faceTraces"})
@@ -1198,16 +1218,15 @@ class TestOwnAddressing:
         some = {name for name in generated if name.startswith("gpu_")} - overLayer
         assert {"gpu_faceDerivatives", "gpu_weightAdjust"} <= some
         for name in some:
-            members = generated[name]
-            if not isinstance(members, dict):
-                members = {(): members}
-            for statements in members.values():
+            for statements in _members(generated[name]):
                 assert self._operands(statements)[0] == set(), name
 
     def test_the_host_keeps_its_operands(self):
         generated = self._generated("elastic", "linearck")
         for kernel in ("derivative", "volume"):
-            assert self._operands(generated[kernel])[0] == set()
+            for statements in _members(generated[kernel]):
+                for listed in (False, True):
+                    assert self._operands(statements, listed)[0] == set()
 
     @pytest.mark.parametrize(
         "equation, solver, mechanisms",
@@ -1219,11 +1238,10 @@ class TestOwnAddressing:
     )
     def test_everything_in_tables_without_it(self, equation, solver, mechanisms):
         generated = self._generated(equation, solver, mechanisms, own=False)
-        for name, members in generated.items():
-            if not isinstance(members, dict):
-                members = {(): members}
-            for statements in members.values():
-                assert self._operands(statements)[0] == set(), name
+        for name, kernel in generated.items():
+            for statements in _members(kernel):
+                for listed in (False, True):
+                    assert self._operands(statements, listed)[0] == set(), name
 
     def test_only_an_exporter_that_knows_distances(self):
         from kernels import addressing

@@ -126,9 +126,11 @@ def generated_kernels(directory, simulations=1, basis=NAMES[0]):
         "drQuadRule": "dunavant",
         "unit_tests": "none",
     }
-    # nothing is generated for the device: TensorForge need not be there
+    # nothing is generated for the device: TensorForge need not be there (its interface takes
+    # the numbers of the cells, see kernels.addressing)
     tensorforge = SimpleNamespace(
-        use_fusedgemm_cost=lambda: False, get_routine_generator=lambda yateto: None
+        use_fusedgemm_cost=lambda: False,
+        get_routine_generator=lambda yateto: SimpleNamespace(INTERFACE_VERSION=8),
     )
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(generate, "MetaGenerator", Recorder)

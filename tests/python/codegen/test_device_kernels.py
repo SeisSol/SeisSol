@@ -39,10 +39,12 @@ OF_FACE = {
 }
 
 # the predictors of the host with the kernel of the device that stands for each, or the first
-# of a chain of them
+# of a chain of them; one that is a family writes the time derivatives, or keeps them
 CHAIN = [f"gpu_predictor{part}" for part in ("Start", "Operator", "System", "Finish")]
 PREDICTORS = {
     "derivative": ["gpu_derivative"],
+    "_derivative_0": ["_gpu_derivative_0"],
+    "_derivative_1": ["_gpu_derivative_1"],
     "spaceTimePredictor": ["gpu_spaceTimePredictor", CHAIN[0]],
 }
 
@@ -131,8 +133,13 @@ def test_every_kernel_has_a_test(kernels, configuration):
 def test_a_kernel_computes_what_that_of_the_host_does(kernels, configuration):
     compared = 0
     for name, device in kernels[configuration].items():
-        host = kernels[configuration].get(name.replace("gpu_", ""))
-        if "gpu_" not in name or host is None or name[len("::gpu_") :] in PREDICTORS:
+        nameOfHost = name.replace("gpu_", "")
+        host = kernels[configuration].get(nameOfHost)
+        if (
+            "gpu_" not in name
+            or host is None
+            or nameOfHost.removeprefix("::") in PREDICTORS
+        ):
             continue
         values = values_of(device, host)
         assert_same(results(device, values), results(host, values))
