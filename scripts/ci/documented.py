@@ -13,6 +13,8 @@
                           tables of names (.fileName = "name") of the files with a ParameterReader
   sections                the ones of the parameter file (readSubNode("name")), as &Name
   environment variables   the names read from a utils::Env (env.get...("NAME")), after any prefix
+  options of the          the ones of the command lines (args.addOption("name", ...)), as --name
+  programs
   build options           option(NAME ...) and set(NAME ... CACHE ...) in CMakeLists.txt and cmake/
 
 A parameter or option is documented if a page of docs/ or docs/parameters.par shows it as code: in
@@ -52,6 +54,7 @@ ENVIRONMENT = re.compile(
     r"\b\w*[eE]nv\w*(?:\([^()]*\))?\s*\.\s*get\w*\s*(?:<[^()]*?>)?\s*\(\s*"
     r'"(?P<name>[A-Z0-9_]+)"'
 )
+ARGUMENT = re.compile(r'\badd(?:Enum)?Option\(\s*"(?P<name>[a-z0-9-]+)"')
 OPTION = re.compile(r"^\s*(?:option|cmake_dependent_option)\s*\(\s*(?P<name>\w+)", re.M)
 CACHED = re.compile(
     r"^\s*set\s*\(\s*(?P<name>\w+)\s[^()]*?\bCACHE\s+(?P<kind>\w+)[^()]*\)", re.M
@@ -90,8 +93,10 @@ class Documentation:
         self.numbered = set()
         self.sections = set()
         self.variables = set()
+        self.arguments = set()
         for _, page in repository.files("docs/*.rst", "docs/*.par"):
             self.variables |= set(re.findall(r"\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b", page))
+            self.arguments |= set(re.findall(r"(?<![\w-])--([a-z][a-z0-9-]*)", page))
             text = page.lower()
             for quoted in re.finditer(r"``([^`]+)``|:code:`([^`]+)`", text):
                 code = quoted.group(1) or quoted.group(2)
@@ -116,6 +121,9 @@ class Documentation:
     def has_section(self, name):
         return name.lower() in self.sections
 
+    def has_argument(self, name):
+        return name in self.arguments
+
     def has_variable(self, name):
         return any(known.endswith("_" + name) for known in self.variables)
 
@@ -139,6 +147,9 @@ def undocumented(root):
                     text,
                     match.start("name"),
                 )
+        for match in ARGUMENT.finditer(text):
+            if not documentation.has_argument(match["name"]):
+                report("option", "--" + match["name"], path, text, match.start("name"))
         if "ParameterReader" not in text:
             continue
         for match in READ.finditer(text):

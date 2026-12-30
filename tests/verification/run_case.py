@@ -1231,13 +1231,14 @@ def join_sponge(series):
 
 def compare_energies(reference, candidate, prefix, tolerance):
     """Compare the energy output of two runs, each quantity relative to its
-    largest value in the reference: the reduction over the ranks sums in
-    another order on another number of them, so that a sum that passes
-    through zero differs by rounding beyond any bound relative to itself.
+    largest value in the reference. SeisSol sums exactly over the cells and the
+    faces: where the waves of the two runs are the same, so are the energies,
+    whatever the number of ranks and threads; hence a tolerance of zero.
 
-    The momentum is such a sum: the two sides of a fault, and the two halves
-    of a wave, carry opposite momenta, and what is left of their sum is its
-    rounding. It is reported, but not judged.
+    Where the waves differ by rounding, the momentum is reported, but not
+    judged: the two sides of a fault, and the two halves of a wave, carry
+    opposite momenta, and what is left of their sum is the rounding of the
+    waves. So it only counts with a tolerance of zero.
 
     If only the candidate has a sponge, its energies in the medium and in the
     sponge have to add up to those of the reference, and be some of each."""
@@ -1274,7 +1275,8 @@ def compare_energies(reference, candidate, prefix, tolerance):
     exceeded = {
         name: value
         for name, value in worst.items()
-        if value > tolerance and not name.startswith("energy:momentum")
+        if value > tolerance
+        and (tolerance == 0 or not name.startswith("energy:momentum"))
     }
     if exceeded:
         problems.append(

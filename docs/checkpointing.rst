@@ -35,6 +35,7 @@ A run writes checkpoints as soon as it gives ``checkpointinterval``; ``checkpoin
 Thus, the checkpoint writer is also influenced by the ASYNC parameters.
 
 The checkpoint writer will, in essence, dump the current simulation data into an Hdf5 file, without altering it.
+Before it does so, SeisSol makes sure that all values of the waves are finite (see :ref:`inf-nan`).
 
 Checkpoint Restart
 ~~~~~~~~~~~~~~~~~~

@@ -661,7 +661,8 @@ endfunction()
 # DECAY is for a candidate that a sponge damps everywhere at this rate: it is
 # held against the reference times exp(-rate t).
 # ENERGIES compares the energy output as well, each quantity to this
-# tolerance relative to its largest value; those of a candidate in the medium
+# tolerance relative to its largest value (0 where the waves of the two runs are
+# the same bit by bit); those of a candidate in the medium
 # and in its sponge add up to those of a reference without one. The runner propagates a skip: if
 # either input was skipped because this build lacks the configuration, so is
 # the comparison. With UNTIL, the candidate ends at this time, and its receivers

@@ -19,6 +19,7 @@
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/HostData.h"
 #include "Core/Memory/Tree/Layer.h"
+#include "Core/Numerical/ExactSum.h"
 #include "Core/Numerical/Quadrature.h"
 #include "Features/Plasticity/Solver/Storage.h"
 #include "GeneratedCode/init.h"
@@ -83,12 +84,11 @@ void addPlasticMoment(const LTS::Layer& layer,
   const auto copyCount = (simulationCount + SimCount - 1) / SimCount;
   const auto allCount = copyCount * SimCount;
 
-  std::vector<double> localPlasticMomentData(allCount);
-  auto* localPlasticMoment = localPlasticMomentData.data();
+  numerical::ThreadSums plasticMoments(allCount);
 
 #if !NVHPC_AVOID_OMP
-#pragma omp parallel for schedule(static) reduction(+ : localPlasticMoment[ : allCount])           \
-    shared(elements, vertices, quadratureWeightsTet)
+#pragma omp parallel for schedule(static)                                                          \
+    shared(elements, vertices, quadratureWeightsTet, plasticMoments)
 #endif
   for (std::size_t cell = 0; cell < layer.size(); ++cell) {
     if (secondaryInformation[cell].duplicate > 0) {
@@ -135,13 +135,13 @@ void addPlasticMoment(const LTS::Layer& layer,
       for (size_t qp = 0; qp < NumQuadraturePointsTet; ++qp) {
         pMoment += quadratureWeightsTet[qp] * qEtaQuadSim(qp);
       }
-      localPlasticMoment[offset + sim] += mu * jacobiDet * pMoment;
+      plasticMoments.own()[offset + sim] += mu * jacobiDet * pMoment;
     }
   }
 
   // the fused simulations past the last simulation of the run only fill up the last copy
   for (std::size_t sim = 0; sim < simulationCount; ++sim) {
-    energies.energy(PlasticMomentName, sim) += localPlasticMoment[sim];
+    energies.add(PlasticMomentName, sim, plasticMoments.total(sim));
   }
 }
 

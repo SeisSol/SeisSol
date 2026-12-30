@@ -16,6 +16,7 @@
 #include "Core/Memory/HostData.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Memory/Typedefs.h"
+#include "Core/Numerical/ExactSum.h"
 #include "Core/Parallel/MPI.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
@@ -165,14 +166,10 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
   const auto copyCount = (simulationCount + SimCount - 1) / SimCount;
   const auto allCount = copyCount * SimCount;
 
-  std::vector<double> totalFrictionalWorkData(allCount);
-  std::vector<double> staticFrictionalWorkData(allCount);
-  std::vector<double> seismicMomentData(allCount);
-  std::vector<double> potencyData(allCount);
-  auto* totalFrictionalWork = totalFrictionalWorkData.data();
-  auto* staticFrictionalWork = staticFrictionalWorkData.data();
-  auto* seismicMoment = seismicMomentData.data();
-  auto* potency = potencyData.data();
+  numerical::ThreadSums totalFrictionalWork(allCount);
+  numerical::ThreadSums staticFrictionalWork(allCount);
+  numerical::ThreadSums seismicMoment(allCount);
+  numerical::ThreadSums potency(allCount);
 
   // the unknowns of the cells at the output time, when the slip is taken as well (those of cells on
   // other ranks come from dofSync)
@@ -188,10 +185,7 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
   const auto layerSize = layer.size();
 
 #if !NVHPC_AVOID_OMP
-#pragma omp parallel for reduction(+ : totalFrictionalWork[ : allCount],                           \
-                                       staticFrictionalWork[ : allCount],                          \
-                                       seismicMoment[ : allCount],                                 \
-                                       potency[ : allCount])
+#pragma omp parallel for shared(totalFrictionalWork, staticFrictionalWork, seismicMoment, potency)
 #endif
   for (std::size_t i = 0; i < layerSize; ++i) {
     if (faceInformation[i].plusSideOnThisRank) {
@@ -204,12 +198,10 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
 
       const auto offset = faceInformation[i].copy * SimCount;
 
-#pragma omp simd
       for (size_t sim = 0; sim < SimCount; sim++) {
-        staticFrictionalWork[offset + sim] += staticFrictionalWorkIncrease[sim];
+        double totalFrictionalWorkIncrease = 0.0;
         for (std::size_t j = 0; j < seissol::dr::misc::NumBoundaryGaussPoints<Cfg>; ++j) {
-          totalFrictionalWork[offset + sim] +=
-              drEnergyOutput[i].frictionalEnergy[j * SimCount + sim];
+          totalFrictionalWorkIncrease += drEnergyOutput[i].frictionalEnergy[j * SimCount + sim];
         }
 
         const double areaWeight = godunovData[i].doubledSurfaceArea;
@@ -280,8 +272,10 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
           momentIncrease = potencyIncrease * mu;
         }
 
-        potency[offset + sim] += potencyIncrease;
-        seismicMoment[offset + sim] += momentIncrease;
+        totalFrictionalWork.own()[offset + sim] += totalFrictionalWorkIncrease;
+        staticFrictionalWork.own()[offset + sim] += staticFrictionalWorkIncrease[sim];
+        potency.own()[offset + sim] += potencyIncrease;
+        seismicMoment.own()[offset + sim] += momentIncrease;
       }
     }
   }
@@ -317,10 +311,10 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
   }
 
   for (std::size_t sim = 0; sim < simulationCount; ++sim) {
-    energies.energy(TotalFrictionalWork, sim) += totalFrictionalWork[sim];
-    energies.energy(StaticFrictionalWork, sim) += staticFrictionalWork[sim];
-    energies.energy(SeismicMoment, sim) += seismicMoment[sim];
-    energies.energy(Potency, sim) += potency[sim];
+    energies.add(TotalFrictionalWork, sim, totalFrictionalWork.total(sim));
+    energies.add(StaticFrictionalWork, sim, staticFrictionalWork.total(sim));
+    energies.add(SeismicMoment, sim, seismicMoment.total(sim));
+    energies.add(Potency, sim, potency.total(sim));
   }
 }
 

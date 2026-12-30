@@ -56,6 +56,15 @@ class HostData {
 
   [[nodiscard]] bool isEverything() const { return everything_; }
 
+  /// whether the variable `StorageT` of `storage` is among them
+  template <typename StorageT, typename StorageType>
+  [[nodiscard]] bool contains(const StorageType& storage) const {
+    const auto has = [&](std::size_t variable) {
+      return variables_.contains(std::make_pair(static_cast<const void*>(&storage), variable));
+    };
+    return everything_ || has(AllVariables) || has(storage.template info<StorageT>().index);
+  }
+
   [[nodiscard]] bool empty() const { return !everything_ && variables_.empty(); }
 
   /// the number of variables; zero for everything

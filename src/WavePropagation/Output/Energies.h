@@ -10,6 +10,7 @@
 
 #include "Core/Common/Unit.h"
 #include "Core/Memory/HostData.h"
+#include "Core/Numerical/ExactSum.h"
 #include "WavePropagation/Physics/EnergyBase.h"
 
 #include <cstddef>
@@ -28,7 +29,8 @@ const SIUnit& siUnit(model::EnergyUnit unit);
 /**
  * The energies of the energy output, by their names, each for every simulation of the run: those
  * of the materials of the wave propagation (model::EnergyCompute), and those that the features add
- * (EnergyContribution).
+ * (EnergyContribution). They are summed exactly over the cells and faces of all ranks (see
+ * numerical::ExactSum), so that they depend neither on the number of threads nor on the partition.
  */
 class EnergiesStorage {
   public:
@@ -42,13 +44,16 @@ class EnergiesStorage {
   size_t addEnergyInPart(std::string_view part, const model::EnergyDescriptor& descriptor);
   /// The name of the energy `name` in the part `part` of the domain (see addEnergyInPart()).
   [[nodiscard]] static std::string nameInPart(std::string_view part, std::string_view name);
-  double& energy(size_t handle, size_t sim);
+  /// Adds `sum` to what this rank has of the energy `name` in the simulation `sim`.
+  void add(std::string_view name, size_t sim, const numerical::ExactSum& sum);
+  /// Sums up what the ranks have added; from then on, energy() gives the energies. Collective.
+  void sumOverRanks();
+  /// the energy as of the last sumOverRanks()
   [[nodiscard]] double energy(size_t handle, size_t sim) const;
-  double& energy(std::string_view name, size_t sim);
   [[nodiscard]] double energy(std::string_view name, size_t sim) const;
   [[nodiscard]] bool has(std::string_view name) const;
   [[nodiscard]] const std::vector<model::EnergyDescriptor>& descriptors() const;
-  std::vector<double>& values();
+  /// sets all energies to zero
   void reset();
   /// The handles of the energies that an output computes, in the order of their registration: all,
   /// or those of every output only if it skips the energies of the volume (`volume`).
@@ -61,6 +66,8 @@ class EnergiesStorage {
   std::string_view keep(std::string text);
 
   std::size_t simcount_{1};
+  /// what has been added on this rank, and the values of the sums over all ranks
+  std::vector<numerical::ExactSum> sums_;
   std::vector<double> values_;
   std::vector<model::EnergyDescriptor> descriptors_;
   // (shared, so that a copy of the storage keeps what its descriptors refer to)
@@ -95,8 +102,9 @@ class EnergyContribution {
   /// adds the data it reads to the host copies `hostData` of the energy output
   virtual void addHostData(initializer::HostData& hostData) = 0;
 
-  /// adds its energies on this rank to `energies`; `volume` says whether the output computes the
-  /// energies of the volume this time
+  /// adds its energies on this rank to `energies` (EnergiesStorage::add()), with sums that do not
+  /// depend on the threads (see numerical::ThreadSums); `volume` says whether the output computes
+  /// the energies of the volume this time
   virtual void computeEnergies(EnergiesStorage& energies, bool volume) = 0;
 
   /// once the energies of all ranks are summed in `energies`, at the output at the time `time`

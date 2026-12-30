@@ -8,6 +8,7 @@
 #include "Energies.h"
 
 #include "Core/Common/Unit.h"
+#include "Core/Numerical/ExactSum.h"
 #include "WavePropagation/Physics/EnergyBase.h"
 
 #include <algorithm>
@@ -51,6 +52,7 @@ size_t EnergiesStorage::addEnergy(const model::EnergyDescriptor& descriptor) {
   const auto index = descriptors_.size();
   handles_.emplace(std::string(descriptor.name), index);
   descriptors_.emplace_back(descriptor);
+  sums_.resize(sums_.size() + simcount_);
   values_.resize(values_.size() + simcount_, 0);
   return index;
 }
@@ -80,9 +82,11 @@ std::string_view EnergiesStorage::keep(std::string text) {
   return *texts_.emplace_back(std::make_shared<const std::string>(std::move(text)));
 }
 
-double& EnergiesStorage::energy(size_t handle, size_t sim) {
-  return values_[simcount_ * handle + sim];
+void EnergiesStorage::add(std::string_view name, size_t sim, const numerical::ExactSum& sum) {
+  sums_[simcount_ * handleOf(name) + sim] += sum;
 }
+
+void EnergiesStorage::sumOverRanks() { values_ = numerical::sumOverRanks(sums_); }
 
 [[nodiscard]] double EnergiesStorage::energy(size_t handle, size_t sim) const {
   return values_[simcount_ * handle + sim];
@@ -99,10 +103,6 @@ double& EnergiesStorage::energy(size_t handle, size_t sim) {
   return it->second;
 }
 
-double& EnergiesStorage::energy(std::string_view name, size_t sim) {
-  return energy(handleOf(name), sim);
-}
-
 [[nodiscard]] double EnergiesStorage::energy(std::string_view name, size_t sim) const {
   return energy(handleOf(name), sim);
 }
@@ -115,9 +115,10 @@ double& EnergiesStorage::energy(std::string_view name, size_t sim) {
   return descriptors_;
 }
 
-std::vector<double>& EnergiesStorage::values() { return values_; }
-
-void EnergiesStorage::reset() { std::ranges::fill(values_, 0); }
+void EnergiesStorage::reset() {
+  std::ranges::fill(sums_, numerical::ExactSum());
+  std::ranges::fill(values_, 0);
+}
 
 std::vector<std::size_t> EnergiesStorage::computed(bool volume) const {
   std::vector<std::size_t> handles;

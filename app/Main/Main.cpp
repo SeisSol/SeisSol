@@ -284,8 +284,9 @@ int checkMain(int argc, char* argv[], const seissol::initializer::CheckOptions& 
             << "without running it.";
   const auto overrides = extractOverrides(argc, argv);
   auto args = commandLine();
-  if (args.parse(argc, argv) != utils::Args::Success) {
-    return 1;
+  const auto parsed = args.parse(argc, argv);
+  if (parsed != utils::Args::Success) {
+    return parsed == utils::Args::Help ? 0 : 1;
   }
   const auto* parameterFile = args.getAdditionalArgument("parameterfile", "parameters.par");
   const auto checkpoint =
@@ -489,7 +490,8 @@ int main(int argc, char* argv[]) {
     auto args = commandLine();
     switch (args.parse(argc, argv)) {
     case utils::Args::Help: {
-      [[fallthrough]];
+      seissol::Mpi::mpi.finalize();
+      return 0;
     }
     case utils::Args::Error: {
       seissol::Mpi::mpi.finalize();

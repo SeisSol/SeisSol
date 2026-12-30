@@ -105,8 +105,9 @@ int runMain(int argc, char* argv[]) {
                  utils::Args::Required,
                  false);
 
-  if (args.parse(argc, argv) != utils::Args::Success) {
-    return -1;
+  const auto parsed = args.parse(argc, argv);
+  if (parsed != utils::Args::Success) {
+    return parsed == utils::Args::Help ? 0 : -1;
   }
 
   ProxyConfig config{};
