@@ -11,8 +11,9 @@
 // IWYU pragma: begin_exports
 
 #include "BaseDRInitializer.h"
+#include "DilatancyInitializer.h"
 #include "ImposedSlipRatesInitializer.h"
-#include "InitializerWithTerm.h"
+#include "InitializerWithTerms.h"
 #include "LinearSlipWeakeningInitializer.h"
 #include "NoFaultInitializer.h"
 #include "NonlinearDampingInitializer.h"

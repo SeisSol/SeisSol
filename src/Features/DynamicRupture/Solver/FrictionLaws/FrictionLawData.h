@@ -90,7 +90,7 @@ struct FrictionLawData {
   // R+S FVW
   const real (*__restrict srW)[misc::NumPaddedPoints<Cfg>]{};
 
-  // TP
+  // TP; the pressure also with DrainedDilatancy
   real (*__restrict temperature)[misc::NumPaddedPoints<Cfg>]{};
   real (*__restrict pressure)[misc::NumPaddedPoints<Cfg>]{};
   /// the grid points of a face follow each other; see LTSThermalPressurization::Theta
@@ -98,6 +98,12 @@ struct FrictionLawData {
   real (*__restrict pressureSpectrum)[misc::NumPaddedPoints<Cfg>]{};
   const real (*__restrict halfWidthShearZone)[misc::NumPaddedPoints<Cfg>]{};
   const real (*__restrict hydraulicDiffusivity)[misc::NumPaddedPoints<Cfg>]{};
+
+  // dilatancy; the drainage only with DrainedDilatancy
+  real (*__restrict porosity)[misc::NumPaddedPoints<Cfg>]{};
+  const real (*__restrict dilatancyCoefficient)[misc::NumPaddedPoints<Cfg>]{};
+  const real (*__restrict dilatancySlipScale)[misc::NumPaddedPoints<Cfg>]{};
+  const real (*__restrict drainageTime)[misc::NumPaddedPoints<Cfg>]{};
 
   // ISR
   const real (*__restrict imposedSlipDirection1)[misc::NumPaddedPoints<Cfg>]{};

@@ -18,7 +18,7 @@
 namespace seissol::dr::initializer {
 
 /// What the regularization after Prakash and Clifton adds to the initializer of a law of rate and
-/// state (see InitializerWithTerm).
+/// state (see InitializerWithTerms).
 class RegularizedNormalStressInitializer {
   public:
   /**

@@ -22,6 +22,7 @@ add_library(seissol-dynamicrupture OBJECT
     Setup/FaultParameterDB.cpp
     Setup/Factory.cpp
     Setup/Initializer/BaseDRInitializer.cpp
+    Setup/Initializer/DilatancyInitializer.cpp
     Setup/Initializer/ImposedSlipRatesInitializer.cpp
     Setup/Initializer/LinearSlipWeakeningInitializer.cpp
     Setup/Initializer/NonlinearDampingInitializer.cpp

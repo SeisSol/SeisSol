@@ -258,9 +258,9 @@ struct LTSRateAndStateFastVelocityWeakening : public LTSRateAndState {
   void addTo(Storage& storage) override;
 };
 
-/// The variables that thermal pressurization adds to those of a friction law (see LTSWithTerm). The
-/// shear zone is the thin layer at the fault that the friction heats, which raises the pressure of
-/// the fluid in its pores.
+/// The variables that thermal pressurization adds to those of a friction law (see LTSWithTerms).
+/// The shear zone is the thin layer at the fault that the friction heats, which raises the pressure
+/// of the fluid in its pores.
 struct LTSThermalPressurization {
   public:
   LTSThermalPressurization() = default;
@@ -333,24 +333,70 @@ struct LTSRegularizedNormalStress {
                                           DynamicRupture::Storage& storage);
 };
 
+/// The variables that the dilatancy of the shear zone adds to those of a law of rate and state (see
+/// dr::friction_law::SegallRiceDilatancy).
+struct LTSDilatancy {
+  public:
+  explicit LTSDilatancy(const initializer::parameters::DRParameters* /*parameters*/) {}
+
+  template <typename Cfg>
+  using PointReals = DynamicRupture::PointReals<Cfg>;
+
+  /// the porosity of the shear zone, per point, counted from the one that it starts with
+  struct Porosity : public initializer::VariantVariable<PointReals> {};
+  /// how much the steady porosity grows where the slip rate grows by the factor e, per point;
+  /// `dil_coefficient` in the file of the fault
+  struct Coefficient : public initializer::VariantVariable<PointReals> {};
+  /// the slip over which the porosity approaches its steady state (m), per point; `dil_slipScale`
+  /// in the file of the fault
+  struct SlipScale : public initializer::VariantVariable<PointReals> {};
+
+  static void addTo(DynamicRupture::Storage& storage);
+
+  static void registerCheckpointVariables(io::instance::checkpoint::CheckpointManager& manager,
+                                          DynamicRupture::Storage& storage);
+};
+
+/// The variables of a shear zone whose fluid flows in from the rock beside it (see
+/// dr::friction_law::DrainedDilatancy).
+struct LTSDrainage {
+  public:
+  explicit LTSDrainage(const initializer::parameters::DRParameters* /*parameters*/) {}
+
+  template <typename Cfg>
+  using PointReals = DynamicRupture::PointReals<Cfg>;
+
+  /// the change of the pore pressure in the shear zone since the start (Pa), per point; a fall is
+  /// positive, like a tensile stress
+  struct Pressure : public initializer::VariantVariable<PointReals> {};
+  /// the time within which the pressure evens out (s), per point; `dil_drainageTime` in the file of
+  /// the fault
+  struct DrainageTime : public initializer::VariantVariable<PointReals> {};
+
+  static void addTo(DynamicRupture::Storage& storage);
+
+  static void registerCheckpointVariables(io::instance::checkpoint::CheckpointManager& manager,
+                                          DynamicRupture::Storage& storage);
+};
+
 /**
- * The storage `LawT` of a friction law together with the variables of a term `TermT` that adds to
- * the law (e.g. LTSThermalPressurization). A law with several terms nests them.
+ * The storage `LawT` of a friction law together with the variables of the terms `TermTs` that add
+ * to the law (e.g. LTSThermalPressurization).
  */
-template <typename LawT, typename TermT>
-struct LTSWithTerm : public LawT, public TermT {
-  explicit LTSWithTerm(const initializer::parameters::DRParameters* parameters)
-      : LawT(parameters), TermT(parameters) {}
+template <typename LawT, typename... TermTs>
+struct LTSWithTerms : public LawT, public TermTs... {
+  explicit LTSWithTerms(const initializer::parameters::DRParameters* parameters)
+      : LawT(parameters), TermTs(parameters)... {}
 
   void addTo(DynamicRupture::Storage& storage) override {
     LawT::addTo(storage);
-    TermT::addTo(storage);
+    (TermTs::addTo(storage), ...);
   }
 
   void registerCheckpointVariables(io::instance::checkpoint::CheckpointManager& manager,
                                    DynamicRupture::Storage& storage) const override {
     LawT::registerCheckpointVariables(manager, storage);
-    TermT::registerCheckpointVariables(manager, storage);
+    (TermTs::registerCheckpointVariables(manager, storage), ...);
   }
 };
 

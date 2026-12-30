@@ -168,6 +168,29 @@ void LTSRegularizedNormalStress::registerCheckpointVariables(
   manager.registerData<NormalStress>("regularizedNormalStress", storage);
 }
 
+void LTSDilatancy::addTo(DynamicRupture::Storage& storage) {
+  const auto mask = initializer::LayerMask(Ghost);
+  storage.add<Porosity>(mask, Alignment, allocationModeDR());
+  storage.add<Coefficient>(mask, Alignment, allocationModeDR(), true);
+  storage.add<SlipScale>(mask, Alignment, allocationModeDR(), true);
+}
+
+void LTSDilatancy::registerCheckpointVariables(io::instance::checkpoint::CheckpointManager& manager,
+                                               DynamicRupture::Storage& storage) {
+  manager.registerData<Porosity>("porosity", storage);
+}
+
+void LTSDrainage::addTo(DynamicRupture::Storage& storage) {
+  const auto mask = initializer::LayerMask(Ghost);
+  storage.add<Pressure>(mask, Alignment, allocationModeDR());
+  storage.add<DrainageTime>(mask, Alignment, allocationModeDR(), true);
+}
+
+void LTSDrainage::registerCheckpointVariables(io::instance::checkpoint::CheckpointManager& manager,
+                                              DynamicRupture::Storage& storage) {
+  manager.registerData<Pressure>("drainedPressure", storage);
+}
+
 void LTSImposedSlipRates::addTo(Storage& storage) {
   DynamicRupture::addTo(storage);
   const auto mask = initializer::LayerMask(Ghost);

@@ -60,6 +60,9 @@ class LinearSlipWeakening {
   static constexpr bool CollocatesInTime = SpecializationT::CollocatesInTime;
   static_assert(!CollocatesInTime || !PorePressureT::Active,
                 "The pressurization of the pore fluid evolves from one sub-step to the next.");
+  static_assert(!PorePressureT::Dilates,
+                "The porosity in the steady state grows with the logarithm of the slip rate, which "
+                "this law lets go down to zero.");
 
   static void copySpecificStorageDataToLocal(FrictionLawData<Cfg>* data,
                                              DynamicRupture::Layer& layerData,
@@ -185,6 +188,9 @@ class LinearSlipWeakening {
           return ctx.strengthBuffer[pointIndex] *
                  ctx.data->slipRateMagnitude[ctx.ltsFace][pointIndex];
         },
+        [&](std::uint32_t pointIndex) {
+          return ctx.data->slipRateMagnitude[ctx.ltsFace][pointIndex];
+        },
         timeIndex,
         pressureStep);
 
@@ -256,7 +262,7 @@ class LinearSlipWeakening {
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
       ctx.normalStressBuffer[pointIndex] =
           ctx.strengthNormalStress[pointIndex] -
-          PorePressureT::fluidPressureOffset(pressureStep, pointIndex);
+          PorePressureT::fluidPressureOffset(pressureStep, pointIndex, static_cast<real>(0.0));
     });
   }
 

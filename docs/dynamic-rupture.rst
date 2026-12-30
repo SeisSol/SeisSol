@@ -595,6 +595,76 @@ With the :ref:`regularization after Prakash and Clifton<prakash-clifton>`, a cha
 
 TP generates 2 additional on-fault outputs: Pore pressure and temperature (see fault output).
 
+.. _dilatancy:
+
+Dilatancy of the shear zone (dilatancy)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+While a fault slips, its shear zone dilates: pores open between the grains, and the more of them, the faster the slip.
+If the fluid of the rock does not fill them in time, the pressure in the shear zone falls, and the fault gets stronger.
+That can slow a rupture down, or stop it (Segall and Rice, 1995, `Journal of Geophysical Research <https://doi.org/10.1029/95JB02403>`__; Segall et al., 2010, `Journal of Geophysical Research <https://doi.org/10.1029/2010JB007449>`__).
+
+:code:`dilatancy = 1` in the :code:`DynamicRupture` namelist adds this to a rate-and-state friction law (:code:`FL=3`, :code:`4`, :code:`7` and :code:`103`); with any other friction law, SeisSol stops with an error.
+The porosity :math:`\phi` of the shear zone follows Segall and Rice (1995): it approaches a steady state that grows with the slip rate :math:`V`, over the slip :math:`L_\phi`,
+
+.. math::
+
+  \frac{\partial \phi}{\partial t} = -\frac{|V|}{L_\phi} \left( \phi - \phi_{ss} \right), \qquad
+  \phi_{ss} = \phi_0 + \epsilon \ln \frac{|V|}{V_0}.
+
+As long as no fluid flows, the pressure :math:`p` of the pore fluid falls by the change of the porosity over the storage :math:`\beta` of the shear zone, that is, over what its porosity takes up per unit of pressure.
+How the fluid flows depends on :ref:`thermal pressurization<thermal-pressurization>`:
+
+* Without it, the fluid comes in from the rock the faster, the farther the pressure has fallen below its initial value :math:`p_0` ("membrane diffusion", Segall et al., 2010):
+
+  .. math::
+
+    \frac{\partial p}{\partial t} = -\frac{p - p_0}{t_f} - \frac{1}{\beta} \frac{\partial \phi}{\partial t}.
+
+* With it, the fluid diffuses across the shear zone, which the slip heats, with the hydraulic diffusivity :math:`\alpha_{hy}`.
+  The pores open where the heat is released, with the same profile over the distance :math:`y` from the fault, and :math:`\phi` is the porosity in the middle:
+
+  .. math::
+
+    \frac{\partial p}{\partial t} = \alpha_{hy} \frac{\partial^2 p}{\partial y^2} + \Lambda \frac{\partial T}{\partial t}
+    - \frac{1}{\beta} \frac{\partial \phi}{\partial t} \exp \left( -\frac{y^2}{2 w^2} \right).
+
+:math:`\beta` and :math:`V_0` hold for the whole fault, and are given in the namelist:
+
+.. code-block:: Fortran
+
+  &DynamicRupture
+  dilatancy = 1                        ! Dilatancy of the shear zone 0: inactive; 1: active
+  dil_storage = 1.0e-10                ! beta [1/Pa]; needed if it is active
+  dil_referenceSlipRate = 1.0e-9       ! V_0 [m/s]; needed if it is active
+
+The other parameters may vary along the fault, and have to be specified in the dynamic rupture yaml file.
+Where :math:`\epsilon` is zero, there is no dilatancy.
+
+.. code-block:: YAML
+
+  !ConstantMap
+  map:
+    dil_coefficient: 1.0e-4            # epsilon
+    dil_slipScale: 0.01                # L_phi [m]
+    dil_drainageTime: 100.0            # t_f [s]; only without thermal pressurization
+
+The experiments of Marone et al. (1990) fit :math:`\epsilon = 1.7 \cdot 10^{-4}` (Segall and Rice, 1995), and Segall et al. (2010) take a storage of :math:`5 \cdot 10^{-11}` to :math:`10^{-10}` 1/Pa.
+Often, :math:`L_\phi` is the slip :code:`rs_sl0` of the friction.
+The drainage time may be infinite (:code:`.inf`), for a shear zone that no fluid flows into; for one of the half width :math:`w` in a rock of the hydraulic diffusivity :math:`\alpha`, it is about :math:`w^2 / \alpha`.
+
+SeisSol starts with :math:`\phi = \phi_0`, as if the fault had crept at the slip rate :math:`V_0` for long; so :math:`V_0` is best the slip rate before the rupture.
+Only the change of the porosity matters, not :math:`\phi_0`; the law holds as long as the change is small against it.
+The friction takes the pressure that belongs to the slip rate of the same instant: the equation for the slip rate contains both.
+
+The dilatancy lowers the pressure by :math:`\epsilon \ln(V / V_0) / \beta` at most, which is 21 MPa for the values above and a slip rate of 1 m/s.
+SeisSol does not limit it.
+Where that is more than the pore pressure there is, the fluid would boil in truth, which the model does not know: compare the change of the pressure with the initial pore pressure.
+
+The pore pressure goes to the on-fault output, as with thermal pressurization, in the sign convention of the stresses: **P_f** rises where the pressure falls (see :ref:`fault output<fault-output-mask>`).
+Without thermal pressurization, it starts from zero, and the initial normal stress is the effective one.
+With the :ref:`regularization after Prakash and Clifton<prakash-clifton>`, the pressure reaches the strength with the delay of the normal stress.
+
 .. _faults-in-porous-media:
 
 Faults in porous media
@@ -617,7 +687,7 @@ The stress or traction is the total one:
     T_d: 0.0
     p: 20.0e6       # pore pressure of the medium [Pa]
 
-Thermal pressurization adds the pore pressure of its shear zone, so that the friction acts on :math:`\sigma_n + p - P_f`.
+Thermal pressurization and the :ref:`dilatancy<dilatancy>` add the pore pressure of the shear zone, so that the friction acts on :math:`\sigma_n + p - P_f`.
 An initial pore pressure is therefore to be given once, as ``p`` or as ``tp_iniPressure``, and note that their signs differ.
 
 .. _nonlinear-radiation-damping:

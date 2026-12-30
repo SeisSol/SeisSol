@@ -16,12 +16,14 @@
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawContext.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawData.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/PorePressure/Dilatancy.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
 
 namespace seissol::dr::friction_law {
 
@@ -31,13 +33,16 @@ namespace seissol::dr::friction_law {
  * It belongs to the face that is evaluated, not to the law, which serves all faces of the layer at
  * once.
  */
-template <typename Cfg, common::RangeType Type>
+template <typename Cfg, common::RangeType Type, typename DilatancyT>
 struct FluidPressureStep {
   /// the affine law that the step reduces to
   PointValues<Cfg, Type> temperatureOffset{};
   PointValues<Cfg, Type> temperatureSlope{};
   PointValues<Cfg, Type> pressureOffset{};
   PointValues<Cfg, Type> pressureSlope{};
+
+  /// what the pores of the shear zone do meanwhile
+  DilatancyT::template StepValues<Type> dilatancy{};
 
   /// what the second walk needs of the tp::SpectralStep of a wavenumber
   struct Mode {
@@ -88,20 +93,26 @@ struct FluidPressureStep {
  * for equal diffusivities, and the pressure \f$\Pi = \Sigma - \Lambda^\prime \Theta\f$ loses digits
  * for similar ones, more with each step; hence, the state here is \f$\Pi\f$ itself.
  *
+ * With SegallRiceDilatancy for `DilatancyT`, the slip also opens pores in the shear zone, spread
+ * over it as the heat is. The equation of the pressure then has the further term
+ * \f$-\frac{1}{\beta} \frac{\partial \phi}{\partial t} \exp(-y^2 / (2 w^2))\f$ on its right side,
+ * with the porosity \f$\phi\f$ in the middle of the shear zone.
+ *
  * Once for the host and the device: the wavenumber grid and the coefficients on it come with the
  * arguments of the step (FrictionLawArgs::tpGridPoints, ...). The loop over the points of the range
  * lies inside of the one over the grid, so that the host evaluates the points of a face together,
  * in vectors.
  */
-template <typename Cfg>
+template <typename Cfg, typename DilatancyT = NoDilatancy<Cfg>>
 class ThermalPressurization {
   public:
   using real = Real<Cfg>;
 
   static constexpr bool Active = true;
+  static constexpr bool Dilates = DilatancyT::Active;
 
   template <common::RangeType Type>
-  using StepCoefficients = FluidPressureStep<Cfg, Type>;
+  using StepCoefficients = FluidPressureStep<Cfg, Type, DilatancyT>;
 
   /// Points `data` at the variables of the layer that the thermal pressurization has.
   static void copyStorageToLocal(FrictionLawData<Cfg>* data,
@@ -116,6 +127,7 @@ class ThermalPressurization {
         layerData.var<LTSThermalPressurization::HalfWidthShearZone>(Cfg(), place);
     data->hydraulicDiffusivity =
         layerData.var<LTSThermalPressurization::HydraulicDiffusivity>(Cfg(), place);
+    DilatancyT::copyStorageToLocal(data, layerData, place);
   }
 
   template <common::RangeType Type>
@@ -132,7 +144,8 @@ class ThermalPressurization {
    * therefore an affine function of that one scalar,
    *   p(tau V) = pressureOffset + pressureSlope * tau V,
    * and the same for the temperature. Whatever slip rate the solve settles on, the pressure
-   * follows from these coefficients without touching the grid again.
+   * follows from these coefficients without touching the grid again. The pores that open add to it
+   * in proportion to the change of the porosity, which is the same at all wavenumbers.
    */
   template <common::RangeType Type>
   SEISSOL_HOSTDEVICE static void prepareFluidPressure(FrictionLawContext<Cfg, Type>& ctx,
@@ -140,6 +153,9 @@ class ThermalPressurization {
                                                       StepCoefficients<Type>& step) {
     const auto& drParameters = ctx.data->drParameters;
     const GridLoop<Type> grid(ctx, timeIndex);
+    if constexpr (DilatancyT::Active) {
+      DilatancyT::prepare(ctx, timeIndex, step.dilatancy);
+    }
 
     alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> temperatureDiffusion{};
     alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> temperatureSlope{};
@@ -174,6 +190,11 @@ class ThermalPressurization {
         const real heating = scaledInverseFourierCoefficient * wavenumber.heatSource;
         temperatureSlope[pointIndex] += heating * mode.thermalResponse;
         pressureSlope[pointIndex] += heating * mode.hydraulicResponse;
+        if constexpr (DilatancyT::Active) {
+          step.dilatancy.retained[pointIndex] += wavenumber.inverseFourierCoefficient *
+                                                 wavenumber.poreSource() *
+                                                 grid.retained(wavenumber, mode, pointIndex);
+        }
 
         keptMode.hydraulicDecay[pointIndex] = mode.hydraulicDecay;
         keptMode.thermalResponse[pointIndex] = mode.thermalResponse;
@@ -194,11 +215,18 @@ class ThermalPressurization {
     });
   }
 
-  /// the affine law of this step: p(tau V) = offset + slope * tau V; see prepareFluidPressure
-  template <common::RangeType Type>
-  SEISSOL_HOSTDEVICE static real fluidPressureOffset(const StepCoefficients<Type>& step,
-                                                     std::uint32_t pointIndex) {
-    return step.pressureOffset[pointIndex];
+  /// the affine law of this step: p(tau V) = offset + slope * tau V; see prepareFluidPressure. The
+  /// offset depends on the slip rate `slipRate` (m/s) if this opens pores; it is a number that
+  /// carries its derivative, then, if the slip rate is one.
+  template <common::RangeType Type, typename S>
+  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static auto fluidPressureOffset(
+      const StepCoefficients<Type>& step, std::uint32_t pointIndex, [[maybe_unused]] S slipRate) {
+    if constexpr (DilatancyT::Active) {
+      return step.pressureOffset[pointIndex] +
+             DilatancyT::pressureDrop(step.dilatancy, pointIndex, slipRate);
+    } else {
+      return step.pressureOffset[pointIndex];
+    }
   }
   template <common::RangeType Type>
   SEISSOL_HOSTDEVICE static real fluidPressureSlope(const StepCoefficients<Type>& step,
@@ -207,13 +235,15 @@ class ThermalPressurization {
   }
 
   /// Evaluate the affine law of the preceding pass at the shear heating tau * V that
-  /// `shearHeating(pointIndex)` gives, but at the points that `frozen` marks.
-  template <common::RangeType Type, typename ShearHeatingT>
+  /// `shearHeating(pointIndex)` gives, and at the slip rate `slipRate(pointIndex)` (m/s), but at
+  /// the points that `frozen` marks.
+  template <common::RangeType Type, typename ShearHeatingT, typename SlipRateT>
   SEISSOL_HOSTDEVICE static void
-      applyShearHeating(FrictionLawContext<Cfg, Type>& ctx,
-                        const ShearHeatingT& shearHeating,
-                        const StepCoefficients<Type>& step,
-                        const PointArray<std::int32_t, Cfg, Type>* frozen = nullptr) {
+      updateFluidPressure(FrictionLawContext<Cfg, Type>& ctx,
+                          const ShearHeatingT& shearHeating,
+                          [[maybe_unused]] const SlipRateT& slipRate,
+                          const StepCoefficients<Type>& step,
+                          const PointArray<std::int32_t, Cfg, Type>* frozen = nullptr) {
     const auto ltsFace = ctx.ltsFace;
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
       // without a branch, see RateAndState::updateStateVariableIterative
@@ -221,7 +251,8 @@ class ThermalPressurization {
       const real tauV = shearHeating(pointIndex);
       const real temperature =
           step.temperatureOffset[pointIndex] + step.temperatureSlope[pointIndex] * tauV;
-      const real pressure = step.pressureOffset[pointIndex] + step.pressureSlope[pointIndex] * tauV;
+      const real pressure = fluidPressureOffset(step, pointIndex, slipRate(pointIndex)) +
+                            step.pressureSlope[pointIndex] * tauV;
       const real previousTemperature = ctx.data->temperature[ltsFace][pointIndex];
       const real previousPressure = ctx.data->pressure[ltsFace][pointIndex];
       ctx.data->temperature[ltsFace][pointIndex] = keep ? previousTemperature : temperature;
@@ -229,18 +260,26 @@ class ThermalPressurization {
     });
   }
 
-  /// Advance the spectral state by the shear heating the solve settled on (see applyShearHeating),
-  /// and store it.
-  template <common::RangeType Type, typename ShearHeatingT>
+  /// Advance the spectral state by the shear heating and the slip rate the solve settled on (see
+  /// updateFluidPressure), and store it.
+  template <common::RangeType Type, typename ShearHeatingT, typename SlipRateT>
   SEISSOL_HOSTDEVICE static void finalizeFluidPressure(FrictionLawContext<Cfg, Type>& ctx,
                                                        const ShearHeatingT& shearHeating,
+                                                       const SlipRateT& slipRate,
                                                        std::uint32_t timeIndex,
                                                        const StepCoefficients<Type>& step) {
     const GridLoop<Type> grid(ctx, timeIndex);
 
     alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> heating{};
+    // the height of the profile of the pressure that the pores take away, times the half width
+    [[maybe_unused]] alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> poreSuction{};
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
       heating[pointIndex] = shearHeating(pointIndex) / grid.heatCapacity;
+      if constexpr (DilatancyT::Active) {
+        poreSuction[pointIndex] =
+            DilatancyT::undrainedPressureDrop(step.dilatancy, pointIndex, slipRate(pointIndex)) /
+            grid.inverseHalfWidth[pointIndex];
+      }
     });
 
     // what the first walk has kept, and the other wavenumbers
@@ -250,20 +289,27 @@ class ThermalPressurization {
       const auto wavenumber = grid.at(gridIndex);
       const auto& mode = step.modes[gridIndex];
       forEachPoint(ctx, [&](std::uint32_t pointIndex) {
-        grid.advance(wavenumber, mode.at(pointIndex), heating[pointIndex], pointIndex);
+        grid.advance(wavenumber,
+                     mode.at(pointIndex),
+                     heating[pointIndex],
+                     poreSuction[pointIndex],
+                     pointIndex);
       });
     }
     for (std::uint32_t gridIndex = keptModes; gridIndex < grid.count; ++gridIndex) {
       const auto wavenumber = grid.at(gridIndex);
       forEachPoint(ctx, [&](std::uint32_t pointIndex) {
         const auto mode = grid.spectralStep(wavenumber, pointIndex);
-        grid.advance(wavenumber, mode, heating[pointIndex], pointIndex);
+        grid.advance(wavenumber, mode, heating[pointIndex], poreSuction[pointIndex], pointIndex);
       });
     }
 
     // the coefficients of the preceding pass describe this very state, so the output follows from
     // them rather than from a second sum over the grid
-    applyShearHeating(ctx, shearHeating, step);
+    updateFluidPressure(ctx, shearHeating, slipRate, step);
+    if constexpr (DilatancyT::Active) {
+      DilatancyT::store(ctx, slipRate, step.dilatancy);
+    }
   }
 
   private:
@@ -299,6 +345,14 @@ class ThermalPressurization {
       real heatSource;
       real* __restrict theta;
       real* __restrict pressureSpectrum;
+
+      /// \f$ \exp(-\hat{l}^2 / 2) \f$, the transform of the profile \f$\exp(-y^2 / (2 w^2))\f$ of
+      /// the pores, over the half width
+      [[nodiscard]] SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE real poreSource() const {
+        // sqrt(2 pi)
+        constexpr auto Scale = static_cast<real>(std::numbers::sqrt2 / std::numbers::inv_sqrtpi);
+        return Scale * heatSource;
+      }
     };
 
     SEISSOL_HOSTDEVICE GridLoop(const FrictionLawContext<Cfg, Type>& ctx, std::uint32_t timeIndex)
@@ -336,11 +390,23 @@ class ThermalPressurization {
                               deltaT);
     }
 
+    /// The share of a change of the pressure at the wavenumber that is left when the step `mode`
+    /// ends, if it comes at a constant rate over the step.
+    [[nodiscard]] SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE real
+        retained(const Wavenumber& wavenumber,
+                 const tp::SpectralStep<real>& mode,
+                 std::uint32_t pointIndex) const {
+      return tp::meanDecay(hydraulicRate[pointIndex] * wavenumber.squared * deltaT,
+                           mode.hydraulicDecay);
+    }
+
     /// Advances the spectral state of a point by the step `mode` with the heating `heating`
-    /// (tau V / (rho c)).
+    /// (tau V / (rho c)), and with the pressure `poreSuction` that the opening of the pores takes
+    /// away in the middle of the shear zone if no fluid flows, times the half width.
     SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE void advance(const Wavenumber& wavenumber,
                                                           const tp::SpectralStep<real>& mode,
                                                           real heating,
+                                                          [[maybe_unused]] real poreSuction,
                                                           std::uint32_t pointIndex) const {
       // Both transforms advance by increments that vanish at the steady state, in which the
       // temperature loses what the heating brings: a mode that has got there stays there in any
@@ -353,6 +419,10 @@ class ThermalPressurization {
       wavenumber.pressureSpectrum[pointIndex] =
           pressure + (pressure * mode.hydraulicDecay +
                       undrainedTPResponse * temperatureRate * mode.hydraulicResponse);
+      if constexpr (DilatancyT::Active) {
+        wavenumber.pressureSpectrum[pointIndex] -=
+            poreSuction * wavenumber.poreSource() * retained(wavenumber, mode, pointIndex);
+      }
     }
   };
 };

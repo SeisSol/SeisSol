@@ -18,6 +18,7 @@
 #include "ImposedSlipRates.h"
 #include "LinearSlipWeakening.h"
 #include "NoFault.h"
+#include "PorePressure/Dilatancy.h"
 #include "PorePressure/NoPorePressure.h"
 #include "PorePressure/ThermalPressurization.h"
 #include "SevereVelocityWeakeningLaw.h"
@@ -128,18 +129,18 @@ void BaseFrictionSolver<Cfg, T>::evaluateKernel(seissol::parallel::runtime::Stre
                                                            SpecializationT<Cfg>,                   \
                                                            PorePressureT<Cfg>,                     \
                                                            NonlinearDamping<Cfg>>>;
-// a law of rate and state, with and without thermal pressurization and regularization
-#define SEISSOL_INSTANTIATE_RATE_AND_STATE(Cfg, LawT)                                              \
+// a law of rate and state, with and without the regularization of the normal stress
+#define SEISSOL_INSTANTIATE_RATE_AND_STATE(Cfg, LawT, PorePressureT)                               \
   template class BaseFrictionSolver<Cfg,                                                           \
-                                    LawT<Cfg, NoPorePressure<Cfg>, ImmediateNormalStress<Cfg>>>;   \
+                                    LawT<Cfg, PorePressureT<Cfg>, ImmediateNormalStress<Cfg>>>;    \
   template class BaseFrictionSolver<Cfg,                                                           \
-                                    LawT<Cfg, NoPorePressure<Cfg>, RegularizedNormalStress<Cfg>>>; \
-  template class BaseFrictionSolver<                                                               \
-      Cfg,                                                                                         \
-      LawT<Cfg, ThermalPressurization<Cfg>, ImmediateNormalStress<Cfg>>>;                          \
-  template class BaseFrictionSolver<                                                               \
-      Cfg,                                                                                         \
-      LawT<Cfg, ThermalPressurization<Cfg>, RegularizedNormalStress<Cfg>>>;
+                                    LawT<Cfg, PorePressureT<Cfg>, RegularizedNormalStress<Cfg>>>;
+// the laws of rate and state
+#define SEISSOL_INSTANTIATE_RATE_AND_STATE_LAWS(Cfg, PorePressureT)                                \
+  SEISSOL_INSTANTIATE_RATE_AND_STATE(Cfg, AgingLaw, PorePressureT)                                 \
+  SEISSOL_INSTANTIATE_RATE_AND_STATE(Cfg, SlipLaw, PorePressureT)                                  \
+  SEISSOL_INSTANTIATE_RATE_AND_STATE(Cfg, FastVelocityWeakeningLaw, PorePressureT)                 \
+  SEISSOL_INSTANTIATE_RATE_AND_STATE(Cfg, SevereVelocityWeakeningLaw, PorePressureT)
 #define SEISSOL_INSTANTIATE(Cfg)                                                                   \
   template class BaseFrictionSolver<Cfg, NoFault<Cfg>>;                                            \
   SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, NoSpecialization, NoPorePressure)                        \
@@ -150,10 +151,10 @@ void BaseFrictionSolver<Cfg, T>::evaluateKernel(seissol::parallel::runtime::Stre
   SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, RegularizedTPApprox, NoPorePressure)                     \
   SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, CollocatedNoSpecialization, NoPorePressure)              \
   SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, CollocatedTPApprox, NoPorePressure)                      \
-  SEISSOL_INSTANTIATE_RATE_AND_STATE(Cfg, AgingLaw)                                                \
-  SEISSOL_INSTANTIATE_RATE_AND_STATE(Cfg, SlipLaw)                                                 \
-  SEISSOL_INSTANTIATE_RATE_AND_STATE(Cfg, FastVelocityWeakeningLaw)                                \
-  SEISSOL_INSTANTIATE_RATE_AND_STATE(Cfg, SevereVelocityWeakeningLaw)                              \
+  SEISSOL_INSTANTIATE_RATE_AND_STATE_LAWS(Cfg, NoPorePressure)                                     \
+  SEISSOL_INSTANTIATE_RATE_AND_STATE_LAWS(Cfg, ThermalPressurization)                              \
+  SEISSOL_INSTANTIATE_RATE_AND_STATE_LAWS(Cfg, DrainedDilatancy)                                   \
+  SEISSOL_INSTANTIATE_RATE_AND_STATE_LAWS(Cfg, DilatantThermalPressurization)                      \
   template class BaseFrictionSolver<Cfg, ImposedSlipRates<Cfg, YoffeSTF<Cfg>>>;                    \
   template class BaseFrictionSolver<Cfg, ImposedSlipRates<Cfg, GaussianSTF<Cfg>>>;                 \
   template class BaseFrictionSolver<Cfg, ImposedSlipRates<Cfg, DeltaSTF<Cfg>>>;
@@ -161,5 +162,6 @@ SEISSOL_FOR_EACH_CONFIG(SEISSOL_INSTANTIATE)
 #undef SEISSOL_INSTANTIATE
 #undef SEISSOL_INSTANTIATE_SLIP_WEAKENING
 #undef SEISSOL_INSTANTIATE_RATE_AND_STATE
+#undef SEISSOL_INSTANTIATE_RATE_AND_STATE_LAWS
 
 } // namespace seissol::dr::friction_law::gpu

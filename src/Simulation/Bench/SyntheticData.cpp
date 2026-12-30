@@ -92,6 +92,7 @@ auto drParametersOf(FrictionLaw frictionLaw)
   auto parameters = std::make_shared<initializer::parameters::DRParameters>();
   parameters->frictionLawType = static_cast<dr::misc::FrictionLawType>(frictionLaw.type);
   parameters->isThermalPressureOn = frictionLaw.thermalPressurization;
+  parameters->isDilatancyOn = frictionLaw.dilatancy;
   // 6 stands for 16 with the regularization, as in the parameter file
   if (parameters->frictionLawType == dr::misc::FrictionLawType::LinearSlipWeakeningBimaterial) {
     parameters->frictionLawType = dr::misc::FrictionLawType::LinearSlipWeakening;
@@ -123,6 +124,10 @@ auto drParametersOf(FrictionLaw frictionLaw)
     parameters->undrainedTPResponse = 0.1e6;
     parameters->initialTemperature = 483.15;
     parameters->initialPressure = 0;
+  }
+  if (frictionLaw.dilatancy) {
+    parameters->dilatancyStorage = 1e-10;
+    parameters->dilatancyReferenceSlipRate = 1e-6;
   }
   if (parameters->isPrakashCliftonOn) {
     parameters->vStar = 0.1;
@@ -183,6 +188,10 @@ auto faultParametersOf(std::uint32_t type) -> std::unordered_map<std::string, do
       // thermal pressurization (TPV105)
       {"tp_halfWidthShearZone", 0.02},
       {"tp_hydraulicDiffusivity", 4e-4},
+      // the dilatancy of the shear zone; the time in which this diffusivity drains it
+      {"dil_coefficient", 1e-4},
+      {"dil_slipScale", 0.02},
+      {"dil_drainageTime", 1.0},
       // the source time functions of the imposed slip rates
       {"tau_S", 0.05},
       {"tau_R", 1.0},

@@ -53,7 +53,7 @@ if (TESTING)
     if (NOT PROXY_MATERIAL IN_LIST SEISSOL_MATERIALS_WITHOUT_DR)
         list(APPEND PROXY_CLUSTER_KERNELS all_dr godunov_dr)
         set(PROXY_FRICTION_LAWS
-            0 16 16tp 6 6tp 1058 1058pc 3 4 7 103 103tp 103tppc 33 34 35)
+            0 16 16tp 6 6tp 1058 1058pc 3 4 7 103 103tp 103dil 103tppc 103tpdilpc 33 34 35)
         set(PROXY_CLUSTER_FRICTION_LAWS 16 16tp 3tp 7)
     endif()
     foreach(kernel IN LISTS PROXY_CLUSTER_KERNELS)

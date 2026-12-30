@@ -89,6 +89,8 @@ std::vector<std::size_t> ReceiverOutput::getOutputVariables() const {
   if (drParameters_->isThermalPressureOn) {
     variables.push_back(drStorage_->info<LTSThermalPressurization::Temperature>().index);
     variables.push_back(drStorage_->info<LTSThermalPressurization::Pressure>().index);
+  } else if (drParameters_->isDilatancyOn) {
+    variables.push_back(drStorage_->info<LTSDrainage::Pressure>().index);
   }
   return variables;
 }
@@ -630,9 +632,11 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
         }
 
         auto& tpVariables = std::get<VariableID::ThermalPressurizationVariables>(outputData->vars);
-        if (tpVariables.isActive && drParameters_->isThermalPressureOn) {
-          tpVariables(TPID::Temperature, level, i) =
-              stateAt<LTSThermalPressurization::Temperature>(local, local.gpIndex);
+        if (tpVariables.isActive) {
+          if (drParameters_->isThermalPressureOn) {
+            tpVariables(TPID::Temperature, level, i) =
+                stateAt<LTSThermalPressurization::Temperature>(local, local.gpIndex);
+          }
           tpVariables(TPID::Pressure, level, i) = local.fluidPressure;
         }
       }

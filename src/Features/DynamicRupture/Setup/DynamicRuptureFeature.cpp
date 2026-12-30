@@ -93,6 +93,7 @@ DynamicRuptureFeature::DynamicRuptureFeature(
   logInfo() << "Friction law:" << misc::frictionLawName(parameters_->frictionLawType) << "("
             << static_cast<int>(parameters_->frictionLawType) << ")";
   logInfo() << "Thermal pressurization:" << (parameters_->isThermalPressureOn ? "on" : "off");
+  logInfo() << "Dilatancy of the shear zone:" << (parameters_->isDilatancyOn ? "on" : "off");
   logInfo() << "Nonlinear radiation damping:" << (parameters_->isNonlinearDampingOn ? "on" : "off");
   logInfo() << "Prakash-Clifton regularization:"
             << (parameters_->isPrakashCliftonOn ? "on" : "off");

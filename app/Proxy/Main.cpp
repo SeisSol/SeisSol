@@ -87,9 +87,10 @@ int runMain(int argc, char* argv[]) {
       'l',
       "The friction law of the faces of dynamic rupture, by its number in the "
       "parameter file (one of 0, 3, 4, 6, 7, 16, 33, 34, 35, 103, 1058; default: 0, no "
-      "friction), with tp after it for thermal pressurization (3, 4, 6, 7, 16, 103), and "
-      "then pc for the regularization after Prakash and Clifton (3, 4, 7, 16, 103, 1058; "
-      "6 has it), e.g. 103tppc",
+      "friction), with tp after it for thermal pressurization (3, 4, 6, 7, 16, 103), then "
+      "dil for the dilatancy of the shear zone (3, 4, 7, 103), and then pc for the "
+      "regularization after Prakash and Clifton (3, 4, 7, 16, 103, 1058; 6 has it), e.g. "
+      "103tpdilpc",
       utils::Args::Required,
       false);
   args.addOption("config",

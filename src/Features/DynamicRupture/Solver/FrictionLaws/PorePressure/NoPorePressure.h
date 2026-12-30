@@ -27,6 +27,8 @@ class NoPorePressure {
   using real = Real<Cfg>;
 
   static constexpr bool Active = false;
+  /// whether the slip opens pores
+  static constexpr bool Dilates = false;
 
   /// without a change of the pressure, a step has no coefficients
   template <common::RangeType Type>
@@ -47,9 +49,10 @@ class NoPorePressure {
                                                       std::uint32_t /*timeIndex*/,
                                                       StepCoefficients<Type>& /*step*/) {}
 
-  template <common::RangeType Type>
+  template <common::RangeType Type, typename S>
   SEISSOL_HOSTDEVICE static real fluidPressureOffset(const StepCoefficients<Type>& /*step*/,
-                                                     std::uint32_t /*pointIndex*/) {
+                                                     std::uint32_t /*pointIndex*/,
+                                                     S /*slipRate*/) {
     return 0;
   }
   template <common::RangeType Type>
@@ -58,16 +61,18 @@ class NoPorePressure {
     return 0;
   }
 
-  template <common::RangeType Type, typename ShearHeatingT>
+  template <common::RangeType Type, typename ShearHeatingT, typename SlipRateT>
   SEISSOL_HOSTDEVICE static void
-      applyShearHeating(FrictionLawContext<Cfg, Type>& /*ctx*/,
-                        const ShearHeatingT& /*shearHeating*/,
-                        const StepCoefficients<Type>& /*step*/,
-                        const PointArray<std::int32_t, Cfg, Type>* /*frozen*/ = nullptr) {}
+      updateFluidPressure(FrictionLawContext<Cfg, Type>& /*ctx*/,
+                          const ShearHeatingT& /*shearHeating*/,
+                          const SlipRateT& /*slipRate*/,
+                          const StepCoefficients<Type>& /*step*/,
+                          const PointArray<std::int32_t, Cfg, Type>* /*frozen*/ = nullptr) {}
 
-  template <common::RangeType Type, typename ShearHeatingT>
+  template <common::RangeType Type, typename ShearHeatingT, typename SlipRateT>
   SEISSOL_HOSTDEVICE static void finalizeFluidPressure(FrictionLawContext<Cfg, Type>& /*ctx*/,
                                                        const ShearHeatingT& /*shearHeating*/,
+                                                       const SlipRateT& /*slipRate*/,
                                                        std::uint32_t /*timeIndex*/,
                                                        const StepCoefficients<Type>& /*step*/) {}
 };

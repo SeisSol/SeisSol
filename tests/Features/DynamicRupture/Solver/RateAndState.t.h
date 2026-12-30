@@ -21,6 +21,7 @@
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawData.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/NormalStress.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/PorePressure/DrainedDilatancy.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/PorePressure/NoPorePressure.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "TestConfigs.h"
@@ -37,12 +38,14 @@ namespace seissol::unit_test {
 namespace rateandstate {
 
 /// A face of a fault with fast velocity weakening, which creeps in equilibrium until a wave loads
-/// every other point of it. `NormalStressT` is how the strength follows the normal stress.
-template <typename Cfg, typename NormalStressT = dr::friction_law::ImmediateNormalStress<Cfg>>
+/// every other point of it. `NormalStressT` is how the strength follows the normal stress, and
+/// `PorePressureT` computes the pressure of the pore fluid.
+template <typename Cfg,
+          typename NormalStressT = dr::friction_law::ImmediateNormalStress<Cfg>,
+          typename PorePressureT = dr::friction_law::NoPorePressure<Cfg>>
 struct Face {
   using real = Real<Cfg>;
-  using Law = dr::friction_law::
-      FastVelocityWeakeningLaw<Cfg, dr::friction_law::NoPorePressure<Cfg>, NormalStressT>;
+  using Law = dr::friction_law::FastVelocityWeakeningLaw<Cfg, PorePressureT, NormalStressT>;
   using Context =
       dr::friction_law::FrictionLawContext<Cfg, dr::friction_law::common::RangeType::CPU>;
   static constexpr std::uint32_t NumPoints =
@@ -58,6 +61,11 @@ struct Face {
   static constexpr double InitialSlipRate = 1e-9;
   static constexpr double EtaS = 4.6e6;
   static constexpr double Timestep = 1e-3;
+  // a shear zone whose pores open over a short slip, into which fluid comes over two of the steps
+  static constexpr double DilatancyCoefficient = 1e-4;
+  static constexpr double DilatancyStorage = 1e-10;
+  static constexpr double DilatancySlipScale = 1e-3;
+  static constexpr double DrainageTime = 2 * Timestep;
 
   alignas(Alignment) Points a{};
   alignas(Alignment) Points b{};
@@ -76,6 +84,11 @@ struct Face {
   alignas(Alignment) Points traction1{};
   alignas(Alignment) Points traction2{};
   alignas(Alignment) Points regularizedNormalStress{};
+  alignas(Alignment) Points pressure{};
+  alignas(Alignment) Points porosity{};
+  alignas(Alignment) Points dilatancyCoefficient{};
+  alignas(Alignment) Points dilatancySlipScale{};
+  alignas(Alignment) Points drainageTime{};
   alignas(Alignment) Counts unconvergedSlipRates{};
   alignas(Alignment) Counts unconvergedStates{};
   dr::ImpedancesAndEta<Cfg> impAndEta{};
@@ -97,6 +110,9 @@ struct Face {
     fill(muW, 0.2);
     fill(slipRate1, InitialSlipRate);
     fill(regularizedNormalStress, NormalStress);
+    fill(dilatancyCoefficient, DilatancyCoefficient);
+    fill(dilatancySlipScale, DilatancySlipScale);
+    fill(drainageTime, DrainageTime);
     // the state variable with which the fault creeps under the initial traction
     fill(stateVariable,
          A * std::log(2 * ReferenceSlipRate / InitialSlipRate *
@@ -106,6 +122,8 @@ struct Face {
 
     initializer::parameters::DRParameters parameters{};
     parameters.rsSr0 = ReferenceSlipRate;
+    parameters.dilatancyStorage = DilatancyStorage;
+    parameters.dilatancyReferenceSlipRate = ReferenceSlipRate;
     data.drParameters = dr::FrictionLawParameters<real>(parameters);
     data.impAndEta = &impAndEta;
     data.impedanceMatrices = &impedanceMatrices;
@@ -126,6 +144,11 @@ struct Face {
     data.traction1 = traction1;
     data.traction2 = traction2;
     data.regularizedNormalStress = regularizedNormalStress;
+    data.pressure = pressure;
+    data.porosity = porosity;
+    data.dilatancyCoefficient = dilatancyCoefficient;
+    data.dilatancySlipScale = dilatancySlipScale;
+    data.drainageTime = drainageTime;
     data.unconvergedSlipRates = unconvergedSlipRates;
     data.unconvergedStates = unconvergedStates;
 
@@ -291,6 +314,56 @@ TEST_CASE_TEMPLATE_DEFINE("DR RateAndState solves for the slip rate with a regul
   }
 }
 
+// The slip rate that opens the pores is the one that the solve finds: the fluid pressure that falls
+// with it raises the strength in the same step.
+TEST_CASE_TEMPLATE_DEFINE("DR RateAndState solves for the slip rate while the pores open" *
+                              doctest::test_suite("dynamicrupture"),
+                          Cfg,
+                          RateAndStateDilatant) {
+  if constexpr (rateandstate::IsIsotropic<Cfg>) {
+    using TestFace = rateandstate::Face<Cfg,
+                                        dr::friction_law::ImmediateNormalStress<Cfg>,
+                                        dr::friction_law::DrainedDilatancy<Cfg>>;
+    const double rounding = 100 * static_cast<double>(std::numeric_limits<Real<Cfg>>::epsilon());
+    const double tolerance = rateandstate::strengthTolerance<Cfg>();
+    TestFace face;
+    TestFace::Law::updateFrictionAndSlip(face.ctx, 0);
+    rateandstate::Face<Cfg> without;
+    rateandstate::Face<Cfg>::Law::updateFrictionAndSlip(without.ctx, 0);
+
+    constexpr double Suction = TestFace::DilatancyCoefficient / TestFace::DilatancyStorage;
+    const double retained = -std::expm1(-TestFace::Timestep / TestFace::DrainageTime) *
+                            TestFace::DrainageTime / TestFace::Timestep;
+    for (std::uint32_t point = 0; point < TestFace::NumPoints; ++point) {
+      CAPTURE(point);
+      const double slipRate = face.slipRate[0][point];
+      const double porosity =
+          -TestFace::DilatancyCoefficient * std::log(slipRate / TestFace::ReferenceSlipRate) *
+          std::expm1(-slipRate * TestFace::Timestep / TestFace::DilatancySlipScale);
+      const double pressure = porosity / TestFace::DilatancyStorage * retained;
+      CHECK(face.porosity[0][point] ==
+            doctest::Approx(porosity).epsilon(rounding).scale(TestFace::DilatancyCoefficient));
+      // (the sign of a stress: a fall is a compression less)
+      CHECK(face.pressure[0][point] == doctest::Approx(pressure).epsilon(rounding).scale(Suction));
+
+      const double traction =
+          TestFace::InitialTraction + (TestFace::isLoaded(point) ? TestFace::load(point) : 0);
+      CHECK(traction - TestFace::EtaS * slipRate ==
+            doctest::Approx(-face.mu[0][point] * (TestFace::NormalStress - pressure))
+                .epsilon(tolerance)
+                .scale(traction));
+      if (TestFace::isLoaded(point)) {
+        CHECK(pressure > 5 * Suction);
+        CHECK(slipRate < 0.99 * without.slipRate[0][point]);
+      } else {
+        CHECK(slipRate == doctest::Approx(TestFace::InitialSlipRate).epsilon(0.01));
+      }
+      CHECK(face.unconvergedSlipRates[0][point] == 0);
+      CHECK(face.unconvergedStates[0][point] == 0);
+    }
+  }
+}
+
 // The normal stress that the strength takes while the shear heating lifts the pressure of the pore
 // fluid, at a trial slip rate: it solves its equation, and its derivative is that of the solution.
 TEST_CASE_TEMPLATE_DEFINE("DR RegularizedNormalStress resolves the shear heating" *
@@ -343,6 +416,7 @@ TEST_CASE_TEMPLATE_DEFINE("DR RegularizedNormalStress resolves the shear heating
 
 TEST_CASE_TEMPLATE_APPLY(RateAndStateSolve, DynamicRuptureConfigs);
 TEST_CASE_TEMPLATE_APPLY(RateAndStateRegularized, DynamicRuptureConfigs);
+TEST_CASE_TEMPLATE_APPLY(RateAndStateDilatant, DynamicRuptureConfigs);
 TEST_CASE_TEMPLATE_APPLY(RegularizedShearHeating, DynamicRuptureConfigs);
 TEST_CASE_TEMPLATE_APPLY(RateAndStateCounts, DynamicRuptureConfigs);
 

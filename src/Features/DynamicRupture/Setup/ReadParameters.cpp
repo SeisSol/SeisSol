@@ -96,6 +96,7 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
   }
   const auto thermalPressureRequested =
       reader->readWithDefault("thermalpress", defaults.isThermalPressureOn);
+  const auto dilatancyRequested = reader->readWithDefault("dilatancy", defaults.isDilatancyOn);
   const auto nonlinearDampingRequested =
       reader->readWithDefault("nonlinearradiationdamping", defaults.isNonlinearDampingOn);
   const auto healingThreshold =
@@ -167,6 +168,7 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
 
   // for the laws that do not take a term, see the checks further down
   const bool isThermalPressureOn = thermalPressureRequested && takesThermalPressure;
+  const bool isDilatancyOn = dilatancyRequested && isRateAndState;
   const bool isNonlinearDampingOn = nonlinearDampingRequested && isSlipWeakening;
   const bool hasStrength = isRateAndState || isSlipWeakening;
   const bool isPrakashCliftonOn = prakashCliftonRequested && hasStrength;
@@ -192,6 +194,18 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
       reader->readIfRequiredAlternatives<double>({"tp_initemp", "initemp"}, isThermalPressureOn);
   const auto initialPressure = reader->readIfRequiredAlternatives<double>(
       {"tp_inipressure", "inipressure"}, isThermalPressureOn);
+
+  const auto dilatancyStorage = reader->readIfRequired<double>("dil_storage", isDilatancyOn);
+  const auto dilatancyReferenceSlipRate =
+      reader->readIfRequired<double>("dil_referencesliprate", isDilatancyOn);
+  const bool isDilatancyValid = dilatancyStorage > 0 && std::isfinite(dilatancyStorage) &&
+                                dilatancyReferenceSlipRate > 0 &&
+                                std::isfinite(dilatancyReferenceSlipRate);
+  if (isDilatancyOn && !isDilatancyValid) {
+    logError() << "The dilatancy of the shear zone needs a storage dil_storage and a slip rate "
+                  "dil_referenceSlipRate that are positive, instead of"
+               << dilatancyStorage << "and" << dilatancyReferenceSlipRate << ".";
+  }
 
   const auto vStar =
       reader->readIfRequiredAlternatives<double>({"pc_vstar", "v_star"}, isPrakashCliftonOn);
@@ -250,6 +264,14 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
                << seissol::dr::misc::frictionLawName(frictionLawType)
                << " (FL = " << static_cast<int>(frictionLawType)
                << "). Set thermalPress = 0, or choose another friction law.";
+  }
+  if (isDynamicRuptureEnabled && dilatancyRequested && !isRateAndState) {
+    logError() << utils::nospace
+               << "The dilatancy of the shear zone (dilatancy = 1) needs a rate-and-state friction "
+                  "law (FL = 3, 4, 7 or 103) and does not go together with "
+               << seissol::dr::misc::frictionLawName(frictionLawType)
+               << " (FL = " << static_cast<int>(frictionLawType)
+               << "). Set dilatancy = 0, or choose another friction law.";
   }
   if (isDynamicRuptureEnabled && nonlinearDampingRequested && !isSlipWeakening) {
     logError() << utils::nospace
@@ -374,6 +396,7 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
                       .isThermalPressureOn = isThermalPressureOn,
                       .isNonlinearDampingOn = isNonlinearDampingOn,
                       .isPrakashCliftonOn = isPrakashCliftonOn,
+                      .isDilatancyOn = isDilatancyOn,
                       .isFrictionEnergyRequired = isFrictionEnergyRequired,
                       .isCheckAbortCriteraEnabled = isCheckAbortCriteraEnabled,
                       .energiesFromAcrossFaultVelocities = energiesFromAcrossFaultVelocities,
@@ -400,6 +423,8 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
                       .undrainedTPResponse = undrainedTPResponse,
                       .initialTemperature = initialTemperature,
                       .initialPressure = initialPressure,
+                      .dilatancyStorage = dilatancyStorage,
+                      .dilatancyReferenceSlipRate = dilatancyReferenceSlipRate,
                       .vStar = vStar,
                       .prakashLength = prakashLength,
                       .dampingExponent = dampingExponent,

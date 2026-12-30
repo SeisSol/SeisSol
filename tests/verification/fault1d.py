@@ -72,6 +72,9 @@ are meant to check:
 * thermal pressurization is the convolution of the frictional heating with the
   Green's function of the diffusion across a Gaussian shear zone, rather than a
   sum over wave numbers;
+* the dilatancy is that of Segall and Rice (1995), whose porosity is a further
+  unknown of the differential equation, and the pressure that it takes from the
+  pore fluid a convolution with what the flow of the fluid leaves of it;
 * the mechanisms of an anelastic medium are those of docs/attenuation.rst,
   fitted to the quality factors as Emmerich and Korn (1987) fit them;
 * a porous medium follows the equations of Biot as de la Puente et al. (2008)
@@ -106,6 +109,11 @@ _TAG = re.compile(r"!(\w+)")
 _ENTRY = re.compile(r"^(\s*)(?:-\s+)?([A-Za-z_]\w*)\s*:\s*(.*)$")
 
 
+def _number(text):
+    """A number of an easi file; YAML writes infinity as .inf."""
+    return math.inf if text.strip().lower() == ".inf" else float(text)
+
+
 def read_constant_maps(path):
     """Read the constant maps of an easi file, per group.
 
@@ -132,7 +140,7 @@ def read_constant_maps(path):
             if entry is None:
                 raise Unsupported(f"{path}:{number + 1}: expected name: value")
             for group in groups or [None]:
-                maps.setdefault(group, {})[entry.group(2)] = float(entry.group(3))
+                maps.setdefault(group, {})[entry.group(2)] = _number(entry.group(3))
             continue
         map_indent = None
         entry = _ENTRY.match(line)
@@ -1464,6 +1472,100 @@ class ThermalPressurization:
 _GAUSS_NODES, _GAUSS_WEIGHTS = np.polynomial.legendre.leggauss(24)
 
 
+class Dilatancy:
+    """The pores that open in the shear zone while the fault slips (dilatancy=1),
+    after Segall and Rice (1995).
+
+    The porosity phi, counted from that of the steady state at the slip rate V_0,
+    follows
+
+        dphi/dt = -V / L (phi - eps ln(V / V_0)),
+
+    and lowers the pressure of the pore fluid by the rate 1 / beta dphi/dt, with
+    the storage beta of the shear zone. The flow of the fluid evens that out: of
+    a fall of the pressure on the fault, the lag s leaves the share
+
+        K(s) = exp(-s / t_f)
+
+    where the fluid comes in from the rock in proportion to the fall ("membrane
+    diffusion", Segall et al., 2010), and
+
+        K(s) = w / sqrt(w^2 + 2 a_hy s)
+
+    with thermal pressurization, which has the fluid diffuse across the shear
+    zone: the pores open with the profile exp(-y^2 / (2 w^2)) there. The pressure
+    is the convolution of the rate with K, integrated as that of the heating is
+    (see ThermalPressurization).
+    """
+
+    def __init__(self, inputs, thermal=None):
+        self.storage = inputs.get("dil_storage")
+        self.v0 = inputs.get("dil_referenceSlipRate")
+        self.coefficient = inputs.get("dil_coefficient")
+        self.length = inputs.get("dil_slipScale")
+        self.thermal = thermal
+        self.drainage_time = None
+        if thermal is None:
+            self.drainage_time = inputs.get("dil_drainageTime")
+
+    def opening(self, rate, porosity):
+        """dphi/dt at the slip rate `rate`."""
+        if rate <= 0.0:
+            return 0.0
+        steady = self.coefficient * math.log(rate / self.v0)
+        return -rate / self.length * (porosity - steady)
+
+    def _kernel(self, low, high):
+        """The integral of K over the lags [low, high]."""
+        if self.thermal is None:
+            if math.isinf(self.drainage_time):
+                return high - low
+            return (
+                -self.drainage_time
+                * np.exp(-low / self.drainage_time)
+                * np.expm1(-(high - low) / self.drainage_time)
+            )
+        width, diffusivity = self.thermal.width, self.thermal.a_hy
+        return (
+            2.0
+            * width
+            * (high - low)
+            / (
+                np.sqrt(width * width + 2.0 * diffusivity * high)
+                + np.sqrt(width * width + 2.0 * diffusivity * low)
+            )
+        )
+
+    def prepare(self, step, count):
+        """Tabulate the kernel, as ThermalPressurization.prepare does."""
+        distance = np.arange(1, count + 2, dtype=np.float64)
+        self.history = {
+            fraction: self._kernel(
+                (distance - 1.0 + fraction) * step, (distance + fraction) * step
+            )
+            for fraction in (0.0, 0.5, 1.0)
+        }
+        self.local = {
+            fraction: float(self._kernel(np.float64(0.0), np.float64(fraction * step)))
+            for fraction in (0.0, 0.5, 1.0)
+        }
+        self.openings = np.zeros(count + 1)
+        self.recorded = 0
+
+    def suction(self, fraction=0.0, current=0.0):
+        """How far the pressure has fallen at the fraction of the step that
+        follows the recorded ones, with the opening `current` within it."""
+        count = self.recorded
+        past = self.openings[:count][::-1]
+        fall = float(np.dot(past, self.history[fraction][:count]))
+        return (fall + current * self.local[fraction]) / self.storage
+
+    def record(self, opening):
+        """Close a step with the average rate of the porosity."""
+        self.openings[self.recorded] = opening
+        self.recorded += 1
+
+
 def _yoffe_convolution(t, tau_s, tau_r, cumulative):
     """The Yoffe function of duration tau_r, or its integral, convolved with
     the triangle of half-width tau_s, both of unit area.
@@ -1617,6 +1719,11 @@ class Problem:
                     "thermal pressurization takes slip weakening or rate and state"
                 )
             self.thermal = ThermalPressurization(self.inputs)
+        self.dilatancy = None
+        if int(self.inputs.get("dilatancy", default=0)):
+            if self.law not in (3, 4, 7, 103):
+                raise Unsupported("the dilatancy takes rate and state")
+            self.dilatancy = Dilatancy(self.inputs, self.thermal)
         damping = None
         if int(self.inputs.get("nonlinearRadiationDamping", default=0)):
             if self.law not in (16, 1058):
@@ -1736,7 +1843,7 @@ class Problem:
     def _rates(self, t, state, pressure, memory=None):
         normal, along_y, along_z = self.loading(t)
         # what the pore fluid takes off the normal stress: that of the medium,
-        # and that of the shear zone with thermal pressurization
+        # and that of the shear zone
         pressure = pressure + self.loading.pore_pressure(t)
         load = np.array((along_y, along_z))
         if memory is not None:
@@ -1769,6 +1876,8 @@ class Problem:
             raise Unsupported("the direction of the slip does not settle")
         self._direction = direction
         rates = [rate * direction[0], rate * direction[1], rate] + extra
+        if self.dilatancy is not None:
+            rates.append(self.dilatancy.opening(rate, state[-1]))
         change = None
         if memory is not None:
             change = self.relaxation.change(memory, rate * direction)
@@ -1778,29 +1887,46 @@ class Problem:
         state = self.friction.initial_state(self.loading)
         memory = None if self.relaxation is None else self.relaxation.start()
         thermal = self.thermal
+        dilatancy = self.dilatancy
         if thermal is not None:
             thermal.prepare(step, count)
+        if dilatancy is not None:
+            dilatancy.prepare(step, count)
+            # the porosity is the last entry of the state
+            state = state + [0.0]
         rows = []
 
-        def observe(t, state, memory):
+        def shear_zone(fraction=0.0, heating=0.0, opening=0.0):
+            """The change of the temperature and the pore pressure at the
+            fraction of the step, with what heats and opens it meanwhile."""
             pressure = temperature = 0.0
             if thermal is not None:
-                temperature, change = thermal.changes()
+                temperature, change = thermal.changes(fraction, heating)
                 pressure = change - thermal.pore_pressure
-            _, result, direction, _ = self._rates(t, state, pressure, memory)
+            if dilatancy is not None:
+                pressure -= dilatancy.suction(fraction, opening)
+            return temperature, pressure
+
+        def observe(t, state, memory):
+            temperature, pressure = shear_zone()
+            rates, result, direction, _ = self._rates(t, state, pressure, memory)
             row = dict(result)
             row["time"] = t
-            # as SeisSol's Pn0 states it: less the pore pressure of thermal
-            # pressurization, but not that of a porous medium
+            # as SeisSol's Pn0 states it: less the pore pressure of the shear
+            # zone, but not that of a porous medium
             row["effective-normal-stress"] = result["normal-stress"] + pressure
             row["slip-rate-y"] = result["slip-rate"] * direction[0]
             row["slip-rate-z"] = result["slip-rate"] * direction[1]
             row["slip"] = math.hypot(state[0], state[1])
             row["accumulated-slip"] = state[2]
-            if thermal is not None:
+            if thermal is not None or dilatancy is not None:
                 # the pore pressure as SeisSol states it, -p
                 row["pore-pressure"] = -pressure
+            if thermal is not None:
                 row["temperature"] = thermal.t0 + temperature
+            if dilatancy is not None:
+                row["porosity"] = state[-1]
+                row["opening"] = rates[-1]
             return row
 
         rows.append(observe(0.0, state, memory))
@@ -1810,6 +1936,7 @@ class Problem:
             slopes = []
             changes = []
             current = rows[-1]["heating"]
+            opening = rows[-1].get("opening", 0.0)
             for fraction, previous in ((0.0, None), (0.5, 0), (0.5, 1), (1.0, 2)):
                 probe_memory = memory
                 if previous is None:
@@ -1819,21 +1946,23 @@ class Problem:
                     probe = [s + scale * k for s, k in zip(state, slopes[previous])]
                     if memory is not None:
                         probe_memory = memory + scale * changes[previous]
-                pressure = 0.0
-                if thermal is not None:
-                    _, change = thermal.changes(fraction, current)
-                    pressure = change - thermal.pore_pressure
+                _, pressure = shear_zone(fraction, current, opening)
                 rates, result, _, change = self._rates(
                     t + fraction * step, probe, pressure, probe_memory
                 )
                 current = result["heating"]
+                if dilatancy is not None:
+                    opening = rates[-1]
                 slopes.append(rates)
                 changes.append(change)
                 heating.append(current)
+            before = state
             state = [
                 s + step / 6.0 * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
                 for s, k1, k2, k3, k4 in zip(state, *slopes)
             ]
+            if dilatancy is not None:
+                dilatancy.record((state[-1] - before[-1]) / step)
             if memory is not None:
                 k1, k2, k3, k4 = changes
                 memory = memory + step / 6.0 * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
@@ -2364,6 +2493,68 @@ def self_test():
             1e-6,
         )
 
+    # the pressure that opening pores take away: at a constant slip rate, the
+    # porosity approaches its steady state exponentially while the fluid comes in
+    # from the rock; and at a constant rate of the porosity, while the fluid
+    # diffuses across the shear zone, the integral of w / sqrt(w^2 + 2 a_hy s)
+    parameters = {"dil_storage": 1e-10, "dil_referenceSlipRate": 1e-6}
+    fault = {"dil_coefficient": 1e-4, "dil_slipScale": 0.05}
+    rate, end = 0.5, count * step
+    for drainage_time in (0.01, 0.03, math.inf):
+        pores = Dilatancy(
+            Inputs(parameters, fault | {"dil_drainageTime": drainage_time})
+        )
+        pores.prepare(step, count)
+        steady = pores.coefficient * math.log(rate / pores.v0)
+        pace = rate / pores.length
+        porosity = -steady * np.expm1(-pace * step * np.arange(count + 1))
+        for index in range(count):
+            pores.record((porosity[index + 1] - porosity[index]) / step)
+        lost = 1.0 / drainage_time
+        exact = (
+            steady
+            / pores.storage
+            * pace
+            / (pace - lost)
+            * (math.exp(-lost * end) - math.exp(-pace * end))
+        )
+        check(
+            f"suction of the pores with a drainage time of {drainage_time:g} s",
+            abs(pores.suction() - exact) / exact,
+            1e-6,
+        )
+        probe = 1e-6 * rate
+        check(
+            "rate of the porosity at a slip rate of its own",
+            abs(pores.opening(rate, 0.0) - steady * pace) / (steady * pace)
+            + abs(pores.opening(probe, pores.coefficient * math.log(probe / pores.v0)))
+            + abs(pores.opening(0.0, 1e-3)),
+            1e-12,
+        )
+    thermal = ThermalPressurization(
+        Inputs(
+            {
+                "tp_thermalDiffusivity": 1.0e-6,
+                "tp_heatCapacity": 2.7e6,
+                "tp_undrainedTPResponse": 0.1e6,
+                "tp_iniTemp": 483.15,
+                "tp_iniPressure": 0.0,
+            },
+            {"tp_hydraulicDiffusivity": 4.0e-4, "tp_halfWidthShearZone": 0.005},
+        )
+    )
+    pores = Dilatancy(Inputs(parameters, fault), thermal)
+    pores.prepare(step, count)
+    for _ in range(count):
+        pores.record(2e-3)
+    spread = thermal.width**2 / thermal.a_hy
+    exact = 2e-3 / pores.storage * spread * (math.sqrt(1.0 + 2.0 * end / spread) - 1.0)
+    check(
+        "suction of the pores while the fluid diffuses",
+        abs(pores.suction() - exact) / exact,
+        1e-12,
+    )
+
     # the integration of a rate-and-state law has converged
     fault = {
         "s_xx": -120.0e6,
@@ -2390,6 +2581,60 @@ def self_test():
             / np.max(fine["slip-rate"])
         ),
         1e-8,
+    )
+
+    # the same while the pores open: without a flow, the pressure falls by the
+    # porosity over the storage, which strengthens the fault; and pores that do not
+    # open change nothing
+    pores = {"dilatancy": 1, "dil_storage": 1e-10, "dil_referenceSlipRate": 1e-6}
+    zone = {"dil_coefficient": 1e-4, "dil_slipScale": 0.02}
+    dilatant = [
+        Problem(
+            parameters | pores,
+            fault | zone | {"dil_drainageTime": 0.03},
+            medium,
+            medium,
+        ).solve(0.1, width)
+        for width in (2e-5, 1e-5)
+    ]
+    for name in ("slip-rate", "pore-pressure", "porosity"):
+        check(
+            f"{name} of rate and state with dilatancy with half the step",
+            float(
+                np.max(np.abs(dilatant[0][name] - dilatant[1][name][::2]))
+                / np.max(np.abs(dilatant[1][name]))
+            ),
+            1e-6,
+        )
+    undrained = Problem(
+        parameters | pores,
+        fault | zone | {"dil_drainageTime": math.inf},
+        medium,
+        medium,
+    ).solve(0.1, 2e-5)
+    check(
+        "undrained pores share the fluid that they have",
+        float(
+            np.max(np.abs(undrained["pore-pressure"] * 1e-10 - undrained["porosity"]))
+            / np.max(np.abs(undrained["porosity"]))
+        ),
+        1e-12,
+    )
+    check(
+        "dilatancy slows the fault down, the less the more fluid comes in",
+        float(not undrained["slip"][-1] < dilatant[0]["slip"][-1] < coarse["slip"][-1]),
+        0.5,
+    )
+    rigid = Problem(
+        parameters | pores,
+        fault | zone | {"dil_coefficient": 0.0, "dil_drainageTime": 0.03},
+        medium,
+        medium,
+    ).solve(0.1, 2e-5)
+    check(
+        "no dilatancy without a coefficient of it",
+        float(np.max(np.abs(rigid["slip-rate"] - coarse["slip-rate"]))),
+        0.0,
     )
 
     # severe velocity weakening: the initial state holds the initial traction at

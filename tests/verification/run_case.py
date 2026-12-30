@@ -2609,6 +2609,7 @@ def _gauss_point_deviations(column, exact, events, law, imposed, keep=None):
         pore = exact["pore-pressure"]
         change = max(abs(value - pore[0]) for value in pore)
         found["pressure"] = _deviation(column("P_f"), pore, change)
+    if "temperature" in exact:
         # the change, which is small against the initial temperature
         initial = events["initial-temperature"]
         found["temperature"] = _deviation(

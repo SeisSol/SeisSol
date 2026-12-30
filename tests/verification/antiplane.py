@@ -604,6 +604,8 @@ class Antiplane:
                 )
             thermal = _ThermalPressurization(fault)
             thermal.prepare(step, steps, self.count)
+        if int(fault[None].get("dilatancy", 0)):
+            raise fault1d.Unsupported("the dilatancy has a solution on fault1d only")
 
         modes = self.k.size
         rate_k = np.zeros((modes, steps + 1), dtype=complex)

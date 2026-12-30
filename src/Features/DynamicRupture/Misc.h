@@ -332,6 +332,10 @@ struct FrictionLawParameters {
   RealT undrainedTPResponse{0.0};
   RealT initialTemperature{0.0};
   RealT initialPressure{0.0};
+  /// the storage (1/Pa) and the reference slip rate (m/s) of the dilatancy; see
+  /// SegallRiceDilatancy
+  RealT dilatancyStorage{0.0};
+  RealT dilatancyReferenceSlipRate{0.0};
   // Prakash-Clifton regularization parameter
   RealT vStar{0.0};
   RealT prakashLength{0.0};

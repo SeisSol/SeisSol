@@ -169,6 +169,32 @@ TEST_CASE("DR TPCommon InverseFourierCoefficients" * doctest::test_suite("dynami
 }
 
 // ---------------------------------------------------------------------------
+// meanDecay
+// ---------------------------------------------------------------------------
+
+TEST_CASE("DR TPCommon a shear zone that takes in fluid at a constant rate" *
+          doctest::test_suite("dynamicrupture")) {
+  using namespace tptest;
+  // With the profile exp(-y^2 / (2 w^2)) of the rate, the pressure in the middle falls to the share
+  // (sqrt(1 + 2 x) - 1) / x of what it would without a flow, after the time t = x w^2 / alpha.
+  for (const std::size_t count : {misc::DefaultTpGridPoints, 100U}) {
+    CAPTURE(count);
+    const tp::GridPoints<double> gridPoints(count);
+    const tp::InverseFourierCoefficients<double> coefficients(count);
+    for (const double x : {0.0, 1e-9, 1e-3, 0.1, 1.0, 10.0, 100.0}) {
+      CAPTURE(x);
+      double share = 0;
+      for (std::size_t i = 0; i < count; ++i) {
+        const double squared = gridPoints[i] * gridPoints[i];
+        share += coefficients[i] * std::exp(-0.5 * squared) *
+                 tp::meanDecay(x * squared, std::expm1(-x * squared));
+      }
+      CHECK(share == doctest::Approx(2 / (std::sqrt(1 + 2 * x) + 1)).epsilon(1e-6));
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
 // GaussianHeatSource
 // ---------------------------------------------------------------------------
 

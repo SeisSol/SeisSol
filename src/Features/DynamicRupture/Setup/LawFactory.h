@@ -86,14 +86,45 @@ struct WithoutPorePressure {
 /// What the thermal pressurization adds to the parts of a friction law.
 struct WithTP {
   template <typename StorageT>
-  using Storage = seissol::LTSWithTerm<StorageT, seissol::LTSThermalPressurization>;
+  using Storage = seissol::LTSWithTerms<StorageT, seissol::LTSThermalPressurization>;
   template <typename InitializerT>
   using Initializer =
-      initializer::InitializerWithTerm<InitializerT, initializer::ThermalPressurizationInitializer>;
+      initializer::InitializerWithTerms<InitializerT,
+                                        initializer::ThermalPressurizationInitializer>;
   template <typename Cfg>
   using Host = friction_law_cpu::ThermalPressurization<Cfg>;
   template <typename Cfg>
   using Device = friction_law_gpu::ThermalPressurization<Cfg>;
+};
+
+/// What the dilatancy of the shear zone adds to the parts of a friction law, with a drainage.
+struct WithDilatancy {
+  template <typename StorageT>
+  using Storage = seissol::LTSWithTerms<StorageT, seissol::LTSDilatancy, seissol::LTSDrainage>;
+  template <typename InitializerT>
+  using Initializer = initializer::InitializerWithTerms<InitializerT,
+                                                        initializer::DilatancyInitializer,
+                                                        initializer::DrainageInitializer>;
+  template <typename Cfg>
+  using Host = friction_law_cpu::DrainedDilatancy<Cfg>;
+  template <typename Cfg>
+  using Device = friction_law_gpu::DrainedDilatancy<Cfg>;
+};
+
+/// What the thermal pressurization and the dilatancy of the shear zone add together.
+struct WithTPAndDilatancy {
+  template <typename StorageT>
+  using Storage =
+      seissol::LTSWithTerms<StorageT, seissol::LTSThermalPressurization, seissol::LTSDilatancy>;
+  template <typename InitializerT>
+  using Initializer =
+      initializer::InitializerWithTerms<InitializerT,
+                                        initializer::ThermalPressurizationInitializer,
+                                        initializer::DilatancyInitializer>;
+  template <typename Cfg>
+  using Host = friction_law_cpu::DilatantThermalPressurization<Cfg>;
+  template <typename Cfg>
+  using Device = friction_law_gpu::DilatantThermalPressurization<Cfg>;
 };
 
 /// What a friction law consists of without nonlinear radiation damping.
@@ -111,10 +142,10 @@ struct WithoutDamping {
 /// What the nonlinear radiation damping adds to the parts of a friction law.
 struct WithDamping {
   template <typename StorageT>
-  using Storage = seissol::LTSWithTerm<StorageT, seissol::LTSNonlinearDamping>;
+  using Storage = seissol::LTSWithTerms<StorageT, seissol::LTSNonlinearDamping>;
   template <typename InitializerT>
   using Initializer =
-      initializer::InitializerWithTerm<InitializerT, initializer::NonlinearDampingInitializer>;
+      initializer::InitializerWithTerms<InitializerT, initializer::NonlinearDampingInitializer>;
   template <typename Cfg>
   using Host = friction_law_cpu::NonlinearDamping<Cfg>;
   template <typename Cfg>
@@ -135,11 +166,11 @@ struct WithoutRegularization {
 /// (With slip weakening, it is a specialization of the law, see friction_law::PrakashClifton.)
 struct WithRegularization {
   template <typename StorageT>
-  using Storage = seissol::LTSWithTerm<StorageT, seissol::LTSRegularizedNormalStress>;
+  using Storage = seissol::LTSWithTerms<StorageT, seissol::LTSRegularizedNormalStress>;
   template <typename InitializerT>
   using Initializer =
-      initializer::InitializerWithTerm<InitializerT,
-                                       initializer::RegularizedNormalStressInitializer>;
+      initializer::InitializerWithTerms<InitializerT,
+                                        initializer::RegularizedNormalStressInitializer>;
   template <typename Cfg>
   using NormalStress = friction_law::RegularizedNormalStress<Cfg>;
 };
@@ -182,12 +213,21 @@ std::unique_ptr<AbstractFactory> makeTPAndDampingFactory(const FactoryInput& inp
   return makeDampingFactory<OpenTerm<FactoryT, WithoutPorePressure>::template Type>(input);
 }
 
-/// The factory `FactoryT` of a law of rate and state, with thermal pressurization and with the
-/// regularization after Prakash and Clifton if the parameters turn them on.
+/// The factory `FactoryT` of a law of rate and state, with thermal pressurization, with the
+/// dilatancy of the shear zone and with the regularization after Prakash and Clifton if the
+/// parameters turn them on.
 template <template <typename, typename> typename FactoryT>
-std::unique_ptr<AbstractFactory> makeTPAndRegularizationFactory(const FactoryInput& input) {
-  if (input.drParameters->isThermalPressureOn) {
+std::unique_ptr<AbstractFactory> makePressureAndRegularizationFactory(const FactoryInput& input) {
+  const bool isThermalPressureOn = input.drParameters->isThermalPressureOn;
+  const bool isDilatancyOn = input.drParameters->isDilatancyOn;
+  if (isThermalPressureOn && isDilatancyOn) {
+    return makeRegularizationFactory<OpenTerm<FactoryT, WithTPAndDilatancy>::template Type>(input);
+  }
+  if (isThermalPressureOn) {
     return makeRegularizationFactory<OpenTerm<FactoryT, WithTP>::template Type>(input);
+  }
+  if (isDilatancyOn) {
+    return makeRegularizationFactory<OpenTerm<FactoryT, WithDilatancy>::template Type>(input);
   }
   return makeRegularizationFactory<OpenTerm<FactoryT, WithoutPorePressure>::template Type>(input);
 }

@@ -1281,6 +1281,11 @@ set(SEISSOL_TP
     "DynamicRupture.tp_thermalDiffusivity=1.0e-6"
     "DynamicRupture.tp_heatCapacity=2.7e6"
     "DynamicRupture.tp_undrainedTPResponse=0.1e6")
+# pores that open in the shear zone while the fault slips
+set(SEISSOL_DILATANCY
+    "DynamicRupture.dilatancy=1"
+    "DynamicRupture.dil_storage=1.0e-10"
+    "DynamicRupture.dil_referenceSlipRate=1.0e-6")
 set(SEISSOL_DAMPING "DynamicRupture.nonlinearRadiationDamping=1")
 set(SEISSOL_NORMAL_AVERAGE "DynamicRupture.strengthNormalStress='average'")
 set(SEISSOL_NORMAL_LINEAR "DynamicRupture.strengthNormalStress='linear'")
@@ -1423,6 +1428,15 @@ seissol_add_rupture(NAME rupture-rs-fvw-tp-unregularized FL 103 FAULT fault-rs-f
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} "DynamicRupture.prakashClifton=1"
                         "DynamicRupture.pc_vstar=1.0" "DynamicRupture.pc_prakashLength=1e-20"
                     NO_SNAPSHOT)
+# The pressure of the pore fluid falls while the slip opens pores in the shear zone, which strengthens
+# the fault; fault1d holds it against exact solutions. Where the fluid of the rock comes in at once,
+# the pressure stays, and the law is as it was, up to rounding.
+seissol_add_rupture(NAME rupture-rs-fvw-dilatancy FL 103 FAULT fault-rs-fvw-dilatancy.yaml
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_DILATANCY} NO_SNAPSHOT)
+seissol_add_rupture(NAME rupture-rs-fvw-drained FL 103 FAULT fault-rs-fvw-drained.yaml
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_DILATANCY} NO_SNAPSHOT)
+seissol_add_rupture(NAME rupture-rs-fvw-tp-dilatancy FL 103 FAULT fault-rs-fvw-tp-dilatancy.yaml
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_DILATANCY} NO_SNAPSHOT)
 # the normal stress of the waves from the face as a whole, as above, and the pressure of the thermal
 # pressurization from the point
 seissol_add_rupture(NAME rupture-rs-fvw-tp-normal-linear FL 103 FAULT fault-rs-fvw-tp.yaml
@@ -1445,8 +1459,8 @@ seissol_add_rupture(NAME rupture-rs-aging-nucleation FL 101 FAULT fault-rs.yaml
                     EXPECT_FAILURE "friction law 101 currently disabled")
 
 # the proxy of thermal pressurization does not take the pressurization itself in addition, rate and
-# state has no nonlinear radiation damping, and an imposed slip rate no strength that could take a
-# normal stress; none of these may pass unnoticed
+# state has no nonlinear radiation damping, slip weakening no dilatancy, and an imposed slip rate no
+# strength that could take a normal stress; none of these may pass unnoticed
 seissol_add_rupture(NAME rupture-lsw-tpapprox-tp FL 1058 FAULT fault-lsw-tp.yaml
                     SET ${SEISSOL_TP}
                     EXPECT_FAILURE "or linear slip weakening")
@@ -1459,6 +1473,9 @@ seissol_add_rupture(NAME rupture-imposed-yoffe-normal-average FL 33 FAULT fault-
 seissol_add_rupture(NAME rupture-imposed-yoffe-regularized FL 33 FAULT fault-imposed.yaml
                     SET "DynamicRupture.SlipRateOutputType=0" ${SEISSOL_REGULARIZED}
                     EXPECT_FAILURE "needs a friction law that has a strength")
+seissol_add_rupture(NAME rupture-lsw-dilatancy FL 16 FAULT fault-lsw.yaml
+                    SET ${SEISSOL_DILATANCY}
+                    EXPECT_FAILURE "needs a rate-and-state friction law")
 seissol_add_rupture(NAME rupture-lsw-bimaterial-switched-off FL 6 FAULT fault-lsw.yaml
                     SET "DynamicRupture.prakashClifton=0"
                     EXPECT_FAILURE "Choose FL = 16 to have the law without it")
@@ -2045,6 +2062,16 @@ seissol_add_comparison(
     RECEIVERS volume
     LABELS "identity;dr")
 
+# and with the dilatancy, whose pressure the Newton iteration takes in as well
+seissol_add_comparison(
+    NAME identity-rs-fvw-drained
+    REFERENCE rupture-rs-fvw
+    CANDIDATE rupture-rs-fvw-drained
+    TOLERANCE 1e-11
+    SINGLE_TOLERANCE 1e-4
+    RECEIVERS volume
+    LABELS "identity;dr")
+
 # A nucleation takes its onset and its rise time per point from the fault file
 # where it provides them, and from the parameter file otherwise. The same values
 # have to give the same run either way. A face holds the onsets and rise times
@@ -2139,6 +2166,18 @@ seissol_add_comparison(
     NAME bitwise-rupture-rs-fvw-tp-regularized-restart
     REFERENCE rupture-rs-fvw-tp-regularized
     CANDIDATE rupture-rs-fvw-tp-regularized-restart
+    TOLERANCE 0
+    RESTARTED 0.5
+    LABELS "bitwise;restart;dr")
+# the porosity of the shear zone and the pressure of its fluid
+seissol_add_rupture(NAME rupture-rs-fvw-dilatancy-restart FL 103
+                    FAULT fault-rs-fvw-dilatancy.yaml
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_DILATANCY} RESTART 32
+                    NO_SNAPSHOT LABELS restart)
+seissol_add_comparison(
+    NAME bitwise-rupture-rs-fvw-dilatancy-restart
+    REFERENCE rupture-rs-fvw-dilatancy
+    CANDIDATE rupture-rs-fvw-dilatancy-restart
     TOLERANCE 0
     RESTARTED 0.5
     LABELS "bitwise;restart;dr")
@@ -2496,6 +2535,34 @@ seissol_add_fault1d(NAME fault1d-rs-fvw-tp-regularized FL 103 FAULT fault1d-rs-f
                         ${SEISSOL_FAULT1D_TP_OUTPUT}
                         ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_TP_MASK}
                     LABELS convergence)
+# The pores of the shear zone open while the fault slips, and the pressure of the fluid in them
+# falls: without a flow (aging law), while fluid comes in from the rock (the other laws), and while
+# it diffuses across the shear zone that the slip heats. The last case has all that the laws of rate
+# and state take at once.
+foreach (law aging:3 slip:4 svw:7)
+  string(REPLACE ":" ";" law ${law})
+  list(GET law 0 name)
+  list(GET law 1 number)
+  seissol_add_fault1d(NAME fault1d-rs-${name}-dilatancy FL ${number}
+                      FAULT fault1d-rs-${name}-dilatancy.yaml STEPS 2048
+                      SET ${SEISSOL_RS} ${SEISSOL_DILATANCY} ${SEISSOL_FAULT1D_TP_OUTPUT}
+                      LABELS convergence)
+endforeach()
+seissol_add_fault1d(NAME fault1d-rs-fvw-dilatancy FL 103 FAULT fault1d-rs-fvw-dilatancy.yaml
+                    STEPS 2048 SET ${SEISSOL_RS_FVW} ${SEISSOL_DILATANCY}
+                        ${SEISSOL_FAULT1D_TP_OUTPUT}
+                        ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_TP_MASK}
+                    LABELS convergence)
+seissol_add_fault1d(NAME fault1d-rs-fvw-tp-dilatancy FL 103
+                    FAULT fault1d-rs-fvw-tp-dilatancy.yaml STEPS 2048
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_DILATANCY}
+                        ${SEISSOL_FAULT1D_TP_OUTPUT}
+                    LABELS convergence)
+seissol_add_fault1d(NAME fault1d-rs-fvw-tp-dilatancy-regularized FL 103
+                    FAULT fault1d-rs-fvw-tp-dilatancy.yaml STEPS 2048
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_DILATANCY}
+                        ${SEISSOL_REGULARIZED} ${SEISSOL_FAULT1D_TP_OUTPUT}
+                    LABELS convergence)
 foreach (law yoffe:33 gaussian:34)
   string(REPLACE ":" ";" law ${law})
   list(GET law 0 name)
@@ -2535,6 +2602,12 @@ seissol_add_fault1d(NAME fault1d-anisotropic-rs-aging-regularized FL 3
                     FAULT fault1d-rs-aging-oblique.yaml
                     STEPS 2048 SET ${SEISSOL_RS} "DynamicRupture.prakashClifton=1"
                         "DynamicRupture.pc_vstar=1.0" "DynamicRupture.pc_prakashLength=0.05"
+                    MATERIAL material-fault1d-anisotropic.yaml REQUIRE equations=anisotropic
+                    LABELS convergence)
+# and together with the pressure of a fluid that falls
+seissol_add_fault1d(NAME fault1d-anisotropic-rs-aging-dilatancy FL 3
+                    FAULT fault1d-rs-aging-oblique-dilatancy.yaml
+                    STEPS 2048 SET ${SEISSOL_RS} ${SEISSOL_DILATANCY} ${SEISSOL_FAULT1D_TP_OUTPUT}
                     MATERIAL material-fault1d-anisotropic.yaml REQUIRE equations=anisotropic
                     LABELS convergence)
 # the receivers report the normal stress the imposed slip leaves; the shear
@@ -2614,6 +2687,11 @@ seissol_add_fault1d(NAME fault1d-poroelastic-rs-fvw FL 103 FAULT fault1d-rs-fvw-
                     MESH fault1d-long STEPS 2048 MATERIAL material-fault1d-poroelastic.yaml
                     REQUIRE equations=poroelastic
                     SET ${SEISSOL_RS_FVW}
+                    LABELS convergence)
+seissol_add_fault1d(NAME fault1d-poroelastic-rs-fvw-dilatancy FL 103
+                    FAULT fault1d-rs-fvw-porous-dilatancy.yaml MESH fault1d-long STEPS 2048
+                    MATERIAL material-fault1d-poroelastic.yaml REQUIRE equations=poroelastic
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_DILATANCY} ${SEISSOL_FAULT1D_TP_OUTPUT}
                     LABELS convergence)
 seissol_add_fault1d(NAME fault1d-poroelastic-rs-fvw-tp FL 103
                     FAULT fault1d-rs-fvw-tp-porous.yaml MESH fault1d-long STEPS 2048

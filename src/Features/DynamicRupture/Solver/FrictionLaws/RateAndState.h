@@ -125,9 +125,9 @@ struct RateAndStateParameters {
  *   updateMuFolded(parameters, pointIndex, slipRate, stateVarReference, timeIncrement),
  *   getMuDetails(ctx, parameters), updateMu(parameters, pointIndex, slipRate, details),
  *   resampleStateVar(ctx).
- * `PorePressureT` (NoPorePressure, ThermalPressurization) computes the pressure of the pore fluid,
- * and `NormalStressT` says how the strength follows the normal stress (ImmediateNormalStress,
- * RegularizedNormalStress).
+ * `PorePressureT` (NoPorePressure, ThermalPressurization, DrainedDilatancy) computes the pressure
+ * of the pore fluid, and `NormalStressT` says how the strength follows the normal stress
+ * (ImmediateNormalStress, RegularizedNormalStress).
  */
 template <typename Cfg, typename LawT, typename PorePressureT, typename NormalStressT>
 class RateAndState {
@@ -204,6 +204,7 @@ class RateAndState {
     PorePressureT::finalizeFluidPressure(
         ctx,
         [&](std::uint32_t pointIndex) { return shearHeating(ctx, step, pointIndex); },
+        [&](std::uint32_t pointIndex) { return step.localSlipRate[pointIndex]; },
         timeIndex,
         pressureStep);
     updateDirectionAndProjections(ctx, step);
@@ -423,9 +424,10 @@ class RateAndState {
       }
       // the pressure and the normal stress of a converged point stay as well: with the thermal
       // pressurization, they would go on following each other
-      PorePressureT::applyShearHeating(
+      PorePressureT::updateFluidPressure(
           ctx,
           [&](std::uint32_t pointIndex) { return shearHeating(ctx, step, pointIndex); },
+          [&](std::uint32_t pointIndex) { return step.localSlipRate[pointIndex]; },
           pressureStep,
           &convergedOuter);
 
@@ -680,8 +682,10 @@ class RateAndState {
       const bool openAtLimit = NormalStressT::isOpen(
           step.normalStressValues,
           pointIndex,
-          stickAt(
-              step, PorePressureT::fluidPressureOffset(pressureStep, pointIndex), hi, pointIndex));
+          stickAt(step,
+                  PorePressureT::fluidPressureOffset(pressureStep, pointIndex, hi),
+                  hi,
+                  pointIndex));
       xLow[pointIndex] = lo;
       xHigh[pointIndex] = hi;
       const real previousSlipRate = ctx.data->slipRateMagnitude[ltsFace][pointIndex];
@@ -716,16 +720,16 @@ class RateAndState {
         // that moves the normal coupling and the pressurization out of the outer fixed point and
         // into this Newton. The dual carries d|sigma|/dV of the whole composition, including the
         // part that reaches through mu.
-        const Dual<real> sigma =
-            NormalStressT::at(step.normalStressValues,
-                              pointIndex,
-                              stickAt(step,
-                                      PorePressureT::fluidPressureOffset(pressureStep, pointIndex),
-                                      trial,
-                                      pointIndex),
-                              PorePressureT::fluidPressureSlope(pressureStep, pointIndex),
-                              trial,
-                              mu);
+        const Dual<real> sigma = NormalStressT::at(
+            step.normalStressValues,
+            pointIndex,
+            stickAt(step,
+                    PorePressureT::fluidPressureOffset(pressureStep, pointIndex, trial),
+                    trial,
+                    pointIndex),
+            PorePressureT::fluidPressureSlope(pressureStep, pointIndex),
+            trial,
+            mu);
         const auto absSigmaDual = abs(sigma);
         absSigma[pointIndex] = absSigmaDual.value;
         dAbsSigma[pointIndex] = absSigmaDual.derivative;
@@ -904,15 +908,18 @@ class RateAndState {
 
   /**
    * The normal stress a trial slip rate belongs to, before the pressurization of this step: the
-   * stick, less the pore pressure the step reaches without shear heating (pressureOffset), and less
-   * the normal traction the slip moves through the anisotropic coupling, which vanishes for every
-   * other material. rs::effectiveNormalStress adds the pressurization by the shear heating of the
+   * stick, less the pore pressure the step reaches without shear heating (pressureOffset, which
+   * depends on the slip rate if this opens pores), and less the normal traction the slip moves
+   * through the anisotropic coupling, which vanishes for every other material.
+   * rs::effectiveNormalStress adds the pressurization by the shear heating of the
    * trial slip rate. The effective normal stress of updateNormalStress is no stick here: it already
    * holds the pressure of the shear heating of the previous iterate.
    */
-  template <typename S, common::RangeType Type>
-  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S
-      stickAt(const Step<Type>& step, real pressureOffset, S slipRate, std::uint32_t pointIndex) {
+  template <typename S, typename PressureT, common::RangeType Type>
+  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S stickAt(const Step<Type>& step,
+                                                            PressureT pressureOffset,
+                                                            S slipRate,
+                                                            std::uint32_t pointIndex) {
     return (step.normalStressStick[pointIndex] - pressureOffset) -
            slipRate * step.etaNormal[pointIndex];
   }

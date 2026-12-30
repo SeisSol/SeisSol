@@ -85,6 +85,8 @@ The **refinement** variable determines how the output mesh is created:
 - refinement_strategy = 1 divides each triangle into 3 triangles, all sharing the triangle barycenter as a node.
 - refinement_strategy = 2 divides each triangle into 4 triangles.
 
+.. _fault-output-mask:
+
 OutputMask
 ~~~~~~~~~~~
 
@@ -103,10 +105,11 @@ Here's what each bit in the OutputMask array represents:
 9. **PSR**: Peak slip rate
 10. **RT**: Rupture time, the time at which the slip rate exceeds 1 mm/s, interpolated linearly between the time points of the friction solve. A point that slips from the start of the simulation on has a rupture time of 0.
 11. **DS**: Dynamic stress time. With LSW, the time at which ASl>D_c, interpolated linearly over the interval over which a sub-step integrates the slip. With RS, the time at which mu <= mu_w + 0.05 (f0 - mu_w), interpolated like the rupture time, but not before it. DS and RT give the width of the cohesive zone, which a run also reports at its end (see :ref:`cohesive-zone`).
-12. **P_f** and **Tmp**: Only with thermal pressurization, pore pressure and temperature
+12. **P_f** and **Tmp**: Only with thermal pressurization, pore pressure and temperature; with the :ref:`dilatancy of the shear zone<dilatancy>` alone, **P_f** is the change of the pore pressure, and **Tmp** stays zero
 
 With thermal pressurization, **P_n** and **Pn0** are the effective normal stress: they include the pore pressure **P_f**, which SeisSol keeps in the sign convention of the stresses, as :math:`-p` for a pore fluid pressure :math:`p`.
 **P_f** starts at :code:`tp_iniPressure` and decreases as the shear heating pressurizes the fluid, and **Pn0** is the total normal stress minus **P_f** (see :ref:`thermal pressurization<thermal-pressurization>`).
+The dilatancy of the shear zone goes into them in the same way: **P_f** increases while the slip opens pores.
 
 In a poroelastic medium, **P_n** and **Pn0** do not include the pore pressure of the medium, although the friction acts on the normal stress with it (see :ref:`faults in porous media<faults-in-porous-media>`).
 The strength of the fault is therefore not **Mud** times **Pn0** there.

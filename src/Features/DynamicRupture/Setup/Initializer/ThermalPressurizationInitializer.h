@@ -18,7 +18,7 @@
 namespace seissol::dr::initializer {
 
 /// What the thermal pressurization adds to the initializer of a friction law (see
-/// InitializerWithTerm).
+/// InitializerWithTerms).
 class ThermalPressurizationInitializer {
   public:
   /**

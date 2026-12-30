@@ -309,12 +309,15 @@ class ReceiverOutputImpl : public ReceiverOutput {
   double computeLocalStrengthSlope(LocalInfo<Cfg>& /*local*/) {
     return 0.0;
   }
-  /// The pore pressure of the thermal pressurization, which the friction takes off the normal
-  /// stress.
+  /// The pore pressure of the thermal pressurization or of the dilatancy, which the friction takes
+  /// off the normal stress.
   template <typename Cfg>
   double computeFluidPressure(LocalInfo<Cfg>& local) {
     if (drParameters_->isThermalPressureOn) {
       return stateAt<LTSThermalPressurization::Pressure>(local, local.gpIndex);
+    }
+    if (drParameters_->isDilatancyOn) {
+      return stateAt<LTSDrainage::Pressure>(local, local.gpIndex);
     }
     return 0.0;
   }

@@ -16,6 +16,7 @@
 #include "Output/OutputPrecision.t.h"
 #include "Output/PickpointSampling.t.h"
 #include "Output/Variables.t.h"
+#include "Physics/Dilatancy.t.h"           // IWYU pragma: keep
 #include "Physics/Dual.t.h"                // IWYU pragma: keep
 #include "Physics/FaultStrength.t.h"       // IWYU pragma: keep
 #include "Physics/NonlinearDamping.t.h"    // IWYU pragma: keep
@@ -29,9 +30,9 @@
 #include "Solver/AnisotropicSlipRate.t.h" // IWYU pragma: keep
 #include "Solver/FrictionSolverCommon.t.h"
 #include "Solver/FrictionTimeRule.t.h" // IWYU pragma: keep
+#include "Solver/PorePressure.t.h"     // IWYU pragma: keep
 #include "Solver/RateAndState.t.h"     // IWYU pragma: keep
 #include "Solver/StateResampling.t.h"
-#include "Solver/StrengthFit.t.h"           // IWYU pragma: keep
-#include "Solver/ThermalPressurization.t.h" // IWYU pragma: keep
+#include "Solver/StrengthFit.t.h" // IWYU pragma: keep
 #include "StressSources.t.h"
 #include "Typedefs.t.h"

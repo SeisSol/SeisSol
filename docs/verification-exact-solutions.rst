@@ -130,7 +130,8 @@ The exact solutions
    pressurization (FL=1058), both with a nonlinear radiation damping or
    without, for the rate-and-state laws FL=3, 4, 7 and 103, for all of these
    with the Prakash-Clifton regularization or without, for all but the proxy
-   with thermal pressurization or without, and for the imposed slip rates FL=33
+   with thermal pressurization or without, for those of rate and state with the
+   dilatancy of the shear zone or without, and for the imposed slip rates FL=33
    and 34. The friction laws follow :doc:`dynamic-rupture` and
    :doc:`slip-rate-on-dr` and the publications they point to, not the code they
    are meant to check.
@@ -219,8 +220,12 @@ Case                                                   What it adds
                                                        law under a nucleation that takes compression away, and
                                                        the other two with thermal pressurization, also in a
                                                        porous medium
+``fault1d-rs-*-dilatancy``                             pores that open in the shear zone: with all laws of rate
+                                                       and state, without a flow of the fluid (aging law), with
+                                                       one from the rock, and with thermal pressurization
+``fault1d-rs-fvw-tp-dilatancy-regularized``            the same with the Prakash-Clifton regularization
 ``fault1d-anisotropic-lsw-regularized``, ``-lsw-tp``,  a slip that changes the normal stress, which the
-``-rs-aging-regularized``                              regularized strength and the pressurized one follow
+``-rs-aging-regularized``, ``-rs-aging-dilatancy``     regularized strength and the pressurized one follow
 ``fault1d-lsw-lts``, ``fault1d-rs-fvw-tp-lts``         local time stepping (``fault1d-lts``)
 ``fault1d-lsw-relabel``, ``fault1d-rs-fvw-tp-relabel`` other faces of the cells (``fault1d-relabel``)
 ``fault1d-viscoelastic-*``                             anelastic media (``fault1d-long``): slip weakening,

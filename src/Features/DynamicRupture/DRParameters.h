@@ -62,6 +62,9 @@ struct DRParameters {
   /// the regularization after Prakash and Clifton (see dr::friction_law::prakash_clifton), with
   /// vStar and prakashLength
   bool isPrakashCliftonOn{false};
+  /// whether the slip opens pores in the shear zone (see dr::friction_law::dilatancy), with
+  /// dilatancyStorage and dilatancyReferenceSlipRate
+  bool isDilatancyOn{false};
   bool isFrictionEnergyRequired{false};
   bool isCheckAbortCriteraEnabled{false};
   bool energiesFromAcrossFaultVelocities{false};
@@ -93,6 +96,10 @@ struct DRParameters {
   double undrainedTPResponse{0.0};
   double initialTemperature{0.0};
   double initialPressure{0.0};
+  /// The storage of the shear zone, i.e. how much its porosity grows per unit of pressure (1/Pa),
+  /// and the slip rate (m/s) in whose steady state its porosity starts.
+  double dilatancyStorage{0.0};
+  double dilatancyReferenceSlipRate{0.0};
   /// The slip rate (m/s) and the slip (m) of the regularization after Prakash and Clifton: the
   /// strength forgets the past over the slip prakashLength, or at rest within the time
   /// prakashLength / vStar.

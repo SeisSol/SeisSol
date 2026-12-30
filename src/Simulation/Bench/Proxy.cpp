@@ -67,6 +67,7 @@ constexpr std::array<KernelName, 11> KernelNames{{
 /// and with the regularization after Prakash and Clifton
 constexpr std::array<std::uint32_t, 11> FrictionLawTypes{0, 3, 4, 6, 7, 16, 33, 34, 35, 103, 1058};
 constexpr std::array<std::uint32_t, 6> ThermalPressurizationTypes{3, 4, 6, 7, 16, 103};
+constexpr std::array<std::uint32_t, 4> DilatancyTypes{3, 4, 7, 103};
 constexpr std::array<std::uint32_t, 7> RegularizedTypes{3, 4, 6, 7, 16, 103, 1058};
 
 /// Whether only the kernel mode runs `kernel`: a part of the loops of a cluster.
@@ -293,6 +294,7 @@ auto Aux::str2frictionLaw(const std::string& frictionLawStr) -> FrictionLaw {
     return found;
   };
   frictionLaw.prakashClifton = takeSuffix("pc");
+  frictionLaw.dilatancy = takeSuffix("dil");
   frictionLaw.thermalPressurization = takeSuffix("tp");
   if (number.empty() || !std::ranges::all_of(number, [](char c) { return c >= '0' && c <= '9'; })) {
     throw std::runtime_error("Unknown friction law: " + frictionLawStr);
@@ -303,7 +305,7 @@ auto Aux::str2frictionLaw(const std::string& frictionLawStr) -> FrictionLaw {
 
 auto Aux::frictionLaw2str(FrictionLaw frictionLaw) -> std::string {
   return std::to_string(frictionLaw.type) + (frictionLaw.thermalPressurization ? "tp" : "") +
-         (frictionLaw.prakashClifton ? "pc" : "");
+         (frictionLaw.dilatancy ? "dil" : "") + (frictionLaw.prakashClifton ? "pc" : "");
 }
 
 auto Aux::getAllowedKernels() -> std::vector<std::string> {
@@ -444,6 +446,11 @@ void checkConfig(const ProxyConfig& config) {
           ThermalPressurizationTypes.end()) {
     throw std::invalid_argument("Only the friction laws of rate and state (3, 4, 7, 103) and of "
                                 "linear slip weakening (6, 16) have thermal pressurization.");
+  }
+  if (config.frictionLaw.dilatancy &&
+      std::ranges::find(DilatancyTypes, config.frictionLaw.type) == DilatancyTypes.end()) {
+    throw std::invalid_argument("Only the friction laws of rate and state (3, 4, 7, 103) have the "
+                                "dilatancy of the shear zone.");
   }
   if (config.frictionLaw.prakashClifton &&
       std::ranges::find(RegularizedTypes, config.frictionLaw.type) == RegularizedTypes.end()) {

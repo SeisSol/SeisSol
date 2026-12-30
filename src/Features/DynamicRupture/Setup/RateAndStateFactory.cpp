@@ -80,13 +80,13 @@ using RateAndStateSevereVelocityWeakeningFactory =
 std::unique_ptr<AbstractFactory> makeRateAndStateFactory(const FactoryInput& input) {
   switch (input.drParameters->frictionLawType) {
   case misc::FrictionLawType::RateAndStateAgingLaw:
-    return makeTPAndRegularizationFactory<RateAndStateAgingFactory>(input);
+    return makePressureAndRegularizationFactory<RateAndStateAgingFactory>(input);
   case misc::FrictionLawType::RateAndStateSlipLaw:
-    return makeTPAndRegularizationFactory<RateAndStateSlipFactory>(input);
+    return makePressureAndRegularizationFactory<RateAndStateSlipFactory>(input);
   case misc::FrictionLawType::RateAndStateSevereVelocityWeakening:
-    return makeTPAndRegularizationFactory<RateAndStateSevereVelocityWeakeningFactory>(input);
+    return makePressureAndRegularizationFactory<RateAndStateSevereVelocityWeakeningFactory>(input);
   case misc::FrictionLawType::RateAndStateFastVelocityWeakening:
-    return makeTPAndRegularizationFactory<RateAndStateFastVelocityWeakeningFactory>(input);
+    return makePressureAndRegularizationFactory<RateAndStateFastVelocityWeakeningFactory>(input);
   default:
     logError() << "not a law of rate and state";
     return nullptr;
