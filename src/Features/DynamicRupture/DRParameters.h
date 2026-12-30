@@ -52,9 +52,11 @@ struct DRParameters {
   SlipRateOutputType slipRateOutputType{SlipRateOutputType::TractionsAndFailure};
   seissol::dr::misc::FrictionLawType frictionLawType{seissol::dr::misc::FrictionLawType::NoFault};
   double healingThreshold{-1.0};
-  /// linear slip weakening: whether the strength takes what the waves change of the normal stress
-  /// as its average over the face
-  bool isNormalStressAveraged{false};
+  /// where the strength takes the normal stress of the waves from, and the exponent of the further
+  /// weight that the points have if it is a fit over the face
+  seissol::dr::misc::StrengthNormalStress strengthNormalStress{
+      seissol::dr::misc::StrengthNormalStress::Point};
+  std::uint32_t strengthNormalStressWeightExponent{0};
   std::array<double, seissol::dr::MaxNucleations> t0{};
   std::array<double, seissol::dr::MaxNucleations> s0{};
   StateResampling stateResampling{StateResampling::Full};

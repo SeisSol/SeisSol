@@ -26,15 +26,15 @@
 namespace seissol::dr {
 
 /**
- * Whether the strength of a fault of the configuration `Cfg` can take what the waves change of the
- * normal stress as its average over the face (lsw_averageNormalStress). Not where the impedance
- * couples the fault-normal and the tangential directions: there, the slip rate at a point moves the
- * normal stress at that point, and the friction solve takes that up point by point. The normal
- * stress that the waves bring already holds the part that this motion takes away again, so that
- * both have to be the ones at the point.
+ * Whether the strength of a fault of the configuration `Cfg` can take the normal stress of the
+ * waves as a fit over the face (see misc::StrengthNormalStress). Not where the impedance couples
+ * the fault-normal and the tangential directions: there, the slip rate at a point moves the normal
+ * stress at that point, and the friction solve takes that up point by point. The normal stress that
+ * the waves bring already holds the part that this motion takes away again, so that both have to be
+ * the ones at the point.
  */
 template <typename Cfg>
-constexpr bool CanAverageNormalStress = Cfg::MaterialType != model::MaterialType::Anisotropic;
+constexpr bool CanFitNormalStress = Cfg::MaterialType != model::MaterialType::Anisotropic;
 
 /**
  * Stores the P and S wave impedances for an element and its neighbor as well as the eta values from

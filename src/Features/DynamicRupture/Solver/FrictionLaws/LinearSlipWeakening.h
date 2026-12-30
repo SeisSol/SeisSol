@@ -99,53 +99,17 @@ class LinearSlipWeakening {
     frictionFunctionHook(ctx);
   }
 
-  /**
-   * Whether the strength takes what the waves change of the effective normal stress as its average
-   * over the face (lsw_averageNormalStress) instead of the value at the point.
-   *
-   * On a fault in an unstructured mesh, the cells on the two sides of a face are no mirror images
-   * of each other. Their polynomials represent the near field of the slip differently, so that the
-   * normal stress on the fault has a spurious part on the scale of the faces, even where slip does
-   * not change it in the continuum. A strength in proportion to the normal stress at the point
-   * feeds that part back into the slip, and lets it grow with the slip if the friction is high
-   * enough. The average over the face cuts this loop.
-   */
-  template <common::RangeType Type>
-  SEISSOL_HOSTDEVICE static bool averagesNormalStress(const FrictionLawContext<Cfg, Type>& ctx) {
-    return CanAverageNormalStress<Cfg> && ctx.data->drParameters.isNormalStressAveraged;
-  }
-
-  /**
-   * The effective normal stress that the strength takes, before the fault slips in the sub-step;
-   * negative in compression. See averagesNormalStress for the part of it that the waves bring.
-   */
+  /// The effective normal stress that the strength takes, before the fault slips in the sub-step:
+  /// that of the waves and of the stress sources (see computeStrengthNormalStress), less the pore
+  /// pressure that the shear zone reaches without slip; negative in compression.
   template <common::RangeType Type>
   SEISSOL_HOSTDEVICE static void
       calcNormalStress(FrictionLawContext<Cfg, Type>& ctx,
                        const TPMethod::template StepCoefficients<Type>& tpStep) {
-    if (averagesNormalStress(ctx)) {
-      alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> ofWaves{};
-      forEachPoint(ctx, [&](std::uint32_t pointIndex) {
-        ofWaves[pointIndex] = ctx.faultStresses.normalStress[pointIndex] +
-                              ctx.faultStresses.fluidPressure[pointIndex];
-      });
-      alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> average{};
-      averageOverFace(ctx, ofWaves, average);
-      forEachPoint(ctx, [&](std::uint32_t pointIndex) {
-        ctx.normalStressBuffer[pointIndex] = ctx.initialStress.normalStress[pointIndex] +
-                                             ctx.initialStress.fluidPressure[pointIndex] +
-                                             average[pointIndex] -
-                                             TPMethod::fluidPressureOffset(tpStep, pointIndex);
-      });
-    } else {
-      forEachPoint(ctx, [&](std::uint32_t pointIndex) {
-        ctx.normalStressBuffer[pointIndex] = ctx.initialStress.normalStress[pointIndex] +
-                                             ctx.faultStresses.normalStress[pointIndex] +
-                                             ctx.initialStress.fluidPressure[pointIndex] +
-                                             ctx.faultStresses.fluidPressure[pointIndex] -
-                                             TPMethod::fluidPressureOffset(tpStep, pointIndex);
-      });
-    }
+    forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+      ctx.normalStressBuffer[pointIndex] =
+          ctx.strengthNormalStress[pointIndex] - TPMethod::fluidPressureOffset(tpStep, pointIndex);
+    });
   }
 
   /**

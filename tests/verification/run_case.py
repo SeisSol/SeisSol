@@ -3577,8 +3577,14 @@ def _compare_antiplane_case(
     reference = None
     if args.solutions:
         # the key holds all that the solution is computed from, and nothing of
-        # the case otherwise, so that cases that pose the same problem on
-        # other meshes share it
+        # the case otherwise, so that cases share it that pose the same problem
+        # on other meshes, take the discrete normal stress in another way, or
+        # report the slip rate in another one
+        discrete = (
+            "sliprateoutputtype",
+            "strengthnormalstress",
+            "strengthnormalstressweightexponent",
+        )
         key = _reference_key(
             {
                 "method": type(solver).__name__,
@@ -3587,7 +3593,9 @@ def _compare_antiplane_case(
                 "size": [length, width],
                 "medium": [float(left.rho), np.asarray(left.stiffness).tolist()],
                 "rupture": sorted(
-                    (name, str(value)) for name, value in rupture.items()
+                    (name, str(value))
+                    for name, value in rupture.items()
+                    if name not in discrete
                 ),
                 "fault": model.read_text(encoding="utf-8"),
                 "end": end,

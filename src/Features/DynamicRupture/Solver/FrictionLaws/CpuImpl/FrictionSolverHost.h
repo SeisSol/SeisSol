@@ -77,6 +77,7 @@ class FrictionSolverHost : public FrictionSolverImpl<Cfg> {
       args.data = &data_;
       args.spaceWeights = this->spaceWeights_;
       args.resampleMatrix = resampleMatrix_;
+      args.strengthFit = this->strengthFit_;
       args.tpGridPoints = tpGridPoints_.data().data();
       args.tpInverseFourierCoefficients = tpInverseFourierCoefficients_.data().data();
       args.heatSource = tpHeatSource_.data().data();

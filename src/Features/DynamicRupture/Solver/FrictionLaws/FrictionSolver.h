@@ -14,6 +14,7 @@
 #include "Core/Parallel/Runtime/Stream.h"
 #include "Features/DynamicRupture/DRParameters.h"
 #include "Features/DynamicRupture/Misc.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/StrengthFit.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/init.h"
@@ -72,7 +73,8 @@ class FrictionSolver {
 
 /**
  * What all friction solvers of the configuration `Cfg` keep: the parameters of the friction laws in
- * its reals, and the weights of the points of a face.
+ * its reals, the weights of the points of a face, and the fit of the normal stress over it that the
+ * strength takes.
  */
 template <typename Cfg>
 class FrictionSolverImpl : public FrictionSolver {
@@ -86,11 +88,15 @@ class FrictionSolverImpl : public FrictionSolver {
   /// outlive the solver, and allocates what else the solver needs.
   virtual void allocateAuxiliaryMemory(GlobalData<Cfg>* globalData) {
     spaceWeights_ = globalData->*init::quadweights<Cfg>::PoolMember;
+    strengthFit_ = strengthFit<Cfg>(*globalData,
+                                    drParameters_.strengthNormalStress,
+                                    drParameters_.strengthNormalStressWeightExponent);
   }
 
   protected:
   FrictionLawParameters<Real<Cfg>> drParameters_;
   const real* __restrict spaceWeights_{};
+  StrengthFit<Cfg> strengthFit_{};
 };
 
 /// Creates a friction solver for the configuration with the given id.

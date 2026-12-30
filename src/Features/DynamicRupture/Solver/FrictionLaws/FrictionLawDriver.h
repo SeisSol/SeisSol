@@ -23,8 +23,9 @@ namespace seissol::dr::friction_law {
 /**
  * A time step of the friction law `LawT` at the points of a range of a face, on the host and the
  * device alike (see FrictionLawContext): for each sub-step, the stresses from the interpolated
- * unknowns, the friction and the slip (LawT::updateFrictionAndSlip), the outputs and the imposed
- * state; then the energies. The law supplies the hooks:
+ * unknowns, also that of which the law takes its strength (computeStrengthNormalStress), the
+ * friction and the slip (LawT::updateFrictionAndSlip), the outputs and the imposed state; then the
+ * energies. The law supplies the hooks:
  *   SlipRateAtIntervalEnds, preHook(ctx), updateFrictionAndSlip(ctx, timeIndex),
  *   dynamicStressQuantity(ctx), saveDynamicStressOutput(ctx, previous, times), postHook(ctx).
  */
@@ -91,6 +92,8 @@ struct FrictionLawDriver {
             sourceCount,
             updateTime,
             firstPoint(ctx));
+
+        computeStrengthNormalStress(ctx);
 
         LawT::updateFrictionAndSlip(ctx, timeIndex);
 

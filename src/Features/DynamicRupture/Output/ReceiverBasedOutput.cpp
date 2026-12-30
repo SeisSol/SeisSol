@@ -36,7 +36,6 @@
 #include "Features/DynamicRupture/Physics/NonlinearDamping.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
-#include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/general/kernel.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/runtime.h"
@@ -58,7 +57,7 @@
 #include <cstring>
 #include <functional>
 #include <memory>
-#include <optional>
+#include <numeric>
 #include <utility>
 #include <vector>
 
@@ -410,17 +409,16 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
     alignAlongDipAndStrikeKernel.reducedFaceAlignedMatrix = transform.stressFaceAlignedToGlb.data();
 
     // the values of both sides of the fault with these basis functions, for all fused simulations
-    const auto evaluateSides = [&](const std::vector<double>& plusSide,
-                                   const std::vector<double>& minusSide) {
+    const auto evaluateSides = [&](const PlusMinusBasisFunctions& basisFunctions) {
       kernel.Q = runtime::init::Q::view(Variant, dofsPlus);
       kernel.basisFunctionsAtPoint =
-          runtime::init::basisFunctionsAtPoint::view(Variant, plusSide.data());
+          runtime::init::basisFunctionsAtPoint::view(Variant, basisFunctions.plusSide.data());
       kernel.QAtPoint = runtime::init::QAtPoint::view(Variant, faceAlignedValuesPlus);
       kernel.execute(Variant);
 
       kernel.Q = runtime::init::Q::view(Variant, dofsMinus);
       kernel.basisFunctionsAtPoint =
-          runtime::init::basisFunctionsAtPoint::view(Variant, minusSide.data());
+          runtime::init::basisFunctionsAtPoint::view(Variant, basisFunctions.minusSide.data());
       kernel.QAtPoint = runtime::init::QAtPoint::view(Variant, faceAlignedValuesMinus);
       kernel.execute(Variant);
     };
@@ -434,24 +432,23 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
       }
     };
 
-    // The stresses are linear in the values of both sides: those of the averages over the face are
-    // the averages of the stresses.
-    std::array<std::optional<double>, Cfg::NumSimulations> averageOfWaves{};
-    if (CanAverageNormalStress<Cfg> && drParameters_->isNormalStressAveraged) {
-      evaluateSides(getAverageBasisFunctions<Cfg>(faultInfo.side),
-                    getAverageBasisFunctions<Cfg>(faultInfo.neighborSide));
+    // The fit that the strength takes, if it takes one, by its values at the corners of the face.
+    // The stresses are linear in the values of both sides, and so is their fit.
+    std::array<std::array<double, Face::NumVertices>, Cfg::NumSimulations> fitAtCorners{};
+    assert(outFace.strengthFit.empty() || outFace.strengthFit.size() == Face::NumVertices);
+    for (std::size_t corner = 0; corner < outFace.strengthFit.size(); ++corner) {
+      evaluateSides(outFace.strengthFit[corner]);
       for (std::size_t i = 0; i < Cfg::NumSimulations; ++i) {
         local.fusedIndex = i;
         takeSimulation();
         this->computeLocalStresses(local);
-        averageOfWaves[i] = local.transientNormalTraction + local.transientPorePressure;
+        fitAtCorners[i][corner] = local.transientNormalTraction + local.transientPorePressure;
       }
     }
 
     for (const auto pointId : topology.pointsOf(faceId)) {
       const auto& outPoint = topology.points[pointId];
-      const auto& basisFunctions = outPoint.basisFunctions;
-      evaluateSides(basisFunctions.plusSide, basisFunctions.minusSide);
+      evaluateSides(outPoint.basisFunctions);
 
       local.nearestGpIndex = static_cast<int>(outPoint.nearestGpIndex);
       local.nearestInternalGpIndex = static_cast<int>(outPoint.nearestInternalGpIndex);
@@ -460,7 +457,11 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
         local.index = i;
         // the simulation among the fused ones of the copy of the face
         local.fusedIndex = outputData->receivers[i].simIndex % Cfg::NumSimulations;
-        local.averageOfWaves = averageOfWaves[local.fusedIndex];
+        if (!outFace.strengthFit.empty()) {
+          const auto& atCorners = fitAtCorners[local.fusedIndex];
+          local.fitOfWaves = std::inner_product(
+              atCorners.begin(), atCorners.end(), outPoint.cornerWeights.begin(), 0.0);
+        }
 
         assert(outputData->receivers[i].isInside == true &&
                "a receiver is not within any tetrahedron adjacent to a fault");

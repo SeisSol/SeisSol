@@ -160,22 +160,93 @@ In a mesh whose faces follow the edge, no face is cut like that.
 On the other hand, :code:`'none'` leaves the numerical issues above unmitigated: the slip gets less accurate where the stress or the strength jumps from one face to the next.
 
 
-.. _average-normal-stress:
+.. _strength-normal-stress:
 
-Averaging the normal stress over the faces (linear slip weakening)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The normal stress of the strength (strengthNormalStress)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-In an unstructured mesh, the cells on the two sides of a fault face are no mirror images of each other, so that their polynomials represent the near field of the slip differently.
-The normal stress on the fault then has a spurious part on the scale of the faces, even on a planar fault in a homogeneous medium, where slip does not change the normal stress at all.
-With linear slip weakening, the strength of the fault is proportional to the normal stress at each point and feeds this part back into the slip.
-At the usual coefficients of friction, it grows with the slip: it lowers the strength on average, so that the fault slips too much, and it leaves a checkerboard-like pattern in the final slip.
-A finer mesh does not remove it, and neither does a higher order.
+The strength of the fault is proportional to the effective normal stress.
+By default, SeisSol takes the one at each quadrature point of a face.
+In an unstructured mesh, an error of the discretization gets back into the slip that way.
+The cells on the two sides of a face are no mirror images of each other there, and their polynomials represent the near field of a slip that varies along the fault differently.
+The slip then changes the normal stress on the face even where it does not in the continuum, as on a planar fault in a homogeneous medium.
+This change varies within the faces and from one to the next.
 
-With :code:`lsw_averageNormalStress = 1` in the :code:`DynamicRupture` namelist, the linear slip weakening laws (:code:`FL=16`, :code:`FL=6` and :code:`FL=1058`) take what the waves change of the normal stress, and of the pore pressure in a :ref:`poroelastic medium<faults-in-porous-media>`, as its average over the face.
-The initial stress, the slip weakening and the pressure of :ref:`thermal pressurization<thermal-pressurization>` still belong to the point, and so does the normal stress in the fault output.
-Changes of the normal stress within a face then no longer change the strength within it, which matters where they are real and the mesh is coarse, as at the rupture front on a bimaterial interface.
-In an anisotropic medium, where the slip itself changes the normal stress at its point, the strength always takes the normal stress at the point.
-By default (:code:`lsw_averageNormalStress = 0`), it does so everywhere.
+Above a critical friction coefficient, a pattern on the scale of the faces grows out of this loop with the slip.
+It shows up as spikes or as a checkerboard in the final slip, and it lowers the mean strength, so that a crack-like rupture keeps sliding.
+The critical friction coefficient depends on the shape of the cells at the fault and hardly on their size: a finer mesh does not cure the pattern.
+A mesh whose cells mirror each other at the fault has none.
+
+The parameter :code:`strengthNormalStress` in the :code:`DynamicRupture` namelist chooses which normal stress of the waves the strength is computed from:
+
+* :code:`'point'` (the default): the one at the quadrature point.
+* :code:`'average'`: its average over the face.
+* :code:`'linear'`: the linear function over the face that fits it best, by least squares.
+
+The pore pressure of the waves in a :ref:`poroelastic medium<faults-in-porous-media>` is a part of it.
+Everything else stays at the point: the initial stress, the nucleation, the pressure of :ref:`thermal pressurization<thermal-pressurization>`, the state of the friction law, the traction that the cells on both sides get, and the normal stress in the fault output.
+The choice applies to every friction law with a strength, that is, to all but the imposed slip rates, with which SeisSol refuses it.
+Anisotropic materials always take the normal stress at the point, since theirs follows the slip rate.
+
+:code:`strengthNormalStressWeightExponent` (0, 1 or 2; 0 by default) gives the points a further weight in the fit, which is one at the centre of the face, zero on its edges, and the narrower the larger the exponent is.
+
+A linear fit can lie outside the range of the values at the points: its own range can be up to 2.3 times as wide with the exponent 0, and up to 3.0 and 3.6 times with the exponents 1 and 2.
+Where the waves change the normal stress strongly within a face, it can thus take the strength of a point away while the normal stress is compressive at all points.
+The strength is zero then, as in tension.
+
+Which one to take depends on the mesh, and on whether the normal stress really changes:
+
+* If the cells mirror each other at the fault, keep :code:`'point'`.
+  There is no pattern then, and no other choice keeps the order of the scheme.
+* On other meshes, take :code:`'linear'` for crack-like ruptures, as with linear slip weakening, or if the pattern shows up.
+  It holds the pattern back and still follows a normal stress that changes within a face.
+  The exponent 2 holds the pattern back better, which matters for high friction coefficients; the exponent 0 follows the normal stress better.
+* :code:`'average'` holds the pattern back the most, but it errs the most where the normal stress really changes.
+  The front of a rupture between two materials arrives late with it, by a part of the time that it takes to cross a face.
+
+The errors at order 4:
+
+.. list-table::
+   :header-rows: 1
+
+   * -
+     - :code:`'point'`
+     - :code:`'average'`
+     - :code:`'linear'`
+     - :code:`'linear'`, exponent 2
+   * - Final slip in TPV5 (dynamic friction coefficient 0.525)
+     - 12 %
+     - 0.1 %
+     - 0.5 %
+     - 0.4 %
+   * - The same with twice the friction and half the normal stress
+     - 52 %
+     - 0.2 %
+     - 2.8 %
+     - 0.9 %
+   * - Rupture front between two materials (TPV6)
+     - 4 ms
+     - 25 ms
+     - 6 ms
+     - 4 ms
+   * - Slip rate in a smooth wave that changes the normal stress
+     - 0.006 %
+     - 9 %
+     - 0.3 %
+     - 2 %
+   * - The order at which this error falls with the size of the faces
+     - 4
+     - 2
+     - 3
+     - 2
+
+TPV5 ran on an unstructured mesh with faces of 600 m, and TPV6 on one of 300 m whose cells mirror each other at the fault.
+The smooth wave has eight faces to a wavelength.
+The slip is compared with a run with a tenth of the friction and ten times the normal stress, in which the pattern hardly counts, the front with order 6, and the wave with its exact solution.
+
+The shape of the cells at the fault helps every choice.
+The pattern starts most easily at an edge between two faces of the fault where only two cells meet on one side, each of them with a face on the fault.
+With at least three cells on each side of every such edge, it needs far higher friction coefficients.
 
 
 Visualization: SlipRateOutputType (default =1)
@@ -202,7 +273,7 @@ The fault strength is determined by
 
 where :math:`S(t) = \int_0^t |V(s)| ds` is the accumulated fault slip, and the other variables are parameters of the friction, detailed below.
 With :ref:`thermal pressurization<thermal-pressurization>`, :math:`\sigma_n` is the effective normal stress, which the pore pressure on the fault lowers as the fault slips; so it is in a :ref:`poroelastic medium<faults-in-porous-media>`.
-With :ref:`lsw_averageNormalStress = 1<average-normal-stress>`, the changes that the waves bring enter :math:`\sigma_n` as their averages over the faces.
+What the waves change of :math:`\sigma_n` can be taken from the face as a whole, see :ref:`strengthNormalStress<strength-normal-stress>`.
 
 Friction parameters:
 

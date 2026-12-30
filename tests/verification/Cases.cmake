@@ -1265,7 +1265,8 @@ set(SEISSOL_TP
     "DynamicRupture.tp_heatCapacity=2.7e6"
     "DynamicRupture.tp_undrainedTPResponse=0.1e6")
 set(SEISSOL_DAMPING "DynamicRupture.nonlinearRadiationDamping=1")
-set(SEISSOL_NORMAL_AVERAGE "DynamicRupture.lsw_averageNormalStress=1")
+set(SEISSOL_NORMAL_AVERAGE "DynamicRupture.strengthNormalStress='average'")
+set(SEISSOL_NORMAL_LINEAR "DynamicRupture.strengthNormalStress='linear'")
 # delays the nucleation stress past the end of the run
 set(SEISSOL_NO_NUCLEATION "DynamicRupture.s_0=1.0")
 
@@ -1304,11 +1305,17 @@ seissol_add_rupture(NAME rupture-lsw-tp FL 16 FAULT fault-lsw-tp.yaml NO_SNAPSHO
                     SET ${SEISSOL_TP})
 seissol_add_rupture(NAME rupture-lsw-bimaterial-tp-damping FL 6 FAULT fault-lsw-tp-damping.yaml
                     NO_SNAPSHOT SET ${SEISSOL_LSW_TERMS})
-# the normal stress of the waves as its average over the face, alone and with these terms; held
-# against an exact solution by fault2d-inplane-average
-seissol_add_rupture(NAME rupture-lsw-average FL 16 FAULT fault-lsw.yaml NO_SNAPSHOT
-                    SET ${SEISSOL_NORMAL_AVERAGE})
-seissol_add_rupture(NAME rupture-lsw-bimaterial-tp-damping-average FL 6
+# The strength takes the normal stress of the waves from the face as a whole, as its average or as
+# the linear function that fits it best, alone and with these terms, with each weight of the points
+# once. The unit tests hold what it is, and fault2d-inplane-normal-average and -linear what comes of
+# it.
+seissol_add_rupture(NAME rupture-lsw-normal-average FL 16 FAULT fault-lsw.yaml NO_SNAPSHOT
+                    SET ${SEISSOL_NORMAL_AVERAGE}
+                        "DynamicRupture.strengthNormalStressWeightExponent=1")
+seissol_add_rupture(NAME rupture-lsw-normal-linear FL 16 FAULT fault-lsw.yaml NO_SNAPSHOT
+                    SET ${SEISSOL_NORMAL_LINEAR}
+                        "DynamicRupture.strengthNormalStressWeightExponent=2")
+seissol_add_rupture(NAME rupture-lsw-bimaterial-tp-damping-normal-average FL 6
                     FAULT fault-lsw-tp-damping.yaml NO_SNAPSHOT
                     SET ${SEISSOL_LSW_TERMS} ${SEISSOL_NORMAL_AVERAGE})
 
@@ -1361,6 +1368,10 @@ seissol_add_rupture(NAME rupture-rs-fvw FL 103 FAULT fault-rs-fvw.yaml
                     SET ${SEISSOL_RS_FVW})
 seissol_add_rupture(NAME rupture-rs-fvw-tp FL 103 FAULT fault-rs-fvw-tp.yaml
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_TP})
+# the normal stress of the waves from the face as a whole, as above, and the pressure of the thermal
+# pressurization from the point
+seissol_add_rupture(NAME rupture-rs-fvw-tp-normal-linear FL 103 FAULT fault-rs-fvw-tp.yaml
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_NORMAL_LINEAR} NO_SNAPSHOT)
 
 foreach (law yoffe:33 gaussian:34)
   string(REPLACE ":" ";" law ${law})
@@ -1378,18 +1389,18 @@ seissol_add_rupture(NAME rupture-rs-aging-nucleation FL 101 FAULT fault-rs.yaml
                     SET ${SEISSOL_RS}
                     EXPECT_FAILURE "friction law 101 currently disabled")
 
-# the proxy of thermal pressurization does not take the pressurization itself in addition, and rate
-# and state has neither a nonlinear radiation damping nor an average of the normal stress; none of
-# these may pass unnoticed
+# the proxy of thermal pressurization does not take the pressurization itself in addition, rate and
+# state has no nonlinear radiation damping, and an imposed slip rate no strength that could take a
+# normal stress; none of these may pass unnoticed
 seissol_add_rupture(NAME rupture-lsw-tpapprox-tp FL 1058 FAULT fault-lsw-tp.yaml
                     SET ${SEISSOL_TP}
                     EXPECT_FAILURE "or a linear slip weakening one")
 seissol_add_rupture(NAME rupture-rs-fvw-damping FL 103 FAULT fault-rs-fvw.yaml
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_DAMPING} "DynamicRupture.nrd_exponent=4"
                     EXPECT_FAILURE "needs a linear slip weakening friction law")
-seissol_add_rupture(NAME rupture-rs-fvw-average FL 103 FAULT fault-rs-fvw.yaml
-                    SET ${SEISSOL_RS_FVW} ${SEISSOL_NORMAL_AVERAGE}
-                    EXPECT_FAILURE "needs a linear slip weakening friction law")
+seissol_add_rupture(NAME rupture-imposed-yoffe-normal-average FL 33 FAULT fault-imposed.yaml
+                    SET "DynamicRupture.SlipRateOutputType=0" ${SEISSOL_NORMAL_AVERAGE}
+                    EXPECT_FAILURE "only with a friction law that has a strength")
 
 # the parameters alone tell that a file is missing, long before the output opens it
 seissol_add_rupture(NAME reject-rupture-receivers-file FL 16 FAULT fault-lsw.yaml
@@ -1442,6 +1453,18 @@ seissol_add_comparison(
     NAME bitwise-rupture-lsw-mpi4
     REFERENCE rupture-lsw
     CANDIDATE rupture-lsw-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi;dr")
+# the normal stress of a face as a whole needs nothing but the face
+seissol_add_rupture(NAME rupture-lsw-normal-linear-mpi4 FL 16 FAULT fault-lsw.yaml RANKS 4
+                    NO_SNAPSHOT
+                    SET ${SEISSOL_NORMAL_LINEAR}
+                        "DynamicRupture.strengthNormalStressWeightExponent=2"
+                    LABELS mpi)
+seissol_add_comparison(
+    NAME bitwise-rupture-lsw-normal-linear-mpi4
+    REFERENCE rupture-lsw-normal-linear
+    CANDIDATE rupture-lsw-normal-linear-mpi4
     TOLERANCE 0
     LABELS "bitwise;mpi;dr")
 
@@ -2758,17 +2781,29 @@ foreach (name inplane inplane-supershear)
                       FILES faultreceiver2d-periodic.dat receiver2d-periodic.dat
                       SET ${SEISSOL_ANTIPLANE} LABELS convergence)
 endforeach()
-# The first one once more, with the strength from the average of the normal stress over the faces:
-# the slip leaves the normal stress on the fault as it is, so that the solution is the same. An
-# anisotropic build takes the normal stress at the points in either case. The fault receivers report
-# the slip rate of the friction law.
-seissol_add_fault1d(NAME fault2d-inplane-average FL 16 FAULT fault2d-inplane.yaml
+# The first one once more, with the strength from the normal stress of the face as a whole
+# (strengthNormalStress): the slip leaves the normal stress on the fault as it is, so that the
+# solution is the same, and the first of the three that is judged computes it for the others. What
+# the discretization makes of the normal stress reaches the strength in another way. An anisotropic
+# build takes the normal stress at the points in either case. The fault receivers report the slip
+# rate of the friction law, for which they compute the same strength.
+seissol_add_fault1d(NAME fault2d-inplane-normal-average FL 16 FAULT fault2d-inplane.yaml
                     MESH fault2d-periodic STEPS 2560 REQUIRE "equations=elastic"
                     FILES faultreceiver2d-periodic.dat receiver2d-periodic.dat
                     SET ${SEISSOL_ANTIPLANE} ${SEISSOL_NORMAL_AVERAGE}
                         "DynamicRupture.SlipRateOutputType=1"
                     LABELS convergence)
-foreach (name inplane inplane-supershear inplane-average)
+seissol_add_fault1d(NAME fault2d-inplane-normal-linear FL 16 FAULT fault2d-inplane.yaml
+                    MESH fault2d-periodic STEPS 2560 REQUIRE "equations=elastic"
+                    FILES faultreceiver2d-periodic.dat receiver2d-periodic.dat
+                    SET ${SEISSOL_ANTIPLANE} ${SEISSOL_NORMAL_LINEAR}
+                        "DynamicRupture.SlipRateOutputType=1"
+                    LABELS convergence)
+foreach (choice average linear)
+  set_tests_properties(verification.exact.fault2d-inplane-normal-${choice}${SEISSOL_VERIFICATION_SUFFIX}
+                       PROPERTIES RESOURCE_LOCK verification.spectral.fault2d-inplane)
+endforeach()
+foreach (name inplane inplane-supershear inplane-normal-average inplane-normal-linear)
   set_tests_properties(verification.fault2d-${name}${SEISSOL_VERIFICATION_SUFFIX}
                        verification.exact.fault2d-${name}${SEISSOL_VERIFICATION_SUFFIX}
                        PROPERTIES TIMEOUT ${SEISSOL_FAULT2D_TIMEOUT})

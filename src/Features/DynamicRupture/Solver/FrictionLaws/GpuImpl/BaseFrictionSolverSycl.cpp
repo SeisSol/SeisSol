@@ -45,6 +45,7 @@ void BaseFrictionSolver<Cfg, T>::evaluateKernel(seissol::parallel::runtime::Stre
   args.data = this->data_;
   args.spaceWeights = this->devSpaceWeights_;
   args.resampleMatrix = this->resampleMatrix_;
+  args.strengthFit = this->devStrengthFit_;
   args.tpInverseFourierCoefficients = this->devTpInverseFourierCoefficients_;
   args.tpGridPoints = this->devTpGridPoints_;
   args.heatSource = this->devHeatSource_;

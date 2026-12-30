@@ -216,9 +216,10 @@ void ReceiverBasedOutputBuilder::initBasisFunctions() {
   auto& topology = outputData_->topology;
 
   for (std::size_t faceId = 0; faceId < topology.faceCount(); ++faceId) {
-    const auto& face = topology.faces[faceId];
+    auto& face = topology.faces[faceId];
     assert(faultInfo[face.faultFaceIndex].element.hasValue());
     const auto elementIndex = faultInfo[face.faultFaceIndex].element.value();
+    const auto side = static_cast<std::uint8_t>(faultInfo[face.faultFaceIndex].side);
     const auto& element = elementsInfo[elementIndex];
     const auto neighborElementIndex = faultInfo[face.faultFaceIndex].neighborElement;
 
@@ -244,14 +245,24 @@ void ReceiverBasedOutputBuilder::initBasisFunctions() {
     }
 
     const auto neighborTransform = geometry::AffineTransform(neighborElemCoords);
+    const geometry::ReferenceFaceMap faceMap(side);
 
     dispatchConfig(configOfFace(face.faultFaceIndex), [&](auto cfg) {
       using Cfg = decltype(cfg);
       for (const auto pointId : topology.pointsOf(faceId)) {
         const auto& receiver = outputData_->receivers[topology.representative(pointId)];
-        topology.points[pointId].basisFunctions =
+        auto& point = topology.points[pointId];
+        point.basisFunctions =
             getPlusMinusBasisFunctions<Cfg>(receiver.global, transform, neighborTransform);
+        const auto onFace =
+            faceMap.cellToFace(geometry::ReferenceFaceMap::CellVectorT(receiver.reference.data()));
+        point.cornerWeights = {1 - onFace(0) - onFace(1), onFace(0), onFace(1)};
       }
+      face.strengthFit = getStrengthFitFunctions<Cfg>(strengthNormalStress_,
+                                                      strengthNormalStressWeightExponent_,
+                                                      side,
+                                                      transform,
+                                                      neighborTransform);
     });
   }
 }

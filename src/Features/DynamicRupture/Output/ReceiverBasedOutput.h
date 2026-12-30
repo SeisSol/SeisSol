@@ -187,16 +187,16 @@ class ReceiverOutputImpl : public ReceiverOutput {
     /// the pore pressure of the shear zone with thermal pressurization, negative like a compression
     double fluidPressure{};
 
-    /// the normal stress and the pore pressure of the waves together, averaged over the face, if
-    /// the strength takes them so (friction_law::LinearSlipWeakening::averagesNormalStress)
-    std::optional<double> averageOfWaves;
+    /// the normal stress and the pore pressure of the waves together, as the value that their fit
+    /// over the face has at the point, if the strength takes one (see friction_law::StrengthFit)
+    std::optional<double> fitOfWaves;
 
     /// The normal stress that the friction acts on, negative in compression: the total one, of
-    /// which the pore pressure of the medium and that of the shear zone take a part (cf.
-    /// friction_law::LinearSlipWeakening::calcNormalStress).
+    /// which the pore pressure of the medium and that of the shear zone take a part (as in the
+    /// friction laws, see friction_law::computeStrengthNormalStress).
     [[nodiscard]] double effectiveNormalStress() const {
-      if (averageOfWaves.has_value()) {
-        return iniNormalTraction + iniPorePressure + averageOfWaves.value() - fluidPressure;
+      if (fitOfWaves.has_value()) {
+        return iniNormalTraction + iniPorePressure + fitOfWaves.value() - fluidPressure;
       }
       return transientNormalTraction + iniNormalTraction + transientPorePressure + iniPorePressure -
              fluidPressure;

@@ -132,6 +132,7 @@ struct Face {
       ctx.initialStress.traction1[point] = static_cast<real>(InitialTraction);
       ctx.faultStresses.traction1[point] = static_cast<real>(isLoaded(point) ? load(point) : 0);
     });
+    dr::friction_law::computeStrengthNormalStress(ctx);
     Law::preHook(ctx);
   }
 

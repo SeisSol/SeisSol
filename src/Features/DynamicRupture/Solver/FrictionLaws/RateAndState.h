@@ -860,9 +860,7 @@ class RateAndState {
       const bool keep = frozen != nullptr && (*frozen)[pointIndex] != 0;
       // the stick keeps what does not follow this step's shear heating; the pressurization
       // enters where sigma is formed, so that the solve can resolve it instead of lagging it
-      const real stick =
-          ctx.faultStresses.normalStress[pointIndex] + ctx.initialStress.normalStress[pointIndex] +
-          ctx.faultStresses.fluidPressure[pointIndex] + ctx.initialStress.fluidPressure[pointIndex];
+      const real stick = ctx.strengthNormalStress[pointIndex];
       const real normalStress = std::min(static_cast<real>(0.0),
                                          stick - TPMethod::getFluidPressure(ctx, pointIndex) -
                                              ctx.data->slipRateMagnitude[ltsFace][pointIndex] *

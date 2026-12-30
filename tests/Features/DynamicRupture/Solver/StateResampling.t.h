@@ -183,7 +183,7 @@ TEST_CASE_TEMPLATE_DEFINE("The state of a friction law with and without resampli
                           StateWithResampling) {
   stateresampling::check<Cfg, stateresampling::RangeType::CPU>();
 #if !defined(SEISSOL_KERNELS_SYCL) && !defined(__INTEL_LLVM_COMPILER)
-  // not in SYCL, whose barriers need a device, nor with icx (see NormalStressAverage.t.h)
+  // not in SYCL, whose barriers need a device, nor with icx (see StrengthFit.t.h)
   stateresampling::check<Cfg, stateresampling::RangeType::GPU>();
 #endif
 }

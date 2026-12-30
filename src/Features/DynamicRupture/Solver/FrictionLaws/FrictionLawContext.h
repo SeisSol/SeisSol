@@ -16,6 +16,7 @@
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawData.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/StrengthFit.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/kernel.h"
@@ -83,6 +84,9 @@ struct FrictionLawArgs {
   const real* __restrict tpInverseFourierCoefficients{nullptr};
   const real* __restrict tpGridPoints{nullptr};
   const real* __restrict heatSource{nullptr};
+  /// where the strength takes the normal stress of the waves from, unless it is the one at the
+  /// point
+  StrengthFit<Cfg> strengthFit{};
 
   real timeWeights[misc::TimeSteps<Cfg>]{};
   real deltaT[misc::TimeSteps<Cfg>]{};
@@ -116,6 +120,9 @@ struct FrictionLawContext {
   FaultStresses<Cfg, Exec> faultStresses{};
   FaultStresses<Cfg, Exec> initialStress{};
   TractionResults<Cfg, Exec> tractionResults{};
+  /// the normal stress that the strength is computed from, that of the waves and of the stress
+  /// sources with the pressure of the pore fluid; see computeStrengthNormalStress
+  alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> strengthNormalStress{};
   alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> stateVariableBuffer{};
   /// the effective normal stress that the strength of slip weakening faults takes, before the
   /// friction solve of a sub-step
@@ -327,41 +334,50 @@ SEISSOL_HOSTDEVICE inline void resample(FrictionLawContext<Cfg, Type>& ctx,
 }
 
 /**
- * The averages of the values `values` over the face of `ctx`, weighted with its quadrature rule;
- * one for each fused simulation, which the points of the range that belong to it get in `averages`.
- * All points of the face take part: on the device, the threads of a face meet in its shared memory.
+ * Sets the normal stress from which the strength is computed (ctx.strengthNormalStress) at the
+ * points of the range: that of the waves at the point, or its fit over the face (see StrengthFit),
+ * and that of the stress sources, both with the pressure of the pore fluid. For a fit, all points
+ * of the face take part: on the device, the threads of a face meet in its shared memory.
  */
 template <typename Cfg, common::RangeType Type>
-SEISSOL_HOSTDEVICE inline void averageOverFace(FrictionLawContext<Cfg, Type>& ctx,
-                                               const PointValues<Cfg, Type>& values,
-                                               PointValues<Cfg, Type>& averages) {
-  using real = Real<Cfg>;
+SEISSOL_HOSTDEVICE inline void computeStrengthNormalStress(FrictionLawContext<Cfg, Type>& ctx) {
   constexpr std::uint32_t NumSimulations = Cfg::NumSimulations;
-  const real* __restrict spaceWeights = ctx.args->spaceWeights;
+  const auto fit = ctx.args->strengthFit;
 
-  const auto averageOf = [&](const real* __restrict facePoints, std::uint32_t simulation) {
-    real sum{0};
-    real weightSum{0};
-    for (std::uint32_t i = 0; i < misc::NumBoundaryGaussPoints<Cfg>; ++i) {
-      sum += spaceWeights[i] * facePoints[i * NumSimulations + simulation];
-      weightSum += spaceWeights[i];
-    }
-    return sum / weightSum;
-  };
+  if (!fit.exists()) {
+    forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+      ctx.strengthNormalStress[pointIndex] =
+          ctx.initialStress.normalStress[pointIndex] + ctx.faultStresses.normalStress[pointIndex] +
+          ctx.initialStress.fluidPressure[pointIndex] + ctx.faultStresses.fluidPressure[pointIndex];
+    });
+    return;
+  }
 
+  alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> ofWaves{};
+  forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+    ofWaves[pointIndex] =
+        ctx.faultStresses.normalStress[pointIndex] + ctx.faultStresses.fluidPressure[pointIndex];
+  });
+
+  // the fits of the simulations that the points of the range belong to
+  constexpr std::uint32_t NumFits = Type == common::RangeType::CPU ? NumSimulations : 1;
+  typename StrengthFit<Cfg>::Corners corners[NumFits]{};
   if constexpr (Type == common::RangeType::CPU) {
     for (std::uint32_t simulation = 0; simulation < NumSimulations; ++simulation) {
-      const real average = averageOf(values.data(), simulation);
-      for (std::uint32_t i = simulation; i < misc::NumPaddedPoints<Cfg>; i += NumSimulations) {
-        averages[i] = average;
-      }
+      corners[simulation] = fit.corners(ofWaves.data(), simulation);
     }
   } else {
-    ctx.sharedMemory[ctx.pointIndex] = values[ctx.pointIndex];
+    ctx.sharedMemory[ctx.pointIndex] = ofWaves[ctx.pointIndex];
     deviceBarrier(ctx);
-    averages[ctx.pointIndex] = averageOf(ctx.sharedMemory, ctx.pointIndex % NumSimulations);
+    corners[0] = fit.corners(ctx.sharedMemory, ctx.pointIndex % NumSimulations);
     deviceBarrier(ctx);
   }
+
+  forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+    ctx.strengthNormalStress[pointIndex] =
+        ctx.initialStress.normalStress[pointIndex] + ctx.initialStress.fluidPressure[pointIndex] +
+        fit.evaluate(corners[pointIndex % NumFits], pointIndex / NumSimulations);
+  });
 }
 
 } // namespace seissol::dr::friction_law

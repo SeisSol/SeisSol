@@ -142,6 +142,8 @@ void PickpointOutput::setInputParam(geometry::MeshReader& mesh, const FaultOutpu
   builder_->setMeshReader(&mesh);
   builder_->setParams(parameters_);
   builder_->setSimulationCount(setup.simulationCount, setup.fusedCount);
+  builder_->setStrengthNormalStress(drParameters_.strengthNormalStress,
+                                    drParameters_.strengthNormalStressWeightExponent);
   // the shortest time between two samples, which sizes the cache of the samples between writes
   const double pickdt = parameters_.samplingInterval;
   builder_->setTimestep(pickdt > 0 ? pickdt : setup.minimumTimestep, setup.endTime);

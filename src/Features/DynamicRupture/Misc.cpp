@@ -98,7 +98,8 @@ FrictionLawParameters<RealT>::FrictionLawParameters(
       isFrictionEnergyRequired(parameters.isFrictionEnergyRequired),
       isCheckAbortCriteraEnabled(parameters.isCheckAbortCriteraEnabled),
       energiesFromAcrossFaultVelocities(parameters.energiesFromAcrossFaultVelocities),
-      isNormalStressAveraged(parameters.isNormalStressAveraged),
+      strengthNormalStress(parameters.strengthNormalStress),
+      strengthNormalStressWeightExponent(parameters.strengthNormalStressWeightExponent),
       resampleState(parameters.stateResampling ==
                     seissol::initializer::parameters::StateResampling::Full) {}
 

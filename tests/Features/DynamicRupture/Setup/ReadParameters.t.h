@@ -12,10 +12,14 @@
 #include "Core/Data/ParameterReader.h"
 #include "Core/Geometry/FaultOrientation.h"
 #include "Features/DynamicRupture/DRParameters.h"
+#include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Output/FaultOutputParameters.h"
 #include "Features/DynamicRupture/Setup/ReadParameters.h"
 
 #include <set>
+#include <string>
+#include <utility>
+#include <vector>
 #include <yaml-cpp/yaml.h>
 
 namespace seissol::unit_test {
@@ -342,48 +346,65 @@ TEST_CASE("readDRParameters needs no nonlinear radiation damping without a fault
 }
 
 // ---------------------------------------------------------------------------
-// readDRParameters: average of the normal stress over the face
+// readDRParameters: the normal stress that the strength takes
 // ---------------------------------------------------------------------------
 
-TEST_CASE("readDRParameters takes the average of the normal stress with slip weakening" *
+TEST_CASE("readDRParameters takes the normal stress of the strength with every law that has one" *
           doctest::test_suite("initializer")) {
-  for (const int law : {16, 2, 6, 1058}) {
-    for (const bool isAveraged : {false, true}) {
-      CAPTURE(law);
+  using Choice = dr::misc::StrengthNormalStress;
+  const std::vector<std::pair<std::string, Choice>> choices{
+      {"", Choice::Point},
+      {"'point'", Choice::Point},
+      {"'average'", Choice::Average},
+      {"'linear'", Choice::Linear},
+  };
+  for (const int law : {16, 2, 6, 1058, 3, 4, 7, 103}) {
+    CAPTURE(law);
+    for (const auto& [text, expected] : choices) {
+      CAPTURE(text);
+      // with what some of the laws need
       YAML::Node node = YAML::Load(R"(
         dynamicrupture:
           modelfilename: fault.yaml
           pc_vstar: 1.0
           pc_prakashlength: 0.2
+          rs_f0: 0.6
+          rs_b: 0.012
+          rs_sr0: 1.0e-6
+          rs_inisliprate1: 1.0e-12
+          rs_inisliprate2: 0.0
+          rs_muw: 0.2
       )");
       node["dynamicrupture"]["fl"] = law;
-      if (isAveraged) {
-        node["dynamicrupture"]["lsw_averagenormalstress"] = 1;
+      if (!text.empty()) {
+        node["dynamicrupture"]["strengthnormalstress"] = YAML::Load(text);
+        node["dynamicrupture"]["strengthnormalstressweightexponent"] = 2;
       }
       ParameterReader reader(node, "", false);
       const auto params = readDRParameters(
           &reader, RunConfigs{.config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1});
 
       CHECK(params.isDynamicRuptureEnabled);
-      CHECK(params.isNormalStressAveraged == isAveraged);
+      CHECK(params.strengthNormalStress == expected);
+      CHECK(params.strengthNormalStressWeightExponent == (text.empty() ? 0 : 2));
     }
   }
 }
 
-TEST_CASE("readDRParameters needs no average of the normal stress without a fault" *
+TEST_CASE("readDRParameters needs no normal stress of the strength without a fault" *
           doctest::test_suite("initializer")) {
-  // an error with another law than slip weakening if there is a fault
+  // a law without a strength, which is an error with a fit if there is a fault
   const YAML::Node node = YAML::Load(R"(
     dynamicrupture:
       fl: 0
-      lsw_averagenormalstress: 1
+      strengthnormalstress: linear
   )");
   ParameterReader reader(node, "", false);
   const auto params = readDRParameters(
       &reader, RunConfigs{.config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1});
 
   CHECK_FALSE(params.isDynamicRuptureEnabled);
-  CHECK_FALSE(params.isNormalStressAveraged);
+  CHECK(params.strengthNormalStress == dr::misc::StrengthNormalStress::Point);
 }
 
 } // namespace seissol::unit_test

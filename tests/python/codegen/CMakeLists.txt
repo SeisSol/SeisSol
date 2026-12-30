@@ -47,6 +47,7 @@ set(_pytest_codegen_files
     test_memlayout.py
     test_aderdg_math.py
     test_equations_structure.py
+    test_strength_fit.py
     test_fused_simulations.py
     test_integration.py
     test_configboundary.py

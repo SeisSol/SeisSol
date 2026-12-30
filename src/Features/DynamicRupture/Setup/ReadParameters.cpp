@@ -87,8 +87,21 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
       reader->readWithDefault("nonlinearradiationdamping", defaults.isNonlinearDampingOn);
   const auto healingThreshold =
       reader->readWithDefault("lsw_healingthreshold", defaults.healingThreshold);
-  const auto normalStressAverageRequested =
-      reader->readWithDefault("lsw_averagenormalstress", defaults.isNormalStressAveraged);
+  using seissol::dr::misc::StrengthNormalStress;
+  const auto strengthNormalStressRequested =
+      reader->readWithDefaultStringEnum<StrengthNormalStress>(
+          "strengthnormalstress",
+          defaults.strengthNormalStress,
+          {{"point", StrengthNormalStress::Point},
+           {"average", StrengthNormalStress::Average},
+           {"linear", StrengthNormalStress::Linear}});
+  constexpr std::uint32_t MaxWeightExponent = 2;
+  const auto strengthNormalStressWeightExponent = reader->readWithDefault(
+      "strengthnormalstressweightexponent", defaults.strengthNormalStressWeightExponent);
+  if (strengthNormalStressWeightExponent > MaxWeightExponent) {
+    logError() << utils::nospace << "strengthNormalStressWeightExponent has to be 0, 1 or 2, not "
+               << strengthNormalStressWeightExponent << ".";
+  }
   const auto nucleationCount = reader->readWithDefault("nucleationcount", defaults.nucleationCount);
   if (nucleationCount > MaxNucleations) {
     logError() << "You requested more nucleations than supported by this build of SeisSol. Either "
@@ -134,7 +147,9 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
   // for the laws that do not take a term, see the checks further down
   const bool isThermalPressureOn = thermalPressureRequested && takesThermalPressure;
   const bool isNonlinearDampingOn = nonlinearDampingRequested && isSlipWeakening;
-  const bool isNormalStressAveraged = normalStressAverageRequested && isSlipWeakening;
+  const bool hasStrength = isRateAndState || isSlipWeakening;
+  const auto strengthNormalStress =
+      hasStrength ? strengthNormalStressRequested : StrengthNormalStress::Point;
 
   const auto rsF0 = reader->readIfRequired<double>("rs_f0", isRateAndState);
   const auto rsB = reader->readIfRequired<double>("rs_b", isRateAndState);
@@ -215,24 +230,26 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
                << " (FL = " << static_cast<int>(frictionLawType)
                << "). Set nonlinearRadiationDamping = 0, or choose another friction law.";
   }
-  if (isDynamicRuptureEnabled && normalStressAverageRequested && !isSlipWeakening) {
-    logError() << utils::nospace
-               << "The average of the normal stress over the faces of the fault "
-                  "(lsw_averageNormalStress = 1) needs a linear slip weakening friction law (FL = "
-                  "16, 6 or 1058) and has no effect with "
-               << seissol::dr::misc::frictionLawName(frictionLawType)
-               << " (FL = " << static_cast<int>(frictionLawType)
-               << "). Set lsw_averageNormalStress = 0, or choose another friction law.";
+  if (isDynamicRuptureEnabled && strengthNormalStressRequested != StrengthNormalStress::Point &&
+      !hasStrength) {
+    logError()
+        << utils::nospace
+        << "The strength takes the normal stress as a fit over the faces of the fault "
+           "(strengthNormalStress = 'average' or 'linear') only with a friction law that has "
+           "a strength, and not with "
+        << seissol::dr::misc::frictionLawName(frictionLawType)
+        << " (FL = " << static_cast<int>(frictionLawType)
+        << "). Set strengthNormalStress = 'point', or choose another friction law.";
   }
-  if (isDynamicRuptureEnabled && isNormalStressAveraged) {
+  if (isDynamicRuptureEnabled && strengthNormalStress != StrengthNormalStress::Point) {
     for (const auto config : runConfigs.configs()) {
-      const bool isAveraged = dispatchConfig(
-          config, [](auto cfg) { return seissol::dr::CanAverageNormalStress<decltype(cfg)>; });
-      if (!isAveraged) {
+      const bool isFitted = dispatchConfig(
+          config, [](auto cfg) { return seissol::dr::CanFitNormalStress<decltype(cfg)>; });
+      if (!isFitted) {
         logWarning() << "The strength of the fault takes the normal stress at each point in the"
                      << "configuration" << configName(configValue(config))
                      << "since its impedance couples the normal stress to the slip rate;"
-                     << "lsw_averageNormalStress = 1 has no effect there.";
+                     << "strengthNormalStress has no effect there.";
       }
     }
   }
@@ -307,7 +324,8 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
                       .slipRateOutputType = slipRateOutputType,
                       .frictionLawType = frictionLawType,
                       .healingThreshold = healingThreshold,
-                      .isNormalStressAveraged = isNormalStressAveraged,
+                      .strengthNormalStress = strengthNormalStress,
+                      .strengthNormalStressWeightExponent = strengthNormalStressWeightExponent,
                       .t0 = t0,
                       .s0 = s0,
                       .stateResampling = stateResampling,
