@@ -25,9 +25,6 @@ namespace seissol::solver {
 /// the output of the free surface writes. The displacements themselves are integrated by the
 /// clusters and the kernels of the wave propagation.
 class FreeSurfaceIntegrator {
-  public:
-  static constexpr std::size_t NumComponents = 3;
-
   private:
   /// The surface that a face lies on, as the output of the free surface writes it: the solid
   /// (Elastic) or the fluid (Acoustic) side of the interface between the two, or a free surface.
@@ -37,8 +34,6 @@ class FreeSurfaceIntegrator {
     FreeSurface = 2,
     FreeSurfaceWithGravity = 3
   };
-
-  bool enabled_{false};
 
   void initializeSurfaceStorage(LTS::Storage& ltsStorage,
                                 const std::function<bool(std::size_t)>& isWritten);
@@ -70,10 +65,6 @@ class FreeSurfaceIntegrator {
   void initialize(LTS::Storage& ltsStorage,
                   SurfaceLTS::Storage& surfaceStorage,
                   const std::function<bool(std::size_t)>& isWritten);
-
-  void calculateOutput() const;
-
-  [[nodiscard]] bool enabled() const { return enabled_; }
 };
 
 } // namespace seissol::solver

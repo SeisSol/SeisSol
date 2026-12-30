@@ -1677,24 +1677,26 @@ seissol_add_minitest(
     EXPECT_FAILURE "does not supply damping"
     LABELS "smoke;sponge")
 
-# The layer of cells that SeisSol puts in front of the absorbing boundary (see docs/sponge.rst). The
-# mesh with it does not depend on the number of ranks, also where the boundary turns inwards.
+# The layer of cells that SeisSol puts in front of the absorbing boundary (see docs/sponge.rst). It
+# has several times the cells of the mesh, hence the few steps: at the outer end of the layer, they
+# take a sixth of the waves. The mesh with it does not depend on the number of ranks, also where the
+# boundary turns inwards.
 set(SEISSOL_LAYER_WAVE
     PARAMETERS wave.par
-    STEPS 20
+    STEPS 8
     REQUIRE ${SEISSOL_WAVE_MATERIALS}
     NO_SNAPSHOT
     ACTIVITY "v1:1e-12"
     LABELS "identity;sponge")
+set(SEISSOL_LAYER_ENERGIES "Output.EnergyOutput=1" "Output.EnergyOutputInterval=2.44140625e-04")
 foreach (ranks 1 4)
   seissol_add_minitest(
       NAME layer-slot60-mpi${ranks}
       MESH slot60
       ${SEISSOL_LAYER_WAVE}
-      STEPS 80
       TIMESTEP 1.52587890625e-05
       RANKS ${ranks}
-      SET ${SEISSOL_SPONGE_ENERGIES} "AbsorbingLayer.Thickness=20" "AbsorbingLayer.Cells=2"
+      SET ${SEISSOL_LAYER_ENERGIES} "AbsorbingLayer.Thickness=20" "AbsorbingLayer.Cells=2"
       EXPECT_SUMMARY "mesh.cells.sum=468")
 endforeach()
 seissol_add_comparison(
@@ -1703,15 +1705,19 @@ seissol_add_comparison(
     CANDIDATE layer-slot60-mpi4
     TOLERANCE 0
     LABELS "bitwise;sponge;mpi")
-# the cells get larger towards the outside of the layer, and take larger steps
+# the cells get larger towards the outside of the layer, and take larger steps (the receivers are in
+# the layer: in front of a side, of an edge and of a corner of the mesh)
+set(SEISSOL_LAYER_RECEIVERS "Output.RFileName='receiver-layer.dat'")
 foreach (ranks 1 3)
   seissol_add_minitest(
       NAME layer-open96-lts-mpi${ranks}
       MESH open96
       ${SEISSOL_LAYER_WAVE}
       LTS
+      STEPS 20
       RANKS ${ranks}
-      SET "AbsorbingLayer.Thickness=700" "AbsorbingLayer.Growth=2")
+      SET ${SEISSOL_LAYER_RECEIVERS} "AbsorbingLayer.Thickness=700" "AbsorbingLayer.Growth=2"
+      FILES receiver-layer.dat)
 endforeach()
 seissol_add_comparison(
     NAME bitwise-layer-open96-lts
@@ -1724,15 +1730,16 @@ seissol_add_minitest(
     NAME layer-open96
     MESH open96
     ${SEISSOL_LAYER_WAVE}
-    SET "AbsorbingLayer.Thickness=100")
+    SET ${SEISSOL_LAYER_RECEIVERS} "AbsorbingLayer.Thickness=100"
+    FILES receiver-layer.dat)
 seissol_add_minitest(
     NAME layer-open96-file
     MESH open96
     ${SEISSOL_LAYER_WAVE}
     REQUIRE equations=elastic
-    SET "AbsorbingLayer.Thickness=100" "AbsorbingLayer.Strength=0"
+    SET ${SEISSOL_LAYER_RECEIVERS} "AbsorbingLayer.Thickness=100" "AbsorbingLayer.Strength=0"
         "equations.SpongeFileName='sponge-open96.yaml'"
-    FILES sponge-open96.yaml)
+    FILES receiver-layer.dat sponge-open96.yaml)
 seissol_add_comparison(
     NAME identity-layer-open96-file
     REFERENCE layer-open96
@@ -1745,8 +1752,9 @@ seissol_add_minitest(
     NAME layer-open96-restart
     MESH open96
     ${SEISSOL_LAYER_WAVE}
-    RESTART 10
-    SET "AbsorbingLayer.Thickness=100")
+    RESTART 4
+    SET ${SEISSOL_LAYER_RECEIVERS} "AbsorbingLayer.Thickness=100"
+    FILES receiver-layer.dat)
 seissol_add_comparison(
     NAME bitwise-layer-open96-restart
     REFERENCE layer-open96
@@ -1761,18 +1769,19 @@ seissol_add_minitest(
     NAME layer-open96-tags
     MESH open96-tags
     ${SEISSOL_LAYER_WAVE}
-    SET ${SEISSOL_LAYER_TAGS} "MeshNml.facemapfile='facemap-layers.yaml'"
-    FILES facemap-layers.yaml
+    SET ${SEISSOL_LAYER_TAGS} ${SEISSOL_LAYER_RECEIVERS}
+        "MeshNml.facemapfile='facemap-layers.yaml'"
+    FILES facemap-layers.yaml receiver-layer.dat
     EXPECT_SUMMARY "mesh.cells.sum=288")
 seissol_add_minitest(
     NAME layer-open96-tags-file
     MESH open96-tags
     ${SEISSOL_LAYER_WAVE}
     REQUIRE equations=elastic
-    SET "AbsorbingLayer.Thickness=50" "AbsorbingLayer.Strength=0"
+    SET ${SEISSOL_LAYER_RECEIVERS} "AbsorbingLayer.Thickness=50" "AbsorbingLayer.Strength=0"
         "MeshNml.facemapfile='facemap-layers-general.yaml'"
         "equations.SpongeFileName='sponge-open96-tags.yaml'"
-    FILES facemap-layers-general.yaml sponge-open96-tags.yaml)
+    FILES facemap-layers-general.yaml receiver-layer.dat sponge-open96-tags.yaml)
 seissol_add_comparison(
     NAME identity-layer-open96-tags-file
     REFERENCE layer-open96-tags
@@ -1787,7 +1796,7 @@ foreach (ranks 1 4)
       MESH open96-halves
       ${SEISSOL_LAYER_WAVE}
       RANKS ${ranks}
-      SET ${SEISSOL_LAYER_TAGS} ${SEISSOL_SPONGE_ENERGIES} "AbsorbingLayer.Cells=1"
+      SET ${SEISSOL_LAYER_TAGS} ${SEISSOL_LAYER_ENERGIES} "AbsorbingLayer.Cells=1"
           "MeshNml.facemapfile='facemap-layers.yaml'"
       FILES facemap-layers.yaml
       EXPECT_SUMMARY "mesh.cells.sum=288")
@@ -1800,15 +1809,17 @@ seissol_add_comparison(
     LABELS "bitwise;sponge;mpi")
 # A layer in the mesh, at the ends of x: the waves decay in the cells that are close to them, also in
 # those of the layer in front of the other sides, along which the ends of x go on.
+set(SEISSOL_LAYER_INMESH
+    ${SEISSOL_LAYER_ENERGIES} "Output.RFileName='receiver-layer-inmesh.dat'"
+    "MeshNml.facemapfile='facemap-layers-inmesh.yaml'")
 foreach (ranks 1 4)
   seissol_add_minitest(
       NAME layer-open96-inmesh-mpi${ranks}
       MESH open96-tags
       ${SEISSOL_LAYER_WAVE}
       RANKS ${ranks}
-      SET ${SEISSOL_LAYER_TAGS} ${SEISSOL_SPONGE_ENERGIES}
-          "MeshNml.facemapfile='facemap-layers-inmesh.yaml'"
-      FILES facemap-layers-inmesh.yaml
+      SET ${SEISSOL_LAYER_TAGS} ${SEISSOL_LAYER_INMESH}
+      FILES facemap-layers-inmesh.yaml receiver-layer-inmesh.dat
       EXPECT_SUMMARY "mesh.cells.sum=240")
 endforeach()
 seissol_add_comparison(
@@ -1822,10 +1833,9 @@ seissol_add_minitest(
     MESH open96-tags
     ${SEISSOL_LAYER_WAVE}
     REQUIRE equations=elastic
-    SET "AbsorbingLayer.Thickness=50" "AbsorbingLayer.Strength=0" ${SEISSOL_SPONGE_ENERGIES}
-        "MeshNml.facemapfile='facemap-layers-inmesh.yaml'"
+    SET ${SEISSOL_LAYER_INMESH} "AbsorbingLayer.Thickness=50" "AbsorbingLayer.Strength=0"
         "equations.SpongeFileName='sponge-open96-inmesh.yaml'"
-    FILES facemap-layers-inmesh.yaml sponge-open96-inmesh.yaml)
+    FILES facemap-layers-inmesh.yaml receiver-layer-inmesh.dat sponge-open96-inmesh.yaml)
 seissol_add_comparison(
     NAME identity-layer-open96-inmesh-file
     REFERENCE layer-open96-inmesh-mpi1

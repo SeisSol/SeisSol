@@ -37,14 +37,6 @@ class BasisFunctionGenerator {
   private:
   T xi_, eta_, zeta_;
 
-  /**
-   * Function to sample the Jacobi Polynomial P_n^(a,b) at the point x.
-   * Source : https://github.com/pjabardo/Jacobi.jl/blob/master/src/jac_poly.jl
-   */
-  static T sampleJacobiPolynomial(T x, std::uint32_t n, std::uint32_t a, std::uint32_t b) {
-    return seissol::functions::jacobiP(n, a, b, x);
-  }
-
   public:
   /**
    * Constructs a BasisFunctionGenerator which fixes it to a specific point
@@ -262,10 +254,6 @@ template <class T>
 class TimeBasisFunctionGenerator {
   private:
   T tau_;
-
-  static T sampleJacobiPolynomial(T x, std::uint32_t n) {
-    return seissol::functions::jacobiP(n, 0, 0, x);
-  }
 
   public:
   explicit TimeBasisFunctionGenerator(T tau) : tau_(tau) {}

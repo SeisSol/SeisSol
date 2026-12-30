@@ -101,9 +101,6 @@ struct Receiver {
   // specifically for low-order elements
   int nearestInternalGpIndex{-1};
 
-  // Index of the nearest internal quadrature point considering fused simulations
-  int internalGpIndexFused{-1};
-
   [[nodiscard]] constexpr std::size_t globalFaultFaceId() const {
     return elementGlobalIndex.value() * Cell::NumFaces +
            static_cast<std::size_t>(localFaceSideId.value());

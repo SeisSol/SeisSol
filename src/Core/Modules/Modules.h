@@ -54,22 +54,20 @@ enum class ModuleHook : int {
   PostMPIInit = 0,
   PreMesh = 1,
   PostMesh = 2,
-  PreLtsInit = 3,
-  PostLtsInit = 4,
-  PreModel = 5,
-  PostModel = 6,
+  PreModel = 3,
+  PostModel = 4,
   /**
    * Called when the simulation starts, also from a checkpoint (see Module::simulationStart()).
    */
-  SimulationStart = 7,
+  SimulationStart = 5,
   /**
    * Global synchronization point during simulation
    *
    * Registering for this hook requires setting the update interval.
    */
-  SynchronizationPoint = 8,
-  SimulationEnd = 9,
-  Shutdown = 10,
+  SynchronizationPoint = 6,
+  SimulationEnd = 7,
+  Shutdown = 8,
   FirstHook = PostMPIInit,
   MaxInitHooks = SimulationStart + 1,
   MaxHooks = Shutdown + 1

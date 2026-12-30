@@ -10,7 +10,7 @@
 
 #include "EncodedConstants.h"
 
-#include <assert.h>
+#include <cstddef>
 #include <type_traits>
 
 namespace seissol::recording {
@@ -18,73 +18,28 @@ template <typename T>
 constexpr bool isEncodedConstant() {
   return std::is_same_v<FaceKinds, T> || std::is_same_v<FaceId, T> ||
          std::is_same_v<FaceRelations, T> || std::is_same_v<DrFaceRelations, T> ||
-         std::is_same_v<ComputationKind, T> || std::is_same_v<ExchangeInfo, T>;
+         std::is_same_v<ComputationKind, T>;
 }
 
 /// The enumerations of encoded constants, which the operators below combine.
 template <typename T>
 concept EncodedConstantC = isEncodedConstant<T>();
 
-/// A logical expression of the constants of the enumeration `T`, as their bits. Unlike the results
-/// of the operators below, it can be negated and combined further; its operators change it in
-/// place.
-template <class T, std::enable_if_t<isEncodedConstant<T>()>>
-class Condition {
-  public:
-  Condition() = delete;
-
-  explicit Condition(T initialEncoding)
-      : highBitsMask_(~((~0_UZ) << static_cast<size_t>(T::Count))),
-        encoding_(static_cast<size_t>(initialEncoding)) {}
-
-  Condition& operator!() {
-    encoding_ = highBitsMask_ & (~encoding_);
-    return *this;
-  }
-
-  Condition& operator||(const Condition& other) {
-    encoding_ = encoding_ | other.encoding_;
-    return *this;
-  }
-
-  Condition& negate() { return !(*this); }
-
-  size_t getEncoding() { return encoding_; }
-
-  private:
-  size_t highBitsMask_;
-  size_t encoding_;
-};
 } // namespace seissol::recording
 
-/** Implements "OR" operation.
- *
- * You won't be able to negate the condition after this.
- * Use Condition class to perform more sophisticated logical operations.
- *
- * NOTE: The function was designed to handle simple condition encodings
- * Refer to Condition Class if you need much more sophisticated behaviour
- */
+/// The bits of both constants. What comes out is a number: it cannot be negated any more.
 template <seissol::recording::EncodedConstantC T>
 size_t operator||(const T& lhs, const T& rhs) {
   return (static_cast<size_t>(lhs) | static_cast<size_t>(rhs));
 }
 
-/** Returns the actual value of enum item. Behavior is similar as pointer dereference.
- *
- * NOTE: The function was designed to handle simple condition encodings
- * Refer to Condition Class if you need much more sophisticated behaviour
- */
+/// The bits of a constant.
 template <seissol::recording::EncodedConstantC T>
 constexpr size_t operator*(const T& condition) {
   return static_cast<size_t>(condition);
 }
 
-/** Implements negation operation.
- *
- * NOTE: The function was designed to handle simple condition encodings
- * Refer to Condition Class if you need much more sophisticated behaviour
- */
+/// All bits that the constant does not have, of those that the enumeration uses.
 template <seissol::recording::EncodedConstantC T>
 size_t operator!(const T& condition) {
   const size_t highBitsMask = ~((~static_cast<size_t>(0)) << static_cast<size_t>(T::Count));

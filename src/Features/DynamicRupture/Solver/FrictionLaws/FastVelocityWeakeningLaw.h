@@ -60,6 +60,9 @@ class FastVelocityWeakeningLaw
   /// inside its own iteration instead of relaying it through a fixed point
   static constexpr bool FoldsStateVariable = true;
 
+  /// the state variable of this law is about as large as a friction coefficient at all times
+  static constexpr bool BuffersStateChange = true;
+
   /**
    * Integrates the state variable ODE in time
    * \f[\frac{\partial \Psi}{\partial t} = - \frac{V}{L}\left(\Psi - \Psi_{ss}(V) \right)\f]
@@ -72,16 +75,17 @@ class FastVelocityWeakeningLaw
    * @param stateVarReference \f$ \Psi_0 \f$
    * @param timeIncrement \f$ t \f$
    * @param localSlipRate \f$ V \f$
-   * @return \f$ \Psi(t) \f$
+   * @return \f$ \Psi(t) - \Psi_0 \f$
    */
   /// generic over the scalar the slip rate arrives in, so that the inversion can differentiate
   /// the state variable by the very slip rate it is solving for
   template <typename S>
-  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S stateVariableAt(const Parameters& parameters,
-                                                                    std::uint32_t pointIndex,
-                                                                    real stateVarReference,
-                                                                    real timeIncrement,
-                                                                    S localSlipRate) {
+  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S
+      stateVariableChange(const Parameters& parameters,
+                          std::uint32_t pointIndex,
+                          real stateVarReference,
+                          real timeIncrement,
+                          S localSlipRate) {
     using vmath::expm1;
     using vmath::log;
     const real localMuW = parameters.muW[pointIndex];
@@ -114,7 +118,19 @@ class FastVelocityWeakeningLaw
     // point.
     const S preexp1 = -localSlipRate * (timeIncrement / localSl0);
     const S exp1m = -expm1(preexp1);
-    return stateVarReference + (steadyStateStateVariable - stateVarReference) * exp1m;
+    return (steadyStateStateVariable - stateVarReference) * exp1m;
+  }
+
+  /// the state variable after the time increment
+  template <typename S>
+  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S stateVariableAt(const Parameters& parameters,
+                                                                    std::uint32_t pointIndex,
+                                                                    real stateVarReference,
+                                                                    real timeIncrement,
+                                                                    S localSlipRate) {
+    return stateVarReference +
+           stateVariableChange(
+               parameters, pointIndex, stateVarReference, timeIncrement, localSlipRate);
   }
 
   /// The friction coefficient at a slip rate, with the state variable evaluated at that very slip
@@ -189,32 +205,25 @@ class FastVelocityWeakeningLaw
   }
 
   /**
-   * Resample the state variable: its change in the step, so that the state variable lies in the
-   * same polynomial space as the degrees of freedom (see resample); or take it as it is with
-   * stateresampling = 'none'.
+   * Resample the change of the state variable over the step, so that the state variable lies in the
+   * same polynomial space as the degrees of freedom (see resample), and add it; or add it as it is
+   * with stateresampling = 'none'.
    */
   template <common::RangeType Type>
   SEISSOL_HOSTDEVICE static void resampleStateVar(FrictionLawContext<Cfg, Type>& ctx) {
     const auto ltsFace = ctx.ltsFace;
     if (!ctx.data->drParameters.resampleState) {
       forEachPoint(ctx, [&](std::uint32_t pointIndex) {
-        ctx.data->stateVariable[ltsFace][pointIndex] = ctx.stateVariableBuffer[pointIndex];
+        ctx.data->stateVariable[ltsFace][pointIndex] += ctx.stateVariableBuffer[pointIndex];
       });
       return;
     }
 
-    alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> deltaStateVar{};
     alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> resampledDeltaStateVar{};
-    forEachPoint(ctx, [&](std::uint32_t pointIndex) {
-      deltaStateVar[pointIndex] =
-          ctx.stateVariableBuffer[pointIndex] - ctx.data->stateVariable[ltsFace][pointIndex];
-    });
-
-    resample(ctx, deltaStateVar, resampledDeltaStateVar);
+    resample(ctx, ctx.stateVariableBuffer, resampledDeltaStateVar);
 
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
-      ctx.data->stateVariable[ltsFace][pointIndex] =
-          ctx.data->stateVariable[ltsFace][pointIndex] + resampledDeltaStateVar[pointIndex];
+      ctx.data->stateVariable[ltsFace][pointIndex] += resampledDeltaStateVar[pointIndex];
     });
   }
 };

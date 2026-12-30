@@ -87,12 +87,12 @@ FacePoints<Cfg> resampledSlipRate(StateResampling resampling, const FacePoints<C
   return result;
 }
 
-/// The state variable of fast velocity weakening after a step that takes it from `before` to
-/// `after`.
+/// The state variable of fast velocity weakening after a step that changes it from `before` by
+/// `change`.
 template <typename Cfg, RangeType Type>
 FacePoints<Cfg> resampledState(StateResampling resampling,
                                const FacePoints<Cfg>& before,
-                               const FacePoints<Cfg>& after) {
+                               const FacePoints<Cfg>& change) {
   using namespace dr::friction_law;
   alignas(Alignment) Real<Cfg> state[1][dr::misc::NumPaddedPoints<Cfg>]{};
   auto data = lawData<Cfg>(resampling);
@@ -102,7 +102,7 @@ FacePoints<Cfg> resampledState(StateResampling resampling,
   onFace<Cfg, Type>(data, [&](FrictionLawContext<Cfg, Type>& ctx) {
     forEachPoint(ctx, [&](std::uint32_t point) {
       state[0][point] = before[point];
-      ctx.stateVariableBuffer[point] = after[point];
+      ctx.stateVariableBuffer[point] = change[point];
     });
     FastVelocityWeakeningLaw<Cfg, NoTP<Cfg>>::resampleStateVar(ctx);
     forEachPoint(ctx, [&](std::uint32_t point) { result[point] = state[0][point]; });
@@ -131,13 +131,13 @@ void check() {
   const auto unchanged = resample(StateResampling::None, slipRate);
 
   FacePoints<Cfg> before{};
-  FacePoints<Cfg> after{};
+  FacePoints<Cfg> change{};
   for (std::uint32_t point = 0; point < NumPoints<Cfg>; ++point) {
     before[point] = static_cast<real>(0.4 + 0.001 * point);
-    after[point] = before[point] - static_cast<real>(0.1) * slipRate[point];
+    change[point] = static_cast<real>(-0.1) * slipRate[point];
   }
-  const auto projectedState = resampledState<Cfg, Type>(StateResampling::Full, before, after);
-  const auto unchangedState = resampledState<Cfg, Type>(StateResampling::None, before, after);
+  const auto projectedState = resampledState<Cfg, Type>(StateResampling::Full, before, change);
+  const auto unchangedState = resampledState<Cfg, Type>(StateResampling::None, before, change);
 
   std::array<double, Cfg::NumSimulations> largestShare{};
   for (std::uint32_t point = 0; point < NumPoints<Cfg>; ++point) {
@@ -150,7 +150,7 @@ void check() {
 
     // each point on its own
     CHECK(unchanged[point] == slipRate[point]);
-    CHECK(unchangedState[point] == after[point]);
+    CHECK(unchangedState[point] == before[point] + change[point]);
 
     if (slipRate[point] == 0) {
       const auto simulation = point % Cfg::NumSimulations;

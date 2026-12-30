@@ -39,8 +39,6 @@ class ClusteringWriter {
 
   /// What addCluster() has recorded, in one array per field.
   struct ClusteringInformation {
-    std::vector<int> ranks;
-    std::vector<int> localRanks;
     std::vector<int> profilingIds;
     std::vector<int> localClusterIds;
     std::vector<std::underlying_type_t<HaloType>> layerTypes;

@@ -33,7 +33,6 @@ class ActorStateStatistics {
     seissol::solver::ActorState state;
     timespec begin{};
     std::optional<timespec> end;
-    int numEnteredRegion;
     Sample() = delete;
   };
 

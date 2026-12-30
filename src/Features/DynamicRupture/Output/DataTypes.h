@@ -291,8 +291,6 @@ struct ReceiverOutputData {
   std::vector<double> cachedTime;
   size_t currentCacheLevel{0};
   size_t maxCacheLevel{50};
-  bool isActive{false};
-  std::optional<int64_t> clusterId;
 
   /// the derivatives of the cells next to the faces; one element size, so all faces of one
   /// configuration
