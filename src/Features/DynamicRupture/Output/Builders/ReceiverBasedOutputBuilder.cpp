@@ -594,7 +594,6 @@ void ReceiverBasedOutputBuilder::assignFusedIndices() {
       // the simulation among the fused ones of the copy of the face
       const int fused = geoPoint.simIndex % static_cast<int>(Cfg::NumSimulations);
       geoPoint.gpIndex = Cfg::NumSimulations * geoPoint.nearestGpIndex + fused;
-      geoPoint.internalGpIndexFused = Cfg::NumSimulations * geoPoint.nearestInternalGpIndex + fused;
     });
   }
 }

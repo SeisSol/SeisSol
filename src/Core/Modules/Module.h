@@ -117,16 +117,6 @@ class Module {
   virtual void postMesh() {}
 
   /**
-   * Meant for before the LTS initialization, but no run calls this hook.
-   */
-  virtual void preLtsInit() {}
-
-  /**
-   * Meant for after the LTS initialization, but no run calls this hook.
-   */
-  virtual void postLtsInit() {}
-
-  /**
    * Called before the model is initialized
    */
   virtual void preModel() {}

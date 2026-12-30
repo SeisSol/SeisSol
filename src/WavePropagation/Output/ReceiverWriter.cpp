@@ -160,7 +160,6 @@ void ReceiverWriter::init(
   name_ = name;
   receiverFileName_ = parameters.fileName;
   samplingInterval_ = parameters.samplingInterval;
-  endTime_ = endTime;
   format_ = parameters.format;
   sampleChunk_ = parameters.samplechunk;
 

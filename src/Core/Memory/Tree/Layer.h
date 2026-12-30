@@ -77,7 +77,6 @@ struct DualMemoryContainer {
   void* snapshot{nullptr};
   AllocationMode allocationMode{AllocationMode::HostOnly};
   std::size_t allocationSize{};
-  std::size_t allocationAlignment{};
   bool constant{};
 
   [[nodiscard]] void* get(AllocationPlace place) const {

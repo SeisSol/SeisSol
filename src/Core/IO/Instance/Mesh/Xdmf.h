@@ -137,7 +137,6 @@ class XdmfWriter {
   std::size_t globalElementCount_;
   std::size_t elementOffset_{0};
   std::size_t localPointCount_;
-  std::size_t globalPointCount_;
   std::size_t pointOffset_;
   std::size_t pointsPerElement_;
   //! How the point projector is called; see addPointProjector.

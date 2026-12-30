@@ -37,8 +37,6 @@ void FreeSurfaceIntegrator::initialize(LTS::Storage& ltsStorage,
                                        const std::function<bool(std::size_t)>& isWritten) {
   this->surfaceStorage = &surfaceStorage;
 
-  enabled_ = true;
-
   logInfo() << "Initializing free surface integrator.";
   initializeSurfaceStorage(ltsStorage, isWritten);
   logInfo() << "Initializing free surface integrator. Done.";
@@ -93,14 +91,12 @@ void FreeSurfaceIntegrator::initializeSurfaceStorage(
     const auto* faceSide = surfaceLayer.var<Faces::Side>();
     auto* locationFlag = surfaceLayer.var<SurfaceLTS::LocationFlag>();
     auto* meshId = surfaceLayer.var<SurfaceLTS::MeshId>();
-    auto* copyId = surfaceLayer.var<SurfaceLTS::CopyId>();
     for (std::size_t face = 0; face < surfaceLayer.size(); ++face) {
       const auto cell = cellPosition[face].cell;
       const auto side = faceSide[face];
       slots[cell][side] = static_cast<std::uint32_t>(face);
 
       meshId[face] = secondaryInformation[cell].meshId;
-      copyId[face] = secondaryInformation[cell].copyId;
       locationFlag[face] = static_cast<std::uint8_t>(
           getLocationFlag(cellMaterialData[cell], cellInformation[cell].faceTypes[side], side));
 

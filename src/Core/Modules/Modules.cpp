@@ -49,10 +49,6 @@ const char* Modules::strHook(ModuleHook hook) {
     return "PRE_MESH";
   case ModuleHook::PostMesh:
     return "POST_MESH";
-  case ModuleHook::PreLtsInit:
-    return "PRE_LTSINIT";
-  case ModuleHook::PostLtsInit:
-    return "POST_LTSINIT";
   case ModuleHook::PreModel:
     return "PRE_MODEL";
   case ModuleHook::PostModel:
@@ -201,8 +197,6 @@ void Modules::callSimulationStartHook(std::optional<double> checkpointTime) {
 MODULES_CALL_INSTANCE(ModuleHook::PostMPIInit, postMPIInit)
 MODULES_CALL_INSTANCE(ModuleHook::PreMesh, preMesh)
 MODULES_CALL_INSTANCE(ModuleHook::PostMesh, postMesh)
-MODULES_CALL_INSTANCE(ModuleHook::PreLtsInit, preLtsInit)
-MODULES_CALL_INSTANCE(ModuleHook::PostLtsInit, postLtsInit)
 MODULES_CALL_INSTANCE(ModuleHook::PreModel, preModel)
 MODULES_CALL_INSTANCE(ModuleHook::PostModel, postModel)
 MODULES_CALL_INSTANCE(ModuleHook::SimulationEnd, simulationEnd)

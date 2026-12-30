@@ -12,10 +12,7 @@
 #include "Core/Memory/Batch/ConditionalTable.h"
 #include "Core/Memory/Tree/Layer.h"
 
-#include <cstddef>
-#include <memory>
 #include <utils/logger.h>
-#include <vector>
 
 namespace seissol::recording {
 
@@ -43,30 +40,6 @@ class AbstractRecorder {
 
   ConditionalTable* currentTable_{nullptr};
   initializer::Layer* currentLayer_{nullptr};
-};
-
-/// Runs the recorders added to it on a layer, in the order in which they were added.
-class CompositeRecorder : public AbstractRecorder {
-  public:
-  void record(initializer::Layer& layer) override {
-    for (const auto& recorder : concreteRecorders_) {
-      recorder->record(layer);
-    }
-  }
-
-  /// Adds a recorder, which belongs to this one from then on.
-  void addRecorder(AbstractRecorder* recorder) {
-    concreteRecorders_.push_back(std::shared_ptr<AbstractRecorder>(recorder));
-  }
-
-  void removeRecorder(size_t recorderIndex) {
-    if (recorderIndex < concreteRecorders_.size()) {
-      concreteRecorders_.erase(concreteRecorders_.begin() + recorderIndex);
-    }
-  }
-
-  private:
-  std::vector<std::shared_ptr<AbstractRecorder>> concreteRecorders_;
 };
 
 } // namespace seissol::recording
