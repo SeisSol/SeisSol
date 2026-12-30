@@ -72,10 +72,10 @@ constexpr std::size_t BatchSize = std::size_t{1} << 20;
 /// The threads that evaluate batches at once. ASAGI knows the threads that opened its files, and
 /// only those may read from them.
 std::size_t batchThreads([[maybe_unused]] const easi::AsagiReader* asagiReader) {
-  std::size_t threads = ConcurrentBatches ? OpenMP::threadCount() : 1;
+  const std::size_t threads = ConcurrentBatches ? OpenMP::threadCount() : 1;
 #ifdef USE_ASAGI
   if (asagiReader != nullptr && asagiReader->numberOfThreads() > 0) {
-    threads = std::min(threads, std::size_t{asagiReader->numberOfThreads()});
+    return std::min(threads, std::size_t{asagiReader->numberOfThreads()});
   }
 #endif
   return threads;
