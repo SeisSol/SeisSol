@@ -265,7 +265,24 @@ def addKernels(
             ]
         return calc
 
-    for target in targets:
+    # what the cells of the two sides take of the state that the friction law
+    # imposes: the traction, as the trace of a neighbour (addTractionTraces, once
+    # that state has a tensor below), or the state itself, which each lifts
+    handsTraction = aderdg.faultHandsTraction()
+    faultLoad = None
+    if handsTraction:
+        # and what the law reads of the two cells is no more than their Riemann
+        # problem has, instead of either state
+        faultLoad = addFaultLoad(
+            generator,
+            aderdg,
+            traceToDR,
+            trans_inv_spp_T,
+            scalars,
+            targets,
+            isOldGpuInterface,
+        )
+    for target in () if handsTraction else targets:
         name_prefix = generate_kernel_name_prefix(target)
         generator.addFamily(
             f"{name_prefix}projectTracesToDR",
@@ -274,10 +291,6 @@ def addKernels(
             target=target,
         )
 
-    # what the cells of the two sides take of the state that the friction law
-    # imposes: the traction, as the trace of a neighbour (addTractionTraces, once
-    # that state has a tensor below), or the state itself, which each lifts
-    handsTraction = aderdg.faultHandsTraction()
     faultFlux = faultFluxTensors(aderdg, numPoints)
     if faultFlux is None:
         nodalFluxGenerator = (
@@ -493,7 +506,6 @@ def addKernels(
             aderdg,
             db,
             traceToDR,
-            imposedState,
             rotationIntoFault,
             targets,
             isOldGpuInterface,
@@ -520,6 +532,8 @@ def addKernels(
         TPoints,
         quadpointsF64,
         quadweightsF64,
+        # one point in time of it, as a friction law reads it
+        *([] if faultLoad is None else [faultLoad]),
     }
 
 
@@ -584,12 +598,138 @@ def _faceOperator(aderdg, name, values):
     )
 
 
+def _determiningRows(span):
+    """Rows of the matrix `span`, as many as its rank, that determine the others in
+    each of its columns: their numbers, and the matrix that gives all rows from
+    them. Chosen one after the other, each the one that those before determine the
+    least (the pivots of a QR factorisation), so that the others follow from them
+    without large factors."""
+    left, singular, _ = np.linalg.svd(span, full_matrices=False)
+    space = left[:, singular > 1e-10 * singular[0]]
+    rest = space.copy()
+    rows = []
+    for _ in range(space.shape[1]):
+        norms = np.linalg.norm(rest, axis=1)
+        # (the first of those that differ by rounding alone)
+        row = int(np.nonzero(norms >= (1.0 - 1e-6) * norms.max())[0][0])
+        rows.append(row)
+        direction = rest[row] / norms[row]
+        rest = rest - np.outer(rest @ direction, direction)
+    rows.sort()
+    return rows, space @ np.linalg.inv(space[rows])
+
+
+def addFaultLoad(
+    generator,
+    aderdg,
+    traceToDR,
+    rotationPattern,
+    coefficients,
+    targets,
+    isOldGpuInterface,
+):
+    """Adds the kernel projectFaultLoad: what a friction law reads of the waves in the
+    cells of the two sides of a face, where the face hands them nothing but the
+    traction (see faultHandsTraction). Returns the tensor of one point in time of it,
+    faultLoad; the kernel writes the one of the point in time i to faultLoadDR(i).
+
+    That is the Riemann problem of the face at its points in space and time, in the
+    coordinates of the fault: the traction there if the fault did not slip, and the
+    jump of the velocity across it, from the plus to the minus side, FACE_VECTOR_ROWS
+    columns each. Both are linear in the states of the two sides, and the same at all
+    points of a face. So a face has a matrix per side that forms them from the
+    quantities of the side in global coordinates (faultLoadMatrix(side)), with the
+    impedances of both sides and the rotation in it, and the two sides are added up as
+    traces, before anything is evaluated at a point.
+
+    Of the traces of the time derivatives, those of a higher derivative have a lower
+    degree. The derivatives are thus evaluated at the points in space first, each from
+    as many rows of its trace as it has degrees of freedom (_determiningRows), and
+    then summed for the points in time.
+    """
+
+    def matrix(tensor):
+        values = _plainValues(tensor)
+        return values.T if aderdg.transpose(tensor.name()) else values
+
+    # which quantities of a side, in the coordinates of the fault, are in a column
+    traction, velocity = (
+        (selector != 0).any(axis=0)
+        for selector in (aderdg.extractTractions(), aderdg.extractVelocities())
+    )
+    columns = 2 * FACE_VECTOR_ROWS
+    read = np.zeros((aderdg.numQuantities(), columns), dtype=bool)
+    read[:, :FACE_VECTOR_ROWS] = (traction | velocity)[:, None]
+    read[:, FACE_VECTOR_ROWS:] = aderdg.extractVelocities().T != 0
+    pattern = (rotationPattern != 0).astype(int) @ read.astype(int) != 0
+    # (the old GPU interface reads its operands as dense, see TinvT)
+    layout = () if isOldGpuInterface and "gpu" in targets else (CSCMemoryLayout,)
+    loadMatrices = [
+        Tensor(f"faultLoadMatrix({side})", pattern.shape, pattern, *layout)
+        for side in range(NumFaceRelations)
+    ]
+
+    derivatives = aderdg.faceDerivativeTraces()
+    sides = [
+        [
+            _likeState(
+                derivative,
+                f"faceDerivatives{name}({k})",
+                spp=derivative.spp().as_ndarray(),
+            )
+            for k, derivative in enumerate(derivatives)
+        ]
+        for name in ("Plus", "Minus")
+    ]
+    evaluation = matrix(traceToDR[0])
+    atDegree = []
+    for k in range(len(derivatives)):
+        rows, others = _determiningRows(aderdg.faceDerivativeSpan(k))
+        values = np.zeros_like(evaluation)
+        values[:, rows] = evaluation @ others
+        atDegree.append(_faceOperator(aderdg, f"faultEvaluation({k})", values))
+    numPoints = evaluation.shape[0]
+
+    def like(name, **kwargs):
+        return _likeState(derivatives[0], name, (numPoints, columns), **kwargs)
+
+    loads = [
+        like(f"faultLoadDR({point})", alignStride=True)
+        for point in range(len(coefficients))
+    ]
+    for target in targets:
+        prefix = generate_kernel_name_prefix(target)
+        atPoints = [
+            like(f"{prefix}faultLoadOfDerivative({k})", temporary=True)
+            for k in range(len(derivatives))
+        ]
+        statements = []
+        for k, ofDerivative in enumerate(atPoints):
+            plus, minus = (ofSide[k] for ofSide in sides)
+            statements.append(
+                ofDerivative["kc"]
+                <= atDegree[k][aderdg.t("km")]
+                * (
+                    plus["mq"] * loadMatrices[0]["qc"]
+                    + aderdg.traceReflection[aderdg.t("mn")]
+                    * minus["nq"]
+                    * loadMatrices[1]["qc"]
+                )
+            )
+        for load, ofPoint in zip(loads, coefficients):
+            expansion = ofPoint[0] * atPoints[0]["kc"]
+            for coefficient, ofDerivative in zip(ofPoint[1:], atPoints[1:]):
+                expansion = expansion + coefficient * ofDerivative["kc"]
+            statements.append(load["kc"] <= expansion)
+        generator.add(f"{prefix}projectFaultLoad", statements, target=target)
+    return like("faultLoad", alignStride=True)
+
+
 def addTractionTraces(
     generator,
     aderdg,
     db,
     traceToDR,
-    imposedState,
     rotationIntoFault,
     targets,
     isOldGpuInterface,
@@ -608,12 +748,12 @@ def addTractionTraces(
     is zero here, and so are the components of the stress that the face does not
     see.
 
-    From the state imposedState at the points of the face, in the coordinates of the
-    fault, come tractionTrace(0) for the cell of the plus side and tractionTrace(1)
-    for the one of the minus side, in global coordinates. Each cell reads the trace of
-    a neighbour in the parametrisation of the neighbour. The points are stated in the
-    one of the plus side, which is what the cell of the minus side takes; the cell of
-    the plus side takes the reflection of it.
+    From the traction imposedTraction at the points of the face, in the coordinates of
+    the fault, come tractionTrace(0) for the cell of the plus side and
+    tractionTrace(1) for the one of the minus side, in global coordinates. Each cell
+    reads the trace of a neighbour in the parametrisation of the neighbour. The points
+    are stated in the one of the plus side, which is what the cell of the minus side
+    takes; the cell of the plus side takes the reflection of it.
 
     The face modes of the values at the points are their moments with the rule of the
     face, M2^-1 E^T W for the face basis at the points E (traceToDR) and the weights
@@ -649,7 +789,12 @@ def addTractionTraces(
     traction = aderdg.extractTractions()
     shear = np.array(voigt_weights(aderdg.inverseRotationBlocks()))
     projection = _faceOperator(aderdg, "tractionProjection", toModes)
-    toColumns = constant("tractionColumns", traction.T)
+    imposedTraction = _likeState(
+        aderdg.faceTrace,
+        "imposedTraction",
+        (len(weights), len(traction)),
+        alignStride=True,
+    )
     unweightedFromColumns = constant("tractionUnweighted", traction / shear)
     weightShear = constant("tractionWeight", np.diag(shear))
     traces = [
@@ -660,7 +805,7 @@ def addTractionTraces(
     for target in targets:
         prefix = generate_kernel_name_prefix(target)
         modes = _likeState(
-            imposedState,
+            imposedTraction,
             f"{prefix}tractionModes",
             (aderdg.num2DBasisFunctions(), len(traction)),
             temporary=True,
@@ -675,8 +820,7 @@ def addTractionTraces(
         generator.add(
             f"{prefix}tractionTraces",
             [
-                modes["mc"]
-                <= projection[aderdg.t("mk")] * imposedState["kq"] * toColumns["qc"],
+                modes["mc"] <= projection[aderdg.t("mk")] * imposedTraction["kc"],
                 traces[0]["mp"]
                 <= inGlobalCoordinates(
                     aderdg.traceReflection[aderdg.t("mn")] * modes["nc"]

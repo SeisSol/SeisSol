@@ -78,10 +78,12 @@ class Recorder:
         return {}
 
 
-def generated_kernels(directory, simulations=1, names=(*CONFIGURATIONS,), features=()):
+def generated_kernels(
+    directory, simulations=1, names=(*CONFIGURATIONS,), features=(), basis="dubiner"
+):
     """The kernels of each of the CONFIGURATIONS in `names` by their names, for so many
-    fused simulations, and for a TensorForge with these features; `directory` takes what
-    generate.py writes."""
+    fused simulations, for a TensorForge with these features and in this basis;
+    `directory` takes what generate.py writes."""
     configs = directory / "configs.json"
     configs.write_text(
         json.dumps(
@@ -114,6 +116,7 @@ def generated_kernels(directory, simulations=1, names=(*CONFIGURATIONS,), featur
         "device_backend": "cuda",
         "device_codegen": "tensorforge",
         "precision": "d",
+        "basis": basis,
         "memLayout": "auto",
         "PlasticityMethod": "ip",
         "gemm_tools": "none",

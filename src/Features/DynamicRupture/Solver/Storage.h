@@ -70,14 +70,23 @@ struct DynamicRupture {
   using PointFlags = bool[dr::misc::NumPaddedPoints<Cfg>];
   template <typename Cfg>
   using PointStresses = Real<Cfg>[6][dr::misc::NumPaddedPoints<Cfg>];
-  template <typename Cfg>
-  using QInterpolatedArray = Real<Cfg>[tensor::QInterpolated<Cfg>::size()];
-  template <typename Cfg>
-  using QInterpolatedTimeArray =
-      Real<Cfg>[Cfg::ConvergenceOrder][tensor::QInterpolated<Cfg>::size()];
   // A fault hands its cells either the traction or the state that the friction law imposes
-  // (FaultHandsTraction); what a configuration does not use of the two takes one real per side.
+  // (FaultHandsTraction), and the law reads the Riemann problem of the face or the states of both
+  // sides accordingly; what a configuration does not use of the two takes one real (see
+  // dr::FaultLoadLayout).
 
+  /// the state of a side at the points of a face, or the one to impose on it
+  template <typename Cfg>
+  using QInterpolatedArray = Real<Cfg>[dr::FaultLoadLayout<Cfg>::State];
+  /// the state of a side at the time points of a step
+  template <typename Cfg>
+  using QInterpolatedTimeArray = Real<Cfg>[Cfg::ConvergenceOrder][dr::FaultLoadLayout<Cfg>::State];
+  /// the Riemann problem of a face at the time points of a step
+  template <typename Cfg>
+  using FaultLoadArray = Real<Cfg>[Cfg::ConvergenceOrder][dr::FaultLoadLayout<Cfg>::Load];
+  /// the traction that the friction law imposes on a face, at its points
+  template <typename Cfg>
+  using ImposedTractionArray = Real<Cfg>[dr::FaultLoadLayout<Cfg>::Traction];
   /// the traction of a face as traces of the wave field on it, one per side
   template <typename Cfg>
   using TractionTraceArray =
@@ -107,13 +116,15 @@ struct DynamicRupture {
   /// side in the configuration of the face, and for a ghost cell
   struct OtherSides : public initializer::Variable<std::array<initializer::StoragePosition, 2>> {};
   /// the state that the friction law imposes on the plus side, per quantity and point, integrated
-  /// over the time step, in the coordinates of the face; the cell there takes its flux from it, or
-  /// from its traction alone (TractionTraces)
+  /// over the time step, in the coordinates of the face; the cell there takes its flux from it
   struct ImposedStatePlus : public initializer::VariantVariable<QInterpolatedArray> {};
   /// as ImposedStatePlus, on the minus side
   struct ImposedStateMinus : public initializer::VariantVariable<QInterpolatedArray> {};
-  /// the traction of the imposed states, as the traces that the cells of the plus and of the minus
-  /// side read on the face in place of the one of a neighbor (see kernels::writeTractionTraces)
+  /// the traction that the friction law imposes on both sides instead (FaultHandsTraction): along
+  /// the normal and the two tangents of the face, per point, integrated over the time step
+  struct ImposedTraction : public initializer::VariantVariable<ImposedTractionArray> {};
+  /// this traction as the traces that the cells of the plus and of the minus side read on the face
+  /// in place of the one of a neighbor (see kernels::writeTractionTraces)
   struct TractionTraces : public initializer::VariantVariable<TractionTraceArray> {};
   /// matrices for the interpolation to the points and for the energies; see DRGodunovData
   struct GodunovData : public initializer::VariantVariable<DRGodunovData> {};
@@ -179,6 +190,10 @@ struct DynamicRupture {
   struct QInterpolatedPlus : public initializer::VariantVariable<QInterpolatedTimeArray> {};
   /// as QInterpolatedPlus, of the cell on the minus side
   struct QInterpolatedMinus : public initializer::VariantVariable<QInterpolatedTimeArray> {};
+  /// what the friction law gets from the waves instead where the fault hands its cells the traction
+  /// (FaultHandsTraction): the traction of a fault that does not slip and the jump of the velocity
+  /// across it, at the same points (see dr::friction_law::common::LoadColumns)
+  struct FaultLoad : public initializer::VariantVariable<FaultLoadArray> {};
 
   /// where the trace of each side at one point in time is formed on the device, by a kernel that
   /// needs it apart: two per face

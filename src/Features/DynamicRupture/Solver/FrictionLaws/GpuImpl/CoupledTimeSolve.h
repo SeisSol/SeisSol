@@ -15,9 +15,11 @@
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawContext.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawData.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/GpuImpl/LaneWaveCoupling.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/ThermalPressurization/NoTP.h"
 #include "GeneratedCode/init.h"
 #include "WavePropagation/Physics/Datastructures.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 
 #include <algorithm>
 #include <bit>
@@ -431,7 +433,6 @@ SEISSOL_DEVICE inline void evaluatePoint(const FrictionLawData<Cfg>& data,
                                          Real<Cfg>* __restrict resampleBuffer,
                                          const BarrierT& barrier) {
   using real = Real<Cfg>;
-  using namespace seissol::dr::misc::quantity_indices;
   constexpr std::uint32_t TimePoints = misc::TimeSteps<Cfg>;
   constexpr std::uint32_t Points = misc::NumPaddedPoints<Cfg>;
   constexpr std::uint32_t LaunchedPoints = pointsOf<Cfg>();
@@ -455,9 +456,7 @@ SEISSOL_DEVICE inline void evaluatePoint(const FrictionLawData<Cfg>& data,
   const real fullUpdateTime =
       args.clock != nullptr ? static_cast<real>(*args.clock) : args.fullUpdateTime;
   const real etaPDamp = dr.etaDampEnd > fullUpdateTime ? dr.etaDamp : static_cast<real>(1.0);
-  const auto impedances = common::loadElasticPointImpedances<Cfg>(impAndEta, etaPDamp, pointIndex);
-  const auto quantities = common::loadElasticPointQuantities<Cfg>(
-      data.qInterpolatedPlus[ltsFace], data.qInterpolatedMinus[ltsFace], k, pointIndex);
+  LaneWaveCoupling<Cfg> waves(data, ltsFace, pointIndex, k, etaPDamp);
   const real etaS = impAndEta.etaS(pointIndex);
   const real invEtaS = impAndEta.invEtaS(pointIndex);
   const real storedSlipRate = data.slipRateMagnitude[ltsFace][pointIndex];
@@ -471,8 +470,7 @@ SEISSOL_DEVICE inline void evaluatePoint(const FrictionLawData<Cfg>& data,
 
   // the stresses of the time point of the lane, as FrictionLawDriver computes them
   FaultStresses<Cfg, Exec> faultStresses{};
-  common::precomputeStressFromPointValues<Cfg, common::RangeType::GPU>(
-      faultStresses, impedances, quantities, pointIndex);
+  waves.stresses(faultStresses, pointIndex);
   real updateTime = fullUpdateTime;
 #pragma unroll
   for (std::uint32_t j = 0; j < TimePoints; ++j) {
@@ -540,25 +538,14 @@ SEISSOL_DEVICE inline void evaluatePoint(const FrictionLawData<Cfg>& data,
   tractionResults.traction1[pointIndex] = faultStresses.traction1[pointIndex] - etaS * slipRate1;
   tractionResults.traction2[pointIndex] = faultStresses.traction2[pointIndex] - etaS * slipRate2;
 
-  // the imposed state and the slip, summed over the time points
-  ImposedState<Cfg, Exec> contribution{};
-  const real timeWeight = timeLane ? args.timeWeights[k] : static_cast<real>(0);
-  common::postcomputeImposedStateFromPointValues<Cfg, common::RangeType::GPU>(
-      contribution, tractionResults, impedances, quantities, timeWeight, pointIndex);
-  if constexpr (FaultSubtractsOwnTrace<Cfg>) {
-    common::subtractOwnTracesFromPointValues<Cfg, common::RangeType::GPU>(
-        contribution, quantities, timeWeight, pointIndex);
-  }
+  // what the fault imposes on the waves and the slip, summed over the time points
+  waves.impose(data,
+               ltsFace,
+               pointIndex,
+               lanes,
+               tractionResults,
+               timeLane ? args.timeWeights[k] : static_cast<real>(0));
   const real slipWeight = timeLane ? args.deltaT[k] : static_cast<real>(0);
-  const real sumNormal = lanes.sum(contribution.plus[N][pointIndex]);
-  const real sumTraction1 = lanes.sum(contribution.plus[T1][pointIndex]);
-  const real sumTraction2 = lanes.sum(contribution.plus[T2][pointIndex]);
-  const real sumPlusU = lanes.sum(contribution.plus[U][pointIndex]);
-  const real sumPlusV = lanes.sum(contribution.plus[V][pointIndex]);
-  const real sumPlusW = lanes.sum(contribution.plus[W][pointIndex]);
-  const real sumMinusU = lanes.sum(contribution.minus[U][pointIndex]);
-  const real sumMinusV = lanes.sum(contribution.minus[V][pointIndex]);
-  const real sumMinusW = lanes.sum(contribution.minus[W][pointIndex]);
   const real sumSlip = lanes.sum(v * slipWeight);
   const real sumSlip1 = lanes.sum(slipRate1 * slipWeight);
   const real sumSlip2 = lanes.sum(slipRate2 * slipWeight);
@@ -649,7 +636,7 @@ SEISSOL_DEVICE inline void evaluatePoint(const FrictionLawData<Cfg>& data,
   }
 
   // the padded points without a thread: a zero imposed state
-  if constexpr (LaunchedPoints < Points) {
+  if constexpr (!FaultHandsTraction<Cfg> && LaunchedPoints < Points) {
     const std::uint32_t padded = LaunchedPoints + pointIndex * Lanes + lane;
     if (stores && padded < Points) {
 #pragma unroll
@@ -671,21 +658,7 @@ SEISSOL_DEVICE inline void evaluatePoint(const FrictionLawData<Cfg>& data,
   }
 
   if (stores && lane == 0) {
-    ImposedState<Cfg, Exec> imposedState{};
-    imposedState.plus[N][pointIndex] = sumNormal;
-    imposedState.plus[T1][pointIndex] = sumTraction1;
-    imposedState.plus[T2][pointIndex] = sumTraction2;
-    imposedState.plus[U][pointIndex] = sumPlusU;
-    imposedState.plus[V][pointIndex] = sumPlusV;
-    imposedState.plus[W][pointIndex] = sumPlusW;
-    imposedState.minus[N][pointIndex] = sumNormal;
-    imposedState.minus[T1][pointIndex] = sumTraction1;
-    imposedState.minus[T2][pointIndex] = sumTraction2;
-    imposedState.minus[U][pointIndex] = sumMinusU;
-    imposedState.minus[V][pointIndex] = sumMinusV;
-    imposedState.minus[W][pointIndex] = sumMinusW;
-    common::finalizeImposedState<Cfg, common::RangeType::GPU>(
-        imposedState, data.imposedStatePlus[ltsFace], data.imposedStateMinus[ltsFace], pointIndex);
+    waves.store(data, args, ltsFace, pointIndex);
 
     data.accumulatedSlipMagnitude[ltsFace][pointIndex] = accumulatedSlip + sumSlip;
     data.slip1[ltsFace][pointIndex] = slip1 + sumSlip1;
@@ -725,19 +698,6 @@ SEISSOL_DEVICE inline void evaluatePoint(const FrictionLawData<Cfg>& data,
       }
       data.stateVariable[ltsFace][pointIndex] = stateVariable0 + resampled;
     }
-  }
-
-  if (stores && lane == 0 && dr.isFrictionEnergyRequired) {
-    common::computeFrictionEnergy<Cfg, common::RangeType::GPU>(data.energyData[ltsFace],
-                                                               data.qInterpolatedPlus[ltsFace],
-                                                               data.qInterpolatedMinus[ltsFace],
-                                                               data.impAndEta[ltsFace],
-                                                               data.impedanceMatrices[ltsFace],
-                                                               args.timeWeights,
-                                                               args.spaceWeights,
-                                                               data.godunovData[ltsFace],
-                                                               dr.energiesFromAcrossFaultVelocities,
-                                                               pointIndex);
   }
 }
 

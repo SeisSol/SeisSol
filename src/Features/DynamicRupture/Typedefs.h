@@ -62,6 +62,30 @@ class PointScalar {
   T values_[Count]{};
 };
 
+/**
+ * How much a face stores of what the friction law reads of the waves and imposes on them. Where the
+ * fault hands its cells the traction (FaultHandsTraction): the Riemann problem at one point in time
+ * (tensor::faultLoad), the matrix that forms the part of a side in it from the trace of the side
+ * (tensor::faultLoadMatrix), and the traction that the law imposes (tensor::imposedTraction).
+ * Otherwise the state of a side at one point in time, and the one that the law imposes on a side
+ * (tensor::QInterpolated). What a configuration does not use takes one real.
+ */
+template <typename Cfg, bool HandsTraction = FaultHandsTraction<Cfg>>
+struct FaultLoadLayout {
+  static constexpr std::size_t Load = 1;
+  static constexpr std::size_t Matrix = 1;
+  static constexpr std::size_t Traction = 1;
+  static constexpr std::size_t State = tensor::QInterpolated<Cfg>::size();
+};
+
+template <typename Cfg>
+struct FaultLoadLayout<Cfg, true> {
+  static constexpr std::size_t Load = tensor::faultLoad<Cfg>::size();
+  static constexpr std::size_t Matrix = tensor::faultLoadMatrix<Cfg>::size(0);
+  static constexpr std::size_t Traction = tensor::imposedTraction<Cfg>::size();
+  static constexpr std::size_t State = 1;
+};
+
 /// Whether the fault reads its scalars per point, which it does exactly when the material is
 /// allowed to vary within a cell.
 template <typename Cfg>
@@ -362,14 +386,18 @@ struct FaultSideInformation {
 };
 
 /// What the interpolation to the points of a face, and the energies, need of it: the transposed
-/// rotation of the unknowns into the coordinates of the face (dataTinvT), the matrices that average
-/// the tractions of both sides to the one at the fault, and twice its area (m^2).
+/// rotation of the unknowns into the coordinates of the face (dataTinvT), what forms the Riemann
+/// problem of the face from the traces of both sides (loadMatrices), and twice its area (m^2).
 template <typename Cfg>
 struct DRGodunovData {
   // the rotation into the coordinates of the fault, transposed: one for the face, or one per point
   // where the face may be curved
   Real<Cfg> dataTinvT[Curvilinear<Cfg> ? seissol::tensor::TinvTPoints<Cfg>::size()
                                        : seissol::tensor::TinvT<Cfg>::size()]{};
+  // where the fault hands its cells the traction (FaultHandsTraction), of the plus and of the minus
+  // side: what the quantities of the side, in global coordinates, contribute to the traction of a
+  // fault that does not slip, and to the jump of the velocity across it (tensor::faultLoadMatrix)
+  Real<Cfg> loadMatrices[2][seissol::dr::FaultLoadLayout<Cfg>::Matrix]{};
   // When integrating quantities over the fault
   // we need to integrate over each physical element.
   // The integration is effectively done in the reference element, and the scaling factor of

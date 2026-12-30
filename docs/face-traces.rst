@@ -148,11 +148,22 @@ The two sides of a fault face write the traces of their time derivatives, each
 in its own parametrisation of the face, and the fault evaluates them at its
 points in time and in space. Its points are given in the parametrisation of the
 plus side, so it reads the plus side with the face basis there, :math:`W`, and
-the minus side through :math:`W R` (``traceToDR``, a pair over the side): on the
-device in one kernel per side for all faces of a layer (``projectTracesToDR``).
-The static work of the energy output reads the same traces the same way; the
-fault receivers read each side with the face basis at the point in its own
+the minus side through :math:`W R` (``traceToDR``, a pair over the side). The
+static work of the energy output reads the same traces the same way; the fault
+receivers read each side with the face basis at the point in its own
 parametrisation.
+
+A friction law needs no more of the waves than the Riemann problem of its face:
+the traction there if the fault did not slip, and the jump of the velocity across
+it. Both are linear in the states of the two sides, and the same function of them
+at all points. So the setup writes one matrix per side with the rotation into the
+fault and the impedances of both sides in it (``faultLoadMatrix``). One kernel
+(``projectFaultLoad``) forms the six columns from the traces of both sides, adds
+the two up as traces, and evaluates the sum at the points: first in space, every
+time derivative from as many rows of its trace as it has degrees of freedom, and
+then in time. The energies of the fault follow from the same six columns. Where a
+fault imposes more than a traction (see below), it reads the whole state of either
+side instead (``projectTracesToDR``, a kernel per side).
 
 What the friction law imposes on a face comes back the same way. The law changes
 the state of a side by waves that enter its cell, so what it changes of the

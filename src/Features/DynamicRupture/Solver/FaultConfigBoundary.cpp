@@ -381,6 +381,10 @@ FaultConfigBoundary<Cfg>::FaultConfigBoundary(seissol::DynamicRupture::Layer& fa
       }
     }
   }
+  // (prototype)
+  if (!faces_.empty()) {
+    logError() << "This prototype has no faces of a fault between two configurations.";
+  }
 }
 
 template <typename Cfg>

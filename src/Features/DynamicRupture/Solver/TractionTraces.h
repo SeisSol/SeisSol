@@ -41,13 +41,13 @@
 /// that its neighbor across the fault would write a trace in.
 namespace seissol::kernels {
 
-/// Writes the traces of the traction of `imposedState`, the state that a fault face of the
-/// configuration `Cfg` imposes on a side at its points, summed up over the step: `traces[0]` for
-/// the cell of the plus side, and `traces[1]` for the one of the minus side. `godunovData` has the
-/// rotation into the coordinates of the face.
+/// Writes the traces of the traction `imposedTraction` that a fault face of the configuration `Cfg`
+/// imposes at its points, in its coordinates, summed up over the step: `traces[0]` for the cell of
+/// the plus side, and `traces[1]` for the one of the minus side. `godunovData` has the rotation
+/// into the coordinates of the face.
 template <typename Cfg>
 void writeTractionTraces(const DRGodunovData<Cfg>& godunovData,
-                         const Real<Cfg>* imposedState,
+                         const Real<Cfg>* imposedTraction,
                          seissol::DynamicRupture::TractionTraceArray<Cfg>& traces) {
   // the constants of the kernels are in the executable on the host
   static const auto HostPool = seissol::Pool<Cfg>::host();
@@ -55,7 +55,7 @@ void writeTractionTraces(const DRGodunovData<Cfg>& godunovData,
   dynamicRupture::kernel::tractionTraces<Cfg> krnl;
   krnl.bindGlobals(HostPool);
   bindFaultRotation<Cfg>(krnl, godunovData.dataTinvT);
-  krnl.imposedState = imposedState;
+  krnl.imposedTraction = imposedTraction;
   for (std::size_t side = 0; side < dr::misc::NumFaceRelations; ++side) {
     krnl.tractionTrace(side) = traces[side];
   }
@@ -68,14 +68,14 @@ void writeTractionTraces(const DRGodunovData<Cfg>& godunovData,
 template <typename Cfg>
 void writeTractionTracesBatched(const GlobalData<Cfg>& pool,
                                 const Real<Cfg>** rotations,
-                                const Real<Cfg>** imposedStates,
+                                const Real<Cfg>** imposedTractions,
                                 Real<Cfg>** traces,
                                 std::size_t count,
                                 parallel::runtime::StreamRuntime& runtime) {
   dynamicRupture::kernel::gpu_tractionTraces<Cfg> krnl;
   krnl.bindGlobals(pool);
   bindFaultRotation<Cfg>(krnl, rotations);
-  krnl.imposedState = imposedStates;
+  krnl.imposedTraction = imposedTractions;
   for (std::size_t side = 0; side < dr::misc::NumFaceRelations; ++side) {
     krnl.tractionTrace(side) = traces;
     krnl.extraOffset_tractionTrace(side) = side * SolverOf<Cfg>::FaceTraceSize;
@@ -97,14 +97,14 @@ void writeTractionTraces(const GlobalData<Cfg>& pool,
       return;
     }
     auto& batch = found->second;
-    auto* imposedStates = batch.template get<real*>(inner_keys::Dr::Id::ImposedState);
+    auto* imposedTractions = batch.template get<real*>(inner_keys::Dr::Id::ImposedTraction);
     writeTractionTracesBatched<Cfg>(
         pool,
         const_cast<const real**>(
             batch.template get<real*>(inner_keys::Dr::Id::TinvT)->getDeviceDataPtr()),
-        const_cast<const real**>(imposedStates->getDeviceDataPtr()),
+        const_cast<const real**>(imposedTractions->getDeviceDataPtr()),
         batch.template get<real*>(inner_keys::Dr::Id::TractionTraces)->getDeviceDataPtr(),
-        imposedStates->getSize(),
+        imposedTractions->getSize(),
         runtime);
   }
 }

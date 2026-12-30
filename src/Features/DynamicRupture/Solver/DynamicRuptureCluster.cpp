@@ -146,6 +146,7 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRupture(const StepParams& params)
   const DRGodunovData<Cfg>* godunovData = layerData.var<DynamicRupture::GodunovData>(Cfg());
   void* const* timeDerivativePlus = layerData.var<DynamicRupture::TimeDerivativePlus>();
   void* const* timeDerivativeMinus = layerData.var<DynamicRupture::TimeDerivativeMinus>();
+  auto* faultLoad = layerData.var<DynamicRupture::FaultLoad>(Cfg());
   auto* qInterpolatedPlus = layerData.var<DynamicRupture::QInterpolatedPlus>(Cfg());
   auto* qInterpolatedMinus = layerData.var<DynamicRupture::QInterpolatedMinus>(Cfg());
 
@@ -180,6 +181,7 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRupture(const StepParams& params)
               &godunovData[face],
               static_cast<const real*>(timeDerivativePlus[face]),
               static_cast<const real*>(timeDerivativeMinus[face]),
+              faultLoad[face],
               qInterpolatedPlus[face],
               qInterpolatedMinus[face],
               pointsCollocate);
@@ -204,11 +206,11 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRupture(const StepParams& params)
     });
   }
   if constexpr (FaultHandsTraction<Cfg>) {
-    const auto* imposedState = layerData.var<DynamicRupture::ImposedStatePlus>(Cfg());
+    const auto* imposedTraction = layerData.var<DynamicRupture::ImposedTraction>(Cfg());
     auto* tractionTraces = layerData.var<DynamicRupture::TractionTraces>(Cfg());
     parallel::runtime::HostRuntime::forEach(layerData.size(), [&](std::size_t face) {
       kernels::writeTractionTraces<Cfg>(
-          godunovData[face], imposedState[face], tractionTraces[face]);
+          godunovData[face], imposedTraction[face], tractionTraces[face]);
     });
   }
   SCOREP_USER_REGION_END(myRegionHandle)
@@ -258,7 +260,7 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRuptureDevice(
     // (a lambda cannot capture the structured binding before C++20)
     const double* frictionWeights = timeWeights.data();
 
-    // what the cells of both sides take of the state that the friction law imposes
+    // what the cells of both sides take of what the friction law imposes
     const auto handToCells = [&] {
       configBoundary_.imposeBatched(table, streamRuntime_);
       kernels::writeTractionTraces<Cfg>(*globalData_.onDevice, table, streamRuntime_);
@@ -281,6 +283,8 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRuptureDevice(
 
     if (!onDevice) {
       device_.api().putProfilingMark("evaluateFriction", device::ProfilingColors::Lime);
+      layerData.varSynchronizeTo<DynamicRupture::FaultLoad>(initializer::AllocationPlace::Host,
+                                                            streamRuntime_.stream());
       layerData.varSynchronizeTo<DynamicRupture::QInterpolatedPlus>(
           initializer::AllocationPlace::Host, streamRuntime_.stream());
       layerData.varSynchronizeTo<DynamicRupture::QInterpolatedMinus>(
@@ -290,6 +294,8 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRuptureDevice(
       layerData.varSynchronizeTo<DynamicRupture::FluxSolverMinus>(
           initializer::AllocationPlace::Device, streamRuntime_.stream());
       layerData.varSynchronizeTo<DynamicRupture::FluxSolverPlus>(
+          initializer::AllocationPlace::Device, streamRuntime_.stream());
+      layerData.varSynchronizeTo<DynamicRupture::ImposedTraction>(
           initializer::AllocationPlace::Device, streamRuntime_.stream());
       layerData.varSynchronizeTo<DynamicRupture::ImposedStateMinus>(
           initializer::AllocationPlace::Device, streamRuntime_.stream());

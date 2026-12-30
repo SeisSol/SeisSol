@@ -45,8 +45,11 @@ struct FrictionLawData {
   real (*__restrict peakSlipRate)[misc::NumPaddedPoints<Cfg>]{};
   real (*__restrict traction1)[misc::NumPaddedPoints<Cfg>]{};
   real (*__restrict traction2)[misc::NumPaddedPoints<Cfg>]{};
-  real (*__restrict imposedStatePlus)[tensor::QInterpolated<Cfg>::size()]{};
-  real (*__restrict imposedStateMinus)[tensor::QInterpolated<Cfg>::size()]{};
+  // what the law imposes on the sides: their states, or the traction where the fault hands its
+  // cells that (FaultHandsTraction)
+  real (*__restrict imposedStatePlus)[FaultLoadLayout<Cfg>::State]{};
+  real (*__restrict imposedStateMinus)[FaultLoadLayout<Cfg>::State]{};
+  real (*__restrict imposedTraction)[FaultLoadLayout<Cfg>::Traction]{};
   DREnergyOutput<Cfg>* __restrict energyData{};
   const DRGodunovData<Cfg>* __restrict godunovData{};
   const real (*__restrict stressSourcePressure)[misc::NumPaddedPoints<Cfg>]{};
@@ -57,10 +60,11 @@ struct FrictionLawData {
   real (*__restrict dynStressTime)[misc::NumPaddedPoints<Cfg>]{};
   bool (*__restrict dynStressTimePending)[misc::NumPaddedPoints<Cfg>]{};
 
-  const real (*__restrict qInterpolatedPlus)[misc::TimeSteps<Cfg>]
-                                            [tensor::QInterpolated<Cfg>::size()]{};
-  const real (*__restrict qInterpolatedMinus)[misc::TimeSteps<Cfg>]
-                                             [tensor::QInterpolated<Cfg>::size()]{};
+  // what the law reads of the waves: the states of both sides, or the Riemann problem of the face
+  // where the fault hands its cells the traction
+  const real (*__restrict qInterpolatedPlus)[misc::TimeSteps<Cfg>][FaultLoadLayout<Cfg>::State]{};
+  const real (*__restrict qInterpolatedMinus)[misc::TimeSteps<Cfg>][FaultLoadLayout<Cfg>::State]{};
+  const real (*__restrict faultLoad)[misc::TimeSteps<Cfg>][FaultLoadLayout<Cfg>::Load]{};
 
   // LSW
   const real (*__restrict dC)[misc::NumPaddedPoints<Cfg>]{};
@@ -126,12 +130,14 @@ void copyCommonStorageToLocal(FrictionLawData<Cfg>* data,
   data->traction2 = layerData.var<DynamicRupture::Traction2>(Cfg(), place);
   data->imposedStatePlus = layerData.var<DynamicRupture::ImposedStatePlus>(Cfg(), place);
   data->imposedStateMinus = layerData.var<DynamicRupture::ImposedStateMinus>(Cfg(), place);
+  data->imposedTraction = layerData.var<DynamicRupture::ImposedTraction>(Cfg(), place);
   data->energyData = layerData.var<DynamicRupture::DREnergyOutputVar>(Cfg(), place);
   data->godunovData = layerData.var<DynamicRupture::GodunovData>(Cfg(), place);
   data->dynStressTime = layerData.var<DynamicRupture::DynStressTime>(Cfg(), place);
   data->dynStressTimePending = layerData.var<DynamicRupture::DynStressTimePending>(Cfg(), place);
   data->qInterpolatedPlus = layerData.var<DynamicRupture::QInterpolatedPlus>(Cfg(), place);
   data->qInterpolatedMinus = layerData.var<DynamicRupture::QInterpolatedMinus>(Cfg(), place);
+  data->faultLoad = layerData.var<DynamicRupture::FaultLoad>(Cfg(), place);
   data->stressSourcePressure = layerData.var<DynamicRupture::StressSourcePressure>(Cfg(), place);
   data->stressSourceOnset = layerData.var<DynamicRupture::StressSourceOnset>(Cfg(), place);
   data->stressSourceRiseTime = layerData.var<DynamicRupture::StressSourceRiseTime>(Cfg(), place);

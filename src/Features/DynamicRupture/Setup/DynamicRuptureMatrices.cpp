@@ -33,6 +33,7 @@
 #include "Features/DynamicRupture/Physics/Impedances.h"
 #include "Features/DynamicRupture/Setup/DynamicRuptureImpedance.h"
 #include "Features/DynamicRupture/Setup/FaultFlux.h"
+#include "Features/DynamicRupture/Setup/FaultLoad.h"
 #include "Features/DynamicRupture/Setup/FaultParameterDB.h"
 #include "Features/DynamicRupture/Solver/FaultConfigBoundary.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
@@ -472,6 +473,33 @@ void setIsotropicTractionAveraging(seissol::dr::ImpedanceMatrices<Cfg>& impedanc
   tractionMinusMatrix(0, 0) = etaP / cZpM;
   tractionMinusMatrix(3, 1) = etaS / cZsM;
   tractionMinusMatrix(5, 2) = etaS / cZsM;
+}
+
+/// Lets the fault face `face`, with the media `plus` and `minus` on its two sides, form what its
+/// friction law reads of the waves from the traces of its cells, where it hands them the traction
+/// (see setLoadMatrices); one matrix per side for the whole face.
+template <typename Cfg>
+void setFaultLoad(DRGodunovData<Cfg>& godunovData,
+                  const Fault& face,
+                  const FaultMedium<Cfg>& plus,
+                  const FaultMedium<Cfg>& minus) {
+  using MaterialT = seissol::model::MaterialOf<Cfg>;
+  if constexpr (FaultHandsTraction<Cfg> && MaterialT::SupportsDR) {
+    if constexpr (seissol::dr::CoupledImpedance<Cfg>) {
+      setLoadMatrices<Cfg>(
+          godunovData,
+          face.normal,
+          face.tangent1,
+          face.tangent2,
+          model::assembleFaultImpedance<MaterialT>(plus.admittance, minus.admittance));
+    } else {
+      setLoadMatrices<Cfg>(godunovData,
+                           face.normal,
+                           face.tangent1,
+                           face.tangent2,
+                           isotropicFaultImpedance<MaterialT>(plus.speeds, minus.speeds));
+    }
+  }
 }
 
 /**
@@ -1043,6 +1071,7 @@ void initializeFacesOfLayer(DynamicRupture::Layer& layer,
             impedanceMatrices[ltsFace], point, plusMedium[point].speeds, minusMedium[point].speeds);
       }
     }
+    setFaultLoad<Cfg>(godunovData[ltsFace], face, plusMedium[0], minusMedium[0]);
 
     /// The lift of the cells, which the correctors of their faces are where the fault hands them
     /// the traction
