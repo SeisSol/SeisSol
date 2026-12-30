@@ -423,11 +423,13 @@ Record recordOf(const Program& program,
     }
     record.head.emplace_back("check", check);
   }
-  // a program with contractions as the record replays it: with their values as inputs
+  // a program with contractions as the record replays it: with their values as inputs, and without
+  // the matrices and the blocks, which the core format does not have. The part of a derived output
+  // that computes what is written from the states declares them, too, and reads none
   const Contractions contractions = contractionsOf(program);
-  const Program core =
-      contractions.nodes.empty() ? program : contractionsAsInputs(program, contractions);
-  if (!contractions.nodes.empty()) {
+  const bool declares = !program.matrices().empty() || !program.blocks().empty();
+  const Program core = declares ? contractionsAsInputs(program, contractions) : program;
+  if (declares) {
     record.coreFingerprint = fingerprintText(core);
   }
   try {

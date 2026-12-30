@@ -318,6 +318,39 @@ TEST_SUITE("ExprContract") {
     CHECK(replay.differing == 0);
   }
 
+  TEST_CASE("a record replays a program that reads none of the coefficients it declares") {
+    // as the part of a derived output that computes what is written from the states
+    const Fixture fixture;
+    const Program plain = compileSderivModule("in t\nout def u = 2.0 * t\n");
+    Program program = plain;
+    program.internMatrix("proj", MatrixShape{Rows, Cols, Ld});
+    program.internBlock("v", Cols);
+    REQUIRE(program.fingerprint() != plain.fingerprint());
+    std::vector<double> out(NumPoints, -1.0);
+    DataTable table(NumPoints);
+    table.bindViewConst<double>("t", Direction::In, fixture.t.data());
+    fixture.bindBlocks(table);
+    table.bindView<double>("u", Direction::Out, out.data());
+    Binding binding = Binding::bind(program, table);
+    df::GridStore store;
+    const auto kernel = makeKernel(program, binding, store, {});
+    kernel->precompute(table);
+    kernel->run(table);
+    const auto comparison = compareWithInterpreter(program, binding, store, &table, nullptr);
+    REQUIRE(comparison.has_value());
+
+    const Record record = recordOf(program, "interpreter", *comparison, {}, 0);
+    CHECK(record.inputs == std::vector<std::string>{"t"});
+    CHECK(record.fingerprint == fingerprintText(program));
+    CHECK(record.coreFingerprint == fingerprintText(plain));
+    const std::string text = printRecord(record);
+    CAPTURE(text);
+    CHECK(text.find("normal form = ") == std::string::npos);
+    const Replay replay = replayRecord(parseRecord(text, ""), store);
+    CHECK(replay.points == record.sample.size());
+    CHECK(replay.differing == 0);
+  }
+
   TEST_CASE("only the matrix base moves between the subcells") {
     const Fixture fixture;
     const Program program = contracted();
