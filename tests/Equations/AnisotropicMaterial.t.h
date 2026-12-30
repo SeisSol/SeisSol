@@ -221,6 +221,7 @@ TEST_CASE("AnisotropicMaterial getMaxWaveSpeed is the largest speed of all waves
     return std::sqrt(largest);
   };
 
+  // NOLINTNEXTLINE(bugprone-random-generator-seed)
   std::mt19937 generator(6);
   std::normal_distribution<double> normal;
   for (int medium = 0; medium < 60; ++medium) {
