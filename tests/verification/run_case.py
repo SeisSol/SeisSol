@@ -4019,11 +4019,12 @@ def plastic_relaxation(
     effective stress, to which the `pressure` of a pore fluid adds, and
     tau = sqrt(J2) of the deviator s. Beyond it, the relaxation turns
     tau - tau_c down by exp(-dt / T_v) in each step, along s, and leaves the
-    mean stress and the pressure. The stress it releases becomes plastic strain
-    by the compliance of the medium; the norm of its growth, sqrt(e : e / 2),
-    sums up to eta. As long as nothing else changes the stress, that is the
-    exponential decay at the end of every step, where the volume receivers
-    sample.
+    mean stress and the pressure, unless sigma_m exceeds the tensionCutoff T of
+    the material: then sigma_m - T goes down in the same way, and tau_c is that
+    at sigma_m = T. The stress it releases becomes plastic strain by the
+    compliance of the medium; the norm of its growth, sqrt(e : e / 2), sums up
+    to eta. As long as nothing else changes the stress, that is the exponential
+    decay at the end of every step, where the volume receivers sample.
 
     In an anelastic medium, something else does. Its mechanisms take up the
     strain eps - eps_p that is not plastic,
@@ -4057,6 +4058,7 @@ def plastic_relaxation(
         initial[i, j] = initial[j, i] = float(values.get(name, 0.0))
     angle = math.atan(float(values["bulkFriction"]))
     cohesion = float(values["plastCo"])
+    cutoff = float(values.get("tensionCutoff", math.inf))
     mechanisms = []
     if isinstance(medium.dispersion, fault1d.Anelasticity):
         modulus, mu = medium.stiffness[0, 0], medium.stiffness[5, 5]
@@ -4084,9 +4086,13 @@ def plastic_relaxation(
         mean = np.trace(effective) / 3.0
         deviator = effective - mean * unit
         tau = math.sqrt(0.5 * np.sum(deviator * deviator))
-        limit = max(0.0, cohesion * math.cos(angle) - mean * math.sin(angle))
-        if tau > limit:
-            released = -math.expm1(-step / relaxation) * (1.0 - limit / tau) * deviator
+        held = min(mean, cutoff)
+        limit = max(0.0, cohesion * math.cos(angle) - held * math.sin(angle))
+        if tau > limit or mean > held:
+            beyond = (mean - held) * unit
+            if tau > limit:
+                beyond = beyond + (1.0 - limit / tau) * deviator
+            released = -math.expm1(-step / relaxation) * beyond
             growth = strain_of(released)
             stress = stress - released
             strain = strain + growth

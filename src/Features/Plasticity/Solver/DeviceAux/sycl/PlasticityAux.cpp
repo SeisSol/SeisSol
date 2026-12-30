@@ -73,6 +73,7 @@ void plasticityNonlinearOfSolid(Real<Cfg>** __restrict nodalStressTensors,
           model::plasticity::yieldOfNode(localStresses,
                                          cellPlasticity.cohesionTimesCosAngularFriction[tid],
                                          cellPlasticity.sinAngularFriction[tid],
+                                         cellPlasticity.tensionCutoff[tid],
                                          oneMinusIntegratingFactor);
 
       // the cell is adjusted where one of its nodes yields

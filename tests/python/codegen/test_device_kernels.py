@@ -166,9 +166,12 @@ def test_the_plasticity_in_one_kernel(kernels_with_plasticity, configuration):
     of = kernels_with_plasticity[configuration]
     device, host = of["::gpu_plasticity"], of["::plasticity"]
     huge = 1e10
+    strong = {"cohesionTimesCosAngularFriction": huge, "sinAngularFriction": 0}
     for given, checked, yielded in (
         ({"yieldMargin": huge}, 0, 0),
-        ({"cohesionTimesCosAngularFriction": huge, "sinAngularFriction": 0}, 1, 0),
+        (strong | {"tensionCutoff": huge}, 1, 0),
+        (strong | {"tensionCutoff": 0}, 1, 1),
+        ({"tensionCutoff": huge}, 1, 1),
         ({}, 1, 1),
     ):
         values = values_of(device, host)

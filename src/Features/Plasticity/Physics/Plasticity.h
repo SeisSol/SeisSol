@@ -27,7 +27,6 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
-#include <iterator>
 #include <limits>
 #include <string>
 
@@ -41,9 +40,6 @@ struct PlasticityData {
 
   /// Whether the strain of a stress takes the matrix of an anisotropic material.
   static constexpr bool AnisotropicCompliance = MaterialOf<Cfg>::Type == MaterialType::Anisotropic;
-  /// The dimensions of the compliance: that of an anisotropic material is one matrix for the cell
-  /// (2), or where the material varies inside it one at every node (3).
-  static constexpr std::size_t ComplianceDimensions = std::size(tensor::plCompliance<Cfg>::Shape);
   /// The mechanisms of an attenuating solid, whose memory variables change with the plastic strain.
   static constexpr std::size_t Mechanisms = kernels::size<tensor::plMemoryRate<Cfg>>();
 
@@ -51,17 +47,20 @@ struct PlasticityData {
   alignas(Alignment) Real<Cfg> initialLoading[tensor::initialLoading<Cfg>::size()]{};
   alignas(Alignment) Real<Cfg> cohesionTimesCosAngularFriction[tensor::meanStress<Cfg>::size()]{};
   alignas(Alignment) Real<Cfg> sinAngularFriction[tensor::meanStress<Cfg>::size()]{};
+  // the largest mean stress that the nodes bear, infinity where there is no limit
+  alignas(Alignment) Real<Cfg> tensionCutoff[tensor::meanStress<Cfg>::size()]{};
 
-  // The one quantity here that comes from the material rather than from the plasticity parameters,
-  // and so the one that varies within a cell once the material does: what gives the strain of a
-  // stress that the relaxation releases (see strainAt and kernels.plasticity.compliance in
-  // codegen).
+  // What gives the strain of a stress that the relaxation releases (see strainAt and
+  // kernels.plasticity.compliance in codegen). It comes from the material rather than from the
+  // plasticity parameters, and so there is one for the cell, or where the material varies inside
+  // it, one at every node. An isotropic solid has two numbers for it, an anisotropic one a matrix.
   alignas(Alignment) Real<Cfg> compliance[tensor::plCompliance<Cfg>::size()]{};
+  alignas(Alignment)
+      Real<Cfg> bulkCompliance[zeroGuard(kernels::size<tensor::plBulkCompliance<Cfg>>())]{};
 
-  // How much the memory variables of each mechanism take of the stress that the relaxation
-  // releases, or where the material varies inside the cell, of the strain of this stress (see
-  // kernels.plasticity.wholeCorrection in codegen): none, where the attenuation acts on the total
-  // strain.
+  // How much the memory variables of each mechanism take of the plastic strain: their relaxation
+  // frequencies omega, by which the memory variables z obey z' = omega (strain' - plastic strain' -
+  // z), or none, where the attenuation acts on the total strain.
   Real<Cfg> memoryRate[zeroGuard(Mechanisms)]{};
 
   // what the waves may add to the stress at the nodes, in the norm |s| = sqrt(0.5 s_ij s_ij),
@@ -85,12 +84,16 @@ struct PlasticityData {
     auto sinAngularFrictionV = init::meanStress<Cfg>::view::create(sinAngularFriction);
     sinAngularFrictionV.setZero();
 
+    auto tensionCutoffV = init::meanStress<Cfg>::view::create(tensionCutoff);
+    tensionCutoffV.setZero();
+
     using Multisim = multisim::MultisimHelperWrapper<Cfg>;
     for (std::size_t s = 0; s < Cfg::NumSimulations; ++s) {
       auto initialLoadingVS = Multisim::simtensor(initialLoadingV, s);
       auto cohesionTimesCosAngularFrictionVS =
           Multisim::simtensor(cohesionTimesCosAngularFrictionV, s);
       auto sinAngularFrictionVS = Multisim::simtensor(sinAngularFrictionV, s);
+      auto tensionCutoffVS = Multisim::simtensor(tensionCutoffV, s);
 
       for (std::size_t i = 0; i < PointCount; ++i) {
         const auto ii = pointwise ? i : 0;
@@ -106,34 +109,30 @@ struct PlasticityData {
         cohesionTimesCosAngularFrictionVS(i) =
             plasticity[s][ii].plastCo * std::cos(angularFriction);
         sinAngularFrictionVS(i) = std::sin(angularFriction);
+        tensionCutoffVS(i) = plasticity[s][ii].tensionCutoff;
       }
     }
 
     setCompliance(materials);
-    if (attenuationStrain == initializer::parameters::AttenuationStrain::Elastic) {
-      setMemoryRate(*materials[0]);
+    if constexpr (Mechanisms > 0) {
+      if (attenuationStrain == initializer::parameters::AttenuationStrain::Elastic) {
+        for (std::size_t i = 0; i < Mechanisms; ++i) {
+          memoryRate[i] = materials[0]->omega[i];
+        }
+      }
     }
     updateYieldMargin();
   }
 
-  /// Sets what the mechanisms of the material `material` of the cell take of its plastic strain:
-  /// their relaxation frequencies omega, by which the memory variables z obey
-  /// z' = omega (strain' - plastic strain' - z). One material in the cell has the strain of a
-  /// released stress as a multiple of it.
-  void setMemoryRate([[maybe_unused]] const MaterialOf<Cfg>& material) {
-    if constexpr (Mechanisms > 0) {
-      const double strain = NodalMaterial<Cfg> ? 1.0 : 1.0 / (2.0 * material.getMuBar());
-      for (std::size_t i = 0; i < Mechanisms; ++i) {
-        memoryRate[i] = strain * material.omega[i];
-      }
-    }
-  }
-
   /// Sets what gives the strain of a released stress, for the material `materials` at the nodes.
   void setCompliance(const std::array<const MaterialOf<Cfg>*, PointCount>& materials) {
-    auto view = init::plCompliance<Cfg>::view::create(compliance);
-    view.setZero();
+    const auto isotropic = [&](std::size_t node) {
+      return plasticity::IsotropicStrain<double>::of(materials[node]->getMuBar(),
+                                                     materials[node]->getLambdaBar());
+    };
     if constexpr (AnisotropicCompliance) {
+      auto view = init::plCompliance<Cfg>::view::create(compliance);
+      view.setZero();
       // the matrix of the material at `node`, applied as `entry(stress, strain)`; the plastic
       // strain holds a shear strain as the entry of the tensor
       const auto fill = [&](std::size_t node, const auto& entry) {
@@ -142,14 +141,16 @@ struct PlasticityData {
           for (std::size_t j = 0; j < plasticity::StressComponents; ++j) {
             if (matrix.has_value()) {
               entry(j, i) = (i < 3 ? 1.0 : 0.5) * (*matrix)[i][j];
-            } else if (i == j) {
-              // no solid in every direction: as an isotropic one with the mean shear modulus
-              entry(j, i) = 1.0 / (2.0 * materials[node]->getMuBar());
+            } else {
+              // no solid in every direction: as an isotropic one with the mean moduli
+              double unit[plasticity::StressComponents]{};
+              unit[j] = 1;
+              entry(j, i) = isotropic(node)(unit, j < 3 ? 1.0 / 3.0 : 0.0, static_cast<int>(i));
             }
           }
         }
       };
-      if constexpr (ComplianceDimensions == 3) {
+      if constexpr (NodalMaterial<Cfg>) {
         for (std::size_t node = 0; node < PointCount; ++node) {
           fill(node, [&](std::size_t stress, std::size_t strain) -> auto& {
             return view(node, stress, strain);
@@ -159,13 +160,25 @@ struct PlasticityData {
         fill(0,
              [&](std::size_t stress, std::size_t strain) -> auto& { return view(stress, strain); });
       }
-    } else {
+    } else if constexpr (NodalMaterial<Cfg>) {
+      auto view = init::plCompliance<Cfg>::view::create(compliance);
+      auto bulkView = init::plBulkCompliance<Cfg>::view::create(bulkCompliance);
+      view.setZero();
+      bulkView.setZero();
+      using Multisim = multisim::MultisimHelperWrapper<Cfg>;
       for (std::size_t s = 0; s < Cfg::NumSimulations; ++s) {
-        auto ofSimulation = multisim::MultisimHelperWrapper<Cfg>::simtensor(view, s);
+        auto ofSimulation = Multisim::simtensor(view, s);
+        auto bulkOfSimulation = Multisim::simtensor(bulkView, s);
         for (std::size_t i = 0; i < PointCount; ++i) {
-          ofSimulation(i) = 1.0 / (2.0 * materials[i]->getMuBar());
+          const auto strain = isotropic(i);
+          ofSimulation(i) = strain.factor;
+          bulkOfSimulation(i) = strain.factorOfMean;
         }
       }
+    } else {
+      const auto strain = isotropic(0);
+      compliance[0] = strain.factor;
+      bulkCompliance[0] = strain.factorOfMean;
     }
   }
 
@@ -173,7 +186,7 @@ struct PlasticityData {
   /// simulations, the simulations running fastest), for plasticity::relaxNode.
   [[nodiscard]] SEISSOL_HOSTDEVICE auto strainAt(std::size_t point) const {
     if constexpr (AnisotropicCompliance) {
-      if constexpr (ComplianceDimensions == 3) {
+      if constexpr (NodalMaterial<Cfg>) {
         constexpr std::size_t Distance =
             init::plCompliance<Cfg>::Stop[0] - init::plCompliance<Cfg>::Start[0];
         return plasticity::AnisotropicStrain<Real<Cfg>>{&compliance[point / Cfg::NumSimulations],
@@ -182,7 +195,8 @@ struct PlasticityData {
         return plasticity::AnisotropicStrain<Real<Cfg>>{compliance, 1};
       }
     } else {
-      return plasticity::IsotropicStrain<Real<Cfg>>{compliance[point]};
+      const std::size_t node = NodalMaterial<Cfg> ? point : 0;
+      return plasticity::IsotropicStrain<Real<Cfg>>{compliance[node], bulkCompliance[node]};
     }
   }
 
@@ -197,18 +211,22 @@ struct PlasticityData {
   ///
   ///   |s| <= (c cos(phi) - m0 sin(phi) - tau0) / sqrt(1 + 2/3 sin(phi)^2).
   ///
-  /// The margin of the cell is the smallest one of its nodes, less what rounding may amount to.
+  /// The mean stress m0 + m moreover stays below the tension cutoff T as long as
+  /// |m| <= sqrt(2/3) |s| <= T - m0. The margin of the cell is the smallest one of its nodes, less
+  /// what rounding may amount to.
   void updateYieldMargin() {
     constexpr double Rounding =
         4.0 * tensor::v<Cfg>::Shape[1] * std::numeric_limits<Real<Cfg>>::epsilon();
     auto initialLoadingV = init::initialLoading<Cfg>::view::create(initialLoading);
     auto cohesionV = init::meanStress<Cfg>::view::create(cohesionTimesCosAngularFriction);
     auto frictionV = init::meanStress<Cfg>::view::create(sinAngularFriction);
+    auto tensionV = init::meanStress<Cfg>::view::create(tensionCutoff);
     using Multisim = multisim::MultisimHelperWrapper<Cfg>;
     for (std::size_t s = 0; s < Cfg::NumSimulations; ++s) {
       auto initialLoadingVS = Multisim::simtensor(initialLoadingV, s);
       auto cohesionVS = Multisim::simtensor(cohesionV, s);
       auto frictionVS = Multisim::simtensor(frictionV, s);
+      auto tensionVS = Multisim::simtensor(tensionV, s);
       double margin = std::numeric_limits<double>::infinity();
       for (std::size_t i = 0; i < PointCount; ++i) {
         double stress[plasticity::StressComponents];
@@ -228,6 +246,11 @@ struct PlasticityData {
         margin = std::min(margin,
                           (cohesion - mean * friction - tau - rounding) /
                               std::sqrt(1 + 2.0 / 3.0 * friction * friction));
+        const double tension = tensionVS(i);
+        if (tension < std::numeric_limits<double>::infinity()) {
+          const double roundingOfMean = Rounding * (std::abs(mean) + tau + tension);
+          margin = std::min(margin, (tension - mean - roundingOfMean) / std::sqrt(2.0 / 3.0));
+        }
       }
       yieldMargin[s] = static_cast<Real<Cfg>>(margin * (1 - Rounding));
     }

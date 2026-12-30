@@ -74,34 +74,56 @@ def porePressure(aderdg):
     return ofModes(aderdg, "QPressure")
 
 
+def ofMaterial(aderdg, name, numNodes):
+    """A tensor of a constant of the material: one for the cell, or, where the
+    material varies inside it, one at every node, laid out like the strains."""
+    if not aderdg.nodalMaterial:
+        return Tensor(name, ())
+    return OptionalDimTensor(
+        name,
+        aderdg.Q.optName(),
+        aderdg.Q.optSize(),
+        aderdg.Q.optPos(),
+        (numNodes,),
+        alignStride=True,
+    )
+
+
 def compliance(aderdg, numNodes):
     """What gives the strain of a stress that the relaxation releases.
 
-    The relaxation releases a deviatoric stress, so that in an isotropic solid
-    this is 1 / (2 mu) at every node. In an anisotropic one, it is the
-    compliance S[q, p] of the stress q and the strain p: one matrix for the
-    cell, or, where the material varies inside it, one at every node."""
+    In an isotropic solid, this is 1 / (2 mu), for the deviator of the stress
+    (cf. bulkCompliance). In an anisotropic one, it is the compliance S[q, p] of
+    the stress q and the strain p. The cell has one, or, where the material
+    varies inside it, every node."""
     if aderdg.isIsotropic():
-        return OptionalDimTensor(
-            "plCompliance",
-            aderdg.Q.optName(),
-            aderdg.Q.optSize(),
-            aderdg.Q.optPos(),
-            (numNodes,),
-            alignStride=True,
-        )
+        return ofMaterial(aderdg, "plCompliance", numNodes)
     if aderdg.nodalMaterial:
         return Tensor("plCompliance", (numNodes, 6, 6), alignStride=True)
     return Tensor("plCompliance", (6, 6))
 
 
-def strainOf(aderdg, complianceOfCell, stress):
-    """The strain ["kp"] of the stress `stress` that the relaxation releases."""
-    if aderdg.isIsotropic():
-        return complianceOfCell["k"] * stress["kp"]
-    if aderdg.nodalMaterial:
-        return yf.sum(yf.mul(complianceOfCell["kqp"], stress["kq"]), "q")
-    return stress["kq"] * complianceOfCell["qp"]
+def bulkCompliance(aderdg, numNodes):
+    """By how much the strain of a mean stress falls short of 1 / (2 mu) times it
+    in an isotropic solid, 3 lambda / (2 mu (3 lambda + 2 mu)), laid out like
+    the compliance; None for an anisotropic one, whose compliance holds it."""
+    if not aderdg.isIsotropic():
+        return None
+    return ofMaterial(aderdg, "plBulkCompliance", numNodes)
+
+
+def strainOf(aderdg, compliances, change, releasedMean, bulkNegative):
+    """The strain ["kp"] of the change `change` of the stress, which takes
+    `releasedMean` off its mean: at the nodes, or in a cell with one material in
+    the modes as well."""
+    ofCell, bulk = compliances
+    if not aderdg.isIsotropic():
+        if aderdg.nodalMaterial:
+            return yf.sum(yf.mul(ofCell["kqp"], change["kq"]), "q")
+        return change["kq"] * ofCell["qp"]
+    index = "k" if aderdg.nodalMaterial else ""
+    ofMean = bulk[index] * releasedMean["k"] * bulkNegative["p"]
+    return ofCell[index] * change["kp"] + -1.0 * ofMean
 
 
 def wholeCorrection(
@@ -116,6 +138,10 @@ def wholeCorrection(
       there,
     - and, where a node yields, the relaxation, the growth of the plastic
       strain and the change of the unknowns in the modes.
+
+    A node yields by its shear stress, and by its mean stress where that exceeds
+    the tension cutoff. Without one (a cutoff beyond every stress), what stands
+    here for the mean stress adds zeros to all that changes.
 
     The stress that yields is the effective one, to which the pressure in the
     pores adds. The mechanisms of an attenuating solid take up the strain that
@@ -160,7 +186,8 @@ def wholeCorrection(
     strain = perNode("pstrain", (6,))
     cohesion = perNode("cohesionTimesCosAngularFriction")
     friction = perNode("sinAngularFriction")
-    complianceOfCell = compliance(aderdg, numNodes)
+    tension = perNode("tensionCutoff")
+    compliances = compliance(aderdg, numNodes), bulkCompliance(aderdg, numNodes)
     yieldMargin = tensor("yieldMargin")
     checkedSteps = Tensor("checkedSteps", (), datatype=Datatype.I32)
     yieldedSteps = Tensor("yieldedSteps", (), datatype=Datatype.I32)
@@ -177,10 +204,12 @@ def wholeCorrection(
     weighted = perNode("plWeighted", (6,), temporary=True)
     tauSquared = perNode("plTauSquared", temporary=True)
     tau = perNode("plTau", temporary=True)
+    held = perNode("plHeldMean", temporary=True)
     limit = perNode("plTauLimit", temporary=True)
     yields = perNode("plYields", temporary=True, datatype=Datatype.BOOL)
     adjusts = Tensor("plAdjusts", (), temporary=True, datatype=Datatype.BOOL)
     factor = perNode("plFactor", temporary=True)
+    releasedMean = perNode("plReleasedMean", temporary=True)
     update = perNode("plUpdate", (6,), temporary=True)
     growth = perNode("plGrowth", (6,), temporary=True)
     growthSquared = perNode("plGrowthSquared", temporary=True)
@@ -201,13 +230,20 @@ def wholeCorrection(
         changes = [relax(change["kp"], release)]
         memoryChange = None
         if memory is not None:
-            # what the memory variables of a mechanism take of the released stress, which is its
-            # strain, or where the material varies inside the cell, of the strain itself
-            taken = change
+            # The memory variables take of the strain of the released stress: one material in the cell
+            # turns the change of the stress in the modes into it, and one that varies inside the
+            # cell does so at the nodes.
+            taken = ofModes(aderdg, "plReleasedStrain", (6,), temporary=True)
             if aderdg.nodalMaterial:
-                taken = ofModes(aderdg, "plReleasedStrain", (6,), temporary=True)
                 strain_released = -1.0 * db.vInv["kl"] * growth["lp"]
-                changes.append(relax(taken["kp"], strain_released))
+            else:
+                meanOfModes = ofModes(aderdg, "plReleasedMeanOfModes", temporary=True)
+                meanReleased = db.vInv["kl"] * releasedMean["l"]
+                changes.append(relax(meanOfModes["k"], meanReleased))
+                strain_released = strainOf(
+                    aderdg, compliances, change, meanOfModes, bulkNegative
+                )
+            changes.append(relax(taken["kp"], strain_released))
             rate = Tensor("plMemoryRate", (aderdg.numMechanisms,))
             memoryChange = taken["kp"] * rate["m"]
         if released is None:
@@ -243,11 +279,19 @@ def wholeCorrection(
         check(weighted["kq"], deviator["kq"] * secondInvariant["q"]),
         check(tauSquared["k"], yf.sum(yf.mul(deviator["kq"], weighted["kq"]), "q")),
         check(tau["k"], yf.sqrt(tauSquared["k"])),
+        # (the shear stress goes back to the strength under the mean stress that the relaxation
+        # leaves, so that the two do not depend on their order)
+        check(held["k"], yf.minimum(mean["k"], tension["k"])),
         check(
             limit["k"],
-            yf.maximum(cohesion["k"] + -1.0 * mean["k"] * friction["k"], 0.0),
+            yf.maximum(cohesion["k"] + -1.0 * held["k"] * friction["k"], 0.0),
         ),
-        check(yields["k"], yf.greater(tau["k"], limit["k"])),
+        check(
+            yields["k"],
+            yf.logical_or(
+                yf.greater(tau["k"], limit["k"]), yf.greater(mean["k"], held["k"])
+            ),
+        ),
         check(adjusts[""], anyOf(yields["k"], "k")),
         relax(yieldedSteps[""], yf.add(yieldedSteps[""], 1)),
         # the relaxation towards the yield stress; a node below it keeps its stress, tau / tau = 1
@@ -260,9 +304,16 @@ def wholeCorrection(
                 -1.0,
             ),
         ),
-        relax(update["kp"], factor["k"] * deviator["kp"]),
+        relax(releasedMean["k"], relaxation * (mean["k"] + -1.0 * held["k"])),
+        relax(
+            update["kp"],
+            factor["k"] * deviator["kp"] + releasedMean["k"] * bulkNegative["p"],
+        ),
         # the plastic strain that the released stress turns into, and its norm
-        relax(growth["kp"], -1.0 * strainOf(aderdg, complianceOfCell, update)),
+        relax(
+            growth["kp"],
+            -1.0 * strainOf(aderdg, compliances, update, releasedMean, bulkNegative),
+        ),
         relax(strain["kp"], strain["kp"] + growth["kp"]),
         relax(weighted["kq"], growth["kq"] * secondInvariant["q"]),
         relax(growthSquared["k"], yf.sum(yf.mul(growth["kq"], weighted["kq"]), "q")),
@@ -492,3 +543,5 @@ def includeTensors(matricesDir, aderdg, PlasticityMethod, includeTensors):
     )
     includeTensors.add(meanStress)
     includeTensors.add(compliance(aderdg, numNodes))
+    if aderdg.isIsotropic():
+        includeTensors.add(bulkCompliance(aderdg, numNodes))

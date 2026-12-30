@@ -194,6 +194,38 @@ seissol_add_plastic_relaxation(NAME plasticity-relaxation-pressurized
                                    "IniCondition.hasTime=0"
                                    "IniCondition.filename='inicondition-pressurized.yaml'"
                                FILES inicondition-pressurized.yaml)
+# The same for a mean stress beyond the tension cutoff, which relaxes as well: the solid opens, and
+# the plastic strain takes its bulk modulus, or the whole stiffness of an anisotropic one.
+seissol_add_plastic_relaxation(NAME plasticity-relaxation-tension
+                               PLASTICITY plasticity-tension.yaml
+                               SET "equations.Tv=4.8828125e-04")
+seissol_add_plastic_relaxation(NAME plasticity-relaxation-tension-anisotropic
+                               PLASTICITY plasticity-tension.yaml
+                               MATERIAL material-fault1d-anisotropic.yaml
+                               REQUIRE equations=anisotropic
+                               SET "equations.Tv=4.8828125e-04")
+seissol_add_plastic_relaxation(NAME plasticity-relaxation-tension-attenuated
+                               PLASTICITY plasticity-tension.yaml
+                               REQUIRE equations=viscoelastic
+                               SET "equations.Tv=4.8828125e-04"
+                                   "equations.AttenuationStrain='elastic'")
+seissol_add_plastic_relaxation(NAME plasticity-relaxation-tension-pressurized
+                               PLASTICITY plasticity-tension.yaml
+                               REQUIRE equations=poroelastic
+                               SET "equations.Tv=4.8828125e-04" "IniCondition.cICType='easi'"
+                                   "IniCondition.hasTime=0"
+                                   "IniCondition.filename='inicondition-pressurized.yaml'"
+                               FILES inicondition-pressurized.yaml)
+seissol_add_minitest(NAME plasticity-reject-tension-cutoff
+                     MESH periodic162
+                     PARAMETERS wave.par
+                     STEPS 1
+                     REQUIRE equations=elastic|anisotropic|viscoelastic|poroelastic
+                     SET "equations.Plasticity=1" "equations.Tv=0.1"
+                         "equations.PlasticityFileName='plasticity-reject-tension.yaml'"
+                     FILES plasticity-reject-tension.yaml
+                     EXPECT_FAILURE "tension cutoff .* has to be positive or zero"
+                     LABELS "plasticity")
 # A planar wave through Drucker-Prager parameters without a yield relaxes as in
 # a Maxwell body, with Tv a quarter of the period of its S wave; its stresses
 # fall to a seventh over the 512 steps, and the split of the steps leaves them

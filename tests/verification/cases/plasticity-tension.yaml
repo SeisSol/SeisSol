@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The Drucker-Prager parameters of material-plastic.yaml with a tension cutoff,
+# under an initial stress beyond the shear strength and the cutoff: the mean
+# stress of 2 MPa goes back to the cutoff of 0.5 MPa, and the shear stress
+# tau = sqrt(J2) of some 3.2 MPa to the strength there,
+# tau_c = c cos(phi) - 0.5 MPa sin(phi), some 0.6 MPa.
+!Any
+components:
+  - !GroupFilter
+    groups: 1
+    components: !ConstantMap
+      map:
+        bulkFriction:  0.6
+        plastCo:       1.0e6
+        tensionCutoff: 0.5e6
+        s_xx:          3.0e6
+        s_yy:          1.0e6
+        s_zz:          2.0e6
+        s_xy:          3.0e6
+        s_yz:          0.0
+        s_xz:          0.0

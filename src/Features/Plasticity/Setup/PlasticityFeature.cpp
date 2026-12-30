@@ -39,6 +39,7 @@
 #include <mpi.h>
 #include <string>
 #include <utility>
+#include <utils/logger.h>
 #include <vector>
 
 namespace seissol::kernels {
@@ -94,6 +95,13 @@ void initPlasticityOfConfig(LTS::Storage& cells,
     initializer::MaterialParameterDB<model::Plasticity> parameterDB;
     parameterDB.setMaterialVector(&parametersAtNodes[i]);
     parameterDB.evaluate(*loader(files.files[i], {"x", "y", "z"}), *generator);
+    if (!std::ranges::all_of(parametersAtNodes[i], [](const model::Plasticity& parameters) {
+          return parameters.tensionCutoff >= 0;
+        })) {
+      logError() << "The tension cutoff (tensionCutoff) in" << files.files[i]
+                 << "has to be positive or zero everywhere: it is the largest mean stress in"
+                 << "tension that a solid with plasticity bears.";
+    }
   }
 
   // The material the plastic strain is formed with, where it varies inside a cell: asked for at the

@@ -523,9 +523,9 @@ class LoadedPlasticityCell {
       : materials(materials),
         data_(pointers(parameters), pointersToMaterials(materials), true, attenuationStrain) {}
 
-  // a cell under a random stress of the waves, with a loading, a strength and a material that vary
-  // from node to node (but one material is all that an anisotropic or an attenuating cell holds,
-  // unless it may vary inside the cells of the configuration)
+  // a cell under a random stress of the waves, with a loading, a strength and a tension cutoff that
+  // vary from node to node, some nodes without a cutoff, and so does the material where it may vary
+  // inside the cells of the configuration
   static LoadedPlasticityCell
       random(std::mt19937& generator,
              AttenuationStrain attenuationStrain = AttenuationStrain::Elastic) {
@@ -544,14 +544,14 @@ class LoadedPlasticityCell {
       const double pressure = uniform(1e6, 6e7);
       const double cohesion = uniform(1e6, 5e6);
       parametersOfNodes.push_back(parameters(direction, load, pressure, cohesion, uniform(0.1, 1)));
+      if (node % 3 != 0) {
+        parametersOfNodes.back().tensionCutoff = uniform(0, 5e6);
+      }
     }
     std::vector<model::MaterialOf<Cfg>> materialsOfNodes;
     materialsOfNodes.reserve(NumNodes);
     for (std::size_t node = 0; node < NumNodes; ++node) {
-      constexpr bool OneForAll =
-          (model::PlasticityData<Cfg>::AnisotropicCompliance || Mechanisms > 0) &&
-          !NodalMaterial<Cfg>;
-      if (OneForAll && node > 0) {
+      if (!NodalMaterial<Cfg> && node > 0) {
         materialsOfNodes.push_back(materialsOfNodes.front());
       } else {
         materialsOfNodes.push_back(randomSolid<Cfg>(generator));
@@ -778,13 +778,15 @@ TEST_CASE_TEMPLATE("Plasticity corrects the nodes of a cell as the functions of 
   std::mt19937 generator(20261229);
   std::uniform_real_distribution<double> uniform(-1, 1);
   std::size_t yieldingNodes = 0;
+  std::size_t openingNodes = 0;
   std::size_t otherNodes = 0;
   for (int sample = 0; sample < 6; ++sample) {
     // whether the mechanisms of an attenuating solid leave the plastic strain out
     const bool elastic = sample % 2 == 0;
     const auto random = Cell::random(
         generator, elastic ? Cell::AttenuationStrain::Elastic : Cell::AttenuationStrain::Total);
-    for (const double load : {1.1, 4.0, 40.0}) {
+    // (the largest one takes the pressure off many of the nodes)
+    for (const double load : {1.1, 4.0, 40.0, 1e4}) {
       CAPTURE(sample);
       CAPTURE(load);
       auto before = random.scaledTo(load);
@@ -815,6 +817,7 @@ TEST_CASE_TEMPLATE("Plasticity corrects the nodes of a cell as the functions of 
       auto cohesion =
           init::meanStress<Cfg>::view::create(before.data().cohesionTimesCosAngularFriction);
       auto friction = init::meanStress<Cfg>::view::create(before.data().sinAngularFriction);
+      auto tension = init::meanStress<Cfg>::view::create(before.data().tensionCutoff);
       auto dofsBefore = init::Q<Cfg>::view::create(before.dofs.data());
       auto dofsAfter = init::Q<Cfg>::view::create(after.dofs.data());
       auto strainBefore = init::QStressNodal<Cfg>::view::create(before.pstrain.data());
@@ -845,7 +848,7 @@ TEST_CASE_TEMPLATE("Plasticity corrects the nodes of a cell as the functions of 
             }
           }
           const auto yield = model::plasticity::yieldOfNode<double>(
-              stress, of(cohesion)(node), of(friction)(node), relaxation);
+              stress, of(cohesion)(node), of(friction)(node), of(tension)(node), relaxation);
           double stressUpdate[Components];
           double strainUpdate[Components];
           const auto growth = model::plasticity::relaxNode<double>(
@@ -870,6 +873,7 @@ TEST_CASE_TEMPLATE("Plasticity corrects the nodes of a cell as the functions of 
           strainError = raised(strainError, std::abs(growth - of(etaAfter)(node)));
           yields = yields || yield.yields;
           ++(yield.yields ? yieldingNodes : otherNodes);
+          openingNodes += yield.releasedMean > 0 ? 1 : 0;
         }
         for (std::size_t mode = 0; mode < NumModes; ++mode) {
           for (std::size_t i = 0; i < NumQuantities; ++i) {
@@ -901,7 +905,8 @@ TEST_CASE_TEMPLATE("Plasticity corrects the nodes of a cell as the functions of 
       CHECK(otherError == 0);
     }
   }
-  CHECK(yieldingNodes > 0);
+  CHECK(openingNodes > 0);
+  CHECK(yieldingNodes > openingNodes);
   CHECK(otherNodes > 0);
 }
 
@@ -922,18 +927,28 @@ TEST_CASE_TEMPLATE("Plasticity: the nodes of a cell yield right beyond its yield
   constexpr double Cohesion = 3.0e6;
   constexpr double Friction = 0.75;
   const std::array<double, 6> direction{1, -0.25, -0.75, 0.5, -0.5, 1};
-  const Cell cell(std::vector<model::Plasticity>(
-      Cell::NumNodes, Cell::parameters(direction, Load, Pressure, Cohesion, Friction)));
-
-  // The stress that reaches the yield surface with the smallest norm: its deviator adds to the one
-  // of the loading, and its mean takes some of the pressure away, m = 2/3 sin(phi) |s - m|.
-  const double sine = std::sin(std::atan(Friction));
-  const double strength = Cohesion * std::cos(std::atan(Friction)) + Pressure * sine;
-  const double deviator = (1 - Load) * strength / (1 + 2.0 / 3.0 * sine * sine);
+  auto parameters = Cell::parameters(direction, Load, Pressure, Cohesion, Friction);
   std::array<double, 6> worst{};
-  for (std::size_t i = 0; i < worst.size(); ++i) {
-    worst[i] = deviator * (direction[i] / Cell::norm(direction) + (i < 3 ? 2.0 / 3.0 * sine : 0));
+
+  SUBCASE("in shear") {
+    // The stress that reaches the yield surface with the smallest norm: its deviator adds to the
+    // one of the loading, and its mean takes some of the pressure away, m = 2/3 sin(phi) |s - m|.
+    const double sine = std::sin(std::atan(Friction));
+    const double strength = Cohesion * std::cos(std::atan(Friction)) + Pressure * sine;
+    const double deviator = (1 - Load) * strength / (1 + 2.0 / 3.0 * sine * sine);
+    for (std::size_t i = 0; i < worst.size(); ++i) {
+      worst[i] = deviator * (direction[i] / Cell::norm(direction) + (i < 3 ? 2.0 / 3.0 * sine : 0));
+    }
   }
+  SUBCASE("in tension") {
+    // The stress that reaches the tension cutoff with the smallest norm is its mean alone. (The
+    // cohesion lets the solid bear much more than this in shear.)
+    constexpr double Cutoff = 2.0e6;
+    parameters.plastCo = 1.0e9;
+    parameters.tensionCutoff = Cutoff;
+    std::fill_n(worst.begin(), 3, Cutoff + Pressure);
+  }
+  const Cell cell(std::vector<model::Plasticity>(Cell::NumNodes, parameters));
 
   for (const double load : {0.99, 1.01}) {
     CAPTURE(load);
@@ -1008,13 +1023,14 @@ TEST_CASE_TEMPLATE("The Drucker-Prager correction of a node" * doctest::test_sui
   using namespace seissol::model::plasticity;
   // a shear stress of 2 on a mean stress of -1: the deviator is the shear alone, and tau = 2
   const RealT stress[StressComponents] = {-1, -1, -1, 2, 0, 0};
-  // 1 / (2 mu) for mu = 2
-  const IsotropicStrain<RealT> strainOf{0.25};
+  // 1 / (2 mu) = 1 / 4 for mu = 2, and 1 / (3 K) = 1 / (3 lambda + 2 mu) = 1 / 16 for lambda = 4
+  const auto strainOf = IsotropicStrain<RealT>::of(2, 4);
+  constexpr RealT NoCutoff = std::numeric_limits<RealT>::infinity();
   RealT stressUpdate[StressComponents]{};
   RealT pstrainUpdate[StressComponents]{};
 
   SUBCASE("A node inside the yield surface does not yield, and its relaxation changes nothing") {
-    const auto node = yieldOfNode<RealT>(stress, 3, 0, 1);
+    const auto node = yieldOfNode<RealT>(stress, 3, 0, NoCutoff, 1);
     CHECK_FALSE(node.yields);
     CHECK(node.factor == 0);
     CHECK(node.deviator[3] == 2);
@@ -1027,14 +1043,14 @@ TEST_CASE_TEMPLATE("The Drucker-Prager correction of a node" * doctest::test_sui
 
   SUBCASE("The friction raises the yield stress with the pressure") {
     // tau_c = c cos(phi) - m sin(phi) = 1.5 + 0.5 = 2 = tau: on the surface, not beyond it
-    CHECK_FALSE(yieldOfNode<RealT>(stress, 1.5, 0.5, 1).yields);
-    CHECK(yieldOfNode<RealT>(stress, 1.4, 0.5, 1).yields);
+    CHECK_FALSE(yieldOfNode<RealT>(stress, 1.5, 0.5, NoCutoff, 1).yields);
+    CHECK(yieldOfNode<RealT>(stress, 1.4, 0.5, NoCutoff, 1).yields);
   }
 
   SUBCASE("An instant relaxation takes the stress onto the yield surface and turns the released "
           "stress into plastic strain") {
     // tau_c = 1, tau = 2: yield = tau_c / tau - 1 = -1/2
-    const auto node = yieldOfNode<RealT>(stress, 1, 0, 1);
+    const auto node = yieldOfNode<RealT>(stress, 1, 0, NoCutoff, 1);
     CHECK(node.yields);
     CHECK(node.factor == doctest::Approx(-0.5));
     const auto eta = relaxNode(node, strainOf, stressUpdate, pstrainUpdate);
@@ -1045,7 +1061,7 @@ TEST_CASE_TEMPLATE("The Drucker-Prager correction of a node" * doctest::test_sui
     // the shear halves, the pressure stays
     CHECK(relaxed[3] == doctest::Approx(1));
     CHECK(relaxed[0] + relaxed[1] + relaxed[2] == doctest::Approx(-3));
-    const auto after = yieldOfNode<RealT>(relaxed, 1, 0, 1);
+    const auto after = yieldOfNode<RealT>(relaxed, 1, 0, NoCutoff, 1);
     CHECK(after.deviator[3] == doctest::Approx(1));
     // the stress released, 1, over 2 mu
     CHECK(pstrainUpdate[3] == doctest::Approx(0.25));
@@ -1053,10 +1069,60 @@ TEST_CASE_TEMPLATE("The Drucker-Prager correction of a node" * doctest::test_sui
   }
 
   SUBCASE("A relaxation over a part of the relaxation time moves the stress part of the way") {
-    const auto node = yieldOfNode<RealT>(stress, 1, 0, 0.5);
+    const auto node = yieldOfNode<RealT>(stress, 1, 0, NoCutoff, 0.5);
     CHECK(node.factor == doctest::Approx(-0.25));
     relaxNode(node, strainOf, stressUpdate, pstrainUpdate);
     CHECK(stress[3] + stressUpdate[3] == doctest::Approx(1.5));
+  }
+
+  SUBCASE("A mean stress beyond the tension cutoff goes back to it, and the solid opens") {
+    // the mean stress of -1 exceeds none of these
+    for (const RealT cutoff : {static_cast<RealT>(0), static_cast<RealT>(5), NoCutoff}) {
+      const auto node = yieldOfNode<RealT>(stress, 3, 0, cutoff, 1);
+      CHECK_FALSE(node.yields);
+      CHECK(node.releasedMean == 0);
+    }
+    // a mean stress of 9 and the shear of 2, which is what the cohesion allows at the cutoff of 1
+    const RealT tensile[StressComponents] = {9, 9, 9, 2, 0, 0};
+    CHECK_FALSE(yieldOfNode<RealT>(tensile, 6.5, 0.5, 9, 1).yields);
+    const auto node = yieldOfNode<RealT>(tensile, 2.5, 0.5, 1, 0.5);
+    CHECK(node.yields);
+    CHECK(node.factor == 0);
+    // the half of what is beyond the cutoff
+    CHECK(node.releasedMean == doctest::Approx(4));
+    const auto eta = relaxNode(node, strainOf, stressUpdate, pstrainUpdate);
+    for (int i = 0; i < StressComponents; ++i) {
+      CHECK(stressUpdate[i] == doctest::Approx(i < 3 ? -4 : 0));
+      CHECK(pstrainUpdate[i] == doctest::Approx(i < 3 ? 0.25 : 0));
+    }
+    CHECK(eta == doctest::Approx(std::sqrt(1.5) * 0.25));
+  }
+
+  SUBCASE("Beyond the tension cutoff, the shear stress goes back to the strength at the cutoff") {
+    const RealT tensile[StressComponents] = {9, 9, 9, 2, 0, 0};
+    // tau_c = 1.5 - 0.5 = 1 at the cutoff of 1; the mean stress of 9 would leave no strength
+    const auto node = yieldOfNode<RealT>(tensile, 1.5, 0.5, 1, 1);
+    CHECK(node.yields);
+    CHECK(node.factor == doctest::Approx(-0.5));
+    CHECK(node.releasedMean == doctest::Approx(8));
+    const auto eta = relaxNode(node, strainOf, stressUpdate, pstrainUpdate);
+    RealT relaxed[StressComponents];
+    for (int i = 0; i < StressComponents; ++i) {
+      relaxed[i] = tensile[i] + stressUpdate[i];
+      CHECK(relaxed[i] == doctest::Approx(i < 4 ? 1 : 0));
+      CHECK(pstrainUpdate[i] == doctest::Approx(i < 3 ? 0.5 : (i == 3 ? 0.25 : 0)));
+    }
+    CHECK(eta == doctest::Approx(std::sqrt(1.5 * 0.5 * 0.5 + 0.25 * 0.25)));
+  }
+
+  SUBCASE("A fluid, which has no shear modulus, opens by its bulk modulus") {
+    const RealT tensile[StressComponents] = {3, 3, 3, 0, 0, 0};
+    const auto node = yieldOfNode<RealT>(tensile, 1, 0, 1, 1);
+    // 1 / (3 lambda) = 1 / 12
+    relaxNode(node, IsotropicStrain<RealT>::of(0, 4), stressUpdate, pstrainUpdate);
+    for (int i = 0; i < StressComponents; ++i) {
+      CHECK(pstrainUpdate[i] == doctest::Approx(i < 3 ? 2.0 / 12.0 : 0));
+    }
   }
 
   SUBCASE("An anisotropic solid turns the released stress into the strain of its compliance") {
@@ -1065,8 +1131,10 @@ TEST_CASE_TEMPLATE("The Drucker-Prager correction of a node" * doctest::test_sui
     compliance[3 + StressComponents * 0] = 0.5;
     compliance[3 + StressComponents * 3] = 0.25;
     const AnisotropicStrain<RealT> anisotropicStrainOf{compliance, 1};
-    const auto eta = relaxNode(
-        yieldOfNode<RealT>(stress, 1, 0, 1), anisotropicStrainOf, stressUpdate, pstrainUpdate);
+    const auto eta = relaxNode(yieldOfNode<RealT>(stress, 1, 0, NoCutoff, 1),
+                               anisotropicStrainOf,
+                               stressUpdate,
+                               pstrainUpdate);
     CHECK(stressUpdate[3] == doctest::Approx(-1));
     CHECK(pstrainUpdate[0] == doctest::Approx(0.5));
     CHECK(pstrainUpdate[1] == 0);
@@ -1100,8 +1168,9 @@ void checkLayerOnDevice() {
   constexpr int Steps = 3;
   auto& api = ::device::DeviceInstance::instance().api();
 
-  // cells from far below their yield margin to far beyond it, and every seventh without plasticity
-  const std::vector<double> loads{0.1, 0.9, 1.1, 2.0, 10.0, 100.0};
+  // cells from far below their yield margin to far beyond it, where nodes open as well, and every
+  // seventh without plasticity
+  const std::vector<double> loads{0.1, 0.9, 1.1, 4.0, 100.0, 1e4};
   const std::size_t cellCount = 8 * loads.size();
   const auto isPlastic = [](std::size_t cell) { return cell % 7 != 3; };
   // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)

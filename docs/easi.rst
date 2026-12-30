@@ -136,6 +136,13 @@ when using an (isotropic) elastic, anisotropic (elastic), viscoelastic, and visc
      -
      - |checkmark|
      - Plastic cohesion.
+   * - tensionCutoff
+     - Pa
+     -
+     -
+     -
+     - |checkmark|
+     - Largest mean stress in tension (optional, see :ref:`plasticity-tension`).
    * - s_xx, s_yy, s_zz, s_xy, s_yz, s_xz
      - Pa
      -

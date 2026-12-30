@@ -72,6 +72,7 @@ __global__ void
       localStresses,
       cellPlasticity.cohesionTimesCosAngularFriction[linearidx<Cfg>()],
       cellPlasticity.sinAngularFriction[linearidx<Cfg>()],
+      cellPlasticity.tensionCutoff[linearidx<Cfg>()],
       oneMinusIntegratingFactor);
 
   // the cell is adjusted where one of its nodes yields

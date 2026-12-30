@@ -31,6 +31,7 @@
 #include "Features/DynamicRupture/Solver/DynamicRuptureRecorder.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "Features/DynamicRupture/Typedefs.h"
+#include "Features/Plasticity/Physics/DruckerPrager.h"
 #include "Features/Plasticity/Solver/PlasticityRecorder.h"
 #include "Features/Plasticity/Solver/Storage.h"
 #include "GeneratedCode/tensor.h"
@@ -50,6 +51,7 @@
 #include <fstream>
 #include <ios>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <random>
 #include <stdexcept>
@@ -396,8 +398,9 @@ void SyntheticData<Cfg>::initPlasticity() {
   // cells.
   const auto cohesion =
       plasticity_ == CellPlasticity::Yield ? static_cast<real>(0) : static_cast<real>(1e20);
-  // the strain of a stress, with the shear modulus of crustal rock (32 GPa)
-  const auto compliance = static_cast<real>(1.0 / (2.0 * 3.2e10));
+  // the strain of a stress, with the moduli of crustal rock (32 GPa)
+  constexpr double Modulus = 3.2e10;
+  const auto strain = model::plasticity::IsotropicStrain<real>::of(Modulus, Modulus);
 
 #pragma omp parallel for schedule(static)
   for (std::size_t cell = 0; cell < layer.size(); ++cell) {
@@ -408,7 +411,11 @@ void SyntheticData<Cfg>::initPlasticity() {
               std::end(data.cohesionTimesCosAngularFriction),
               cohesion);
     std::fill(std::begin(data.sinAngularFriction), std::end(data.sinAngularFriction), 0);
-    std::fill(std::begin(data.compliance), std::end(data.compliance), compliance);
+    std::fill(std::begin(data.tensionCutoff),
+              std::end(data.tensionCutoff),
+              std::numeric_limits<real>::infinity());
+    std::fill(std::begin(data.compliance), std::end(data.compliance), strain.factor);
+    std::fill(std::begin(data.bulkCompliance), std::end(data.bulkCompliance), strain.factorOfMean);
     data.updateYieldMargin();
   }
 }

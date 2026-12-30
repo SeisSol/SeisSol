@@ -1463,11 +1463,11 @@ function(seissol_add_rupture)
 endfunction()
 
 # ---------------------------------------------------------------------------
-# seissol_add_plastic_relaxation(NAME <name> [STEPS n] [MATERIAL file]
+# seissol_add_plastic_relaxation(NAME <name> [STEPS n] [MATERIAL file] [PLASTICITY file]
 #                                [REQUIRE ...] [SET ...] [FILES ...] [LABELS ...])
 #
 # A uniform initial stress beyond the yield of its Drucker-Prager material
-# (cases/plasticity-overstress.yaml) on periodic162, which has no boundary to
+# (PLASTICITY; cases/plasticity-overstress.yaml) on periodic162, which has no boundary to
 # send out a wave from, in any solid: the stress relaxes towards the yield
 # uniformly, as run_case.py plastic computes it step by step, which holds the
 # volume receivers, the plastic strain of the wave field output, as values per
@@ -1476,7 +1476,10 @@ endfunction()
 # ---------------------------------------------------------------------------
 
 function(seissol_add_plastic_relaxation)
-  cmake_parse_arguments(PR "" "NAME;STEPS;MATERIAL" "REQUIRE;SET;FILES;LABELS" ${ARGN})
+  cmake_parse_arguments(PR "" "NAME;STEPS;MATERIAL;PLASTICITY" "REQUIRE;SET;FILES;LABELS" ${ARGN})
+  if (NOT PR_PLASTICITY)
+    set(PR_PLASTICITY plasticity-overstress.yaml)
+  endif()
   if (NOT PR_STEPS)
     set(PR_STEPS 64)
   endif()
@@ -1495,14 +1498,14 @@ function(seissol_add_plastic_relaxation)
       REQUIRE ${PR_REQUIRE}
       ${options}
       SET "IniCondition.cICType='Zero'" "equations.Plasticity=1"
-          "equations.PlasticityFileName='plasticity-overstress.yaml'"
+          "equations.PlasticityFileName='${PR_PLASTICITY}'"
           "Output.EnergyOutput=1" "Output.EnergyOutputInterval=1.220703125e-04"
           "Output.WaveFieldOutput=1" "Output.TimeInterval=2.44140625e-04"
           "Output.iPlasticityMask='1 1 1 1 1 1 1'"
           "OutputVolume1.Interval=2.44140625e-04" "OutputVolume1.VtkOrder=3"
           "OutputVolume1.Mask='0 0 0 0 0 0 0 0 0'"
           "OutputVolume1.PlasticityMask='1 1 1 1 1 1 1'" ${PR_SET}
-      FILES plasticity-overstress.yaml ${PR_FILES}
+      FILES ${PR_PLASTICITY} ${PR_FILES}
       ACTIVITY "s_xy:1e5"
       NO_SNAPSHOT
       LABELS "plasticity;exact;${PR_LABELS}")
