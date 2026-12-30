@@ -278,16 +278,14 @@ TEST_CASE_TEMPLATE_DEFINE("Space time predictor at the material samples" *
         // every member of a family has a layout of its own
         const auto addDirection = [&](auto tag) {
           constexpr std::size_t Dim = decltype(tag)::value;
-          // (changed for fused simulations only) NOLINTNEXTLINE(misc-const-correctness)
-          Eigen::MatrixXd stiffness =
+          const Eigen::MatrixXd stored =
               denseOf(init::kDivMT<Cfg>::template view<Dim>::create(
                           const_cast<real*>(init::kDivMT<Cfg>::Values[Dim])),
                       Basis,
                       Basis);
-          if constexpr (Cfg::NumSimulations > 1) {
-            // the matrices of the reference cell are stored transposed for fused simulations
-            stiffness.transposeInPlace();
-          }
+          // the matrices of the reference cell are stored transposed for fused simulations
+          const Eigen::MatrixXd stiffness =
+              Cfg::NumSimulations > 1 ? Eigen::MatrixXd(stored.transpose()) : stored;
           const Eigen::MatrixXd atPoints = evaluate * stiffness * field;
           Eigen::MatrixXd applied = Eigen::MatrixXd::Zero(Points, NQ * Order);
           for (std::size_t point = 0; point < Points; ++point) {

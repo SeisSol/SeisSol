@@ -630,9 +630,11 @@ class FaultSamples {
   template <typename SideCfg>
   [[nodiscard]] const seissol::model::MaterialOf<SideCfg>*
       at(std::size_t copy, std::size_t meshFace, std::size_t side) const {
-    const auto& perFile =
-        std::any_cast<const PerFile<SideCfg>&>(ofConfig_.at(configIdOf<SideCfg>()));
-    return &perFile.at(fileOfCopy_.at(copy)).at(positions_.at(2 * meshFace + side) * PointsPerSide);
+    // (asked for by address, which throws nothing: the loops over the faces run in threads)
+    const auto* perFile = std::any_cast<PerFile<SideCfg>>(&ofConfig_.at(configIdOf<SideCfg>()));
+    assert(perFile != nullptr);
+    return &perFile->at(fileOfCopy_.at(copy))
+                .at(positions_.at(2 * meshFace + side) * PointsPerSide);
   }
 
   private:

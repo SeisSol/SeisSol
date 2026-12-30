@@ -8,7 +8,8 @@
 #ifndef SEISSOL_SRC_CORE_NUMERICAL_BOUNDED_H_
 #define SEISSOL_SRC_CORE_NUMERICAL_BOUNDED_H_
 
-#include <bit>
+#include "Core/Common/BitCast.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -33,11 +34,11 @@ template <typename T>
   // The sum carries over into the bit of the sign unless they are below those of the bound.
   constexpr auto Sign = static_cast<Bits>(Bits{1} << (sizeof(T) * 8 - 1));
   constexpr auto Magnitude = static_cast<Bits>(Sign - 1);
-  const auto toSign = static_cast<Bits>(Sign - std::bit_cast<Bits>(bound));
+  const auto toSign = static_cast<Bits>(Sign - common::bitCast<Bits>(bound));
   Bits carried = 0;
 #pragma omp simd reduction(| : carried)
   for (std::size_t i = 0; i < count; ++i) {
-    carried |= (std::bit_cast<Bits>(data[i]) & Magnitude) + toSign;
+    carried |= (common::bitCast<Bits>(data[i]) & Magnitude) + toSign;
   }
   return (carried & Sign) == 0;
 }

@@ -147,12 +147,15 @@ void computeMInvJInvPhisAtSources(
   // A point source is a delta in space, and in reference coordinates a delta divided by the
   // Jacobian determinant at the point; for a straight-sided cell that is six times its volume. A
   // cell that may be curved takes the delta through its weight instead, below.
-  double jInv = 1.0;
-  if constexpr (!MayBeCurved<Cfg>) {
-    jInv = mesh.geometryOrder() > 1
-               ? 1.0 / std::abs(transform.refToSpaceJacobian(xiEtaZeta).determinant())
-               : 1.0 / (6.0 * MeshTools::volume(elements[meshId], vertices));
-  }
+  const double jInv = [&] {
+    if constexpr (MayBeCurved<Cfg>) {
+      return 1.0;
+    } else {
+      return mesh.geometryOrder() > 1
+                 ? 1.0 / std::abs(transform.refToSpaceJacobian(xiEtaZeta).determinant())
+                 : 1.0 / (6.0 * MeshTools::volume(elements[meshId], vertices));
+    }
+  }();
 
   constexpr auto Variant = configIdOf<Cfg>();
   runtime::kernel::computeMInvJInvPhisAtSources krnl;
