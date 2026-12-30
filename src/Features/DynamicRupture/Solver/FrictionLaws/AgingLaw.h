@@ -15,6 +15,7 @@
 #include "Features/DynamicRupture/Physics/RateAndStateCommon.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawContext.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/NormalStress.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/SlowVelocityWeakeningLaw.h"
 
 #include <cstdint>
@@ -23,9 +24,13 @@ namespace seissol::dr::friction_law {
 
 /// Rate-and-state friction with the aging law, once for the host and the device: the state
 /// variable, a time (s), grows while the fault rests, and approaches L / V while it slips.
-/// `TPMethod` is the thermal pressurization (NoTP, ThermalPressurization).
-template <typename Cfg, typename TPMethod>
-class AgingLaw : public SlowVelocityWeakeningLaw<Cfg, AgingLaw<Cfg, TPMethod>, TPMethod> {
+/// `TPMethod` is the thermal pressurization (NoTP, ThermalPressurization), and `NormalStressT` how
+/// the strength follows the normal stress (ImmediateNormalStress, RegularizedNormalStress).
+template <typename Cfg, typename TPMethod, typename NormalStressT = ImmediateNormalStress<Cfg>>
+class AgingLaw : public SlowVelocityWeakeningLaw<Cfg,
+                                                 AgingLaw<Cfg, TPMethod, NormalStressT>,
+                                                 TPMethod,
+                                                 NormalStressT> {
   public:
   using real = Real<Cfg>;
   using Parameters = RateAndStateParameters<Cfg>;

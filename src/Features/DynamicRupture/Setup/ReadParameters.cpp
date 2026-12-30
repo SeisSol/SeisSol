@@ -69,6 +69,19 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
                     "switching it to FL=16";
     frictionLawType = FrictionLawType::LinearSlipWeakening;
   }
+  // the short form of a law with the regularization
+  const bool isShortForm = frictionLawType == FrictionLawType::LinearSlipWeakeningBimaterial;
+  const auto prakashCliftonRequested =
+      reader->readWithDefault("prakashclifton", isShortForm || defaults.isPrakashCliftonOn);
+  if (isShortForm) {
+    if (!prakashCliftonRequested) {
+      logError() << "FL = 6 is linear slip weakening with the regularization after Prakash and "
+                    "Clifton, which prakashClifton = 0 turns off. Choose FL = 16 to have the law "
+                    "without it.";
+    }
+    logInfo() << "FL=6 stands for linear slip weakening (FL=16) with prakashClifton=1.";
+    frictionLawType = FrictionLawType::LinearSlipWeakening;
+  }
   auto slipRateOutputType = reader->readWithDefaultEnum<SlipRateOutputType>(
       "sliprateoutputtype",
       defaults.slipRateOutputType,
@@ -143,10 +156,8 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
       (frictionLawType == FrictionLawType::RateAndStateSevereVelocityWeakening) or
       (frictionLawType == FrictionLawType::RateAndStateFastVelocityWeakening);
 
-  const bool isSlipWeakening =
-      (frictionLawType == FrictionLawType::LinearSlipWeakening) or
-      (frictionLawType == FrictionLawType::LinearSlipWeakeningBimaterial) or
-      (frictionLawType == FrictionLawType::LinearSlipWeakeningTPApprox);
+  const bool isSlipWeakening = (frictionLawType == FrictionLawType::LinearSlipWeakening) or
+                               (frictionLawType == FrictionLawType::LinearSlipWeakeningTPApprox);
 
   // the approximation of the thermal pressurization is a law of its own, which does not take the
   // full one in addition
@@ -158,6 +169,7 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
   const bool isThermalPressureOn = thermalPressureRequested && takesThermalPressure;
   const bool isNonlinearDampingOn = nonlinearDampingRequested && isSlipWeakening;
   const bool hasStrength = isRateAndState || isSlipWeakening;
+  const bool isPrakashCliftonOn = prakashCliftonRequested && hasStrength;
   const auto strengthNormalStress =
       hasStrength ? strengthNormalStressRequested : StrengthNormalStress::Point;
 
@@ -181,11 +193,19 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
   const auto initialPressure = reader->readIfRequiredAlternatives<double>(
       {"tp_inipressure", "inipressure"}, isThermalPressureOn);
 
-  const bool isBiMaterial = frictionLawType == FrictionLawType::LinearSlipWeakeningBimaterial;
   const auto vStar =
-      reader->readIfRequiredAlternatives<double>({"pc_vstar", "v_star"}, isBiMaterial);
+      reader->readIfRequiredAlternatives<double>({"pc_vstar", "v_star"}, isPrakashCliftonOn);
   const auto prakashLength =
-      reader->readIfRequiredAlternatives<double>({"pc_prakashlength", "l"}, isBiMaterial);
+      reader->readIfRequiredAlternatives<double>({"pc_prakashlength", "l"}, isPrakashCliftonOn);
+  // both zero would leave open what a fault at rest does; a length of zero alone makes the strength
+  // follow at once
+  const bool isRegularizationValid = vStar >= 0 && std::isfinite(vStar) && prakashLength >= 0 &&
+                                     std::isfinite(prakashLength) && vStar + prakashLength > 0;
+  if (isPrakashCliftonOn && !isRegularizationValid) {
+    logError() << "The regularization after Prakash and Clifton needs a slip rate pc_vStar and a "
+                  "slip pc_prakashLength that are not negative, and not both zero, instead of"
+               << vStar << "and" << prakashLength << ".";
+  }
 
   const auto dampingExponent = reader->readIfRequired<double>("nrd_exponent", isNonlinearDampingOn);
   const bool isExponentValid = dampingExponent >= 1.0 && std::isfinite(dampingExponent);
@@ -223,19 +243,18 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
 
   // a run without the thermal pressurization that was asked for would pass for one with it
   if (isDynamicRuptureEnabled && thermalPressureRequested && !takesThermalPressure) {
-    logError()
-        << utils::nospace
-        << "Thermal pressurization (thermalPress = 1) needs a rate-and-state friction law "
-           "(FL = 3, 4, 7 or 103) or a linear slip weakening one (FL = 16 or 6) and does not "
-           "go together with "
-        << seissol::dr::misc::frictionLawName(frictionLawType)
-        << " (FL = " << static_cast<int>(frictionLawType)
-        << "). Set thermalPress = 0, or choose another friction law.";
+    logError() << utils::nospace
+               << "Thermal pressurization (thermalPress = 1) needs a rate-and-state friction law "
+                  "(FL = 3, 4, 7 or 103) or linear slip weakening (FL = 16) and does not "
+                  "go together with "
+               << seissol::dr::misc::frictionLawName(frictionLawType)
+               << " (FL = " << static_cast<int>(frictionLawType)
+               << "). Set thermalPress = 0, or choose another friction law.";
   }
   if (isDynamicRuptureEnabled && nonlinearDampingRequested && !isSlipWeakening) {
     logError() << utils::nospace
                << "The nonlinear radiation damping (nonlinearRadiationDamping = 1) needs a linear "
-                  "slip weakening friction law (FL = 16, 6 or 1058) and has no effect with "
+                  "slip weakening friction law (FL = 16 or 1058) and has no effect with "
                << seissol::dr::misc::frictionLawName(frictionLawType)
                << " (FL = " << static_cast<int>(frictionLawType)
                << "). Set nonlinearRadiationDamping = 0, or choose another friction law.";
@@ -251,20 +270,32 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
         << " (FL = " << static_cast<int>(frictionLawType)
         << "). Set strengthNormalStress = 'point', or choose another friction law.";
   }
+  if (isDynamicRuptureEnabled && prakashCliftonRequested && !hasStrength) {
+    logError() << utils::nospace
+               << "The regularization after Prakash and Clifton (prakashClifton = 1) needs a "
+                  "friction law that has a strength (FL = 16, 1058, 3, 4, 7 or 103) and has no "
+                  "effect with "
+               << seissol::dr::misc::frictionLawName(frictionLawType)
+               << " (FL = " << static_cast<int>(frictionLawType)
+               << "). Set prakashClifton = 0, or choose another friction law.";
+  }
   const bool canCollocateInTime =
       (frictionLawType == FrictionLawType::LinearSlipWeakening or
        frictionLawType == FrictionLawType::LinearSlipWeakeningTPApprox) and
-      not isThermalPressureOn;
+      not isThermalPressureOn and not isPrakashCliftonOn;
   if (isDynamicRuptureEnabled && frictionTimeRule == FrictionTimeRule::Collocation &&
       !canCollocateInTime) {
-    logError() << utils::nospace
-               << "The slip rate as a polynomial in time (frictionTimeRule = 'collocation') needs "
-                  "linear slip weakening without regularization and without thermal pressurization "
-                  "(FL = 16 or 1058, thermalPress = 0) and does not go together with "
-               << seissol::dr::misc::frictionLawName(frictionLawType)
-               << " (FL = " << static_cast<int>(frictionLawType)
-               << ", thermalPress = " << (isThermalPressureOn ? 1 : 0)
-               << "). Set frictionTimeRule = 'box', or choose another friction law.";
+    logError()
+        << utils::nospace
+        << "The slip rate as a polynomial in time (frictionTimeRule = 'collocation') needs "
+           "linear slip weakening without regularization and without thermal pressurization "
+           "(FL = 16 or 1058, prakashClifton = 0, thermalPress = 0) and does not go together "
+           "with "
+        << seissol::dr::misc::frictionLawName(frictionLawType)
+        << " (FL = " << static_cast<int>(frictionLawType)
+        << ", prakashClifton = " << (isPrakashCliftonOn ? 1 : 0)
+        << ", thermalPress = " << (isThermalPressureOn ? 1 : 0)
+        << "). Set frictionTimeRule = 'box', or choose another friction law.";
   }
   if (isDynamicRuptureEnabled && strengthNormalStress != StrengthNormalStress::Point) {
     for (const auto config : runConfigs.configs()) {
@@ -342,6 +373,7 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
   return DRParameters{.isDynamicRuptureEnabled = isDynamicRuptureEnabled,
                       .isThermalPressureOn = isThermalPressureOn,
                       .isNonlinearDampingOn = isNonlinearDampingOn,
+                      .isPrakashCliftonOn = isPrakashCliftonOn,
                       .isFrictionEnergyRequired = isFrictionEnergyRequired,
                       .isCheckAbortCriteraEnabled = isCheckAbortCriteraEnabled,
                       .energiesFromAcrossFaultVelocities = energiesFromAcrossFaultVelocities,

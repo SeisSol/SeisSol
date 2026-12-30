@@ -1303,6 +1303,18 @@ seissol_add_rupture(NAME rupture-lsw-forced FL 16 FAULT fault-lsw-forced.yaml
                     SET ${SEISSOL_NO_NUCLEATION})
 seissol_add_rupture(NAME rupture-lsw-bimaterial FL 6 FAULT fault-lsw.yaml
                     SET "DynamicRupture.pc_vstar=0.1" "DynamicRupture.pc_prakashLength=0.1")
+# FL=6 stands for FL=16 with the regularization after Prakash and Clifton; that the two are one is
+# tested directly
+set(SEISSOL_REGULARIZED "DynamicRupture.prakashClifton=1"
+                        "DynamicRupture.pc_vstar=0.1" "DynamicRupture.pc_prakashLength=0.1")
+seissol_add_rupture(NAME rupture-lsw-regularized FL 16 FAULT fault-lsw.yaml NO_SNAPSHOT
+                    SET ${SEISSOL_REGULARIZED})
+seissol_add_comparison(
+    NAME bitwise-rupture-lsw-regularized
+    REFERENCE rupture-lsw-bimaterial
+    CANDIDATE rupture-lsw-regularized
+    TOLERANCE 0
+    LABELS "bitwise;dr")
 seissol_add_rupture(NAME rupture-lsw-tpapprox FL 1058 FAULT fault-lsw.yaml)
 # FL=2 is documented as a deprecated spelling of FL=16; its identity with
 # FL=16 is tested directly, so it needs no snapshot of its own
@@ -1402,6 +1414,15 @@ seissol_add_rupture(NAME rupture-rs-fvw FL 103 FAULT fault-rs-fvw.yaml
                     SET ${SEISSOL_RS_FVW})
 seissol_add_rupture(NAME rupture-rs-fvw-tp FL 103 FAULT fault-rs-fvw-tp.yaml
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_TP})
+# The friction coefficient acts on a regularized normal stress, which follows the pressure of the
+# pore fluid with a delay; fault1d holds it against exact solutions. A regularization that takes no
+# time leaves the law as it is, up to rounding.
+seissol_add_rupture(NAME rupture-rs-fvw-tp-regularized FL 103 FAULT fault-rs-fvw-tp.yaml
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_REGULARIZED} NO_SNAPSHOT)
+seissol_add_rupture(NAME rupture-rs-fvw-tp-unregularized FL 103 FAULT fault-rs-fvw-tp.yaml
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} "DynamicRupture.prakashClifton=1"
+                        "DynamicRupture.pc_vstar=1.0" "DynamicRupture.pc_prakashLength=1e-20"
+                    NO_SNAPSHOT)
 # the normal stress of the waves from the face as a whole, as above, and the pressure of the thermal
 # pressurization from the point
 seissol_add_rupture(NAME rupture-rs-fvw-tp-normal-linear FL 103 FAULT fault-rs-fvw-tp.yaml
@@ -1428,13 +1449,19 @@ seissol_add_rupture(NAME rupture-rs-aging-nucleation FL 101 FAULT fault-rs.yaml
 # normal stress; none of these may pass unnoticed
 seissol_add_rupture(NAME rupture-lsw-tpapprox-tp FL 1058 FAULT fault-lsw-tp.yaml
                     SET ${SEISSOL_TP}
-                    EXPECT_FAILURE "or a linear slip weakening one")
+                    EXPECT_FAILURE "or linear slip weakening")
 seissol_add_rupture(NAME rupture-rs-fvw-damping FL 103 FAULT fault-rs-fvw.yaml
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_DAMPING} "DynamicRupture.nrd_exponent=4"
                     EXPECT_FAILURE "needs a linear slip weakening friction law")
 seissol_add_rupture(NAME rupture-imposed-yoffe-normal-average FL 33 FAULT fault-imposed.yaml
                     SET "DynamicRupture.SlipRateOutputType=0" ${SEISSOL_NORMAL_AVERAGE}
                     EXPECT_FAILURE "only with a friction law that has a strength")
+seissol_add_rupture(NAME rupture-imposed-yoffe-regularized FL 33 FAULT fault-imposed.yaml
+                    SET "DynamicRupture.SlipRateOutputType=0" ${SEISSOL_REGULARIZED}
+                    EXPECT_FAILURE "needs a friction law that has a strength")
+seissol_add_rupture(NAME rupture-lsw-bimaterial-switched-off FL 6 FAULT fault-lsw.yaml
+                    SET "DynamicRupture.prakashClifton=0"
+                    EXPECT_FAILURE "Choose FL = 16 to have the law without it")
 # only a strength that depends on the slip alone can take the slip rate as a polynomial in time
 foreach (case bimaterial:6:fault-lsw.yaml tp:16:fault-lsw-tp.yaml rs-fvw:103:fault-rs-fvw.yaml)
   string(REPLACE ":" ";" case ${case})
@@ -2008,6 +2035,15 @@ seissol_add_comparison(
     TOLERANCE 0
     RECEIVERS volume
     LABELS "identity;dr")
+# the same for rate and state, whose Newton iteration the regularization enters
+seissol_add_comparison(
+    NAME identity-rs-fvw-tp-unregularized
+    REFERENCE rupture-rs-fvw-tp
+    CANDIDATE rupture-rs-fvw-tp-unregularized
+    TOLERANCE 1e-11
+    SINGLE_TOLERANCE 1e-4
+    RECEIVERS volume
+    LABELS "identity;dr")
 
 # A nucleation takes its onset and its rise time per point from the fault file
 # where it provides them, and from the parameter file otherwise. The same values
@@ -2092,6 +2128,17 @@ seissol_add_comparison(
     NAME bitwise-rupture-lsw-bimaterial-tp-damping-restart
     REFERENCE rupture-lsw-bimaterial-tp-damping
     CANDIDATE rupture-lsw-bimaterial-tp-damping-restart
+    TOLERANCE 0
+    RESTARTED 0.5
+    LABELS "bitwise;restart;dr")
+# the regularized normal stress of rate and state
+seissol_add_rupture(NAME rupture-rs-fvw-tp-regularized-restart FL 103 FAULT fault-rs-fvw-tp.yaml
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_REGULARIZED} RESTART 32
+                    NO_SNAPSHOT LABELS restart)
+seissol_add_comparison(
+    NAME bitwise-rupture-rs-fvw-tp-regularized-restart
+    REFERENCE rupture-rs-fvw-tp-regularized
+    CANDIDATE rupture-rs-fvw-tp-regularized-restart
     TOLERANCE 0
     RESTARTED 0.5
     LABELS "bitwise;restart;dr")
@@ -2343,6 +2390,9 @@ seissol_add_fault1d(NAME fault1d-lsw-unstressed FL 16 FAULT fault1d-lsw-unstress
                     LABELS convergence)
 seissol_add_fault1d(NAME fault1d-lsw-tpapprox FL 1058 FAULT fault1d-lsw.yaml
                     LABELS convergence)
+seissol_add_fault1d(NAME fault1d-lsw-tpapprox-regularized FL 1058 FAULT fault1d-lsw.yaml
+                    SET ${SEISSOL_REGULARIZED}
+                    LABELS convergence)
 # the radiation damping of two media; across a fault that slips uniformly, the
 # normal stress does not change, so the Prakash-Clifton regularization holds it
 seissol_add_fault1d(NAME fault1d-lsw-bimaterial FL 6 FAULT fault1d-lsw.yaml
@@ -2423,6 +2473,29 @@ seissol_add_fault1d(NAME fault1d-rs-fvw-tp-equal FL 103 FAULT fault1d-rs-fvw-tp.
                     STEPS 2048 SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_FAULT1D_TP_OUTPUT}
                         "DynamicRupture.tp_thermalDiffusivity=4.0e-4"
                     LABELS convergence)
+# The friction coefficient of rate and state acts on the regularized normal stress. With the aging
+# and the slip law, the nucleation takes a part of the compression, and at rest the fault follows it
+# within pc_prakashLength / pc_vstar, 50 ms here; the other two laws lose the normal stress to the
+# pore fluid while they slip.
+foreach (law aging:3 slip:4)
+  string(REPLACE ":" ";" law ${law})
+  list(GET law 0 name)
+  list(GET law 1 number)
+  seissol_add_fault1d(NAME fault1d-rs-${name}-regularized FL ${number}
+                      FAULT fault1d-rs-${name}-unloading.yaml STEPS 2048
+                      SET ${SEISSOL_RS} "DynamicRupture.prakashClifton=1"
+                          "DynamicRupture.pc_vstar=1.0" "DynamicRupture.pc_prakashLength=0.05"
+                      LABELS convergence)
+endforeach()
+seissol_add_fault1d(NAME fault1d-rs-svw-tp-regularized FL 7 FAULT fault1d-rs-svw-tp.yaml
+                    STEPS 2048 SET ${SEISSOL_RS} ${SEISSOL_TP} ${SEISSOL_REGULARIZED}
+                        ${SEISSOL_FAULT1D_TP_OUTPUT}
+                    LABELS convergence)
+seissol_add_fault1d(NAME fault1d-rs-fvw-tp-regularized FL 103 FAULT fault1d-rs-fvw-tp.yaml
+                    STEPS 2048 SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_REGULARIZED}
+                        ${SEISSOL_FAULT1D_TP_OUTPUT}
+                        ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_TP_MASK}
+                    LABELS convergence)
 foreach (law yoffe:33 gaussian:34)
   string(REPLACE ":" ";" law ${law})
   list(GET law 0 name)
@@ -2455,6 +2528,13 @@ seissol_add_fault1d(NAME fault1d-anisotropic-lsw-tp FL 16 FAULT fault1d-lsw-obli
                     LABELS convergence)
 seissol_add_fault1d(NAME fault1d-anisotropic-rs-aging FL 3 FAULT fault1d-rs-aging-oblique.yaml
                     STEPS 2048 SET ${SEISSOL_RS}
+                    MATERIAL material-fault1d-anisotropic.yaml REQUIRE equations=anisotropic
+                    LABELS convergence)
+# the normal stress that the slip changes, with a delay
+seissol_add_fault1d(NAME fault1d-anisotropic-rs-aging-regularized FL 3
+                    FAULT fault1d-rs-aging-oblique.yaml
+                    STEPS 2048 SET ${SEISSOL_RS} "DynamicRupture.prakashClifton=1"
+                        "DynamicRupture.pc_vstar=1.0" "DynamicRupture.pc_prakashLength=0.05"
                     MATERIAL material-fault1d-anisotropic.yaml REQUIRE equations=anisotropic
                     LABELS convergence)
 # the receivers report the normal stress the imposed slip leaves; the shear
@@ -2539,6 +2619,12 @@ seissol_add_fault1d(NAME fault1d-poroelastic-rs-fvw-tp FL 103
                     FAULT fault1d-rs-fvw-tp-porous.yaml MESH fault1d-long STEPS 2048
                     MATERIAL material-fault1d-poroelastic.yaml REQUIRE equations=poroelastic
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_FAULT1D_TP_OUTPUT}
+                    LABELS convergence)
+seissol_add_fault1d(NAME fault1d-poroelastic-rs-fvw-tp-regularized FL 103
+                    FAULT fault1d-rs-fvw-tp-porous.yaml MESH fault1d-long STEPS 2048
+                    MATERIAL material-fault1d-poroelastic.yaml REQUIRE equations=poroelastic
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_REGULARIZED}
+                        ${SEISSOL_FAULT1D_TP_OUTPUT}
                     LABELS convergence)
 seissol_add_fault1d(NAME fault1d-poroelastic-imposed FL 33 FAULT fault1d-imposed.yaml
                     MESH fault1d-long MATERIAL material-fault1d-poroelastic.yaml

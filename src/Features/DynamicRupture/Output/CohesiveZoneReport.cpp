@@ -124,8 +124,7 @@ void withWeakening(const DynamicRupture::Layer& layer,
   const auto law = parameters.frictionLawType;
   switch (law) {
   case FrictionLawType::LinearSlipWeakeningLegacy:
-  case FrictionLawType::LinearSlipWeakening:
-  case FrictionLawType::LinearSlipWeakeningBimaterial: {
+  case FrictionLawType::LinearSlipWeakening: {
     const auto* muS = layer.var<LTSLinearSlipWeakening::MuS>(Cfg());
     const auto* muD = layer.var<LTSLinearSlipWeakening::MuD>(Cfg());
     const auto* dC = layer.var<LTSLinearSlipWeakening::DC>(Cfg());

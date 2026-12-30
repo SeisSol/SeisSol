@@ -249,6 +249,54 @@ The pattern starts most easily at an edge between two faces of the fault where o
 With at least three cells on each side of every such edge, it needs far higher friction coefficients.
 
 
+.. _prakash-clifton:
+
+The delay of the strength (prakashClifton)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+By default, the strength of the fault follows the normal stress at once.
+In experiments whose normal stress changes abruptly (Prakash and Clifton, 1993; Prakash, 1998), the shear traction of a sliding interface does not jump along; it goes over to its new value while the interface slips.
+Between two different materials, this also decides whether the problem is well posed: the slip changes the normal stress there, and with a strength that follows at once, disturbances can grow the faster the shorter they are, so that every finer mesh gives another rupture (Cochard and Rice, 2000).
+
+:code:`prakashClifton = 1` in the :code:`DynamicRupture` namelist lets the strength follow with a delay, in the simplified form of Cochard and Rice (2000).
+A regularized quantity :math:`\tilde{q}` relaxes towards the value :math:`q` that the friction law has without it,
+
+.. math::
+
+  \frac{\partial \tilde{q}}{\partial t} = -\frac{|V| + v^*}{L} \left( \tilde{q} - q \right),
+
+while the fault slips by about :math:`L`, or at rest within the time :math:`L / v^*`.
+The length :math:`L` and the slip rate :math:`v^*` are parameters of the same namelist:
+
+.. code-block:: Fortran
+
+  &DynamicRupture
+  prakashClifton = 1                   ! The strength follows with a delay 0: inactive; 1: active
+  pc_prakashLength = 0.1               ! L [m]; needed if it is active
+  pc_vstar = 0.1                       ! v* [m/s]; needed if it is active
+
+What gets regularized depends on the friction law:
+
+* With linear slip weakening (:code:`FL=16`) and the proxy of thermal pressurization (:code:`FL=1058`), it is the whole strength, so that the weakening with the slip reaches it with the same delay.
+  It starts from the static strength under the initial stress.
+  :code:`FL=6` is a short form of :code:`FL=16` with :code:`prakashClifton = 1`.
+* With the rate-and-state laws (:code:`FL=3`, :code:`4`, :code:`7` and :code:`103`), it is the effective normal stress.
+  The friction coefficient acts on the regularized normal stress, and itself takes the slip rate and the state variable at once.
+  The regularized normal stress starts from the effective normal stress under the initial stress.
+
+The regularization follows every change of the effective normal stress: the one that the waves bring, also as an :ref:`average or a fit over the face<strength-normal-stress>`, a nucleation, the pore pressure of :ref:`thermal pressurization<thermal-pressurization>` or of a :ref:`poroelastic medium<faults-in-porous-media>`, and the part that the slip changes in an anisotropic medium.
+The time :math:`L / v^*` therefore has to be short compared with all that is to load the fault while it is at rest.
+Where a nucleation takes a part of the compression away, for example, the fault breaks only after its strength has followed.
+With :math:`v^* = 0`, the strength of a fault at rest stays as it is.
+With :math:`L = 0`, it follows at once, as without the regularization.
+
+In single precision, the rounding swallows the last steps of the relaxation: the regularized quantity stays off by up to :math:`6 \cdot 10^{-8} \, L / ((|V| + v^*) \, \delta t)` of its value, where :math:`\delta t` is the time between two time points of the friction law.
+For a fault at rest with :math:`L / v^* = 1\,\mathrm{s}` and :math:`\delta t = 10^{-4}\,\mathrm{s}`, that is 0.06 per cent.
+
+With :code:`prakashClifton = 1`, linear slip weakening does not :ref:`resample<state-resampling>` the slip rate, and it needs :code:`frictionTimeRule = 'box'` (see :ref:`friction-time-rule`).
+The imposed slip rates have no strength; SeisSol refuses the regularization with them.
+
+
 .. _friction-time-rule:
 
 The slip within a time step (linear slip weakening)
@@ -270,7 +318,7 @@ In TPV5 with edges of 600 m, the rupture front comes later with :code:`'box'` th
 In orders 3 and 4, that is a tenth and a fifth of the whole delay on this mesh; most of the rest is the resolution in space.
 The friction solve takes about 1.1 to 1.8 times as long with two sweeps; whole runs of TPV5 took at most 2 % longer.
 
-The strength has to depend on the slip alone for that: :code:`'collocation'` works with linear slip weakening (:code:`FL=16`) and with the proxy of thermal pressurization (:code:`FL=1058`), but neither with :ref:`thermal pressurization<thermal-pressurization>` itself nor with the regularization of :code:`FL=6`.
+The strength has to depend on the slip alone for that: :code:`'collocation'` works with linear slip weakening (:code:`FL=16`) and with the proxy of thermal pressurization (:code:`FL=1058`), but neither with :ref:`thermal pressurization<thermal-pressurization>` itself nor with a :ref:`delayed strength<prakash-clifton>`.
 All other friction laws have the rule :code:`'box'` only.
 
 
@@ -298,7 +346,7 @@ The fault strength is determined by
 
 where :math:`S(t) = \int_0^t |V(s)| ds` is the accumulated fault slip, and the other variables are parameters of the friction, detailed below.
 With :ref:`thermal pressurization<thermal-pressurization>`, :math:`\sigma_n` is the effective normal stress, which the pore pressure on the fault lowers as the fault slips; so it is in a :ref:`poroelastic medium<faults-in-porous-media>`.
-What the waves change of :math:`\sigma_n` can be taken from the face as a whole, see :ref:`strengthNormalStress<strength-normal-stress>`.
+What the waves change of :math:`\sigma_n` can be taken from the face as a whole, see :ref:`strengthNormalStress<strength-normal-stress>`, and the strength can follow it with a delay, see :ref:`prakashClifton<prakash-clifton>`.
 
 Friction parameters:
 
@@ -323,16 +371,8 @@ Friction parameters:
 Friction law :code:`16` implements linear slip-weakening with a forced rupture time.
 If you are only interested in linear slip weakening friction without forced rupture time, do not supply the parameter :code:`forced_rupture_time` in the fault `yaml` file.
 
-Friction law :code:`6` uses Prakash-Clifton regularization for bimaterial faults.
-It regularizes the fault strength, in the simplified form of Cochard and Rice (2000): the strength :math:`\tau_s` that resists slip relaxes towards the slip-weakening strength :math:`\tau` above,
+Friction law :code:`6` is friction law :code:`16` with the :ref:`regularization after Prakash and Clifton<prakash-clifton>` for bimaterial faults: the strength that resists the slip relaxes towards :math:`\tau` above.
 
-.. math::
-
-  \frac{\partial \tau_s}{\partial t} = -\frac{|V| + v^*}{L} \left( \tau_s - \tau \right),
-
-starting from the static strength under the initial stress.
-A change of the normal stress thus reaches the strength only over the time :math:`L / (|V| + v^*)`.
-Both parameters are set in the parameter file (namelist :code:`DynamicRupture`): :math:`v^*` as :code:`pc_vstar` and :math:`L` as :code:`pc_prakashLength`.
 For friction law :code:`16`, we resample the slip rate in every step to suppress spurious oscillations (unless :code:`StateResampling = 'none'`, see :ref:`state-resampling`).
 In the case of Prakash-Clifton regularization, we do not resample the slip rate.
 If the slip rate :math:`V` drops below the threshold velocity :math:`v_0`, we reset the friction parameter :math:`\mu = \mu_s`.
@@ -356,7 +396,7 @@ TP proxy slip-weakening friction (:code:`FL=1058`)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 The TP proxy slip-weakening friction has been proposed by Herrera et al. (2024), GJI, to approximate thermal pressurization in a computationally efficient way.
-As it stands for the pressurization already, it does not go together with :ref:`thermal pressurization<thermal-pressurization>` itself, which the laws :code:`16` and :code:`6` take.
+As it stands for the pressurization already, it does not go together with :ref:`thermal pressurization<thermal-pressurization>` itself, which the law :code:`16` takes.
 The fault strength is determined by
 
 .. math::
@@ -398,6 +438,7 @@ SeisSol chooses the initial state variable :math:`\psi_0` such that the fault sl
   |\tau_0| = |\sigma_{n,0}| \, f(V_{ini}, \psi_0).
 
 Here, :math:`\sigma_{n,0}` is the normal stress the friction law acts on: with thermal pressurization, the effective normal stress :math:`\sigma_n - P_f`, with the initial pore pressure :math:`P_f =` :code:`tp_iniPressure` (see :ref:`thermal pressurization<thermal-pressurization>`).
+While the fault slips, the :ref:`regularization after Prakash and Clifton<prakash-clifton>` lets the friction law act on a normal stress that follows the one on the fault with a delay.
 
 In every sub time step, SeisSol solves for the slip rate and the state variable in two nested iterations:
 the inner one finds the slip rate for a given state variable with Newton's method (at most :code:`rsMaxSlipRateUpdates` steps, 60 by default, up to the relative tolerance :code:`rsSlipRateTolerance`),
@@ -550,7 +591,7 @@ The normal stress of the initial stress yaml file is the total one, which is why
 What heats the shear zone is the strength of the fault times the slip rate.
 The strength of linear slip weakening contains the cohesion, which heats as the friction does, but which the pore pressure does not lower.
 The traction of the :ref:`nonlinear radiation damping<nonlinear-radiation-damping>` does not heat: it stands for what yields off the fault.
-With the Prakash-Clifton regularization (FL=6), a change of the pore pressure reaches the strength like one of the normal stress, that is, over the time :math:`L / (|V| + v^*)`.
+With the :ref:`regularization after Prakash and Clifton<prakash-clifton>`, a change of the pore pressure reaches the strength like one of the normal stress, that is, over the time :math:`L / (|V| + v^*)`.
 
 TP generates 2 additional on-fault outputs: Pore pressure and temperature (see fault output).
 

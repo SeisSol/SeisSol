@@ -59,6 +59,9 @@ struct DRParameters {
   bool isDynamicRuptureEnabled{true};
   bool isThermalPressureOn{false};
   bool isNonlinearDampingOn{false};
+  /// the regularization after Prakash and Clifton (see dr::friction_law::prakash_clifton), with
+  /// vStar and prakashLength
+  bool isPrakashCliftonOn{false};
   bool isFrictionEnergyRequired{false};
   bool isCheckAbortCriteraEnabled{false};
   bool energiesFromAcrossFaultVelocities{false};
@@ -90,7 +93,10 @@ struct DRParameters {
   double undrainedTPResponse{0.0};
   double initialTemperature{0.0};
   double initialPressure{0.0};
-  double vStar{0.0}; // Prakash-Clifton regularization parameter
+  /// The slip rate (m/s) and the slip (m) of the regularization after Prakash and Clifton: the
+  /// strength forgets the past over the slip prakashLength, or at rest within the time
+  /// prakashLength / vStar.
+  double vStar{0.0};
   double prakashLength{0.0};
   /// the exponent of the nonlinear radiation damping (see dr::friction_law::nrd::Damping); not to
   /// be confused with etaDamp, which scales the impedance of the fault in the normal direction

@@ -64,8 +64,10 @@ constexpr std::array<KernelName, 11> KernelNames{{
 }};
 
 /// the friction laws the proxy has parameters for, and those of them with thermal pressurization
+/// and with the regularization after Prakash and Clifton
 constexpr std::array<std::uint32_t, 11> FrictionLawTypes{0, 3, 4, 6, 7, 16, 33, 34, 35, 103, 1058};
 constexpr std::array<std::uint32_t, 6> ThermalPressurizationTypes{3, 4, 6, 7, 16, 103};
+constexpr std::array<std::uint32_t, 7> RegularizedTypes{3, 4, 6, 7, 16, 103, 1058};
 
 /// Whether only the kernel mode runs `kernel`: a part of the loops of a cluster.
 constexpr auto kernelModeOnly(Kernel kernel) -> bool {
@@ -283,10 +285,15 @@ auto Aux::mode2str(Mode mode) -> std::string_view {
 auto Aux::str2frictionLaw(const std::string& frictionLawStr) -> FrictionLaw {
   FrictionLaw frictionLaw{};
   std::string number = frictionLawStr;
-  if (number.size() > 2 && number.ends_with("tp")) {
-    frictionLaw.thermalPressurization = true;
-    number.resize(number.size() - 2);
-  }
+  const auto takeSuffix = [&](const std::string& suffix) {
+    const bool found = number.ends_with(suffix);
+    if (found) {
+      number.resize(number.size() - suffix.size());
+    }
+    return found;
+  };
+  frictionLaw.prakashClifton = takeSuffix("pc");
+  frictionLaw.thermalPressurization = takeSuffix("tp");
   if (number.empty() || !std::ranges::all_of(number, [](char c) { return c >= '0' && c <= '9'; })) {
     throw std::runtime_error("Unknown friction law: " + frictionLawStr);
   }
@@ -295,7 +302,8 @@ auto Aux::str2frictionLaw(const std::string& frictionLawStr) -> FrictionLaw {
 }
 
 auto Aux::frictionLaw2str(FrictionLaw frictionLaw) -> std::string {
-  return std::to_string(frictionLaw.type) + (frictionLaw.thermalPressurization ? "tp" : "");
+  return std::to_string(frictionLaw.type) + (frictionLaw.thermalPressurization ? "tp" : "") +
+         (frictionLaw.prakashClifton ? "pc" : "");
 }
 
 auto Aux::getAllowedKernels() -> std::vector<std::string> {
@@ -436,6 +444,12 @@ void checkConfig(const ProxyConfig& config) {
           ThermalPressurizationTypes.end()) {
     throw std::invalid_argument("Only the friction laws of rate and state (3, 4, 7, 103) and of "
                                 "linear slip weakening (6, 16) have thermal pressurization.");
+  }
+  if (config.frictionLaw.prakashClifton &&
+      std::ranges::find(RegularizedTypes, config.frictionLaw.type) == RegularizedTypes.end()) {
+    throw std::invalid_argument("Only the friction laws of rate and state (3, 4, 7, 103) and of "
+                                "linear slip weakening (6, 16, 1058) have a strength to regularize "
+                                "after Prakash and Clifton.");
   }
   if (!config.layer.empty() &&
       (config.mode == Mode::Engine || needsDynamicRupture(config.kernels))) {

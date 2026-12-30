@@ -126,12 +126,12 @@ The exact solutions
    radiation damping :math:`\eta V`, :math:`\eta = 1 / (1/Z_- + 1/Z_+)`, in an
    anisotropic medium a matrix, which couples the slip to the normal stress.
    It is integrated with steps far below the time step of the case, for linear
-   slip weakening (FL=16), with a forced rupture time, its Prakash-Clifton
-   regularization (FL=6) and its proxy of thermal pressurization (FL=1058), all
-   of them with a nonlinear radiation damping or without, for the
-   rate-and-state laws FL=3, 4, 7 and 103, for all of these but the proxy with
-   thermal pressurization or without, and for the imposed slip rates FL=33 and
-   34. The friction laws follow :doc:`dynamic-rupture` and
+   slip weakening (FL=16), with a forced rupture time, and its proxy of thermal
+   pressurization (FL=1058), both with a nonlinear radiation damping or
+   without, for the rate-and-state laws FL=3, 4, 7 and 103, for all of these
+   with the Prakash-Clifton regularization or without, for all but the proxy
+   with thermal pressurization or without, and for the imposed slip rates FL=33
+   and 34. The friction laws follow :doc:`dynamic-rupture` and
    :doc:`slip-rate-on-dr` and the publications they point to, not the code they
    are meant to check.
 
@@ -214,8 +214,13 @@ Case                                                   What it adds
 ``fault1d-lsw-tp``, ``fault1d-lsw-tp-damping``         slip weakening with thermal pressurization, alone and
                                                        next to the nonlinear radiation damping
 ``fault1d-lsw-bimaterial-tp``                          the Prakash-Clifton regularization with it
-``fault1d-anisotropic-lsw-regularized``, ``-lsw-tp``   a slip that changes the normal stress, which the
-                                                       regularized strength and the pressurized one follow
+``fault1d-*-regularized``                              the Prakash-Clifton regularization with the other laws: the
+                                                       proxy of thermal pressurization, the aging and the slip
+                                                       law under a nucleation that takes compression away, and
+                                                       the other two with thermal pressurization, also in a
+                                                       porous medium
+``fault1d-anisotropic-lsw-regularized``, ``-lsw-tp``,  a slip that changes the normal stress, which the
+``-rs-aging-regularized``                              regularized strength and the pressurized one follow
 ``fault1d-lsw-lts``, ``fault1d-rs-fvw-tp-lts``         local time stepping (``fault1d-lts``)
 ``fault1d-lsw-relabel``, ``fault1d-rs-fvw-tp-relabel`` other faces of the cells (``fault1d-relabel``)
 ``fault1d-viscoelastic-*``                             anelastic media (``fault1d-long``): slip weakening,

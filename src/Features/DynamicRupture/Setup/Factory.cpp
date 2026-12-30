@@ -64,7 +64,6 @@ std::unique_ptr<AbstractFactory> makeFactory(const FactoryInput& input) {
   case misc::FrictionLawType::ImposedSlipRatesDelta:
     return std::make_unique<ImposedSlipRatesDeltaFactory>(input);
   case misc::FrictionLawType::LinearSlipWeakening:
-  case misc::FrictionLawType::LinearSlipWeakeningBimaterial:
   case misc::FrictionLawType::LinearSlipWeakeningTPApprox:
     return makeSlipWeakeningFactory(input);
   case misc::FrictionLawType::RateAndStateAgingLaw:

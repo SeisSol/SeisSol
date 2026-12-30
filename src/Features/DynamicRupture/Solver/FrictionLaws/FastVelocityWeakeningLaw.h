@@ -18,6 +18,7 @@
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawContext.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawData.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/NormalStress.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/RateAndState.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 
@@ -28,10 +29,14 @@ namespace seissol::dr::friction_law {
 /// Rate-and-state friction with fast velocity weakening, once for the host and the device: while
 /// the fault slips, the state variable (without a unit) approaches its steady state, in which the
 /// friction coefficient falls towards muW above the slip rate srW. `TPMethod` is the thermal
-/// pressurization (NoTP, ThermalPressurization).
-template <typename Cfg, typename TPMethod>
+/// pressurization (NoTP, ThermalPressurization), and `NormalStressT` how the strength follows the
+/// normal stress (ImmediateNormalStress, RegularizedNormalStress).
+template <typename Cfg, typename TPMethod, typename NormalStressT = ImmediateNormalStress<Cfg>>
 class FastVelocityWeakeningLaw
-    : public RateAndState<Cfg, FastVelocityWeakeningLaw<Cfg, TPMethod>, TPMethod> {
+    : public RateAndState<Cfg,
+                          FastVelocityWeakeningLaw<Cfg, TPMethod, NormalStressT>,
+                          TPMethod,
+                          NormalStressT> {
   public:
   using real = Real<Cfg>;
 

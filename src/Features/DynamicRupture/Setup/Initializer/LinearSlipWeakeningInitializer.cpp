@@ -12,6 +12,7 @@
 #include "Core/Memory/Tree/Layer.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Setup/Initializer/BaseDRInitializer.h"
+#include "Features/DynamicRupture/Setup/Initializer/InitialStress.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 
 #include <algorithm>
@@ -91,42 +92,20 @@ void LinearSlipWeakeningBimaterialInitializer::deriveInitialState(
       const real(*mu)[misc::NumPaddedPoints<Cfg>] = layer.var<LTSLinearSlipWeakening::Mu>(Cfg());
       const real(*cohesion)[misc::NumPaddedPoints<Cfg>] =
           layer.var<LTSLinearSlipWeakening::Cohesion>(Cfg());
-      // the stress the fault starts out under, which is every source that is in effect at the
-      // beginning of the simulation and not only the initial state
-      const auto sourceCount = stressSourceCount(*drParameters_);
-      const auto* stressSources = layer.var<LTSLinearSlipWeakening::StressSourceInFaultCS>(Cfg());
-      const auto* stressSourcePressure =
-          layer.var<LTSLinearSlipWeakening::StressSourcePressure>(Cfg());
-      const auto* stressSourceOnset = layer.var<LTSLinearSlipWeakening::StressSourceOnset>(Cfg());
-      const auto* stressSourceRiseTime =
-          layer.var<LTSLinearSlipWeakening::StressSourceRiseTime>(Cfg());
+      const InitialStress<Cfg> initialStress(layer, *drParameters_);
       // the friction law acts on the effective normal stress, from which the pore pressure of a
       // porous medium takes a part, and thermal pressurization that of the shear zone; the latter
       // starts at tp_iniPressure
       const auto initialPorePressure = static_cast<real>(
           drParameters_->isThermalPressureOn ? drParameters_->initialPressure : 0.0);
 
-      using namespace dr::misc::quantity_indices;
       for (std::size_t ltsFace = 0; ltsFace < layer.size(); ++ltsFace) {
         for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>; ++pointIndex) {
-          const auto initialStress = stressAtTime<Cfg>(&stressSources[ltsFace * sourceCount],
-                                                       &stressSourceRiseTime[ltsFace * sourceCount],
-                                                       &stressSourceOnset[ltsFace * sourceCount],
-                                                       sourceCount,
-                                                       pointIndex,
-                                                       static_cast<real>(0.0));
-          const auto mediumPressure =
-              pressureAtTime<Cfg>(&stressSourcePressure[ltsFace * sourceCount],
-                                  &stressSourceRiseTime[ltsFace * sourceCount],
-                                  &stressSourceOnset[ltsFace * sourceCount],
-                                  sourceCount,
-                                  pointIndex,
-                                  static_cast<real>(0.0));
           regularizedStrength[ltsFace][pointIndex] =
               -cohesion[ltsFace][pointIndex] -
               mu[ltsFace][pointIndex] *
                   std::min(static_cast<real>(0.0),
-                           initialStress[XX] + mediumPressure - initialPorePressure);
+                           initialStress.normalStress(ltsFace, pointIndex) - initialPorePressure);
         }
       }
     });

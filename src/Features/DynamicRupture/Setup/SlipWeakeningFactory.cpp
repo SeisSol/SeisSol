@@ -56,6 +56,7 @@ using LinearSlipWeakeningFactory = SlipWeakeningFactory<seissol::LTSLinearSlipWe
                                                         TP,
                                                         DampingT>;
 
+/// The law with the regularization after Prakash and Clifton.
 template <typename TP, typename DampingT>
 using LinearSlipWeakeningBimaterialFactory =
     SlipWeakeningFactory<seissol::LTSLinearSlipWeakeningBimaterial,
@@ -74,6 +75,17 @@ using LinearSlipWeakeningTPApproxFactory =
                          friction_law_cpu::TPApprox,
                          friction_law_gpu::TPApprox,
                          output::LinearSlipWeakening,
+                         WithoutTP,
+                         DampingT>;
+
+/// The approximation with the regularization after Prakash and Clifton.
+template <typename DampingT>
+using LinearSlipWeakeningTPApproxBimaterialFactory =
+    SlipWeakeningFactory<seissol::LTSLinearSlipWeakeningBimaterial,
+                         initializer::LinearSlipWeakeningBimaterialInitializer,
+                         friction_law_cpu::RegularizedTPApprox,
+                         friction_law_gpu::RegularizedTPApprox,
+                         output::LinearSlipWeakeningBimaterial,
                          WithoutTP,
                          DampingT>;
 
@@ -102,20 +114,26 @@ using LinearSlipWeakeningTPApproxCollocationFactory =
 } // namespace
 
 std::unique_ptr<AbstractFactory> makeSlipWeakeningFactory(const FactoryInput& input) {
-  // readDRParameters refuses it for all laws that do not have it
+  // readDRParameters refuses the polynomial in time for all laws that do not have it, and with the
+  // regularization
   const bool collocates = input.drParameters->frictionTimeRule ==
                           seissol::initializer::parameters::FrictionTimeRule::Collocation;
+  const bool isRegularized = input.drParameters->isPrakashCliftonOn;
   switch (input.drParameters->frictionLawType) {
   case misc::FrictionLawType::LinearSlipWeakening:
     if (collocates) {
       return makeDampingFactory<LinearSlipWeakeningCollocationFactory>(input);
     }
+    if (isRegularized) {
+      return makeTPAndDampingFactory<LinearSlipWeakeningBimaterialFactory>(input);
+    }
     return makeTPAndDampingFactory<LinearSlipWeakeningFactory>(input);
-  case misc::FrictionLawType::LinearSlipWeakeningBimaterial:
-    return makeTPAndDampingFactory<LinearSlipWeakeningBimaterialFactory>(input);
   case misc::FrictionLawType::LinearSlipWeakeningTPApprox:
     if (collocates) {
       return makeDampingFactory<LinearSlipWeakeningTPApproxCollocationFactory>(input);
+    }
+    if (isRegularized) {
+      return makeDampingFactory<LinearSlipWeakeningTPApproxBimaterialFactory>(input);
     }
     return makeDampingFactory<LinearSlipWeakeningTPApproxFactory>(input);
   default:

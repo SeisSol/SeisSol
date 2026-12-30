@@ -26,6 +26,8 @@ using BiMaterialFault = friction_law::BiMaterialFault<Cfg>;
 template <typename Cfg>
 using TPApprox = friction_law::TPApprox<Cfg>;
 template <typename Cfg>
+using RegularizedTPApprox = friction_law::RegularizedTPApprox<Cfg>;
+template <typename Cfg>
 using CollocatedNoSpecialization = friction_law::Collocation<friction_law::NoSpecialization<Cfg>>;
 template <typename Cfg>
 using CollocatedTPApprox = friction_law::Collocation<friction_law::TPApprox<Cfg>>;

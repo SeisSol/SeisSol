@@ -19,16 +19,16 @@
 namespace seissol::dr::friction_law::gpu {
 
 /// The slip law (see friction_law::SlipLaw) on the device.
-template <typename Cfg, typename TPMethod>
-class SlipLaw final : public BaseFrictionSolver<Cfg, SlipLaw<Cfg, TPMethod>>,
-                      public friction_law::SlipLaw<Cfg, TPMethod> {
+template <typename Cfg, typename TPMethod, typename NormalStressT>
+class SlipLaw final : public BaseFrictionSolver<Cfg, SlipLaw<Cfg, TPMethod, NormalStressT>>,
+                      public friction_law::SlipLaw<Cfg, TPMethod, NormalStressT> {
   public:
   explicit SlipLaw(const FrictionLawParameters<Real<Cfg>>& drParameters)
-      : BaseFrictionSolver<Cfg, SlipLaw<Cfg, TPMethod>>(drParameters) {}
+      : BaseFrictionSolver<Cfg, SlipLaw<Cfg, TPMethod, NormalStressT>>(drParameters) {}
 
   static void copySpecificStorageDataToLocal(FrictionLawData<Cfg>* data,
                                              DynamicRupture::Layer& layerData) {
-    friction_law::SlipLaw<Cfg, TPMethod>::copySpecificStorageDataToLocal(
+    friction_law::SlipLaw<Cfg, TPMethod, NormalStressT>::copySpecificStorageDataToLocal(
         data, layerData, seissol::initializer::AllocationPlace::Device);
   }
 };

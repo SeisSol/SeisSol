@@ -10,6 +10,7 @@
 #include "Features/DynamicRupture/Setup/Factory.h"
 #include "Features/DynamicRupture/Setup/Initializer/Initializers.h"
 #include "Features/DynamicRupture/Setup/LawFactory.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLaws.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 
 #include <memory>
@@ -19,50 +20,70 @@ namespace seissol::dr::factory {
 
 namespace {
 
-template <typename TP>
-using RateAndStateAgingFactory =
-    LawFactory<typename TP::template Storage<seissol::LTSRateAndState>,
-               typename TP::template Initializer<initializer::RateAndStateInitializer>,
-               Bound<friction_law_cpu::AgingLaw, TP::template Host>::template Type,
-               Bound<friction_law_gpu::AgingLaw, TP::template Device>::template Type,
-               output::RateAndState>;
-
-template <typename TP>
-using RateAndStateSlipFactory =
-    LawFactory<typename TP::template Storage<seissol::LTSRateAndState>,
-               typename TP::template Initializer<initializer::RateAndStateInitializer>,
-               Bound<friction_law_cpu::SlipLaw, TP::template Host>::template Type,
-               Bound<friction_law_gpu::SlipLaw, TP::template Device>::template Type,
-               output::RateAndState>;
-
-template <typename TP>
-using RateAndStateFastVelocityWeakeningFactory = LawFactory<
-    typename TP::template Storage<seissol::LTSRateAndStateFastVelocityWeakening>,
-    typename TP::template Initializer<initializer::RateAndStateFastVelocityInitializer>,
-    Bound<friction_law_cpu::FastVelocityWeakeningLaw, TP::template Host>::template Type,
-    Bound<friction_law_gpu::FastVelocityWeakeningLaw, TP::template Device>::template Type,
+/**
+ * A law of rate and state with the thermal pressurization `TP` and the regularization
+ * `RegularizationT`: the storage `StorageT` and the initializer `InitializerT` of the law itself,
+ * and its friction solvers `LawT` on the host and `LawDeviceT` on the device.
+ */
+template <typename StorageT,
+          typename InitializerT,
+          template <typename, typename...> typename LawT,
+          template <typename, typename...> typename LawDeviceT,
+          typename TP,
+          typename RegularizationT>
+using RateAndStateFactory = LawFactory<
+    typename RegularizationT::template Storage<typename TP::template Storage<StorageT>>,
+    typename RegularizationT::template Initializer<typename TP::template Initializer<InitializerT>>,
+    Bound<LawT, TP::template Host, RegularizationT::template NormalStress>::template Type,
+    Bound<LawDeviceT, TP::template Device, RegularizationT::template NormalStress>::template Type,
     output::RateAndState>;
 
-template <typename TP>
-using RateAndStateSevereVelocityWeakeningFactory = LawFactory<
-    typename TP::template Storage<seissol::LTSRateAndState>,
-    typename TP::template Initializer<initializer::RateAndStateSevereVelocityInitializer>,
-    Bound<friction_law_cpu::SevereVelocityWeakeningLaw, TP::template Host>::template Type,
-    Bound<friction_law_gpu::SevereVelocityWeakeningLaw, TP::template Device>::template Type,
-    output::RateAndState>;
+template <typename TP, typename RegularizationT>
+using RateAndStateAgingFactory = RateAndStateFactory<seissol::LTSRateAndState,
+                                                     initializer::RateAndStateInitializer,
+                                                     friction_law_cpu::AgingLaw,
+                                                     friction_law_gpu::AgingLaw,
+                                                     TP,
+                                                     RegularizationT>;
+
+template <typename TP, typename RegularizationT>
+using RateAndStateSlipFactory = RateAndStateFactory<seissol::LTSRateAndState,
+                                                    initializer::RateAndStateInitializer,
+                                                    friction_law_cpu::SlipLaw,
+                                                    friction_law_gpu::SlipLaw,
+                                                    TP,
+                                                    RegularizationT>;
+
+template <typename TP, typename RegularizationT>
+using RateAndStateFastVelocityWeakeningFactory =
+    RateAndStateFactory<seissol::LTSRateAndStateFastVelocityWeakening,
+                        initializer::RateAndStateFastVelocityInitializer,
+                        friction_law_cpu::FastVelocityWeakeningLaw,
+                        friction_law_gpu::FastVelocityWeakeningLaw,
+                        TP,
+                        RegularizationT>;
+
+template <typename TP, typename RegularizationT>
+using RateAndStateSevereVelocityWeakeningFactory =
+    RateAndStateFactory<seissol::LTSRateAndState,
+                        initializer::RateAndStateSevereVelocityInitializer,
+                        friction_law_cpu::SevereVelocityWeakeningLaw,
+                        friction_law_gpu::SevereVelocityWeakeningLaw,
+                        TP,
+                        RegularizationT>;
 
 } // namespace
 
 std::unique_ptr<AbstractFactory> makeRateAndStateFactory(const FactoryInput& input) {
   switch (input.drParameters->frictionLawType) {
   case misc::FrictionLawType::RateAndStateAgingLaw:
-    return makeTPFactory<RateAndStateAgingFactory>(input);
+    return makeTPAndRegularizationFactory<RateAndStateAgingFactory>(input);
   case misc::FrictionLawType::RateAndStateSlipLaw:
-    return makeTPFactory<RateAndStateSlipFactory>(input);
+    return makeTPAndRegularizationFactory<RateAndStateSlipFactory>(input);
   case misc::FrictionLawType::RateAndStateSevereVelocityWeakening:
-    return makeTPFactory<RateAndStateSevereVelocityWeakeningFactory>(input);
+    return makeTPAndRegularizationFactory<RateAndStateSevereVelocityWeakeningFactory>(input);
   case misc::FrictionLawType::RateAndStateFastVelocityWeakening:
-    return makeTPFactory<RateAndStateFastVelocityWeakeningFactory>(input);
+    return makeTPAndRegularizationFactory<RateAndStateFastVelocityWeakeningFactory>(input);
   default:
     logError() << "not a law of rate and state";
     return nullptr;

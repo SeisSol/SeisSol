@@ -15,10 +15,12 @@
 #include "Core/Common/Real.h"
 #include "Features/DynamicRupture/DRParameters.h"
 #include "Features/DynamicRupture/Misc.h"
+#include "Features/DynamicRupture/Physics/Dual.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FastVelocityWeakeningLaw.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawContext.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawData.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/NormalStress.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/ThermalPressurization/NoTP.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "TestConfigs.h"
@@ -35,11 +37,12 @@ namespace seissol::unit_test {
 namespace rateandstate {
 
 /// A face of a fault with fast velocity weakening, which creeps in equilibrium until a wave loads
-/// every other point of it.
-template <typename Cfg>
+/// every other point of it. `NormalStressT` is how the strength follows the normal stress.
+template <typename Cfg, typename NormalStressT = dr::friction_law::ImmediateNormalStress<Cfg>>
 struct Face {
   using real = Real<Cfg>;
-  using Law = dr::friction_law::FastVelocityWeakeningLaw<Cfg, dr::friction_law::NoTP<Cfg>>;
+  using Law =
+      dr::friction_law::FastVelocityWeakeningLaw<Cfg, dr::friction_law::NoTP<Cfg>, NormalStressT>;
   using Context =
       dr::friction_law::FrictionLawContext<Cfg, dr::friction_law::common::RangeType::CPU>;
   static constexpr std::uint32_t NumPoints =
@@ -72,6 +75,7 @@ struct Face {
   alignas(Alignment) Points slipRate2{};
   alignas(Alignment) Points traction1{};
   alignas(Alignment) Points traction2{};
+  alignas(Alignment) Points regularizedNormalStress{};
   alignas(Alignment) Counts unconvergedSlipRates{};
   alignas(Alignment) Counts unconvergedStates{};
   dr::ImpedancesAndEta<Cfg> impAndEta{};
@@ -92,6 +96,7 @@ struct Face {
     fill(srW, 0.1);
     fill(muW, 0.2);
     fill(slipRate1, InitialSlipRate);
+    fill(regularizedNormalStress, NormalStress);
     // the state variable with which the fault creeps under the initial traction
     fill(stateVariable,
          A * std::log(2 * ReferenceSlipRate / InitialSlipRate *
@@ -120,6 +125,7 @@ struct Face {
     data.slipRate2 = slipRate2;
     data.traction1 = traction1;
     data.traction2 = traction2;
+    data.regularizedNormalStress = regularizedNormalStress;
     data.unconvergedSlipRates = unconvergedSlipRates;
     data.unconvergedStates = unconvergedStates;
 
@@ -147,6 +153,17 @@ struct Face {
   static double load(std::uint32_t point) { return 45e6 + 1e5 * point; }
 };
 
+/// How far the strength may differ from the traction at the slip rate of the solve, relative to
+/// both. The state variable takes the slip rate of the iteration before, which may still have been
+/// off by a few times what the last one is. And the rounding.
+template <typename Cfg>
+double strengthTolerance() {
+  using TestFace = Face<Cfg>;
+  return 10 * TestFace::A * initializer::parameters::DRParameters().rsStateTolerance *
+             std::abs(TestFace::NormalStress / TestFace::InitialTraction) +
+         100 * static_cast<double>(std::numeric_limits<Real<Cfg>>::epsilon());
+}
+
 /// whether the solve at the points of `Cfg` needs the impedances of Face only
 template <typename Cfg>
 constexpr bool IsIsotropic = model::MaterialOf<Cfg>::Type != model::MaterialType::Anisotropic;
@@ -159,12 +176,7 @@ TEST_CASE_TEMPLATE_DEFINE("DR RateAndState solves for the slip rate" *
                           RateAndStateSolve) {
   if constexpr (rateandstate::IsIsotropic<Cfg>) {
     using TestFace = rateandstate::Face<Cfg>;
-    // how far the friction coefficient may be off, relative to it, if the slip rate is off by what
-    // the solve allows; and the rounding
-    const double tolerance = TestFace::A *
-                                 initializer::parameters::DRParameters().rsSlipRateTolerance *
-                                 std::abs(TestFace::NormalStress / TestFace::InitialTraction) +
-                             100 * static_cast<double>(std::numeric_limits<Real<Cfg>>::epsilon());
+    const double tolerance = rateandstate::strengthTolerance<Cfg>();
     TestFace face;
     TestFace::Law::updateFrictionAndSlip(face.ctx, 0);
 
@@ -215,7 +227,123 @@ TEST_CASE_TEMPLATE_DEFINE("DR RateAndState counts the solves that stop at their 
   }
 }
 
+// The strength of a sub-step takes the regularized normal stress, which goes a part of the way to
+// the effective one; the other half of the points has no normal stress to regularize.
+TEST_CASE_TEMPLATE_DEFINE("DR RateAndState solves for the slip rate with a regularized normal "
+                          "stress" *
+                              doctest::test_suite("dynamicrupture"),
+                          Cfg,
+                          RateAndStateRegularized) {
+  if constexpr (rateandstate::IsIsotropic<Cfg>) {
+    using real = Real<Cfg>;
+    using TestFace = rateandstate::Face<Cfg, dr::friction_law::RegularizedNormalStress<Cfg>>;
+    constexpr double VStar = 1.0;
+    constexpr double Length = 4 * TestFace::Timestep;
+    // a compression that the fault has not forgotten yet, and an opening
+    const auto previous = [](std::uint32_t point) { return -150e6 - 1e5 * point; };
+    const auto effective = [](std::uint32_t point) {
+      return point % 4 < 2 ? TestFace::NormalStress : 20e6;
+    };
+    TestFace face;
+    face.data.drParameters.vStar = static_cast<real>(VStar);
+    face.data.drParameters.prakashLength = static_cast<real>(Length);
+    for (std::uint32_t point = 0; point < TestFace::NumPoints; ++point) {
+      face.regularizedNormalStress[0][point] = static_cast<real>(previous(point));
+      face.ctx.initialStress.normalStress[point] = static_cast<real>(effective(point));
+    }
+    dr::friction_law::computeStrengthNormalStress(face.ctx);
+    TestFace::Law::updateFrictionAndSlip(face.ctx, 0);
+
+    const double share =
+        1 - std::exp(-(TestFace::InitialSlipRate + VStar) * TestFace::Timestep / Length);
+    const double rounding = 100 * static_cast<double>(std::numeric_limits<real>::epsilon());
+    const double tolerance = rateandstate::strengthTolerance<Cfg>();
+    for (std::uint32_t point = 0; point < TestFace::NumPoints; ++point) {
+      CAPTURE(point);
+      const double normalStress =
+          previous(point) + share * (std::min(effective(point), 0.0) - previous(point));
+      CHECK(face.regularizedNormalStress[0][point] ==
+            doctest::Approx(normalStress).epsilon(rounding));
+      const double traction =
+          TestFace::InitialTraction + (TestFace::isLoaded(point) ? TestFace::load(point) : 0);
+      CHECK(traction - TestFace::EtaS * face.slipRate[0][point] ==
+            doctest::Approx(-face.mu[0][point] * normalStress).epsilon(tolerance).scale(traction));
+      CHECK(face.unconvergedSlipRates[0][point] == 0);
+    }
+
+    // without a length, the regularization is none
+    TestFace atOnce;
+    rateandstate::Face<Cfg> without;
+    atOnce.data.drParameters.vStar = static_cast<real>(VStar);
+    atOnce.data.drParameters.prakashLength = 0;
+    std::fill(std::begin(atOnce.regularizedNormalStress[0]),
+              std::end(atOnce.regularizedNormalStress[0]),
+              static_cast<real>(-1e9));
+    TestFace::Law::updateFrictionAndSlip(atOnce.ctx, 0);
+    rateandstate::Face<Cfg>::Law::updateFrictionAndSlip(without.ctx, 0);
+    for (std::uint32_t point = 0; point < TestFace::NumPoints; ++point) {
+      CAPTURE(point);
+      CHECK(atOnce.regularizedNormalStress[0][point] ==
+            doctest::Approx(TestFace::NormalStress).epsilon(rounding));
+      CHECK(atOnce.slipRate[0][point] ==
+            doctest::Approx(without.slipRate[0][point]).epsilon(1e4 * rounding));
+    }
+  }
+}
+
+// The normal stress that the strength takes while the shear heating lifts the pressure of the pore
+// fluid, at a trial slip rate: it solves its equation, and its derivative is that of the solution.
+TEST_CASE_TEMPLATE_DEFINE("DR RegularizedNormalStress resolves the shear heating" *
+                              doctest::test_suite("dynamicrupture"),
+                          Cfg,
+                          RegularizedShearHeating) {
+  using real = Real<Cfg>;
+  using dr::friction_law::Dual;
+  using Policy = dr::friction_law::RegularizedNormalStress<Cfg>;
+  constexpr auto Host = dr::friction_law::common::RangeType::CPU;
+  constexpr double PressureSlope = -0.05;
+  constexpr double Friction = 0.4;
+  constexpr double FrictionSlope = 0.01;
+  const double rounding = 100 * static_cast<double>(std::numeric_limits<real>::epsilon());
+
+  typename Policy::template StepValues<Host> values{};
+  for (const double previous : {-150e6, -90e6, 0.0}) {
+    for (const double stick : {-120e6, -1e6, 0.0, 30e6}) {
+      for (const double share : {0.0, 0.3, 1.0}) {
+        for (const double slipRate : {0.0, 0.1, 8.0}) {
+          CAPTURE(previous);
+          CAPTURE(stick);
+          CAPTURE(share);
+          CAPTURE(slipRate);
+          values.previous[0] = static_cast<real>(previous);
+          values.share[0] = static_cast<real>(share);
+          const auto sigma = Policy::template at<Host>(
+              values,
+              0,
+              Dual<real>(static_cast<real>(stick)),
+              static_cast<real>(PressureSlope),
+              Dual<real>(static_cast<real>(slipRate), 1),
+              Dual<real>(static_cast<real>(Friction), static_cast<real>(FrictionSlope)));
+          const double effective =
+              std::min(0.0, stick + PressureSlope * Friction * slipRate * sigma.value);
+          CHECK(sigma.value == doctest::Approx(previous + share * (effective - previous))
+                                   .epsilon(rounding)
+                                   .scale(1e6));
+          const double divisor = 1 - share * PressureSlope * Friction * slipRate;
+          const double derivative = effective < 0
+                                        ? sigma.value * share * PressureSlope *
+                                              (Friction + slipRate * FrictionSlope) / divisor
+                                        : 0;
+          CHECK(sigma.derivative == doctest::Approx(derivative).epsilon(rounding).scale(1e6));
+        }
+      }
+    }
+  }
+}
+
 TEST_CASE_TEMPLATE_APPLY(RateAndStateSolve, DynamicRuptureConfigs);
+TEST_CASE_TEMPLATE_APPLY(RateAndStateRegularized, DynamicRuptureConfigs);
+TEST_CASE_TEMPLATE_APPLY(RegularizedShearHeating, DynamicRuptureConfigs);
 TEST_CASE_TEMPLATE_APPLY(RateAndStateCounts, DynamicRuptureConfigs);
 
 } // namespace seissol::unit_test

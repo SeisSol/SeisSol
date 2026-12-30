@@ -330,7 +330,7 @@ void checkLaws(StrengthNormalStress choice) {
                   .epsilon(Tolerance<Cfg>));
       });
 
-  RateAndStateStep<Cfg, Type> step{};
+  typename RateAndState::template Step<Type> step{};
   onFace<Type>(
       stresses,
       fit,

@@ -29,9 +29,12 @@ namespace seissol::dr::friction_law {
  * once for the host and the device; `Derived` (AgingLaw, SlipLaw) supplies the evolution of the
  * state variable (stateVariableAt).
  */
-template <typename Cfg, typename Derived, typename TPMethod>
+template <typename Cfg, typename Derived, typename TPMethod, typename NormalStressT>
 class SlowVelocityWeakeningLaw
-    : public RateAndState<Cfg, SlowVelocityWeakeningLaw<Cfg, Derived, TPMethod>, TPMethod> {
+    : public RateAndState<Cfg,
+                          SlowVelocityWeakeningLaw<Cfg, Derived, TPMethod, NormalStressT>,
+                          TPMethod,
+                          NormalStressT> {
   private:
   // only the CRTP subclass `Derived` constructs this base
   SlowVelocityWeakeningLaw() = default;

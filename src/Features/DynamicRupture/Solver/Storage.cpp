@@ -158,6 +158,16 @@ void LTSNonlinearDamping::addTo(DynamicRupture::Storage& storage) {
   storage.add<DampingSlipRate>(mask, Alignment, allocationModeDR(), true);
 }
 
+void LTSRegularizedNormalStress::addTo(DynamicRupture::Storage& storage) {
+  const auto mask = initializer::LayerMask(Ghost);
+  storage.add<NormalStress>(mask, Alignment, allocationModeDR());
+}
+
+void LTSRegularizedNormalStress::registerCheckpointVariables(
+    io::instance::checkpoint::CheckpointManager& manager, DynamicRupture::Storage& storage) {
+  manager.registerData<NormalStress>("regularizedNormalStress", storage);
+}
+
 void LTSImposedSlipRates::addTo(Storage& storage) {
   DynamicRupture::addTo(storage);
   const auto mask = initializer::LayerMask(Ghost);

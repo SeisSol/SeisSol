@@ -19,6 +19,7 @@
 #include "Physics/Dual.t.h"                // IWYU pragma: keep
 #include "Physics/FaultStrength.t.h"       // IWYU pragma: keep
 #include "Physics/NonlinearDamping.t.h"    // IWYU pragma: keep
+#include "Physics/PrakashClifton.t.h"      // IWYU pragma: keep
 #include "Physics/RateAndStateCommon.t.h"  // IWYU pragma: keep
 #include "Physics/SteadyStateFriction.t.h" // IWYU pragma: keep
 #include "Physics/TPCommon.t.h"            // IWYU pragma: keep

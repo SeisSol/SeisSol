@@ -12,17 +12,23 @@
 #include "Features/DynamicRupture/Solver/Storage.h"
 
 namespace seissol::dr::output {
-/// The output of the rate-and-state friction laws.
+/// The output of the rate-and-state friction laws. With the regularization after Prakash and
+/// Clifton, the strength takes the regularized normal stress, which the friction law keeps: it
+/// holds what the slip rate changed of the normal stress so far, and does not follow it at once.
+/// Hence, the slope of the strength by the normal stress is zero then.
 class RateAndState : public ReceiverOutputImpl<RateAndState> {
   public:
   template <typename Cfg>
   double computeLocalStrength(LocalInfo<Cfg>& local) {
-    return -1.0 * local.frictionCoefficient * std::min(local.effectiveNormalStress(), 0.0);
+    const double normalStress =
+        isRegularized() ? stateAt<LTSRegularizedNormalStress::NormalStress>(local, local.gpIndex)
+                        : local.effectiveNormalStress();
+    return -1.0 * local.frictionCoefficient * std::min(normalStress, 0.0);
   }
 
   template <typename Cfg>
   double computeLocalStrengthSlope(LocalInfo<Cfg>& local) {
-    return local.effectiveNormalStress() < 0 ? local.frictionCoefficient : 0.0;
+    return !isRegularized() && local.effectiveNormalStress() < 0 ? local.frictionCoefficient : 0.0;
   }
 
   template <typename Cfg>
@@ -46,7 +52,15 @@ class RateAndState : public ReceiverOutputImpl<RateAndState> {
     // for the slip rate (see updateLocalTractions)
     baseVector.push_back(drStorage_->info<DynamicRupture::SlipRate1>().index);
     baseVector.push_back(drStorage_->info<DynamicRupture::SlipRate2>().index);
+    if (isRegularized()) {
+      baseVector.push_back(drStorage_->info<LTSRegularizedNormalStress::NormalStress>().index);
+    }
     return baseVector;
+  }
+
+  private:
+  [[nodiscard]] bool isRegularized() const {
+    return drStorage_->has<LTSRegularizedNormalStress::NormalStress>();
   }
 };
 } // namespace seissol::dr::output

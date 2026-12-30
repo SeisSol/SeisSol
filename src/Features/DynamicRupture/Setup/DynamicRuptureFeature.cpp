@@ -94,6 +94,8 @@ DynamicRuptureFeature::DynamicRuptureFeature(
             << static_cast<int>(parameters_->frictionLawType) << ")";
   logInfo() << "Thermal pressurization:" << (parameters_->isThermalPressureOn ? "on" : "off");
   logInfo() << "Nonlinear radiation damping:" << (parameters_->isNonlinearDampingOn ? "on" : "off");
+  logInfo() << "Prakash-Clifton regularization:"
+            << (parameters_->isPrakashCliftonOn ? "on" : "off");
   if (parameters_->frictionTimeRule ==
       seissol::initializer::parameters::FrictionTimeRule::Collocation) {
     logInfo() << "The slip rate is a polynomial in time;" << parameters_->frictionTimeSweeps

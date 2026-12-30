@@ -15,6 +15,7 @@
 #include "Core/Numerical/VectorMath.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Physics/FaultStrength.h"
+#include "Features/DynamicRupture/Physics/PrakashClifton.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawContext.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawData.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
@@ -34,7 +35,8 @@ namespace seissol::dr::friction_law {
  * The linear slip weakening friction laws, once for the host and the device: the hooks of a law for
  * FrictionLawDriver, which the solvers of the host (cpu::LinearSlipWeakeningLaw) and of the device
  * (gpu::LinearSlipWeakeningLaw) run. The specialization `SpecializationT` adapts the strength, the
- * state variable and the resampling of the slip rate (NoSpecialization, BiMaterialFault, TPApprox);
+ * state variable and the resampling of the slip rate (NoSpecialization, TPApprox, and either with
+ * PrakashClifton);
  * the thermal pressurization `TPMethod` supplies the pressure of the pore fluid (NoTP,
  * ThermalPressurization); the damping `DampingT` adds a traction that depends on the slip rate
  * (NonlinearDamping), or none (Undamped).
@@ -621,89 +623,6 @@ class NoSpecialization {
 };
 
 /**
- * Law for bimaterial faults, implements strength regularization (according to Prakash-Clifton)
- *
- * The regularized strength is a state of the fault: it relaxes towards the strength of the slip
- * weakening law in the course of a sub-step. The latter is the one under the normal stress and the
- * pressure of the pore fluid that the slip rate of the sub-step leaves, so the state is stored once
- * that is known.
- */
-template <typename Cfg>
-class BiMaterialFault {
-  public:
-  using real = Real<Cfg>;
-
-  static constexpr bool CollocatesInTime = false;
-
-  static void copyStorageToLocal(FrictionLawData<Cfg>* data,
-                                 DynamicRupture::Layer& layerData,
-                                 seissol::initializer::AllocationPlace place) {
-    data->regularizedStrength =
-        layerData.var<LTSLinearSlipWeakeningBimaterial::RegularizedStrength>(Cfg(), place);
-  }
-
-  /*
-   * Resampling of the sliprate introduces artificial oscillations into the solution, if we use it
-   * together with Prakash-Clifton regularization, so for the BiMaterialFault specialization, we
-   * replace the resampling with a simple copy.
-   */
-  template <common::RangeType Type, typename ValuesT>
-  SEISSOL_HOSTDEVICE static void resampleSlipRate(FrictionLawContext<Cfg, Type>& ctx,
-                                                  const ValuesT& slipRateMagnitude,
-                                                  PointValues<Cfg, Type>& resampledSlipRate) {
-    forEachPoint(ctx, [&](std::uint32_t pointIndex) {
-      resampledSlipRate[pointIndex] = slipRateMagnitude[pointIndex];
-    });
-  }
-
-  SEISSOL_HOSTDEVICE static real
-      stateVariableHook(real localAccumulatedSlip, real localDc, real /*tpProxyExponent*/) {
-    return std::min(std::fabs(localAccumulatedSlip) / localDc, static_cast<real>(1.0));
-  }
-
-  /// modify strength according to Prakash-Clifton
-  /// see e.g.: Pelties - Verification of an ADER-DG method for complex dynamic rupture problems
-  template <common::RangeType Type>
-  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static real
-      strengthHook(FrictionLawContext<Cfg, Type>& ctx,
-                   real faultStrength,
-                   real localSlipRate,
-                   real deltaT,
-                   real vStar,
-                   real prakashLength,
-                   std::uint32_t pointIndex) {
-    const auto expval =
-        -(std::max(static_cast<real>(0.0), localSlipRate) + vStar) * deltaT / prakashLength;
-    const real exp1mterm = -vmath::expm1(expval);
-
-    // the relaxation towards faultStrength with expm1 alone, which keeps faultStrength as its exact
-    // fixed point in any precision (see FastVelocityWeakeningLaw::stateVariableAt)
-    const real regularizedStrength = ctx.data->regularizedStrength[ctx.ltsFace][pointIndex];
-    return regularizedStrength + (faultStrength - regularizedStrength) * exp1mterm;
-  }
-
-  template <common::RangeType Type>
-  SEISSOL_HOSTDEVICE static void storeStrength(FrictionLawContext<Cfg, Type>& ctx) {
-    forEachPoint(ctx, [&](std::uint32_t pointIndex) {
-      ctx.data->regularizedStrength[ctx.ltsFace][pointIndex] = ctx.strengthBuffer[pointIndex];
-    });
-  }
-
-  /**
-   * See NoSpecialization::strengthHookSlope. The Prakash-Clifton regularization low-passes the
-   * strength, so only the fraction exp1mterm of a change in faultStrength arrives instantaneously.
-   * regularizedStrength carries the previous step and does not depend on the current normal
-   * stress, hence it drops out of the derivative.
-   */
-  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static real
-      strengthHookSlope(real localSlipRate, real deltaT, real vStar, real prakashLength) {
-    const auto expval =
-        -(std::max(static_cast<real>(0.0), localSlipRate) + vStar) * deltaT / prakashLength;
-    return -vmath::expm1(expval);
-  }
-};
-
-/**
  * The proxy of the thermal pressurization by slip weakening (Herrera et al., 2024): the friction
  * coefficient falls from \f$ \mu_s \f$ towards \f$ \mu_d \f$ with
  * \f$ (1 + S / D_c)^{-\alpha} \f$ for the slip S; \f$ \alpha \f$ is
@@ -765,10 +684,90 @@ class TPApprox {
 };
 
 /**
+ * The specialization `SpecializationT` with the regularization after Prakash and Clifton (see
+ * prakash_clifton), for faults between two media. The regularized quantity is the strength, a state
+ * of the fault: it relaxes towards the strength of the slip weakening law in the course of a
+ * sub-step. The latter is the one under the normal stress and the pressure of the pore fluid that
+ * the slip rate of the sub-step leaves, so the state is stored once that is known.
+ */
+template <typename Cfg, typename SpecializationT>
+class PrakashClifton : public SpecializationT {
+  public:
+  using real = Real<Cfg>;
+
+  static_assert(!SpecializationT::CollocatesInTime,
+                "The regularized strength evolves from one sub-step to the next.");
+
+  static void copyStorageToLocal(FrictionLawData<Cfg>* data,
+                                 DynamicRupture::Layer& layerData,
+                                 seissol::initializer::AllocationPlace place) {
+    SpecializationT::copyStorageToLocal(data, layerData, place);
+    data->regularizedStrength =
+        layerData.var<LTSLinearSlipWeakeningBimaterial::RegularizedStrength>(Cfg(), place);
+  }
+
+  /*
+   * Resampling of the sliprate introduces artificial oscillations into the solution, if we use it
+   * together with Prakash-Clifton regularization, so for the regularized laws, we replace the
+   * resampling with a simple copy.
+   */
+  template <common::RangeType Type, typename ValuesT>
+  SEISSOL_HOSTDEVICE static void resampleSlipRate(FrictionLawContext<Cfg, Type>& ctx,
+                                                  const ValuesT& slipRateMagnitude,
+                                                  PointValues<Cfg, Type>& resampledSlipRate) {
+    forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+      resampledSlipRate[pointIndex] = slipRateMagnitude[pointIndex];
+    });
+  }
+
+  /// modify strength according to Prakash-Clifton
+  /// see e.g.: Pelties - Verification of an ADER-DG method for complex dynamic rupture problems
+  template <common::RangeType Type>
+  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static real
+      strengthHook(FrictionLawContext<Cfg, Type>& ctx,
+                   real faultStrength,
+                   real localSlipRate,
+                   real deltaT,
+                   real vStar,
+                   real prakashLength,
+                   std::uint32_t pointIndex) {
+    const real share = prakash_clifton::relaxedShare(localSlipRate, deltaT, vStar, prakashLength);
+    return prakash_clifton::relax(
+        ctx.data->regularizedStrength[ctx.ltsFace][pointIndex], faultStrength, share);
+  }
+
+  template <common::RangeType Type>
+  SEISSOL_HOSTDEVICE static void storeStrength(FrictionLawContext<Cfg, Type>& ctx) {
+    forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+      ctx.data->regularizedStrength[ctx.ltsFace][pointIndex] = ctx.strengthBuffer[pointIndex];
+    });
+  }
+
+  /**
+   * See NoSpecialization::strengthHookSlope. The Prakash-Clifton regularization low-passes the
+   * strength, so only a share of a change in faultStrength arrives instantaneously.
+   * regularizedStrength carries the previous step and does not depend on the current normal
+   * stress, hence it drops out of the derivative.
+   */
+  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static real
+      strengthHookSlope(real localSlipRate, real deltaT, real vStar, real prakashLength) {
+    return prakash_clifton::relaxedShare(localSlipRate, deltaT, vStar, prakashLength);
+  }
+};
+
+/// linear slip weakening with a regularized strength
+template <typename Cfg>
+using BiMaterialFault = PrakashClifton<Cfg, NoSpecialization<Cfg>>;
+
+/// the proxy of the thermal pressurization with a regularized strength
+template <typename Cfg>
+using RegularizedTPApprox = PrakashClifton<Cfg, TPApprox<Cfg>>;
+
+/**
  * The specialization `SpecializationT` in a law that takes the slip rate of a time step as a
  * polynomial in time (FrictionTimeRule::Collocation; see LinearSlipWeakening). It is a type of its
  * own, so that the laws with the box rule do without all of it. The strength has to depend on the
- * slip alone: not for BiMaterialFault, whose strength evolves from one sub-step to the next.
+ * slip alone: not with PrakashClifton, where it evolves from one sub-step to the next.
  */
 template <typename SpecializationT>
 class Collocation : public SpecializationT {

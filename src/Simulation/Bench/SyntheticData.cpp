@@ -92,6 +92,12 @@ auto drParametersOf(FrictionLaw frictionLaw)
   auto parameters = std::make_shared<initializer::parameters::DRParameters>();
   parameters->frictionLawType = static_cast<dr::misc::FrictionLawType>(frictionLaw.type);
   parameters->isThermalPressureOn = frictionLaw.thermalPressurization;
+  // 6 stands for 16 with the regularization, as in the parameter file
+  if (parameters->frictionLawType == dr::misc::FrictionLawType::LinearSlipWeakeningBimaterial) {
+    parameters->frictionLawType = dr::misc::FrictionLawType::LinearSlipWeakening;
+    parameters->isPrakashCliftonOn = true;
+  }
+  parameters->isPrakashCliftonOn |= frictionLaw.prakashClifton;
   switch (frictionLaw.type) {
   case 3:
   case 4:
@@ -108,10 +114,6 @@ auto drParametersOf(FrictionLaw frictionLaw)
     parameters->muW = 0.2;
     parameters->rsInitialSlipRate1 = 1e-16;
     break;
-  case 6:
-    parameters->vStar = 0.1;
-    parameters->prakashLength = 0.01;
-    break;
   default:
     break;
   }
@@ -121,6 +123,10 @@ auto drParametersOf(FrictionLaw frictionLaw)
     parameters->undrainedTPResponse = 0.1e6;
     parameters->initialTemperature = 483.15;
     parameters->initialPressure = 0;
+  }
+  if (parameters->isPrakashCliftonOn) {
+    parameters->vStar = 0.1;
+    parameters->prakashLength = 0.01;
   }
   return parameters;
 }

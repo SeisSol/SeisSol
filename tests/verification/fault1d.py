@@ -1033,10 +1033,33 @@ class NonlinearDamping:
         return rate
 
 
+class PrakashClifton:
+    """The regularization after Prakash and Clifton (prakashClifton=1, which
+    FL=6 implies): a quantity q of the fault follows the value q_0 that the
+    friction law has for it,
+
+        dq/dt = -(|V| + v*) / L (q - q_0),
+
+    over the slip L, or at rest within the time L / v*. This is the form that
+    Cochard and Rice (2000) use for faults between different media. With slip
+    weakening, q is the strength, and with rate and state the normal stress
+    that the friction coefficient acts on; that of the state and of the slip
+    rate, whose direct effect makes the problem of rate and state well-posed,
+    stays as it is.
+    """
+
+    def __init__(self, inputs):
+        self.v_star = inputs.get("pc_vstar", "v_star")
+        self.length = inputs.get("pc_prakashLength", "L")
+
+    def change(self, rate, value, target):
+        return -(rate + self.v_star) / self.length * (value - target)
+
+
 class SlipWeakening:
-    """Linear slip weakening (FL=16, FL=6) and its TP proxy (FL=1058),
-    optionally with a NonlinearDamping, and, but for the proxy, with thermal
-    pressurization.
+    """Linear slip weakening (FL=16) and its TP proxy (FL=1058), optionally
+    with a NonlinearDamping and with the regularization PrakashClifton, and,
+    but for the proxy, with thermal pressurization.
 
     The strength is -C - min(0, sigma) mu, with mu a function of the
     accumulated slip S, and of the time where a forced rupture time is given,
@@ -1045,19 +1068,19 @@ class SlipWeakening:
     slip rate, so the slip rate is explicit: with the normal stress sigma - k V
     of a slip rate V, V = max(0, tau - strength(sigma)) / (eta + mu k), for the
     traction tau and the radiation damping eta along the slip; a nonlinear
-    damping adds its traction to (eta + mu k) V. With FL=6, the strength
-    itself relaxes towards that of the slip-weakening law at the rate
-    (|V| + v*) / L, the form of the Prakash-Clifton regularization that Cochard
-    and Rice (2000) use for faults between different media.
+    damping adds its traction to (eta + mu k) V. With the regularization, the
+    strength is a state of the fault, which does not follow the slip rate at
+    once: V = max(0, tau - strength) / eta.
 
     All of the strength heats the shear zone of thermal pressurization, the
     cohesion included, but not the nonlinear damping, which stands for the
     dissipation in the rock beside it.
     """
 
-    def __init__(self, law, inputs, damping=None):
+    def __init__(self, law, inputs, damping=None, regularization=None):
         self.law = law
         self.damping = damping
+        self.regularization = regularization
         self.mu_s = inputs.get("mu_s")
         self.mu_d = inputs.get("mu_d")
         self.d_c = inputs.get("d_c")
@@ -1077,14 +1100,11 @@ class SlipWeakening:
         self.pore_pressure = 0.0
         if int(inputs.get("thermalPress", default=0)):
             self.pore_pressure = inputs.get("tp_iniPressure", "iniPressure")
-        if law == 6:
-            self.v_star = inputs.get("pc_vstar", "v_star")
-            self.length = inputs.get("pc_prakashLength", "L")
 
     def initial_state(self, loading):
-        # slip along y and z, accumulated slip, and with FL=6 the strength
+        # slip along y and z, accumulated slip, and the regularized strength
         state = [0.0, 0.0, 0.0]
-        if self.law == 6:
+        if self.regularization is not None:
             normal = loading(0.0)[0] + loading.pore_pressure(0.0) - self.pore_pressure
             state.append(self.strength(0.0, state, normal))
         return state
@@ -1110,7 +1130,7 @@ class SlipWeakening:
     def evaluate(self, t, state, normal, shear, eta, pressure, coupling=0.0):
         friction = self.friction(t, state)
         effective = normal + pressure
-        if self.law == 6:
+        if self.regularization is not None:
             strength, divisor = state[3], eta
         else:
             strength = self.strength(t, state, effective)
@@ -1133,9 +1153,9 @@ class SlipWeakening:
             "heating": (strength + (divisor - eta) * rate) * rate,
         }
         extra = []
-        if self.law == 6:
+        if self.regularization is not None:
             strength = self.strength(t, state, slipping)
-            extra.append(-(rate + self.v_star) / self.length * (state[3] - strength))
+            extra.append(self.regularization.change(rate, state[3], strength))
         return result, extra
 
     def weakened(self, series):
@@ -1146,7 +1166,7 @@ class SlipWeakening:
 class RateAndState:
     """The rate-and-state laws FL=3 (aging), FL=4 (slip), FL=7 (severe
     velocity weakening) and FL=103 (fast velocity weakening), optionally with
-    thermal pressurization.
+    thermal pressurization and with the regularization PrakashClifton.
 
     The friction coefficient of FL=3, 4 and 103 is
     a asinh(V / (2 V_0) exp(Psi / a)), with Psi = f_0 + b ln(V_0 psi / L) for
@@ -1158,11 +1178,14 @@ class RateAndState:
     has at most one root where f and the normal stress grow with V, and, for
     k < 0, where eta outweighs |k| f. The asinh always has one; FL=7 has none
     where the traction does not exceed sigma_eff f(0, psi), and the fault is
-    locked there.
+    locked there. With the regularization, the friction coefficient acts on a
+    state of the fault, which relaxes towards max(0, sigma_eff + k V), in the
+    place of sigma_eff + k V.
     """
 
-    def __init__(self, law, inputs, loading):
+    def __init__(self, law, inputs, loading, regularization=None):
         self.law = law
+        self.regularization = regularization
         self.a = inputs.get("rs_a")
         self.b = inputs.get("rs_b", "RS_b")
         self.length = inputs.get("rs_sl0", "RS_sl0")
@@ -1183,6 +1206,7 @@ class RateAndState:
         normal += loading.pore_pressure(0.0)
         if int(inputs.get("thermalPress", default=0)):
             normal -= inputs.get("tp_iniPressure", "iniPressure")
+        self.normal0 = -normal
         friction = math.hypot(along_y, along_z) / -normal
         if law == 7:
             direct = self.a * initial_rate / (initial_rate + self.v0)
@@ -1204,7 +1228,12 @@ class RateAndState:
             self.psi0 = self.length / self.v0 * math.exp((psi - self.f0) / self.b)
 
     def initial_state(self, loading):
-        return [0.0, 0.0, 0.0, self.psi0]
+        # slip along y and z, accumulated slip, the state of the law, and the
+        # regularized normal stress, positive in compression
+        state = [0.0, 0.0, 0.0, self.psi0]
+        if self.regularization is not None:
+            state.append(max(0.0, self.normal0))
+        return state
 
     def big_psi(self, psi):
         if self.law == 103:
@@ -1288,16 +1317,21 @@ class RateAndState:
 
     def evaluate(self, t, state, normal, shear, eta, pressure, coupling=0.0):
         sigma = -(normal + pressure)
-        if sigma <= 0.0:
-            raise Unsupported("the effective normal stress is not compressive")
         psi = state[3]
-        rate = self.slip_rate(shear, sigma, psi, eta, coupling)
+        if self.regularization is None:
+            if sigma <= 0.0:
+                raise Unsupported("the effective normal stress is not compressive")
+            rate = self.slip_rate(shear, sigma, psi, eta, coupling)
+            pressing = sigma + coupling * rate
+        else:
+            pressing = state[4]
+            rate = self.slip_rate(shear, pressing, psi, eta)
         traction = shear - eta * rate
         if self.law == 7:
             # where the fault is locked, the friction exceeds the traction
             friction = self.severe_friction(rate, psi)
         else:
-            friction = traction / (sigma + coupling * rate)
+            friction = traction / pressing
         result = {
             "slip-rate": rate,
             "friction": friction,
@@ -1306,7 +1340,11 @@ class RateAndState:
             "heating": traction * rate,
             "state": psi,
         }
-        return result, [self.state_rate(rate, psi)]
+        extra = [self.state_rate(rate, psi)]
+        if self.regularization is not None:
+            target = max(0.0, sigma + coupling * rate)
+            extra.append(self.regularization.change(rate, pressing, target))
+        return result, extra
 
     def weakened(self, series):
         """When the friction coefficient falls to mu_w + 0.05 (f_0 - mu_w),
@@ -1537,7 +1575,12 @@ class Problem:
     def __init__(self, dynamic_rupture, fault, left, right, front=None, rotation=None):
         self.inputs = Inputs(dynamic_rupture, fault)
         self.rotation = rotation
-        self.law = int(self.inputs.get("FL"))
+        law = int(self.inputs.get("FL"))
+        # FL=6 stands for FL=16 with the regularization, and FL=2 for FL=16
+        self.law = 16 if law in (2, 6) else law
+        regularization = None
+        if int(self.inputs.get("prakashClifton", default=int(law == 6))):
+            regularization = PrakashClifton(self.inputs)
         self.left, self.right = left, right
         self.relaxation = None
         if left.dispersion is not None or right.dispersion is not None:
@@ -1569,23 +1612,27 @@ class Problem:
             self._run_along(*front)
         self.thermal = None
         if int(self.inputs.get("thermalPress", default=0)):
-            if self.law not in (2, 16, 6, 3, 4, 7, 103):
+            if self.law not in (16, 3, 4, 7, 103):
                 raise Unsupported(
                     "thermal pressurization takes slip weakening or rate and state"
                 )
             self.thermal = ThermalPressurization(self.inputs)
         damping = None
         if int(self.inputs.get("nonlinearRadiationDamping", default=0)):
-            if self.law not in (2, 16, 6, 1058):
+            if self.law not in (16, 1058):
                 raise Unsupported("nonlinear radiation damping takes slip weakening")
             damping = NonlinearDamping(self.inputs)
-        if self.law in (2, 16, 6, 1058):
+        if self.law in (16, 1058):
             self.friction = SlipWeakening(
-                16 if self.law == 2 else self.law, self.inputs, damping
+                self.law, self.inputs, damping, regularization
             )
         elif self.law in (3, 4, 7, 103):
-            self.friction = RateAndState(self.law, self.inputs, self.loading)
+            self.friction = RateAndState(
+                self.law, self.inputs, self.loading, regularization
+            )
         elif self.law in (33, 34):
+            if regularization is not None:
+                raise Unsupported("an imposed slip rate has no strength to regularize")
             self.friction = ImposedSlipRate(self.law, self.inputs, self.loading)
         else:
             raise Unsupported(f"friction law {self.law} has no exact solution here")
@@ -2175,15 +2222,12 @@ def self_test():
             float(np.max(np.abs(series["slip"] - exact)) / np.max(exact)),
             1e-8,
         )
-    # with FL=6 and v* = 0, the strength R that holds the fault and the one it
-    # relaxes to, S, change with the slip by dR = -(R - S) / L, dS = -k R
+    # with the regularization and v* = 0, the strength R that holds the fault and
+    # the one it relaxes to, S, change with the slip by dR = -(R - S) / L,
+    # dS = -k R
     length = 0.15
-    problem = Problem(
-        {**parameters, "FL": 6, "pc_vstar": 0.0, "pc_prakashLength": length},
-        fault,
-        medium,
-        medium,
-    )
+    regularized = {"prakashClifton": 1, "pc_vstar": 0.0, "pc_prakashLength": length}
+    problem = Problem({**parameters, "FL": 16, **regularized}, fault, medium, medium)
     series = problem.solve(0.2, 1e-4)
     slow, fast = np.roots((1.0, 1.0 / length, k / length))[::-1]
     exact = (
@@ -2193,6 +2237,41 @@ def self_test():
     check(
         "the regularized strength under thermal pressurization",
         float(np.max(np.abs(series["traction"] - exact)) / start),
+        1e-8,
+    )
+
+    # the normal stress that the friction coefficient of rate and state acts on
+    # with the regularization is the mean of the normal stress over the past, with
+    # the weight exp(-(S + v* t) / L), here in closed form over each step
+    fault = {"s_xx": -120.0e6, "s_xy": 75.0e6, "nuc_xx": 20.0e6, "nuc_xy": 25.0e6}
+    fault.update({"rs_a": 0.008, "rs_sl0": 0.02})
+    parameters = {
+        "FL": 3,
+        "rs_f0": 0.6,
+        "rs_sr0": 1e-6,
+        "rs_b": 0.012,
+        "rs_iniSlipRate1": 1e-16,
+        "rs_iniSlipRate2": 0.0,
+        "t_0": 0.0625,
+        "XRef": -1.0e5,
+    }
+    vstar = 1.0
+    regularized = {"prakashClifton": 1, "pc_vstar": vstar, "pc_prakashLength": length}
+    problem = Problem({**parameters, **regularized}, fault, medium, medium)
+    series = problem.solve(0.12, 2e-5)
+    normal = -series["normal-stress"]
+    past = (series["accumulated-slip"] + vstar * series["time"]) / length
+    exact = normal.copy()
+    for index in range(1, len(past)):
+        elapsed = past[index] - past[index - 1]
+        exact[index] += (exact[index - 1] - normal[index - 1]) * math.exp(-elapsed)
+        exact[index] += (
+            (normal[index] - normal[index - 1]) * math.expm1(-elapsed) / elapsed
+        )
+    check(
+        "the regularized normal stress of rate and state",
+        float(np.max(np.abs(series["traction"] / series["friction"] - exact)))
+        / 120.0e6,
         1e-8,
     )
 

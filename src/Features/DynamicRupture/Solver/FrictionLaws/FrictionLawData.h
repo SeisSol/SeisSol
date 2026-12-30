@@ -84,6 +84,8 @@ struct FrictionLawData {
   const real (*__restrict b)[misc::NumPaddedPoints<Cfg>]{};
   std::uint32_t (*__restrict unconvergedSlipRates)[misc::NumPaddedPoints<Cfg>]{};
   std::uint32_t (*__restrict unconvergedStates)[misc::NumPaddedPoints<Cfg>]{};
+  /// only with RegularizedNormalStress
+  real (*__restrict regularizedNormalStress)[misc::NumPaddedPoints<Cfg>]{};
 
   // R+S FVW
   const real (*__restrict srW)[misc::NumPaddedPoints<Cfg>]{};

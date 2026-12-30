@@ -37,20 +37,21 @@ form of -(mu / c) (s^2 + a^2) times it, applied to delta_k.
 Every point of the fault then solves the problem of fault1d, with the
 traction tau_load + f and the images in place of tau_load, here with linear
 slip weakening (FL=16, or FL=2), its proxy of thermal pressurization
-(FL=1058) and its Prakash-Clifton regularization (FL=6), each with the
-instantaneous healing of SeisSol, one of the rate-and-state laws FL=3, 4, 7
-and 103, or an imposed slip rate, FL=33 and 34; slip weakening, but for the
-proxy, and rate and state with thermal pressurization or without. The slip
-rate is linear between the steps of the integration, and the slip its
-integral; the images take the slip as linear between the steps as well, which
-differs from that integral by the square of the step. A step advances the
-state of the law, the accumulated slip of slip weakening, with FL=6 also the
-regularized strength, or psi of rate and state, in closed form at the mean
-slip rate of the step, as SeisSol does, and solves the friction law together
-with the transfer, which depends on the slip rate of the step through
-delta_k(t) and the first weight of the convolution, by fixed-point iteration;
-with thermal pressurization, together with the pore pressure, from the
-frictional heating of fault1d.ThermalPressurization, mean over the step.
+(FL=1058) and its Prakash-Clifton regularization (FL=6, or FL=16 with
+prakashClifton=1), each with the instantaneous healing of SeisSol, one of the
+rate-and-state laws FL=3, 4, 7 and 103, or an imposed slip rate, FL=33 and 34;
+slip weakening, but for the proxy, and rate and state with thermal
+pressurization or without. The slip rate is linear between the steps of the
+integration, and the slip its integral; the images take the slip as linear
+between the steps as well, which differs from that integral by the square of
+the step. A step advances the state of the law, the accumulated slip of slip
+weakening, with the regularization also the regularized strength, or psi of
+rate and state, in closed form at the mean slip rate of the step, as SeisSol
+does, and solves the friction law together with the transfer, which depends on
+the slip rate of the step through delta_k(t) and the first weight of the
+convolution, by fixed-point iteration; with thermal pressurization, together
+with the pore pressure, from the frictional heating of
+fault1d.ThermalPressurization, mean over the step.
 Besides the slip rate, the slip and the traction, the solution
 holds what the fault receivers take from their Gauss point: the friction
 coefficient, the accumulated slip, the largest slip rate so far, the state,
@@ -1114,8 +1115,16 @@ def _friction_law(fault, axis="z"):
     law = int(fault[None].get("fl", 16))
     if int(fault[None].get("nonlinearradiationdamping", 0)):
         raise fault1d.Unsupported("nonlinear radiation damping is not supported")
-    if law in (2, 16, 6, 1058):
-        return _SlipWeakening(fault, 16 if law == 2 else law)
+    law = 16 if law == 2 else law
+    if int(fault[None].get("prakashclifton", 0)) and law != 6:
+        if law != 16:
+            raise fault1d.Unsupported(
+                "the regularization after Prakash and Clifton takes linear slip "
+                f"weakening here, not FL={law}"
+            )
+        law = 6
+    if law in (16, 6, 1058):
+        return _SlipWeakening(fault, law)
     if law in (3, 4, 7, 103):
         return _RateAndState(fault, law)
     if law in (33, 34):

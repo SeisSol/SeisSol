@@ -199,7 +199,7 @@ struct LTSLinearSlipWeakening : public DynamicRupture {
 };
 
 /// The variables of linear slip weakening with a regularized strength, for faults between two
-/// materials (see dr::friction_law::BiMaterialFault).
+/// materials (see dr::friction_law::PrakashClifton).
 struct LTSLinearSlipWeakeningBimaterial : public LTSLinearSlipWeakening {
   /// the strength that acts (Pa), per point; it follows that of the law with a delay
   struct RegularizedStrength : public initializer::VariantVariable<PointReals> {};
@@ -311,6 +311,26 @@ struct LTSNonlinearDamping {
 
   static void registerCheckpointVariables(io::instance::checkpoint::CheckpointManager& /*manager*/,
                                           DynamicRupture::Storage& /*storage*/) {}
+};
+
+/// The variable that the regularization after Prakash and Clifton adds to those of a law of rate
+/// and state (see dr::friction_law::RegularizedNormalStress).
+struct LTSRegularizedNormalStress {
+  public:
+  explicit LTSRegularizedNormalStress(const initializer::parameters::DRParameters* /*parameters*/) {
+  }
+
+  template <typename Cfg>
+  using PointReals = DynamicRupture::PointReals<Cfg>;
+
+  /// the normal stress that the strength takes (Pa), per point, not positive; it follows the
+  /// effective normal stress of the fault with a delay
+  struct NormalStress : public initializer::VariantVariable<PointReals> {};
+
+  static void addTo(DynamicRupture::Storage& storage);
+
+  static void registerCheckpointVariables(io::instance::checkpoint::CheckpointManager& manager,
+                                          DynamicRupture::Storage& storage);
 };
 
 /**

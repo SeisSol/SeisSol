@@ -378,6 +378,77 @@ TEST_CASE("readDRParameters needs no nonlinear radiation damping without a fault
 }
 
 // ---------------------------------------------------------------------------
+// readDRParameters: the regularization after Prakash and Clifton
+// ---------------------------------------------------------------------------
+
+TEST_CASE("readDRParameters takes the regularization with every law that has a strength" *
+          doctest::test_suite("initializer")) {
+  for (const int law : {16, 2, 6, 1058, 3, 4, 7, 103}) {
+    for (const int thermalPress : {0, 1}) {
+      for (const bool given : {false, true}) {
+        CAPTURE(law);
+        CAPTURE(thermalPress);
+        CAPTURE(given);
+        if (law == 1058 && thermalPress == 1) {
+          continue;
+        }
+        YAML::Node node = YAML::Load(R"(
+          dynamicrupture:
+            modelfilename: fault.yaml
+            pc_vstar: 1.0
+            pc_prakashlength: 0.2
+            rs_f0: 0.6
+            rs_b: 0.012
+            rs_sr0: 1.0e-6
+            rs_inisliprate1: 1.0e-12
+            rs_inisliprate2: 0.0
+            rs_muw: 0.2
+            tp_initemp: 483.15
+            tp_inipressure: -80.0e6
+            tp_thermaldiffusivity: 1.0e-6
+            tp_heatcapacity: 2.7e6
+            tp_undrainedtpresponse: 0.1e6
+        )");
+        node["dynamicrupture"]["fl"] = law;
+        node["dynamicrupture"]["thermalpress"] = thermalPress;
+        if (given) {
+          node["dynamicrupture"]["prakashclifton"] = 1;
+        }
+        ParameterReader reader(node, "", false);
+        const auto params = readDRParameters(
+            &reader,
+            RunConfigs{.config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1});
+
+        CHECK(params.isDynamicRuptureEnabled);
+        // FL=6 is linear slip weakening with it
+        CHECK(params.isPrakashCliftonOn == (given || law == 6));
+        CHECK(static_cast<int>(params.frictionLawType) == (law == 2 || law == 6 ? 16 : law));
+        if (params.isPrakashCliftonOn) {
+          CHECK(params.vStar == 1.0);
+          CHECK(params.prakashLength == 0.2);
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE("readDRParameters needs no regularization without a fault" *
+          doctest::test_suite("initializer")) {
+  // a law without a strength, which is an error with the regularization if there is a fault
+  const YAML::Node node = YAML::Load(R"(
+    dynamicrupture:
+      fl: 0
+      prakashclifton: 1
+  )");
+  ParameterReader reader(node, "", false);
+  const auto params = readDRParameters(
+      &reader, RunConfigs{.config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1});
+
+  CHECK_FALSE(params.isDynamicRuptureEnabled);
+  CHECK_FALSE(params.isPrakashCliftonOn);
+}
+
+// ---------------------------------------------------------------------------
 // readDRParameters: the normal stress that the strength takes
 // ---------------------------------------------------------------------------
 
@@ -392,7 +463,8 @@ TEST_CASE("readDRParameters takes the normal stress of the strength with every l
   };
   for (const int law : {16, 2, 6, 1058, 3, 4, 7, 103}) {
     CAPTURE(law);
-    for (const auto& [text, expected] : choices) {
+    for (const auto& choice : choices) {
+      const std::string& text = choice.first;
       CAPTURE(text);
       // with what some of the laws need
       YAML::Node node = YAML::Load(R"(
@@ -417,7 +489,7 @@ TEST_CASE("readDRParameters takes the normal stress of the strength with every l
           &reader, RunConfigs{.config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1});
 
       CHECK(params.isDynamicRuptureEnabled);
-      CHECK(params.strengthNormalStress == expected);
+      CHECK(params.strengthNormalStress == choice.second);
       CHECK(params.strengthNormalStressWeightExponent == (text.empty() ? 0 : 2));
     }
   }

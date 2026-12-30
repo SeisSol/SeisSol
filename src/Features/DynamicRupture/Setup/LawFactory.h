@@ -14,6 +14,7 @@
 #include "Features/DynamicRupture/Setup/Initializer/Initializers.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLaws.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolver.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/NormalStress.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 
 #include <memory>
@@ -120,15 +121,28 @@ struct WithDamping {
   using Device = friction_law_gpu::NonlinearDamping<Cfg>;
 };
 
-/// The factory `FactoryT` of a friction law, with thermal pressurization if the parameters turn it
-/// on.
-template <template <typename> typename FactoryT>
-std::unique_ptr<AbstractFactory> makeTPFactory(const FactoryInput& input) {
-  if (input.drParameters->isThermalPressureOn) {
-    return std::make_unique<FactoryT<WithTP>>(input);
-  }
-  return std::make_unique<FactoryT<WithoutTP>>(input);
-}
+/// What a law of rate and state consists of without the regularization after Prakash and Clifton.
+struct WithoutRegularization {
+  template <typename StorageT>
+  using Storage = StorageT;
+  template <typename InitializerT>
+  using Initializer = InitializerT;
+  template <typename Cfg>
+  using NormalStress = friction_law::ImmediateNormalStress<Cfg>;
+};
+
+/// What the regularization after Prakash and Clifton adds to the parts of a law of rate and state.
+/// (With slip weakening, it is a specialization of the law, see friction_law::PrakashClifton.)
+struct WithRegularization {
+  template <typename StorageT>
+  using Storage = seissol::LTSWithTerm<StorageT, seissol::LTSRegularizedNormalStress>;
+  template <typename InitializerT>
+  using Initializer =
+      initializer::InitializerWithTerm<InitializerT,
+                                       initializer::RegularizedNormalStressInitializer>;
+  template <typename Cfg>
+  using NormalStress = friction_law::RegularizedNormalStress<Cfg>;
+};
 
 /// The factory `FactoryT` of a friction law, with nonlinear radiation damping if the parameters
 /// turn it on.
@@ -140,12 +154,22 @@ std::unique_ptr<AbstractFactory> makeDampingFactory(const FactoryInput& input) {
   return std::make_unique<FactoryT<WithoutDamping>>(input);
 }
 
-/// The factory `FactoryT` of a friction law with the thermal pressurization `TP`, which leaves the
-/// damping open.
+/// The factory `FactoryT` of a law of rate and state, with the regularization after Prakash and
+/// Clifton if the parameters turn it on.
+template <template <typename> typename FactoryT>
+std::unique_ptr<AbstractFactory> makeRegularizationFactory(const FactoryInput& input) {
+  if (input.drParameters->isPrakashCliftonOn) {
+    return std::make_unique<FactoryT<WithRegularization>>(input);
+  }
+  return std::make_unique<FactoryT<WithoutRegularization>>(input);
+}
+
+/// The factory `FactoryT` of a friction law with the thermal pressurization `TP`, which leaves its
+/// second term open.
 template <template <typename, typename> typename FactoryT, typename TP>
-struct OpenDamping {
-  template <typename DampingT>
-  using Type = FactoryT<TP, DampingT>;
+struct OpenTerm {
+  template <typename TermT>
+  using Type = FactoryT<TP, TermT>;
 };
 
 /// The factory `FactoryT` of a friction law, with thermal pressurization and with nonlinear
@@ -153,9 +177,19 @@ struct OpenDamping {
 template <template <typename, typename> typename FactoryT>
 std::unique_ptr<AbstractFactory> makeTPAndDampingFactory(const FactoryInput& input) {
   if (input.drParameters->isThermalPressureOn) {
-    return makeDampingFactory<OpenDamping<FactoryT, WithTP>::template Type>(input);
+    return makeDampingFactory<OpenTerm<FactoryT, WithTP>::template Type>(input);
   }
-  return makeDampingFactory<OpenDamping<FactoryT, WithoutTP>::template Type>(input);
+  return makeDampingFactory<OpenTerm<FactoryT, WithoutTP>::template Type>(input);
+}
+
+/// The factory `FactoryT` of a law of rate and state, with thermal pressurization and with the
+/// regularization after Prakash and Clifton if the parameters turn them on.
+template <template <typename, typename> typename FactoryT>
+std::unique_ptr<AbstractFactory> makeTPAndRegularizationFactory(const FactoryInput& input) {
+  if (input.drParameters->isThermalPressureOn) {
+    return makeRegularizationFactory<OpenTerm<FactoryT, WithTP>::template Type>(input);
+  }
+  return makeRegularizationFactory<OpenTerm<FactoryT, WithoutTP>::template Type>(input);
 }
 
 /// the factory of a linear slip weakening law

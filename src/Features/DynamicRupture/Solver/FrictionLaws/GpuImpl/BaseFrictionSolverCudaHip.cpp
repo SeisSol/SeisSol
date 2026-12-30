@@ -14,6 +14,7 @@
 #include "FastVelocityWeakeningLaw.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawContext.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/NormalStress.h"
 #include "ImposedSlipRates.h"
 #include "LinearSlipWeakening.h"
 #include "NoFault.h"
@@ -125,6 +126,16 @@ void BaseFrictionSolver<Cfg, T>::evaluateKernel(seissol::parallel::runtime::Stre
   template class BaseFrictionSolver<                                                               \
       Cfg,                                                                                         \
       LinearSlipWeakeningLaw<Cfg, SpecializationT<Cfg>, TPMethod<Cfg>, NonlinearDamping<Cfg>>>;
+// a law of rate and state, with and without thermal pressurization and regularization
+#define SEISSOL_INSTANTIATE_RATE_AND_STATE(Cfg, LawT)                                              \
+  template class BaseFrictionSolver<Cfg, LawT<Cfg, NoTP<Cfg>, ImmediateNormalStress<Cfg>>>;        \
+  template class BaseFrictionSolver<Cfg, LawT<Cfg, NoTP<Cfg>, RegularizedNormalStress<Cfg>>>;      \
+  template class BaseFrictionSolver<                                                               \
+      Cfg,                                                                                         \
+      LawT<Cfg, ThermalPressurization<Cfg>, ImmediateNormalStress<Cfg>>>;                          \
+  template class BaseFrictionSolver<                                                               \
+      Cfg,                                                                                         \
+      LawT<Cfg, ThermalPressurization<Cfg>, RegularizedNormalStress<Cfg>>>;
 #define SEISSOL_INSTANTIATE(Cfg)                                                                   \
   template class BaseFrictionSolver<Cfg, NoFault<Cfg>>;                                            \
   SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, NoSpecialization, NoTP)                                  \
@@ -132,23 +143,19 @@ void BaseFrictionSolver<Cfg, T>::evaluateKernel(seissol::parallel::runtime::Stre
   SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, BiMaterialFault, NoTP)                                   \
   SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, BiMaterialFault, ThermalPressurization)                  \
   SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, TPApprox, NoTP)                                          \
+  SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, RegularizedTPApprox, NoTP)                               \
   SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, CollocatedNoSpecialization, NoTP)                        \
   SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, CollocatedTPApprox, NoTP)                                \
-  template class BaseFrictionSolver<Cfg, AgingLaw<Cfg, NoTP<Cfg>>>;                                \
-  template class BaseFrictionSolver<Cfg, SlipLaw<Cfg, NoTP<Cfg>>>;                                 \
-  template class BaseFrictionSolver<Cfg, FastVelocityWeakeningLaw<Cfg, NoTP<Cfg>>>;                \
-  template class BaseFrictionSolver<Cfg, SevereVelocityWeakeningLaw<Cfg, NoTP<Cfg>>>;              \
-  template class BaseFrictionSolver<Cfg, AgingLaw<Cfg, ThermalPressurization<Cfg>>>;               \
-  template class BaseFrictionSolver<Cfg, SlipLaw<Cfg, ThermalPressurization<Cfg>>>;                \
-  template class BaseFrictionSolver<Cfg,                                                           \
-                                    FastVelocityWeakeningLaw<Cfg, ThermalPressurization<Cfg>>>;    \
-  template class BaseFrictionSolver<Cfg,                                                           \
-                                    SevereVelocityWeakeningLaw<Cfg, ThermalPressurization<Cfg>>>;  \
+  SEISSOL_INSTANTIATE_RATE_AND_STATE(Cfg, AgingLaw)                                                \
+  SEISSOL_INSTANTIATE_RATE_AND_STATE(Cfg, SlipLaw)                                                 \
+  SEISSOL_INSTANTIATE_RATE_AND_STATE(Cfg, FastVelocityWeakeningLaw)                                \
+  SEISSOL_INSTANTIATE_RATE_AND_STATE(Cfg, SevereVelocityWeakeningLaw)                              \
   template class BaseFrictionSolver<Cfg, ImposedSlipRates<Cfg, YoffeSTF<Cfg>>>;                    \
   template class BaseFrictionSolver<Cfg, ImposedSlipRates<Cfg, GaussianSTF<Cfg>>>;                 \
   template class BaseFrictionSolver<Cfg, ImposedSlipRates<Cfg, DeltaSTF<Cfg>>>;
 SEISSOL_FOR_EACH_CONFIG(SEISSOL_INSTANTIATE)
 #undef SEISSOL_INSTANTIATE
 #undef SEISSOL_INSTANTIATE_SLIP_WEAKENING
+#undef SEISSOL_INSTANTIATE_RATE_AND_STATE
 
 } // namespace seissol::dr::friction_law::gpu
