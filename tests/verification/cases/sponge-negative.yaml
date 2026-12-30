@@ -5,8 +5,9 @@
 #
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
-# a rate at which the waves would grow
-!FunctionMap
-map:
-  damping: |
-    return 10.0 * x;
+# a rate at which the waves would grow: 10 x
+!AffineMap
+matrix:
+  damping: [10.0, 0.0, 0.0]
+translation:
+  damping: 0.0

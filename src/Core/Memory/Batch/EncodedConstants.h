@@ -283,15 +283,6 @@ enum struct FaceRelations : size_t { PerFace = 4, Count = 16, Any = AllBits };
 /// that a side of the cell has `PerFace` of the `Count` relations.
 enum struct DrFaceRelations : size_t { PerFace = 2, Count = 8, Any = AllBits };
 
-/// What a cell provides to its neighbors, as bits: its time integrals (`Buffers`) or its time
-/// derivatives.
-enum struct ExchangeInfo : size_t {
-  Buffers = 1 << 0,
-  Derivatives = 1 << 1,
-  Count = 2,
-  Any = encodeAny(Count)
-};
-
 } // namespace seissol::recording
 
 #endif // SEISSOL_SRC_CORE_MEMORY_BATCH_ENCODEDCONSTANTS_H_

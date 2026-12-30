@@ -166,7 +166,6 @@ class ReceiverOutputImpl : public ReceiverOutput {
     int nearestGpIndex{};
     int nearestInternalGpIndex{};
     int gpIndex{};
-    int internalGpIndexFused{};
 
     double time{};
     /// where the time of the output lies within its time step, from 0 at the start to 1 at the

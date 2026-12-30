@@ -604,10 +604,12 @@ class TestDatatypes:
 
     def test_nothing_is_converted_in_double_precision(self, generated_elastic_o3):
         """The kernels of the output read the matrices of the solver; only the
-        quadrature rule of the faults has a copy, for its users in C++."""
+        quadrature rule of the faults has a copy, for its users in C++. All other
+        tensors count steps."""
         outdir, _ = generated_elastic_o3
         datatypes = self._datatypes(outdir / "elastic-o3-f64" / "init.h")
-        assert set(datatypes.values()) == {"F64"}
+        others = {name: value for name, value in datatypes.items() if value != "F64"}
+        assert others == {"checkedSteps": "I32", "yieldedSteps": "I32"}
         copies = {name for name in datatypes if name.endswith("F64")}
         assert copies == {"quadpointsF64", "quadweightsF64"}
 

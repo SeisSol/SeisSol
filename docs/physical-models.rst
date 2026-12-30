@@ -23,7 +23,7 @@ Elastic
 
 This is the standard model in SeisSol and it implements isotropic elastic materials.
 The constitutive behaviour is :math:`\sigma_{ij} =  \lambda \delta_{ij} \epsilon_{kk} + 2\mu \epsilon_{ij}` with stress :math:`\sigma` and strain :math:`\epsilon`.
-Elastic materials can be extended to elastoplastic materials (see :ref:`tpv-13`).
+Like all solids, elastic materials can yield (see :ref:`off-fault-plasticity`).
 
 .. _anisotropic:
 
@@ -69,8 +69,8 @@ https://link.springer.com/chapter/10.1007/978-3-030-50420-5_3.
       c56:  5.43430940874735e9
       c66:  2.03125000000000e10
 
-Anisotropy together with plasticity and dynamic rupture is not tested yet.
-You can define a dynamic rupture fault embedded in an isotropic material and have anisotropic regions elsewhere in the domain.
+Dynamic rupture in anisotropic materials is tested on planar faults that slip uniformly (see :doc:`verification-exact-solutions`), and plasticity on a uniform stress that relaxes; its yield criterion is the one of an isotropic solid (see :ref:`off-fault-plasticity`).
+You can also define a dynamic rupture fault embedded in an isotropic material and have anisotropic regions elsewhere in the domain.
 
 .. _poroelastic:
 
@@ -115,7 +115,7 @@ Cells of different materials are face neighbors through several configurations i
 
 The implementation of poroelasticity is tested for point sources, material interfaces and free-surfaces.
 Dynamic rupture is tested on planar faults that slip uniformly (see :doc:`verification-exact-solutions`); its friction acts on the effective normal stress, and the fault file has to give the pore pressure on the fault (see :ref:`faults-in-porous-media`).
-Plasticity together with poroelasticity is not tested.
+Plasticity acts on the effective stress (see :ref:`off-fault-plasticity`); it is tested on a uniform stress that relaxes under a pressure in the pores.
 
 
 

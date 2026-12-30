@@ -128,13 +128,6 @@ T* hostToDevicePointerTyped(T* host, enum Memkind memkind) {
 }
 
 /**
- * Prints where the parts of structs begin and end, in bytes, to the debug log.
- *
- * @param memoryAlignment the begin and the end of each part.
- **/
-void printMemoryAlignment(const std::vector<std::vector<unsigned long long>>& memoryAlignment);
-
-/**
  * Automatically frees allocated memory on destruction.
  **/
 class ManagedAllocator {

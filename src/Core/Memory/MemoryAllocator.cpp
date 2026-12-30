@@ -21,7 +21,6 @@
 #include <stdlib.h> // NOLINT(modernize-deprecated-headers)
 #include <type_traits>
 #include <utils/logger.h>
-#include <vector>
 
 #ifdef ACL_DEVICE
 #include <Device/device.h>
@@ -234,13 +233,6 @@ void* hostToDevicePointer(void* host, enum Memkind memkind) {
 #endif
   } else {
     return host;
-  }
-}
-
-void printMemoryAlignment(const std::vector<std::vector<unsigned long long>>& memoryAlignment) {
-  logDebug() << "Printing memory alignment per struct";
-  for (const auto& alignment : memoryAlignment) {
-    logDebug() << alignment[0] << "," << alignment[1];
   }
 }
 

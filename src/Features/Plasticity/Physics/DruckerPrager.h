@@ -12,12 +12,16 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 
 /**
- * The plastic correction at a node, once for the host and the device: the Drucker-Prager yield
- * criterion, and the relaxation of the stress beyond it towards the yield surface (Wollherr et al.,
- * 2018). The host evaluates the nodes of a cell in a loop, the device one node per thread; the
- * conversions between the modal and the nodal stresses stay with them.
+ * The plastic correction at a node: the Drucker-Prager yield criterion, and the relaxation of the
+ * stress beyond it towards the yield surface (Wollherr et al., 2018).
+ *
+ * The code generator writes the same for all nodes of a cell at once (kernels.plasticity.
+ * wholeCorrection in codegen), which is what the host runs, and the device with TensorForge. These
+ * functions are for the device with the other generators, one node per thread, and the unit tests
+ * hold the generated kernel against them.
  */
 namespace seissol::model::plasticity {
 
@@ -68,27 +72,64 @@ SEISSOL_HOSTDEVICE inline NodeYield<RealT> yieldOfNode(const RealT (&stress)[Str
   return node;
 }
 
+/// The strain of a deviatoric stress in an isotropic solid: the stress times 1 / (2 mu).
+template <typename RealT>
+struct IsotropicStrain {
+  /// 1 / (2 mu)
+  RealT factor{};
+
+  template <typename StressT>
+  SEISSOL_HOSTDEVICE StressT operator()(const StressT (&stress)[StressComponents],
+                                        int component) const {
+    return factor * stress[component];
+  }
+};
+
+/// The strain of a stress in an anisotropic solid: the compliance S applied to the stress.
+template <typename RealT>
+struct AnisotropicStrain {
+  /// S[stress, strain], the stresses running fastest
+  const RealT* compliance{nullptr};
+  /// how far the entries of S lie apart
+  std::size_t distance{1};
+
+  template <typename StressT>
+  SEISSOL_HOSTDEVICE StressT operator()(const StressT (&stress)[StressComponents],
+                                        int component) const {
+    StressT strain = 0;
+    for (int i = 0; i < StressComponents; ++i) {
+      strain += compliance[distance * (i + StressComponents * component)] * stress[i];
+    }
+    return strain;
+  }
+};
+
 /**
  * The relaxation of a node with the yield `node`. The relaxation changes the stress at a fixed
  * total strain by sigmaNew_ij - sigma_ij = yield s_ij (`stressUpdate`), where, by equation (13) of
  * Wollherr et al., sigmaNew_ij = f^* s_ij + m delta_ij - sigma0_ij with f^* = 1 + yield, so that it
- * turns the stress it releases into plastic strain, by equation (10):
- *   dstrain_ij = (sigma_ij - sigmaNew_ij) / (2 mu) = -yield s_ij / (2 mu)   (`pstrainUpdate`),
- * whatever the time step is relative to Tv, and for Tv = 0 as well; `mufactor` is 1 / (2 mu).
+ * turns the stress it releases into plastic strain (`pstrainUpdate`), in an isotropic solid by
+ * equation (10):
+ *   dstrain_ij = (sigma_ij - sigmaNew_ij) / (2 mu) = -yield s_ij / (2 mu),
+ * whatever the time step is relative to Tv, and for Tv = 0 as well. In an anisotropic one, it is
+ * the strain that the whole compliance gives of the same stress. `strainOf` is an IsotropicStrain
+ * or an AnisotropicStrain accordingly.
  * Returns the growth of the accumulated plastic strain eta = int sqrt(0.5 dstrain_ij/dt
  * dstrain_ij/dt) dt: the relaxation scales the deviatoric stress of the node without turning it, so
  * that its plastic strain keeps one direction over the step, and eta grows by sqrt(0.5 dstrain_ij
  * dstrain_ij) exactly. A node that does not yield (factor 0) changes nothing.
  */
-template <typename RealT>
+template <typename RealT, typename StrainT>
 SEISSOL_HOSTDEVICE inline RealT relaxNode(const NodeYield<RealT>& node,
-                                          RealT mufactor,
+                                          const StrainT& strainOf,
                                           RealT (&stressUpdate)[StressComponents],
                                           RealT (&pstrainUpdate)[StressComponents]) {
-  RealT pstrainSq = 0;
   for (int i = 0; i < StressComponents; ++i) {
     stressUpdate[i] = node.deviator[i] * node.factor;
-    pstrainUpdate[i] = -mufactor * stressUpdate[i];
+  }
+  RealT pstrainSq = 0;
+  for (int i = 0; i < StressComponents; ++i) {
+    pstrainUpdate[i] = -strainOf(stressUpdate, i);
     pstrainSq += (i < 3 ? static_cast<RealT>(0.5) : static_cast<RealT>(1.0)) * pstrainUpdate[i] *
                  pstrainUpdate[i];
   }

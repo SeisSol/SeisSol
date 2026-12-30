@@ -32,8 +32,6 @@ struct SurfaceLTS {
 
   /// The index of the cell of the face in the mesh of this rank; on the host.
   struct MeshId : public seissol::initializer::Variable<std::size_t> {};
-  /// The simulation copy of the cell of the face; on the host.
-  struct CopyId : public seissol::initializer::Variable<std::size_t> {};
   /// The surface that the face lies on, as the output of the free surface writes it: the solid (0)
   /// or the fluid (1) side of the interface between the two, a free surface without (2) or with (3)
   /// gravity; on the host.

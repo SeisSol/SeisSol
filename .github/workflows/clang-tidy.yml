@@ -14,6 +14,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref_name == 'master' && github.run_id || github.ref }}
   cancel-in-progress: true
 
+env:
+  # as in build-seissol-gpu.yml
+  tensorforge-hash: de1a6fc43c822a93e973979340e22dc5a23f06c3
+
 jobs:
   clang-tidy:
     name: clang-tidy (${{ matrix.shard }}/4)
@@ -95,7 +99,7 @@ jobs:
           apt-get -y install clang-tidy-23 libomp-23-dev
           ln -sf "$(which run-clang-tidy-23)" /usr/local/bin/run-clang-tidy
 
-          pip3 install --break-system-packages git+https://github.com/seissol/tensorforge.git
+          pip3 install --break-system-packages git+https://github.com/seissol/tensorforge.git@${{ env.tensorforge-hash }}
 
       - name: checkout-seissol
         uses: actions/checkout@v6

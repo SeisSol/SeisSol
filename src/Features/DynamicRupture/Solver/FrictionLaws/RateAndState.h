@@ -90,7 +90,8 @@ struct RateAndStateStep {
  *   StateScalar, FoldsStateVariable, MuDetails<Type>,
  *   copyLawStorageToLocal(data, layerData, place),
  *   loadParameters(ctx), if the ones it has here do not suffice,
- *   stateVariableAt(parameters, pointIndex, stateVarReference, timeIncrement, slipRate),
+ *   stateVariableAt(parameters, pointIndex, stateVarReference, timeIncrement, slipRate), and, if it
+ *   sets BuffersStateChange, stateVariableChange with the same arguments,
  *   updateMuFolded(parameters, pointIndex, slipRate, stateVarReference, timeIncrement),
  *   getMuDetails(ctx, parameters), updateMu(parameters, pointIndex, slipRate, details),
  *   resampleStateVar(ctx).
@@ -108,6 +109,14 @@ class RateAndState {
 
   // the slip rate of a sub-step is the one the friction solve finds at its time point
   static constexpr bool SlipRateAtIntervalEnds = false;
+
+  /// Whether the buffer of a step holds the change of the state variable since the start of the
+  /// step, to be added to it once at the end, instead of the state variable itself. The changes
+  /// over the sub-steps are small against the state variable, and every addition to it cuts off
+  /// what lies below its last digit, which single precision notices. It takes a law whose state
+  /// variable stays of the same magnitude over a step: where it falls by decades, the change would
+  /// keep the rounding error of the state variable that the step started from.
+  static constexpr bool BuffersStateChange = false;
 
   static void copySpecificStorageDataToLocal(FrictionLawData<Cfg>* data,
                                              DynamicRupture::Layer& layerData,
@@ -140,9 +149,13 @@ class RateAndState {
   template <common::RangeType Type>
   SEISSOL_HOSTDEVICE static void preHook(FrictionLawContext<Cfg, Type>& ctx) {
     ctx.lawParameters = LawT::loadParameters(ctx);
-    // copy state variable from last time step
+    // copy state variable from last time step, unless its change is buffered: that is zero yet
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
-      ctx.stateVariableBuffer[pointIndex] = ctx.data->stateVariable[ctx.ltsFace][pointIndex];
+      if constexpr (LawT::BuffersStateChange) {
+        ctx.stateVariableBuffer[pointIndex] = 0;
+      } else {
+        ctx.stateVariableBuffer[pointIndex] = ctx.data->stateVariable[ctx.ltsFace][pointIndex];
+      }
     });
   }
 
@@ -225,6 +238,9 @@ class RateAndState {
 
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
       step.stateVarReference[pointIndex] = ctx.stateVariableBuffer[pointIndex];
+      if constexpr (LawT::BuffersStateChange) {
+        step.stateVarReference[pointIndex] += ctx.data->stateVariable[ltsFace][pointIndex];
+      }
 
       // calculate absolute value of stress in Y and Z direction
       const real totalTraction1 =
@@ -350,6 +366,8 @@ class RateAndState {
                                    RateAndStateStep<Cfg, Type>& step,
                                    TPMethod::template StepCoefficients<Type>& tpStep,
                                    std::uint32_t timeIndex) {
+    static_assert(LawT::FoldsStateVariable || !LawT::BuffersStateChange,
+                  "a change has to be added to the buffer once per sub-step, not per iteration");
     const auto ltsFace = ctx.ltsFace;
     const real timeIncrement = ctx.args->deltaT[timeIndex];
     alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> testSlipRate{};
@@ -466,12 +484,15 @@ class RateAndState {
 
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
       // SV from mean slip rate in tmp
-      ctx.stateVariableBuffer[pointIndex] = static_cast<real>(
-          LawT::stateVariableAt(parameters,
-                                pointIndex,
-                                step.stateVarReference[pointIndex],
-                                deltaT,
-                                static_cast<LawT::StateScalar>(step.localSlipRate[pointIndex])));
+      const auto meanSlipRate = static_cast<LawT::StateScalar>(step.localSlipRate[pointIndex]);
+      const real reference = step.stateVarReference[pointIndex];
+      if constexpr (LawT::BuffersStateChange) {
+        ctx.stateVariableBuffer[pointIndex] += static_cast<real>(
+            LawT::stateVariableChange(parameters, pointIndex, reference, deltaT, meanSlipRate));
+      } else {
+        ctx.stateVariableBuffer[pointIndex] = static_cast<real>(
+            LawT::stateVariableAt(parameters, pointIndex, reference, deltaT, meanSlipRate));
+      }
     });
     if constexpr (Type == common::RangeType::CPU) {
       for (std::uint32_t pointIndex = 0;

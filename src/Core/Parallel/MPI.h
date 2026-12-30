@@ -13,7 +13,6 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <functional>
 #include <limits>
 #include <mpi.h>
 #include <optional>
@@ -318,28 +317,6 @@ class Mpi {
       }
     }
     return collected;
-  }
-
-  /// Runs `operation` on one process of the communicator after the other, from rank 0 on.
-  /// Collective; a process goes on once it has run its own, without waiting for the ones after it.
-  template <typename F>
-  void serialOrderExecute(F&& operation, std::optional<MPI_Comm> comm = {}) const {
-    const auto& useComm = comm.value_or(this->comm());
-    const int rank = rankOf(useComm);
-    const int size = sizeOf(useComm);
-
-    const int tag = 15; // TODO(David): replace by a tag allocation system one day
-    char flag = 0;
-    if (rank > 0) {
-      MPI_Recv(&flag, 1, MPI_CHAR, rank - 1, tag, useComm, MPI_STATUS_IGNORE);
-    }
-
-    std::invoke(std::forward<F>(operation));
-
-    // size >= 1 is ensured
-    if (rank < size - 1) {
-      MPI_Send(&flag, 1, MPI_CHAR, rank + 1, tag, useComm);
-    }
   }
 
   /**

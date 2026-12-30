@@ -131,6 +131,15 @@ class DampedCell {
   alignas(Alignment) real afterAne_[AneSize]{};
 };
 
+/// Each of the `count` coefficients that the sponge leaves is a sum over all coefficients of the
+/// cell, whose rounding errors add up.
+template <typename Cfg>
+double tolerance(std::size_t count) {
+  constexpr std::size_t Least = 10;
+  return 10 * static_cast<double>(std::max(count, Least)) *
+         std::numeric_limits<Real<Cfg>>::epsilon();
+}
+
 } // namespace sponge
 
 TEST_CASE_TEMPLATE("The waves of a cell of the sponge decay at its rate" *
@@ -139,10 +148,10 @@ TEST_CASE_TEMPLATE("The waves of a cell of the sponge decay at its rate" *
                    SEISSOL_CONFIG_TYPES) {
   constexpr double Rate = 3;
   constexpr double Timestep = 0.1;
-  const double tolerance = 100 * std::numeric_limits<Real<Cfg>>::epsilon();
 
   sponge::DampedCell<Cfg> cell({Rate, Rate, Rate, Rate}, Timestep);
   cell.forEachUnknown([&](const auto& before, const auto& after) {
+    const double tolerance = sponge::tolerance<Cfg>(before.size());
     for (std::size_t k = 0; k < before.size(); ++k) {
       CAPTURE(k);
       // (the coefficients are of the size of one)
@@ -166,10 +175,12 @@ TEST_CASE_TEMPLATE("Between the vertices of a cell, the sponge interpolates what
   constexpr double Timestep = 0.01;
   // from no sponge at all to one that takes everything at once
   const auto rates = std::array<double, Cell::NumVertices>{0, 20, 100, 1e30};
-  const double tolerance = 100 * std::numeric_limits<Real<Cfg>>::epsilon();
 
-  // (exact for the products of two polynomials of the cell with a linear function)
-  const auto [points, weights] = quadrature::simplexRule<3>(Cfg::ConvergenceOrder + 1);
+  // (exact for the products of two polynomials of the cell with a linear function; not taken apart
+  // by a structured binding, which Clang 18 cannot capture in a lambda where OpenMP is on)
+  const auto rule = quadrature::simplexRule<3>(Cfg::ConvergenceOrder + 1);
+  const auto& points = rule.first;
+  const auto& weights = rule.second;
   std::vector<std::vector<double>> basis;
   std::vector<double> factor;
   for (const auto& point : points) {
@@ -185,6 +196,7 @@ TEST_CASE_TEMPLATE("Between the vertices of a cell, the sponge interpolates what
 
   sponge::DampedCell<Cfg> cell(rates, Timestep);
   cell.forEachUnknown([&](const auto& before, const auto& after) {
+    const double tolerance = sponge::tolerance<Cfg>(before.size());
     std::vector<double> residual(before.size());
     double energyBefore = 0;
     double energyAfter = 0;

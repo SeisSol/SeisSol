@@ -10,20 +10,35 @@
 # the share of the way through the layer: up to 120 per second at the ends of x
 # (3 * 6000 / 150), from where the layer reaches 150 m into the mesh, and up to
 # 360 per second (3 * 6000 / 50) at 50 m in front of the ends of y and below the
-# lower one of z. Where both are, the larger one counts.
-!FunctionMap
-map:
-  damping: |
-    inside = (abs(x) + 50.0) / 150.0;
-    front = 0.0;
-    if ((abs(y) - 50.0) / 50.0 > front) {
-      front = (abs(y) - 50.0) / 50.0;
-    }
-    if ((-z - 50.0) / 50.0 > front) {
-      front = (-z - 50.0) / 50.0;
-    }
-    rate = 120.0 * inside * inside;
-    if (360.0 * front * front > rate) {
-      rate = 360.0 * front * front;
-    }
-    return rate;
+# lower one of z. Where both are, the larger one counts. SeisSol reads the rates at
+# the vertices of the cells: in x, they are 50 m apart, a third, two thirds and all
+# of the way through the layer; and the cells in front of the mesh are one step.
+!Any
+components:
+  - !AxisAlignedCuboidalDomainFilter
+    limits:
+      x: [-25.0, 25.0]
+      y: [-75.0, 75.0]
+      z: [-75.0, .inf]
+    components: !ConstantMap
+      map:
+        damping: 13.333333333333334
+  - !AxisAlignedCuboidalDomainFilter
+    limits:
+      x: [-75.0, 75.0]
+      y: [-75.0, 75.0]
+      z: [-75.0, .inf]
+    components: !ConstantMap
+      map:
+        damping: 53.333333333333336
+  - !AxisAlignedCuboidalDomainFilter
+    limits:
+      x: [-.inf, .inf]
+      y: [-75.0, 75.0]
+      z: [-75.0, .inf]
+    components: !ConstantMap
+      map:
+        damping: 120.0
+  - !ConstantMap
+    map:
+      damping: 360.0

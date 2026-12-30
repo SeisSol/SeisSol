@@ -484,8 +484,8 @@ endif()
 # to material-{equations}.yaml, and a build whose equation system has no such
 # file yet skips the case, which keeps that gap visible as well.
 #
-# The easi files of a case that runs in the set ci-cpu do without !FunctionMap and
-# !LuaMap: most CI jobs build easi without Lua and ImpalaJIT, which it needs for
+# The easi files of a case do without !FunctionMap and !LuaMap, which is checked
+# below: most CI jobs build easi without Lua and ImpalaJIT, which it needs for
 # them (scripts/ci/build-easi.sh). A cosine can be a !PolynomialMap. And an
 # !EvalModel does not go below a filter, such as !GroupFilter: easi before 1.5.2,
 # which the CI images have, then writes behind the end of its values.
@@ -525,6 +525,20 @@ endif()
 # the media whose digits these are, the last ones of the groups of its mesh; the
 # check `balance` then holds the momentum against the impulse of the forces.
 # ---------------------------------------------------------------------------
+
+file(GLOB SEISSOL_CASE_MODELS "${CMAKE_CURRENT_SOURCE_DIR}/cases/*.yaml")
+# (the damaged solids that vary in space have a sine in a denominator; only cells
+# that take it at their points use them, which the CI builds in its images, and
+# the easi there has Lua)
+list(FILTER SEISSOL_CASE_MODELS EXCLUDE REGEX "/material-damage-(beside|varying)[.]yaml$")
+foreach (file ${SEISSOL_CASE_MODELS})
+  file(STRINGS ${file} functions REGEX "^[^#]*!(FunctionMap|LuaMap)" LIMIT_COUNT 1)
+  if (functions)
+    message(FATAL_ERROR "${file} has functions (${functions}). The easi of most CI jobs cannot "
+                        "read them, so that the cases with this file would fail there. Please use "
+                        "e.g. an !AffineMap, a !PolynomialMap or a domain filter instead.")
+  endif()
+endforeach()
 
 function(seissol_add_minitest)
   cmake_parse_arguments(MT
@@ -1477,28 +1491,37 @@ function(seissol_add_rupture)
 endfunction()
 
 # ---------------------------------------------------------------------------
-# seissol_add_plastic_relaxation(NAME <name> [STEPS n] [SET ...] [LABELS ...])
+# seissol_add_plastic_relaxation(NAME <name> [STEPS n] [MATERIAL file]
+#                                [REQUIRE ...] [SET ...] [FILES ...] [LABELS ...])
 #
 # A uniform initial stress beyond the yield of its Drucker-Prager material
 # (cases/plasticity-overstress.yaml) on periodic162, which has no boundary to
-# send out a wave from: the stress relaxes towards the yield uniformly, as
-# run_case.py plastic computes it in closed form, which holds the volume
-# receivers, the plastic strain of the wave field output, as values per cell
-# and as nodal values, and the plastic moment and the strain energy of the
+# send out a wave from, in any solid: the stress relaxes towards the yield
+# uniformly, as run_case.py plastic computes it step by step, which holds the
+# volume receivers, the plastic strain of the wave field output, as values per
+# cell and as nodal values, and the plastic moment and the strain energy of the
 # energy output, to rounding.
 # ---------------------------------------------------------------------------
 
 function(seissol_add_plastic_relaxation)
-  cmake_parse_arguments(PR "" "NAME;STEPS" "SET;LABELS" ${ARGN})
+  cmake_parse_arguments(PR "" "NAME;STEPS;MATERIAL" "REQUIRE;SET;FILES;LABELS" ${ARGN})
   if (NOT PR_STEPS)
     set(PR_STEPS 64)
+  endif()
+  if (NOT PR_REQUIRE)
+    set(PR_REQUIRE equations=elastic|anisotropic|viscoelastic|poroelastic)
+  endif()
+  set(options)
+  if (PR_MATERIAL)
+    list(APPEND options MATERIAL ${PR_MATERIAL})
   endif()
   seissol_add_minitest(
       NAME ${PR_NAME}
       MESH periodic162
       PARAMETERS wave.par
       STEPS ${PR_STEPS}
-      REQUIRE equations=elastic
+      REQUIRE ${PR_REQUIRE}
+      ${options}
       SET "IniCondition.cICType='Zero'" "equations.Plasticity=1"
           "equations.PlasticityFileName='plasticity-overstress.yaml'"
           "Output.EnergyOutput=1" "Output.EnergyOutputInterval=1.220703125e-04"
@@ -1507,7 +1530,7 @@ function(seissol_add_plastic_relaxation)
           "OutputVolume1.Interval=2.44140625e-04" "OutputVolume1.VtkOrder=3"
           "OutputVolume1.Mask='0 0 0 0 0 0 0 0 0'"
           "OutputVolume1.PlasticityMask='1 1 1 1 1 1 1'" ${PR_SET}
-      FILES plasticity-overstress.yaml
+      FILES plasticity-overstress.yaml ${PR_FILES}
       ACTIVITY "s_xy:1e5"
       NO_SNAPSHOT
       LABELS "plasticity;exact;${PR_LABELS}")

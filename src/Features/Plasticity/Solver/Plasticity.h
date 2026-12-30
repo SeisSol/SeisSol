@@ -57,13 +57,16 @@ class Plasticity {
   /** The plastic correction of a cell. The relaxation of a step of the time tV turns the stress
    * beyond the yield down by 1 - `oneMinusIntegratingFactor`, see computeRelaxTime. The nodes only
    * get checked where the stress of the waves exceeds the yield margin of the cell (see
-   * PlasticityData::updateYieldMargin), as none of them yields otherwise.
+   * PlasticityData::updateYieldMargin), as none of them yields otherwise. `memory` are the memory
+   * variables of a solver that keeps those of an attenuating material apart (LTS::DofsAne), else
+   * unused.
    */
   static PlasticityOutcome
       computePlasticity(real oneMinusIntegratingFactor,
                         const GlobalData<Cfg>* global,
                         const seissol::model::PlasticityData<Cfg>* plasticityData,
                         real degreesOfFreedom[tensor::Q<Cfg>::size()],
+                        real* memory,
                         real* pstrain);
 
   /** The plastic correction of the cells of `layer` with plasticity on the device, for a step of
@@ -71,10 +74,10 @@ class Plasticity {
    * layer the corrections that checked its nodes, because some might yield, and behind these counts
    * those in which a node yielded.
    *
-   * The device runs one kernel of the code generator, which does the same as computePlasticity,
-   * where the generator can write it (kernels.plasticity.wholeCorrection in codegen). With the
-   * other generators, it runs a chain of three kernels, which checks the nodes of every cell and
-   * counts those that yielded only.
+   * As the host, the device runs one kernel of the code generator, if that one can write it for the
+   * device (kernels.plasticity.wholeCorrection in codegen). With the other generators, it runs a
+   * chain of three kernels, which checks the nodes of every cell and counts those that yielded
+   * only.
    */
   static void computePlasticityBatched(double timeStepWidth,
                                        double tV,

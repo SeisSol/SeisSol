@@ -47,8 +47,8 @@ struct DataTypeTraits<std::int64_t> {
   static constexpr DataType Type = DataType::I64;
 };
 
-/// What a model does with a column of a DataTable: it reads the column, supplies it, or both.
-enum class Direction : std::uint8_t { In, Out, InOut };
+/// What a model does with a column of a DataTable: it reads the column, or supplies it.
+enum class Direction : std::uint8_t { In, Out };
 
 /// The address arithmetic behind a bound column, for consumers that cannot go
 /// through the accessor.

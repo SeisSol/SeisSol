@@ -1975,6 +1975,11 @@ class ADERDGBase(ABC):
                     target=target,
                 )
 
+    def isIsotropic(self):
+        """Whether the material answers alike in every direction, so that a
+        single shear modulus gives the strain of a deviatoric stress."""
+        return True
+
     def weightAdjustable(self):
         """Whether a cell of this build can apply the inverse weight of its
         medium after the lift of its fluxes, see _configureWeightAdjust."""

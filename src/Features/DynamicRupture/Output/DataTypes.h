@@ -343,8 +343,6 @@ struct ReceiverOutputData {
   std::vector<double> cachedTime;
   size_t currentCacheLevel{0};
   size_t maxCacheLevel{50};
-  bool isActive{false};
-  std::optional<int64_t> clusterId;
 
   /// the traces of the time derivatives that the cells next to the faces write on them: a set per
   /// configuration of the cells, by its id

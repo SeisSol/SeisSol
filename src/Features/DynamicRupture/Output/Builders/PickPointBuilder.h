@@ -53,7 +53,6 @@ class PickPointBuilder : public ReceiverBasedOutputBuilder {
     readCoordsFromFile();
     initReceiverLocations(pickPointOutputData);
     for (auto& [id, singleClusterOutputData] : pickPointOutputData) {
-      singleClusterOutputData->clusterId = id;
       outputData_ = singleClusterOutputData;
       outputData_->extraRuntime.emplace(0);
 
@@ -71,7 +70,6 @@ class PickPointBuilder : public ReceiverBasedOutputBuilder {
       initFaultDirections();
       initRotationMatrices();
       initJacobian2dMatrices();
-      outputData_->isActive = true;
     }
   }
 
