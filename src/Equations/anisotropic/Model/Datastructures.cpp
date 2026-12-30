@@ -194,9 +194,10 @@ double AnisotropicMaterial::getMaxWaveSpeed() const {
       tangents.col(0) = n.unitOrthogonal();
       tangents.col(1) = n.cross(tangents.col(0));
       const Eigen::Vector2d slope = tangents.transpose() * traction;
-      const Eigen::Matrix2d curvature =
-          tangents.transpose() * (stressMatrix + 2 * christoffel) * tangents -
-          modulus * Eigen::Matrix2d::Identity();
+      // (two statements, as icpx 2024.2 with -fiopenmp gets the values of a single one wrong)
+      Eigen::Matrix2d curvature =
+          tangents.transpose() * (stressMatrix + 2 * christoffel) * tangents;
+      curvature.diagonal().array() -= modulus;
 
       // Newton's step, but uphill along both of the main axes of the curvature, whatever its sign
       // is. Where E is flat, there is nowhere to go.
