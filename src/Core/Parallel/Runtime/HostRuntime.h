@@ -198,7 +198,7 @@ class HostRuntime {
    * that it depends on by `access`. The work is taken by value.
    */
   template <typename F>
-  void action(const HostAccess& access, F&& work) {
+  void action([[maybe_unused]] const HostAccess& access, F&& work) {
     created_.fetch_add(1, std::memory_order_relaxed);
 #ifdef SEISSOL_HOST_TASK_GRAPH
     if (inTaskGraph()) {
