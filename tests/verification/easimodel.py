@@ -8,17 +8,18 @@
 """Evaluate the easi models of the verification cases without easi.
 
 Only what the cases use is understood: the components !ConstantMap,
-!AffineMap, !Any, !Switch, !GroupFilter and !AxisAlignedCuboidalDomainFilter,
-in block style, with flow style for lists of numbers and for the parameter
-lists of !Switch. Anything else is refused, rather than read as something it
-is not.
+!AffineMap, !PolynomialMap, !Any, !Switch, !GroupFilter and
+!AxisAlignedCuboidalDomainFilter, in block style, with flow style for lists of
+numbers and for the parameter lists of !Switch. Anything else is refused,
+rather than read as something it is not.
 
 A component maps the values it receives, the coordinates x, y and z at the
 root, to its own outputs and hands them to the first of its components that
 accepts them, or returns them if it has none; a filter accepts what lies in
 its domain and passes it on unchanged. !Switch takes each of its parameter
 lists from the component it assigns to it. The inputs of !AffineMap are taken
-in lexicographic order of their names, as in easi.
+in lexicographic order of their names, and the coefficients of !PolynomialMap,
+of its only input, from the highest power down, as in easi.
 """
 
 import math
@@ -28,6 +29,7 @@ from pathlib import Path
 _COMPONENTS = (
     "ConstantMap",
     "AffineMap",
+    "PolynomialMap",
     "Any",
     "Switch",
     "GroupFilter",
@@ -155,6 +157,15 @@ def evaluate(node, values, group=None):
                 raise Unsupported(f"!AffineMap row {name} does not match {names}")
             outputs[name] = sum(c * values[n] for c, n in zip(row, names))
             outputs[name] += float(body.get("translation", {}).get(name, 0.0))
+    elif node.tag == "PolynomialMap":
+        if len(values) != 1:
+            raise Unsupported(f"!PolynomialMap takes one input, not {sorted(values)}")
+        (position,) = values.values()
+        outputs = {}
+        for name, coefficients in body["map"].items():
+            outputs[name] = 0.0
+            for coefficient in coefficients:
+                outputs[name] = outputs[name] * position + float(coefficient)
     elif node.tag == "GroupFilter":
         groups = body["groups"]
         groups = groups if isinstance(groups, list) else [groups]
@@ -184,6 +195,22 @@ def evaluate(node, values, group=None):
         if result is not None:
             return result
     return None
+
+
+def planes(node, name):
+    """The coordinates `name` at which the domains of the model end, of those
+    that it states in the coordinates it is evaluated at."""
+    body = node.value or {}
+    found = set()
+    if node.tag == "AxisAlignedCuboidalDomainFilter":
+        limits = body["limits"].get(name, [])
+        found.update(limit for limit in limits if math.isfinite(limit))
+    elif node.tag not in ("Any", "GroupFilter"):
+        return found
+    components = body.get("components", [])
+    for component in components if isinstance(components, list) else [components]:
+        found |= planes(component, name)
+    return found
 
 
 def evaluate_at(node, point, group=None):

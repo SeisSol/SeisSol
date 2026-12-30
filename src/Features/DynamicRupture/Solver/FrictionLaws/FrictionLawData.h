@@ -11,6 +11,7 @@
 #include "Core/Common/Real.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Features/DynamicRupture/Misc.h"
+#include "Features/DynamicRupture/Physics/FaultSkin.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/tensor.h"
@@ -32,6 +33,7 @@ struct FrictionLawData {
 
   const ImpedancesAndEta<Cfg>* __restrict impAndEta{};
   const ImpedanceMatrices<Cfg>* __restrict impedanceMatrices{};
+  const FaultSkin<Cfg>* __restrict skin{};
   // CS = coordinate system
   const real (*__restrict stressSourceInFaultCS)[6][misc::NumPaddedPoints<Cfg>]{};
   const real (*__restrict cohesion)[misc::NumPaddedPoints<Cfg>]{};
@@ -124,6 +126,7 @@ void copyCommonStorageToLocal(FrictionLawData<Cfg>* data,
                               seissol::initializer::AllocationPlace place) {
   data->impAndEta = layerData.var<DynamicRupture::ImpAndEta>(Cfg(), place);
   data->impedanceMatrices = layerData.var<DynamicRupture::ImpedanceMatrices>(Cfg(), place);
+  data->skin = layerData.var<DynamicRupture::Skin>(Cfg(), place);
   data->stressSourceInFaultCS = layerData.var<DynamicRupture::StressSourceInFaultCS>(Cfg(), place);
   data->mu = layerData.var<DynamicRupture::Mu>(Cfg(), place);
   data->accumulatedSlipMagnitude =

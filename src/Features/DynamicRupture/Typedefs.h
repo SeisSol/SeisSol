@@ -36,6 +36,10 @@ namespace seissol::dr {
 template <typename Cfg>
 constexpr bool CanFitNormalStress = Cfg::MaterialType != model::MaterialType::Anisotropic;
 
+/// Whether the media on both sides of a fault of the configuration `Cfg` have pores with a fluid.
+template <typename Cfg>
+constexpr bool HasPoreFluid = Cfg::MaterialType == model::MaterialType::Poroelastic;
+
 /**
  * Stores the P and S wave impedances for an element and its neighbor as well as the eta values from
  * Carsten Uphoff's dissertation equation (4.51)
@@ -100,10 +104,17 @@ struct ThreadPointValue {
   }
 };
 
+/// The pore pressures (Pa) on the two sides of a face, which only a fault that holds back the pore
+/// fluid keeps apart (see FaultSkin), for the points that FaultStresses has. Media without pores
+/// have none.
+template <typename Cfg, Executor Executor, bool = HasPoreFluid<Cfg>>
+struct SidePressures {};
+
 /// The stresses of a face (Pa) in its coordinates: normal, along both tangents, and the pore
-/// pressure. A friction law takes those that the waves cause while the fault holds, and the sum of
-/// the stress sources in this form. On the host, for all points of the face; on the device, for the
-/// point of the thread (see ThreadPointValue).
+/// pressure that the strength takes (with a skin, see FrictionLawParameters::strengthPorePressure).
+/// A friction law takes those that the waves cause while the fault holds, and the sum of the stress
+/// sources in this form. On the host, for all points of the face; on the device, for the point of
+/// the thread (see ThreadPointValue).
 template <typename Cfg, Executor Executor>
 struct FaultStresses;
 
@@ -120,6 +131,15 @@ struct TractionResults;
 template <typename Cfg, Executor Executor>
 struct ImposedState;
 
+/// The pore pressures at all points of a face, on the host.
+template <typename Cfg>
+struct SidePressures<Cfg, Executor::Host, true> {
+  using real = Real<Cfg>;
+
+  alignas(Alignment) real plus[misc::NumPaddedPoints<Cfg>]{};
+  alignas(Alignment) real minus[misc::NumPaddedPoints<Cfg>]{};
+};
+
 /// The stresses at all points of a face, on the host.
 template <typename Cfg>
 struct FaultStresses<Cfg, Executor::Host> {
@@ -129,6 +149,7 @@ struct FaultStresses<Cfg, Executor::Host> {
   alignas(Alignment) real traction1[misc::NumPaddedPoints<Cfg>]{};
   alignas(Alignment) real traction2[misc::NumPaddedPoints<Cfg>]{};
   alignas(Alignment) real fluidPressure[misc::NumPaddedPoints<Cfg>]{};
+  SidePressures<Cfg, Executor::Host> sidePressures{};
 };
 
 /// The tractions after the friction solve at all points of a face, on the host.
@@ -150,6 +171,15 @@ struct ImposedState<Cfg, Executor::Host> {
   alignas(Alignment) real minus[misc::NumQuantities<Cfg>][misc::NumPaddedPoints<Cfg>]{};
 };
 
+/// The pore pressures at the point of a thread, on the device.
+template <typename Cfg>
+struct SidePressures<Cfg, Executor::Device, true> {
+  using real = Real<Cfg>;
+
+  ThreadPointValue<real> plus{};
+  ThreadPointValue<real> minus{};
+};
+
 /// The stresses at the point of a thread, on the device.
 template <typename Cfg>
 struct FaultStresses<Cfg, Executor::Device> {
@@ -159,6 +189,7 @@ struct FaultStresses<Cfg, Executor::Device> {
   ThreadPointValue<real> traction1{};
   ThreadPointValue<real> traction2{};
   ThreadPointValue<real> fluidPressure{};
+  SidePressures<Cfg, Executor::Device> sidePressures{};
 };
 
 /// The tractions after the friction solve at the point of a thread, on the device.

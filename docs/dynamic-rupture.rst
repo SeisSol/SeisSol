@@ -720,6 +720,49 @@ The stress or traction is the total one:
 Thermal pressurization and the :ref:`dilatancy<dilatancy>` add the pore pressure of the shear zone, so that the friction acts on :math:`\sigma_n + p - P_f`.
 An initial pore pressure is therefore to be given once, as ``p`` or as ``tp_iniPressure``, and note that their signs differ.
 
+.. _permeability-of-the-fault:
+
+The permeability of the fault
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The pore fluid passes a fault as if it were not there, unless the core of the fault holds it back.
+Then the pore pressure :math:`p` jumps across the fault, and drives a flow through the core, from the plus to the minus side, with the filtration velocity
+
+.. math::
+
+  q = k \left( p^+ - p^- \right),
+
+where :math:`k` is the hydraulic conductance of the core.
+A layer of the thickness :math:`w` and the permeability :math:`\kappa` has :math:`k = \kappa / (\nu w)` for a fluid of the viscosity :math:`\nu`; it is taken to be thin, and stores no fluid.
+The conductance may vary along the fault, and is an optional parameter of the dynamic rupture yaml file:
+
+.. code-block:: YAML
+
+  !ConstantMap
+  map:
+    interface_conductance: 1.0e-12  # k [m / (Pa s)]: water in a core of 1 cm with 1e-17 m^2
+
+Zero seals the fault.
+Without the parameter, or with ``.inf``, the pore pressure is the same on both sides.
+In between, waves find the core as good as sealed if :math:`k` lies far below the compliance of the pores on both sides of the fault, which is some :math:`10^{-8}` to :math:`10^{-7}` m / (Pa s), and as good as open far above it.
+SeisSol writes both to the log.
+
+Where the fault is the boundary of a mesh group whose :ref:`material<poroelastic>` has the parameter ``interface_conductance``, this skin of the material lies on its side of the fault, and all of them add up in series, :math:`1/k = 1/k_1 + 1/k_2 + \dots`.
+
+With a pore pressure on each side, the parameter :code:`strengthPorePressure` in the :code:`DynamicRupture` namelist chooses the one that takes off from the normal stress in the strength:
+
+- :code:`'mean'` (default): the mean of both, as in the middle of a core that the fluid crosses steadily;
+- :code:`'maximum'`: the larger one, at each point and at each time.
+  The strength is exceeded there first if the slip can localize anywhere in the core (Jha and Juanes, 2014, `Water Resources Research <https://doi.org/10.1002/2013WR015175>`__; Zhao and Jha, 2019, `Journal of Geophysical Research: Solid Earth <https://doi.org/10.1029/2019JB017298>`__).
+
+On a plane fault between two equal media, the core lets the pressures of both sides deviate from the one of an open fault by the same amount in opposite directions.
+The mean stays as it is then, and the strength notices the core with :code:`'maximum'` only.
+
+The pore pressure ``p`` of the initial stress, and those of the nucleations, are one value for both sides.
+A friction law that imposes the slip rate has no strength; it takes a core, but refuses :code:`'maximum'`.
+The choices :code:`'average'` and :code:`'linear'` of :ref:`strengthNormalStress<strength-normal-stress>` are refused for a fault that holds back the pore fluid.
+The energy output does not contain what the flow through the core dissipates, which is :math:`k (p^+ - p^-)^2` per unit of area and time.
+
 .. _nonlinear-radiation-damping:
 
 Nonlinear radiation damping

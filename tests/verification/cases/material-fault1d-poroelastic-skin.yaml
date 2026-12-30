@@ -1,0 +1,42 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# material-fault1d-poroelastic.yaml with a skin at the boundary of either group:
+# where the fault is this boundary, they lie on its two sides, in series with the
+# skin of the fault itself (fault1d-lsw-porous-skin.yaml).
+!Any
+components:
+  - !GroupFilter
+    groups: 1
+    components: !ConstantMap
+      map:
+        bulk_solid:   80.0e9
+        rho:          2600.0
+        lambda:       3.24e10
+        mu:           3.24e10
+        porosity:     0.3
+        permeability: 1.0e-9
+        tortuosity:   1.5
+        bulk_fluid:   2.5e9
+        rho_fluid:    1000.0
+        viscosity:    0.001
+        interface_conductance: 2.0e-7
+  - !GroupFilter
+    groups: 2
+    components: !ConstantMap
+      map:
+        bulk_solid:   80.0e9
+        rho:          2600.0
+        lambda:       1.62e10
+        mu:           1.62e10
+        porosity:     0.3
+        permeability: 1.0e-9
+        tortuosity:   1.5
+        bulk_fluid:   2.5e9
+        rho_fluid:    1000.0
+        viscosity:    0.001
+        interface_conductance: 2.0e-7

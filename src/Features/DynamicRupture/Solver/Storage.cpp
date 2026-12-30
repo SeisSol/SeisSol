@@ -37,6 +37,7 @@ void DynamicRupture::addTo(Storage& storage) {
   storage.add<DREnergyOutputVar>(mask, Alignment, allocationModeDR());
   storage.add<ImpAndEta>(mask, Alignment, allocationModeDR(), true);
   storage.add<ImpedanceMatrices>(mask, Alignment, allocationModeDR(), true);
+  storage.add<Skin>(mask, Alignment, allocationModeDR(), true);
   storage.add<RuptureTime>(mask, Alignment, allocationModeDR());
 
   // NOTE: the number of stress sources per face is passed here.

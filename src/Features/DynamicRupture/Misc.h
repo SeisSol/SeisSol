@@ -46,6 +46,13 @@ enum class FrictionLawType : uint32_t {
   RateAndStateAgingNucleation = 101,
 };
 
+/// Whether the friction law gives the slip rate itself, so that the fault has no strength.
+constexpr bool imposesSlipRate(FrictionLawType type) {
+  return type == FrictionLawType::ImposedSlipRatesYoffe ||
+         type == FrictionLawType::ImposedSlipRatesGaussian ||
+         type == FrictionLawType::ImposedSlipRatesDelta;
+}
+
 /**
  * Which normal stress of the waves (with the pressure that they give the pore fluid) the strength
  * of the fault is computed from (parameter `strengthnormalstress`). The one of the stress sources
@@ -66,6 +73,16 @@ enum class StrengthNormalStress : std::uint8_t {
   Average,
   /// the linear function that fits it best over the face
   Linear
+};
+
+/// Which pore pressure the strength takes where a fault in a porous medium holds back the pore
+/// fluid, so that the pressure differs on its two sides (parameter `strengthporepressure`; see
+/// FaultSkin).
+enum class StrengthPorePressure : std::uint8_t {
+  /// the mean of both sides, as if the slip spread over the width of the core
+  Mean,
+  /// the larger one, as if the slip localized where the core is the weakest
+  Maximum
 };
 
 // TODO: this can be moved to yateto headers
@@ -362,6 +379,8 @@ struct FrictionLawParameters {
   /// weight of the points if it is a fit; see friction_law::StrengthFit
   misc::StrengthNormalStress strengthNormalStress{misc::StrengthNormalStress::Point};
   std::uint32_t strengthNormalStressWeightExponent{0};
+  /// which pore pressure the strength takes where the ones of both sides differ
+  misc::StrengthPorePressure strengthPorePressure{misc::StrengthPorePressure::Mean};
   /// project the increments of the state variable onto the polynomials of the face; see
   /// StateResampling
   bool resampleState{true};

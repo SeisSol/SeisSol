@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A pore pressure in the two layers of cells at x > 0 of fault1d-long that are
+# next to the fault, 40 MPa (1 - xi^2)^2 with xi = (x - 100/3) / (100/3), and a
+# porous medium at rest otherwise. Half of it reaches the fault as the slow P
+# wave of the medium.
+!Any
+components:
+  - !AxisAlignedCuboidalDomainFilter
+    limits:
+      x: [0.0, 66.66666666666667]
+      y: [-.inf, .inf]
+      z: [-.inf, .inf]
+    components: !AffineMap
+      matrix:
+        xi: [0.03, 0.0, 0.0]
+      translation:
+        xi: -1.0
+      components: !PolynomialMap
+        map:
+          p:    [40.0e6, 0.0, -80.0e6, 0.0, 40.0e6]
+          s_xx: [0.0, 0.0, 0.0, 0.0, 0.0]
+          s_yy: [0.0, 0.0, 0.0, 0.0, 0.0]
+          s_zz: [0.0, 0.0, 0.0, 0.0, 0.0]
+          s_xy: [0.0, 0.0, 0.0, 0.0, 0.0]
+          s_yz: [0.0, 0.0, 0.0, 0.0, 0.0]
+          s_xz: [0.0, 0.0, 0.0, 0.0, 0.0]
+          v1:   [0.0, 0.0, 0.0, 0.0, 0.0]
+          v2:   [0.0, 0.0, 0.0, 0.0, 0.0]
+          v3:   [0.0, 0.0, 0.0, 0.0, 0.0]
+          v1_f: [0.0, 0.0, 0.0, 0.0, 0.0]
+          v2_f: [0.0, 0.0, 0.0, 0.0, 0.0]
+          v3_f: [0.0, 0.0, 0.0, 0.0, 0.0]
+  - !ConstantMap
+    map:
+      p:    0.0
+      s_xx: 0.0
+      s_yy: 0.0
+      s_zz: 0.0
+      s_xy: 0.0
+      s_yz: 0.0
+      s_xz: 0.0
+      v1:   0.0
+      v2:   0.0
+      v3:   0.0
+      v1_f: 0.0
+      v2_f: 0.0
+      v3_f: 0.0

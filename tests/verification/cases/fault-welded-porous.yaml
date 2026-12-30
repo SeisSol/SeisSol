@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# fault-welded.yaml for a porous medium, whose initial stress has a pore pressure.
+!ConstantMap
+map:
+  s_xx:   0.0
+  s_yy:   0.0
+  s_zz:   0.0
+  s_xy:   0.0
+  s_yz:   0.0
+  s_xz:   0.0
+  p:      0.0
+  nuc_xx: 0.0
+  nuc_yy: 0.0
+  nuc_zz: 0.0
+  nuc_xy: 0.0
+  nuc_yz: 0.0
+  nuc_xz: 0.0
+  nuc_p:  0.0

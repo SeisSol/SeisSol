@@ -8,12 +8,17 @@
 #ifndef SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SETUP_DYNAMICRUPTUREIMPEDANCE_H_
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SETUP_DYNAMICRUPTUREIMPEDANCE_H_
 
+#include "Core/Common/Real.h"
+#include "Features/DynamicRupture/Physics/FaultSkin.h"
+#include "Features/DynamicRupture/Typedefs.h"
 #include "WavePropagation/Physics/Impedance.h" // IWYU pragma: keep
 #include "WavePropagation/Physics/ImpedanceBase.h"
 
 #include <Eigen/Dense>
 #include <Eigen/Eigenvalues>
 #include <algorithm>
+#include <cmath>
+#include <iterator>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -73,6 +78,31 @@ FaultImpedance<MaterialT> computeFaultImpedance(const MaterialT& plusLocal,
                                                      seissol::model::computeAdmittance(minusLocal));
   impedance.lateralStressPlus = lateralStressPlus;
   return impedance;
+}
+
+/// The skin of a face between porous media with the admittances of `impedance` that has the
+/// hydraulic conductance `conductance` (m / (Pa s)) at all of its points.
+template <typename Cfg, typename MaterialT>
+dr::FaultSkin<Cfg> faultSkin(const FaultImpedance<MaterialT>& impedance, double conductance) {
+  static_assert(dr::HasPoreFluid<Cfg>);
+  using real = Real<Cfg>;
+  // the normal stress and the velocity along the normal, the pore pressure and the filtration
+  constexpr int Frame = 0;
+  constexpr int Pores = 3;
+
+  // Y- eta Y+, which is the same with both sides exchanged
+  const typename FaultImpedance<MaterialT>::Matrix compliance =
+      impedance.admittanceMinus * impedance.bPlus;
+
+  dr::FaultSkin<Cfg> skin;
+  skin.exists = !std::isinf(conductance);
+  skin.pressureCompliance = static_cast<real>(-compliance(Pores, Pores));
+  skin.stressCompliance = static_cast<real>(compliance(Pores, Frame));
+  skin.stressShare = static_cast<real>(impedance.bPlus(Frame, Pores));
+  skin.pressureShare = static_cast<real>(impedance.bPlus(Pores, Pores));
+  std::fill(
+      std::begin(skin.conductance), std::end(skin.conductance), static_cast<real>(conductance));
+  return skin;
 }
 
 /**

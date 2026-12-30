@@ -86,9 +86,7 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
       "sliprateoutputtype",
       defaults.slipRateOutputType,
       {SlipRateOutputType::VelocityDifference, SlipRateOutputType::TractionsAndFailure});
-  if (((frictionLawType == FrictionLawType::ImposedSlipRatesYoffe) or
-       (frictionLawType == FrictionLawType::ImposedSlipRatesGaussian) or
-       (frictionLawType == FrictionLawType::ImposedSlipRatesDelta)) and
+  if (seissol::dr::misc::imposesSlipRate(frictionLawType) and
       (slipRateOutputType == SlipRateOutputType::TractionsAndFailure)) {
     logWarning() << "SlipRateOutputType=1 is incompatible with imposed slip rates friction laws, "
                     "switching to SlipRateOutputType=0";
@@ -116,6 +114,11 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
     logError() << utils::nospace << "strengthNormalStressWeightExponent has to be 0, 1 or 2, not "
                << strengthNormalStressWeightExponent << ".";
   }
+  using seissol::dr::misc::StrengthPorePressure;
+  const auto strengthPorePressure = reader->readWithDefaultStringEnum<StrengthPorePressure>(
+      "strengthporepressure",
+      defaults.strengthPorePressure,
+      {{"mean", StrengthPorePressure::Mean}, {"maximum", StrengthPorePressure::Maximum}});
   const auto nucleationCount = reader->readWithDefault("nucleationcount", defaults.nucleationCount);
   if (nucleationCount > MaxNucleations) {
     logError() << "You requested more nucleations than supported by this build of SeisSol. Either "
@@ -318,6 +321,17 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
         << " (FL = " << static_cast<int>(frictionLawType)
         << "). Set strengthNormalStress = 'point', or choose another friction law.";
   }
+  if (isDynamicRuptureEnabled && strengthPorePressure != StrengthPorePressure::Mean &&
+      !hasStrength) {
+    logError()
+        << utils::nospace
+        << "The strength takes the larger pore pressure of both sides of the fault "
+           "(strengthPorePressure = 'maximum') only with a friction law that has a strength, and "
+           "not with "
+        << seissol::dr::misc::frictionLawName(frictionLawType)
+        << " (FL = " << static_cast<int>(frictionLawType)
+        << "). Set strengthPorePressure = 'mean', or choose another friction law.";
+  }
   if (isDynamicRuptureEnabled && prakashCliftonRequested && !hasStrength) {
     logError() << utils::nospace
                << "The regularization after Prakash and Clifton (prakashClifton = 1) needs a "
@@ -432,6 +446,7 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
                       .healingThreshold = healingThreshold,
                       .strengthNormalStress = strengthNormalStress,
                       .strengthNormalStressWeightExponent = strengthNormalStressWeightExponent,
+                      .strengthPorePressure = strengthPorePressure,
                       .t0 = t0,
                       .s0 = s0,
                       .stateResampling = stateResampling,

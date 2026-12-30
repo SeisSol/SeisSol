@@ -32,10 +32,12 @@
 #include "Features/DynamicRupture/Output/NoFault.h"
 #include "Features/DynamicRupture/Output/OutputAux.h"
 #include "Features/DynamicRupture/Output/RateAndState.h"
+#include "Features/DynamicRupture/Physics/FaultSkin.h"
 #include "Features/DynamicRupture/Physics/FaultStrength.h"
 #include "Features/DynamicRupture/Physics/NonlinearDamping.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
+#include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/general/kernel.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/runtime.h"
@@ -705,12 +707,31 @@ void ReceiverOutputImpl<Derived>::computeLocalStresses(LocalInfo<Cfg>& local) {
       }
     }
 
+    if constexpr (dr::HasPoreFluid<Cfg>) {
+      // what common::holdBackPoreFluid makes of it if the fault has a skin
+      local.transientPorePressure = traction[3];
+      const auto& skin = local.layer->template var<DynamicRupture::Skin>(Cfg())[local.ltsId];
+      if (skin.exists) {
+        const auto side = [&](const auto& values) {
+          return dr::PoreFluidSide<double>{.normalStress = values[QuantityIndices::XX],
+                                           .porePressure = values[QuantityIndices::FP],
+                                           .normalVelocity = values[QuantityIndices::U],
+                                           .filtration = values[QuantityIndices::FU]};
+        };
+        const auto jump = skin.template pressureJump<double>(
+            local.gpIndex, side(local.faceAlignedValuesPlus), side(local.faceAlignedValuesMinus));
+        const double pressureMinus = traction[3] - skin.pressureShare * jump;
+        const double pressurePlus = pressureMinus + jump;
+        local.transientPorePressure = dr::strengthPressure<double>(
+            drParameters_->strengthPorePressure, pressurePlus, pressureMinus);
+        // the rest is that of the plus side
+        traction[0] -= skin.stressShare * jump;
+        traction[3] = pressurePlus;
+      }
+    }
     local.transientNormalTraction = traction[0];
     local.faceAlignedStress12 = traction[1];
     local.faceAlignedStress13 = traction[2];
-    if constexpr (Count == 4) {
-      local.transientPorePressure = traction[3];
-    }
 
     std::array<double, Count> tractionDiff{};
     for (std::size_t k = 0; k < Count; ++k) {

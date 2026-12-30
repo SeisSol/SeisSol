@@ -2629,7 +2629,9 @@ def compare_fault1d(
     strike and dip of the documented fault frame; that the receivers use this
     frame is checked against the initial traction their header states. The
     volume receivers are compared component by component, as vectors of the
-    velocity and the stress in global coordinates. On a mesh that the matrix
+    velocity and the stress in global coordinates, and where P waves cross a
+    porous medium (fault1d.PorousColumn), also of the velocity of the pore fluid
+    and its pressure. On a mesh that the matrix
     `rotation` turned, the problem is the one before the turn, and its waves
     turn with the mesh.
 
@@ -2703,11 +2705,22 @@ def compare_fault1d(
     # fused simulations record at the same points, and the waves in a medium that
     # relaxes take most of the time of the comparison
     waves = {}
-    for position, (names, rows) in volume_receivers:
+    receivers = []
+    for position, receiver in volume_receivers:
         distance = (turn.T @ np.asarray(position, dtype=float))[0]
         if distance not in waves:
             waves[distance] = _turned_fields(problem.radiated(series, distance), turn)
-        found = _volume_deviations(names, rows, step, waves[distance])
+            if problem.column is not None:
+                waves[distance] += problem.pore_fluid(series, distance)
+        receivers.append((receiver, waves[distance]))
+    # next to nothing of the pore fluid moves behind a fault that seals: what
+    # moves in front of it is the scale of both sides
+    scales = [0, 0, 0, 0]
+    for fields in waves.values():
+        for index in range(2, len(fields)):
+            scales[index] = max(scales[index], _magnitude(fields[index]))
+    for (names, rows), fields in receivers:
+        found = _volume_deviations(names, rows, step, fields, scales=scales)
         for name, value in found.items():
             worst(name, value)
     return deviations
@@ -2849,7 +2862,9 @@ def _relaxing_energies(problem, series, energies, area, extent, rotation):
       (rho_bar v^2 + 2 rho_f v . w + m w^2) / 2 with the velocity w of the
       fluid relative to the skeleton, stores sigma^2 / (2 mu) of its shear
       stress, the pressure staying zero, and Darcy's friction dissipates
-      nu / kappa w^2;
+      nu / kappa w^2; those of its P waves, if there are any, add to them (see
+      fault1d.PorousColumn, which takes into account what the outflow planes
+      reflect of them);
     * plasticity without a yield stores sigma^2 / (2 mu), as the elastic
       medium does, and turns the stress into the plastic strain at the rate
       sigma / (2 mu T_v), whose eta grows at its magnitude: the plastic moment
@@ -2924,6 +2939,16 @@ def _relaxing_energies(problem, series, energies, area, extent, rotation):
                 moved = dispersion.mixture * np.linalg.norm(
                     velocity, axis=1
                 ) + dispersion.rho_fluid * np.linalg.norm(fluid, axis=1)
+                if problem.column is not None:
+                    along = {
+                        name: np.interp(times, problem.column.times, values)
+                        for name, values in problem.column.energies(x).items()
+                    }
+                    add("poroelastic_kinetic_energy", scale * along["kinetic"])
+                    add("poroelastic_strain_energy", scale * along["strain"])
+                    add("darcy_dissipation_rate", scale * along["dissipation-rate"])
+                    momentum[:, 0] += scale * along["momentum"]
+                    moved = moved + np.abs(along["momentum"])
             else:
                 add(
                     "elastic_kinetic_energy",
@@ -2968,11 +2993,13 @@ def _relaxing_energies(problem, series, energies, area, extent, rotation):
     return exact
 
 
-def _volume_deviations(names, rows, step, radiated, end=None):
+def _volume_deviations(names, rows, step, radiated, end=None, scales=(0, 0, 0, 0)):
     """The deviations of what a volume receiver records from the velocity
-    and the stress of the exact solution, which `radiated` gives per step of
-    its integration, as vectors in global coordinates; up to the time `end`,
-    if given."""
+    and the stress of the exact solution, and from the velocity and the
+    pressure of the pore fluid if it has them, which `radiated` gives per step
+    of its integration, as vectors in global coordinates; up to the time `end`,
+    if given. Each is relative to its largest magnitude at the receiver, or to
+    the one in `scales` if that is larger."""
     import fault1d
     import numpy as np
 
@@ -2982,26 +3009,39 @@ def _volume_deviations(names, rows, step, radiated, end=None):
     # the volume receivers sample on their own, up to a step before the end
     position = recorded[:, names.index("Time")] / step
     samples = np.rint(position).astype(int)
-    velocity, stress = radiated
     if np.all(np.abs(position - samples) <= 1e-6):
-        velocity, stress = velocity[samples], stress[samples]
+        fields = [field[samples] for field in radiated]
     else:
         # stepping locally, the rupture steps at its CFL limit, and the volume
         # receivers sample between the points of the integration
-        grid = np.arange(velocity.shape[0]) * step
+        grid = np.arange(radiated[0].shape[0]) * step
         times = recorded[:, names.index("Time")]
-        velocity, stress = (
+        fields = [
             np.column_stack([np.interp(times, grid, column) for column in field.T])
-            for field in (velocity, stress)
-        )
+            for field in radiated
+        ]
     deviations = {}
-    index = [names.index(name) for name in ("v1", "v2", "v3")]
-    error = np.linalg.norm(recorded[:, index] - velocity, axis=1)
-    deviations["velocity"] = float(error.max() / np.linalg.norm(velocity, axis=1).max())
-    index = [names.index(f"s_{name}") for name in fault1d.VOIGT]
-    error = np.linalg.norm(recorded[:, index] - stress, axis=1)
-    deviations["stress"] = float(error.max() / np.linalg.norm(stress, axis=1).max())
+    for (quantity, columns), field, scale in zip(
+        (
+            ("velocity", ("v1", "v2", "v3")),
+            ("stress", tuple(f"s_{name}" for name in fault1d.VOIGT)),
+            ("filtration", ("v1_f", "v2_f", "v3_f")),
+            ("pore-pressure", ("p",)),
+        ),
+        fields,
+        scales,
+    ):
+        index = [names.index(name) for name in columns]
+        error = np.linalg.norm(recorded[:, index] - field, axis=1)
+        deviations[quantity] = float(error.max() / max(_magnitude(field), scale))
     return deviations
+
+
+def _magnitude(field):
+    """The largest length of the vectors that are the rows of `field`."""
+    import numpy as np
+
+    return float(np.linalg.norm(field, axis=1).max())
 
 
 def _turned_fields(fields, rotation):
@@ -3746,6 +3786,34 @@ def case_to_judge(args, result):
     return case, 0
 
 
+def _porous_column(parameters, work, fault, materials, groups, media, extent, end):
+    """The P waves that the initial state of a case on fault1d sends through its
+    two porous `media`, those of the `groups` at x < 0 and at x > 0, between the
+    ends `extent` up to the time `end` (see fault1d.PorousColumn), or None if
+    the case starts at rest."""
+    import easimodel
+    import fault1d
+
+    kind = parameters.get("IniCondition", "cICType") or "zero"
+    if kind.strip("' ").lower() == "zero":
+        return None
+    if kind.strip("' ").lower() != "easi":
+        raise SystemExit(f"the initial condition {kind} has no exact solution here")
+    # what holds back the pore fluid: the fault, and where it bounds the two
+    # groups, the skins of both
+    skins = [fault]
+    if groups[0] != groups[1]:
+        skins += [
+            {**materials.get(None, {}), **materials.get(group, {})} for group in groups
+        ]
+    conductance = fault1d.in_series(
+        [float(skin.get("interface_conductance", math.inf)) for skin in skins]
+    )
+    model = easimodel.load(work / parameters.get("IniCondition", "filename"))
+    layers = fault1d.initial_pore_pressure(model, extent)
+    return fault1d.PorousColumn(*media, layers, conductance, end)
+
+
 def _command_exact(args):
     """Hold a rupture on a fault1d mesh against the exact solution of its 0D
     problem, a forced rupture front on fault2d against the one of the
@@ -3806,8 +3874,8 @@ def _command_exact(args):
             float(parameters.get("equations", "FreqRatio")),
             int(capabilities["mechanisms"]),
         )
+    groups = (left, right)
     try:
-        groups = (left, right)
         left = fault1d.medium_of(materials, left, attenuation)
         right = fault1d.medium_of(materials, right, attenuation)
         if (parameters.get("equations", "Plasticity") or "0").strip() != "0":
@@ -3916,7 +3984,26 @@ def _command_exact(args):
                 ) from reason
             deviations = compare_front(front, step, *_of_all(simulations))
         else:
-            problem = fault1d.Problem(rupture, fault, left, right, rotation=rotation)
+            energies = None
+            if energy_file(work, prefix).exists():
+                energies = read_energies(energy_file(work, prefix))
+            end = max([times[-1]] + [max(t) for t, _ in (energies or {}).values()])
+            spec = manifest["spec"]
+            origin = (spec["origin"] or [-0.5 * spec["size"][0]])[0]
+            extent = (origin, origin + spec["size"][0])
+            column = _porous_column(
+                parameters,
+                work,
+                fault,
+                materials,
+                groups,
+                (left, right),
+                extent,
+                end + interval,
+            )
+            problem = fault1d.Problem(
+                rupture, fault, left, right, rotation=rotation, column=column
+            )
             if problem.relaxation is not None:
                 # a medium that relaxes faster than the steps resolve, as a porous
                 # one does at the frequency of Biot, takes steps that resolve it
@@ -3924,10 +4011,6 @@ def _command_exact(args):
                 step = interval / max(
                     args.substeps, math.ceil(4.0 * interval * fastest)
                 )
-            energies = None
-            if energy_file(work, prefix).exists():
-                energies = read_energies(energy_file(work, prefix))
-            end = max([times[-1]] + [max(t) for t, _ in (energies or {}).values()])
             series = problem.solve(math.ceil(end / step) * step, step)
             indices = [round(t / step) for t in times]
             deviations = compare_fault1d(
@@ -3957,9 +4040,6 @@ def _command_exact(args):
                     {f"elementwise-{name}": value for name, value in found.items()}
                 )
             if energies is not None:
-                spec = manifest["spec"]
-                origin = (spec["origin"] or [-0.5 * spec["size"][0]])[0]
-                extent = (origin, origin + spec["size"][0])
                 area = spec["size"][1] * spec["size"][2]
                 found = compare_fault1d_energies(
                     problem, series, energies, len(simulations), area, extent, rotation

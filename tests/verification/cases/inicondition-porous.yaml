@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# An initial state for porous media: every quantity is a polynomial of its own
+# along a direction oblique to the axes, which starts all waves in the box of
+# the small meshes. It is the same in every material.
+!AffineMap
+matrix:
+  xi: [0.012, 0.005, -0.003]
+translation:
+  xi: 0.1
+components: !PolynomialMap
+  map:
+    s_xx: [0.4e6, -0.7e6, 1.0e6, -1.0e6]
+    s_yy: [-0.3e6, 0.5e6, 0.6e6, -0.8e6]
+    s_zz: [0.2e6, 0.4e6, -0.5e6, -0.9e6]
+    s_xy: [0.6e6, -0.2e6, 0.3e6, 0.2e6]
+    s_yz: [-0.1e6, 0.3e6, -0.2e6, 0.1e6]
+    s_xz: [0.5e6, 0.1e6, -0.4e6, -0.3e6]
+    v1:   [0.05, 0.08, -0.10, 0.02]
+    v2:   [-0.04, 0.06, 0.07, -0.01]
+    v3:   [0.03, -0.05, 0.02, 0.04]
+    p:    [0.8e6, -0.6e6, 0.9e6, 0.5e6]
+    v1_f: [0.01, -0.02, 0.015, 0.005]
+    v2_f: [0.005, 0.01, -0.008, 0.002]
+    v3_f: [-0.006, 0.004, 0.009, -0.003]

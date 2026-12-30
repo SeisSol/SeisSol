@@ -18,7 +18,9 @@
 #include "Core/Numerical/Transformation.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Setup/FaultParameterDB.h"
+#include "Features/DynamicRupture/Setup/Initializer/FaultSkins.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
+#include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/general/init.h"
 #include "GeneratedCode/general/kernel.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
@@ -231,13 +233,36 @@ void BaseDRInitializer::readLayers(
   logQuadratureRules(drStorage);
   seissol::initializer::FaultParameterDB faultParameterDB(faultMesh().mesh, models_);
   std::vector<StoreLayer> storeLayers;
+  const bool conductanceFromFault = faultProvides(conductanceParameter());
   for (auto& layer : drStorage.leaves(Ghost)) {
     storeLayers.push_back(request(faultParameterDB, layer));
+    if (conductanceFromFault) {
+      storeLayers.push_back(requestSkins(faultParameterDB, layer));
+    }
   }
   faultParameterDB.evaluate();
   for (const auto& storeLayer : storeLayers) {
     storeLayer();
   }
+  checkSkins(drStorage, *drParameters_, conductanceFromFault);
+}
+
+BaseDRInitializer::StoreLayer
+    BaseDRInitializer::requestSkins(seissol::initializer::FaultParameterDB& faultParameterDB,
+                                    DynamicRupture::Layer& layer) {
+  return dispatchConfig(layer.getIdentifier().config, [&](auto cfg) -> StoreLayer {
+    using Cfg = decltype(cfg);
+    if constexpr (HasPoreFluid<Cfg>) {
+      const auto conductances = std::make_shared<FaceConductances<Cfg>>(layer.size());
+      requestParameters<Cfg>(
+          faultParameterDB,
+          layer,
+          {{conductanceParameter(), reinterpret_cast<Real<Cfg>*>(conductances->data())}});
+      return [&layer, conductances] { addSkins<Cfg>(layer, *conductances); };
+    } else {
+      return [] {};
+    }
+  });
 }
 
 void BaseDRInitializer::readFault(DynamicRupture::Storage& drStorage) {

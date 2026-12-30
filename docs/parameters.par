@@ -112,6 +112,9 @@ strengthNormalStress = 'point' ! the normal stress of the waves that the strengt
                               ! or its 'average' or 'linear' fit over the face (all friction laws with a strength)
 strengthNormalStressWeightExponent = 0 ! 0, 1 or 2: the larger, the more the fit follows the points at the
                               ! centre of the face
+strengthPorePressure = 'mean' ! the pore pressure that the strength takes where the fault holds back the pore fluid
+                              ! of poroelastic media (interface_conductance in the yaml file of the fault): the
+                              ! 'mean' or the 'maximum' of both sides (all friction laws with a strength)
 prakashClifton = 0            ! 1: the strength follows the normal stress with a delay instead of at once
                               ! (all friction laws with a strength; FL = 6 is FL = 16 with it)
 pc_prakashLength = 0.1        ! prakashClifton = 1 only: it follows while the fault slips by about this length [m]

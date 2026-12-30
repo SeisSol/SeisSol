@@ -113,7 +113,7 @@ class BaseDRInitializer {
   /**
    * Reads the fault files once for all layers of `drStorage`: `request` asks for the parameters of
    * a layer (see requestParameters()), and returns what takes them to the storage after the files
-   * have been read.
+   * have been read. The faults between porous media also get the skins that the files give them.
    */
   void readLayers(
       DynamicRupture::Storage& drStorage,
@@ -178,6 +178,14 @@ class BaseDRInitializer {
   [[nodiscard]] std::string faultNameAlternatives(const std::vector<std::string>& parameter) const;
 
   private:
+  /**
+   * Asks `faultParameterDB` for the hydraulic conductance of the faults at the faces of `layer`, if
+   * they lie between porous media, and returns what gives them the skins that follow from it (see
+   * addSkins()).
+   */
+  StoreLayer requestSkins(seissol::initializer::FaultParameterDB& faultParameterDB,
+                          DynamicRupture::Layer& layer);
+
   /**
    * Checks how the initial stress (nucleation stress) is characterized. The user can either provide
    * the traction "T_n", "T_s", "T_d" ("Tnuc_n", "Tnuc_s", "Tnuc_d") or the full stress tensor

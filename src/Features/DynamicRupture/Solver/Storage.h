@@ -20,6 +20,7 @@
 #include "Core/Parallel/Helper.h"
 #include "Features/DynamicRupture/DRParameters.h"
 #include "Features/DynamicRupture/Misc.h"
+#include "Features/DynamicRupture/Physics/FaultSkin.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
@@ -77,6 +78,8 @@ struct DynamicRupture {
       Real<Cfg>[Cfg::ConvergenceOrder][tensor::QInterpolated<Cfg>::size()];
   template <typename Cfg>
   using FluxSolverArray = Real<Cfg>[tensor::fluxSolver<Cfg>::size()];
+  template <typename Cfg>
+  using FaceSkin = seissol::dr::FaultSkin<Cfg>;
 
   /// pointer to the degrees of freedom of the cell on the plus side, on the host
   struct TimeDofsPlus : public initializer::VariantVariable<RealPtr> {};
@@ -114,6 +117,8 @@ struct DynamicRupture {
   struct ImpAndEta : public initializer::VariantVariable<seissol::dr::ImpedancesAndEta> {};
   /// the impedances as full matrices; only set for anisotropic and poroelastic materials
   struct ImpedanceMatrices : public initializer::VariantVariable<seissol::dr::ImpedanceMatrices> {};
+  /// how much the fault holds back the pore fluid of a porous medium; see dr::FaultSkin
+  struct Skin : public initializer::VariantVariable<FaceSkin> {};
   /// the stress (Pa) of every source of this face, per point, in the coordinates of the face: the
   /// nucleations, then the initial state; see dr::stressSourceCount
   struct StressSourceInFaultCS : public initializer::VariantVariable<PointStresses> {};

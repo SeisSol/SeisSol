@@ -46,6 +46,11 @@ whose convolution with V the integration carries along (see Relaxation). The
 waves disperse on their way from the fault: their front arrives at the
 unrelaxed speed, damped, and leaves a tail behind it.
 
+The P waves of a porous column that starts out with a pore pressure of its own
+do not know of the slip, but the fault knows of them: they change its normal
+stress and its pore pressure, which differs between its sides where the fault
+holds the pore fluid back (see PorousColumn).
+
 fault2d draws the column out along y. A forced rupture front that runs along
 y faster than the shear waves outruns everything it sends out, and leaves
 every point of the fault behind it with the problem of fault1d, shifted to its
@@ -80,7 +85,8 @@ are meant to check:
 * the mechanisms of an anelastic medium are those of docs/attenuation.rst,
   fitted to the quality factors as Emmerich and Korn (1987) fit them;
 * a porous medium follows the equations of Biot as de la Puente et al. (2008)
-  pose them;
+  pose them, and a fault that holds back the pore fluid lets through what the
+  difference of the pore pressure drives through its conductance;
 * the plasticity is the viscoplastic relaxation of Drucker-Prager of Wollherr
   et al. (2018), without the split of each step into an elastic one and the
   relaxation, which leaves its stresses by about dt / (2 T_v).
@@ -250,6 +256,8 @@ def medium_of(maps, group, attenuation=None):
                 values["tortuosity"],
                 values["permeability"],
                 values["viscosity"],
+                values["bulk_solid"],
+                values["bulk_fluid"],
             )
             return Medium.porous(values["mu"], values["lambda"], porosity)
         if "c11" in values:
@@ -485,10 +493,21 @@ class Porosity:
     rho_U = rho_bar - rho_f^2 / m at once, with the fluid left behind, and
     rho_bar = rho_U (1 + D) once it follows, D = rho_f^2 / (m rho_U), at the
     frequency omega_c = nu / (kappa m) of Biot.
+
+    The bulk moduli of the grains and of the pore fluid matter to the P waves
+    only (see PorousColumn).
     """
 
     def __init__(
-        self, rho_solid, rho_fluid, porosity, tortuosity, permeability, viscosity
+        self,
+        rho_solid,
+        rho_fluid,
+        porosity,
+        tortuosity,
+        permeability,
+        viscosity,
+        bulk_solid=math.inf,
+        bulk_fluid=math.inf,
     ):
         rho_solid, rho_fluid = float(rho_solid), float(rho_fluid)
         porosity, tortuosity = float(porosity), float(tortuosity)
@@ -502,6 +521,8 @@ class Porosity:
         # rho_bar, rho_f, m and nu / kappa, of the momentum and the energy
         self.mixture, self.rho_fluid, self.inertia = mixture, rho_fluid, m
         self.drag = float(viscosity) / float(permeability)
+        self.porosity = porosity
+        self.bulk_solid, self.bulk_fluid = float(bulk_solid), float(bulk_fluid)
         # rho(s) maps the upper half-plane into the lower one
         self.upper = -1.0
         self.front_rate = 0.5 * self.excess * self.frequency
@@ -753,6 +774,304 @@ class Relaxation:
         return fronts, _talbot(transform, lags)
 
 
+# --------------------------------------------------------------------------
+# the P waves of porous media
+# --------------------------------------------------------------------------
+
+
+def in_series(conductances):
+    """The hydraulic conductance of skins that lie on top of each other, by
+    those of each, of which zero seals and an infinite one is none."""
+    if any(conductance == 0.0 for conductance in conductances):
+        return 0.0
+    resistance = sum(1.0 / conductance for conductance in conductances)
+    return 1.0 / resistance if resistance > 0.0 else math.inf
+
+
+class PorousColumn:
+    """The P waves that an initial pore pressure sends through a column of two
+    porous media, with a fault at x = 0 between them that may hold back the
+    pore fluid, and with outflow planes at its ends.
+
+    Along x, the velocity v of the skeleton and w of the fluid relative to it,
+    the stress sigma and the pore pressure p follow Biot's equations (see
+    Porosity),
+
+        R0 dV/dt + D V = dT/dx,    dT/dt = C dV/dx,
+
+    with V = (v, w), T = (sigma, -p), and
+
+        R0 = [[rho_bar, rho_f], [rho_f, m]],    D = diag(0, nu / kappa),
+        C = [[lambda + 2 mu + alpha^2 M, alpha M], [alpha M, M]],
+
+    where lambda and mu are the moduli of the skeleton and K its bulk modulus,
+    alpha = 1 - K / K_s and M = K_s / (alpha - phi (1 - K_s / K_f)), with the
+    bulk moduli K_s of the grains and K_f of the fluid. For the Laplace
+    variable s and R(s) = R0 + D / s,
+
+        V'' - (s K)^2 V = -C^-1 T0',    K(s) = (C^-1 R(s))^(1/2),
+
+    with the initial traction T0 = (0, -p0). Where p0 is a polynomial in x, so
+    is one solution, the sum of (s K)^(-2 j - 2) C^-1 T0^(2 j + 1) over j >= 0,
+    to which the waves exp(-/+ s K x) A add, a fast and a slow one along the
+    eigenvectors of K, with the traction -/+ Z exp(-/+ s K x) A of the
+    impedance Z = C K. The column consists of layers with a polynomial p0 each.
+    V and T are continuous from one to the next, but for the pore pressure at
+    the fault, whose hydraulic conductance k lets the flow w = k (p(-0) - p(+0))
+    through. The outflow planes absorb the waves of the impedance Z(oo) that
+    the media have at once, with T = -/+ Z(oo) V, and reflect a part of those
+    that have relaxed.
+
+    The slip lies in the fault plane: it has no part in these waves.
+
+    The solution on s = a + i omega is the Fourier transform of exp(-a t) times
+    the one over the time t. A Fourier series over four times the duration
+    inverts it, with a so large that next to nothing is left after that time.
+    """
+
+    # the frequencies of the series, and what is left after its period
+    _FREQUENCIES = 1 << 14
+    _REST = 1e-10
+
+    def __init__(self, left, right, layers, conductance, end):
+        """The column of the media `left` at x < 0 and `right` at x > 0, up to
+        the time `end`. The `layers` follow each other along x, each given by
+        its ends and the numpy.polynomial.Polynomial of its initial pore
+        pressure; one of them ends at the fault, whose conductance is
+        `conductance` (m / (Pa s))."""
+        starts, ends, _ = zip(*layers)
+        if starts[1:] != ends[:-1] or 0.0 not in starts[1:]:
+            raise ValueError("the layers leave gaps, or the fault within one of them")
+        period = 4.0 * end
+        self._damping = -math.log(self._REST) / period
+        self._step = 0.5 * period / self._FREQUENCIES
+        self.times = self._step * np.arange(math.ceil(end / self._step) + 2)
+        self._s = self._damping + 2j * math.pi / period * np.arange(
+            self._FREQUENCIES + 1
+        )
+        # takes the traction to the size of the velocity
+        self._scale = 1.0 / left.impedance[1, 1]
+        sides = [self._side(medium) for medium in (left, right)]
+        self.layers = [
+            (start, end, pressure, sides[0 if end <= 0.0 else 1])
+            for start, end, pressure in layers
+        ]
+        self._amplitudes = self._solve(conductance)
+
+    def _side(self, medium):
+        """What the waves of a medium need, see the class: its matrices, and
+        per s the slownesses of the fast and the slow wave, the projectors on
+        their eigenvectors, the impedance Z and (s K)^-2."""
+        pores = medium.dispersion
+        if not isinstance(pores, Porosity) or not math.isfinite(pores.bulk_solid):
+            raise Unsupported("a pore pressure takes porous media on both sides")
+        mu, lam = medium.stiffness[3, 3], medium.stiffness[0, 1]
+        alpha = 1.0 - (lam + 2.0 / 3.0 * mu) / pores.bulk_solid
+        storage = pores.bulk_solid / (
+            alpha - pores.porosity * (1.0 - pores.bulk_solid / pores.bulk_fluid)
+        )
+        coupling = alpha * storage
+        stiffness = np.array(
+            [[lam + 2.0 * mu + alpha * coupling, coupling], [coupling, storage]]
+        )
+        inertia = np.array(
+            [[pores.mixture, pores.rho_fluid], [pores.rho_fluid, pores.inertia]]
+        )
+        s = self._s[:, None, None]
+        square = np.linalg.solve(stiffness, inertia + np.diag([0.0, pores.drag]) / s)
+        half = 0.5 * np.trace(square, axis1=1, axis2=2)
+        product = np.linalg.det(square)
+        root = np.sqrt(half**2 - product)
+        # the larger eigenvalue first, from which the smaller one follows without
+        # a difference
+        slow = half + np.where((root * half.conj()).real < 0.0, -root, root)
+        fast = product / slow
+        gap = (slow - fast)[:, None, None]
+        waves = [
+            (np.sqrt(fast), (slow[:, None, None] * np.eye(2) - square) / gap),
+            (np.sqrt(slow), (square - fast[:, None, None] * np.eye(2)) / gap),
+        ]
+        slowness = sum(value[:, None, None] * projector for value, projector in waves)
+        # the root of a matrix of two rows with positive eigenvalues
+        at_once = np.linalg.solve(stiffness, inertia)
+        root = math.sqrt(np.linalg.det(at_once))
+        at_once = (at_once + root * np.eye(2)) / math.sqrt(
+            np.trace(at_once) + 2.0 * root
+        )
+        return {
+            "moduli": (lam, mu),
+            "alpha": alpha,
+            "storage": storage,
+            "stiffness": stiffness,
+            "inertia": inertia,
+            "drag": pores.drag,
+            # the stress along y and z that the strains of V' leave
+            "across": np.array([lam + alpha * coupling, coupling]),
+            "waves": waves,
+            "impedance": stiffness @ slowness,
+            "impedance-at-once": stiffness @ at_once,
+            "inverse": np.linalg.inv(square) / s**2,
+        }
+
+    def _state(self, index, x):
+        """V and the change of T since the start, the latter scaled, at `x` in
+        the layer `index`: the matrix by which the amplitudes of its waves make
+        them, of those from its start and of those from its end, and what the
+        polynomial adds."""
+        start, end, pressure, side = self.layers[index]
+        parts = []
+        for sign, distance in ((-1.0, x - start), (1.0, end - x)):
+            decay = sum(
+                np.exp(-self._s * slowness * distance)[:, None, None] * projector
+                for slowness, projector in side["waves"]
+            )
+            traction = sign * self._scale * side["impedance"] @ decay
+            parts.append(np.concatenate((decay, traction), axis=1))
+        velocity = np.zeros((self._s.size, 2), dtype=complex)
+        slope = np.zeros((self._s.size, 2), dtype=complex)
+        operator = side["inverse"] @ np.linalg.inv(side["stiffness"])
+        for order in range(1, pressure.degree() + 1, 2):
+            # T0 = (0, -p0)
+            velocity -= operator[:, :, 1] * pressure.deriv(order)(x)
+            slope -= operator[:, :, 1] * pressure.deriv(order + 1)(x)
+            operator = side["inverse"] @ operator
+        change = self._scale * slope @ side["stiffness"].T / self._s[:, None]
+        return np.concatenate(parts, axis=2), np.concatenate((velocity, change), axis=1)
+
+    def _solve(self, conductance):
+        """The amplitudes of the waves of all layers, per s."""
+        last = len(self.layers) - 1
+        # conditions that rows of (V, T) meet: per condition, the sum over ends
+        # of layers of a matrix times (V, T) there is zero
+        absorbed = [
+            self._scale * self.layers[index][3]["impedance-at-once"]
+            for index in (0, last)
+        ]
+        conditions = [[(0, 0, np.hstack((-absorbed[0], np.eye(2))))]]
+        for index in range(last):
+            before, after = np.eye(4), -np.eye(4)
+            if self.layers[index][1] == 0.0:
+                # w / k + p(+0) - p(-0) = 0, times what keeps it finite
+                share = 0.0
+                if conductance > 0.0:
+                    share = 1.0 / (1.0 + self._scale / conductance)
+                before[3] = (0.0, 1.0 - share, 0.0, share)
+                after[3] = (0.0, 0.0, 0.0, -share)
+            conditions.append([(index, 1, before), (index + 1, 0, after)])
+        conditions.append([(last, 1, np.hstack((absorbed[1], np.eye(2))))])
+
+        size = 4 * (last + 1)
+        matrix = np.zeros((self._s.size, size, size), dtype=complex)
+        known = np.zeros((self._s.size, size), dtype=complex)
+        row = 0
+        for condition in conditions:
+            rows = slice(row, row + condition[0][2].shape[0])
+            for index, end, factor in condition:
+                x = self.layers[index][end]
+                by_waves, rest = self._state(index, x)
+                rest[:, 3] -= self._scale * self.layers[index][2](x) / self._s
+                matrix[:, rows, 4 * index : 4 * index + 4] += factor @ by_waves
+                known[:, rows] -= rest @ factor.T
+            row = rows.stop
+        return np.linalg.solve(matrix, known[:, :, None])
+
+    def _layer(self, x, side=1):
+        """The index of a layer that holds `x`, at the fault the one on `side`."""
+        return next(
+            index
+            for index, (start, end, _, _) in enumerate(self.layers)
+            if start <= x <= end and (x != 0.0 or (end <= 0.0) == (side < 0))
+        )
+
+    def fields(self, x, side=1):
+        """What the receivers record at the distance `x` from the fault at the
+        `times`: the velocity v along x and w as "velocity" and "filtration",
+        the stress along x and across it as "stress" and "stress-across", and
+        the pore pressure as "pressure". At the fault, `side` is that of the
+        sign."""
+        index = self._layer(x, side)
+        by_waves, rest = self._state(index, x)
+        amplitudes = self._amplitudes[:, 4 * index : 4 * index + 4]
+        transform = (by_waves @ amplitudes)[:, :, 0] + rest
+        values = np.fft.irfft(transform, 2 * self._FREQUENCIES, axis=0)
+        values = values[: self.times.size] / self._step
+        values *= np.exp(self._damping * self.times)[:, None]
+        change = values[:, 2:] / self._scale
+        _, _, pressure, medium = self.layers[index]
+        strain = change @ np.linalg.inv(medium["stiffness"])
+        return {
+            "velocity": values[:, 0],
+            "filtration": values[:, 1],
+            "stress": change[:, 0],
+            "stress-across": strain @ medium["across"],
+            "pressure": pressure(x) - change[:, 1],
+        }
+
+    def energies(self, x):
+        """The densities of the energies of docs/energy-output.rst at the
+        distance `x` at the `times`: the "kinetic" energy
+        (rho_bar v^2 + 2 rho_f v w + m w^2) / 2, the "strain" energy of the
+        skeleton under the stress sigma + alpha p, with p^2 / (2 M) of the
+        pores, what Darcy's friction dissipates as "dissipation-rate", and the
+        "momentum" rho_bar v + rho_f w along x."""
+        medium = self.layers[self._layer(x)][3]
+        fields = self.fields(x)
+        velocity = np.column_stack((fields["velocity"], fields["filtration"]))
+        pressure = fields["pressure"]
+        lam, mu = medium["moduli"]
+        stress = fields["stress"] + medium["alpha"] * pressure
+        across = fields["stress-across"] + medium["alpha"] * pressure
+        squares = stress**2 + 2.0 * across**2
+        trace = stress + 2.0 * across
+        skeleton = squares - lam / (3.0 * lam + 2.0 * mu) * trace**2
+        momentum = velocity @ medium["inertia"]
+        return {
+            "kinetic": 0.5 * np.sum(velocity * momentum, axis=1),
+            "strain": skeleton / (4.0 * mu) + pressure**2 / (2.0 * medium["storage"]),
+            "dissipation-rate": medium["drag"] * fields["filtration"] ** 2,
+            "momentum": momentum[:, 0],
+        }
+
+
+def initial_pore_pressure(model, extent):
+    """The layers of a PorousColumn between the ends `extent`, from the easi
+    model `model` of an initial state (see easimodel): a pore pressure that
+    varies along x only, as a polynomial between the planes at which the model
+    has another component."""
+    planes = {float(extent[0]), 0.0, float(extent[1])}
+    planes.update(
+        plane for plane in easimodel.planes(model, "x") if extent[0] < plane < extent[1]
+    )
+    planes = sorted(planes)
+    layers = []
+    for start, end in zip(planes[:-1], planes[1:]):
+        middle, half = 0.5 * (start + end), 0.5 * (end - start)
+        nodes = middle + half * np.polynomial.chebyshev.chebpts1(9)
+        others = middle + half * np.linspace(-0.99, 0.99, 25)
+        values = {}
+        for x in np.concatenate((nodes, others)):
+            states = [
+                easimodel.evaluate_at(model, (x, y, z))
+                for y, z in ((0.0, 0.0), (-7.1, 23.9))
+            ]
+            if any(state is None for state in states) or states[0] != states[1]:
+                raise Unsupported("the initial state is not one along x only")
+            if any(value != 0.0 for name, value in states[0].items() if name != "p"):
+                raise Unsupported("the initial state is more than a pore pressure")
+            values[x] = states[0]["p"]
+        pressure = np.polynomial.Polynomial.fit(
+            nodes, [values[x] for x in nodes], 8, domain=(start, end)
+        )
+        largest_value = max(abs(value) for value in values.values())
+        pressure = pressure.trim(1e-12 * largest_value)
+        if any(abs(pressure(x) - values[x]) > 1e-10 * largest_value for x in others):
+            raise Unsupported(
+                "the initial pore pressure is no polynomial between planes"
+            )
+        layers.append((start, end, pressure))
+    return layers
+
+
 class Inputs:
     """The parameters of a case: the fault map first, then the parameter file.
 
@@ -780,6 +1099,16 @@ class Inputs:
         if default is None:
             raise Unsupported(f"the case gives none of {', '.join(names)}")
         return float(default)
+
+    def choice(self, name, *choices):
+        """The one of `choices` that the parameter file names, by default the
+        first."""
+        chosen = (
+            str(self.parameters.get(name.lower(), choices[0])).strip("'\" ").lower()
+        )
+        if chosen not in choices:
+            raise Unsupported(f"{name} = {chosen!r} is not supported")
+        return chosen
 
 
 def strike_and_dip(normal):
@@ -882,15 +1211,28 @@ class Loading:
     returns the map of fault_frame, from y and z to the strike and the dip.
 
     In a porous medium, each of them comes with a pore pressure on the fault,
-    p and nuc_p, which takes a part of the normal stress off the friction.
+    p and nuc_p, which takes a part of the normal stress off the friction. The
+    P waves of a PorousColumn `column` add their normal stress and their pore
+    pressure; where the latter differs between the sides of the fault, the
+    friction takes the mean of both or the larger one, as strengthPorePressure
+    states.
     """
 
     # the names of a traction in fault coordinates, by the prefix of the
     # stress it replaces, with those SeisSol takes in their stead
     _TRACTIONS = {"s_": (("T_n", "Pn0"), ("T_s", "Ts0"), ("T_d", "Td0"))}
 
-    def __init__(self, inputs, frame):
+    def __init__(self, inputs, frame, column=None):
         self._frame = frame
+        self.waves = None
+        rule = inputs.choice("strengthPorePressure", "mean", "maximum")
+        if column is not None:
+            left, right = (column.fields(0.0, side) for side in (-1, 1))
+            pressures = left["pressure"], right["pressure"]
+            pressure = 0.5 * (pressures[0] + pressures[1])
+            if rule == "maximum":
+                pressure = np.maximum(*pressures)
+            self.waves = column.times, left["stress"], pressure
         self.initial = self._traction(inputs, "s_")
         self.initial_pressure = inputs.get("p", default=0.0)
         self.sources = []
@@ -942,13 +1284,19 @@ class Loading:
             normal += fraction * dn
             along_y += fraction * dy
             along_z += fraction * dz
+        if self.waves is not None:
+            times, stress, _ = self.waves
+            normal += float(np.interp(t, times, stress))
         return normal, along_y, along_z
 
     def pore_pressure(self, t):
-        """The pore pressure of the porous medium on the fault."""
+        """The pore pressure of the porous medium that the friction takes."""
         pressure = self.initial_pressure
         for value, (_, onset, rise) in zip(self.source_pressures, self.sources):
             pressure += smooth_step(t - onset, rise) * value
+        if self.waves is not None:
+            times, _, of_waves = self.waves
+            pressure += float(np.interp(t, times, of_waves))
         return pressure
 
     def is_dry(self):
@@ -1687,7 +2035,8 @@ class Problem:
 
     `dynamic_rupture` maps the names of the DynamicRupture section of the
     parameter file to their values, `fault` is the constant map of the fault,
-    and `left` and `right` are the media at x < 0 and at x > 0.
+    and `left` and `right` are the media at x < 0 and at x > 0. `column` holds
+    the P waves that run through them from the start on, a PorousColumn.
 
     A slip rate V = v(x > 0) - v(x < 0), which lies in the fault plane, leaves
     the traction t = -H V on the fault, H = (Y_left + Y_right)^-1, since the
@@ -1700,9 +2049,21 @@ class Problem:
     isotropic medium, H_tt = eta I, and n is the direction of tau_load.
     """
 
-    def __init__(self, dynamic_rupture, fault, left, right, front=None, rotation=None):
+    def __init__(
+        self,
+        dynamic_rupture,
+        fault,
+        left,
+        right,
+        front=None,
+        rotation=None,
+        column=None,
+    ):
         self.inputs = Inputs(dynamic_rupture, fault)
         self.rotation = rotation
+        if column is not None and rotation is not None:
+            raise Unsupported("P waves take a mesh that is not turned")
+        self.column = column
         law = int(self.inputs.get("FL"))
         # FL=6 stands for FL=16 with the regularization, and FL=2 for FL=16
         self.law = 16 if law in (2, 6) else law
@@ -1730,7 +2091,7 @@ class Problem:
         )
         self.eta = float(self.eta_shear[0, 0])
         self._direction = None
-        self.loading = Loading(self.inputs, lambda: self.frame)
+        self.loading = Loading(self.inputs, lambda: self.frame, column)
         if not self.loading.is_dry() and not all(
             isinstance(medium.dispersion, Porosity) for medium in (left, right)
         ):
@@ -2032,7 +2393,8 @@ class Problem:
         x > 0 and -Y H V on the side x < 0, Y being the admittance of the side.
         Each of the three waves of a side carries its part q (q . v) away at
         its own speed c, with the strain du/dx = -/+ q (q . v) / c on the side
-        x > 0 / x < 0, and the stress follows from the strain.
+        x > 0 / x < 0, and the stress follows from the strain. The P waves of
+        the column add to them.
         """
         medium = self.left if x < 0.0 else self.right
         side = -1.0 if x < 0.0 else 1.0
@@ -2040,7 +2402,13 @@ class Problem:
         if self.front is not None:
             return self._radiated_inclined(series, x, medium, side)
         if self.relaxation is not None:
-            return self._radiated_relaxing(series, x, medium, side)
+            velocity, stress = self._radiated_relaxing(series, x, medium, side)
+            if self.column is not None:
+                waves = self._along_x(series, x)
+                velocity[:, 0] += waves["velocity"]
+                stress[:, 0] += waves["stress"]
+                stress[:, 1:3] += waves["stress-across"][:, None]
+            return velocity, stress
         slip_rate = np.zeros((time.size, 3))
         slip_rate[:, 1] = series["slip-rate-y"]
         slip_rate[:, 2] = series["slip-rate-z"]
@@ -2055,6 +2423,23 @@ class Problem:
             gradient += np.outer(-side * delayed / speed, polarization)
         stress = gradient @ medium.stiffness[:, _ALONG_X].T
         return velocity, stress
+
+    def _along_x(self, series, x):
+        """The P waves of the column at the distance x, at the times of the
+        series (see PorousColumn.fields)."""
+        return {
+            name: np.interp(series["time"], self.column.times, values)
+            for name, values in self.column.fields(x).items()
+        }
+
+    def pore_fluid(self, series, x):
+        """The velocity (x, y, z) of the pore fluid relative to the skeleton,
+        and the pore pressure, of the waves at the distance x, as the receivers
+        record them."""
+        waves = self._along_x(series, x)
+        across = self.relaxing_fields(series, x)["fluid"]
+        filtration = np.column_stack((waves["filtration"], across))
+        return filtration, waves["pressure"][:, None]
 
     def _radiated_relaxing(self, series, x, medium, side, factors=()):
         """The shear wave a side sends out into an isotropic medium that
@@ -3198,6 +3583,7 @@ def self_test():
             ),
             1e-12,
         )
+    _check_porous_column(check)
     # a medium without pores has none, and SeisSol does not read it there
     Problem({"FL": 16}, dry | friction, solid, solid)
     try:
@@ -3207,6 +3593,147 @@ def self_test():
         refused = True
     check("a medium without pores takes no pore pressure", float(not refused), 0.0)
     return failures
+
+
+def _check_porous_column(check):
+    """Hold the P waves of PorousColumn against what is known in closed form,
+    by the function `check` of the self-test."""
+    first, second = (
+        {"mu": modulus, "lambda": modulus, "rho": 2600.0, "rho_fluid": 1000.0}
+        | {"porosity": 0.3, "tortuosity": 1.5, "permeability": 1.0e-9}
+        | {"bulk_solid": 80.0e9, "bulk_fluid": 2.5e9, "viscosity": 0.001}
+        for modulus in (3.24e10, 1.62e10)
+    )
+    peak, width, end = 40.0e6, 100.0 / 3.0, 0.125
+    xi = np.polynomial.Polynomial([-1.0, 1.0 / width])
+    pulse = peak * (1.0 - xi**2) ** 2
+    nothing = np.polynomial.Polynomial([0.0])
+    layers = [
+        (-200.0, 0.0, nothing),
+        (0.0, 2.0 * width, pulse),
+        (2.0 * width, 200.0, nothing),
+    ]
+    skins = (math.inf, 1.0e-7, 0.0)
+
+    # Without Darcy's friction, the waves do not disperse, and the outflow planes
+    # absorb them. Half of the pulse runs towards the fault, each of the two
+    # waves i with its part P_i of the velocity Z^-1 T0 / 2, at the speed 1 / k_i,
+    # and with twice its traction, the fault moves by
+    # (Z_left + Z_right + diag(0, 1 / k)) U = 2 Z_right V_arriving.
+    left, right = (
+        medium_of({None: values | {"viscosity": 0.0}}, 1) for values in (first, second)
+    )
+    for conductance in skins:
+        column = PorousColumn(left, right, layers, conductance, end)
+        before, _, after = (layer[3] for layer in column.layers)
+        # K = C^-1 Z, whose eigenvectors are those of the waves
+        slownesses, vectors = np.linalg.eig(
+            np.linalg.solve(after["stiffness"], after["impedance-at-once"])
+        )
+        slownesses, vectors = np.real(slownesses), np.real(vectors)
+        parts = np.linalg.solve(
+            vectors, np.linalg.solve(after["impedance-at-once"], (0.0, -0.5))
+        )
+        distances = column.times[:, None] / slownesses
+        pressures = np.where(distances < 2.0 * width, pulse(distances), 0.0)
+        arriving = 2.0 * pressures * parts @ vectors.T @ after["impedance-at-once"]
+        total = before["impedance-at-once"] + after["impedance-at-once"]
+        if conductance > 0.0:
+            total = total + np.diag([0.0, 1.0 / conductance])
+            moved = np.linalg.solve(total, arriving.T).T
+        else:
+            moved = np.outer(arriving[:, 0] / total[0, 0], (1.0, 0.0))
+        tractions = (
+            moved @ before["impedance-at-once"],
+            arriving - moved @ after["impedance-at-once"],
+        )
+        deviation = 0.0
+        for side, traction in zip((-1, 1), tractions):
+            found = column.fields(0.0, side)
+            deviation = largest(
+                deviation,
+                np.max(np.abs(found["stress"] - traction[:, 0])) / peak,
+                np.max(np.abs(found["pressure"] + traction[:, 1])) / peak,
+            )
+        check(
+            f"P waves at a fault of the conductance {conductance:g} between media "
+            "without friction in their pores",
+            deviation,
+            1e-6,
+        )
+
+    # What the column holds at the start is what it holds later, what Darcy's
+    # friction and the core of the fault dissipate, and what leaves it at the
+    # outflow planes.
+    left, right = (medium_of({None: values}, 1) for values in (first, second))
+    column = PorousColumn(left, right, layers, 1.0e-7, end)
+    held, lost = 0.0, 0.0
+    for start, stop, _, _ in column.layers:
+        half = 0.5 * (stop - start)
+        for node, weight in zip(*np.polynomial.legendre.leggauss(48)):
+            found = column.energies(0.5 * (start + stop) + half * node)
+            held = held + half * weight * (found["kinetic"] + found["strain"])
+            lost = lost + half * weight * found["dissipation-rate"]
+    before, after = (column.fields(0.0, side) for side in (-1, 1))
+    lost = lost + before["filtration"] * (before["pressure"] - after["pressure"])
+    for x, sign in ((-200.0, 1.0), (200.0, -1.0)):
+        found = column.fields(x)
+        power = found["stress"] * found["velocity"]
+        lost = lost + sign * (power - found["pressure"] * found["filtration"])
+    steps = 0.5 * (lost[1:] + lost[:-1]) * np.diff(column.times)
+    balance = held + np.concatenate(([0.0], np.cumsum(steps)))
+    check(
+        "the energy of the P waves at a fault that holds the pore fluid back",
+        float(np.max(np.abs(balance / balance[0] - 1.0))),
+        1e-5,
+    )
+
+    # Between equal media, the fault is a plane of symmetry: what it holds back
+    # changes neither the normal stress nor the mean of the pore pressures of
+    # both sides.
+    found = [
+        [column.fields(0.0, side) for side in (-1, 1)]
+        for column in (
+            PorousColumn(left, left, layers, conductance, end) for conductance in skins
+        )
+    ]
+    means = [0.5 * (before["pressure"] + after["pressure"]) for before, after in found]
+    check(
+        "the mean pore pressure at a fault between equal media",
+        float(
+            largest(
+                *(np.max(np.abs(mean - means[0])) / peak for mean in means[1:]),
+                *(
+                    np.max(np.abs(sides[0]["stress"] - found[0][0]["stress"])) / peak
+                    for sides in found[1:]
+                ),
+            )
+        ),
+        1e-9,
+    )
+
+    # the friction takes the mean of both pressures or the larger one, less what
+    # it adds to the normal stress
+    fault = {"s_xx": -140.0e6, "s_xy": 70.0e6, "p": 20.0e6}
+    fault |= {"mu_s": 0.677, "mu_d": 0.525, "d_c": 0.08}
+    column = PorousColumn(left, right, layers, 0.0, end)
+    before, after = (column.fields(0.0, side) for side in (-1, 1))
+    deviation = 0.0
+    for rule, pressure in (
+        ("mean", 0.5 * (before["pressure"] + after["pressure"])),
+        ("maximum", np.maximum(before["pressure"], after["pressure"])),
+    ):
+        loading = Problem(
+            {"FL": 16, "strengthPorePressure": rule}, fault, left, right, column=column
+        ).loading
+        for index in (0, 700, 2000):
+            t = column.times[index]
+            deviation = largest(
+                deviation,
+                abs(loading.pore_pressure(t) - 20.0e6 - pressure[index]) / peak,
+                abs(loading(t)[0] + 140.0e6 - before["stress"][index]) / peak,
+            )
+    check("the pore pressure that the friction takes", deviation, 1e-12)
 
 
 def _bessel_i(order, z, terms=60):

@@ -161,6 +161,19 @@ The exact solutions
    which the same quadrature and inversion take. The integration takes steps
    that resolve the frequency of Biot.
 
+   The slip sends out shear waves alone, but P waves may reach a fault in a
+   porous medium from elsewhere, and change its normal stress and its pore
+   pressure. ``fault1d.PorousColumn`` has those that a pore pressure sends out
+   which is out of balance at the start, a polynomial within each of several
+   layers. For each frequency of a Fourier series, damped in time, both P
+   waves, the fast and the slow one, run through every layer in both
+   directions, next to a polynomial that balances the initial state; they meet
+   at the boundaries of the layers, at the absorbing ends, and at the fault,
+   across which the pore pressure jumps by :math:`q / k` for the filtration
+   velocity :math:`q` and the conductance :math:`k` of its core. The strength
+   takes the normal stress and the pore pressure that these waves bring to the
+   fault as a part of its load.
+
    Under plasticity whose Drucker-Prager parameters have no cohesion, friction
    or initial stress, the yield is zero, and every deviatoric stress relaxes
    towards zero with the time :math:`T_v` (Wollherr et al., 2018), as in a
@@ -241,6 +254,10 @@ Case                                                   What it adds
                                                        frequency of Biot within the band of the rupture and a
                                                        pore pressure on the fault, and slip weakening with
                                                        that frequency at 17 kHz (``-stiff``)
+``fault1d-poroelastic-*-inflow``, ``-inflow-skin``,    P waves that a pore pressure next to the fault sends
+``-inflow-sealed``                                     across it: an open fault between two media, one whose
+                                                       core and both of whose media hold back the pore fluid,
+                                                       and a sealed one that takes the larger pressure
 ``fault1d-plastic-*``                                  plasticity without a yield (``fault1d-long``), with
                                                        :math:`T_v` = 1/16 s: slip weakening and rate and state
 ====================================================== =========================================================
@@ -291,7 +308,11 @@ that all of this holds at their position; the comparison checks that they do,
 for the quadrature of the build, and compares the quantities of the Gauss
 points only where they do. Where none of them does, as with Stroud's rules,
 whose points depend on the order of the vertices of a face, the thresholds of
-those quantities are not applied either.
+those quantities are not applied either. The volume receivers report the
+velocity and the stress, and where P waves run through a porous medium also the
+filtration velocity and the pore pressure; these two are compared relative to
+the receiver where they are largest, as next to nothing of the pore fluid moves
+behind a fault that seals.
 
 Each quantity is compared as its largest deviation over time, relative to the
 largest value of the exact solution, the events as their deviation relative

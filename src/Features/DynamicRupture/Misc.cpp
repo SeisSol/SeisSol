@@ -102,6 +102,7 @@ FrictionLawParameters<RealT>::FrictionLawParameters(
       energiesFromAcrossFaultVelocities(parameters.energiesFromAcrossFaultVelocities),
       strengthNormalStress(parameters.strengthNormalStress),
       strengthNormalStressWeightExponent(parameters.strengthNormalStressWeightExponent),
+      strengthPorePressure(parameters.strengthPorePressure),
       resampleState(parameters.stateResampling ==
                     seissol::initializer::parameters::StateResampling::Full),
       timeSweeps(parameters.frictionTimeSweeps) {}

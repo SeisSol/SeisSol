@@ -17,6 +17,7 @@
 #include "Core/Memory/Typedefs.h"
 #include "Core/Numerical/GaussianNucleationFunction.h"
 #include "Features/DynamicRupture/Misc.h"
+#include "Features/DynamicRupture/Physics/FaultSkin.h"
 #include "Features/DynamicRupture/Physics/FaultStrength.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/tensor.h"
@@ -214,10 +215,71 @@ SEISSOL_HOSTDEVICE inline void precomputeStressFromQInterpolated(
       faultStresses.normalStress[i] = res[0] * etaPDamp;
       faultStresses.traction1[i] = res[1];
       faultStresses.traction2[i] = res[2];
-      if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Poroelastic) {
+      if constexpr (HasPoreFluid<Cfg>) {
+        // the fault holds nothing back so far, see holdBackPoreFluid
         faultStresses.fluidPressure[i] = res[3];
+        faultStresses.sidePressures.plus[i] = res[3];
+        faultStresses.sidePressures.minus[i] = res[3];
       }
     }
+  }
+}
+
+/**
+ * Takes into the stresses at a fault in a porous medium that it holds back the pore fluid (see
+ * FaultSkin): the pore pressures of both sides, which differ then, and the part of the normal
+ * stress that follows from it. Nothing changes on a face without a skin.
+ *
+ * @param[in,out] faultStresses the stresses of precomputeStressFromQInterpolated, without a skin
+ * @param[in] skin the skin of the face
+ * @param[in] strengthPorePressure which pore pressure the strength takes
+ * @param[in] qInterpolatedPlus the unknowns of the plus side at the time points of the step
+ * @param[in] qInterpolatedMinus the unknowns of the minus side at the time points of the step
+ * @param[in] etaPDamp the factor on the normal stress
+ * @param[in] step the index of the time point in the step
+ * @param[in] startIndex the first point of the range
+ */
+template <typename Cfg, RangeType Type = RangeType::CPU>
+SEISSOL_HOSTDEVICE inline void holdBackPoreFluid(
+    FaultStresses<Cfg, RangeExecutor<Type>::Exec>& __restrict faultStresses,
+    const FaultSkin<Cfg>& __restrict skin,
+    misc::StrengthPorePressure strengthPorePressure,
+    const Real<Cfg> qInterpolatedPlus[misc::TimeSteps<Cfg>][tensor::QInterpolated<Cfg>::size()],
+    const Real<Cfg> qInterpolatedMinus[misc::TimeSteps<Cfg>][tensor::QInterpolated<Cfg>::size()],
+    Real<Cfg> etaPDamp,
+    uint32_t step,
+    uint32_t startIndex = 0) {
+  static_assert(HasPoreFluid<Cfg>);
+  using real = Real<Cfg>;
+  if (!skin.exists) {
+    return;
+  }
+
+  using QInterpolatedShapeT =
+      const real(*__restrict)[misc::NumQuantities<Cfg>][misc::NumPaddedPoints<Cfg>];
+  const auto* __restrict qIPlus = (reinterpret_cast<QInterpolatedShapeT>(qInterpolatedPlus))[step];
+  const auto* __restrict qIMinus =
+      (reinterpret_cast<QInterpolatedShapeT>(qInterpolatedMinus))[step];
+  using namespace dr::misc::quantity_indices;
+  using Range = NumPoints<Cfg, Type>::Range;
+
+#ifndef ACL_DEVICE
+#pragma omp simd
+#endif
+  for (auto index = Range::Start; index < Range::End; index += Range::Step) {
+    const auto i{startIndex + index};
+    const real jump = skin.template pressureJump<real>(
+        i,
+        {qIPlus[N][i], qIPlus[FP][i], qIPlus[U][i], qIPlus[FU][i]},
+        {qIMinus[N][i], qIMinus[FP][i], qIMinus[U][i], qIMinus[FU][i]});
+    const real pressureMinus = faultStresses.fluidPressure[i] - skin.pressureShare * jump;
+    const real pressurePlus = pressureMinus + jump;
+
+    faultStresses.normalStress[i] -= etaPDamp * skin.stressShare * jump;
+    faultStresses.sidePressures.plus[i] = pressurePlus;
+    faultStresses.sidePressures.minus[i] = pressureMinus;
+    faultStresses.fluidPressure[i] =
+        strengthPressure<real>(strengthPorePressure, pressurePlus, pressureMinus);
   }
 }
 
@@ -256,7 +318,7 @@ SEISSOL_HOSTDEVICE inline void initializeTractionResults(
  * dissertation.
  *
  * @param[in,out] state the sums over the time points
- * @param[in] faultStresses the trial stresses, whose pore pressure friction leaves as it is
+ * @param[in] faultStresses the trial stresses, whose pore pressures friction leaves as they are
  * @param[in] tractionResults the tractions after the friction solve
  * @param[in] impAndEta the impedances of both sides
  * @param[in] impedanceMatrices the same as matrices, for anisotropic and poroelastic materials
@@ -343,46 +405,54 @@ SEISSOL_HOSTDEVICE inline void postcomputeImposedStateFromNewStress(
       const auto normalStress = tractionResults.normalStress[i];
       const auto traction1 = tractionResults.traction1[i];
       const auto traction2 = tractionResults.traction2[i];
-      const auto fluidPressure = faultStresses.fluidPressure[i];
 
-      const auto handleSide =
-          [&](auto& imposedState, const auto& qI, const auto& mZ, Real<Cfg> sign) {
-            constexpr std::uint32_t Count =
-                model::MaterialOf<Cfg>::Type == model::MaterialType::Poroelastic ? 4 : 3;
+      const auto handleSide = [&](auto& imposedState,
+                                  const auto& qI,
+                                  const auto& mZ,
+                                  [[maybe_unused]] const auto& porePressure,
+                                  Real<Cfg> sign) {
+        constexpr std::uint32_t Count =
+            model::MaterialOf<Cfg>::Type == model::MaterialType::Poroelastic ? 4 : 3;
 
-            imposedState[N][i] += weight * normalStress;
-            imposedState[T1][i] += weight * traction1;
-            imposedState[T2][i] += weight * traction2;
+        imposedState[N][i] += weight * normalStress;
+        imposedState[T1][i] += weight * traction1;
+        imposedState[T2][i] += weight * traction2;
 
-            Real<Cfg> diff[Count]{};
-            diff[0] = (normalStress - qI[o][N][i]) * sign;
-            diff[1] = (traction1 - qI[o][T1][i]) * sign;
-            diff[2] = (traction2 - qI[o][T2][i]) * sign;
+        Real<Cfg> diff[Count]{};
+        diff[0] = (normalStress - qI[o][N][i]) * sign;
+        diff[1] = (traction1 - qI[o][T1][i]) * sign;
+        diff[2] = (traction2 - qI[o][T2][i]) * sign;
 
-            if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Poroelastic) {
-              imposedState[FP][i] += weight * fluidPressure;
-              diff[3] = (fluidPressure - qI[o][FP][i]) * sign;
-            }
+        if constexpr (HasPoreFluid<Cfg>) {
+          imposedState[FP][i] += weight * porePressure[i];
+          diff[3] = (porePressure[i] - qI[o][FP][i]) * sign;
+        }
 
-            const auto handleEntry = [&](auto linear, auto qindex) {
-              Real<Cfg> acc = 0;
+        const auto handleEntry = [&](auto linear, auto qindex) {
+          Real<Cfg> acc = 0;
 #pragma unroll
-              for (std::uint32_t k = 0; k < Count; ++k) {
-                acc += mZ[Count * k + linear] * diff[k];
-              }
-              imposedState[qindex][i] += weight * (qI[o][qindex][i] + acc);
-            };
+          for (std::uint32_t k = 0; k < Count; ++k) {
+            acc += mZ[Count * k + linear] * diff[k];
+          }
+          imposedState[qindex][i] += weight * (qI[o][qindex][i] + acc);
+        };
 
-            handleEntry(0, U);
-            handleEntry(1, V);
-            handleEntry(2, W);
-            if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Poroelastic) {
-              handleEntry(3, FU);
-            }
-          };
+        handleEntry(0, U);
+        handleEntry(1, V);
+        handleEntry(2, W);
+        if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Poroelastic) {
+          handleEntry(3, FU);
+        }
+      };
 
-      handleSide(state.minus, qIMinus, impedanceMatrices.impedanceNeig, -1);
-      handleSide(state.plus, qIPlus, impedanceMatrices.impedance, 1);
+      if constexpr (HasPoreFluid<Cfg>) {
+        const auto& pressures = faultStresses.sidePressures;
+        handleSide(state.minus, qIMinus, impedanceMatrices.impedanceNeig, pressures.minus, -1);
+        handleSide(state.plus, qIPlus, impedanceMatrices.impedance, pressures.plus, 1);
+      } else {
+        handleSide(state.minus, qIMinus, impedanceMatrices.impedanceNeig, nullptr, -1);
+        handleSide(state.plus, qIPlus, impedanceMatrices.impedance, nullptr, 1);
+      }
     }
   }
 }

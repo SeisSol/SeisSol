@@ -419,6 +419,16 @@ SEISSOL_HOSTDEVICE inline void
                                                        etaPDamp,
                                                        timeIndex,
                                                        firstPoint(ctx));
+  if constexpr (HasPoreFluid<Cfg>) {
+    common::holdBackPoreFluid<Cfg, Type>(ctx.faultStresses,
+                                         ctx.data->skin[ctx.ltsFace],
+                                         ctx.data->drParameters.strengthPorePressure,
+                                         ctx.data->qInterpolatedPlus[ctx.ltsFace],
+                                         ctx.data->qInterpolatedMinus[ctx.ltsFace],
+                                         etaPDamp,
+                                         timeIndex,
+                                         firstPoint(ctx));
+  }
 
   const auto sourceCount = ctx.data->drParameters.sourceCount;
   common::computeInitialStress<Cfg, Type>(

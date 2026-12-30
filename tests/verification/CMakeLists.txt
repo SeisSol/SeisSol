@@ -212,6 +212,8 @@ seissol_add_minimesh(NAME periodicx72-cells PRESET periodicx72 ARGS --topology-f
 seissol_add_minimesh(NAME periodicx72-plain PRESET periodicx72 ARGS --no-format-attributes)
 seissol_add_minimesh(NAME periodicx72-cells-plain PRESET periodicx72
                      ARGS --topology-format identify-face --no-format-attributes)
+# a fault between two groups
+seissol_add_minimesh(NAME fault48-bimaterial PRESET fault48 ARGS --group-split x)
 seissol_add_minimesh(NAME box72 PRESET box48 ARGS --cells 3,2,2)
 seissol_add_minimesh(NAME box72-identify PRESET box48 ARGS --cells 3,2,2 --identify x --no-check)
 # no boundary condition on one side, and one that no version of SeisSol knows

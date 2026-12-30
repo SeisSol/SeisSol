@@ -21,6 +21,7 @@
 #include "Core/Memory/Tree/Backmap.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
+#include "Features/DynamicRupture/Physics/FaultSkin.h"
 #include "Features/DynamicRupture/Physics/Impedances.h"
 #include "Features/DynamicRupture/Setup/DynamicRuptureImpedance.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
@@ -31,7 +32,8 @@
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Datastructures.h" // IWYU pragma: keep
-#include "WavePropagation/Physics/Impedance.h"      // IWYU pragma: keep
+#include "WavePropagation/Physics/FaceCoupling.h"
+#include "WavePropagation/Physics/Impedance.h" // IWYU pragma: keep
 #include "WavePropagation/Physics/ImpedanceBase.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
 #include "WavePropagation/Solver/Storage.h"
@@ -123,15 +125,21 @@ void copyEigenToYateto(const Eigen::Matrix<T, Dim1, Dim2>& matrix,
  * Their code generator gives the traction averaging matrices the full pattern, and their Riemann
  * problem couples the traction components. Everything else, isotropic elastic and viscoelastic
  * included, uses the scalar impedances.
+ *
+ * In porous media, the face also gets the skins that the materials have at the boundary of their
+ * regions of the mesh, if it is a part of it (`regionBoundary`); the fault files may add one (see
+ * initializer::addSkins).
  */
 template <typename Cfg, typename MaterialT>
 void initializeFaultImpedance(const Fault& fault,
                               std::size_t meshFace,
                               const MaterialT& plusMaterial,
                               const MaterialT& minusMaterial,
+                              bool regionBoundary,
                               seissol::dr::ImpedanceMatrices<Cfg>& impedanceMatrices,
                               DRGodunovData<Cfg>& godunovData,
-                              seissol::dr::ImpedancesAndEta<Cfg>& impAndEta) {
+                              seissol::dr::ImpedancesAndEta<Cfg>& impAndEta,
+                              seissol::dr::FaultSkin<Cfg>& skin) {
   if constexpr (MaterialT::Type == seissol::model::MaterialType::Anisotropic ||
                 MaterialT::Type == seissol::model::MaterialType::Poroelastic) {
     using ImpedanceCompute = seissol::model::ImpedanceCompute<MaterialT>;
@@ -224,8 +232,21 @@ void initializeFaultImpedance(const Fault& fault,
       impAndEta.invZsNeig = invZsNeig;
       impAndEta.etaS = etaS;
       impAndEta.invEtaS = 1.0 / etaS;
+
+      skin = seissol::initializer::model::faultSkin<Cfg>(
+          faultImpedance,
+          seissol::model::seriesConductance(
+              seissol::model::sideConductance(plusMaterial, regionBoundary),
+              seissol::model::sideConductance(minusMaterial, regionBoundary)));
     }
   }
+}
+
+/// Whether the face `side` of the cell at `position` is at the boundary of the region of the mesh
+/// that the cell is in.
+bool boundsRegion(LTS::Storage& ltsStorage, const StoragePosition& position, std::int8_t side) {
+  const auto& cell = ltsStorage.lookup<LTS::SecondaryInformation>(position);
+  return ltsStorage.lookup<LTS::SecondaryInformation>(cell.faceNeighbors[side]).group != cell.group;
 }
 
 /// Writes TinvT, the transpose of matTinv. Through the view rather than through a kernel, because
@@ -305,6 +326,7 @@ void initializeDynamicRuptureMatricesOfLayer(DynamicRupture::Layer& layer,
   auto* waveSpeedsMinus = layer.var<DynamicRupture::WaveSpeedsMinus>();
   auto* impAndEta = layer.var<DynamicRupture::ImpAndEta>(Cfg());
   auto* impedanceMatrices = layer.var<DynamicRupture::ImpedanceMatrices>(Cfg());
+  auto* skins = layer.var<DynamicRupture::Skin>(Cfg());
 
   // The body of the loop holds no lambda: with one in it, NVHPC 24.9 runs the loop wrongly with
   // several threads (see transposeInverseRotation).
@@ -448,11 +470,14 @@ void initializeDynamicRuptureMatricesOfLayer(DynamicRupture::Layer& layer,
 
     assert(plusLtsId.has_value() || minusLtsId.has_value());
 
+    // whether the regions of the mesh on both sides differ
+    bool regionBoundary = false;
     if (plusLtsId.has_value()) {
       const auto& cellMaterialData = ltsStorage.lookup<LTS::Material>(*plusLtsId);
       plusMaterial = dynamic_cast<seissol::model::MaterialOf<Cfg>*>(cellMaterialData.local);
       minusMaterial = dynamic_cast<seissol::model::MaterialOf<Cfg>*>(
           cellMaterialData.neighbor[faceInformation[ltsFace].plusSide]);
+      regionBoundary = boundsRegion(ltsStorage, *plusLtsId, faceInformation[ltsFace].plusSide);
     } else {
       if (!minusLtsId.has_value()) {
         logError() << "The fault face" << meshFace << "has no adjacent cell on this rank.";
@@ -461,6 +486,7 @@ void initializeDynamicRuptureMatricesOfLayer(DynamicRupture::Layer& layer,
       plusMaterial = dynamic_cast<seissol::model::MaterialOf<Cfg>*>(
           cellMaterialData.neighbor[faceInformation[ltsFace].minusSide]);
       minusMaterial = dynamic_cast<seissol::model::MaterialOf<Cfg>*>(cellMaterialData.local);
+      regionBoundary = boundsRegion(ltsStorage, *minusLtsId, faceInformation[ltsFace].minusSide);
     }
 
     if (plusMaterial == nullptr || minusMaterial == nullptr) {
@@ -502,9 +528,11 @@ void initializeDynamicRuptureMatricesOfLayer(DynamicRupture::Layer& layer,
                                     meshFace,
                                     *plusMaterial,
                                     *minusMaterial,
+                                    regionBoundary,
                                     impedanceMatrices[ltsFace],
                                     godunovData[ltsFace],
-                                    impAndEta[ltsFace]);
+                                    impAndEta[ltsFace],
+                                    skins[ltsFace]);
       break;
     }
     default: {

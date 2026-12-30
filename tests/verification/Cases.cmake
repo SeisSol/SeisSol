@@ -1247,6 +1247,87 @@ seissol_add_comparison(
     TOLERANCE 1e-6
     LABELS "identity;interaction")
 
+# A welded fault at the boundary of the two sandstones has the skins that they have there: it is
+# the absence of a fault (see identity-fault48-nofault). So is one that has as much of a skin by
+# itself, between media without one. The conductance of the core may be zero, but not negative.
+# The state at the start is no plane wave, for which every rank takes the material of its own first
+# cell, so that the runs on one and on four ranks start alike.
+set(SEISSOL_POROUS_STATE "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+    "IniCondition.filename='inicondition-porous.yaml'")
+seissol_add_minitest(
+    NAME skin-mat48
+    MESH mat48
+    PARAMETERS wave.par
+    MATERIAL material-interaction-poro-skin.yaml
+    FILES inicondition-porous.yaml
+    STEPS 20
+    REQUIRE equations=poroelastic
+    SET ${SEISSOL_POROUS_STATE}
+    ACTIVITY "p:1e-12"
+    NO_SNAPSHOT
+    LABELS "smoke;dr;interaction")
+foreach (skin media fault media-mpi4 fault-mpi4)
+  if (skin MATCHES "^media")
+    set(_skin_material material-interaction-poro-skin.yaml)
+    set(_skin_fault fault-welded-porous.yaml)
+  else()
+    set(_skin_material material-interaction-poro-open.yaml)
+    set(_skin_fault fault-welded-skin.yaml)
+  endif()
+  if (skin MATCHES "-mpi4$")
+    set(_skin_ranks 4)
+  else()
+    set(_skin_ranks 1)
+  endif()
+  seissol_add_minitest(
+      NAME skin-fault48-${skin}
+      MESH fault48-bimaterial
+      PARAMETERS wave.par
+      MATERIAL ${_skin_material}
+      FILES ${_skin_fault} inicondition-porous.yaml
+      STEPS 20
+      RANKS ${_skin_ranks}
+      REQUIRE equations=poroelastic
+      SET ${SEISSOL_POROUS_STATE} "DynamicRupture.FL=0"
+          "DynamicRupture.ModelFileName='${_skin_fault}'"
+      ACTIVITY "p:1e-12"
+      EXPECT_LOG "hold back the pore fluid at 8 of their 8 faces"
+      NO_SNAPSHOT
+      LABELS "smoke;dr;interaction")
+  seissol_add_comparison(
+      NAME identity-skin-fault48-${skin}
+      REFERENCE skin-mat48
+      CANDIDATE skin-fault48-${skin}
+      TOLERANCE ${SEISSOL_WELDED_ROUNDING}
+      SINGLE_TOLERANCE ${SEISSOL_WELDED_ROUNDING_SINGLE}
+      SCALE column
+      LABELS "identity;dr;interaction")
+endforeach()
+seissol_add_minitest(
+    NAME refused-skin-fault48-negative
+    MESH fault48-bimaterial
+    PARAMETERS wave.par
+    MATERIAL material-interaction-poro-open.yaml
+    FILES fault-welded-skin-negative.yaml
+    STEPS 20
+    REQUIRE equations=poroelastic
+    SET "DynamicRupture.FL=0" "DynamicRupture.ModelFileName='fault-welded-skin-negative.yaml'"
+    EXPECT_FAILURE "has to be zero, for a fault that seals, or positive"
+    LABELS "smoke;dr;refused")
+# the jump of the pore pressure adds to the normal stress point by point
+seissol_add_minitest(
+    NAME refused-skin-fault48-average
+    MESH fault48-bimaterial
+    PARAMETERS wave.par
+    MATERIAL material-interaction-poro-open.yaml
+    FILES fault1d-lsw-porous-skin.yaml
+    STEPS 20
+    REQUIRE equations=poroelastic
+    SET "DynamicRupture.FL=16" "DynamicRupture.ModelFileName='fault1d-lsw-porous-skin.yaml'"
+        "DynamicRupture.strengthNormalStress='average'"
+    EXPECT_FAILURE "cannot take the normal stress as a fit over the faces"
+    LABELS "smoke;dr;refused")
+
 # ---------------------------------------------------------------------------
 # Friction laws (seissol_add_rupture).
 #
@@ -1469,6 +1550,10 @@ seissol_add_rupture(NAME rupture-rs-fvw-damping FL 103 FAULT fault-rs-fvw.yaml
                     EXPECT_FAILURE "needs a linear slip weakening friction law")
 seissol_add_rupture(NAME rupture-imposed-yoffe-normal-average FL 33 FAULT fault-imposed.yaml
                     SET "DynamicRupture.SlipRateOutputType=0" ${SEISSOL_NORMAL_AVERAGE}
+                    EXPECT_FAILURE "only with a friction law that has a strength")
+seissol_add_rupture(NAME rupture-imposed-yoffe-pressure-maximum FL 33 FAULT fault-imposed.yaml
+                    SET "DynamicRupture.SlipRateOutputType=0"
+                        "DynamicRupture.strengthPorePressure='maximum'"
                     EXPECT_FAILURE "only with a friction law that has a strength")
 seissol_add_rupture(NAME rupture-imposed-yoffe-regularized FL 33 FAULT fault-imposed.yaml
                     SET "DynamicRupture.SlipRateOutputType=0" ${SEISSOL_REGULARIZED}
@@ -2728,6 +2813,33 @@ seissol_add_fault1d(NAME fault1d-poroelastic-imposed FL 33 FAULT fault1d-imposed
                     MESH fault1d-long MATERIAL material-fault1d-poroelastic.yaml
                     REQUIRE equations=poroelastic
                     SET "DynamicRupture.SlipRateOutputType=0"
+                    LABELS convergence)
+# The same with a pore pressure in the cells next to the fault on one side at the start
+# (inicondition-fault1d-inflow.yaml), whose P waves reach the fault while it slips (see
+# fault1d.PorousColumn): the pore pressure at the fault rises by some 11 MPa, and between the two
+# media, the normal stress changes by up to 2 MPa. With a skin, the pressure rises by 14 MPa on
+# this side and by 8 MPa on the other one (-skin, whose conductance, 5e-8 m / (Pa s), lies next to
+# the 8e-8 of the pores: those of the two media and of the fault in series), and where the fault is
+# sealed, by 21 MPa and next to nothing (-sealed, whose strength takes the larger one).
+set(SEISSOL_FAULT1D_INFLOW "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+    "IniCondition.filename='inicondition-fault1d-inflow.yaml'")
+seissol_add_fault1d(NAME fault1d-poroelastic-lsw-inflow FL 16 FAULT fault1d-lsw-porous.yaml
+                    MESH fault1d-long-bimaterial MATERIAL material-fault1d-poroelastic.yaml
+                    REQUIRE equations=poroelastic FILES inicondition-fault1d-inflow.yaml
+                    SET ${SEISSOL_FAULT1D_INFLOW}
+                    LABELS convergence)
+seissol_add_fault1d(NAME fault1d-poroelastic-lsw-inflow-skin FL 16
+                    FAULT fault1d-lsw-porous-skin.yaml
+                    MESH fault1d-long-bimaterial MATERIAL material-fault1d-poroelastic-skin.yaml
+                    REQUIRE equations=poroelastic FILES inicondition-fault1d-inflow.yaml
+                    SET ${SEISSOL_FAULT1D_INFLOW}
+                    LABELS convergence)
+seissol_add_fault1d(NAME fault1d-poroelastic-rs-fvw-inflow-sealed FL 103
+                    FAULT fault1d-rs-fvw-porous-sealed.yaml
+                    MESH fault1d-long STEPS 2048 MATERIAL material-fault1d-poroelastic.yaml
+                    REQUIRE equations=poroelastic FILES inicondition-fault1d-inflow.yaml
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_FAULT1D_INFLOW}
+                        "DynamicRupture.strengthPorePressure='maximum'"
                     LABELS convergence)
 # material-poroelastic.yaml relaxes within a fraction of a step into the elastic
 # solid of the density of the mixture, whose shear wave, at 2130 m/s, is slower

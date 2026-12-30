@@ -107,6 +107,7 @@ A poroelastic material is characterised by the following material parameters:
 
 At the boundary of its mesh group, towards cells of other groups, a poroelastic material may have a skin of the hydraulic conductance :math:`k`, the optional parameter ``interface_conductance`` (:math:`m \cdot Pa^{-1} \cdot s^{-1}`): the relative fluid velocity normal to a face of the boundary is :math:`k` times the jump of the pore pressure across it.
 At a face between two groups, the conductances of both sides add up in series, :math:`1/k = 1/k_1 + 1/k_2`.
+So they do where the face is a fault, whose core can have a conductance of its own in addition (see :ref:`permeability-of-the-fault`).
 Zero seals the boundary.
 Without the parameter, or with ``.inf``, the pore pressure is continuous across the boundary, as it is between the cells of a group.
 A material without pores (elastic, viscoelastic, anisotropic) seals a face to a poroelastic one in any case.

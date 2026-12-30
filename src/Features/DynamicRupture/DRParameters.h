@@ -77,6 +77,9 @@ struct DRParameters {
   seissol::dr::misc::StrengthNormalStress strengthNormalStress{
       seissol::dr::misc::StrengthNormalStress::Point};
   std::uint32_t strengthNormalStressWeightExponent{0};
+  /// which pore pressure the strength takes where a fault holds back the pore fluid
+  seissol::dr::misc::StrengthPorePressure strengthPorePressure{
+      seissol::dr::misc::StrengthPorePressure::Mean};
   std::array<double, seissol::dr::MaxNucleations> t0{};
   std::array<double, seissol::dr::MaxNucleations> s0{};
   StateResampling stateResampling{StateResampling::Full};

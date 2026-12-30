@@ -202,6 +202,10 @@ You must not specify both.
      - Pa
      - all, in a poroelastic medium only
      - Pore pressure on the fault of the initial state and of the nucleation (see :ref:`faults-in-porous-media`).
+   * - interface_conductance
+     - m / (Pa s)
+     - all, in a poroelastic medium only
+     - Hydraulic conductance of the core of the fault; optional, without it the pore pressure is the same on both sides (see :ref:`permeability-of-the-fault`).
 
 Debugging easi script
 ---------------------

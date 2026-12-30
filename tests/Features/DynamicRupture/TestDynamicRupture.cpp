@@ -18,6 +18,7 @@
 #include "Output/Variables.t.h"
 #include "Physics/Dilatancy.t.h"           // IWYU pragma: keep
 #include "Physics/Dual.t.h"                // IWYU pragma: keep
+#include "Physics/FaultSkin.t.h"           // IWYU pragma: keep
 #include "Physics/FaultStrength.t.h"       // IWYU pragma: keep
 #include "Physics/NonlinearDamping.t.h"    // IWYU pragma: keep
 #include "Physics/PrakashClifton.t.h"      // IWYU pragma: keep

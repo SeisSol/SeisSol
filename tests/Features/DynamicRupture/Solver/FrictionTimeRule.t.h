@@ -16,6 +16,7 @@
 #include "Core/Numerical/Quadrature.h"
 #include "Features/DynamicRupture/DRParameters.h"
 #include "Features/DynamicRupture/Misc.h"
+#include "Features/DynamicRupture/Physics/FaultSkin.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawContext.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawData.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawDriver.h"
@@ -141,6 +142,7 @@ struct Face {
   alignas(Alignment) real imposedStateMinus[1][tensor::QInterpolated<Cfg>::size()]{};
   dr::ImpedancesAndEta<Cfg> impAndEta{};
   dr::ImpedanceMatrices<Cfg> impedanceMatrices{};
+  dr::FaultSkin<Cfg> skin{};
 
   dr::friction_law::FrictionLawData<Cfg> data;
   dr::friction_law::FrictionLawArgs<Cfg> args;
@@ -186,6 +188,7 @@ struct Face {
     data.drParameters.sourceCount = SourceCount;
     data.impAndEta = &impAndEta;
     data.impedanceMatrices = &impedanceMatrices;
+    data.skin = &skin;
     data.stressSourceInFaultCS = sourceStress;
     data.stressSourcePressure = sourcePressure;
     data.stressSourceOnset = onset;
