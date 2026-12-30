@@ -56,7 +56,7 @@ struct JoinedStepLayer {
     for (unsigned cell = 0; cell < Size; ++cell) {
       all.push_back(cell);
       operatorPtrs.push_back(operators(cell));
-      if (std::find(writing.begin(), writing.end(), cell) == writing.end()) {
+      if (std::ranges::find(writing, cell) == writing.end()) {
         cells[1].push_back(cell);
       }
     }
