@@ -1590,8 +1590,10 @@ endif()
 # far below the CFL limit of the thin cells of these meshes in every order
 set(SEISSOL_PATCHWORK_STEP TIMESTEP 1.52587890625e-05)
 set(SEISSOL_PATCHWORK_LTS LTS)
-if ("${all};${double}" MATCHES "-o[78]-")
-  # which run_case.py sees to where the configuration of the suite has such an order
+if ("${all};${double}" MATCHES "-o[678]-")
+  # With the CFL number of the cases, 0.5, the waves can grow in the thin cells of
+  # order 6, depending on their neighbors; and it is beyond the orders 7 and 8 anyway,
+  # which run_case.py sees to where the configuration of the suite has such an order.
   list(APPEND SEISSOL_PATCHWORK_LTS SET "Discretization.CFL=0.25")
 endif()
 set(SEISSOL_PATCHWORK_ENERGIES
