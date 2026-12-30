@@ -5,6 +5,9 @@
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
+// (a batch keeps a copy of itself in the memory of the device, so there are none without one)
+#ifdef ACL_DEVICE
+
 #include <doctest.h>
 
 #include "Core/Common/Constants.h"
@@ -53,7 +56,7 @@ struct JoinedStepLayer {
     for (unsigned cell = 0; cell < Size; ++cell) {
       all.push_back(cell);
       operatorPtrs.push_back(operators(cell));
-      if (std::find(writing.begin(), writing.end(), cell) == writing.end()) {
+      if (std::ranges::find(writing, cell) == writing.end()) {
         cells[1].push_back(cell);
       }
     }
@@ -160,3 +163,5 @@ TEST_CASE("The batches of a layer where one kernel joins the steps of all cells"
 }
 
 } // namespace seissol::unit_test
+
+#endif // ACL_DEVICE

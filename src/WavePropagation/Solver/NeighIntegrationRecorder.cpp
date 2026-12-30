@@ -25,9 +25,9 @@
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
+#include "WavePropagation/Solver/Solver.h"
 #include "WavePropagation/Solver/SolverBatches.h"
 #include "WavePropagation/Solver/SolverSelector.h"
-#include "WavePropagation/Solver/Spacetime.h"
 #include "WavePropagation/Solver/Storage.h"
 
 #include <algorithm>
