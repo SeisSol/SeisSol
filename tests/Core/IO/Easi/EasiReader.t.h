@@ -84,14 +84,14 @@ TEST_CASE("EasiReader: more points than easi gets at once" * doctest::test_suite
   }
 
   // five full batches and a rest; the period of the values divides no batch
-  const std::size_t Points = 5 * data::EasiReader::batchSize() + 3;
+  const std::size_t pointCount = 5 * data::EasiReader::batchSize() + 3;
   const auto coordinate = [](std::size_t p) { return static_cast<float>(p % 1021); };
-  std::vector<float> points(Points * 3);
-  for (std::size_t p = 0; p < Points; ++p) {
+  std::vector<float> points(pointCount * 3);
+  for (std::size_t p = 0; p < pointCount; ++p) {
     points[3 * p + 1] = coordinate(p);
   }
-  std::vector<float> rho(Points, -1.0F);
-  data::DataTable table(Points);
+  std::vector<float> rho(pointCount, -1.0F);
+  data::DataTable table(pointCount);
   using data::Direction;
   table.bindViewConst("x", Direction::In, points.data(), 3, 0);
   table.bindViewConst("y", Direction::In, points.data(), 3, 1);
@@ -103,7 +103,7 @@ TEST_CASE("EasiReader: more points than easi gets at once" * doctest::test_suite
   reader.call(table);
 
   std::size_t wrong = 0;
-  for (std::size_t p = 0; p < Points; ++p) {
+  for (std::size_t p = 0; p < pointCount; ++p) {
     // whole numbers that a float holds
     if (rho[p] != 2700.0F + coordinate(p)) {
       ++wrong;
@@ -112,7 +112,7 @@ TEST_CASE("EasiReader: more points than easi gets at once" * doctest::test_suite
   CHECK(wrong == 0);
 
   // an exception of a column in some of the batches comes out of the call
-  data::DataTable failing(Points);
+  data::DataTable failing(pointCount);
   failing.bindViewConst("x", Direction::In, points.data(), 3, 0);
   failing.bindComputed("y", [](std::size_t p) {
     if (p > data::EasiReader::batchSize()) {

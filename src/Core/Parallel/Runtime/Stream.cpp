@@ -18,6 +18,7 @@
 #include <vector>
 
 #ifdef ACL_DEVICE
+#include "Alignment.h"
 #include "Core/Common/Typedefs.h"
 #include "Core/Parallel/DeviceAux/AnchorAux.h"
 
