@@ -25,6 +25,7 @@ from kernel_values import (
     run,
     tensors_of,
 )
+from kernels import plasticity
 
 # how the kernel of the four faces of a cell names the operands of one of them
 OF_FACE = {
@@ -177,6 +178,33 @@ def test_the_plasticity_in_one_kernel(kernels_with_plasticity, configuration):
         assert expected["checkedSteps"] - values["checkedSteps"] == checked
         assert expected["yieldedSteps"] - values["yieldedSteps"] == yielded
         assert_same(results(device, values), expected)
+
+
+def test_the_plasticity_hands_over_what_it_releases(tmp_path, monkeypatch):
+    """The kernel of the device may do something else with the change of the unknowns than to add
+    it to them; here, it does just that."""
+    correction = plasticity.wholeCorrection
+
+    def added(aderdg, db, operands, *args, onDevice=False):
+        stress, memory = operands[0], plasticity.memoryVariables(aderdg)
+
+        def released(change, memoryChange, relax):
+            yield relax(stress["kp"], stress["kp"] + change)
+            if memory is not None:
+                yield relax(memory["kpm"], memory["kpm"] + memoryChange)
+
+        return correction(
+            aderdg, db, operands, *args, onDevice, released if onDevice else None
+        )
+
+    monkeypatch.setattr(plasticity, "wholeCorrection", added)
+    names = ("elastic", "viscoelastic", "viscoelastic-fused-nodal")
+    kernels = generated_kernels(tmp_path, names=names, features=("staged_writes",))
+    for name in names:
+        device = kernels[name]["::gpu_plasticity"]
+        host = kernels[name]["::plasticity"]
+        values = values_of(device, host)
+        assert_same(results(device, values), results(host, values))
 
 
 @pytest.mark.parametrize("configuration", CONFIGURATIONS)

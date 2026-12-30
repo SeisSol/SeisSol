@@ -104,7 +104,9 @@ def strainOf(aderdg, complianceOfCell, stress):
     return stress["kq"] * complianceOfCell["qp"]
 
 
-def wholeCorrection(aderdg, db, operands, squaredModes, weights, onDevice=False):
+def wholeCorrection(
+    aderdg, db, operands, squaredModes, weights, onDevice=False, released=None
+):
     """The plastic correction of a cell as one kernel (see model::plasticity for
     the yield criterion and the relaxation of a node):
 
@@ -122,7 +124,12 @@ def wholeCorrection(aderdg, db, operands, squaredModes, weights, onDevice=False)
     strain (see plMemoryRate).
 
     The stresses at the nodes stay within the kernel. It counts the steps of
-    the second and of the third kind of each cell."""
+    the second and of the third kind of each cell.
+
+    The change of the unknowns is added to them, unless `released` is given:
+    released(change, memory, relax) returns what is done with the change of the
+    stress ["kp"] and of the memory variables ["kpm"] (None without them)
+    instead, by statements that it wraps in relax(target, value)."""
     stress, loading, eta = operands
     bulkAverage, bulkNegative, secondInvariant = weights
     numNodes = db.v.shape()[0]
@@ -187,14 +194,12 @@ def wholeCorrection(aderdg, db, operands, squaredModes, weights, onDevice=False)
     # The change of the stress in the modes: summed up on its own and added to the stress once, for
     # the reason given in Local::computeIntegral. (The products on the device do so by themselves.)
     release = db.vInv["kl"] * update["lp"]
-    if onDevice and memory is None:
+    if onDevice and memory is None and released is None:
         changes = [relax(stress["kp"], stress["kp"] + release)]
     else:
         change = ofModes(aderdg, "plChange", (6,), temporary=True)
-        changes = [
-            relax(change["kp"], release),
-            relax(stress["kp"], stress["kp"] + change["kp"]),
-        ]
+        changes = [relax(change["kp"], release)]
+        memoryChange = None
         if memory is not None:
             # what the memory variables of a mechanism take of the released stress, which is its
             # strain, or where the material varies inside the cell, of the strain itself
@@ -204,9 +209,13 @@ def wholeCorrection(aderdg, db, operands, squaredModes, weights, onDevice=False)
                 strain_released = -1.0 * db.vInv["kl"] * growth["lp"]
                 changes.append(relax(taken["kp"], strain_released))
             rate = Tensor("plMemoryRate", (aderdg.numMechanisms,))
-            changes.append(
-                relax(memory["kpm"], memory["kpm"] + taken["kp"] * rate["m"])
-            )
+            memoryChange = taken["kp"] * rate["m"]
+        if released is None:
+            changes.append(relax(stress["kp"], stress["kp"] + change["kp"]))
+            if memory is not None:
+                changes.append(relax(memory["kpm"], memory["kpm"] + memoryChange))
+        else:
+            changes += released(change["kp"], memoryChange, relax)
 
     # the effective stress of the waves
     effective, ofPressure = stress, []
