@@ -23,9 +23,9 @@
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/LinearSlipWeakening.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/NonlinearDamping.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/PorePressure/NoPorePressure.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/RateAndState.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/StrengthFit.h"
-#include "Features/DynamicRupture/Solver/FrictionLaws/ThermalPressurization/NoTP.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/init.h"
 #include "TestConfigs.h"
@@ -292,8 +292,9 @@ void checkTension() {
 template <RangeType Type, typename Cfg>
 void checkLaws(StrengthNormalStress choice) {
   using namespace dr::friction_law;
-  using SlipWeakening = LinearSlipWeakening<Cfg, NoSpecialization<Cfg>, NoTP<Cfg>, Undamped<Cfg>>;
-  using RateAndState = FastVelocityWeakeningLaw<Cfg, NoTP<Cfg>>;
+  using SlipWeakening =
+      LinearSlipWeakening<Cfg, NoSpecialization<Cfg>, NoPorePressure<Cfg>, Undamped<Cfg>>;
+  using RateAndState = FastVelocityWeakeningLaw<Cfg, NoPorePressure<Cfg>>;
   constexpr std::uint32_t NumPaddedPoints = dr::misc::NumPaddedPoints<Cfg>;
 
   const Stresses<Cfg> stresses(4.0);
@@ -317,7 +318,8 @@ void checkLaws(StrengthNormalStress choice) {
       fit,
       data,
       [](auto& ctx) {
-        SlipWeakening::calcNormalStress(ctx, typename NoTP<Cfg>::template StepCoefficients<Type>{});
+        SlipWeakening::calcNormalStress(
+            ctx, typename NoPorePressure<Cfg>::template StepCoefficients<Type>{});
         SlipWeakening::calcStrengthHook(ctx, 0);
       },
       [&](auto& ctx, std::uint32_t index) {

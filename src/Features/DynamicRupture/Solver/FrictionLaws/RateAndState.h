@@ -125,11 +125,11 @@ struct RateAndStateParameters {
  *   updateMuFolded(parameters, pointIndex, slipRate, stateVarReference, timeIncrement),
  *   getMuDetails(ctx, parameters), updateMu(parameters, pointIndex, slipRate, details),
  *   resampleStateVar(ctx).
- * The thermal pressurization `TPMethod` (NoTP, ThermalPressurization) supplies the fluid pressure,
- * and `NormalStressT` how the strength follows the normal stress (ImmediateNormalStress,
+ * `PorePressureT` (NoPorePressure, ThermalPressurization) computes the pressure of the pore fluid,
+ * and `NormalStressT` says how the strength follows the normal stress (ImmediateNormalStress,
  * RegularizedNormalStress).
  */
-template <typename Cfg, typename LawT, typename TPMethod, typename NormalStressT>
+template <typename Cfg, typename LawT, typename PorePressureT, typename NormalStressT>
 class RateAndState {
   private:
   // only the CRTP subclass `LawT` constructs this base
@@ -166,7 +166,7 @@ class RateAndState {
     data->unconvergedSlipRates = layerData.var<LTSRateAndState::UnconvergedSlipRates>(Cfg(), place);
     data->unconvergedStates = layerData.var<LTSRateAndState::UnconvergedStates>(Cfg(), place);
     LawT::copyLawStorageToLocal(data, layerData, place);
-    TPMethod::copyStorageToLocal(data, layerData, place);
+    PorePressureT::copyStorageToLocal(data, layerData, place);
     NormalStressT::copyStorageToLocal(data, layerData, place);
   }
 
@@ -192,20 +192,20 @@ class RateAndState {
                                                        std::uint32_t timeIndex) {
     alignas(pointAlignment<Cfg, Type>()) Step<Type> step{};
     // the pressurization of this step of this face
-    alignas(pointAlignment<Cfg, Type>()) typename TPMethod::template StepCoefficients<Type>
-        tpStep{};
+    alignas(pointAlignment<Cfg, Type>()) typename PorePressureT::template StepCoefficients<Type>
+        pressureStep{};
 
     // compute initial slip rate and reference values
     calcInitialVariables(ctx, step, timeIndex);
     // compute slip rates by solving non-linear system of equations
-    updateStateVariableIterative(ctx, step, tpStep, timeIndex);
+    updateStateVariableIterative(ctx, step, pressureStep, timeIndex);
 
-    // compute final thermal pressure and normalStress
-    TPMethod::finalizeFluidPressure(
+    // compute the final pressure of the pore fluid and normalStress
+    PorePressureT::finalizeFluidPressure(
         ctx,
         [&](std::uint32_t pointIndex) { return shearHeating(ctx, step, pointIndex); },
         timeIndex,
-        tpStep);
+        pressureStep);
     updateDirectionAndProjections(ctx, step);
     updateNormalStress(ctx, step);
     // compute final slip rates and traction from average of the iterative solution and initial
@@ -369,7 +369,7 @@ class RateAndState {
   SEISSOL_HOSTDEVICE static void
       updateStateVariableIterative(FrictionLawContext<Cfg, Type>& ctx,
                                    Step<Type>& step,
-                                   TPMethod::template StepCoefficients<Type>& tpStep,
+                                   PorePressureT::template StepCoefficients<Type>& pressureStep,
                                    std::uint32_t timeIndex) {
     static_assert(LawT::FoldsStateVariable || !LawT::BuffersStateChange,
                   "a change has to be added to the buffer once per sub-step, not per iteration");
@@ -401,7 +401,7 @@ class RateAndState {
     // The pressurization of this step is affine in the shear heating, so one walk over the
     // wavenumber grid covers every iteration below; what the iterations then do is evaluate two
     // coefficients per point.
-    TPMethod::prepareFluidPressure(ctx, timeIndex, tpStep);
+    PorePressureT::prepareFluidPressure(ctx, timeIndex, pressureStep);
 
     const typename LawT::Parameters parameters(ctx);
 
@@ -423,10 +423,10 @@ class RateAndState {
       }
       // the pressure and the normal stress of a converged point stay as well: with the thermal
       // pressurization, they would go on following each other
-      TPMethod::applyShearHeating(
+      PorePressureT::applyShearHeating(
           ctx,
           [&](std::uint32_t pointIndex) { return shearHeating(ctx, step, pointIndex); },
-          tpStep,
+          pressureStep,
           &convergedOuter);
 
       updateDirectionAndProjections(ctx, step, &convergedOuter);
@@ -434,7 +434,7 @@ class RateAndState {
 
       // solve for new slip rate
       invertSlipRateIterative(
-          ctx, step, tpStep, timeIncrement, testSlipRate, convergedOuter, convergedInner);
+          ctx, step, pressureStep, timeIncrement, testSlipRate, convergedOuter, convergedInner);
 
       // Relative, like the criterion of the inner solve: the slip rates this loop walks
       // through span twenty decades, and a fixed step in m/s is a different demand at every
@@ -627,7 +627,7 @@ class RateAndState {
   SEISSOL_HOSTDEVICE static void
       invertSlipRateIterative(FrictionLawContext<Cfg, Type>& ctx,
                               const Step<Type>& step,
-                              const TPMethod::template StepCoefficients<Type>& tpStep,
+                              const PorePressureT::template StepCoefficients<Type>& pressureStep,
                               real timeIncrement,
                               PointValues<Cfg, Type>& slipRateTest,
                               const PointArray<std::int32_t, Cfg, Type>& frozen,
@@ -680,7 +680,8 @@ class RateAndState {
       const bool openAtLimit = NormalStressT::isOpen(
           step.normalStressValues,
           pointIndex,
-          stickAt(step, TPMethod::fluidPressureOffset(tpStep, pointIndex), hi, pointIndex));
+          stickAt(
+              step, PorePressureT::fluidPressureOffset(pressureStep, pointIndex), hi, pointIndex));
       xLow[pointIndex] = lo;
       xHigh[pointIndex] = hi;
       const real previousSlipRate = ctx.data->slipRateMagnitude[ltsFace][pointIndex];
@@ -715,13 +716,16 @@ class RateAndState {
         // that moves the normal coupling and the pressurization out of the outer fixed point and
         // into this Newton. The dual carries d|sigma|/dV of the whole composition, including the
         // part that reaches through mu.
-        const Dual<real> sigma = NormalStressT::at(
-            step.normalStressValues,
-            pointIndex,
-            stickAt(step, TPMethod::fluidPressureOffset(tpStep, pointIndex), trial, pointIndex),
-            TPMethod::fluidPressureSlope(tpStep, pointIndex),
-            trial,
-            mu);
+        const Dual<real> sigma =
+            NormalStressT::at(step.normalStressValues,
+                              pointIndex,
+                              stickAt(step,
+                                      PorePressureT::fluidPressureOffset(pressureStep, pointIndex),
+                                      trial,
+                                      pointIndex),
+                              PorePressureT::fluidPressureSlope(pressureStep, pointIndex),
+                              trial,
+                              mu);
         const auto absSigmaDual = abs(sigma);
         absSigma[pointIndex] = absSigmaDual.value;
         dAbsSigma[pointIndex] = absSigmaDual.derivative;
@@ -881,7 +885,7 @@ class RateAndState {
       // enters where sigma is formed, so that the solve can resolve it instead of lagging it
       const real stick = ctx.strengthNormalStress[pointIndex];
       const real normalStress = std::min(static_cast<real>(0.0),
-                                         stick - TPMethod::getFluidPressure(ctx, pointIndex) -
+                                         stick - PorePressureT::getFluidPressure(ctx, pointIndex) -
                                              ctx.data->slipRateMagnitude[ltsFace][pointIndex] *
                                                  step.etaNormal[pointIndex]);
       step.normalStressStick[pointIndex] = keep ? step.normalStressStick[pointIndex] : stick;

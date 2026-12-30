@@ -14,7 +14,7 @@
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawData.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/LinearSlipWeakening.h"
-#include "Features/DynamicRupture/Solver/FrictionLaws/ThermalPressurization/NoTP.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/PorePressure/NoPorePressure.h"
 #include "GeneratedCode/init.h"
 #include "TestConfigs.h"
 
@@ -104,7 +104,7 @@ FacePoints<Cfg> resampledState(StateResampling resampling,
       state[0][point] = before[point];
       ctx.stateVariableBuffer[point] = change[point];
     });
-    FastVelocityWeakeningLaw<Cfg, NoTP<Cfg>>::resampleStateVar(ctx);
+    FastVelocityWeakeningLaw<Cfg, NoPorePressure<Cfg>>::resampleStateVar(ctx);
     forEachPoint(ctx, [&](std::uint32_t point) { result[point] = state[0][point]; });
   });
   return result;

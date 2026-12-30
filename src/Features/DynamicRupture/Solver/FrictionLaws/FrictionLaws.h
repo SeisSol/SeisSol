@@ -16,11 +16,11 @@
 #include "CpuImpl/ImposedSlipRates.h"
 #include "CpuImpl/LinearSlipWeakening.h"
 #include "CpuImpl/NoFault.h"
+#include "CpuImpl/PorePressure/NoPorePressure.h"
+#include "CpuImpl/PorePressure/ThermalPressurization.h"
 #include "CpuImpl/SevereVelocityWeakeningLaw.h"
 #include "CpuImpl/SlipLaw.h"
 #include "CpuImpl/SourceTimeFunction.h"
-#include "CpuImpl/ThermalPressurization/NoTP.h"
-#include "CpuImpl/ThermalPressurization/ThermalPressurization.h"
 
 #ifdef ACL_DEVICE
 #include "GpuImpl/AgingLaw.h"
@@ -28,11 +28,11 @@
 #include "GpuImpl/ImposedSlipRates.h"
 #include "GpuImpl/LinearSlipWeakening.h"
 #include "GpuImpl/NoFault.h"
+#include "GpuImpl/PorePressure/NoPorePressure.h"
+#include "GpuImpl/PorePressure/ThermalPressurization.h"
 #include "GpuImpl/SevereVelocityWeakeningLaw.h"
 #include "GpuImpl/SlipLaw.h"
 #include "GpuImpl/SourceTimeFunction.h"
-#include "GpuImpl/ThermalPressurization/NoTP.h"
-#include "GpuImpl/ThermalPressurization/ThermalPressurization.h"
 #endif
 
 // IWYU pragma: end_exports

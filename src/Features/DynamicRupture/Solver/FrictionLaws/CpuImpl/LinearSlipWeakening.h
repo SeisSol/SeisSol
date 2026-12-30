@@ -34,14 +34,16 @@ template <typename Cfg>
 using NonlinearDamping = friction_law::NonlinearDamping<Cfg>;
 
 /// The linear slip weakening laws (see friction_law::LinearSlipWeakening) on the host.
-template <typename Cfg, typename SpecializationT, typename TPMethod, typename DampingT>
+template <typename Cfg, typename SpecializationT, typename PorePressureT, typename DampingT>
 class LinearSlipWeakeningLaw final
-    : public FrictionSolverHost<Cfg,
-                                LinearSlipWeakeningLaw<Cfg, SpecializationT, TPMethod, DampingT>>,
-      public LinearSlipWeakening<Cfg, SpecializationT, TPMethod, DampingT> {
+    : public FrictionSolverHost<
+          Cfg,
+          LinearSlipWeakeningLaw<Cfg, SpecializationT, PorePressureT, DampingT>>,
+      public LinearSlipWeakening<Cfg, SpecializationT, PorePressureT, DampingT> {
   public:
   explicit LinearSlipWeakeningLaw(const FrictionLawParameters<Real<Cfg>>& drParameters)
-      : FrictionSolverHost<Cfg, LinearSlipWeakeningLaw<Cfg, SpecializationT, TPMethod, DampingT>>(
+      : FrictionSolverHost<Cfg,
+                           LinearSlipWeakeningLaw<Cfg, SpecializationT, PorePressureT, DampingT>>(
             drParameters) {}
 };
 

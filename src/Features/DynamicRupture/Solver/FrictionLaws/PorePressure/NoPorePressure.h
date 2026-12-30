@@ -5,8 +5,8 @@
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
-#ifndef SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SOLVER_FRICTIONLAWS_THERMALPRESSURIZATION_NOTP_H_
-#define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SOLVER_FRICTIONLAWS_THERMALPRESSURIZATION_NOTP_H_
+#ifndef SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SOLVER_FRICTIONLAWS_POREPRESSURE_NOPOREPRESSURE_H_
+#define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SOLVER_FRICTIONLAWS_POREPRESSURE_NOPOREPRESSURE_H_
 
 #include "Core/Common/Marker.h"
 #include "Core/Common/Real.h"
@@ -20,15 +20,15 @@
 
 namespace seissol::dr::friction_law {
 
-/// no thermal pressurization: the fluid pressure stays zero (see ThermalPressurization)
+/// nothing changes the pressure of the pore fluid, which stays zero (see ThermalPressurization)
 template <typename Cfg>
-class NoTP {
+class NoPorePressure {
   public:
   using real = Real<Cfg>;
 
   static constexpr bool Active = false;
 
-  /// without pressurization, a step has no coefficients
+  /// without a change of the pressure, a step has no coefficients
   template <common::RangeType Type>
   struct StepCoefficients {};
 
@@ -74,4 +74,4 @@ class NoTP {
 
 } // namespace seissol::dr::friction_law
 
-#endif // SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SOLVER_FRICTIONLAWS_THERMALPRESSURIZATION_NOTP_H_
+#endif // SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SOLVER_FRICTIONLAWS_POREPRESSURE_NOPOREPRESSURE_H_

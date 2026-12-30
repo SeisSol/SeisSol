@@ -23,7 +23,7 @@
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/LinearSlipWeakening.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/NonlinearDamping.h"
-#include "Features/DynamicRupture/Solver/FrictionLaws/ThermalPressurization/NoTP.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/PorePressure/NoPorePressure.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/tensor.h"
 #include "TestConfigs.h"
@@ -60,7 +60,7 @@ struct Face {
       std::conditional_t<Rule == FrictionTimeRule::Collocation,
                          dr::friction_law::Collocation<NoSpecialization>,
                          NoSpecialization>,
-      dr::friction_law::NoTP<Cfg>,
+      dr::friction_law::NoPorePressure<Cfg>,
       dr::friction_law::Undamped<Cfg>>;
   static constexpr std::uint32_t TimeSteps = dr::misc::TimeSteps<Cfg>;
   static constexpr std::uint32_t NumPaddedPoints = dr::misc::NumPaddedPoints<Cfg>;

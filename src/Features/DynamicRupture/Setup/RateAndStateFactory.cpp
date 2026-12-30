@@ -21,7 +21,7 @@ namespace seissol::dr::factory {
 namespace {
 
 /**
- * A law of rate and state with the thermal pressurization `TP` and the regularization
+ * A law of rate and state with the pore pressure `PorePressureT` and the regularization
  * `RegularizationT`: the storage `StorageT` and the initializer `InitializerT` of the law itself,
  * and its friction solvers `LawT` on the host and `LawDeviceT` on the device.
  */
@@ -29,47 +29,50 @@ template <typename StorageT,
           typename InitializerT,
           template <typename, typename...> typename LawT,
           template <typename, typename...> typename LawDeviceT,
-          typename TP,
+          typename PorePressureT,
           typename RegularizationT>
 using RateAndStateFactory = LawFactory<
-    typename RegularizationT::template Storage<typename TP::template Storage<StorageT>>,
-    typename RegularizationT::template Initializer<typename TP::template Initializer<InitializerT>>,
-    Bound<LawT, TP::template Host, RegularizationT::template NormalStress>::template Type,
-    Bound<LawDeviceT, TP::template Device, RegularizationT::template NormalStress>::template Type,
+    typename RegularizationT::template Storage<typename PorePressureT::template Storage<StorageT>>,
+    typename RegularizationT::template Initializer<
+        typename PorePressureT::template Initializer<InitializerT>>,
+    Bound<LawT, PorePressureT::template Host, RegularizationT::template NormalStress>::
+        template Type,
+    Bound<LawDeviceT, PorePressureT::template Device, RegularizationT::template NormalStress>::
+        template Type,
     output::RateAndState>;
 
-template <typename TP, typename RegularizationT>
+template <typename PorePressureT, typename RegularizationT>
 using RateAndStateAgingFactory = RateAndStateFactory<seissol::LTSRateAndState,
                                                      initializer::RateAndStateInitializer,
                                                      friction_law_cpu::AgingLaw,
                                                      friction_law_gpu::AgingLaw,
-                                                     TP,
+                                                     PorePressureT,
                                                      RegularizationT>;
 
-template <typename TP, typename RegularizationT>
+template <typename PorePressureT, typename RegularizationT>
 using RateAndStateSlipFactory = RateAndStateFactory<seissol::LTSRateAndState,
                                                     initializer::RateAndStateInitializer,
                                                     friction_law_cpu::SlipLaw,
                                                     friction_law_gpu::SlipLaw,
-                                                    TP,
+                                                    PorePressureT,
                                                     RegularizationT>;
 
-template <typename TP, typename RegularizationT>
+template <typename PorePressureT, typename RegularizationT>
 using RateAndStateFastVelocityWeakeningFactory =
     RateAndStateFactory<seissol::LTSRateAndStateFastVelocityWeakening,
                         initializer::RateAndStateFastVelocityInitializer,
                         friction_law_cpu::FastVelocityWeakeningLaw,
                         friction_law_gpu::FastVelocityWeakeningLaw,
-                        TP,
+                        PorePressureT,
                         RegularizationT>;
 
-template <typename TP, typename RegularizationT>
+template <typename PorePressureT, typename RegularizationT>
 using RateAndStateSevereVelocityWeakeningFactory =
     RateAndStateFactory<seissol::LTSRateAndState,
                         initializer::RateAndStateSevereVelocityInitializer,
                         friction_law_cpu::SevereVelocityWeakeningLaw,
                         friction_law_gpu::SevereVelocityWeakeningLaw,
-                        TP,
+                        PorePressureT,
                         RegularizationT>;
 
 } // namespace

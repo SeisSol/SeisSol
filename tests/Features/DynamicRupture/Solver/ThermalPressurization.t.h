@@ -13,7 +13,7 @@
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawContext.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawData.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
-#include "Features/DynamicRupture/Solver/FrictionLaws/ThermalPressurization/ThermalPressurization.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/PorePressure/ThermalPressurization.h"
 #include "TestConfigs.h"
 
 #include <cmath>

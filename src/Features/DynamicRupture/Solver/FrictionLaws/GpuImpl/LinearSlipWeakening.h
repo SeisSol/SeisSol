@@ -37,20 +37,23 @@ template <typename Cfg>
 using NonlinearDamping = friction_law::NonlinearDamping<Cfg>;
 
 /// The linear slip weakening laws (see friction_law::LinearSlipWeakening) on the device.
-template <typename Cfg, typename SpecializationT, typename TPMethod, typename DampingT>
+template <typename Cfg, typename SpecializationT, typename PorePressureT, typename DampingT>
 class LinearSlipWeakeningLaw final
-    : public BaseFrictionSolver<Cfg,
-                                LinearSlipWeakeningLaw<Cfg, SpecializationT, TPMethod, DampingT>>,
-      public LinearSlipWeakening<Cfg, SpecializationT, TPMethod, DampingT> {
+    : public BaseFrictionSolver<
+          Cfg,
+          LinearSlipWeakeningLaw<Cfg, SpecializationT, PorePressureT, DampingT>>,
+      public LinearSlipWeakening<Cfg, SpecializationT, PorePressureT, DampingT> {
   public:
   explicit LinearSlipWeakeningLaw(const FrictionLawParameters<Real<Cfg>>& drParameters)
-      : BaseFrictionSolver<Cfg, LinearSlipWeakeningLaw<Cfg, SpecializationT, TPMethod, DampingT>>(
+      : BaseFrictionSolver<Cfg,
+                           LinearSlipWeakeningLaw<Cfg, SpecializationT, PorePressureT, DampingT>>(
             drParameters) {}
 
   static void copySpecificStorageDataToLocal(FrictionLawData<Cfg>* data,
                                              DynamicRupture::Layer& layerData) {
-    LinearSlipWeakening<Cfg, SpecializationT, TPMethod, DampingT>::copySpecificStorageDataToLocal(
-        data, layerData, seissol::initializer::AllocationPlace::Device);
+    LinearSlipWeakening<Cfg, SpecializationT, PorePressureT, DampingT>::
+        copySpecificStorageDataToLocal(
+            data, layerData, seissol::initializer::AllocationPlace::Device);
   }
 };
 

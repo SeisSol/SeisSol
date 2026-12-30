@@ -33,15 +33,15 @@ namespace seissol::dr::friction_law {
  * In the steady state, \f$ \mu = f_0 + (a - b) \frac{V}{V + V_0} \f$, which comes to
  * \f$ f_0 + a - b \f$ at high slip rates. The time \f$ L / V_0 \f$ tunes between weakening with the
  * slip and weakening with the slip rate. The parameters a, b, and L are not equivalent to those of
- * AgingLaw and SlipLaw. `TPMethod` is the thermal pressurization (NoTP, ThermalPressurization), and
- * `NormalStressT` how the strength follows the normal stress (ImmediateNormalStress,
- * RegularizedNormalStress).
+ * AgingLaw and SlipLaw. `PorePressureT` computes the pressure of the pore fluid (NoPorePressure,
+ * ThermalPressurization), and `NormalStressT` says how the strength follows the normal stress
+ * (ImmediateNormalStress, RegularizedNormalStress).
  */
-template <typename Cfg, typename TPMethod, typename NormalStressT = ImmediateNormalStress<Cfg>>
+template <typename Cfg, typename PorePressureT, typename NormalStressT = ImmediateNormalStress<Cfg>>
 class SevereVelocityWeakeningLaw
     : public RateAndState<Cfg,
-                          SevereVelocityWeakeningLaw<Cfg, TPMethod, NormalStressT>,
-                          TPMethod,
+                          SevereVelocityWeakeningLaw<Cfg, PorePressureT, NormalStressT>,
+                          PorePressureT,
                           NormalStressT> {
   public:
   using real = Real<Cfg>;

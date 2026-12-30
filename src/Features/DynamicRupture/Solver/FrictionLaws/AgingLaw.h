@@ -24,12 +24,13 @@ namespace seissol::dr::friction_law {
 
 /// Rate-and-state friction with the aging law, once for the host and the device: the state
 /// variable, a time (s), grows while the fault rests, and approaches L / V while it slips.
-/// `TPMethod` is the thermal pressurization (NoTP, ThermalPressurization), and `NormalStressT` how
-/// the strength follows the normal stress (ImmediateNormalStress, RegularizedNormalStress).
-template <typename Cfg, typename TPMethod, typename NormalStressT = ImmediateNormalStress<Cfg>>
+/// `PorePressureT` computes the pressure of the pore fluid (NoPorePressure, ThermalPressurization),
+/// and `NormalStressT` says how the strength follows the normal stress (ImmediateNormalStress,
+/// RegularizedNormalStress).
+template <typename Cfg, typename PorePressureT, typename NormalStressT = ImmediateNormalStress<Cfg>>
 class AgingLaw : public SlowVelocityWeakeningLaw<Cfg,
-                                                 AgingLaw<Cfg, TPMethod, NormalStressT>,
-                                                 TPMethod,
+                                                 AgingLaw<Cfg, PorePressureT, NormalStressT>,
+                                                 PorePressureT,
                                                  NormalStressT> {
   public:
   using real = Real<Cfg>;

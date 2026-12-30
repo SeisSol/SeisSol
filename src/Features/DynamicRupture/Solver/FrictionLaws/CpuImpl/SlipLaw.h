@@ -16,12 +16,12 @@
 namespace seissol::dr::friction_law::cpu {
 
 /// The slip law (see friction_law::SlipLaw) on the host.
-template <typename Cfg, typename TPMethod, typename NormalStressT>
-class SlipLaw final : public FrictionSolverHost<Cfg, SlipLaw<Cfg, TPMethod, NormalStressT>>,
-                      public friction_law::SlipLaw<Cfg, TPMethod, NormalStressT> {
+template <typename Cfg, typename PorePressureT, typename NormalStressT>
+class SlipLaw final : public FrictionSolverHost<Cfg, SlipLaw<Cfg, PorePressureT, NormalStressT>>,
+                      public friction_law::SlipLaw<Cfg, PorePressureT, NormalStressT> {
   public:
   explicit SlipLaw(const FrictionLawParameters<Real<Cfg>>& drParameters)
-      : FrictionSolverHost<Cfg, SlipLaw<Cfg, TPMethod, NormalStressT>>(drParameters) {}
+      : FrictionSolverHost<Cfg, SlipLaw<Cfg, PorePressureT, NormalStressT>>(drParameters) {}
 };
 
 } // namespace seissol::dr::friction_law::cpu

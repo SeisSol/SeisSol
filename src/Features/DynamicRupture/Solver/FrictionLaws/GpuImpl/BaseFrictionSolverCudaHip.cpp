@@ -18,11 +18,11 @@
 #include "ImposedSlipRates.h"
 #include "LinearSlipWeakening.h"
 #include "NoFault.h"
+#include "PorePressure/NoPorePressure.h"
+#include "PorePressure/ThermalPressurization.h"
 #include "SevereVelocityWeakeningLaw.h"
 #include "SlipLaw.h"
 #include "SourceTimeFunction.h"
-#include "ThermalPressurization/NoTP.h"
-#include "ThermalPressurization/ThermalPressurization.h"
 
 #include <cstddef>
 
@@ -119,17 +119,21 @@ void BaseFrictionSolver<Cfg, T>::evaluateKernel(seissol::parallel::runtime::Stre
 }
 
 // a slip weakening law, with and without the nonlinear radiation damping
-#define SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, SpecializationT, TPMethod)                         \
+#define SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, SpecializationT, PorePressureT)                    \
   template class BaseFrictionSolver<                                                               \
       Cfg,                                                                                         \
-      LinearSlipWeakeningLaw<Cfg, SpecializationT<Cfg>, TPMethod<Cfg>, Undamped<Cfg>>>;            \
-  template class BaseFrictionSolver<                                                               \
-      Cfg,                                                                                         \
-      LinearSlipWeakeningLaw<Cfg, SpecializationT<Cfg>, TPMethod<Cfg>, NonlinearDamping<Cfg>>>;
+      LinearSlipWeakeningLaw<Cfg, SpecializationT<Cfg>, PorePressureT<Cfg>, Undamped<Cfg>>>;       \
+  template class BaseFrictionSolver<Cfg,                                                           \
+                                    LinearSlipWeakeningLaw<Cfg,                                    \
+                                                           SpecializationT<Cfg>,                   \
+                                                           PorePressureT<Cfg>,                     \
+                                                           NonlinearDamping<Cfg>>>;
 // a law of rate and state, with and without thermal pressurization and regularization
 #define SEISSOL_INSTANTIATE_RATE_AND_STATE(Cfg, LawT)                                              \
-  template class BaseFrictionSolver<Cfg, LawT<Cfg, NoTP<Cfg>, ImmediateNormalStress<Cfg>>>;        \
-  template class BaseFrictionSolver<Cfg, LawT<Cfg, NoTP<Cfg>, RegularizedNormalStress<Cfg>>>;      \
+  template class BaseFrictionSolver<Cfg,                                                           \
+                                    LawT<Cfg, NoPorePressure<Cfg>, ImmediateNormalStress<Cfg>>>;   \
+  template class BaseFrictionSolver<Cfg,                                                           \
+                                    LawT<Cfg, NoPorePressure<Cfg>, RegularizedNormalStress<Cfg>>>; \
   template class BaseFrictionSolver<                                                               \
       Cfg,                                                                                         \
       LawT<Cfg, ThermalPressurization<Cfg>, ImmediateNormalStress<Cfg>>>;                          \
@@ -138,14 +142,14 @@ void BaseFrictionSolver<Cfg, T>::evaluateKernel(seissol::parallel::runtime::Stre
       LawT<Cfg, ThermalPressurization<Cfg>, RegularizedNormalStress<Cfg>>>;
 #define SEISSOL_INSTANTIATE(Cfg)                                                                   \
   template class BaseFrictionSolver<Cfg, NoFault<Cfg>>;                                            \
-  SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, NoSpecialization, NoTP)                                  \
+  SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, NoSpecialization, NoPorePressure)                        \
   SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, NoSpecialization, ThermalPressurization)                 \
-  SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, BiMaterialFault, NoTP)                                   \
+  SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, BiMaterialFault, NoPorePressure)                         \
   SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, BiMaterialFault, ThermalPressurization)                  \
-  SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, TPApprox, NoTP)                                          \
-  SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, RegularizedTPApprox, NoTP)                               \
-  SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, CollocatedNoSpecialization, NoTP)                        \
-  SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, CollocatedTPApprox, NoTP)                                \
+  SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, TPApprox, NoPorePressure)                                \
+  SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, RegularizedTPApprox, NoPorePressure)                     \
+  SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, CollocatedNoSpecialization, NoPorePressure)              \
+  SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, CollocatedTPApprox, NoPorePressure)                      \
   SEISSOL_INSTANTIATE_RATE_AND_STATE(Cfg, AgingLaw)                                                \
   SEISSOL_INSTANTIATE_RATE_AND_STATE(Cfg, SlipLaw)                                                 \
   SEISSOL_INSTANTIATE_RATE_AND_STATE(Cfg, FastVelocityWeakeningLaw)                                \

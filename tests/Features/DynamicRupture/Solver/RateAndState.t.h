@@ -21,7 +21,7 @@
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawData.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/NormalStress.h"
-#include "Features/DynamicRupture/Solver/FrictionLaws/ThermalPressurization/NoTP.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/PorePressure/NoPorePressure.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "TestConfigs.h"
 #include "WavePropagation/Physics/Datastructures.h"
@@ -41,8 +41,8 @@ namespace rateandstate {
 template <typename Cfg, typename NormalStressT = dr::friction_law::ImmediateNormalStress<Cfg>>
 struct Face {
   using real = Real<Cfg>;
-  using Law =
-      dr::friction_law::FastVelocityWeakeningLaw<Cfg, dr::friction_law::NoTP<Cfg>, NormalStressT>;
+  using Law = dr::friction_law::
+      FastVelocityWeakeningLaw<Cfg, dr::friction_law::NoPorePressure<Cfg>, NormalStressT>;
   using Context =
       dr::friction_law::FrictionLawContext<Cfg, dr::friction_law::common::RangeType::CPU>;
   static constexpr std::uint32_t NumPoints =

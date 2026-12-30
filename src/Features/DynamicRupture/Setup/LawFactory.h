@@ -35,8 +35,8 @@ namespace friction_law_gpu = seissol::dr::friction_law::gpu;
 namespace friction_law_gpu = seissol::dr::friction_law::cpu;
 #endif
 
-/// The friction law `LawT` specialized by `TailT` (its thermal pressurization, its specialization,
-/// its damping or its source time function), all for the configuration `Cfg`.
+/// The friction law `LawT` specialized by `TailT` (its pore pressure, its specialization, its
+/// damping, its normal stress or its source time function), all for the configuration `Cfg`.
 template <template <typename, typename...> typename LawT, template <typename> typename... TailT>
 struct Bound {
   template <typename Cfg>
@@ -71,16 +71,16 @@ class LawFactory : public AbstractFactory {
   std::unique_ptr<output::ReceiverOutput> output() override { return std::make_unique<OutputT>(); }
 };
 
-/// What a friction law consists of without thermal pressurization.
-struct WithoutTP {
+/// What a friction law consists of where nothing changes the pressure of the pore fluid.
+struct WithoutPorePressure {
   template <typename StorageT>
   using Storage = StorageT;
   template <typename InitializerT>
   using Initializer = InitializerT;
   template <typename Cfg>
-  using Host = friction_law_cpu::NoTP<Cfg>;
+  using Host = friction_law_cpu::NoPorePressure<Cfg>;
   template <typename Cfg>
-  using Device = friction_law_gpu::NoTP<Cfg>;
+  using Device = friction_law_gpu::NoPorePressure<Cfg>;
 };
 
 /// What the thermal pressurization adds to the parts of a friction law.
@@ -164,12 +164,12 @@ std::unique_ptr<AbstractFactory> makeRegularizationFactory(const FactoryInput& i
   return std::make_unique<FactoryT<WithoutRegularization>>(input);
 }
 
-/// The factory `FactoryT` of a friction law with the thermal pressurization `TP`, which leaves its
-/// second term open.
-template <template <typename, typename> typename FactoryT, typename TP>
+/// The factory `FactoryT` of a friction law with the pore pressure `PorePressureT`, which leaves
+/// its second term open.
+template <template <typename, typename> typename FactoryT, typename PorePressureT>
 struct OpenTerm {
   template <typename TermT>
-  using Type = FactoryT<TP, TermT>;
+  using Type = FactoryT<PorePressureT, TermT>;
 };
 
 /// The factory `FactoryT` of a friction law, with thermal pressurization and with nonlinear
@@ -179,7 +179,7 @@ std::unique_ptr<AbstractFactory> makeTPAndDampingFactory(const FactoryInput& inp
   if (input.drParameters->isThermalPressureOn) {
     return makeDampingFactory<OpenTerm<FactoryT, WithTP>::template Type>(input);
   }
-  return makeDampingFactory<OpenTerm<FactoryT, WithoutTP>::template Type>(input);
+  return makeDampingFactory<OpenTerm<FactoryT, WithoutPorePressure>::template Type>(input);
 }
 
 /// The factory `FactoryT` of a law of rate and state, with thermal pressurization and with the
@@ -189,7 +189,7 @@ std::unique_ptr<AbstractFactory> makeTPAndRegularizationFactory(const FactoryInp
   if (input.drParameters->isThermalPressureOn) {
     return makeRegularizationFactory<OpenTerm<FactoryT, WithTP>::template Type>(input);
   }
-  return makeRegularizationFactory<OpenTerm<FactoryT, WithoutTP>::template Type>(input);
+  return makeRegularizationFactory<OpenTerm<FactoryT, WithoutPorePressure>::template Type>(input);
 }
 
 /// the factory of a linear slip weakening law
