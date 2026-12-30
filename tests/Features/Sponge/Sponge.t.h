@@ -152,8 +152,11 @@ TEST_CASE_TEMPLATE("Between the vertices of a cell, the sponge interpolates what
   // from no sponge at all to one that takes everything at once
   const auto rates = std::array<double, Cell::NumVertices>{0, 20, 100, 1e30};
 
-  // (exact for the products of two polynomials of the cell with a linear function)
-  const auto [points, weights] = quadrature::simplexRule<3>(Cfg::ConvergenceOrder + 1);
+  // (exact for the products of two polynomials of the cell with a linear function; not taken apart
+  // by a structured binding, which Clang 18 cannot capture in a lambda where OpenMP is on)
+  const auto rule = quadrature::simplexRule<3>(Cfg::ConvergenceOrder + 1);
+  const auto& points = rule.first;
+  const auto& weights = rule.second;
   std::vector<std::vector<double>> basis;
   std::vector<double> factor;
   for (const auto& point : points) {
