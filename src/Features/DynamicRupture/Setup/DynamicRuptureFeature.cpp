@@ -94,6 +94,11 @@ DynamicRuptureFeature::DynamicRuptureFeature(
   logInfo() << "Friction law:" << misc::frictionLawName(parameters_->frictionLawType) << "("
             << static_cast<int>(parameters_->frictionLawType) << ")";
   logInfo() << "Thermal pressurization:" << (parameters_->isThermalPressureOn ? "on" : "off");
+  if (parameters_->weakeningExponent != 1) {
+    logInfo() << "The friction falls to the weakened one with the exponent"
+              << parameters_->weakeningExponent
+              << "of the slip rate, as that of contacts that melt.";
+  }
   if (std::isfinite(parameters_->weakeningTemperature)) {
     logInfo() << "Weakening temperature of the contacts on the fault:"
               << parameters_->weakeningTemperature

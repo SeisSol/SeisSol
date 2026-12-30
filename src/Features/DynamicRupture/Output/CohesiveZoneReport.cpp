@@ -155,6 +155,7 @@ void withWeakening(const DynamicRupture::Layer& layer,
     const auto* flowInverseExponent =
         parameters.isViscousFlowOn ? layer.var<LTSViscousFlow::InverseExponent>(Cfg()) : nullptr;
     const double sr0 = parameters.rsSr0;
+    const double weakeningExponent = parameters.weakeningExponent;
     const double logFlowSlipRate =
         parameters.isViscousFlowOn ? std::log(parameters.flowReferenceSlipRate) : 0;
     const auto frictionOf =
@@ -172,7 +173,7 @@ void withWeakening(const DynamicRupture::Layer& layer,
         return friction_law::rs::severeVelocityWeakening(local, compression);
       case FrictionLawType::RateAndStateFastVelocityWeakening:
         return friction_law::rs::fastVelocityWeakening(
-            local, srW[face][point], muW[face][point], compression);
+            local, srW[face][point], muW[face][point], weakeningExponent, compression);
       default:
         return friction_law::rs::agingLawWeakening(local, compression);
       }

@@ -610,6 +610,10 @@ class Antiplane:
             raise fault1d.Unsupported(
                 "a weakening temperature has a solution on fault1d only"
             )
+        if float(fault[None].get("rs_weakeningexponent", 1.0)) != 1.0:
+            raise fault1d.Unsupported(
+                "contacts that melt have a solution on fault1d only"
+            )
 
         modes = self.k.size
         rate_k = np.zeros((modes, steps + 1), dtype=complex)

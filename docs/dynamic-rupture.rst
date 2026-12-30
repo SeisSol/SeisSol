@@ -540,11 +540,12 @@ with
 
 .. math::
   \begin{aligned}
-    \mu_{ss}(V) &= \mu_w + \frac{\mu_{lv}(V) - \mu_w}{\left( 1 + \left[ \frac{V}{V_w}\right]^8\right)^{1/8}}, \\
+    \mu_{ss}(V) &= \mu_w + \frac{\mu_{lv}(V) - \mu_w}{\left( 1 + \left[ \frac{V}{V_w}\right]^{8p}\right)^{1/8}}, \\
     \mu_{lv}(V) &= \max\left(0, f_0 - (b-a) \ln\left( \frac{V}{V_0} \right)\right).
   \end{aligned}
 
 :math:`\mu_{ss}` is the friction coefficient of a fault that slips steadily: the one of the slip law, :math:`\mu_{lv}`, far below the slip rate :math:`V_w`, and :math:`\mu_w` far above it, as if the contacts on the fault lost their strength in flashes of heat (Rice, 2006).
+There, :math:`\mu_{ss}` approaches :math:`\mu_w` as :math:`(V_w / V)^p`, where :math:`p` is 1 unless the namelist gives another one (see :ref:`below<weakening-exponent>`).
 
 .. _weakening-temperature:
 
@@ -574,6 +575,24 @@ Two things to keep in mind:
 * The model describes single contacts that are much hotter than the rock around them. Where the whole shear zone comes close to :math:`T_w`, it leaves its range, and the rock melts or decomposes.
 * The formula keeps all properties of the rock but its temperature. In the laboratory, :math:`V_w` of quartzite, granite and gabbro did not fall, but grew by about 30 % when the fault had been heated from 25 °C to 240 °C or more before it slipped, which Passelègue et al. (2014, `Geophysical Research Letters <https://doi.org/10.1002/2013GL058374>`__) put down to contacts that soften with the temperature, among others.
 
+.. _weakening-exponent:
+
+Rock and ice may also melt on the fault.
+The melt then keeps the contacts at the melting point, and the friction only makes up for the heat that flows from there into the colder rock.
+As a contact lasts the shorter, the faster the fault slips, the friction falls as :math:`V^{-1/2}`, more slowly than the :math:`V^{-1}` of the flashes of heat.
+For such a fault, set the exponent :math:`p` to 1/2:
+
+.. code-block:: Fortran
+
+  &DynamicRupture
+  rs_weakeningExponent = 0.5           ! p: 1 (default) or 0.5
+
+* Ice behaves like that: in experiments at 0.2 to 10 m/s and 1 to 15 °C below the melting point, its friction coefficient was proportional to :math:`(T_w - T) V^{-1/2}` (Evans et al., 1976, `Proceedings of the Royal Society A <https://doi.org/10.1098/rspa.1976.0013>`__). SeisSol gives the same for :math:`V \gg V_w` and a small :math:`\mu_w` with :code:`rs_weakeningTemp = 273.15`.
+* For rocks, Spagnuolo et al. (2016, `Geophysical Research Letters <https://doi.org/10.1002/2016GL067881>`__) fitted exponents of 0.42 to 0.86 for those with much quartz, of 0.44 to 0.64 for gabbro and of 0.78 to 1.07 for calcite, with a formula that goes over to the weakening more smoothly than the one above. Where melt lubricates the fault, they expect 0.5.
+
+:math:`V_w` follows from a friction coefficient :math:`\mu` that has been measured at a slip rate :math:`V` far above it: :math:`V_w = V \left[ (\mu - \mu_w) / (\mu_{lv}(V) - \mu_w) \right]^{1/p}`.
+The strength of a layer of melt grows less than in proportion to the normal stress (Nielsen et al., 2008, `Journal of Geophysical Research <https://doi.org/10.1029/2007JB005122>`__).
+SeisSol takes that into account only as far as :code:`rs_srW` falls with the depth.
 
 Note that from the merge of pull request `#306 <https://github.com/SeisSol/SeisSol/pull/306>`__ of March 17th, 2021 to the merge of pull request `#752 <https://github.com/SeisSol/SeisSol/pull/752>`__ of December 22nd, 2022, the state variable was enforced positive in this friction law.
 This enforcement aimed at avoiding the state variable getting negative because of Gibbs effects when projecting the state increment onto the modal basis functions (resampling matrix).

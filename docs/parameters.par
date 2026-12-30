@@ -136,6 +136,9 @@ viscousFlow = 0               ! 1: the shear zone flows where that takes less tr
 !rs_weakeningTemp = 1173.15   ! FL = 103 with thermalPress = 1 only: the temperature [K] that weakens the contacts on
                               ! the fault. The slip rate rs_srW, then the one at tp_iniTemp, falls as the shear
                               ! zone warms up towards it; without this parameter, rs_srW stays
+!rs_weakeningExponent = 1.0   ! FL = 103 only: at slip rates V far above rs_srW, the friction falls to the weakened one
+                              ! as (rs_srW / V) to this power. 1: contacts that lose their strength in flashes of
+                              ! heat (default); 0.5: contacts that melt, as those of ice
 frictionTimeRule = 'box'      ! how the slip rates at the time points of a step add up to the slip.
                               ! 'box': each one holds since the time point before (first order in time)
                               ! 'collocation': as a polynomial in time, of the order of the scheme

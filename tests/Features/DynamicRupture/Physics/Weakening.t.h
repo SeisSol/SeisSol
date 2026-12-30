@@ -118,19 +118,24 @@ TEST_CASE("Weakening with rate and state is that of the law at the seismic "
     constexpr double WeakenedFriction = 0.2;
     // a fault that holds a friction coefficient of 0.5
     const double state = A * std::log(2 * V0 / Creep * std::sinh(0.5 / A));
-    const double steady =
-        WeakenedFriction + (F0 - (B - A) * std::log(V / V0) - WeakenedFriction) /
-                               std::pow(1 + std::pow(V / WeakeningSlipRate, 8), 0.125);
-    const double steadyState = A * std::log(2 * V0 / V * std::sinh(steady / A));
-    checkAgainst(
-        rs::fastVelocityWeakening({.a = A, .b = B, .sl0 = L, .f0 = F0, .sr0 = V0, .state = state},
-                                  WeakeningSlipRate,
-                                  WeakenedFriction,
-                                  Compression),
-        1e-6,
-        [&](double slip) {
-          return logarithmic(steadyState + (state - steadyState) * std::exp(-slip / L));
-        });
+    // (1/2 for contacts that melt)
+    for (const double exponent : {1.0, 0.5}) {
+      CAPTURE(exponent);
+      const double steady =
+          WeakenedFriction + (F0 - (B - A) * std::log(V / V0) - WeakenedFriction) /
+                                 std::pow(1 + std::pow(V / WeakeningSlipRate, 8 * exponent), 0.125);
+      const double steadyState = A * std::log(2 * V0 / V * std::sinh(steady / A));
+      checkAgainst(
+          rs::fastVelocityWeakening({.a = A, .b = B, .sl0 = L, .f0 = F0, .sr0 = V0, .state = state},
+                                    WeakeningSlipRate,
+                                    WeakenedFriction,
+                                    exponent,
+                                    Compression),
+          1e-6,
+          [&](double slip) {
+            return logarithmic(steadyState + (state - steadyState) * std::exp(-slip / L));
+          });
+    }
   }
 
   SUBCASE("for severe velocity weakening") {

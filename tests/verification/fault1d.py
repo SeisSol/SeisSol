@@ -1617,7 +1617,9 @@ class RateAndState:
     in flashes, to the temperature T_w=rs_weakeningTemp that weakens them. If it
     is given, V_w falls while the shear zone of thermal pressurization warms up
     from T_0 to T (Rice, 2006; Noda et al., 2009, eq. 4):
-    V_w(T) = V_w(T_0) ((T_w - T) / (T_w - T_0))^2, and zero from T_w on.
+    V_w(T) = V_w(T_0) ((T_w - T) / (T_w - T_0))^2, and zero from T_w on. The
+    friction falls to mu_w as (V_w / V)^p, with p=rs_weakeningExponent: 1, or
+    1/2 for contacts that melt.
     """
 
     def __init__(self, law, inputs, loading, regularization=None, flow=None):
@@ -1632,6 +1634,7 @@ class RateAndState:
         if law == 103:
             self.mu_w = inputs.get("rs_muw", "RS_muw", "mu_w")
             self.v_w = inputs.get("rs_srW")
+            self.exponent = inputs.get("rs_weakeningExponent", default=1.0)
             # T_w - T_0
             self.flash_range = math.inf
             if inputs.has("rs_weakeningTemp"):
@@ -1777,9 +1780,10 @@ class RateAndState:
             return 0.0
         ratio = rate / self.v0
         f_lv = self.f0 - (self.b - self.a) * math.log(ratio)
-        # (1 + (V / V_w)^8)^(-1/8), which is zero where V_w is
+        # (1 + (V / V_w)^(8 p))^(-1/8), which is zero where V_w is
         v_w = self.weakening_rate(warming)
-        share = v_w / (v_w**8 + rate**8) ** 0.125
+        power = 8.0 * self.exponent
+        share = v_w**self.exponent / (v_w**power + rate**power) ** 0.125
         mu_ss = self.mu_w + (f_lv - self.mu_w) * share
         psi_ss = self.a * (math.log(2.0) - math.log(ratio) + _log_sinh(mu_ss / self.a))
         return -rate / self.length * (psi - psi_ss)
@@ -3297,38 +3301,51 @@ def self_test():
         "tp_undrainedTPResponse": 0.1e6,
     }
 
-    def flashes(weakening_temperature, width=5e-5):
-        given = heated | {"rs_weakeningTemp": weakening_temperature}
+    def flashes(weakening_temperature, width=5e-5, exponent=1.0):
+        given = heated | {
+            "rs_weakeningTemp": weakening_temperature,
+            "rs_weakeningExponent": exponent,
+        }
         problem = Problem(given, hot_fault, medium, medium)
         return problem.friction, problem.solve(0.125, width)
 
     law, warming = flashes(1173.15)
-    drift = 0.0
-    for temperature, rate, slowest in (
-        (483.15, 1.0, 3.0),
-        (483.15 + 0.5 * 690.0, 1.0, 0.75),
-        (483.15 + 0.9 * 690.0, 0.02, 0.03),
-        (1173.15, 1e-9, 0.0),
-        (1500.0, 1.0, 0.0),
+    melt, melting = flashes(1173.15, exponent=0.5)
+    for contacts, flash, exponent in (
+        ("a warm shear zone", law, 1.0),
+        ("a warm shear zone whose contacts melt", melt, 0.5),
     ):
-        low = 0.6 - 0.004 * math.log(rate / 1e-6)
-        friction = 0.2
-        if slowest > 0.0:
-            friction += (low - 0.2) / (1.0 + (rate / slowest) ** 8) ** 0.125
-        rest = 0.01 * math.log(2e-6 / rate * math.sinh(friction / 0.01))
-        pace = law.state_rate(rate, rest, temperature - 483.15)
-        drift = max(drift, abs(pace) * 0.2 / rate)
-    check("the steady state of FL=103 in a warm shear zone", drift, 1e-13)
-    halved = flashes(1173.15, 2.5e-5)[1]
-    for name in ("slip-rate", "temperature"):
-        check(
-            f"{name} of FL=103 with a weakening temperature with half the step",
-            float(
-                np.max(np.abs(warming[name] - halved[name][::2]))
-                / np.max(np.abs(halved[name]))
-            ),
-            1e-6,
-        )
+        drift = 0.0
+        for temperature, rate, slowest in (
+            (483.15, 1.0, 3.0),
+            (483.15 + 0.5 * 690.0, 1.0, 0.75),
+            (483.15 + 0.9 * 690.0, 0.02, 0.03),
+            (1173.15, 1e-9, 0.0),
+            (1500.0, 1.0, 0.0),
+        ):
+            low = 0.6 - 0.004 * math.log(rate / 1e-6)
+            friction = 0.2
+            if slowest > 0.0:
+                power = (rate / slowest) ** (8 * exponent)
+                friction += (low - 0.2) / (1.0 + power) ** 0.125
+            rest = 0.01 * math.log(2e-6 / rate * math.sinh(friction / 0.01))
+            pace = flash.state_rate(rate, rest, temperature - 483.15)
+            drift = max(drift, abs(pace) * 0.2 / rate)
+        check(f"the steady state of FL=103 in {contacts}", drift, 1e-13)
+    for contacts, coarse_flash, exponent in (
+        ("a weakening temperature", warming, 1.0),
+        ("contacts that melt", melting, 0.5),
+    ):
+        halved = flashes(1173.15, 2.5e-5, exponent)[1]
+        for name in ("slip-rate", "temperature"):
+            check(
+                f"{name} of FL=103 with {contacts} with half the step",
+                float(
+                    np.max(np.abs(coarse_flash[name] - halved[name][::2]))
+                    / np.max(np.abs(halved[name]))
+                ),
+                1e-6,
+            )
     plain = Problem(heated, hot_fault, medium, medium).solve(0.125, 5e-5)
     check(
         "a warm shear zone weakens the fault, the sooner the lower the temperature",
@@ -3337,6 +3354,11 @@ def self_test():
             < 1.1 * warming["slip"][-1]
             < 0.9 * flashes(700.0)[1]["slip"][-1]
         ),
+        0.5,
+    )
+    check(
+        "contacts that melt weaken the fault less",
+        float(not 1.05 * melting["slip"][-1] < warming["slip"][-1]),
         0.5,
     )
     check(

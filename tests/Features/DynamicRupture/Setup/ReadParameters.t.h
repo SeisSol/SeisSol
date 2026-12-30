@@ -509,6 +509,50 @@ TEST_CASE("readDRParameters needs no weakening temperature without a fault" *
   CHECK(std::isinf(params.weakeningTemperature));
 }
 
+TEST_CASE("readDRParameters takes the exponent of the fast velocity weakening" *
+          doctest::test_suite("initializer")) {
+  for (const double exponent : {0.0, 0.5, 1.0}) {
+    CAPTURE(exponent);
+    YAML::Node node = YAML::Load(R"(
+      dynamicrupture:
+        fl: 103
+        modelfilename: fault.yaml
+        rs_f0: 0.6
+        rs_b: 0.012
+        rs_sr0: 1.0e-6
+        rs_muw: 0.2
+        rs_inisliprate1: 1.0e-16
+        rs_inisliprate2: 0.0
+    )");
+    // (zero: none is given)
+    if (exponent > 0) {
+      node["dynamicrupture"]["rs_weakeningexponent"] = exponent;
+    }
+    ParameterReader reader(node, "", false);
+    const auto params = readDRParameters(
+        &reader, RunConfigs{.config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1});
+
+    CHECK(params.weakeningExponent == (exponent > 0 ? exponent : 1.0));
+    CHECK(dr::FrictionLawParameters<double>(params).weakeningExponent == params.weakeningExponent);
+  }
+}
+
+TEST_CASE("readDRParameters needs no exponent of the weakening without a fault" *
+          doctest::test_suite("initializer")) {
+  // a law that does not take the exponent, which is an error if there is a fault
+  const YAML::Node node = YAML::Load(R"(
+    dynamicrupture:
+      fl: 16
+      rs_weakeningexponent: 0.5
+  )");
+  ParameterReader reader(node, "", false);
+  const auto params = readDRParameters(
+      &reader, RunConfigs{.config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1});
+
+  CHECK_FALSE(params.isDynamicRuptureEnabled);
+  CHECK(params.weakeningExponent == 1.0);
+}
+
 // ---------------------------------------------------------------------------
 // readDRParameters: the dilatancy of the shear zone
 // ---------------------------------------------------------------------------

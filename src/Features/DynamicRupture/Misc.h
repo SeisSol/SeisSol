@@ -344,6 +344,8 @@ struct FrictionLawParameters {
   RealT rsInitialSlipRate1{0.0};
   RealT rsInitialSlipRate2{0.0};
   RealT muW{0.0};
+  /// how fast the friction falls to the weakened one, see rs::FlashHeatingCurve
+  RealT weakeningExponent{1.0};
   RealT thermalDiffusivity{0.0};
   RealT heatCapacity{0.0};
   RealT undrainedTPResponse{0.0};

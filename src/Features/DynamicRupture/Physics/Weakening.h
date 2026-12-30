@@ -88,14 +88,18 @@ inline Weakening slipLawWeakening(const PointParameters& point, double compressi
   return {.strength = aging.strength, .residual = aging.residual, .slip = 2 * point.sl0};
 }
 
-/// Fast velocity weakening, with the slip rate `srW` (m/s) above which the fault weakens and the
-/// weakened friction coefficient `muW`.
-inline Weakening fastVelocityWeakening(const PointParameters& point,
-                                       double srW,
-                                       double muW,
-                                       double compression) {
-  const FlashHeatingCurve<double> steady{
-      .a = point.a, .b = point.b, .sr0 = point.sr0, .f0 = point.f0, .srW = srW, .muW = muW};
+/// Fast velocity weakening, with the slip rate `srW` (m/s) above which the fault weakens, the
+/// weakened friction coefficient `muW` and the `exponent` with which the friction falls to it (see
+/// FlashHeatingCurve).
+inline Weakening fastVelocityWeakening(
+    const PointParameters& point, double srW, double muW, double exponent, double compression) {
+  const FlashHeatingCurve<double> steady{.a = point.a,
+                                         .b = point.b,
+                                         .sr0 = point.sr0,
+                                         .f0 = point.f0,
+                                         .srW = srW,
+                                         .muW = muW,
+                                         .exponent = exponent};
   return {.strength = regularizedFriction(point.a, point.sr0, point.state) * compression,
           .residual = steady(SeismicSlipRate) * compression,
           .slip = 2 * point.sl0};

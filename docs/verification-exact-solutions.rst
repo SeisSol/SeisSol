@@ -133,10 +133,11 @@ The exact solutions
    roughness or without, for all but the proxy with thermal pressurization or
    without, for those of rate and state with the dilatancy of the shear zone or
    without and with its viscous flow or without, for FL=103 with a slip rate of
-   the weakening that falls with the temperature of the shear zone or without,
-   and for the imposed slip rates FL=33 and 34. The friction laws follow
-   :doc:`dynamic-rupture` and :doc:`slip-rate-on-dr` and the publications they
-   point to, not the code they are meant to check.
+   the weakening that falls with the temperature of the shear zone or without
+   and with contacts that melt or without, and for the imposed slip rates FL=33
+   and 34. The friction laws follow :doc:`dynamic-rupture` and
+   :doc:`slip-rate-on-dr` and the publications they point to, not the code they
+   are meant to check.
 
    In an anelastic medium (:doc:`attenuation`), the shear modulus relaxes as
    :math:`M(s) = \mu_U (1 - \sum_l Y_l \omega_l / (s + \omega_l))` for the
@@ -228,6 +229,9 @@ Case                                                   What it adds
                                                        zone warms up, and vanishes in the second case, which
                                                        has the dilatancy and the Prakash-Clifton
                                                        regularization as well
+``fault1d-rs-fvw-melting``, ``-tp-melting``            contacts that melt: a friction that falls as the inverse
+                                                       of the root of the slip rate, also in a shear zone that
+                                                       warms up
 ``fault1d-*-damping``                                  nonlinear radiation damping: slip weakening, in tilted,
                                                        anelastic and porous media as well, its proxy of thermal
                                                        pressurization, and its Prakash-Clifton regularization

@@ -25,10 +25,12 @@ namespace seissol::dr::friction_law::rs {
 /**
  * The curve of a fault whose contacts lose their strength in flashes of heat (Rice, 2006), in the
  * smooth form of the benchmarks TPV103 to TPV105:
- * \f[ \mu_{ss}(V) = \mu_w + \frac{\mu_{lv}(V) - \mu_w}{(1 + (V / V_w)^8)^{1/8}},\qquad
+ * \f[ \mu_{ss}(V) = \mu_w + \frac{\mu_{lv}(V) - \mu_w}{(1 + (V / V_w)^{8p})^{1/8}},\qquad
  *     \mu_{lv}(V) = \max\left(0, f_0 - (b - a) \ln\frac{V}{V_0}\right). \f]
  * Below the slip rate \f$ V_w \f$, it is the curve of the slip law; above, it falls to
- * \f$ \mu_w \f$ as \f$ V_w / V \f$.
+ * \f$ \mu_w \f$ as \f$ (V_w / V)^p \f$. The exponent \f$ p \f$ is 1 where a contact stays weak from
+ * the moment on in which it is hot, and 1/2 where it melts and the melt keeps it at the melting
+ * point: then the friction gives the heat that flows from there into the rock.
  */
 template <typename T>
 struct FlashHeatingCurve {
@@ -41,6 +43,8 @@ struct FlashHeatingCurve {
   /// the slip rate above which the fault weakens (m/s), and the weakened friction coefficient
   T srW{};
   T muW{};
+  /// the exponent p of the weakening, 1 or 1/2
+  T exponent{1};
 
   /// the friction coefficient at the slip rate `slipRate` (m/s)
   template <typename S>
@@ -53,10 +57,10 @@ struct FlashHeatingCurve {
   template <typename S>
   [[nodiscard]] SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE S at(S slipRate,
                                                               S weakeningSlipRate) const {
-    // The eighth power of a larger ratio of the two leaves the range of single precision. All but
-    // a ten-thousandth of the weakening has happened there.
-    constexpr T SmallestShare = 1e-4;
-    return atRatio(slipRate, slipRate / larger(weakeningSlipRate, slipRate * SmallestShare));
+    // The power of a larger ratio of the two leaves the range of single precision. All but a
+    // ten-thousandth of the weakening has happened there.
+    const T smallestShare = static_cast<T>(exponent < 1 ? 1e-8 : 1e-4);
+    return atRatio(slipRate, slipRate / larger(weakeningSlipRate, slipRate * smallestShare));
   }
 
   private:
@@ -66,8 +70,10 @@ struct FlashHeatingCurve {
   [[nodiscard]] SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE S atRatio(S slipRate, S ratio) const {
     using vmath::log;
     const S lowVelocityFriction = positivePart(f0 - (b - a) * log(slipRate / sr0));
-    return muW +
-           (lowVelocityFriction - muW) / eighthRoot(static_cast<T>(1.0) + misc::power<8>(ratio));
+    // the power 8 p of the ratio
+    const S fourth = misc::power<4>(ratio);
+    const S power = fourth * (exponent < 1 ? S(static_cast<T>(1.0)) : fourth);
+    return muW + (lowVelocityFriction - muW) / eighthRoot(static_cast<T>(1.0) + power);
   }
 };
 

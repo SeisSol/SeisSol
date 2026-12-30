@@ -49,16 +49,19 @@ class FastVelocityWeakeningLaw
     data->srW = layerData.var<LTSRateAndStateFastVelocityWeakening::RsSrW>(Cfg(), place);
   }
 
-  /// also the weakened friction coefficient and the slip rate where the fault weakens
+  /// also the weakened friction coefficient, the slip rate where the fault weakens and the exponent
+  /// with which it does so
   struct Parameters : public RateAndStateParameters<Cfg> {
     const real* __restrict muW;
     const real* __restrict srW;
+    real weakeningExponent;
     rs::FlashTemperature<real> flashTemperature;
 
     template <common::RangeType Type>
     SEISSOL_HOSTDEVICE explicit Parameters(const FrictionLawContext<Cfg, Type>& ctx)
         : RateAndStateParameters<Cfg>(ctx), muW(ctx.data->muW[ctx.ltsFace]),
           srW(ctx.data->srW[ctx.ltsFace]),
+          weakeningExponent(ctx.data->drParameters.weakeningExponent),
           flashTemperature{.initial = ctx.data->drParameters.initialTemperature,
                            .inverseRange = ctx.data->drParameters.inverseFlashRange} {}
   };
@@ -110,7 +113,8 @@ class FastVelocityWeakeningLaw
                                                           .sr0 = parameters.sr0,
                                                           .f0 = parameters.f0[pointIndex],
                                                           .srW = parameters.srW[pointIndex],
-                                                          .muW = parameters.muW[pointIndex]};
+                                                          .muW = parameters.muW[pointIndex],
+                                                          .exponent = parameters.weakeningExponent};
     const S steadyStateFrictionCoefficient =
         frictionOf(steadyStateFriction, parameters, localSlipRate, temperature...);
     // TODO: check again, if double precision is necessary here (earlier, there were cancellation

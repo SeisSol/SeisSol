@@ -218,6 +218,18 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
                << initialTemperature << "K of the fault.";
   }
 
+  const auto weakeningExponentRequested = reader->read<double>("rs_weakeningexponent");
+  const bool takesWeakeningExponent =
+      frictionLawType == FrictionLawType::RateAndStateFastVelocityWeakening;
+  const auto weakeningExponent =
+      takesWeakeningExponent ? weakeningExponentRequested.value_or(defaults.weakeningExponent)
+                             : defaults.weakeningExponent;
+  if (weakeningExponent != 1 && weakeningExponent != 0.5) {
+    logError() << "The exponent rs_weakeningExponent =" << weakeningExponent
+               << "of the fast velocity weakening has to be 1, or 0.5 for a fault whose contacts "
+                  "melt.";
+  }
+
   const auto dilatancyStorage = reader->readIfRequired<double>("dil_storage", isDilatancyOn);
   const auto dilatancyReferenceSlipRate =
       reader->readIfRequired<double>("dil_referencesliprate", isDilatancyOn);
@@ -308,6 +320,14 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
         << seissol::dr::misc::frictionLawName(frictionLawType)
         << " (FL = " << static_cast<int>(frictionLawType) << ") "
         << (isThermalPressureOn ? "with" : "without") << " thermal pressurization.";
+  }
+  if (isDynamicRuptureEnabled && weakeningExponentRequested.has_value() &&
+      !takesWeakeningExponent) {
+    logError() << utils::nospace
+               << "The exponent rs_weakeningExponent belongs to the rate-and-state friction law "
+                  "with fast velocity weakening (FL = 103). This run has "
+               << seissol::dr::misc::frictionLawName(frictionLawType)
+               << " (FL = " << static_cast<int>(frictionLawType) << ").";
   }
   if (isDynamicRuptureEnabled && dilatancyRequested && !isRateAndState) {
     logError() << utils::nospace
@@ -504,6 +524,7 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
                       .rsInitialSlipRate1 = rsInitialSlipRate1,
                       .rsInitialSlipRate2 = rsInitialSlipRate2,
                       .muW = muW,
+                      .weakeningExponent = weakeningExponent,
                       .thermalDiffusivity = thermalDiffusivity,
                       .heatCapacity = heatCapacity,
                       .undrainedTPResponse = undrainedTPResponse,

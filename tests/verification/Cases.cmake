@@ -1593,6 +1593,12 @@ seissol_add_rupture(NAME rupture-rs-fvw-weakening-temperature FL 103 FAULT fault
 seissol_add_rupture(NAME rupture-rs-fvw-tp-cold-contacts FL 103 FAULT fault-rs-fvw-tp.yaml
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} "DynamicRupture.rs_weakeningTemp=300.0"
                     EXPECT_FAILURE "has to be higher than the initial temperature")
+seissol_add_rupture(NAME rupture-rs-fvw-weakening-exponent FL 103 FAULT fault-rs-fvw.yaml
+                    SET ${SEISSOL_RS_FVW} "DynamicRupture.rs_weakeningExponent=0.7"
+                    EXPECT_FAILURE "has to be 1, or 0.5 for a fault whose contacts melt")
+seissol_add_rupture(NAME rupture-rs-slip-weakening-exponent FL 4 FAULT fault-rs.yaml
+                    SET ${SEISSOL_RS} "DynamicRupture.rs_weakeningExponent=0.5"
+                    EXPECT_FAILURE "belongs to the rate-and-state friction law with fast")
 seissol_add_rupture(NAME rupture-lsw-dilatancy FL 16 FAULT fault-lsw.yaml
                     SET ${SEISSOL_DILATANCY}
                     EXPECT_FAILURE "needs a rate-and-state friction law")
@@ -2694,6 +2700,17 @@ seissol_add_fault1d(NAME fault1d-rs-fvw-tp-equal FL 103 FAULT fault1d-rs-fvw-tp.
 seissol_add_fault1d(NAME fault1d-rs-fvw-tp-warming FL 103
                     FAULT fault1d-rs-fvw-tp-warming.yaml STEPS 2048
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} "DynamicRupture.rs_weakeningTemp=1173.15"
+                        ${SEISSOL_FAULT1D_TP_OUTPUT}
+                    LABELS convergence)
+# Contacts that melt: the friction falls as the inverse of the root of the slip rate. The second
+# case has the temperature of the shear zone as well, on which such a friction depends linearly.
+seissol_add_fault1d(NAME fault1d-rs-fvw-melting FL 103 FAULT fault1d-rs-fvw.yaml
+                    STEPS 2048 SET ${SEISSOL_RS_FVW} "DynamicRupture.rs_weakeningExponent=0.5"
+                    LABELS convergence)
+seissol_add_fault1d(NAME fault1d-rs-fvw-tp-melting FL 103
+                    FAULT fault1d-rs-fvw-tp-warming.yaml STEPS 2048
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} "DynamicRupture.rs_weakeningTemp=1173.15"
+                        "DynamicRupture.rs_weakeningExponent=0.5"
                         ${SEISSOL_FAULT1D_TP_OUTPUT}
                     LABELS convergence)
 # The friction coefficient of rate and state acts on the regularized normal stress. With the aging

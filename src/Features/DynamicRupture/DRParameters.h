@@ -99,6 +99,10 @@ struct DRParameters {
   double rsInitialSlipRate1{0.0};
   double rsInitialSlipRate2{0.0};
   double muW{0.0};
+  /// The exponent with which the friction of fast velocity weakening falls to muW while the slip
+  /// rate grows: 1, or 1/2 for a fault whose contacts melt (see
+  /// dr::friction_law::rs::FlashHeatingCurve).
+  double weakeningExponent{1.0};
   double thermalDiffusivity{0.0};
   double heatCapacity{0.0};
   double undrainedTPResponse{0.0};
