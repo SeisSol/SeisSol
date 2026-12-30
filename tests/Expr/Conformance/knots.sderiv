@@ -1,0 +1,31 @@
+#!sderiv 1
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+#
+# Grids over knots at different distances, in the schemes that depend on these: cubic, whose weights
+# are quotients of the distances, also on an axis of three knots, where it is linear; and nearest,
+# which changes in the middle between two knots.
+in x, y
+dataset rough (kind = "inline", components = ("a", "b"),
+            knots = ((-3, -1, -0.5, 0.3, 2, 2.75)),
+            values = ((0.1, 3), (0.9, -2), (0.2, 0.5), (1.7, 7), (0.4, 1), (0.6, 1.1)),
+            interpolation = "cubic", boundary = "clamp")
+dataset plane (kind = "inline", components = ("v"), knots = ((-2.5, -1, 0.5, 0.75, 4), (-1, 0, 2)),
+            values = (((0.1), (0.2), (0.7), (0.3), (0.9)),
+                      ((1.1), (1.3), (1.9), (1.2), (1.6)),
+                      ((2.1), (2.6), (2.2), (2.9), (2.4))),
+            interpolation = "cubic", boundary = "clamp")
+dataset steps (kind = "inline", components = ("k"), knots = ((-3, -1, 0.1, 3)),
+            values = ((1), (2), (3), (4)), interpolation = "nearest", boundary = "clamp")
+def a = rough.a(x)
+def b = rough.b(y)
+def v = plane.v(x, y)
+def k = steps.k(x)
+out a = a
+out b = b
+out v = v
+out k = k

@@ -128,6 +128,7 @@ class Expander {
   NodeId sadd(NodeId x, NodeId y) { return arena().strictPw(Fn::Add, x, y, F64); }
   NodeId ssub(NodeId x, NodeId y) { return arena().strictPw(Fn::Sub, x, y, F64); }
   NodeId smul(NodeId x, NodeId y) { return arena().strictPw(Fn::Mul, x, y, F64); }
+  NodeId sdiv(NodeId x, NodeId y) { return arena().pw(Fn::Div, x, y, F64); }
   // the whole numbers: indices, node counts, offsets
   NodeId n(std::int64_t value) { return arena().konst(static_cast<double>(value), I64); }
   NodeId iadd(NodeId x, NodeId y) { return arena().pw(Fn::Add, x, y, I64); }
@@ -391,24 +392,11 @@ class Expander {
       return axis;
     }
 
-    // cubic: four nodes from the one before the base cell, moved inside the axis at its ends,
-    // where the weights fall back to linear ones between the base and its neighbour
-    const df::StencilKernel kernel = df::kernelOf(interpolation);
-    const auto width = static_cast<std::int64_t>(kernel.width);
-    const NodeId fourNodes = le(n(width), num);
-    const NodeId maxStart = isub(num, n(width));
-    const NodeId first = choose(fourNodes, iadd(index, n(kernel.offset)), n(0), I64);
-    const NodeId start = choose(
-        lt(first, n(0)),
-        n(0),
-        choose(lt(maxStart, first), choose(lt(n(0), maxStart), maxStart, n(0), I64), first, I64),
-        I64);
-    const NodeId slot = isub(index, start);
-    const NodeId full = both(fourNodes, eq(slot, n(-kernel.offset)));
+    const Window window = cubicWindow(num, index);
     // the stencil moved inside the window, at its start or at its end, or a window too short for it
-    const NodeId cramped = eq(fourNodes, truth(false));
-    stale(either(cramped, lt(slot, n(-kernel.offset))),
-          either(cramped, lt(n(-kernel.offset), slot)));
+    const NodeId cramped = eq(window.fits, truth(false));
+    const NodeId before = n(-df::kernelOf(interpolation).offset);
+    stale(either(cramped, lt(window.slot, before)), either(cramped, lt(before, window.slot)));
 
     // Keys' cubic convolution in the factored form of interpolationWeights()
     const NodeId s2 = smul(s, s);
@@ -418,25 +406,65 @@ class Expander {
         smul(k(0.5), sadd(ssub(smul(k(3), s3), smul(k(5), s2)), k(2))),
         smul(k(0.5), sadd(sadd(smul(k(-3), s3), smul(k(4), s2)), s)),
         smul(k(0.5), ssub(s3, s2))};
-    axis.start = start;
-    for (std::size_t j = 0; j < cubic.size(); ++j) {
-      // linearFallbackWeights(): 1 - s at the base, s at its neighbour
-      const auto node = static_cast<std::int64_t>(j);
-      const NodeId fallback =
-          choose(eq(slot, n(node)), oneMinusS, choose(eq(slot, n(node - 1)), s, k(0), F64), F64);
-      axis.weights.push_back(choose(full, cubic[j], fallback, F64));
-    }
+    axis.start = window.start;
+    axis.weights = cubicWeights(window, cubic, s);
     return axis;
+  }
+
+  /// The four nodes of a cubic stencil: from the one before the base cell, moved inside the axis at
+  /// its ends.
+  struct Window {
+    NodeId start{NoNode};
+    /// the place of the base among them (I64)
+    NodeId slot{NoNode};
+    /// whether the axis has four nodes, and whether the base is where the scheme has it as well
+    NodeId fits{NoNode};
+    NodeId full{NoNode};
+  };
+
+  /// The window around the base cell `index` of an axis of `num` nodes.
+  Window cubicWindow(NodeId num, NodeId index) {
+    const df::StencilKernel kernel = df::kernelOf(df::Interpolation::Cubic);
+    const auto width = static_cast<std::int64_t>(kernel.width);
+    Window window;
+    window.fits = le(n(width), num);
+    const NodeId maxStart = isub(num, n(width));
+    const NodeId first = choose(window.fits, iadd(index, n(kernel.offset)), n(0), I64);
+    window.start = choose(
+        lt(first, n(0)),
+        n(0),
+        choose(lt(maxStart, first), choose(lt(n(0), maxStart), maxStart, n(0), I64), first, I64),
+        I64);
+    window.slot = isub(index, window.start);
+    window.full = both(window.fits, eq(window.slot, n(-kernel.offset)));
+    return window;
+  }
+
+  /// The weights `cubic` of the four nodes of `window` where they lie around the base cell;
+  /// elsewhere linear ones between the base and its neighbour, linearFallbackWeights(): 1 - `s` at
+  /// the base, `s` at its neighbour.
+  std::vector<NodeId>
+      cubicWeights(const Window& window, const std::vector<NodeId>& cubic, NodeId s) {
+    std::vector<NodeId> weights;
+    for (std::size_t j = 0; j < cubic.size(); ++j) {
+      const auto node = static_cast<std::int64_t>(j);
+      const NodeId fallback = choose(eq(window.slot, n(node)),
+                                     ssub(k(1), s),
+                                     choose(eq(window.slot, n(node - 1)), s, k(0), F64),
+                                     F64);
+      weights.push_back(choose(window.full, cubic[j], fallback, F64));
+    }
+    return weights;
   }
 
   /// The stencil of the scheme of axis `d`, an axis of knots, at the coordinate `x`. The knots
   /// below the coordinate (or at it) are counted by a binary search of a fixed number of steps, as
   /// many as a grid of the most knots the axis can have needs, which a NaN leaves at none. Linear
-  /// and nearest interpolate in the cell from the last knot at or below the coordinate (a
-  /// coordinate on a knot has s = 0 there, and the value of the knot), previous and next take the
-  /// value of the last knot below it, or of the first at or above it (a coordinate on a knot
-  /// belongs to the cell below it, as in easi's layered model). Beyond the knots the value at the
-  /// nearest end.
+  /// and cubic interpolate in the cell from the last knot at or below the coordinate (a
+  /// coordinate on a knot has s = 0 there, and the value of the knot), nearest takes the knot on
+  /// the side of the middle of that cell the coordinate is on, previous and next the value of the
+  /// last knot below it, or of the first at or above it (a coordinate on a knot belongs to the cell
+  /// below it, as in easi's layered model). Beyond the knots the value at the nearest end.
   Axis locateKnots(GridId grid,
                    std::int32_t d,
                    NodeId x,
@@ -446,9 +474,6 @@ class Expander {
     Arena& a = arena();
     if (desc.timeAxis.has_value() && *desc.timeAxis == d) {
       fail("the time axis of the grid " + desc.label() + " has knots; a time axis is uniform");
-    }
-    if (interpolation == df::Interpolation::Cubic) {
-      fail("an axis of knots interpolates nearest, linear, previous or next, not cubic");
     }
     Axis axis;
     const NodeId num = a.gridParam(grid, GridField::Num, d);
@@ -491,18 +516,54 @@ class Expander {
     // and the last one beyond the last knot; one knot is a cell of its own
     const NodeId atOrBelow = counted(true);
     const NodeId index = imax(imin(isub(atOrBelow, n(1)), isub(num, n(2))), n(0));
+    if (interpolation == df::Interpolation::Nearest) {
+      // two knots meet halfway between them, where the upper one begins, as in easi and ASAGI
+      const NodeId next = imin(iadd(index, n(1)), axis.top);
+      const NodeId middle = smul(k(0.5), sadd(knot(index), knot(next)));
+      axis.start = choose(le(middle, x), next, index, I64);
+      axis.weights = {k(1)};
+      return axis;
+    }
     const NodeId raw = smul(ssub(x, knot(index)), a.gridLoad(grid, inverseSpacingsOf(d), index));
     // in [0, 1], a NaN at 0, and 1 from the last knot on, where the product need not be one
     const NodeId within = choose(le(k(0), raw), choose(lt(k(1), raw), k(1), raw, F64), k(0), F64);
     const NodeId s = choose(eq(atOrBelow, num), k(1), within, F64);
-    if (interpolation == df::Interpolation::Nearest) {
-      // half up, as the nearest node of a uniform axis
-      axis.start = imin(choose(le(k(0.5), s), iadd(index, n(1)), index, I64), axis.top);
-      axis.weights = {k(1)};
+    if (interpolation == df::Interpolation::Linear) {
+      axis.start = index;
+      axis.weights = {ssub(k(1), s), s};
       return axis;
     }
-    axis.start = index;
-    axis.weights = {ssub(k(1), s), s};
+
+    // cubic: the polynomial that has the values of the two knots of the cell, and there the slopes
+    // of the parabolas through three knots each, in the form of easi's cubicWeights(). Between
+    // knots at equal distances, it is Keys' cubic convolution. The slopes, times the length of the
+    // cell, are lower0 (f1 - f0) + lower1 (f2 - f1) and upper0 (f2 - f1) + upper1 (f3 - f2).
+    const Window window = cubicWindow(num, index);
+    const NodeId x0 = knot(imax(isub(index, n(1)), n(0)));
+    const NodeId x1 = knot(index);
+    const NodeId x2 = knot(imin(iadd(index, n(1)), axis.top));
+    const NodeId x3 = knot(imin(iadd(index, n(2)), axis.top));
+    const NodeId below = ssub(x1, x0);
+    const NodeId cell = ssub(x2, x1);
+    const NodeId above = ssub(x3, x2);
+    const NodeId square = smul(cell, cell);
+    const NodeId lower0 = sdiv(square, smul(below, sadd(below, cell)));
+    const NodeId lower1 = sdiv(below, sadd(below, cell));
+    const NodeId upper0 = sdiv(above, sadd(cell, above));
+    const NodeId upper1 = sdiv(square, smul(above, sadd(cell, above)));
+    // Hermite's polynomials: the value of the upper knot, and the two slopes
+    const NodeId oneMinusS = ssub(k(1), s);
+    const NodeId s2 = smul(s, s);
+    const NodeId value = smul(s2, ssub(k(3), smul(k(2), s)));
+    const NodeId lower = smul(smul(s, oneMinusS), oneMinusS);
+    const NodeId upper = smul(s2, ssub(s, k(1)));
+    const std::vector<NodeId> cubic = {
+        smul(a.pw(Fn::Neg, lower0, F64), lower),
+        ssub(sadd(ssub(k(1), value), smul(ssub(lower0, lower1), lower)), smul(upper0, upper)),
+        sadd(sadd(value, smul(lower1, lower)), smul(ssub(upper0, upper1), upper)),
+        smul(upper1, upper)};
+    axis.start = window.start;
+    axis.weights = cubicWeights(window, cubic, s);
     return axis;
   }
 

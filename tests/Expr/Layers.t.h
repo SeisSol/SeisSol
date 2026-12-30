@@ -19,6 +19,8 @@
 #include "Reader/Scripting/DataTable.h"
 #include "Reader/Scripting/EasiReader.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -192,6 +194,137 @@ TEST_SUITE("expr layers") {
     CHECK(valueAt(-1.0, 5.0) == 0.0);
   }
 
+  TEST_CASE("cubic between knots has their values and the slopes of parabolas") {
+    // knots at distances from 1/8 to 9, and values that no polynomial of third degree has; and a
+    // parabola, which the scheme reproduces but in the first cell and the last one
+    const std::vector<double> knots = {-14, -7, -4, -3, -1, 0, 0.125, 5, 14, 15.5};
+    std::vector<double> rho;
+    std::vector<double> square;
+    for (const double at : knots) {
+      rho.push_back(2600 + 300 * std::sin(at) + at * at * at);
+      square.push_back(3 * at * at - 2 * at + 1);
+    }
+    std::string places;
+    std::string values;
+    for (std::size_t k = 0; k < knots.size(); ++k) {
+      std::array<char, 128> text{};
+      const std::string next = k == 0 ? "" : ", ";
+      std::snprintf(text.data(), text.size(), "%s%a", next.c_str(), knots[k]);
+      places += text.data();
+      std::snprintf(text.data(), text.size(), "%s(%a, %a)", next.c_str(), rho[k], square[k]);
+      values += text.data();
+    }
+    const auto programOf = [&](const std::string& interpolation) {
+      return loadCore("#!sderiv 1\nin z\ndataset m (kind = \"inline\", components = (\"rho\", "
+                      "\"square\"), knots = ((" +
+                          places + ")), values = (" + values + "), interpolation = \"" +
+                          interpolation +
+                          "\", boundary = \"clamp\")\ndef t0 = m.rho(z)\ndef t1 = m.square(z)\n"
+                          "out rho = t0\nout square = t1\n",
+                      "");
+    };
+    const double inf = std::numeric_limits<double>::infinity();
+    std::vector<double> z = {std::numeric_limits<double>::quiet_NaN(), inf, -inf, -20, 20};
+    for (std::size_t k = 0; k < knots.size(); ++k) {
+      z.insert(z.end(), {knots[k], std::nextafter(knots[k], inf), std::nextafter(knots[k], -inf)});
+      if (k + 1 < knots.size()) {
+        const double middle = 0.5 * (knots[k] + knots[k + 1]);
+        z.insert(z.end(), {middle, std::nextafter(middle, inf), std::nextafter(middle, -inf)});
+        for (int i = 1; i < 16; ++i) {
+          z.push_back(knots[k] + (knots[k + 1] - knots[k]) * i / 16);
+        }
+      }
+    }
+    const std::size_t last = knots.size() - 1;
+    // the cell a point is in, and its place there
+    const auto cellOf = [&](double at) {
+      std::size_t k = 0;
+      while (k + 1 < last && knots[k + 1] <= at) {
+        ++k;
+      }
+      return k;
+    };
+    const auto cubicAt = [&](const std::vector<double>& f, double at) {
+      if (!(at > knots[0])) {
+        return f[0];
+      }
+      if (at >= knots[last]) {
+        return f[last];
+      }
+      const std::size_t k = cellOf(at);
+      const double cell = knots[k + 1] - knots[k];
+      const double s = (at - knots[k]) / cell;
+      if (k == 0 || k + 1 == last) {
+        return (1 - s) * f[k] + s * f[k + 1];
+      }
+      // of the parabola through three knots at the middle one
+      const auto slope = [&](std::size_t i) {
+        const double below = knots[i] - knots[i - 1];
+        const double above = knots[i + 1] - knots[i];
+        return ((f[i] - f[i - 1]) / below * above + (f[i + 1] - f[i]) / above * below) /
+               (below + above);
+      };
+      return (1 + 2 * s) * (1 - s) * (1 - s) * f[k] + s * s * (3 - 2 * s) * f[k + 1] +
+             s * (1 - s) * (1 - s) * cell * slope(k) - s * s * (1 - s) * cell * slope(k + 1);
+    };
+    const Program cubic = programOf("cubic");
+    const auto out = evaluate(cubic, z);
+    const std::size_t n = z.size();
+    for (std::size_t k = 0; k < n; ++k) {
+      CAPTURE(z[k]);
+      CHECK(std::abs(out[k] - cubicAt(rho, z[k])) <= 1e-10);
+      CHECK(std::abs(out[n + k] - cubicAt(square, z[k])) <= 1e-10);
+      if (z[k] >= knots[1] && z[k] <= knots[last - 1]) {
+        CHECK(out[n + k] == doctest::Approx(3 * z[k] * z[k] - 2 * z[k] + 1).epsilon(1e-12));
+      }
+      for (std::size_t i = 0; i < knots.size(); ++i) {
+        if (z[k] == knots[i]) {
+          CHECK(out[k] == rho[i]);
+        }
+      }
+    }
+
+    // the nearest knot: from the middle between two on the upper one
+    const Program nearest = programOf("nearest");
+    const auto steps = evaluate(nearest, z);
+    for (std::size_t k = 0; k < n; ++k) {
+      CAPTURE(z[k]);
+      const std::size_t i = cellOf(z[k]);
+      const bool upper = z[k] >= 0.5 * (knots[i] + knots[i + 1]);
+      CHECK(steps[k] == rho[upper ? i + 1 : i]);
+    }
+
+    BackendKind used = BackendKind::Interpreter;
+    const auto compiled = evaluate(cubic, z, BackendKind::RtcCpu, &used);
+    if (used != BackendKind::RtcCpu) {
+      WARN_MESSAGE(false, "no usable C++ compiler; the compiled CPU kernel was not executed");
+      return;
+    }
+    CHECK(bitwiseEqual(out, compiled));
+    CHECK(bitwiseEqual(steps, evaluate(nearest, z, BackendKind::RtcCpu)));
+  }
+
+  TEST_CASE("few knots interpolate linearly where a cubic needs four") {
+    for (const std::string knots : {"(1, 4)", "(1, 2, 4)"}) {
+      const std::string values = knots == "(1, 4)" ? "((10), (40))" : "((10), (20), (40))";
+      const Program program = loadCore(
+          "#!sderiv 1\nin z\ndataset m (kind = \"inline\", components = (\"a\"), knots = (" +
+              knots + "), values = " + values +
+              ", interpolation = \"cubic\", boundary = \"clamp\")\n"
+              "def t0 = m.a(z)\nout a = t0\n",
+          "");
+      CHECK(evaluate(program, {0, 1, 1.5, 2, 3, 4, 5}) ==
+            std::vector<double>{10, 10, 15, 20, 30, 40, 40});
+    }
+    // one knot is all there is
+    const Program one = loadCore(
+        "#!sderiv 1\nin z\ndataset m (kind = \"inline\", components = (\"a\"), knots = ((3)), "
+        "values = ((7)), interpolation = \"cubic\", boundary = \"clamp\")\n"
+        "def t0 = m.a(z)\nout a = t0\n",
+        "");
+    CHECK(evaluate(one, {0, 3, 5}) == std::vector<double>{7, 7, 7});
+  }
+
   TEST_CASE("an inline grid reads back from the normal form, of the same fingerprint") {
     const Program program = loadCore(LayeredModel, "");
     const std::string printed = printCore(program);
@@ -229,9 +362,6 @@ TEST_SUITE("expr layers") {
     CHECK(failure("dataset m (kind = \"inline\", components = (\"a\"), knots = ((1, 2)), values = "
                   "((0), (1), (2)), interpolation = \"linear\", boundary = \"clamp\")")
               .find("expected the 2 nodes along axis 0, not 3") != std::string::npos);
-    CHECK(failure("dataset m (kind = \"inline\", components = (\"a\"), knots = ((1, 2)), values = "
-                  "((0), (1)), interpolation = \"cubic\", boundary = \"clamp\")")
-              .find("not cubic") != std::string::npos);
     CHECK(failure("dataset m (kind = \"inline\", components = (\"a\"), knots = ((1, 2)), values = "
                   "((0), (1)), interpolation = (\"linear\", \"next\"), boundary = \"clamp\")")
               .find("2 interpolations") != std::string::npos);

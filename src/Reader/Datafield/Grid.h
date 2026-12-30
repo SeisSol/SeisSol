@@ -56,7 +56,10 @@ enum class GridKind : std::uint8_t {
 // Nearest: O(h), reproduces constants.
 // Linear:  O(h^2), C^0, reproduces degree-1 polynomials.
 // Cubic:   O(h^3), C^1, reproduces degree-2 polynomials. Keys' cubic
-//          convolution with a = -1/2 (Catmull-Rom).
+//          convolution with a = -1/2 (Catmull-Rom); between knots the
+//          polynomial through the two nodes of the cell whose slopes there are
+//          those of the parabolas through three nodes each, as in easi, which
+//          is the same at equal distances.
 //
 // WARNING: Cubic is not bound-preserving. Across a sharp contrast it overshoots
 // by roughly 7% of the jump height. For a velocity model with a Moho-type
@@ -64,7 +67,10 @@ enum class GridKind : std::uint8_t {
 // near-zero value will not be caught here, it will surface much later as a
 // nonsensical wave speed or a diverging time step. Use Linear or Nearest
 // wherever the interpolated values must stay within the sampled range, and
-// treat Cubic as opt-in per grid rather than as a global default.
+// treat Cubic as opt-in per grid rather than as a global default. In a cell
+// between knots that is r times as long as the one next to it, it overshoots by
+// 4/27 r^2 / (1 + r) of the jump there: those 7% for r = 1, more than the jump
+// itself for r = 10.
 //
 // Previous and Next: the steps of a layered model (easi's `lower` and `upper`), the value of the
 // last node below the coordinate, or of the first node at or above it -- a coordinate on a node

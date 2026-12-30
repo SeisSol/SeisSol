@@ -910,6 +910,11 @@ class ValuesGrid final : public df::Grid {
     k %= view_.num[d];
     return knots_[d].empty() ? view_.min[d] + static_cast<double>(k) * delta_[d] : knots_[d][k];
   }
+  /// And the middles between them, where the nearest one changes.
+  [[nodiscard]] double middleAt(std::size_t d, std::size_t k) const {
+    k %= std::max(view_.num[d], 2U) - 1;
+    return 0.5 * (nodeAt(d, k) + nodeAt(d, k + 1));
+  }
 
   private:
   static void unused() { FAIL("a lookup is written out"); }
@@ -936,10 +941,7 @@ inline std::string wrongSample(std::uint64_t seed, std::size_t& tight) {
   for (std::size_t d = 0; d < dimensions; ++d) {
     const bool knots = random() % 2 == 0;
     desc.axes.push_back(knots ? df::AxisKind::Knots : df::AxisKind::Uniform);
-    desc.interpolations.push_back(Schemes[random() % (knots ? 4 : 5)]);
-    if (desc.interpolations.back() == df::Interpolation::Nearest && knots) {
-      desc.interpolations.back() = df::Interpolation::Linear;
-    }
+    desc.interpolations.push_back(Schemes[random() % Schemes.size()]);
   }
   desc.boundaries.assign(dimensions, df::BoundaryMode::Clamp);
   auto grid = std::make_unique<ValuesGrid>(random, desc, dimensions, seed % 16 == 0);
@@ -969,7 +971,7 @@ inline std::string wrongSample(std::uint64_t seed, std::size_t& tight) {
     std::vector<double> coordinates;
     for (std::size_t d = 0; d < dimensions; ++d) {
       const auto end = [&] {
-        const double node = own.nodeAt(d, random());
+        const double node = random() % 4 == 0 ? own.middleAt(d, random()) : own.nodeAt(d, random());
         switch (random() % 4) {
         case 0:
           return node;
@@ -984,7 +986,7 @@ inline std::string wrongSample(std::uint64_t seed, std::size_t& tight) {
       const Interval range{std::min(a, b), std::max(a, b), random() % 8 == 0};
       ranges.push_back(random() % 32 == 0 ? Interval::any() : range);
       for (std::size_t p = 0; p < Points; ++p) {
-        const double node = own.nodeAt(d, random());
+        const double node = random() % 4 == 0 ? own.middleAt(d, random()) : own.nodeAt(d, random());
         const double between = range.lo + (range.hi - range.lo) * (uniform(random) + 0.2) / 1.4;
         coordinates.push_back(range.nan && p % 8 == 0 ? Nan
                               : p % 8 == 1            ? range.lo
@@ -1065,6 +1067,52 @@ TEST_CASE("A sample between equal values may be a rounding off") {
   CHECK(off > 0);
 }
 
+TEST_CASE("A cubic sample between knots leaves the values of its nodes as far as it can") {
+  // the values jump in a cell of 1, and the cells around it have the length `length`: with s the
+  // place in the cell after the jump, a sample is length^2 / (1 + length) s (1 - s)^2 above it
+  for (const double length : {1.0, 0.25, 10.0}) {
+    CAPTURE(length);
+    df::GridSpec spec;
+    spec.kind = "inline";
+    spec.components = {"v"};
+    spec.interpolation = {"cubic"};
+    spec.boundary = {"clamp"};
+    spec.knots = {{-2 * length, -length, 0, 1, 1 + length, 1 + 2 * length}};
+    spec.values = {0, 0, 0, 1, 1, 1};
+    const df::GridDesc desc = df::gridDescOf(spec);
+    SampleBounds samples(desc, nullptr);
+    std::size_t cost = 0;
+    const Interval cell = Interval::number(1, 1 + length);
+    const Interval after = samples.sample(0, {cell}, cost);
+
+    Program program;
+    program.addInput("x", reader::scripting::DataType::F64);
+    program.addOutput(
+        "v",
+        reader::scripting::DataType::F64,
+        program.arena().lookup(program.internGrid(desc), 0, {program.arena().field("x")}));
+    df::GridStore store;
+    static_cast<void>(store.intern(desc));
+    constexpr std::size_t Points = 301;
+    std::vector<double> x;
+    for (std::size_t k = 0; k < Points; ++k) {
+      x.push_back(1 + length * static_cast<double>(k) / static_cast<double>(Points - 1));
+    }
+    const auto values = interpretValues(program, store, x, Points);
+    const double highest = *std::max_element(values.begin(), values.end());
+    CHECK(highest == doctest::Approx(1 + length * length / (1 + length) * 4 / 27).epsilon(1e-4));
+    for (const double value : values) {
+      REQUIRE(after.holds(value));
+    }
+    // the bound is that of the weights, a quarter for 4/27, whichever end the jump is at: a half
+    // for the end where the next cell is as long
+    CHECK(after.hi == doctest::Approx(1 + std::max(length * length / (1 + length), 0.5) / 4));
+    // beside the jump there is none of it: the cells at the ends are linear
+    CHECK(samples.sample(0, {Interval::number(1 + length, 9 * length)}, cost).hi ==
+          doctest::Approx(1));
+  }
+}
+
 TEST_CASE("The samples of a table are those of its nodes, no more") {
   df::GridSpec spec;
   spec.kind = "inline";
@@ -1098,6 +1146,18 @@ TEST_CASE("The samples of a table are those of its nodes, no more") {
   spec.interpolation = {"next"};
   SampleBounds next(df::gridDescOf(spec), nullptr);
   CHECK(next.sample(0, {Interval::number(-2999, -2000)}, cost) == Interval::of(2700));
+
+  // the nearest node changes in the middle, where the upper one begins; a part is cut before it
+  spec.interpolation = {"nearest"};
+  SampleBounds nearest(df::gridDescOf(spec), nullptr);
+  const double before = std::nextafter(-1500.0, -Inf);
+  CHECK(nearest.sample(0, {Interval::number(-2500, before)}, cost) == Interval::of(2700));
+  CHECK(nearest.sample(0, {Interval::number(-1500, 0)}, cost) == Interval::of(2600));
+  CHECK(nearest.sample(0, {Interval::undefined()}, cost) == Interval::of(3000));
+  CHECK(nearest.knotInside(0, Interval::number(-2100, -1100)) == before);
+  CHECK(nearest.knotInside(0, Interval::number(-9000, 0)) == before);
+  CHECK(nearest.knotInside(0, Interval::number(-9000, -1600)) == std::nextafter(-2500.0, -Inf));
+  CHECK_FALSE(nearest.knotInside(0, Interval::number(-2500, before)).has_value());
 
   // of a file that is not there, and of a window that does not hold all of it, nothing is known
   df::GridDesc file;

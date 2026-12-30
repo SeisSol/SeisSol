@@ -500,10 +500,17 @@ each node a tuple of its components -- the order of a NetCDF file. Of two axes, 
 knots ``(0, 1, 2)`` and ``z`` with ``(10, 20)``, the values are a row per knot of ``z``:
 ``(((1, 2), (3, 4), (5, 6)), ((7, 8), (9, 10), (11, 12)))`` for two components. The data is part of
 the program (its fingerprint and its normal form), as its constants are. Every axis of an inline
-grid is knots. An axis of knots interpolates nearest, linear, previous or next, not cubic, and a
-time axis is uniform. The linear interpolation of a grid is ``(1 - s) v0 + s v1`` on every axis, of
-knots or uniform, which differs from easi's layered model (slope and intercept per layer) by a few
-ulp; the steps give the same values.
+grid is knots.
+
+Between knots, ``"nearest"`` changes from one to the next in the middle between them, and
+``"cubic"`` is, in every cell, the polynomial of third degree through its two nodes whose slopes
+there are those of the parabolas through three nodes each, as in easi; at equal distances it is
+Keys' cubic convolution, which ``"cubic"`` is on a uniform axis. Beside a cell in which the values
+jump, it overshoots by up to 7 % of the jump at equal distances, and by more than the jump itself in
+a cell eight times as long as the one with the jump; ``"linear"`` stays between the values of the
+nodes. The linear interpolation of a grid is ``(1 - s) v0 + s v1`` on every axis, of knots or
+uniform, which differs from easi's layered model (slope and intercept per layer) by a few ulp; the
+steps give the same values.
 
 A table in a text file is a grid as well:
 

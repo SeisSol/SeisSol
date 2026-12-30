@@ -75,8 +75,9 @@ class SampleBounds {
   [[nodiscard]] Interval
       sample(std::int32_t component, const std::vector<Interval>& coordinates, std::size_t& cost);
 
-  /// Of the knots of axis `axis` that lie inside `coordinate`, the middle one; none for an axis
-  /// without knots.
+  /// Of the knots of axis `axis` that lie inside `coordinate`, the middle one, and of an axis that
+  /// takes the nearest knot the last coordinate before the middle between two of them; none for an
+  /// axis without knots.
   [[nodiscard]] std::optional<double> knotInside(std::size_t axis,
                                                  const Interval& coordinate) const;
 
@@ -91,12 +92,15 @@ class SampleBounds {
   [[nodiscard]] Nodes nodesOf(std::size_t axis, const Interval& coordinate, bool idle) const;
   [[nodiscard]] Nodes nodesAt(std::size_t axis, double coordinate) const;
   [[nodiscard]] Interval valuesOf(std::int32_t component, const std::vector<Nodes>& nodes) const;
+  [[nodiscard]] double weightOf(std::size_t axis, const Interval& coordinate, std::size_t& cost);
 
   std::vector<reader::datafield::Interpolation> interpolations_;
   std::shared_ptr<const reader::datafield::GridData> data_;
   std::optional<reader::datafield::ArrayView> view_;
   /// per component all values of the grid, once they were asked for
   std::map<std::int32_t, Interval> whole_;
+  /// per cubic axis of knots its weightOf() over all of it, once it was asked for
+  std::map<std::size_t, double> weights_;
 };
 
 class Bounds {

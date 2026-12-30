@@ -332,11 +332,6 @@ GridDesc gridDescOf(const GridSpec& spec) {
   if (desc.boundaries.size() == 1) {
     desc.boundaries.clear();
   }
-  for (std::size_t d = 0; d < axes || d < desc.axes.size(); ++d) {
-    if (desc.axisOf(d) == AxisKind::Knots && desc.interpolationOf(d) == Interpolation::Cubic) {
-      fail("an axis of knots interpolates nearest, linear, previous or next, not cubic");
-    }
-  }
   return desc;
 }
 

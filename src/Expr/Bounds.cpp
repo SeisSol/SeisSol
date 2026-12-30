@@ -64,6 +64,15 @@ constexpr int CheckedRounds = 2;
 
 Interval negated(const Interval& x) { return apply(Fn::Neg, &x, ComputeType::F64, Arithmetic{}); }
 
+/// The cell of an axis of the `num` knots at `knots` that `x` is in, by the knot it begins with, as
+/// the written-out lookup finds it (Expand.cpp): the first one before the knots and for a NaN, the
+/// last one beyond them.
+std::int64_t cellOf(const double* knots, std::int64_t num, double x) {
+  const std::int64_t atOrBelow =
+      std::isnan(x) ? 0 : std::upper_bound(knots, knots + num, x) - knots;
+  return std::max<std::int64_t>(std::min(atOrBelow - 1, num - 2), 0);
+}
+
 } // namespace
 
 // =================================================================== grids =====
@@ -130,14 +139,24 @@ SampleBounds::Nodes SampleBounds::nodesAt(std::size_t axis, double x) const {
                 1);
   };
   const bool steps = scheme == df::Interpolation::Previous || scheme == df::Interpolation::Next;
+  // of the cell that begins with node `index`, its two nodes, or four with those around it
+  const auto around = [&](std::int64_t index) {
+    return scheme == df::Interpolation::Linear ? from(index, 2)
+                                               : from(std::min(std::max<std::int64_t>(index - 1, 0),
+                                                               std::max<std::int64_t>(num - 4, 0)),
+                                                      4);
+  };
 
   if (const double* knots = view_->knots[axis]; knots != nullptr) {
-    const double* end = knots + num;
     if (steps) {
-      return step(std::isnan(x) ? 0 : std::lower_bound(knots, end, x) - knots);
+      return step(std::isnan(x) ? 0 : std::lower_bound(knots, knots + num, x) - knots);
     }
-    const std::int64_t atOrBelow = std::isnan(x) ? 0 : std::upper_bound(knots, end, x) - knots;
-    return from(std::max<std::int64_t>(std::min(atOrBelow - 1, num - 2), 0), 2);
+    const std::int64_t index = cellOf(knots, num, x);
+    if (scheme == df::Interpolation::Nearest) {
+      const std::int64_t next = std::min(index + 1, top);
+      return from(0.5 * (knots[index] + knots[next]) <= x ? next : index, 1);
+    }
+    return around(index);
   }
 
   double raw = (x - view_->min[axis]) * view_->deltaInv[axis];
@@ -149,13 +168,8 @@ SampleBounds::Nodes SampleBounds::nodesAt(std::size_t axis, double x) const {
   if (scheme == df::Interpolation::Nearest) {
     return from(std::lround(raw), 1);
   }
-  const std::int64_t index =
-      std::min(static_cast<std::int64_t>(std::floor(raw)), std::max<std::int64_t>(num - 2, 0));
-  if (scheme == df::Interpolation::Linear) {
-    return from(index, 2);
-  }
-  return from(std::min(std::max<std::int64_t>(index - 1, 0), std::max<std::int64_t>(num - 4, 0)),
-              4);
+  return around(
+      std::min(static_cast<std::int64_t>(std::floor(raw)), std::max<std::int64_t>(num - 2, 0)));
 }
 
 /// The nodes that samples at coordinates in `coordinate` read along axis `axis`; with `idle` also
@@ -182,6 +196,50 @@ SampleBounds::Nodes
     nodes.last = std::max(nodes.last, lower.last);
   }
   return nodes;
+}
+
+/// What the magnitudes of the weights of the cubic stencil of axis `axis` add up to, at most, for
+/// coordinates in `coordinate`. The weights add up to one, and the two outer ones are the negative
+/// ones: -lower0 s (1 - s)^2 and -upper1 s^2 (1 - s) (Expand.cpp), no more together than a quarter
+/// of the larger one of lower0 and upper1. At equal distances both are a half.
+double SampleBounds::weightOf(std::size_t axis, const Interval& coordinate, std::size_t& cost) {
+  const double* knots = view_->knots[axis];
+  if (knots == nullptr) {
+    return 1.25;
+  }
+  const auto num = static_cast<std::int64_t>(view_->num[axis]);
+  const auto largest = [&](std::int64_t first, std::int64_t last) {
+    double factor = 0.0;
+    // the cells at the ends of the axis are linear
+    first = std::max<std::int64_t>(first, 1);
+    last = std::min(last, num - 3);
+    for (std::int64_t k = first; k <= last; ++k) {
+      const double below = knots[k] - knots[k - 1];
+      const double cell = knots[k + 1] - knots[k];
+      const double above = knots[k + 2] - knots[k + 1];
+      const double lower0 = cell * cell / (below * (below + cell));
+      const double upper1 = cell * cell / (above * (cell + above));
+      if (!std::isfinite(lower0) || !std::isfinite(upper1)) {
+        return Inf;
+      }
+      factor = std::max({factor, lower0, upper1});
+    }
+    cost +=
+        static_cast<std::size_t>(std::max<std::int64_t>(last - first + 1, 0)) / NodesPerOperation;
+    return 1.0 + 0.5 * factor;
+  };
+  // a NaN is in the first cell
+  const std::int64_t first =
+      coordinate.nan || !coordinate.hasNumber() ? 0 : cellOf(knots, num, coordinate.lo);
+  const std::int64_t last = coordinate.hasNumber() ? cellOf(knots, num, coordinate.hi) : 0;
+  if (last - first < static_cast<std::int64_t>(MaxSampledNodes)) {
+    return largest(first, last);
+  }
+  auto found = weights_.find(axis);
+  if (found == weights_.end()) {
+    found = weights_.emplace(axis, largest(0, num - 2)).first;
+  }
+  return found->second;
 }
 
 Interval SampleBounds::valuesOf(std::int32_t component, const std::vector<Nodes>& nodes) const {
@@ -264,11 +322,16 @@ Interval SampleBounds::sample(std::int32_t component,
 
   std::vector<Nodes> nodes;
   bool linear = false;
-  int cubic = 0;
+  bool cubic = false;
+  // what the magnitudes of the weights of a sample add up to, whose sum is one
+  double weight = 1.0;
   for (std::size_t d = 0; d < coordinates.size(); ++d) {
     nodes.push_back(nodesOf(d, coordinates[d], whole.nan));
     linear = linear || interpolations_[d] == df::Interpolation::Linear;
-    cubic += interpolations_[d] == df::Interpolation::Cubic ? 1 : 0;
+    if (interpolations_[d] == df::Interpolation::Cubic) {
+      cubic = true;
+      weight *= weightOf(d, coordinates[d], cost);
+    }
   }
   const std::size_t sampled = count(nodes);
   Interval values = whole;
@@ -280,10 +343,12 @@ Interval SampleBounds::sample(std::int32_t component,
     return values;
   }
   const auto from = [&](double lo, double hi) { return Interval{lo, hi, values.nan}; };
-  if (cubic > 0) {
-    // the weights of an axis add up to one, their magnitudes to no more than 1.25
-    const double beyond = 0.5 * (std::pow(1.25, cubic) - 1.0) * (values.hi - values.lo) +
-                          1e-12 * std::max(std::abs(values.lo), std::abs(values.hi));
+  if (cubic) {
+    const double beyond = 0.5 * (weight - 1.0) * (values.hi - values.lo) +
+                          1e-12 * weight * std::max(std::abs(values.lo), std::abs(values.hi));
+    if (!std::isfinite(beyond)) {
+      return Interval::any();
+    }
     return outward(from(values.lo - beyond, values.hi + beyond));
   }
   if (linear) {
@@ -303,6 +368,15 @@ std::optional<double> SampleBounds::knotInside(std::size_t axis, const Interval&
     return std::nullopt;
   }
   const double* knots = view_->knots[axis];
+  if (interpolations_[axis] == df::Interpolation::Nearest) {
+    const std::size_t lowest = nodesAt(axis, coordinate.lo).first;
+    const std::size_t highest = nodesAt(axis, coordinate.hi).first;
+    if (lowest >= highest) {
+      return std::nullopt;
+    }
+    const double* below = knots + lowest + (highest - lowest) / 2;
+    return std::nextafter(0.5 * (below[0] + below[1]), -Inf);
+  }
   const double* end = knots + view_->num[axis];
   const double* first = std::lower_bound(knots, end, coordinate.lo);
   const double* last = std::lower_bound(knots, end, coordinate.hi);

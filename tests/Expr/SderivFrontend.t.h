@@ -263,13 +263,16 @@ TEST_SUITE("SderivFrontend") {
     CHECK(m.boundaryOf(0) == reader::datafield::BoundaryMode::Clamp);
     CHECK(m.boundaryOf(1) == reader::datafield::BoundaryMode::Fail);
 
-    // an axis of knots is not cubic; a file reads its knots
-    mustReject(
+    // an axis of knots may be cubic as well
+    const auto cubic = mustCompile(
         "in z\n"
         "dataset m (kind = \"asagi\", path = \"model.nc\", variable = \"data\", components = "
         "(\"vs\"), axes = (\"knots\"), interpolation = \"cubic\", boundary = \"clamp\")\n"
-        "out r = m.vs(z)\n",
-        "not cubic");
+        "out r = m.vs(z)\n");
+    REQUIRE(cubic.grids().size() == 1);
+    CHECK(cubic.grids()[0].axisOf(0) == reader::datafield::AxisKind::Knots);
+    CHECK(cubic.grids()[0].interpolationOf(0) == reader::datafield::Interpolation::Cubic);
+    // a file has its knots itself
     mustReject(
         "in z\n"
         "dataset m (kind = \"asagi\", path = \"model.nc\", variable = \"data\", components = "
@@ -346,10 +349,6 @@ TEST_SUITE("SderivFrontend") {
                "dataset t (kind = \"table\", path = \"t.csv\", coordinates = (\"z\"), components = "
                "(\"z\"), interpolation = \"linear\")\nout r = t.z(z)\n",
                "the column \"z\" of a table is a coordinate and a component");
-    mustReject("in z\n"
-               "dataset t (kind = \"table\", path = \"t.csv\", coordinates = (\"z\"), components = "
-               "(\"v\"), interpolation = \"cubic\")\nout r = t.v(z)\n",
-               "not cubic");
     mustReject("in z\n"
                "dataset l (kind = \"inline\", path = \"l.txt\", components = (\"v\"), knots = ((1, "
                "2)), values = ((1), (2)), interpolation = \"linear\")\nout r = l.v(z)\n",
