@@ -215,7 +215,6 @@ class LinearSlipWeakening {
       const real totalTraction2 =
           ctx.initialStress.traction2[pointIndex] + ctx.faultStresses.traction2[pointIndex];
       const real absoluteTraction = misc::magnitude(totalTraction1, totalTraction2);
-      const real strength = ctx.strengthBuffer[pointIndex];
 
       // the slip rate, and the traction along the slip; `divisor` is its magnitude where the fault
       // slips, which the strength, the damping and the radiated waves take up together
