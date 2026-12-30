@@ -94,7 +94,13 @@ rate-and-state ones (FL=3, 4, 7 and 103). It used to ignore the parameter, altho
 
 The pore pressure is accurate for any hydraulic and thermal diffusivity now. It used to lose digits
 where the two are close to each other, above all in single precision and in long runs, and was not a
-number where they are equal. Elsewhere, the results change by rounding.
+number where they are equal.
+
+The pore fluid takes the heat of the slip rate that the friction solver finds for the same moment now.
+It used to take the heat of an iteration before, so that the strength of the fault did not quite match
+the traction on it. The thinner the shear zone is, and the longer the time step, the more the results
+change: in TPV105, the pore pressure changes by 0.0002 %, and by 0.1 % if ``tp_halfWidthShearZone`` is
+0.5 mm in place of 20 mm.
 
 For that, a checkpoint of a run with thermal pressurization holds the spectrum of the pore pressure as
 ``pressureSpectrum``, where it used to hold a combination of it with the one of the temperature as

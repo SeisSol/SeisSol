@@ -80,17 +80,9 @@ class ThermalPressurization {
    */
   void prepareFluidPressure(real deltaT, std::size_t ltsFace, StepCoefficients& step) const;
 
-  /// Evaluate the affine law of the preceding pass at the shear heating of the given state.
-  void applyShearHeating(const std::array<real, misc::NumPaddedPoints<Cfg>>& normalStress,
-                         const real (*mu)[misc::NumPaddedPoints<Cfg>],
-                         const std::array<real, misc::NumPaddedPoints<Cfg>>& slipRateMagnitude,
-                         std::size_t ltsFace,
-                         const StepCoefficients& step);
-
-  /// Advance the spectral state by the shear heating the solve settled on, and store it.
-  void finalizeFluidPressure(const std::array<real, misc::NumPaddedPoints<Cfg>>& normalStress,
-                             const real (*mu)[misc::NumPaddedPoints<Cfg>],
-                             const std::array<real, misc::NumPaddedPoints<Cfg>>& slipRateMagnitude,
+  /// Advance the spectral state by the shear heating tau * V that the solve settled on, and store
+  /// it, the temperature and the pressure.
+  void finalizeFluidPressure(const std::array<real, misc::NumPaddedPoints<Cfg>>& shearHeating,
                              real deltaT,
                              std::size_t ltsFace,
                              const StepCoefficients& step);

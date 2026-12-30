@@ -29,14 +29,6 @@ void ThermalPressurization<Cfg>::copyStorageToLocal(DynamicRupture::Layer& layer
   hydraulicDiffusivity_ = layerData.var<LTSThermalPressurization::HydraulicDiffusivity>(Cfg());
 }
 
-namespace {
-/// tau * V, the shear heating a point produces at the given state
-template <typename RealT>
-RealT shearHeating(RealT mu, RealT normalStress, RealT slipRate) {
-  return -mu * normalStress * slipRate;
-}
-} // namespace
-
 template <typename Cfg>
 void ThermalPressurization<Cfg>::prepareFluidPressure(real deltaT,
                                                       std::size_t ltsFace,
@@ -94,35 +86,14 @@ void ThermalPressurization<Cfg>::prepareFluidPressure(real deltaT,
 }
 
 template <typename Cfg>
-void ThermalPressurization<Cfg>::applyShearHeating(
-    const std::array<real, misc::NumPaddedPoints<Cfg>>& normalStress,
-    const real (*mu)[misc::NumPaddedPoints<Cfg>],
-    const std::array<real, misc::NumPaddedPoints<Cfg>>& slipRateMagnitude,
-    std::size_t ltsFace,
-    const StepCoefficients& step) {
-#pragma omp simd
-  for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>; ++pointIndex) {
-    const real tauV = shearHeating(
-        mu[ltsFace][pointIndex], normalStress[pointIndex], slipRateMagnitude[pointIndex]);
-    temperature_[ltsFace][pointIndex] =
-        step.temperatureOffset[pointIndex] + step.temperatureSlope[pointIndex] * tauV;
-    pressure_[ltsFace][pointIndex] =
-        step.pressureOffset[pointIndex] + step.pressureSlope[pointIndex] * tauV;
-  }
-}
-
-template <typename Cfg>
 void ThermalPressurization<Cfg>::finalizeFluidPressure(
-    const std::array<real, misc::NumPaddedPoints<Cfg>>& normalStress,
-    const real (*mu)[misc::NumPaddedPoints<Cfg>],
-    const std::array<real, misc::NumPaddedPoints<Cfg>>& slipRateMagnitude,
+    const std::array<real, misc::NumPaddedPoints<Cfg>>& shearHeating,
     real deltaT,
     std::size_t ltsFace,
     const StepCoefficients& step) {
 #pragma omp simd
   for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>; ++pointIndex) {
-    const real tauV = shearHeating(
-        mu[ltsFace][pointIndex], normalStress[pointIndex], slipRateMagnitude[pointIndex]);
+    const real tauV = shearHeating[pointIndex];
     const real heating = tauV / drParameters_.heatCapacity;
 
     for (std::uint32_t tpGridPointIndex = 0; tpGridPointIndex < drParameters_.tpGridPoints;

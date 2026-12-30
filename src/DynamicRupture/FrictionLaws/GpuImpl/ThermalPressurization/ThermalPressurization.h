@@ -140,26 +140,11 @@ class ThermalPressurization {
     return ctx.fluidPressure.pressureSlope;
   }
 
-  /// tau * V, the shear heating this point produces at its current state
-  SEISSOL_DEVICE static real shearHeating(FrictionLawContext<Cfg>& __restrict ctx) {
-    const real faultStrength =
-        -ctx.data->mu[ctx.ltsFace][ctx.pointIndex] * ctx.initialVariables.normalStress;
-    return faultStrength * ctx.initialVariables.localSlipRate;
-  }
-
-  /// Evaluate the affine law of the preceding pass at the shear heating of the current state.
-  SEISSOL_DEVICE static void applyShearHeating(FrictionLawContext<Cfg>& __restrict ctx) {
-    const real tauV = shearHeating(ctx);
-    ctx.data->temperature[ctx.ltsFace][ctx.pointIndex] =
-        ctx.fluidPressure.temperatureOffset + ctx.fluidPressure.temperatureSlope * tauV;
-    ctx.data->pressure[ctx.ltsFace][ctx.pointIndex] =
-        ctx.fluidPressure.pressureOffset + ctx.fluidPressure.pressureSlope * tauV;
-  }
-
-  /// Advance the spectral state by the shear heating the solve settled on, and store it.
+  /// Advance the spectral state by the shear heating tau * V that the solve settled on, and store
+  /// it, the temperature and the pressure.
   SEISSOL_DEVICE static void finalizeFluidPressure(FrictionLawContext<Cfg>& __restrict ctx,
+                                                   real tauV,
                                                    uint32_t timeIndex) {
-    const real tauV = shearHeating(ctx);
     const real heating = tauV / ctx.data->drParameters.heatCapacity;
     const real deltaT = ctx.args->deltaT[timeIndex];
 
@@ -192,7 +177,10 @@ class ThermalPressurization {
 
     // the coefficients of the preceding pass describe this very state, so the output follows from
     // them rather than from a second sum over the grid
-    applyShearHeating(ctx);
+    ctx.data->temperature[ctx.ltsFace][ctx.pointIndex] =
+        ctx.fluidPressure.temperatureOffset + ctx.fluidPressure.temperatureSlope * tauV;
+    ctx.data->pressure[ctx.ltsFace][ctx.pointIndex] =
+        ctx.fluidPressure.pressureOffset + ctx.fluidPressure.pressureSlope * tauV;
   }
 };
 } // namespace seissol::dr::friction_law::gpu

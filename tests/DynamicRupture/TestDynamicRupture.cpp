@@ -10,6 +10,7 @@
 #include "FrictionLaws/AnisotropicSlipRate.t.h" // IWYU pragma: keep
 #include "FrictionLaws/Dual.t.h"                // IWYU pragma: keep
 #include "FrictionLaws/FrictionSolverCommon.t.h"
+#include "FrictionLaws/RateAndState.t.h"       // IWYU pragma: keep
 #include "FrictionLaws/RateAndStateCommon.t.h" // IWYU pragma: keep
 #include "FrictionLaws/TPCommon.t.h"           // IWYU pragma: keep
 #include "Misc.t.h"
