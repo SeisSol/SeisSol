@@ -51,9 +51,11 @@ module that the restarted run writes -- the wavefield, free-surface and fault
 output, the receiver tables in HDF5, the checkpoints -- is started anew. If a
 file of that name exists already, it is kept under a backup name first, with
 the time of the restart before its extension, e.g.
-``<prefix>-wavefield.bak_2026-01-31_12-00-00.xdmf``. The payload files an Xdmf
-file refers to are kept the same way, under the same time stamp, and so is the
-energy output. The text receiver files are continued instead.
+``<prefix>-volume.bak_2026-01-31_12-00-00.xdmf``. The payload files an Xdmf
+file refers to are kept the same way, under the same time stamp, and the backup
+of the Xdmf file refers to them. The energy output and the text files of the
+receivers on the fault are kept as well. The text files of the other receivers
+are continued instead.
 
 Current Quirks and Limitations
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
