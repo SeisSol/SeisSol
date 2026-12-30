@@ -27,13 +27,16 @@
 #include <fstream>
 #include <limits>
 #include <memory>
-#include <netcdf.h>
 #include <string>
 #include <unistd.h>
 #include <vector>
 
 #ifdef USE_EASI
 #include "Reader/Scripting/EasiReader.h"
+#endif
+
+#ifdef USE_NETCDF
+#include <netcdf.h>
 #endif
 
 namespace seissol::expr::test {
@@ -450,6 +453,7 @@ TEST_SUITE("expr layers") {
     }
   }
 
+#ifdef USE_NETCDF
   TEST_CASE("a file whose axis is declared knots samples it as an inline grid of its data") {
     // rho(depth, x) over depths that are not uniform and x = 0, 1 and 2; declared knots, the file
     // samples bit for bit as the same data inline does, whichever way its axes are
@@ -540,6 +544,7 @@ TEST_SUITE("expr layers") {
     }
     std::remove(path.c_str());
   }
+#endif
 
   TEST_CASE("a table samples as the inline grid of its rows") {
     // rho(x, depth) over x = 0 and 1 and the depths 0, 100 and 1000, its rows in another order
