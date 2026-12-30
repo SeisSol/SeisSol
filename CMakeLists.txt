@@ -675,7 +675,7 @@ if (BUILD_DOXYGEN)
   add_subdirectory(docs/doxygen)
 endif()
 
-if (BUILD_DOCS)
+if (BUILD_DOCS OR BUILD_MAN)
   add_subdirectory(docs)
 endif()
 
