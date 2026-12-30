@@ -377,10 +377,7 @@ class RateAndStateBase : public BaseFrictionLaw<Cfg, RateAndStateBase<Cfg, Deriv
                                                    tpStep,
                                                    testSlipRate);
 
-      // int for ICX not to fail
-      int32_t converged = 1;
-
-#pragma omp simd reduction(min : converged)
+#pragma omp simd
       for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>; pointIndex++) {
         // update local slip rate, now using V=(Vnew+Vold)/2
         // For the next SV update, use the mean slip rate between the initial guess and the one
@@ -401,15 +398,19 @@ class RateAndStateBase : public BaseFrictionLaw<Cfg, RateAndStateBase<Cfg, Deriv
             std::abs(testSlipRate[pointIndex] - this->slipRateMagnitude_[ltsFace][pointIndex]) <=
             stateTolerance * std::abs(testSlipRate[pointIndex]);
 
-        converged = std::min(pointConverged ? 1 : 0, converged);
-
         convergenceOuterPre[pointIndex] = pointConverged;
 
         // solve again for Vnew
         this->slipRateMagnitude_[ltsFace][pointIndex] = testSlipRate[pointIndex];
       } // End of pointIndex-loop
 
-      if (converged != 0) {
+      // Not as a reduction of an integer in the loop above: for SVE with vectors of 256 bits
+      // (-mcpu=neoverse-v1), GCC 13 computes such a one wrongly, and the iteration ends after its
+      // first or only after its last round.
+      const bool allConverged = std::all_of(convergenceOuterPre.begin(),
+                                            convergenceOuterPre.end(),
+                                            [](bool converged) { return converged; });
+      if (allConverged) {
         break;
       }
     }
