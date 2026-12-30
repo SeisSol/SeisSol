@@ -23,13 +23,13 @@ namespace seissol::dr::friction_law {
 
 /// Rate-and-state friction with the slip law, once for the host and the device: the state variable,
 /// a time (s), only changes while the fault slips. `PorePressureT` computes the pressure of the
-/// pore fluid (NoPorePressure, ThermalPressurization), and `NormalStressT` says how the strength
+/// pore fluid (NoPorePressure, ThermalPressurization), and `StrengthT` says how the strength
 /// follows the normal stress (ImmediateNormalStress, RegularizedNormalStress).
-template <typename Cfg, typename PorePressureT, typename NormalStressT = ImmediateNormalStress<Cfg>>
+template <typename Cfg, typename PorePressureT, typename StrengthT = ImmediateNormalStress<Cfg>>
 class SlipLaw : public SlowVelocityWeakeningLaw<Cfg,
-                                                SlipLaw<Cfg, PorePressureT, NormalStressT>,
+                                                SlipLaw<Cfg, PorePressureT, StrengthT>,
                                                 PorePressureT,
-                                                NormalStressT> {
+                                                StrengthT> {
   public:
   using real = Real<Cfg>;
   using Parameters = RateAndStateParameters<Cfg>;

@@ -17,13 +17,13 @@ namespace seissol::dr::friction_law::cpu {
 
 /// The rate-and-state law with severe velocity weakening (see
 /// friction_law::SevereVelocityWeakeningLaw) on the host.
-template <typename Cfg, typename PorePressureT, typename NormalStressT>
+template <typename Cfg, typename PorePressureT, typename StrengthT>
 class SevereVelocityWeakeningLaw final
-    : public FrictionSolverHost<Cfg, SevereVelocityWeakeningLaw<Cfg, PorePressureT, NormalStressT>>,
-      public friction_law::SevereVelocityWeakeningLaw<Cfg, PorePressureT, NormalStressT> {
+    : public FrictionSolverHost<Cfg, SevereVelocityWeakeningLaw<Cfg, PorePressureT, StrengthT>>,
+      public friction_law::SevereVelocityWeakeningLaw<Cfg, PorePressureT, StrengthT> {
   public:
   explicit SevereVelocityWeakeningLaw(const FrictionLawParameters<Real<Cfg>>& drParameters)
-      : FrictionSolverHost<Cfg, SevereVelocityWeakeningLaw<Cfg, PorePressureT, NormalStressT>>(
+      : FrictionSolverHost<Cfg, SevereVelocityWeakeningLaw<Cfg, PorePressureT, StrengthT>>(
             drParameters) {}
 };
 

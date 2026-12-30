@@ -19,16 +19,16 @@
 namespace seissol::dr::friction_law::gpu {
 
 /// The aging law (see friction_law::AgingLaw) on the device.
-template <typename Cfg, typename PorePressureT, typename NormalStressT>
-class AgingLaw final : public BaseFrictionSolver<Cfg, AgingLaw<Cfg, PorePressureT, NormalStressT>>,
-                       public friction_law::AgingLaw<Cfg, PorePressureT, NormalStressT> {
+template <typename Cfg, typename PorePressureT, typename StrengthT>
+class AgingLaw final : public BaseFrictionSolver<Cfg, AgingLaw<Cfg, PorePressureT, StrengthT>>,
+                       public friction_law::AgingLaw<Cfg, PorePressureT, StrengthT> {
   public:
   explicit AgingLaw(const FrictionLawParameters<Real<Cfg>>& drParameters)
-      : BaseFrictionSolver<Cfg, AgingLaw<Cfg, PorePressureT, NormalStressT>>(drParameters) {}
+      : BaseFrictionSolver<Cfg, AgingLaw<Cfg, PorePressureT, StrengthT>>(drParameters) {}
 
   static void copySpecificStorageDataToLocal(FrictionLawData<Cfg>* data,
                                              DynamicRupture::Layer& layerData) {
-    friction_law::AgingLaw<Cfg, PorePressureT, NormalStressT>::copySpecificStorageDataToLocal(
+    friction_law::AgingLaw<Cfg, PorePressureT, StrengthT>::copySpecificStorageDataToLocal(
         data, layerData, seissol::initializer::AllocationPlace::Device);
   }
 };

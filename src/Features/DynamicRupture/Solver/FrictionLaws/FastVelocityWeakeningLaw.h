@@ -29,16 +29,16 @@ namespace seissol::dr::friction_law {
 /// Rate-and-state friction with fast velocity weakening, once for the host and the device: while
 /// the fault slips, the state variable (without a unit) approaches its steady state, in which the
 /// friction coefficient falls towards muW above the slip rate srW. `PorePressureT` computes the
-/// pressure of the pore fluid (NoPorePressure, ThermalPressurization), and `NormalStressT` says how
+/// pressure of the pore fluid (NoPorePressure, ThermalPressurization), and `StrengthT` says how
 /// the strength follows the normal stress (ImmediateNormalStress, RegularizedNormalStress). Where
 /// `PorePressureT` knows the temperature of the shear zone, srW falls with it, if the parameters
 /// say so (rs::FlashTemperature).
-template <typename Cfg, typename PorePressureT, typename NormalStressT = ImmediateNormalStress<Cfg>>
+template <typename Cfg, typename PorePressureT, typename StrengthT = ImmediateNormalStress<Cfg>>
 class FastVelocityWeakeningLaw
     : public RateAndState<Cfg,
-                          FastVelocityWeakeningLaw<Cfg, PorePressureT, NormalStressT>,
+                          FastVelocityWeakeningLaw<Cfg, PorePressureT, StrengthT>,
                           PorePressureT,
-                          NormalStressT> {
+                          StrengthT> {
   public:
   using real = Real<Cfg>;
 

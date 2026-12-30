@@ -61,9 +61,9 @@ constexpr bool VectorizeSelect = true;
 /**
  * What a rate-and-state law keeps of the points of the range during a sub-step: the variables that
  * are computed initially in each sub-step and those that the fixed point of the slip rate sweeps.
- * `NormalStressT` is how the strength follows the normal stress (see RateAndState).
+ * `StrengthT` is how the strength follows the normal stress (see RateAndState).
  */
-template <typename Cfg, common::RangeType Type, typename NormalStressT>
+template <typename Cfg, common::RangeType Type, typename StrengthT>
 struct RateAndStateStep {
   /// the state variable at the start of the step, which the state is integrated from. Careful, the
   /// state variable must always be corrected from it and not from the current state variable!
@@ -80,7 +80,7 @@ struct RateAndStateStep {
   /// solve needs it to evaluate sigma(V) itself
   PointValues<Cfg, Type> normalStressStick{};
   /// what turns the effective normal stress into the one of the strength
-  NormalStressT::template StepValues<Type> normalStressValues{};
+  StrengthT::template StepValues<Type> strengthValues{};
   /// direction dependent, as the three below
   PointValues<Cfg, Type> etaInv{};
   PointValues<Cfg, Type> etaNormal{};
@@ -127,10 +127,10 @@ struct RateAndStateParameters {
  *   getMuDetails(ctx, parameters), updateMu(parameters, pointIndex, slipRate, details),
  *   resampleStateVar(ctx).
  * `PorePressureT` (NoPorePressure, ThermalPressurization, DrainedDilatancy) computes the pressure
- * of the pore fluid, and `NormalStressT` says how the strength follows the normal stress
+ * of the pore fluid, and `StrengthT` says how the strength follows the normal stress
  * (ImmediateNormalStress, RegularizedNormalStress).
  */
-template <typename Cfg, typename LawT, typename PorePressureT, typename NormalStressT>
+template <typename Cfg, typename LawT, typename PorePressureT, typename StrengthT>
 class RateAndState {
   private:
   // only the CRTP subclass `LawT` constructs this base
@@ -141,7 +141,7 @@ class RateAndState {
   using real = Real<Cfg>;
 
   template <common::RangeType Type>
-  using Step = RateAndStateStep<Cfg, Type, NormalStressT>;
+  using Step = RateAndStateStep<Cfg, Type, StrengthT>;
 
   // the slip rate of a sub-step is the one the friction solve finds at its time point
   static constexpr bool SlipRateAtIntervalEnds = false;
@@ -172,7 +172,7 @@ class RateAndState {
     data->unconvergedStates = layerData.var<LTSRateAndState::UnconvergedStates>(Cfg(), place);
     LawT::copyLawStorageToLocal(data, layerData, place);
     PorePressureT::copyStorageToLocal(data, layerData, place);
-    NormalStressT::copyStorageToLocal(data, layerData, place);
+    StrengthT::copyStorageToLocal(data, layerData, place);
   }
 
   template <common::RangeType Type>
@@ -217,7 +217,7 @@ class RateAndState {
     // compute final slip rates and traction from average of the iterative solution and initial
     // guess
     calcSlipRateAndTraction(ctx, step, timeIndex);
-    NormalStressT::store(ctx, step.normalStress);
+    StrengthT::store(ctx, step.normalStress);
   }
 
   //! the friction coefficient, whose falling to the weakened one is the dynamic stress time
@@ -305,7 +305,7 @@ class RateAndState {
       step.localSlipRate[pointIndex] = slipRateMagnitude;
     });
 
-    NormalStressT::prepare(ctx, timeIndex, step.localSlipRate, step.normalStressValues);
+    StrengthT::prepare(ctx, timeIndex, step.localSlipRate, step.strengthValues);
     // after the loop: updateNormalStress reads the slip rate magnitude, which is only set above
     updateNormalStress(ctx, step);
   }
@@ -701,8 +701,8 @@ class RateAndState {
       // directly, because it is the one root rtsafe cannot approach: a root on the bracket
       // boundary leaves the Newton step the same size as the previous one, so the guard falls
       // back to bisection on every iteration and the solve spends its whole budget halving.
-      const bool openAtLimit = NormalStressT::isOpen(
-          step.normalStressValues,
+      const bool openAtLimit = StrengthT::isOpen(
+          step.strengthValues,
           pointIndex,
           stickAt(step,
                   PorePressureT::fluidPressureOffset(pressureStep, pointIndex, hi),
@@ -741,8 +741,8 @@ class RateAndState {
         // that moves the normal coupling and the pressurization out of the outer fixed point and
         // into this Newton. The dual carries d|sigma|/dV of the whole composition, including the
         // part that reaches through mu.
-        const Dual<real> sigma = NormalStressT::at(
-            step.normalStressValues,
+        const Dual<real> sigma = StrengthT::at(
+            step.strengthValues,
             pointIndex,
             stickAt(step,
                     PorePressureT::fluidPressureOffset(pressureStep, pointIndex, trial),
@@ -918,7 +918,7 @@ class RateAndState {
    * The slip rate is taken from slipRateMagnitude, i.e. from the previous outer fixed-point
    * iteration (or, on entry, from the previous time step). normalStressStick keeps the part that
    * does not depend on it, so that the Newton solve can follow sigma(V) itself. The strength takes
-   * the normal stress that `NormalStressT` makes of it. The points that `frozen` marks keep theirs
+   * the normal stress that `StrengthT` makes of it. The points that `frozen` marks keep theirs
    * (see updateStateVariableIterative).
    */
   template <common::RangeType Type>
@@ -939,7 +939,7 @@ class RateAndState {
                                              ctx.data->slipRateMagnitude[ltsFace][pointIndex] *
                                                  step.etaNormal[pointIndex]);
       step.normalStressStick[pointIndex] = keep ? step.normalStressStick[pointIndex] : stick;
-      const real ofStrength = NormalStressT::at(step.normalStressValues, pointIndex, normalStress);
+      const real ofStrength = StrengthT::at(step.strengthValues, pointIndex, normalStress);
       step.normalStress[pointIndex] = keep ? step.normalStress[pointIndex] : ofStrength;
     });
   }

@@ -58,7 +58,7 @@ struct WithoutRegularization {
   template <typename InitializerT>
   using Initializer = InitializerT;
   template <typename Cfg>
-  using NormalStress = friction_law::ImmediateNormalStress<Cfg>;
+  using Strength = friction_law::ImmediateNormalStress<Cfg>;
 };
 
 /// What the regularization after Prakash and Clifton adds to the parts of a law of rate and state.
@@ -71,34 +71,32 @@ struct WithRegularization {
       initializer::InitializerWithTerms<InitializerT,
                                         initializer::RegularizedNormalStressInitializer>;
   template <typename Cfg>
-  using NormalStress = friction_law::RegularizedNormalStress<Cfg>;
+  using Strength = friction_law::RegularizedNormalStress<Cfg>;
 };
 
 /**
- * A law of rate and state with the pore pressure `PorePressureT` and the regularization
- * `RegularizationT`: the storage `StorageT` and the initializer `InitializerT` of the law itself,
- * and its friction solvers `LawT` on the host and `LawDeviceT` on the device.
+ * A law of rate and state with the pore pressure `PorePressureT` and the strength `StrengthT` (see
+ * friction_law::RateAndState): the storage `StorageT` and the initializer `InitializerT` of the law
+ * itself, and its friction solvers `LawT` on the host and `LawDeviceT` on the device.
  */
 template <typename StorageT,
           typename InitializerT,
           template <typename, typename...> typename LawT,
           template <typename, typename...> typename LawDeviceT,
           typename PorePressureT,
-          typename RegularizationT>
+          typename StrengthT>
 using RateAndStateFactory = LawFactory<
-    typename RegularizationT::template Storage<typename PorePressureT::template Storage<StorageT>>,
-    typename RegularizationT::template Initializer<
+    typename StrengthT::template Storage<typename PorePressureT::template Storage<StorageT>>,
+    typename StrengthT::template Initializer<
         typename PorePressureT::template Initializer<InitializerT>>,
-    Bound<LawT, PorePressureT::template Host, RegularizationT::template NormalStress>::
-        template Type,
-    Bound<LawDeviceT, PorePressureT::template Device, RegularizationT::template NormalStress>::
-        template Type,
+    Bound<LawT, PorePressureT::template Host, StrengthT::template Strength>::template Type,
+    Bound<LawDeviceT, PorePressureT::template Device, StrengthT::template Strength>::template Type,
     output::RateAndState>;
 
 /// The factory `FactoryT` of a law of rate and state, with the regularization after Prakash and
 /// Clifton if the parameters turn it on.
 template <template <typename> typename FactoryT>
-std::unique_ptr<AbstractFactory> makeRegularizationFactory(const FactoryInput& input) {
+std::unique_ptr<AbstractFactory> makeStrengthFactory(const FactoryInput& input) {
   if (input.drParameters->isPrakashCliftonOn) {
     return std::make_unique<FactoryT<WithRegularization>>(input);
   }
@@ -109,19 +107,19 @@ std::unique_ptr<AbstractFactory> makeRegularizationFactory(const FactoryInput& i
 /// dilatancy of the shear zone and with the regularization after Prakash and Clifton if the
 /// parameters turn them on.
 template <template <typename, typename> typename FactoryT>
-std::unique_ptr<AbstractFactory> makePressureAndRegularizationFactory(const FactoryInput& input) {
+std::unique_ptr<AbstractFactory> makePressureAndStrengthFactory(const FactoryInput& input) {
   const bool isThermalPressureOn = input.drParameters->isThermalPressureOn;
   const bool isDilatancyOn = input.drParameters->isDilatancyOn;
   if (isThermalPressureOn && isDilatancyOn) {
-    return makeRegularizationFactory<OpenTerm<FactoryT, WithTPAndDilatancy>::template Type>(input);
+    return makeStrengthFactory<OpenTerm<FactoryT, WithTPAndDilatancy>::template Type>(input);
   }
   if (isThermalPressureOn) {
-    return makeRegularizationFactory<OpenTerm<FactoryT, WithTP>::template Type>(input);
+    return makeStrengthFactory<OpenTerm<FactoryT, WithTP>::template Type>(input);
   }
   if (isDilatancyOn) {
-    return makeRegularizationFactory<OpenTerm<FactoryT, WithDilatancy>::template Type>(input);
+    return makeStrengthFactory<OpenTerm<FactoryT, WithDilatancy>::template Type>(input);
   }
-  return makeRegularizationFactory<OpenTerm<FactoryT, WithoutPorePressure>::template Type>(input);
+  return makeStrengthFactory<OpenTerm<FactoryT, WithoutPorePressure>::template Type>(input);
 }
 
 } // namespace seissol::dr::factory

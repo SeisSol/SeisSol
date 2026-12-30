@@ -40,14 +40,14 @@ namespace seissol::unit_test {
 namespace rateandstate {
 
 /// A face of a fault with fast velocity weakening, which creeps in equilibrium until a wave loads
-/// every other point of it. `NormalStressT` is how the strength follows the normal stress, and
+/// every other point of it. `StrengthT` is how the strength follows the normal stress, and
 /// `PorePressureT` computes the pressure of the pore fluid.
 template <typename Cfg,
-          typename NormalStressT = dr::friction_law::ImmediateNormalStress<Cfg>,
+          typename StrengthT = dr::friction_law::ImmediateNormalStress<Cfg>,
           typename PorePressureT = dr::friction_law::NoPorePressure<Cfg>>
 struct Face {
   using real = Real<Cfg>;
-  using Law = dr::friction_law::FastVelocityWeakeningLaw<Cfg, PorePressureT, NormalStressT>;
+  using Law = dr::friction_law::FastVelocityWeakeningLaw<Cfg, PorePressureT, StrengthT>;
   using Context =
       dr::friction_law::FrictionLawContext<Cfg, dr::friction_law::common::RangeType::CPU>;
   static constexpr std::uint32_t NumPoints =

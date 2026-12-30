@@ -18,18 +18,18 @@ namespace seissol::dr::factory {
 
 namespace {
 
-template <typename PorePressureT, typename RegularizationT>
+template <typename PorePressureT, typename StrengthT>
 using AgingLawFactory = RateAndStateFactory<seissol::LTSRateAndState,
                                             initializer::RateAndStateInitializer,
                                             friction_law_cpu::AgingLaw,
                                             friction_law_gpu::AgingLaw,
                                             PorePressureT,
-                                            RegularizationT>;
+                                            StrengthT>;
 
 } // namespace
 
 std::unique_ptr<AbstractFactory> makeAgingLaw(const FactoryInput& input) {
-  return makePressureAndRegularizationFactory<AgingLawFactory>(input);
+  return makePressureAndStrengthFactory<AgingLawFactory>(input);
 }
 
 } // namespace seissol::dr::factory

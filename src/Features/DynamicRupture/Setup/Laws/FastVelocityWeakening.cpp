@@ -18,19 +18,19 @@ namespace seissol::dr::factory {
 
 namespace {
 
-template <typename PorePressureT, typename RegularizationT>
+template <typename PorePressureT, typename StrengthT>
 using FastVelocityWeakeningFactory =
     RateAndStateFactory<seissol::LTSRateAndStateFastVelocityWeakening,
                         initializer::RateAndStateFastVelocityInitializer,
                         friction_law_cpu::FastVelocityWeakeningLaw,
                         friction_law_gpu::FastVelocityWeakeningLaw,
                         PorePressureT,
-                        RegularizationT>;
+                        StrengthT>;
 
 } // namespace
 
 std::unique_ptr<AbstractFactory> makeFastVelocityWeakening(const FactoryInput& input) {
-  return makePressureAndRegularizationFactory<FastVelocityWeakeningFactory>(input);
+  return makePressureAndStrengthFactory<FastVelocityWeakeningFactory>(input);
 }
 
 } // namespace seissol::dr::factory

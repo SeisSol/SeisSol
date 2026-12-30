@@ -18,18 +18,18 @@ namespace seissol::dr::factory {
 
 namespace {
 
-template <typename PorePressureT, typename RegularizationT>
+template <typename PorePressureT, typename StrengthT>
 using SlipLawFactory = RateAndStateFactory<seissol::LTSRateAndState,
                                            initializer::RateAndStateInitializer,
                                            friction_law_cpu::SlipLaw,
                                            friction_law_gpu::SlipLaw,
                                            PorePressureT,
-                                           RegularizationT>;
+                                           StrengthT>;
 
 } // namespace
 
 std::unique_ptr<AbstractFactory> makeSlipLaw(const FactoryInput& input) {
-  return makePressureAndRegularizationFactory<SlipLawFactory>(input);
+  return makePressureAndStrengthFactory<SlipLawFactory>(input);
 }
 
 } // namespace seissol::dr::factory

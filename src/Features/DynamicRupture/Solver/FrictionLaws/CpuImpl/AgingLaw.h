@@ -16,12 +16,12 @@
 namespace seissol::dr::friction_law::cpu {
 
 /// The aging law (see friction_law::AgingLaw) on the host.
-template <typename Cfg, typename PorePressureT, typename NormalStressT>
-class AgingLaw final : public FrictionSolverHost<Cfg, AgingLaw<Cfg, PorePressureT, NormalStressT>>,
-                       public friction_law::AgingLaw<Cfg, PorePressureT, NormalStressT> {
+template <typename Cfg, typename PorePressureT, typename StrengthT>
+class AgingLaw final : public FrictionSolverHost<Cfg, AgingLaw<Cfg, PorePressureT, StrengthT>>,
+                       public friction_law::AgingLaw<Cfg, PorePressureT, StrengthT> {
   public:
   explicit AgingLaw(const FrictionLawParameters<Real<Cfg>>& drParameters)
-      : FrictionSolverHost<Cfg, AgingLaw<Cfg, PorePressureT, NormalStressT>>(drParameters) {}
+      : FrictionSolverHost<Cfg, AgingLaw<Cfg, PorePressureT, StrengthT>>(drParameters) {}
 };
 
 } // namespace seissol::dr::friction_law::cpu
