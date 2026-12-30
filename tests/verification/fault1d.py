@@ -790,9 +790,10 @@ def strike_and_dip(normal):
     return strike, dip / np.linalg.norm(dip)
 
 
-def fault_frame(inputs, rotation=None):
+def fault_frame(inputs, rotation=None, axis=0):
     """The map from the y and z components of a vector in the fault plane
-    x = 0 to the strike and dip components the fault receivers report.
+    x = 0 to the strike and dip components the fault receivers report; with
+    `axis` = 1, that from the x and z components for the plane y = 0.
 
     As docs/dynamic-rupture.rst and docs/parameter-file.rst state it: the
     normal n points from the side of the reference point (or, with
@@ -806,16 +807,17 @@ def fault_frame(inputs, rotation=None):
     with it the normal, turns with the mesh, and the strike and the dip
     follow from the normal the rotation leaves.
     """
-    reference = inputs.get("XRef", default=0.0)
+    reference = inputs.get(("XRef", "YRef")[axis], default=0.0)
     if reference == 0.0:
         raise Unsupported("the reference point does not tell the sides apart")
     method = int(inputs.get("refPointMethod", default=0))
     side = 1.0 if reference > 0.0 else -1.0
-    n_x = -side if method == 0 else side
+    sign = -side if method == 0 else side
     rotation = np.eye(3) if rotation is None else np.asarray(rotation)
-    strike, dip = strike_and_dip(rotation @ np.array((n_x, 0.0, 0.0)))
+    strike, dip = strike_and_dip(rotation @ (sign * np.eye(3)[axis]))
     # the strike and the dip in the coordinates before the rotation
-    return n_x * np.array(((rotation.T @ strike)[1:], (rotation.T @ dip)[1:]))
+    inside = [component for component in range(3) if component != axis]
+    return sign * np.array(((rotation.T @ strike)[inside], (rotation.T @ dip)[inside]))
 
 
 # --------------------------------------------------------------------------
