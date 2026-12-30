@@ -61,7 +61,8 @@ class ElementAverageGenerator : public QueryGenerator {
 
 /// Evaluates a model for the parameters of `T`, a material or model::Plasticity, at the points of a
 /// query. A model with the parameters of an elastic or acoustic material does as well, if `T` can
-/// be made of one.
+/// be made of one, but not if it has some of the parameters that `T` adds to them: then the others
+/// are missing.
 template <class T>
 class MaterialParameterDB {
   public:

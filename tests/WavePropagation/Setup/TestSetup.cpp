@@ -9,3 +9,4 @@
 
 #include "BoundaryMappings.t.h"
 #include "DirichletCondition.t.h"
+#include "MaterialParameterDB.t.h" // IWYU pragma: keep
