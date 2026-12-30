@@ -33,6 +33,7 @@ PYBIND11_MODULE(seissol_proxy_bindings, module) {
       .def_readwrite("type", &FrictionLaw::type)
       .def_readwrite("thermal_pressurization", &FrictionLaw::thermalPressurization)
       .def_readwrite("dilatancy", &FrictionLaw::dilatancy)
+      .def_readwrite("viscous_flow", &FrictionLaw::viscousFlow)
       .def_readwrite("prakash_clifton", &FrictionLaw::prakashClifton);
 
   py::enum_<Mode>(module, "Mode")

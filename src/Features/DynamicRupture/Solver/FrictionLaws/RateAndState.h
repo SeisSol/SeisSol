@@ -61,7 +61,7 @@ constexpr bool VectorizeSelect = true;
 /**
  * What a rate-and-state law keeps of the points of the range during a sub-step: the variables that
  * are computed initially in each sub-step and those that the fixed point of the slip rate sweeps.
- * `StrengthT` is how the strength follows the normal stress (see RateAndState).
+ * `StrengthT` is how the strength follows from friction and normal stress (see RateAndState).
  */
 template <typename Cfg, common::RangeType Type, typename StrengthT>
 struct RateAndStateStep {
@@ -79,7 +79,7 @@ struct RateAndStateStep {
   /// the effective normal stress before the slip rate dependent part and the clamp; the Newton
   /// solve needs it to evaluate sigma(V) itself
   PointValues<Cfg, Type> normalStressStick{};
-  /// what turns the effective normal stress into the one of the strength
+  /// what turns the effective normal stress and the friction coefficient into the strength
   StrengthT::template StepValues<Type> strengthValues{};
   /// direction dependent, as the three below
   PointValues<Cfg, Type> etaInv{};
@@ -127,8 +127,8 @@ struct RateAndStateParameters {
  *   getMuDetails(ctx, parameters), updateMu(parameters, pointIndex, slipRate, details),
  *   resampleStateVar(ctx).
  * `PorePressureT` (NoPorePressure, ThermalPressurization, DrainedDilatancy) computes the pressure
- * of the pore fluid, and `StrengthT` says how the strength follows the normal stress
- * (ImmediateNormalStress, RegularizedNormalStress).
+ * of the pore fluid, and `StrengthT` says how the strength follows from the friction coefficient
+ * and the normal stress (ImmediateNormalStress, RegularizedNormalStress, ViscousFlow).
  */
 template <typename Cfg, typename LawT, typename PorePressureT, typename StrengthT>
 class RateAndState {
@@ -222,14 +222,42 @@ class RateAndState {
     StrengthT::store(ctx, step.normalStress);
   }
 
-  //! the friction coefficient, whose falling to the weakened one is the dynamic stress time
+  //! The friction coefficient, whose falling to the weakened one is the dynamic stress time. Where
+  //! the strength limits it (StrengthT::LimitsFriction), the published one tells how fast the shear
+  //! zone flows, not how far its friction has weakened: then it is the one of the law alone, at the
+  //! present slip rate and state variable.
   template <common::RangeType Type>
   SEISSOL_HOSTDEVICE static PointValues<Cfg, Type>
       dynamicStressQuantity(FrictionLawContext<Cfg, Type>& ctx) {
+    const auto ltsFace = ctx.ltsFace;
     PointValues<Cfg, Type> mu{};
-    forEachPoint(ctx, [&](std::uint32_t pointIndex) {
-      mu[pointIndex] = ctx.data->mu[ctx.ltsFace][pointIndex];
-    });
+    if constexpr (StrengthT::LimitsFriction) {
+      const typename LawT::Parameters parameters(ctx);
+      forEachPoint<rs_detail::VectorizeStrict>(ctx, [&](std::uint32_t pointIndex) {
+        const real slipRate = ctx.data->slipRateMagnitude[ltsFace][pointIndex];
+        const real stateVariable =
+            LawT::BuffersStateChange
+                ? ctx.data->stateVariable[ltsFace][pointIndex] + ctx.stateVariableBuffer[pointIndex]
+                : ctx.stateVariableBuffer[pointIndex];
+        // no time passes, which leaves the state variable as it is
+        constexpr real TimeIncrement = 0;
+        if constexpr (LawT::TakesTemperature) {
+          mu[pointIndex] = LawT::updateMuFolded(parameters,
+                                                pointIndex,
+                                                slipRate,
+                                                stateVariable,
+                                                TimeIncrement,
+                                                PorePressureT::getTemperature(ctx, pointIndex));
+        } else {
+          mu[pointIndex] =
+              LawT::updateMuFolded(parameters, pointIndex, slipRate, stateVariable, TimeIncrement);
+        }
+      });
+    } else {
+      forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+        mu[pointIndex] = ctx.data->mu[ltsFace][pointIndex];
+      });
+    }
     return mu;
   }
 
@@ -243,12 +271,14 @@ class RateAndState {
                                                          const PointValues<Cfg, Type>& previousMu,
                                                          const common::SubStepTimes<Cfg>& times) {
     const auto ltsFace = ctx.ltsFace;
+    alignas(pointAlignment<Cfg, Type>()) const PointValues<Cfg, Type> currentMu =
+        dynamicStressQuantity(ctx);
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
       const real ruptureTime = ctx.data->ruptureTime[ltsFace][pointIndex];
       const real muW = ctx.data->muW[ltsFace][pointIndex];
       const real threshold =
           muW + static_cast<real>(0.05) * (ctx.data->f0[ltsFace][pointIndex] - muW);
-      const real mu = ctx.data->mu[ltsFace][pointIndex];
+      const real mu = currentMu[pointIndex];
       if (ruptureTime > static_cast<real>(0.0) && ruptureTime <= times.point &&
           ctx.data->dynStressTimePending[ltsFace][pointIndex] && mu <= threshold) {
         ctx.data->dynStressTime[ltsFace][pointIndex] =
@@ -561,6 +591,10 @@ class RateAndState {
       } else {
         mu = LawT::updateMu(parameters, pointIndex, slipRateMagnitude, details);
       }
+      if constexpr (StrengthT::LimitsFriction) {
+        mu = StrengthT::friction(
+            step.strengthValues, pointIndex, slipRateMagnitude, mu, step.normalStress[pointIndex]);
+      }
       ctx.data->mu[ltsFace][pointIndex] = mu;
       const real strength = -mu * step.normalStress[pointIndex];
 
@@ -727,8 +761,6 @@ class RateAndState {
         } else {
           mu = LawT::updateMu(parameters, pointIndex, trial, details);
         }
-        muF[pointIndex] = mu.value;
-        dMuF[pointIndex] = mu.derivative;
         // sigma follows the trial slip rate, so it is evaluated at x rather than taken frozen:
         // that moves the normal coupling and the pressurization out of the outer fixed point and
         // into this Newton. The dual carries d|sigma|/dV of the whole composition, including the
@@ -736,6 +768,12 @@ class RateAndState {
         const auto absSigmaDual = abs(normalStressAt(step, pressureStep, pointIndex, trial, mu));
         absSigma[pointIndex] = absSigmaDual.value;
         dAbsSigma[pointIndex] = absSigmaDual.derivative;
+        if constexpr (StrengthT::LimitsFriction) {
+          dAbsSigma[pointIndex] *=
+              StrengthT::limit(step.strengthValues, pointIndex, trial, mu, absSigmaDual.value);
+        }
+        muF[pointIndex] = mu.value;
+        dMuF[pointIndex] = mu.derivative;
         g[pointIndex] = -step.etaInv[pointIndex] * (absSigma[pointIndex] * muF[pointIndex] -
                                                     step.absoluteShearTraction[pointIndex]) -
                         x;
@@ -840,6 +878,14 @@ class RateAndState {
       } else {
         mu = LawT::updateMu(parameters, pointIndex, slipRateTest[pointIndex], details);
       }
+      if constexpr (StrengthT::LimitsFriction) {
+        const real slipRate = slipRateTest[pointIndex];
+        mu = StrengthT::friction(step.strengthValues,
+                                 pointIndex,
+                                 slipRate,
+                                 mu,
+                                 normalStressAt(step, pressureStep, pointIndex, slipRate, mu));
+      }
       const real previousMu = ctx.data->mu[ltsFace][pointIndex];
       ctx.data->mu[ltsFace][pointIndex] = frozen[pointIndex] != 0 ? previousMu : mu;
     });
@@ -861,17 +907,14 @@ class RateAndState {
       S slipRate) {
     const real reference = step.stateVarReference[pointIndex];
     if constexpr (LawT::TakesTemperature) {
-      // The slip rate leaves this traction on the fault. It is the strength at the root of the
-      // solve, so that the temperature is the one of the shear heating there.
-      const S traction =
-          step.absoluteShearTraction[pointIndex] - slipRate / step.etaInv[pointIndex];
       return LawT::updateMuFolded(
           parameters,
           pointIndex,
           slipRate,
           reference,
           timeIncrement,
-          PorePressureT::temperatureAt(pressureStep, pointIndex, traction * slipRate));
+          PorePressureT::temperatureAt(
+              pressureStep, pointIndex, tractionAt(step, pointIndex, slipRate) * slipRate));
     } else {
       return LawT::updateMuFolded(parameters, pointIndex, slipRate, reference, timeIncrement);
     }
@@ -933,8 +976,16 @@ class RateAndState {
     return -mu * normalStressAt(step, pressureStep, pointIndex, slipRate, mu) * slipRate;
   }
 
-  /// The normal stress that the strength takes at the slip rate `slipRate` with the friction
-  /// coefficient `mu`, with the pressure of the shear heating of this step.
+  /// The traction that the trial slip rate `slipRate` leaves on the fault. It is the strength at
+  /// the root of the solve, so that a shear heating with it is the one there.
+  template <common::RangeType Type, typename S>
+  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S
+      tractionAt(const Step<Type>& step, std::uint32_t pointIndex, S slipRate) {
+    return step.absoluteShearTraction[pointIndex] - slipRate / step.etaInv[pointIndex];
+  }
+
+  /// The normal stress that the strength takes at the slip rate `slipRate`, for which the law has
+  /// the friction coefficient `mu`, with the pressure of the shear heating of this step.
   template <common::RangeType Type, typename S>
   SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S
       normalStressAt(const Step<Type>& step,
@@ -942,16 +993,18 @@ class RateAndState {
                      std::uint32_t pointIndex,
                      S slipRate,
                      S mu) {
-    return StrengthT::at(
-        step.strengthValues,
-        pointIndex,
-        stickAt(step,
-                PorePressureT::fluidPressureOffset(pressureStep, pointIndex, slipRate),
-                slipRate,
-                pointIndex),
-        PorePressureT::fluidPressureSlope(pressureStep, pointIndex),
-        slipRate,
-        mu);
+    const S stick = stickAt(step,
+                            PorePressureT::fluidPressureOffset(pressureStep, pointIndex, slipRate),
+                            slipRate,
+                            pointIndex);
+    const real pressureSlope = PorePressureT::fluidPressureSlope(pressureStep, pointIndex);
+    if constexpr (StrengthT::LimitsFriction) {
+      // the strength is not linear in the normal stress, so that there is no closed form with it
+      const S heating = tractionAt(step, pointIndex, slipRate) * slipRate;
+      return StrengthT::at(step.strengthValues, pointIndex, stick - heating * pressureSlope);
+    } else {
+      return StrengthT::at(step.strengthValues, pointIndex, stick, pressureSlope, slipRate, mu);
+    }
   }
 
   /**

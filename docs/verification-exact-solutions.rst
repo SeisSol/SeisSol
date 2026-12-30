@@ -132,9 +132,9 @@ The exact solutions
    with the Prakash-Clifton regularization or without, and with the drag of the
    roughness or without, for all but the proxy with thermal pressurization or
    without, for those of rate and state with the dilatancy of the shear zone or
-   without, for FL=103 with a slip rate of the weakening that falls with the
-   temperature of the shear zone or without, and for the imposed slip rates
-   FL=33 and 34. The friction laws follow
+   without and with its viscous flow or without, for FL=103 with a slip rate of
+   the weakening that falls with the temperature of the shear zone or without,
+   and for the imposed slip rates FL=33 and 34. The friction laws follow
    :doc:`dynamic-rupture` and :doc:`slip-rate-on-dr` and the publications they
    point to, not the code they are meant to check.
 
@@ -246,8 +246,13 @@ Case                                                   What it adds
                                                        and state, without a flow of the fluid (aging law), with
                                                        one from the rock, and with thermal pressurization
 ``fault1d-rs-fvw-tp-dilatancy-regularized``            the same with the Prakash-Clifton regularization
+``fault1d-rs-*-flow``                                  a shear zone that flows: with all laws of rate and state,
+                                                       as a Newtonian fluid (aging law), with a power law, and
+                                                       with a limit to the strength (slip law), as well as with
+                                                       thermal pressurization and dilatancy
 ``fault1d-anisotropic-lsw-regularized``, ``-lsw-tp``,  a slip that changes the normal stress, which the
-``-rs-aging-regularized``, ``-rs-aging-dilatancy``     regularized strength and the pressurized one follow
+``-rs-aging-regularized``, ``-rs-aging-dilatancy``,    regularized strength and the pressurized one follow,
+``-rs-fvw-tp-dilatancy-flow``                          and with it a shear zone that flows
 ``fault1d-lsw-lts``, ``fault1d-rs-fvw-tp-lts``         local time stepping (``fault1d-lts``)
 ``fault1d-lsw-relabel``, ``fault1d-rs-fvw-tp-relabel`` other faces of the cells (``fault1d-relabel``)
 ``fault1d-viscoelastic-*``                             anelastic media (``fault1d-long``): slip weakening,

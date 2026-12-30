@@ -85,6 +85,8 @@ The width on a face is :math:`\Lambda = v \, (t_d - t_r)`:
 * :math:`t_r` is the rupture time and :math:`t_d` the dynamic stress time of the points of the face (**RT** and **DS** of the :doc:`fault output<fault-output>`), whose difference SeisSol averages over the face.
 * :math:`v` is the speed of the front, from the linear function that is closest to the rupture times on the face. Where the fault fails nearly at once, as in a nucleation, SeisSol takes no more than the speed of the P waves.
 
+With the :ref:`viscous flow of the shear zone<viscous-flow>`, the dynamic stress is that of the friction alone, whatever the flow leaves of it.
+
 Faces count once all of their points have reached the dynamic stress.
 The size of a face is the edge of an equilateral triangle with its area, and the number of faces is the width over this size.
 
@@ -107,6 +109,7 @@ with the shear modulus :math:`G` (the harmonic mean of those of the two sides), 
 
 * With linear slip weakening, :math:`D` is the critical distance, and the strengths are those with the static and the dynamic friction coefficient, under the effective normal stress and with the cohesion.
 * With rate and state, the strengths are those at a slip rate of 1 m/s, first with the state variable of the fault before the rupture, and then in the steady state. For the aging law, :math:`D = L \, (\tau_s - \tau_d) / (b \, \sigma_n)`, so that :math:`b \, \sigma_n / L` is the rate of the weakening (Rubin and Ampuero, 2005). For the other laws, whose strength falls exponentially over the distance :math:`L`, :math:`D = 2 L`.
+* With the :ref:`viscous flow of the shear zone<viscous-flow>`, the strengths are what the flow leaves of these at 1 m/s. :math:`D` stays, although a strength near that of the flow falls later than the friction, so that the zone may be wider.
 
 A rupture narrows its zone the faster it runs, and the longer it runs, the closer its front gets to the limiting speed.
 SeisSol takes :math:`\Lambda = \Lambda_0 \sqrt{1 - v^2 / v_s^2}` at :math:`v = 0.9 \, v_s`, i.e. 44 % of :math:`\Lambda_0`.

@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# Magma in the fault of fault1d, e.g. a layer of 1 m with a viscosity of 2e7 Pa s,
+# which is at rest at the start, without any traction. The aging law limits what
+# it carries once the nucleation shears it fast.
+!ConstantMap
+map:
+  s_xx:   -120.0e6
+  s_yy:   0.0
+  s_zz:   0.0
+  s_xy:   0.0
+  s_yz:   0.0
+  s_xz:   0.0
+  nuc_xx: 0.0
+  nuc_yy: 0.0
+  nuc_zz: 0.0
+  nuc_xy: 90.0e6
+  nuc_yz: 0.0
+  nuc_xz: 0.0
+  rs_a:        0.008
+  rs_sl0:      0.02
+  flow_stress: 20.0e6

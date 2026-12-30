@@ -26,6 +26,7 @@
 #include "Physics/RoughnessDrag.t.h"       // IWYU pragma: keep
 #include "Physics/SteadyStateFriction.t.h" // IWYU pragma: keep
 #include "Physics/TPCommon.t.h"            // IWYU pragma: keep
+#include "Physics/ViscousFlow.t.h"         // IWYU pragma: keep
 #include "Physics/Weakening.t.h"           // IWYU pragma: keep
 #include "Setup/FaultParameterDB.t.h"      // IWYU pragma: keep
 #include "Setup/ReadParameters.t.h"

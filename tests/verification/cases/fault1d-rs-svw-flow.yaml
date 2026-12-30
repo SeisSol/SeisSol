@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# Severe velocity weakening on fault1d in a shear zone that flows, at rest at the
+# start. The law alone locks the fault up to a traction of 0.6 times the normal
+# stress; with the flow, it slips under any traction.
+!ConstantMap
+map:
+  s_xx:   -120.0e6
+  s_yy:   0.0
+  s_zz:   0.0
+  s_xy:   0.0
+  s_yz:   0.0
+  s_xz:   0.0
+  nuc_xx: 0.0
+  nuc_yy: 0.0
+  nuc_zz: 0.0
+  nuc_xy: 90.0e6
+  nuc_yz: 0.0
+  nuc_xz: 0.0
+  rs_a:          0.008
+  rs_sl0:        1.0e-7
+  flow_stress:   50.0e6
+  flow_exponent: 2.0

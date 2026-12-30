@@ -355,6 +355,8 @@ struct FrictionLawParameters {
   /// SegallRiceDilatancy
   RealT dilatancyStorage{0.0};
   RealT dilatancyReferenceSlipRate{0.0};
+  /// the slip rate (m/s) that the flow stress of the shear zone is given at; see viscous_flow::Flow
+  RealT flowReferenceSlipRate{1.0};
   // Prakash-Clifton regularization parameter
   RealT vStar{0.0};
   RealT prakashLength{0.0};

@@ -95,6 +95,8 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
   const auto thermalPressureRequested =
       reader->readWithDefault("thermalpress", defaults.isThermalPressureOn);
   const auto dilatancyRequested = reader->readWithDefault("dilatancy", defaults.isDilatancyOn);
+  const auto viscousFlowRequested =
+      reader->readWithDefault("viscousflow", defaults.isViscousFlowOn);
   const auto nonlinearDampingRequested =
       reader->readWithDefault("nonlinearradiationdamping", defaults.isNonlinearDampingOn);
   const auto roughnessDragRequested =
@@ -174,6 +176,7 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
   // for the laws that do not take a term, see the checks further down
   const bool isThermalPressureOn = thermalPressureRequested && takesThermalPressure;
   const bool isDilatancyOn = dilatancyRequested && isRateAndState;
+  const bool isViscousFlowOn = viscousFlowRequested && isRateAndState;
   const bool isNonlinearDampingOn = nonlinearDampingRequested && isSlipWeakening;
   const bool hasStrength = isRateAndState || isSlipWeakening;
   const bool isPrakashCliftonOn = prakashCliftonRequested && hasStrength;
@@ -225,6 +228,15 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
     logError() << "The dilatancy of the shear zone needs a storage dil_storage and a slip rate "
                   "dil_referenceSlipRate that are positive, instead of"
                << dilatancyStorage << "and" << dilatancyReferenceSlipRate << ".";
+  }
+
+  const auto flowReferenceSlipRate =
+      reader->readIfRequired<double>("flow_referencesliprate", isViscousFlowOn);
+  const bool isFlowRateValid = flowReferenceSlipRate > 0 && std::isfinite(flowReferenceSlipRate);
+  if (isViscousFlowOn && !isFlowRateValid) {
+    logError() << "The flow of the shear zone needs a slip rate flow_referenceSlipRate that is "
+                  "positive, instead of"
+               << flowReferenceSlipRate << ".";
   }
 
   const auto vStar =
@@ -344,6 +356,19 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
                << " (FL = " << static_cast<int>(frictionLawType)
                << "). Set prakashClifton = 0, or choose another friction law.";
   }
+  if (isDynamicRuptureEnabled && viscousFlowRequested && !isRateAndState) {
+    logError() << utils::nospace
+               << "The flow of the shear zone (viscousFlow = 1) needs a friction law of rate and "
+                  "state (FL = 3, 4, 7 or 103) and has no effect with "
+               << seissol::dr::misc::frictionLawName(frictionLawType)
+               << " (FL = " << static_cast<int>(frictionLawType)
+               << "). Set viscousFlow = 0, or choose another friction law.";
+  }
+  if (isDynamicRuptureEnabled && isViscousFlowOn && isPrakashCliftonOn) {
+    logError() << "The flow of the shear zone (viscousFlow = 1) does not go together with the "
+                  "regularization after Prakash and Clifton (prakashClifton = 1). Set one of the "
+                  "two to 0.";
+  }
   if (isDynamicRuptureEnabled && roughnessDragRequested && !hasStrength) {
     logError() << utils::nospace
                << "The drag of the roughness of the faults (roughnessDrag = 1) needs a friction "
@@ -455,6 +480,7 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
                       .isNonlinearDampingOn = isNonlinearDampingOn,
                       .isPrakashCliftonOn = isPrakashCliftonOn,
                       .isDilatancyOn = isDilatancyOn,
+                      .isViscousFlowOn = isViscousFlowOn,
                       .isRoughnessDragOn = isRoughnessDragOn,
                       .isFrictionEnergyRequired = isFrictionEnergyRequired,
                       .isCheckAbortCriteraEnabled = isCheckAbortCriteraEnabled,
@@ -486,6 +512,8 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
                       .initialPressure = initialPressure,
                       .dilatancyStorage = dilatancyStorage,
                       .dilatancyReferenceSlipRate = dilatancyReferenceSlipRate,
+                      .flowReferenceSlipRate =
+                          isViscousFlowOn ? flowReferenceSlipRate : defaults.flowReferenceSlipRate,
                       .vStar = vStar,
                       .prakashLength = prakashLength,
                       .dampingExponent = dampingExponent,

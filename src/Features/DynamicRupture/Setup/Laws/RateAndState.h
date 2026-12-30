@@ -15,6 +15,7 @@
 #include "Features/DynamicRupture/Setup/LawFactory.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLaws.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/NormalStress.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/ViscousFlow.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 
 #include <memory>
@@ -74,6 +75,17 @@ struct WithRegularization {
   using Strength = friction_law::RegularizedNormalStress<Cfg>;
 };
 
+/// What the flow of the shear zone adds to the parts of a law of rate and state. The initializer of
+/// the law knows it, as the state variable that the fault starts with depends on it.
+struct WithViscousFlow {
+  template <typename StorageT>
+  using Storage = seissol::LTSWithTerms<StorageT, seissol::LTSViscousFlow>;
+  template <typename InitializerT>
+  using Initializer = InitializerT;
+  template <typename Cfg>
+  using Strength = friction_law::ViscousFlow<Cfg>;
+};
+
 /**
  * A law of rate and state with the pore pressure `PorePressureT` and the strength `StrengthT` (see
  * friction_law::RateAndState): the storage `StorageT` and the initializer `InitializerT` of the law
@@ -94,9 +106,13 @@ using RateAndStateFactory = LawFactory<
     output::RateAndState>;
 
 /// The factory `FactoryT` of a law of rate and state, with the regularization after Prakash and
-/// Clifton if the parameters turn it on.
+/// Clifton or with the flow of the shear zone if the parameters turn it on, which they do for one
+/// of the two at most.
 template <template <typename> typename FactoryT>
 std::unique_ptr<AbstractFactory> makeStrengthFactory(const FactoryInput& input) {
+  if (input.drParameters->isViscousFlowOn) {
+    return std::make_unique<FactoryT<WithViscousFlow>>(input);
+  }
   if (input.drParameters->isPrakashCliftonOn) {
     return std::make_unique<FactoryT<WithRegularization>>(input);
   }
@@ -104,8 +120,8 @@ std::unique_ptr<AbstractFactory> makeStrengthFactory(const FactoryInput& input) 
 }
 
 /// The factory `FactoryT` of a law of rate and state, with thermal pressurization, with the
-/// dilatancy of the shear zone and with the regularization after Prakash and Clifton if the
-/// parameters turn them on.
+/// dilatancy of the shear zone and with what makeStrengthFactory() knows if the parameters turn
+/// them on.
 template <template <typename, typename> typename FactoryT>
 std::unique_ptr<AbstractFactory> makePressureAndStrengthFactory(const FactoryInput& input) {
   const bool isThermalPressureOn = input.drParameters->isThermalPressureOn;

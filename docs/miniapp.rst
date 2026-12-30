@@ -112,7 +112,7 @@ Friction laws
 ~~~~~~~~~~~~~
 
 The fault faces have the friction law of ``--friction-law``, by its number in the parameter file: one of ``0`` (no friction, the default), ``3``, ``4``, ``6``, ``7``, ``16``, ``33``, ``34``, ``35``, ``103`` and ``1058``.
-``tp`` after the number adds thermal pressurization (``3tp``, ``4tp``, ``6tp``, ``7tp``, ``16tp``, ``103tp``), ``dil`` after that the :ref:`dilatancy of the shear zone<dilatancy>` (as in ``3dil``, ``103dil`` or ``103tpdil``; the laws ``3``, ``4``, ``7`` and ``103`` take it), and ``pc`` at the end the :ref:`regularization after Prakash and Clifton<prakash-clifton>` (as in ``103pc``, ``103tpdilpc`` or ``1058pc``; every law with a strength takes it, and ``6`` is ``16pc``).
+``tp`` after the number adds thermal pressurization (``3tp``, ``4tp``, ``6tp``, ``7tp``, ``16tp``, ``103tp``), ``dil`` after that the :ref:`dilatancy of the shear zone<dilatancy>` (as in ``3dil``, ``103dil`` or ``103tpdil``; the laws ``3``, ``4``, ``7`` and ``103`` take it), and at the end ``flow`` its :ref:`viscous flow<viscous-flow>` (as in ``103flow`` or ``103tpdilflow``, for the same laws) or ``pc`` the :ref:`regularization after Prakash and Clifton<prakash-clifton>` (as in ``103pc``, ``103tpdilpc`` or ``1058pc``; every law with a strength takes it, and ``6`` is ``16pc``).
 All faces have the same parameters, those of a benchmark of the law, under a normal stress of 120 MPa (the parameters of the friction law of the parameter file, and those that the fault files give per point; from these, the initializer of the law derives its initial state, as in a simulation):
 
 =============================== ====================================================================================
@@ -131,6 +131,7 @@ thermal pressurization (tp)     TPV105: ``tp_halfWidthShearZone`` 0.02 m, ``tp_h
                                 0.1e6, ``tp_iniTemp`` 483.15 K, no initial pore pressure
 dilatancy (dil)                 ``dil_storage`` 1e-10 1/Pa, ``dil_referenceSlipRate`` 1e-6 m/s, ``dil_coefficient`` 1e-4,
                                 ``dil_slipScale`` 0.02 m, ``dil_drainageTime`` 1 s
+viscous flow (flow)             ``flow_stress`` 60 MPa, ``flow_exponent`` 3, ``flow_referenceSlipRate`` 1 m/s
 regularization (pc, and 6)      ``pc_vstar`` 0.1 m/s, ``pc_prakashLength`` 0.01 m
 imposed slip rates (33, 34, 35) 1 m of slip; ``tau_S`` 0.05 s and ``tau_R`` 1 s, or a rise time of 1 s, which began
                                 half a rise time before the steps (the delta of 35 comes at the start)

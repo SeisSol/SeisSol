@@ -22,9 +22,12 @@
 #include <cstdint>
 
 /**
- * How the strength of a law of rate and state follows the effective normal stress on the fault: at
- * once (ImmediateNormalStress), or with the delay of the regularization after Prakash and Clifton
- * (RegularizedNormalStress). Both supply
+ * How the strength of a law of rate and state follows from its friction coefficient and the
+ * effective normal stress on the fault: as their product, with the normal stress taken at once
+ * (ImmediateNormalStress) or with the delay of the regularization after Prakash and Clifton
+ * (RegularizedNormalStress), or as what the flow of the shear zone leaves of that (ViscousFlow).
+ * All of them supply
+ *   LimitsFriction, whether the strength may be less than the product, see ViscousFlow,
  *   StepValues<Type>, what they keep of the points of the range during a sub-step,
  *   copyStorageToLocal(data, layerData, place),
  *   prepare(ctx, timeIndex, slipRate, values), which takes the slip rate at the start of the
@@ -32,7 +35,8 @@
  *   at(values, pointIndex, normalStress), the normal stress of the strength under the effective one
  *     `normalStress`,
  *   at(values, pointIndex, stick, pressureSlope, slipRate, mu), the same at a trial slip rate, with
- *     the pressure of the shear heating resolved, for the arguments of rs::effectiveNormalStress,
+ *     the pressure of the shear heating resolved, for the arguments of rs::effectiveNormalStress;
+ *     not if LimitsFriction is set, as the strength is no product then,
  *   isOpen(values, pointIndex, stick), whether the fault has no strength under the normal stress
  *     `stick`, and
  *   store(ctx, normalStress), which takes the normal stress of the strength at the end of the
@@ -45,6 +49,8 @@ template <typename Cfg>
 class ImmediateNormalStress {
   public:
   using real = Real<Cfg>;
+
+  static constexpr bool LimitsFriction = false;
 
   /// nothing: the strength does not remember the normal stress
   template <common::RangeType Type>
@@ -98,6 +104,8 @@ template <typename Cfg>
 class RegularizedNormalStress {
   public:
   using real = Real<Cfg>;
+
+  static constexpr bool LimitsFriction = false;
 
   /// what a sub-step knows of the regularization before it has a slip rate
   template <common::RangeType Type>

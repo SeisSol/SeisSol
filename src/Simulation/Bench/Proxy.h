@@ -57,14 +57,15 @@ enum class Kernel {
 
 /**
  * The friction law of the fault faces: its number as in the parameter file (FL), and whether it
- * has thermal pressurization, the dilatancy of the shear zone and the regularization after Prakash
- * and Clifton. The faces get the parameters of a benchmark of the law, the same on all of them (see
- * docs/miniapp.rst).
+ * has thermal pressurization, the dilatancy and the flow of the shear zone, and the regularization
+ * after Prakash and Clifton. The faces get the parameters of a benchmark of the law, the same on
+ * all of them (see docs/miniapp.rst).
  */
 struct FrictionLaw {
   std::uint32_t type{0};
   bool thermalPressurization{false};
   bool dilatancy{false};
+  bool viscousFlow{false};
   bool prakashClifton{false};
 };
 

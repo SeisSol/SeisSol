@@ -10,6 +10,7 @@
 
 #include "Features/DynamicRupture/Physics/RateAndStateCommon.h"
 #include "Features/DynamicRupture/Physics/SteadyStateFriction.h"
+#include "Features/DynamicRupture/Physics/ViscousFlow.h"
 
 #include <cmath>
 
@@ -108,6 +109,19 @@ inline Weakening severeVelocityWeakening(const PointParameters& point, double co
   return {.strength = (direct - point.b * point.state / (point.state + point.sl0)) * compression,
           .residual = (direct - point.b * rate) * compression,
           .slip = 2 * point.sl0};
+}
+
+/// What the flow `flow` of the shear zone leaves of the weakening `weakening` of its friction. A
+/// strength near the one of the flow falls later than the friction does, so the slip is at least
+/// the given one.
+inline Weakening flowingWeakening(const Weakening& weakening,
+                                  const viscous_flow::Flow<double>& flow) {
+  const auto remaining = [&](double strength) {
+    return strength * flow.share(SeismicSlipRate, strength).strength;
+  };
+  return {.strength = remaining(weakening.strength),
+          .residual = remaining(weakening.residual),
+          .slip = weakening.slip};
 }
 
 } // namespace rs

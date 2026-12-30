@@ -65,6 +65,9 @@ struct DRParameters {
   /// whether the slip opens pores in the shear zone (see dr::friction_law::dilatancy), with
   /// dilatancyStorage and dilatancyReferenceSlipRate
   bool isDilatancyOn{false};
+  /// whether the shear zone flows where that takes less traction than its friction (see
+  /// dr::friction_law::viscous_flow), with flowReferenceSlipRate
+  bool isViscousFlowOn{false};
   /// whether the roughness of the faults drags on their slip (see dr::friction_law::drag)
   bool isRoughnessDragOn{false};
   bool isFrictionEnergyRequired{false};
@@ -109,6 +112,8 @@ struct DRParameters {
   /// and the slip rate (m/s) in whose steady state its porosity starts.
   double dilatancyStorage{0.0};
   double dilatancyReferenceSlipRate{0.0};
+  /// the slip rate (m/s) at which the shear zone flows under the flow stress of the fault files
+  double flowReferenceSlipRate{1.0};
   /// The slip rate (m/s) and the slip (m) of the regularization after Prakash and Clifton: the
   /// strength forgets the past over the slip prakashLength, or at rest within the time
   /// prakashLength / vStar.

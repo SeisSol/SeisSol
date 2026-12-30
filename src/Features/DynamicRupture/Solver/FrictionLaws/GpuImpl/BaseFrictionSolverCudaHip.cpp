@@ -15,6 +15,7 @@
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawContext.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/NormalStress.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/ViscousFlow.h"
 #include "ImposedSlipRates.h"
 #include "LinearSlipWeakening.h"
 #include "NoFault.h"
@@ -129,12 +130,13 @@ void BaseFrictionSolver<Cfg, T>::evaluateKernel(seissol::parallel::runtime::Stre
                                                            SpecializationT<Cfg>,                   \
                                                            PorePressureT<Cfg>,                     \
                                                            NonlinearDamping<Cfg>>>;
-// a law of rate and state, with and without the regularization of the normal stress
+// a law of rate and state, with each of its strengths
 #define SEISSOL_INSTANTIATE_RATE_AND_STATE(Cfg, LawT, PorePressureT)                               \
   template class BaseFrictionSolver<Cfg,                                                           \
                                     LawT<Cfg, PorePressureT<Cfg>, ImmediateNormalStress<Cfg>>>;    \
   template class BaseFrictionSolver<Cfg,                                                           \
-                                    LawT<Cfg, PorePressureT<Cfg>, RegularizedNormalStress<Cfg>>>;
+                                    LawT<Cfg, PorePressureT<Cfg>, RegularizedNormalStress<Cfg>>>;  \
+  template class BaseFrictionSolver<Cfg, LawT<Cfg, PorePressureT<Cfg>, ViscousFlow<Cfg>>>;
 // the laws of rate and state
 #define SEISSOL_INSTANTIATE_RATE_AND_STATE_LAWS(Cfg, PorePressureT)                                \
   SEISSOL_INSTANTIATE_RATE_AND_STATE(Cfg, AgingLaw, PorePressureT)                                 \

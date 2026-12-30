@@ -1369,6 +1369,8 @@ set(SEISSOL_DILATANCY
     "DynamicRupture.dil_referenceSlipRate=1.0e-6")
 set(SEISSOL_DAMPING "DynamicRupture.nonlinearRadiationDamping=1")
 set(SEISSOL_DRAG "DynamicRupture.roughnessDrag=1")
+# a shear zone that flows where that takes less traction than its friction
+set(SEISSOL_FLOW "DynamicRupture.viscousFlow=1" "DynamicRupture.flow_referenceSlipRate=1.0")
 set(SEISSOL_NORMAL_AVERAGE "DynamicRupture.strengthNormalStress='average'")
 set(SEISSOL_NORMAL_LINEAR "DynamicRupture.strengthNormalStress='linear'")
 set(SEISSOL_COLLOCATION "DynamicRupture.frictionTimeRule='collocation'")
@@ -1525,6 +1527,17 @@ seissol_add_rupture(NAME rupture-rs-fvw-drained FL 103 FAULT fault-rs-fvw-draine
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_DILATANCY} NO_SNAPSHOT)
 seissol_add_rupture(NAME rupture-rs-fvw-tp-dilatancy FL 103 FAULT fault-rs-fvw-tp-dilatancy.yaml
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_DILATANCY} NO_SNAPSHOT)
+# The strength is what the viscous flow of the shear zone leaves of that of the friction, in one half
+# of the fault; fault1d holds it against exact solutions. Where the flow takes an infinite stress,
+# the law is as it was, up to rounding.
+seissol_add_rupture(NAME rupture-rs-fvw-flow FL 103 FAULT fault-rs-fvw-flow.yaml
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_FLOW} NO_SNAPSHOT)
+seissol_add_rupture(NAME rupture-rs-fvw-tp-flow FL 103 FAULT fault-rs-fvw-tp-flow.yaml
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_FLOW} NO_SNAPSHOT)
+seissol_add_rupture(NAME rupture-rs-fvw-no-flow FL 103 FAULT fault-rs-fvw-no-flow.yaml
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_FLOW} NO_SNAPSHOT)
+seissol_add_rupture(NAME rupture-rs-fvw-tp-no-flow FL 103 FAULT fault-rs-fvw-tp-no-flow.yaml
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_FLOW} NO_SNAPSHOT)
 # the normal stress of the waves from the face as a whole, as above, and the pressure of the thermal
 # pressurization from the point
 seissol_add_rupture(NAME rupture-rs-fvw-tp-normal-linear FL 103 FAULT fault-rs-fvw-tp.yaml
@@ -1583,6 +1596,15 @@ seissol_add_rupture(NAME rupture-rs-fvw-tp-cold-contacts FL 103 FAULT fault-rs-f
 seissol_add_rupture(NAME rupture-lsw-dilatancy FL 16 FAULT fault-lsw.yaml
                     SET ${SEISSOL_DILATANCY}
                     EXPECT_FAILURE "needs a rate-and-state friction law")
+seissol_add_rupture(NAME rupture-lsw-flow FL 16 FAULT fault-lsw.yaml
+                    SET ${SEISSOL_FLOW}
+                    EXPECT_FAILURE "needs a friction law of rate and state")
+seissol_add_rupture(NAME rupture-rs-fvw-flow-regularized FL 103 FAULT fault-rs-fvw-flow.yaml
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_FLOW} ${SEISSOL_REGULARIZED}
+                    EXPECT_FAILURE "does not go together with the regularization")
+seissol_add_rupture(NAME rupture-rs-fvw-flow-zero FL 103 FAULT fault-rs-fvw-flow-zero.yaml
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_FLOW}
+                    EXPECT_FAILURE "It has to be positive; it may be infinite")
 seissol_add_rupture(NAME rupture-lsw-bimaterial-switched-off FL 6 FAULT fault-lsw.yaml
                     SET "DynamicRupture.prakashClifton=0"
                     EXPECT_FAILURE "Choose FL = 16 to have the law without it")
@@ -2179,6 +2201,20 @@ seissol_add_comparison(
     RECEIVERS volume
     LABELS "identity;dr")
 
+# and with a shear zone that takes an infinite stress to flow, whose solve takes
+# the shear heating from the traction rather than from the strength
+foreach (law fvw fvw-tp)
+  seissol_add_comparison(
+      NAME identity-rs-${law}-no-flow
+      REFERENCE rupture-rs-${law}
+      CANDIDATE rupture-rs-${law}-no-flow
+      TOLERANCE 1e-10
+      SINGLE_TOLERANCE 1e-4
+      SCALE column
+      RECEIVERS volume
+      LABELS "identity;dr")
+endforeach()
+
 # A nucleation takes its onset and its rise time per point from the fault file
 # where it provides them, and from the parameter file otherwise. The same values
 # have to give the same run either way. A face holds the onsets and rise times
@@ -2295,6 +2331,17 @@ seissol_add_comparison(
     NAME bitwise-rupture-rs-fvw-dilatancy-restart
     REFERENCE rupture-rs-fvw-dilatancy
     CANDIDATE rupture-rs-fvw-dilatancy-restart
+    TOLERANCE 0
+    RESTARTED 0.5
+    LABELS "bitwise;restart;dr")
+# the flow of the shear zone, whose state is the one of the friction
+seissol_add_rupture(NAME rupture-rs-fvw-tp-flow-restart FL 103 FAULT fault-rs-fvw-tp-flow.yaml
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_FLOW} RESTART 32
+                    NO_SNAPSHOT LABELS restart)
+seissol_add_comparison(
+    NAME bitwise-rupture-rs-fvw-tp-flow-restart
+    REFERENCE rupture-rs-fvw-tp-flow
+    CANDIDATE rupture-rs-fvw-tp-flow-restart
     TOLERANCE 0
     RESTARTED 0.5
     LABELS "bitwise;restart;dr")
@@ -2707,6 +2754,27 @@ seissol_add_fault1d(NAME fault1d-rs-fvw-tp-overheated FL 103
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} "DynamicRupture.rs_weakeningTemp=700.0"
                         ${SEISSOL_DILATANCY} ${SEISSOL_REGULARIZED} ${SEISSOL_FAULT1D_TP_OUTPUT}
                     LABELS convergence)
+# The shear zone flows, with each law. It is at rest at the start with the aging law and severe
+# weakening, and carries the traction at the start together with the friction with the slip law; the
+# last case has the pore fluid of the shear zone, which the flow heats.
+foreach (law aging:3 slip:4 svw:7)
+  string(REPLACE ":" ";" law ${law})
+  list(GET law 0 name)
+  list(GET law 1 number)
+  seissol_add_fault1d(NAME fault1d-rs-${name}-flow FL ${number}
+                      FAULT fault1d-rs-${name}-flow.yaml STEPS 2048
+                      SET ${SEISSOL_RS} ${SEISSOL_FLOW}
+                      LABELS convergence)
+endforeach()
+seissol_add_fault1d(NAME fault1d-rs-fvw-flow FL 103 FAULT fault1d-rs-fvw-flow.yaml
+                    STEPS 2048 SET ${SEISSOL_RS_FVW} ${SEISSOL_FLOW}
+                        ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK}
+                    LABELS convergence)
+seissol_add_fault1d(NAME fault1d-rs-fvw-tp-dilatancy-flow FL 103
+                    FAULT fault1d-rs-fvw-tp-dilatancy-flow.yaml STEPS 2048
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_DILATANCY} ${SEISSOL_FLOW}
+                        ${SEISSOL_FAULT1D_TP_OUTPUT}
+                    LABELS convergence)
 foreach (law yoffe:33 gaussian:34)
   string(REPLACE ":" ";" law ${law})
   list(GET law 0 name)
@@ -2756,6 +2824,13 @@ seissol_add_fault1d(NAME fault1d-anisotropic-rs-aging-regularized FL 3
 seissol_add_fault1d(NAME fault1d-anisotropic-rs-aging-dilatancy FL 3
                     FAULT fault1d-rs-aging-oblique-dilatancy.yaml
                     STEPS 2048 SET ${SEISSOL_RS} ${SEISSOL_DILATANCY} ${SEISSOL_FAULT1D_TP_OUTPUT}
+                    MATERIAL material-fault1d-anisotropic.yaml REQUIRE equations=anisotropic
+                    LABELS convergence)
+# and with a shear zone that flows and that the flow heats
+seissol_add_fault1d(NAME fault1d-anisotropic-rs-fvw-tp-dilatancy-flow FL 103
+                    FAULT fault1d-rs-fvw-tp-dilatancy-flow.yaml STEPS 2048
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_DILATANCY} ${SEISSOL_FLOW}
+                        ${SEISSOL_FAULT1D_TP_OUTPUT}
                     MATERIAL material-fault1d-anisotropic.yaml REQUIRE equations=anisotropic
                     LABELS convergence)
 # the receivers report the normal stress the imposed slip leaves; the shear

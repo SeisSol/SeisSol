@@ -92,6 +92,9 @@ struct FrictionLawData {
   std::uint32_t (*__restrict unconvergedStates)[misc::NumPaddedPoints<Cfg>]{};
   /// only with RegularizedNormalStress
   real (*__restrict regularizedNormalStress)[misc::NumPaddedPoints<Cfg>]{};
+  /// only with ViscousFlow
+  const real (*__restrict flowStress)[misc::NumPaddedPoints<Cfg>]{};
+  const real (*__restrict flowInverseExponent)[misc::NumPaddedPoints<Cfg>]{};
 
   // R+S FVW
   const real (*__restrict srW)[misc::NumPaddedPoints<Cfg>]{};

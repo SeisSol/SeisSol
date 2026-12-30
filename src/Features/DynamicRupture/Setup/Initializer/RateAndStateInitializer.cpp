@@ -12,10 +12,13 @@
 #include "Core/Memory/Tree/Layer.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Physics/RateAndStateCommon.h"
+#include "Features/DynamicRupture/Physics/ViscousFlow.h"
 #include "Features/DynamicRupture/Setup/Initializer/BaseDRInitializer.h"
 #include "Features/DynamicRupture/Setup/Initializer/InitialStress.h"
+#include "Features/DynamicRupture/Setup/Initializer/ViscousFlowInitializer.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -36,6 +39,11 @@ void RateAndStateInitializer::readFault(DynamicRupture::Storage& drStorage) {
 
 void RateAndStateInitializer::deriveInitialState(DynamicRupture::Storage& drStorage) {
   BaseDRInitializer::deriveInitialState(drStorage);
+
+  const bool isViscousFlowOn = drParameters_->isViscousFlowOn;
+  if (isViscousFlowOn) {
+    ViscousFlowInitializer::prepare(drStorage);
+  }
 
   const auto rsF0ParamName = faultNameAlternatives({"rs_f0", "RS_f0"});
   const auto rsMuWParamName = faultNameAlternatives({"rs_muw", "RS_muw"});
@@ -62,6 +70,11 @@ void RateAndStateInitializer::deriveInitialState(DynamicRupture::Storage& drStor
       auto* rsF0 = layer.var<LTSRateAndState::RsF0>(Cfg());
       auto* rsMuW = layer.var<LTSRateAndState::RsMuW>(Cfg());
       auto* rsB = layer.var<LTSRateAndState::RsB>(Cfg());
+
+      const real(*flowStress)[misc::NumPaddedPoints<Cfg>] =
+          isViscousFlowOn ? layer.var<LTSViscousFlow::Stress>(Cfg()) : nullptr;
+      const real(*flowInverseExponent)[misc::NumPaddedPoints<Cfg>] =
+          isViscousFlowOn ? layer.var<LTSViscousFlow::InverseExponent>(Cfg()) : nullptr;
 
       auto* unconvergedSlipRates = layer.var<LTSRateAndState::UnconvergedSlipRates>(Cfg());
       auto* unconvergedStates = layer.var<LTSRateAndState::UnconvergedStates>(Cfg());
@@ -98,18 +111,40 @@ void RateAndStateInitializer::deriveInitialState(DynamicRupture::Storage& drStor
 
           // compute initial friction and state
           const auto stress = initialStress.stress(ltsFace, pointIndex);
-          const auto stateAndFriction = computeInitialStateAndFriction(
-              stress[XY],
-              stress[XZ],
-              initialStress.normalStress(ltsFace, pointIndex) - initialPorePressure,
-              rsA[ltsFace][pointIndex],
-              rsB[ltsFace][pointIndex],
-              rsSl0[ltsFace][pointIndex],
-              drParameters_->rsSr0,
-              rsF0[ltsFace][pointIndex],
-              initialSlipRate);
+          const double normalStress =
+              initialStress.normalStress(ltsFace, pointIndex) - initialPorePressure;
+          double traction1 = stress[XY];
+          double traction2 = stress[XZ];
+          friction_law::viscous_flow::Flow<double> flow{};
+          const double pressing = std::max(0.0, -normalStress);
+          if (isViscousFlowOn) {
+            flow = {.stress = flowStress[ltsFace][pointIndex],
+                    .inverseExponent = flowInverseExponent[ltsFace][pointIndex],
+                    .logReferenceSlipRate = std::log(drParameters_->flowReferenceSlipRate)};
+            const double traction = misc::magnitude(traction1, traction2);
+            const double steadyStrength = pressing * steadyFriction(rsA[ltsFace][pointIndex],
+                                                                    rsB[ltsFace][pointIndex],
+                                                                    drParameters_->rsSr0,
+                                                                    rsF0[ltsFace][pointIndex],
+                                                                    initialSlipRate);
+            // the law sees its own strength, not what the flow leaves of it
+            traction1 = flow.initialStrength(initialSlipRate, traction, steadyStrength);
+            traction2 = 0.0;
+          }
+          const auto stateAndFriction = computeInitialStateAndFriction(traction1,
+                                                                       traction2,
+                                                                       normalStress,
+                                                                       rsA[ltsFace][pointIndex],
+                                                                       rsB[ltsFace][pointIndex],
+                                                                       rsSl0[ltsFace][pointIndex],
+                                                                       drParameters_->rsSr0,
+                                                                       rsF0[ltsFace][pointIndex],
+                                                                       initialSlipRate);
           stateVariable[ltsFace][pointIndex] = stateAndFriction.stateVariable;
-          mu[ltsFace][pointIndex] = stateAndFriction.frictionCoefficient;
+          mu[ltsFace][pointIndex] =
+              isViscousFlowOn
+                  ? flow.friction(initialSlipRate, stateAndFriction.frictionCoefficient, pressing)
+                  : stateAndFriction.frictionCoefficient;
         }
       }
     });
@@ -146,8 +181,17 @@ RateAndStateInitializer::StateAndFriction
   return result;
 }
 
+double RateAndStateInitializer::steadyFriction(
+    double rsA, double rsB, double rsSr0, double rsF0, double slipRate) const {
+  return std::max(0.0, rsF0 + (rsA - rsB) * std::log(slipRate / rsSr0));
+}
+
 void RateAndStateInitializer::addAdditionalParameters(
     std::unordered_map<std::string, void*>& parameterToStorageMap, DynamicRupture::Layer& layer) {
+  if (drParameters_->isViscousFlowOn) {
+    ViscousFlowInitializer::addAdditionalParameters(
+        parameterToStorageMap, layer, faultParameterNames_);
+  }
   dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
     using Cfg = decltype(cfg);
     using real = Real<Cfg>;
@@ -246,6 +290,11 @@ RateAndStateInitializer::StateAndFriction
         rsF0 + directEffect - rsB * result.stateVariable / (result.stateVariable + rsSl0);
   }
   return result;
+}
+
+double RateAndStateSevereVelocityInitializer::steadyFriction(
+    double rsA, double rsB, double rsSr0, double rsF0, double slipRate) const {
+  return rsF0 + (rsA - rsB) * slipRate / (slipRate + rsSr0);
 }
 
 } // namespace seissol::dr::initializer

@@ -34,8 +34,8 @@ namespace seissol::dr::friction_law {
  * \f$ f_0 + a - b \f$ at high slip rates. The time \f$ L / V_0 \f$ tunes between weakening with the
  * slip and weakening with the slip rate. The parameters a, b, and L are not equivalent to those of
  * AgingLaw and SlipLaw. `PorePressureT` computes the pressure of the pore fluid (NoPorePressure,
- * ThermalPressurization), and `StrengthT` says how the strength follows the normal stress
- * (ImmediateNormalStress, RegularizedNormalStress).
+ * ThermalPressurization), and `StrengthT` says how the strength follows the normal stress and the
+ * friction (ImmediateNormalStress, RegularizedNormalStress, ViscousFlow).
  */
 template <typename Cfg, typename PorePressureT, typename StrengthT = ImmediateNormalStress<Cfg>>
 class SevereVelocityWeakeningLaw

@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# fault-rs-fvw-flow.yaml with thermal pressurization, as in fault-rs-fvw-tp.yaml.
+!Any
+components:
+  - !AxisAlignedCuboidalDomainFilter
+    limits:
+      x: [-.inf, .inf]
+      y: [-.inf, .inf]
+      z: [0.0, .inf]
+    components: !ConstantMap
+      map:
+        s_xx:   -120.0e6
+        s_yy:   0.0
+        s_zz:   0.0
+        s_xy:   40.0e6
+        s_yz:   0.0
+        s_xz:   0.0
+        nuc_xx: 0.0
+        nuc_yy: 0.0
+        nuc_zz: 0.0
+        nuc_xy: 45.0e6
+        nuc_yz: 0.0
+        nuc_xz: 0.0
+        rs_a:                    0.01
+        rs_sl0:                  0.4
+        rs_srW:                  0.1
+        flow_stress:             .inf
+        flow_exponent:           3.0
+        tp_halfWidthShearZone:   0.02
+        tp_hydraulicDiffusivity: 4.0e-4
+  - !ConstantMap
+    map:
+      s_xx:   -120.0e6
+      s_yy:   0.0
+      s_zz:   0.0
+      s_xy:   1.0e6
+      s_yz:   0.0
+      s_xz:   0.0
+      nuc_xx: 0.0
+      nuc_yy: 0.0
+      nuc_zz: 0.0
+      nuc_xy: 45.0e6
+      nuc_yz: 0.0
+      nuc_xz: 0.0
+      rs_a:                    0.01
+      rs_sl0:                  0.4
+      rs_srW:                  0.1
+      flow_stress:             30.0e6
+      flow_exponent:           3.0
+      tp_halfWidthShearZone:   0.02
+      tp_hydraulicDiffusivity: 4.0e-4

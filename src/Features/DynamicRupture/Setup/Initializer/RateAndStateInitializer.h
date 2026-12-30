@@ -22,7 +22,8 @@ class RateAndStateInitializer : public BaseDRInitializer {
 
   /**
    * Computes the initial friction and state from the stress at the start and the initial slip rate;
-   * takes f0, muW and b from the parameter file if the fault files do not provide them
+   * takes f0, muW and b from the parameter file if the fault files do not provide them. Where the
+   * shear zone flows, the friction starts as viscous_flow::Flow::initialStrength() says.
    */
   void deriveInitialState(DynamicRupture::Storage& drStorage) override;
 
@@ -33,7 +34,8 @@ class RateAndStateInitializer : public BaseDRInitializer {
   void readFault(DynamicRupture::Storage& drStorage) override;
 
   /**
-   * Adds the additional parameters rs_sl0, rs_a and, if available, rs_f0, rs_muw and rs_b
+   * Adds the additional parameters rs_sl0, rs_a and, if available, rs_f0, rs_muw and rs_b, and
+   * those of the flow of the shear zone if the run has it (see ViscousFlowInitializer)
    */
   void addAdditionalParameters(std::unordered_map<std::string, void*>& parameterToStorageMap,
                                DynamicRupture::Layer& layer) override;
@@ -73,6 +75,20 @@ class RateAndStateInitializer : public BaseDRInitializer {
                                                           double rsSr0,
                                                           double rsF0,
                                                           double initialSlipRate);
+
+  /**
+   * The friction coefficient of a fault that has been slipping at one slip rate for long, far below
+   * those where a law weakens fast,
+   * \f[ \mu = \max\left(0, f_0 + (a - b) \ln\frac{V}{sr_0}\right). \f]
+   * @param rsA \f$ a \f$
+   * @param rsB \f$ b \f$
+   * @param rsSr0 \f$ sr_0 \f$
+   * @param rsF0 \f$ f_0 \f$
+   * @param slipRate \f$ V \f$
+   * @return \f$ \mu \f$
+   */
+  [[nodiscard]] virtual double
+      steadyFriction(double rsA, double rsB, double rsSr0, double rsF0, double slipRate) const;
 };
 
 /**
@@ -159,6 +175,19 @@ class RateAndStateSevereVelocityInitializer : public RateAndStateInitializer {
                                                   double rsSr0,
                                                   double rsF0,
                                                   double initialSlipRate) override;
+
+  /**
+   * The friction coefficient of a fault that has been slipping at one slip rate for long,
+   * \f[ \mu = f_0 + (a - b) \frac{V}{V + sr_0}. \f]
+   * @param rsA \f$ a \f$
+   * @param rsB \f$ b \f$
+   * @param rsSr0 \f$ sr_0 \f$
+   * @param rsF0 \f$ f_0 \f$
+   * @param slipRate \f$ V \f$
+   * @return \f$ \mu \f$
+   */
+  [[nodiscard]] double steadyFriction(
+      double rsA, double rsB, double rsSr0, double rsF0, double slipRate) const override;
 };
 
 } // namespace seissol::dr::initializer

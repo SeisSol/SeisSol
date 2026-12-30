@@ -173,6 +173,12 @@ void LTSRegularizedNormalStress::registerCheckpointVariables(
   manager.registerData<NormalStress>("regularizedNormalStress", storage);
 }
 
+void LTSViscousFlow::addTo(DynamicRupture::Storage& storage) {
+  const auto mask = initializer::LayerMask(Ghost);
+  storage.add<Stress>(mask, Alignment, allocationModeDR(), true);
+  storage.add<InverseExponent>(mask, Alignment, allocationModeDR(), true);
+}
+
 void LTSDilatancy::addTo(DynamicRupture::Storage& storage) {
   const auto mask = initializer::LayerMask(Ghost);
   storage.add<Porosity>(mask, Alignment, allocationModeDR());

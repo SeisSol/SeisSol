@@ -25,6 +25,7 @@
 #include "Features/DynamicRupture/Solver/FrictionLaws/PorePressure/DrainedDilatancy.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/PorePressure/NoPorePressure.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/PorePressure/ThermalPressurization.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/ViscousFlow.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "TestConfigs.h"
 #include "WavePropagation/Physics/Datastructures.h"
@@ -41,7 +42,7 @@ namespace seissol::unit_test {
 namespace rateandstate {
 
 /// A face of a fault with fast velocity weakening, which creeps in equilibrium until a wave loads
-/// every other point of it. `StrengthT` is how the strength follows the normal stress, and
+/// every other point of it. `StrengthT` is how the strength follows friction and normal stress, and
 /// `PorePressureT` computes the pressure of the pore fluid.
 template <typename Cfg,
           typename StrengthT = dr::friction_law::ImmediateNormalStress<Cfg>,
@@ -76,6 +77,9 @@ struct Face {
   static constexpr double HalfWidth = 1e-4;
   static constexpr double ThermalDiffusivity = 1e-6;
   static constexpr double HeatCapacity = 2.7e6;
+  // a shear zone that flows, at 1 m/s, under less than the friction of this fault
+  static constexpr double FlowStress = 40e6;
+  static constexpr double FlowExponent = 3;
 
   alignas(Alignment) Points a{};
   alignas(Alignment) Points b{};
@@ -109,6 +113,8 @@ struct Face {
   dr::friction_law::tp::GaussianHeatSource<real> heatSource{NumWavenumbers};
   alignas(Alignment) Counts unconvergedSlipRates{};
   alignas(Alignment) Counts unconvergedStates{};
+  alignas(Alignment) Points flowStress{};
+  alignas(Alignment) Points flowInverseExponent{};
   dr::ImpedancesAndEta<Cfg> impAndEta{};
   dr::ImpedanceMatrices<Cfg> impedanceMatrices{};
 
@@ -134,6 +140,8 @@ struct Face {
     fill(temperature, InitialTemperature);
     fill(halfWidthShearZone, HalfWidth);
     fill(hydraulicDiffusivity, 4 * ThermalDiffusivity);
+    fill(flowStress, FlowStress);
+    fill(flowInverseExponent, 1 / FlowExponent);
     // the state variable with which the fault creeps under the initial traction
     fill(stateVariable,
          A * std::log(2 * ReferenceSlipRate / InitialSlipRate *
@@ -177,6 +185,8 @@ struct Face {
     data.temperature = temperature;
     data.halfWidthShearZone = halfWidthShearZone;
     data.hydraulicDiffusivity = hydraulicDiffusivity;
+    data.flowStress = flowStress;
+    data.flowInverseExponent = flowInverseExponent;
     data.theta = theta;
     data.pressureSpectrum = pressureSpectrum;
     data.unconvergedSlipRates = unconvergedSlipRates;
@@ -517,6 +527,129 @@ TEST_CASE_TEMPLATE_DEFINE("DR RateAndState solves for the slip rate while the sh
   }
 }
 
+// The strength is what the flow of the shear zone leaves of that of the friction; the flow stress
+// takes the slip rate that the solve finds, and the shear heating the strength.
+TEST_CASE_TEMPLATE_DEFINE("DR RateAndState solves for the slip rate of a shear zone that flows" *
+                              doctest::test_suite("dynamicrupture"),
+                          Cfg,
+                          RateAndStateFlowing) {
+  if constexpr (rateandstate::IsIsotropic<Cfg>) {
+    using real = Real<Cfg>;
+    using Strength = dr::friction_law::ViscousFlow<Cfg>;
+    using Pressure = dr::friction_law::ThermalPressurization<Cfg>;
+    const double tolerance = 10 * rateandstate::strengthTolerance<Cfg>();
+    constexpr double PressurePerKelvin = 0.1e6;
+
+    // whether the strength of a face under the pressure of its fluid is the one of both, and the
+    // work of the fault per slip rate
+    const auto check = [&](auto& face, bool isPressurized) {
+      using TestFace = std::decay_t<decltype(face)>;
+      // the dynamic stress time follows from the friction, whatever the flow leaves of it
+      const auto dynamicStressQuantity = TestFace::Law::dynamicStressQuantity(face.ctx);
+      for (std::uint32_t point = 0; point < TestFace::NumPoints; ++point) {
+        CAPTURE(point);
+        CAPTURE(isPressurized);
+        const double slipRate = face.slipRate[0][point];
+        const double pressing =
+            -TestFace::NormalStress + (isPressurized ? face.pressure[0][point] : 0);
+        // which holds the change of the state variable
+        const double stateVariable =
+            face.stateVariable[0][point] + face.ctx.stateVariableBuffer[point];
+        const double friction =
+            TestFace::A * std::asinh(slipRate / (2 * TestFace::ReferenceSlipRate) *
+                                     std::exp(stateVariable / TestFace::A));
+        const double flowing =
+            TestFace::FlowStress * std::pow(slipRate, 1 / TestFace::FlowExponent);
+        const double strength = flowing * std::tanh(friction * pressing / flowing);
+        CAPTURE(slipRate);
+        CAPTURE(friction);
+        CHECK(face.mu[0][point] * pressing == doctest::Approx(strength).epsilon(tolerance));
+        CHECK(dynamicStressQuantity[point] == doctest::Approx(friction).epsilon(tolerance));
+        const double traction =
+            TestFace::InitialTraction + (TestFace::isLoaded(point) ? TestFace::load(point) : 0);
+        CHECK(traction - TestFace::EtaS * slipRate ==
+              doctest::Approx(strength).epsilon(tolerance).scale(traction));
+        CHECK(face.unconvergedSlipRates[0][point] == 0);
+        CHECK(face.unconvergedStates[0][point] == 0);
+      }
+    };
+
+    rateandstate::Face<Cfg, Strength> face;
+    decltype(face)::Law::updateFrictionAndSlip(face.ctx, 0);
+    check(face, false);
+
+    // The pressure of the pore fluid lowers the friction, and not the flow stress. Without the
+    // flow, the same heat takes the same work.
+    rateandstate::Face<Cfg, Strength, Pressure> hot;
+    rateandstate::Face<Cfg, dr::friction_law::ImmediateNormalStress<Cfg>, Pressure> hotter;
+    hot.data.drParameters.undrainedTPResponse = static_cast<real>(PressurePerKelvin);
+    hotter.data.drParameters.undrainedTPResponse = static_cast<real>(PressurePerKelvin);
+    decltype(hot)::Law::updateFrictionAndSlip(hot.ctx, 0);
+    decltype(hotter)::Law::updateFrictionAndSlip(hotter.ctx, 0);
+    check(hot, true);
+    const auto heatPerWork = [](const auto& heated, std::uint32_t point) {
+      using TestFace = std::decay_t<decltype(heated)>;
+      const double pressing = heated.pressure[0][point] - TestFace::NormalStress;
+      return (heated.temperature[0][point] - TestFace::InitialTemperature) /
+             (heated.mu[0][point] * pressing * heated.slipRate[0][point]);
+    };
+    for (std::uint32_t point = 0; point < decltype(hot)::NumPoints; ++point) {
+      if (!decltype(hot)::isLoaded(point)) {
+        // which creeps, and heats nothing
+        continue;
+      }
+      CAPTURE(point);
+      CHECK(heatPerWork(hot, point) ==
+            doctest::Approx(heatPerWork(hotter, point)).epsilon(100 * tolerance).scale(0));
+      CHECK(hot.pressure[0][point] < -1e6);
+      CHECK(hot.slipRate[0][point] > face.slipRate[0][point]);
+    }
+  }
+}
+
+// Magma may start without any shear traction. The logarithms of the slip rates under the first
+// loads are large, and so would be their rounding in the flow stress.
+TEST_CASE_TEMPLATE_DEFINE("DR RateAndState solves for the slip rate of a flow under next to no "
+                          "load" *
+                              doctest::test_suite("dynamicrupture"),
+                          Cfg,
+                          RateAndStateFlowsFromRest) {
+  if constexpr (rateandstate::IsIsotropic<Cfg>) {
+    using real = Real<Cfg>;
+    using TestFace = rateandstate::Face<Cfg, dr::friction_law::ViscousFlow<Cfg>>;
+    const double tolerance = 10 * rateandstate::strengthTolerance<Cfg>();
+
+    for (const double exponent : {1.0, 2.0}) {
+      for (int decade = -9; decade < 5; ++decade) {
+        const auto load = [&](std::uint32_t point) {
+          return std::pow(10, decade + static_cast<double>(point) / TestFace::NumPoints);
+        };
+        TestFace face;
+        for (std::uint32_t point = 0; point < TestFace::NumPoints; ++point) {
+          face.flowInverseExponent[0][point] = static_cast<real>(1 / exponent);
+          face.slipRate1[0][point] = 0;
+          face.ctx.initialStress.traction1[point] = 0;
+          face.ctx.faultStresses.traction1[point] = static_cast<real>(load(point));
+        }
+        TestFace::Law::preHook(face.ctx);
+        TestFace::Law::updateFrictionAndSlip(face.ctx, 0);
+
+        for (std::uint32_t point = 0; point < TestFace::NumPoints; ++point) {
+          CAPTURE(exponent);
+          CAPTURE(load(point));
+          const double slipRate = face.slipRate[0][point];
+          // the friction is stronger by far
+          const double strength = TestFace::FlowStress * std::pow(slipRate, 1 / exponent);
+          CHECK(strength + TestFace::EtaS * slipRate ==
+                doctest::Approx(load(point)).epsilon(tolerance).scale(0));
+          CHECK(face.unconvergedSlipRates[0][point] == 0);
+          CHECK(face.unconvergedStates[0][point] == 0);
+        }
+      }
+    }
+  }
+}
+
 // The normal stress that the strength takes while the shear heating lifts the pressure of the pore
 // fluid, at a trial slip rate: it solves its equation, and its derivative is that of the solution.
 TEST_CASE_TEMPLATE_DEFINE("DR RegularizedNormalStress resolves the shear heating" *
@@ -572,6 +705,8 @@ TEST_CASE_TEMPLATE_APPLY(RateAndStatePressurized, DynamicRuptureConfigs);
 TEST_CASE_TEMPLATE_APPLY(RateAndStateRegularized, DynamicRuptureConfigs);
 TEST_CASE_TEMPLATE_APPLY(RateAndStateDilatant, DynamicRuptureConfigs);
 TEST_CASE_TEMPLATE_APPLY(RateAndStateWarming, DynamicRuptureConfigs);
+TEST_CASE_TEMPLATE_APPLY(RateAndStateFlowing, DynamicRuptureConfigs);
+TEST_CASE_TEMPLATE_APPLY(RateAndStateFlowsFromRest, DynamicRuptureConfigs);
 TEST_CASE_TEMPLATE_APPLY(RegularizedShearHeating, DynamicRuptureConfigs);
 TEST_CASE_TEMPLATE_APPLY(RateAndStateCounts, DynamicRuptureConfigs);
 

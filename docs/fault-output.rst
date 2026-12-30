@@ -115,6 +115,7 @@ In a poroelastic medium, **P_n** and **Pn0** do not include the pore pressure of
 The strength of the fault is therefore not **Mud** times **Pn0** there.
 It is not with :ref:`strengthNormalStress = 'average' or 'linear'<strength-normal-stress>` either: **P_n** and **Pn0** are the normal stress at the point, and the strength takes a fit of its changes over the face.
 With the :ref:`regularization after Prakash and Clifton<prakash-clifton>`, the strength follows **Mud** times **Pn0** with a delay.
+With the :ref:`viscous flow of the shear zone<viscous-flow>`, **Mud** is the total strength over the effective normal stress, while **DS** refers to the friction coefficient of the rate-and-state law alone.
 
 Tractions of kinematic sources
 ------------------------------

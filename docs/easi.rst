@@ -210,6 +210,10 @@ You must not specify both.
      - Pa/m, Pa
      - 2, 3, 4, 6, 7, 16, 103, 1058, with ``roughnessDrag = 1`` only
      - How much the drag of the roughness grows per slip, and its largest value (optional; see :ref:`roughness-drag`).
+   * - flow_stress, flow_exponent
+     - Pa, –
+     - 3, 4, 7, 103, with ``viscousFlow = 1`` only
+     - Traction that the shear zone needs to flow at the reference slip rate, and the exponent of the flow (optional, 1 by default; see :ref:`viscous-flow`).
 
 Debugging easi script
 ---------------------

@@ -695,6 +695,67 @@ The pore pressure goes to the on-fault output, as with thermal pressurization, i
 Without thermal pressurization, it starts from zero, and the initial normal stress is the effective one.
 With the :ref:`regularization after Prakash and Clifton<prakash-clifton>`, the pressure reaches the strength with the delay of the normal stress.
 
+.. _viscous-flow:
+
+Viscous flow of the shear zone (viscousFlow)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A shear zone does not have to slide by friction.
+At depth, the rock gets so hot that it creeps, and a ring fault may be filled with magma.
+Then the shear traction depends on how fast the zone is sheared, and hardly on the normal stress.
+
+:code:`viscousFlow = 1` in the :code:`DynamicRupture` namelist adds this to a rate-and-state friction law (:code:`FL=3`, :code:`4`, :code:`7` and :code:`103`); with any other friction law, SeisSol stops with an error.
+The strength :math:`S` goes over from the friction :math:`S_f` to the traction :math:`S_v` that the flow needs at the same slip rate :math:`V`, as Shimamoto and Noda (2014, `Journal of Geophysical Research <https://doi.org/10.1002/2014JB011170>`__) propose for the steady state:
+
+.. math::
+
+  S = S_v \tanh \frac{S_f}{S_v}, \qquad
+  S_v = S_r \left( \frac{V}{V_r} \right)^{1/n}.
+
+So the weaker one of the two carries the fault, and in between, the strength is below both.
+:math:`S_r` is the traction that the shear zone needs to flow at the reference slip rate :math:`V_r`, and :math:`n` is the exponent of the flow.
+
+The reference slip rate holds for the whole fault, and is given in the namelist:
+
+.. code-block:: Fortran
+
+  &DynamicRupture
+  viscousFlow = 1                      ! Viscous flow of the shear zone 0: inactive; 1: active
+  flow_referenceSlipRate = 1.0         ! V_r [m/s]; needed if it is active
+
+The other parameters may vary along the fault, and have to be specified in the dynamic rupture yaml file:
+
+.. code-block:: YAML
+
+  !ConstantMap
+  map:
+    flow_stress: 2.0e7                 # S_r [Pa]; .inf where the shear zone does not flow
+    flow_exponent: 3.0                 # n; may be left out, 1 then
+
+* **Rock that creeps:** it follows a power law for the shear rate :math:`\dot\gamma = A \tau^n \exp(-Q / (R T))`, with the activation energy :math:`Q`, the gas constant :math:`R` and the temperature :math:`T`.
+  For a shear zone of the thickness :math:`w`, that is
+
+  .. math::
+
+    S_r = \left( \frac{V_r}{w A} \right)^{1/n} \exp \frac{Q}{n R T}.
+
+  As the temperature grows with the depth, :math:`S_r` falls with it, and a rupture that comes from above runs out.
+* **Magma:** a Newtonian fluid of the viscosity :math:`\eta_v` in a dike of the thickness :math:`w` has :math:`n = 1` and :math:`S_r = \eta_v V_r / w`.
+  Its friction only has to be much stronger than the flow.
+  Hence, give an initial normal stress for it that is well in compression: it must not be the one less the pressure of the magma.
+* **A limit to the strength:** with an infinite exponent (:code:`.inf`), the strength never exceeds :math:`S_r`, whatever the normal stress.
+
+Where :math:`S_r` is infinite, the fault behaves as without the flow.
+
+A fault cannot start with a larger shear traction than the flow carries at the initial slip rate (:code:`RS_iniSlipRate1`, :code:`RS_iniSlipRate2`): it slips from the first time step on, until the traction has fallen that far.
+A creeping shear zone needs next to none at such a low slip rate.
+Where the flow is weaker than the steady state of the friction at the start, the state variable starts from that steady state; elsewhere, friction and flow carry the initial traction together.
+
+The flow has no memory: it depends on the present slip rate only, not on how the zone has been sheared before, and not on the temperature that :ref:`thermal pressurization<thermal-pressurization>` computes.
+Both the friction and the flow slip with the total slip rate, which drives the state variable, and the heat is what the total strength dissipates.
+The flow goes together with :ref:`thermal pressurization<thermal-pressurization>` and with the :ref:`dilatancy of the shear zone<dilatancy>`, but not with the :ref:`regularization after Prakash and Clifton<prakash-clifton>`.
+The friction coefficient in the on-fault output (**Mud**, see :ref:`fault output<fault-output-mask>`) is the total strength over the effective normal stress, so it falls where the shear zone flows.
+
 .. _faults-in-porous-media:
 
 Faults in porous media

@@ -100,6 +100,7 @@ DynamicRuptureFeature::DynamicRuptureFeature(
               << "K. The slip rate where the fault weakens falls as the shear zone warms up.";
   }
   logInfo() << "Dilatancy of the shear zone:" << (parameters_->isDilatancyOn ? "on" : "off");
+  logInfo() << "Viscous flow of the shear zone:" << (parameters_->isViscousFlowOn ? "on" : "off");
   logInfo() << "Nonlinear radiation damping:" << (parameters_->isNonlinearDampingOn ? "on" : "off");
   logInfo() << "Prakash-Clifton regularization:"
             << (parameters_->isPrakashCliftonOn ? "on" : "off");

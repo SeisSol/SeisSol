@@ -27,6 +27,7 @@
 #include "WavePropagation/Physics/CommonDatastructures.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <iomanip>
 #include <limits>
@@ -149,8 +150,15 @@ void withWeakening(const DynamicRupture::Layer& layer,
     const auto* srW = law == FrictionLawType::RateAndStateFastVelocityWeakening
                           ? layer.var<LTSRateAndStateFastVelocityWeakening::RsSrW>(Cfg())
                           : nullptr;
+    const auto* flowStress =
+        parameters.isViscousFlowOn ? layer.var<LTSViscousFlow::Stress>(Cfg()) : nullptr;
+    const auto* flowInverseExponent =
+        parameters.isViscousFlowOn ? layer.var<LTSViscousFlow::InverseExponent>(Cfg()) : nullptr;
     const double sr0 = parameters.rsSr0;
-    std::forward<F>(use)([=](std::size_t face, std::size_t point, double compression) -> Weakening {
+    const double logFlowSlipRate =
+        parameters.isViscousFlowOn ? std::log(parameters.flowReferenceSlipRate) : 0;
+    const auto frictionOf =
+        [=](std::size_t face, std::size_t point, double compression) -> Weakening {
       const friction_law::rs::PointParameters local{.a = a[face][point],
                                                     .b = b[face][point],
                                                     .sl0 = sl0[face][point],
@@ -168,6 +176,17 @@ void withWeakening(const DynamicRupture::Layer& layer,
       default:
         return friction_law::rs::agingLawWeakening(local, compression);
       }
+    };
+    std::forward<F>(use)([=](std::size_t face, std::size_t point, double compression) -> Weakening {
+      const Weakening friction = frictionOf(face, point, compression);
+      if (flowStress == nullptr) {
+        return friction;
+      }
+      return friction_law::rs::flowingWeakening(
+          friction,
+          {.stress = flowStress[face][point],
+           .inverseExponent = flowInverseExponent[face][point],
+           .logReferenceSlipRate = logFlowSlipRate});
     });
     break;
   }

@@ -1330,7 +1330,10 @@ def _arsinh_exp(log_z):
 
 
 def _arsinh_exp_slope(log_z):
-    """The derivative of _arsinh_exp."""
+    """The derivative of _arsinh_exp, without overflow at either end."""
+    if log_z < 0.0:
+        z = math.exp(log_z)
+        return z / math.sqrt(1.0 + z * z)
     return 1.0 / math.sqrt(1.0 + math.exp(-2.0 * min(log_z, 350.0)))
 
 
@@ -1430,6 +1433,53 @@ class RoughnessDrag:
         if size == 0.0:
             return np.zeros(2)
         return min(self.stiffness * size, self.limit) / size * np.array(slip)
+
+
+class ViscousFlow:
+    """The flow of the shear zone (viscousFlow=1), after Shimamoto and Noda
+    (2014) in its steady state: with the strength S_f of the friction, the
+    fault has the strength
+
+        S = S_v tanh(S_f / S_v),   S_v = S_r (V / V_r)^(1 / n),
+
+    the smaller one of the two where they are far apart.
+    """
+
+    def __init__(self, inputs):
+        self.stress = inputs.get("flow_stress")
+        self.exponent = inputs.get("flow_exponent", default=1.0)
+        self.reference = inputs.get("flow_referenceSlipRate")
+
+    def flow_strength(self, rate):
+        """S_v at the slip rate `rate` > 0."""
+        return self.stress * (rate / self.reference) ** (1.0 / self.exponent)
+
+    def limit(self, rate, strength, slope):
+        """What the flow leaves of the strength `strength` of the friction at
+        the slip rate `rate`, and of its derivative `slope` by ln V."""
+        flowing = self.flow_strength(rate)
+        if flowing == 0.0:
+            return 0.0, 0.0
+        ratio = strength / flowing
+        share = math.tanh(ratio)
+        rest = 1.0 - share * share
+        growth = flowing / self.exponent
+        return flowing * share, rest * slope + growth * (share - ratio * rest)
+
+    def initial_strength(self, rate, traction, steady):
+        """The strength of the friction that the fault starts with at the slip
+        rate `rate` under `traction`, if it is `steady` in the steady state at
+        this slip rate. Where the flow is weaker than that, the friction starts
+        in the steady state. Else, the two carry the traction together, up to a
+        friction as strong as the flow or as the traction."""
+        flowing = self.flow_strength(rate)
+        if steady >= flowing:
+            return steady
+        if math.isinf(flowing):
+            return traction
+        if traction >= flowing:
+            return traction
+        return min(flowing * math.atanh(traction / flowing), flowing)
 
 
 class SlipWeakening:
@@ -1544,7 +1594,8 @@ class SlipWeakening:
 class RateAndState:
     """The rate-and-state laws FL=3 (aging), FL=4 (slip), FL=7 (severe
     velocity weakening) and FL=103 (fast velocity weakening), optionally with
-    thermal pressurization and with the regularization PrakashClifton.
+    thermal pressurization, and with the regularization PrakashClifton or the
+    ViscousFlow of the shear zone.
 
     The friction coefficient of FL=3, 4 and 103 is
     a asinh(V / (2 V_0) exp(Psi / a)), with Psi = f_0 + b ln(V_0 psi / L) for
@@ -1558,7 +1609,9 @@ class RateAndState:
     where the traction does not exceed sigma_eff f(0, psi), and the fault is
     locked there. With the regularization, the friction coefficient acts on a
     state of the fault, which relaxes towards max(0, sigma_eff + k V), in the
-    place of sigma_eff + k V.
+    place of sigma_eff + k V. With the flow, the strength on the right hand side
+    is what that leaves of it; it vanishes with the slip rate, so that the fault
+    is never locked.
 
     FL=103 weakens above the slip rate V_w, as the contacts of the fault heat up
     in flashes, to the temperature T_w=rs_weakeningTemp that weakens them. If it
@@ -1567,9 +1620,10 @@ class RateAndState:
     V_w(T) = V_w(T_0) ((T_w - T) / (T_w - T_0))^2, and zero from T_w on.
     """
 
-    def __init__(self, law, inputs, loading, regularization=None):
+    def __init__(self, law, inputs, loading, regularization=None, flow=None):
         self.law = law
         self.regularization = regularization
+        self.flow = flow
         self.a = inputs.get("rs_a")
         self.b = inputs.get("rs_b", "RS_b")
         self.length = inputs.get("rs_sl0", "RS_sl0")
@@ -1597,7 +1651,12 @@ class RateAndState:
         if int(inputs.get("thermalPress", default=0)):
             normal -= inputs.get("tp_iniPressure", "iniPressure")
         self.normal0 = -normal
-        friction = math.hypot(along_y, along_z) / -normal
+        traction = math.hypot(along_y, along_z)
+        if flow is not None:
+            traction = flow.initial_strength(
+                initial_rate, traction, -normal * self.steady_friction(initial_rate)
+            )
+        friction = traction / -normal
         if law == 7:
             direct = self.a * initial_rate / (initial_rate + self.v0)
             weakening = (self.f0 + direct - friction) / self.b
@@ -1616,6 +1675,13 @@ class RateAndState:
             self.psi0 = psi
         else:
             self.psi0 = self.length / self.v0 * math.exp((psi - self.f0) / self.b)
+
+    def steady_friction(self, rate):
+        """The friction coefficient of a fault that has been slipping at `rate`
+        for long, far below V_w for FL=103."""
+        if self.law == 7:
+            return self.f0 + (self.a - self.b) * rate / (rate + self.v0)
+        return max(0.0, self.f0 + (self.a - self.b) * math.log(rate / self.v0))
 
     def initial_state(self, loading):
         # slip along y and z, accumulated slip, the state of the law, and the
@@ -1640,7 +1706,8 @@ class RateAndState:
 
     def slip_rate(self, shear, sigma, psi, eta, coupling=0.0):
         """Solve shear - eta V = (sigma + coupling V) f(V, psi) for V, by Newton
-        in log V; 0 where no slip rate solves it."""
+        in log V, or with what the flow leaves of the right hand side; 0 where
+        no slip rate solves it."""
         if shear <= 0.0:
             return 0.0
         if sigma + coupling * shear / eta <= 0.0:
@@ -1663,17 +1730,19 @@ class RateAndState:
             value, slope = friction(u)
             rate = math.exp(u)
             normal = sigma + coupling * rate
-            return (
-                normal * value + eta * rate - shear,
-                normal * slope + (coupling * value + eta) * rate,
-            )
+            strength = normal * value
+            growth = normal * slope + coupling * value * rate
+            if self.flow is not None:
+                strength, growth = self.flow.limit(rate, strength, growth)
+            return strength + eta * rate - shear, growth + eta * rate
 
+        # a slip rate below exp(-700) is none: the numbers end there
         upper = math.log(shear / eta)
         lower = upper - 1.0
-        while residual(lower)[0] > 0.0:
+        while lower > -700.0 and residual(lower)[0] > 0.0:
             lower -= 2.0 * (upper - lower)
-            if lower < -800.0:
-                return 0.0
+        if lower <= -700.0:
+            return 0.0
         u = 0.5 * (lower + upper)
         for _ in range(200):
             value, slope = residual(u)
@@ -1704,6 +1773,8 @@ class RateAndState:
             product = rate * psi / self.length
             return -product * math.log(product) if product > 0.0 else 0.0
         # FL=103
+        if rate == 0.0:
+            return 0.0
         ratio = rate / self.v0
         f_lv = self.f0 - (self.b - self.a) * math.log(ratio)
         # (1 + (V / V_w)^8)^(-1/8), which is zero where V_w is
@@ -1727,7 +1798,7 @@ class RateAndState:
             pressing = state[4]
             rate = self.slip_rate(shear, pressing, psi, eta)
         traction = shear - eta * rate
-        if self.law == 7:
+        if self.law == 7 and self.flow is None:
             # where the fault is locked, the friction exceeds the traction
             friction = self.severe_friction(rate, psi)
         else:
@@ -1746,9 +1817,20 @@ class RateAndState:
             extra.append(self.regularization.change(rate, pressing, target))
         return result, extra
 
+    def own_friction(self, rate, psi):
+        """The friction coefficient of the law at the slip rate `rate`, whatever
+        the flow of the shear zone leaves of it."""
+        if self.law == 7:
+            return self.severe_friction(rate, psi)
+        if rate == 0.0:
+            return 0.0
+        log_z = self.big_psi(psi) / self.a + math.log(rate / (2.0 * self.v0))
+        return self.a * _arsinh_exp(log_z)
+
     def weakened(self, series):
         """When the friction coefficient falls to mu_w + 0.05 (f_0 - mu_w),
-        not before the rupture time; only FL=103 defines it."""
+        not before the rupture time; only FL=103 defines it. With the flow of
+        the shear zone, it is the one of the law alone."""
         if self.law != 103:
             return None
         start = series["rupture-time"]
@@ -1757,7 +1839,12 @@ class RateAndState:
         threshold = self.mu_w + 0.05 * (self.f0 - self.mu_w)
         time = series["time"]
         after = time >= start
-        crossing = _first_crossing(time[after], -series["friction"][after], -threshold)
+        friction = series["friction"][after]
+        if self.flow is not None:
+            rates = series["slip-rate"][after]
+            states = series["state"][after]
+            friction = np.array([self.own_friction(*at) for at in zip(rates, states)])
+        crossing = _first_crossing(time[after], -friction, -threshold)
         return crossing
 
 
@@ -2129,6 +2216,14 @@ class Problem:
             if self.law not in (3, 4, 7, 103):
                 raise Unsupported("the dilatancy takes rate and state")
             self.dilatancy = Dilatancy(self.inputs, self.thermal)
+        flow = None
+        if int(self.inputs.get("viscousFlow", default=0)):
+            if self.law not in (3, 4, 7, 103) or regularization is not None:
+                raise Unsupported(
+                    "the flow of the shear zone takes rate and state without "
+                    "regularization"
+                )
+            flow = ViscousFlow(self.inputs)
         self.drag = None
         if int(self.inputs.get("roughnessDrag", default=0)):
             if self.law not in (16, 1058, 3, 4, 7, 103):
@@ -2147,7 +2242,7 @@ class Problem:
             )
         elif self.law in (3, 4, 7, 103):
             self.friction = RateAndState(
-                self.law, self.inputs, self.loading, regularization
+                self.law, self.inputs, self.loading, regularization, flow
             )
         elif self.law in (33, 34):
             if regularization is not None:
@@ -2821,6 +2916,93 @@ def self_test():
         / float(np.max(series["traction"])),
         1e-12,
     )
+
+    # the flow of the shear zone, under a constant traction and far below the
+    # friction: a Newtonian one adds S_r / V_r to the radiation damping, and
+    # with n = 2, the root of the slip rate solves a quadratic equation; the
+    # slip heats the shear zone with the strength that the flow leaves
+    parameters = {
+        "FL": 3,
+        "viscousFlow": 1,
+        "flow_referenceSlipRate": 0.5,
+        "rs_f0": 0.6,
+        "rs_b": 0.012,
+        "rs_sr0": 1e-6,
+        "rs_iniSlipRate1": 1e-16,
+        "rs_iniSlipRate2": 0.0,
+        "thermalPress": 1,
+        "tp_iniTemp": 0.0,
+        "tp_iniPressure": 0.0,
+        "tp_thermalDiffusivity": 1e-30,
+        "tp_heatCapacity": 2.7e6,
+        "tp_undrainedTPResponse": 0.1e6,
+    }
+    fault = {"s_xx": -1e4 * sigma, "s_xy": tau, "rs_a": 0.008, "rs_sl0": 0.02}
+    fault.update({"tp_halfWidthShearZone": 0.02, "tp_hydraulicDiffusivity": 1e-30})
+    stress = 3.0e7
+    for exponent, name in ((1.0, "Newtonian"), (2.0, "quadratic")):
+        flowing = {"flow_stress": stress, "flow_exponent": exponent}
+        problem = Problem(parameters, {**fault, **flowing}, medium, medium)
+        series = problem.solve(0.1, 1e-3)
+        if exponent == 1.0:
+            exact_rate = tau / (eta + stress / 0.5)
+        else:
+            c = stress / math.sqrt(0.5)
+            exact_rate = (2.0 * tau / (c + math.sqrt(c**2 + 4.0 * eta * tau))) ** 2
+        check(
+            f"the slip in a shear zone with a {name} flow",
+            float(
+                np.max(
+                    np.abs(series["slip"] / (exact_rate * 0.1) - series["time"] / 0.1)
+                )
+            ),
+            1e-12,
+        )
+        heating = (tau - eta * exact_rate) * exact_rate
+        exact = heating * 0.1 / (math.sqrt(2.0 * math.pi) * 0.02 * 2.7e6)
+        check(
+            f"the heat of a {name} flow",
+            abs(series["temperature"][-1] - exact) / exact,
+            1e-9,
+        )
+    # a friction coefficient f_0 that neither the slip rate nor the slip changes,
+    # under a flow stress S_r that the slip rate does not lift: the strength is
+    # S_r tanh(f_0 sigma / S_r)
+    parameters = {key: value for key, value in parameters.items() if "tp_" not in key}
+    parameters.update({"thermalPress": 0, "rs_b": 1e-3})
+    fault = {"s_xx": -sigma, "s_xy": tau, "rs_a": 1e-3, "rs_sl0": 1e-3}
+    fault.update({"flow_stress": 9.0e7, "flow_exponent": math.inf})
+    problem = Problem(parameters, fault, medium, medium)
+    series = problem.solve(0.1, 5e-5)
+    exact_rate = (tau - 9.0e7 * math.tanh(0.6 * sigma / 9.0e7)) / eta
+    check(
+        "the slip rate between friction and flow",
+        abs(series["slip-rate"][-1] - exact_rate) / exact_rate,
+        1e-9,
+    )
+    # the friction starts such that the two hold the traction at the start (up to
+    # what the waves take, a share of 9e-6 of the slip rate with the law 7), or,
+    # where the flow is the weaker one, in the steady state
+    parameters["rs_b"] = 0.012
+    for law in (3, 4, 7, 103):
+        extra = {"rs_muw": 0.2} if law == 103 else {}
+        problem = Problem(
+            {**parameters, **extra, "FL": law, "rs_iniSlipRate1": 1e-9},
+            {**fault, "rs_a": 0.008, "rs_srW": 0.1, "s_xy": 6.0e7},
+            medium,
+            medium,
+        )
+        rate = problem.solve(1e-6, 1e-6)["slip-rate"][0]
+        check(f"the start of law {law} with a flow", abs(rate / 1e-9 - 1.0), 1e-5)
+        problem = Problem(
+            {**parameters, **extra, "FL": law, "rs_iniSlipRate1": 1e-9},
+            {**fault, "rs_a": 0.008, "rs_srW": 0.1, "s_xy": 0.0, "flow_stress": 1e6},
+            medium,
+            medium,
+        )
+        change = problem.friction.state_rate(1e-9, problem.friction.psi0)
+        scale = 1e-9 * (1.0 if law in (7, 103) else problem.friction.psi0) / 1e-6
+        check(f"the steady state of law {law} at the start", abs(change) / scale, 1e-9)
 
     # thermal pressurization of a shear zone that neither the heat nor the fluid
     # leaves: the strength S falls by k S per slip, k = mu Lambda /

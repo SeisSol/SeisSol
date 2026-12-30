@@ -93,6 +93,7 @@ auto drParametersOf(FrictionLaw frictionLaw)
   parameters->frictionLawType = static_cast<dr::misc::FrictionLawType>(frictionLaw.type);
   parameters->isThermalPressureOn = frictionLaw.thermalPressurization;
   parameters->isDilatancyOn = frictionLaw.dilatancy;
+  parameters->isViscousFlowOn = frictionLaw.viscousFlow;
   // 6 stands for 16 with the regularization, as in the parameter file
   if (parameters->frictionLawType == dr::misc::FrictionLawType::LinearSlipWeakeningBimaterial) {
     parameters->frictionLawType = dr::misc::FrictionLawType::LinearSlipWeakening;
@@ -192,6 +193,9 @@ auto faultParametersOf(std::uint32_t type) -> std::unordered_map<std::string, do
       {"dil_coefficient", 1e-4},
       {"dil_slipScale", 0.02},
       {"dil_drainageTime", 1.0},
+      // the flow of the shear zone, at a slip rate of 1 m/s: near the friction of these faults
+      {"flow_stress", 60e6},
+      {"flow_exponent", 3.0},
       // the source time functions of the imposed slip rates
       {"tau_S", 0.05},
       {"tau_R", 1.0},

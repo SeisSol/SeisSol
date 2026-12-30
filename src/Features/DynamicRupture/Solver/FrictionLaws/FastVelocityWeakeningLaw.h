@@ -30,9 +30,9 @@ namespace seissol::dr::friction_law {
 /// the fault slips, the state variable (without a unit) approaches its steady state, in which the
 /// friction coefficient falls towards muW above the slip rate srW. `PorePressureT` computes the
 /// pressure of the pore fluid (NoPorePressure, ThermalPressurization), and `StrengthT` says how
-/// the strength follows the normal stress (ImmediateNormalStress, RegularizedNormalStress). Where
-/// `PorePressureT` knows the temperature of the shear zone, srW falls with it, if the parameters
-/// say so (rs::FlashTemperature).
+/// the strength follows the normal stress and the friction (ImmediateNormalStress,
+/// RegularizedNormalStress, ViscousFlow). Where `PorePressureT` knows the temperature of the shear
+/// zone, srW falls with it, if the parameters say so (rs::FlashTemperature).
 template <typename Cfg, typename PorePressureT, typename StrengthT = ImmediateNormalStress<Cfg>>
 class FastVelocityWeakeningLaw
     : public RateAndState<Cfg,

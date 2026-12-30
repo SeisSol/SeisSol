@@ -14,6 +14,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <numbers>
 
 namespace seissol::unit_test {
@@ -151,6 +152,43 @@ TEST_CASE("Weakening with rate and state is that of the law at the seismic "
     CHECK((weakening.strength - weakening.residual) / (weakening.slip / 2) ==
           doctest::Approx(slope).epsilon(1e-4));
   }
+}
+
+TEST_CASE("Weakening is limited by the flow of the shear zone" *
+          doctest::test_suite("dynamicrupture")) {
+  using namespace weakening;
+  namespace rs = dr::friction_law::rs;
+  const Weakening friction{.strength = 90e6, .residual = 30e6, .slip = 0.4};
+  // the flow at twice the slip rate V, with the exponent 2
+  const auto limited = [&](double stress) {
+    return rs::flowingWeakening(
+        friction,
+        {.stress = stress, .inverseExponent = 0.5, .logReferenceSlipRate = std::log(2 * V)});
+  };
+
+  const auto both = limited(50e6);
+  const double flowing = 50e6 / std::numbers::sqrt2;
+  CHECK(both.strength == doctest::Approx(flowing * std::tanh(friction.strength / flowing)));
+  CHECK(both.residual == doctest::Approx(flowing * std::tanh(friction.residual / flowing)));
+  CHECK(both.slip == friction.slip);
+  // the energy that the strength takes up while the friction falls exponentially with the slip
+  const double energy = integral(40 * friction.slip, [&](double slip) {
+    const double strength = friction.residual + (friction.strength - friction.residual) *
+                                                    std::exp(-2 * slip / friction.slip);
+    return flowing * std::tanh(strength / flowing) - both.residual;
+  });
+  CHECK((both.strength - both.residual) * both.slip / 2 < energy);
+
+  // a shear zone that does not flow
+  const auto solid = limited(std::numeric_limits<double>::infinity());
+  CHECK(solid.strength == friction.strength);
+  CHECK(solid.residual == friction.residual);
+  CHECK(solid.slip == friction.slip);
+
+  // magma, which does not weaken
+  const auto liquid = limited(1e3);
+  CHECK(liquid.strength == doctest::Approx(1e3 / std::numbers::sqrt2));
+  CHECK(liquid.residual == doctest::Approx(liquid.strength));
 }
 
 } // namespace seissol::unit_test

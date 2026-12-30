@@ -570,6 +570,58 @@ TEST_CASE("readDRParameters needs no dilatancy without a fault" *
 }
 
 // ---------------------------------------------------------------------------
+// readDRParameters: the viscous flow of the shear zone
+// ---------------------------------------------------------------------------
+
+TEST_CASE("readDRParameters takes the flow of the shear zone with every law of rate and state" *
+          doctest::test_suite("initializer")) {
+  for (const int law : {3, 4, 7, 103}) {
+    for (const bool given : {false, true}) {
+      CAPTURE(law);
+      CAPTURE(given);
+      YAML::Node node = YAML::Load(R"(
+        dynamicrupture:
+          modelfilename: fault.yaml
+          rs_f0: 0.6
+          rs_b: 0.012
+          rs_sr0: 1.0e-6
+          rs_inisliprate1: 1.0e-12
+          rs_inisliprate2: 0.0
+          rs_muw: 0.2
+      )");
+      node["dynamicrupture"]["fl"] = law;
+      if (given) {
+        node["dynamicrupture"]["viscousflow"] = 1;
+        node["dynamicrupture"]["flow_referencesliprate"] = 1.0e-3;
+      }
+      ParameterReader reader(node, "", false);
+      const auto params = readDRParameters(
+          &reader, RunConfigs{.config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1});
+
+      CHECK(params.isDynamicRuptureEnabled);
+      CHECK(params.isViscousFlowOn == given);
+      CHECK(params.flowReferenceSlipRate == (given ? 1.0e-3 : 1.0));
+    }
+  }
+}
+
+TEST_CASE("readDRParameters needs no flow of the shear zone without a fault" *
+          doctest::test_suite("initializer")) {
+  // a law that does not take the flow, which is an error if there is a fault
+  const YAML::Node node = YAML::Load(R"(
+    dynamicrupture:
+      fl: 16
+      viscousflow: 1
+  )");
+  ParameterReader reader(node, "", false);
+  const auto params = readDRParameters(
+      &reader, RunConfigs{.config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1});
+
+  CHECK_FALSE(params.isDynamicRuptureEnabled);
+  CHECK_FALSE(params.isViscousFlowOn);
+}
+
+// ---------------------------------------------------------------------------
 // readDRParameters: the drag of the roughness
 // ---------------------------------------------------------------------------
 

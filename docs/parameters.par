@@ -129,6 +129,10 @@ dilatancy = 0                 ! 1: the slip opens pores in the shear zone, which
 dil_storage = 1.0e-10         ! dilatancy = 1 only: how much the porosity of the shear zone takes up per unit of
                               ! pressure [1/Pa]
 dil_referenceSlipRate = 1.0e-9 ! dilatancy = 1 only: the slip rate in whose steady state the porosity starts [m/s]
+viscousFlow = 0               ! 1: the shear zone flows where that takes less traction than the friction
+                              ! (rate and state only, i.e. FL = 3, 4, 7 or 103, without prakashClifton). Needs
+                              ! flow_stress in the yaml file of the fault, and takes flow_exponent from there
+!flow_referenceSlipRate = 1.0 ! viscousFlow = 1 only: the slip rate at which it takes flow_stress to flow [m/s]
 !rs_weakeningTemp = 1173.15   ! FL = 103 with thermalPress = 1 only: the temperature [K] that weakens the contacts on
                               ! the fault. The slip rate rs_srW, then the one at tp_iniTemp, falls as the shear
                               ! zone warms up towards it; without this parameter, rs_srW stays

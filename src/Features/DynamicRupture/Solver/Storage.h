@@ -346,6 +346,27 @@ struct LTSRegularizedNormalStress {
                                           DynamicRupture::Storage& storage);
 };
 
+/// The flow of the shear zone per point (see dr::friction_law::viscous_flow::Flow). It has no
+/// state, and thus nothing for the checkpoint.
+struct LTSViscousFlow {
+  public:
+  explicit LTSViscousFlow(const initializer::parameters::DRParameters* /*parameters*/) {}
+
+  template <typename Cfg>
+  using PointReals = DynamicRupture::PointReals<Cfg>;
+
+  /// the traction (Pa) under which the shear zone flows at the reference slip rate, `flow_stress`
+  /// in the file of the fault; infinite where it does not flow
+  struct Stress : public initializer::VariantVariable<PointReals> {};
+  /// the inverse of the exponent n of the flow, `flow_exponent` in the file of the fault
+  struct InverseExponent : public initializer::VariantVariable<PointReals> {};
+
+  static void addTo(DynamicRupture::Storage& storage);
+
+  static void registerCheckpointVariables(io::instance::checkpoint::CheckpointManager& /*manager*/,
+                                          DynamicRupture::Storage& /*storage*/) {}
+};
+
 /// The variables that the dilatancy of the shear zone adds to those of a law of rate and state (see
 /// dr::friction_law::SegallRiceDilatancy).
 struct LTSDilatancy {

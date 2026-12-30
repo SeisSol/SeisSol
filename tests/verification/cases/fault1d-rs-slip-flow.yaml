@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The slip law on fault1d with a flow stress that does not depend on the slip
+# rate, not far above the friction: the two hold the traction at the start
+# together.
+!ConstantMap
+map:
+  s_xx:   -120.0e6
+  s_yy:   0.0
+  s_zz:   0.0
+  s_xy:   65.0e6
+  s_yz:   0.0
+  s_xz:   0.0
+  nuc_xx: 0.0
+  nuc_yy: 0.0
+  nuc_zz: 0.0
+  nuc_xy: 40.0e6
+  nuc_yz: 0.0
+  nuc_xz: 0.0
+  rs_a:          0.008
+  rs_sl0:        0.2
+  flow_stress:   100.0e6
+  flow_exponent: .inf
