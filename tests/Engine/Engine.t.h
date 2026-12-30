@@ -78,7 +78,8 @@ class IdleStage : public solver::ClusterStage {
   [[nodiscard]] solver::StagePhase phase() const override {
     return solver::StagePhase::AfterPrediction;
   }
-  [[nodiscard]] std::string name() const override { return "idle"; }
+  /// of a stage of the engine: the loop statistics know no others
+  [[nodiscard]] std::string name() const override { return "computePointSources"; }
   [[nodiscard]] std::size_t size() const override { return 0; }
   void run(const solver::StepParams& /*params*/,
            parallel::runtime::StreamRuntime& /*runtime*/) override {}

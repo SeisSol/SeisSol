@@ -58,8 +58,8 @@ TEST_CASE_TEMPLATE_DEFINE("The time step of a cell follows the wave speed of the
   using namespace seissol::initializer;
   using Material = model::MaterialOf<Cfg>;
 
-  const std::string directory = "timestep-test";
-  std::filesystem::create_directories(directory);
+  // of its own: the tests of several materials may run at the same time
+  const std::string directory = createTemporaryDirectory("seissoltimestep");
 
   parameters::SeisSolParameters seissolParameters{};
   seissolParameters.timeStepping.cfl = 0.5;
