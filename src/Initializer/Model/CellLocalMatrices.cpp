@@ -157,8 +157,9 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
 
       // the parameters of the material as scripts read them, in the reals of the configuration:
       // here, so that they follow the material when it changes (the time mirror)
-      std::array<double, model::ScriptParameterCount<model::MaterialOf<Cfg>>> parameters{};
-      materialLocal.scriptParameters(parameters.data());
+      using MaterialT = model::MaterialOf<Cfg>;
+      std::array<double, model::ScriptParameterCount<MaterialT>> parameters{};
+      materialLocal.MaterialT::scriptParameters(parameters.data());
       for (std::size_t i = 0; i < parameters.size(); ++i) {
         scriptParameters[cell][i] = static_cast<real>(parameters[i]);
       }

@@ -1784,7 +1784,12 @@ expr::PointValues DerivedElementOutput<Cfg>::pointValues(
   if (derived_.program().checks().empty()) {
     return {};
   }
-  return [this, simulation, reference](std::size_t point) {
+  std::optional<double> number;
+  if constexpr (multisim::MultisimHelperWrapper<Cfg>::MultisimEnabled) {
+    // as the names of the outputs count them
+    number = static_cast<double>(simulation + 1);
+  }
+  return [this, number, reference](std::size_t point) {
     const auto& element = checked_.at(point / reference.size());
     const auto& position = reference[point % reference.size()];
     const auto transform = transformOf(element, faces_);
@@ -1801,9 +1806,8 @@ expr::PointValues DerivedElementOutput<Cfg>::pointValues(
     if (faces_) {
       values.emplace_back("side", static_cast<double>(element.variant));
     }
-    if constexpr (multisim::MultisimHelperWrapper<Cfg>::MultisimEnabled) {
-      // as the names of the outputs count them
-      values.emplace_back("simulation", static_cast<double>(simulation + 1));
+    if (number.has_value()) {
+      values.emplace_back("simulation", *number);
     }
     return values;
   };

@@ -372,18 +372,19 @@ TileInterpreter<T>::TileInterpreter(const Program& program,
   inputTile_.assign(static_cast<std::size_t>(std::max(numInputs_, 1)) * tileSize_, T(0));
   outputTile_.assign(static_cast<std::size_t>(std::max(numOutputs_, 1)) * tileSize_, T(0));
   stateTile_.assign(static_cast<std::size_t>(std::max(stateSlots_, 1)) * tileSize_, T(0));
-  for (const auto& [stage, writes] : {std::make_pair(&lowered.precompute(), &precomputeWrites_),
-                                      std::make_pair(&lowered.run(), &runWrites_)}) {
-    for (const Store& store : stage->outputs) {
-      writes->push_back(Write{store.position, &store, false});
+  const auto collectWrites = [](const StageCode& stage, std::vector<Write>& writes) {
+    for (const Store& store : stage.outputs) {
+      writes.push_back(Write{store.position, &store, false});
     }
-    for (const Store& store : stage->persistent) {
-      writes->push_back(Write{store.position, &store, true});
+    for (const Store& store : stage.persistent) {
+      writes.push_back(Write{store.position, &store, true});
     }
-    std::stable_sort(writes->begin(), writes->end(), [](const Write& x, const Write& y) {
+    std::stable_sort(writes.begin(), writes.end(), [](const Write& x, const Write& y) {
       return x.position < y.position;
     });
-  }
+  };
+  collectWrites(lowered.precompute(), precomputeWrites_);
+  collectWrites(lowered.run(), runWrites_);
 }
 
 // One switch per instruction, amortised over `count` lanes. The lane loops are

@@ -43,7 +43,6 @@ class E {
   friend E operator-(const E& a, const E& b) { return a.binary(Fn::Sub, b, std::minus<>()); }
   friend E operator*(const E& a, const E& b) { return a.binary(Fn::Mul, b, std::multiplies<>()); }
   friend E operator/(const E& a, const E& b) { return a.binary(Fn::Div, b, std::divides<>()); }
-  friend E operator+(const E& a, double b) { return a + a.of(b); }
   friend E operator-(const E& a, double b) { return a - a.of(b); }
   friend E operator*(const E& a, double b) { return a * a.of(b); }
   friend E operator/(const E& a, double b) { return a / a.of(b); }

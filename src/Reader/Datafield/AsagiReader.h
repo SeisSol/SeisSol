@@ -39,7 +39,7 @@ class AsagiReader : public easi::AsagiReader {
   unsigned int asagiThreads_{0};
 
   /** MPI communicator used by ASAGI */
-  MPI_Comm comm_;
+  [[maybe_unused]] MPI_Comm comm_;
 
   public:
   explicit AsagiReader(MPI_Comm comm = seissol::Mpi::mpi.comm());

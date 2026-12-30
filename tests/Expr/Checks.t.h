@@ -145,7 +145,7 @@ class Columns {
     }
   }
 
-  bool onDevice_;
+  [[maybe_unused]] bool onDevice_;
   std::vector<Column> columns_;
 };
 
