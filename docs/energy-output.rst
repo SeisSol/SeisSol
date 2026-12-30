@@ -455,11 +455,17 @@ with :math:`\Sigma` the fault surface, :math:`\Delta\boldsymbol{\sigma}(t) = \bo
 
    W_\mathrm{static} = -\int_{\Sigma} \frac{1}{2} \Delta\boldsymbol{\sigma}(t_f) \cdot \Delta\mathbf{u}(t_f) \,\mathrm{d}S
 
+**Work of the opening** done by the stress change, for faults that :ref:`open<fault-opening>` only.
+The two integrals above hold the shear tractions and the slip then; ``total_opening_work`` and ``static_opening_work`` are the same integrals for the change of the normal stress and the opening of the fault.
+``gap_volume`` is the volume of the gaps, :math:`\int_{\Sigma} g(t_f) \,\mathrm{d}S` with their width :math:`g`.
+
 **Radiated energy** can then be computed as (cf. eq. 5 in [MaArchuleta2006]_):
 
 .. math::
 
    E_\mathrm{r} = W_\mathrm{total} - W_\mathrm{static}
+
+(with the sum of both works for faults that open).
 
 
 Other quantities
@@ -660,7 +666,7 @@ The output interval is controlled by ``EnergyOutputInterval``.
 If the output interval is not specified, the energy will be computed at the start of the simulation and at the end of the simulation.
 
 With ``ComputeVolumeEnergiesEveryOutput``, only every so many outputs compute the energies of the volume, which takes longer than those of the fault.
-The outputs in between have rows for the energies of the fault only: ``seismic_moment``, ``potency``, ``total_frictional_work`` and ``static_frictional_work``.
+The outputs in between have rows for the energies of the fault only: ``seismic_moment``, ``potency``, ``total_frictional_work`` and ``static_frictional_work``, and, for faults that open, ``total_opening_work``, ``static_opening_work`` and ``gap_volume``.
 
 Postprocessing and plotting
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~

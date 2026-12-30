@@ -19,6 +19,7 @@
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Setup/FaultParameterDB.h"
 #include "Features/DynamicRupture/Setup/Initializer/FaultSkins.h"
+#include "Features/DynamicRupture/Setup/Initializer/OpeningInitializer.h"
 #include "Features/DynamicRupture/Setup/Initializer/RoughnessDragInitializer.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "Features/DynamicRupture/Typedefs.h"
@@ -214,6 +215,9 @@ void BaseDRInitializer::deriveInitialState(DynamicRupture::Storage& drStorage) {
   if (drParameters_->isRoughnessDragOn) {
     RoughnessDragInitializer::deriveInitialState(drStorage);
   }
+  if (drParameters_->isOpeningOn) {
+    OpeningInitializer::deriveInitialState(drStorage, faultParameterNames_);
+  }
 }
 
 std::unordered_map<std::string, void*>
@@ -223,6 +227,9 @@ std::unordered_map<std::string, void*>
   if (drParameters_->isRoughnessDragOn) {
     RoughnessDragInitializer::addAdditionalParameters(
         parameterToStorageMap, layer, faultParameterNames_);
+  }
+  if (drParameters_->isOpeningOn) {
+    OpeningInitializer::addAdditionalParameters(parameterToStorageMap, layer, faultParameterNames_);
   }
   return parameterToStorageMap;
 }

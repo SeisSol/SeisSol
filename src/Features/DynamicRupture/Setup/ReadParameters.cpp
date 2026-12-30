@@ -25,6 +25,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <utility>
 #include <utils/logger.h>
 #include <vector>
 
@@ -101,6 +102,7 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
       reader->readWithDefault("nonlinearradiationdamping", defaults.isNonlinearDampingOn);
   const auto roughnessDragRequested =
       reader->readWithDefault("roughnessdrag", defaults.isRoughnessDragOn);
+  const auto openingRequested = reader->readWithDefault("faultopening", defaults.isOpeningOn);
   const auto healingThreshold =
       reader->readWithDefault("lsw_healingthreshold", defaults.healingThreshold);
   using seissol::dr::misc::StrengthNormalStress;
@@ -181,6 +183,7 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
   const bool hasStrength = isRateAndState || isSlipWeakening;
   const bool isPrakashCliftonOn = prakashCliftonRequested && hasStrength;
   const bool isRoughnessDragOn = roughnessDragRequested && hasStrength;
+  const bool isOpeningOn = openingRequested && hasStrength;
   const auto strengthNormalStress =
       hasStrength ? strengthNormalStressRequested : StrengthNormalStress::Point;
 
@@ -404,6 +407,30 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
                   "polynomial in time (frictionTimeRule = 'collocation'). Set frictionTimeRule = "
                   "'box'.";
   }
+  const bool canOpen = isRateAndState || frictionLawType == FrictionLawType::LinearSlipWeakening;
+  if (isDynamicRuptureEnabled && openingRequested && !canOpen) {
+    logError() << utils::nospace
+               << "Faults that open (faultOpening = 1) need linear slip weakening (FL = 16) or a "
+                  "friction law of rate and state (FL = 3, 4, 7 or 103) and do not go together "
+                  "with "
+               << seissol::dr::misc::frictionLawName(frictionLawType)
+               << " (FL = " << static_cast<int>(frictionLawType)
+               << "). Set faultOpening = 0, or choose another friction law.";
+  }
+  if (isDynamicRuptureEnabled && isOpeningOn) {
+    // each of these keeps a traction across the gap, or needs the normal stress to be known ahead
+    const std::array<std::pair<bool, std::string>, 4> others{
+        {{isPrakashCliftonOn, "prakashClifton = 1"},
+         {isNonlinearDampingOn, "nonlinearRadiationDamping = 1"},
+         {isRoughnessDragOn, "roughnessDrag = 1"},
+         {frictionTimeRule == FrictionTimeRule::Collocation, "frictionTimeRule = 'collocation'"}}};
+    for (const auto& [isOn, setting] : others) {
+      if (isOn) {
+        logError() << utils::nospace << "Faults that open (faultOpening = 1) do not go together "
+                   << "with " << setting << ". Leave one of the two out.";
+      }
+    }
+  }
   const bool canCollocateInTime =
       (frictionLawType == FrictionLawType::LinearSlipWeakening or
        frictionLawType == FrictionLawType::LinearSlipWeakeningTPApprox) and
@@ -502,6 +529,7 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
                       .isDilatancyOn = isDilatancyOn,
                       .isViscousFlowOn = isViscousFlowOn,
                       .isRoughnessDragOn = isRoughnessDragOn,
+                      .isOpeningOn = isOpeningOn,
                       .isFrictionEnergyRequired = isFrictionEnergyRequired,
                       .isCheckAbortCriteraEnabled = isCheckAbortCriteraEnabled,
                       .energiesFromAcrossFaultVelocities = energiesFromAcrossFaultVelocities,

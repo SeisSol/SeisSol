@@ -64,11 +64,12 @@ constexpr std::array<KernelName, 11> KernelNames{{
 }};
 
 /// the friction laws the proxy has parameters for, and those of them with thermal pressurization,
-/// with the dilatancy and the flow of the shear zone (rate and state), and with the regularization
-/// after Prakash and Clifton
+/// with the dilatancy and the flow of the shear zone (rate and state), with faults that open, and
+/// with the regularization after Prakash and Clifton
 constexpr std::array<std::uint32_t, 11> FrictionLawTypes{0, 3, 4, 6, 7, 16, 33, 34, 35, 103, 1058};
 constexpr std::array<std::uint32_t, 6> ThermalPressurizationTypes{3, 4, 6, 7, 16, 103};
 constexpr std::array<std::uint32_t, 4> RateAndStateTypes{3, 4, 7, 103};
+constexpr std::array<std::uint32_t, 5> OpeningTypes{3, 4, 7, 16, 103};
 constexpr std::array<std::uint32_t, 7> RegularizedTypes{3, 4, 6, 7, 16, 103, 1058};
 
 /// Whether only the kernel mode runs `kernel`: a part of the loops of a cluster.
@@ -295,6 +296,7 @@ auto Aux::str2frictionLaw(const std::string& frictionLawStr) -> FrictionLaw {
     return found;
   };
   frictionLaw.prakashClifton = takeSuffix("pc");
+  frictionLaw.opening = takeSuffix("open");
   frictionLaw.viscousFlow = takeSuffix("flow");
   frictionLaw.dilatancy = takeSuffix("dil");
   frictionLaw.thermalPressurization = takeSuffix("tp");
@@ -308,7 +310,7 @@ auto Aux::str2frictionLaw(const std::string& frictionLawStr) -> FrictionLaw {
 auto Aux::frictionLaw2str(FrictionLaw frictionLaw) -> std::string {
   return std::to_string(frictionLaw.type) + (frictionLaw.thermalPressurization ? "tp" : "") +
          (frictionLaw.dilatancy ? "dil" : "") + (frictionLaw.viscousFlow ? "flow" : "") +
-         (frictionLaw.prakashClifton ? "pc" : "");
+         (frictionLaw.opening ? "open" : "") + (frictionLaw.prakashClifton ? "pc" : "");
 }
 
 auto Aux::getAllowedKernels() -> std::vector<std::string> {
@@ -458,6 +460,17 @@ void checkConfig(const ProxyConfig& config) {
   if (config.frictionLaw.viscousFlow && config.frictionLaw.prakashClifton) {
     throw std::invalid_argument("The flow of the shear zone and the regularization after Prakash "
                                 "and Clifton do not go together.");
+  }
+  if (config.frictionLaw.opening &&
+      std::ranges::find(OpeningTypes, config.frictionLaw.type) == OpeningTypes.end()) {
+    throw std::invalid_argument(
+        "Only faults with linear slip weakening (16) or with a friction law "
+        "of rate and state (3, 4, 7, 103) open.");
+  }
+  if (config.frictionLaw.opening && config.frictionLaw.prakashClifton) {
+    throw std::invalid_argument(
+        "The opening of the faults and the regularization after Prakash and "
+        "Clifton do not go together.");
   }
   if (config.frictionLaw.prakashClifton &&
       std::ranges::find(RegularizedTypes, config.frictionLaw.type) == RegularizedTypes.end()) {

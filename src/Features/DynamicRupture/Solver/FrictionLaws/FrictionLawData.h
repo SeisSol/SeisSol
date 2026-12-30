@@ -61,6 +61,16 @@ struct FrictionLawData {
   const real (*__restrict dragStiffness)[misc::NumPaddedPoints<Cfg>]{};
   const real (*__restrict dragLimit)[misc::NumPaddedPoints<Cfg>]{};
 
+  // the gap of a fault that may open (see opening::Gap); null for one that may not
+  const real (*__restrict tensileStrength)[misc::NumPaddedPoints<Cfg>]{};
+  const real (*__restrict bondDistance)[misc::NumPaddedPoints<Cfg>]{};
+  const real (*__restrict gapPressureLoss)[misc::NumPaddedPoints<Cfg>]{};
+  const real (*__restrict gapPressureLossWidth)[misc::NumPaddedPoints<Cfg>]{};
+  real (*__restrict gap)[misc::NumPaddedPoints<Cfg>]{};
+  real (*__restrict opening)[misc::NumPaddedPoints<Cfg>]{};
+  real (*__restrict openingRate)[misc::NumPaddedPoints<Cfg>]{};
+  double (*__restrict openingEnergy)[misc::NumPaddedPoints<Cfg>]{};
+
   // be careful only for some FLs initialized:
   real (*__restrict dynStressTime)[misc::NumPaddedPoints<Cfg>]{};
   bool (*__restrict dynStressTimePending)[misc::NumPaddedPoints<Cfg>]{};
@@ -162,6 +172,16 @@ void copyCommonStorageToLocal(FrictionLawData<Cfg>* data,
   if (layerData.has<DynamicRupture::DragStiffness>()) {
     data->dragStiffness = layerData.var<DynamicRupture::DragStiffness>(Cfg(), place);
     data->dragLimit = layerData.var<DynamicRupture::DragLimit>(Cfg(), place);
+  }
+  if (layerData.has<DynamicRupture::Gap>()) {
+    data->tensileStrength = layerData.var<DynamicRupture::TensileStrength>(Cfg(), place);
+    data->bondDistance = layerData.var<DynamicRupture::BondDistance>(Cfg(), place);
+    data->gapPressureLoss = layerData.var<DynamicRupture::GapPressureLoss>(Cfg(), place);
+    data->gapPressureLossWidth = layerData.var<DynamicRupture::GapPressureLossWidth>(Cfg(), place);
+    data->gap = layerData.var<DynamicRupture::Gap>(Cfg(), place);
+    data->opening = layerData.var<DynamicRupture::Opening>(Cfg(), place);
+    data->openingRate = layerData.var<DynamicRupture::OpeningRate>(Cfg(), place);
+    data->openingEnergy = layerData.var<DynamicRupture::OpeningEnergy>(Cfg(), place);
   }
 }
 

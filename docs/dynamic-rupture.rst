@@ -925,6 +925,75 @@ The shear tractions of the fault output are those on the fault, that is, where i
 Every sub-step of the friction solve takes the slip that the one before has left, so that the drag is of first order in time; :ref:`frictionTimeRule = 'collocation'<friction-time-rule>` is refused.
 This is stable for :math:`k \delta t < 2 \eta`, where :math:`\delta t` is the length of a sub-step and :math:`\eta = (1/Z^+ + 1/Z^-)^{-1}` the radiation damping of the shear impedances :math:`Z = \rho c_s` on both sides: up to about :math:`10^{10}` Pa/m for a sub-step of a millisecond.
 
+.. _fault-opening:
+
+Faults that open (faultOpening)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+By default, the two sides of a fault slide past each other, and that is all.
+Where something pulls them apart, they stay together under any tension, only without a strength (but for the cohesion of the linear slip weakening).
+This concerns faults that carry little compression, as close to the surface, where a fluid under pressure bears most of the load, or on the ring fault of a caldera, and those where the slip changes the normal stress, as at bends, branches and between two media.
+
+:code:`faultOpening = 1` in the :code:`DynamicRupture` namelist lets the two sides part there, and meet again.
+It goes together with the linear slip weakening (:code:`FL=16`) and with the friction laws of rate and state (:code:`FL=3`, :code:`4`, :code:`7` and :code:`103`); with any other law, SeisSol stops with an error.
+
+.. code-block:: Fortran
+
+  &DynamicRupture
+  faultOpening = 1                     ! Opening of the faults 0: they stay together; 1: they open under tension
+
+Every point of the fault then has a gap of the width :math:`g \ge 0`, which grows with the opening rate, the jump of the velocity along the normal of the fault.
+Either of two conditions tells the effective normal stress :math:`\sigma_n` (tension is positive) and the opening rate:
+
+* The two sides touch, :math:`g = 0`, as long as :math:`\sigma_n \le S`, where :math:`S` is the tension that the bond between them holds.
+  The friction law acts as it does without the opening.
+* The fault is open, :math:`g > 0`, and
+
+  .. math::
+
+    \sigma_n = S + p_g \min\left( \frac{g}{w_g}, 1 \right).
+
+  Without a bond and without the loss of pressure :math:`p_g`, both sides are free surfaces, but for the pressure of the fluid in the gap.
+  There is no friction.
+
+The bond breaks while the two sides move relative to each other, by the slip :math:`D` and by all the opening :math:`G` that there has been, which closing does not take back:
+
+.. math::
+
+  S = T \max\left(0, 1 - \frac{D + G}{\delta} \right).
+
+It does not heal.
+A :code:`forced_rupture_time` breaks it as well, over the same time :code:`t_0` over which it weakens the friction.
+
+The gap is filled with the pore fluid at the pressure that it has at the start: that of the effective normal stress that the fault file gives, or :code:`tp_iniPressure` with :ref:`thermal pressurization<thermal-pressurization>`; what the heat and the dilatancy change of it in the shear zone does not enter.
+A gap that opens faster than the fluid can flow in loses this pressure.
+:math:`p_g` is the loss in a gap of the width :math:`w_g` or more; the full pressure of the fluid, if there is no fluid at all to fill it.
+
+All of these parameters are optional, may vary along the fault, and are given in the dynamic rupture yaml file:
+
+.. code-block:: YAML
+
+  !ConstantMap
+  map:
+    tensile_strength: 1.0e6      # T [Pa]; without it 0: the fault opens as soon as it is under tension
+    tensile_dc: 0.4              # delta [m]; without it d_c (FL=16) or rs_sl0 (rate and state)
+    gap_pressureLoss: 2.0e6      # p_g [Pa]; without it 0
+    gap_pressureLossWidth: 0.01  # w_g [m]; needed with gap_pressureLoss
+
+The opening acts on the friction as slip does, as it breaks the contacts of the two sides, too.
+The linear slip weakening takes :math:`D + G` for the slip, also for the dynamic stress time of the fault output, and the state variable of rate and state evolves with the sum of the slip rate and of the opening rate (none while the gap closes).
+A closed fault with linear slip weakening has its full cohesion, as without the opening; an open one has the share of it that is left of the bond, :math:`S / T`.
+
+The switch goes together with thermal pressurization, with the :ref:`dilatancy<dilatancy>` and the :ref:`viscous flow<viscous-flow>` of the shear zone, and with :ref:`strengthNormalStress<strength-normal-stress>`.
+It does not with the :ref:`regularization after Prakash and Clifton<prakash-clifton>` (nor with :code:`FL=6`), with the :ref:`nonlinear radiation damping<nonlinear-radiation-damping>`, with the :ref:`drag of the roughness<roughness-drag>`, with :ref:`frictionTimeRule = 'collocation'<friction-time-rule>`, and in :ref:`poroelastic media<faults-in-porous-media>`; SeisSol stops with an error then.
+
+An opening follows from the normal stress on the fault alone, so this has to be right where it is close to zero.
+On an unstructured mesh, the default flux next to the fault leaves oscillations in it, which would open and close the fault from point to point; :ref:`strengthNormalStress = 'average'<strength-normal-stress>` takes the normal stress of the waves from the face as a whole, also for the opening.
+The gap is of first order in the length of a time step, as the slip of the friction laws is.
+
+The on-fault output has the width of the gap, the opening rate and all the opening so far (see :ref:`OutputMask<fault-output-mask>`), and the :doc:`energy output <energy-output>` the work of the opening and the volume of the gaps.
+The slip and the slip rate remain those along the fault, but a point ruptures as well where it opens faster than 1 mm/s.
+
 
 Nucleation
 ~~~~~~~~~~~~~~~~~~~~~~

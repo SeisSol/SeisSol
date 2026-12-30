@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# As fault1d-lsw-opening.yaml, without a bond, and with a fluid in the gap that
+# loses its pressure of 4 MPa while the gap opens by the first half of a
+# centimetre, which holds the two sides back.
+!ConstantMap
+map:
+  s_xx:                  -40.0e6
+  s_yy:                  0.0
+  s_zz:                  0.0
+  s_xy:                  15.0e6
+  s_yz:                  0.0
+  s_xz:                  6.0e6
+  nuc_xx:                48.0e6
+  nuc_yy:                0.0
+  nuc_zz:                0.0
+  nuc_xy:                0.0
+  nuc_yz:                0.0
+  nuc_xz:                0.0
+  nuc2_xx:               -14.0e6
+  nuc2_yy:               0.0
+  nuc2_zz:               0.0
+  nuc2_xy:               0.0
+  nuc2_yz:               0.0
+  nuc2_xz:               0.0
+  mu_s:                  0.677
+  mu_d:                  0.525
+  d_c:                   0.1
+  cohesion:              0.0
+  gap_pressureLoss:      4.0e6
+  gap_pressureLossWidth: 0.005

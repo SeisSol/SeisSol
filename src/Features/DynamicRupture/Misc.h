@@ -353,6 +353,9 @@ struct FrictionLawParameters {
   /// 1 / (T_w - T_0) (1/K), see rs::FlashTemperature; zero if the weakening temperature is infinite
   RealT inverseFlashRange{0.0};
   RealT initialPressure{0.0};
+  /// the pressure of the pore fluid that fills a gap of a fault that opens, as a stress, negative
+  /// like a compression: the initial one with thermal pressurization, else none; see opening::Gap
+  RealT gapPressure{0.0};
   /// the storage (1/Pa) and the reference slip rate (m/s) of the dilatancy; see
   /// SegallRiceDilatancy
   RealT dilatancyStorage{0.0};

@@ -31,6 +31,7 @@
 #include "Setup/FaultParameterDB.t.h"      // IWYU pragma: keep
 #include "Setup/ReadParameters.t.h"
 #include "Solver/AnisotropicSlipRate.t.h" // IWYU pragma: keep
+#include "Solver/FaultOpening.t.h"        // IWYU pragma: keep
 #include "Solver/FrictionSolverCommon.t.h"
 #include "Solver/FrictionTimeRule.t.h" // IWYU pragma: keep
 #include "Solver/PorePressure.t.h"     // IWYU pragma: keep

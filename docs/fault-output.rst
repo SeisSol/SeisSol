@@ -56,7 +56,7 @@ You can adjust the ParaView output using the Elementwise namelist. Here is an ex
 
   &Elementwise
   printtimeinterval_sec = 1.0
-  OutputMask = 1 1 1 1 1 1 1 1 1 1 1 1 !described herafter
+  OutputMask = 1 1 1 1 1 1 1 1 1 1 1 1 0 !described herafter
   refinement_strategy = 1 ! or 2
   refinement = 1
   vtkorder = -1
@@ -96,16 +96,19 @@ Here's what each bit in the OutputMask array represents:
 
 1. **SRs** and **SRd**: Slip rates in along-strike and along-dip directions
 2. **T_s**, **T_d**: Shear stress in strike and dip directions, **P_n**: Normal stress
-3. **u_n**: Fault normal velocity (Note: SeisSol does not allow for fault opening (mode I))
+3. **u_n**: Fault normal velocity. It is the same on both sides, unless the fault :ref:`opens<fault-opening>`; then it is the one of the plus side, on which the reference point lies
 4. **Mud**: Current effective friction coefficient, **StV**: State variable for RS friction
 5. **Ts0**,\ **Td0**,\ **Pn0**: Total shear and normal stresses, including initial stresses
 6. **Sls** and **Sld**: Fault slip in along-strike and -dip directions
 7. **Vr**: Rupture velocity, :math:`1/|\nabla t_r|` of the rupture times of the Gauss points of the face, once the rupture has reached all of them, 0 before. Where it reaches them all at once, as where the rupture nucleates, the gradient is rounding, and **Vr** may be arbitrarily large.
 8. **ASl**: Accumulated slip
 9. **PSR**: Peak slip rate
-10. **RT**: Rupture time, the time at which the slip rate exceeds 1 mm/s, interpolated linearly between the time points of the friction solve. A point that slips from the start of the simulation on has a rupture time of 0.
+10. **RT**: Rupture time, the time at which the slip rate (together with the opening rate, if the fault :ref:`opens<fault-opening>`) exceeds 1 mm/s, interpolated linearly between the time points of the friction solve. A point that slips from the start of the simulation on has a rupture time of 0.
 11. **DS**: Dynamic stress time. With LSW, the time at which ASl>D_c, interpolated linearly over the interval over which a sub-step integrates the slip. With RS, the time at which mu <= mu_w + 0.05 (f0 - mu_w), interpolated like the rupture time, but not before it. DS and RT give the width of the cohesive zone, which a run also reports at its end (see :ref:`cohesive-zone`).
 12. **P_f** and **Tmp**: Only with thermal pressurization, pore pressure and temperature; with the :ref:`dilatancy of the shear zone<dilatancy>` alone, **P_f** is the change of the pore pressure, and **Tmp** stays zero
+13. **Gap**, **OpR** and **AOp**: Only for faults that :ref:`open<fault-opening>` (zero for others), the width of the gap between the two sides, the opening rate (negative while the gap closes), and all the opening so far
+
+A mask with fewer entries leaves the remaining unknowns out.
 
 With thermal pressurization, **P_n** and **Pn0** are the effective normal stress: they include the pore pressure **P_f**, which SeisSol keeps in the sign convention of the stresses, as :math:`-p` for a pore fluid pressure :math:`p`.
 **P_f** starts at :code:`tp_iniPressure` and decreases as the shear heating pressurizes the fluid, and **Pn0** is the total normal stress minus **P_f** (see :ref:`thermal pressurization<thermal-pressurization>`).
@@ -155,7 +158,7 @@ To generate ASCII receiver files, configure the **Pickpoint** namelist as in thi
 
   &Pickpoint
   pickdt = 0.005
-  OutputMask = 1 1 1 1 1 1 1 1 1 1 1 1 !described herafter
+  OutputMask = 1 1 1 1 1 1 1 1 1 1 1 1 0 !described herafter
   nOutpoints = 24
   PPFileName = 'fault_receivers.dat'
   format = 'csv'

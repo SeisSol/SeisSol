@@ -111,6 +111,7 @@ DynamicRuptureFeature::DynamicRuptureFeature(
             << (parameters_->isPrakashCliftonOn ? "on" : "off");
   logInfo() << "Drag of the roughness of the faults:"
             << (parameters_->isRoughnessDragOn ? "on" : "off");
+  logInfo() << "Opening of the faults:" << (parameters_->isOpeningOn ? "on" : "off");
   if (parameters_->frictionTimeRule ==
       seissol::initializer::parameters::FrictionTimeRule::Collocation) {
     logInfo() << "The slip rate is a polynomial in time;" << parameters_->frictionTimeSweeps

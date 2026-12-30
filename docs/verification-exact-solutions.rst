@@ -52,7 +52,7 @@ configuration that runs it. Its comparisons keep it at the receivers in
 ``tests/verification/solutions`` of the build, 1.4 to 3.1 MB per case, under a
 key of all that it is computed from: the inputs of the case, the versions of
 numpy and scipy, and the scripts. The first comparison of a case computes it,
-in one to three minutes, eight for the in-plane cases; the others, which run
+in one to three minutes, up to eight for the in-plane cases; the others, which run
 one after another, and every repeated comparison read it. Removing the
 directory makes the comparisons compute their solutions anew.
 
@@ -139,6 +139,14 @@ The exact solutions
    :doc:`slip-rate-on-dr` and the publications they point to, not the code they
    are meant to check.
 
+   A fault that opens (see :ref:`fault-opening`) adds the width of the gap to
+   the unknowns. Across the gap, the jump of all three components of the
+   velocity follows from the load less what the gap still takes, in an
+   anisotropic medium with the whole matrix :math:`\eta`, and each side radiates
+   a plane wave of compression as well. The steps end where the fault opens and
+   where the gap closes: there the slip rate and the normal stress jump. This
+   holds for elastic media, and for FL=16, 3, 4, 7 and 103.
+
    In an anelastic medium (:doc:`attenuation`), the shear modulus relaxes as
    :math:`M(s) = \mu_U (1 - \sum_l Y_l \omega_l / (s + \omega_l))` for the
    Laplace variable :math:`s`, with the mechanisms fitted to the quality
@@ -193,7 +201,7 @@ The exact solutions
    ``fault1d``, shifted to its rupture time, until the waves of where the front
    starts arrive.
 
-``antiplane.Antiplane`` and ``antiplane.Inplane``
+``antiplane.Antiplane``, ``antiplane.Inplane`` and ``antiplane.Opening``
    The spectral boundary integral method of a fault between two halves of the
    same isotropic solid, periodic along :math:`y` and across the fault, for an
    antiplane rupture, which slips along :math:`z`, and for an in-plane rupture
@@ -205,9 +213,14 @@ The exact solutions
    their arrivals. Every point of the fault solves the friction law with the
    transferred stress, here with the laws of ``fault1d.Problem`` and the
    instantaneous healing of linear slip weakening (``lsw_healingThreshold``).
+   A fault that opens, of mode I, and does not slip takes the bond of
+   ``fault1d.FaultOpening`` in place of a friction law, and sends out the P waves
+   that carry off what the opening radiates.
    The field off the fault follows from the propagators of the waves of each
-   mode. The description of ``antiplane.py`` derives all kernels; its self-test
-   holds them against finite differences.
+   mode. The description of ``antiplane.py`` derives all kernels. Its self-test
+   holds them against finite differences and against cracks that grow at a
+   constant speed, whose traction is known in closed form (Kostrov, 1964, and
+   Burridge, 1973, for a slip; Broberg, 1960, for an opening).
 
 The cases
 ---------
@@ -254,10 +267,18 @@ Case                                                   What it adds
                                                        as a Newtonian fluid (aging law), with a power law, and
                                                        with a limit to the strength (slip law), as well as with
                                                        thermal pressurization and dilatancy
+``fault1d-*-opening``                                  a fault that opens and closes again, with each of the
+                                                       laws that can: in two media, with a bond that the slip
+                                                       and the opening break, and with thermal pressurization,
+                                                       dilatancy and flow; in anisotropic media, where the slip
+                                                       and the opening act on each other
+``fault1d-lsw-opening-forced``, ``-pressure``          a bond that the forced rupture breaks, and a gap whose
+                                                       fluid loses its pressure
 ``fault1d-anisotropic-lsw-regularized``, ``-lsw-tp``,  a slip that changes the normal stress, which the
 ``-rs-aging-regularized``, ``-rs-aging-dilatancy``,    regularized strength and the pressurized one follow,
 ``-rs-fvw-tp-dilatancy-flow``                          and with it a shear zone that flows
-``fault1d-lsw-lts``, ``fault1d-rs-fvw-tp-lts``         local time stepping (``fault1d-lts``)
+``fault1d-lsw-lts``, ``fault1d-rs-fvw-tp-lts``,        local time stepping (``fault1d-lts``)
+``fault1d-lsw-opening-lts``
 ``fault1d-lsw-relabel``, ``fault1d-rs-fvw-tp-relabel`` other faces of the cells (``fault1d-relabel``)
 ``fault1d-viscoelastic-*``                             anelastic media (``fault1d-long``): slip weakening,
                                                        two media with the Prakash-Clifton regularization, rate
@@ -293,6 +314,9 @@ Case                                        FL     What it adds
 ``fault2d-inplane-supershear``              16     its transition to supershear
 ``fault2d-inplane-normal-*``                16     the first one with the normal stress of a
                                                    face as a whole
+``fault2d-opening``                         16     an opening that spreads on its own, without
+                                                   a slip
+``fault2d-opening-closes``                  16     a load that closes the gap again
 ``fault2d-antiplane-relabel``               16     other faces of the cells
 ``fault2d-antiplane-surface``               16     a rupture that breaks a free surface
 =========================================== ====== ==========================================
@@ -340,7 +364,12 @@ it heals, where the friction coefficient first rises, is compared as an event,
 and the jumps themselves are left out. The jump of the slip rate runs along the
 fault faster than shear waves, and sends out a jump of the field, which the
 method resolves only over the time the healing takes through a cell; the volume
-receivers are compared up to the time the fault first heals.
+receivers are compared up to the time the fault first heals. The sides of a fault
+that has opened meet at a speed when it closes. The slip rate, the opening rate and
+the traction jump then, and send out waves that jump, next to which the method
+rings for a while: in these cases, the rates, the tractions, the static frictional
+work and the waves are compared by the mean of their deviation over time instead
+of its largest value.
 
 The rupture velocity of a fault receiver (``Vr``) is the speed of the front
 over its face, from the gradient of the rupture times of the Gauss points of

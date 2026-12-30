@@ -548,8 +548,9 @@ class RateAndState {
     const typename LawT::Parameters parameters(ctx);
 
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
-      // SV from mean slip rate in tmp
-      const auto meanSlipRate = static_cast<LawT::StateScalar>(step.localSlipRate[pointIndex]);
+      // SV from mean slip rate in tmp; an opening renews the contacts of the two sides as slip does
+      const auto meanSlipRate = static_cast<LawT::StateScalar>(step.localSlipRate[pointIndex] +
+                                                               ctx.openingRate[pointIndex]);
       const real reference = step.stateVarReference[pointIndex];
       if constexpr (LawT::TakesTemperature) {
         ctx.stateVariableBuffer[pointIndex] += static_cast<real>(

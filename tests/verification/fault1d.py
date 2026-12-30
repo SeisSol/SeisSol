@@ -51,6 +51,9 @@ do not know of the slip, but the fault knows of them: they change its normal
 stress and its pore pressure, which differs between its sides where the fault
 holds the pore fluid back (see PorousColumn).
 
+A fault that may open sends out P waves of its own while its two sides move
+apart and back together (see FaultOpening).
+
 fault2d draws the column out along y. A forced rupture front that runs along
 y faster than the shear waves outruns everything it sends out, and leaves
 every point of the fault behind it with the problem of fault1d, shifted to its
@@ -79,6 +82,9 @@ are meant to check:
   sum over wave numbers;
 * the slip rate above which flashes of heat weaken the contacts of the fault
   falls with the temperature of the shear zone as Noda et al. (2009) state it;
+* a fault that opens is a free surface on both sides of the gap, but for what its
+  bond and the pore fluid in the gap still hold, and closes as soon as the gap
+  has no width any more;
 * the dilatancy is that of Segall and Rice (1995), whose porosity is a further
   unknown of the differential equation, and the pressure that it takes from the
   pore fluid a convolution with what the flow of the fluid leaves of it;
@@ -103,6 +109,8 @@ import numpy as np
 
 # the slip rate above which a point counts as ruptured (docs/fault-output.rst)
 RUPTURE_SLIP_RATE = 1e-3
+# how often a fault may open and close within one step of the solution
+TURNS_PER_STEP = 20
 
 
 class Unsupported(ValueError):
@@ -1435,6 +1443,39 @@ class RoughnessDrag:
         return min(self.stiffness * size, self.limit) / size * np.array(slip)
 
 
+class FaultOpening:
+    """The gap between the two sides of a fault that may open (faultOpening=1).
+
+    Its width g grows by the opening rate W, the jump of the velocity along the
+    normal of the fault. Where the two sides touch, g = W = 0, and the normal
+    stress is at most the tension S that their bond takes. Where they do not, it
+    is S + min(p g / w, p): the pore fluid that fills the gap, with the pressure
+    it had at the start, loses the pressure p (gap_pressureLoss) on the way to a
+    gap of the width w (gap_pressureLossWidth), and none if they are not given.
+
+    The bond is S = T max(0, 1 - (D + G) / delta), with the tensile strength T
+    (tensile_strength), the slip D, all the opening G there has been, and the
+    distance delta (tensile_dc), by default the one over which the friction
+    weakens. A forced rupture time breaks it as it weakens the friction.
+    """
+
+    def __init__(self, inputs, distance, forced):
+        self.strength = inputs.get("tensile_strength", default=0.0)
+        self.distance = inputs.get("tensile_dc", default=distance)
+        self.loss = inputs.get("gap_pressureLoss", default=0.0)
+        self.width = inputs.get("gap_pressureLossWidth", default=1.0)
+        self.forced = forced
+
+    def bond(self, t, moved):
+        """The share of the bond that is left at the time t, after the slip and
+        the opening `moved` together."""
+        return max(0.0, min(1.0 - moved / self.distance, 1.0 - self.forced(t)))
+
+    def tension(self, bond, gap):
+        """The normal stress at a gap of the width `gap`."""
+        return self.strength * bond + min(self.loss * gap / self.width, self.loss)
+
+
 class ViscousFlow:
     """The flow of the shear zone (viscousFlow=1), after Shimamoto and Noda
     (2014) in its steady state: with the strength S_f of the friction, the
@@ -1501,10 +1542,15 @@ class SlipWeakening:
     All of the strength heats the shear zone of thermal pressurization, the
     cohesion included, but not the nonlinear damping, which stands for the
     dissipation in the rock beside it.
+
+    Where the fault `opens` (see FaultOpening), it weakens with the opening as
+    with the slip. Under a tension that the bond takes, it holds its cohesion; at
+    a gap, only the share of it that the bond has left.
     """
 
-    def __init__(self, law, inputs, damping=None, regularization=None):
+    def __init__(self, law, inputs, damping=None, regularization=None, opens=False):
         self.law = law
+        self.opens = opens
         self.damping = damping
         self.regularization = regularization
         self.mu_s = inputs.get("mu_s")
@@ -1544,14 +1590,17 @@ class SlipWeakening:
             return self.mu_d + (self.mu_s - self.mu_d) / (1.0 + slip / self.d_c) ** (
                 self.exponent
             )
-        weakening = min(slip / self.d_c, 1.0)
-        if self.forced is not None:
-            time, rise = self.forced
-            if rise > 0.0:
-                weakening = max(weakening, min(max((t - time) / rise, 0.0), 1.0))
-            elif t >= time:
-                weakening = 1.0
+        weakening = max(min(slip / self.d_c, 1.0), self.forced_share(t))
         return self.mu_s - (self.mu_s - self.mu_d) * weakening
+
+    def forced_share(self, t):
+        """How far the forced rupture has weakened the fault at the time t."""
+        if self.forced is None:
+            return 0.0
+        time, rise = self.forced
+        if rise > 0.0:
+            return min(max((t - time) / rise, 0.0), 1.0)
+        return 1.0 if t >= time else 0.0
 
     def evaluate(
         self, t, state, normal, shear, eta, pressure, coupling=0.0, warming=0.0
@@ -1564,6 +1613,15 @@ class SlipWeakening:
             strength = self.strength(t, state, effective)
             # the strength grows by mu k V as the slip rate clamps the fault
             divisor = eta + (friction * coupling if effective < 0.0 else 0.0)
+            if self.opens:
+                # whether the slip leaves a compression at all, not only whether
+                # there was one before it
+                free = max(0.0, shear + self.cohesion) / eta
+                if effective - coupling * free >= 0.0:
+                    strength, divisor = -self.cohesion, eta
+                else:
+                    strength = -self.cohesion - effective * friction
+                    divisor = eta + friction * coupling
             if divisor <= 0.0:
                 raise Unsupported("the fault loses its strength faster than it slips")
         if self.damping is None:
@@ -1571,7 +1629,7 @@ class SlipWeakening:
         else:
             rate = self.damping.slip_rate(shear - strength, divisor)
         slipping = effective - coupling * rate
-        if (slipping < 0.0) != (effective < 0.0):
+        if not self.opens and (slipping < 0.0) != (effective < 0.0):
             raise Unsupported("the slip rate opens or closes the fault")
         result = {
             "slip-rate": rate,
@@ -1586,9 +1644,21 @@ class SlipWeakening:
             extra.append(self.regularization.change(rate, state[3], strength))
         return result, extra
 
+    def held(self):
+        """The shear traction that the bond of the two sides takes at first."""
+        return -self.cohesion
+
+    def across_gap(self, t, state, rate, opening_rate, warming):
+        """The friction coefficient of a fault that slips at `rate` across a gap
+        and opens at `opening_rate`, the rates of its own state, and what else
+        there is to state."""
+        return self.friction(t, state), [], {}
+
     def weakened(self, series):
-        """When the fault weakened fully: the accumulated slip reaches d_c."""
-        return _first_crossing(series["time"], series["accumulated-slip"], self.d_c)
+        """When the fault weakened fully: the accumulated slip reaches d_c, or
+        what it has slipped and opened together."""
+        moved = series["accumulated-slip"] + series.get("accumulated-opening", 0.0)
+        return _first_crossing(series["time"], moved, self.d_c)
 
 
 class RateAndState:
@@ -1620,10 +1690,17 @@ class RateAndState:
     V_w(T) = V_w(T_0) ((T_w - T) / (T_w - T_0))^2, and zero from T_w on. The
     friction falls to mu_w as (V_w / V)^p, with p=rs_weakeningExponent: 1, or
     1/2 for contacts that melt.
+
+    Where the fault `opens` (see FaultOpening), it slips without friction as long
+    as it is under no compression, and the opening rate changes the state as the
+    slip rate does.
     """
 
-    def __init__(self, law, inputs, loading, regularization=None, flow=None):
+    def __init__(
+        self, law, inputs, loading, regularization=None, flow=None, opens=False
+    ):
         self.law = law
+        self.opens = opens
         self.regularization = regularization
         self.flow = flow
         self.a = inputs.get("rs_a")
@@ -1714,6 +1791,8 @@ class RateAndState:
         if shear <= 0.0:
             return 0.0
         if sigma + coupling * shear / eta <= 0.0:
+            if self.opens:
+                return shear / eta
             raise Unsupported("the slip rate may open the fault")
         if self.law == 7:
 
@@ -1794,7 +1873,7 @@ class RateAndState:
         sigma = -(normal + pressure)
         psi = state[3]
         if self.regularization is None:
-            if sigma <= 0.0:
+            if sigma <= 0.0 and not self.opens:
                 raise Unsupported("the effective normal stress is not compressive")
             rate = self.slip_rate(shear, sigma, psi, eta, coupling)
             pressing = sigma + coupling * rate
@@ -1802,7 +1881,9 @@ class RateAndState:
             pressing = state[4]
             rate = self.slip_rate(shear, pressing, psi, eta)
         traction = shear - eta * rate
-        if self.law == 7 and self.flow is None:
+        if self.opens and pressing <= 0.0:
+            friction = self.own_friction(rate, psi)
+        elif self.law == 7 and self.flow is None:
             # where the fault is locked, the friction exceeds the traction
             friction = self.severe_friction(rate, psi)
         else:
@@ -1820,6 +1901,17 @@ class RateAndState:
             target = max(0.0, sigma + coupling * rate)
             extra.append(self.regularization.change(rate, pressing, target))
         return result, extra
+
+    def held(self):
+        """The shear traction that the bond of the two sides takes at first."""
+        return 0.0
+
+    def across_gap(self, t, state, rate, opening_rate, warming):
+        """See SlipWeakening.across_gap."""
+        psi = state[3]
+        renewing = rate + max(opening_rate, 0.0)
+        rates = [self.state_rate(renewing, psi, warming)]
+        return self.own_friction(rate, psi), rates, {"state": psi}
 
     def own_friction(self, rate, psi):
         """The friction coefficient of the law at the slip rate `rate`, whatever
@@ -2156,6 +2248,12 @@ class Problem:
     against the slip, so that the traction the slip leaves is the strength S
     along the direction n of the slip: tau_load - V H_tt n = S n. For an
     isotropic medium, H_tt = eta I, and n is the direction of tau_load.
+
+    A fault that may open (see FaultOpening) opens at the rate W, the normal
+    component of the same jump of the velocity, so that the waves leave the
+    traction t = -H (W, V). It opens as soon as its two sides would have to hold
+    together against more than their bond takes, if they slipped past each other
+    without friction, and closes as soon as the gap is gone.
     """
 
     def __init__(
@@ -2228,6 +2326,14 @@ class Problem:
                     "regularization"
                 )
             flow = ViscousFlow(self.inputs)
+        opens = bool(int(self.inputs.get("faultOpening", default=0)))
+        if opens and (self.law not in (16, 3, 4, 7, 103) or regularization is not None):
+            raise Unsupported(
+                "a fault that opens takes slip weakening or rate and state without "
+                "regularization"
+            )
+        if opens and (self.relaxation is not None or self.front is not None):
+            raise Unsupported("a fault opens uniformly between elastic media only")
         self.drag = None
         if int(self.inputs.get("roughnessDrag", default=0)):
             if self.law not in (16, 1058, 3, 4, 7, 103):
@@ -2240,13 +2346,18 @@ class Problem:
             if self.law not in (16, 1058):
                 raise Unsupported("nonlinear radiation damping takes slip weakening")
             damping = NonlinearDamping(self.inputs)
+        if opens and (self.drag is not None or damping is not None):
+            raise Unsupported(
+                "a fault that opens takes neither the drag of the roughness nor the "
+                "nonlinear damping"
+            )
         if self.law in (16, 1058):
             self.friction = SlipWeakening(
-                self.law, self.inputs, damping, regularization
+                self.law, self.inputs, damping, regularization, opens
             )
         elif self.law in (3, 4, 7, 103):
             self.friction = RateAndState(
-                self.law, self.inputs, self.loading, regularization, flow
+                self.law, self.inputs, self.loading, regularization, flow, opens
             )
         elif self.law in (33, 34):
             if regularization is not None:
@@ -2254,6 +2365,16 @@ class Problem:
             self.friction = ImposedSlipRate(self.law, self.inputs, self.loading)
         else:
             raise Unsupported(f"friction law {self.law} has no exact solution here")
+        self.opening = None
+        self._is_open = False
+        if opens:
+            if self.law == 16:
+                distance, forced = self.friction.d_c, self.friction.forced_share
+            else:
+                distance, forced = self.friction.length, lambda t: 0.0
+            self.opening = FaultOpening(self.inputs, distance, forced)
+            # where the state has the gap and all the opening so far
+            self._gap = len(self.friction.initial_state(self.loading))
 
     def _run_along(self, speed, slope):
         """Take the slip as the steady antiplane slip behind a front that runs
@@ -2351,9 +2472,99 @@ class Problem:
             }
         )
 
+    def _slide(self, load, impedance, held):
+        """The slip rate along y and z under the traction `load`, with the
+        radiation damping `impedance`, of a fault that holds the traction `held`
+        and no more, whatever its normal stress is."""
+        size = float(np.linalg.norm(load))
+        if size <= held:
+            return np.zeros(2)
+        direction = load / size
+        for _ in range(200):
+            rate = float(direction @ load - held) / float(
+                direction @ impedance @ direction
+            )
+            update = np.linalg.solve(held * np.eye(2) + rate * impedance, load)
+            update /= np.linalg.norm(update)
+            change = float(np.max(np.abs(update - direction)))
+            direction = update
+            if change <= 1e-15:
+                return rate * direction
+        raise Unsupported("the direction of the slip across the gap does not settle")
+
+    def _across_gap(self, t, state):
+        """What the fault does at the time t with a gap between its two sides:
+        its normal stress, its shear traction, and the opening and the slip rate.
+
+        The normal stress sigma - H_nn W - H_nt V is the one that the gap takes,
+        which gives W, and leaves the traction of the slip rate alone, with the
+        radiation damping H_tt - H_tn H_nt / H_nn."""
+        gap, opened = state[self._gap : self._gap + 2]
+        bond = self.opening.bond(t, state[2] + opened)
+        tension = self.opening.tension(bond, gap)
+        normal, along_y, along_z = self.loading(t)
+        eta = self.impedance[0, 0]
+        excess = (self._under_fluid(normal) - tension) / eta
+        load = np.array((along_y, along_z)) - self.eta_normal * excess
+        damping = self.eta_shear - np.outer(self.eta_normal, self.eta_normal) / eta
+        slip_rate = self._slide(load, damping, bond * self.friction.held())
+        opening_rate = excess - float(self.eta_normal @ slip_rate) / eta
+        normal -= eta * opening_rate + float(self.eta_normal @ slip_rate)
+        return normal, load - damping @ slip_rate, opening_rate, slip_rate
+
+    def _under_fluid(self, normal):
+        """The normal stress less the pressure of the pore fluid that fills a gap."""
+        return normal - (0.0 if self.thermal is None else self.thermal.pore_pressure)
+
+    def _margin(self, t, state):
+        """What there is left until the two sides of the fault meet or part: the
+        width of the gap, or how much more tension their bond takes."""
+        gap, opened = state[self._gap : self._gap + 2]
+        if self._is_open:
+            return gap
+        bond = self.opening.bond(t, state[2] + opened)
+        normal, along_y, along_z = self.loading(t)
+        slip_rate = self._slide(
+            np.array((along_y, along_z)), self.eta_shear, bond * self.friction.held()
+        )
+        return self.opening.tension(bond, 0.0) - (
+            self._under_fluid(normal) - float(self.eta_normal @ slip_rate)
+        )
+
+    def _worn(self, state):
+        """The state that the friction sees, which weakens with the opening as
+        with the slip."""
+        if self.opening is None:
+            return state
+        return state[:2] + [state[2] + state[self._gap + 1]] + state[3 : self._gap]
+
+    def _rates_apart(self, t, state, warming):
+        """_rates of a fault with a gap between its two sides."""
+        normal, traction, opening_rate, slip_rate = self._across_gap(t, state)
+        rate = float(np.linalg.norm(slip_rate))
+        friction, extra, more = self.friction.across_gap(
+            t, self._worn(state), rate, opening_rate, warming
+        )
+        result = {
+            "slip-rate": rate,
+            "friction": friction,
+            "traction": float(np.linalg.norm(traction)),
+            "normal-stress": normal,
+            "heating": 0.0,
+            "opening-rate": opening_rate,
+            **more,
+        }
+        direction = slip_rate / rate if rate > 0.0 else np.array((1.0, 0.0))
+        rates = [*slip_rate, rate] + extra + [opening_rate, max(opening_rate, 0.0)]
+        if self.dilatancy is not None:
+            rates.append(self.dilatancy.opening(rate, state[-1]))
+        return rates, result, direction, None
+
     def _rates(self, t, state, shear_zone, memory=None):
         # how much warmer the shear zone is than at the start, and its pressure
         warming, pressure = shear_zone
+        if self._is_open:
+            return self._rates_apart(t, state, warming)
         normal, along_y, along_z = self.loading(t)
         # what the pore fluid takes off the normal stress: that of the medium,
         # and that of the shear zone
@@ -2376,7 +2587,7 @@ class Problem:
             coupling = float(self.eta_normal @ direction)
             result, extra = self.friction.evaluate(
                 t,
-                state,
+                self._worn(state),
                 normal,
                 float(direction @ load),
                 eta,
@@ -2405,6 +2616,9 @@ class Problem:
             carried = result["traction"] * direction + drag
             result["traction"] = math.hypot(carried[0], carried[1])
         rates = [rate * direction[0], rate * direction[1], rate] + extra
+        if self.opening is not None:
+            rates += [0.0, 0.0]
+            result["opening-rate"] = 0.0
         if self.dilatancy is not None:
             rates.append(self.dilatancy.opening(rate, state[-1]))
         change = None
@@ -2417,6 +2631,11 @@ class Problem:
         memory = None if self.relaxation is None else self.relaxation.start()
         thermal = self.thermal
         dilatancy = self.dilatancy
+        if self.opening is not None:
+            # the gap, and all the opening so far
+            state = state + [0.0, 0.0]
+            self._is_open = False
+            self._is_open = self._margin(0.0, state) < 0.0
         if thermal is not None:
             thermal.prepare(step, count)
         if dilatancy is not None:
@@ -2428,6 +2647,14 @@ class Problem:
         def shear_zone(fraction=0.0, heating=0.0, opening=0.0):
             """The change of the temperature and the pore pressure at the
             fraction of the step, with what heats and opens it meanwhile."""
+            if fraction not in (0.0, 0.5, 1.0):
+                # between two of those that the kernels are tabulated for
+                low = 0.0 if fraction < 0.5 else 0.5
+                before, after = (
+                    shear_zone(at, heating, opening) for at in (low, low + 0.5)
+                )
+                share = (fraction - low) / 0.5
+                return tuple(a + share * (b - a) for a, b in zip(before, after))
             pressure = temperature = 0.0
             if thermal is not None:
                 temperature, change = thermal.changes(fraction, heating)
@@ -2442,12 +2669,20 @@ class Problem:
             row = dict(result)
             row["time"] = t
             # as SeisSol's Pn0 states it: less the pore pressure of the shear
-            # zone, but not that of a porous medium
+            # zone, or of the fluid in the gap, but not that of a porous medium
             row["effective-normal-stress"] = result["normal-stress"] + pressure
+            if self._is_open:
+                row["effective-normal-stress"] = self._under_fluid(
+                    result["normal-stress"]
+                )
             row["slip-rate-y"] = result["slip-rate"] * direction[0]
             row["slip-rate-z"] = result["slip-rate"] * direction[1]
             row["slip"] = math.hypot(state[0], state[1])
             row["accumulated-slip"] = state[2]
+            if self.opening is not None:
+                row["gap"], row["accumulated-opening"] = state[
+                    self._gap : self._gap + 2
+                ]
             if thermal is not None or dilatancy is not None:
                 # the pore pressure as SeisSol states it, -p
                 row["pore-pressure"] = -pressure
@@ -2458,27 +2693,28 @@ class Problem:
                 row["opening"] = rates[-1]
             return row
 
-        rows.append(observe(0.0, state, memory))
-        for index in range(count):
-            t = index * step
+        def advance(t, start, share, state, memory, current, opening):
+            """The state and the memory after the `share` of a step that begins
+            at the time t and follows the fraction `start` of the step, by the
+            method of Runge and Kutta, and the mean heating meanwhile; `current`
+            and `opening` are what heats and opens the shear zone at first."""
+            width = share * step
             heating = []
             slopes = []
             changes = []
-            current = rows[-1]["heating"]
-            opening = rows[-1].get("opening", 0.0)
             for fraction, previous in ((0.0, None), (0.5, 0), (0.5, 1), (1.0, 2)):
                 probe_memory = memory
                 if previous is None:
                     probe = state
                 else:
-                    scale = step * (1.0 if fraction == 1.0 else 0.5)
+                    scale = width * (1.0 if fraction == 1.0 else 0.5)
                     probe = [s + scale * k for s, k in zip(state, slopes[previous])]
                     if memory is not None:
                         probe_memory = memory + scale * changes[previous]
                 rates, result, _, change = self._rates(
-                    t + fraction * step,
+                    t + fraction * width,
                     probe,
-                    shear_zone(fraction, current, opening),
+                    shear_zone(start + fraction * share, current, opening),
                     probe_memory,
                 )
                 current = result["heating"]
@@ -2487,19 +2723,78 @@ class Problem:
                 slopes.append(rates)
                 changes.append(change)
                 heating.append(current)
-            before = state
             state = [
-                s + step / 6.0 * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
+                s + width / 6.0 * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
                 for s, k1, k2, k3, k4 in zip(state, *slopes)
             ]
-            if dilatancy is not None:
-                dilatancy.record((state[-1] - before[-1]) / step)
             if memory is not None:
                 k1, k2, k3, k4 = changes
-                memory = memory + step / 6.0 * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
+                memory = memory + width / 6.0 * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
+            weights = (1.0, 2.0, 2.0, 1.0)
+            average = sum(w * h for w, h in zip(weights, heating)) / 6.0
+            return state, memory, average
+
+        def advance_and_turn(t, state, current, opening):
+            """The state after the step that begins at the time t, and the mean
+            heating, of a fault that may open. Where its two sides meet or part
+            within the step, the slip rate jumps: the step ends there, and a
+            shorter one follows it."""
+            start = average = 0.0
+            turns = 0
+            while start < 1.0:
+                share = 1.0 - start
+                at = t + start * step
+
+                def probe(share, start=start, at=at, state=state, current=current):
+                    return advance(at, start, share, state, None, current, opening)
+
+                after, _, heating = probe(share)
+                turned = self._margin(at + share * step, after) < 0.0
+                if turned:
+                    if self._margin(at, state) <= 0.0:
+                        # it has just turned, and does not go through with it
+                        share = 0.0
+                    else:
+                        low, high = 0.0, share
+                        for _ in range(60):
+                            middle = 0.5 * (low + high)
+                            reached = probe(middle)[0]
+                            if self._margin(at + middle * step, reached) < 0.0:
+                                high = middle
+                            else:
+                                low = middle
+                        share = low
+                    after, _, heating = probe(share)
+                    self._is_open = not self._is_open
+                    after[self._gap] = 0.0
+                    turns += 1
+                    if turns > TURNS_PER_STEP:
+                        raise Unsupported(
+                            f"the fault opens and closes over and over at {at} s"
+                        )
+                average += share * heating
+                state = after
+                start = 1.0 if not turned else start + share
+                current = self._rates(t + start * step, state, shear_zone(start))[1][
+                    "heating"
+                ]
+            return state, average
+
+        rows.append(observe(0.0, state, memory))
+        for index in range(count):
+            t = index * step
+            current = rows[-1]["heating"]
+            opening = rows[-1].get("opening", 0.0)
+            before = state
+            if self.opening is None:
+                state, memory, average = advance(
+                    t, 0.0, 1.0, state, memory, current, opening
+                )
+            else:
+                state, average = advance_and_turn(t, state, current, opening)
+            if dilatancy is not None:
+                dilatancy.record((state[-1] - before[-1]) / step)
             if thermal is not None:
-                weights = (1.0, 2.0, 2.0, 1.0)
-                average = sum(w * h for w, h in zip(weights, heating)) / 6.0
                 thermal.record(average)
             rows.append(observe((index + 1) * step, state, memory))
         series = {key: np.array([row[key] for row in rows]) for key in rows[0]}
@@ -2508,9 +2803,9 @@ class Problem:
     def _finish(self, series):
         time = series["time"]
         series["peak-slip-rate"] = np.maximum.accumulate(series["slip-rate"])
-        series["rupture-time"] = _first_crossing(
-            time, series["slip-rate"], RUPTURE_SLIP_RATE
-        )
+        # a point that opens ruptures as one does that slips
+        rate = np.hypot(series["slip-rate"], series.get("opening-rate", 0.0))
+        series["rupture-time"] = _first_crossing(time, rate, RUPTURE_SLIP_RATE)
         if not self.imposed:
             series["dynamic-stress-time"] = self.friction.weakened(series)
         return series
@@ -2522,8 +2817,9 @@ class Problem:
         of the waves at the distance x, as the receivers record them: without
         the initial stress, and zero before the waves arrive.
 
-        On the fault, the slip rate V leaves the velocity Y H V on the side
-        x > 0 and -Y H V on the side x < 0, Y being the admittance of the side.
+        On the fault, the slip rate V, with the opening rate as its normal
+        component, leaves the velocity Y H V on the side x > 0 and -Y H V on the
+        side x < 0, Y being the admittance of the side.
         Each of the three waves of a side carries its part q (q . v) away at
         its own speed c, with the strain du/dx = -/+ q (q . v) / c on the side
         x > 0 / x < 0, and the stress follows from the strain. The P waves of
@@ -2543,6 +2839,7 @@ class Problem:
                 stress[:, 1:3] += waves["stress-across"][:, None]
             return velocity, stress
         slip_rate = np.zeros((time.size, 3))
+        slip_rate[:, 0] = series.get("opening-rate", 0.0)
         slip_rate[:, 1] = series["slip-rate-y"]
         slip_rate[:, 2] = series["slip-rate-z"]
         start = side * slip_rate @ (medium.admittance @ self.impedance).T
@@ -2556,6 +2853,18 @@ class Problem:
             gradient += np.outer(-side * delayed / speed, polarization)
         stress = gradient @ medium.stiffness[:, _ALONG_X].T
         return velocity, stress
+
+    def normal_velocity(self, series):
+        """The velocity of the side of the reference point along the normal of the
+        fault, which points to the other side (see fault_frame), as u_n states
+        it."""
+        side = 1.0 if self.inputs.get("XRef", default=0.0) > 0.0 else -1.0
+        medium = self.right if side > 0.0 else self.left
+        jump = np.column_stack(
+            [series[name] for name in ("opening-rate", "slip-rate-y", "slip-rate-z")]
+        )
+        # (the normal is -side e_x, and the velocity side Y H V)
+        return -(jump @ (medium.admittance @ self.impedance).T)[:, 0]
 
     def _along_x(self, series, x):
         """The P waves of the column at the distance x, at the times of the
@@ -3489,7 +3798,7 @@ def self_test():
     # the one-sided differences at the ends of the series are left out
     inner = slice(2, -2)
     for x in (-17.3, 13.1):
-        medium = left if x < 0.0 else right
+        crossed = left if x < 0.0 else right
         velocity, stress = problem.radiated(series, x)
         _, ahead = problem.radiated(series, x + offset)
         velocity_ahead, _ = problem.radiated(series, x + offset)
@@ -3497,9 +3806,9 @@ def self_test():
         velocity_gradient = (velocity_ahead - velocity_behind) / (2.0 * offset)
         traction_gradient = (ahead - behind)[:, _ALONG_X] / (2.0 * offset)
         rate = np.gradient(stress, step, axis=0)[inner]
-        momentum = medium.rho * np.gradient(velocity, step, axis=0)[inner]
+        momentum = crossed.rho * np.gradient(velocity, step, axis=0)[inner]
         momentum -= traction_gradient[inner]
-        hooke = rate - velocity_gradient[inner] @ medium.stiffness[:, _ALONG_X].T
+        hooke = rate - velocity_gradient[inner] @ crossed.stiffness[:, _ALONG_X].T
         check(
             f"the waves at x = {x} solve the wave equation",
             float(
@@ -3871,6 +4180,7 @@ def self_test():
             1e-12,
         )
     _check_porous_column(check)
+    _check_opening(check, medium)
     # a medium without pores has none, and SeisSol does not read it there
     Problem({"FL": 16}, dry | friction, solid, solid)
     try:
@@ -3880,6 +4190,259 @@ def self_test():
         refused = True
     check("a medium without pores takes no pore pressure", float(not refused), 0.0)
     return failures
+
+
+def _check_opening(check, medium):
+    """Hold a fault that opens (see FaultOpening) against closed forms, between
+    two sides of the isotropic `medium`."""
+    eta, eta_shear = (medium.impedance[i, i] / 2.0 for i in (0, 1))
+
+    def largest_change(found, exact):
+        return float(np.max(np.abs(found - exact)) / np.max(np.abs(exact)))
+
+    # two free surfaces: both sides leave at the rate that takes all of the
+    # traction off them, along the normal and along the fault
+    pull, tau, mu = 1.0e7, 2.0e7, 0.5
+    opening = {"FL": 16, "faultOpening": 1}
+    fault = {"s_xx": pull, "s_xy": tau, "mu_s": mu, "mu_d": mu, "d_c": 1.0}
+    problem = Problem(opening, fault, medium, medium)
+    series = problem.solve(0.1, 1e-3)
+    time = series["time"]
+    check(
+        "the gap of a fault under a constant tension",
+        largest_change(series["gap"], pull / eta * time),
+        1e-12,
+    )
+    check(
+        "the slip of a fault without contact",
+        largest_change(series["slip"], tau / eta_shear * time),
+        1e-12,
+    )
+    velocity, stress = problem.radiated(series, 300.0)
+    arrived = time > 300.0 / medium.speeds.max() + 2e-3
+    check(
+        "the P wave of a fault that opens",
+        abs(velocity[-1, 0] - 0.5 * pull / eta) * eta / pull
+        + abs(stress[-1, 0] + pull) / pull
+        + float(np.max(np.abs(velocity[~arrived][:-3, 0]))) * eta / pull,
+        1e-12,
+    )
+
+    # while the pore fluid loses the pressure p on the way to the width w, the gap
+    # follows eta dg/dt = sigma - p g / w, and opens at (sigma - p) / eta after that
+    loss, width = 0.8 * pull, 0.02
+    fault.update({"gap_pressureLoss": loss, "gap_pressureLossWidth": width})
+    series = Problem(opening, fault, medium, medium).solve(0.1, 1e-4)
+    time = series["time"]
+    lost = width * eta / loss * math.log(pull / (pull - loss))
+    exact = np.where(
+        time < lost,
+        -pull * width / loss * np.expm1(-loss * time / (width * eta)),
+        width + (pull - loss) / eta * (time - lost),
+    )
+    check(
+        "a gap whose fluid loses its pressure",
+        largest_change(series["gap"], exact),
+        1e-7,
+    )
+
+    # the bond: eta dg/dt = sigma - T (1 - g / delta) until it is broken, and a
+    # fault that does not reach its tensile strength stays closed
+    strength, distance = 0.9 * pull, 0.03
+    fault = {"s_xx": pull, "s_xy": 0.0, "mu_s": mu, "mu_d": mu, "d_c": 1.0}
+    fault.update({"tensile_strength": strength, "tensile_dc": distance})
+    series = Problem(opening, fault, medium, medium).solve(0.1, 1e-4)
+    time = series["time"]
+    growth = strength / (distance * eta)
+    broken = math.log(pull / (pull - strength)) / growth
+    exact = np.where(
+        time < broken,
+        (pull - strength) / strength * distance * np.expm1(growth * time),
+        distance + pull / eta * (time - broken),
+    )
+    check("a gap that breaks its bond", largest_change(series["gap"], exact), 1e-7)
+    fault["tensile_strength"] = 1.01 * pull
+    series = Problem(opening, fault, medium, medium).solve(0.1, 1e-3)
+    check("a tension that the bond takes", float(np.max(series["gap"])), 0.0)
+    # the bond holds the share of the cohesion that is left of it, and the slip
+    # breaks it: eta dD/dt = tau - C (1 - D / delta), here without any opening
+    # of note, as the tension is hardly above the tensile strength
+    cohesion = 0.5 * tau
+    fault.update({"tensile_strength": 0.0, "s_xx": 1e-3, "s_xy": tau})
+    fault["cohesion"] = -cohesion
+    series = Problem(opening, fault, medium, medium).solve(0.02, 4e-5)
+    time = series["time"]
+    growth = cohesion / (distance * eta_shear)
+    broken = math.log(tau / (tau - cohesion)) / growth
+    exact = np.where(
+        time < broken,
+        (tau - cohesion) / cohesion * distance * np.expm1(growth * time),
+        distance + tau / eta_shear * (time - broken),
+    )
+    check("the cohesion across a gap", largest_change(series["slip"], exact), 1e-7)
+
+    # opening and closing: the gap is the integral of the load over the time that it
+    # is there, and the slip that of all of the shear traction, or of what the
+    # friction leaves of it, before and after that
+    end = 0.2
+    parameters = {**opening, "nucleationcount": 2, "t_0": 0.06, "s2_0": 0.05}
+    parameters["t2_0"] = 0.07
+    fault = {"s_xx": -pull, "s_xy": tau, "mu_s": mu, "mu_d": mu, "d_c": 1.0}
+    fault.update({"nuc_xx": 2.0 * pull, "nuc2_xx": -2.5 * pull})
+    problem = Problem(parameters, fault, medium, medium)
+    series = problem.solve(end, 2e-4)
+    nodes, weights = np.polynomial.legendre.leggauss(60)
+
+    def load(t):
+        return problem.loading(t)[0]
+
+    def integral(function, start, stop):
+        """By Gauss and Legendre between the ends of the ramps of the load."""
+        edges = [start, *(t for t in (0.05, 0.06, 0.12) if start < t < stop), stop]
+        total = 0.0
+        for low, high in zip(edges, edges[1:]):
+            middle, half = 0.5 * (low + high), 0.5 * (high - low)
+            total += half * sum(
+                w * function(middle + half * x) for x, w in zip(nodes, weights)
+            )
+        return total
+
+    def root(function, low, high):
+        for _ in range(80):
+            middle = 0.5 * (low + high)
+            low, high = (middle, high) if function(middle) < 0.0 else (low, middle)
+        return low
+
+    opens = root(load, 0.0, 0.055)
+    closes = root(lambda t: -integral(load, opens, t), 0.06, 0.15)
+    time, gap = series["time"], series["gap"]
+    exact = np.array(
+        [integral(load, opens, t) / eta if opens < t < closes else 0.0 for t in time]
+    )
+    check("a gap that opens and closes", largest_change(gap, exact), 1e-6)
+    normal = np.array([0.0 if opens < t < closes else load(t) for t in time])
+    check(
+        "the normal stress of a fault that opens and closes",
+        largest_change(series["normal-stress"], normal),
+        1e-12,
+    )
+
+    def slip_rate(t):
+        return max(0.0, tau + mu * load(t)) / eta_shear
+
+    exact = tau / eta_shear * (closes - opens)
+    exact += integral(slip_rate, 0.0, opens) + integral(slip_rate, closes, end)
+    check(
+        "the slip of a fault that opens and closes",
+        abs(series["slip"][-1] - exact) / exact,
+        1e-6,
+    )
+    check(
+        "all the opening so far",
+        abs(series["accumulated-opening"][-1] - np.max(gap)) / np.max(gap),
+        1e-6,
+    )
+
+    # with thermal pressurization, the fluid with its initial pressure p_0 fills
+    # the gap, so that the fault opens under what exceeds a compression of p_0,
+    # and nothing heats the shear zone meanwhile
+    thermal = {
+        **opening,
+        "thermalPress": 1,
+        "tp_iniTemp": 0.0,
+        "tp_iniPressure": -3.0e7,
+        "tp_thermalDiffusivity": 1e-6,
+        "tp_heatCapacity": 2.7e6,
+        "tp_undrainedTPResponse": 0.1e6,
+    }
+    fault = {"s_xx": pull - 3.0e7, "s_xy": tau, "mu_s": mu, "mu_d": mu, "d_c": 1.0}
+    fault.update({"tp_halfWidthShearZone": 0.02, "tp_hydraulicDiffusivity": 1e-4})
+    series = Problem(thermal, fault, medium, medium).solve(0.1, 1e-3)
+    time = series["time"]
+    check(
+        "a gap that a pore fluid fills",
+        largest_change(series["gap"], pull / eta * time)
+        + float(np.max(np.abs(series["temperature"])))
+        + float(np.max(np.abs(series["effective-normal-stress"]))) / pull,
+        1e-12,
+    )
+
+    # rate and state: with the slip rate V and the opening rate W, both constant,
+    # the aging law lets the state decay to L / (V + W), and the friction
+    # coefficient stays that of the slip rate
+    parameters = {
+        **opening,
+        "FL": 3,
+        "rs_f0": 0.6,
+        "rs_b": 0.012,
+        "rs_sr0": 1e-6,
+        "rs_iniSlipRate1": 1e-9,
+        "rs_iniSlipRate2": 0.0,
+        "t_0": 0.02,
+    }
+    fault = {"s_xx": -4.0 * pull, "nuc_xx": 5.0 * pull, "s_xy": tau}
+    fault.update({"rs_a": 0.008, "rs_sl0": 0.2})
+    problem = Problem(parameters, fault, medium, medium)
+    series = problem.solve(0.12, 2e-5)
+    time, state = series["time"], series["state"]
+    rate = tau / eta_shear + pull / eta
+    since = np.nonzero(time >= 0.0201)[0]
+    ratio = (state[since] - 0.2 / rate) / (state[since[0]] - 0.2 / rate)
+    exact = np.exp(-rate / 0.2 * (time[since] - time[since[0]]))
+    check(
+        "the state of a fault that slips and opens",
+        float(np.max(np.abs(ratio - exact))),
+        1e-9,
+    )
+    friction = 0.008 * math.asinh(
+        tau
+        / eta_shear
+        / 2e-6
+        * math.exp((0.6 + 0.012 * math.log(1e-6 * state[-1] / 0.2)) / 0.008)
+    )
+    check(
+        "the friction coefficient of a fault without contact",
+        abs(series["friction"][-1] - friction) / friction,
+        1e-10,
+    )
+
+    # an anisotropic medium: both sides of a gap without a bond are free surfaces,
+    # which leave at the rate (Y_left + Y_right) t under the traction t; and one
+    # whose bond holds the shear traction C takes the normal stress T and the
+    # traction C along the slip
+    maps = read_constant_maps(
+        Path(__file__).parent / "cases" / "material-fault1d-anisotropic.yaml"
+    )
+    left, right = medium_of(maps, 1), medium_of(maps, 2)
+    pulling = np.array((pull, 0.6 * tau, -0.8 * tau))
+    fault = {"s_xx": pulling[0], "s_xy": pulling[1], "s_xz": pulling[2]}
+    fault.update({"mu_s": mu, "mu_d": mu, "d_c": 1.0})
+    problem = Problem(opening, fault, left, right)
+    series = problem.solve(0.05, 1e-3)
+
+    def rates(series, index):
+        names = ("opening-rate", "slip-rate-y", "slip-rate-z")
+        return np.array([series[name][index] for name in names])
+
+    exact = (left.admittance + right.admittance) @ pulling
+    check(
+        "a gap in an anisotropic medium",
+        float(np.linalg.norm(rates(series, -1) - exact) / np.linalg.norm(exact)),
+        1e-12,
+    )
+    fault.update({"tensile_strength": 0.4 * pull, "cohesion": -0.3 * tau})
+    fault["tensile_dc"] = 1e9
+    problem = Problem(opening, fault, left, right)
+    series = problem.solve(0.05, 1e-3)
+    jump = rates(series, -1)
+    held = pulling - np.linalg.solve(left.admittance + right.admittance, jump)
+    slip = jump[1:] / np.linalg.norm(jump[1:])
+    exact = np.array((0.4 * pull, *(0.3 * tau * slip)))
+    check(
+        "a gap with a bond in an anisotropic medium",
+        float(np.linalg.norm(held - exact)) / pull,
+        1e-7,
+    )
 
 
 def _check_porous_column(check):

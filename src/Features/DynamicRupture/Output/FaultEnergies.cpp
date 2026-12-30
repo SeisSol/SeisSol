@@ -53,6 +53,9 @@ constexpr std::string_view SeismicMoment = "seismic_moment";
 constexpr std::string_view TotalFrictionalWork = "total_frictional_work";
 constexpr std::string_view StaticFrictionalWork = "static_frictional_work";
 constexpr std::string_view Potency = "potency";
+constexpr std::string_view TotalOpeningWork = "total_opening_work";
+constexpr std::string_view StaticOpeningWork = "static_opening_work";
+constexpr std::string_view GapVolume = "gap_volume";
 
 // (the energy output prints them in a block of their own, see printEnergies(), so their
 // descriptors carry no label)
@@ -85,13 +88,47 @@ constexpr std::array FaultEnergyDescriptors{
 static_assert(model::detail::descriptorsWellFormed(FaultEnergyDescriptors),
               "energy descriptors must be named, unique, and grouped consistently");
 
+/// those of faults that may open, besides
+constexpr std::array OpeningEnergyDescriptors{
+    model::EnergyDescriptor{.name = TotalOpeningWork,
+                            .unit = model::EnergyUnit::Energy,
+                            .group = {},
+                            .groupLabel = {},
+                            .shortLabel = {},
+                            .everyOutput = true},
+    model::EnergyDescriptor{.name = StaticOpeningWork,
+                            .unit = model::EnergyUnit::Energy,
+                            .group = {},
+                            .groupLabel = {},
+                            .shortLabel = {},
+                            .everyOutput = true},
+    model::EnergyDescriptor{.name = GapVolume,
+                            .unit = model::EnergyUnit::Scalar,
+                            .group = {},
+                            .groupLabel = {},
+                            .shortLabel = {},
+                            .everyOutput = true},
+};
+static_assert(model::detail::descriptorsWellFormed(OpeningEnergyDescriptors),
+              "energy descriptors must be named, unique, and grouped consistently");
+
+/// Half the work of the change of the traction on the slip `slip` of a face, per simulation.
 template <typename Cfg>
-std::array<double, Cfg::NumSimulations>
+struct StaticWork {
+  /// that of all components, or of those along the fault if it may open
+  std::array<double, Cfg::NumSimulations> frictional{};
+  /// that of the component along the normal, if the fault may open
+  std::array<double, Cfg::NumSimulations> opening{};
+};
+
+template <typename Cfg>
+StaticWork<Cfg>
     computeStaticWork(const Real<Cfg>* degreesOfFreedomPlus,
                       const Real<Cfg>* degreesOfFreedomMinus,
                       const DRFaceInformation& faceInfo,
                       const DRGodunovData<Cfg>& godunovData,
                       const Real<Cfg> slip[seissol::tensor::slipInterpolated<Cfg>::size()],
+                      bool mayOpen,
                       const GlobalData<Cfg>& global) {
   using real = Real<Cfg>;
 
@@ -132,20 +169,82 @@ std::array<double, Cfg::NumSimulations>
       runtime::init::tractionInterpolated::view(Variant, tractionInterpolated);
   trKrnl.execute(Variant);
 
-  alignas(Alignment) double staticFrictionalWork[tensor::staticFrictionalWork<Cfg>::size()]{};
+  // the work on `ofSlip`, which has the components of the slip
+  const auto workOn = [&](const real* ofSlip) {
+    alignas(Alignment) double staticFrictionalWork[tensor::staticFrictionalWork<Cfg>::size()]{};
 
-  runtime::dynamicRupture::kernel::accumulateStaticFrictionalWork feKrnl;
-  feKrnl.slipInterpolated = runtime::init::slipInterpolated::view(Variant, slip);
-  feKrnl.tractionInterpolated =
-      runtime::init::tractionInterpolated::view(Variant, tractionInterpolated);
-  feKrnl.staticFrictionalWork =
-      runtime::init::staticFrictionalWork::view(Variant, staticFrictionalWork);
-  feKrnl.minusSurfaceArea = -0.5 * godunovData.doubledSurfaceArea;
-  feKrnl.execute(Variant);
+    runtime::dynamicRupture::kernel::accumulateStaticFrictionalWork feKrnl;
+    feKrnl.slipInterpolated = runtime::init::slipInterpolated::view(Variant, ofSlip);
+    feKrnl.tractionInterpolated =
+        runtime::init::tractionInterpolated::view(Variant, tractionInterpolated);
+    feKrnl.staticFrictionalWork =
+        runtime::init::staticFrictionalWork::view(Variant, staticFrictionalWork);
+    feKrnl.minusSurfaceArea = -0.5 * godunovData.doubledSurfaceArea;
+    feKrnl.execute(Variant);
 
-  std::array<double, Cfg::NumSimulations> frictionalWorkReturn{};
-  std::copy_n(staticFrictionalWork, Cfg::NumSimulations, frictionalWorkReturn.begin());
-  return frictionalWorkReturn;
+    std::array<double, Cfg::NumSimulations> work{};
+    std::copy_n(staticFrictionalWork, Cfg::NumSimulations, work.begin());
+    return work;
+  };
+
+  if (!mayOpen) {
+    return {.frictional = workOn(slip), .opening = {}};
+  }
+  // the first of the three components is the opening
+  constexpr std::size_t Size = seissol::tensor::slipInterpolated<Cfg>::size();
+  constexpr std::size_t NumPaddedPoints = misc::NumPaddedPoints<Cfg>;
+  static_assert(Size == 3 * NumPaddedPoints);
+  alignas(Alignment) real along[Size]{};
+  alignas(Alignment) real normal[Size]{};
+  std::copy_n(slip, NumPaddedPoints, normal);
+  std::copy_n(slip + NumPaddedPoints, Size - NumPaddedPoints, along + NumPaddedPoints);
+  return {.frictional = workOn(along), .opening = workOn(normal)};
+}
+
+/// Adds the work of the opening of the faces of `layer`, which compute in the configuration `Cfg`,
+/// and the volume of their gaps, for the `simulationCount` simulations of the run; the static work
+/// is that of computeStaticWork, `staticWork`.
+template <typename Cfg>
+void addOpeningEnergies(const DynamicRupture::Layer& layer,
+                        const numerical::ThreadSums& staticWork,
+                        std::size_t simulationCount,
+                        writer::EnergiesStorage& energies) {
+  constexpr auto SimCount = Cfg::NumSimulations;
+  const auto allCount = (simulationCount + SimCount - 1) / SimCount * SimCount;
+
+  numerical::ThreadSums totalWork(allCount);
+  numerical::ThreadSums volume(allCount);
+
+  const auto* godunovData = layer.var<DynamicRupture::GodunovData>(Cfg());
+  const auto* faceInformation = layer.var<DynamicRupture::FaceInformation>();
+  const auto* openingEnergy = layer.var<DynamicRupture::OpeningEnergy>(Cfg());
+  const auto* gap = layer.var<DynamicRupture::Gap>(Cfg());
+  const auto layerSize = layer.size();
+
+#if !NVHPC_AVOID_OMP
+#pragma omp parallel for shared(totalWork, volume)
+#endif
+  for (std::size_t i = 0; i < layerSize; ++i) {
+    if (faceInformation[i].plusSideOnThisRank) {
+      const auto offset = faceInformation[i].copy * SimCount;
+      for (std::size_t sim = 0; sim < SimCount; ++sim) {
+        double work = 0;
+        double meanGap = 0;
+        for (std::size_t k = 0; k < misc::NumBoundaryGaussPoints<Cfg>; ++k) {
+          work += openingEnergy[i][k * SimCount + sim];
+          meanGap += gap[i][k * SimCount + sim] * init::quadweightsF64<Cfg>::Values[k];
+        }
+        totalWork.own()[offset + sim] += work;
+        volume.own()[offset + sim] += meanGap * godunovData[i].doubledSurfaceArea;
+      }
+    }
+  }
+
+  for (std::size_t sim = 0; sim < simulationCount; ++sim) {
+    energies.add(TotalOpeningWork, sim, totalWork.total(sim));
+    energies.add(StaticOpeningWork, sim, staticWork.total(sim));
+    energies.add(GapVolume, sim, volume.total(sim));
+  }
 }
 
 /// Adds the frictional work, the seismic moment and the potency of the faces of `layer`, which
@@ -166,8 +265,11 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
   const auto copyCount = (simulationCount + SimCount - 1) / SimCount;
   const auto allCount = copyCount * SimCount;
 
+  const bool mayOpen = layer.has<DynamicRupture::Gap>();
+
   numerical::ThreadSums totalFrictionalWork(allCount);
   numerical::ThreadSums staticFrictionalWork(allCount);
+  numerical::ThreadSums staticOpeningWork(allCount);
   numerical::ThreadSums seismicMoment(allCount);
   numerical::ThreadSums potency(allCount);
 
@@ -185,16 +287,18 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
   const auto layerSize = layer.size();
 
 #if !NVHPC_AVOID_OMP
-#pragma omp parallel for shared(totalFrictionalWork, staticFrictionalWork, seismicMoment, potency)
+#pragma omp parallel for shared(                                                                   \
+        totalFrictionalWork, staticFrictionalWork, staticOpeningWork, seismicMoment, potency)
 #endif
   for (std::size_t i = 0; i < layerSize; ++i) {
     if (faceInformation[i].plusSideOnThisRank) {
-      const auto staticFrictionalWorkIncrease = computeStaticWork<Cfg>(timeDofsPlus[i],
-                                                                       timeDofsMinus[i],
-                                                                       faceInformation[i],
-                                                                       godunovData[i],
-                                                                       drEnergyOutput[i].slip,
-                                                                       global);
+      const auto staticWork = computeStaticWork<Cfg>(timeDofsPlus[i],
+                                                     timeDofsMinus[i],
+                                                     faceInformation[i],
+                                                     godunovData[i],
+                                                     drEnergyOutput[i].slip,
+                                                     mayOpen,
+                                                     global);
 
       const auto offset = faceInformation[i].copy * SimCount;
 
@@ -273,7 +377,8 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
         }
 
         totalFrictionalWork.own()[offset + sim] += totalFrictionalWorkIncrease;
-        staticFrictionalWork.own()[offset + sim] += staticFrictionalWorkIncrease[sim];
+        staticFrictionalWork.own()[offset + sim] += staticWork.frictional[sim];
+        staticOpeningWork.own()[offset + sim] += staticWork.opening[sim];
         potency.own()[offset + sim] += potencyIncrease;
         seismicMoment.own()[offset + sim] += momentIncrease;
       }
@@ -316,6 +421,9 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
     energies.add(SeismicMoment, sim, seismicMoment.total(sim));
     energies.add(Potency, sim, potency.total(sim));
   }
+  if (mayOpen) {
+    addOpeningEnergies<Cfg>(layer, staticOpeningWork, simulationCount, energies);
+  }
 }
 
 } // namespace
@@ -336,10 +444,19 @@ void FaultEnergies::addEnergies(writer::EnergiesStorage& energies, std::size_t s
   for (const auto& descriptor : FaultEnergyDescriptors) {
     energies.addEnergy(descriptor);
   }
+  if (faults_.has<DynamicRupture::Gap>()) {
+    for (const auto& descriptor : OpeningEnergyDescriptors) {
+      energies.addEnergy(descriptor);
+    }
+  }
 }
 
 void FaultEnergies::addHostData(seissol::initializer::HostData& hostData) {
   hostData.add<DynamicRupture::DREnergyOutputVar>(faults_);
+  if (faults_.has<DynamicRupture::Gap>()) {
+    hostData.add<DynamicRupture::OpeningEnergy>(faults_);
+    hostData.add<DynamicRupture::Gap>(faults_);
+  }
 }
 
 void FaultEnergies::computeEnergies(writer::EnergiesStorage& energies, bool /*volume*/) {
@@ -398,6 +515,13 @@ void FaultEnergies::printEnergies(const writer::EnergiesStorage& energies,
               << "Seismic moment (without plasticity):"
               << printValue(seismicMoment, UnitMoment).c_str()
               << ", Mw:" << magnitude(seismicMoment);
+  }
+
+  if (faults_.has<DynamicRupture::Gap>()) {
+    const auto openingWork = energies.energy(TotalOpeningWork, sim);
+    logInfo() << std::setprecision(printing.precision) << printing.prefix.c_str()
+              << "Work of the opening of the faults:" << printValue(openingWork, UnitEnergy).c_str()
+              << ", volume of the gaps:" << energies.energy(GapVolume, sim) << "m^3";
   }
 }
 

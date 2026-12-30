@@ -34,12 +34,16 @@ enum class OutputType : int {
 /// dr::output::refiner::FaultRefiner).
 enum class FaultRefinement { Triple = 1, Quad = 2, None = 3 };
 
+/// How many variables the fault output has to choose from, each with a bit of the output mask (see
+/// dr::output::VariableID).
+constexpr std::size_t FaultOutputVariableCount = 13;
+
 /// The settings of the output of the whole fault (elementwise), with the times in seconds.
 /// `refinement` counts the levels of `refinementStrategy`. With a negative `vtkorder`, the output
 /// is Xdmf with one value per triangle, otherwise VTKHDF of that order.
 struct ElementwiseFaultParameters {
   double printTimeIntervalSec{1.0};
-  std::array<bool, 12> outputMask{true, true, true, true, true, true};
+  std::array<bool, FaultOutputVariableCount> outputMask{true, true, true, true, true, true};
   FaultRefinement refinementStrategy{FaultRefinement::None};
   int refinement{2};
   int vtkorder{-1};
@@ -55,7 +59,7 @@ struct ElementwiseFaultParameters {
 struct PickpointParameters {
   int printTimeInterval{1};
   double writeInterval{VeryLongTime};
-  std::array<bool, 12> outputMask{true, true, true, true, true, true};
+  std::array<bool, FaultOutputVariableCount> outputMask{true, true, true, true, true, true};
   std::optional<std::string> pickpointFileName;
   bool collectiveio{false};
   ReceiverOutputFormat format{ReceiverOutputFormat::Csv};

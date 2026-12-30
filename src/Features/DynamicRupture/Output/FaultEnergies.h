@@ -34,8 +34,9 @@ struct FaultStop {
 
 /**
  * The energies of the faults of a run for the energy output: the frictional work (total and
- * static), the seismic moment and the potency of the faces of `faults`; and the stop of the run
- * once the faults are at rest (FaultStop).
+ * static), the seismic moment and the potency of the faces of `faults`, where they may open also
+ * the work of the normal traction on the opening (total and static) and the volume of the gap; and
+ * the stop of the run once the faults are at rest (FaultStop).
  */
 class FaultEnergies : public writer::EnergyContribution {
   public:

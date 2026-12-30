@@ -1110,14 +1110,15 @@ endfunction()
 # ---------------------------------------------------------------------------
 # seissol_add_fault1d(NAME <name> FL <law> FAULT <file> [MESH mesh] [STEPS n]
 #                     [MATERIAL file] [REQUIRE capability ...] [LTS]
-#                     [FILES file ...] [SET ...] [LABELS label ...])
+#                     [FILES file ...] [SET ...] [ACTIVITY ...] [LABELS label ...])
 #
 # A friction law on a fault1d mesh, held against the exact solution of the
 # ordinary differential equation that every point of a uniform fault solves
 # there (see fault1d.py), on fault2d, against the one of a forced rupture
 # front (see fault1d.Front), or on fault2d-periodic, against the antiplane
 # rupture of a spectral boundary integral method (see antiplane.py), which
-# needs scipy. The run is a case of its own, without a snapshot,
+# needs scipy. The run is a case of its own, without a snapshot, and has to slip
+# unless ACTIVITY asks for something else (see seissol_add_minitest),
 # since the exact solution is the better reference; the comparison is a test of
 # its own, so that it can be repeated, and its thresholds recorded, without
 # running SeisSol again. Without MATERIAL, the case takes the material of its
@@ -1145,8 +1146,8 @@ endfunction()
 set(SEISSOL_SPECTRAL_DIR ${CMAKE_CURRENT_BINARY_DIR}/solutions)
 
 function(seissol_add_fault1d)
-  cmake_parse_arguments(F1D "LTS" "NAME;FL;FAULT;MESH;STEPS;MATERIAL" "SET;LABELS;REQUIRE;FILES"
-                        ${ARGN})
+  cmake_parse_arguments(F1D "LTS" "NAME;FL;FAULT;MESH;STEPS;MATERIAL"
+                        "SET;LABELS;REQUIRE;FILES;ACTIVITY" ${ARGN})
   if (NOT F1D_MESH)
     set(F1D_MESH fault1d)
   endif()
@@ -1165,6 +1166,9 @@ function(seissol_add_fault1d)
   endif()
   if (F1D_MATERIAL)
     set(F1D_MATERIAL MATERIAL ${F1D_MATERIAL})
+  endif()
+  if (NOT F1D_ACTIVITY)
+    set(F1D_ACTIVITY "SRs|SRd:1e-3")
   endif()
   set(F1D_OPTIONS "")
   if (F1D_LTS)
@@ -1186,7 +1190,7 @@ function(seissol_add_fault1d)
           "DynamicRupture.ModelFileName='${F1D_FAULT}'"
           ${F1D_SET}
       NO_SNAPSHOT
-      ACTIVITY "SRs|SRd:1e-3"
+      ACTIVITY ${F1D_ACTIVITY}
       LABELS "dr;exact;${F1D_LABELS}")
 
   add_test(NAME verification.exact.${F1D_NAME}${SEISSOL_VERIFICATION_SUFFIX}

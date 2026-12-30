@@ -94,6 +94,7 @@ auto drParametersOf(FrictionLaw frictionLaw)
   parameters->isThermalPressureOn = frictionLaw.thermalPressurization;
   parameters->isDilatancyOn = frictionLaw.dilatancy;
   parameters->isViscousFlowOn = frictionLaw.viscousFlow;
+  parameters->isOpeningOn = frictionLaw.opening;
   // 6 stands for 16 with the regularization, as in the parameter file
   if (parameters->frictionLawType == dr::misc::FrictionLawType::LinearSlipWeakeningBimaterial) {
     parameters->frictionLawType = dr::misc::FrictionLawType::LinearSlipWeakening;

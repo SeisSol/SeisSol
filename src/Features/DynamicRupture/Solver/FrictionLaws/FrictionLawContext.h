@@ -148,6 +148,11 @@ struct FrictionLawContext {
   /// d(strength)/d(-sigma_eff); only used where the slip rate changes the effective normal stress,
   /// i.e. for the anisotropic normal/shear coupling and the thermal pressurization
   alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> strengthSlopeBuffer{};
+  /// what a fault that may open leaves the friction laws to know in a sub-step (see openFault): the
+  /// opening rate, zero where the fault does not open, and the share of the cohesion that acts, one
+  /// where the two sides touch
+  alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> openingRate{};
+  alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> cohesionShare{};
   /// with FrictionTimeRule::Collocation: the slip at the start of the step, and the slip rates that
   /// it takes at the time points of the step, as far as they are known
   alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> initialSlip{};

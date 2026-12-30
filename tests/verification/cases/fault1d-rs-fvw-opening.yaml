@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# As fault1d-rs-opening.yaml, for the law with fast velocity weakening, with a
+# bond that breaks over the distance rs_sl0 of the state variable, and
+# obliquely.
+!ConstantMap
+map:
+  s_xx:             -40.0e6
+  s_yy:             0.0
+  s_zz:             0.0
+  s_xy:             16.0e6
+  s_yz:             0.0
+  s_xz:             5.0e6
+  nuc_xx:           46.0e6
+  nuc_yy:           0.0
+  nuc_zz:           0.0
+  nuc_xy:           0.0
+  nuc_yz:           0.0
+  nuc_xz:           0.0
+  nuc2_xx:          -16.0e6
+  nuc2_yy:          0.0
+  nuc2_zz:          0.0
+  nuc2_xy:          0.0
+  nuc2_yz:          0.0
+  nuc2_xz:          0.0
+  rs_a:             0.01
+  rs_sl0:           0.1
+  rs_srW:           0.1
+  tensile_strength: 3.0e6

@@ -1,0 +1,41 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# As fault1d-rs-fvw-opening.yaml, without a bond, and with a shear zone that the
+# slip heats, whose pores open, and that flows, as in
+# fault1d-rs-fvw-tp-dilatancy-flow.yaml. Its pore fluid is under pressure from
+# the beginning, and so is the one that fills the gap. The shear traction comes
+# with the load, as the flow would not bear it at rest.
+!ConstantMap
+map:
+  s_xx:                    -50.0e6
+  s_yy:                    0.0
+  s_zz:                    0.0
+  s_xy:                    0.0
+  s_yz:                    0.0
+  s_xz:                    0.0
+  nuc_xx:                  46.0e6
+  nuc_yy:                  0.0
+  nuc_zz:                  0.0
+  nuc_xy:                  16.0e6
+  nuc_yz:                  0.0
+  nuc_xz:                  0.0
+  nuc2_xx:                 -16.0e6
+  nuc2_yy:                 0.0
+  nuc2_zz:                 0.0
+  nuc2_xy:                 0.0
+  nuc2_yz:                 0.0
+  nuc2_xz:                 0.0
+  rs_a:                    0.01
+  rs_sl0:                  0.1
+  rs_srW:                  0.1
+  flow_stress:             10.0e6
+  flow_exponent:           3.0
+  tp_halfWidthShearZone:   0.005
+  tp_hydraulicDiffusivity: 4.0e-4
+  dil_coefficient:         1.0e-4
+  dil_slipScale:           0.02

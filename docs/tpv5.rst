@@ -177,7 +177,7 @@ it), the variables are shown in :numref:`tablefaultout`.
    +---------+--------------------+-------------------------------------------------------------------------------+
    | 2       | T\_s, T\_d, P\_n   | transient shear stress in strike and dip direction, transient normal stress   |
    +---------+--------------------+-------------------------------------------------------------------------------+
-   | 3       | U\_n               | normal velocity (note that there is no fault opening in SeisSol)              |
+   | 3       | U\_n               | normal velocity (the same on both sides of a fault that does not open)        |
    +---------+--------------------+-------------------------------------------------------------------------------+
    | 4       | Mud, StV           | current friction and state variable in case of RS friction                    |
    +---------+--------------------+-------------------------------------------------------------------------------+

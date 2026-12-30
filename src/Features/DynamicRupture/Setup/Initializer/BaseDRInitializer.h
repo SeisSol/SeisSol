@@ -95,8 +95,8 @@ class BaseDRInitializer {
 
   /**
    * The parameters that the fault files give per point besides the stresses, by their names there:
-   * those of the friction law (see addAdditionalParameters()) and of the drag of the roughness,
-   * with where they go in the storage, for the faces of `layer`.
+   * those of the friction law (see addAdditionalParameters()), of the drag of the roughness and of
+   * the opening of the faults, with where they go in the storage, for the faces of `layer`.
    */
   std::unordered_map<std::string, void*> lawParameters(DynamicRupture::Layer& layer);
 

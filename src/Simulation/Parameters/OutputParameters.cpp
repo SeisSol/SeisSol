@@ -97,9 +97,9 @@ std::vector<double> readTimes(ParameterReader* reader, const std::string& field)
   return times;
 }
 
-// the mask of the twelve quantities of a fault output, from its text
-std::array<bool, 12> faultOutputMask(const std::string& text) {
-  return convertStringToArray<bool, 12>(text, false);
+// the mask of the variables of a fault output, from its text; those that it does not reach are off
+std::array<bool, FaultOutputVariableCount> faultOutputMask(const std::string& text) {
+  return convertStringToArray<bool, FaultOutputVariableCount>(text, false);
 }
 
 // The names of the fields of the outputs of each kind: in a block of their own

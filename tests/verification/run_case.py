@@ -2527,12 +2527,14 @@ def _largest(values):
     return largest
 
 
-def _deviation(measured, exact, scale=None):
-    """The largest deviation, relative to the amplitude of the exact signal."""
+def _deviation(measured, exact, scale=None, mean=False):
+    """The largest deviation, relative to the amplitude of the exact signal; or
+    the `mean` one, for a signal that jumps, next to which the method rings."""
     if scale is None:
         scale = max(abs(value) for value in exact)
-    largest = _largest(abs(a - b) for a, b in zip(measured, exact))
-    return largest / scale if scale > 0.0 else largest
+    differences = [abs(a - b) for a, b in zip(measured, exact)]
+    size = math.fsum(differences) / len(differences) if mean else _largest(differences)
+    return size / scale if scale > 0.0 else size
 
 
 def _event_deviation(measured, exact):
@@ -2545,7 +2547,9 @@ def _event_deviation(measured, exact):
     return abs(measured - exact) / exact if exact > 0.0 else abs(measured)
 
 
-def _gauss_point_deviations(column, exact, events, law, imposed, keep=None):
+def _gauss_point_deviations(
+    column, exact, events, law, imposed, keep=None, jumps=False
+):
     """The deviations of what a fault receiver takes from the Gauss point of
     the fault nearest to it, from the exact solution there, per quantity.
 
@@ -2560,7 +2564,8 @@ def _gauss_point_deviations(column, exact, events, law, imposed, keep=None):
     elsewhere stays visible; with thermal pressurization, P_f is the pore
     pressure as a stress, negative where it pushes the faces apart (as
     tp_iniPressure is given). The traction and the friction coefficient are
-    compared at the samples that `keep` marks, all by default.
+    compared at the samples that `keep` marks, all by default, and the traction
+    by its mean deviation if it `jumps`.
     """
 
     def magnitude(first, second):
@@ -2575,7 +2580,7 @@ def _gauss_point_deviations(column, exact, events, law, imposed, keep=None):
     traction_scale = max(abs(value) for value in exact["traction"])
     reported = exact["locked-traction"] if imposed else exact["traction"]
     found["traction"] = _deviation(
-        kept(magnitude("Ts0", "Td0")), kept(reported), traction_scale
+        kept(magnitude("Ts0", "Td0")), kept(reported), traction_scale, jumps
     )
     found["slip"] = _deviation(magnitude("Sls", "Sld"), exact["slip"])
     found["accumulated-slip"] = _deviation(column("ASl"), exact["accumulated-slip"])
@@ -2616,6 +2621,9 @@ def _gauss_point_deviations(column, exact, events, law, imposed, keep=None):
             [value - initial for value in column("Tmp")],
             exact["temperature"] - initial,
         )
+    if "gap" in exact:
+        found["gap"] = _deviation(column("Gap"), exact["gap"])
+        found["opening"] = _deviation(column("AOp"), exact["accumulated-opening"])
     return found
 
 
@@ -2635,6 +2643,11 @@ def compare_fault1d(
     `rotation` turned, the problem is the one before the turn, and its waves
     turn with the mesh.
 
+    Of a fault that may open, the receivers also hold the gap between its two
+    sides, and the velocity of one of them along the normal. Its sides meet at a
+    speed when it closes, so that the rates and the tractions jump, and with them
+    the waves: these are compared by their mean deviation instead of the largest.
+
     Where the receivers report something else than the physical quantity, they
     are held against what they report: with thermal pressurization, Pn0 is the
     effective normal stress, and for the quantities of the Gauss points, see
@@ -2647,6 +2660,9 @@ def compare_fault1d(
     # the direction of the slip, in the strike and dip of the fault receivers
     along = np.array([exact["slip-rate-y"], exact["slip-rate-z"]]).T @ problem.frame.T
     initial_traction = np.array(problem.loading(0.0)[1:])
+    jumps = problem.opening is not None
+    if jumps:
+        exact["normal-velocity"] = problem.normal_velocity(series)[indices]
     deviations = {}
 
     def worst(name, value):
@@ -2664,11 +2680,14 @@ def compare_fault1d(
             return [math.hypot(a, b) for a, b in zip(column(first), column(second))]
 
         slip_rate = magnitude("SRs", "SRd")
-        worst("slip-rate", _deviation(slip_rate, exact["slip-rate"]))
+        worst("slip-rate", _deviation(slip_rate, exact["slip-rate"], mean=jumps))
         traction_scale = max(abs(value) for value in shear_exact)
         normal = exact["effective-normal-stress"]
         normal_scale = max(max(abs(value) for value in normal), traction_scale)
-        worst("normal-stress", _deviation(column("Pn0"), normal, normal_scale))
+        worst("normal-stress", _deviation(column("Pn0"), normal, normal_scale, jumps))
+        if jumps:
+            for name, label in (("opening-rate", "OpR"), ("normal-velocity", "u_n")):
+                worst(name, _deviation(column(label), exact[name], mean=True))
         events = {
             "rupture-time": series["rupture-time"],
             "dynamic-stress-time": series.get("dynamic-stress-time"),
@@ -2676,7 +2695,7 @@ def compare_fault1d(
         if "temperature" in series:
             events["initial-temperature"] = series["temperature"][0]
         found = _gauss_point_deviations(
-            column, exact, events, problem.law, problem.imposed
+            column, exact, events, problem.law, problem.imposed, jumps=jumps
         )
         for name, value in found.items():
             worst(name, value)
@@ -2720,7 +2739,7 @@ def compare_fault1d(
         for index in range(2, len(fields)):
             scales[index] = max(scales[index], _magnitude(fields[index]))
     for (names, rows), fields in receivers:
-        found = _volume_deviations(names, rows, step, fields, scales=scales)
+        found = _volume_deviations(names, rows, step, fields, scales=scales, mean=jumps)
         for name, value in found.items():
             worst(name, value)
     return deviations
@@ -2734,23 +2753,26 @@ def compare_fault1d_energies(
     those of the exact solution, each relative to the largest value of its
     exact series; the largest ones of all simulations.
 
-    On fault1d, the fault slips uniformly over its area A, and the traction
-    of the waves it sends out is -H V, the radiation damping of the slip
-    rate V (see fault1d.Problem), and in media that relax, -eta V - g * V;
-    the energy output takes the traction of the waves, not the stress the
-    fault is loaded with. The potency is A times the accumulated slip, and
-    the seismic moment that times the harmonic mean of the shear moduli of
-    the two sides along the slip so far, d^T Gamma d with the Christoffel
-    matrix Gamma of the side (of the unrelaxed medium) and the direction d of
-    the slip. The total frictional work is the integral of A V . H V over
-    time, and the static frictional work A V . H u / 2 at a time, with u the
-    slip by then and H V the traction of the waves. The kinetic and the
-    strain energy, and the momentum, are those of the waves within the
-    column, whose ends at x = `extent` they leave through; the momentum
-    turns with a mesh that the matrix `rotation` turned, and its deviation
-    is relative to the integral of rho |v| instead, as the momenta of the two
-    sides cancel where their media are alike. In media that relax, see
-    _relaxing_energies.
+    On fault1d, the fault slips uniformly over its area A, and the traction of
+    the waves it sends out is -H V, the radiation damping of the slip rate V
+    (see fault1d.Problem), and in media that relax, -eta V - g * V; the energy
+    output takes the traction of the waves, not the stress the fault is loaded
+    with. The potency is A times the accumulated slip, and the seismic moment
+    that times the harmonic mean of the shear moduli of the two sides along the
+    slip so far, d^T Gamma d with the Christoffel matrix Gamma of the side (of
+    the unrelaxed medium) and the direction d of the slip. The total frictional
+    work is the integral of A V . H V over time, and the static frictional work
+    A V . H u / 2 at a time, with u the slip by then and H V the traction of
+    the waves. If the fault may open, V has the opening rate as its normal
+    component, and u the gap: what they add is the work of the opening, and A
+    times the gap its volume; where it closes, the traction of the waves jumps,
+    so that the mean deviation of the static frictional work is taken instead
+    of the largest. The kinetic and the strain energy, and the momentum, are
+    those of the waves within the column, whose ends at x = `extent` they leave
+    through; the momentum turns with a mesh that the matrix `rotation` turned,
+    and its deviation is relative to the integral of rho |v| instead, as the
+    momenta of the two sides cancel where their media are alike. In media that
+    relax, see _relaxing_energies.
     """
     import fault1d
     import numpy as np
@@ -2773,7 +2795,10 @@ def compare_fault1d_energies(
         for medium in (problem.left, problem.right)
     )
     potency = area * series["accumulated-slip"]
-    if problem.relaxation is None:
+    if problem.opening is not None:
+        jump = np.column_stack((series["opening-rate"], rate)) @ problem.impedance.T
+        resisted = jump[:, 1:]
+    elif problem.relaxation is None:
         resisted = rate @ problem.eta_shear.T
     else:
         # the traction the waves take off the fault, by their propagator at it
@@ -2785,6 +2810,12 @@ def compare_fault1d_energies(
         "total_frictional_work": area * integral(np.einsum("ti,ti->t", rate, resisted)),
         "static_frictional_work": 0.5 * area * np.einsum("ti,ti->t", resisted, slip),
     }
+    if problem.opening is not None:
+        exact["total_opening_work"] = area * integral(
+            series["opening-rate"] * jump[:, 0]
+        )
+        exact["static_opening_work"] = 0.5 * area * series["gap"] * jump[:, 0]
+        exact["gap_volume"] = area * series["gap"]
     wanted = ("elastic_kinetic_energy", "elastic_strain_energy")
     if problem.relaxation is not None:
         exact.update(
@@ -2835,11 +2866,13 @@ def compare_fault1d_energies(
         else:
             expected = np.interp(times, time, values)
             scale = float(np.max(np.abs(values)))
-        largest = float(np.max(np.abs(np.asarray(measured) - expected)))
+        difference = np.abs(np.asarray(measured) - expected)
+        jumps = problem.opening is not None and name == "static_frictional_work"
+        size = float(np.mean(difference) if jumps else np.max(difference))
         key = "momentum" if name.startswith("momentum") else name.replace("_", "-")
         deviations[f"energy-{key}"] = _larger(
             deviations.get(f"energy-{key}", 0.0),
-            largest / scale if scale > 0.0 else largest,
+            size / scale if scale > 0.0 else size,
         )
     return deviations
 
@@ -2993,13 +3026,16 @@ def _relaxing_energies(problem, series, energies, area, extent, rotation):
     return exact
 
 
-def _volume_deviations(names, rows, step, radiated, end=None, scales=(0, 0, 0, 0)):
+def _volume_deviations(
+    names, rows, step, radiated, end=None, scales=(0, 0, 0, 0), mean=False
+):
     """The deviations of what a volume receiver records from the velocity
     and the stress of the exact solution, and from the velocity and the
     pressure of the pore fluid if it has them, which `radiated` gives per step
     of its integration, as vectors in global coordinates; up to the time `end`,
-    if given. Each is relative to its largest magnitude at the receiver, or to
-    the one in `scales` if that is larger."""
+    if given. Each is the largest over time, or the `mean`, relative to its
+    largest magnitude at the receiver, or to the one in `scales` if that is
+    larger."""
     import fault1d
     import numpy as np
 
@@ -3033,7 +3069,8 @@ def _volume_deviations(names, rows, step, radiated, end=None, scales=(0, 0, 0, 0
     ):
         index = [names.index(name) for name in columns]
         error = np.linalg.norm(recorded[:, index] - field, axis=1)
-        deviations[quantity] = float(error.max() / max(_magnitude(field), scale))
+        size = error.mean() if mean else error.max()
+        deviations[quantity] = float(size / max(_magnitude(field), scale))
     return deviations
 
 
@@ -3401,14 +3438,90 @@ def compare_antiplane(
     return deviations
 
 
+def compare_opening(solver, reference, fault_receivers, volume_receivers, gauss):
+    """The deviations of the receivers from the fault that opens without a slip
+    that antiplane.Opening computes, as `reference` holds it at the receivers
+    (see _antiplane_reference), per quantity.
+
+    These are the opening rate, the velocity of the side of the reference point
+    along the normal and the normal stress of the fault receivers, and the
+    slip rate, which is zero, against the largest opening rate; the velocity and
+    the stress of the volume receivers; and of a fault receiver on a Gauss point
+    of the fault (`gauss`), the gap, all the opening there has been, the slip,
+    which is zero, against the largest gap, the friction coefficient, which the
+    opening weakens, and the times of the rupture and of the dynamic stress.
+    Where the gap closes in the course of the run, the rates and the stresses
+    jump, and are compared by their mean deviation (see compare_fault1d)."""
+    import numpy as np
+
+    deviations = {}
+
+    def worst(name, value):
+        deviations[name] = _larger(deviations.get(name, 0.0), value)
+
+    step = reference["time"][1] - reference["time"][0]
+    points = {int(point): column for column, point in enumerate(reference["points"])}
+    closes = bool(reference["closes"])
+    for (names, rows, header), on_gauss_point in zip(fault_receivers, gauss):
+        point = points[_antiplane_point(solver, header)]
+
+        def column(name, names=names, rows=rows):
+            if name not in names:
+                raise SystemExit(f"the fault receivers do not record {name}")
+            position = names.index(name)
+            return [row[position] for row in rows]
+
+        def magnitude(first, second):
+            return [math.hypot(a, b) for a, b in zip(column(first), column(second))]
+
+        samples = [round(t / step) for t in column("Time")]
+        nothing = np.zeros(len(samples))
+        rate = reference["opening-rate"][samples, point]
+        largest = float(np.max(np.abs(rate)))
+        worst("opening-rate", _deviation(column("OpR"), rate, largest, closes))
+        # the normal points from the side of the reference point to the other
+        # one, and both sides move apart alike
+        worst("normal-velocity", _deviation(column("u_n"), -0.5 * rate, None, closes))
+        worst("slip-rate", _deviation(magnitude("SRs", "SRd"), nothing, largest))
+        normal = reference["normal-stress"][samples, point]
+        worst("normal-stress", _deviation(column("Pn0"), normal, None, closes))
+        if on_gauss_point:
+            gap = reference["gap"][samples, point]
+            opened = reference["accumulated-opening"][samples, point]
+            worst("gap", _deviation(column("Gap"), gap))
+            worst("opening", _deviation(column("AOp"), opened))
+            worst(
+                "slip",
+                _deviation(magnitude("Sls", "Sld"), nothing, float(np.max(gap))),
+            )
+            worst(
+                "friction",
+                _deviation(column("Mud"), reference["friction"][samples, point]),
+            )
+            for name, label in (("rupture-time", "RT"), ("dynamic-stress-time", "DS")):
+                worst(
+                    name,
+                    _event_deviation(
+                        column(label)[-1], _event_time(reference[name][point])
+                    ),
+                )
+    for position, (names, rows) in volume_receivers:
+        radiated = _reference_field(reference, position)
+        found = _volume_deviations(names, rows, step, radiated, mean=closes)
+        for name, value in found.items():
+            worst(name, value)
+    return deviations
+
+
 def _antiplane_reference(solver, solution, points, positions, law, fastest):
-    """What compare_antiplane takes from the `solution` of the spectral
-    method `solver`: its series and events at the points of the method of
-    the indices `points` along y, the velocity and the stress it sends out to
-    the volume receivers at `positions`, and with slip weakening (FL=`law`),
-    the first time the fault heals anywhere, NaN where it does not; and for
-    compare_cohesive_zone, the width of the cohesive zone all along the fault,
-    for which no front is faster than `fastest`.
+    """What compare_antiplane, or compare_opening, takes from the `solution` of
+    the spectral method `solver`: its series and events at the points of the
+    method of the indices `points` along y, the velocity and the stress it sends
+    out to the volume receivers at `positions`, with slip weakening (FL=`law`),
+    the first time the fault heals anywhere, NaN where it does not, and whether
+    a gap closes anywhere; and for compare_cohesive_zone, the width of the
+    cohesive zone all along the fault, for which no front is faster than
+    `fastest`.
 
     The jump of the slip rate where the fault heals runs along it faster than
     shear waves, and sends out a jump of the field, which the method resolves
@@ -3441,6 +3554,9 @@ def _antiplane_reference(solver, solution, points, positions, law, fastest):
     if law in (2, 6, 16, 1058):
         healed = _first_rise(solution["time"], solution["friction"])
     reference["healed"] = np.array(math.nan if healed is None else healed)
+    if "gap" in solution:
+        gap = np.asarray(solution["gap"])
+        reference["closes"] = np.any((gap[1:] == 0.0) & (gap[:-1] > 0.0))
     fields = [solver.radiated(solution, x, y) for x, y, *_ in positions]
     steps = reference["time"].size
     reference["field-positions"] = np.array(
@@ -3628,14 +3744,16 @@ def _compare_antiplane_case(
         fault = antiplane.fault_along(easimodel.load(model), rupture, solver.y)
     except easimodel.Unsupported as reason:
         raise fault1d.Unsupported(f"{model.name}: {reason}") from reason
-    if antiplane.in_plane(fault):
+    opens = antiplane.only_opens(fault)
+    if opens or antiplane.in_plane(fault):
         if mirrored:
             # at a mirror plane, the in-plane slip leaves no normal velocity
-            # rather than no normal traction
+            # rather than no normal traction, and so does the opening
             raise fault1d.Unsupported(
-                "a free surface across in-plane slip is no mirror"
+                "a free surface across in-plane slip, or an opening, is no mirror"
             )
-        solver = antiplane.Inplane(left, length, width, args.points, offset)
+        method = antiplane.Opening if opens else antiplane.Inplane
+        solver = method(left, length, width, args.points, offset)
     points = sorted(
         {_antiplane_point(solver, header) for _, _, header in fault_receivers}
     )
@@ -3672,7 +3790,7 @@ def _compare_antiplane_case(
         key = _reference_key(
             {
                 # to be raised when _antiplane_reference keeps something else
-                "contents": 2,
+                "contents": 3,
                 "method": type(solver).__name__,
                 "points": args.points,
                 "offset": offset,
@@ -3706,7 +3824,13 @@ def _compare_antiplane_case(
             print(f"the spectral solution is kept in {path}")
     frame = fault1d.fault_frame(fault1d.Inputs(rupture, {}))
     deviations = _worst(
-        compare_antiplane(solver, reference, frame, faults, volumes, law, gauss)
+        (
+            compare_opening(solver, reference, faults, volumes, gauss)
+            if opens
+            else compare_antiplane(
+                solver, reference, frame, faults, volumes, law, gauss
+            )
+        )
         for faults, volumes in simulations
     )
     deviations.update(

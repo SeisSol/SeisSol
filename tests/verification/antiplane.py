@@ -5,7 +5,8 @@
 #
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
-"""Antiplane and in-plane ruptures by a spectral boundary integral method.
+"""Antiplane and in-plane ruptures, and faults that open, by a spectral
+boundary integral method.
 
 This is the exact solution of the ruptures on fault2d-periodic. The fault is
 the plane x = 0 between two halves of the same isotropic solid, of the shear
@@ -113,25 +114,55 @@ and sigma_zz = lambda div u, sigma_yy = sigma_zz + 2 mu i k u_y and
 sigma_xx = 2 (lambda + mu) div u - sigma_yy. What is odd in x, u_y and the
 normal stresses, takes the sign of the side.
 
+A fault that opens (Opening), whose two sides move apart along x by the gap
+delta, sends out both waves as well. It leaves no shear traction on the fault,
+and at the distance d
+
+    sigma_xx = -(mu / 2) (c^2 / s^2) [(k^2 + beta^2)^2 / alpha e^(-alpha d)
+                                      - 4 k^2 beta e^(-beta d)] delta_k
+             = -(mu / 2) [(s / c^2) e^(-alpha d) / alpha V_k
+                          + 4 kappa k^2 e^(-alpha d) / alpha delta_k
+                          - 4 k^2 c^2 L(Q_d) delta_k].
+
+On the fault, this is the radiation damping of the P waves, eta = rho c_p / 2,
+and the f_k of the in-plane slip, whose stiffness it shares, with the kernel C_I
+of _opening_transfer_kernel in place of C_II. An image adds the first term as an
+antiplane image does, of the P waves, for the factor -2 eta, and
+4 k^2 c^2 [kappa G_d - (c^2 / c_p) Q_d] in place of a^2 G_n, with the G_d of the
+P waves. Off the fault, the velocity along x is the sum of the +-P'_d V_k / 2 and
+-+k^2 c^2 E_d V_k, which is odd in x; the one along y is
+i k [c^2 Q_d - (1 / 2 - c^2 / c_p^2) c_p G_d] V_k; c_p div u is
+-1 / 2 times the first term of the images of all distances, without their factor
+2 eta, less k^2 c^2 G_d delta_k; and sigma_xy is
++-i k mu [P'_d - P_d - 2 k^2 c^2 E_d] delta_k, with the normal stresses as above.
+The gap takes the place of the slip, and in place of a friction law, the normal
+stress of an open fault is what its bond leaves (fault1d.FaultOpening), after all
+the opening there has been. Where the two sides meet again, they do so at a
+speed: the opening rate and the normal stress jump, which the method takes as
+linear over a step.
+
 Where a rupture front arrives, the slip rate rises as the square root of the
 time since, and its largest deviation converges as the square root of the
-spacing of the points. For fault2d-antiplane, with the two steps per time
-step of the case that the comparison takes, the slip rate with 1024 points
-along y deviates from the one with 2048 by up to 2.5e-2 of its largest
-value and the slip by up to 7e-5, while half the step changes them by 5e-4
-and 2e-6; with the other laws, 2048 points change the slip rate by 4.5e-3 to
-2.2e-2 and the slip by up to 2.8e-5, and half the step, with the aging law,
-by 1.6e-4 and 7e-7. The self-test holds the method against a uniform slip
-across periodic faults, with healing and without, the finite differences of
-a mode of a given slip, on the fault and off it, antiplane and in plane, the
-quadrature of the images of a constant slip rate, the images of a mode that
-decays within a fraction of the period, the forced rupture front of
-fault1d.Front, and the uniform slip of every other law against
-fault1d.Problem, with what the Gauss points report.
+spacing of the points. For fault2d-antiplane, with the two steps per time step
+of the case that the comparison takes, the slip rate with 1024 points along y
+deviates from the one with 2048 by up to 2.5e-2 of its largest value and the
+slip by up to 7e-5, while half the step changes them by 5e-4 and 2e-6; with
+the other laws, 2048 points change the slip rate by 4.5e-3 to 2.2e-2 and the
+slip by up to 2.8e-5, and half the step, with the aging law, by 1.6e-4 and
+7e-7. The self-test holds the method against a uniform slip across periodic
+faults, with healing and without, the finite differences of a mode of a given
+slip, on the fault and off it, antiplane and in plane, and of a given opening,
+cracks that grow from a point at a constant speed, sliding (Kostrov, 1964;
+Burridge, 1973) and opening (Broberg, 1960), a row of cracks at rest
+(Westergaard, 1939), the quadrature of the images of a constant slip rate, the
+images of a mode that decays within a fraction of the period, the forced
+rupture front of fault1d.Front, and the uniform slip of every other law, and a
+uniform opening, against fault1d.Problem, with what the Gauss points report.
 
 The integration needs scipy, for the Bessel functions.
 """
 
+import itertools
 import math
 import re
 from pathlib import Path
@@ -441,6 +472,8 @@ class Antiplane:
     # the direction of the slip, in its y and z components
     axis = "z"
     direction = np.array((0.0, 1.0))
+    # the jump of the velocity and the one of the displacement in a solution
+    jumps = ("slip-rate", "slip")
     # the nodes of time of the shortest blocks of the past (see _memory), a
     # power of two
     block = 32
@@ -450,8 +483,9 @@ class Antiplane:
             raise fault1d.Unsupported("the spectral method takes an isotropic solid")
         self.mu = float(medium.stiffness[3, 3])
         self.speed = math.sqrt(self.mu / medium.rho)
-        # the fastest wave, which reaches farthest
-        self.fastest = self.speed
+        # the fastest wave, which reaches farthest, and the one that takes the
+        # traction of the radiation damping eta V away from the fault
+        self.fastest = self.carrier = self.speed
         self.eta = 0.5 * self.mu / self.speed
         self.length, self.width, self.count = length, width, count
         self.y = -0.5 * length + offset + np.arange(count) * (length / count)
@@ -466,7 +500,7 @@ class Antiplane:
     def _image_weights(self, distance, step, count):
         """The weights of an image of the fault at `distance`, those of the
         slip rate after the wave has arrived and those of the slip, each as
-        _delayed_weights, for -mu / c times what they add to the traction."""
+        _delayed_weights, for -2 eta times what they add to the traction."""
         a = self.speed * self.k
         slope, image = _delayed_weights(
             a, distance / self.speed, step, count, ("slope", "image")
@@ -497,9 +531,9 @@ class Antiplane:
             n = 1
             while n * self.width / self.fastest < steps * step:
                 image = self._image_weights(n * self.width, step, count)
-                self.delays.append(n * self.width / self.speed)
+                self.delays.append(n * self.width / self.carrier)
                 for kind, each in enumerate(image):
-                    weights[:, :, kind] -= (self.mu / self.speed) * each
+                    weights[:, :, kind] -= 2.0 * self.eta * each
                 n += 1
         self.weights, self.ends = weights
         # the slip rate and the slip so far, their real and imaginary parts,
@@ -552,7 +586,7 @@ class Antiplane:
             lower = min(int(math.floor(position)), n)
             fraction = position - lower
             upper = min(lower + 1, n)
-            memory -= (self.mu / self.speed) * (
+            memory -= (2.0 * self.eta) * (
                 (1.0 - fraction) * rate_k[:, lower] + fraction * rate_k[:, upper]
             )
         return memory
@@ -606,6 +640,10 @@ class Antiplane:
             thermal.prepare(step, steps, self.count)
         if int(fault[None].get("dilatancy", 0)):
             raise fault1d.Unsupported("the dilatancy has a solution on fault1d only")
+        if int(fault[None].get("faultopening", 0)):
+            raise fault1d.Unsupported(
+                "a fault that both slips and opens has a solution on fault1d only"
+            )
         if "rs_weakeningtemp" in fault[None]:
             raise fault1d.Unsupported(
                 "a weakening temperature has a solution on fault1d only"
@@ -764,7 +802,7 @@ class Antiplane:
             factor[-1] = 1.0
         factor = factor * np.exp(1j * self.k * (y - self.y[0])) / self.count
         modes = []
-        for name in ("slip-rate", "slip"):
+        for name in self.jumps:
             values = factor[:, None] * np.fft.rfft(solution[name], axis=1).T
             modes += [values.real, -self.k[:, None] * values.imag]
         return modes
@@ -810,23 +848,20 @@ class Antiplane:
         return velocities, stress
 
 
-def _inplane_transfer_kernel(argument, ratio):
-    """C_II(T), the transfer kernel of an in-plane slip in T = c_s |k| t, at
-    the ratio r = c_p / c_s of the wave speeds, from C_II(0) = 1 to 0:
+def _difference_kernel(argument, ratio):
+    """What the difference of the S and the P waves leaves in the transfer
+    kernels of the slip in the plane and of the opening, in T = c_s |k| t:
 
-        1 + J1(T) / (2 kappa) - [Ji0(T) - Ji0(r T) / r^2 + T J0(T)
-                                 - T J0(r T) / r - T^2 (C(T) - C(r T))] / kappa,
+        Ji0(T) - Ji0(r T) / r^2 + T J0(T) - T J0(r T) / r - T^2 (C(T) - C(r T)),
 
-    kappa = 1 - 1 / r^2 and Ji0 the integral of J0 from 0, with the antiplane
-    kernel C, whose Laplace transform in p = s / (c_s |k|) is
-    (1 / p) [1 - Q(p) / (2 kappa)],
-    Q(p) = (2 + p^2)^2 / (p^2 sqrt(p^2 + 1)) - (4 / r) sqrt(p^2 + r^2) / p^2 - p.
-    The terms in T and T^2 cancel to an oscillation of the order sqrt(T)."""
+    with Ji0 the integral of J0 from 0 and the antiplane kernel C, whose Laplace
+    transform is (2 / p^3) [sqrt(p^2 + 1) - sqrt(p^2 + r^2) / r]. The terms in T
+    and T^2 cancel to an oscillation of the order sqrt(T)."""
     from scipy import special
 
     integral, _ = special.itj0y0(argument)
     integral_p, _ = special.itj0y0(ratio * argument)
-    bracket = (
+    return (
         integral
         - integral_p / (ratio * ratio)
         + argument * special.j0(argument)
@@ -835,8 +870,38 @@ def _inplane_transfer_kernel(argument, ratio):
         * argument
         * (_transfer_kernel(argument) - _transfer_kernel(ratio * argument))
     )
+
+
+def _inplane_transfer_kernel(argument, ratio):
+    """C_II(T), the transfer kernel of an in-plane slip in T = c_s |k| t, at
+    the ratio r = c_p / c_s of the wave speeds, from C_II(0) = 1 to 0:
+
+        1 + J1(T) / (2 kappa) - D(T) / kappa,
+
+    kappa = 1 - 1 / r^2 and D the kernel of _difference_kernel, whose Laplace
+    transform in p = s / (c_s |k|) is (1 / p) [1 - Q(p) / (2 kappa)],
+    Q(p) = (2 + p^2)^2 / (p^2 sqrt(p^2 + 1)) - (4 / r) sqrt(p^2 + r^2) / p^2 - p."""
+    from scipy import special
+
     kappa = 1.0 - 1.0 / (ratio * ratio)
-    return 1.0 + special.j1(argument) / (2.0 * kappa) - bracket / kappa
+    waves = special.j1(argument) / (2.0 * kappa)
+    return 1.0 + waves - _difference_kernel(argument, ratio) / kappa
+
+
+def _opening_transfer_kernel(argument, ratio):
+    """C_I(T), the transfer kernel of an opening, as _inplane_transfer_kernel,
+    from C_I(0) = 1 to 0:
+
+        1 + r^2 J1(r T) / (2 kappa) - 2 Ji0(r T) + D(T) / kappa,
+
+    Ji0 the integral of J0 from 0, whose Laplace transform is that of C_II with
+    Q(p) = r (2 + p^2)^2 / (p^2 sqrt(p^2 + r^2)) - 4 sqrt(p^2 + 1) / p^2 - r p."""
+    from scipy import special
+
+    kappa = 1.0 - 1.0 / (ratio * ratio)
+    integral, _ = special.itj0y0(ratio * argument)
+    waves = ratio * ratio * special.j1(ratio * argument) / (2.0 * kappa)
+    return 1.0 + waves - 2.0 * integral + _difference_kernel(argument, ratio) / kappa
 
 
 class Inplane(Antiplane):
@@ -852,8 +917,8 @@ class Inplane(Antiplane):
         self.lam = float(medium.stiffness[0, 1])
         self.fastest = math.sqrt((self.lam + 2.0 * self.mu) / medium.rho)
         self.ratio = self.fastest / self.speed
-        kappa = 1.0 - 1.0 / (self.ratio * self.ratio)
-        self.stiffness = self.mu * kappa * self.k
+        self.kappa = 1.0 - 1.0 / (self.ratio * self.ratio)
+        self.stiffness = self.mu * self.kappa * self.k
 
     def _direct_kernel(self, argument):
         return _inplane_transfer_kernel(argument, self.ratio)
@@ -931,6 +996,201 @@ class Inplane(Antiplane):
         stress[:, fault1d.VOIGT.index("zz")] = lam * divergence
         stress[:, fault1d.VOIGT.index("xy")] = -0.5 * mu * across
         return velocity, stress
+
+
+class Opening(Inplane):
+    """The spectral boundary integral method of a fault on the plane x = 0 that
+    opens and does not slip (see the description of the module), in the arguments
+    of Antiplane. By symmetry, there is no shear traction on the fault then."""
+
+    axis = "x"
+    jumps = ("opening-rate", "gap")
+
+    def __init__(self, medium, length, width=None, count=512, offset=0.0):
+        super().__init__(medium, length, width, count, offset)
+        self.carrier = self.fastest
+        self.eta = 0.5 * medium.rho * self.fastest
+
+    def _direct_kernel(self, argument):
+        return _opening_transfer_kernel(argument, self.ratio)
+
+    def _image_weights(self, distance, step, count):
+        """As Antiplane._image_weights, from the arrival of the P wave on."""
+        (near_s,), (slope, image, near_p) = self._waves(
+            distance, step, count, ("Q",), ("slope", "image", "Q")
+        )
+        near = near_p / self.fastest - near_s / self.speed
+        transfer = self.kappa * image - (self.speed**2 / self.fastest) * near
+        return slope, (4.0 * (self.k * self.speed) ** 2)[:, None] * transfer
+
+    def solve(self, fault, end, step, iterations=50):
+        """Integrate up to `end` with steps of `step`, for the parameters `fault`
+        of Antiplane.solve.
+
+        Returns the times and, per time and point, the opening rate, the gap
+        between the two sides, all the opening there has been, the normal stress
+        and the friction coefficient of linear slip weakening, which the opening
+        weakens as a slip does; and per point the times the fault ruptures, where
+        the opening rate first reaches fault1d.RUPTURE_SLIP_RATE, and weakens,
+        where the opening reaches d_c, NaN where it does not.
+
+        Where the two sides meet again, in the course of a step, the gap and the
+        opening rate vanish at the end of it.
+        """
+        bond = _Bond(fault)
+        loading = _Loading(fault, "y")
+        if np.any(loading.shear != 0.0) or any(
+            np.any(shear != 0.0) for _, shear, *_ in loading.sources
+        ):
+            raise fault1d.Unsupported("a fault that opens takes no shear traction")
+        steps = int(round(end / step))
+        self._weights(step, steps)
+        time = np.arange(steps + 1) * step
+        rate, gap, opened, normal_stress = np.zeros((4, steps + 1, self.count))
+        rate_k, gap_k = np.zeros((2, self.k.size, steps + 1), dtype=complex)
+
+        _, normal = loading(0.0)
+        rate[0] = np.maximum(normal - bond.tension(opened[0], gap[0]), 0.0) / self.eta
+        rate_k[:, 0] = np.fft.rfft(rate[0])
+        normal_stress[0] = normal - self.eta * rate[0]
+        for n in range(steps):
+            memory = self._memory(rate_k, gap_k, n, step)
+            _, normal = loading(time[n + 1])
+            # see Antiplane.solve
+            settled = 1e-12 * max(1.0, np.max(np.abs(normal)) / self.eta)
+            halfway = gap[n] + 0.5 * step * rate[n]
+            opened_so_far = opened[n] + 0.5 * step * np.maximum(rate[n], 0.0)
+            guess, width = rate[n], halfway + 0.5 * step * rate[n]
+            touches = np.zeros(self.count, dtype=bool)
+            for _ in range(iterations):
+                transfer_k = self._transfer(
+                    np.fft.rfft(width), np.fft.rfft(guess), memory
+                )
+                welded = normal + np.fft.irfft(transfer_k, self.count)
+                moved = opened_so_far + 0.5 * step * np.maximum(guess, 0.0)
+                update = (welded - bond.tension(moved, width)) / self.eta
+                width = halfway + 0.5 * step * update
+                # what has come to touch stays so unless something pulls it apart,
+                # lest it alternate between the two, as the opening rate jumps
+                touches = (width <= 0.0) | (touches & (update <= 0.0))
+                update = np.where(touches, 0.0, update)
+                width = np.where(touches, 0.0, width)
+                change = np.max(np.abs(update - guess))
+                guess = update
+                if change <= max(settled, 1e-12 * np.max(np.abs(guess))):
+                    break
+            else:
+                raise fault1d.Unsupported(
+                    f"the step at t = {time[n + 1]:.6g} does not settle"
+                )
+            rate[n + 1], gap[n + 1] = guess, width
+            opened[n + 1] = opened_so_far + 0.5 * step * np.maximum(guess, 0.0)
+            rate_k[:, n + 1] = np.fft.rfft(guess)
+            gap_k[:, n + 1] = np.fft.rfft(width)
+            normal_stress[n + 1] = welded - self.eta * guess
+        return {
+            "time": time,
+            "opening-rate": rate,
+            "gap": gap,
+            "accumulated-opening": opened,
+            "normal-stress": normal_stress,
+            "friction": bond.friction(opened),
+            "rupture-time": _first_crossings(
+                time, np.abs(rate), fault1d.RUPTURE_SLIP_RATE
+            ),
+            "dynamic-stress-time": _first_crossings(time, opened, bond.d_c),
+        }
+
+    def radiated(self, solution, x, y):
+        """As Antiplane.radiated (see the description of the module)."""
+        time = solution["time"]
+        step = time[1] - time[0]
+        rate, rate_along, gap, gap_along = self._modes_at(solution, y)
+        rate_sum, along_sum = rate.sum(axis=0), gap_along.sum(axis=0)
+        c_s, c_p, mu, lam = self.speed, self.fastest, self.mu, self.lam
+        # the weights of all the faults add up, with the sign of what is odd in x
+        shear_wave, pressure_wave, near_e, near_q, image, slope = (
+            np.zeros((2, *rate.shape)) for _ in range(6)
+        )
+        # the velocity along x, sigma_xy / mu and c_p div u
+        velocity_x, across, divergence = (np.zeros(time.size) for _ in range(3))
+        for distance, sign in self._sources(x, time[-1]):
+            delay, early = distance / c_s, distance / c_p
+            if not early > step:
+                raise fault1d.Unsupported(
+                    "the point lies closer to the fault than a wave travels in a step"
+                )
+            of_shear, of_pressure = self._waves(
+                distance,
+                step,
+                time.size,
+                ("propagator", "E", "Q"),
+                ("propagator", "E", "Q", "image", "slope"),
+            )
+            shear_wave += sign * of_shear[0]
+            pressure_wave += sign * of_pressure[0]
+            near_e += sign * (of_pressure[1] - of_shear[1])
+            near_q += of_pressure[2] / c_p - of_shear[2] / c_s
+            image += of_pressure[3]
+            slope += of_pressure[4]
+            arrived = _delayed(rate_sum, early, step)
+            velocity_x += 0.5 * sign * arrived
+            across += sign * (
+                _delayed(along_sum, early, step) - _delayed(along_sum, delay, step)
+            )
+            divergence -= 0.5 * arrived
+        near = (self.k * c_s)[:, None] ** 2
+        velocity_x -= _convolve(0.5 * pressure_wave + near * near_e, rate)
+        across -= _convolve(pressure_wave - shear_wave + 2.0 * near * near_e, gap_along)
+        divergence -= _convolve(0.5 * slope, rate) + _convolve(near * image, gap)
+        # the displacement along y, per derivative of the gap along y
+        parallel = c_s * c_s * near_q - 0.5 * c_p * (1.0 - 2.0 / self.ratio**2) * image
+        velocity_y = _convolve(parallel, rate_along)
+        along = -_convolve((self.k * self.k)[:, None] * parallel, gap)
+
+        velocity = np.zeros((time.size, 3))
+        velocity[:, 0] = velocity_x
+        velocity[:, 1] = velocity_y
+        normal_z = lam * divergence / c_p
+        normal_y = normal_z + 2.0 * mu * along
+        stress = np.zeros((time.size, 6))
+        stress[:, fault1d.VOIGT.index("xx")] = (
+            2.0 * (lam + mu) * divergence / c_p - normal_y
+        )
+        stress[:, fault1d.VOIGT.index("yy")] = normal_y
+        stress[:, fault1d.VOIGT.index("zz")] = normal_z
+        stress[:, fault1d.VOIGT.index("xy")] = mu * across
+        return velocity, stress
+
+
+class _Bond:
+    """The tension that a fault without a slip takes, as fault1d.FaultOpening,
+    and the friction coefficient of linear slip weakening (FL=16, or FL=2), per
+    point."""
+
+    def __init__(self, fault):
+        law = int(fault[None].get("fl", 16))
+        if law not in (2, 16):
+            raise fault1d.Unsupported(
+                f"a fault that opens takes slip weakening here, not FL={law}"
+            )
+        if "forced_rupture_time" in fault:
+            raise fault1d.Unsupported("a forced opening has a solution on fault1d only")
+        self.mu_s, self.mu_d, self.d_c = fault["mu_s"], fault["mu_d"], fault["d_c"]
+        self.strength = fault.get("tensile_strength", 0.0)
+        self.distance = fault.get("tensile_dc", self.d_c)
+        self.loss = fault.get("gap_pressureLoss", 0.0)
+        self.width = fault.get("gap_pressureLossWidth", 1.0)
+
+    def tension(self, opened, gap):
+        """The normal stress of the open fault, after the opening `opened` so
+        far, at the width `gap`."""
+        share = np.maximum(1.0 - opened / self.distance, 0.0)
+        return self.strength * share + self.loss * np.clip(gap / self.width, 0.0, 1.0)
+
+    def friction(self, opened):
+        weakening = np.minimum(opened / self.d_c, 1.0)
+        return self.mu_s - (self.mu_s - self.mu_d) * weakening
 
 
 class _Loading:
@@ -1117,6 +1377,19 @@ def in_plane(fault):
         name for name in names if name == "s_xy" or re.fullmatch(r"nuc\d*_xy", name)
     ]
     return any(np.any(fault[name] != 0.0) for name in along_y)
+
+
+def only_opens(fault):
+    """Whether the fault may open (faultOpening=1), and has no shear traction
+    under which it could slip."""
+    shear = [
+        name
+        for name in fault
+        if isinstance(name, str) and re.fullmatch(r"(s|nuc\d*)_x[yz]", name)
+    ]
+    return bool(int(fault[None].get("faultopening", 0))) and not any(
+        np.any(fault[name] != 0.0) for name in shear
+    )
 
 
 def _friction_law(fault, axis="z"):
@@ -1596,24 +1869,29 @@ def _klein_gordon(medium, k, half_width, slip, end, step, probe):
     return np.array(traction[:-1]), index * spacing, np.array(field[:-1])
 
 
-def _plane_strain(medium, k, half_width, slip, end, step, probe, spacing):
-    """The in-plane mode u_y = U(x, t) cos(k y), u_x = X(x, t) sin(k y) of
-    a slip slip(t) cos(k y) on the faults x = n W of a solid periodic across
-    them, from
+def _plane_strain(medium, k, half_width, jump, end, step, probe, spacing, opens=False):
+    """The mode of the wave number k of a jump of the displacement along y, or
+    along x where the fault `opens`, of jump(t) cos(k y) on the faults x = n W of
+    a solid periodic across them. With the displacement U(x, t) cos(k y) in the
+    direction of the jump, and X(x, t) sin(k y) in the other one,
 
-        rho U_tt = mu U_xx - (lambda + 2 mu) k^2 U + (lambda + mu) k X_x,
-        rho X_tt = (lambda + 2 mu) X_xx - mu k^2 X - (lambda + mu) k U_x,
+        rho U_tt = m_u U_xx - m_x k^2 U + (lambda + mu) k X_x,
+        rho X_tt = m_x X_xx - m_u k^2 X - (lambda + mu) k U_x,
 
-    on 0 < x < W / 2, with U = slip / 2 and sigma_xx = 0, i.e.
-    (lambda + 2 mu) X_x = lambda k U, on the fault, and U = 0 and X_x = 0
-    halfway to the next, by finite differences of the second order on the
-    grid of `spacing`, at the Courant number 1/2 of the P wave. Returns, per
-    step, the traction mu (k X + U_x)(0, t) and, at the grid point nearest
-    to x = probe, U, X, U_t, X_t, U_x and X_x; and the position of the
-    point."""
+    on 0 < x < W / 2, for the moduli m_u = mu and m_x = lambda + 2 mu, or the
+    other way around where the fault opens; with U = jump / 2, and without the
+    traction that the jump leaves zero, on the fault, i.e. m_x X_x = lambda k U,
+    or mu k U where it opens; and with U = 0 and X_x = 0 halfway to the next, by
+    finite differences of the second order on the grid of `spacing`, at the
+    Courant number 1/2 of the P wave. Returns, per step, the traction on the fault
+    along the jump, m_u U_x + mu k X, or m_u U_x + lambda k X where it opens, and,
+    at the grid point nearest to x = probe, U, X, U_t, X_t, U_x and X_x; and the
+    position of the point."""
     mu = float(medium.stiffness[3, 3])
     lam = float(medium.stiffness[0, 1])
     modulus = lam + 2.0 * mu
+    of_u, of_x = (modulus, mu) if opens else (mu, modulus)
+    free, held = (mu, lam) if opens else (lam, mu)
     points = int(round(half_width / spacing))
     h = half_width / points
     index = int(round(probe / h))
@@ -1628,10 +1906,8 @@ def _plane_strain(medium, k, half_width, slip, end, step, probe, spacing):
     for n in range(1, total * substeps + 2):
         previous_u, u = along
         previous_x, x = across
-        # sigma_xx = 0 on the fault; X_x = 0, and U odd, halfway to the next
-        x_out = np.concatenate(
-            ([x[1] - 2.0 * h * lam * k * u[0] / modulus], x, [x[-2]])
-        )
+        # the free traction on the fault; X_x = 0, and U odd, halfway to the next
+        x_out = np.concatenate(([x[1] - 2.0 * h * free * k * u[0] / of_x], x, [x[-2]]))
         u_out = np.concatenate(([0.0], u, [-u[-2]]))
         slope_u = (u_out[2:] - u_out[:-2]) / (2.0 * h)
         slope_u[0] = (-3.0 * u[0] + 4.0 * u[1] - u[2]) / (2.0 * h)
@@ -1644,7 +1920,7 @@ def _plane_strain(medium, k, half_width, slip, end, step, probe, spacing):
             + dt
             * dt
             / medium.rho
-            * (mu * curvature_u - modulus * k * k * u + (lam + mu) * k * slope_x)
+            * (of_u * curvature_u - of_x * k * k * u + (lam + mu) * k * slope_x)
         )
         next_x = (
             2.0 * x
@@ -1652,9 +1928,9 @@ def _plane_strain(medium, k, half_width, slip, end, step, probe, spacing):
             + dt
             * dt
             / medium.rho
-            * (modulus * curvature_x - mu * k * k * x - (lam + mu) * k * slope_u)
+            * (of_x * curvature_x - of_u * k * k * x - (lam + mu) * k * slope_u)
         )
-        next_u[0] = 0.5 * slip(n * dt)
+        next_u[0] = 0.5 * jump(n * dt)
         next_u[-1] = 0.0
         if (n - 1) % substeps == 0:
             # the rates of the sample of the step before, centred
@@ -1663,7 +1939,7 @@ def _plane_strain(medium, k, half_width, slip, end, step, probe, spacing):
         along, across = [u, next_u], [x, next_x]
         if n % substeps == 0:
             slope = (-3.0 * next_u[0] + 4.0 * next_u[1] - next_u[2]) / (2.0 * h)
-            traction.append(mu * (k * next_x[0] + slope))
+            traction.append(of_u * slope + held * k * next_x[0])
             field.append(
                 np.array(
                     (
@@ -1677,6 +1953,69 @@ def _plane_strain(medium, k, half_width, slip, end, step, probe, spacing):
                 )
             )
     return np.array(traction[: total + 1]), np.array(field[: total + 1]), index * h
+
+
+def _growing_crack(method, medium, share, count=512, steps=256):
+    """How far the traction of the class `method` is off the constant one on a
+    crack that grows from a point to both sides at the constant speed v, the
+    `share` of the one of the S waves; relative, on the inner half of the crack
+    and in the second half of the time.
+
+    The jump across such a crack is A sqrt(v^2 t^2 - y^2), for a slip (Kostrov,
+    1964; Burridge, 1973) as for an opening (Broberg, 1960). With -Z(k) A the
+    Laplace transform at s = 1 of the traction that A cos(k y) delta(t) leaves,
+    it takes the traction
+
+        A v int_0^inf Z(q / v) / (1 + q^2)^(3/2) dq
+
+    from every point of the crack, at all times. In units of mu and c_s, Z is
+    beta / 2 for a slip along z, R / (2 beta) for one along y and R / (2 alpha)
+    for an opening, with beta^2 = k^2 + 1, alpha^2 = k^2 + 1 / r^2 and
+    R = (k^2 + beta^2)^2 - 4 k^2 alpha beta."""
+    from scipy import integrate, special
+
+    length = 800.0
+    solver = method(medium, length, None, count)
+    slowness = (solver.speed / solver.fastest) ** 2
+
+    def impedance(k):
+        beta, alpha = math.sqrt(k * k + 1.0), math.sqrt(k * k + slowness)
+        if method is Antiplane:
+            return 0.5 * beta
+        # k^2 - alpha beta, without cancellation
+        difference = -(k * k * (1.0 + slowness) + slowness) / (k * k + alpha * beta)
+        rayleigh = 1.0 + 4.0 * k * k * (1.0 + difference)
+        return 0.5 * rayleigh / (alpha if method is Opening else beta)
+
+    taken, _ = integrate.quad(
+        lambda q: share * impedance(q / share) / (1.0 + q * q) ** 1.5,
+        0.0,
+        math.inf,
+        epsrel=1e-10,
+    )
+    # up to the arrival of the waves of the next crack of the period
+    v = share * solver.speed
+    end = 0.9 * length / (solver.fastest + 2.0 * v)
+    time = np.linspace(0.0, end, steps + 1)
+    front = v * time
+    argument = np.outer(solver.k, front)
+    # the modes of the jump and of its rate, as rfft gives them, without the
+    # shortest ones, which the front has at all wave numbers
+    modes = np.exp(1j * solver.k * solver.y[0]) * (count / length)
+    modes *= np.cos(0.5 * math.pi * solver.k / solver.k[-1]) ** 2
+    shape = np.divide(
+        special.j1(argument),
+        argument,
+        out=np.full_like(argument, 0.5),
+        where=argument > 0.0,
+    )
+    jump = modes[:, None] * math.pi * front**2 * shape
+    rate = modes[:, None] * math.pi * v * front * special.j0(argument)
+    traction = solver.transfer(rate, jump, end / steps) - solver.eta * rate
+    traction = np.fft.irfft(traction, count, axis=0) / (solver.mu * taken)
+    inside = np.abs(solver.y)[:, None] < 0.5 * front
+    inside[:, : steps // 2] = False
+    return float(np.max(np.abs(traction[inside] + 1.0)))
 
 
 def self_test():
@@ -1892,55 +2231,64 @@ def self_test():
     # wave number, whose P waves reach the next fault before the S waves, and
     # its field off the fault, against the finite differences of the plane
     # strain of the mode on a grid of 2.5 cm, to whose error the deviations
-    # converge
+    # converge; and the opening of these modes
     lam, mu = float(medium.stiffness[0, 1]), float(medium.stiffness[3, 3])
+    modulus = lam + 2.0 * mu
     short = 0.06
     inplane_time = time[time <= short + 0.5 * step]
-    for mode, probe_y in ((5, 30.0), (40, 33.0)):
-        inplane = Inplane(medium, 800.0, width, 2 * mode + 2)
-        k = inplane.k[mode]
-        rate_k = np.zeros((inplane.k.size, inplane_time.size), dtype=complex)
+    for (mode, probe_y), method in itertools.product(
+        ((5, 30.0), (40, 33.0)), (Inplane, Opening)
+    ):
+        opens = method is Opening
+        kind = "opening" if opens else "in-plane"
+        solver = method(medium, 800.0, width, 2 * mode + 2)
+        k = solver.k[mode]
+        rate_k = np.zeros((solver.k.size, inplane_time.size), dtype=complex)
         slip_k = np.zeros_like(rate_k)
         rate_k[mode] = [slip_rate(t) for t in inplane_time]
         slip_k[mode] = [slip(t) for t in inplane_time]
-        computed = inplane.transfer(rate_k, slip_k, step)[mode].real
-        computed = computed - inplane.eta * rate_k[mode].real
+        computed = solver.transfer(rate_k, slip_k, step)[mode].real
+        computed = computed - solver.eta * rate_k[mode].real
         exact, values, probe = _plane_strain(
-            medium, k, 0.5 * width, slip, short, step, 0.15 * width, 0.025
+            medium, k, 0.5 * width, slip, short, step, 0.15 * width, 0.025, opens
         )
         check(
-            f"the traction of the in-plane mode k = {k:.4g} / m across periodic faults",
+            f"the traction of the {kind} mode k = {k:.4g} / m across periodic faults",
             float(np.max(np.abs(computed - exact)) / np.max(np.abs(exact))),
             2e-4,
         )
-        angle = k * (inplane.y - inplane.y[0])
+        angle = k * (solver.y - solver.y[0])
         prescribed = {
             "time": inplane_time,
-            "slip-rate": np.outer(rate_k[mode].real, np.cos(angle)),
-            "slip": np.outer(slip_k[mode].real, np.cos(angle)),
+            solver.jumps[0]: np.outer(rate_k[mode].real, np.cos(angle)),
+            solver.jumps[1]: np.outer(slip_k[mode].real, np.cos(angle)),
         }
         u, x, rate_u, rate_x, slope_u, slope_x = values.T
         for side, y in ((1.0, probe_y), (-1.0, probe_y - 140.0)):
-            velocity, stress = inplane.radiated(prescribed, side * probe, y)
-            phase = k * (y - inplane.y[0])
+            velocity, stress = solver.radiated(prescribed, side * probe, y)
+            phase = k * (y - solver.y[0])
             cosine, sine = math.cos(phase), math.sin(phase)
-            # u_y is odd in x and u_x even
-            expected = (
-                (velocity[:, 0], rate_x * sine),
-                (velocity[:, 1], side * rate_u * cosine),
-                (stress[:, 5], mu * (k * x + slope_u) * cosine),
-                (
-                    stress[:, 0],
-                    side * ((lam + 2.0 * mu) * slope_x - lam * k * u) * sine,
-                ),
-                (
-                    stress[:, 1],
-                    side * (lam * slope_x - (lam + 2.0 * mu) * k * u) * sine,
-                ),
-                (stress[:, 2], side * lam * (slope_x - k * u) * sine),
-            )
+            # the displacement along the jump is odd in x, the other one even
+            if opens:
+                expected = (
+                    (velocity[:, 0], side * rate_u * cosine),
+                    (velocity[:, 1], rate_x * sine),
+                    (stress[:, 5], side * mu * (slope_x - k * u) * sine),
+                    (stress[:, 0], (modulus * slope_u + lam * k * x) * cosine),
+                    (stress[:, 1], (lam * slope_u + modulus * k * x) * cosine),
+                    (stress[:, 2], lam * (slope_u + k * x) * cosine),
+                )
+            else:
+                expected = (
+                    (velocity[:, 0], rate_x * sine),
+                    (velocity[:, 1], side * rate_u * cosine),
+                    (stress[:, 5], mu * (k * x + slope_u) * cosine),
+                    (stress[:, 0], side * (modulus * slope_x - lam * k * u) * sine),
+                    (stress[:, 1], side * (lam * slope_x - modulus * k * u) * sine),
+                    (stress[:, 2], side * lam * (slope_x - k * u) * sine),
+                )
             check(
-                f"the in-plane field of the mode k = {k:.4g} / m at "
+                f"the field of the {kind} mode k = {k:.4g} / m at "
                 f"({side * probe:.4g}, {y:.4g}) across periodic faults",
                 fault1d.largest(
                     *(
@@ -1950,6 +2298,67 @@ def self_test():
                 ),
                 1e-2 if mode == 40 else 3e-4,
             )
+
+    # a uniform opening under a load that closes the gap again, in a solid that
+    # extends to infinity: the 0D problem of fault1d
+    given = {"s_xx": -40.0e6, "nuc_xx": 48.0e6, "nuc2_xx": -14.0e6, "mu_s": 0.677}
+    given.update({"mu_d": 0.525, "d_c": 0.02, "tensile_strength": 4.0e6})
+    given.update({"tensile_dc": 0.01, "gap_pressureLoss": 1.0e6})
+    given.update({"gap_pressureLossWidth": 0.004})
+    rupture = {"FL": 16, "faultOpening": 1, "XRef": -1.0e5, "nucleationcount": 2}
+    rupture.update({"t_0": 0.03, "s2_0": 0.05, "t2_0": 0.02})
+    exact = fault1d.Problem(rupture, given, medium, medium).solve(0.12, 1e-5)
+    fault = {name: np.full(8, value) for name, value in given.items()}
+    fault[None] = {key.lower(): value for key, value in rupture.items()}
+    computed = Opening(medium, 800.0, None, 8).solve(fault, 0.12, 3e-5)
+    exact["normal-stress"] = exact["effective-normal-stress"]
+    for name in ("gap", "accumulated-opening", "opening-rate", "normal-stress"):
+        reference = exact[name][::3]
+        error = np.abs(computed[name][:, 0] - reference) / np.max(np.abs(reference))
+        # the rate and the stress jump where the two sides meet
+        jumps = name in ("opening-rate", "normal-stress")
+        check(
+            f"the {name.replace('-', ' ')} of a uniform opening",
+            float(np.mean(error) if jumps else np.max(error)),
+            1e-4,
+        )
+    check(
+        "the rupture and dynamic stress times of a uniform opening",
+        fault1d.largest(
+            *(
+                abs(float(computed[name][0]) - exact[name]) / exact[name]
+                for name in ("rupture-time", "dynamic-stress-time")
+            )
+        ),
+        1e-4,
+    )
+
+    # cracks that grow from a point, and cracks at rest of the half length L / 4
+    # in a row of the period L, under a uniform stress: the jump across them
+    # follows from the stress function of Westergaard (1939)
+    modulus_strain = 4.0 * mu * (lam + mu) / (lam + 2.0 * mu)
+    for method, kind, stiffness in (
+        (Antiplane, "slip along z", 2.0 * mu),
+        (Inplane, "slip along y", modulus_strain),
+        (Opening, "opening", modulus_strain),
+    ):
+        for share in (0.5, 0.8):
+            check(
+                f"the traction on a crack that grows at {share:g} c_s, with a jump of "
+                f"the {kind}",
+                _growing_crack(method, medium, share),
+                2e-4,
+            )
+        solver = method(medium, 800.0, None, 1024)
+        ratio = np.cos(math.pi * solver.y / 800.0) / math.cos(0.25 * math.pi)
+        jump = np.arccosh(np.maximum(ratio, 1.0)) * 4.0 * 800.0 / (math.pi * stiffness)
+        smooth = np.cos(0.5 * math.pi * solver.k / solver.k[-1]) ** 2
+        taken = np.fft.irfft(solver.stiffness * smooth * np.fft.rfft(jump), 1024)
+        check(
+            f"the traction on a row of cracks at rest, with a jump of the {kind}",
+            float(np.max(np.abs(taken[np.abs(solver.y) < 100.0] - 1.0))),
+            2e-4,
+        )
 
     # a mode that decays within a fraction of the width does not reach the
     # next fault, but for the part of the slip faster than c |k|, which is

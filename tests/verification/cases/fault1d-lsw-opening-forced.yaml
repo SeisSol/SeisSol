@@ -1,0 +1,32 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A fault under tension that its bond holds until the forced rupture breaks it:
+# within t_0 from the forced rupture time on, the tensile strength vanishes, and
+# with it the cohesion that holds the fault across its gap. The nucleation then
+# closes the gap, which is a few millimetres wide.
+!ConstantMap
+map:
+  s_xx:                6.0e6
+  s_yy:                0.0
+  s_zz:                0.0
+  s_xy:                8.0e6
+  s_yz:                0.0
+  s_xz:                0.0
+  nuc_xx:              -16.0e6
+  nuc_yy:              0.0
+  nuc_zz:              0.0
+  nuc_xy:              0.0
+  nuc_yz:              0.0
+  nuc_xz:              0.0
+  mu_s:                0.677
+  mu_d:                0.525
+  d_c:                 0.4
+  cohesion:            -10.0e6
+  forced_rupture_time: 0.005
+  tensile_strength:    9.0e6
+  tensile_dc:          0.4

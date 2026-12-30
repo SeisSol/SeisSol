@@ -1371,6 +1371,8 @@ set(SEISSOL_DAMPING "DynamicRupture.nonlinearRadiationDamping=1")
 set(SEISSOL_DRAG "DynamicRupture.roughnessDrag=1")
 # a shear zone that flows where that takes less traction than its friction
 set(SEISSOL_FLOW "DynamicRupture.viscousFlow=1" "DynamicRupture.flow_referenceSlipRate=1.0")
+# a fault whose two sides part where it is under tension
+set(SEISSOL_OPENING "DynamicRupture.faultOpening=1")
 set(SEISSOL_NORMAL_AVERAGE "DynamicRupture.strengthNormalStress='average'")
 set(SEISSOL_NORMAL_LINEAR "DynamicRupture.strengthNormalStress='linear'")
 set(SEISSOL_COLLOCATION "DynamicRupture.frictionTimeRule='collocation'")
@@ -1429,6 +1431,19 @@ seissol_add_rupture(NAME rupture-lsw-rough FL 16 FAULT fault-lsw-rough.yaml NO_S
                     SET ${SEISSOL_DRAG})
 seissol_add_rupture(NAME rupture-lsw-smooth FL 16 FAULT fault-lsw-smooth.yaml NO_SNAPSHOT
                     SET ${SEISSOL_DRAG})
+# A fault that opens has exact solutions on fault1d, too. Here, a patch of it opens and closes again
+# within the run, next to a part that stays closed; and where nothing pulls at the fault, the
+# rupture is the one of a fault that cannot open. The normal velocity is the one of the plus side,
+# and so it is not in the output of the patch, which is compared with a fault of other sides.
+set(SEISSOL_PATCH_OPENS
+    ${SEISSOL_OPENING} "DynamicRupture.nucleationcount=2"
+    "DynamicRupture.s2_0=1.46484375e-03" "DynamicRupture.t2_0=9.765625e-04"
+    "Pickpoint.OutputMask=1 1 0 1 1 1 0 1 1 1 1 0 1")
+seissol_add_rupture(NAME rupture-lsw-opening FL 16 FAULT fault-lsw-opening.yaml NO_SNAPSHOT
+                    SET ${SEISSOL_PATCH_OPENS}
+                    ACTIVITY "SRs|SRd:1e-6" "OpR:1.0" "Gap:1.0e-3")
+seissol_add_rupture(NAME rupture-lsw-closed FL 16 FAULT fault-lsw.yaml NO_SNAPSHOT
+                    SET ${SEISSOL_OPENING})
 # thermal pressurization, which fault1d holds against its exact solution as well; and all that a
 # slip weakening law takes at once
 set(SEISSOL_LSW_TERMS
@@ -1542,6 +1557,12 @@ seissol_add_rupture(NAME rupture-rs-fvw-tp-no-flow FL 103 FAULT fault-rs-fvw-tp-
 # pressurization from the point
 seissol_add_rupture(NAME rupture-rs-fvw-tp-normal-linear FL 103 FAULT fault-rs-fvw-tp.yaml
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_NORMAL_LINEAR} NO_SNAPSHOT)
+# a patch that opens and closes again, and a fault that could open but does not, as above
+seissol_add_rupture(NAME rupture-rs-fvw-tp-opening FL 103 FAULT fault-rs-fvw-tp-opening.yaml
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_PATCH_OPENS} NO_SNAPSHOT
+                    ACTIVITY "SRs|SRd:1e-6" "OpR:1.0" "Gap:1.0e-3")
+seissol_add_rupture(NAME rupture-rs-fvw-tp-closed FL 103 FAULT fault-rs-fvw-tp.yaml
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_OPENING} NO_SNAPSHOT)
 
 foreach (law yoffe:33 gaussian:34)
   string(REPLACE ":" ";" law ${law})
@@ -1611,6 +1632,49 @@ seissol_add_rupture(NAME rupture-rs-fvw-flow-regularized FL 103 FAULT fault-rs-f
 seissol_add_rupture(NAME rupture-rs-fvw-flow-zero FL 103 FAULT fault-rs-fvw-flow-zero.yaml
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_FLOW}
                     EXPECT_FAILURE "It has to be positive; it may be infinite")
+# a gap bears no traction and needs a law whose strength is known without it
+foreach (case imposed-yoffe:33:fault-imposed.yaml lsw-tpapprox:1058:fault-lsw.yaml)
+  string(REPLACE ":" ";" case ${case})
+  list(GET case 0 name)
+  list(GET case 1 number)
+  list(GET case 2 fault)
+  seissol_add_rupture(NAME rupture-${name}-opening FL ${number} FAULT ${fault}
+                      SET ${SEISSOL_OPENING}
+                      EXPECT_FAILURE "Faults that open .* need linear slip weakening")
+endforeach()
+foreach (term REGULARIZED DAMPING DRAG COLLOCATION)
+  string(TOLOWER ${term} name)
+  set(values ${SEISSOL_${term}})
+  if (term STREQUAL "DAMPING")
+    list(APPEND values "DynamicRupture.nrd_exponent=4")
+  endif()
+  seissol_add_rupture(NAME rupture-lsw-opening-${name} FL 16 FAULT fault-lsw.yaml
+                      SET ${SEISSOL_OPENING} ${values}
+                      EXPECT_FAILURE "Faults that open .* do not go together with")
+endforeach()
+foreach (case
+         "negative-strength:It has to be zero or positive, and finite"
+         "no-distance:It has to be positive: give tensile_dc"
+         "negative-pressure:Pa when it opens. It has to be zero or positive"
+         "no-width:m of its gap. It has to be positive and finite"
+         "width-missing:It has to give both, or none of the two")
+  string(REGEX MATCH "^([^:]+):(.*)$" matched ${case})
+  seissol_add_rupture(NAME rupture-lsw-opening-${CMAKE_MATCH_1} FL 16
+                      FAULT fault-lsw-opening-${CMAKE_MATCH_1}.yaml
+                      SET ${SEISSOL_OPENING}
+                      EXPECT_FAILURE "${CMAKE_MATCH_2}")
+endforeach()
+seissol_add_minitest(
+    NAME refused-opening-porous
+    MESH fault48
+    PARAMETERS wave.par
+    FILES fault1d-lsw-porous.yaml
+    STEPS 20
+    REQUIRE equations=poroelastic
+    SET "DynamicRupture.FL=16" "DynamicRupture.ModelFileName='fault1d-lsw-porous.yaml'"
+        ${SEISSOL_OPENING}
+    EXPECT_FAILURE "Faults in a porous medium cannot open"
+    LABELS "smoke;dr;refused")
 seissol_add_rupture(NAME rupture-lsw-bimaterial-switched-off FL 6 FAULT fault-lsw.yaml
                     SET "DynamicRupture.prakashClifton=0"
                     EXPECT_FAILURE "Choose FL = 16 to have the law without it")
@@ -1697,6 +1761,15 @@ seissol_add_comparison(
     NAME bitwise-rupture-lsw-normal-linear-mpi4
     REFERENCE rupture-lsw-normal-linear
     CANDIDATE rupture-lsw-normal-linear-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi;dr")
+# a face at the boundary of a rank opens on both ranks alike
+seissol_add_rupture(NAME rupture-lsw-opening-mpi4 FL 16 FAULT fault-lsw-opening.yaml RANKS 4
+                    NO_SNAPSHOT SET ${SEISSOL_PATCH_OPENS} LABELS mpi)
+seissol_add_comparison(
+    NAME bitwise-rupture-lsw-opening-mpi4
+    REFERENCE rupture-lsw-opening
+    CANDIDATE rupture-lsw-opening-mpi4
     TOLERANCE 0
     LABELS "bitwise;mpi;dr")
 
@@ -2295,6 +2368,28 @@ seissol_add_comparison(
     TOLERANCE 0
     RESTARTED 0.5
     LABELS "bitwise;restart;dr")
+# the width of the gap and all the opening so far are a state of their own; the checkpoint is from
+# a time at which the patch is open
+seissol_add_rupture(NAME rupture-lsw-opening-restart FL 16 FAULT fault-lsw-opening.yaml
+                    SET ${SEISSOL_PATCH_OPENS} RESTART 32 NO_SNAPSHOT LABELS restart)
+seissol_add_comparison(
+    NAME bitwise-rupture-lsw-opening-restart
+    REFERENCE rupture-lsw-opening
+    CANDIDATE rupture-lsw-opening-restart
+    TOLERANCE 0
+    RESTARTED 0.5
+    LABELS "bitwise;restart;dr")
+seissol_add_rupture(NAME rupture-rs-fvw-tp-opening-restart FL 103
+                    FAULT fault-rs-fvw-tp-opening.yaml
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_PATCH_OPENS} RESTART 32
+                    NO_SNAPSHOT LABELS restart)
+seissol_add_comparison(
+    NAME bitwise-rupture-rs-fvw-tp-opening-restart
+    REFERENCE rupture-rs-fvw-tp-opening
+    CANDIDATE rupture-rs-fvw-tp-opening-restart
+    TOLERANCE 0
+    RESTARTED 0.5
+    LABELS "bitwise;restart;dr")
 # the first sweep over the time points of a step starts from the slip rate that the step before has
 # left
 seissol_add_rupture(NAME rupture-lsw-collocation-restart FL 16 FAULT fault-lsw.yaml
@@ -2509,6 +2604,9 @@ seissol_add_rupture(NAME rupture-lsw-mirror FL 16 FAULT fault-lsw.yaml
 seissol_add_rupture(NAME rupture-rs-fvw-tp-mirror FL 103 FAULT fault-rs-fvw-tp.yaml
                     MESH fault48-relabel SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_MIRRORED}
                     NO_SNAPSHOT REQUIRE dr-quad-rule=dunavant LABELS "relabel;mirror")
+seissol_add_rupture(NAME rupture-lsw-opening-mirror FL 16 FAULT fault-lsw-opening.yaml
+                    SET ${SEISSOL_PATCH_OPENS} ${SEISSOL_MIRRORED}
+                    NO_SNAPSHOT REQUIRE dr-quad-rule=dunavant LABELS mirror)
 # The rounding grows with the rupture, the more so with rate and state and thermal
 # pressurization: to 8e-13 and 1.4e-10 of the largest value of a column in double precision, and
 # to 2.2e-4 and 4.9e-2 in single, there in the components along the dip, which a rupture along the
@@ -2534,6 +2632,23 @@ seissol_add_comparison(
     CANDIDATE rupture-lsw-smooth
     TOLERANCE 0
     LABELS "identity;dr")
+foreach (law lsw rs-fvw-tp)
+  seissol_add_comparison(
+      NAME identity-rupture-${law}-closed
+      REFERENCE rupture-${law}
+      CANDIDATE rupture-${law}-closed
+      TOLERANCE 0
+      LABELS "identity;dr")
+endforeach()
+seissol_add_comparison(
+    NAME identity-rupture-lsw-opening-mirror
+    REFERENCE rupture-lsw-opening
+    CANDIDATE rupture-lsw-opening-mirror
+    TOLERANCE ${SEISSOL_RUPTURE_ROUNDING_lsw}
+    SINGLE_TOLERANCE ${SEISSOL_RUPTURE_ROUNDING_SINGLE_lsw}
+    SCALE column
+    NEGATE ${SEISSOL_TURNED_COLUMNS}
+    LABELS "identity;dr;mirror")
 foreach (law lsw rs-fvw-tp)
   seissol_add_comparison(
       NAME identity-rupture-${law}-relabel
@@ -2857,6 +2972,68 @@ seissol_add_fault1d(NAME fault1d-anisotropic-imposed FL 33 FAULT fault1d-imposed
                     MATERIAL material-fault1d-anisotropic.yaml REQUIRE equations=anisotropic
                     LABELS convergence)
 
+# A fault that opens (faultOpening = 1): one load pulls its two sides apart, and another one closes
+# the gap. It radiates plane waves of compression along with those of shear, and while it is open,
+# neither side feels a traction but the pressure of the fluid in the gap. Where the two sides meet
+# again, the normal stress and the opening rate jump: what is left of the errors comes from there.
+set(SEISSOL_FAULT1D_OPENING_MASK "Pickpoint.OutputMask=1 1 1 1 1 1 0 1 1 1 1 0 1")
+set(SEISSOL_FAULT1D_OPENS
+    ${SEISSOL_OPENING} "DynamicRupture.nucleationcount=2"
+    "DynamicRupture.t_0=0.04" "DynamicRupture.s2_0=0.04" "DynamicRupture.t2_0=0.04")
+seissol_add_fault1d(NAME fault1d-lsw-opening FL 16 FAULT fault1d-lsw-opening.yaml STEPS 2048
+                    SET ${SEISSOL_FAULT1D_OPENS} ${SEISSOL_FAULT1D_OPENING_MASK}
+                        ${SEISSOL_FAULT1D_ELEMENTWISE}
+                        "Elementwise.OutputMask=1 1 1 1 1 1 0 1 1 1 1 0 1"
+                    LABELS convergence)
+seissol_add_fault1d(NAME fault1d-lsw-opening-bimaterial FL 16 FAULT fault1d-lsw-opening.yaml
+                    MESH fault1d-bimaterial STEPS 2048
+                    SET ${SEISSOL_FAULT1D_OPENS} ${SEISSOL_FAULT1D_OPENING_MASK}
+                    LABELS convergence)
+seissol_add_fault1d(NAME fault1d-lsw-opening-pressure FL 16
+                    FAULT fault1d-lsw-opening-pressure.yaml STEPS 2048
+                    SET ${SEISSOL_FAULT1D_OPENS} ${SEISSOL_FAULT1D_OPENING_MASK}
+                    LABELS convergence)
+seissol_add_fault1d(NAME fault1d-lsw-opening-forced FL 16 FAULT fault1d-lsw-opening-forced.yaml
+                    SET ${SEISSOL_OPENING} ${SEISSOL_FAULT1D_OPENING_MASK}
+                        "DynamicRupture.s_0=0.03"
+                    LABELS convergence)
+foreach (law aging:3 slip:4 svw:7)
+  string(REPLACE ":" ";" law ${law})
+  list(GET law 0 name)
+  list(GET law 1 number)
+  seissol_add_fault1d(NAME fault1d-rs-${name}-opening FL ${number} FAULT fault1d-rs-opening.yaml
+                      STEPS 2048
+                      SET ${SEISSOL_RS} ${SEISSOL_FAULT1D_OPENS} ${SEISSOL_FAULT1D_OPENING_MASK}
+                      LABELS convergence)
+endforeach()
+seissol_add_fault1d(NAME fault1d-rs-fvw-opening FL 103 FAULT fault1d-rs-fvw-opening.yaml
+                    STEPS 2048
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_FAULT1D_OPENS} ${SEISSOL_FAULT1D_OPENING_MASK}
+                    LABELS convergence)
+# with all that a shear zone of rate and state does; the pore fluid is under pressure at the start
+seissol_add_fault1d(NAME fault1d-rs-fvw-tp-dilatancy-flow-opening FL 103
+                    FAULT fault1d-rs-fvw-tp-dilatancy-flow-opening.yaml STEPS 2048
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_DILATANCY} ${SEISSOL_FLOW}
+                        ${SEISSOL_FAULT1D_OPENS} "DynamicRupture.tp_iniPressure=-1.0e7"
+                        "Pickpoint.OutputMask=1 1 1 1 1 1 0 1 1 1 1 1 1"
+                    LABELS convergence)
+# the opening rate and the slip rate, which each change the normal and the shear traction
+seissol_add_fault1d(NAME fault1d-anisotropic-lsw-opening FL 16 FAULT fault1d-lsw-opening.yaml
+                    MATERIAL material-fault1d-anisotropic.yaml REQUIRE equations=anisotropic
+                    STEPS 2048 SET ${SEISSOL_FAULT1D_OPENS} ${SEISSOL_FAULT1D_OPENING_MASK}
+                    LABELS convergence)
+seissol_add_fault1d(NAME fault1d-anisotropic-lsw-opening-bimaterial FL 16
+                    FAULT fault1d-lsw-opening.yaml MESH fault1d-bimaterial
+                    MATERIAL material-fault1d-anisotropic.yaml REQUIRE equations=anisotropic
+                    STEPS 2048 SET ${SEISSOL_FAULT1D_OPENS} ${SEISSOL_FAULT1D_OPENING_MASK}
+                    LABELS convergence)
+seissol_add_fault1d(NAME fault1d-anisotropic-rs-fvw-opening FL 103
+                    FAULT fault1d-rs-fvw-opening.yaml
+                    MATERIAL material-fault1d-anisotropic.yaml REQUIRE equations=anisotropic
+                    STEPS 2048
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_FAULT1D_OPENS} ${SEISSOL_FAULT1D_OPENING_MASK}
+                    LABELS convergence)
+
 # In an anelastic medium, the radiation damping relaxes: the fault takes the
 # impedance of the unrelaxed medium at once and the rest as a convolution with
 # its slip rate, and the waves disperse on their way to the receivers (see
@@ -3067,6 +3244,11 @@ seissol_add_fault1d(NAME fault1d-lsw-collocation-lts FL 16 FAULT fault1d-lsw.yam
 seissol_add_fault1d(NAME fault1d-rs-fvw-tp-lts FL 103 FAULT fault1d-rs-fvw-tp.yaml
                     MESH fault1d-lts LTS STEPS 2048
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_FAULT1D_TP_OUTPUT}
+                        ${SEISSOL_ENERGY_AT_END}
+                    LABELS "convergence;lts")
+seissol_add_fault1d(NAME fault1d-lsw-opening-lts FL 16 FAULT fault1d-lsw-opening.yaml
+                    MESH fault1d-lts LTS STEPS 2048
+                    SET ${SEISSOL_FAULT1D_OPENS} ${SEISSOL_FAULT1D_OPENING_MASK}
                         ${SEISSOL_ENERGY_AT_END}
                     LABELS "convergence;lts")
 
@@ -3320,6 +3502,28 @@ foreach (choice average linear)
                        PROPERTIES RESOURCE_LOCK verification.spectral.fault2d-inplane)
 endforeach()
 foreach (name inplane inplane-supershear inplane-normal-average inplane-normal-linear)
+  set_tests_properties(verification.fault2d-${name}${SEISSOL_VERIFICATION_SUFFIX}
+                       verification.exact.fault2d-${name}${SEISSOL_VERIFICATION_SUFFIX}
+                       PROPERTIES TIMEOUT ${SEISSOL_FAULT2D_TIMEOUT})
+endforeach()
+# A fault that opens and does not slip (faultOpening = 1), of mode I, held against the spectral method
+# of the opening (antiplane.Opening): under a tension that its bond takes, the opening spreads to both
+# sides of the nucleation on its own, with the P waves as those that carry off what it radiates. In
+# the second case, another load pushes the two sides together again, and the gap closes from the tips
+# of the opening on; as they meet at a speed, the comparison takes the mean deviation of what jumps
+# then (see fault2d-opening.yaml and run_case.compare_opening).
+set(SEISSOL_FAULT2D_OPENS ${SEISSOL_OPENING} ${SEISSOL_ANTIPLANE} ${SEISSOL_FAULT1D_OPENING_MASK})
+seissol_add_fault1d(NAME fault2d-opening FL 16 FAULT fault2d-opening.yaml
+                    MESH fault2d-periodic STEPS 2560
+                    FILES faultreceiver2d-periodic.dat receiver2d-periodic.dat
+                    SET ${SEISSOL_FAULT2D_OPENS} ACTIVITY "OpR:0.1" LABELS convergence)
+seissol_add_fault1d(NAME fault2d-opening-closes FL 16 FAULT fault2d-opening.yaml
+                    MESH fault2d-periodic STEPS 2560
+                    FILES faultreceiver2d-periodic.dat receiver2d-periodic.dat
+                    SET ${SEISSOL_FAULT2D_OPENS} "DynamicRupture.nucleationcount=2"
+                        "DynamicRupture.s2_0=0.115" "DynamicRupture.t2_0=0.02"
+                    ACTIVITY "OpR:0.1" LABELS convergence)
+foreach (name opening opening-closes)
   set_tests_properties(verification.fault2d-${name}${SEISSOL_VERIFICATION_SUFFIX}
                        verification.exact.fault2d-${name}${SEISSOL_VERIFICATION_SUFFIX}
                        PROPERTIES TIMEOUT ${SEISSOL_FAULT2D_TIMEOUT})

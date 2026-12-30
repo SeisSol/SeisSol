@@ -214,6 +214,14 @@ You must not specify both.
      - Pa, –
      - 3, 4, 7, 103, with ``viscousFlow = 1`` only
      - Traction that the shear zone needs to flow at the reference slip rate, and the exponent of the flow (optional, 1 by default; see :ref:`viscous-flow`).
+   * - tensile_strength, tensile_dc
+     - Pa, m
+     - 3, 4, 7, 16, 103, with ``faultOpening = 1`` only
+     - Tension that the bond between the two sides of the fault holds, and the slip and opening that break it (both optional; see :ref:`fault-opening`).
+   * - gap_pressureLoss, gap_pressureLossWidth
+     - Pa, m
+     - 3, 4, 7, 16, 103, with ``faultOpening = 1`` only
+     - Pressure that the pore fluid loses in the gap of an open fault, and the width of the gap from which on it has lost it (optional; see :ref:`fault-opening`).
 
 Debugging easi script
 ---------------------

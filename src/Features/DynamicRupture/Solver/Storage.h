@@ -56,9 +56,11 @@ struct DynamicRupture {
   std::size_t stressSourceCount{1};
   /// whether the roughness of the faults drags on their slip
   bool hasRoughnessDrag{false};
+  /// whether the faults may open
+  bool hasOpening{false};
   explicit DynamicRupture(const initializer::parameters::DRParameters* parameters)
       : stressSourceCount(dr::stressSourceCount(*parameters)),
-        hasRoughnessDrag(parameters->isRoughnessDragOn) {}
+        hasRoughnessDrag(parameters->isRoughnessDragOn), hasOpening(parameters->isOpeningOn) {}
 
   virtual ~DynamicRupture() = default;
 
@@ -68,6 +70,8 @@ struct DynamicRupture {
   using RealPtr = Real<Cfg>*;
   template <typename Cfg>
   using PointReals = Real<Cfg>[dr::misc::NumPaddedPoints<Cfg>];
+  template <typename Cfg>
+  using PointDoubles = double[dr::misc::NumPaddedPoints<Cfg>];
   template <typename Cfg>
   using PointFlags = bool[dr::misc::NumPaddedPoints<Cfg>];
   template <typename Cfg>
@@ -127,6 +131,24 @@ struct DynamicRupture {
   struct DragStiffness : public initializer::VariantVariable<PointReals> {};
   /// the largest drag of the roughness (Pa), per point; only with a drag
   struct DragLimit : public initializer::VariantVariable<PointReals> {};
+  /// the tensile strength of the unbroken fault (Pa), per point; as the others down to
+  /// OpeningEnergy only with faults that may open (see dr::friction_law::opening)
+  struct TensileStrength : public initializer::VariantVariable<PointReals> {};
+  /// the slip and opening that break the bond of the two sides (m), per point
+  struct BondDistance : public initializer::VariantVariable<PointReals> {};
+  /// the pressure that the pore fluid loses in a wide gap (Pa), per point
+  struct GapPressureLoss : public initializer::VariantVariable<PointReals> {};
+  /// the width of the gap from which on its fluid has lost that pressure (m), per point
+  struct GapPressureLossWidth : public initializer::VariantVariable<PointReals> {};
+  /// the width of the gap between the two sides (m), per point; zero where they touch
+  struct Gap : public initializer::VariantVariable<PointReals> {};
+  /// all the opening so far (m), per point, which closing does not take back
+  struct Opening : public initializer::VariantVariable<PointReals> {};
+  /// the opening rate of the last sub-step (m/s), per point; negative while the gap closes
+  struct OpeningRate : public initializer::VariantVariable<PointReals> {};
+  /// the work of the change of the normal stress on the opening (J), per point, the quadrature
+  /// weight and the area of the face included; as DREnergyOutput::frictionalEnergy
+  struct OpeningEnergy : public initializer::VariantVariable<PointDoubles> {};
   /// the stress (Pa) of every source of this face, per point, in the coordinates of the face: the
   /// nucleations, then the initial state; see dr::stressSourceCount
   struct StressSourceInFaultCS : public initializer::VariantVariable<PointStresses> {};

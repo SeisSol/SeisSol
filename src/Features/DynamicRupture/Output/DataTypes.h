@@ -16,6 +16,7 @@
 #include "Core/Parallel/Runtime/HostActor.h"
 #include "Core/Parallel/Runtime/Stream.h"
 #include "Features/DynamicRupture/DRParameters.h"
+#include "Features/DynamicRupture/Output/FaultOutputParameters.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "GeneratedCode/general/tensor.h"
 #include "GeneratedCode/tensor.h"
@@ -115,8 +116,19 @@ using Var2D = VarT<2>;
 using Var3D = VarT<3>;
 
 /// The variables of the fault output, in the order of the constants of VariableID.
-using DrVarsT =
-    std::tuple<Var2D, Var3D, Var1D, Var2D, Var3D, Var2D, Var1D, Var1D, Var1D, Var1D, Var1D, Var2D>;
+using DrVarsT = std::tuple<Var2D,
+                           Var3D,
+                           Var1D,
+                           Var2D,
+                           Var3D,
+                           Var2D,
+                           Var1D,
+                           Var1D,
+                           Var1D,
+                           Var1D,
+                           Var1D,
+                           Var2D,
+                           Var3D>;
 
 /// The components of the vector variables of the fault output.
 struct DirectionID {
@@ -137,6 +149,14 @@ struct ParamID {
   static constexpr std::size_t State = 1;
 };
 
+/// The components of the opening variable of the fault output: the width of the gap between the two
+/// sides, the opening rate, and all the opening so far.
+struct OpeningID {
+  static constexpr std::size_t Gap = 0;
+  static constexpr std::size_t Rate = 1;
+  static constexpr std::size_t Accumulated = 2;
+};
+
 /// The variables of the fault output, as indices into DrVarsT and VariableLabels.
 struct VariableID {
   static constexpr std::size_t SlipRate = 0;
@@ -151,11 +171,14 @@ struct VariableID {
   static constexpr std::size_t RuptureTime = 9;
   static constexpr std::size_t DynamicStressTime = 10;
   static constexpr std::size_t ThermalPressurizationVariables = 11;
-  static constexpr std::size_t Size = 12;
+  static constexpr std::size_t Opening = 12;
+  static constexpr std::size_t Size = 13;
 };
 
 static_assert(std::tuple_size_v<DrVarsT> == VariableID::Size,
               "DrVarsT holds one entry per variable of VariableID.");
+static_assert(VariableID::Size == initializer::parameters::FaultOutputVariableCount,
+              "The output mask has a bit for each variable of VariableID.");
 
 const inline std::vector<std::vector<std::string>> VariableLabels = {{"SRs", "SRd"},
                                                                      {"T_s", "T_d", "P_n"},
@@ -168,7 +191,8 @@ const inline std::vector<std::vector<std::string>> VariableLabels = {{"SRs", "SR
                                                                      {"PSR"},
                                                                      {"RT"},
                                                                      {"DS"},
-                                                                     {"P_f", "Tmp"}};
+                                                                     {"P_f", "Tmp"},
+                                                                     {"Gap", "OpR", "AOp"}};
 
 } // namespace seissol::dr::output
 

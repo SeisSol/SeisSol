@@ -11,6 +11,7 @@
 #include "Core/Common/Marker.h"
 #include "Core/Common/Real.h"
 #include "Features/DynamicRupture/Misc.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/FaultOpening.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawContext.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
 #include "Features/DynamicRupture/Typedefs.h"
@@ -23,9 +24,9 @@ namespace seissol::dr::friction_law {
 /**
  * A time step of the friction law `LawT` at the points of a range of a face, on the host and the
  * device alike (see FrictionLawContext): for each sub-step, the stresses from the interpolated
- * unknowns, also that of which the law takes its strength (evaluateStresses), the friction and the
- * slip (LawT::updateFrictionAndSlip), the outputs and the imposed state; then the energies. The law
- * supplies the hooks:
+ * unknowns, also that of which the law takes its strength (evaluateStresses), the opening of a
+ * fault that may open (openFault), the friction and the slip (LawT::updateFrictionAndSlip), the
+ * outputs and the imposed state; then the energies. The law supplies the hooks:
  *   SlipRateAtIntervalEnds, CollocatesInTime, preHook(ctx), updateFrictionAndSlip(ctx, timeIndex),
  *   dynamicStressQuantity(ctx), saveDynamicStressOutput(ctx, previous, times), postHook(ctx).
  */
@@ -62,6 +63,9 @@ struct FrictionLawDriver {
         forEachPoint(ctx, [&](std::uint32_t pointIndex) {
           previousSlipRate[pointIndex] = ctx.data->slipRateMagnitude[ctx.ltsFace][pointIndex];
         });
+        if (opens(ctx)) {
+          addOpeningRate(ctx, previousSlipRate);
+        }
         alignas(pointAlignment<Cfg, Type>()) const PointValues<Cfg, Type>
             previousDynamicStressQuantity = LawT::dynamicStressQuantity(ctx);
 
@@ -72,17 +76,31 @@ struct FrictionLawDriver {
                          LawT::CollocatesInTime
                              ? ctx.fullUpdateTime + ctx.args->slipTimes[timeIndex]
                              : updateTime);
+        if (opens(ctx)) {
+          openFault(ctx, timeIndex, times.start);
+        }
 
         common::initializeTractionResults<Cfg, Type>(
             ctx.faultStresses, ctx.tractionResults, firstPoint(ctx));
 
         LawT::updateFrictionAndSlip(ctx, timeIndex);
 
+        // how fast the two sides move relative to each other: the slip rate, unless they move apart
+        const real* rate = &ctx.data->slipRateMagnitude[ctx.ltsFace][firstPoint(ctx)];
+        alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> rateWithOpening{};
+        if (opens(ctx)) {
+          forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+            rateWithOpening[pointIndex] = ctx.data->slipRateMagnitude[ctx.ltsFace][pointIndex];
+          });
+          addOpeningRate(ctx, rateWithOpening);
+          rate = &rateWithOpening[firstPoint(ctx)];
+        }
+
         // time-dependent outputs
         common::saveRuptureFrontOutput<Cfg, Type>(ctx.data->ruptureTimePending[ctx.ltsFace],
                                                   ctx.data->ruptureTime[ctx.ltsFace],
                                                   &previousSlipRate[firstPoint(ctx)],
-                                                  ctx.data->slipRateMagnitude[ctx.ltsFace],
+                                                  rate,
                                                   rateTimes.previousPoint,
                                                   rateTimes.point,
                                                   firstPoint(ctx));
@@ -102,7 +120,7 @@ struct FrictionLawDriver {
 
         if (isFrictionEnergyRequired && isCheckAbortCriteraEnabled) {
           common::updateTimeSinceSlipRateBelowThreshold<Cfg, Type>(
-              ctx.data->slipRateMagnitude[ctx.ltsFace],
+              rate,
               ctx.data->ruptureTimePending[ctx.ltsFace],
               ctx.data->energyData[ctx.ltsFace],
               dt,
@@ -140,6 +158,16 @@ struct FrictionLawDriver {
                                                  ctx.data->godunovData[ctx.ltsFace],
                                                  energiesFromAcrossFaultVelocities,
                                                  firstPoint(ctx));
+        if (opens(ctx)) {
+          common::computeOpeningEnergy<Cfg, Type>(ctx.data->openingEnergy[ctx.ltsFace],
+                                                  ctx.data->qInterpolatedPlus[ctx.ltsFace],
+                                                  ctx.data->qInterpolatedMinus[ctx.ltsFace],
+                                                  ctx.data->impAndEta[ctx.ltsFace],
+                                                  ctx.args->timeWeights,
+                                                  ctx.args->spaceWeights,
+                                                  ctx.data->godunovData[ctx.ltsFace],
+                                                  firstPoint(ctx));
+        }
       }
     }
   }

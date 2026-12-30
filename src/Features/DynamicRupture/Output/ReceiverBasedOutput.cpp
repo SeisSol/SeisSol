@@ -32,10 +32,12 @@
 #include "Features/DynamicRupture/Output/NoFault.h"
 #include "Features/DynamicRupture/Output/OutputAux.h"
 #include "Features/DynamicRupture/Output/RateAndState.h"
+#include "Features/DynamicRupture/Physics/FaultOpening.h"
 #include "Features/DynamicRupture/Physics/FaultSkin.h"
 #include "Features/DynamicRupture/Physics/FaultStrength.h"
 #include "Features/DynamicRupture/Physics/NonlinearDamping.h"
 #include "Features/DynamicRupture/Physics/RoughnessDrag.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/FaultOpening.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "Features/DynamicRupture/Typedefs.h"
@@ -61,6 +63,7 @@
 #include <functional>
 #include <memory>
 #include <numeric>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -94,6 +97,10 @@ std::vector<std::size_t> ReceiverOutput::getOutputVariables() const {
     variables.push_back(drStorage_->info<LTSThermalPressurization::Pressure>().index);
   } else if (drParameters_->isDilatancyOn) {
     variables.push_back(drStorage_->info<LTSDrainage::Pressure>().index);
+  }
+  if (drParameters_->isOpeningOn) {
+    variables.push_back(drStorage_->info<DynamicRupture::Gap>().index);
+    variables.push_back(drStorage_->info<DynamicRupture::Opening>().index);
   }
   return variables;
 }
@@ -501,7 +508,11 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
         takeSimulation();
 
         this->computeLocalStresses(local);
-        const double strength = derived().computeLocalStrength(local);
+        if (drParameters_->isOpeningOn) {
+          this->openLocalFault(local);
+        }
+        // the strength of a point at a gap is its cohesion, as it is under no compression
+        const double strength = derived().computeLocalStrength(local) * local.cohesionShare;
         const double strengthSlope = derived().computeLocalStrengthSlope(local);
         derived().updateLocalTractions(local, strength, strengthSlope);
 
@@ -557,7 +568,7 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
           transientTractions(DirectionID::Dip, level, i) =
               rotatedUpdatedStress[QuantityIndices::XZ];
           transientTractions(DirectionID::Normal, level, i) =
-              local.transientNormalTraction - local.fluidPressure;
+              local.transientNormalTraction - local.pressureInFault();
         }
 
         auto& frictionAndState = std::get<VariableID::FrictionAndState>(outputData->vars);
@@ -594,7 +605,7 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
           totalTractions(DirectionID::Dip, level, i) =
               rotatedUpdatedStress[QuantityIndices::XZ] + rotatedInitStress[QuantityIndices::XZ];
           totalTractions(DirectionID::Normal, level, i) = local.transientNormalTraction -
-                                                          local.fluidPressure +
+                                                          local.pressureInFault() +
                                                           rotatedInitStress[QuantityIndices::XX];
         }
 
@@ -641,6 +652,13 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
                 stateAt<LTSThermalPressurization::Temperature>(local, local.gpIndex);
           }
           tpVariables(TPID::Pressure, level, i) = local.fluidPressure;
+        }
+
+        auto& opening = std::get<VariableID::Opening>(outputData->vars);
+        if (opening.isActive) {
+          opening(OpeningID::Gap, level, i) = local.gap;
+          opening(OpeningID::Rate, level, i) = local.openingRate;
+          opening(OpeningID::Accumulated, level, i) = local.opening;
         }
       }
     }
@@ -790,6 +808,105 @@ void ReceiverOutputImpl<Derived>::computeLocalStresses(LocalInfo<Cfg>& local) {
     local.faceAlignedStress33 =
         local.faceAlignedValuesPlus[QuantityIndices::ZZ] + missingSigmaValues;
     local.faceAlignedStress23 = local.faceAlignedValuesPlus[QuantityIndices::YZ];
+  }
+}
+
+template <typename Derived>
+template <typename Cfg>
+void ReceiverOutputImpl<Derived>::openLocalFault(LocalInfo<Cfg>& local) {
+  constexpr bool IsCoupled = model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic;
+  // in the precision of the friction laws where the very solve of theirs runs
+  using RealT = std::conditional_t<IsCoupled, Real<Cfg>, double>;
+
+  auto& layer = *local.layer;
+  // the parameters stay as they are during the run, so that the host has them
+  const auto parameter = [&local](const auto* values) {
+    return static_cast<RealT>(values[local.ltsId][local.gpIndex]);
+  };
+  const auto& impAndEta = layer.template var<DynamicRupture::ImpAndEta>(Cfg())[local.ltsId];
+  const auto& impedanceMatrices =
+      layer.template var<DynamicRupture::ImpedanceMatrices>(Cfg())[local.ltsId];
+
+  // two sides that touch, unless it turns out otherwise
+  local.openingRate = 0;
+  local.atGap.reset();
+  local.cohesionShare = 1;
+
+  local.gap = stateAt<DynamicRupture::Gap>(local, local.gpIndex);
+  local.opening = stateAt<DynamicRupture::Opening>(local, local.gpIndex);
+  const auto slip =
+      static_cast<RealT>(stateAt<DynamicRupture::AccumulatedSlipMagnitude>(local, local.gpIndex));
+
+  auto bondShare = friction_law::opening::bondShare(
+      slip,
+      static_cast<RealT>(local.opening),
+      parameter(layer.template var<DynamicRupture::BondDistance>(Cfg())));
+  if (layer.template has<LTSLinearSlipWeakening::ForcedRuptureTime>()) {
+    const auto broken = friction_law::common::forcedRupture(
+        static_cast<RealT>(local.time),
+        parameter(layer.template var<LTSLinearSlipWeakening::ForcedRuptureTime>(Cfg())),
+        static_cast<RealT>(drParameters_->t0[0]));
+    bondShare = std::min(bondShare, static_cast<RealT>(1.0) - broken);
+  }
+
+  // the gap at an instant: no time passes that would change it
+  const friction_law::opening::Gap<RealT> gap{
+      .width = static_cast<RealT>(local.gap),
+      .duration = 0,
+      .bond = parameter(layer.template var<DynamicRupture::TensileStrength>(Cfg())) * bondShare,
+      .pressureLoss = parameter(layer.template var<DynamicRupture::GapPressureLoss>(Cfg())),
+      .pressureLossWidth =
+          parameter(layer.template var<DynamicRupture::GapPressureLossWidth>(Cfg()))};
+  const double pressure = drParameters_->isThermalPressureOn ? drParameters_->initialPressure : 0.0;
+  const auto stick = static_cast<RealT>(local.normalStressUnder(pressure));
+
+  // whether the point is open, and what it then takes off the stresses
+  const auto open = [&](const auto& point, double etaNormal, double etaShear1, double etaShear2) {
+    if (gap.width <= 0 && point.normalStressAt(0) <= gap.bond) {
+      return;
+    }
+    local.openingRate = point.openingRate(gap);
+    local.atGap = {.tension = gap.tensionAt(gap.width), .pressure = pressure};
+    local.cohesionShare = bondShare;
+    const double normalUpdate = etaNormal * local.openingRate;
+    const double tractionUpdate1 = etaShear1 * local.openingRate;
+    const double tractionUpdate2 = etaShear2 * local.openingRate;
+    local.transientNormalTraction -= normalUpdate;
+    local.faceAlignedStress12 -= tractionUpdate1;
+    local.faceAlignedStress13 -= tractionUpdate2;
+    // (that of the plus side, as in applySlipRate())
+    if constexpr (IsCoupled) {
+      constexpr std::size_t Count = tensor::Zplus<Cfg>::Shape[0];
+      local.faultNormalVelocity -= impedanceMatrices.impedance[0 * Count + 0] * normalUpdate +
+                                   impedanceMatrices.impedance[1 * Count + 0] * tractionUpdate1 +
+                                   impedanceMatrices.impedance[2 * Count + 0] * tractionUpdate2;
+    } else {
+      local.faultNormalVelocity -= impAndEta.invZp * normalUpdate;
+    }
+  };
+
+  if constexpr (IsCoupled) {
+    const auto* eta = impedanceMatrices.eta;
+    const RealT cohesion =
+        layer.template has<LTSLinearSlipWeakening::Cohesion>()
+            ? -parameter(layer.template var<LTSLinearSlipWeakening::Cohesion>(Cfg())) * bondShare
+            : 0;
+    open(
+        friction_law::CoupledPoint<Cfg>{
+            .impAndEta = impAndEta,
+            .impedanceMatrices = impedanceMatrices,
+            .stick = stick,
+            .traction1 = static_cast<RealT>(local.iniTraction1 + local.faceAlignedStress12),
+            .traction2 = static_cast<RealT>(local.iniTraction2 + local.faceAlignedStress13),
+            .cohesion = cohesion},
+        eta[0],
+        eta[1],
+        eta[2]);
+  } else {
+    open(friction_law::UncoupledPoint<double>{.stick = stick, .eta = impAndEta.etaP},
+         impAndEta.etaP,
+         0,
+         0);
   }
 }
 

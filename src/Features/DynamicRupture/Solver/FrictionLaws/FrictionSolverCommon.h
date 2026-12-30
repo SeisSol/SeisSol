@@ -673,6 +673,17 @@ SEISSOL_HOSTDEVICE inline Real<Cfg> crossingTime(Real<Cfg> previousValue,
   return between ? previousTime + fraction * (currentTime - previousTime) : previousTime;
 }
 
+/// How far the forced rupture has broken a point of the fault at the time `time`: not at all until
+/// `onset`, and completely from the rise time `riseTime` after it on.
+template <typename RealT>
+[[nodiscard]] SEISSOL_HOSTDEVICE inline RealT
+    forcedRupture(RealT time, RealT onset, RealT riseTime) {
+  if (riseTime == 0) {
+    return static_cast<RealT>(time >= onset);
+  }
+  return misc::clamp((time - onset) / riseTime, static_cast<RealT>(0.0), static_cast<RealT>(1.0));
+}
+
 /**
  * Sets the rupture time of the points whose slip rate exceeds 0.001 m/s for the first time.
  *
@@ -686,7 +697,7 @@ SEISSOL_HOSTDEVICE inline Real<Cfg> crossingTime(Real<Cfg> previousValue,
  * @param[in,out] ruptureTime the rupture times, left as they are where a point does not rupture now
  * @param[in] previousSlipRateMagnitude the slip rate of the previous evaluation, indexed from the
  * first point of the range on (unlike the others, whose index is that of the point in the face)
- * @param[in] slipRateMagnitude the slip rate of the current evaluation
+ * @param[in] slipRateMagnitude the slip rate of the current evaluation, indexed likewise
  * @param[in] previousTime the time point of the previous evaluation
  * @param[in] currentTime the time point of the current evaluation
  * @param[in] startIndex the first point of the range
@@ -696,7 +707,7 @@ SEISSOL_HOSTDEVICE inline void
     saveRuptureFrontOutput(bool ruptureTimePending[misc::NumPaddedPoints<Cfg>],
                            Real<Cfg> ruptureTime[misc::NumPaddedPoints<Cfg>],
                            const Real<Cfg>* previousSlipRateMagnitude,
-                           const Real<Cfg> slipRateMagnitude[misc::NumPaddedPoints<Cfg>],
+                           const Real<Cfg>* slipRateMagnitude,
                            Real<Cfg> previousTime,
                            Real<Cfg> currentTime,
                            uint32_t startIndex = 0) {
@@ -709,9 +720,9 @@ SEISSOL_HOSTDEVICE inline void
   for (auto index = Range::Start; index < Range::End; index += Range::Step) {
     const auto pointIndex{startIndex + index};
     constexpr Real<Cfg> RuptureFrontThreshold = 0.001;
-    if (ruptureTimePending[pointIndex] && slipRateMagnitude[pointIndex] > RuptureFrontThreshold) {
+    if (ruptureTimePending[pointIndex] && slipRateMagnitude[index] > RuptureFrontThreshold) {
       ruptureTime[pointIndex] = crossingTime<Cfg>(previousSlipRateMagnitude[index],
-                                                  slipRateMagnitude[pointIndex],
+                                                  slipRateMagnitude[index],
                                                   RuptureFrontThreshold,
                                                   previousTime,
                                                   currentTime);
@@ -763,16 +774,17 @@ SEISSOL_HOSTDEVICE inline void
 
 /**
  * Updates the time since the slip rate fell below the threshold of the abort criteria: it grows by
- * `dt` while the slip rate is below, is zero while it is not, and infinite before the rupture.
+ * `dt` while the slip rate is below, is zero while it is not, and infinite before the rupture. The
+ * index of the slip rate `slipRateMagnitude` counts from the first point of the range on.
  */
 template <typename Cfg, RangeType Type = RangeType::CPU>
-SEISSOL_HOSTDEVICE inline void updateTimeSinceSlipRateBelowThreshold(
-    const Real<Cfg> slipRateMagnitude[misc::NumPaddedPoints<Cfg>],
-    const bool ruptureTimePending[misc::NumPaddedPoints<Cfg>],
-    DREnergyOutput<Cfg>& __restrict energyData,
-    const Real<Cfg> dt,
-    const Real<Cfg> slipRateThreshold,
-    uint32_t startIndex = 0) {
+SEISSOL_HOSTDEVICE inline void
+    updateTimeSinceSlipRateBelowThreshold(const Real<Cfg>* slipRateMagnitude,
+                                          const bool ruptureTimePending[misc::NumPaddedPoints<Cfg>],
+                                          DREnergyOutput<Cfg>& __restrict energyData,
+                                          const Real<Cfg> dt,
+                                          const Real<Cfg> slipRateThreshold,
+                                          uint32_t startIndex = 0) {
 
   using Range = NumPoints<Cfg, Type>::Range;
   auto* timeSinceSlipRateBelowThreshold = energyData.timeSinceSlipRateBelowThreshold;
@@ -783,7 +795,7 @@ SEISSOL_HOSTDEVICE inline void updateTimeSinceSlipRateBelowThreshold(
   for (auto index = Range::Start; index < Range::End; index += Range::Step) {
     const auto pointIndex{startIndex + index};
     if (not ruptureTimePending[pointIndex]) {
-      if (slipRateMagnitude[pointIndex] < slipRateThreshold) {
+      if (slipRateMagnitude[index] < slipRateThreshold) {
         timeSinceSlipRateBelowThreshold[pointIndex] += dt;
       } else {
         timeSinceSlipRateBelowThreshold[pointIndex] = 0;
@@ -944,6 +956,60 @@ SEISSOL_HOSTDEVICE inline void computeFrictionEnergy(
 #pragma unroll
     for (uint32_t d = 0; d < 3; ++d) {
       slip[d][i] = localSlip[d][index];
+    }
+  }
+}
+
+/// Adds what a whole time step contributes to the work of the normal stress on the opening of the
+/// fault, from the unknowns of both sides as computeFrictionEnergy takes them for the friction.
+template <typename Cfg, RangeType Type = RangeType::CPU>
+SEISSOL_HOSTDEVICE inline void computeOpeningEnergy(
+    double openingEnergy[misc::NumPaddedPoints<Cfg>],
+    const Real<Cfg> qInterpolatedPlus[misc::TimeSteps<Cfg>][tensor::QInterpolated<Cfg>::size()],
+    const Real<Cfg> qInterpolatedMinus[misc::TimeSteps<Cfg>][tensor::QInterpolated<Cfg>::size()],
+    const ImpedancesAndEta<Cfg>& __restrict impAndEta,
+    const Real<Cfg> timeWeights[misc::TimeSteps<Cfg>],
+    const Real<Cfg> spaceWeights[seissol::kernels::NumSpaceQuadraturePoints<Cfg>],
+    const DRGodunovData<Cfg>& __restrict godunovData,
+    size_t startIndex = 0) {
+  using QInterpolatedShapeT =
+      const Real<Cfg>(*)[misc::NumQuantities<Cfg>][misc::NumPaddedPoints<Cfg>];
+  const auto* __restrict qIPlus = reinterpret_cast<QInterpolatedShapeT>(qInterpolatedPlus);
+  const auto* __restrict qIMinus = reinterpret_cast<QInterpolatedShapeT>(qInterpolatedMinus);
+
+  using namespace dr::misc::quantity_indices;
+
+  // the normal traction of the waves from the tractions of both sides; those along the fault
+  // contribute only with an anisotropic impedance
+  constexpr std::uint32_t Count = 3;
+  Real<Cfg> bPlus[Count]{};
+  Real<Cfg> bMinus[Count]{};
+  if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
+#pragma unroll
+    for (std::uint32_t d = 0; d < Count; ++d) {
+      bPlus[d] = godunovData.tractionPlusMatrix[d];
+      bMinus[d] = godunovData.tractionMinusMatrix[d];
+    }
+  } else {
+    bPlus[0] = impAndEta.etaP * impAndEta.invZp;
+    bMinus[0] = impAndEta.etaP * impAndEta.invZpNeig;
+  }
+
+  using Range = NumPoints<Cfg, Type>::Range;
+  for (size_t o = 0; o < misc::TimeSteps<Cfg>; ++o) {
+    const Real<Cfg> weight =
+        -static_cast<Real<Cfg>>(godunovData.doubledSurfaceArea) * timeWeights[o];
+#ifndef ACL_DEVICE
+#pragma omp simd
+#endif
+    for (size_t index = Range::Start; index < Range::End; index += Range::Step) {
+      const size_t i{startIndex + index};
+      const Real<Cfg> normalStress = bPlus[0] * qIPlus[o][N][i] + bPlus[1] * qIPlus[o][T1][i] +
+                                     bPlus[2] * qIPlus[o][T2][i] + bMinus[0] * qIMinus[o][N][i] +
+                                     bMinus[1] * qIMinus[o][T1][i] + bMinus[2] * qIMinus[o][T2][i];
+      const Real<Cfg> openingRate = qIMinus[o][U][i] - qIPlus[o][U][i];
+      openingEnergy[i] +=
+          weight * spaceWeights[i / Cfg::NumSimulations] * (normalStress * openingRate);
     }
   }
 }

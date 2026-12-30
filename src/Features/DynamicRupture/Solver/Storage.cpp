@@ -42,6 +42,16 @@ void DynamicRupture::addTo(Storage& storage) {
     storage.add<DragStiffness>(mask, Alignment, allocationModeDR(), true);
     storage.add<DragLimit>(mask, Alignment, allocationModeDR(), true);
   }
+  if (hasOpening) {
+    storage.add<TensileStrength>(mask, Alignment, allocationModeDR(), true);
+    storage.add<BondDistance>(mask, Alignment, allocationModeDR(), true);
+    storage.add<GapPressureLoss>(mask, Alignment, allocationModeDR(), true);
+    storage.add<GapPressureLossWidth>(mask, Alignment, allocationModeDR(), true);
+    storage.add<Gap>(mask, Alignment, allocationModeDR());
+    storage.add<Opening>(mask, Alignment, allocationModeDR());
+    storage.add<OpeningRate>(mask, Alignment, allocationModeDR());
+    storage.add<OpeningEnergy>(mask, Alignment, allocationModeDR());
+  }
   storage.add<RuptureTime>(mask, Alignment, allocationModeDR());
 
   // NOTE: the number of stress sources per face is passed here.
@@ -88,6 +98,12 @@ void DynamicRupture::registerCheckpointVariables(
   manager.registerData<DynStressTime>("dynStressTime", storage);
   manager.registerData<DynStressTimePending>("dynStressTimePending", storage);
   manager.registerData<DREnergyOutputVar>("drEnergyOutput", storage);
+  if (hasOpening) {
+    manager.registerData<Gap>("gap", storage);
+    manager.registerData<Opening>("opening", storage);
+    manager.registerData<OpeningRate>("openingRate", storage);
+    manager.registerData<OpeningEnergy>("openingEnergy", storage);
+  }
 }
 
 void LTSLinearSlipWeakening::addTo(Storage& storage) {

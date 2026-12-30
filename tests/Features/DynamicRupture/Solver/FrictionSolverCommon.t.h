@@ -496,7 +496,7 @@ TEST_CASE_TEMPLATE_DEFINE("Friction solver event times" * doctest::test_suite("d
     for (uint32_t p = 0; p < NumPoints; ++p) {
       const real previous = previousSlipRate[p];
       friction_law::common::saveRuptureFrontOutput<Cfg, friction_law::common::RangeType::GPU>(
-          devicePending, deviceRuptureTime, &previous, slipRate, real0(2.0), real0(3.0), p);
+          devicePending, deviceRuptureTime, &previous, &slipRate[p], real0(2.0), real0(3.0), p);
     }
     friction_law::common::saveRuptureFrontOutput<Cfg>(
         pending, ruptureTime, previousSlipRate, slipRate, real0(2.0), real0(3.0));

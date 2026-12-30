@@ -176,6 +176,13 @@ class LinearSlipWeakening {
     calcNormalStress(ctx, pressureStep);
     // computes fault strength, which is the critical value whether active slip exists.
     calcStrengthHook(ctx, timeIndex);
+    if (ctx.data->gap != nullptr) {
+      // The strength of an open point is its cohesion, as it is under no compression; and of that,
+      // only the share that the bond of the two sides has left acts across the gap.
+      forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+        ctx.strengthBuffer[pointIndex] *= ctx.cohesionShare[pointIndex];
+      });
+    }
     // computes resulting slip rates, traction and slip dependent on current friction
     // coefficient and strength
     calcSlipRateAndTraction(ctx, pressureStep, timeIndex);
@@ -215,7 +222,14 @@ class LinearSlipWeakening {
       for (uint32_t i = 0; i <= timeIndex; ++i) {
         time += ctx.args->deltaT[i];
       }
-      calcStateVariableHook(ctx, ctx.data->accumulatedSlipMagnitude[ltsFace], time);
+      if (ctx.data->gap != nullptr) {
+        // an opening breaks the contacts of the two sides as slip does
+        alignas(pointAlignment<Cfg, Type>()) const PointValues<Cfg, Type> weakening =
+            dynamicStressQuantity(ctx);
+        calcStateVariableHook(ctx, weakening, time);
+      } else {
+        calcStateVariableHook(ctx, ctx.data->accumulatedSlipMagnitude[ltsFace], time);
+      }
       frictionFunctionHook(ctx, ctx.data->slipRateMagnitude[ltsFace]);
     }
   }
@@ -482,17 +496,8 @@ class LinearSlipWeakening {
       stateVariable = SpecializationT::stateVariableHook(
           slip[pointIndex], ctx.data->dC[ltsFace][pointIndex], tpProxyExponent);
 
-      // Forced rupture time
-      real f2 = 0.0;
-      if (riseTime == 0) {
-        // avoid branching
-        // if time > forcedRuptureTime, then f2 = 1.0, else f2 = 0.0
-        f2 = static_cast<real>(time >= forcedRuptureTime);
-      } else {
-        f2 = misc::clamp(
-            (time - forcedRuptureTime) / riseTime, static_cast<real>(0.0), static_cast<real>(1.0));
-      }
-      stateVariable = std::max(stateVariable, f2);
+      stateVariable =
+          std::max(stateVariable, common::forcedRupture(time, forcedRuptureTime, riseTime));
     });
   }
 
@@ -521,7 +526,7 @@ class LinearSlipWeakening {
     });
   }
 
-  //! the slip, whose reaching d_c is the dynamic stress time
+  //! the slip, whose reaching d_c is the dynamic stress time; with the opening, if there is one
   template <common::RangeType Type>
   SEISSOL_HOSTDEVICE static PointValues<Cfg, Type>
       dynamicStressQuantity(FrictionLawContext<Cfg, Type>& ctx) {
@@ -529,6 +534,11 @@ class LinearSlipWeakening {
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
       slip[pointIndex] = ctx.data->accumulatedSlipMagnitude[ctx.ltsFace][pointIndex];
     });
+    if (ctx.data->opening != nullptr) {
+      forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+        slip[pointIndex] += ctx.data->opening[ctx.ltsFace][pointIndex];
+      });
+    }
     return slip;
   }
 
@@ -542,9 +552,11 @@ class LinearSlipWeakening {
                                                          const PointValues<Cfg, Type>& previousSlip,
                                                          const common::SubStepTimes<Cfg>& times) {
     const auto ltsFace = ctx.ltsFace;
+    alignas(pointAlignment<Cfg, Type>()) const PointValues<Cfg, Type> currentSlip =
+        dynamicStressQuantity(ctx);
 
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
-      const real slip = std::fabs(ctx.data->accumulatedSlipMagnitude[ltsFace][pointIndex]);
+      const real slip = std::fabs(currentSlip[pointIndex]);
       const real dC = ctx.data->dC[ltsFace][pointIndex];
       if (ctx.data->dynStressTimePending[ltsFace][pointIndex] && slip >= dC) {
         ctx.data->dynStressTime[ltsFace][pointIndex] = common::crossingTime<Cfg>(

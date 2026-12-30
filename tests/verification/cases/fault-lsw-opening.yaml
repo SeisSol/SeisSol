@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# fault-lsw.yaml, with a patch of 50 m times 70 m that a load along the normal
+# pulls open and a second one closes again within the run. Its bond and its
+# cohesion break as it slips and opens, and the fluid in its gap loses a part of
+# its pressure.
+!Switch
+[s_xx, s_yy, s_zz, s_xy, s_yz, s_xz, nuc_yy, nuc_zz, nuc_xy, nuc_yz, nuc_xz, nuc2_yy, nuc2_zz, nuc2_xy, nuc2_yz, nuc2_xz, mu_s, mu_d, d_c, cohesion, tensile_strength, tensile_dc, gap_pressureLoss, gap_pressureLossWidth]: !ConstantMap
+  map:
+    s_xx:                  -120.0e6
+    s_yy:                  0.0
+    s_zz:                  0.0
+    s_xy:                  70.0e6
+    s_yz:                  0.0
+    s_xz:                  0.0
+    nuc_yy:                0.0
+    nuc_zz:                0.0
+    nuc_xy:                20.0e6
+    nuc_yz:                0.0
+    nuc_xz:                0.0
+    nuc2_yy:               0.0
+    nuc2_zz:               0.0
+    nuc2_xy:               0.0
+    nuc2_yz:               0.0
+    nuc2_xz:               0.0
+    mu_s:                  0.677
+    mu_d:                  0.525
+    d_c:                   0.001
+    cohesion:              -1.0e6
+    tensile_strength:      5.0e6
+    tensile_dc:            5.0e-4
+    gap_pressureLoss:      5.0e6
+    gap_pressureLossWidth: 1.0e-3
+[nuc_xx, nuc2_xx]: !Any
+  components:
+    - !AxisAlignedCuboidalDomainFilter
+      limits:
+        x: [-.inf, .inf]
+        y: [-30.0, 20.0]
+        z: [-40.0, 30.0]
+      components: !ConstantMap
+        map:
+          nuc_xx:  150.0e6
+          nuc2_xx: -100.0e6
+    - !ConstantMap
+      map:
+        nuc_xx:  0.0
+        nuc2_xx: 0.0

@@ -179,6 +179,7 @@ TEST_CASE("VariableLabels specific checks" * doctest::test_suite("dynamicrupture
   CHECK(VariableLabels[VariableID::NormalVelocity].size() == 1);
   CHECK(VariableLabels[VariableID::Slip].size() == 2);
   CHECK(VariableLabels[VariableID::RuptureTime].size() == 1);
+  CHECK(VariableLabels[VariableID::Opening].size() == 3); // the gap, its rate, all opening
 }
 
 // ---------------------------------------------------------------------------

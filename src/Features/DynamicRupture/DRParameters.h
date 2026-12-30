@@ -70,6 +70,8 @@ struct DRParameters {
   bool isViscousFlowOn{false};
   /// whether the roughness of the faults drags on their slip (see dr::friction_law::drag)
   bool isRoughnessDragOn{false};
+  /// whether the faults open where they are pulled apart (see dr::friction_law::opening)
+  bool isOpeningOn{false};
   bool isFrictionEnergyRequired{false};
   bool isCheckAbortCriteraEnabled{false};
   bool energiesFromAcrossFaultVelocities{false};

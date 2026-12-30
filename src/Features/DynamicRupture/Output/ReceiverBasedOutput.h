@@ -191,15 +191,43 @@ class ReceiverOutputImpl : public ReceiverOutput {
     /// over the face has at the point, if the strength takes one (see friction_law::StrengthFit)
     std::optional<double> fitOfWaves;
 
-    /// The normal stress that the friction acts on, negative in compression: the total one, of
-    /// which the pore pressure of the medium and that of the shear zone take a part (as in the
-    /// friction laws, see friction_law::computeStrengthNormalStress).
-    [[nodiscard]] double effectiveNormalStress() const {
+    /// with faults that may open (see openLocalFault()): the width of the gap between the two sides
+    /// (m), all the opening so far (m), and the opening rate (m/s)
+    double gap{};
+    double opening{};
+    double openingRate{};
+    /// the effective normal stress at a gap, and the pressure that the fluid had that fills it, as
+    /// fluidPressure states it
+    struct AtGap {
+      double tension{};
+      double pressure{};
+    };
+    /// none where the two sides touch
+    std::optional<AtGap> atGap;
+    /// the share of the cohesion that acts: at a gap, what is left of the bond of the two sides
+    double cohesionShare{1};
+
+    /// The normal stress that the strength takes, negative in compression: the total one, of which
+    /// the pore pressure of the medium and the pressure `ofFault` of the fluid in the fault take a
+    /// part (as in the friction laws, see friction_law::computeStrengthNormalStress).
+    [[nodiscard]] double normalStressUnder(double ofFault) const {
       if (fitOfWaves.has_value()) {
-        return iniNormalTraction + iniPorePressure + fitOfWaves.value() - fluidPressure;
+        return iniNormalTraction + iniPorePressure + fitOfWaves.value() - ofFault;
       }
       return transientNormalTraction + iniNormalTraction + transientPorePressure + iniPorePressure -
-             fluidPressure;
+             ofFault;
+    }
+
+    /// The pressure of the pore fluid in the fault, negative like a compression: that of the shear
+    /// zone, or the one in the gap.
+    [[nodiscard]] double pressureInFault() const {
+      return atGap.has_value() ? atGap->pressure : fluidPressure;
+    }
+
+    /// The normal stress that the friction acts on, negative in compression; at a gap, the tension
+    /// that it takes.
+    [[nodiscard]] double effectiveNormalStress() const {
+      return atGap.has_value() ? atGap->tension : normalStressUnder(fluidPressure);
     }
 
     double frictionCoefficient{};
@@ -340,6 +368,12 @@ class ReceiverOutputImpl : public ReceiverOutput {
                        std::size_t side);
   template <typename Cfg>
   void computeLocalStresses(LocalInfo<Cfg>& local);
+  /// With faults that may open, whether there is a gap at the point, and what it changes: the
+  /// opening rate under the stresses of computeLocalStresses(), which are those of two sides that
+  /// stay together, and the stresses and the fault-normal velocity that it leaves (see
+  /// friction_law::openFault).
+  template <typename Cfg>
+  void openLocalFault(LocalInfo<Cfg>& local);
   /// The tractions after the friction solve and the slip rate along (tangent1, tangent2), from the
   /// strength and its slope by the normal traction, and from the nonlinear radiation damping if the
   /// parameters turn it on; the friction laws whose slip rate does not follow from the strength

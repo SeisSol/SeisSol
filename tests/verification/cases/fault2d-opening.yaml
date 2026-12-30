@@ -1,0 +1,78 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A fault on fault2d-periodic that opens and does not slip (faultOpening=1),
+# without any shear traction. Its bond of 4 MPa, which the opening breaks over
+# 8 mm, takes the tension of 3.25 MPa until the nucleation adds up to 3 MPa over
+# |y| <= 60 m, which falls off linearly to nothing at |y| = 120 m, and ramps over
+# t_0: the fault opens within |y| < 105 m some 10 ms in, and from there on, the
+# opening spreads to both sides on its own, at up to 2.6 km/s, with a cohesive
+# zone of some 50 m, as antiplane.py computes it. The gap grows to 28 mm, and
+# from the time on that the waves return from the other side of the period, it
+# narrows a little.
+#
+# The second load, which acts with nucleationCount=2 only, pushes the two sides
+# together again, by 7 MPa: the gap closes at the tips of the opening first and
+# in the middle, where it is widest, in the end.
+!Switch
+[s_xx, s_yy, s_zz, s_xy, s_yz, s_xz, nuc_yy, nuc_zz, nuc_xy, nuc_yz, nuc_xz, nuc2_xx, nuc2_yy, nuc2_zz, nuc2_xy, nuc2_yz, nuc2_xz, mu_s, mu_d, d_c, cohesion, tensile_strength]: !ConstantMap
+  map:
+    s_xx:     3.25e6
+    s_yy:     0.0
+    s_zz:     0.0
+    s_xy:     0.0
+    s_yz:     0.0
+    s_xz:     0.0
+    nuc_yy:   0.0
+    nuc_zz:   0.0
+    nuc_xy:   0.0
+    nuc_yz:   0.0
+    nuc_xz:   0.0
+    nuc2_xx:  -7.0e6
+    nuc2_yy:  0.0
+    nuc2_zz:  0.0
+    nuc2_xy:  0.0
+    nuc2_yz:  0.0
+    nuc2_xz:  0.0
+    mu_s:     0.677
+    mu_d:     0.525
+    d_c:      0.008
+    cohesion: -2.0e6
+    tensile_strength: 4.0e6
+[nuc_xx]: !Any
+  components:
+    - !AxisAlignedCuboidalDomainFilter
+      limits:
+        x: [-.inf, .inf]
+        y: [-60.0, 60.0]
+        z: [-.inf, .inf]
+      components: !ConstantMap
+        map:
+          nuc_xx: 3.0e6
+    - !AxisAlignedCuboidalDomainFilter
+      limits:
+        x: [-.inf, .inf]
+        y: [60.0, 120.0]
+        z: [-.inf, .inf]
+      components: !AffineMap
+        matrix:
+          nuc_xx: [0.0, -5.0e4, 0.0]
+        translation:
+          nuc_xx: 6.0e6
+    - !AxisAlignedCuboidalDomainFilter
+      limits:
+        x: [-.inf, .inf]
+        y: [-120.0, -60.0]
+        z: [-.inf, .inf]
+      components: !AffineMap
+        matrix:
+          nuc_xx: [0.0, 5.0e4, 0.0]
+        translation:
+          nuc_xx: 6.0e6
+    - !ConstantMap
+      map:
+        nuc_xx: 0.0
