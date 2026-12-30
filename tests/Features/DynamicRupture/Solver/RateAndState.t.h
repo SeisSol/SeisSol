@@ -16,12 +16,14 @@
 #include "Features/DynamicRupture/DRParameters.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Physics/Dual.h"
+#include "Features/DynamicRupture/Physics/TPCommon.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FastVelocityWeakeningLaw.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawContext.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawData.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/NormalStress.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/ThermalPressurization/NoTP.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/ThermalPressurization/ThermalPressurization.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "TestConfigs.h"
 #include "WavePropagation/Physics/Datastructures.h"
@@ -31,18 +33,21 @@
 #include <cstdint>
 #include <iterator>
 #include <limits>
+#include <type_traits>
 
 namespace seissol::unit_test {
 
 namespace rateandstate {
 
 /// A face of a fault with fast velocity weakening, which creeps in equilibrium until a wave loads
-/// every other point of it. `NormalStressT` is how the strength follows the normal stress.
-template <typename Cfg, typename NormalStressT = dr::friction_law::ImmediateNormalStress<Cfg>>
+/// every other point of it. `NormalStressT` is how the strength follows the normal stress, and
+/// `TPMethod` computes the pressure of the pore fluid.
+template <typename Cfg,
+          typename NormalStressT = dr::friction_law::ImmediateNormalStress<Cfg>,
+          typename TPMethod = dr::friction_law::NoTP<Cfg>>
 struct Face {
   using real = Real<Cfg>;
-  using Law =
-      dr::friction_law::FastVelocityWeakeningLaw<Cfg, dr::friction_law::NoTP<Cfg>, NormalStressT>;
+  using Law = dr::friction_law::FastVelocityWeakeningLaw<Cfg, TPMethod, NormalStressT>;
   using Context =
       dr::friction_law::FrictionLawContext<Cfg, dr::friction_law::common::RangeType::CPU>;
   static constexpr std::uint32_t NumPoints =
@@ -58,6 +63,13 @@ struct Face {
   static constexpr double InitialSlipRate = 1e-9;
   static constexpr double EtaS = 4.6e6;
   static constexpr double Timestep = 1e-3;
+  // a shear zone so thin that a step heats it by hundreds of kelvins, without an effect on its
+  // fluid
+  static constexpr std::uint32_t NumWavenumbers = dr::misc::DefaultTpGridPoints;
+  static constexpr double InitialTemperature = 483.15;
+  static constexpr double HalfWidth = 1e-4;
+  static constexpr double ThermalDiffusivity = 1e-6;
+  static constexpr double HeatCapacity = 2.7e6;
 
   alignas(Alignment) Points a{};
   alignas(Alignment) Points b{};
@@ -76,6 +88,15 @@ struct Face {
   alignas(Alignment) Points traction1{};
   alignas(Alignment) Points traction2{};
   alignas(Alignment) Points regularizedNormalStress{};
+  alignas(Alignment) Points pressure{};
+  alignas(Alignment) Points temperature{};
+  alignas(Alignment) Points halfWidthShearZone{};
+  alignas(Alignment) Points hydraulicDiffusivity{};
+  alignas(Alignment) real theta[NumWavenumbers][dr::misc::NumPaddedPoints<Cfg>]{};
+  alignas(Alignment) real pressureSpectrum[NumWavenumbers][dr::misc::NumPaddedPoints<Cfg>]{};
+  dr::friction_law::tp::GridPoints<real> gridPoints{NumWavenumbers};
+  dr::friction_law::tp::InverseFourierCoefficients<real> inverseFourierCoefficients{NumWavenumbers};
+  dr::friction_law::tp::GaussianHeatSource<real> heatSource{NumWavenumbers};
   alignas(Alignment) Counts unconvergedSlipRates{};
   alignas(Alignment) Counts unconvergedStates{};
   dr::ImpedancesAndEta<Cfg> impAndEta{};
@@ -97,6 +118,9 @@ struct Face {
     fill(muW, 0.2);
     fill(slipRate1, InitialSlipRate);
     fill(regularizedNormalStress, NormalStress);
+    fill(temperature, InitialTemperature);
+    fill(halfWidthShearZone, HalfWidth);
+    fill(hydraulicDiffusivity, 4 * ThermalDiffusivity);
     // the state variable with which the fault creeps under the initial traction
     fill(stateVariable,
          A * std::log(2 * ReferenceSlipRate / InitialSlipRate *
@@ -106,6 +130,10 @@ struct Face {
 
     initializer::parameters::DRParameters parameters{};
     parameters.rsSr0 = ReferenceSlipRate;
+    parameters.initialTemperature = InitialTemperature;
+    parameters.thermalDiffusivity = ThermalDiffusivity;
+    parameters.heatCapacity = HeatCapacity;
+    parameters.tpGridPoints = NumWavenumbers;
     data.drParameters = dr::FrictionLawParameters<real>(parameters);
     data.impAndEta = &impAndEta;
     data.impedanceMatrices = &impedanceMatrices;
@@ -126,10 +154,19 @@ struct Face {
     data.traction1 = traction1;
     data.traction2 = traction2;
     data.regularizedNormalStress = regularizedNormalStress;
+    data.pressure = pressure;
+    data.temperature = temperature;
+    data.halfWidthShearZone = halfWidthShearZone;
+    data.hydraulicDiffusivity = hydraulicDiffusivity;
+    data.theta = theta;
+    data.pressureSpectrum = pressureSpectrum;
     data.unconvergedSlipRates = unconvergedSlipRates;
     data.unconvergedStates = unconvergedStates;
 
     args.data = &data;
+    args.tpGridPoints = gridPoints.data().data();
+    args.tpInverseFourierCoefficients = inverseFourierCoefficients.data().data();
+    args.heatSource = heatSource.data().data();
     std::fill(std::begin(args.deltaT), std::end(args.deltaT), static_cast<real>(Timestep));
     ctx.data = &data;
     ctx.args = &args;
@@ -224,6 +261,59 @@ TEST_CASE_TEMPLATE_DEFINE("DR RateAndState counts the solves that stop at their 
       CHECK(face.unconvergedSlipRates[0][point] == expected);
       CHECK(face.unconvergedStates[0][point] == expected);
     }
+  }
+}
+
+// The pressure of the pore fluid at the end of a sub-step has the heat of the slip rate that the
+// solve finds, which takes the same pressure; also where a sub-step takes away much of the
+// strength.
+TEST_CASE_TEMPLATE_DEFINE("DR RateAndState solves for the slip rate under the pressure of its "
+                          "shear heating" *
+                              doctest::test_suite("dynamicrupture"),
+                          Cfg,
+                          RateAndStatePressurized) {
+  if constexpr (rateandstate::IsIsotropic<Cfg>) {
+    using real = Real<Cfg>;
+    using Pressure = dr::friction_law::ThermalPressurization<Cfg>;
+    constexpr double PressurePerKelvin = 0.1e6;
+    const double tolerance = 10 * rateandstate::strengthTolerance<Cfg>();
+
+    // `normalStress(point)` is the one that the strength takes
+    const auto check = [&](auto& face, const auto& normalStress) {
+      using TestFace = std::decay_t<decltype(face)>;
+      face.data.drParameters.undrainedTPResponse = static_cast<real>(PressurePerKelvin);
+      for (std::uint32_t timeIndex = 0; timeIndex < 2; ++timeIndex) {
+        CAPTURE(timeIndex);
+        TestFace::Law::updateFrictionAndSlip(face.ctx, timeIndex);
+        for (std::uint32_t point = 0; point < TestFace::NumPoints; ++point) {
+          CAPTURE(point);
+          const double traction =
+              TestFace::InitialTraction + (TestFace::isLoaded(point) ? TestFace::load(point) : 0);
+          CHECK(traction - TestFace::EtaS * face.slipRate[0][point] ==
+                doctest::Approx(-face.mu[0][point] * normalStress(point))
+                    .epsilon(tolerance)
+                    .scale(traction));
+          if (TestFace::isLoaded(point)) {
+            CHECK(face.pressure[0][point] < -20e6);
+          }
+          CHECK(face.unconvergedSlipRates[0][point] == 0);
+          CHECK(face.unconvergedStates[0][point] == 0);
+        }
+      }
+    };
+
+    rateandstate::Face<Cfg, dr::friction_law::ImmediateNormalStress<Cfg>, Pressure> face;
+    check(face, [&](std::uint32_t point) {
+      return decltype(face)::NormalStress - face.pressure[0][point];
+    });
+
+    rateandstate::Face<Cfg, dr::friction_law::RegularizedNormalStress<Cfg>, Pressure> regularized;
+    regularized.data.drParameters.vStar = 1;
+    regularized.data.drParameters.prakashLength =
+        static_cast<real>(4 * decltype(regularized)::Timestep);
+    check(regularized, [&](std::uint32_t point) {
+      return static_cast<double>(regularized.regularizedNormalStress[0][point]);
+    });
   }
 }
 
@@ -342,6 +432,7 @@ TEST_CASE_TEMPLATE_DEFINE("DR RegularizedNormalStress resolves the shear heating
 }
 
 TEST_CASE_TEMPLATE_APPLY(RateAndStateSolve, DynamicRuptureConfigs);
+TEST_CASE_TEMPLATE_APPLY(RateAndStatePressurized, DynamicRuptureConfigs);
 TEST_CASE_TEMPLATE_APPLY(RateAndStateRegularized, DynamicRuptureConfigs);
 TEST_CASE_TEMPLATE_APPLY(RegularizedShearHeating, DynamicRuptureConfigs);
 TEST_CASE_TEMPLATE_APPLY(RateAndStateCounts, DynamicRuptureConfigs);

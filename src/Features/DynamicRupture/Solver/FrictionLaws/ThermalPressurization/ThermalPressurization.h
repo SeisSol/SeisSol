@@ -206,31 +206,8 @@ class ThermalPressurization {
     return step.pressureSlope[pointIndex];
   }
 
-  /// Evaluate the affine law of the preceding pass at the shear heating tau * V that
-  /// `shearHeating(pointIndex)` gives, but at the points that `frozen` marks.
-  template <common::RangeType Type, typename ShearHeatingT>
-  SEISSOL_HOSTDEVICE static void
-      applyShearHeating(FrictionLawContext<Cfg, Type>& ctx,
-                        const ShearHeatingT& shearHeating,
-                        const StepCoefficients<Type>& step,
-                        const PointArray<std::int32_t, Cfg, Type>* frozen = nullptr) {
-    const auto ltsFace = ctx.ltsFace;
-    forEachPoint(ctx, [&](std::uint32_t pointIndex) {
-      // without a branch, see RateAndState::updateStateVariableIterative
-      const bool keep = frozen != nullptr && (*frozen)[pointIndex] != 0;
-      const real tauV = shearHeating(pointIndex);
-      const real temperature =
-          step.temperatureOffset[pointIndex] + step.temperatureSlope[pointIndex] * tauV;
-      const real pressure = step.pressureOffset[pointIndex] + step.pressureSlope[pointIndex] * tauV;
-      const real previousTemperature = ctx.data->temperature[ltsFace][pointIndex];
-      const real previousPressure = ctx.data->pressure[ltsFace][pointIndex];
-      ctx.data->temperature[ltsFace][pointIndex] = keep ? previousTemperature : temperature;
-      ctx.data->pressure[ltsFace][pointIndex] = keep ? previousPressure : pressure;
-    });
-  }
-
-  /// Advance the spectral state by the shear heating the solve settled on (see applyShearHeating),
-  /// and store it.
+  /// Advance the spectral state by the shear heating tau * V that the solve settled on, which
+  /// `shearHeating(pointIndex)` gives, and store it, the temperature and the pressure.
   template <common::RangeType Type, typename ShearHeatingT>
   SEISSOL_HOSTDEVICE static void finalizeFluidPressure(FrictionLawContext<Cfg, Type>& ctx,
                                                        const ShearHeatingT& shearHeating,
@@ -238,9 +215,11 @@ class ThermalPressurization {
                                                        const StepCoefficients<Type>& step) {
     const GridLoop<Type> grid(ctx, timeIndex);
 
+    alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> tauV{};
     alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> heating{};
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
-      heating[pointIndex] = shearHeating(pointIndex) / grid.heatCapacity;
+      tauV[pointIndex] = shearHeating(pointIndex);
+      heating[pointIndex] = tauV[pointIndex] / grid.heatCapacity;
     });
 
     // what the first walk has kept, and the other wavenumbers
@@ -263,7 +242,13 @@ class ThermalPressurization {
 
     // the coefficients of the preceding pass describe this very state, so the output follows from
     // them rather than from a second sum over the grid
-    applyShearHeating(ctx, shearHeating, step);
+    const auto ltsFace = ctx.ltsFace;
+    forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+      ctx.data->temperature[ltsFace][pointIndex] =
+          step.temperatureOffset[pointIndex] + step.temperatureSlope[pointIndex] * tauV[pointIndex];
+      ctx.data->pressure[ltsFace][pointIndex] =
+          step.pressureOffset[pointIndex] + step.pressureSlope[pointIndex] * tauV[pointIndex];
+    });
   }
 
   private:

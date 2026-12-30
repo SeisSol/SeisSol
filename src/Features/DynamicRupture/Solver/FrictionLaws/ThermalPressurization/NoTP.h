@@ -59,13 +59,6 @@ class NoTP {
   }
 
   template <common::RangeType Type, typename ShearHeatingT>
-  SEISSOL_HOSTDEVICE static void
-      applyShearHeating(FrictionLawContext<Cfg, Type>& /*ctx*/,
-                        const ShearHeatingT& /*shearHeating*/,
-                        const StepCoefficients<Type>& /*step*/,
-                        const PointArray<std::int32_t, Cfg, Type>* /*frozen*/ = nullptr) {}
-
-  template <common::RangeType Type, typename ShearHeatingT>
   SEISSOL_HOSTDEVICE static void finalizeFluidPressure(FrictionLawContext<Cfg, Type>& /*ctx*/,
                                                        const ShearHeatingT& /*shearHeating*/,
                                                        std::uint32_t /*timeIndex*/,
