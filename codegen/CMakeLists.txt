@@ -29,12 +29,6 @@ else()
   set(DEVICE_LAYOUT_RULE_PARAM "")
 endif()
 
-if (FACTORED_FLUX)
-  set(FACTORED_FLUX_PARAM "--factored_flux")
-else()
-  set(FACTORED_FLUX_PARAM "")
-endif()
-
 if (MATERIAL_NARROW_DERIVATIVES)
   set(MATERIAL_NARROW_DERIVATIVES_PARAM "--material_narrow_derivatives")
 else()
@@ -144,7 +138,7 @@ set(GENERATE_ARGS "${CMAKE_COMMAND}" -E env "PYTHONPATH=${CODEGEN_PYTHONPATH}"
      ${OVERRIDE_VECTORSIZE_PARAM}
      ${OVERRIDE_ALIGNMENT_PARAM}
      ${DEVICE_LAYOUT_RULE_PARAM}
-     ${FACTORED_FLUX_PARAM}
+     "--factored_flux" ${SEISSOL_FACTORED_FLUX}
      "--unit_tests" ${UNIT_TESTS_VALUE}
      "--device_shards" ${DEVICE_SHARDS})
 

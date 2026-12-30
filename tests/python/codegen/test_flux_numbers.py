@@ -43,7 +43,7 @@ MATRICES, NUMBERS = "::gpu_faceCorrectors", "::gpu_faceCorrectorsFactored"
 def kernels(request, tmp_path_factory):
     """The kernels of each configuration by their names, for one simulation and for two."""
     return generated_kernels(
-        tmp_path_factory.mktemp("kernels"), request.param, flags=["--factored_flux"]
+        tmp_path_factory.mktemp("kernels"), request.param, flags=["--factored_flux=on"]
     )
 
 
@@ -102,6 +102,23 @@ def numbers_of_solid(normal, medium, impedances, scale):
 def test_an_isotropic_solid_has_the_numbers(kernels):
     names = [name for name in CONFIGURATIONS if NUMBERS in kernels[name]]
     assert names == FACTORED
+
+
+@pytest.mark.parametrize("option", ["auto", "on", "off"])
+@pytest.mark.parametrize("features", [(), ("row_lanes",)], ids=["", "rows"])
+@pytest.mark.parametrize("arch", ["sm_80", "sm_90", "sm_100a"])
+def test_where_the_build_has_the_kernel(tmp_path, arch, features, option):
+    """By default, where a thread gets a row of a trace with all its quantities."""
+    flags = [f"--device_arch={arch}", f"--factored_flux={option}"]
+    kernels = generated_kernels(
+        tmp_path, names=["elastic"], features=features, flags=flags
+    )
+    faster = arch != "sm_80" and features == ("row_lanes",)
+    assert (NUMBERS in kernels["elastic"]) == {
+        "auto": faster,
+        "on": True,
+        "off": False,
+    }[option]
 
 
 @pytest.mark.parametrize("name", FACTORED)
