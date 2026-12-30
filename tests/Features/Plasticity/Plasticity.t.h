@@ -26,6 +26,8 @@
 #include "TestConfigs.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Datastructures.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Physics/anisotropic/Datastructures.h"
 #include "WavePropagation/Physics/elastic/Datastructures.h"
 
 #include <algorithm>
@@ -34,6 +36,7 @@
 #include <cstddef>
 #include <limits>
 #include <random>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -191,6 +194,72 @@ TEST_CASE_TEMPLATE("Plasticity metrics" * doctest::test_suite("kernel"),
 // computePlasticity: which cells get the plastic correction
 // ---------------------------------------------------------------------------
 
+// a solid of the material of `Cfg` that answers alike in every direction
+template <typename Cfg>
+model::MaterialOf<Cfg> isotropicSolid(double mu, double lambda) {
+  if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
+    model::ElasticMaterial elastic;
+    elastic.mu = mu;
+    elastic.lambda = lambda;
+    return model::MaterialOf<Cfg>(elastic);
+  } else {
+    model::MaterialOf<Cfg> material;
+    material.setLameParameters(mu, lambda);
+    return material;
+  }
+}
+
+// the stress with which the material answers a strain, both as xx, yy, zz, xy, yz, xz
+template <typename MaterialT>
+std::array<double, model::plasticity::StressComponents>
+    stressOf(const MaterialT& material,
+             const double (&strain)[model::plasticity::StressComponents]) {
+  constexpr std::array<std::array<std::size_t, 2>, model::plasticity::StressComponents> Pairs{
+      {{0, 0}, {1, 1}, {2, 2}, {0, 1}, {1, 2}, {0, 2}}};
+  std::array<double, 81> stiffness{};
+  material.getFullStiffnessTensor(stiffness);
+  std::array<double, model::plasticity::StressComponents> stress{};
+  for (std::size_t p = 0; p < Pairs.size(); ++p) {
+    for (std::size_t q = 0; q < Pairs.size(); ++q) {
+      const auto entry = Pairs[p][0] + 3 * (Pairs[p][1] + 3 * (Pairs[q][0] + 3 * Pairs[q][1]));
+      stress[p] += (q < 3 ? 1 : 2) * stiffness[entry] * strain[q];
+    }
+  }
+  return stress;
+}
+
+// a solid of the material of `Cfg` with random constants, which vary with the direction where the
+// material is an anisotropic one
+template <typename Cfg>
+model::MaterialOf<Cfg> randomSolid(std::mt19937& generator) {
+  std::uniform_real_distribution<double> modulus(2e10, 4e10);
+  const double mu = modulus(generator);
+  const double lambda = modulus(generator);
+  if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
+    auto material = isotropicSolid<Cfg>(mu, lambda);
+    // (a stiffness plus A A^T stays positive definite)
+    std::uniform_real_distribution<double> entry(-1e5, 1e5);
+    std::array<std::array<double, 6>, 6> a{};
+    for (auto& row : a) {
+      for (auto& value : row) {
+        value = entry(generator);
+      }
+    }
+    for (std::size_t i = 0; i < a.size(); ++i) {
+      for (std::size_t j = i; j < a.size(); ++j) {
+        const auto name = "c" + std::to_string(i + 1) + std::to_string(j + 1);
+        auto& constant = material.*model::AnisotropicMaterial::ParameterMap.at(name);
+        for (std::size_t k = 0; k < a.size(); ++k) {
+          constant += a[i][k] * a[j][k];
+        }
+      }
+    }
+    return material;
+  } else {
+    return isotropicSolid<Cfg>(mu, lambda);
+  }
+}
+
 // One cell under uniform pure shear: the modal DOFs are zero, and the initial loading is
 // sigma_xy = ShearStress at every node. The mean stress then vanishes and tau = ShearStress at
 // every node, and with zero bulk friction the yield stress of a node is its cohesion. Each node is
@@ -234,12 +303,10 @@ class ShearedPlasticityCell {
     std::array<const model::Plasticity*, Cfg::NumSimulations> perSimulation{};
     perSimulation.fill(parameters.data());
 
-    model::ElasticMaterial material;
-    material.mu = Mu;
-    material.lambda = Mu;
-    std::array<double, model::PlasticityData<Cfg>::PointCount> muBar{};
-    muBar.fill(material.getMuBar());
-    const model::PlasticityData<Cfg> plasticityData(perSimulation, muBar, true);
+    const auto material = isotropicSolid<Cfg>(Mu, Mu);
+    std::array<const model::MaterialOf<Cfg>*, NumNodes> materials{};
+    materials.fill(&material);
+    const model::PlasticityData<Cfg> plasticityData(perSimulation, materials, true);
 
     dofs_.fill(0);
     pstrain_.fill(0);
@@ -416,10 +483,17 @@ class LoadedPlasticityCell {
   }
 
   explicit LoadedPlasticityCell(const std::vector<model::Plasticity>& parameters)
-      : data_(pointers(parameters), muBar(), true) {}
+      : LoadedPlasticityCell(
+            parameters,
+            std::vector<model::MaterialOf<Cfg>>(NumNodes, isotropicSolid<Cfg>(3.0e10, 3.0e10))) {}
 
-  // a cell under a random stress of the waves, with a loading and a strength that vary from node to
-  // node
+  LoadedPlasticityCell(const std::vector<model::Plasticity>& parameters,
+                       const std::vector<model::MaterialOf<Cfg>>& materials)
+      : materials(materials), data_(pointers(parameters), pointersToMaterials(materials), true) {}
+
+  // a cell under a random stress of the waves, with a loading, a strength and a material that vary
+  // from node to node (but one material is all that an anisotropic cell holds, unless it may vary
+  // inside the cells of the configuration)
   static LoadedPlasticityCell random(std::mt19937& generator) {
     const auto uniform = [&](double from, double to) {
       return std::uniform_real_distribution<double>(from, to)(generator);
@@ -437,7 +511,18 @@ class LoadedPlasticityCell {
       const double cohesion = uniform(1e6, 5e6);
       parametersOfNodes.push_back(parameters(direction, load, pressure, cohesion, uniform(0.1, 1)));
     }
-    LoadedPlasticityCell cell(parametersOfNodes);
+    std::vector<model::MaterialOf<Cfg>> materialsOfNodes;
+    materialsOfNodes.reserve(NumNodes);
+    for (std::size_t node = 0; node < NumNodes; ++node) {
+      constexpr bool OneForAll =
+          model::PlasticityData<Cfg>::AnisotropicCompliance && !NodalMaterial<Cfg>;
+      if (OneForAll && node > 0) {
+        materialsOfNodes.push_back(materialsOfNodes.front());
+      } else {
+        materialsOfNodes.push_back(randomSolid<Cfg>(generator));
+      }
+    }
+    LoadedPlasticityCell cell(parametersOfNodes, materialsOfNodes);
     // (what pads the columns, which the view covers as well, stays zero, as in a simulation)
     init::Q<Cfg>::view::create(cell.dofs.data()).forall([&](const auto* entry, auto& value) {
       if (entry[0] < tensor::Q<Cfg>::Shape[0]) {
@@ -495,6 +580,17 @@ class LoadedPlasticityCell {
 
   [[nodiscard]] const model::PlasticityData<Cfg>& data() const { return data_; }
 
+  // the largest entry of what gives the strain of a stress
+  [[nodiscard]] double largestCompliance() const {
+    double largest = 0;
+    for (const auto value : data_.compliance) {
+      largest = std::max(largest, std::abs(static_cast<double>(value)));
+    }
+    return largest;
+  }
+
+  // the material at every node
+  std::vector<model::MaterialOf<Cfg>> materials;
   alignas(Alignment) std::array<real, tensor::Q<Cfg>::size()> dofs{};
   alignas(Alignment)
       std::array<real,
@@ -508,10 +604,13 @@ class LoadedPlasticityCell {
     return perSimulation;
   }
 
-  static std::array<double, NumNodes> muBar() {
-    std::array<double, NumNodes> muBar{};
-    muBar.fill(3.0e10);
-    return muBar;
+  static std::array<const model::MaterialOf<Cfg>*, NumNodes>
+      pointersToMaterials(const std::vector<model::MaterialOf<Cfg>>& materials) {
+    std::array<const model::MaterialOf<Cfg>*, NumNodes> perNode{};
+    for (std::size_t node = 0; node < NumNodes; ++node) {
+      perNode[node] = &materials.at(node);
+    }
+    return perNode;
   }
 
   model::PlasticityData<Cfg> data_;
@@ -595,12 +694,12 @@ TEST_CASE_TEMPLATE("Plasticity corrects the nodes of a cell as the functions of 
         largest = std::max(largest, std::abs(static_cast<double>(value)));
       }
       const double stressTolerance = 1e2 * std::numeric_limits<real>::epsilon() * largest;
-      const double strainTolerance = stressTolerance * before.data().mufactor[0];
+      const double strainTolerance = stressTolerance * before.largestCompliance();
 
       // the plastic strain of earlier steps
       init::QStressNodal<Cfg>::view::create(before.pstrain.data())
           .forall([&](const auto* /*entry*/, auto& value) {
-            value = static_cast<real>(uniform(generator) * largest * before.data().mufactor[0]);
+            value = static_cast<real>(uniform(generator) * largest * before.largestCompliance());
           });
 
       auto after = before;
@@ -612,7 +711,6 @@ TEST_CASE_TEMPLATE("Plasticity corrects the nodes of a cell as the functions of 
       auto cohesion =
           init::meanStress<Cfg>::view::create(before.data().cohesionTimesCosAngularFriction);
       auto friction = init::meanStress<Cfg>::view::create(before.data().sinAngularFriction);
-      auto mufactor = init::meanStress<Cfg>::view::create(before.data().mufactor);
       auto dofsBefore = init::Q<Cfg>::view::create(before.dofs.data());
       auto dofsAfter = init::Q<Cfg>::view::create(after.dofs.data());
       auto strainBefore = init::QStressNodal<Cfg>::view::create(before.pstrain.data());
@@ -623,6 +721,7 @@ TEST_CASE_TEMPLATE("Plasticity corrects the nodes of a cell as the functions of 
       double stressError = 0;
       double strainError = 0;
       double otherError = 0;
+      double stiffnessError = 0;
       for (int sim = 0; sim < static_cast<int>(Cfg::NumSimulations); ++sim) {
         const auto of = [&](auto& view) { return multisim::simtensor<Cfg>(view, sim); };
         std::vector<std::array<double, Components>> released(NumNodes);
@@ -639,7 +738,15 @@ TEST_CASE_TEMPLATE("Plasticity corrects the nodes of a cell as the functions of 
           double stressUpdate[Components];
           double strainUpdate[Components];
           const auto growth = model::plasticity::relaxNode<double>(
-              yield, of(mufactor)(node), stressUpdate, strainUpdate);
+              yield,
+              before.data().strainAt(sim + Cfg::NumSimulations * node),
+              stressUpdate,
+              strainUpdate);
+          // (the stiffness turns the plastic strain into the stress that the node released)
+          const auto lost = stressOf(before.materials[node], strainUpdate);
+          for (std::size_t i = 0; i < Components; ++i) {
+            stiffnessError = raised(stiffnessError, std::abs(lost[i] + stressUpdate[i]));
+          }
           for (std::size_t i = 0; i < Components; ++i) {
             released[node][i] = stressUpdate[i];
             strainError = raised(strainError,
@@ -665,6 +772,7 @@ TEST_CASE_TEMPLATE("Plasticity corrects the nodes of a cell as the functions of 
       CHECK(outcome.yielded == yields);
       CHECK(stressError <= stressTolerance);
       CHECK(strainError <= strainTolerance);
+      CHECK(stiffnessError <= stressTolerance);
       // (the correction concerns no other unknowns)
       CHECK(otherError == 0);
     }
@@ -776,6 +884,8 @@ TEST_CASE_TEMPLATE("The Drucker-Prager correction of a node" * doctest::test_sui
   using namespace seissol::model::plasticity;
   // a shear stress of 2 on a mean stress of -1: the deviator is the shear alone, and tau = 2
   const RealT stress[StressComponents] = {-1, -1, -1, 2, 0, 0};
+  // 1 / (2 mu) for mu = 2
+  const IsotropicStrain<RealT> strainOf{0.25};
   RealT stressUpdate[StressComponents]{};
   RealT pstrainUpdate[StressComponents]{};
 
@@ -784,7 +894,7 @@ TEST_CASE_TEMPLATE("The Drucker-Prager correction of a node" * doctest::test_sui
     CHECK_FALSE(node.yields);
     CHECK(node.factor == 0);
     CHECK(node.deviator[3] == 2);
-    CHECK(relaxNode<RealT>(node, 0.25, stressUpdate, pstrainUpdate) == 0);
+    CHECK(relaxNode(node, strainOf, stressUpdate, pstrainUpdate) == 0);
     for (int i = 0; i < StressComponents; ++i) {
       CHECK(stressUpdate[i] == 0);
       CHECK(pstrainUpdate[i] == 0);
@@ -803,8 +913,7 @@ TEST_CASE_TEMPLATE("The Drucker-Prager correction of a node" * doctest::test_sui
     const auto node = yieldOfNode<RealT>(stress, 1, 0, 1);
     CHECK(node.yields);
     CHECK(node.factor == doctest::Approx(-0.5));
-    // 1 / (2 mu) for mu = 2
-    const auto eta = relaxNode<RealT>(node, 0.25, stressUpdate, pstrainUpdate);
+    const auto eta = relaxNode(node, strainOf, stressUpdate, pstrainUpdate);
     RealT relaxed[StressComponents];
     for (int i = 0; i < StressComponents; ++i) {
       relaxed[i] = stress[i] + stressUpdate[i];
@@ -822,8 +931,23 @@ TEST_CASE_TEMPLATE("The Drucker-Prager correction of a node" * doctest::test_sui
   SUBCASE("A relaxation over a part of the relaxation time moves the stress part of the way") {
     const auto node = yieldOfNode<RealT>(stress, 1, 0, 0.5);
     CHECK(node.factor == doctest::Approx(-0.25));
-    relaxNode<RealT>(node, 0.25, stressUpdate, pstrainUpdate);
+    relaxNode(node, strainOf, stressUpdate, pstrainUpdate);
     CHECK(stress[3] + stressUpdate[3] == doctest::Approx(1.5));
+  }
+
+  SUBCASE("An anisotropic solid turns the released stress into the strain of its compliance") {
+    // the released shear stress s_xy of 1 strains x by 0.5 and xy by 0.25
+    RealT compliance[StressComponents * StressComponents]{};
+    compliance[3 + StressComponents * 0] = 0.5;
+    compliance[3 + StressComponents * 3] = 0.25;
+    const AnisotropicStrain<RealT> anisotropicStrainOf{compliance, 1};
+    const auto eta = relaxNode(
+        yieldOfNode<RealT>(stress, 1, 0, 1), anisotropicStrainOf, stressUpdate, pstrainUpdate);
+    CHECK(stressUpdate[3] == doctest::Approx(-1));
+    CHECK(pstrainUpdate[0] == doctest::Approx(0.5));
+    CHECK(pstrainUpdate[1] == 0);
+    CHECK(pstrainUpdate[3] == doctest::Approx(0.25));
+    CHECK(eta == doctest::Approx(std::sqrt(0.5 * 0.5 * 0.5 + 0.25 * 0.25)));
   }
 }
 
@@ -952,7 +1076,7 @@ void checkLayerOnDevice() {
     }
     CHECK(largestDifference(actual.dofs, expected.dofs) <= tolerance * stress);
     CHECK(largestDifference(actual.pstrain, expected.pstrain) <=
-          tolerance * stress * expected.data().mufactor[0]);
+          tolerance * stress * expected.largestCompliance());
   }
   CHECK(std::count(yieldedOnHost.begin(), yieldedOnHost.end(), 0) > 0);
   CHECK(std::count(yieldedOnHost.begin(), yieldedOnHost.end(), Steps) > 0);

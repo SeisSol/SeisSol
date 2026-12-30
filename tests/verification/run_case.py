@@ -2549,6 +2549,18 @@ def equations_of(parameters, capabilities, groups):
     return found.pop()
 
 
+def attenuation_of(parameters, mechanisms):
+    """The band of the parameters that so many anelastic mechanisms are fitted
+    to, as fault1d.medium_of takes it; None without mechanisms."""
+    if mechanisms == 0:
+        return None
+    return (
+        float(parameters.get("equations", "FreqCentral")),
+        float(parameters.get("equations", "FreqRatio")),
+        mechanisms,
+    )
+
+
 def _larger(first, second):
     """The larger of two deviations, NaN where either is NaN: NaN compares
     false with everything, so that max() keeps it only where it comes first,
@@ -3809,14 +3821,7 @@ def _command_exact(args):
         media = []
         for side, group in zip(sides, groups):
             equations, mechanisms = equations_of(parameters, capabilities, side)
-            # anelastic mechanisms are fitted to the band of the parameters
-            attenuation = None
-            if mechanisms > 0:
-                attenuation = (
-                    float(parameters.get("equations", "FreqCentral")),
-                    float(parameters.get("equations", "FreqRatio")),
-                    mechanisms,
-                )
+            attenuation = attenuation_of(parameters, mechanisms)
             media.append(fault1d.medium_of(materials, group, attenuation, equations))
         left, right = media
         if (parameters.get("equations", "Plasticity") or "0").strip() != "0":
@@ -3996,35 +4001,59 @@ def _command_exact(args):
     return 1 if problems else 0
 
 
-def plastic_relaxation(initial, cohesion, friction, relaxation, times):
-    """The stress that a uniform state, the initial stress `initial` (a dict
-    of s_xx to s_xz) of a Drucker-Prager material, adds to it at `times`,
-    under viscoplastic relaxation with the time `relaxation`, as the
-    receivers record it: without the initial stress.
+def plastic_relaxation(medium, values, relaxation, step, steps):
+    """The stress, the plastic strain and its eta that a uniform state at rest
+    of the Drucker-Prager material `values` gets at the end of each of `steps`
+    timesteps of the length `step`, one row more than steps with the start: the
+    initial stress s_xx to s_xz lies beyond the yield, and relaxes
+    viscoplastically with the time `relaxation` in the `medium`
+    (fault1d.Medium). The stress is the one the receivers record: without the
+    initial one.
 
     The yield is tau_c = max(0, c cos(phi) - sigma_m sin(phi)), with
-    phi = atan(`friction`), the cohesion c and the mean stress sigma_m, and
+    phi = atan(bulkFriction), the cohesion c and the mean stress sigma_m, and
     tau = sqrt(J2) of the deviator s. Beyond it, the relaxation turns
     tau - tau_c down by exp(-dt / T_v) in each step, along s, and leaves the
-    mean stress; as long as nothing else changes the stress, that is the
-    exponential decay at the end of every step. The volume receivers sample
-    at those ends."""
+    mean stress. The stress it releases becomes plastic strain by the
+    compliance of the medium; the norm of its growth, sqrt(e : e / 2), sums up
+    to eta. Nothing else changes the stress, not even the mechanisms of an
+    anelastic medium, as the total strain rests: that is the exponential decay
+    at the end of every step, where the volume receivers sample."""
     import numpy as np
 
-    names = ("xx", "yy", "zz", "xy", "yz", "xz")
-    tensor = np.zeros((3, 3))
-    for (i, j), name in zip(((0, 0), (1, 1), (2, 2), (0, 1), (1, 2), (0, 2)), names):
-        tensor[i, j] = tensor[j, i] = float(initial.get(f"s_{name}", 0.0))
-    mean = np.trace(tensor) / 3.0
-    deviator = tensor - mean * np.eye(3)
-    tau = math.sqrt(0.5 * np.sum(deviator * deviator))
-    angle = math.atan(friction)
-    limit = max(0.0, cohesion * math.cos(angle) - mean * math.sin(angle))
-    times = np.asarray(times, dtype=float)
-    if tau <= limit:
-        return np.zeros((times.size, 3, 3)), tau, limit
-    drop = (1.0 - limit / tau) * -np.expm1(-times / relaxation)
-    return -drop[:, None, None] * deviator[None, :, :], tau, limit
+    # the entries of a symmetric tensor as fault1d.Medium has them
+    entries = ((0, 0), (1, 1), (2, 2), (1, 2), (0, 2), (0, 1))
+    unit = np.eye(3)
+
+    def strain_of(stress):
+        solved = np.linalg.solve(medium.stiffness, [stress[entry] for entry in entries])
+        strain = np.zeros((3, 3))
+        for (i, j), value in zip(entries, solved):
+            strain[i, j] = strain[j, i] = value if i == j else 0.5 * value
+        return strain
+
+    initial = np.zeros((3, 3))
+    for i, j in entries:
+        name = "s_" + "xyz"[min(i, j)] + "xyz"[max(i, j)]
+        initial[i, j] = initial[j, i] = float(values.get(name, 0.0))
+    angle = math.atan(float(values["bulkFriction"]))
+    cohesion = float(values["plastCo"])
+    stress, strain, eta = np.zeros((3, 3)), np.zeros((3, 3)), 0.0
+    states = [(stress, strain, eta)]
+    for _ in range(steps):
+        total = initial + stress
+        mean = np.trace(total) / 3.0
+        deviator = total - mean * unit
+        tau = math.sqrt(0.5 * np.sum(deviator * deviator))
+        limit = max(0.0, cohesion * math.cos(angle) - mean * math.sin(angle))
+        if tau > limit:
+            released = -math.expm1(-step / relaxation) * (1.0 - limit / tau) * deviator
+            growth = strain_of(released)
+            stress = stress - released
+            strain = strain + growth
+            eta += math.sqrt(0.5 * np.sum(growth * growth))
+        states.append((stress, strain, eta))
+    return tuple(np.array(part) for part in zip(*states))
 
 
 def _matrix_exponential(matrix):
@@ -4184,9 +4213,10 @@ def _wave_energies(states, rho, mu, lam, volume):
 
 def _command_plastic(args):
     """Hold a Drucker-Prager material against its exact plastic relaxation:
-    a uniform state beyond the yield (see plastic_relaxation), or a planar
-    wave through the material without yield (see plastic_wave), and with the
-    energy output, the plastic moment, and the energies of the wave."""
+    a uniform state beyond the yield, in any solid (see plastic_relaxation), or
+    a planar wave through the elastic material without yield (see plastic_wave),
+    and with the energy output, the plastic moment, and the energies of an
+    elastic solid."""
     import fault1d
     import numpy as np
 
@@ -4207,11 +4237,17 @@ def _command_plastic(args):
     materials = fault1d.read_constant_maps(
         work / parameters.get("equations", "MaterialFileName")
     )
-    medium = dict(materials.get(None, {}))
-    medium.update(materials.get(1, {}))
-    rho, mu = float(medium["rho"]), float(medium["mu"])
-    lam = float(medium["lambda"])
+    capabilities = case["capabilities"]
+    equations = capabilities["equations"]
+    mechanisms = int(capabilities.get("mechanisms", 0))
+    medium = fault1d.medium_of(
+        materials, 1, attenuation_of(parameters, mechanisms), equations
+    )
+    rho = medium.rho
+    # the mean shear modulus, which the plastic moment takes
+    mu = float(np.mean(np.diag(medium.stiffness)[3:]))
     impedance = math.sqrt(rho * mu)
+    step = float(parameters.get("Discretization", "FixTimeStep"))
     manifest = json.loads(Path(args.mesh_manifest).read_text(encoding="utf-8"))
     volume = float(np.prod(manifest["spec"]["size"]))
     prefix = Path(parameters.get("Output", "OutputFile") or "output/out")
@@ -4221,7 +4257,6 @@ def _command_plastic(args):
     energies = None
     if energy_file(work, prefix).exists():
         energies = read_energies(energy_file(work, prefix))
-    capabilities = case["capabilities"]
     pairs = (
         (0, 0, "xx"),
         (1, 1, "yy"),
@@ -4241,22 +4276,27 @@ def _command_plastic(args):
 
     if initial.lower() == "zero":
         # a uniform state beyond the yield; everything holds to rounding
+        end = float(parameters.get("AbortCriteria", "EndTime"))
+        stress, strain, eta = plastic_relaxation(
+            medium,
+            values,
+            relaxation,
+            step,
+            round(end / step),
+        )
+        # what the plasticity releases in all
+        scale = math.sqrt(0.5 * float(np.max(np.sum(stress * stress, axis=(1, 2)))))
+        if scale <= 0.0:
+            raise SystemExit("the initial stress does not yield")
+
+        def at(times, series):
+            return series[np.rint(np.asarray(times, dtype=float) / step).astype(int)]
+
         worst.update({"stress": 0.0, "velocity": 0.0})
         for path in paths:
             names, rows = read_receiver(path)
             rows = np.array(rows)
-            expected, tau, limit = plastic_relaxation(
-                values,
-                float(values["plastCo"]),
-                float(values["bulkFriction"]),
-                relaxation,
-                rows[:, names.index("Time")],
-            )
-            scale = tau - limit
-            if scale <= 0.0:
-                raise SystemExit(
-                    f"the initial stress does not yield: tau {tau:.6g}, tau_c {limit:.6g}"
-                )
+            expected = at(rows[:, names.index("Time")], stress)
             for i, j, component in pairs:
                 for column in columns_of(names, f"s_{component}"):
                     recorded = rows[:, column]
@@ -4274,17 +4314,9 @@ def _command_plastic(args):
                         float(np.max(np.abs(recorded))) * impedance / scale,
                     )
         for path in field_outputs(work, prefix, "volume"):
-            # what the stress loses is 2 mu times the plastic strain, whose eta is that of tau
             times, _, fields = read_field_output(path)
-            stress, _, _ = plastic_relaxation(
-                values,
-                float(values["plastCo"]),
-                float(values["bulkFriction"]),
-                relaxation,
-                times,
-            )
-            strains = {f"ep_{c}": -stress[:, i, j] / (2.0 * mu) for i, j, c in pairs}
-            strains["eta"] = -np.expm1(-times / relaxation) * scale / (2.0 * mu)
+            strains = {f"ep_{c}": at(times, strain)[:, i, j] for i, j, c in pairs}
+            strains["eta"] = at(times, eta)
             for name, exact in strains.items():
                 written = [
                     recorded
@@ -4296,35 +4328,26 @@ def _command_plastic(args):
                 for recorded in written:
                     deviation = np.max(np.abs(recorded - exact[:, None, None]))
                     worst["plastic-strain"] = _larger(
-                        worst.get("plastic-strain", 0.0),
-                        float(deviation) * 2.0 * mu / scale,
+                        worst.get("plastic-strain", 0.0), float(deviation) / eta[-1]
                     )
         if energies is not None:
-            # the relaxation releases tau - tau_c along the deviator, and turns it into the
-            # plastic strain (tau - tau_c) s / (2 mu tau) at the end, of which a share
-            # 1 - exp(-t / T_v) by the time t: its eta is that share of (tau - tau_c) / (2 mu),
-            # and what is left of the deviator, tau - that share of tau - tau_c, stores
-            # tau^2 / (2 mu) per volume
             times, moment = measured("plastic_moment")
-            share = -np.expm1(-times / relaxation)
-            expected = volume * share * scale / 2.0
-            worst["plastic-moment"] = float(np.max(np.abs(moment - expected))) / (
-                volume * scale / 2.0
-            )
-            times, strain = measured("elastic_strain_energy")
-            # the energy output takes the stress of the unknowns, without the initial one
-            released = -np.expm1(-times / relaxation) * scale
-            expected = volume * released**2 / (2.0 * mu)
-            worst["energy-strain"] = float(np.max(np.abs(strain - expected))) / (
-                volume * scale**2 / (2.0 * mu)
-            )
+            deviation = np.max(np.abs(moment - volume * mu * at(times, eta)))
+            worst["plastic-moment"] = float(deviation) / (volume * mu * eta[-1])
+            if equations in ("elastic", "anisotropic"):
+                # the energy output takes the stress of the unknowns, without the initial one,
+                # whose elastic strain is what the plastic strain took away
+                times, stored = measured("elastic_strain_energy")
+                exact = 0.5 * volume * np.sum(-stress * strain, axis=(1, 2))
+                deviation = np.max(np.abs(stored - at(times, exact)))
+                worst["energy-strain"] = float(deviation) / float(np.max(exact))
         tolerance = (
             args.tolerance_single
             if capabilities.get("precision") == "single"
             else args.tolerance_double
         )
         print(
-            "deviations from the exact relaxation, relative to tau - tau_c: "
+            "deviations from the exact relaxation, relative to what it releases: "
             + ", ".join(f"{key}={value:.3g}" for key, value in sorted(worst.items()))
         )
         problems = [
@@ -4340,7 +4363,7 @@ def _command_plastic(args):
                     f"material does not yield or always does: {key} is not zero"
                 )
         kvec = [float(v) for v in parameters.get("IniCondition", "kVec").split()]
-        step = float(parameters.get("Discretization", "FixTimeStep"))
+        lam = float(medium.stiffness[0, 1])
         records = []
         for path in paths:
             names, rows = read_receiver(path)

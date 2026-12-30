@@ -154,11 +154,16 @@ seissol_add_minitest(
     LABELS "smoke;plasticity")
 
 # A uniform stress beyond the yield relaxes towards it by exp(-dt / Tv) in every
-# step, which plasticity-relaxation holds to rounding, over eight relaxation
-# times and in a single step each
+# step, which plasticity-relaxation holds to rounding in every solid, over eight
+# relaxation times and in a single step each. In the anisotropic solid without any
+# symmetry, the shear stress it loses turns into plastic strain of all six components.
 seissol_add_plastic_relaxation(NAME plasticity-relaxation SET "equations.Tv=4.8828125e-04")
 seissol_add_plastic_relaxation(NAME plasticity-relaxation-instant STEPS 8
                                SET "equations.Tv=7.62939453125e-06")
+seissol_add_plastic_relaxation(NAME plasticity-relaxation-anisotropic
+                               MATERIAL material-fault1d-anisotropic.yaml
+                               REQUIRE equations=anisotropic
+                               SET "equations.Tv=4.8828125e-04")
 # A planar wave through Drucker-Prager parameters without a yield relaxes as in
 # a Maxwell body, with Tv a quarter of the period of its S wave; its stresses
 # fall to a seventh over the 512 steps, and the split of the steps leaves them

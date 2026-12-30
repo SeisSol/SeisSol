@@ -85,7 +85,7 @@ PlasticityOutcome
     krnl.initialLoading = plasticityData->initialLoading;
     krnl.cohesionTimesCosAngularFriction = plasticityData->cohesionTimesCosAngularFriction;
     krnl.sinAngularFriction = plasticityData->sinAngularFriction;
-    krnl.mufactor = plasticityData->mufactor;
+    krnl.plCompliance = plasticityData->compliance;
     krnl.yieldMargin = plasticityData->yieldMargin;
     krnl.checkedSteps = &checked;
     krnl.yieldedSteps = &yielded;
@@ -147,8 +147,8 @@ void Plasticity<Cfg>::computePlasticityBatched(
     krnl.stride_cohesionTimesCosAngularFriction = ParameterDistance;
     krnl.sinAngularFriction = plasticity->sinAngularFriction;
     krnl.stride_sinAngularFriction = ParameterDistance;
-    krnl.mufactor = plasticity->mufactor;
-    krnl.stride_mufactor = ParameterDistance;
+    krnl.plCompliance = plasticity->compliance;
+    krnl.stride_plCompliance = ParameterDistance;
     krnl.yieldMargin = plasticity->yieldMargin;
     krnl.stride_yieldMargin = ParameterDistance;
     krnl.checkedSteps = steps;

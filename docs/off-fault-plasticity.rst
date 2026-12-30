@@ -1,0 +1,81 @@
+..
+  SPDX-FileCopyrightText: 2026 SeisSol Group
+
+  SPDX-License-Identifier: BSD-3-Clause
+  SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+
+  SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+.. _off-fault-plasticity:
+
+Off-fault plasticity
+====================
+
+A solid can yield where the stress exceeds a strength that grows with the pressure on it. SeisSol
+takes the yield criterion of Drucker and Prager for that, and lets the stress beyond the yield relax
+(`Wollherr et al., 2018 <https://doi.org/10.1093/gji/ggy213>`_). :ref:`tpv-13` is an example.
+
+The yield
+---------
+
+The waves change the stress from an initial one. With the sum :math:`\sigma` of both, where
+compression is negative, its mean, its deviator and the norm of the deviator,
+
+.. math::
+
+   \sigma_m = \tfrac{1}{3} \sigma_{ii}, \qquad
+   s_{ij} = \sigma_{ij} - \sigma_m \delta_{ij}, \qquad
+   \tau = \sqrt{\tfrac{1}{2} s_{ij} s_{ij}},
+
+a point yields where :math:`\tau` exceeds
+
+.. math::
+
+   \tau_c = \max(0,\; c \cos\phi - \sigma_m \sin\phi)
+
+with the cohesion :math:`c` and the angle of friction :math:`\phi`. In every time step
+:math:`\Delta t`, after the waves, the part of :math:`\tau` beyond :math:`\tau_c` falls by the factor
+:math:`\exp(-\Delta t / T_v)`, or goes away as a whole for :math:`T_v = 0`; the mean stress stays.
+The released stress :math:`\Delta\sigma` turns into plastic strain,
+:math:`\Delta\epsilon^p = -S : \Delta\sigma` with the compliance :math:`S` of the solid, i.e.
+:math:`-\Delta\sigma / (2\mu)` in an isotropic one. The accumulated plastic strain :math:`\eta` grows
+by :math:`\sqrt{\tfrac{1}{2} \Delta\epsilon^p_{ij} \Delta\epsilon^p_{ij}}`.
+
+SeisSol does so at points of each cell; the build parameter ``PLASTICITY_METHOD`` chooses them (see
+:ref:`build_parameters`).
+
+Setting it up
+-------------
+
+The section ``equations`` of the parameter file has the parameters
+
+- ``Plasticity``: 1 turns the plasticity on.
+- ``Tv``: the relaxation time :math:`T_v` in seconds; 0.1 if not given.
+- ``PlasticityFileName``: the easi file with the parameters below. Without it, they come from
+  ``MaterialFileName``.
+- ``PlasticityPointwise``: 0 takes the parameters below at the barycenter of a cell, instead of at
+  each of its points.
+- ``PlasticityDisabledGroups``: the groups of the mesh, separated by commas, whose cells do not
+  yield.
+
+The easi file gives the cohesion ``plastCo`` in Pa, the coefficient of friction ``bulkFriction``,
+which is :math:`\tan\phi`, and the initial stress ``s_xx``, ``s_yy``, ``s_zz``, ``s_xy``, ``s_yz``
+and ``s_xz`` in Pa.
+
+The solids
+----------
+
+The cells of all solids can yield. Those of a fluid (acoustic, viscoacoustic) take no part, and their
+material file need not define the parameters of the plasticity.
+
+**Anisotropic.** The yield criterion is the one above, and the relaxation scales the deviator of the
+stress down as in an isotropic solid. The plastic strain follows from the released stress by the
+compliance of the anisotropic solid, the inverse of its stiffness; it need not be a deviator. The
+plastic moment of the :doc:`energy-output` takes the mean shear modulus.
+
+Output
+------
+
+The wave field output writes the plastic strain and :math:`\eta` (``iPlasticityMask``, see
+:doc:`wave-field-output`), and the energy output the plastic moment (:doc:`energy-output`). The cases
+``plasticity-*`` of the :doc:`verification-suite` hold both against exact solutions.

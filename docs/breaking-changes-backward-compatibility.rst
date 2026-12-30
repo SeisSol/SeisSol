@@ -144,6 +144,17 @@ rate-and-state laws and the initial strength of the Prakash-Clifton regularizati
 leave it out as well, so that the rupture changes with these laws where the initial state or a
 nucleation in effect at the start has a pore pressure. In media without pores, the results stay.
 
+The plastic strain of anisotropic solids
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the plasticity takes the compliance of the solid)
+
+The plastic strain of an anisotropic solid follows from the released stress by the compliance of the
+solid. It used to be the released stress over twice the mean shear modulus, as in an isotropic one;
+for the rock of the example in :ref:`anisotropic`, that was off by some 80 per cent. The accumulated
+plastic strain and the plastic moment change with it, the stress and the wave field do not.
+
+See :ref:`off-fault-plasticity`.
+
 The Prakash-Clifton regularization in anisotropic media
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 (since the regularized strength follows the normal stress that the slip changes)

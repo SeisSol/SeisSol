@@ -1452,28 +1452,37 @@ function(seissol_add_rupture)
 endfunction()
 
 # ---------------------------------------------------------------------------
-# seissol_add_plastic_relaxation(NAME <name> [STEPS n] [SET ...] [LABELS ...])
+# seissol_add_plastic_relaxation(NAME <name> [STEPS n] [MATERIAL file]
+#                                [REQUIRE ...] [SET ...] [FILES ...] [LABELS ...])
 #
 # A uniform initial stress beyond the yield of its Drucker-Prager material
 # (cases/plasticity-overstress.yaml) on periodic162, which has no boundary to
-# send out a wave from: the stress relaxes towards the yield uniformly, as
-# run_case.py plastic computes it in closed form, which holds the volume
-# receivers, the plastic strain of the wave field output, as values per cell
-# and as nodal values, and the plastic moment and the strain energy of the
+# send out a wave from, in any solid: the stress relaxes towards the yield
+# uniformly, as run_case.py plastic computes it step by step, which holds the
+# volume receivers, the plastic strain of the wave field output, as values per
+# cell and as nodal values, and the plastic moment and the strain energy of the
 # energy output, to rounding.
 # ---------------------------------------------------------------------------
 
 function(seissol_add_plastic_relaxation)
-  cmake_parse_arguments(PR "" "NAME;STEPS" "SET;LABELS" ${ARGN})
+  cmake_parse_arguments(PR "" "NAME;STEPS;MATERIAL" "REQUIRE;SET;FILES;LABELS" ${ARGN})
   if (NOT PR_STEPS)
     set(PR_STEPS 64)
+  endif()
+  if (NOT PR_REQUIRE)
+    set(PR_REQUIRE equations=elastic|anisotropic|viscoelastic|poroelastic)
+  endif()
+  set(options)
+  if (PR_MATERIAL)
+    list(APPEND options MATERIAL ${PR_MATERIAL})
   endif()
   seissol_add_minitest(
       NAME ${PR_NAME}
       MESH periodic162
       PARAMETERS wave.par
       STEPS ${PR_STEPS}
-      REQUIRE equations=elastic
+      REQUIRE ${PR_REQUIRE}
+      ${options}
       SET "IniCondition.cICType='Zero'" "equations.Plasticity=1"
           "equations.PlasticityFileName='plasticity-overstress.yaml'"
           "Output.EnergyOutput=1" "Output.EnergyOutputInterval=1.220703125e-04"
@@ -1482,7 +1491,7 @@ function(seissol_add_plastic_relaxation)
           "OutputVolume1.Interval=2.44140625e-04" "OutputVolume1.VtkOrder=3"
           "OutputVolume1.Mask='0 0 0 0 0 0 0 0 0'"
           "OutputVolume1.PlasticityMask='1 1 1 1 1 1 1'" ${PR_SET}
-      FILES plasticity-overstress.yaml
+      FILES plasticity-overstress.yaml ${PR_FILES}
       ACTIVITY "s_xy:1e5"
       NO_SNAPSHOT
       LABELS "plasticity;exact;${PR_LABELS}")

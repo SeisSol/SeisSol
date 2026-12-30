@@ -42,6 +42,36 @@ def largestNodalNorm(v, squaredNorms):
     return yf.sqrt(squaredNorms["l"]) * weights["l"]
 
 
+def compliance(aderdg, numNodes):
+    """What gives the strain of a stress that the relaxation releases.
+
+    The relaxation releases a deviatoric stress, so that in an isotropic solid
+    this is 1 / (2 mu) at every node. In an anisotropic one, it is the
+    compliance S[q, p] of the stress q and the strain p: one matrix for the
+    cell, or, where the material varies inside it, one at every node."""
+    if aderdg.isIsotropic():
+        return OptionalDimTensor(
+            "plCompliance",
+            aderdg.Q.optName(),
+            aderdg.Q.optSize(),
+            aderdg.Q.optPos(),
+            (numNodes,),
+            alignStride=True,
+        )
+    if aderdg.nodalMaterial:
+        return Tensor("plCompliance", (numNodes, 6, 6), alignStride=True)
+    return Tensor("plCompliance", (6, 6))
+
+
+def strainOf(aderdg, complianceOfCell, stress):
+    """The strain ["kp"] of the stress `stress` that the relaxation releases."""
+    if aderdg.isIsotropic():
+        return complianceOfCell["k"] * stress["kp"]
+    if aderdg.nodalMaterial:
+        return yf.sum(yf.mul(complianceOfCell["kqp"], stress["kq"]), "q")
+    return stress["kq"] * complianceOfCell["qp"]
+
+
 def wholeCorrection(aderdg, db, operands, squaredModes, weights, onDevice=False):
     """The plastic correction of a cell as one kernel (see model::plasticity for
     the yield criterion and the relaxation of a node):
@@ -83,7 +113,7 @@ def wholeCorrection(aderdg, db, operands, squaredModes, weights, onDevice=False)
     strain = perNode("pstrain", (6,))
     cohesion = perNode("cohesionTimesCosAngularFriction")
     friction = perNode("sinAngularFriction")
-    mufactor = perNode("mufactor")
+    complianceOfCell = compliance(aderdg, numNodes)
     yieldMargin = tensor("yieldMargin")
     checkedSteps = Tensor("checkedSteps", (), datatype=Datatype.I32)
     yieldedSteps = Tensor("yieldedSteps", (), datatype=Datatype.I32)
@@ -164,7 +194,7 @@ def wholeCorrection(aderdg, db, operands, squaredModes, weights, onDevice=False)
         ),
         relax(update["kp"], factor["k"] * deviator["kp"]),
         # the plastic strain that the released stress turns into, and its norm
-        relax(growth["kp"], -1.0 * mufactor["k"] * update["kp"]),
+        relax(growth["kp"], -1.0 * strainOf(aderdg, complianceOfCell, update)),
         relax(strain["kp"], strain["kp"] + growth["kp"]),
         relax(weighted["kq"], growth["kq"] * secondInvariant["q"]),
         relax(growthSquared["k"], yf.sum(yf.mul(growth["kq"], weighted["kq"]), "q")),
@@ -393,3 +423,4 @@ def includeTensors(matricesDir, aderdg, PlasticityMethod, includeTensors):
         alignStride=True,
     )
     includeTensors.add(meanStress)
+    includeTensors.add(compliance(aderdg, numNodes))
