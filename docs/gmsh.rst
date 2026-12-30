@@ -35,6 +35,8 @@ field and a quadratic increase in the far size. Example:
 
   Field[2].F = Sprintf("0.1*F1 +(F1/5.0e3)^2 + %g", lc_fault);
 
+How small the faces of the fault (``lc_fault``) have to be depends on the rupture (see :ref:`cohesive-zone`).
+
 Boundary conditions
 -------------------
 

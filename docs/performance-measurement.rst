@@ -148,6 +148,13 @@ members of the summary are:
      - start and end time, the time reached, the share of the simulation done, the number of epochs, whether it
        was aborted (e.g. by an energy criterion), and the cell updates, duplicate cell updates and dynamic rupture
        face updates of the whole run
+   * - ``faults``
+     - with dynamic rupture, at the end of the run: per simulation, the width of the cohesive zone (``cohesiveZone``:
+       ``width`` in m and in ``faces`` of the faults, each its ``median`` and the ``narrow`` one that 5 % of the ruptured
+       ``area`` do not exceed, the area of the faces that are too large for it (``coarseArea``), and the size of those
+       that would do on 95 % of the area (``sufficientSize``), see :ref:`cohesive-zone`); and with a rate-and-state law,
+       how often the friction solve has not converged (``unconverged``: for the ``slipRates`` and the ``states``, and at
+       how many ``points`` of how many ``faces``)
    * - ``kernels``
      - the time in the compute kernels per rank (``total``), the load imbalance (one minus mean over maximum), per
        region its time per rank, iterations, samples, the ``regression`` of the time of its loops over their

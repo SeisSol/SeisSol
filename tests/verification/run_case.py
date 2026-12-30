@@ -3360,12 +3360,14 @@ def compare_antiplane(
     return deviations
 
 
-def _antiplane_reference(solver, solution, points, positions, law):
+def _antiplane_reference(solver, solution, points, positions, law, fastest):
     """What compare_antiplane takes from the `solution` of the spectral
     method `solver`: its series and events at the points of the method of
     the indices `points` along y, the velocity and the stress it sends out to
     the volume receivers at `positions`, and with slip weakening (FL=`law`),
-    the first time the fault heals anywhere, NaN where it does not.
+    the first time the fault heals anywhere, NaN where it does not; and for
+    compare_cohesive_zone, the width of the cohesive zone all along the fault,
+    for which no front is faster than `fastest`.
 
     The jump of the slip rate where the fault heals runs along it faster than
     shear waves, and sends out a jump of the field, which the method resolves
@@ -3391,6 +3393,9 @@ def _antiplane_reference(solver, solution, points, positions, law):
         with np.errstate(divide="ignore", invalid="ignore"):
             speed = np.where(np.abs(slope) > 0.0, 1.0 / np.abs(slope), np.nan)
         reference["rupture-velocity"] = speed[points]
+        if "dynamic-stress-time" in solution:
+            weakened = np.asarray(solution["dynamic-stress-time"], dtype=float)
+            reference["cohesive-zone"] = np.fmin(speed, fastest) * (weakened - ruptured)
     healed = None
     if law in (2, 6, 16, 1058):
         healed = _first_rise(solution["time"], solution["friction"])
@@ -3407,6 +3412,30 @@ def _antiplane_reference(solver, solution, points, positions, law):
         [stress for _, stress in fields], dtype=float
     ).reshape(-1, steps, 6)
     return reference
+
+
+def compare_cohesive_zone(reference, zones, simulations):
+    """The deviations of the widths of the cohesive zone that the summaries
+    `zones` of the run, one for each of its `simulations`, hold: of the median
+    along the fault and of the width that five per cent of it do not exceed,
+    from those of `reference` (see _antiplane_reference). SeisSol takes the
+    width per face of the fault, from the times of all its points. Nothing
+    where the friction law has no dynamic stress time."""
+    import numpy as np
+
+    widths = np.asarray(reference.get("cohesive-zone", []))
+    widths = widths[np.isfinite(widths)]
+    if not widths.size:
+        return {}
+    if len(zones) != simulations:
+        raise SystemExit("the summary of the run holds no cohesive zone")
+    deviations = {}
+    for name, share in (("median", 0.5), ("narrow", 0.05)):
+        exact = np.quantile(widths, share, method="inverted_cdf")
+        deviations[f"cohesive-zone-{name}"] = _largest(
+            abs(zone["width"][name] / exact - 1.0) for zone in zones
+        )
+    return deviations
 
 
 def _reference_field(reference, position):
@@ -3505,14 +3534,15 @@ def _worst(found):
 
 
 def _compare_antiplane_case(
-    args, rupture, model, manifest, left, right, interval, simulations
+    args, rupture, model, manifest, left, right, interval, simulations, summary
 ):
     """compare_antiplane for a case on a mesh that is periodic across the
     fault, with the spectral method at args.points points along y, which run
     through the fault receivers, and two steps per sample: its cost grows
     with the square of the steps, and its error is mostly that of the points
     (see antiplane.py). `simulations` holds the fault and the volume
-    receivers of each fused simulation; the worst of them counts.
+    receivers of each fused simulation; the worst of them counts. `summary` is
+    that of the run, for compare_cohesive_zone.
 
     The spectral solution at the receivers is the same in every
     configuration that runs the case. With args.solutions, it is kept there
@@ -3589,6 +3619,8 @@ def _compare_antiplane_case(
         )
         key = _reference_key(
             {
+                # to be raised when _antiplane_reference keeps something else
+                "contents": 2,
                 "method": type(solver).__name__,
                 "points": args.points,
                 "offset": offset,
@@ -3613,7 +3645,9 @@ def _compare_antiplane_case(
             print(f"the spectral solution is the one kept in {path}")
     if reference is None:
         solution = solver.solve(fault, end, step)
-        reference = _antiplane_reference(solver, solution, points, volume, law)
+        # SeisSol takes no front to be faster than the P waves
+        fastest = math.sqrt(float(left.stiffness[0, 0]) / float(left.rho))
+        reference = _antiplane_reference(solver, solution, points, volume, law, fastest)
         del solution
         if path is not None:
             _save_reference(path, reference)
@@ -3623,6 +3657,8 @@ def _compare_antiplane_case(
         compare_antiplane(solver, reference, frame, faults, volumes, law, gauss)
         for faults, volumes in simulations
     )
+    zones = summary.get("faults", {}).get("cohesiveZone") or []
+    deviations.update(compare_cohesive_zone(reference, zones, len(simulations)))
     unavailable = None
     if not any(gauss):
         unavailable = (
@@ -3842,8 +3878,17 @@ def _command_exact(args):
         if manifest["spec"]["periodic"][0]:
             # whatever the fault sends out returns to it; only the spectral
             # method takes this into account
+            summary = directory / f"{prefix.name}-summary.json"
             deviations, unavailable = _compare_antiplane_case(
-                args, rupture, model, manifest, left, right, interval, simulations
+                args,
+                rupture,
+                model,
+                manifest,
+                left,
+                right,
+                interval,
+                simulations,
+                json.loads(summary.read_text(encoding="utf-8")),
             )
         elif fault is None:
             width, length = manifest["spec"]["size"][:2]

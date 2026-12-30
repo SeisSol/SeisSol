@@ -8,6 +8,7 @@
 #include <doctest.h>
 
 #include "Misc.t.h"
+#include "Output/CohesiveZone.t.h" // IWYU pragma: keep
 #include "Output/DataTypes.t.h"
 #include "Output/Geometry.t.h"
 #include "Output/GeometryPrimitives.t.h"

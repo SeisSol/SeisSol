@@ -98,4 +98,26 @@ TEST_CASE("parallelSummary binary values" * doctest::test_suite("mpi")) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Distribution: the samples of all ranks, on every rank
+// ---------------------------------------------------------------------------
+
+TEST_CASE("Distribution over the ranks" * doctest::test_suite("mpi")) {
+  const auto& mpi = seissol::Mpi::mpi;
+  const auto size = static_cast<double>(mpi.size());
+
+  // the rank r has a sample of the value 10^r, and one that all ranks have alike
+  seissol::statistics::Distribution distribution;
+  distribution.add(std::pow(10.0, mpi.rank()), 1);
+  distribution.add(0.5, 1);
+  distribution.sumOverRanks();
+
+  CHECK(distribution.weight() == doctest::Approx(2 * size));
+  CHECK(distribution.quantile(0.5) == doctest::Approx(0.5));
+  for (int rank = 0; rank < mpi.size(); ++rank) {
+    CHECK(distribution.quantile((size + rank + 0.5) / (2 * size)) ==
+          doctest::Approx(std::pow(10.0, rank)));
+  }
+}
+
 } // namespace seissol::unit_test

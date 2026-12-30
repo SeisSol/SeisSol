@@ -54,6 +54,38 @@ struct Regression {
  * up to two samples (which leave no error to tell), or with the same x in all of them.
  */
 auto regression(const RegressionSums& sums) -> std::optional<Regression>;
+
+/**
+ * @brief How a positive quantity, such as a length, is distributed over a weight, such as an area.
+ *
+ * The weight adds up in bins of the logarithm of the quantity, 64 of them per factor of two, so
+ * that the quantiles over the samples of all ranks take a single sum of a fixed size. A quantile is
+ * the (geometric) mean of the samples in its bin: at most 1.1 % off, and exact where they are all
+ * the same. Values beyond 2^32 and below 2^-32 count as these.
+ */
+class Distribution {
+  public:
+  Distribution();
+
+  //! @brief Adds a sample of the value @p value , which counts with @p weight .
+  void add(double value, double weight);
+
+  //! @brief Adds the samples of all other ranks, on every rank. Collective.
+  void sumOverRanks();
+
+  //! @brief The weight of all samples.
+  [[nodiscard]] double weight() const;
+
+  /**
+   * @brief The value that a share @p share of the weight does not exceed: 0.5 gives the median.
+   * Zero without samples.
+   */
+  [[nodiscard]] double quantile(double share) const;
+
+  private:
+  //! per bin, its weight, and then the sum of the logarithms of its samples times their weights
+  std::vector<double> sums_;
+};
 } // namespace seissol::statistics
 
 #endif // SEISSOL_SRC_CORE_NUMERICAL_STATISTICS_H_

@@ -456,6 +456,9 @@ void Simulator::simulate(SeisSol& seissolInstance) {
   times["io"] = monitoring::toJson(ioStopwatch.printTime("Simulation time (blocking IO):"));
   summary["simulation"]["currentTime"] = currentTime_;
   summary["simulation"]["aborted"] = aborted_;
+  for (const auto& feature : seissolInstance.engine().features()) {
+    feature->summarize(summary);
+  }
 
   summary["kernels"] = timeManager.printComputationTime();
   if (vertexWeightOutput) {

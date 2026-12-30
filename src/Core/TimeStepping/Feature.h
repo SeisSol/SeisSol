@@ -20,6 +20,10 @@
 #include <cstddef>
 #include <string>
 
+namespace seissol::monitoring {
+class RunSummary;
+} // namespace seissol::monitoring
+
 namespace seissol::solver {
 
 class TimeManager;
@@ -131,6 +135,9 @@ class Feature {
   /// own
   virtual void registerCheckpoint(io::instance::checkpoint::CheckpointManager& /*checkpoint*/,
                                   LTS::Storage& /*cells*/) {}
+
+  /// adds what the feature has to say of the run to the summary of it, at its end
+  virtual void summarize(monitoring::RunSummary& /*summary*/) {}
 };
 
 } // namespace seissol::solver

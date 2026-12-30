@@ -12,7 +12,9 @@
     "relative to the speed of the front. The elementwise output (elementwise-)",
     "is compared as the receivers are, the energy output (energy-) relative to",
     "the largest value of each energy, the momentum relative to the integral",
-    "of rho |v| (see run_case.compare_fault1d_energies)."
+    "of rho |v| (see run_case.compare_fault1d_energies). The widths of the",
+    "cohesive zone (cohesive-zone-) are those of the summary of the run, which",
+    "come from bins 1.1 % wide; their thresholds are 0.02 at least."
   ],
   "entries": {
     "fault1d-anisotropic-imposed/anisotropic/o6/double": {
@@ -3954,6 +3956,8 @@
     },
     "fault2d-antiplane-lsw-bimaterial/anisotropic/o6/double": {
       "accumulated-slip": 0.0051,
+      "cohesive-zone-median": 0.54,
+      "cohesive-zone-narrow": 0.049,
       "direction": 0.00028,
       "dynamic-stress-time": 0.00064,
       "friction": 0.0011,
@@ -3968,6 +3972,8 @@
     },
     "fault2d-antiplane-lsw-bimaterial/elastic/o6/double": {
       "accumulated-slip": 0.0051,
+      "cohesive-zone-median": 0.54,
+      "cohesive-zone-narrow": 0.049,
       "direction": 0.00028,
       "dynamic-stress-time": 0.00064,
       "friction": 0.0011,
@@ -3982,6 +3988,8 @@
     },
     "fault2d-antiplane-lsw-healing/anisotropic/o6/double": {
       "accumulated-slip": 0.014,
+      "cohesive-zone-median": 0.051,
+      "cohesive-zone-narrow": 0.02,
       "direction": 1.1e-06,
       "dynamic-stress-time": 0.00089,
       "friction": 0.0013,
@@ -3997,6 +4005,8 @@
     },
     "fault2d-antiplane-lsw-healing/elastic/o6/double": {
       "accumulated-slip": 0.014,
+      "cohesive-zone-median": 0.051,
+      "cohesive-zone-narrow": 0.02,
       "direction": 1.1e-06,
       "dynamic-stress-time": 0.00089,
       "friction": 0.0013,
@@ -4012,6 +4022,8 @@
     },
     "fault2d-antiplane-lsw-tp/anisotropic/o6/double": {
       "accumulated-slip": 0.0027,
+      "cohesive-zone-median": 0.056,
+      "cohesive-zone-narrow": 0.06,
       "direction": 0.00014,
       "dynamic-stress-time": 0.00088,
       "friction": 0.0014,
@@ -4028,6 +4040,8 @@
     },
     "fault2d-antiplane-lsw-tp/elastic/o6/double": {
       "accumulated-slip": 0.0027,
+      "cohesive-zone-median": 0.056,
+      "cohesive-zone-narrow": 0.06,
       "direction": 0.00014,
       "dynamic-stress-time": 0.00088,
       "friction": 0.0014,
@@ -4044,6 +4058,8 @@
     },
     "fault2d-antiplane-lsw-tpapprox/anisotropic/o6/double": {
       "accumulated-slip": 0.0028,
+      "cohesive-zone-median": 0.02,
+      "cohesive-zone-narrow": 0.02,
       "direction": 0.00024,
       "dynamic-stress-time": 0.00066,
       "friction": 0.00078,
@@ -4058,6 +4074,8 @@
     },
     "fault2d-antiplane-lsw-tpapprox/elastic/o6/double": {
       "accumulated-slip": 0.0028,
+      "cohesive-zone-median": 0.02,
+      "cohesive-zone-narrow": 0.02,
       "direction": 0.00024,
       "dynamic-stress-time": 0.00066,
       "friction": 0.00078,
@@ -4072,6 +4090,8 @@
     },
     "fault2d-antiplane-relabel/anisotropic/o6/double": {
       "accumulated-slip": 0.0047,
+      "cohesive-zone-median": 0.06,
+      "cohesive-zone-narrow": 0.02,
       "direction": 0.00022,
       "dynamic-stress-time": 0.0011,
       "friction": 0.0013,
@@ -4087,6 +4107,8 @@
     },
     "fault2d-antiplane-relabel/elastic/o6/double": {
       "accumulated-slip": 0.0047,
+      "cohesive-zone-median": 0.06,
+      "cohesive-zone-narrow": 0.02,
       "direction": 0.00022,
       "dynamic-stress-time": 0.0011,
       "friction": 0.0013,
@@ -4130,6 +4152,8 @@
     },
     "fault2d-antiplane-rs-fvw-tp/anisotropic/o6/double": {
       "accumulated-slip": 0.0045,
+      "cohesive-zone-median": 0.079,
+      "cohesive-zone-narrow": 0.21,
       "direction": 8.2e-05,
       "dynamic-stress-time": 0.00079,
       "friction": 0.11,
@@ -4147,6 +4171,8 @@
     },
     "fault2d-antiplane-rs-fvw-tp/elastic/o6/double": {
       "accumulated-slip": 0.0045,
+      "cohesive-zone-median": 0.079,
+      "cohesive-zone-narrow": 0.21,
       "direction": 8.2e-05,
       "dynamic-stress-time": 0.00079,
       "friction": 0.11,
@@ -4164,6 +4190,8 @@
     },
     "fault2d-antiplane-rs-fvw/anisotropic/o6/double": {
       "accumulated-slip": 0.0041,
+      "cohesive-zone-median": 0.09,
+      "cohesive-zone-narrow": 0.16,
       "direction": 7.6e-05,
       "dynamic-stress-time": 0.00067,
       "friction": 0.09,
@@ -4179,6 +4207,8 @@
     },
     "fault2d-antiplane-rs-fvw/elastic/o6/double": {
       "accumulated-slip": 0.0041,
+      "cohesive-zone-median": 0.09,
+      "cohesive-zone-narrow": 0.16,
       "direction": 7.6e-05,
       "dynamic-stress-time": 0.00067,
       "friction": 0.09,
@@ -4250,6 +4280,8 @@
     },
     "fault2d-antiplane-surface/anisotropic/o6/double": {
       "accumulated-slip": 0.0045,
+      "cohesive-zone-median": 0.039,
+      "cohesive-zone-narrow": 0.02,
       "direction": 0.00019,
       "dynamic-stress-time": 0.0011,
       "friction": 0.0013,
@@ -4265,6 +4297,8 @@
     },
     "fault2d-antiplane-surface/elastic/o6/double": {
       "accumulated-slip": 0.0045,
+      "cohesive-zone-median": 0.039,
+      "cohesive-zone-narrow": 0.02,
       "direction": 0.00019,
       "dynamic-stress-time": 0.0011,
       "friction": 0.0013,
@@ -4280,6 +4314,8 @@
     },
     "fault2d-antiplane/anisotropic/o6/double": {
       "accumulated-slip": 0.0047,
+      "cohesive-zone-median": 0.06,
+      "cohesive-zone-narrow": 0.02,
       "direction": 0.00022,
       "dynamic-stress-time": 0.0011,
       "friction": 0.0013,
@@ -4295,6 +4331,8 @@
     },
     "fault2d-antiplane/elastic/o6/double": {
       "accumulated-slip": 0.0047,
+      "cohesive-zone-median": 0.06,
+      "cohesive-zone-narrow": 0.02,
       "direction": 0.00022,
       "dynamic-stress-time": 0.0011,
       "friction": 0.0013,
@@ -4310,6 +4348,8 @@
     },
     "fault2d-inplane-normal-average/elastic/o6/double": {
       "accumulated-slip": 0.013,
+      "cohesive-zone-median": 0.02,
+      "cohesive-zone-narrow": 0.039,
       "direction": 1e-06,
       "dynamic-stress-time": 0.00083,
       "friction": 0.0011,
@@ -4324,6 +4364,8 @@
     },
     "fault2d-inplane-normal-linear/elastic/o6/double": {
       "accumulated-slip": 0.013,
+      "cohesive-zone-median": 0.02,
+      "cohesive-zone-narrow": 0.037,
       "direction": 1e-06,
       "dynamic-stress-time": 0.00087,
       "friction": 0.0011,
@@ -4338,6 +4380,8 @@
     },
     "fault2d-inplane-supershear/anisotropic/o6/double": {
       "accumulated-slip": 0.0013,
+      "cohesive-zone-median": 0.02,
+      "cohesive-zone-narrow": 0.079,
       "direction": 3.6e-06,
       "dynamic-stress-time": 0.00041,
       "friction": 0.00042,
@@ -4352,6 +4396,8 @@
     },
     "fault2d-inplane-supershear/elastic/o6/double": {
       "accumulated-slip": 0.0013,
+      "cohesive-zone-median": 0.02,
+      "cohesive-zone-narrow": 0.079,
       "direction": 3.6e-06,
       "dynamic-stress-time": 0.00041,
       "friction": 0.00042,
@@ -4366,6 +4412,8 @@
     },
     "fault2d-inplane/anisotropic/o6/double": {
       "accumulated-slip": 0.013,
+      "cohesive-zone-median": 0.02,
+      "cohesive-zone-narrow": 0.032,
       "direction": 0.00018,
       "dynamic-stress-time": 0.00081,
       "friction": 0.0011,
@@ -4380,6 +4428,8 @@
     },
     "fault2d-inplane/elastic/o6/double": {
       "accumulated-slip": 0.013,
+      "cohesive-zone-median": 0.02,
+      "cohesive-zone-narrow": 0.032,
       "direction": 0.00018,
       "dynamic-stress-time": 0.00081,
       "friction": 0.0011,

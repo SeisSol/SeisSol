@@ -8,13 +8,14 @@
 #include "DynamicRuptureFeature.h"
 
 #include "Alignment.h"
-#include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/BasicTypedefs.h" // IWYU pragma: keep
 #include "Core/Geometry/MeshReader.h"
 #include "Core/IO/Instance/Checkpoint/CheckpointManager.h"
 #include "Core/Kernels/GlobalDataStore.h"
 #include "Core/Memory/Descriptor/Faces.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Layer.h"
+#include "Core/Monitoring/RunSummary.h"
 #include "Core/Parallel/MPI.h"
 #include "Core/Run/Context.h"
 #include "Core/TimeStepping/Feature.h"
@@ -211,6 +212,7 @@ void DynamicRuptureFeature::initOutputs(const solver::OutputSetup& setup) {
     if (storage_.has<LTSRateAndState::UnconvergedSlipRates>()) {
       convergence_.emplace(modules_, *parameters_, setup.mesh, storage_);
     }
+    cohesiveZone_.emplace(modules_, setup.mesh, storage_, setup.simulationCount);
   }
 }
 
@@ -223,6 +225,15 @@ void DynamicRuptureFeature::registerCheckpoint(
   checkpoint.registerStorage(
       "dynrup", storage_, seissol::initializer::faceIdentifiers(cells, storage_, copyCount_));
   descriptor_->registerCheckpointVariables(checkpoint, storage_);
+}
+
+void DynamicRuptureFeature::summarize(monitoring::RunSummary& summary) {
+  if (convergence_.has_value()) {
+    summary["faults"]["unconverged"] = convergence_->summary();
+  }
+  if (cohesiveZone_.has_value()) {
+    summary["faults"]["cohesiveZone"] = cohesiveZone_->summary();
+  }
 }
 
 } // namespace seissol::dr

@@ -8,6 +8,7 @@
 #ifndef SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_CONVERGENCEREPORT_H_
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_CONVERGENCEREPORT_H_
 
+#include "Core/Common/Json.h"
 #include "Core/Geometry/MeshReader.h"
 #include "Core/Memory/HostData.h"
 #include "Core/Modules/Module.h"
@@ -42,6 +43,9 @@ class ConvergenceReport : public Module {
 
   void simulationEnd() override;
 
+  /// The counts so far, for the summary of the run.
+  [[nodiscard]] const json::Value& summary() const { return summary_; }
+
   private:
   /// Counts over all ranks, and reports if there are at least `least` failures. Collective.
   void report(std::uint64_t least);
@@ -53,6 +57,7 @@ class ConvergenceReport : public Module {
   double time_{0};
   /// how many failures the last report had
   std::uint64_t reported_{0};
+  json::Value summary_;
 };
 
 } // namespace seissol::dr::output

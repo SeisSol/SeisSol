@@ -11,6 +11,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <vector>
 
 namespace seissol::unit_test {
@@ -181,6 +182,62 @@ TEST_CASE("Regression" * doctest::test_suite("monitoring")) {
     CHECK_FALSE(over({}, {}).has_value());
     CHECK_FALSE(over({1}, {1}).has_value());
     CHECK_FALSE(over({1, 2}, {1, 2}).has_value());
+  }
+}
+
+TEST_CASE("Distribution" * doctest::test_suite("monitoring")) {
+  using seissol::statistics::Distribution;
+
+  SUBCASE("Without samples, there is neither a weight nor a quantile") {
+    const Distribution none;
+    CHECK(none.weight() == 0);
+    CHECK(none.quantile(0.5) == 0);
+  }
+
+  SUBCASE("The same value in all samples is every quantile") {
+    Distribution same;
+    for (std::size_t i = 0; i < 100; ++i) {
+      same.add(74.5, 0.25);
+    }
+    CHECK(same.weight() == doctest::Approx(25));
+    for (const double share : {0.0, 0.05, 0.5, 1.0}) {
+      CHECK(same.quantile(share) == doctest::Approx(74.5));
+    }
+  }
+
+  SUBCASE("The quantiles are those of the weight") {
+    // half of the weight in the smallest one, in any order
+    Distribution weighted;
+    weighted.add(3000, 1);
+    weighted.add(2, 5);
+    weighted.add(40, 3);
+    weighted.add(500, 1);
+    CHECK(weighted.quantile(0.05) == doctest::Approx(2));
+    CHECK(weighted.quantile(0.5) == doctest::Approx(2));
+    CHECK(weighted.quantile(0.6) == doctest::Approx(40));
+    CHECK(weighted.quantile(0.85) == doctest::Approx(500));
+    CHECK(weighted.quantile(1) == doctest::Approx(3000));
+  }
+
+  SUBCASE("The quantiles of a smooth distribution are exact but for the width of a bin") {
+    Distribution uniform;
+    constexpr std::size_t Count = 100'000;
+    for (std::size_t i = 0; i < Count; ++i) {
+      uniform.add(1 + 9 * (static_cast<double>(i) + 0.5) / Count, 1.0 / Count);
+    }
+    for (const double share : {0.01, 0.05, 0.25, 0.5, 0.75, 0.95, 1.0}) {
+      CHECK(uniform.quantile(share) == doctest::Approx(1 + 9 * share).epsilon(0.011));
+    }
+  }
+
+  SUBCASE("Values beyond the bins count as the outermost ones") {
+    Distribution extreme;
+    extreme.add(0, 1);
+    extreme.add(1e30, 1);
+    extreme.add(std::numeric_limits<double>::infinity(), 1);
+    CHECK(extreme.weight() == doctest::Approx(3));
+    CHECK(extreme.quantile(0.1) == doctest::Approx(std::exp2(-32)));
+    CHECK(extreme.quantile(1) == doctest::Approx(std::exp2(32)));
   }
 }
 
