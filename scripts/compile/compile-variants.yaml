@@ -83,8 +83,12 @@ presets:
       # The snapshot references in tests/verification/references come from
       # another environment, which CI deviates from by rounding: 5e-13 between
       # gcc and clang where they were measured.
+      # easi and ASAGI are built along with SeisSol here; the preset ci-gpu
+      # takes those installed in the image.
       defines:
         SEISSOL_SNAPSHOT_TOLERANCE_DOUBLE: "1e-9"
+        EASI_SOURCE: submodule
+        ASAGI_SOURCE: submodule
     variants:
       - configs: ci-cpu
 

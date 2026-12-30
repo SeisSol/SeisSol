@@ -39,6 +39,13 @@ else()
   set(SEISSOL_CAP_SCIPY "false")
 endif()
 
+# whether the material can come from a grid
+if (ASAGI)
+  set(SEISSOL_CAP_ASAGI "true")
+else()
+  set(SEISSOL_CAP_ASAGI "false")
+endif()
+
 set(SEISSOL_MINITEST_TIMEOUT 300 CACHE STRING
     "Timeout in seconds for a single verification case")
 set(SEISSOL_MINITEST_MPIEXEC_FLAGS "" CACHE STRING
@@ -348,6 +355,14 @@ add_test(NAME verification.sources
 set_tests_properties(verification.sources PROPERTIES
                      FIXTURES_SETUP finite-sources
                      LABELS "verification;source;nrf")
+
+# A material on a grid, for the cases that read it with ASAGI (grids.py).
+set(SEISSOL_GRIDS ${CMAKE_CURRENT_BINARY_DIR}/grids)
+add_test(NAME verification.grids
+         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/grids.py ${SEISSOL_GRIDS})
+set_tests_properties(verification.grids PROPERTIES
+                     FIXTURES_SETUP grids
+                     LABELS "verification;asagi")
 
 # ---------------------------------------------------------------------------
 # seissol_add_minitest(NAME <name> MESH <mesh> PARAMETERS <file>

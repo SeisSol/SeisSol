@@ -25,7 +25,8 @@ function(check_easi)
   if (easi_VERSION VERSION_LESS 1.5.0)
     message(WARNING "easi ${easi_VERSION} writes past the end of an array if an !EvalModel gets only "
                     "some of the points (as below a !GroupFilter). SeisSol may then crash at the "
-                    "start, or use wrong parameters. Please install easi 1.7.1 or later.")
+                    "start, or use wrong parameters. Please install easi 1.7.1 or later, or let "
+                    "SeisSol build its own easi with EASI_SOURCE=submodule.")
     return()
   endif()
   if (easi_VERSION VERSION_GREATER 1.7.0)
@@ -104,7 +105,8 @@ int main() {
   if (EASI_CHECK_RUNS STREQUAL "3")
     message(FATAL_ERROR "The easi in ${easi_DIR} computes some functions in !FunctionMap incorrectly "
                         "(${RUN_OUTPUT}). SeisSol would silently use wrong parameters. This concerns "
-                        "easi 1.5.0 to 1.7.0. Please install easi 1.7.1 or later.")
+                        "easi 1.5.0 to 1.7.0. Please install easi 1.7.1 or later, or let SeisSol "
+                        "build its own easi with EASI_SOURCE=submodule.")
   elseif (EASI_CHECK_RUNS STREQUAL "0")
     message(STATUS "Checking !FunctionMap of easi: ok (${RUN_OUTPUT})")
   elseif (EASI_CHECK_RUNS STREQUAL "4")

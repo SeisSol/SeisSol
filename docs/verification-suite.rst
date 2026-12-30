@@ -109,6 +109,12 @@ same problem in another form:
    Patches of a fault that slip or open radiate the same from an NRF file as from
    an FSRM file with a point source for each of them (``sources.py``).
 
+``identity-material-grid``
+   A material that changes linearly in space is the same from a grid, which ASAGI
+   reads (``grids.py``), as from a formula. ``bitwise-material-grid-windows-mpi4``
+   shares the grid among the ranks (``SEISSOL_ASAGI_MPI_MODE``). Both run in builds
+   with ``ASAGI=ON`` only.
+
 ``identity-skew48-placed``, ``identity-skew48-mirrored``, ``bitwise-lts-placed``
    A mesh file in other units, elsewhere or mirrored, which ``displacement`` and
    ``scalingmatrixx``, ``y`` and ``z`` of ``&MeshNml`` put where another mesh is:

@@ -68,8 +68,9 @@ SeisSol then uses wrong parameters. For example, the models of TPV101, TPV104 an
 ``x - 15000.0 - 3000.0``, which yields ``x - 12000.0``.
 
 Hence, CMake evaluates such a function with the easi it has found, and stops if the result is wrong.
-In that case, install easi 1.7.1 or later. The version number alone does not tell, as easi 1.7.1
-reports itself to CMake as version 1.7.0.
+In that case, let SeisSol build its own easi with ``-DEASI_SOURCE=submodule``, or install easi 1.7.1
+or later. The version number alone does not tell, as easi 1.7.1 reports itself to CMake as version
+1.7.0.
 
 Simulations that have run with such an easi are affected if a ``!FunctionMap`` of their models
 contains one of these expressions. easi before 1.5.0, as well as easi 1.5 built with
@@ -78,4 +79,4 @@ contains one of these expressions. easi before 1.5.0, as well as easi 1.5 built 
 CMake warns about easi before 1.5.0 for another reason: up to easi 1.5.1, an ``!EvalModel`` that gets
 only some of the points, e.g. below ``!Any`` with a ``!GroupFilter``, writes past the end of an array.
 Mostly, SeisSol then crashes when it reads the parameters; at times, it uses wrong ones without a
-message. Here as well, install easi 1.7.1 or later.
+message. Here as well, use the easi of SeisSol or install easi 1.7.1 or later.

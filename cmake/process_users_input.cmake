@@ -29,6 +29,19 @@ set(MPI ON)
 set(OPENMP ON)
 
 option(ASAGI "Use asagi for material input" OFF)
+
+# Where easi and ASAGI come from (see cmake/easi_asagi.cmake)
+set(LIBRARY_SOURCE_OPTIONS auto system submodule)
+set(EASI_SOURCE "auto" CACHE STRING
+  "The easi to use: an installed one if there is one (auto) or only such a one (system); or the submodule")
+set_property(CACHE EASI_SOURCE PROPERTY STRINGS ${LIBRARY_SOURCE_OPTIONS})
+set(ASAGI_SOURCE "auto" CACHE STRING
+  "The ASAGI to use: an installed one if there is one (auto) or only such a one (system); or the submodule")
+set_property(CACHE ASAGI_SOURCE PROPERTY STRINGS ${LIBRARY_SOURCE_OPTIONS})
+option(EASI_LUA "Build the easi from the submodule with Lua, for !LuaMap and !FunctionMap" ON)
+option(ASAGI_NETCDF
+  "Build the ASAGI from the submodule with NetCDF, for files in the formats before netCDF-4" OFF)
+
 option(MEMKIND "Use memkind library for hbw memory support" OFF)
 option(LIKWID "Link with the likwid marker interface for proxy" OFF)
 
@@ -221,6 +234,8 @@ if (NOT "${CONFIGS}" STREQUAL "")
   set(SEISSOL_CONFIGS_FURTHER ${_configs})
 endif()
 
+check_parameter("EASI_SOURCE" ${EASI_SOURCE} "${LIBRARY_SOURCE_OPTIONS}")
+check_parameter("ASAGI_SOURCE" ${ASAGI_SOURCE} "${LIBRARY_SOURCE_OPTIONS}")
 check_parameter("ORDER" ${ORDER} "${ORDER_OPTIONS}")
 check_parameter("HOST_ARCH" ${HOST_ARCH} "${HOST_ARCH_OPTIONS}")
 

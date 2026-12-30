@@ -2589,6 +2589,53 @@ foreach (motion slip opening)
 endforeach()
 
 # ---------------------------------------------------------------------------
+# A material that changes in space, from a grid that ASAGI reads, against the
+# same one from a formula (see grids.py). ASAGI holds the grid on every rank; or
+# with SEISSOL_ASAGI_MPI_MODE, the ranks share its blocks.
+# ---------------------------------------------------------------------------
+
+foreach (case affine:affine:1 grid:grid:1 grid-windows-mpi4:grid:4)
+  string(REPLACE ":" ";" case ${case})
+  list(GET case 0 name)
+  list(GET case 1 material)
+  list(GET case 2 ranks)
+  set(shared "")
+  if (ranks GREATER 1)
+    set(shared ENV "SEISSOL_ASAGI_MPI_MODE=WINDOWS" "SEISSOL_ASAGI_BLOCK_SIZE=2")
+  endif()
+  seissol_add_minitest(
+      NAME material-${name}
+      MESH box48
+      PARAMETERS wave.par
+      MATERIAL material-${material}.yaml
+      STEPS 20
+      RANKS ${ranks}
+      ${shared}
+      SET ${SEISSOL_SOURCES} "SourceType.FileName='source-s{fused}.fsrm'"
+      FILES source-s{fused}.fsrm "${SEISSOL_GRIDS}/material-grid.nc"
+      REQUIRE equations=elastic asagi=true
+      ACTIVITY "v1|v2|v3:1e-12"
+      NO_SNAPSHOT
+      LABELS "smoke;asagi")
+  set_property(TEST verification.material-${name}${SEISSOL_VERIFICATION_SUFFIX}
+               APPEND PROPERTY FIXTURES_REQUIRED grids)
+endforeach()
+seissol_add_comparison(
+    NAME identity-material-grid
+    REFERENCE material-affine
+    CANDIDATE material-grid
+    TOLERANCE 1e-12
+    SINGLE_TOLERANCE 1e-4
+    SCALE column
+    LABELS "identity;asagi")
+seissol_add_comparison(
+    NAME bitwise-material-grid-windows-mpi4
+    REFERENCE material-grid
+    CANDIDATE material-grid-windows-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi;asagi")
+
+# ---------------------------------------------------------------------------
 # Where the run puts the mesh: it adds a displacement to the vertices of the
 # file, and multiplies them by a matrix then (displacement and scalingmatrixx,
 # y, z of &MeshNml), e.g. for a mesh in kilometers. Everything has to follow

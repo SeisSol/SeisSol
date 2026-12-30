@@ -41,11 +41,20 @@ Typically, 1D, 2D, and 3D ASAGI files are used in SeisSol setups.
 
 .. _installing_ASAGI:
 
-Installing ASAGI
-----------------
+Building SeisSol with ASAGI support
+-----------------------------------
 
-Make sure that the compiler and Python packages you use are the same
-as for SeisSol later on.
+Enable the option ``ASAGI=ON`` in CMake. SeisSol then builds ASAGI, and easi with support for it, from its
+submodules, unless CMake finds installed ones (see :ref:`installing_easi` for how to choose).
+
+The ASAGI of the submodule reads netCDF-4 files with HDF5. Files in the older netCDF formats have to be converted, with
+``nccopy -k nc4 old.nc new.nc``; or build SeisSol with ``ASAGI_NETCDF=ON``, which needs NetCDF.
+
+Installing ASAGI on your own
+----------------------------
+
+This is only needed if you want to use another version of ASAGI, or several programs with the same one.
+Make sure that the compiler you use is the same as for SeisSol later on.
 First clone ASAGI with:
 
 .. code-block:: bash
@@ -60,16 +69,14 @@ Run cmake, and compile with:
 .. code-block:: bash
 
   mkdir build && cd build
-  CMAKE_PREFIX_PATH=$NETCDF_BASE
-  cmake .. -DFORTRAN=OFF -DSHARED_LIB=OFF -DSTATIC_LIB=ON -DCMAKE_INSTALL_PREFIX=$HOME
+  cmake .. -DFORTRAN_SUPPORT=OFF -DSHARED_LIB=OFF -DSTATIC_LIB=ON -DNETCDF=OFF -DCMAKE_INSTALL_PREFIX=$SEISSOL_PREFIX
   make -j 48
   make install
-  # (known errors: 1.Numa could not found - turn off Numa by adding -DNONUMA=ON . )
 
-Building SeisSol with ASAGI support
------------------------------------
+If CMake does not find NUMA, add ``-DNONUMA=ON``. With ``-DNETCDF=ON``, ASAGI also reads files in the netCDF formats before
+netCDF-4; that needs a NetCDF with support for parallel I/O.
 
-Enable the option ``ASAGI=ON`` in the using cmake, and compile easi with ``ASAGI=ON`` as well.
+Afterwards, install easi with ``ASAGI=ON`` as well.
 
 Generating the NetCDF input file
 --------------------------------

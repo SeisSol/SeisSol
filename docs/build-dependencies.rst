@@ -33,7 +33,8 @@ Additionally, you need the following libraries:
 - MPI (Support for MPI Standard >= 2.2)
 - Eigen (>= 3.4)
 - Hdf5 (>= 1.8, parallel)
-- easi (>= 1.7.1; versions 1.5.0 to 1.7.0 are refused, see :ref:`refused_easi`)
+- yaml-cpp (>= 0.6)
+- easi: SeisSol :ref:`builds it itself <installing_easi>` if it is not installed, and needs Lua for that (>= 5.3)
 - (optional, recommended) a code generator
 
   - libxsmm (== 1.17 if using inline-assembly (LIBXSMM); otherwise >= 1.17 (LIBXSMM_JIT))
@@ -43,7 +44,7 @@ Additionally, you need the following libraries:
   - ParMETIS (needs METIS and sometimes GKLib to be installed as well)
   - ParHIP
   - PT-SCOTCH
-- (optional, recommended) ASAGI, which needs NetCDF (>= 4.4, parallel)
+- (optional, recommended) ASAGI: SeisSol builds it itself as well if it is not installed
 
 All dependencies can be installed automatically with spack or manually.
 For the maximal performance and functionality,
@@ -180,12 +181,33 @@ Uf you do not have Eigen installed, you may do so manually as follows:
 Eigen conveniently uses CMake as a build system for itself.
 It is used in SeisSol for setting up matrices and other numerical computations, and optionally, also as code generator backend for matrix chain products.
 
-Installing Easi
-"""""""""""""""
+.. _installing_easi:
 
-Easi is used for setting up the model parameters.
-It is (most likely) not already installed on your system or as a module file, as it is a more SeisSol-specific library.
-You can find the installation instructions for it `under this link <https://easyinit.readthedocs.io/en/latest/getting_started.html>`_.
+easi, with yaml-cpp and Lua
+"""""""""""""""""""""""""""
+
+easi is used for setting up the model parameters.
+You do not have to install it: SeisSol contains it as a submodule (``submodules/easi``), and builds it if CMake does not find an installed one.
+
+It needs two libraries, which most systems have as packages (e.g. ``libyaml-cpp-dev`` and ``liblua5.4-dev`` on Debian and Ubuntu).
+If yours does not, you may install them as follows:
+
+.. code-block:: bash
+
+   git clone --branch yaml-cpp-0.9.0 --depth 1 https://github.com/jbeder/yaml-cpp.git
+   cmake -S yaml-cpp -B yaml-cpp/build -DCMAKE_BUILD_TYPE=Release -DYAML_CPP_BUILD_TESTS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_INSTALL_PREFIX=$SEISSOL_PREFIX
+   cmake --build yaml-cpp/build --target install -j 8
+
+   wget https://www.lua.org/ftp/lua-5.4.8.tar.gz
+   tar -xf lua-5.4.8.tar.gz
+   make -C lua-5.4.8 -j 8 linux MYCFLAGS=-fPIC
+   make -C lua-5.4.8 install INSTALL_TOP=$SEISSOL_PREFIX
+
+easi uses Lua for ``!LuaMap`` and ``!FunctionMap``. If your models contain neither of them, set ``EASI_LUA=OFF`` to do without.
+
+If CMake does find an installed easi, it takes that one. It has to be version 1.7.1 or later (versions 1.5.0 to 1.7.0 are refused, see :ref:`refused_easi`), and built with ASAGI if SeisSol is.
+With ``EASI_SOURCE=submodule``, SeisSol builds its own one anyway; with ``EASI_SOURCE=system``, it only accepts an installed one.
+To install easi, see `its documentation <https://easyinit.readthedocs.io/en/latest/getting_started.html>`_.
 
 And with that, we're good to go!
 
@@ -279,11 +301,25 @@ Also, make sure ``$SEISSOL_PREFIX/include`` contains ``metis.h`` and ``$SEISSOL_
 Other functionalities (optional, recommended)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+ASAGI
+"""""
+
+ASAGI reads model parameters from grids, see :doc:`asagi`. To use it, set ``ASAGI=ON``.
+Like :ref:`easi <installing_easi>`, SeisSol contains it as a submodule (``submodules/ASAGI``), and builds it if CMake does not find an installed one; ``ASAGI_SOURCE`` chooses between the two, as ``EASI_SOURCE`` does for easi.
+It then reads netCDF-4 files with HDF5 (including the high-level library of HDF5, which is part of most installations).
+
+An installed ASAGI needs an easi that is built with it. If only one of the two is installed, SeisSol builds what is missing; an ASAGI of its own always goes with an easi of its own.
+
 netCDF
 """"""
 
-NetCDF is needed by ASAGI. SeisSol itself does not use it: it reads finite sources in the NRF format (source type 42) with HDF5.
-Once again, if you do not have it installed (sometimes it comes bundled with HDF5), you may do so manually.
+SeisSol does not need NetCDF: it reads netCDF-4 files, also those of finite sources in the NRF format (source type 42), with HDF5.
+It is needed in two cases:
+
+- if you use an installed ASAGI that cannot read files with HDF5 yet,
+- if ASAGI is to read files in the older netCDF formats (netCDF classic, 64-bit offset); set ``ASAGI_NETCDF=ON`` for it. Alternatively, convert these files with ``nccopy -k nc4 old.nc new.nc``.
+
+NetCDF has to support parallel I/O for this. If you do not have it installed (sometimes it comes bundled with HDF5), you may do so manually.
 
 .. code-block:: bash
 
@@ -298,12 +334,6 @@ Once again, if you do not have it installed (sometimes it comes bundled with HDF
   cd ..
 
 Note that for ``h5pcc`` to exist, you need to have compiled Hdf5 with MPI support. Using ``h5cc`` will most likely not work.
-
-ASAGI
-"""""
-
-See section :ref:`Installing ASAGI <installing_ASAGI>`. A working parallel Netcdf installation is required for ASAGI.
-Furthermore, you will need to compile easi with ASAGI support, by setting ``ASAGI=ON`` in the easi CMake after having installed ASAGI.
 
 Additional requirements for GPUs
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

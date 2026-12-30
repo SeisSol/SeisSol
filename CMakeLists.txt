@@ -172,9 +172,6 @@ target_compile_definitions(seissol-common-properties INTERFACE LOG_LEVEL=${LOG_L
 # Libs
 include(ExternalProject)
 
-find_package(easi 1.0.0 REQUIRED)
-target_link_libraries(seissol-common-properties INTERFACE easi::easi)
-
 if (OPENMP)
   find_package(OpenMP REQUIRED)
   target_link_libraries(seissol-common-properties INTERFACE OpenMP::OpenMP_CXX)
@@ -273,27 +270,19 @@ endif()
 if (MPI)
   set(HDF5_PREFER_PARALLEL True)
 endif()
-set(SEISSOL_HDF5_COMPONENTS C)
 
+include(cmake/easi_asagi.cmake)
+target_link_libraries(seissol-common-properties INTERFACE easi::easi)
 if (ASAGI)
-  find_package (asagi)
-  if (NOT asagi_FOUND)
-      find_package (PkgConfig REQUIRED)
-      pkg_check_modules (ASAGI REQUIRED IMPORTED_TARGET asagi)
-      add_library(asagi::asagi ALIAS PkgConfig::ASAGI)
-  endif()
-
   target_link_libraries(seissol-common-properties INTERFACE asagi::asagi)
   target_compile_definitions(seissol-common-properties INTERFACE USE_ASAGI)
+endif()
 
-  # An ASAGI that can read its files with HDF5 tells so in its package config, and brings the
-  # libraries along that it uses. An older one reads them with NetCDF, which it leaves to our link
-  # if it is a static library, and with it the high-level library of HDF5.
-  if (NOT DEFINED asagi_HDF5)
-    find_package(NetCDF REQUIRED)
-    target_link_libraries(seissol-common-properties INTERFACE NetCDF::NetCDF)
-    list(APPEND SEISSOL_HDF5_COMPONENTS HL)
-  endif()
+set(SEISSOL_HDF5_COMPONENTS C)
+if (ASAGI_NEEDS_NETCDF)
+  find_package(NetCDF REQUIRED)
+  target_link_libraries(seissol-common-properties INTERFACE NetCDF::NetCDF)
+  list(APPEND SEISSOL_HDF5_COMPONENTS HL)
 endif()
 
 if (HDF5)
@@ -371,8 +360,10 @@ endif()
 
 find_package(yaml-cpp REQUIRED)
 
-include(cmake/check_easi.cmake)
-check_easi()
+if (NOT EASI_FROM_SUBMODULE)
+  include(cmake/check_easi.cmake)
+  check_easi()
+endif()
 
 if ("${yaml-cpp_VERSION}" VERSION_GREATER_EQUAL "0.8")
   target_link_libraries(seissol-common-properties INTERFACE yaml-cpp::yaml-cpp)

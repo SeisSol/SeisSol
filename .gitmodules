@@ -23,3 +23,9 @@
 [submodule "submodules/fty"]
 	path = submodules/fty
 	url = ../../SeisSol/fty.git
+[submodule "submodules/easi"]
+	path = submodules/easi
+	url = ../../SeisSol/easi.git
+[submodule "submodules/ASAGI"]
+	path = submodules/ASAGI
+	url = ../../TUM-I5/ASAGI.git

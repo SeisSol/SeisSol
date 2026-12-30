@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A medium whose parameters change linearly in space, by the slopes along x, y and z;
+# material-grid.yaml takes the same one from a grid (see grids.py). The P waves stay slower than
+# those of material-elastic.yaml, so that the time steps of the cases fit as well.
+!AffineMap
+matrix:
+  rho:    [4.0, 2.0, 1.0]
+  mu:     [67108864.0, 33554432.0, 16777216.0]
+  lambda: [-33554432.0, 67108864.0, 16777216.0]
+translation:
+  rho:    3072.0
+  mu:     17179869184.0
+  lambda: 17179869184.0
+components: !IdentityMap {}

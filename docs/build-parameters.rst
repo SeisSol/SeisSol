@@ -86,7 +86,10 @@ Generic parameters
 ------------------
 
 - ``LOG_LEVEL_MASTER``: determines the minimum relevance level of log messages that are printed. Possible values are ``error``, ``warning``, ``info``, and ``debug``.
-- ``ASAGI``: enable or disable ASAGI as input for fault and material information. Note that easi will need to be built with ASAGI support if you select this option.
+- ``ASAGI``: enable or disable ASAGI as input for fault and material information.
+- ``EASI_SOURCE``, ``ASAGI_SOURCE``: where easi and ASAGI come from: ``auto`` (the default) takes an installed one if CMake finds it, and else builds the one in ``submodules/``; ``system`` only takes an installed one; ``submodule`` always builds the one in ``submodules/``. If ASAGI is built from its submodule, easi is as well. An installed easi has to be built with ASAGI if you set ``ASAGI=ON``.
+- ``EASI_LUA``: build the easi of the submodule with Lua (on by default), which it needs for ``!LuaMap`` and ``!FunctionMap``.
+- ``ASAGI_NETCDF``: build the ASAGI of the submodule with NetCDF (off by default). Without it, ASAGI reads netCDF-4 files only, with HDF5.
 - ``COVERAGE``: determine the code coverage (currently only relevant for the CI).
 - ``DR_QUAD_RULE``: the quadrature rule used for the Dynamic Rupture, the same for all configurations of the executable; the help of the executable states it (``seissol --help``). Currently permits either ``dunavant`` (the default) or ``stroud``, referring to the respective quadrature scheme names. ``dunavant`` uses Dunavant's symmetric rules exact up to degree 2 · order, with 6, 12, 16, 25, 33, 42 and 61 points for the orders 2 to 8 (degree 17 for order 8, since the rule of degree 16 has points outside the triangle); ``stroud`` is the conical product rule with (order + 1)² points, exact up to degree 2 · order + 1, whose points crowd towards one corner of the face. Both integrate the product of two basis functions of a face exactly; with its fewer points, ``dunavant`` takes about 30 % less work per fault face at order 6.
 - ``PLASTICITY_METHOD``: the points at which the plastic correction is computed, and with them the plasticity matrices to be used. Options are
