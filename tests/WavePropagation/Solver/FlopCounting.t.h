@@ -194,11 +194,17 @@ TEST_CASE_TEMPLATE("Neighbor metrics with DR faces" * doctest::test_suite("kerne
   const auto [metric, metricDR] =
       neighbor.metrics(uniformCell<Cfg>(FaceType::DynamicRupture), drMapping);
 
-  SUBCASE("DR metrics are positive") {
-    CHECK(metricDR.nonzeroFlop > 0);
-    CHECK(metricDR.hardwareFlop > 0);
-    // CHECK(metricDR.bytes > 0);
-    CHECK(metricDR.kernelBytes > 0);
+  SUBCASE("Only the faces of a fault that lifts its flux itself take more than the corrector") {
+    if constexpr (FaultHandsTraction<Cfg>) {
+      CHECK(metricDR.nonzeroFlop == 0);
+      CHECK(metricDR.hardwareFlop == 0);
+      CHECK(metricDR.kernelBytes == 0);
+    } else {
+      CHECK(metricDR.nonzeroFlop > 0);
+      CHECK(metricDR.hardwareFlop > 0);
+      // CHECK(metricDR.bytes > 0);
+      CHECK(metricDR.kernelBytes > 0);
+    }
   }
 
   SUBCASE("DR hardware >= nonzero") { CHECK(coversNonzeros(metricDR)); }

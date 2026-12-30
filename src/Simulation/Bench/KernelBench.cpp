@@ -24,12 +24,14 @@
 #include "Features/DynamicRupture/Solver/DynamicRupture.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolver.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
+#include "Features/DynamicRupture/Solver/TractionTraces.h"
 #include "Features/Plasticity/Solver/Plasticity.h"
 #include "Features/Plasticity/Solver/Storage.h"
 #include "GeneratedCode/tensor.h"
 #include "Simulation/Bench/LoopBench.h"
 #include "Simulation/Bench/Proxy.h"
 #include "Simulation/Bench/SyntheticData.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/Interface.h"
 #include "WavePropagation/Solver/Solver.h"
 #include "WavePropagation/Solver/SolverSelector.h"
@@ -168,7 +170,8 @@ void KernelBench<Cfg>::computeEstimates() {
 
   if (data_.hasFaces()) {
     const DynamicRupture::Layer& faces = data_.faces();
-    godunovEstimate_ += dynRupKernel_.metrics() * static_cast<std::uint64_t>(faces.size());
+    godunovEstimate_ += (dynRupKernel_.metrics() + kernels::tractionTraceMetrics<Cfg>()) *
+                        static_cast<std::uint64_t>(faces.size());
   }
 
   if (data_.plasticity() != CellPlasticity::None) {
@@ -363,6 +366,7 @@ void KernelBench<Cfg>::runNeighbor() {
                                                       cellInformation[cell],
                                                       timeCoeffs,
                                                       faceNeighbors[cell],
+                                                      local.template get<LTS::DRMapping>(),
                                                       zeroTrace,
                                                       traceBuffers,
                                                       neighborTraces);
@@ -377,6 +381,10 @@ template <typename Cfg>
 void KernelBench<Cfg>::runGodunovDR() {
   DynamicRupture::Layer& faces = data_.faces();
   const auto* godunovData = faces.var<DynamicRupture::GodunovData>(Cfg());
+  [[maybe_unused]] const auto* imposedState = faces.var<DynamicRupture::ImposedStatePlus>(Cfg());
+  // (written only where the fault hands its cells the traction)
+  // NOLINTNEXTLINE(misc-const-correctness)
+  [[maybe_unused]] auto* tractionTraces = faces.var<DynamicRupture::TractionTraces>(Cfg());
   void* const* timeDerivativePlus = faces.var<DynamicRupture::TimeDerivativePlus>();
   void* const* timeDerivativeMinus = faces.var<DynamicRupture::TimeDerivativeMinus>();
   const auto [timePoints, timeWeights] =
@@ -399,6 +407,11 @@ void KernelBench<Cfg>::runGodunovDR() {
                                            qInterpolatedPlus,
                                            qInterpolatedMinus,
                                            coeffsCollocate);
+      // and what the cells take of the state that the friction law would impose
+      if constexpr (FaultHandsTraction<Cfg>) {
+        kernels::writeTractionTraces<Cfg>(
+            godunovData[face], imposedState[face], tractionTraces[face]);
+      }
     }
   }
 }
@@ -517,6 +530,8 @@ void KernelBench<Cfg>::runGodunovDRDevice() {
   const auto key = initializer::GraphKey(ComputeGraphType::DynamicRuptureInterface, 0.0);
   runtime_.runGraph(key, faces, [&](auto& runtime) {
     dynRupKernel_.batchedSpaceTimeInterpolation(dataTable, coeffsCollocate, runtime);
+    kernels::writeTractionTraces<Cfg>(
+        data_.globalData().template onDevice<Cfg>(), dataTable, runtime);
   });
 #endif
 }

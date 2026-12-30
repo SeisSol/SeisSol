@@ -354,6 +354,21 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
           using NeighborCfg = decltype(neighborCfg);
           using MaterialT = model::MaterialOf<Cfg>;
           using NeighborMaterialT = model::MaterialOf<NeighborCfg>;
+          if constexpr (FaultHandsTraction<Cfg>) {
+            if (faceType == FaceType::DynamicRupture) {
+              // the side of a fault is a free surface under the traction that the fault hands it
+              // as the trace of a neighbor, whatever the medium on the other side (and a free
+              // surface leaves the state of a neighbor undefined)
+              seissol::model::getFaceGodunovState(nLocalData,
+                                                  materialLocal,
+                                                  materialLocal,
+                                                  FaceType::FreeSurface,
+                                                  qGodLocal,
+                                                  qGodNeighbor);
+              qGodNeighbor.setZero();
+              return;
+            }
+          }
           const auto& neighborMaterial =
               dynamic_cast<const NeighborMaterialT&>(*material[cell].neighbor[side]);
           const auto conductance = seissol::model::seriesConductance(
@@ -517,8 +532,8 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
             ++faceCounts[slot];
           }
         }
-        // the states of this flux; a face that enforces the Godunov flux keeps it whole, and a
-        // fault face has none of its own (see below)
+        // the states of this flux; a face that enforces the Godunov flux keeps it whole, and so
+        // does a fault face, or it has none of its own (see below)
         const auto setting =
             enforceGodunov || dynamicRupture ? parameters::FluxSetting{} : requested;
 
@@ -635,11 +650,11 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
 
         // The state the local flux applies: the one of the flux of the face, in the form the
         // corrector takes (toCorrectorForm): the corrector applies the flux of the face less the
-        // normal flux of the cell's own trace, as the volume term is in the strong form. A fault
-        // face has no Riemann problem of its own here, since the fault supplies its flux; what is
-        // left there is that subtraction alone.
+        // normal flux of the cell's own trace, as the volume term is in the strong form. Where the
+        // fault lifts the flux of a fault face itself, the face has no Riemann problem of its own
+        // here; what is left there is that subtraction alone.
         real localStateData[tensor::QgodLocal<Cfg>::size()]{};
-        if (!dynamicRupture) {
+        if (!dynamicRupture || FaultHandsTraction<Cfg>) {
           std::copy_n(qGodLocalData, tensor::QgodLocal<Cfg>::size(), localStateData);
         }
         auto localState = init::QgodLocal<Cfg>::view::create(localStateData);

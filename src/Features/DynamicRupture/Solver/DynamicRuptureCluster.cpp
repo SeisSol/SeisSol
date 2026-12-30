@@ -32,7 +32,9 @@
 #include "Features/DynamicRupture/Solver/FaultConfigBoundary.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolver.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
+#include "Features/DynamicRupture/Solver/TractionTraces.h"
 #include "Features/DynamicRupture/Typedefs.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 
 #include <algorithm>
@@ -201,6 +203,14 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRupture(const StepParams& params)
       configBoundary_.impose(facesBetweenConfigs[i]);
     });
   }
+  if constexpr (FaultHandsTraction<Cfg>) {
+    const auto* imposedState = layerData.var<DynamicRupture::ImposedStatePlus>(Cfg());
+    auto* tractionTraces = layerData.var<DynamicRupture::TractionTraces>(Cfg());
+    parallel::runtime::HostRuntime::forEach(layerData.size(), [&](std::size_t face) {
+      kernels::writeTractionTraces<Cfg>(
+          godunovData[face], imposedState[face], tractionTraces[face]);
+    });
+  }
   SCOREP_USER_REGION_END(myRegionHandle)
 #ifdef LIKWID_PERFMON
 #pragma omp parallel
@@ -248,6 +258,12 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRuptureDevice(
     // (a lambda cannot capture the structured binding before C++20)
     const double* frictionWeights = timeWeights.data();
 
+    // what the cells of both sides take of the state that the friction law imposes
+    const auto handToCells = [&] {
+      configBoundary_.imposeBatched(table, streamRuntime_);
+      kernels::writeTractionTraces<Cfg>(*globalData_.onDevice, table, streamRuntime_);
+    };
+
     streamRuntime_.runGraph(
         computeGraphKey,
         layerData,
@@ -257,7 +273,7 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRuptureDevice(
           configBoundary_.interpolateBatched(table, streamRuntime_);
           if (onDevice) {
             frictionSolver_->evaluate(params.time, frictionTime, frictionWeights, streamRuntime_);
-            configBoundary_.imposeBatched(table, streamRuntime_);
+            handToCells();
           }
         },
         isRecurringTimestep(timestep));
@@ -279,7 +295,7 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRuptureDevice(
           initializer::AllocationPlace::Device, streamRuntime_.stream());
       layerData.varSynchronizeTo<DynamicRupture::ImposedStatePlus>(
           initializer::AllocationPlace::Device, streamRuntime_.stream());
-      configBoundary_.imposeBatched(table, streamRuntime_);
+      handToCells();
       device_.api().popLastProfilingMark();
     }
   }
@@ -295,7 +311,8 @@ PerformanceEstimate DynamicRuptureCluster<Cfg>::computeFlops() {
   // every face takes the same, but those between two configurations
   const auto faces = layerData_->size() - configBoundary_.faces().size();
   return dynamicRuptureKernel_.metrics() * static_cast<std::uint64_t>(faces) +
-         configBoundary_.metrics();
+         configBoundary_.metrics() +
+         kernels::tractionTraceMetrics<Cfg>() * static_cast<std::uint64_t>(layerData_->size());
 }
 
 template <typename Cfg>

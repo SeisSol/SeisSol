@@ -24,6 +24,7 @@
 #include "Core/Parallel/Runtime/Stream.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
+#include "Features/DynamicRupture/Solver/TractionTraces.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/pool.h"
@@ -249,6 +250,9 @@ struct SideBatches {
   static constexpr recording::BatchVariable<ImpedanceTag> Impedance{};
   struct AdmittanceTag {};
   static constexpr recording::BatchVariable<AdmittanceTag> Admittance{};
+  //! the traction of the state in the configuration of the side, as traces (FaultHandsTraction)
+  struct TractionTracesTag {};
+  static constexpr recording::BatchVariable<TractionTracesTag> TractionTraces{};
 };
 
 /// The constants of the kernels of the configuration `Cfg` on the host.
@@ -446,8 +450,9 @@ void FaultConfigBoundary<Cfg>::imposeSide(std::size_t face, std::size_t side) co
   const real* imposed = imposedStates_[side][face];
   const real* read = &qInterpolated_[side][face][0][0];
   SideReal* target = layer.template var<FaultSides::ImposedState>(SideCfg())[position.cell];
-  const SideReal* sideRotation =
-      layer.template var<FaultSides::GodunovData>(SideCfg())[position.cell].dataTinvT;
+  const auto& godunovDataOfSide =
+      layer.template var<FaultSides::GodunovData>(SideCfg())[position.cell];
+  const SideReal* sideRotation = godunovDataOfSide.dataTinvT;
 
   // the trace of the side over the step, integrated as the friction law integrates
   [[maybe_unused]] alignas(Alignment) SideReal own[SolverOf<SideCfg>::FaceTraceSize];
@@ -521,6 +526,13 @@ void FaultConfigBoundary<Cfg>::imposeSide(std::size_t face, std::size_t side) co
       ofSide.faultAdmittance = absorption.admittance;
       imposeOnSide(ofSide);
     }
+  }
+
+  if constexpr (FaultHandsTraction<SideCfg>) {
+    writeTractionTraces<SideCfg>(
+        godunovDataOfSide,
+        target,
+        layer.template var<FaultSides::TractionTraces>(SideCfg())[position.cell]);
   }
 }
 
@@ -672,6 +684,7 @@ std::uint8_t* FaultConfigBoundary<Cfg>::recordSides(seissol::DynamicRupture::Lay
     std::vector<SideReal*> rotationsOfSide(count);
     std::vector<SideReal*> impedances(count);
     std::vector<SideReal*> admittances(count);
+    std::vector<SideReal*> tractionTraces(count);
     for (std::size_t i = 0; i < count; ++i) {
       const auto face = facesOfBatch[imposing[i]];
       SideScratch ofSide(scratch + imposing[i] * SideBytes<Cfg, SideCfg>);
@@ -701,6 +714,8 @@ std::uint8_t* FaultConfigBoundary<Cfg>::recordSides(seissol::DynamicRupture::Lay
           SideCfg(), AllocationPlace::Device)[position.cell];
       impedances[i] = absorption.impedance;
       admittances[i] = absorption.admittance;
+      tractionTraces[i] = &layer.template var<FaultSides::TractionTraces>(
+          SideCfg(), AllocationPlace::Device)[position.cell][0][0];
     }
 
     auto& batch = faces.getConditionalTable()[SideBatches::key(
@@ -714,7 +729,12 @@ std::uint8_t* FaultConfigBoundary<Cfg>::recordSides(seissol::DynamicRupture::Lay
       batch.set(SideBatches::StateRead, read);
       batch.set(SideBatches::Derivatives, derivatives);
       batch.set(SideBatches::OwnTrace, own);
+    }
+    if constexpr (Kind != Handover::State || FaultHandsTraction<SideCfg>) {
       batch.set(SideBatches::RotationOfSide, rotationsOfSide);
+    }
+    if constexpr (FaultHandsTraction<SideCfg>) {
+      batch.set(SideBatches::TractionTraces, tractionTraces);
     }
     if constexpr (Kind == Handover::ChangeTrace || Kind == Handover::ChangeTraceAbsorbing) {
       batch.set(SideBatches::RotationOfFace, rotationsOfFace);
@@ -933,6 +953,15 @@ void FaultConfigBoundary<Cfg>::imposeBatch(
       }
     }
   }
+
+  if constexpr (FaultHandsTraction<SideCfg>) {
+    writeTractionTracesBatched<SideCfg>(poolOfSide,
+                                        tableOfConst(SideBatches::RotationOfSide, OfSide),
+                                        const_cast<const SideReal**>(targets),
+                                        table(SideBatches::TractionTraces, OfSide),
+                                        count,
+                                        runtime);
+  }
 }
 #endif
 
@@ -1002,7 +1031,7 @@ PerformanceEstimate FaultConfigBoundary<Cfg>::metrics() const {
         }
         if constexpr (TakesHandover<Cfg, SideCfg>) {
           if (otherSides_[face][side] != initializer::StoragePosition::NullPosition) {
-            estimate += handoverMetrics<Cfg, SideCfg>();
+            estimate += handoverMetrics<Cfg, SideCfg>() + tractionTraceMetrics<SideCfg>();
           }
         }
       });

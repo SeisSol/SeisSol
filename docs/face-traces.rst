@@ -75,8 +75,9 @@ Where the flux is one matrix per side -- in the configurations a run names, whos
 material is constant in every cell -- the corrector applies the one of the cell's own
 side to the jump of the two traces, :math:`(t_O - R\,t_N)\,A^+`: in the strong form,
 the matrices of the two sides are each other's negated (``toCorrectorForm``). The lift
-goes through ``traceLift``, :math:`\mathrm{rDivM}(i)\,M_2`. A face without a neighbour
-reads the trace of zeros as the neighbour's.
+goes through ``traceLift``, :math:`\mathrm{rDivM}(i)\,M_2`. A face of a boundary reads
+the trace of zeros as the neighbour's, and a face of a fault the traction that the fault
+imposes (see below).
 
 One part of a flux is not in that jump: what a skin between two poroelastic cells
 (``interface_conductance``, see :doc:`physical-models`) keeps back of the filtration
@@ -152,6 +153,27 @@ device in one kernel per side for all faces of a layer (``projectTracesToDR``).
 The static work of the energy output reads the same traces the same way; the
 fault receivers read each side with the face basis at the point in its own
 parametrisation.
+
+What the friction law imposes on a face comes back the same way. The law changes
+the state of a side by waves that enter its cell, so what it changes of the
+velocity follows from what it changes of the traction, and the flux into the cell
+is the one of a free surface under the imposed traction. The fault writes that
+traction, integrated over the step, as two traces with nothing else in them
+(``tractionTraces``), the one for the cell of a side in the parametrisation of the
+other side, as its neighbour would write one: the modes of its values at the
+points, :math:`M_2^{-1} W^T w` with the weights :math:`w` of the points, so that
+the lift of a trace is the one of the values at the points themselves, which the
+generator checks. The corrector of a fault face is then the one of any other face:
+it applies the operator of a free surface to the jump of the cell's own trace and
+the one of the fault, in the place of the neighbour's.
+
+That takes one operator for the whole face, and a flux that follows from the
+traction. Where the material varies inside a cell, and in a porous medium, whose
+flux reads the filtration as well, the fault hands its cells the whole state it
+imposes instead (``FaultHandsTraction``): there the corrector of a fault face
+subtracts the normal flux of the cell's own trace alone, and a kernel of its own
+lifts the flux of the imposed state from the points of the fault
+(``nodalFlux``).
 
 Measured
 --------

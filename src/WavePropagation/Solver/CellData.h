@@ -199,14 +199,17 @@ struct alignas(Alignment) NeighboringIntegrationData {
   seissol::kernels::SolverOf<Cfg>::NeighborData specific;
 };
 
-/// What a face of a fault takes from the dynamic rupture, on the host or on the device: the state
-/// that the friction law imposes on the side of the cell (`godunov`) and its flux solver, both in
-/// the storage of the faults, and the side of the cell and the relation of the face, which select
-/// the kernel of the flux. Set for the faces of faults only.
+/// What a face of a fault takes from the dynamic rupture, on the host or on the device, in the
+/// storage of the faults: the traction that the friction law imposes, as the trace of a neighbor
+/// (`tractionTrace`), where the fault hands its cells that (FaultHandsTraction); otherwise the
+/// state it imposes on the side of the cell (`godunov`) and its flux solver, and the side of the
+/// cell and the relation of the face, which select the kernel of the flux. Set for the faces of
+/// faults only.
 template <typename Cfg>
 struct CellDRMapping {
   std::int8_t side{};
   std::int8_t faceRelation{};
+  Real<Cfg>* tractionTrace{nullptr};
   Real<Cfg>* godunov{nullptr};
   Real<Cfg>* fluxSolver{nullptr};
 };

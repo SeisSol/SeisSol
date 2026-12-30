@@ -39,7 +39,6 @@
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Setup/DeviceBatches.h"
-#include "WavePropagation/Solver/FaultFluxLayout.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/Storage.h"
 
@@ -465,10 +464,9 @@ void SyntheticData<Cfg>::initFaults(FrictionLaw frictionLaw) {
   LTS::Layer& layer = cells();
   auto* drMapping = layer.var<LTS::DRMapping>(Cfg());
 
-  real(*imposedStatePlus)[tensor::QInterpolated<Cfg>::size()] =
-      faults.var<DynamicRupture::ImposedStatePlus>(Cfg());
-  real(*fluxSolverPlus)[kernels::FaultFluxLayout<Cfg>::Size] =
-      faults.var<DynamicRupture::FluxSolverPlus>(Cfg());
+  auto* tractionTraces = faults.var<DynamicRupture::TractionTraces>(Cfg());
+  auto* imposedStatePlus = faults.var<DynamicRupture::ImposedStatePlus>(Cfg());
+  auto* fluxSolverPlus = faults.var<DynamicRupture::FluxSolverPlus>(Cfg());
   void** timeDerivativePlus = faults.var<DynamicRupture::TimeDerivativePlus>();
   void** timeDerivativeMinus = faults.var<DynamicRupture::TimeDerivativeMinus>();
   auto* faceInformation = faults.var<DynamicRupture::FaceInformation>();
@@ -488,6 +486,7 @@ void SyntheticData<Cfg>::initFaults(FrictionLaw frictionLaw) {
       auto& mapping = drMapping[cell][face];
       mapping.side = static_cast<std::int8_t>(face);
       mapping.faceRelation = static_cast<std::int8_t>(orientation);
+      mapping.tractionTrace = tractionTraces[faultFace][orientation];
       mapping.godunov = imposedStatePlus[faultFace];
       mapping.fluxSolver = fluxSolverPlus[faultFace];
     }
@@ -509,6 +508,8 @@ void SyntheticData<Cfg>::initFaults(FrictionLaw frictionLaw) {
   // the same addresses on the device: at the same offsets into the data there
   if constexpr (isDeviceOn()) {
     auto* drMappingDevice = layer.var<LTS::DRMappingDevice>(Cfg());
+    auto* tractionTracesDevice = reinterpret_cast<real*>(
+        faults.var<DynamicRupture::TractionTraces>(Cfg(), initializer::AllocationPlace::Device));
     auto* imposedStatePlusDevice = reinterpret_cast<real*>(
         faults.var<DynamicRupture::ImposedStatePlus>(Cfg(), initializer::AllocationPlace::Device));
     auto* fluxSolverPlusDevice = reinterpret_cast<real*>(
@@ -521,6 +522,8 @@ void SyntheticData<Cfg>::initFaults(FrictionLaw frictionLaw) {
         auto& mappingDevice = drMappingDevice[cell][face];
         mappingDevice.side = mapping.side;
         mappingDevice.faceRelation = mapping.faceRelation;
+        mappingDevice.tractionTrace =
+            tractionTracesDevice + (mapping.tractionTrace - tractionTraces[0][0]);
         mappingDevice.godunov = imposedStatePlusDevice + (mapping.godunov - imposedStatePlus[0]);
         mappingDevice.fluxSolver = fluxSolverPlusDevice + (mapping.fluxSolver - fluxSolverPlus[0]);
       }

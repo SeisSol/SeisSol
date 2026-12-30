@@ -683,6 +683,7 @@ void WaveCluster<Cfg>::computeNeighboringIntegration(const StepParams& params) {
           data.template get<LTS::CellInformation>(),
           subtimeCoeffs,
           faceNeighbors[cell],
+          data.template get<LTS::DRMapping>(),
           zeroTrace,
           traceBuffers,
           neighborTraces);

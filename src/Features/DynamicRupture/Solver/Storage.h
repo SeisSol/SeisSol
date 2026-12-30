@@ -23,6 +23,7 @@
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/FaultFluxLayout.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 
@@ -74,9 +75,17 @@ struct DynamicRupture {
   template <typename Cfg>
   using QInterpolatedTimeArray =
       Real<Cfg>[Cfg::ConvergenceOrder][tensor::QInterpolated<Cfg>::size()];
-  /// the lift of a side (see kernels::FaultFluxLayout)
+  // A fault hands its cells either the traction or the state that the friction law imposes
+  // (FaultHandsTraction); what a configuration does not use of the two takes one real per side.
+
+  /// the traction of a face as traces of the wave field on it, one per side
   template <typename Cfg>
-  using FluxSolverArray = Real<Cfg>[kernels::FaultFluxLayout<Cfg>::Size];
+  using TractionTraceArray =
+      Real<Cfg>[2][FaultHandsTraction<Cfg> ? kernels::SolverOf<Cfg>::FaceTraceSize : 1];
+  /// the lift of the imposed state of a side (see kernels::FaultFluxLayout)
+  template <typename Cfg>
+  using FluxSolverArray =
+      Real<Cfg>[FaultHandsTraction<Cfg> ? 1 : kernels::FaultFluxLayout<Cfg>::Size];
 
   // What the cells of the two sides hold is in the reals and the layout of their own configurations
   // (DRFaceInformation::sideConfigs), so the pointers to it carry no type.
@@ -98,10 +107,14 @@ struct DynamicRupture {
   /// side in the configuration of the face, and for a ghost cell
   struct OtherSides : public initializer::Variable<std::array<initializer::StoragePosition, 2>> {};
   /// the state that the friction law imposes on the plus side, per quantity and point, integrated
-  /// over the time step, in the coordinates of the face; the cell there takes its flux from it
+  /// over the time step, in the coordinates of the face; the cell there takes its flux from it, or
+  /// from its traction alone (TractionTraces)
   struct ImposedStatePlus : public initializer::VariantVariable<QInterpolatedArray> {};
   /// as ImposedStatePlus, on the minus side
   struct ImposedStateMinus : public initializer::VariantVariable<QInterpolatedArray> {};
+  /// the traction of the imposed states, as the traces that the cells of the plus and of the minus
+  /// side read on the face in place of the one of a neighbor (see kernels::writeTractionTraces)
+  struct TractionTraces : public initializer::VariantVariable<TractionTraceArray> {};
   /// matrices for the interpolation to the points and for the energies; see DRGodunovData
   struct GodunovData : public initializer::VariantVariable<DRGodunovData> {};
   /// what turns ImposedStatePlus into the flux into the cell on the plus side: the lift of the side
@@ -191,13 +204,18 @@ struct DynamicRupture {
  * (see dr::faultConfig), in a storage of their own: as faces of these cells (see Faces), each in
  * the layer and the configuration of its cell, a cell of this rank. A side holds what the cell
  * applies of the face (LTS::DRMapping) in its own reals and layout: the state the face imposes on
- * it, which the face converts after every step (see kernels::FaultConfigBoundary), and the lift.
+ * it, which the face converts after every step (see kernels::FaultConfigBoundary), and the lift; or
+ * the traction of that state as the trace of a neighbor.
  */
 struct FaultSides {
   /// which face of the mesh it is, and which side of it
   struct SideInformation : public initializer::Variable<FaultSideInformation> {};
   /// the state that the face imposes on the cell, summed up over the step
   struct ImposedState : public initializer::VariantVariable<DynamicRupture::QInterpolatedArray> {};
+  /// the traction of that state as traces (see DynamicRupture::TractionTraces), of which the cell
+  /// reads the one for its side
+  struct TractionTraces : public initializer::VariantVariable<DynamicRupture::TractionTraceArray> {
+  };
   /// the lift of the side (see kernels::FaultFluxLayout)
   struct FluxSolver : public initializer::VariantVariable<DynamicRupture::FluxSolverArray> {};
   /// the rotation into the coordinates of the fault, at the points of the configuration of the cell

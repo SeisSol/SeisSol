@@ -135,6 +135,15 @@ struct OperatorLayout {
   /// imposed state alone to those rows.
   static constexpr bool FaultSubtractsOwnTrace = Curvilinear;
 
+  /// Whether the fault hands its cells the traction that the friction law imposes instead, as the
+  /// trace of a neighbor (LTS::DRMapping, kernels::writeTractionTraces): the corrector of a fault
+  /// face is then the one of any other face, with the flux of a free surface under that traction.
+  /// Otherwise the fault lifts the flux of the imposed state into its cells itself
+  /// (kernels::FaultLift): where the material varies along the face, the law imposes no traction
+  /// polynomial that a trace could carry, and in a porous medium the flux reads more of the imposed
+  /// state than its traction.
+  static constexpr bool FaultHandsTraction = Tables::FaultHandsTraction;
+
   static_assert(Cfg::Curvilinear == Tables::Curvilinear,
                 "The configuration and its generated code disagree about whether a cell may be "
                 "curved.");
@@ -150,6 +159,9 @@ struct OperatorLayout {
   static_assert(!InterfaceFlux || WeightAdjustable,
                 "A face with its flux in its interface variables lifts it without material, which "
                 "needs a medium that states its weight.");
+  static_assert(!FaultHandsTraction || !NodalMaterial,
+                "A fault face hands its cells the traction as a trace, which holds one operator "
+                "for the whole face against it.");
 };
 
 template <typename Cfg>
@@ -197,6 +209,8 @@ template <typename Cfg>
 inline constexpr bool AlwaysWeightAdjusted = OperatorLayout<Cfg>::AlwaysWeightAdjusted;
 template <typename Cfg>
 inline constexpr bool FaultSubtractsOwnTrace = OperatorLayout<Cfg>::FaultSubtractsOwnTrace;
+template <typename Cfg>
+inline constexpr bool FaultHandsTraction = OperatorLayout<Cfg>::FaultHandsTraction;
 
 /// Whether some configuration of the build has a property of OperatorLayout, for the code that
 /// runs before a cell has a configuration, or for all of them at once (e.g. the reader of the
@@ -235,9 +249,9 @@ inline constexpr bool AnyWeightAdjustable =
     anyConfiguration<operator_layout_detail::IsWeightAdjustable>();
 
 /// Whether the corrector of a cell applies the flux of a face of this type to the traces of the
-/// face. A fault face supplies its flux through the fault, so what the corrector applies there is
+/// face. Where the fault lifts the flux of a fault face itself, what the corrector applies there is
 /// the subtraction of the normal flux of the cell's own trace alone, unless the fault takes that on
-/// itself.
+/// itself, too.
 template <typename Cfg>
 constexpr bool appliesFaceCorrector(FaceType faceType) {
   return !FaultSubtractsOwnTrace<Cfg> || faceType != FaceType::DynamicRupture;

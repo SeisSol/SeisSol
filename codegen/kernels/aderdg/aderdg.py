@@ -1960,6 +1960,21 @@ class ADERDGBase(ABC):
             }
         )
 
+    def faultHandsTraction(self):
+        """Whether the faces of the faults hand the cells of their two sides the
+        traction that the friction law imposes, as the trace of a neighbour
+        (kernels.dynamic_rupture.addTractionTraces), so that to the operator of a
+        cell they are free surfaces with a load, and a cell takes them as any other
+        face.
+
+        Otherwise a cell lifts the state that the law imposes on it, by an operator
+        of its own: where the material varies inside a cell, and with it the
+        impedance along a face, that operator is taken at the points of the fault
+        (faultFluxCoefficients); and in a porous medium, a face has more than the
+        traction and the velocity of a solid (extra_face_blocks), of which the law
+        leaves the pressure of the fluid as it is."""
+        return not self.nodalMaterial and not extra_face_blocks(self.extendedBlocks())
+
     def nodalTemporary(self, name, shape, pattern=None):
         """A temporary of the nodal path.
 

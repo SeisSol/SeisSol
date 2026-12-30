@@ -534,6 +534,21 @@ class FaultFaces {
     });
   }
 
+  /// The trace that this side hands its cell in the place of one of the neighbor, in the
+  /// parametrisation of that one; none where the cell lifts the state itself.
+  Matrix handed(std::size_t face, std::size_t sim) {
+    return dispatchConfig(other_, [&](auto sideCfg) -> Matrix {
+      using SideCfg = decltype(sideCfg);
+      if constexpr (FaultHandsTraction<SideCfg>) {
+        // (the side `face` of the face, see isOther())
+        auto* traces = sides_.layer(0).template var<FaultSides::TractionTraces>(SideCfg())[face];
+        return traceOf<SideCfg>(traces[face], sim);
+      } else {
+        return {};
+      }
+    });
+  }
+
   /// The impedance of the medium of that side.
   Eigen::Matrix3d impedance(std::size_t face) {
     return dispatchConfig(other_, [&](auto sideCfg) -> Eigen::Matrix3d {
@@ -719,6 +734,20 @@ TEST_CASE_TEMPLATE_DEFINE("A side in another configuration applies what the fric
         const Matrix imposed = imposedOf(
             inQuantities(ofFriction, ofFace.quantities, ofSide.quantities), ofSide.quantities);
         const Matrix applied = imposedOf(ofLift, ofSide.quantities);
+
+        // the cell gets the traction of that state (the first three quantities that are imposed),
+        // the closest one in the functions of a trace, and nothing else
+        if (const Matrix handed = faces.handed(face, sim); handed.size() != 0) {
+          const Matrix toMoments = functionsAt(ofSide.rule, ofSide.degree).transpose() *
+                                   ofSide.rule.weights.asDiagonal();
+          const Matrix traction =
+              inQuantities(applied.leftCols(3), {"s_xx", "s_xy", "s_xz"}, ofSide.quantities);
+          checkEqual(toMoments * functionsAt(ofSide.rule, ofSide.degree, side == 0) * handed *
+                         ofSide.intoFault.transpose(),
+                     toMoments * traction,
+                     tolerance);
+        }
+
         if (ofFace.degree == ofSide.degree) {
           checkEqual(applied, imposed, tolerance);
           continue;
