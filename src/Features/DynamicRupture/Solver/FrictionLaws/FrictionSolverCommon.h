@@ -1065,13 +1065,13 @@ SEISSOL_HOSTDEVICE inline void computeFrictionEnergy(
 /// The columns of what a friction law reads of the waves at a point in time where the fault hands
 /// its cells the traction (tensor::faultLoad), in the coordinates of the fault: the traction there
 /// if the fault did not slip, and the velocity of the minus side less the one of the plus side.
-enum LoadColumns : std::uint32_t {
-  StickNormal = 0,
-  StickTraction1 = 1,
-  StickTraction2 = 2,
-  JumpNormal = 3,
-  Jump1 = 4,
-  Jump2 = 5,
+struct LoadColumns {
+  static constexpr std::size_t StickNormal = 0;
+  static constexpr std::size_t StickTraction1 = 1;
+  static constexpr std::size_t StickTraction2 = 2;
+  static constexpr std::size_t JumpNormal = 3;
+  static constexpr std::size_t Jump1 = 4;
+  static constexpr std::size_t Jump2 = 5;
 };
 
 /// These columns of a face, a block per time point.
@@ -1099,13 +1099,13 @@ SEISSOL_HOSTDEVICE inline PointLoad<Cfg>
                   bool withJump) {
   const auto columns = FaultLoadBlocks<Cfg>(faultLoad[0])[step];
   PointLoad<Cfg> load{};
-  load.normalStress = columns[StickNormal][point];
-  load.traction1 = columns[StickTraction1][point];
-  load.traction2 = columns[StickTraction2][point];
+  load.normalStress = columns[LoadColumns::StickNormal][point];
+  load.traction1 = columns[LoadColumns::StickTraction1][point];
+  load.traction2 = columns[LoadColumns::StickTraction2][point];
   if (withJump) {
-    load.jumpNormal = columns[JumpNormal][point];
-    load.jump1 = columns[Jump1][point];
-    load.jump2 = columns[Jump2][point];
+    load.jumpNormal = columns[LoadColumns::JumpNormal][point];
+    load.jump1 = columns[LoadColumns::Jump1][point];
+    load.jump2 = columns[LoadColumns::Jump2][point];
   }
   return load;
 }

@@ -9,7 +9,7 @@
 
 #include "Config.h"
 #include "Core/Common/ConfigDispatch.h"
-#include "Core/Common/ConfigValue.h"
+#include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/Real.h"
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/EncodedConstants.h"

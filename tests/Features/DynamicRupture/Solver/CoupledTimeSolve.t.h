@@ -312,9 +312,9 @@ struct FaultFace {
     for (std::uint32_t o = 0; o < TimePoints; ++o) {
       if constexpr (FaultHandsTraction<Cfg>) {
         const misc::PointColumnBlocks<init::faultLoad<Cfg>, real> blocks(waves[0][0]);
-        for (const auto column : {friction_law::common::StickNormal,
-                                  friction_law::common::StickTraction1,
-                                  friction_law::common::StickTraction2}) {
+        for (const auto column : {friction_law::common::LoadColumns::StickNormal,
+                                  friction_law::common::LoadColumns::StickTraction1,
+                                  friction_law::common::LoadColumns::StickTraction2}) {
           for (std::uint32_t i = 0; i < Points; ++i) {
             blocks[o][column][i] *= static_cast<real>(5e6);
           }

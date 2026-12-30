@@ -77,9 +77,10 @@ class TractionCoupling {
       const auto etaPDamp = etaPDamp_;
       auto& faultStresses = ctx.faultStresses;
       forEachPoint(ctx, [&](std::uint32_t point) {
-        faultStresses.normalStress[point] = load[common::StickNormal][point] * etaPDamp;
-        faultStresses.traction1[point] = load[common::StickTraction1][point];
-        faultStresses.traction2[point] = load[common::StickTraction2][point];
+        faultStresses.normalStress[point] =
+            load[common::LoadColumns::StickNormal][point] * etaPDamp;
+        faultStresses.traction1[point] = load[common::LoadColumns::StickTraction1][point];
+        faultStresses.traction2[point] = load[common::LoadColumns::StickTraction2][point];
       });
     }
   }

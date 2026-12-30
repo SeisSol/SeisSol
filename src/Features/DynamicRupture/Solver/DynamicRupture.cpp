@@ -12,7 +12,6 @@
 #include "Config.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Marker.h"
-#include "Core/Common/Offset.h"
 #include "Core/Kernels/Common.h"
 #include "Core/Memory/Batch/ConditionalTable.h"
 #include "Core/Memory/Typedefs.h"

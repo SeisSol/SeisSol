@@ -229,8 +229,7 @@ struct RandomFace {
 
 /// How far a result may be from its reference, relative to the size of the values.
 template <typename Cfg>
-constexpr double Tolerance =
-    std::max(500.0 * static_cast<double>(std::numeric_limits<Real<Cfg>>::epsilon()), 1e-11);
+constexpr double Tolerance = std::max(500.0 * std::numeric_limits<Real<Cfg>>::epsilon(), 1e-11);
 
 /// The kernel of the face against the waves of the media: those that leave into the two cells make
 /// the traction and the velocity continuous across the fault.
@@ -258,9 +257,9 @@ void solvesTheRiemannProblem(const RandomFace<Cfg>& face) {
           Face::traction(plus) + Face::traction(face.waves[0]) * amplitudes.head(Cell::Dim);
       for (std::uint32_t i = 0; i < Cell::Dim; ++i) {
         CAPTURE(i);
-        CHECK(load[step][common::StickNormal + i][point] / face.stressScale ==
+        CHECK(load[step][common::LoadColumns::StickNormal + i][point] / face.stressScale ==
               AbsApprox(stick(i) / face.stressScale).epsilon(Tolerance<Cfg>));
-        CHECK(load[step][common::JumpNormal + i][point] ==
+        CHECK(load[step][common::LoadColumns::JumpNormal + i][point] ==
               AbsApprox(velocityJump(i)).epsilon(Tolerance<Cfg>));
       }
     }
@@ -318,7 +317,7 @@ void couplesTheLaw(const RandomFace<Cfg>& face, bool acrossFaultVelocities, std:
   DREnergyOutput<Cfg> energies{};
   // the energies add up over the steps
   constexpr double Before = 0.5;
-  misc::PointColumns<init::slipInterpolated<Cfg>, real> slip(energies.slip);
+  const misc::PointColumns<init::slipInterpolated<Cfg>, real> slip(energies.slip);
   for (std::size_t point = 0; point < Padded; ++point) {
     energies.accumulatedSlip[point] = Before;
     energies.frictionalEnergy[point] = Before * face.stressScale;
