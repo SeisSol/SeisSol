@@ -7,4 +7,5 @@
 
 #include <doctest.h>
 
-#include "Engine.t.h" // IWYU pragma: keep
+#include "Engine.t.h"     // IWYU pragma: keep
+#include "StateCheck.t.h" // IWYU pragma: keep

@@ -635,6 +635,11 @@ Controlled via ``EnergyOutput``.
 
 For the example configuration, the output is written in the file "output/conv-energy.csv".
 
+The sums over the cells and the faces of the faults are exact, and only rounded once, when they are written.
+So they do not depend on the order in which the threads and the ranks add them up:
+runs whose waves agree bit by bit, e.g. the same simulation on another number of ranks or threads, also agree in all energies.
+The same holds for the errors in the comparison with an analytical solution.
+
 Terminal output
 ~~~~~~~~~~~~~~~
 

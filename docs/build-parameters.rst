@@ -155,6 +155,7 @@ Generic parameters
     * ``ParHIP``: repository: https://github.com/KaHIP/KaHIP
     * ``none``: do not require a graph partitioning library. Recommended only for single-node/proxy builds.
 - ``BUILD_DOCS``: build the (sphinx) documentation as HTML
+- ``BUILD_MAN``: build the :ref:`man pages<command-line>` with Sphinx, and install them with SeisSol
 - ``BUILD_DOXYGEN``: write the pages about the code with Doxygen, to ``docs/doxygen/html`` in the build directory. Without a build, ``python3 scripts/ci/doxygen.py --html DIR`` does the same.
 
 CPU-specific parameters

@@ -74,9 +74,10 @@ class EnergyOutput : public Module {
 
   void computeEnergies();
 
-  void reduceEnergies();
-
   void printEnergies();
+
+  /// Ends the run if any energy of the time `time` is infinite or NaN. Collective.
+  void checkEnergies(double time) const;
 
   void writeEnergies(double time);
 

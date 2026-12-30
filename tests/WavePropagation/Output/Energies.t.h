@@ -24,6 +24,17 @@ using seissol::model::EnergyDescriptor;
 using seissol::model::EnergyUnit;
 using seissol::writer::EnergiesStorage;
 
+namespace energies {
+
+/// a sum of only one number
+inline numerical::ExactSum of(double number) {
+  numerical::ExactSum sum;
+  sum += number;
+  return sum;
+}
+
+} // namespace energies
+
 TEST_CASE("EnergiesStorage handles") {
   EnergiesStorage storage;
   storage.setSimcount(1);
@@ -56,9 +67,13 @@ TEST_CASE("EnergiesStorage handles") {
   }
 
   SUBCASE("lookup by name and by handle agree") {
-    storage.energy(second, 0) = 17.0;
+    storage.add("second", 0, energies::of(17.0));
+    storage.add("third", 0, energies::of(-3.0));
+    storage.add("third", 0, energies::of(-0.5));
+    storage.sumOverRanks();
     CHECK(storage.energy("second", 0) == 17.0);
-    storage.energy("third", 0) = -3.5;
+    CHECK(storage.energy(second, 0) == 17.0);
+    CHECK(storage.energy("third", 0) == -3.5);
     CHECK(storage.energy(third, 0) == -3.5);
   }
 
@@ -69,9 +84,12 @@ TEST_CASE("EnergiesStorage handles") {
   }
 
   SUBCASE("reset clears the values but keeps the handles") {
-    storage.energy(first, 0) = 1.0;
-    storage.energy(second, 0) = 2.0;
+    storage.add("first", 0, energies::of(1.0));
+    storage.sumOverRanks();
+    storage.add("second", 0, energies::of(2.0));
     storage.reset();
+    CHECK(storage.energy(first, 0) == 0.0);
+    storage.sumOverRanks();
     CHECK(storage.energy(first, 0) == 0.0);
     CHECK(storage.energy(second, 0) == 0.0);
     CHECK(storage.descriptors().size() == 3);
@@ -113,8 +131,9 @@ TEST_CASE("EnergiesStorage energies of a part of the domain") {
   CHECK(descriptors[3].groupLabel.empty());
 
   // each has a value of its own
-  copy->energy("kinetic", 0) = 1;
-  copy->energy("sponge_kinetic", 0) = 2;
+  copy->add("kinetic", 0, energies::of(1));
+  copy->add("sponge_kinetic", 0, energies::of(2));
+  copy->sumOverRanks();
   CHECK(copy->energy("kinetic", 0) == 1);
   CHECK(copy->energy("sponge_kinetic", 0) == 2);
 }
@@ -133,19 +152,16 @@ TEST_CASE("EnergiesStorage multi-simulation indexing") {
       .name = "beta", .unit = EnergyUnit::Scalar, .group = {}, .groupLabel = {}, .shortLabel = {}});
 
   for (std::size_t sim = 0; sim < Simcount; ++sim) {
-    storage.energy(alpha, sim) = 10.0 + static_cast<double>(sim);
-    storage.energy(beta, sim) = 100.0 + static_cast<double>(sim);
+    storage.add("alpha", sim, energies::of(10.0 + static_cast<double>(sim)));
+    storage.add("beta", sim, energies::of(100.0 + static_cast<double>(sim)));
   }
+  storage.sumOverRanks();
 
   SUBCASE("simulations do not alias each other") {
     for (std::size_t sim = 0; sim < Simcount; ++sim) {
       CHECK(storage.energy(alpha, sim) == 10.0 + static_cast<double>(sim));
       CHECK(storage.energy("beta", sim) == 100.0 + static_cast<double>(sim));
     }
-  }
-
-  SUBCASE("the value buffer is sized handles x simulations") {
-    CHECK(storage.values().size() == 2 * Simcount);
   }
 
   SUBCASE("reset clears every simulation") {

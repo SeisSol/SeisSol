@@ -506,6 +506,17 @@ class Mpi {
   }
 
   /**
+   * For an error that all processes have found: returns on the first one only, which then reports
+   * it and ends the run; the others wait for that. So the log has the error once, and the run
+   * summary, which the first process writes, has it for sure.
+   */
+  void leaveErrorToFirstRank() const {
+    if (rank() != 0) {
+      barrier();
+    }
+  }
+
+  /**
    * Finalize MPI
    */
   void finalize();

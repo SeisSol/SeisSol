@@ -32,9 +32,43 @@ For example, the following command runs the ``all`` kernels over 100000 cells 10
 
   ./proxyseissol 100000 10 all
 
-The proxy writes its output as text (``-f plain``, the default) or as JSON (``-f json``); we recommend the latter for gathering performance data.
-``-c <configuration>`` chooses one of the configurations built into the executable (see ``--help``).
 On a GPU, the predictor writes out the time derivatives of all cells; with ``SEISSOL_KEEP_DERIVATIVES=0``, it keeps them, as a simulation can for the cells whose derivatives nobody reads (see :ref:`gpu-env`).
+
+Options
+~~~~~~~
+
+.. program:: proxyseissol
+
+.. option:: -m MODE, --mode=MODE
+
+  How the kernels run: ``kernel`` (the default), ``cluster`` or ``engine``, see below.
+
+.. option:: -c CONFIGURATION, --config=CONFIGURATION
+
+  The configuration to run in, of those built into the executable, which ``--help`` lists.
+  Without it, the proxy takes the one that ``SEISSOL_CONFIGURATION`` names, or else the first one.
+
+.. option:: -f FORMAT, --format=FORMAT
+
+  Writes the output as text (``plain``, the default) or as JSON (``json``), which we recommend for gathering performance data.
+
+.. option:: -l LAW, --friction-law=LAW
+
+  The friction law of the fault faces, see below; ``0`` (none) by default.
+
+.. option:: -p PLASTICITY, --plasticity=PLASTICITY
+
+  The plasticity of the cells in the cluster mode: ``none`` (the default), ``elastic`` or ``yield``, see below.
+
+.. option:: -y FILE, --layer=FILE
+
+  Takes the cells with their neighbors from a file, those of a layer of a real mesh, in place of random neighbors.
+  The file gives the number of cells, too.
+  Not for the kernels of dynamic rupture.
+
+.. option:: -h, --help
+
+  Shows the options, and the configurations that the executable was built for.
 
 Kernels and their chaining
 ~~~~~~~~~~~~~~~~~~~~~~~~~~

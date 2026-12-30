@@ -63,6 +63,11 @@ TEST_CASE("HostData" * doctest::test_suite("memory")) {
   CHECK(some.size() == 3);
   CHECK_FALSE(some.isEverything());
 
+  CHECK_FALSE(none.contains<TestDescriptor::Var1>(storage));
+  CHECK(some.contains<TestDescriptor::Var1>(storage));
+  CHECK(some.contains<TestDescriptor::Var2>(otherStorage));
+  CHECK_FALSE(some.contains<TestDescriptor::Var1>(otherStorage));
+
   // the memory of each variable once
   const auto containers = some.containers();
   CHECK(containers.size() == 3);
@@ -75,11 +80,14 @@ TEST_CASE("HostData" * doctest::test_suite("memory")) {
   initializer::HostData all;
   all.add<TestDescriptor::Var1>(storage).addVariables(storage);
   CHECK(all.containers().size() == 2);
+  CHECK(all.contains<TestDescriptor::Var2>(storage));
+  CHECK_FALSE(all.contains<TestDescriptor::Var2>(otherStorage));
 
   some.merge(initializer::HostData::everything());
   CHECK(some.isEverything());
   CHECK_FALSE(some.empty());
   CHECK(initializer::HostData::everything().isEverything());
+  CHECK(initializer::HostData::everything().contains<TestDescriptor::Var2>(otherStorage));
 }
 
 TEST_CASE("The snapshots of memory containers" * doctest::test_suite("memory")) {

@@ -96,9 +96,10 @@ same problem in another form:
    attenuation: a viscoelastic or a viscoacoustic configuration next to the elastic or
    the acoustic one of its order.
 
-``identity-rupture-*-energy-*``
+``bitwise-rupture-*-energy-*``
    The energy output sums over the cells and the faces of a rank and then
-   over the ranks: on another number of ranks or threads, in another order.
+   over the ranks: on another number of ranks or threads, in another order,
+   and yet bit for bit the same, as the sums are exact.
 
 ``bitwise-lts-partition-*``, ``bitwise-*-commthread-*``
    A graph partitioner distributes the mesh, by each kind of weights
