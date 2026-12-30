@@ -302,7 +302,7 @@ class LinearCK(ADERDGBase):
                         target="gpu",
                     )
 
-    def predictor(self, target, powers, writesDerivatives):
+    def predictor(self, target, powers, written, field=None):
         """The predictor of a target: the statements that form the time
         derivatives dQ of a cell and, interleaved with them or by Horner's scheme
         at the end (derivativesByDegree), their Taylor expansion, the time
@@ -310,9 +310,10 @@ class LinearCK(ADERDGBase):
         predictorAppliesVolume). Returned along with the tensors of the
         derivatives.
 
-        Without `writesDerivatives`, the derivatives other than the field itself
-        are temporaries of the kernel, for the cells whose derivatives nobody
-        reads (needsDerivatives in the C++ code)."""
+        The first `written` derivatives leave the kernel, and the others are
+        temporaries of it, for the cells whose derivatives nobody reads
+        (needsDerivatives in the C++ code). `field` is a temporary that takes the
+        place of the field at the start of the step (joinedStep)."""
         qShape = (
             self.num3DBasisFunctions(),
             self.numQuantities(),
@@ -327,14 +328,15 @@ class LinearCK(ADERDGBase):
                 qShape,
                 spp=spp,
                 alignStride=True,
-                temporary=k > 0 and not writesDerivatives,
+                temporary=k > 0 and k >= written,
             )
 
         dQ0 = derivativeTensor(0, None)
 
         # the device reads the field as it is, and copies it into dQ(0) only
         # where it writes the derivatives
-        dQ0True = self.Q if target == "gpu" else dQ0
+        onDevice = target == "gpu"
+        dQ0True = field or (self.Q if onDevice else dQ0)
 
         derivatives = [dQ0True]
         dQs = [dQ0]
@@ -348,8 +350,8 @@ class LinearCK(ADERDGBase):
         if not byDegree:
             statements += [self.I["kp"] <= powers[0] * dQ0True["kp"]]
 
-        if target == "gpu" and writesDerivatives:
-            statements += [dQ0["kp"] <= self.Q["kp"]]
+        if onDevice and written > 0:
+            statements += [dQ0["kp"] <= dQ0True["kp"]]
 
         fused = self.chainFormsVolume()
         volumeFused, volumeAtPoints = self.volumeFused() if fused else (None, None)
@@ -429,15 +431,60 @@ class LinearCK(ADERDGBase):
         if self.predictorAppliesVolume(target):
             # into the field, last: the chain reads the field as its
             # first derivative
-            statements += (
-                self.chainVolume(
+            if not fused:
+                statements += self.volumeStatements()
+            elif field is None:
+                statements += self.chainVolume(
                     self.Q, self.Q["kp"], derivatives, powers, volumeAtPoints
                 )
-                if fused
-                else self.volumeStatements()
-            )
+            else:
+                # (where the kernel has read the field before, TensorForge
+                # writes it as a sum of products and then what is added to it)
+                statements += self.chainVolume(
+                    self.Q, None, derivatives, powers, volumeAtPoints
+                )
+                statements += [self.Q["kp"] <= self.Q["kp"] + field["kp"]]
 
         return statements, dQs
+
+    def joinsSteps(self, target):
+        """See the base class. On the device, where the corrector and the
+        predictor are kernels over many cells each, which read and write the
+        field on their own; where the code generator keeps the temporaries of a
+        kernel on the chip (predictorKeepsDerivatives); and where the four faces
+        lift into the field, which the predictor starts from, as they are:
+        without a weight to come (weightAdjustable), and without a further
+        corrector for some cells (ownTraceFluxes)."""
+        return (
+            target == "gpu"
+            and self.fusesFaces(target)
+            and self.predictorKeepsDerivatives(target)
+            and self.predictorAppliesVolume(target)
+            and self.chainFormsVolume()
+            and not self.nodalMaterial
+            and not self.ownTraceFluxes()
+            and self.extendedQTensor() is self.Q
+        )
+
+    def joinedStep(self, target, powers, written):
+        """The correctors of the four faces of a cell, and the predictor of its
+        next step, as one kernel. The field the faces leave stays on the chip: the
+        kernel reads the field of the last step, and writes the one that waits
+        for the faces of the next. For `written`, see predictor; the first
+        derivative is the corrected field itself, for whoever works on it
+        although the prediction is done."""
+        corrected = OptionalDimTensor(
+            "correctedField",
+            self.Q.optName(),
+            self.Q.optSize(),
+            self.Q.optPos(),
+            (self.num3DBasisFunctions(), self.numQuantities()),
+            alignStride=True,
+            temporary=True,
+        )
+        correctors = self.faceCorrectorsStatements(into=corrected)
+        prediction, dQs = self.predictor(target, powers, written, field=corrected)
+        return correctors + prediction, dQs + self.faceCorrectorTables()
 
     def taylorExpansion(self, powers):
         """The Taylor expansion of the derivatives a cell has written."""
@@ -467,10 +514,10 @@ class LinearCK(ADERDGBase):
             ):
                 # member 0 writes the derivatives, for whoever reads them;
                 # member 1 leaves the time integral only
-                members = [self.predictor(target, powers, True)]
+                members = [self.predictor(target, powers, self.order)]
                 self.dQs = members[0][1]
                 if self.predictorKeepsDerivatives(target):
-                    members.append(self.predictor(target, powers, False))
+                    members.append(self.predictor(target, powers, 0))
                 generator.addFamily(
                     f"{name_prefix}derivative",
                     simpleParameterSpace(len(members)),
@@ -479,6 +526,18 @@ class LinearCK(ADERDGBase):
                     lambda i: self.overCells(target, *members[i]),
                     target=target,
                 )
+                if self.joinsSteps(target):
+                    # with the members of the predictor
+                    steps = [
+                        self.joinedStep(target, powers, written)
+                        for written in (self.order, 0)
+                    ]
+                    generator.addFamily(
+                        f"{name_prefix}joinedStep",
+                        simpleParameterSpace(len(steps)),
+                        lambda i: self.overCells(target, *steps[i]),
+                        target=target,
+                    )
                 generator.add(
                     f"{name_prefix}derivativeTaylorExpansion",
                     self.taylorExpansion(powers),

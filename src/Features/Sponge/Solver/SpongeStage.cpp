@@ -123,6 +123,13 @@ void SpongeStage<Cfg>::countCorrection() {
   }
 }
 
+template <typename Cfg>
+seissol::solver::CellAccess SpongeStage<Cfg>::accessTo(std::size_t cell) const {
+  return layer_.var<LTS::CellInformation>()[cell].spongeEnabled
+             ? seissol::solver::CellAccess::Changes
+             : seissol::solver::CellAccess::None;
+}
+
 #define SEISSOL_INSTANTIATE(Cfg) template class SpongeStage<Cfg>;
 SEISSOL_FOR_EACH_CONFIG(SEISSOL_INSTANTIATE)
 #undef SEISSOL_INSTANTIATE

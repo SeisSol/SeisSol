@@ -355,6 +355,13 @@ class AbstractTimeCluster {
   [[nodiscard]] virtual bool outputsAhead(long /*steps*/) const { return false; }
 
   /**
+   * What else than their widths tells the device work of the next `steps` steps of this cluster
+   * from that of others, as a number: a recording of them is only good for steps with the same
+   * one. Without any side effect, as outputsAhead().
+   */
+  [[nodiscard]] virtual int workVariant(long /*steps*/) const { return 0; }
+
+  /**
    * Whether the next `steps` steps of this cluster all take its maximum time step size.
    */
   [[nodiscard]] bool regularStepsAhead(long steps) const;

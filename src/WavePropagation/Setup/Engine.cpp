@@ -181,7 +181,7 @@ void Engine::layOut(const EngineLayout& layout) {
 void Engine::initModel(const EngineModel& model) {
   if constexpr (isDeviceOn()) {
     // the scratchpads of the cells, whose sizes depend on what the cells keep for their neighbors
-    initializer::sizeWavePropagationScratchpads(ltsStorage_);
+    initializer::sizeWavePropagationScratchpads(ltsStorage_, cellsToJoin(run_.env()) > 0);
     for (const auto& feature : features_) {
       feature->sizeScratchpads(ltsStorage_);
     }
@@ -218,7 +218,8 @@ void Engine::initModel(const EngineModel& model) {
     initializer::recordWavePropagation(ltsStorage_,
                                        wavePropagation_.gravitationalAcceleration,
                                        &boundaryStorages_,
-                                       &surfaceStorage_);
+                                       &surfaceStorage_,
+                                       cellsToJoin(run_.env()) > 0);
     for (const auto& feature : features_) {
       feature->recordBatches(ltsStorage_);
     }

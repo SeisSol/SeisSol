@@ -17,7 +17,7 @@ namespace seissol::initializer {
 /// The key of a graph of device work that a layer keeps to launch it again (see
 /// Layer::getDeviceComputeGraphHandle()). A graph holds the arguments its kernels were recorded
 /// with, so the key has the time step width (zero if the work does not take it), and whether the
-/// displacements of the faces are part of the work.
+/// displacements of the faces are part of the work, or the prediction of the next step.
 struct GraphKey {
   explicit GraphKey(ComputeGraphType userGraphType,
                     double userTimeWidth = 0.0,
@@ -33,10 +33,19 @@ struct GraphKey {
       : graphType(userGraphType), timeWidth(userTimeWidth), subTimeStart(subTimeStart),
         neighborTimeWidth(neighborTimeWidth) {}
 
+  /// The key of the same work for a step whose cells one kernel takes to the next one, or has taken
+  /// from the one before (see recording::JoinedStep), if `joined`.
+  [[nodiscard]] GraphKey withJoinedStep(bool joined) const {
+    auto key = *this;
+    key.joinedStep = joined;
+    return key;
+  }
+
   bool operator==(const GraphKey& other) const {
     return ((graphType == other.graphType) && (timeWidth == other.timeWidth) &&
             (withDisplacements == other.withDisplacements) &&
-            (subTimeStart == other.subTimeStart) && (neighborTimeWidth == other.neighborTimeWidth));
+            (subTimeStart == other.subTimeStart) &&
+            (neighborTimeWidth == other.neighborTimeWidth) && (joinedStep == other.joinedStep));
   }
 
   ComputeGraphType graphType{};
@@ -44,6 +53,7 @@ struct GraphKey {
   bool withDisplacements{};
   double subTimeStart{};
   double neighborTimeWidth{};
+  bool joinedStep{false};
 };
 
 /// The hash of a GraphKey, of all its members.
@@ -55,6 +65,7 @@ struct GraphKeyHash {
     recording::hashCombine(result, static_cast<size_t>(key.withDisplacements));
     recording::hashCombine(result, key.subTimeStart);
     recording::hashCombine(result, key.neighborTimeWidth);
+    recording::hashCombine(result, static_cast<size_t>(key.joinedStep));
     return result;
   }
 };

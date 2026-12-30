@@ -43,6 +43,7 @@
 #include "Core/Memory/Batch/BatchData.h"
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
+#include "Core/Memory/Batch/Table.h"
 #include "WavePropagation/Solver/CellData.h"
 
 #include <array>
@@ -68,6 +69,9 @@ void Spacetime<Cfg>::setGlobalData(const CompoundGlobalData<Cfg>& global) {
   assert(global.onDevice != nullptr);
 
   deviceKrnlPrototype_.bindGlobals(*global.onDevice);
+  if constexpr (JoinsStepsOnDevice) {
+    deviceJoinedStepKrnlPrototype_.bindGlobals(*global.onDevice);
+  }
   deviceFaceDerivativesKrnlPrototype_.bindGlobals(*global.onDevice);
   deviceFsgKernelPrototype_.bindGlobals(*global.onDevice);
 #endif
@@ -166,40 +170,39 @@ void Spacetime<Cfg>::computeAder(const StepCoefficients<Cfg>& coeffs,
   }
 }
 
-template <typename Cfg>
-void Spacetime<Cfg>::computeBatchedAder(
-    SEISSOL_GPU_PARAM const StepCoefficients<Cfg>& coeffs,
-    SEISSOL_GPU_PARAM double timeStepWidth,
-    LTS::Layer& /*layer*/,
-    SEISSOL_GPU_PARAM LocalTmp<Cfg>& tmp,
-    SEISSOL_GPU_PARAM recording::ConditionalTable& dataTable,
-    SEISSOL_GPU_PARAM bool updateDisplacement,
-    SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
 #ifdef ACL_DEVICE
+template <typename Cfg>
+template <typename KernelT, typename BindT>
+void Spacetime<Cfg>::predictCells(const KernelT& prototype,
+                                  const StepCoefficients<Cfg>& coeffs,
+                                  recording::ConditionalTable& dataTable,
+                                  recording::ConditionalTable& table,
+                                  seissol::parallel::runtime::StreamRuntime& runtime,
+                                  const BindT& bind) {
   using namespace seissol::recording;
 
   const ConditionalKey timeVolumeKernelKey(KernelNames::Time || KernelNames::Volume);
+  if (!dataTable.contains(timeVolumeKernelKey)) {
+    return;
+  }
 
-  // Runs a member of the kernel: the first one, which writes the derivatives out, or the second
-  // one, which keeps them; over the cells of a layer with the numbers `cells`, or all of them
-  // without.
-  const auto predict = [&](void* stream,
-                           std::size_t member,
-                           const unsigned* cells,
-                           std::size_t numElements) {
-    auto& entry = dataTable[timeVolumeKernelKey];
-    kernel::gpu_derivative<Cfg> derivativesKrnl = deviceKrnlPrototype_;
-    derivativesKrnl.numElements = numElements;
-    if constexpr (requires { derivativesKrnl.elementIndices; }) {
-      derivativesKrnl.elementIndices = cells;
+  // the cells of `batch`, or without a list of them all of the layer
+  const auto predict = [&](void* stream, std::size_t member, BatchTable& batch) {
+    auto& layer = dataTable[timeVolumeKernelKey];
+    KernelT krnl = prototype;
+    if constexpr (requires { krnl.elementIndices; }) {
+      auto* cells = batch.get<unsigned>(inner_keys::Indices::Id::Cells);
+      krnl.elementIndices = cells->getDeviceDataPtr();
+      krnl.numElements = cells->getSize();
+    } else {
+      krnl.numElements = batch.get<real*>(inner_keys::Wp::Id::Dofs)->getSize();
     }
-    SEISSOL_BIND_BATCH(
-        derivativesKrnl, I, entry.get<real*>(inner_keys::Wp::Id::Idofs)->getBatchData(), 0);
+    SEISSOL_BIND_BATCH(krnl, I, layer.get<real*>(inner_keys::Wp::Id::Idofs)->getBatchData(), 0);
 
     const auto localIntegration =
-        entry.get<real*>(inner_keys::Wp::Id::LocalIntegrationData)->getBatchData();
+        layer.get<real*>(inner_keys::Wp::Id::LocalIntegrationData)->getBatchData();
 
-    kernels::bindStarOperandsBatched<Cfg>(derivativesKrnl, localIntegration);
+    kernels::bindStarOperandsBatched<Cfg>(krnl, localIntegration);
 
     constexpr auto SourceMatrixOffset =
         offsetof(LocalIntegrationData<Cfg>, specific) +
@@ -207,34 +210,34 @@ void Spacetime<Cfg>::computeBatchedAder(
     static_assert(SourceMatrixOffset % sizeof(real) == 0,
                   "SourceMatrixOffset is not dividable by the real size.");
 
-    if constexpr (requires { derivativesKrnl.ET; }) {
-      SEISSOL_BIND_BATCH(derivativesKrnl, ET, localIntegration, SourceMatrixOffset / sizeof(real));
+    if constexpr (requires { krnl.ET; }) {
+      SEISSOL_BIND_BATCH(krnl, ET, localIntegration, SourceMatrixOffset / sizeof(real));
     }
-    kernels::bindSourceOperandsBatched<Cfg>(derivativesKrnl, localIntegration);
+    kernels::bindSourceOperandsBatched<Cfg>(krnl, localIntegration);
 
     if (member == 0) {
       // a table with one pointer for each of these cells
-      const auto derivatives = entry.get<real*>(inner_keys::Wp::Id::Derivatives)->getBatchData();
+      const auto derivatives = batch.get<real*>(inner_keys::Wp::Id::Derivatives)->getBatchData();
       for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
         SEISSOL_BIND_BATCH(
-            derivativesKrnl, dQ, derivatives, yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i), i);
+            krnl, dQ, derivatives, yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i), i);
       }
     }
 
     // the field at the start of the step, to which the kernel adds the volume term of the corrector
     // once it has formed the time integral; the device has no volume kernel
-    SEISSOL_BIND_BATCH(
-        derivativesKrnl, Q, entry.get<real*>(inner_keys::Wp::Id::Dofs)->getBatchData(), 0);
+    SEISSOL_BIND_BATCH(krnl, Q, layer.get<real*>(inner_keys::Wp::Id::Dofs)->getBatchData(), 0);
 
     for (std::size_t der = 0; der < Cfg::ConvergenceOrder; ++der) {
-      derivativesKrnl.power(der) = coeffs.state[der];
+      krnl.power(der) = coeffs.state[der];
     }
+    bind(krnl, layer, batch);
 
-    auto* tmpMem = device_.api().allocMemAsync(
-        yateto::getMaxTmpMemRequired(derivativesKrnl) * numElements, stream);
-    derivativesKrnl.linearAllocator.initialize(static_cast<real*>(tmpMem));
-    derivativesKrnl.streamPtr = stream;
-    derivativesKrnl.execute(member);
+    auto* tmpMem =
+        device_.api().allocMemAsync(yateto::getMaxTmpMemRequired(krnl) * krnl.numElements, stream);
+    krnl.linearAllocator.initialize(static_cast<real*>(tmpMem));
+    krnl.streamPtr = stream;
+    krnl.execute(member);
     device_.api().freeMemAsync(tmpMem, stream);
   };
 
@@ -245,19 +248,52 @@ void Spacetime<Cfg>::computeBatchedAder(
         ConditionalKey(*KernelNames::Time, *ComputationKind::WithoutDerivatives)};
     runtime.envMany(
         keys.size(),
-        [&](void* stream, std::size_t member) {
-          auto* cells = dataTable[keys[member]].get<unsigned>(inner_keys::Indices::Id::Cells);
-          predict(stream, member, cells->getDeviceDataPtr(), cells->getSize());
-        },
-        [&](std::size_t member) { return dataTable.contains(keys[member]); });
-  } else if (dataTable.contains(timeVolumeKernelKey)) {
-    runtime.env([&](void* stream) {
-      predict(stream,
-              0,
-              nullptr,
-              dataTable[timeVolumeKernelKey].get<real*>(inner_keys::Wp::Id::Dofs)->getSize());
-    });
+        [&](void* stream, std::size_t member) { predict(stream, member, table[keys[member]]); },
+        [&](std::size_t member) { return table.contains(keys[member]); });
+  } else {
+    runtime.env([&](void* stream) { predict(stream, 0, table[timeVolumeKernelKey]); });
   }
+}
+
+template <typename Cfg>
+void Spacetime<Cfg>::computeBatchedJoinedStep(const StepCoefficients<Cfg>& coeffs,
+                                              recording::ConditionalTable& dataTable,
+                                              recording::ConditionalTable& joined,
+                                              seissol::parallel::runtime::StreamRuntime& runtime)
+  requires JoinsStepsOnDevice
+{
+  using namespace seissol::recording;
+  predictCells(
+      deviceJoinedStepKrnlPrototype_,
+      coeffs,
+      dataTable,
+      joined,
+      runtime,
+      [](auto& krnl, BatchTable& layer, BatchTable& batch) {
+        kernels::bindTracesBatched<Cfg>(krnl, batch);
+        kernels::bindFaceCorrectorOperandsBatched<Cfg>(
+            krnl,
+            layer.template get<real*>(inner_keys::Wp::Id::LocalIntegrationData)->getBatchData());
+      });
+}
+#endif
+
+template <typename Cfg>
+void Spacetime<Cfg>::computeBatchedAder(
+    SEISSOL_GPU_PARAM const StepCoefficients<Cfg>& coeffs,
+    SEISSOL_GPU_PARAM double timeStepWidth,
+    LTS::Layer& /*layer*/,
+    SEISSOL_GPU_PARAM LocalTmp<Cfg>& tmp,
+    SEISSOL_GPU_PARAM recording::ConditionalTable& dataTable,
+    SEISSOL_GPU_PARAM bool updateDisplacement,
+    SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
+#ifdef ACL_DEVICE
+  predictCells(deviceKrnlPrototype_,
+               coeffs,
+               dataTable,
+               dataTable,
+               runtime,
+               [](auto& /*krnl*/, auto& /*layer*/, auto& /*batch*/) {});
 
   if (updateDisplacement) {
     auto& bc = tmp.gravitationalFreeSurfaceBc;

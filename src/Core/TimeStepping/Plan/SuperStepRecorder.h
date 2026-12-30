@@ -48,7 +48,8 @@ namespace seissol::solver {
  */
 class SuperStepRecorder {
   public:
-  /// what makes two super-timesteps do the same work: the step sizes of all clusters
+  /// what makes two super-timesteps do the same work: for each cluster, the size of its steps and
+  /// what else tells their work apart (AbstractTimeCluster::workVariant())
   using Key = std::vector<double>;
 
   using Runtimes = std::vector<parallel::runtime::StreamRuntime*>;

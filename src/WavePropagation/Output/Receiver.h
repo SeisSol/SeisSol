@@ -84,6 +84,9 @@ struct ReceiverCell {
   // the data of the copies of the cell, which hold the simulations of the run
   std::vector<LTS::Ref<Cfg>> dataHost;
   std::vector<LTS::Ref<Cfg>> dataDevice;
+  // where the layer has the cell: its copies, each as often as the layer holds it for the ranks
+  // around
+  std::vector<std::size_t> cells;
   std::vector<std::size_t> receiverIds;
 };
 
@@ -186,6 +189,11 @@ class ReceiverCluster {
 
   std::vector<Receiver>::iterator end() { return receivers_.end(); }
 
+  /// The numbers of the cells whose unknowns the samples of a step take at its start, each in its
+  /// layer; with all duplicates of a copy cell, although the samples only take one of them: they
+  /// have to stay the same.
+  [[nodiscard]] virtual std::vector<std::size_t> cells() const = 0;
+
   /// The number of values of a sample: the time, then quantityNames() for each simulation.
   [[nodiscard]] virtual size_t ncols() const = 0;
 
@@ -256,6 +264,8 @@ class ReceiverClusterImpl : public ReceiverCluster {
                        double timeStepWidth,
                        Executor executor,
                        parallel::runtime::StreamRuntime& runtime) override;
+
+  [[nodiscard]] std::vector<std::size_t> cells() const override;
 
   [[nodiscard]] size_t ncols() const override;
 

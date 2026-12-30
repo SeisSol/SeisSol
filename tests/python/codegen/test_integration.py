@@ -885,7 +885,7 @@ class TestTraceReflection:
     takes the four faces of a cell in one kernel without a side."""
 
     @staticmethod
-    def _elastic(basis, order, nodal=False, trace_blocks=False, simulations=1):
+    def _elastic(basis, order, nodal=False, trace_blocks=False, simulations=1, **more):
         import importlib
 
         matrices = MATRICES_DIR if basis == "dubiner" else MATRICES_DIR / basis
@@ -905,6 +905,7 @@ class TestTraceReflection:
             targets=["cpu", "gpu"],
             old_gpu_interface=False,
             trace_blocks=trace_blocks,
+            **more,
         )
         module = importlib.import_module("kernels.equations.elastic")
         return module.kernel_class(**kwargs)(**kwargs)
@@ -1053,6 +1054,25 @@ class TestSumsBeforeTheField:
             assert field.name() == "Q"
             assert len(added) == 1
 
+    @pytest.mark.parametrize("basis", ["dubiner", "bernstein"])
+    def test_a_joined_step_as_well(self, basis):
+        """The kernel that corrects a cell and predicts its next step along adds
+        one sum to the field for each of the two."""
+        adg = TestTraceReflection._elastic(basis, 4, own_addressing=True)
+        assert adg.joinsSteps("gpu")
+        recorder = _KernelRecorder()
+        adg.addTime(recorder, ["cpu", "gpu"])
+        for statements in _members(recorder.kernels["gpu_joinedStep"]):
+            written = _written(statements)
+            assert written[0] == "correctedField"
+            assert written.count("correctedField") == 2
+            field, *added = statements[written.index("correctedField", 1)].rightTerm()
+            assert field.name() == "correctedField" and len(added) == 1
+            # what the prediction adds comes first, and then the field
+            assert written[-2:] == ["Q", "Q"]
+            change, field = statements[-1].rightTerm()
+            assert (change.name(), field.name()) == ("Q", "correctedField")
+
 
 class TestOwnAddressing:
     """The kernels of the device that run over all cells of a layer find what a
@@ -1192,11 +1212,26 @@ class TestOwnAddressing:
     @pytest.mark.parametrize("equation", ["acoustic", "anisotropic", "elastic"])
     def test_the_correctors_take_operators_by_number(self, equation, nodal):
         generated = self._generated(equation, "linearck", material_nodal=nodal)
-        byNumber, inTables = self._operands(generated["gpu_faceCorrectors"])
+        # (some of the cells may take the joined kernel instead, where there is one)
+        joins = "gpu_joinedStep" in generated
+        assert joins != nodal
+        byNumber, inTables = self._operands(
+            generated["gpu_faceCorrectors"], listed=joins
+        )
         # the faces of a weight-adjusted cell lift into a buffer of their own
         lifted = {"Q"} if nodal else set()
         assert inTables == {"faceTraces", "faceTracesNeighbor"} | lifted
         assert byNumber and byNumber.isdisjoint(inTables)
+
+    @pytest.mark.parametrize("equation", ["acoustic", "anisotropic", "elastic"])
+    def test_a_joined_step_takes_the_numbers_of_its_cells(self, equation):
+        generated = self._generated(equation, "linearck")
+        traces = {"faceTraces", "faceTracesNeighbor"}
+        writing, keeping = _members(generated["gpu_joinedStep"])
+        for statements, tables in ((writing, traces | {"dQ"}), (keeping, traces)):
+            byNumber, inTables = self._operands(statements, listed=True)
+            assert {"Q", "I"} <= byNumber
+            assert inTables == tables
 
     def test_a_block_of_traces_stays_in_a_table(self):
         generated = self._generated("elastic", "linearck", trace_blocks=True)

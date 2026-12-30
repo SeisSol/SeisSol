@@ -928,7 +928,8 @@ void TimeManager::followPlan() {
     // decide on the super-timestep before any of its host parts has run
     bool outputsAhead = false;
     bool hostWork = false;
-    // a replay repeats the step sizes of its recording, which the key stands for
+    // a replay repeats the step sizes of its recording and the kernels of the steps, which the key
+    // stands for
     bool regularSteps = true;
     SuperStepRecorder::Key key;
     for (std::size_t cluster = 0; cluster < clusters_.size(); ++cluster) {
@@ -936,6 +937,7 @@ void TimeManager::followPlan() {
       hostWork = hostWork || clusters_[cluster]->hostWork();
       regularSteps = regularSteps && clusters_[cluster]->regularStepsAhead(steps[cluster]);
       key.push_back(clusters_[cluster]->nextTimeStepSize());
+      key.push_back(clusters_[cluster]->workVariant(steps[cluster]));
     }
     const bool full = superTimestep.beforeSync;
     const bool replayable = replay_ && full && regularSteps && !outputsAhead && !hostWork;

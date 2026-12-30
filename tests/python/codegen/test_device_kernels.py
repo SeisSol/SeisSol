@@ -61,6 +61,9 @@ SOLIDS = (
     "viscoelastic-fused",
     "viscoelastic-fused-nodal",
 )
+# the configurations with a kernel of the device that corrects a cell and predicts its next step
+# along, with the two members of the predictor (LinearCK.joinsSteps)
+JOINING = ["elastic", "anisotropic", "acoustic", "acoustic-high"]
 
 
 @pytest.fixture(scope="module", params=["dubiner", "bernstein"])
@@ -139,7 +142,9 @@ def test_every_kernel_has_a_test(kernels, configuration):
     inSteps = configuration.startswith("poroelastic-")
     # (the integral of the output adds what it reads, and the host does so without a kernel)
     alone -= {"gpu_faceTraces", "gpu_faceCorrectors", "gpu_integrateDofs"}
-    assert alone == set(CHAIN if inSteps else [])
+    joined = {f"_gpu_joinedStep_{member}" for member in range(2)}
+    assert (joined <= alone) == (configuration in JOINING)
+    assert alone - joined == set(CHAIN if inSteps else [])
     assert ("gpu_spaceTimePredictor" in device) == (configuration == "poroelastic")
 
 
@@ -293,3 +298,18 @@ def test_the_faces_of_a_cell_in_one_kernel(kernels, configuration):
         }
         values[target] = results(host, values_of(host, **operands))[target]
     assert_same({target: device}, {target: values[target]})
+
+
+@pytest.mark.parametrize("member", range(2))
+@pytest.mark.parametrize("configuration", JOINING)
+def test_a_joined_step_is_a_correction_and_a_prediction(kernels, configuration, member):
+    """One kernel leaves what the correctors and then the predictor of the next step do."""
+    of = kernels[configuration]
+    correctors = of["::gpu_faceCorrectors"]
+    predictor = of[f"::_gpu_derivative_{member}"]
+    joined = of[f"::_gpu_joinedStep_{member}"]
+    values = values_of(correctors, predictor, joined)
+    corrected = results(correctors, values)
+    assert corrected.keys() == {"Q"}
+    assert np.abs(corrected["Q"] - values["Q"]).max() > 0
+    assert_same(results(joined, values), results(predictor, values | corrected))

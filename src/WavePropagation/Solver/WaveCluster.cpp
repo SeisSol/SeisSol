@@ -20,6 +20,7 @@
 #include "Core/Common/Instrumentation.h"
 #include "Core/Common/Marker.h"
 #include "Core/Kernels/Common.h"
+#include "Core/Memory/Batch/ConditionalTable.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/LtsSetup.h"
 #include "Core/Memory/Tree/Layer.h"
@@ -39,6 +40,7 @@
 #include "WavePropagation/Output/SurfaceStorage.h"
 #include "WavePropagation/Solver/BoundaryStorage.h"
 #include "WavePropagation/Solver/Interface.h"
+#include "WavePropagation/Solver/JoinedStep.h"
 #include "WavePropagation/Solver/LinearCK/GravitationalFreeSurfaceBC.h"
 #include "WavePropagation/Solver/Solver.h"
 #include "WavePropagation/Solver/SolverSelector.h"
@@ -54,6 +56,7 @@
 #include <functional>
 #include <memory>
 #include <tuple>
+#include <utility>
 #include <utils/logger.h>
 #include <vector>
 
@@ -90,7 +93,7 @@ WaveCluster<Cfg>::WaveCluster(unsigned int clusterId,
       flopCounter_(setup.flopCounter), configBoundary_(setup.configs),
       globalData_(setup.globalData.template get<Cfg>()),
       gravitationalAcceleration_(setup.gravitationalAcceleration),
-      surfaceStorage_(setup.surfaceStorage) {
+      surfaceStorage_(setup.surfaceStorage), cellsToJoin_(setup.cellsToJoin) {
   assert(globalData_.onHost != nullptr);
   if constexpr (seissol::isDeviceOn()) {
     assert(globalData_.onDevice != nullptr);
@@ -170,11 +173,13 @@ bool WaveCluster<Cfg>::planPrediction(const StepParams& params) {
     }
   }
   incrementPerformanceMetrics(ComputePart::Local);
+  predictedAhead_ = std::exchange(predictsNext_, false);
   return outputs;
 }
 
 template <typename Cfg>
 void WaveCluster<Cfg>::planCorrection(const StepParams& /*params*/) {
+  predictsNext_ = mayPredictAhead(1);
   incrementPerformanceMetrics(ComputePart::Neighbor);
   incrementPerformanceMetrics(ComputePart::DRNeighbor);
   // here instead of with the device work, which a replay of a recording skips
@@ -228,6 +233,19 @@ void WaveCluster<Cfg>::start() {
   }
   if (!started_) {
     computeNeighborIntegrationFlops();
+    if (cellsToJoin_ > 0 && isDeviceOn()) {
+      std::vector<bool> sampled(clusterData_->size());
+      for (const auto& slot : receivers_) {
+        for (const auto cell : slot.cluster->cells()) {
+          sampled[cell] = true;
+        }
+      }
+      joinedStep_ = recording::joinedStep<Cfg>(*clusterData_, cellsToJoin_, [&](std::size_t cell) {
+        return !sampled[cell] && std::ranges::all_of(cellStages_, [&](const auto& stage) {
+          return stage->accessTo(cell) == CellAccess::None;
+        });
+      });
+    }
     started_ = true;
   }
 }
@@ -387,14 +405,16 @@ void WaveCluster<Cfg>::computeLocalIntegrationDevice(SEISSOL_GPU_PARAM const Ste
 
   const auto loop = deviceLoops_.begin(streamRuntime_.stream());
 
-  auto& dataTable = clusterData_->getConditionalTable();
+  // (without the predictor of the cells that the last correction has predicted along)
+  ConditionalTable& dataTable = batches(predictedAhead_);
 
   const double timeStepWidth = params.timeStepSize;
   const bool resetBuffers = params.resetBuffers;
 
   const ComputeGraphType graphType =
       resetBuffers ? ComputeGraphType::AccumulatedVelocities : ComputeGraphType::StreamedVelocities;
-  const auto computeGraphKey = initializer::GraphKey(graphType, timeStepWidth, true);
+  const auto computeGraphKey =
+      initializer::GraphKey(graphType, timeStepWidth, true).withJoinedStep(predictedAhead_);
   streamRuntime_.runGraph(
       computeGraphKey,
       *clusterData_,
@@ -546,7 +566,8 @@ void WaveCluster<Cfg>::computeNeighboringIntegrationDevice(
   const auto loop = deviceLoops_.begin(streamRuntime_.stream());
 
   const double timeStepWidth = params.timeStepSize;
-  auto& table = clusterData_->getConditionalTable();
+  // (without the correctors of the cells that go on to the next step along)
+  ConditionalTable& table = batches(predictsNext_);
   using seissol::parallel::runtime::StreamRuntime;
 
   // A step that comes again runs as one graph, from the traces of the neighbors to the stages of
@@ -554,17 +575,32 @@ void WaveCluster<Cfg>::computeNeighboringIntegrationDevice(
   const bool recurring = isRecurringTimestep(timeStepWidth);
   // (the traces depend on where the step lies within that of a neighbor with a larger one)
   const auto runFromTraces = [&](ComputeGraphType type, const auto& handler) {
-    streamRuntime_.runGraph(
+    const auto key =
         evaluatesTraces_
             ? initializer::GraphKey(
                   type, timeStepWidth, params.subTimeStart, params.neighborTimeStepSize)
-            : initializer::GraphKey(type, timeStepWidth),
+            : initializer::GraphKey(type, timeStepWidth);
+    streamRuntime_.runGraph(
+        key.withJoinedStep(predictsNext_),
         *clusterData_,
         [&](StreamRuntime& streamRuntime) {
           computeNeighborTracesDevice(params, streamRuntime);
           handler(streamRuntime);
         },
         evaluatesTraces_ ? params.recurring : recurring);
+  };
+  // the correctors of the other cells, and the next step along: no fault, and no stage works on
+  // these cells
+  const auto joinSteps = [&]([[maybe_unused]] StreamRuntime& streamRuntime) {
+    if constexpr (kernels::Spacetime<Cfg>::JoinsStepsOnDevice) {
+      if (predictsNext_) {
+        spacetimeKernel_.computeBatchedJoinedStep(
+            seissol::kernels::timeBasis<Cfg>().step(ct_.maxTimeStepSize),
+            clusterData_->getConditionalTable(),
+            joinedStep_->joined,
+            streamRuntime);
+      }
+    }
   };
   const auto correctStages = [&](StreamRuntime& streamRuntime) {
     for (auto& stage : cellStages_) {
@@ -578,6 +614,7 @@ void WaveCluster<Cfg>::computeNeighboringIntegrationDevice(
     // faces they work on.
     runFromTraces(ComputeGraphType::FaceCorrectors, [&](StreamRuntime& streamRuntime) {
       neighborKernel_.computeBatchedFaceCorrectors(table, streamRuntime);
+      joinSteps(streamRuntime);
     });
     waitForFaces();
     streamRuntime_.runGraph(
@@ -591,6 +628,7 @@ void WaveCluster<Cfg>::computeNeighboringIntegrationDevice(
   } else {
     runFromTraces(ComputeGraphType::NeighborIntegral, [&](StreamRuntime& streamRuntime) {
       neighborKernel_.computeBatchedNeighborsIntegral(table, streamRuntime);
+      joinSteps(streamRuntime);
       correctStages(streamRuntime);
     });
   }
@@ -697,6 +735,39 @@ bool WaveCluster<Cfg>::outputsAhead(long steps) const {
     time += timeStepSize;
   }
   return false;
+}
+
+template <typename Cfg>
+bool WaveCluster<Cfg>::mayPredictAhead(long steps) const {
+  // without concurrent clusters, all layers share the memory where the kernel would leave the
+  // integrals
+  if (!joinedStep_.has_value() || !concurrent()) {
+    return false;
+  }
+  double time = ct_.correctionTime;
+  long ticks = ct_.stepsSinceLastSync;
+  for (long step = 0; step < steps; ++step) {
+    time += ct_.timeStepSize(time, ticks, syncTime_);
+    ticks += ct_.timeStepRate;
+  }
+  // (the outputs read the field at a synchronization point)
+  return ticks < ct_.stepsUntilSync &&
+         isRecurringTimestep(ct_.timeStepSize(time, ticks, syncTime_));
+}
+
+template <typename Cfg>
+int WaveCluster<Cfg>::workVariant(long steps) const {
+  // the steps begin with a prediction, unless the correction before them has made it along; and
+  // the last of them may make that of the step after them
+  return joinedStep_.has_value() ? (predictsNext_ ? 1 : 0) + (mayPredictAhead(steps) ? 2 : 0) : 0;
+}
+
+template <typename Cfg>
+recording::ConditionalTable& WaveCluster<Cfg>::batches(bool joined) {
+  if (joined && joinedStep_.has_value()) {
+    return joinedStep_->others;
+  }
+  return clusterData_->getConditionalTable();
 }
 
 template <typename Cfg>

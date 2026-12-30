@@ -221,6 +221,12 @@ inline bool useScratchpadPerLayer(utils::Env& env) {
 }
 
 /**
+ * From how many cells of a layer on their correction also predicts their next step, with one kernel
+ * for both (experimental; see recording::joinedStep()). Zero for never.
+ */
+inline std::size_t cellsToJoin(utils::Env& env) { return env.get<std::size_t>("JOIN_STEPS", 0); }
+
+/**
  * Kill switch for explicit graph node construction. When off, graphs that would be built node
  * by node fall back to whole-stream capture, which is what every graph used before.
  */

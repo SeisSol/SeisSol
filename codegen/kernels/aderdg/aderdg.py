@@ -1410,6 +1410,12 @@ class ADERDGBase(ABC):
         costs more than a face does. The host keeps a kernel per face."""
         return target == "gpu"
 
+    def joinsSteps(self, target):
+        """Whether a target has a kernel that corrects a cell and predicts its
+        next step along, besides the ones that do either (LinearCK.joinedStep).
+        """
+        return False
+
     def factorsLift(self):
         """Whether the kernel of the four correctors of a cell lifts the flux of
         a face through the sparse factors of the lift (_configureLiftFactors)
@@ -1822,9 +1828,11 @@ class ADERDGBase(ABC):
             for face in range(4)
         ]
 
-    def faceCorrectorsStatements(self):
+    def faceCorrectorsStatements(self, into=None):
         """The correctors of the four faces of a cell (traceCorrector), each
-        with the operands of its face (_configureFusedFaces).
+        with the operands of its face (_configureFusedFaces). They change the
+        field, or leave it as it is and write the corrected one into the
+        temporary `into`.
 
         Where the faces lift into the field itself, they are summed among
         themselves first and added to it once, as on the host. What a face adds
@@ -1839,7 +1847,9 @@ class ADERDGBase(ABC):
             if summed
             else target
         )
-        statements = []
+        # (the corrected field in two statements around the faces: of one, the
+        # kernel would change the field where it is stored, and read it again)
+        statements = [] if into is None else [into["kp"] <= target["kp"]]
         for face in range(4):
             statements += self.traceCorrector(
                 face,
@@ -1851,7 +1861,8 @@ class ADERDGBase(ABC):
                 factored=self.factorsLift(),
             )
         if summed:
-            statements.append(target["kp"] <= target["kp"] + update["kp"])
+            result = target if into is None else into
+            statements.append(result["kp"] <= result["kp"] + update["kp"])
         return statements
 
     def ownTraceFluxes(self):
@@ -1923,7 +1934,12 @@ class ADERDGBase(ABC):
                         target=target,
                     )
                     correctors = self.faceCorrectorsStatements()
-                    if not self.ownTraceFluxes():
+                    if self.joinsSteps(target):
+                        # some of the cells may take the joined kernel instead
+                        correctors = self.overCells(
+                            target, correctors, tables=self.faceCorrectorTables()
+                        )
+                    elif not self.ownTraceFluxes():
                         # otherwise, the cells with a face whose flux has a
                         # part in their own trace alone run it once more by
                         # themselves (applyFaceCorrectorsBatched)

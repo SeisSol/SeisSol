@@ -882,6 +882,9 @@ def main():
                 "gpu_predictorOperator",
                 "gpu_predictorSystem",
                 "gpu_predictorFinish",
+                # the correctors of a cell and the predictor of its next step
+                # as one kernel (see LinearCK.joinsSteps)
+                "gpu_joinedStep",
                 # the plasticity of a solid: one kernel, or a chain of them on the
                 # device
                 "plasticity",

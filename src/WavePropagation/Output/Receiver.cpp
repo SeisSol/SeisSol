@@ -144,12 +144,29 @@ void ReceiverClusterImpl<Cfg>::addReceiver(std::size_t meshId,
 
     auto& cell = receiverCells_.emplace_back(meshId, std::move(dataHost), std::move(dataDevice));
     cell.ltsPosition = backmap.get(meshId, 0).global;
+    for (std::size_t copy = 0; copy < copyCount_; ++copy) {
+      for (std::size_t duplicate = 0; duplicate < LTS::Backmap::MaxDuplicates; ++duplicate) {
+        const auto position = backmap.getDup(meshId, copy, duplicate);
+        if (position.has_value()) {
+          cell.cells.push_back(position->cell);
+        }
+      }
+    }
   }
 
   receiverCells_[meshToReceiverCell_.at(meshId)].receiverIds.emplace_back(receivers_.size());
 
   receivers_.emplace_back(pointId, point, reserved);
   receiverBases_.emplace_back(point, *transform);
+}
+
+template <typename Cfg>
+std::vector<std::size_t> ReceiverClusterImpl<Cfg>::cells() const {
+  std::vector<std::size_t> cells;
+  for (const auto& receiverCell : receiverCells_) {
+    cells.insert(cells.end(), receiverCell.cells.begin(), receiverCell.cells.end());
+  }
+  return cells;
 }
 
 template <typename Cfg>

@@ -149,7 +149,6 @@ void LocalIntegrationRecorder<Cfg>::recordTimeAndVolumeIntegrals() {
     (*currentTable_)[key].set(inner_keys::Wp::Id::Integrals, integralsPtrs);
     (*currentTable_)[key].set(inner_keys::Wp::Id::LocalIntegrationData, localPtrs);
     (*currentTable_)[key].set(inner_keys::Wp::Id::Idofs, idofsPtrs_);
-    (*currentTable_)[key].set(inner_keys::Wp::Id::Derivatives, derivativesPtrs);
     (*currentTable_)[key].set(inner_keys::Wp::Id::FluxTarget, fluxTargets_);
 
     solverBatch.setTo((*currentTable_)[key]);
@@ -164,6 +163,12 @@ void LocalIntegrationRecorder<Cfg>::recordTimeAndVolumeIntegrals() {
       };
       recordCells(ComputationKind::WithDerivatives, cells.writing);
       recordCells(ComputationKind::WithoutDerivatives, cells.keeping);
+      if (!derivativesPtrs.empty()) {
+        const ConditionalKey writingKey(*KernelNames::Time, *ComputationKind::WithDerivatives);
+        (*currentTable_)[writingKey].set(inner_keys::Wp::Id::Derivatives, derivativesPtrs);
+      }
+    } else {
+      (*currentTable_)[key].set(inner_keys::Wp::Id::Derivatives, derivativesPtrs);
     }
 
     if (!fluxBufferPtrs.empty()) {

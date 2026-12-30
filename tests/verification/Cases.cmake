@@ -2512,6 +2512,28 @@ seissol_add_comparison(
     TOLERANCE 0
     LABELS "bitwise;mpi;dr")
 
+# On a GPU, one kernel can correct a cell and predict its next step along (SEISSOL_JOIN_STEPS), but
+# not at a fault, whose flux comes after the ones of the other faces: the same run to rounding, and
+# the same bits for any number of ranks.
+foreach (ranks 1 4)
+  seissol_add_rupture(NAME rupture-lsw-joined-mpi${ranks} FL 16 FAULT fault-lsw.yaml RANKS ${ranks}
+                      NO_SNAPSHOT REQUIRE device-backend!=none
+                      ENV "SEISSOL_JOIN_STEPS=1")
+endforeach()
+seissol_add_comparison(
+    NAME identity-rupture-lsw-joined
+    REFERENCE rupture-lsw
+    CANDIDATE rupture-lsw-joined-mpi1
+    TOLERANCE 1e-10
+    SINGLE_TOLERANCE 1e-3
+    LABELS "identity;dr")
+seissol_add_comparison(
+    NAME bitwise-rupture-lsw-joined-mpi4
+    REFERENCE rupture-lsw-joined-mpi1
+    CANDIDATE rupture-lsw-joined-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi;dr")
+
 # The numerical flux of the faces near the fault and of the others, by the parameter file and by a
 # face map (see the numerical fluxes above).
 seissol_add_rupture(NAME rupture-lsw-rusanov FL 16 FAULT fault-lsw.yaml NO_SNAPSHOT
@@ -4213,6 +4235,32 @@ seissol_add_comparison(
     NAME bitwise-lts-rates-3-2-mpi4
     REFERENCE lts-rates-3-2
     CANDIDATE lts-rates-3-2-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi;lts;waves")
+
+# On a GPU, one kernel can correct a cell and predict its next step along (SEISSOL_JOIN_STEPS): the
+# same run to rounding, and the same bits for any number of ranks.
+foreach (ranks 1 4)
+  seissol_add_minitest(
+      NAME lts-rate2-joined-mpi${ranks}
+      MESH lts120
+      RANKS ${ranks}
+      REQUIRE ${SEISSOL_WAVE_MATERIALS} device-backend!=none
+      SPEEDUP 2
+      ENV "SEISSOL_JOIN_STEPS=1"
+      ${SEISSOL_LTS_WAVE})
+endforeach()
+seissol_add_comparison(
+    NAME identity-lts-rate2-joined
+    REFERENCE lts-rate2
+    CANDIDATE lts-rate2-joined-mpi1
+    TOLERANCE 1e-10
+    SINGLE_TOLERANCE 1e-3
+    LABELS "identity;lts;waves")
+seissol_add_comparison(
+    NAME bitwise-lts-rate2-joined-mpi4
+    REFERENCE lts-rate2-joined-mpi1
+    CANDIDATE lts-rate2-joined-mpi4
     TOLERANCE 0
     LABELS "bitwise;mpi;lts;waves")
 

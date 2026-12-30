@@ -34,10 +34,10 @@ namespace {
 /// Sets the sizes of the scratchpads of a layer of cells of the configuration `Cfg`: the time
 /// integral of every cell and the time derivatives of those that need them, from which they write
 /// their traces (see LocalIntegrationRecorder), and in the memory of the integrals, once the traces
-/// are written, the traces of the neighbors that take a larger time step over the interval of each
-/// cell (see NeighIntegrationRecorder).
+/// are written, or behind them, the traces of the neighbors that take a larger time step over the
+/// interval of each cell (see recording::evaluatedTracesStart).
 template <typename Cfg>
-void sizeScratchpads(LTS::Layer& layer) {
+void sizeScratchpads(LTS::Layer& layer, bool joinsSteps) {
   using real = Real<Cfg>;
   constexpr size_t NodalDisplacementsSize = tensor::averageNormalDisplacement<Cfg>::size();
 
@@ -77,7 +77,8 @@ void sizeScratchpads(LTS::Layer& layer) {
 
   const auto integratedDofsReals =
       std::max(layer.size() * kernels::SolverOf<Cfg>::IntegralsSize,
-               evaluatedNeighborTraces * kernels::SolverOf<Cfg>::FaceTraceSize);
+               recording::evaluatedTracesStart<Cfg>(layer.size(), joinsSteps) +
+                   evaluatedNeighborTraces * kernels::SolverOf<Cfg>::FaceTraceSize);
 
   layer.setEntrySize<LTS::IntegratedDofsScratch>(integratedDofsReals * sizeof(real));
   layer.setEntrySize<LTS::DerivativesScratch>(recording::predictorCells<Cfg>(layer).writing.size() *
@@ -95,17 +96,18 @@ void sizeScratchpads(LTS::Layer& layer) {
 
 } // namespace
 
-void sizeWavePropagationScratchpads(LTS::Storage& cells) {
+void sizeWavePropagationScratchpads(LTS::Storage& cells, bool joinsSteps) {
   for (auto& layer : cells.leaves(Ghost)) {
     dispatchConfig(layer.getIdentifier().config,
-                   [&](auto cfg) { sizeScratchpads<decltype(cfg)>(layer); });
+                   [&](auto cfg) { sizeScratchpads<decltype(cfg)>(layer, joinsSteps); });
   }
 }
 
 void recordWavePropagation(LTS::Storage& cells,
                            double gravitationalAcceleration,
                            Boundary::Storages* boundaryStorages,
-                           SurfaceLTS::Storage* surfaceStorage) {
+                           SurfaceLTS::Storage* surfaceStorage,
+                           bool joinsSteps) {
   // every layer is recorded in its configuration
   for (auto& layer : cells.leaves(Ghost)) {
     dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
@@ -127,7 +129,7 @@ void recordWavePropagation(LTS::Storage& cells,
       }
       recording::LocalIntegrationRecorder<Cfg>(gravitationalAcceleration, hostFaces, deviceFaces)
           .record(layer);
-      recording::NeighIntegrationRecorder<Cfg>().record(layer);
+      recording::NeighIntegrationRecorder<Cfg>(joinsSteps).record(layer);
     });
   }
 }

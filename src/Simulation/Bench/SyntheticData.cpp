@@ -622,7 +622,7 @@ void SyntheticData<Cfg>::initDevice() {
   }
   device.api().syncDefaultStreamWithHost();
 
-  initializer::sizeWavePropagationScratchpads(ltsStorage_);
+  initializer::sizeWavePropagationScratchpads(ltsStorage_, /*joinsSteps=*/false);
   if (plasticity) {
     kernels::sizePlasticityScratchpads(ltsStorage_);
   }
@@ -634,7 +634,8 @@ void SyntheticData<Cfg>::initDevice() {
 #endif
   if constexpr (isDeviceOn()) {
     // (the synthetic cells have no faces of boundary conditions with data of their own)
-    initializer::recordWavePropagation(ltsStorage_, GravitationalAcceleration, nullptr, nullptr);
+    initializer::recordWavePropagation(
+        ltsStorage_, GravitationalAcceleration, nullptr, nullptr, /*joinsSteps=*/false);
     if (plasticity) {
       kernels::recordPlasticity(ltsStorage_);
     }
