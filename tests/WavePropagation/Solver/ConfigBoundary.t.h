@@ -19,6 +19,7 @@
 #include "Core/Memory/LtsSetup.h"
 #include "Core/Numerical/BasisFunction.h"
 #include "Core/Numerical/Quadrature.h"
+#include "Core/TimeStepping/Actor/StepParams.h"
 #include "GeneratedCode/configboundary.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/tensor.h"
@@ -173,14 +174,24 @@ std::vector<std::vector<double>> quantityMap(Real<Cfg>* coupling) {
   return map;
 }
 
+/// The step `substep` of a cell within one of a neighbor, by default one that both take.
+inline solver::StepParams step(std::size_t substep = 0) {
+  solver::StepParams params{};
+  params.timeStepSize = 1.0;
+  params.neighborTimeStepSize = 1.0;
+  params.substep = substep;
+  return params;
+}
+
 /// Converts `trace`, what a neighbor of the configuration `NeighborCfg` wrote on the shared face,
 /// into `converted` on the host, through `boundary`, with the coupling matrix `coupling` of the
-/// shared face.
+/// shared face. The neighbor writes a trace for each of `substeps` steps of the cell.
 template <typename Cfg, typename NeighborCfg>
 void convertOnHost(const kernels::ConfigBoundary<Cfg>& boundary,
                    Real<NeighborCfg>* trace,
                    Real<Cfg>* coupling,
-                   Real<Cfg>* converted) {
+                   Real<Cfg>* converted,
+                   std::uint32_t substeps = 1) {
   CellLocalInformation info{};
   info.faceTypes = {
       FaceType::Regular, FaceType::FreeSurface, FaceType::FreeSurface, FaceType::FreeSurface};
@@ -188,8 +199,10 @@ void convertOnHost(const kernels::ConfigBoundary<Cfg>& boundary,
                             std::numeric_limits<std::uint32_t>::max(),
                             std::numeric_limits<std::uint32_t>::max(),
                             std::numeric_limits<std::uint32_t>::max()};
-  info.ltsSetup.setNeighborBuffer(0, BufferType::StepIntegrals);
-  info.ltsSetup.setNeighborGTSRelation(0, true);
+  info.ltsSetup.setNeighborBuffer(
+      0, substeps == 1 ? BufferType::StepIntegrals : BufferType::SubstepIntegrals);
+  info.ltsSetup.setNeighborGTSRelation(0, substeps == 1);
+  info.ltsSetup.setNeighborSubsteps(substeps);
 
   alignas(Alignment) std::array<Real<Cfg>, tensor::faceTrace<Cfg>::size()> zeroTrace{};
   const std::array<void*, Cell::NumFaces> faceNeighbors{trace, nullptr, nullptr, nullptr};
@@ -229,7 +242,7 @@ void checkConversion() {
       std::is_same_v<RealT, float> || std::is_same_v<NeighborReal, float> ? 1e-5 : 1e-12;
 
   kernels::ConfigBoundary<Cfg> boundary({configIdOf<Cfg>(), configIdOf<NeighborCfg>()});
-  boundary.setIntervals(1.0, 0.0, 1.0);
+  boundary.setIntervals(step());
 
   alignas(Alignment) std::array<NeighborReal, tensor::faceTrace<NeighborCfg>::size()> trace{};
   fillTrace<NeighborCfg>(trace.data());
@@ -241,6 +254,17 @@ void checkConversion() {
   alignas(Alignment) std::array<RealT, ConvertedT::size()> buffer{};
   buffer.fill(std::numeric_limits<RealT>::quiet_NaN());
   convertOnHost<Cfg, NeighborCfg>(boundary, trace.data(), coupling.data(), buffer.data());
+
+  // the same in the second one of two steps, for which the neighbor writes a trace of its own
+  {
+    alignas(Alignment) std::array<NeighborReal, 2 * trace.size()> traces{};
+    std::copy(trace.begin(), trace.end(), traces.begin() + trace.size());
+    alignas(Alignment) std::array<RealT, ConvertedT::size()> second{};
+    boundary.setIntervals(step(1));
+    convertOnHost<Cfg, NeighborCfg>(boundary, traces.data(), coupling.data(), second.data(), 2);
+    CHECK(second == buffer);
+  }
+
   if constexpr (TakesCoupling<Cfg, NeighborCfg>) {
     // the corrector takes the converted trace of a neighbor of another family as the cell's own
     // (see applyFaceCorrectors), so the conversion reflects it into the cell's parametrisation of
@@ -324,7 +348,7 @@ void checkLeftAlone() {
                             std::numeric_limits<std::uint32_t>::max(),
                             std::numeric_limits<std::uint32_t>::max()};
   kernels::ConfigBoundary<Cfg> boundary({configIdOf<Cfg>(), configIdOf<NeighborCfg>()});
-  boundary.setIntervals(1.0, 0.0, 1.0);
+  boundary.setIntervals(step());
   CHECK_FALSE(kernels::coupledFace<Cfg>(info, 0, nullptr));
 
   alignas(Alignment) std::array<Real<NeighborCfg>, tensor::faceTrace<NeighborCfg>::size()> trace{};
@@ -363,7 +387,7 @@ void checkBatchedConversion() {
       std::is_same_v<RealT, float> || std::is_same_v<NeighborReal, float> ? 1e-5 : 1e-12;
 
   kernels::ConfigBoundary<Cfg> boundary({configIdOf<Cfg>(), configIdOf<NeighborCfg>()});
-  boundary.setIntervals(1.0, 0.0, 1.0);
+  boundary.setIntervals(step());
 
   alignas(Alignment) std::array<NeighborReal, NeighborSize> trace{};
   fillTrace<NeighborCfg>(trace.data());
@@ -407,8 +431,10 @@ void checkBatchedConversion() {
   upload(deviceConverted, nan.data(), nan.size());
 
   {
+    // in the second one of two steps, for which the neighbor wrote a trace of its own
+    boundary.setIntervals(step(1));
     recording::ConditionalTable table;
-    const std::vector<NeighborReal*> traces{deviceTrace};
+    const std::vector<NeighborReal*> traces{nullptr, deviceTrace};
     const std::vector<Canonical*> canonical{deviceCanonical};
     auto& toCanonical = table[kernels::configboundary::toCanonicalKey(configIdOf<NeighborCfg>())];
     toCanonical.set(recording::inner_keys::Wp::Id::FaceTrace, traces);

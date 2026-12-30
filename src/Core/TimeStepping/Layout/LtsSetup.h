@@ -11,6 +11,7 @@
 #include "Core/Memory/CellLocalInformation.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/LtsSetup.h"
+#include "Core/TimeStepping/Layout/ClusterLayout.h"
 #include "Core/TimeStepping/Layout/Halo.h"
 
 #include <array>
@@ -24,9 +25,12 @@ namespace seissol::initializer {
  */
 LtsSetup getLtsSetup(const CellLocalInformation& ownPrimary,
                      const SecondaryCellLocalInformation& ownSecondary,
-                     const std::array<std::uint64_t, Cell::NumFaces>& neighborClusters);
+                     const std::array<std::uint64_t, Cell::NumFaces>& neighborClusters,
+                     const ClusterLayout& clusters);
 
-void deriveLtsSetups(const MeshLayout& layout, LTS::Storage& storage);
+void deriveLtsSetups(const MeshLayout& layout,
+                     const ClusterLayout& clusters,
+                     LTS::Storage& storage);
 
 /**
  * Checks that every face a cell of this rank shares with a neighbor, a fault face included, has

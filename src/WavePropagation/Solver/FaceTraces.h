@@ -25,6 +25,7 @@
 #include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/StarOperands.h"
 #include "WavePropagation/Solver/Storage.h"
+#include "WavePropagation/Solver/Substeps.h"
 
 #include <array>
 #include <cstddef>
@@ -267,9 +268,11 @@ void writeFaceTracesBatched(const KernelT& prototype,
 
 /// applyFaceCorrectors on the device: one kernel applies the correctors of the four faces of every
 /// cell of the batch the recorder noted (see recording::NeighIntegrationRecorder);
-/// `bindTarget(krnl, entry)` hands the kernel what the cells lift into. A face that takes no
-/// corrector (appliesFaceCorrector) reads a trace of zeros on both sides, which its corrector turns
-/// into nothing. The cells with a face towards a neighbor of another family of configurations run
+/// `bindTarget(krnl, entry)` hands the kernel what the cells lift into, and `substep` is which of
+/// the steps of the cells within one of a neighbor with a larger time step this is. A face that
+/// takes no corrector (appliesFaceCorrector) reads a trace of zeros on both sides, which its
+/// corrector turns into nothing. The cells with a face towards a neighbor of another family of
+/// configurations run
 /// once more, with the converted trace of the neighbor as the own one of that face, zeros
 /// elsewhere, and the operator of the side of the neighbor (NeighboringIntegrationData::nAmNm1);
 /// those of a companion read zeros there, and take a corrector of their own (CoupledCorrector). So
@@ -277,6 +280,7 @@ void writeFaceTracesBatched(const KernelT& prototype,
 template <typename Cfg, typename KernelT, typename BindTargetT>
 void applyFaceCorrectorsBatched(const KernelT& prototype,
                                 recording::ConditionalTable& table,
+                                std::size_t substep,
                                 parallel::runtime::StreamRuntime& runtime,
                                 const BindTargetT& bindTarget) {
   using namespace seissol::recording;
@@ -288,11 +292,15 @@ void applyFaceCorrectorsBatched(const KernelT& prototype,
     KernelT krnl = prototype;
     const auto cells = entry.template get<real*>(inner_keys::Wp::Id::FluxTarget)->getSize();
     krnl.numElements = cells;
+    const auto neighborTraces =
+        startOfSubstep(entry.template get<real*>(inner_keys::Wp::Id::FaceTraceNeighbor)->getSize(),
+                       Cell::NumFaces * cells,
+                       substep);
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
       krnl.faceTraces(face) =
           internal::ofFace(pointers(inner_keys::Wp::Id::FaceTrace), face, cells);
-      krnl.faceTracesNeighbor(face) =
-          internal::ofFace(pointers(inner_keys::Wp::Id::FaceTraceNeighbor), face, cells);
+      krnl.faceTracesNeighbor(face) = internal::ofFace(
+          pointers(inner_keys::Wp::Id::FaceTraceNeighbor) + neighborTraces, face, cells);
     }
     bindOperator(krnl, entry.template get<real*>(operatorId)->getBatchData());
     bindTarget(krnl, entry);

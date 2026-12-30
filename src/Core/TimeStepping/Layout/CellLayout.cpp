@@ -18,6 +18,7 @@
 #include "Core/Memory/Tree/Colormap.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Parallel/MPI.h"
+#include "Core/TimeStepping/Layout/ClusterLayout.h"
 #include "Core/TimeStepping/Layout/Halo.h"
 #include "Core/TimeStepping/Layout/LtsSetup.h"
 
@@ -137,6 +138,7 @@ CellColors colorCells(const geometry::MeshReader& meshReader,
 
 MeshLayout setupCells(const geometry::MeshReader& meshReader,
                       const MeshLayout& meshLayout,
+                      const ClusterLayout& clusters,
                       std::size_t copyCount,
                       LTS::Storage& ltsStorage,
                       LTS::Backmap& backmap) {
@@ -316,7 +318,7 @@ MeshLayout setupCells(const geometry::MeshReader& meshReader,
 
   // pass 3: LTS setup, and the orientation of the faces the face traces rely on
   logInfo() << "Setting up LTS configuration...";
-  deriveLtsSetups(meshLayoutCopy, ltsStorage);
+  deriveLtsSetups(meshLayoutCopy, clusters, ltsStorage);
   checkFaceOrientations(ltsStorage);
 
   return meshLayoutCopy;

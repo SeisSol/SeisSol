@@ -155,13 +155,13 @@ class STP(LinearCK):
             <= self.traceMatrix[face][self.t("ml")] * self.spaceTimePredictor["lqt"]
         ]
 
-    def faceTraceAtTime(self, coefficients):
+    def faceTraceAtTime(self, coefficients, traces=None):
         """The trace over an interval or at an instant, one scalar of
         `coefficients` per function of the time basis, the coefficients the
         predictor is evaluated with in the volume (evaluateDOFSAtTimeSTP). A
         function is picked out of the trace by a unit vector, which keeps the
         coefficients scalars on every target."""
-        (trace,) = self.faceDerivativeTraces()
+        (trace,) = traces or self.faceDerivativeTraces()
         if not hasattr(self, "_timeBasisUnits"):
             self._timeBasisUnits = [
                 Tensor(

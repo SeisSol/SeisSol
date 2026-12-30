@@ -74,11 +74,25 @@ void initBucketItem(T*& data, void* bucket, std::size_t count, bool init) {
   }
 }
 
-/// How many reals a buffer of the given type takes on a face of a cell of the configuration `Cfg`.
+/// How many reals the buffer takes that a cell of the configuration `Cfg` with the setup `ltsSetup`
+/// writes on its face `face`; zero if it writes none there.
 template <typename Cfg>
-constexpr std::size_t bufferSize(BufferType type) {
-  return type == BufferType::Derivatives ? kernels::SolverOf<Cfg>::FaceDerivativesSize
-                                         : kernels::SolverOf<Cfg>::FaceTraceSize;
+constexpr std::size_t bufferSize(const LtsSetup& ltsSetup, std::size_t face) {
+  using Solver = kernels::SolverOf<Cfg>;
+  const auto type = ltsSetup.faceBuffer(face);
+  if (!type.has_value()) {
+    return 0;
+  }
+  switch (*type) {
+  case BufferType::Derivatives:
+    return Solver::FaceDerivativesSize;
+  case BufferType::SubstepIntegrals:
+    return ltsSetup.substeps() * Solver::FaceTraceSize;
+  case BufferType::StepIntegrals:
+  case BufferType::AccumulatedIntegrals:
+    return Solver::FaceTraceSize;
+  }
+  return 0;
 }
 
 /// Whether the neighbor across `face` of the cell `index` of `layer` is one of the cells `region`
@@ -113,7 +127,10 @@ void checkCrossing(const LTS::Storage& storage,
   const auto& secondary = layer.var<LTS::SecondaryInformation>()[index];
   const auto& neighbor = storage.lookup<LTS::CellInformation>(secondary.faceNeighbors[face]);
   const auto neighborFace = primary.faceRelations[face][0];
-  if (primary.ltsSetup.faceBuffer(face) != neighbor.ltsSetup.neighborBuffer(neighborFace)) {
+  const auto type = primary.ltsSetup.faceBuffer(face);
+  if (type != neighbor.ltsSetup.neighborBuffer(neighborFace) ||
+      (type == BufferType::SubstepIntegrals &&
+       primary.ltsSetup.substeps() != neighbor.ltsSetup.neighborSubsteps())) {
     logError() << "Setup error: a cell writes another buffer on a face than its neighbor reads.";
   }
 }
@@ -155,8 +172,8 @@ std::vector<solver::RemoteCluster> allocateTransferInfo(
 
   // what a cell writes on a face for the neighbor across it, apart from its traces
   const auto allocateBuffer = [&](std::size_t index, std::size_t face) {
-    const auto type = cellInformation[index].ltsSetup.faceBuffer(face).value();
-    auto* offset = manager.markAllocate<Real<Cfg>>(bufferSize<Cfg>(type) * typeSize);
+    const auto size = bufferSize<Cfg>(cellInformation[index].ltsSetup, face);
+    auto* offset = manager.markAllocate<Real<Cfg>>(size * typeSize);
     faceBuffers[index][face] = offset;
     faceBuffersDevice[index][face] = offset;
   };
@@ -263,19 +280,17 @@ void setupBucketsOfCell(LTS::Layer& layer,
   auto& faceBuffers = layer.var<LTS::FaceBuffers>(Cfg())[cell];
   const auto& ltsSetup = layer.var<LTS::CellInformation>()[cell].ltsSetup;
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-    const auto type = ltsSetup.faceBuffer(face);
+    const auto size = bufferSize<Cfg>(ltsSetup, face);
     initBucketItem(faceTraces[face], buffers, TraceSize, true);
-    if (type.has_value()) {
-      initBucketItem(faceBuffers[face], buffers, bufferSize<Cfg>(*type), true);
+    if (size > 0) {
+      initBucketItem(faceBuffers[face], buffers, size, true);
     }
     if constexpr (isDeviceOn()) {
       initBucketItem(
           layer.var<LTS::FaceTracesDevice>(Cfg())[cell][face], buffersDevice, TraceSize, false);
-      if (type.has_value()) {
-        initBucketItem(layer.var<LTS::FaceBuffersDevice>(Cfg())[cell][face],
-                       buffersDevice,
-                       bufferSize<Cfg>(*type),
-                       false);
+      if (size > 0) {
+        initBucketItem(
+            layer.var<LTS::FaceBuffersDevice>(Cfg())[cell][face], buffersDevice, size, false);
       }
     }
     assert(faceTraces[face] != nullptr || layer.getIdentifier().halo == HaloType::Ghost);
@@ -315,10 +330,9 @@ void setupBuckets(LTS::Layer& layer, std::vector<solver::RemoteCluster>& comm) {
   const auto* cellInformation = layer.var<LTS::CellInformation>();
   for (std::size_t cell = 0; cell < layer.size(); ++cell) {
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-      const auto type = cellInformation[cell].ltsSetup.faceBuffer(face);
+      const auto size = bufferSize<Cfg>(cellInformation[cell].ltsSetup, face);
       assert(inside(layer.var<LTS::FaceTraces>(Cfg())[cell][face], TraceSize));
-      assert(!type.has_value() ||
-             inside(layer.var<LTS::FaceBuffers>(Cfg())[cell][face], bufferSize<Cfg>(type.value())));
+      assert(size == 0 || inside(layer.var<LTS::FaceBuffers>(Cfg())[cell][face], size));
     }
   }
 #endif

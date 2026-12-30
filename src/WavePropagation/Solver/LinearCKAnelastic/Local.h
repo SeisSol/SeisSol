@@ -44,6 +44,7 @@ class Local : public LocalKernel<Cfg> {
   void computeBatchedIntegral(recording::ConditionalTable& dataTable,
                               double timeStepWidth,
                               bool resetBuffers,
+                              const Substeps<Cfg>& substeps,
                               seissol::parallel::runtime::StreamRuntime& runtime) override;
 
   void evaluateBatchedTimeDependentBc(recording::ConditionalTable& dataTable,

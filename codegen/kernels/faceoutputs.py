@@ -12,8 +12,10 @@ step, and their time derivatives. It writes the trace of the integral on each
 of its faces, for its own corrector and that of a neighbour that takes the same
 step. What else it writes depends on what is across the face (BufferType):
 
-- the traces of the time derivatives, for a neighbour, or a fault, that
-  evaluates them over an interval of its own;
+- the traces of the time derivatives, for a fault, or a neighbour that takes
+  many steps within one of the cell and evaluates them over each of its own;
+- the traces of the integral over each step of a neighbour that takes only a
+  few within one of the cell;
 - the trace of the integral once more, in a buffer of the face: where the face
   crosses to another rank, or where a neighbour takes several steps of the cell
   at once, in the first of these;
@@ -35,7 +37,7 @@ from yateto.type import Datatype
 
 # what a cell can write on a face beside the trace of the time integral, in the
 # order of the flags of a face
-KINDS = ("derivatives", "copy", "sum", "displacement")
+KINDS = ("derivatives", "substeps", "copy", "sum", "displacement")
 
 
 def addKernels(generator, aderdg, faceDisplacement):
@@ -51,6 +53,7 @@ def addKernels(generator, aderdg, faceDisplacement):
             cloneOperand(derivative, f"faceBufferDerivatives({face},{k})")
             for k, derivative in enumerate(aderdg.faceDerivativeTraces())
         ]
+        substeps = aderdg.substepBuffers(f"faceBufferSubsteps({face},{{}})")
         needs = {
             kind: Tensor(f"faceWrites({face},{i})", (), datatype=Datatype.BOOL)
             for i, kind in enumerate(KINDS)
@@ -70,6 +73,10 @@ def addKernels(generator, aderdg, faceDisplacement):
             for statement in aderdg.faceDerivativeStatements(face, derivatives)
         ]
         statements += [
+            where("substeps", statement)
+            for statement in aderdg.faceSubstepsStatements(face, substeps)
+        ]
+        statements += [
             where("copy", buffer["mq"] <= trace["mq"]),
             where("sum", buffer["mq"] <= buffer["mq"] + trace["mq"]),
             where(
@@ -77,7 +84,7 @@ def addKernels(generator, aderdg, faceDisplacement):
                 addVelocity(aderdg, displacement, velocitiesOf(aderdg, trace)),
             ),
         ]
-        tables += [trace, buffer, displacement, *derivatives]
+        tables += [trace, buffer, displacement, *derivatives, *substeps]
 
     generator.add(
         f"{generate_kernel_name_prefix('gpu')}faceOutputs",

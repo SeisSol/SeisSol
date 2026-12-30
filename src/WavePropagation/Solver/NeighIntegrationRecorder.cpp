@@ -61,13 +61,18 @@ void NeighIntegrationRecorder<Cfg>::recordNeighborTraces() {
   real* zeroTrace = currentLayer_->var<LTS::ZeroFaceTrace>(Cfg(), AllocationPlace::Device);
 
   const auto size = currentLayer_->size();
+  substeps_ = 1;
+  for (std::size_t cell = 0; cell < size; ++cell) {
+    substeps_ = std::max<std::size_t>(substeps_, cellInformation[cell].ltsSetup.neighborSubsteps());
+  }
   neighborTraces_.assign(size, {});
+  neighborTraceSteps_.assign(size, {});
   coupledTraces_.assign(size, {});
   coupledFamilies_.assign(size, {});
 
-  // A neighbor that writes the traces of its time derivatives on a face takes a larger time step
-  // (see LtsSetup); they are evaluated over the part of it the cell takes, into the scratch memory
-  // of the layer.
+  // A neighbor that writes the traces of its time derivatives on a face takes a much larger time
+  // step (see LtsSetup); they are evaluated over the part of it the cell takes, into the scratch
+  // memory of the layer.
   std::vector<real*> derivativesPtrs;
   std::vector<real*> tracePtrs;
   std::size_t evaluated = 0;
@@ -84,8 +89,11 @@ void NeighIntegrationRecorder<Cfg>::recordNeighborTraces() {
         assert(neighborBuffer != nullptr);
         recordConfigBoundaryFace(cell, face);
       } else if (ltsSetup.neighborBuffer(face) != BufferType::Derivatives) {
-        // the neighbor wrote the trace over the time step of the cell
+        // the neighbor wrote the trace over the time step of the cell, or over each of several
         neighborTraces_[cell][face] = neighborBuffer;
+        if (ltsSetup.neighborBuffer(face) == BufferType::SubstepIntegrals) {
+          neighborTraceSteps_[cell][face] = kernels::SolverOf<Cfg>::FaceTraceSize;
+        }
       } else {
         assert(!ltsSetup.neighborGTSRelation(face));
         real* trace = tracesScratch + evaluated * kernels::SolverOf<Cfg>::FaceTraceSize;
@@ -139,7 +147,13 @@ void NeighIntegrationRecorder<Cfg>::recordConfigBoundaryFace(std::size_t cell, s
         static_assert(std::is_same_v<kernels::CanonicalReal<NeighborCfg>, Canonical>);
         auto* canonical = static_cast<Canonical*>(allocateConfigBoundaryScratch(
             tensor::canonicalTrace<NeighborCfg>::size() * sizeof(Canonical)));
-        batches.toCanonical.push_back(trace);
+        batches.toCanonical.resize(substeps_);
+        for (std::size_t substep = 0; substep < substeps_; ++substep) {
+          batches.toCanonical[substep].push_back(
+              static_cast<Real<NeighborCfg>*>(trace) +
+              cellInformation.ltsSetup.neighborTraceIndex(face, substep) *
+                  kernels::SolverOf<NeighborCfg>::FaceTraceSize);
+        }
         batches.canonical.push_back(canonical);
         found = canonicalRegistry_.emplace(neighborBuffer, canonical).first;
       }
@@ -211,7 +225,11 @@ void NeighIntegrationRecorder<Cfg>::recordConfigBoundaryBatches() {
 
       const auto key = kernels::configboundary::toCanonicalKey(neighborConfig);
       checkKey(key);
-      const auto traces = typed(batches.toCanonical);
+      std::vector<NeighborReal*> traces;
+      for (const auto& ofSubstep : batches.toCanonical) {
+        const auto pointers = typed(ofSubstep);
+        traces.insert(traces.end(), pointers.begin(), pointers.end());
+      }
       (*currentTable_)[key].set(inner_keys::Wp::Id::FaceTrace, traces);
       (*currentTable_)[key].set(inner_keys::Wp::Id::CanonicalTrace, batches.canonical);
     });
@@ -253,7 +271,8 @@ void NeighIntegrationRecorder<Cfg>::recordFaceCorrectors() {
   // corrector (appliesFaceCorrector), or one of its own (kernels::CoupledCorrector), reads a trace
   // of zeros on both sides, which its corrector turns into nothing.
   std::vector<real*> tracePtrs(Cell::NumFaces * size);
-  std::vector<real*> neighborTracePtrs(Cell::NumFaces * size);
+  // (for each of the steps `substeps_`, one after the other)
+  std::vector<real*> neighborTracePtrs(substeps_ * Cell::NumFaces * size);
   // what the faces lift into, see fluxTargetOf, and where a cell keeps the operators of its faces
   std::vector<real*> fluxTargetPtrs(size);
   std::vector<real*> localPtrs(size);
@@ -270,13 +289,13 @@ void NeighIntegrationRecorder<Cfg>::recordFaceCorrectors() {
 
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
       const auto index = face * size + cell;
-      if (appliesFaceCorrector<Cfg>(cellInformation[cell].faceTypes[face]) &&
-          !(NodalMaterial<Cfg> && coupledTraces_[cell][face] != nullptr)) {
-        tracePtrs[index] = faceTraces[cell][face];
-        neighborTracePtrs[index] = neighborTraces_[cell][face];
-      } else {
-        tracePtrs[index] = zeroTrace;
-        neighborTracePtrs[index] = zeroTrace;
+      const bool applies = appliesFaceCorrector<Cfg>(cellInformation[cell].faceTypes[face]) &&
+                           !(NodalMaterial<Cfg> && coupledTraces_[cell][face] != nullptr);
+      tracePtrs[index] = applies ? faceTraces[cell][face] : zeroTrace;
+      for (std::size_t substep = 0; substep < substeps_; ++substep) {
+        neighborTracePtrs[substep * Cell::NumFaces * size + index] =
+            applies ? neighborTraces_[cell][face] + substep * neighborTraceSteps_[cell][face]
+                    : zeroTrace;
       }
     }
     if (!NodalMaterial<Cfg> && (cellInformation[cell].ownTraceFluxes != 0 ||

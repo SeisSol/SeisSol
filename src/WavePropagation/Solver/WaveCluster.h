@@ -176,6 +176,9 @@ class WaveCluster : public CellCluster {
   std::array<std::size_t, static_cast<std::size_t>(ComputePart::NumComputeParts)> perfHandle_{};
   //! whether the cluster has started (see start())
   bool started_{false};
+  //! whether a cell reads the integral over its step from a neighbor that writes one for each of
+  //! several steps (BufferType::SubstepIntegrals)
+  bool readsSubsteps_{false};
 
   unsigned regionComputeLocalIntegration_{};
   unsigned regionComputeNeighboringIntegration_{};

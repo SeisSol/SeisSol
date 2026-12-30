@@ -58,13 +58,15 @@ class NeighborKernel : public Kernel<Cfg> {
 
   /**
    * @brief As computeNeighborsIntegral(), on the device, for the cells of the batches in `table`
-   * (see recording::NeighIntegrationRecorder).
+   * (see recording::NeighIntegrationRecorder); `substep` is which of the steps of the cells within
+   * one of a neighbor with a larger time step this is (StepParams).
    *
    * The traces of the neighbors have to be there before (see
    * TimeCommon::computeBatchedNeighborTraces() and ConfigBoundary::computeBatchedNeighborTraces()).
    */
   virtual void
       computeBatchedNeighborsIntegral(recording::ConditionalTable& table,
+                                      std::size_t substep,
                                       seissol::parallel::runtime::StreamRuntime& runtime) = 0;
 
   /// What the neighbor integral of a cell with the information `cellInformation` costs: its regular

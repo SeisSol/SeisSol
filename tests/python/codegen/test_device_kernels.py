@@ -26,6 +26,8 @@ from kernel_values import (
     tensors_of,
 )
 from kernels import plasticity
+from kernels.aderdg.aderdg import MAX_SUBSTEPS
+from kernels.faceoutputs import KINDS
 
 # how the kernel of the four faces of a cell names the operands of one of them
 OF_FACE = {
@@ -136,6 +138,7 @@ def test_every_kernel_has_a_test(kernels, configuration):
     inSteps = configuration.startswith("poroelastic-")
     # (the integral of the output adds what it reads, and the host does so without a kernel)
     alone -= {"gpu_faceTraces", "gpu_faceCorrectors", "gpu_integrateDofs"}
+    alone -= {f"_gpu_faceSubsteps_{face}" for face in range(4)}
     assert alone == set(CHAIN if inSteps else [])
     assert ("gpu_spaceTimePredictor" in device) == (configuration == "poroelastic")
 
@@ -290,39 +293,76 @@ def test_the_faces_of_a_cell_in_one_kernel(kernels, configuration):
     assert_same({target: device}, {target: values[target]})
 
 
+def substeps_of(of, derivatives):
+    """The traces over the intervals of the scalars substepPower, from the traces of the time
+    derivatives, as the host evaluates them one interval after the other."""
+    integrate = of["::faceDerivativesAtTime"]
+    found = []
+    for substep in range(MAX_SUBSTEPS):
+        values = values_of(integrate, **derivatives)
+        for name in values:
+            if name.startswith("power("):
+                scalar = name.replace("power(", f"substepPower({substep},")
+                values[name] = random_value(scalar, tensors(integrate)[name])
+        found.append(results(integrate, values)["faceTraceNeighbor"])
+    return found
+
+
+@pytest.mark.parametrize("configuration", CONFIGURATIONS)
+def test_the_integrals_over_the_steps_of_a_neighbour(kernels, configuration):
+    """What a neighbour with a smaller time step reads: the traces of the time integral over
+    each of its steps, for which a device has one kernel."""
+    of = kernels[configuration]
+    for face in range(4):
+        device = of[f"::_gpu_faceSubsteps_{face}"]
+        derivatives = of[f"::_faceDerivatives_{face}"]
+        found = results(device, values_of(device))
+        derivatives = results(derivatives, values_of(derivatives))
+        for substep, expected in enumerate(substeps_of(of, derivatives)):
+            assert_same(
+                {"trace": found[f"faceSubsteps({substep})"]}, {"trace": expected}
+            )
+
+
 @pytest.mark.parametrize("configuration", SOLIDS)
 def test_the_outputs_on_the_faces_in_one_kernel(kernels_of_tensorforge, configuration):
     """What a cell writes on its faces: with flags for each face, that has to be what the
     kernels of the host for each of the outputs write, and nothing without the flag."""
     of = kernels_of_tensorforge[configuration]
     device = of["::gpu_faceOutputs"]
-    host = {
-        face: (of[f"::_faceTrace_{face}"], of[f"::_faceDerivatives_{face}"])
-        for face in range(4)
-    }
     values = values_of(device, of["::addVelocity"])
-    # (every selection of the four kinds comes to every face)
-    for selection in range(2**4):
+    host = []
+    for face in range(4):
+        trace, derivatives = (
+            results(kernel, values_of(kernel))
+            for kernel in (of[f"::_faceTrace_{face}"], of[f"::_faceDerivatives_{face}"])
+        )
+        host.append((trace["faceTrace"], derivatives, substeps_of(of, derivatives)))
+    # (every selection of the kinds comes to every face)
+    assert KINDS == ("derivatives", "substeps", "copy", "sum", "displacement")
+    for selection in range(2 ** len(KINDS)):
         expected = {}
-        for face, (trace, derivatives) in host.items():
-            written = [bool((selection + face) >> kind & 1) for kind in range(4)]
+        for face, (trace, derivatives, substeps) in enumerate(host):
+            written = [bool((selection + face) >> kind & 1) for kind in range(5)]
             values |= {
                 f"faceWrites({face},{kind})": np.asarray(flag)
                 for kind, flag in enumerate(written)
             }
-            ofDerivatives, copied, added, moved = written
+            ofDerivatives, ofSubsteps, copied, added, moved = written
 
-            ((_, trace),) = results(trace, values_of(trace)).items()
             expected[f"faceTraces({face})"] = trace
 
             buffer = trace if copied else values[f"faceBuffers({face})"]
             expected[f"faceBuffers({face})"] = buffer + trace if added else buffer
 
-            for name, value in results(derivatives, values_of(derivatives)).items():
+            for name, value in derivatives.items():
                 target = name.replace(
                     "faceDerivatives(", f"faceBufferDerivatives({face},"
                 )
                 expected[target] = value if ofDerivatives else values[target]
+            for substep, value in enumerate(substeps):
+                target = f"faceBufferSubsteps({face},{substep})"
+                expected[target] = value if ofSubsteps else values[target]
 
             target = f"faceDisplacements({face})"
             before = {"faceTrace": trace, "faceDisplacement": values[target]}

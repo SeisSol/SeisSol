@@ -126,7 +126,7 @@ void Engine::layOut(const EngineLayout& layout) {
   // the cells in their layers, with their neighbors and what they keep for them
   const auto copyCount = settings.copyCount();
   const auto cellLayout =
-      initializer::setupCells(layout.mesh, meshLayout, copyCount, ltsStorage_, backmap_);
+      initializer::setupCells(layout.mesh, meshLayout, clusters, copyCount, ltsStorage_, backmap_);
 
   // what the features note on the cells, e.g. which of them may yield
   for (const auto& feature : features_) {

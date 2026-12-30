@@ -68,10 +68,15 @@ class NeighIntegrationRecorder : public AbstractRecorder {
   /// The next `bytes` of the scratch of the faces between configurations.
   void* allocateConfigBoundaryScratch(std::size_t bytes);
 
-  // per cell and face: the trace of the neighbor over the time step of the cell; and the converted
-  // trace of a neighbor whose medium is of another kind, null where there is none (see
+  // over how many steps of the cells a neighbor with a larger time step wrote integrals apart from
+  // each other (LtsSetup::neighborSubsteps), at most
+  std::size_t substeps_{1};
+  // per cell and face: the trace of the neighbor over the time step of the cell, in the first of
+  // these steps, and by how many reals further it is in each next one; and the converted trace of a
+  // neighbor whose medium is of another kind, null where there is none (see
   // kernels::applyFaceCorrectors and kernels::CoupledCorrector), with its family
   std::vector<std::array<real*, Cell::NumFaces>> neighborTraces_;
+  std::vector<std::array<std::size_t, Cell::NumFaces>> neighborTraceSteps_;
   std::vector<std::array<real*, Cell::NumFaces>> coupledTraces_;
   std::vector<std::array<std::size_t, Cell::NumFaces>> coupledFamilies_;
 
@@ -86,8 +91,9 @@ class NeighIntegrationRecorder : public AbstractRecorder {
     // traces over the interval of the cell
     std::vector<void*> derivatives;
     std::vector<void*> traces;
-    // the traces of the neighbors to convert, and their canonical forms
-    std::vector<void*> toCanonical;
+    // the traces of the neighbors to convert, for each of the steps `substeps_`, and their
+    // canonical forms
+    std::vector<std::vector<void*>> toCanonical;
     std::vector<Canonical*> canonical;
   };
   // per configuration of the neighbors

@@ -4086,6 +4086,15 @@ seissol_add_minitest(
     REQUIRE ${SEISSOL_WAVE_MATERIALS}
     SPEEDUP 2.14286
     ${SEISSOL_LTS_WAVE} "Discretization.ClusteredLTS=3")
+# two clusters, of 72 and 48 cells: the smaller cells take more steps within one of
+# the larger than these write the integrals over each of them for, and read the
+# traces of the time derivatives instead (BufferType)
+seissol_add_minitest(
+    NAME lts-rate5
+    MESH lts120
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    SPEEDUP 1.47059
+    ${SEISSOL_LTS_WAVE} "Discretization.ClusteredLTS=5")
 # a rate for each pair of clusters
 seissol_add_minitest(
     NAME lts-rates-3-2
@@ -4157,6 +4166,19 @@ seissol_add_comparison(
     NAME bitwise-lts-rates-3-2-mpi4
     REFERENCE lts-rates-3-2
     CANDIDATE lts-rates-3-2-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi;lts;waves")
+seissol_add_minitest(
+    NAME lts-rate5-mpi4
+    MESH lts120
+    RANKS 4
+    REQUIRE equations=elastic
+    SPEEDUP 1.47059
+    ${SEISSOL_LTS_WAVE} "Discretization.ClusteredLTS=5")
+seissol_add_comparison(
+    NAME bitwise-lts-rate5-mpi4
+    REFERENCE lts-rate5
+    CANDIDATE lts-rate5-mpi4
     TOLERANCE 0
     LABELS "bitwise;mpi;lts;waves")
 

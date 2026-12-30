@@ -17,6 +17,7 @@
 #include "Core/Memory/CellLocalInformation.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/Parallel/Runtime/Stream.h"
+#include "Core/TimeStepping/Actor/StepParams.h"
 #include "GeneratedCode/configboundary.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Common.h"
@@ -272,12 +273,9 @@ class ConfigBoundary {
   /// Whether no cell of the configuration `Cfg` can have a neighbor of another configuration.
   [[nodiscard]] bool empty() const { return empty_; }
 
-  /**
-   * Sets the time intervals of the next neighbor integration: the time step `timestep` of the
-   * cluster, and for a neighbor with a larger time step, the part of its time step from
-   * `subTimeStart` on, with `neighborTimestep` being its whole time step.
-   */
-  void setIntervals(double timestep, double subTimeStart, double neighborTimestep);
+  /// Sets the time intervals of the next neighbor integration: those of the step `params` of the
+  /// cluster, and of the part it is of the step of a neighbor with a larger time step.
+  void setIntervals(const seissol::solver::StepParams& params);
 
   /**
    * For the faces of a cell with `cellInformation` whose neighbor computes in another
@@ -328,11 +326,13 @@ class ConfigBoundary {
   };
 
   /// Evaluates what the neighbor of the configuration `NeighborCfg` wrote on the face `face`
-  /// (`faceNeighbor`) over the interval of the cell, and converts it into `traceBuffer`, with the
-  /// coupling matrix of the face `coupling` if the neighbor is of another family.
+  /// (`faceNeighbor`) over the interval of the cell, its step `substep` within one of the neighbor,
+  /// and converts it into `traceBuffer`, with the coupling matrix of the face `coupling` if the
+  /// neighbor is of another family.
   template <typename NeighborCfg>
   static void computeNeighborTrace(const CellLocalInformation& cellInformation,
                                    std::size_t face,
+                                   std::size_t substep,
                                    const Neighbor& neighbor,
                                    const real* coupling,
                                    const void* faceNeighbor,
@@ -344,6 +344,9 @@ class ConfigBoundary {
                                const Neighbor& neighbor,
                                seissol::parallel::runtime::StreamRuntime& runtime) const;
 
+  // which of the steps of the cluster within one of a neighbor with a larger time step the next
+  // neighbor integration is for
+  std::size_t substep_{0};
   // indexed by the configuration of the neighbor
   std::vector<std::optional<Neighbor>> neighbors_;
   // the constants of the device kernels, as the GlobalData of each configuration

@@ -31,6 +31,7 @@
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Solver/FaceTraces.h"
 #include "WavePropagation/Solver/SolverSelector.h"
+#include "WavePropagation/Solver/Substeps.h"
 
 #include <Device/device.h>
 #include <type_traits>
@@ -54,10 +55,11 @@ inline constexpr bool MergesFaceOutputs = false;
 /// kernel for all of it takes (KINDS in codegen/kernels/faceoutputs.py).
 struct FaceWrites {
   static constexpr std::size_t Derivatives = 0;
-  static constexpr std::size_t Copy = 1;
-  static constexpr std::size_t Sum = 2;
-  static constexpr std::size_t Displacement = 3;
-  static constexpr std::size_t KindCount = 4;
+  static constexpr std::size_t Substeps = 1;
+  static constexpr std::size_t Copy = 2;
+  static constexpr std::size_t Sum = 3;
+  static constexpr std::size_t Displacement = 4;
+  static constexpr std::size_t KindCount = 5;
 
   /// By whether the step starts the buffers anew, in which a neighbor with a larger time step finds
   /// the sum over its own; the face; and the kind.
@@ -117,6 +119,9 @@ class FaceOutputBatches {
       case BufferType::AccumulatedIntegrals:
         adds[face][FaceWrites::Sum] = starts[face][FaceWrites::Copy] = true;
         break;
+      case BufferType::SubstepIntegrals:
+        adds[face][FaceWrites::Substeps] = starts[face][FaceWrites::Substeps] = true;
+        break;
       }
     }
     if (displacement != nullptr) {
@@ -160,6 +165,11 @@ class FaceOutputBatches {
                   FaceWrites::Derivatives,
                   face,
                   face + 1);
+      recordFaces(table,
+                  ConditionalKey(*KernelNames::FaceTrace, *ComputationKind::WithSubsteps, face),
+                  FaceWrites::Substeps,
+                  face,
+                  face + 1);
     }
     recordFaces(table,
                 ConditionalKey(*KernelNames::FaceTrace, *ComputationKind::WithLtsBuffers),
@@ -186,7 +196,7 @@ class FaceOutputBatches {
                    std::size_t kind,
                    std::size_t first = 0,
                    std::size_t last = Cell::NumFaces) const {
-    const bool ofDerivatives = kind == FaceWrites::Derivatives;
+    const bool ofDerivatives = kind == FaceWrites::Derivatives || kind == FaceWrites::Substeps;
     const bool moves = kind == FaceWrites::Displacement;
     std::vector<real*> from;
     std::vector<real*> to;
@@ -243,6 +253,7 @@ class FaceOutputs {
   void setGlobalData(const GlobalData<Cfg>& global) {
     traces_.bindGlobals(global);
     derivatives_.bindGlobals(global);
+    substeps_.bindGlobals(global);
     displacements_.bindGlobals(global);
     if constexpr (MergesFaceOutputs<Cfg>) {
       all_.bindGlobals(global);
@@ -251,20 +262,22 @@ class FaceOutputs {
 
   /// Writes the outputs whose batches `table` has (FaceOutputBatches::record). `resetBuffers` says
   /// whether the step is the first one of those that a neighbor with a larger time step takes at
-  /// once.
+  /// once, and `substeps` are the steps of the neighbors with a smaller one within this one.
   void writeBatched(recording::ConditionalTable& table,
                     bool resetBuffers,
+                    const Substeps<Cfg>& substeps,
                     parallel::runtime::StreamRuntime& runtime) const {
     using namespace seissol::recording;
     if constexpr (MergesFaceOutputs<Cfg>) {
       const ConditionalKey key(KernelNames::FaceTrace || KernelNames::FaceDisplacements);
       if (table.contains(key)) {
-        writeAll(table[key], resetBuffers, runtime);
+        writeAll(table[key], resetBuffers, substeps, runtime);
         return;
       }
     }
     writeFaceTracesBatched<Cfg>(traces_, table, runtime);
     writeDerivatives(table, runtime);
+    writeSubsteps(table, substeps, runtime);
     writeDisplacements(table, runtime);
     writeBuffers(table, resetBuffers, runtime);
   }
@@ -286,9 +299,30 @@ class FaceOutputs {
     }
   }
 
+  static_assert(yateto::numFamilyMembers<tensor::faceSubsteps<Cfg>>() == MaxSubsteps);
+
+  /// Hands a kernel that writes the integrals over the steps `substeps` of a neighbor what these
+  /// take. `bind(i, offset)` has to hand it where its output `i` goes, `offset` reals behind the
+  /// start of the buffer of a face. The kernel has MaxSubsteps outputs: those that the neighbor
+  /// has no step for write the integral over the last one again.
+  template <typename KernelT, typename BindT>
+  static void bindSubsteps(KernelT& krnl, const Substeps<Cfg>& substeps, const BindT& bind) {
+    for (std::size_t i = 0; i < MaxSubsteps; ++i) {
+      const auto substep = std::min(i, std::max<std::size_t>(substeps.count, 1) - 1);
+      const auto& powers = substeps.coeffs[substep].state;
+      for (std::size_t k = 0; k < powers.size(); ++k) {
+        krnl.substepPower(i, k) = powers[k];
+      }
+      bind(i, substep * SolverOf<Cfg>::FaceTraceSize);
+    }
+  }
+
   /// All outputs in one kernel.
   template <typename EntryT>
-  void writeAll(EntryT& entry, bool resetBuffers, parallel::runtime::StreamRuntime& runtime) const {
+  void writeAll(EntryT& entry,
+                bool resetBuffers,
+                const Substeps<Cfg>& substeps,
+                parallel::runtime::StreamRuntime& runtime) const {
     auto krnl = all_;
     const auto cells = entry.template get<real*>(Id::Idofs)->getSize();
     krnl.numElements = cells;
@@ -310,6 +344,10 @@ class FaceOutputs {
         krnl.extraOffset_faceBufferDerivatives(face, i) =
             yateto::computeFamilySize<tensor::faceDerivatives<Cfg>>(1, i);
       }
+      bindSubsteps(krnl, substeps, [&](std::size_t i, std::size_t offset) {
+        krnl.faceBufferSubsteps(face, i) = ofFace(Id::FaceBuffer, face);
+        krnl.extraOffset_faceBufferSubsteps(face, i) = offset;
+      });
       for (std::size_t kind = 0; kind < FaceWrites::KindCount; ++kind) {
         krnl.faceWrites(face, kind) = writes + FaceWrites::offset(resetBuffers, face, kind);
         krnl.stride_faceWrites(face, kind) = sizeof(FaceWrites) / sizeof(bool);
@@ -339,6 +377,29 @@ class FaceOutputs {
           bindDerivatives(krnl, entry.template get<real*>(Id::Derivatives)->getBatchData());
           bindFaceDerivativesBatched<Cfg>(
               krnl, entry.template get<real*>(Id::FaceBuffer)->getDeviceDataPtr());
+        });
+  }
+
+  /// The traces of the time integral over each of the steps `substeps` that a neighbor takes within
+  /// this one.
+  void writeSubsteps(recording::ConditionalTable& table,
+                     const Substeps<Cfg>& substeps,
+                     parallel::runtime::StreamRuntime& runtime) const {
+    using namespace seissol::recording;
+    internal::runFaceBatches<Cfg>(
+        substeps_,
+        *KernelNames::FaceTrace,
+        *ComputationKind::WithSubsteps,
+        Id::FaceBuffer,
+        table,
+        runtime,
+        [&](auto& krnl, auto& entry, std::size_t /*face*/) {
+          assert(substeps.count > 0);
+          bindDerivatives(krnl, entry.template get<real*>(Id::Derivatives)->getBatchData());
+          bindSubsteps(krnl, substeps, [&](std::size_t i, std::size_t offset) {
+            krnl.faceSubsteps(i) = entry.template get<real*>(Id::FaceBuffer)->getDeviceDataPtr();
+            krnl.extraOffset_faceSubsteps(i) = offset;
+          });
         });
   }
 
@@ -394,6 +455,7 @@ class FaceOutputs {
 
   kernel::gpu_faceTraces<Cfg> traces_;
   kernel::gpu_faceDerivatives<Cfg> derivatives_;
+  kernel::gpu_faceSubsteps<Cfg> substeps_;
   kernel::gpu_addVelocity<Cfg> displacements_;
   [[no_unique_address]] std::
       conditional_t<MergesFaceOutputs<Cfg>, kernel::gpu_faceOutputs<Cfg>, std::monostate> all_;

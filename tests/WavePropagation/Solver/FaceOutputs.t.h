@@ -34,6 +34,7 @@
 #include "Core/Memory/MemoryAllocator.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/Parallel/Runtime/Stream.h"
+#include "Core/TimeStepping/Actor/StepParams.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/pool.h"
@@ -42,6 +43,7 @@
 #include "WavePropagation/Solver/FaceOutputs.h"
 #include "WavePropagation/Solver/FaceTraces.h"
 #include "WavePropagation/Solver/SolverSelector.h"
+#include "WavePropagation/Solver/Substeps.h"
 
 #include <Device/device.h>
 #include <algorithm>
@@ -72,7 +74,7 @@ struct Layer {
   using real = Real<Cfg>;
   using Solver = kernels::SolverOf<Cfg>;
   static constexpr std::size_t BufferSize =
-      std::max<std::size_t>(Solver::FaceTraceSize, Solver::FaceDerivativesSize);
+      std::max<std::size_t>(MaxSubsteps * Solver::FaceTraceSize, Solver::FaceDerivativesSize);
 
   // per cell; its four traces lie one after the other
   std::vector<Field<real, Solver::IntegralsSize>> integrals;
@@ -90,13 +92,14 @@ struct FaceNeeds {
 };
 
 /// A layer whose faces take, in turn, each of the outputs, with a displacement and without one.
-constexpr std::size_t Kinds = 4;
+constexpr std::size_t Kinds = 5;
 constexpr std::size_t Cells = 2 * Kinds + 1;
 inline std::array<FaceNeeds, Cells * Cell::NumFaces> needsOfLayer() {
   constexpr std::array<std::optional<BufferType>, Kinds> Buffers{std::nullopt,
                                                                  BufferType::StepIntegrals,
                                                                  BufferType::Derivatives,
-                                                                 BufferType::AccumulatedIntegrals};
+                                                                 BufferType::AccumulatedIntegrals,
+                                                                 BufferType::SubstepIntegrals};
   std::array<FaceNeeds, Cells * Cell::NumFaces> needs{};
   for (std::size_t cell = 0; cell < Cells; ++cell) {
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
@@ -152,12 +155,27 @@ Layer<Cfg> randomLayer() {
   return layer;
 }
 
+/// The `count` steps of a neighbor within one of the cells.
+template <typename Cfg>
+kernels::Substeps<Cfg> substepsOf(std::size_t count) {
+  solver::StepParams params{};
+  params.timeStepSize = 0.7;
+  params.neighborSubstepCount = count;
+  const double size = params.timeStepSize / static_cast<double>(count);
+  for (std::size_t substep = 0; substep < count; ++substep) {
+    const double start = size * static_cast<double>(substep);
+    params.neighborSubsteps[substep] = {.start = start, .end = start + size};
+  }
+  return kernels::Substeps<Cfg>(params);
+}
+
 /// What the faces have to have after the step, by the kernels of the host.
 template <typename Cfg>
-Layer<Cfg> writeOnHost(Layer<Cfg> layer, bool resetBuffers) {
+Layer<Cfg> writeOnHost(Layer<Cfg> layer, bool resetBuffers, std::size_t substepCount) {
   using real = Real<Cfg>;
   using Solver = kernels::SolverOf<Cfg>;
   const auto needs = needsOfLayer();
+  const auto substeps = substepsOf<Cfg>(substepCount);
   for (std::size_t cell = 0; cell < Cells; ++cell) {
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
       const auto index = cell * Cell::NumFaces + face;
@@ -171,7 +189,7 @@ Layer<Cfg> writeOnHost(Layer<Cfg> layer, bool resetBuffers) {
       traceKrnl.execute(face);
 
       const auto& type = needs[index].buffer;
-      if (type == BufferType::Derivatives) {
+      if (type == BufferType::Derivatives || type == BufferType::SubstepIntegrals) {
         kernel::faceDerivatives<Cfg> derivativesKrnl;
         derivativesKrnl.bindGlobals(seissol::Pool<Cfg>::host());
         const real* derivatives = layer.derivatives[cell].values.data();
@@ -182,8 +200,22 @@ Layer<Cfg> writeOnHost(Layer<Cfg> layer, bool resetBuffers) {
             derivativesKrnl.dQ(i) = derivatives + yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
           }
         }
-        kernels::bindFaceDerivatives<Cfg>(derivativesKrnl, buffer);
+        Field<real, Solver::FaceDerivativesSize> ofSubsteps;
+        real* faceDerivatives = type == BufferType::Derivatives ? buffer : ofSubsteps.values.data();
+        kernels::bindFaceDerivatives<Cfg>(derivativesKrnl, faceDerivatives);
         derivativesKrnl.execute(face);
+        for (std::size_t substep = 0;
+             type == BufferType::SubstepIntegrals && substep < substeps.count;
+             ++substep) {
+          kernel::faceDerivativesAtTime<Cfg> integrationKrnl;
+          integrationKrnl.faceTraceNeighbor = buffer + substep * Solver::FaceTraceSize;
+          kernels::bindFaceDerivatives<Cfg>(integrationKrnl,
+                                            static_cast<const real*>(faceDerivatives));
+          for (std::size_t k = 0; k < Cfg::ConvergenceOrder; ++k) {
+            integrationKrnl.power(k) = substeps.coeffs[substep].state[k];
+          }
+          integrationKrnl.execute();
+        }
       } else if (type.has_value()) {
         const bool adds = type == BufferType::AccumulatedIntegrals && !resetBuffers;
         for (std::size_t i = 0; i < Solver::FaceTraceSize; ++i) {
@@ -205,7 +237,8 @@ Layer<Cfg> writeOnHost(Layer<Cfg> layer, bool resetBuffers) {
 
 /// What a device makes of the layer, with one kernel for all outputs (`merged`) or one for each.
 template <typename Cfg>
-Layer<Cfg> writeOnDevice(Layer<Cfg> layer, bool merged, bool resetBuffers) {
+Layer<Cfg>
+    writeOnDevice(Layer<Cfg> layer, bool merged, bool resetBuffers, std::size_t substepCount) {
   using real = Real<Cfg>;
   using Solver = kernels::SolverOf<Cfg>;
   const auto& device = ::device::DeviceInstance::instance();
@@ -251,7 +284,7 @@ Layer<Cfg> writeOnDevice(Layer<Cfg> layer, bool merged, bool resetBuffers) {
   kernels::FaceOutputs<Cfg> outputs;
   outputs.setGlobalData(globalData);
   parallel::runtime::StreamRuntime runtime;
-  outputs.writeBatched(table, resetBuffers, runtime);
+  outputs.writeBatched(table, resetBuffers, substepsOf<Cfg>(substepCount), runtime);
   runtime.wait();
 
   const auto download = [&](auto& fields, auto* source) {
@@ -281,12 +314,12 @@ void checkTensor(const char* name, ViewT result, ViewT expected) {
 }
 
 template <typename Cfg>
-void checkOnDevice(bool merged, bool resetBuffers) {
+void checkOnDevice(bool merged, bool resetBuffers, std::size_t substepCount) {
   using real = Real<Cfg>;
   using Solver = kernels::SolverOf<Cfg>;
   const auto before = randomLayer<Cfg>();
-  auto expected = writeOnHost<Cfg>(before, resetBuffers);
-  auto result = writeOnDevice<Cfg>(before, merged, resetBuffers);
+  auto expected = writeOnHost<Cfg>(before, resetBuffers, substepCount);
+  auto result = writeOnDevice<Cfg>(before, merged, resetBuffers, substepCount);
 
   const auto needs = needsOfLayer();
   for (std::size_t cell = 0; cell < Cells; ++cell) {
@@ -318,13 +351,18 @@ void checkOnDevice(bool merged, bool resetBuffers) {
            ...);
         }(std::make_index_sequence<yateto::numFamilyMembers<tensor::faceDerivatives<Cfg>>()>());
       } else {
-        checkTensor<real>("buffer",
-                          init::faceTrace<Cfg>::view::create(buffer.data()),
-                          init::faceTrace<Cfg>::view::create(expectedBuffer.data()));
-        // (what lies behind the trace)
-        CHECK(std::equal(buffer.begin() + Solver::FaceTraceSize,
+        const auto count = needs[index].buffer == BufferType::SubstepIntegrals ? substepCount : 1;
+        for (std::size_t i = 0; i < count; ++i) {
+          const auto offset = i * Solver::FaceTraceSize;
+          checkTensor<real>("buffer",
+                            init::faceTrace<Cfg>::view::create(buffer.data() + offset),
+                            init::faceTrace<Cfg>::view::create(expectedBuffer.data() + offset));
+        }
+        // (what lies behind the traces)
+        const auto written = count * Solver::FaceTraceSize;
+        CHECK(std::equal(buffer.begin() + written,
                          buffer.end(),
-                         before.buffers[index].values.begin() + Solver::FaceTraceSize));
+                         before.buffers[index].values.begin() + written));
       }
 
       auto& displacement = result.displacements[index].values;
@@ -351,11 +389,14 @@ TEST_CASE("Devices write what cells leave on their faces as the host does" *
     using Cfg = decltype(cfg);
     CAPTURE(configName(configValue(configIdOf<Cfg>())));
     for (const bool merged : {false, true}) {
-      for (const bool resetBuffers : {false, true}) {
-        if (!merged || kernels::MergesFaceOutputs<Cfg>) {
-          CAPTURE(merged);
-          CAPTURE(resetBuffers);
-          faceoutputstest::checkOnDevice<Cfg>(merged, resetBuffers);
+      for (std::size_t substepCount = 1; substepCount <= MaxSubsteps; ++substepCount) {
+        for (const bool resetBuffers : {false, true}) {
+          if (!merged || kernels::MergesFaceOutputs<Cfg>) {
+            CAPTURE(merged);
+            CAPTURE(resetBuffers);
+            CAPTURE(substepCount);
+            faceoutputstest::checkOnDevice<Cfg>(merged, resetBuffers, substepCount);
+          }
         }
       }
     }
@@ -384,6 +425,7 @@ TEST_CASE_TEMPLATE("Small layers take one kernel for all outputs on their faces"
       };
   constexpr bool Has = kernels::MergesFaceOutputs<Cfg>;
   CHECK(merges(5, BufferType::Derivatives, &buffer) == Has);
+  CHECK(merges(5, BufferType::SubstepIntegrals, &buffer) == Has);
   CHECK(merges(Batches::MostMergedCells, BufferType::AccumulatedIntegrals, &buffer) == Has);
   // more cells than pay
   CHECK_FALSE(merges(Batches::MostMergedCells + 1, BufferType::Derivatives, &buffer));

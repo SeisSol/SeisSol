@@ -15,6 +15,7 @@
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/LtsSetup.h"
 #include "Core/Memory/Tree/Layer.h"
+#include "Core/TimeStepping/Layout/ClusterLayout.h"
 #include "Core/TimeStepping/Layout/Halo.h"
 
 #include <array>
@@ -34,30 +35,43 @@ namespace seissol::initializer {
  * The result is encoded in the LtsSetup bitmap. The field positions follow from BufferCountBits
  * and Cell::NumFaces (see LtsSetup.h); with the current values the layout is:
  *
- *   bits  0 - 7:  the BufferType each face neighbor writes on its face, two bits per face
- *   bits  8 - 11: one flag per face, set iff that neighbor runs at the same time step
- *   bits 12 - 19: the BufferType this cell writes on each face for the neighbor, two bits per
+ *   bits  0 - 11: the BufferType each face neighbor writes on its face, three bits per face
+ *   bits 12 - 15: one flag per face, set iff that neighbor runs at the same time step
+ *   bits 16 - 27: the BufferType this cell writes on each face for the neighbor, three bits per
  *                 face, all set where it writes none
+ *   bits 28 - 29: over how many steps of a neighbor this cell writes the integrals, less one
+ *   bits 30 - 31: over how many steps of this cell a neighbor writes the integrals, less one
  *
- *     Example: a cell with GTS neighbors over faces 0 and 1, a neighbor in a coarser cluster
- *     over face 2, and a free-surface boundary over face 3.
+ *     Example: a cell with GTS neighbors over faces 0 and 1, a neighbor in a coarser cluster of
+ *     twice the time step over face 2, and a free-surface boundary over face 3.
  *
- *     [ 19 18 | 17 16 | 15 14 | 13 12 | 11 10  9  8 |  7  6  5  4 |  3  2  1  0 ]
- *     [  1  1 |  1  0 |  0  0 |  0  0 |  0  0  1  1 |  0  0  0  1 |  0  0  0  0 ]
+ *     [ 31 30 | 29 28 | 27 26 25 | 24 23 22 | 21 20 19 | 18 17 16 | 15 14 13 12 ]
+ *     [  0  1 |  0  0 |  1  1  1 |  0  1  0 |  0  0  0 |  0  0  0 |  0  0  1  1 ]
+ *
+ *     [ 11 10  9 |  8  7  6 |  5  4  3 |  2  1  0 ]
+ *     [  0  0  0 |  0  1  1 |  0  0  0 |  0  0  0 ]
  *
  *  Faces 0 and 1 supply StepIntegrals and are marked as same-timestep, and the cell writes
- *  StepIntegrals there in turn. Face 2 supplies Derivatives, since this cell evaluates them over
- *  its own sub-interval, and the cell writes AccumulatedIntegrals there for the coarser neighbor.
- *  Face 3 is a boundary face: it reads the default and the cell writes nothing there.
+ *  StepIntegrals there in turn. Face 2 supplies SubstepIntegrals, of which this cell reads those
+ *  over its own step, one of two, and the cell writes AccumulatedIntegrals there for the coarser
+ *  neighbor. Face 3 is a boundary face: it reads the default and the cell writes nothing there.
  *
  * @return LTS setup of the cell
  * @param ownPrimary primary cell information struct of the cell in consideration
  * @param ownSecondary secondary cell information struct of the cell in consideration
  * @param neighborClusters face-neighbor LTS cluster IDs
+ * @param clusters the time steps of the clusters
  **/
 LtsSetup getLtsSetup(const CellLocalInformation& ownPrimary,
                      const SecondaryCellLocalInformation& ownSecondary,
-                     const std::array<std::uint64_t, Cell::NumFaces>& neighborClusters) {
+                     const std::array<std::uint64_t, Cell::NumFaces>& neighborClusters,
+                     const ClusterLayout& clusters) {
+  // how many steps the cluster `smaller` takes within one of the cluster `larger`
+  const auto steps = [&](std::uint64_t larger, std::uint64_t smaller) {
+    assert(clusters.clusterRate(larger) % clusters.clusterRate(smaller) == 0);
+    return static_cast<std::uint32_t>(clusters.clusterRate(larger) / clusters.clusterRate(smaller));
+  };
+
   // reset the LTS setup
   LtsSetup ltsSetup{};
 
@@ -83,8 +97,14 @@ LtsSetup getLtsSetup(const CellLocalInformation& ownPrimary,
     else {
       // neighboring cluster has a larger time step than this cluster
       if (ownSecondary.clusterId < neighborClusters[face]) {
-        // neighbor delivers time derivatives
-        ltsSetup.setNeighborBuffer(face, BufferType::Derivatives);
+        // neighbor delivers the integrals over each of our steps, or time derivatives
+        const auto substeps = steps(neighborClusters[face], ownSecondary.clusterId);
+        if (substeps <= MaxSubsteps) {
+          ltsSetup.setNeighborBuffer(face, BufferType::SubstepIntegrals);
+          ltsSetup.setNeighborSubsteps(substeps);
+        } else {
+          ltsSetup.setNeighborBuffer(face, BufferType::Derivatives);
+        }
 
         // the face buffer is used in LTS-fashion
         ltsSetup.setFaceBuffer(face, BufferType::AccumulatedIntegrals);
@@ -94,8 +114,14 @@ LtsSetup getLtsSetup(const CellLocalInformation& ownPrimary,
         ltsSetup.setFaceBuffer(face, BufferType::StepIntegrals);
         ltsSetup.setNeighborBuffer(face, BufferType::StepIntegrals);
       } else if (ownSecondary.clusterId > neighborClusters[face]) {
-        // cell is required to provide derivatives
-        ltsSetup.setFaceBuffer(face, BufferType::Derivatives);
+        // cell is required to provide the integrals over each step of the neighbor, or derivatives
+        const auto substeps = steps(ownSecondary.clusterId, neighborClusters[face]);
+        if (substeps <= MaxSubsteps) {
+          ltsSetup.setFaceBuffer(face, BufferType::SubstepIntegrals);
+          ltsSetup.setSubsteps(substeps);
+        } else {
+          ltsSetup.setFaceBuffer(face, BufferType::Derivatives);
+        }
         ltsSetup.setNeighborBuffer(face, BufferType::AccumulatedIntegrals);
       }
     }
@@ -107,7 +133,9 @@ LtsSetup getLtsSetup(const CellLocalInformation& ownPrimary,
 /**
  * Derives the lts setups of all given cells.
  **/
-void deriveLtsSetups(const MeshLayout& layout, LTS::Storage& storage) {
+void deriveLtsSetups(const MeshLayout& layout,
+                     const ClusterLayout& clusters,
+                     LTS::Storage& storage) {
   MPI_Datatype ghostElementType = MPI_DATATYPE_NULL;
   MPI_Datatype ghostElementTypePre = MPI_DATATYPE_NULL;
 
@@ -151,8 +179,10 @@ void deriveLtsSetups(const MeshLayout& layout, LTS::Storage& storage) {
       }
 
       // set the lts setup for this cell
-      primaryInformationLocal[cell].ltsSetup = getLtsSetup(
-          primaryInformationLocal[cell], secondaryInformationLocal[cell], neighborClusters);
+      primaryInformationLocal[cell].ltsSetup = getLtsSetup(primaryInformationLocal[cell],
+                                                           secondaryInformationLocal[cell],
+                                                           neighborClusters,
+                                                           clusters);
     }
   }
 

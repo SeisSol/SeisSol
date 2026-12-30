@@ -27,31 +27,46 @@ enum class BufferType : int8_t {
   /// clusterNeighbor)
   StepIntegrals = 0,
 
-  /// the traces of the time derivatives, the full time evolution on the face (for e.g. DR,
-  /// clusterLocal > clusterNeighbor)
+  /// the traces of the time derivatives, the full time evolution on the face (for DR, and for
+  /// clusterLocal > clusterNeighbor where the neighbor takes more than MaxSubsteps steps at once)
   Derivatives = 1,
 
   /// the trace of the time integral, accumulated over multiple timesteps (for clusterLocal <
   /// clusterNeighbor)
   AccumulatedIntegrals = 2,
+
+  /// the traces of the time integral over each of the steps the neighbor takes within one of this
+  /// cell, one after the other (for clusterLocal > clusterNeighbor)
+  SubstepIntegrals = 3,
 };
 
-constexpr static std::uint32_t BufferCount = 3;
-constexpr static std::uint32_t BufferCountBits = 2;
+constexpr static std::uint32_t BufferCount = 4;
+constexpr static std::uint32_t BufferCountBits = 3;
 
 static_assert(1_U32 << BufferCountBits > BufferCount,
               "BufferCountBits leaves no value for a face without a buffer.");
 
+/// Up to how many steps of a neighbor a cell writes the integrals over each of them for
+/// (BufferType::SubstepIntegrals). These take a face trace per step; the traces of the time
+/// derivatives take (order + 2) / 3 of them, for any number of steps.
+constexpr static std::uint32_t MaxSubsteps = 4;
+
 /**
   Encapsules LTS-relevant data per face: what the neighbour across a face writes there for this
   cell, whether it runs at the same time step, and what this cell writes there for the neighbour.
+  And for the cell: over how many steps it, or a neighbour, writes integrals apart from each other.
  */
 class LtsSetup {
   private:
   constexpr static std::uint32_t IndexNeighborBuffer = 0;
   constexpr static std::uint32_t IndexNeighborGTSRelation = BufferCountBits * Cell::NumFaces;
   constexpr static std::uint32_t IndexFaceBuffer = IndexNeighborGTSRelation + Cell::NumFaces;
-  constexpr static std::uint32_t CountIndex = IndexFaceBuffer + BufferCountBits * Cell::NumFaces;
+  constexpr static std::uint32_t IndexSubsteps = IndexFaceBuffer + BufferCountBits * Cell::NumFaces;
+  /// the counts of the steps are stored less one
+  constexpr static std::uint32_t SubstepBits = 2;
+  static_assert(MaxSubsteps <= (1_U32 << SubstepBits));
+  constexpr static std::uint32_t IndexNeighborSubsteps = IndexSubsteps + SubstepBits;
+  constexpr static std::uint32_t CountIndex = IndexNeighborSubsteps + SubstepBits;
   /// the value of the bits of a face buffer where the cell writes none
   constexpr static std::uint32_t NoFaceBuffer = (1_U32 << BufferCountBits) - 1;
 
@@ -135,6 +150,46 @@ class LtsSetup {
       }
     }
     return false;
+  }
+
+  /**
+    How many steps a neighbor takes within one of this cell, where this cell writes the integrals
+    over each of them (BufferType::SubstepIntegrals); one if it does so on none of its faces.
+   */
+  [[nodiscard]] constexpr auto substeps() const -> std::uint32_t {
+    return getBits(IndexSubsteps, SubstepBits) + 1;
+  }
+
+  constexpr auto setSubsteps(std::uint32_t count) -> LtsSetup& {
+    assert(count >= 1 && count <= MaxSubsteps);
+    return setBits(IndexSubsteps, count - 1, SubstepBits);
+  }
+
+  /**
+    How many steps this cell takes within one of a neighbor that writes the integrals over each of
+    them for it; one if none does.
+   */
+  [[nodiscard]] constexpr auto neighborSubsteps() const -> std::uint32_t {
+    return getBits(IndexNeighborSubsteps, SubstepBits) + 1;
+  }
+
+  constexpr auto setNeighborSubsteps(std::uint32_t count) -> LtsSetup& {
+    assert(count >= 1 && count <= MaxSubsteps);
+    return setBits(IndexNeighborSubsteps, count - 1, SubstepBits);
+  }
+
+  /**
+    Which of the traces that the neighbor across `face` writes there, one after the other, is the
+    one over the step of this cell: the one numbered `substep`, by the steps of this cell within
+    that of the neighbor, where it writes one for each of them, else the only one.
+   */
+  [[nodiscard]] constexpr auto neighborTraceIndex(std::uint32_t face, std::size_t substep) const
+      -> std::size_t {
+    if (neighborBuffer(face) != BufferType::SubstepIntegrals) {
+      return 0;
+    }
+    assert(substep < neighborSubsteps());
+    return substep;
   }
 
   [[nodiscard]] constexpr auto test(std::uint32_t index) const -> bool {
