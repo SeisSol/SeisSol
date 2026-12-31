@@ -199,18 +199,19 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRupture(const StepParams& params)
   SCOREP_USER_REGION_BEGIN(
       myRegionHandle, "computeDynamicRuptureFrictionLaw", SCOREP_USER_REGION_TYPE_COMMON)
   frictionSolver_->evaluate(params.time, frictionTime, timeWeights.data(), streamRuntime_);
-  const auto& facesBetweenConfigs = configBoundary_.faces();
-  if (!facesBetweenConfigs.empty()) {
-    parallel::runtime::HostRuntime::forEach(facesBetweenConfigs.size(), [&](std::size_t i) {
-      configBoundary_.impose(facesBetweenConfigs[i]);
-    });
-  }
   if constexpr (FaultHandsTraction<Cfg>) {
     const auto* imposedTraction = layerData.var<DynamicRupture::ImposedTraction>(Cfg());
     auto* tractionTraces = layerData.var<DynamicRupture::TractionTraces>(Cfg());
     parallel::runtime::HostRuntime::forEach(layerData.size(), [&](std::size_t face) {
       kernels::writeTractionTraces<Cfg>(
           godunovData[face], imposedTraction[face], tractionTraces[face]);
+    });
+  }
+  // (the sides in other configurations read these traces)
+  const auto& facesBetweenConfigs = configBoundary_.faces();
+  if (!facesBetweenConfigs.empty()) {
+    parallel::runtime::HostRuntime::forEach(facesBetweenConfigs.size(), [&](std::size_t i) {
+      configBoundary_.impose(facesBetweenConfigs[i]);
     });
   }
   SCOREP_USER_REGION_END(myRegionHandle)
@@ -262,8 +263,9 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRuptureDevice(
 
     // what the cells of both sides take of what the friction law imposes
     const auto handToCells = [&] {
-      configBoundary_.imposeBatched(table, streamRuntime_);
       kernels::writeTractionTraces<Cfg>(*globalData_.onDevice, table, streamRuntime_);
+      // (the sides in other configurations read these traces)
+      configBoundary_.imposeBatched(table, streamRuntime_);
     };
 
     streamRuntime_.runGraph(

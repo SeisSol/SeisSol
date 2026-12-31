@@ -869,6 +869,10 @@ def main():
                     f"dynamicRupture::{prefix}{kernel}"
                     for prefix in ("", "gpu_")
                     for kernel in (
+                        "faultLoadOfSide",
+                        "tractionTraceOfState",
+                        "outgoingTraction",
+                        "stateOfTractionTrace",
                         "toFaultState",
                         "toFaultChange",
                         "toFaultChangeTrace",

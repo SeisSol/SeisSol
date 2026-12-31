@@ -175,14 +175,19 @@ pressure. Both sides take the same time step.
 The other side enters by its trace on the face, in time and space: the face evaluates it at the
 points in time of the friction law and converts it as any face between two configurations does. A
 solid without pores is sealed to a poroelastic one: no fluid passes the fault, and the pore pressure
-acts on the poroelastic side alone. What the friction law imposes, the traction and the velocity of
-that side, returns point by point where both sides have the same order. Between two orders, what the
-friction law changed of the state of the side returns as a trace: the L2 projection onto the
-polynomials of the face, which the side adds to its own state and lifts with its own fault rule. So
-both sides take the same traction, and what the fault does to the waves next to it balances what it
-dissipates, as between two cells of one configuration. On a curved face between two orders, the
-projection leaves out how the normal and the area vary over the face, and the balance holds up to
-the error the projection makes of the change; what the friction law leaves alone stays as it is.
+acts on the poroelastic side alone. What the friction law imposes returns the same way: the traction
+on the face as a trace, i.e. its L2 projection onto the polynomials of the face, from which the flux
+into the cell of the side follows as at a fault of its own configuration. So both sides take the same
+traction, and what the fault does to the waves next to it balances what it dissipates, as between two
+cells of one configuration.
+
+Two configurations whose cells both take a whole state of a fault, in porous media, with a material
+that varies inside a cell, or with curved cells, exchange that one: the traction and the velocity of
+the side return point by point where both sides have the same order. Between two orders, what the
+friction law changed of the state of the side returns as a trace, which the side adds to its own
+state and lifts with its own fault rule. On a curved face between two orders, the projection leaves
+out how the normal and the area vary over the face, and the balance holds up to the error the
+projection makes of the change; what the friction law leaves alone stays as it is.
 
 Next to a poroelastic or an anisotropic solid of a lower order, the face does not hold all of the
 trace of the other side. The rest never meets the friction law; it leaves that side as through an
