@@ -38,6 +38,7 @@
 #include "Core/Memory/Batch/EncodedConstants.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "DeviceAux/PlasticityAux.h"
+#include "Features/Plasticity/Physics/Hysteresis.h"
 #include "WavePropagation/Solver/Storage.h"
 
 using namespace device;
@@ -128,17 +129,24 @@ PlasticityOutcome correctCell(KernelT& krnl,
 }
 
 #ifdef ACL_DEVICE
+/// Where the cells of a layer count their steps on the device, each at its number in the layer.
+struct StepCounts {
+  /// those in which a cell checks its nodes
+  std::int32_t* checked;
+  /// those in which it yields
+  std::int32_t* yielded;
+};
+
 /// Corrects the cells of the batch `key` of a layer on the device by the kernel `krnl`, which
 /// already has the elements of the soils where the cells have hysteresis. The kernel finds the
-/// cells by their number in the layer; `counts` takes those that check their nodes, and behind them
-/// those that yield.
+/// cells by their number in the layer.
 template <typename Cfg, typename KernelT>
 void correctBatch(KernelT& krnl,
                   Real<Cfg> oneMinusIntegratingFactor,
                   const GlobalData<Cfg>& global,
                   LTS::Layer& layer,
                   const recording::ConditionalKey& key,
-                  std::int32_t* counts,
+                  const StepCounts& counts,
                   parallel::runtime::StreamRuntime& runtime) {
   using namespace seissol::recording;
   using real = Real<Cfg>;
@@ -189,9 +197,9 @@ void correctBatch(KernelT& krnl,
   }
   krnl.yieldMargin = plasticity->yieldMargin;
   krnl.stride_yieldMargin = ParameterDistance;
-  krnl.checkedSteps = counts;
+  krnl.checkedSteps = counts.checked;
   krnl.stride_checkedSteps = 1;
-  krnl.yieldedSteps = counts + layer.size();
+  krnl.yieldedSteps = counts.yielded;
   krnl.stride_yieldedSteps = 1;
   krnl.elementIndices = batch->getDeviceDataPtr();
   krnl.numElements = batch->getSize();
@@ -255,7 +263,7 @@ void Plasticity<Cfg>::computePlasticityBatched(
   using namespace seissol::recording;
   constexpr auto OnDevice = initializer::AllocationPlace::Device;
 
-  auto& table = layer.getConditionalTable();
+  const auto& table = layer.getConditionalTable();
   const ConditionalKey key(*KernelNames::Plasticity);
   const auto oneMinusIntegratingFactor = static_cast<real>(computeRelaxTime(tV, timeStepWidth));
 
@@ -263,7 +271,8 @@ void Plasticity<Cfg>::computePlasticityBatched(
   if constexpr (!std::is_void_v<kernel::gpu_plasticity<Cfg>>) {
     if (table.contains(key)) {
       kernel::gpu_plasticity<Cfg> krnl;
-      correctBatch<Cfg>(krnl, oneMinusIntegratingFactor, *global, layer, key, steps, runtime);
+      const StepCounts counts{.checked = steps, .yielded = steps + layer.size()};
+      correctBatch<Cfg>(krnl, oneMinusIntegratingFactor, *global, layer, key, counts, runtime);
     }
     const ConditionalKey hysteresisKey(*KernelNames::PlasticityHysteresis);
     if (table.contains(hysteresisKey)) {
@@ -283,19 +292,16 @@ void Plasticity<Cfg>::computePlasticityBatched(
       krnl.stride_elementStrength = ElementsDistance;
       krnl.referenceStress = elements->referenceStress;
       krnl.stride_referenceStress = ElementsDistance;
-      correctBatch<Cfg>(krnl,
-                        oneMinusIntegratingFactor,
-                        *global,
-                        layer,
-                        hysteresisKey,
-                        steps + 2 * layer.size(),
-                        runtime);
+      const StepCounts counts{.checked = steps + 2 * layer.size(),
+                              .yielded = steps + 3 * layer.size()};
+      correctBatch<Cfg>(
+          krnl, oneMinusIntegratingFactor, *global, layer, hysteresisKey, counts, runtime);
     }
   } else if constexpr (!std::is_void_v<kernel::gpu_plConvertToNodal<Cfg>>) {
     if (!table.contains(key)) {
       return;
     }
-    auto& entry = table[key];
+    auto& entry = layer.getConditionalTable()[key];
     // the batch holds only the cells with plasticity, by their number in the layer
     auto* batch = entry.get<unsigned>(inner_keys::Indices::Id::Cells);
     const unsigned* cells = batch->getDeviceDataPtr();
