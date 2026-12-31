@@ -428,6 +428,10 @@ Where it has to be per point
       out of it, the scale of the lift and the subtraction of the own trace are
       per point, see above, and so are the frames of the initial stress, of an
       imposed slip and of the output, and the weights of the fault energies.
+      A point of the output reads the fault at the nearest quadrature point,
+      whose frame is not quite its own: it gives the initial stress on its own
+      normal, but for a traction along the normal, the strike and the dip in the
+      fault files, which keeps these three components, as the slip does.
       A receiver on the fault takes the curved face nearest to it, on which it
       then lies at the nearest point.
   * - Boundary conditions with a ghost state
@@ -447,9 +451,8 @@ What is not done
 
 - Curved cells from the readers other than the one of PUML, and from a mesh of
   several kinds of cells (which PUMGen writes in the layout of VTKHDF).
-- The fault output on a curved face: its points are on the face and take the
-  frame of the quadrature point they read the fault at, but the triangles the
-  elementwise output writes at order zero are plane between their corners.
+- Curved triangles in the elementwise fault output of order zero: its points are
+  on the curved face, but the triangles are plane between their corners.
 - ``MATERIAL_OPERATOR=factored`` on the host, which would apply the metric every
   time, as on a GPU.
 
