@@ -51,13 +51,12 @@ class FaultCells : public geometry::MeshReader {
         element.vertices[vertex] = vertices_.size();
         vertices_.push_back(Vertex{.coords = coords});
       }
-      const auto side = static_cast<std::int8_t>(i % Cell::NumFaces);
-      element.faultTags[side] = 100 + static_cast<int>(i);
       elements_.push_back(element);
 
       Fault fault;
       fault.element = i;
-      fault.side = side;
+      fault.side = static_cast<std::int8_t>(i % Cell::NumFaces);
+      fault.tag = 100 + static_cast<int>(i);
       fault_.push_back(fault);
     }
   }

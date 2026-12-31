@@ -11,9 +11,12 @@
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SETUP_FAULTPARAMETERDB_H_
 
 #include "Core/Data/DataReader.h"
+#include "Core/Geometry/FaceTransform.h"
+#include "Core/Geometry/MeshDefinition.h"
 #include "Core/Geometry/MeshReader.h"
 #include "Core/Geometry/QueryGenerator.h"
 
+#include <Eigen/Core>
 #include <cstddef>
 #include <functional>
 #include <map>
@@ -24,6 +27,22 @@
 #include <vector>
 
 namespace seissol::initializer {
+
+/// Where the points of a fault face are in space, as the cell on its plus side has the face; also
+/// on a rank that has the other cell only, so that both ranks of a face have the same points.
+class FaultFacePlace {
+  public:
+  /// For the face `face` of the faults of the mesh `mesh`.
+  FaultFacePlace(const Fault& face, const geometry::MeshReader& mesh);
+
+  /// The quadrature point `point` of the configuration `Cfg`; those that pad them are in the middle
+  /// of the face.
+  template <typename Cfg>
+  [[nodiscard]] Eigen::Vector3d at(std::size_t point) const;
+
+  private:
+  geometry::AffineFaceTransform transform_;
+};
 
 /// The quadrature points of the given fault faces, in the quadrature rule of the configuration
 /// `Cfg`.
