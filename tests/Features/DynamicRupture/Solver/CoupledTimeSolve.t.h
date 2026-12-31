@@ -13,6 +13,7 @@
 #include "Core/Common/Real.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Physics/Dual.h"
+#include "Features/DynamicRupture/Physics/RateAndStateCommon.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/AgingLaw.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FastVelocityWeakeningLaw.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawContext.h"
@@ -221,6 +222,44 @@ TEST_CASE_TEMPLATE_DEFINE("DR coupled time solve: the interface of the laws of r
 }
 
 TEST_CASE_TEMPLATE_APPLY(CoupledTimeSolveInterface, DynamicRuptureConfigs);
+
+// The low-velocity friction of a fault that strengthens with the slip rate falls to zero at the
+// lowest slip rates, and there the state variable of the steady state has no bound: the state of a
+// fault at rest does not move all the same. In double precision, the steady-state friction is
+// already zero where its slope is not yet (1 + (V / V_w)^8 rounds to one).
+TEST_CASE_TEMPLATE_DEFINE("DR coupled time solve: a fault that strengthens with the slip rate" *
+                              doctest::test_suite("dynamicrupture"),
+                          Cfg,
+                          CoupledTimeSolveStrengthening) {
+  using namespace coupledtest;
+  using real = Real<Cfg>;
+  using LawT = FastVelocityWeakeningLaw<Cfg, NoTP<Cfg>>;
+
+  const auto keepsItsState = [](double a, double slipRate) {
+    CAPTURE(a);
+    CAPTURE(slipRate);
+    const Face<Cfg> face(a, 0.01, 0.55, 0.25, 1e-6);
+    const auto parameters = LawT::coupledParameters(face.data, 0, 0);
+    const auto step =
+        LawT::coupledStateStep(parameters, static_cast<real>(slipRate), static_cast<real>(1e-3));
+    CHECK(std::isfinite(step.steadyState));
+    CHECK(relative(step.steadyStateSlope, -a, 1) <= 1e-6);
+
+    constexpr auto State = static_cast<real>(0.4);
+    const real state = LawT::coupledState(step, State);
+    CHECK(relative(state, State, 1) <= 1e-15);
+    real slope{};
+    real decay{};
+    LawT::coupledStateDerivatives(step, State, state, slope, decay);
+    CHECK(std::abs(slope) <= static_cast<real>(1e-14));
+    CHECK(relative(decay, 1, 1) <= 1e-15);
+  };
+  keepsItsState(0.02, static_cast<double>(rs::almostZero<real>()));
+  keepsItsState(0.04, static_cast<double>(rs::almostZero<real>()));
+  keepsItsState(0.04, 1e-15);
+}
+
+TEST_CASE_TEMPLATE_APPLY(CoupledTimeSolveStrengthening, DynamicRuptureConfigs);
 
 } // namespace seissol::unit_test
 
