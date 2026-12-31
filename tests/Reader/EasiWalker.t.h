@@ -1494,7 +1494,8 @@ TEST_CASE("easi walker: a point no component accepts fails a check, as easi fail
 TEST_CASE("easi walker: a !LuaMap gives easi's bits" * doctest::test_suite("reader")) {
   const Files files;
   // a layer search with a break, branches on the point, `c and x or y`, Lua's max with an integer,
-  // lmathx's floor and fmax, `%`, `^`; x[i], x.name and x["name"]
+  // lmathx's floor and fmax, `%`, `^` (with 3: x ^ 2 is x * x from Lua 5.4 on, as here, but
+  // pow(x, 2) before); x[i], x.name and x["name"]
   const std::string path =
       files.write("luamap.yaml",
                   "!LuaMap\n"
@@ -1513,7 +1514,7 @@ TEST_CASE("easi walker: a !LuaMap gives easi's bits" * doctest::test_suite("read
                   "    local rho = 2600 + 10 * layer\n"
                   "    if x.x > 0 and x[2] < 1 then rho = rho + math.floor(x.x * 3) end\n"
                   "    local vs = x.y > 0 and 3000 or math.max(x.y, -1) * 100\n"
-                  "    return {rho = rho, mu = rho * vs ^ 2, lambda = math.fmax(x.x, z) % 2,\n"
+                  "    return {rho = rho, mu = rho * vs ^ 3, lambda = math.fmax(x.x, z) % 2,\n"
                   "            layer = layer}\n"
                   "  end\n");
   sameAsEasi(

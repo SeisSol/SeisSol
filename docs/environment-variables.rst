@@ -165,18 +165,20 @@ changes a value.
 
 Lua, the ``!LuaMap`` of an easi file and a Lua model (``lua:file`` or a ``.lua`` file), is
 translated into a program as well (the Lua frontend), without a Lua VM: the program computes what
-Lua 5.4 computes with lmathx, as easi and SeisSol run it, to the bit. One thing may differ: which
-zero ``math.fmin`` and ``math.fmax`` give for ``0.0`` and ``-0.0``. An ``if`` on a value of the
-point becomes a select of what its branches assign, an early ``return`` or ``break`` a chain of
-selects, ``c and x or y`` a select; a loop whose bounds the script fixes is unrolled, a function is
-inlined; integers and floats are Lua's (``7 // 2`` is 3, the zero of an integer has no sign).
-Refused, with the line: a loop whose end depends on the point, ``goto``, recursion, a table index or
-a string that depends on the point, metatables, the libraries other than ``math`` (``print`` and
-``io.write`` do nothing), and a function that keeps a value from one point to the next in a global
-or an upvalue, which easi and SeisSol leave to the order of the points. Where Lua fails at some
-points (``error``, ``assert``, arithmetic on ``nil``), a check of the program fails there; where it
-fails at every point, the translation does. A Lua model the frontend does not translate stops the
-run with the line and why; an ``!LuaMap`` it does not translate easi evaluates.
+Lua 5.4 computes with lmathx, as easi and SeisSol run it, to the bit. Two things may differ: which
+zero ``math.fmin`` and ``math.fmax`` give for ``0.0`` and ``-0.0``, and the last bit of ``x ^ 2``
+with Lua 5.3 and earlier, which compute ``pow(x, 2)`` where Lua 5.4 and the program compute
+``x * x``. An ``if`` on a value of the point becomes a select of what its branches assign, an early
+``return`` or ``break`` a chain of selects, ``c and x or y`` a select; a loop whose bounds the
+script fixes is unrolled, a function is inlined; integers and floats are Lua's (``7 // 2`` is 3, the
+zero of an integer has no sign). Refused, with the line: a loop whose end depends on the point,
+``goto``, recursion, a table index or a string that depends on the point, metatables, the libraries
+other than ``math`` (``print`` and ``io.write`` do nothing), and a function that keeps a value from
+one point to the next in a global or an upvalue, which easi and SeisSol leave to the order of the
+points. Where Lua fails at some points (``error``, ``assert``, arithmetic on ``nil``), a check of
+the program fails there; where it fails at every point, the translation does. A Lua model the
+frontend does not translate stops the run with the line and why; an ``!LuaMap`` it does not
+translate easi evaluates.
 
 The scripts that a run evaluates per time step or per output (the analytical and the nonlinear
 Dirichlet boundary, the slip rates of ``FL = 36``, the derived outputs) compute in the precision of
