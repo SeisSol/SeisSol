@@ -78,10 +78,10 @@ fetch "${pool}/universe/h/hdf5/hdf5_1.14.6+repack.orig.tar.gz" \
 (
   cd "${work}/hdf5-1.14.6+repack"
   # with the zlib of the target, and without szip, whose header of the build machine the cross
-  # compiler would find
+  # compiler would find; with the high-level library, which reads the grids of ASAGI's files
   ./configure --host="${triplet}" --prefix="${prefix}" CC="${prefix}/bin/mpicc" \
     --enable-parallel --disable-fortran --disable-cxx --disable-tests --disable-tools \
-    --disable-hl --with-zlib="${prefix}" --with-szlib=no
+    --with-zlib="${prefix}" --with-szlib=no
   make -j "$(nproc)"
   make install
 )
