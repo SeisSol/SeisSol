@@ -27,7 +27,17 @@ configuration, as ``verification.smoke-box48<elastic-o6-f64>``, with labels by
 what they hold: ``ctest -L verification`` runs all of them, ``ctest -L dr``,
 ``-L exact``, ``-L identity``, ``-L output``, ``-L plasticity`` or ``-L waves`` a
 part of them, and ``ctest -LE spectral`` leaves out the cases that take minutes
-each.
+each. Others run for hundreds of steps, which is only long on a slow machine:
+``-LE "convergence|waves|long"`` leaves them out, as the CI does for the CPUs
+that it emulates.
+
+``SEISSOL_MINITEST_TIMEOUT`` (an option of the build) is the time that CTest gives
+a case. If a run hangs, set ``SEISSOL_CASE_STACKS_AFTER`` in the environment of
+CTest to a number of seconds: a run that takes longer writes the stacks of all
+its threads to its log (``seissol.log`` in the working directory of the case),
+and goes on. This takes ``gdb``, or another command in
+``SEISSOL_CASE_DEBUGGER``, e.g. ``sudo gdb`` where only the system administrator
+may look into running processes.
 
 The suite of an installation
 ----------------------------

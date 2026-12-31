@@ -114,11 +114,12 @@ jobs:
   # - lasx: LoongArch with its vectors of 256 bits (LASX);
   # - power10: POWER, for which no code generator of SeisSol has kernels; Eigen computes them.
   #
-  # On QEMU, all tests of one configuration take a quarter of an hour on two cores (rvv128), nearly
-  # all of it in the verification cases: the job runs these in the first configuration only, and
-  # not the convergence cases, but the kernel tests in all. QEMU also orders the memory accesses
-  # as x86 does, more strictly than these targets: a data race that only the weaker ordering lets
-  # show stays hidden here, unlike in the aarch64 job on hardware.
+  # On QEMU, the tests of one configuration take a quarter of an hour at best (rvv128), and up to
+  # three times as long on a slow runner, nearly all of it in the verification cases: the job runs
+  # these in the first configuration only, and none that takes hundreds of steps, but the kernel
+  # tests in all configurations. QEMU also orders the memory accesses as x86 does, more strictly
+  # than these targets: a data race that only the weaker ordering lets show stays hidden here,
+  # unlike in the aarch64 job on hardware.
   #
   # The libraries of the target come from scripts/ci/emulated/dependencies.sh, which the cache
   # keeps from one run to the next.
