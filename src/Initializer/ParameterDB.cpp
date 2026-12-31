@@ -448,7 +448,6 @@ template <typename Cfg>
 easi::Query FaultGPGenerator<Cfg>::generate() const {
   const std::vector<Fault>& fault = meshReader_.getFault();
   const std::vector<Element>& elements = meshReader_.getElements();
-  const auto cellToVertex = CellToVertexArray::fromMeshReader(meshReader_);
 
   constexpr size_t NumPoints = dr::misc::NumPaddedPointsSingleSim<Cfg>;
   // the points in double precision, also where the configuration computes in single precision: the
@@ -463,7 +462,6 @@ easi::Query FaultGPGenerator<Cfg>::generate() const {
     const Fault& f = fault.at(faultId);
     std::size_t element = 0;
     std::int8_t side = 0;
-    auto sideOrientation = seissol::geometry::FaceOrientation::Local;
     if (f.element.hasValue()) {
       element = f.element.value();
       side = f.side;
@@ -472,14 +470,11 @@ easi::Query FaultGPGenerator<Cfg>::generate() const {
 
       element = f.neighborElement.value();
       side = f.neighborSide;
-      // the canonical vertex numbering pins the face orientation index to zero
-      sideOrientation = seissol::geometry::FaceOrientation::Rotate0;
     }
 
-    const auto coords = cellToVertex.elementCoordinates(element);
-    const auto face = seissol::geometry::AffineFaceTransform(
-        seissol::geometry::AffineTransform(coords),
-        seissol::geometry::ReferenceFaceMap(side, sideOrientation));
+    // Both ranks of a face between them solve for its friction: the points have to be the same on
+    // both, to the last bit, or the parameters are not.
+    const auto face = seissol::geometry::AffineFaceTransform::fromMeshFault(faultId, meshReader_);
     for (std::size_t n = 0; n < NumPoints; ++n, ++q) {
       // padded points are in the middle of the tetrahedron
       const auto localPoints =

@@ -1208,6 +1208,21 @@ seissol_add_comparison(
     TOLERANCE 0
     LABELS "bitwise;mpi;dr")
 
+# Both ranks of a fault face that lies between them solve for its friction, and take its parameters
+# from the easi model: at the same points, or they solve for different faults. The coordinates of
+# fault48 are so round that the points come out the same in any way; the ones of faultskew48 are not.
+seissol_add_rupture(NAME rupture-lsw-gradient FL 16 FAULT fault-lsw-gradient.yaml
+                    MESH faultskew48 NO_SNAPSHOT)
+seissol_add_rupture(NAME rupture-lsw-gradient-mpi4 FL 16 FAULT fault-lsw-gradient.yaml
+                    MESH faultskew48 RANKS 4 NO_SNAPSHOT
+                    LABELS mpi)
+seissol_add_comparison(
+    NAME bitwise-rupture-lsw-gradient-mpi4
+    REFERENCE rupture-lsw-gradient
+    CANDIDATE rupture-lsw-gradient-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi;dr")
+
 # Several ranks can have a face for the same receiver on the fault: at the vertices and on the
 # edges of the faces, and where there are several faults, as a face takes the receivers over and
 # under it, however far away. The receiver belongs to the closest one of them, on whichever rank

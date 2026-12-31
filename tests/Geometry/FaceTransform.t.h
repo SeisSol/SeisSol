@@ -10,12 +10,16 @@
 #include "Common/Constants.h"
 #include "Geometry/CellTransform.h"
 #include "Geometry/FaceTransform.h"
+#include "Geometry/MeshDefinition.h"
+#include "Geometry/MeshReader.h"
 #include "Geometry/MeshTools.h"
 #include "TestHelper.h"
 
 #include <Eigen/Dense>
+#include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <random>
 #include <vector>
 
@@ -198,6 +202,90 @@ TEST_CASE("Affine face transform" * doctest::test_suite("geometry")) {
     const AffineFaceTransform minusOwn(neighbor, ReferenceFaceMap(0));
     REQUIRE((plus.normal(center) + minusOwn.normal(center)).norm() ==
             AbsApprox(0.0).epsilon(Epsilon));
+  }
+}
+
+/// A fault face between two ranks, as one of the two has it: one of the two cells is its own, the
+/// other one is in its ghost layer.
+class HalfOfFault : public seissol::geometry::MeshReader {
+  public:
+  using Corners = std::array<CellVectorT, Cell::NumVertices>;
+
+  HalfOfFault(const Corners& own, const Corners& ghost, const Fault& face) {
+    constexpr int OtherRank = 5;
+    constexpr std::size_t GhostIndex = 2;
+
+    Element cell{};
+    for (std::size_t i = 0; i < Cell::NumVertices; ++i) {
+      cell.vertices[i] = i;
+      vertices_.emplace_back();
+      std::copy_n(own[i].data(), Cell::Dim, vertices_[i].coords.begin());
+    }
+    const auto side = face.element.hasValue() ? face.side : face.neighborSide;
+    cell.neighborRanks[side] = OtherRank;
+    cell.mpiIndices[side] = GhostIndex;
+    elements_.push_back(cell);
+
+    auto& ghosts = ghostlayerMetadata_[OtherRank];
+    ghosts.resize(GhostIndex + 1);
+    for (std::size_t i = 0; i < Cell::NumVertices; ++i) {
+      std::copy_n(ghost[i].data(), Cell::Dim, ghosts[GhostIndex].vertices[i].begin());
+    }
+
+    fault_.push_back(face);
+  }
+};
+
+TEST_CASE("Fault face transform" * doctest::test_suite("geometry")) {
+  constexpr double Epsilon = 1e-14;
+  // NOLINTNEXTLINE(bugprone-random-generator-seed)
+  std::mt19937 rng(20261231);
+  std::uniform_real_distribution<double> dist(-1.0, 1.0);
+  const auto points = samplePointsOnReferenceFace(rng, 20);
+
+  for (std::size_t plusSide = 0; plusSide < Cell::NumFaces; ++plusSide) {
+    for (std::size_t minusSide = 0; minusSide < Cell::NumFaces; ++minusSide) {
+      CAPTURE(plusSide);
+      CAPTURE(minusSide);
+
+      HalfOfFault::Corners plus;
+      for (auto& corner : plus) {
+        corner = CellVectorT(dist(rng), dist(rng), dist(rng));
+      }
+
+      // the cell on the other side begins the face at the same corner, and goes around it the other
+      // way
+      const auto& plusFace = MeshTools::FACE2NODES[plusSide];
+      const auto& minusFace = MeshTools::FACE2NODES[minusSide];
+      HalfOfFault::Corners minus;
+      minus[minusFace[0]] = plus[plusFace[0]];
+      minus[minusFace[1]] = plus[plusFace[2]];
+      minus[minusFace[2]] = plus[plusFace[1]];
+      minus[MeshTools::FACE2MISSINGNODE[minusSide]] =
+          plus[plusFace[0]] + plus[plusFace[1]] - plus[MeshTools::FACE2MISSINGNODE[plusSide]];
+
+      Fault face{};
+      face.side = static_cast<std::int8_t>(plusSide);
+      face.neighborSide = static_cast<std::int8_t>(minusSide);
+      auto onPlusSide = face;
+      onPlusSide.element = 0;
+      auto onMinusSide = face;
+      onMinusSide.neighborElement = 0;
+      const HalfOfFault meshPlus(plus, minus, onPlusSide);
+      const HalfOfFault meshMinus(minus, plus, onMinusSide);
+
+      const auto seenFromPlus = AffineFaceTransform::fromMeshFault(0, meshPlus);
+      const auto seenFromMinus = AffineFaceTransform::fromMeshFault(0, meshMinus);
+      const auto ownOfMinus =
+          AffineFaceTransform::fromMeshCell(0, minusSide, meshMinus, FaceOrientation::Rotate0);
+      for (const auto& point : points) {
+        // the same to the last bit, as both ranks evaluate the parameters of the fault there
+        REQUIRE(seenFromPlus.refToSpace(point) == seenFromMinus.refToSpace(point));
+        // and the place which the cell on the minus side has the point at
+        REQUIRE((seenFromMinus.refToSpace(point) - ownOfMinus.refToSpace(point)).norm() ==
+                AbsApprox(0.0).epsilon(Epsilon));
+      }
+    }
   }
 }
 
