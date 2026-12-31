@@ -420,10 +420,11 @@ StepWork DynamicRuptureCluster<Cfg>::prepare(ActorAction action) {
   if (action == ActorAction::Correct) {
     const auto params = stepParams();
 
-    // without a device, the clock is up to date on the host; it has to agree with the time
-    assert(isDeviceOn() || *clock_.host() == params.time);
-
     if (layerData_->size() > 0) {
+      // without a device, the clock is up to date on the host; it has to agree with the time (that
+      // of an empty layer stays where it was set, see correct())
+      assert(isDeviceOn() || *clock_.host() == params.time);
+
       if (!runTimeOutputs_) {
         planPickpointOutput(params);
         work.outputs = !pickpointTimes_.empty();
