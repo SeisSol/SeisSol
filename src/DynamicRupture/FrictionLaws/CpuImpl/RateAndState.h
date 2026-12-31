@@ -78,7 +78,6 @@ class RateAndStateBase : public BaseFrictionLaw<Cfg, RateAndStateBase<Cfg, Deriv
                                        stateVarReference,
                                        localSlipRate,
                                        stateVariableBuffer,
-                                       normalStress,
                                        normalStressStick,
                                        absoluteShearStress,
                                        faultStresses,
@@ -92,8 +91,10 @@ class RateAndStateBase : public BaseFrictionLaw<Cfg, RateAndStateBase<Cfg, Deriv
                                        ltsFace);
 
     // compute final thermal pressure and normalStress
-    tpMethod_.finalizeFluidPressure(
-        normalStress, this->mu_, localSlipRate, this->deltaT_[timeIndex], ltsFace, tpStep);
+    tpMethod_.finalizeFluidPressure(shearHeating(normalStressStick, etaNormal, tpStep, ltsFace),
+                                    this->deltaT_[timeIndex],
+                                    ltsFace,
+                                    tpStep);
     updateDirectionAndProjections(slipDirection1,
                                   slipDirection2,
                                   absoluteShearStress,
@@ -306,8 +307,7 @@ class RateAndStateBase : public BaseFrictionLaw<Cfg, RateAndStateBase<Cfg, Deriv
       const std::array<real, misc::NumPaddedPoints<Cfg>>& stateVarReference,
       std::array<real, misc::NumPaddedPoints<Cfg>>& localSlipRate,
       std::array<real, misc::NumPaddedPoints<Cfg>>& localStateVariable,
-      std::array<real, misc::NumPaddedPoints<Cfg>>& normalStress,
-      std::array<real, misc::NumPaddedPoints<Cfg>>& normalStressStick,
+      const std::array<real, misc::NumPaddedPoints<Cfg>>& normalStressStick,
       std::array<real, misc::NumPaddedPoints<Cfg>>& absoluteShearStress,
       const FaultStresses<Cfg, Executor::Host>& faultStresses,
       const FaultStresses<Cfg, Executor::Host>& initialStress,
@@ -337,8 +337,8 @@ class RateAndStateBase : public BaseFrictionLaw<Cfg, RateAndStateBase<Cfg, Deriv
     // virtually unlimited number of outer fixed point iterations.
 
     // The pressurization of this step is affine in the shear heating, so one walk over the
-    // wavenumber grid covers every iteration below; what the iterations then do is evaluate two
-    // coefficients per point.
+    // wavenumber grid covers every iteration below. They need no pressure of their own: the inner
+    // solve takes the one that the shear heating at its trial slip rate leaves.
     tpMethod_.prepareFluidPressure(this->deltaT_[timeIndex], ltsFace, tpStep);
 
     for (uint32_t j = 0; j < this->drParameters_.rsNumberStateVariableUpdates; j++) {
@@ -355,7 +355,6 @@ class RateAndStateBase : public BaseFrictionLaw<Cfg, RateAndStateBase<Cfg, Deriv
               static_cast<Derived::StateScalar>(localSlipRate[pointIndex]));
         }
       }
-      tpMethod_.applyShearHeating(normalStress, this->mu_, localSlipRate, ltsFace, tpStep);
 
       updateDirectionAndProjections(slipDirection1,
                                     slipDirection2,
@@ -365,8 +364,6 @@ class RateAndStateBase : public BaseFrictionLaw<Cfg, RateAndStateBase<Cfg, Deriv
                                     faultStresses,
                                     initialStress,
                                     ltsFace);
-      updateNormalStress(
-          normalStress, normalStressStick, faultStresses, initialStress, etaNormal, ltsFace);
 
       // solve for new slip rate
       hasConverged = this->invertSlipRateIterative(ltsFace,
@@ -380,10 +377,7 @@ class RateAndStateBase : public BaseFrictionLaw<Cfg, RateAndStateBase<Cfg, Deriv
                                                    tpStep,
                                                    testSlipRate);
 
-      // int for ICX not to fail
-      int32_t converged = 1;
-
-#pragma omp simd reduction(min : converged)
+#pragma omp simd
       for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>; pointIndex++) {
         // update local slip rate, now using V=(Vnew+Vold)/2
         // For the next SV update, use the mean slip rate between the initial guess and the one
@@ -404,15 +398,19 @@ class RateAndStateBase : public BaseFrictionLaw<Cfg, RateAndStateBase<Cfg, Deriv
             std::abs(testSlipRate[pointIndex] - this->slipRateMagnitude_[ltsFace][pointIndex]) <=
             stateTolerance * std::abs(testSlipRate[pointIndex]);
 
-        converged = std::min(pointConverged ? 1 : 0, converged);
-
         convergenceOuterPre[pointIndex] = pointConverged;
 
         // solve again for Vnew
         this->slipRateMagnitude_[ltsFace][pointIndex] = testSlipRate[pointIndex];
       } // End of pointIndex-loop
 
-      if (converged != 0) {
+      // Not as a reduction of an integer in the loop above: for SVE with vectors of 256 bits
+      // (-mcpu=neoverse-v1), GCC 13 computes such a one wrongly, and the iteration ends after its
+      // first or only after its last round.
+      const bool allConverged = std::all_of(convergenceOuterPre.begin(),
+                                            convergenceOuterPre.end(),
+                                            [](bool converged) { return converged; });
+      if (allConverged) {
         break;
       }
     }
@@ -685,16 +683,8 @@ class RateAndStateBase : public BaseFrictionLaw<Cfg, RateAndStateBase<Cfg, Deriv
         // that moves the normal coupling and the pressurization out of the outer fixed point and
         // into this Newton. The dual carries d|sigma|/dV of the whole composition, including the
         // part that reaches through mu.
-        const Dual<real> sigma =
-            rs::effectiveNormalStress(stickAt(normalStressStick,
-                                              etaNormal,
-                                              TPMethod::fluidPressureOffset(tpStep, pointIndex),
-                                              trial,
-                                              pointIndex),
-                                      TPMethod::fluidPressureSlope(tpStep, pointIndex),
-                                      trial,
-                                      mu);
-        const auto absSigmaDual = abs(sigma);
+        const auto absSigmaDual =
+            abs(normalStressAt(normalStressStick, etaNormal, tpStep, pointIndex, trial, mu));
         absSigma[pointIndex] = absSigmaDual.value;
         dAbsSigma[pointIndex] = absSigmaDual.derivative;
         g[pointIndex] = -invEta[pointIndex] * (absSigma[pointIndex] * muF[pointIndex] -
@@ -817,9 +807,9 @@ class RateAndStateBase : public BaseFrictionLaw<Cfg, RateAndStateBase<Cfg, Deriv
    *   sigma(V) = sigma_stick - V * etaNormal,   etaNormal = (eta * n)_n
    * For every isotropic material etaNormal is zero and this reduces to the previous formula.
    *
-   * The slip rate is taken from slipRateMagnitude_, i.e. from the previous outer fixed-point
-   * iteration (or, on entry, from the previous time step). normalStressStick keeps the part that
-   * does not depend on it, so that the Newton solve can follow sigma(V) itself.
+   * The slip rate is taken from slipRateMagnitude_, i.e. from the previous time step or, after the
+   * solve, from this one, and so is the pressure of the pore fluid. normalStressStick keeps the
+   * part that does not depend on them, so that the Newton solve can follow sigma(V) itself.
    */
   void updateNormalStress(std::array<real, misc::NumPaddedPoints<Cfg>>& normalStress,
                           std::array<real, misc::NumPaddedPoints<Cfg>>& normalStressStick,
@@ -842,13 +832,51 @@ class RateAndStateBase : public BaseFrictionLaw<Cfg, RateAndStateBase<Cfg, Deriv
     }
   }
 
+  /// tau * V, the shear heating of this step at the slip rate that the solve has found: under the
+  /// normal stress that this heating leaves, as in the solve.
+  [[nodiscard]] std::array<real, misc::NumPaddedPoints<Cfg>>
+      shearHeating(const std::array<real, misc::NumPaddedPoints<Cfg>>& normalStressStick,
+                   const std::array<real, misc::NumPaddedPoints<Cfg>>& etaNormal,
+                   const TPMethod::StepCoefficients& tpStep,
+                   std::size_t ltsFace) const {
+    std::array<real, misc::NumPaddedPoints<Cfg>> tauV{};
+#pragma omp simd
+    for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>; pointIndex++) {
+      const real slipRate = this->slipRateMagnitude_[ltsFace][pointIndex];
+      const real mu = this->mu_[ltsFace][pointIndex];
+      tauV[pointIndex] =
+          -mu * normalStressAt(normalStressStick, etaNormal, tpStep, pointIndex, slipRate, mu) *
+          slipRate;
+    }
+    return tauV;
+  }
+
+  /// The effective normal stress at the slip rate `slipRate` with the friction coefficient `mu`,
+  /// with the pressure of the shear heating of this step.
+  template <typename S>
+  static S normalStressAt(const std::array<real, misc::NumPaddedPoints<Cfg>>& normalStressStick,
+                          const std::array<real, misc::NumPaddedPoints<Cfg>>& etaNormal,
+                          const TPMethod::StepCoefficients& tpStep,
+                          std::uint32_t pointIndex,
+                          S slipRate,
+                          S mu) {
+    return rs::effectiveNormalStress(stickAt(normalStressStick,
+                                             etaNormal,
+                                             TPMethod::fluidPressureOffset(tpStep, pointIndex),
+                                             slipRate,
+                                             pointIndex),
+                                     TPMethod::fluidPressureSlope(tpStep, pointIndex),
+                                     slipRate,
+                                     mu);
+  }
+
   /**
    * The normal stress a trial slip rate belongs to, before the pressurization of this step: the
    * stick, less the pore pressure the step reaches without shear heating (pressureOffset), and less
    * the normal traction the slip moves through the anisotropic coupling, which vanishes for every
    * other material. rs::effectiveNormalStress adds the pressurization by the shear heating of the
    * trial slip rate. The effective normal stress of updateNormalStress is no stick here: it already
-   * holds the pressure of the shear heating of the previous iterate.
+   * holds the pressure of a shear heating.
    */
   template <typename S>
   static S stickAt(const std::array<real, misc::NumPaddedPoints<Cfg>>& normalStressStick,
