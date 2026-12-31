@@ -68,6 +68,8 @@ STRESS_FLUX = (
 
 
 def fluxMap(rows, sourceExtent, targetExtent, factor=-1.0):
+    """The matrix of a directional flux, from rows of the form (source, target) or
+    (source, target, factor)."""
     values = np.zeros((sourceExtent, targetExtent))
     for row in rows:
         source, target = row[0], row[1]
@@ -87,6 +89,8 @@ def velocityRows(dim):
 
 
 def momentumMap():
+    """Which velocity a stress accelerates: a one for each (direction of the flux,
+    component of the stress in Voigt order, velocity)."""
     values = np.zeros((3, 6, 3))
     for dim in range(3):
         for voigt, velocity in STRESS_FLUX[dim]:
@@ -95,6 +99,8 @@ def momentumMap():
 
 
 def voigtLift(extent):
+    """Puts a symmetric tensor in Voigt order at the place of the strain among `extent`
+    quantities, weighted with VOIGT_SQUARE."""
     values = np.zeros((6, extent))
     for i in range(6):
         values[i, i] = VOIGT_SQUARE[i]
@@ -102,6 +108,7 @@ def voigtLift(extent):
 
 
 def velocityLift(extent):
+    """Puts the velocities at their places among `extent` quantities."""
     values = np.zeros((3, extent))
     for i in range(3):
         values[i, 6 + i] = 1.0
@@ -109,6 +116,7 @@ def velocityLift(extent):
 
 
 def strainSelector(extent):
+    """Picks the strain out of `extent` quantities."""
     values = np.zeros((extent, 6))
     for i in range(6):
         values[i, i] = 1.0
@@ -116,12 +124,16 @@ def strainSelector(extent):
 
 
 def unit(position, extent):
+    """The vector of the length `extent` with a one at `position`, and zeros elsewhere."""
     values = np.zeros(extent)
     values[position] = 1.0
     return values
 
 
 class DamageADERDG(NonLinearCK):
+    """The nonlinear solver with the law of this material: the stress and the growth of
+    the damage and of the breakage, at points of the cells and of their faces."""
+
     def __init__(self, order, multipleSimulations, matricesDir, memLayout, **kwargs):
         super().__init__(order, multipleSimulations, matricesDir)
         # The type the kernels compute in, for the one place that has to name
@@ -2467,6 +2479,7 @@ class DamageADERDG(NonLinearCK):
 
 
 def kernel_class(**kwargs):
+    """The class for the solver that the options ask for; so far, there is only one."""
     solver = kwargs["solver"].lower()
     if solver == "nonlinearck":
         return DamageADERDG

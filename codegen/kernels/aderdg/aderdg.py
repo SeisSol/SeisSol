@@ -6,6 +6,10 @@
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 # SPDX-FileContributor: Carsten Uphoff
 
+"""What the solvers of all equations have in common: the matrices of the reference cell,
+the tensors of a cell and its faces, and the kernels that do not depend on the
+predictor."""
+
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
 
@@ -97,6 +101,14 @@ def embedFamily(db, baseName, size, alignStride):
 
 
 class ADERDGBase(ABC):
+    """The base class of all solvers.
+
+    An equation derives from a solver, e.g. from LinearCK, and says which quantities it
+    has. The solver adds the kernels of a time step. The polynomials have the degree
+    ``order - 1``. With several simulations at once, the tensors of the unknowns get one
+    more dimension, which comes first.
+    """
+
     def __init__(self, order, multipleSimulations, matricesDir):
         self.order = order
 
@@ -339,9 +351,11 @@ class ADERDGBase(ABC):
         )
 
     def name(self):
+        """The name of the equation, as in its matrix file ``equation-NAME.json``."""
         return ""
 
     def num2DBasisFunctions(self):
+        """The number of basis functions of a face."""
         return self.order * (self.order + 1) // 2
 
     def numFaceFluxPoints(self):
@@ -356,12 +370,16 @@ class ADERDGBase(ABC):
         return self.db.projectFaceQuadTo3m[face]["kn"]
 
     def num3DBasisFunctions(self):
+        """The number of basis functions of a cell."""
         return self.order * (self.order + 1) * (self.order + 2) // 6
 
     def num3DQuadraturePoints(self):
+        """The number of points of the quadrature rule of a cell."""
         return (self.order + 1) ** 3
 
     def godunov_spp(self):
+        """The sparsity pattern of QgodLocal and QgodNeighbor, which give the state at a
+        face from the quantities on its two sides."""
         shape = (self.numQuantities(), self.numQuantities())
         return np.ones(shape, dtype=bool)
 
@@ -373,13 +391,18 @@ class ADERDGBase(ABC):
         return [q for q in range(min(spp.shape)) if spp[q, q]]
 
     def flux_solver_spp(self):
+        """The sparsity pattern of the flux solvers AplusT and AminusT."""
         shape = (self.numQuantities(), self.numExtendedQuantities())
         return np.ones(shape, dtype=bool)
 
     def transformation_spp(self):
+        """The sparsity pattern of T, which rotates the quantities from the frame of a
+        face into the global one."""
         return rotation_spp(self.extendedBlocks())
 
     def transformation_inv_spp(self):
+        """The sparsity pattern of Tinv, which rotates the quantities from the global
+        frame into the one of a face."""
         return rotation_spp(self.inverseRotationBlocks())
 
     def fusedInterpolationStatements(self, coeffs, extraCoeffs):
@@ -2944,6 +2967,8 @@ class ADERDGBase(ABC):
         return self.quantityBlocks()
 
     def numTransportQuantities(self):
+        """The number of quantities that a cell hands to its neighbors (see
+        transportBlocks)."""
         return total_extent(self.transportBlocks())
 
     def materialParameterNames(self):
@@ -2989,9 +3014,11 @@ class ADERDGBase(ABC):
         return not extra_face_blocks(self.extendedBlocks())
 
     def numQuantities(self):
+        """The number of quantities of Q."""
         return total_extent(self.quantityBlocks())
 
     def velocityOffset(self):
+        """The index of the first velocity among the quantities of Q."""
         return role_offset(self.quantityBlocks(), FaceRole.VELOCITY)
 
     def extractVelocities(self):
@@ -3015,13 +3042,18 @@ class ADERDGBase(ABC):
 
     @abstractmethod
     def numExtendedQuantities(self):
+        """The number of quantities that a flux changes. It is larger than the one of Q
+        if the solver keeps the anelastic quantities in a tensor of their own."""
         pass
 
     @abstractmethod
     def extendedQTensor(self):
+        """The tensor that the volume integral and the fluxes add to."""
         pass
 
     def addInit(self, generator):
+        """Adds the kernels that set up a simulation, e.g. the flux solvers, and the
+        ones of the energies."""
         well_formed(self.quantityBlocks())
         well_formed(self.extendedBlocks(), self.numExtendedQuantities())
 
@@ -3152,17 +3184,23 @@ class ADERDGBase(ABC):
 
     @abstractmethod
     def addLocal(self, generator, targets):
+        """Adds the kernels for what a cell contributes to its own update: the volume
+        integral and the flux of its own state."""
         pass
 
     @abstractmethod
     def addNeighbor(self, generator, targets):
+        """Adds the kernels for the flux of the state of the neighbors."""
         pass
 
     @abstractmethod
     def addTime(self, generator, targets):
+        """Adds the kernels of the predictor: the derivatives in time, and their
+        integral over a step."""
         pass
 
     def add_include_tensors(self, include_tensors):
+        """Adds the matrices that the C++ code reads although no kernel uses them."""
         if not self.transportMatchesQuantities():
             # The Godunov state of a solver that transports more than its
             # state is not assembled, so nothing pulls these in by use -- and

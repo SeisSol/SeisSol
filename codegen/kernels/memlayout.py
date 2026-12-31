@@ -6,6 +6,9 @@
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 # SPDX-FileContributor: Carsten Uphoff
 
+"""Finds the file with the memory layouts of the matrices, i.e. which of them are stored
+sparse."""
+
 import os
 import re
 
@@ -41,6 +44,8 @@ class Candidate(object):
         self.atts = atts
 
     def score(self, reqs):
+        """How well the file fits the wanted properties: zero if one of its own differs
+        from them, and otherwise the higher, the more it shares with them."""
         sc = 0
         for key, val in reqs.items():
             if key in self.atts:
@@ -99,6 +104,8 @@ def findCandidates(search_path):
 
 
 def guessMemoryLayout(env):
+    """The path of the file in codegen/config that fits the configuration best; dense
+    matrices if none fits."""
     script_dir = os.path.dirname(os.path.abspath(__file__))
 
     # look at the CPU or GPU configs; dependent on the considered target
@@ -130,6 +137,8 @@ def guessMemoryLayout(env):
 
 
 def resolveMemoryLayout(memLayout, targets):
+    """The path of the file that the user asks for. The name may be a path, or relative
+    to codegen/config or to its folder for the target."""
     script_dir = os.path.dirname(os.path.abspath(__file__))
     config_root = os.path.normpath(os.path.join(script_dir, "..", "config"))
     subfolder = "gpu" if "gpu" in targets else "cpu"

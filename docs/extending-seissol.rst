@@ -20,7 +20,8 @@ a description, and no comment contradicts the code, e.g. by a parameter that a f
 A description says in a sentence or two what the type is for and what its name does not tell, e.g. who
 makes it, who owns its memory, its units, or on which thread it lives. A function needs one only where
 a caller would have to read its body otherwise. ``scripts/ci/doxygen.py --html DIR`` writes the pages
-made from the comments.
+made from the comments. In Python, every module, class and public function has a docstring, except for
+methods that override another one, and the tests (pylint checks that in the pre-commit hooks).
 
 A material
 ----------

@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+
+"""Animates a quantity of a surface output, seen from above."""
+
 import argparse
 import numpy as np
 import matplotlib.pyplot as plt
@@ -9,6 +12,7 @@ plt.rcParams['savefig.facecolor'] = 'w'
 
 
 def main():
+    """Reads the output given on the command line and writes the animation."""
     description = '''Creates an animation of the velocity/displacement
     wavefield from SeisSol free-surface XDMF output file.'''
     parser = argparse.ArgumentParser(description=description)

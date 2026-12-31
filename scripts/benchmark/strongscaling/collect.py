@@ -102,6 +102,7 @@ def basis_total(summary: Any, basis: str, path: str) -> Any:
 
 
 def read_csv(path: Path) -> list[dict[str, str]]:
+    """The rows of a table; none if there is no such file."""
     try:
         with path.open(newline="", encoding="utf-8") as stream:
             return list(csv.DictReader(stream))
@@ -110,6 +111,8 @@ def read_csv(path: Path) -> list[dict[str, str]]:
 
 
 def write_csv(path: Path, columns: list[str], rows: list[dict[str, Any]]) -> Path:
+    """Writes the rows with these columns, creates the directory, and returns the path;
+    what is None stays empty."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="", encoding="utf-8") as stream:
         writer = csv.DictWriter(stream, fieldnames=columns, extrasaction="ignore")
@@ -122,6 +125,7 @@ def write_csv(path: Path, columns: list[str], rows: list[dict[str, Any]]) -> Pat
 
 
 def number(text: Any) -> float | None:
+    """The text as a number, or None if it is none."""
     try:
         return float(text)
     except (TypeError, ValueError):
@@ -210,6 +214,9 @@ def steady_state(
 def chosen_attempt(
     run: Run, directory: Directory, state: State, jobs: dict[str, str]
 ) -> tuple[dict[str, Any] | None, str, int]:
+    """The attempt that counts for a run, its status, and how many there were: the
+    latest one that completed, else the latest one. Attempts at another definition of
+    the run do not count."""
     attempts = [
         a for a in state.attempts(run.name) if a["definition"] == run.definition
     ]
@@ -236,6 +243,8 @@ def run_row(
     count: int,
     directory: Directory,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
+    """What the tables hold of a run: its row, and the rows of its ranks and of its
+    epochs."""
     row: dict[str, Any] = {
         "run": run.name,
         "build": run.build,

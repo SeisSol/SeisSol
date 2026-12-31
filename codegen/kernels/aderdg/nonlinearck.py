@@ -40,10 +40,14 @@ from .aderdg import ADERDGBase
 
 
 class NonLinearCK(ADERDGBase):
+    """The parts of the solver that do not depend on the law of the material, which a
+    subclass adds."""
+
     def name(self):
         return "nonlinearck"
 
     def sourceMatrix(self):
+        """There is no linear source term."""
         return None
 
     def extendedQTensor(self):

@@ -5,6 +5,9 @@
 #
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
+"""Runs all kernels of the proxy by way of its Python bindings, and writes their times
+and speeds as a table or as plots."""
+
 import argparse
 import os
 import sys
@@ -18,6 +21,8 @@ from progress.bar import Bar
 
 
 def main():
+    """Reads the command line, runs the kernels, and writes the results to the output
+    directory."""
     currentdir = os.path.dirname(os.path.abspath(__file__))
     parentdir = os.path.dirname(currentdir)
     sys.path.insert(0, parentdir)

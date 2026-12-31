@@ -114,6 +114,7 @@ class _Problem:
         return np.pad(block, ((0, 0), (before, after)))
 
     def equations(self, side, block):
+        """Sets the rows of a layer."""
         self.operator[self._starts[side] : self._starts[side + 1]] = block
 
     def condition(self, side, row, left, right=0.0):
@@ -122,6 +123,8 @@ class _Problem:
         self.weight[self._starts[side] + row] = right
 
     def solve(self, index):
+        """The frequency with this index, and the shape of the oscillation in either
+        layer."""
         frequency, shape = _oscillation(self.operator, self.weight, index)
         return frequency, np.split(shape, self._starts[1:-1])
 
@@ -441,6 +444,8 @@ def read_ring(path):
 
 
 def self_test():
+    """Checks the solution against its equations and conditions; returns the failed
+    checks."""
     failures = []
 
     def check(name, value, limit):
@@ -532,6 +537,7 @@ def self_test():
 
 
 def main(argv=None):
+    """The command line; returns 1 if a check fails."""
     import argparse
     import sys
 

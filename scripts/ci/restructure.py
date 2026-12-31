@@ -304,6 +304,8 @@ CMAKE_HEADER = (
 
 
 def rule_target(rules, path):
+    """The path after the rule of `rules`, pairs of an old and a new prefix, with the
+    longest prefix that fits; `path` itself if none does."""
     best = None
     for old, new in rules:
         if path.startswith(old) and (best is None or len(old) > len(best[0])):
@@ -322,6 +324,7 @@ def target(path, batches=None):
 
 
 def git(root, *args):
+    """Runs git in the repository `root`; raises if it fails."""
     subprocess.run(["git", "-C", root, *args], check=True)
 
 
@@ -337,6 +340,7 @@ def unit_of(path):
 
 
 def library_name(unit):
+    """The name of the library in CMake for the unit, a directory below src/."""
     return "seissol-" + unit.split("/")[-1].lower()
 
 
@@ -400,6 +404,7 @@ class Unit:
             self.other.pop()
 
     def render(self):
+        """The text of the CMakeLists.txt of the unit."""
         text = CMAKE_HEADER + "\n"
         text += f"add_library({self.library} OBJECT\n"
         for source in sorted(self.sources):
@@ -436,6 +441,8 @@ def find_units(root):
 
 
 def compute_moves(sources, batches):
+    """Maps the old paths to the new ones for the files that the batches move; ends the
+    script if two files would land at the same path."""
     moves = {}
     for path in sorted(sources.src):
         new = target(path, batches)
@@ -456,6 +463,8 @@ def compute_moves(sources, batches):
 
 
 def plan(args, root):
+    """Prints the moves, or with `--tree` the directories after them and how many files
+    each holds."""
     sources = Sources(root)
     batches = args.batch or None
     moves = compute_moves(sources, batches)
@@ -672,6 +681,7 @@ def update_cmake(root, old_units, moves, batches):
 
 
 def remove_cmake_blocks(root, batches):
+    """Removes the `if` blocks of src/sources.cmake that the batches make superfluous."""
     path = os.path.join(root, "src", "sources.cmake")
     with open(path, encoding="utf-8") as file:
         lines = file.read().splitlines()
@@ -737,6 +747,8 @@ def rewrite_mentions(root, moves):
 
 
 def apply(args, root):
+    """Moves the files of the batches, and rewrites the includes, the lists of CMake and
+    the mentions of the old paths."""
     batches = args.batch
     sources = Sources(root)
     moves = compute_moves(sources, batches)
@@ -764,6 +776,7 @@ def apply(args, root):
 
 
 def main():
+    """Reads the command line and runs `plan`, `apply` or `target`."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
     plan_parser = sub.add_parser("plan")
