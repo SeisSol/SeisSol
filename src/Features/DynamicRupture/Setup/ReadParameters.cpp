@@ -77,7 +77,7 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
                     "switching to SlipRateOutputType=0";
     slipRateOutputType = SlipRateOutputType::VelocityDifference;
   }
-  const auto isThermalPressureOn =
+  const auto thermalPressureRequested =
       reader->readWithDefault("thermalpress", defaults.isThermalPressureOn);
   const auto healingThreshold =
       reader->readWithDefault("lsw_healingthreshold", defaults.healingThreshold);
@@ -101,6 +101,9 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
       (frictionLawType == FrictionLawType::RateAndStateSlipLaw) or
       (frictionLawType == FrictionLawType::RateAndStateSevereVelocityWeakening) or
       (frictionLawType == FrictionLawType::RateAndStateFastVelocityWeakening);
+
+  // only the rate-and-state laws take the pore pressure; for the others, see the check further down
+  const bool isThermalPressureOn = thermalPressureRequested && isRateAndState;
 
   const auto rsF0 = reader->readIfRequired<double>("rs_f0", isRateAndState);
   const auto rsB = reader->readIfRequired<double>("rs_b", isRateAndState);
@@ -153,6 +156,16 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
   if (isDynamicRuptureEnabled && !faultFileNames[0].has_value()) {
     logError() << "The first simulation has no fault file, which the others without one of their "
                   "own would take: give ModelFileName or ModelFileName0.";
+  }
+
+  // a run without the thermal pressurization that was asked for would pass for one with it
+  if (isDynamicRuptureEnabled && thermalPressureRequested && !isRateAndState) {
+    logError() << utils::nospace
+               << "Thermal pressurization (thermalPress = 1) needs a rate-and-state friction law "
+                  "(FL = 3, 4, 7 or 103) and has no effect with "
+               << seissol::dr::misc::frictionLawName(frictionLawType)
+               << " (FL = " << static_cast<int>(frictionLawType)
+               << "). Set thermalPress = 0, or choose another friction law.";
   }
 
   auto* outputReader = baseReader->readSubNode("output");
