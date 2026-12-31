@@ -297,7 +297,8 @@ class SlidingRing(fault1d.Problem):
         resisted = self.relaxation.resistance(self.recorded, rate)
         inner, outer = (medium.stiffness[3, 3] for medium in self.relaxation.media)
         potency = area * series["accumulated-slip"]
-        kinetic, strain, moving = np.zeros((3, time.size))
+        # the kinetic energy and that of the strain, of either layer
+        waves, moving = np.zeros((2, 2, time.size)), np.zeros(time.size)
         nodes, weights = np.polynomial.legendre.leggauss(
             self.relaxation.layers[0].r.size + 1
         )
@@ -308,18 +309,21 @@ class SlidingRing(fault1d.Problem):
                 velocities, stresses = self.relaxation.fields(self.recorded, side, r)
                 around = 2.0 * math.pi * r * length * half * weight
                 squares = np.sum(velocities**2, axis=1)
-                kinetic += 0.5 * around * layer.density * squares
+                sheared = np.sum(stresses**2, axis=1)
+                waves[side, 0] += 0.5 * around * layer.density * squares
+                waves[side, 1] += 0.5 * around / layer.shear * sheared
                 moving += around * layer.density * np.sqrt(squares)
-                strain += 0.5 * around / layer.shear * np.sum(stresses**2, axis=1)
         found = {
             "potency": potency,
             "seismic_moment": 2.0 * inner * outer / (inner + outer) * potency,
             "total_frictional_work": area * integral(np.sum(rate * resisted, axis=1)),
             "static_frictional_work": 0.5 * area * np.sum(resisted * slip, axis=1),
-            "elastic_kinetic_energy": kinetic,
         }
-        if all(medium.dispersion is None for medium in self.relaxation.media):
-            found["elastic_strain_energy"] = strain
+        media = self.relaxation.media
+        known = 2 if all(medium.dispersion is None for medium in media) else 1
+        for medium, energies in zip(media, waves):
+            for name, energy in zip(medium.energy_names[:known], energies):
+                found[name] = found.get(name, 0.0) + energy
         return found, moving
 
 
