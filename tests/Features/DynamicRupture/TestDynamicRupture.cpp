@@ -35,6 +35,7 @@
 #include "Solver/FrictionTimeRule.t.h" // IWYU pragma: keep
 #include "Solver/PorePressure.t.h"     // IWYU pragma: keep
 #include "Solver/RateAndState.t.h"     // IWYU pragma: keep
+#include "Solver/RateAndStateLaws.t.h" // IWYU pragma: keep
 #include "Solver/StateResampling.t.h"
 #include "Solver/StrengthFit.t.h" // IWYU pragma: keep
 #include "StressSources.t.h"

@@ -149,6 +149,12 @@ SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE constexpr T arsinhexp(T x, C cExpLog, C
   it, -2 V_0 / V^2, which leaves single precision at a slip rate where the state variable itself is
   untroubled: at the floor the quotient is 2e29 and its derivative 2e64. Splitting the logarithm
   keeps the reciprocal out of the expression, and the derivative that comes back is -1 / V.
+
+  The result is finite for c = 0 as well, where the smallest normal number takes the place of
+  sinh(c). That is the steady state of a fault whose friction strengthens so much with the slip rate
+  that nothing is left of it at a tiny one, as on a locked segment that loses its shear traction.
+  The state variable moves by V t / L of the way there, which is next to nothing at such a slip
+  rate; but of an infinite way, it is infinite.
  */
 template <typename T>
 SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE T logsinhOver(T y, T c) {
@@ -156,9 +162,11 @@ SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE T logsinhOver(T y, T c) {
   using vmath::expm1;
   using vmath::log;
   using Scalar = decltype(valueOf(T{}));
+  constexpr Scalar Smallest = std::numeric_limits<Scalar>::min();
   const Scalar sign = valueOf(c) >= 0 ? Scalar(1) : Scalar(-1);
   const T absC = abs(c);
-  return absC + log(-sign * expm1(Scalar(-2) * absC) / Scalar(2)) - log(y);
+  const T sinhOverExp = -sign * expm1(Scalar(-2) * absC) / Scalar(2);
+  return absC + log(abs(valueOf(sinhOverExp)) < Smallest ? T(Smallest) : sinhOverExp) - log(y);
 }
 
 /// max(x, 0) without std::fmax, whose call would keep a loop from being vectorized
@@ -182,17 +190,20 @@ SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE constexpr T larger(T x, T y) {
   quotient against a small relaxation -- a state that should come back as the time step itself is
   otherwise assembled from 2e33 times 5e-38.
 
-  expm1 is the primitive that makes the quotient stable, so no series is needed here; it stays at
-  one as z vanishes, and the guard is for a z that has underflowed to zero outright. The function is
-  phi_1(-z) of Core/Numerical/PhiFunctions.h, which reaches for the standard library by qualified
-  name and so cannot take a dual number.
+  expm1 is the primitive that makes the quotient stable. But the derivative of the quotient cancels
+  as z vanishes, and where z is subnormal, as in single precision at the floor of the slip rate, its
+  reciprocal is infinite. So the series takes over there, whose next term, z^2 / 6, is below
+  rounding. The function is phi_1(-z) of Core/Numerical/PhiFunctions.h, which reaches for the
+  standard library by qualified name and so cannot take a dual number.
  */
 template <typename T>
 SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE T relaxationWeight(T z) {
+  using std::abs;
   using vmath::expm1;
   using Scalar = decltype(valueOf(T{}));
-  if (valueOf(z) == Scalar(0)) {
-    return T(Scalar(1));
+  constexpr Scalar Slight = Scalar(1024) * std::numeric_limits<Scalar>::epsilon();
+  if (abs(valueOf(z)) < Slight) {
+    return Scalar(1) - z / Scalar(2);
   }
   return -expm1(-z) / z;
 }
