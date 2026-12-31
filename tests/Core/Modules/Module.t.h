@@ -327,11 +327,13 @@ TEST_CASE("A module follows the synchronization points of others and adds none" 
   CHECK(modules.callSyncHook(2, Tolerance, false) == AbsApprox(4));
   CHECK(modules.callSyncHook(4, Tolerance, false) == AbsApprox(6));
   CHECK(follower.times == std::vector<double>{2, 4});
+  CHECK(leader.time == AbsApprox(4));
 
   // at the end of the run, once
   modules.callSyncHook(5, Tolerance, true);
   modules.callSyncHook(5, Tolerance, true);
   CHECK(follower.times == std::vector<double>{2, 4, 5});
+  CHECK(leader.time == AbsApprox(5));
 }
 
 } // namespace seissol::unit_test

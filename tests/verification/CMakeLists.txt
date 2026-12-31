@@ -146,7 +146,8 @@ foreach (preset box6 box48 skew48 fault48 faultskew48 fault1d fault1d-bimaterial
                 fault2d-periodic mat48 periodicx72 periodic162 periodic324-lts open96 slot60
                 box48-relabel fault48-relabel fault1d-relabel fault2d-periodic-relabel box48-lts
                 fault1d-dip60 fault1d-dip30 fault1d-flat fault1d-lts fault2d-surface
-                fault1d-long fault1d-long-bimaterial fault1d-across fault1d-beside)
+                fault1d-long fault1d-long-bimaterial fault1d-across fault1d-beside fault2d-cross
+                fault3d-strip)
   seissol_add_minimesh(NAME ${preset} PRESET ${preset})
 endforeach()
 # those of the waves with an exact solution (seissol_add_wave), with receivers of their own
@@ -333,6 +334,32 @@ add_test(NAME verification.faultreceivers2d-surface
                  ${SEISSOL_MINIMESH_DIR}/fault2d-surface.puml.h5)
 set_tests_properties(verification.faultreceivers2d-surface PROPERTIES
                      FIXTURES_REQUIRED minimesh.fault2d-surface
+                     LABELS "verification;smoke;dr")
+# those of the two faults that cross
+add_test(NAME verification.receivers2d-cross
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/minimesh.py locate
+                 ${CMAKE_CURRENT_SOURCE_DIR}/cases/receiver2d-cross.dat
+                 ${SEISSOL_MINIMESH_DIR}/fault2d-cross.puml.h5)
+set_tests_properties(verification.receivers2d-cross PROPERTIES
+                     FIXTURES_REQUIRED minimesh.fault2d-cross
+                     LABELS "verification;smoke;dr")
+add_test(NAME verification.faultreceivers2d-cross
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/minimesh.py locate --fault
+                 ${CMAKE_CURRENT_SOURCE_DIR}/cases/faultreceiver2d-cross.dat
+                 ${SEISSOL_MINIMESH_DIR}/fault2d-cross.puml.h5)
+set_tests_properties(verification.faultreceivers2d-cross PROPERTIES
+                     FIXTURES_REQUIRED minimesh.fault2d-cross
+                     LABELS "verification;smoke;dr")
+# those along the middle of a strip of a fault, and across it
+add_test(NAME verification.faultreceivers3d-strip
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/minimesh.py locate --fault
+                 ${CMAKE_CURRENT_SOURCE_DIR}/cases/faultreceiver3d-strip.dat
+                 ${SEISSOL_MINIMESH_DIR}/fault3d-strip.puml.h5)
+set_tests_properties(verification.faultreceivers3d-strip PROPERTIES
+                     FIXTURES_REQUIRED minimesh.fault3d-strip
                      LABELS "verification;smoke;dr")
 
 # the receivers of the waves on meshes of their own, which lie in the box of each of them
@@ -1115,9 +1142,9 @@ endfunction()
 # A friction law on a fault1d mesh, held against the exact solution of the
 # ordinary differential equation that every point of a uniform fault solves
 # there (see fault1d.py), on fault2d, against the one of a forced rupture
-# front (see fault1d.Front), or on fault2d-periodic, against the antiplane
-# rupture of a spectral boundary integral method (see antiplane.py), which
-# needs scipy. The run is a case of its own, without a snapshot,
+# front (see fault1d.Front), or on fault2d-periodic, fault2d-surface and
+# fault2d-cross, against the antiplane rupture of a spectral boundary integral
+# method (see antiplane.py), which needs scipy. The run is a case of its own, without a snapshot,
 # since the exact solution is the better reference; the comparison is a test of
 # its own, so that it can be repeated, and its thresholds recorded, without
 # running SeisSol again. Without MATERIAL, the case takes the material of its
@@ -1159,7 +1186,7 @@ function(seissol_add_fault1d)
   if (NOT F1D_REQUIRE)
     set(F1D_REQUIRE "equations=elastic|anisotropic")
   endif()
-  if (F1D_MESH MATCHES "^fault2d-(periodic|surface)")
+  if (F1D_MESH MATCHES "^fault2d-(periodic|surface|cross)")
     list(APPEND F1D_REQUIRE "scipy=true" "precision=double" "order=6" "fused=1")
     list(APPEND F1D_LABELS spectral)
   endif()
@@ -1206,12 +1233,58 @@ function(seissol_add_fault1d)
       "case.${SEISSOL_VERIFICATION_CONFIG}.${F1D_NAME};minimesh.${F1D_MESH};verification"
       TIMEOUT ${SEISSOL_MINITEST_TIMEOUT}
       LABELS "verification;dr;exact;${F1D_LABELS}")
-  if (F1D_MESH MATCHES "^fault2d-(periodic|surface)")
+  if (F1D_MESH MATCHES "^fault2d-(periodic|surface|cross)")
     set_tests_properties(verification.exact.${F1D_NAME}${SEISSOL_VERIFICATION_SUFFIX} PROPERTIES
         RESOURCE_LOCK verification.spectral.${F1D_NAME})
   endif()
   set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
       "    {\"name\": \"exact-${F1D_NAME}\", \"mesh\": \"${F1D_MESH}\", \"requires\": []},\n")
+endfunction()
+
+# ---------------------------------------------------------------------------
+# seissol_add_strip(NAME <name> FAULT <file>)
+#
+# A rupture along a strip of a fault on fault3d-strip that is locked beside it,
+# which runs on or stops by the energy that the width of the strip lets it
+# release: run_case.py strip takes from the fault model which of them it has to
+# do, and holds the slip that it leaves behind against the static one (see
+# run_case.Strip). It takes cells enough along the fault and across the strip, and
+# runs in order 4 and in double precision only.
+# ---------------------------------------------------------------------------
+
+function(seissol_add_strip)
+  cmake_parse_arguments(ST "" "NAME;FAULT" "" ${ARGN})
+  seissol_add_minitest(
+      NAME ${ST_NAME}
+      MESH fault3d-strip
+      PARAMETERS rupture1d.par
+      FILES ${ST_FAULT} faultreceiver3d-strip.dat
+      TIMESTEP 2.44140625e-04
+      STEPS 1280
+      REQUIRE equations=elastic order=4 precision=double fused=1
+      SET "DynamicRupture.FL=16"
+          "DynamicRupture.ModelFileName='${ST_FAULT}'"
+          "Pickpoint.PPFileName='faultreceiver3d-strip.dat'"
+      NO_SNAPSHOT
+      ACTIVITY "SRs|SRd:1e-3"
+      LABELS "dr;exact;convergence")
+  add_test(NAME verification.exact.${ST_NAME}${SEISSOL_VERIFICATION_SUFFIX}
+           COMMAND ${Python3_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/run_case.py strip
+                   --name ${ST_NAME}
+                   --case-result ${SEISSOL_VERIFICATION_DIR}/results/${ST_NAME}.json
+                   --work ${SEISSOL_VERIFICATION_DIR}/work/${ST_NAME}
+                   --mesh-manifest ${SEISSOL_MINIMESH_DIR}/fault3d-strip.json
+                   --thresholds ${CMAKE_CURRENT_SOURCE_DIR}/cases/thresholds-fault1d.json
+                   --result ${SEISSOL_VERIFICATION_DIR}/results/exact-${ST_NAME}.json)
+  set_tests_properties(verification.exact.${ST_NAME}${SEISSOL_VERIFICATION_SUFFIX} PROPERTIES
+      SKIP_RETURN_CODE 77
+      FIXTURES_REQUIRED
+      "case.${SEISSOL_VERIFICATION_CONFIG}.${ST_NAME};minimesh.fault3d-strip;verification"
+      TIMEOUT ${SEISSOL_MINITEST_TIMEOUT}
+      LABELS "verification;dr;exact;convergence")
+  set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
+      "    {\"name\": \"exact-${ST_NAME}\", \"mesh\": \"fault3d-strip\", \"requires\": []},\n")
 endfunction()
 
 # ---------------------------------------------------------------------------

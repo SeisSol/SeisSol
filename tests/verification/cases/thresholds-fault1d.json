@@ -6942,6 +6942,24 @@
       "traction": 0.00065,
       "velocity": 0.00093
     },
+    "fault2d-antiplane-cross/elastic/o6/double": {
+      "accumulated-slip": 0.0035,
+      "cohesive-zone-expected": 0.28,
+      "cohesive-zone-median": 0.037,
+      "cohesive-zone-narrow": 0.083,
+      "direction": 0.00011,
+      "dynamic-stress-time": 0.00089,
+      "friction": 0.00093,
+      "normal-stress": 0.00047,
+      "peak-slip-rate": 0.074,
+      "rupture-time": 0.026,
+      "rupture-velocity": 0.12,
+      "slip": 0.004,
+      "slip-rate": 0.054,
+      "stress": 0.058,
+      "traction": 0.021,
+      "velocity": 0.11
+    },
     "fault2d-antiplane-imposed-gaussian/anisotropic/o6/double": {
       "accumulated-slip": 6.9e-05,
       "direction": 0.00014,
@@ -7531,6 +7549,12 @@
       "slip-rate": 0.019,
       "stress": 0.042,
       "velocity": 0.042
+    },
+    "fault3d-strip-narrow/elastic/o4/double": {
+      "slip-ahead": 1e-09
+    },
+    "fault3d-strip-wide/elastic/o4/double": {
+      "slip": 0.047
     }
   }
 }
