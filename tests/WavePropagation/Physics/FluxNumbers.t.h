@@ -204,9 +204,13 @@ void checkNumbers() {
   using Numbers = initializer::FluxNumbers<Cfg>;
   // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
   std::mt19937 rng(20261230);
-  for (std::size_t sample = 0; sample < 32; ++sample) {
+  // (without shear waves, what tells two of the numbers apart is the rounding, which is another one
+  // on every face)
+  constexpr std::size_t WithShear = 24;
+  constexpr std::size_t WithoutShear = 200;
+  for (std::size_t sample = 0; sample < WithShear + WithoutShear; ++sample) {
     CAPTURE(sample);
-    const bool withoutShear = sample >= 24;
+    const bool withoutShear = sample >= WithShear;
     LocalIntegrationData<Cfg> data{};
     const TestCell<Cfg> cell(rng, withoutShear, sample, data);
     REQUIRE(Numbers::set(cell.normals, cell.material, data));
@@ -233,7 +237,11 @@ void checkNumbers() {
       // the waves along the normal, which take the sums of the numbers
       check(numbers[3] + numbers[5], alongTraction, alongTraction);
       check(numbers[4] + numbers[6], alongVelocity, scale);
-      if (!withoutShear) {
+      if (withoutShear) {
+        // which must not be large ones that cancel
+        CHECK(std::abs(numbers[3]) <= (1 + Tolerance) * std::abs(alongTraction));
+        CHECK(std::abs(numbers[4]) <= (1 + Tolerance) * std::abs(scale));
+      } else {
         // (the surface with gravity leaves the shear stresses as they are)
         const auto acrossTraction = scale / (shear + shearOutside);
         const auto acts = type == FaceType::FreeSurfaceGravity ? 0.0 : 1.0;

@@ -126,7 +126,10 @@ class FluxNumbers {
       const auto waves = wavesOf(matrix, sizes, normal, medium);
       std::copy_n(normal.data(), Cell::Dim, numbers);
       std::copy(waves.begin(), waves.end(), numbers + Cell::Dim);
-      holds = agree(operatorOf(normal, medium, waves), matrix, sizes) && holds;
+      // (rounded, as the kernels read them)
+      Waves stored{};
+      std::copy_n(numbers + Cell::Dim, stored.size(), stored.begin());
+      holds = agree(operatorOf(normal, medium, stored), matrix, sizes) && holds;
     }
     return holds;
   }
@@ -183,8 +186,10 @@ class FluxNumbers {
   }
 
   /// The numbers of a face that come closest to an operator, with its entries in
-  /// relation to their sizes (sizesOf). Without shear waves, only the sums a + da and b + db count,
-  /// and they are shared out evenly.
+  /// relation to their sizes (sizesOf). In an elastic medium without shear waves, only the sums
+  /// a + da and b + db count, and they are shared out evenly: but for the rounding, either number
+  /// does the same. (Told apart by that, they would come out as two large ones that cancel, of
+  /// which a kernel in single precision keeps nothing.)
   static Waves wavesOf(const Operator& matrix,
                        const Operator& sizes,
                        const Eigen::Vector3d& normal,
@@ -208,8 +213,11 @@ class FluxNumbers {
       } else {
         scaled.topRows(VelocityOffset).setZero();
       }
-      const Eigen::Vector2d solution = columns.completeOrthogonalDecomposition().solve(
-          Eigen::Map<const Eigen::VectorXd>(scaled.data(), scaled.size()));
+      Eigen::CompleteOrthogonalDecomposition<decltype(columns)> system;
+      system.setThreshold(10 * static_cast<double>(std::numeric_limits<real>::epsilon()));
+      system.compute(columns);
+      const Eigen::Vector2d solution =
+          system.solve(Eigen::Map<const Eigen::VectorXd>(scaled.data(), scaled.size()));
       result[input] = solution(0);
       result[input + 2] = solution(1);
     }
