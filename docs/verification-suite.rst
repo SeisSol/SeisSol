@@ -27,7 +27,9 @@ configuration, as ``verification.smoke-box48<elastic-o6-f64>``, with labels by
 what they hold: ``ctest -L verification`` runs all of them, ``ctest -L dr``,
 ``-L exact``, ``-L identity``, ``-L output``, ``-L plasticity`` or ``-L waves`` a
 part of them, and ``ctest -LE spectral`` leaves out the cases that take minutes
-each.
+each. Others run for hundreds of steps, which is only long on a slow machine:
+``-LE "convergence|waves|long"`` leaves them out, as the CI does for the CPUs
+that it emulates.
 
 The suite of an installation
 ----------------------------
