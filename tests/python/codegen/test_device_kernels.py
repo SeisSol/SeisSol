@@ -324,6 +324,21 @@ def test_the_integrals_over_the_steps_of_a_neighbour(kernels, configuration):
             )
 
 
+def test_gemmforge_writes_the_start_of_the_buffer_last(tmp_path):
+    """The integrals over the steps of a neighbour lie one behind the other, and gemmforge
+    clears the start of what a sum goes to even if the sum goes to a place behind it."""
+    of = generated_kernels(
+        tmp_path, names=("elastic",), flags=("--device_codegen=gemmforge",)
+    )["elastic"]
+    for face in range(4):
+        written = [
+            statement.leftTerm().name()
+            for statement in of[f"::_gpu_faceSubsteps_{face}"]
+        ]
+        expected = [f"faceSubsteps({k})" for k in reversed(range(MAX_SUBSTEPS))]
+        assert written[-MAX_SUBSTEPS:] == expected
+
+
 @pytest.mark.parametrize("configuration", SOLIDS)
 def test_the_outputs_on_the_faces_in_one_kernel(kernels_of_tensorforge, configuration):
     """What a cell writes on its faces: with flags for each face, that has to be what the

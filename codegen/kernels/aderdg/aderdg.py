@@ -1792,7 +1792,13 @@ class ADERDGBase(ABC):
                 self.definedOnce(trace) for trace in self.faceDerivativeTraces()
             ]
         statements = self.faceDerivativeStatements(face, derivatives)
-        for substep, buffer in enumerate(buffers):
+        substeps = [*enumerate(buffers)]
+        if self.kwargs.get("old_gpu_interface", True):
+            # The buffers lie one behind the other. gemmforge clears the start of
+            # what a sum goes to even if the sum goes to a place behind it, so
+            # the interval at the start comes last.
+            substeps.reverse()
+        for substep, buffer in substeps:
             powers = [Scalar(f"substepPower({substep},{k})") for k in range(self.order)]
             statements.append(buffer["mq"] <= self.faceTraceAtTime(powers, derivatives))
         return statements
