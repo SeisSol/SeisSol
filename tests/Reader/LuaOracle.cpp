@@ -50,7 +50,7 @@ void loadLmathx(lua_State* luaState) {
 #endif
 }
 
-std::string loadCodeLmathX() {
+const char* loadCodeLmathX() {
   // cf. example code for mathx: for Lua 5.3 and upwards, we need to supplement the math table.
   // (for 5.2 and lower, that's done automatically)
 #if LUA_VERSION_NUM < 503
@@ -66,7 +66,7 @@ std::string loadCodeLmathX() {
 namespace {
 void loadLmathx(lua_State* luaState) {}
 
-std::string loadCodeLmathX() { return ""; }
+const char* loadCodeLmathX() { return ""; }
 } // namespace
 #endif
 

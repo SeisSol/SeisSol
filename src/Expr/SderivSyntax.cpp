@@ -381,7 +381,7 @@ class Parser {
             input.type = typeExpression();
           }
           parsed.inputs.push_back(std::move(input));
-          if (!(peek().kind == TokenKind::Op && valueIs(","))) {
+          if (peek().kind != TokenKind::Op || !valueIs(",")) {
             break;
           }
           eat(TokenKind::Op, ",");
@@ -603,7 +603,7 @@ class Parser {
       }
       declaration.entry.values.push_back(
           MetaValue{.text = next().value, .quoted = value.kind == TokenKind::Str});
-      if (!(peek().kind == TokenKind::Op && valueIs(","))) {
+      if (peek().kind != TokenKind::Op || !valueIs(",")) {
         break;
       }
       eat(TokenKind::Op, ",");
@@ -853,7 +853,7 @@ class Parser {
       names.emplace_back("interpolation");
     }
     for (const auto& name : reader::datafield::gridAttributesOf(kind).required) {
-      if (!(kind == reader::datafield::GridKind::AsagiLite && name == "variable")) {
+      if (kind != reader::datafield::GridKind::AsagiLite || name != "variable") {
         names.push_back(name);
       }
     }

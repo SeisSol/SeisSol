@@ -489,7 +489,7 @@ void Arena::children(NodeId id, std::vector<NodeId>& out) const {
 
 PercentilePosition percentilePosition(double p, std::size_t count) {
   PercentilePosition position;
-  if (!(p >= 0.0 && p <= 100.0) || count == 0) {
+  if (std::isnan(p) || p < 0.0 || p > 100.0 || count == 0) {
     return position;
   }
   const double q = p / 100.0;

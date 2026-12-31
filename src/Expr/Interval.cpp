@@ -384,7 +384,7 @@ Interval comparison(Fn fn, const Interval& x, const Interval& y) {
     return truthValueOf(x.lo <= y.hi, nan || x.hi > y.lo);
   default:
     return truthValueOf(x.lo <= y.hi && y.lo <= x.hi,
-                        nan || !(x.lo == x.hi && y.lo == y.hi && x.lo == y.lo));
+                        nan || x.lo != x.hi || y.lo != y.hi || x.lo != y.lo);
   }
 }
 

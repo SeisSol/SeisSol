@@ -90,7 +90,8 @@ std::int64_t wrapped(std::uint64_t value) { return static_cast<std::int64_t>(val
 
 /// A float that is an integer in Lua's range, as that integer (luaV_flttointns, F2Ieq).
 std::optional<std::int64_t> exactInteger(double value) {
-  if (!(value >= -TwoTo63 && value < TwoTo63) || std::floor(value) != value) {
+  // (a NaN is no integer)
+  if (value < -TwoTo63 || value >= TwoTo63 || std::floor(value) != value) {
     return std::nullopt;
   }
   return static_cast<std::int64_t>(value);

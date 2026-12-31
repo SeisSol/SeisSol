@@ -693,20 +693,18 @@ StepWork CellCluster<Cfg>::prepare(ActorAction action) {
   StepWork work;
   work.hostWork = hostWork();
 
-  if (action == ActorAction::Predict) {
-    if (clusterData_->size() > 0) {
-      // without a device, the clock is up to date on the host; it has to agree with the time (that
-      // of an empty layer stays where it was set, see correct())
-      assert(isDeviceOn() || *clock_.host() == params.time);
+  if (action == ActorAction::Predict && clusterData_->size() > 0) {
+    // without a device, the clock is up to date on the host; it has to agree with the time (that of
+    // an empty layer stays where it was set, see correct())
+    assert(isDeviceOn() || *clock_.host() == params.time);
 
-      if (receiverCluster_ != nullptr && !runTimeOutputs_) {
-        receiverSampling_ =
-            receiverCluster_->planSampling(receiverTime_, params.time, params.timeStepSize);
-        receiverTime_ = receiverSampling_.nextTime;
-        work.outputs = receiverSampling_.due;
-      }
-      incrementPerformanceMetrics(ComputePart::Local);
+    if (receiverCluster_ != nullptr && !runTimeOutputs_) {
+      receiverSampling_ =
+          receiverCluster_->planSampling(receiverTime_, params.time, params.timeStepSize);
+      receiverTime_ = receiverSampling_.nextTime;
+      work.outputs = receiverSampling_.due;
     }
+    incrementPerformanceMetrics(ComputePart::Local);
   }
 
   if (action == ActorAction::Correct) {

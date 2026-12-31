@@ -157,12 +157,9 @@ bool ensureContext() {
   }
   CUdevice device = 0;
   CUcontext primary = nullptr;
-  if (cuDeviceGet(&device, 0) != CUDA_SUCCESS ||
-      cuDevicePrimaryCtxRetain(&primary, device) != CUDA_SUCCESS ||
-      cuCtxSetCurrent(primary) != CUDA_SUCCESS) {
-    return false;
-  }
-  return true;
+  return cuDeviceGet(&device, 0) == CUDA_SUCCESS &&
+         cuDevicePrimaryCtxRetain(&primary, device) == CUDA_SUCCESS &&
+         cuCtxSetCurrent(primary) == CUDA_SUCCESS;
 }
 
 DeviceFunction

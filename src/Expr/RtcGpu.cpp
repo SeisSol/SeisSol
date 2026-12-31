@@ -1045,6 +1045,8 @@ std::uint64_t uniformStateStride(const Binding& binding) {
   return stride;
 }
 
+// a text to compile, as from the other emitters
+// NOLINTNEXTLINE(modernize-use-string-view)
 std::string emitGpuHostTrampoline(const GpuLayout& layout, const std::string& /*computeType*/) {
   // One line, and independent of the program: the struct is what carries the
   // shape now. That is the point of the change -- a caller of the kernel has

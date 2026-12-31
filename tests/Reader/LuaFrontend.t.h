@@ -1329,7 +1329,7 @@ return M
   const auto evaluation = evaluate(program, {{"x", x}}, x.size());
   for (std::size_t p = 0; p < x.size(); ++p) {
     CAPTURE(x[p]);
-    CHECK(evaluation.fails(p) == !(x[p] > 1.0 && x[p] < 100.0));
+    CHECK(evaluation.fails(p) != (x[p] > 1.0 && x[p] < 100.0));
     if (!evaluation.fails(p)) {
       CHECK(evaluation.outputs[0][p] == x[p] + 1);
     }

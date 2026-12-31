@@ -187,7 +187,7 @@ void walk(const Program& program,
 void validate(const Program& program) {
   checkNames(program);
   if (const auto& interval = program.callInterval();
-      interval.has_value() && !(*interval > 0 && std::isfinite(*interval))) {
+      interval.has_value() && (*interval <= 0 || !std::isfinite(*interval))) {
     fail("the interval of the calls of the program is " + std::to_string(*interval) +
          ", and no positive number");
   }

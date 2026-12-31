@@ -329,7 +329,7 @@ seissol::expr::Domain domainOf(const Program& program,
   return domain;
 }
 
-std::string verdictText(const seissol::expr::Proof& proof) {
+const char* verdictText(const seissol::expr::Proof& proof) {
   switch (proof.verdict) {
   case seissol::expr::Verdict::Proven:
     return "holds";
@@ -620,12 +620,10 @@ int compare(const std::vector<std::string>& args) {
     const auto p = static_cast<std::size_t>(other - second.outputs().begin());
     std::size_t here = 0;
     for (std::size_t k = 0; k < n; ++k) {
-      if (!sameNumber(a[o * n + k], b[p * n + k])) {
-        if (here++ == 0) {
-          std::cout << "  `" << name << "`" << seissol::expr::fromText(first.sourcesOfOutput(o))
-                    << " differs, first at point " << k << ": " << valueText(a[o * n + k], true)
-                    << " and " << valueText(b[p * n + k], true) << "\n";
-        }
+      if (!sameNumber(a[o * n + k], b[p * n + k]) && here++ == 0) {
+        std::cout << "  `" << name << "`" << seissol::expr::fromText(first.sourcesOfOutput(o))
+                  << " differs, first at point " << k << ": " << valueText(a[o * n + k], true)
+                  << " and " << valueText(b[p * n + k], true) << "\n";
       }
     }
     if (here > 0) {
@@ -928,12 +926,11 @@ int diff(const std::vector<std::string>& args) {
       ++shared;
       for (std::size_t c = 0; c < map.size(); ++c) {
         const auto& column = map[c];
-        if (column.has_value() && !sameNumber(values[c], found->second[*column])) {
-          if (differing++ == 0) {
-            firstDifference = "`" + layer.names[c] + "` at the point of identity " +
-                              std::to_string(identity) + ": " + valueText(values[c], true) +
-                              " and " + valueText(found->second[*column], true);
-          }
+        if (column.has_value() && !sameNumber(values[c], found->second[*column]) &&
+            differing++ == 0) {
+          firstDifference = "`" + layer.names[c] + "` at the point of identity " +
+                            std::to_string(identity) + ": " + valueText(values[c], true) + " and " +
+                            valueText(found->second[*column], true);
         }
       }
     }

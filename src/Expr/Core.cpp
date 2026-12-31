@@ -765,7 +765,7 @@ class Loader {
       fail(at, "the interval of the calls is declared twice");
     }
     const Token& value = expect(Tok::Number, "the interval of the calls, a positive number");
-    if (!(value.number > 0 && std::isfinite(value.number))) {
+    if (value.number <= 0 || !std::isfinite(value.number)) {
       fail(value, "the interval of the calls is a positive number, not " + value.text);
     }
     program_.setCallInterval(value.number);

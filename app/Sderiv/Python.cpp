@@ -329,7 +329,7 @@ py::tuple step(const Program& program, const py::object& inputs, const py::objec
   return py::make_tuple(outputsOf(program, values, points), next);
 }
 
-std::string computeTypeOf(const Program& program) {
+const char* computeTypeOf(const Program& program) {
   return program.computeType() == seissol::expr::ComputeType::F32 ? "f32" : "f64";
 }
 

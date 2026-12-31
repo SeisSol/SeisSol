@@ -574,11 +574,9 @@ TEST_SUITE("expr conformance") {
               continue;
             }
             for (std::size_t k = 0; k < evaluation.in.size(); ++k) {
-              if (!same((*values)[k][o], evaluation.out[k][o])) {
-                if (differing++ == 0) {
-                  first = "`" + evaluation.outputs[o] + "` at point " + std::to_string(k) + ": " +
-                          hexOf((*values)[k][o]) + " for " + hexOf(evaluation.out[k][o]);
-                }
+              if (!same((*values)[k][o], evaluation.out[k][o]) && differing++ == 0) {
+                first = "`" + evaluation.outputs[o] + "` at point " + std::to_string(k) + ": " +
+                        hexOf((*values)[k][o]) + " for " + hexOf(evaluation.out[k][o]);
               }
             }
           }

@@ -90,7 +90,7 @@ const model::Material*
 }
 
 /// The name of the coordinate a row of the script reads.
-std::string coordinateName(friction_law::SlipRateScript::Row kind) {
+const char* coordinateName(friction_law::SlipRateScript::Row kind) {
   switch (kind) {
   case friction_law::SlipRateScript::Row::X:
     return "x";

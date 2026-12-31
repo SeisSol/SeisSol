@@ -1073,12 +1073,10 @@ Record mergeRecords(const std::vector<Record>& records, reader::datafield::GridS
       for (std::size_t o = 0; o < point.interpreter.size(); ++o) {
         same = same && sameNumber(point.interpreter[o], other.interpreter[o]);
       }
-      if (!same) {
-        if (inconsistent++ == 0) {
-          firstInconsistency = "the point of identity " + std::to_string(point.identity) +
-                               " on ranks " + std::to_string(other.rank) + " and " +
-                               std::to_string(point.rank);
-        }
+      if (!same && inconsistent++ == 0) {
+        firstInconsistency = "the point of identity " + std::to_string(point.identity) +
+                             " on ranks " + std::to_string(other.rank) + " and " +
+                             std::to_string(point.rank);
       }
     }
   }

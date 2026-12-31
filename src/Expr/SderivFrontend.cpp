@@ -847,7 +847,7 @@ class Lowering {
     if (!fixed.has_value()) {
       fail(node, what + " is a number the program fixes, not " + unfixed(value));
     }
-    if (!(*fixed > 0 && std::isfinite(*fixed))) {
+    if (*fixed <= 0 || !std::isfinite(*fixed)) {
       fail(node, what + " is a positive number, not " + shortestText(*fixed));
     }
     return *fixed;
@@ -2299,7 +2299,8 @@ class Lowering {
     if (!fixed.has_value()) {
       fail(at, what + " is a whole number the program fixes, not " + unfixed(value));
     }
-    if (!(*fixed >= static_cast<double>(least) && *fixed < static_cast<double>(limit)) ||
+    // (a NaN is no whole number)
+    if (*fixed < static_cast<double>(least) || *fixed >= static_cast<double>(limit) ||
         std::floor(*fixed) != *fixed) {
       fail(at,
            what + " is a whole number from " + std::to_string(least) + " to " +
