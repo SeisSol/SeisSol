@@ -156,7 +156,7 @@ struct RandomFace {
   }
 
   private:
-  static constexpr std::size_t StressCount = tensor::QgodLocal<Cfg>::Shape[0] - Cell::Dim;
+  static constexpr std::size_t StressCount = tractiontraces::StressCount<Cfg>;
 
   /// Lets random waves arrive at the face: cells whose time derivatives are all of the size that
   /// counts, each with the degrees of freedom of its degree.
