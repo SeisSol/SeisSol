@@ -24,7 +24,6 @@
 #include "Core/Parallel/Runtime/Stream.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
-#include "Features/DynamicRupture/Solver/TractionTraces.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/configboundary.h"
 #include "GeneratedCode/kernel.h"
@@ -52,6 +51,7 @@
 #ifdef ACL_DEVICE
 #include "Core/Kernels/GlobalDataStore.h"
 #include "Core/Memory/Batch/Table.h"
+#include "Features/DynamicRupture/Solver/TractionTraces.h"
 #endif
 
 namespace seissol::dr {
