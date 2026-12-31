@@ -21,6 +21,7 @@
 #include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
 #include "WavePropagation/Solver/IntegralExchange.h"
+#include "WavePropagation/Solver/LocalBoundary.h"
 #include "WavePropagation/Solver/LocalIntegrationRecorder.h"
 #include "WavePropagation/Solver/NeighIntegrationRecorder.h"
 #include "WavePropagation/Solver/SolverSelector.h"
@@ -47,13 +48,12 @@ void sizeScratchpads(LTS::Layer& layer,
                      const recording::CorrectionForm& correction,
                      const recording::IntegralExchange& integrals) {
   using real = Real<Cfg>;
-  constexpr size_t NodalDisplacementsSize = tensor::averageNormalDisplacement<Cfg>::size();
 
   const auto* cellInformation = layer.var<LTS::CellInformation>();
   const auto* faceNeighbors = layer.var<LTS::FaceNeighborsDevice>();
 
   std::size_t evaluatedNeighborTraces{0};
-  std::size_t nodalDisplacementsCounter{0};
+  std::size_t surfaceCounter{0};
   std::size_t analyticCounter = 0;
   // at most, as each face counts here, but a neighbor only once in the recorder
   std::size_t configBoundaryBytes = 0;
@@ -74,7 +74,7 @@ void sizeScratchpads(LTS::Layer& layer,
       }
 
       if (cellInformation[cell].faceTypes[face] == FaceType::FreeSurfaceGravity) {
-        ++nodalDisplacementsCounter;
+        ++surfaceCounter;
       }
 
       if (cellInformation[cell].faceTypes[face] == FaceType::Analytical) {
@@ -95,8 +95,8 @@ void sizeScratchpads(LTS::Layer& layer,
   layer.setEntrySize<LTS::DerivativesScratch>(
       recording::predictorCells<Cfg>(layer, {}).writing.size() *
       kernels::SolverOf<Cfg>::DerivativesSize * sizeof(real));
-  layer.setEntrySize<LTS::NodalAvgDisplacements>(nodalDisplacementsCounter *
-                                                 NodalDisplacementsSize * sizeof(real));
+  layer.setEntrySize<LTS::SurfaceScratch>(
+      surfaceCounter * kernels::LocalBoundary<Cfg>::SurfaceScratchSize * sizeof(real));
 
   LTS::setSolverScratchpadSizes<Cfg>(layer);
 
@@ -144,7 +144,7 @@ void recordWavePropagation(LTS::Storage& cells,
       recording::LocalIntegrationRecorder<Cfg>(
           gravitationalAcceleration, hostFaces, deviceFaces, integrals)
           .record(layer);
-      recording::NeighIntegrationRecorder<Cfg>(correction, integrals).record(layer);
+      recording::NeighIntegrationRecorder<Cfg>(deviceFaces, correction, integrals).record(layer);
     });
   }
 }

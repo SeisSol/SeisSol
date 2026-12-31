@@ -782,6 +782,7 @@ def main():
             interface_pairs=adg.interface.pairs if adg.nodalMaterial else 0,
             fault_flux_indices=adg.faultFluxCoefficients(),
             fault_hands_traction=adg.faultHandsTraction(),
+            surface_hands_pressure="gpu" in targets and adg.surfaceHandsPressure(),
             pads_outputs=adg.padsOutputs(),
             flux_numbers=adg.fluxNumbers(),
             prefers_integrals=adg.prefersIntegrals(),
@@ -935,6 +936,12 @@ def main():
                 # the correctors of the faces from the numbers of their waves
                 # (see FactoredFlux in OperatorLayout.h)
                 "gpu_faceCorrectorsFactored",
+                # the free surface with gravity on the device: the trace that it
+                # hands its cell, or its displacement and the flux of that (see
+                # SurfaceHandsPressure in OperatorLayout.h)
+                "gpu_fsgTrace",
+                "gpu_fsgKernel",
+                "gpu_fsgFlux",
                 # (see ReadsNeighborIntegrals in FaceTraces.h)
                 "gpu_integralCorrectors",
                 "gpu_substepIntegrals",

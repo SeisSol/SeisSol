@@ -873,6 +873,7 @@ def generate_layout(
     interface_pairs: int = 0,
     fault_flux_indices=(),
     fault_hands_traction: bool = False,
+    surface_hands_pressure: bool = False,
     pads_outputs: bool = False,
     flux_numbers=(0, 0),
     prefers_integrals: bool = False,
@@ -976,6 +977,10 @@ def generate_layout(
         "// trace of a neighbor (the kernel tractionTraces)\n",
         "inline constexpr bool FaultHandsTraction = "
         f"{'true' if fault_hands_traction else 'false'};\n",
+        "// whether a face of the free surface with gravity hands its cell, on a\n",
+        "// device, its pressure as the trace of a neighbor (the kernel fsgTrace)\n",
+        "inline constexpr bool SurfaceHandsPressure = "
+        f"{'true' if surface_hands_pressure else 'false'};\n",
         "// whether what a cell writes on its faces, and its time integral, fill\n",
         "// whole blocks of the memory of a device (see padsOutputs)\n",
         "inline constexpr bool PadsOutputs = "

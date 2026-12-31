@@ -74,7 +74,9 @@ void Spacetime<Cfg>::setGlobalData(const CompoundGlobalData<Cfg>& global) {
   if constexpr (JoinsStepsOnDevice) {
     deviceJoinedStepKrnlPrototype_.bindGlobals(*global.onDevice);
   }
-  deviceFsgKernelPrototype_.bindGlobals(*global.onDevice);
+  if constexpr (!SurfaceHandsPressure<Cfg>) {
+    deviceFsgKernelPrototype_.bindGlobals(*global.onDevice);
+  }
 #endif
 }
 
@@ -316,11 +318,13 @@ void Spacetime<Cfg>::computeBatchedAder(
                runtime,
                [](auto& /*krnl*/, auto& /*layer*/, auto& /*batch*/) {});
 
-  if (updateDisplacement) {
-    auto& bc = tmp.gravitationalFreeSurfaceBc;
-    for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-      bc.evaluateOnDevice(
-          face, deviceFsgKernelPrototype_, dataTable, timeStepWidth, device_, runtime);
+  if constexpr (!SurfaceHandsPressure<Cfg>) {
+    if (updateDisplacement) {
+      auto& bc = tmp.gravitationalFreeSurfaceBc;
+      for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+        bc.evaluateOnDevice(
+            face, deviceFsgKernelPrototype_, dataTable, timeStepWidth, device_, runtime);
+      }
     }
   }
 #else

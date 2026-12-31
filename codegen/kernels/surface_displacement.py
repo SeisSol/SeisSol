@@ -13,6 +13,7 @@ import numpy as np
 from kernels.common import cold_kernel_attrs, generate_kernel_name_prefix
 from kernels.multsim import OptionalDimTensor
 from yateto import Scalar, Tensor, simpleParameterSpace
+from yateto.util import tensor_from_constant_expression
 
 
 def addVelocity(aderdg, faceDisplacement, velocities):
@@ -42,6 +43,122 @@ def velocitiesOf(aderdg, trace):
         np.array_equal(selection[offset : offset + 3], np.eye(3))
     ), "the velocities are three consecutive quantities, in order"
     return trace["lp"].subslice("p", offset, offset + 3)
+
+
+def addSurfaceTrace(
+    generator,
+    aderdg,
+    faceDisplacement,
+    normalRows,
+    gatherNormalRows,
+    invImp,
+    rhoG,
+    coeffs,
+    powers,
+):
+    """Adds the kernel gpu_fsgTrace: a step of the faces of the free surface with
+    gravity, all in one launch, from the traces that the time derivatives of their cells
+    leave there (see surfaceHandsPressure in ADERDGBase).
+
+    It moves the surface as fsgKernel does, by the Taylor series of the height eta of the
+    surface, eta_t = u - 1/Z (rho g eta - p), but in the modes of the face, in which the
+    traces are. And in place of the integral of eta, from which fsgFlux forms a flux, it
+    writes the trace that the cell reads as the one of a neighbour: a stress that is the
+    pressure of what is displaced, -rho g times that integral in each of the normal
+    components, and no velocity. The corrector of the cell applies the operator of the
+    face to its own trace less this one. That operator is AminusT (M - 1) in the
+    coordinates of the face, for the map M of the condition (foldFreeSurfaceGravity) and
+    the flux AminusT of the state outside, and M - 1 is -2 for these components. So the
+    trace adds AminusT times -2 rho g times the integral, which is what fsgFlux lifts.
+
+    `normalRows` takes, by the statement `gatherNormalRows`, the rows of the rotation
+    into the coordinates of the face that make the normal stress and the velocities
+    there."""
+    modes = aderdg.num2DBasisFunctions()
+    vidx = aderdg.velocityOffset()
+    carriesShear = vidx > 1
+    traces = aderdg.faceDerivativeTraces()
+
+    def ofModes(name, columns):
+        return OptionalDimTensor(
+            name,
+            aderdg.Q.optName(),
+            aderdg.Q.optSize(),
+            aderdg.Q.optPos(),
+            (modes, columns),
+            temporary=True,
+        )
+
+    normalStress = normalRows["pq"].subslice("p", 0, 1)
+    normal = normalRows["pi"].subslice("p", 1, 2).subslice("i", vidx, vidx + 3)
+    # what the medium inside adds to the change of eta: u + p/Z of a trace
+    rising = Tensor("fsgRising", (1, aderdg.numQuantities()), temporary=True)
+    # (V2nTo2m has the mass matrix of the face, which the lift of a flux takes it with)
+    toModes = tensor_from_constant_expression(
+        "fsgToModes",
+        aderdg.db.M2inv[aderdg.t("lk")] * aderdg.db.V2nTo2m[aderdg.t("kn")],
+        target_indices="ln",
+        zero_tolerance=1e-14,
+    )
+    # eta and its time derivatives
+    heights = [ofModes(f"fsgHeight{i}", 1) for i in range(aderdg.order + 1)]
+    statements = [
+        gatherNormalRows(),
+        rising["pq"]
+        <= normalRows["pq"].subslice("p", 1, 2) - invImp[""] * normalStress,
+        heights[0]["lp"] <= toModes["ln"] * faceDisplacement["ni"] * normal,
+    ]
+    for trace, before, height in zip(traces, heights, heights[1:]):
+        statements.append(
+            height["lp"]
+            <= trace["lq"] * rising["pq"] - invImp[""] * (rhoG[""] * before["lp"])
+        )
+
+    def total(factors, terms):
+        first, *others = (factor * term for factor, term in zip(factors, terms))
+        for other in others:
+            first = first + other
+        return first
+
+    integral = ofModes("fsgIntegral", 1)
+    raised = ofModes("fsgRaised", 1)
+    statements += [
+        integral["lp"] <= total(powers, [height["lp"] for height in heights]),
+        raised["lp"] <= total(coeffs[1:], [height["lp"] for height in heights[1:]]),
+    ]
+    if carriesShear:
+        # a displacement of three components takes the motion of the medium as it is, and
+        # along the normal what the surface moves on top of that
+        moved = ofModes("fsgMoved", 3)
+        excess = ofModes("fsgExcess", 1)
+        displaced = ofModes("fsgDisplaced", 3)
+        velocities = [trace["li"].subslice("i", vidx, vidx + 3) for trace in traces]
+        statements += [
+            moved["li"] <= total(coeffs[1:], velocities),
+            excess["lp"] <= raised["lp"] - moved["li"] * normal,
+            displaced["li"] <= moved["li"] + excess["lp"] * normal,
+            faceDisplacement["ni"]
+            <= faceDisplacement["ni"]
+            + aderdg.db.V2mTo2n[aderdg.t("nl")] * displaced["li"],
+        ]
+    else:
+        statements.append(
+            faceDisplacement["ni"]
+            <= faceDisplacement["ni"]
+            + aderdg.db.V2mTo2n[aderdg.t("nl")] * raised["lp"] * normal
+        )
+
+    # (a cell reads the trace of a neighbour in the parametrisation of that one)
+    pressed = np.zeros((1, aderdg.numQuantities()))
+    pressed[0, : 3 if carriesShear else 1] = 1.0
+    pressed = Tensor("fsgPressed", pressed.shape, pressed)
+    pressure = ofModes("fsgPressure", 1)
+    statements += [
+        pressure["mp"]
+        <= -rhoG[""] * (aderdg.traceReflection[aderdg.t("ml")] * integral["lp"]),
+        aderdg.faceTrace["mq"] <= pressure["mp"] * pressed["pq"],
+    ]
+    generator.add("gpu_fsgTrace", statements, target="gpu")
 
 
 def addKernels(generator, aderdg, include_tensors, targets):
@@ -490,6 +607,20 @@ def addKernels(generator, aderdg, include_tensors, targets):
             ]
 
             return kernel
+
+        if target == "gpu" and aderdg.surfaceHandsPressure():
+            addSurfaceTrace(
+                generator,
+                aderdg,
+                faceDisplacement,
+                TinvRows,
+                gatherTinvRows,
+                invImp,
+                rhoG,
+                coeffs,
+                powers,
+            )
+            continue
 
         # a device kernel writes each temporary once, see singleDefinitions
         with aderdg.singleDefinitions(target == "gpu"):

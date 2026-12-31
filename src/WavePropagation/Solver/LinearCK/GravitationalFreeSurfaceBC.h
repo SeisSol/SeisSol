@@ -47,7 +47,33 @@ class GravitationalFreeSurfaceBc {
       : gravitationalAcceleration_(gravitationalAcceleration) {};
 
   constexpr static PerformanceEstimate metrics(int8_t face) {
-    return SEISSOL_KERNEL_ESTIMATE(kernel::fsgKernel<Cfg>, kernel::gpu_fsgKernel<Cfg>)(face);
+#ifdef ACL_DEVICE
+    if constexpr (SurfaceHandsPressure<Cfg>) {
+      // with the traces of the time derivatives that the face reads
+      return PerformanceEstimate::fromKernel<kernel::gpu_fsgTrace<Cfg>>() +
+             PerformanceEstimate::fromKernel<kernel::faceDerivatives<Cfg>>(face);
+    } else {
+      return PerformanceEstimate::fromKernels<kernel::fsgKernel<Cfg>, kernel::gpu_fsgKernel<Cfg>>(
+          face);
+    }
+#else
+    return PerformanceEstimate::fromKernel<kernel::fsgKernel<Cfg>>(face);
+#endif
+  }
+
+  /// Sets the coefficients of the Taylor series of the displacement over a step of the width
+  /// `timeStepWidth`: at its end (coeff), and of the integral over it (fsgpower).
+  template <typename KernelT>
+  static void setSeries(KernelT& kernel, double timeStepWidth) {
+    double atEnd = 1;
+    double integral = timeStepWidth;
+    kernel.fsgpower(0) = integral;
+    for (std::size_t i = 0; i < Cfg::ConvergenceOrder; ++i) {
+      atEnd *= timeStepWidth / static_cast<double>(i + 1);
+      integral *= timeStepWidth / static_cast<double>(i + 2);
+      kernel.coeff(i + 1) = atEnd;
+      kernel.fsgpower(i + 1) = integral;
+    }
   }
 
   template <typename MappingKrnl>
@@ -77,20 +103,10 @@ class GravitationalFreeSurfaceBc {
     kernel.faceDisplacement = displacementNodalData;
     kernel.Iint = integratedDisplacementNodalData;
 
-    double coeffTmp = 1;
-    double powerTmp = timeStepWidth;
-
-    kernel.fsgpower(0) = timeStepWidth;
-
     for (std::size_t i = 0; i < Cfg::ConvergenceOrder; ++i) {
       kernel.dQ(i) = derivatives + yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
-
-      coeffTmp *= timeStepWidth / static_cast<double>(i + 1);
-      powerTmp *= timeStepWidth / static_cast<double>(i + 2);
-
-      kernel.coeff(i + 1) = coeffTmp;
-      kernel.fsgpower(i + 1) = powerTmp;
     }
+    setSeries(kernel, timeStepWidth);
 
     const double rho = materialData.local->getDensity();
     const double g = gravitationalAcceleration_; // [m/s^2]
@@ -105,13 +121,18 @@ class GravitationalFreeSurfaceBc {
   }
 
 #ifdef ACL_DEVICE
+  /// The same for the sides `faceIdx` of the cells of the table `dataTable`, on the device; where
+  /// the surface hands its cells a trace, kernels::LocalBoundary::moveSurfaceBatched does that
+  /// instead.
   template <typename MappingKrnl>
   void evaluateOnDevice(unsigned faceIdx,
                         MappingKrnl&& fsgKernelBase,
                         recording::ConditionalTable& dataTable,
                         double timeStepWidth,
                         device::DeviceInstance& /*device*/,
-                        seissol::parallel::runtime::StreamRuntime& runtime) {
+                        seissol::parallel::runtime::StreamRuntime& runtime)
+    requires(!SurfaceHandsPressure<Cfg>)
+  {
 
     using namespace seissol::recording;
     auto* deviceStream = runtime.stream();
@@ -157,18 +178,7 @@ class GravitationalFreeSurfaceBc {
       kernel.faceDisplacement = displacementsPtrs;
       kernel.Iint = integratedDisplacementNodalPtrs;
 
-      double coeffTmp = 1;
-      double powerTmp = timeStepWidth;
-
-      kernel.fsgpower(0) = timeStepWidth;
-
-      for (std::size_t i = 0; i < Cfg::ConvergenceOrder; ++i) {
-        coeffTmp *= timeStepWidth / static_cast<double>(i + 1);
-        powerTmp *= timeStepWidth / static_cast<double>(i + 2);
-
-        kernel.coeff(i + 1) = coeffTmp;
-        kernel.fsgpower(i + 1) = powerTmp;
-      }
+      setSeries(kernel, timeStepWidth);
 
       const auto maxTmpMem = yateto::getMaxTmpMemRequired(kernel);
       auto tmpMem = runtime.memoryHandle<real>((maxTmpMem * numElements) / sizeof(real));

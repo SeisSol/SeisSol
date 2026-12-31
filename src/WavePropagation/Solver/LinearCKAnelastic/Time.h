@@ -63,7 +63,9 @@ class Spacetime : public SpacetimeKernel<Cfg> {
 
 #ifdef ACL_DEVICE
   kernel::gpu_derivative<Cfg> deviceKrnlPrototype_;
-  kernel::gpu_fsgKernel<Cfg> deviceFsgKernelPrototype_;
+  // (not where the surface hands its cells a trace, see LocalBoundary::moveSurfaceBatched)
+  std::conditional_t<SurfaceHandsPressure<Cfg>, std::monostate, kernel::gpu_fsgKernel<Cfg>>
+      deviceFsgKernelPrototype_;
   device::DeviceInstance& device_ = device::DeviceInstance::instance();
 #endif
 };

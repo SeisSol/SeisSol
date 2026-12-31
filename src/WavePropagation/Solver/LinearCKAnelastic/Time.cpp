@@ -66,7 +66,9 @@ void Spacetime<Cfg>::setGlobalData(const CompoundGlobalData<Cfg>& global) {
 
 #ifdef ACL_DEVICE
   deviceKrnlPrototype_.bindGlobals(*global.onDevice);
-  deviceFsgKernelPrototype_.bindGlobals(*global.onDevice);
+  if constexpr (!SurfaceHandsPressure<Cfg>) {
+    deviceFsgKernelPrototype_.bindGlobals(*global.onDevice);
+  }
 #endif
 }
 
@@ -337,11 +339,13 @@ void Spacetime<Cfg>::computeBatchedAder(
   }
 
   // the displacement of the faces with the free surface with gravity, from the derivatives
-  if (updateDisplacement) {
-    auto& bc = tmp.gravitationalFreeSurfaceBc;
-    for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-      bc.evaluateOnDevice(
-          face, deviceFsgKernelPrototype_, dataTable, timeStepWidth, device_, runtime);
+  if constexpr (!SurfaceHandsPressure<Cfg>) {
+    if (updateDisplacement) {
+      auto& bc = tmp.gravitationalFreeSurfaceBc;
+      for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+        bc.evaluateOnDevice(
+            face, deviceFsgKernelPrototype_, dataTable, timeStepWidth, device_, runtime);
+      }
     }
   }
 #else

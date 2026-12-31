@@ -158,9 +158,11 @@ struct EnergyData : public initializer::VariantVariable<EnergyDataOf> {};
 struct IntegratedDofsScratch : public initializer::VariantScratchpad<Real> {};
 /// Scratch memory of the device for the evolution of the cells, of which they keep traces only.
 struct DerivativesScratch : public initializer::VariantScratchpad<Real> {};
-/// Scratch memory of the device: per face of a free surface with gravity, its displacement along
-/// the normal at the nodes, integrated over the time step (not an average).
-struct NodalAvgDisplacements : public initializer::VariantScratchpad<Real> {};
+/// Scratch memory of the device: per face of a free surface with gravity, what one kernel leaves
+/// there for another one (kernels::LocalBoundary::SurfaceScratchSize): the traces of the time
+/// derivatives of the cell, or the displacement along the normal at the nodes, integrated over the
+/// time step.
+struct SurfaceScratch : public initializer::VariantScratchpad<Real> {};
 /// Scratch memory in a build for a device: per face of an analytical boundary, the state behind it
 /// at the nodes, integrated over the time step; the host evaluates it, and the device reads it.
 struct AnalyticScratch : public initializer::VariantScratchpad<Real> {};
@@ -270,7 +272,7 @@ inline void addWavePropagation(Storage& storage, const SimulationSettings& setti
 
     storage.add<IntegratedDofsScratch>(LayerMask(), Alignment, mode);
     storage.add<DerivativesScratch>(LayerMask(), Alignment, mode);
-    storage.add<NodalAvgDisplacements>(LayerMask(), Alignment, mode);
+    storage.add<SurfaceScratch>(LayerMask(), Alignment, mode);
     storage.add<AnalyticScratch>(LayerMask(), Alignment, AllocationMode::HostDevicePinned);
     storage.add<ConfigBoundaryScratch>(LayerMask(), Alignment, mode);
   }

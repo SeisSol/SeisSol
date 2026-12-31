@@ -285,6 +285,7 @@ void LocalIntegrationRecorder<Cfg>::recordFaceOutputs() {
   const auto* cellInformation = currentLayer_->var<LTS::CellInformation>();
   const auto* secondaryInformation = currentLayer_->var<LTS::SecondaryInformation>();
   const auto* surfaceSlots = currentLayer_->var<LTS::SurfaceSlots>();
+  const auto* boundarySlots = currentLayer_->var<LTS::BoundarySlots>();
   const auto& integrals = integrals_.ofLayer(currentLayer_->id());
 
   kernels::FaceOutputBatches<Cfg> batches(idofsPtrs_, dQPtrs_);
@@ -297,11 +298,23 @@ void LocalIntegrationRecorder<Cfg>::recordFaceOutputs() {
       // which a kernel that writes them as one block relies on
       assert(trace == faceTraces[cell][0] + face * kernels::SolverOf<Cfg>::FaceTraceSize);
 
+      const bool gravity = cellInformation[cell].faceTypes[face] == FaceType::FreeSurfaceGravity;
+      if (SurfaceHandsPressure<Cfg> && gravity) {
+        // what the surface follows from (see kernels::LocalBoundary::moveSurfaceBatched)
+        batches.set(
+            cell,
+            face,
+            trace,
+            BufferType::Derivatives,
+            kernels::LocalBoundary<Cfg>::surfaceScratch(*currentLayer_, boundarySlots[cell][face]),
+            nullptr);
+        continue;
+      }
+
       // (no layer without faces of the surface has displacements, see SurfaceLTS; and the condition
       // with gravity moves its faces itself)
       const bool moves = deviceFaces_.displacements != nullptr &&
-                         surfaceSlots[cell][face] != LTS::NoSurfaceSlot &&
-                         cellInformation[cell].faceTypes[face] != FaceType::FreeSurfaceGravity;
+                         surfaceSlots[cell][face] != LTS::NoSurfaceSlot && !gravity;
       // (the trace for a neighbor at the same step is copied only where it crosses to another rank,
       // see initializer::allocateTransferInfo)
       auto buffer = cellInformation[cell].ltsSetup.faceBuffer(face);

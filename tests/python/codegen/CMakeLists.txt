@@ -56,6 +56,7 @@ set(_pytest_codegen_files
     test_fault_traction.py
     test_flux_numbers.py
     test_integral_correctors.py
+    test_surface_trace.py
     test_depfile.py
     test_generate_cli.py
     test_generate_goldenfile.py

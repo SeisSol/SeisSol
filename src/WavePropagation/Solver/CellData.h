@@ -92,6 +92,12 @@ constexpr std::size_t surfaceStressSize() {
     return 0;
   }
 }
+/// The entries of the trace that a face of the free surface with gravity hands its cell
+/// (GravitationalFreeSurfaceFace::pressureTrace); none where it hands it none.
+template <typename Cfg>
+constexpr std::size_t pressureTraceSize() {
+  return SurfaceHandsPressure<Cfg> ? seissol::tensor::faceTrace<Cfg>::size() : 0;
+}
 /// The alignment of what a cell carries at points, its own ones or those of its faces, where its
 /// material varies: where these are a whole number of vectors, the generated kernels take each such
 /// array to start aligned, on a device those that copy it in blocks of 16 bytes.
@@ -248,7 +254,8 @@ struct ExteriorState {
 /// of the impedance, the density times the gravitational acceleration, and the density; see
 /// LocalBoundary::recordFreeSurfaceGravity). Where it may be curved, it keeps in place of the
 /// rotation its unit normal at the nodes the displacement is kept at, the weights that make the
-/// normal stress there of the components of the stress, and the state outside.
+/// normal stress there of the components of the stress, and the state outside. On a device, a face
+/// may keep what it hands its cell in a step as the trace of a neighbor (SurfaceHandsPressure).
 template <typename Cfg>
 struct GravitationalFreeSurfaceFace {
   alignas(Alignment) Real<Cfg> dataT[seissol::tensor::T<Cfg>::size()]{};
@@ -259,6 +266,7 @@ struct GravitationalFreeSurfaceFace {
   alignas(cell_data::interfaceAlignment<Cfg>())
       Real<Cfg> surfaceStress[zeroGuard(cell_data::surfaceStressSize<Cfg>())]{};
   ExteriorState<Cfg> exterior;
+  alignas(Alignment) Real<Cfg> pressureTrace[zeroGuard(cell_data::pressureTraceSize<Cfg>())]{};
 };
 
 /// A face of a Dirichlet condition: the condition as an affine map of the state in the coordinates

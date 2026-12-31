@@ -149,8 +149,14 @@ def test_every_kernel_has_a_test(kernels, configuration):
     device = {name for name in names if "gpu_" in name}
     alone = {name for name in device if name.replace("gpu_", "") not in names}
     inSteps = configuration.startswith("poroelastic-")
-    # (the integral of the output adds what it reads, and the host does so without a kernel)
-    alone -= {"gpu_faceTraces", "gpu_faceCorrectors", "gpu_integrateDofs"}
+    # (the integral of the output adds what it reads, and the host does so without a kernel; the
+    # trace of a surface with gravity takes the place of two kernels, see test_surface_trace.py)
+    alone -= {
+        "gpu_faceTraces",
+        "gpu_faceCorrectors",
+        "gpu_integrateDofs",
+        "gpu_fsgTrace",
+    }
     members = range(len(SUBSTEPS_OF_KERNELS))
     alone -= {f"_gpu_faceSubsteps_{face + 4 * k}" for face in range(4) for k in members}
     alone -= {f"_gpu_faceOutputs_{k}" for k in members}

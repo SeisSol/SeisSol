@@ -46,6 +46,7 @@
 #include "Core/Common/Constants.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
+#include "FaceOperators.h"
 #include "FaceTraces.h"
 #include "GeneratedCode/coefficients.h"
 #include "GeneratedCode/init.h"
@@ -161,20 +162,6 @@ struct VolumeForm {
 
 #undef SEISSOL_FACE_MATRIX
 
-/// what a field holds for one fused simulation, as a matrix of modes by quantities
-template <typename Cfg, typename ViewT>
-auto fieldOf(ViewT view, std::size_t simulation, std::size_t quantities) -> Eigen::MatrixXd {
-  constexpr std::size_t Basis = tensor::Q<Cfg>::Shape[multisim::BasisDim<Cfg>];
-  auto sliced = multisim::simtensor<Cfg>(view, simulation);
-  Eigen::MatrixXd field = Eigen::MatrixXd::Zero(Basis, quantities);
-  for (std::size_t row = 0; row < Basis; ++row) {
-    for (std::size_t column = 0; column < quantities; ++column) {
-      field(row, column) = sliced(row, column);
-    }
-  }
-  return field;
-}
-
 /// The scalars of the flux of a face, read off its operator in face coordinates, `god` times the
 /// coefficient matrix of the normal, scaled as the setup scales them. A material that does not vary
 /// along the face has the same at every point.
@@ -195,65 +182,6 @@ void setScalars(const GodViewT& god,
     }
     for (std::size_t node = 0; node < FluxFaceNodes<Cfg>; ++node) {
       local.fluxCoefficients[face][c][node] = static_cast<Real<Cfg>>(scale * value);
-    }
-  }
-}
-
-/// The coordinates of a face: a general orthonormal frame, the normal first. The first tangent of a
-/// face is one of its edges, so nothing may lean on a particular choice.
-struct FaceFrame {
-  std::array<CoordinateT, Cell::Dim> directions{};
-
-  [[nodiscard]] const CoordinateT& normal() const { return directions[0]; }
-
-  /// `material` in these coordinates, as the setup turns it before it forms the matrices of a face;
-  /// an isotropic one is the same in every frame.
-  template <typename MaterialT>
-  [[nodiscard]] MaterialT turned(const MaterialT& material) const {
-    std::array<double, 36> bond{};
-    seissol::model::getBondMatrix(directions[0], directions[1], directions[2], bond);
-    return seissol::model::getRotatedMaterialCoefficients(bond, material);
-  }
-};
-
-/// A random frame, with its rotations.
-template <typename Cfg>
-FaceFrame randomRotation(std::mt19937& rng, Real<Cfg>* matT, Real<Cfg>* matTinv) {
-  std::normal_distribution<double> gauss(0.0, 1.0);
-  Eigen::Matrix3d noise;
-  for (int i = 0; i < 3; ++i) {
-    for (int j = 0; j < 3; ++j) {
-      noise(i, j) = gauss(rng);
-    }
-  }
-  Eigen::Matrix3d frame = Eigen::HouseholderQR<Eigen::Matrix3d>(noise).householderQ();
-  if (frame.determinant() < 0) {
-    frame.col(2) *= -1.0;
-  }
-  FaceFrame result;
-  for (int i = 0; i < 3; ++i) {
-    result.directions[i] = CoordinateT{frame(0, i), frame(1, i), frame(2, i)};
-  }
-  auto viewT = init::T<Cfg>::view::create(matT);
-  auto viewTinv = init::Tinv<Cfg>::view::create(matTinv);
-  seissol::model::getFaceRotationMatrix<Cfg>(
-      result.directions[0], result.directions[1], result.directions[2], viewT, viewTinv);
-  return result;
-}
-
-/// Requires the update `got` of every fused simulation to be `expected` of that simulation.
-template <typename Cfg>
-void requireUpdate(const Eigen::MatrixXd& got, const Eigen::MatrixXd& expected) {
-  // Entries of an output quantity cancel against each other, so what one of them may be off by
-  // follows the size of that quantity in the update, not its own. The quantities themselves
-  // differ by orders of magnitude -- a stress by the moduli, a velocity by the inverse density --
-  // so each is measured against its own column.
-  constexpr double Tolerance = godunovTolerance<Cfg>();
-  for (Eigen::Index column = 0; column < expected.cols(); ++column) {
-    const double scale = std::max(1.0, expected.col(column).cwiseAbs().maxCoeff());
-    for (Eigen::Index row = 0; row < expected.rows(); ++row) {
-      REQUIRE(got(row, column) ==
-              doctest::Approx(expected(row, column)).epsilon(Tolerance).scale(scale));
     }
   }
 }

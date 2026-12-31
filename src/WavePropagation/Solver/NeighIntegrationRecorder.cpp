@@ -73,6 +73,7 @@ void NeighIntegrationRecorder<Cfg>::recordNeighborTraces() {
   const auto* faceNeighborsDevice = currentLayer_->var<LTS::FaceNeighborsDevice>();
   const auto* cellInformation = currentLayer_->var<LTS::CellInformation>();
   const auto* drMappingDevice = currentLayer_->var<LTS::DRMappingDevice>(Cfg());
+  const auto* boundarySlots = currentLayer_->var<LTS::BoundarySlots>();
   real* tracesScratch =
       static_cast<real*>(
           currentLayer_->var<LTS::IntegratedDofsScratch>(Cfg(), AllocationPlace::Device)) +
@@ -104,6 +105,9 @@ void NeighIntegrationRecorder<Cfg>::recordNeighborTraces() {
       if (FaultHandsTraction<Cfg> &&
           cellInformation[cell].faceTypes[face] == FaceType::DynamicRupture) {
         neighborTraces_[cell][face] = drMappingDevice[cell][face].tractionTrace;
+      } else if (SurfaceHandsPressure<Cfg> &&
+                 cellInformation[cell].faceTypes[face] == FaceType::FreeSurfaceGravity) {
+        neighborTraces_[cell][face] = deviceFaces_.gravity[boundarySlots[cell][face]].pressureTrace;
       } else if (cellInformation[cell].faceTypes[face] != FaceType::Regular) {
         neighborTraces_[cell][face] = zeroTrace;
       } else if (!kernels::traceCompatible(configIdOf<Cfg>(),

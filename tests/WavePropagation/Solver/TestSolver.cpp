@@ -12,6 +12,7 @@
 #include "FlopCounting.t.h"
 #include "JoinedStep.t.h"
 #include "NeighborIntegrals.t.h" // IWYU pragma: keep
+#include "SurfaceTrace.t.h"      // IWYU pragma: keep
 
 #ifdef SEISSOL_KERNELS_LINEARCKANELASTIC
 #include "AnelasticFold.t.h"

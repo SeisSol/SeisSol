@@ -21,6 +21,7 @@
 #include "Core/Common/Constants.h"
 #include "Core/Common/Real.h"
 #include "FaceCorrector.t.h"
+#include "FaceOperators.h"
 #include "FaceTraces.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/kernel.h"
@@ -75,9 +76,8 @@ struct HasFluxNumbers : std::bool_constant<FactoredFlux<Cfg>> {};
 constexpr FaceType WaveFaceTypes[] = {
     FaceType::Regular, FaceType::FreeSurface, FaceType::Outflow, FaceType::FreeSurfaceGravity};
 
-/// Forms the operator of a face that lies askew as the setup does (CellLocalMatrices.cpp), of a
-/// cell of the material `local` towards `neighbor` or a boundary, in `target`; the normal of the
-/// face.
+/// Forms the operator of a face that lies askew, of a cell of the material `local` towards
+/// `neighbor` or a boundary, in `target`; the normal of the face.
 template <typename Cfg>
 CoordinateT formOperator(std::mt19937& rng,
                          const model::MaterialOf<Cfg>& local,
@@ -85,80 +85,11 @@ CoordinateT formOperator(std::mt19937& rng,
                          FaceType faceType,
                          double fluxScale,
                          Real<Cfg>* target) {
-  using real = Real<Cfg>;
   // (the operators of a cell need not start where the kernels take them)
-  alignas(Alignment) std::array<real, tensor::AplusT<Cfg>::size()> aplus{};
-  alignas(Alignment) std::array<real, tensor::T<Cfg>::size()> matT{};
-  alignas(Alignment) std::array<real, tensor::Tinv<Cfg>::size()> matTinv{};
-  const auto frame = facecorrectortest::randomRotation<Cfg>(rng, matT.data(), matTinv.data());
-
-  alignas(Alignment) std::array<real, tensor::QgodLocal<Cfg>::size()> godLocal{};
-  alignas(Alignment) std::array<real, tensor::QgodNeighbor<Cfg>::size()> godNeighbor{};
-  auto viewGodLocal = init::QgodLocal<Cfg>::view::create(godLocal.data());
-  auto viewGodNeighbor = init::QgodNeighbor<Cfg>::view::create(godNeighbor.data());
-  seissol::model::getTransposedGodunovState(
-      frame.turned(local), frame.turned(neighbor), faceType, viewGodLocal, viewGodNeighbor);
-  takeOwnTraceOff<Cfg>(viewGodLocal);
-  alignas(Alignment) std::array<real, tensor::star<Cfg>::size(0)> star{};
-  auto viewStar = init::star<Cfg>::template view<0>::create(star.data());
-  initializer::liftedCoefficientMatrix<Cfg>(
-      frame.turned(local), AlwaysWeightAdjusted<Cfg>, viewStar);
-
-  alignas(Alignment) std::array<real, tensor::QcorrLocal<Cfg>::size()> qcorrLocal{};
-  kernel::computeFluxSolverLocal<Cfg> localSolver{};
-  localSolver.fluxScale = fluxScale;
-  localSolver.AplusT = aplus.data();
-  localSolver.QgodLocal = godLocal.data();
-  localSolver.QcorrLocal = qcorrLocal.data();
-  localSolver.T = matT.data();
-  localSolver.Tinv = matTinv.data();
-  localSolver.star(0) = star.data();
-  localSolver.execute();
-
-  if (faceType == FaceType::FreeSurfaceGravity || faceType == FaceType::Dirichlet) {
-    // the ghost state of the condition is a map of the state of the cell, in the coordinates of the
-    // face
-    alignas(Alignment) std::array<real, tensor::Tinv<Cfg>::size()> identityTinv{};
-    const auto identity =
-        init::identityT<Cfg>::view::create(const_cast<real*>(init::identityT<Cfg>::Values));
-    init::Tinv<Cfg>::view::create(identityTinv.data()).forall([&](const auto* entry, real& value) {
-      value = identity.isInRange(entry[0], entry[1]) ? identity(entry[0], entry[1]) : 0;
-    });
-    alignas(Alignment) std::array<real, tensor::AminusT<Cfg>::size()> aminus{};
-    alignas(Alignment) std::array<real, tensor::QcorrNeighbor<Cfg>::size()> qcorrNeighbor{};
-    kernel::computeFluxSolverNeighbor<Cfg> neighborSolver{};
-    neighborSolver.fluxScale = fluxScale;
-    neighborSolver.AminusT = aminus.data();
-    neighborSolver.QgodNeighbor = godNeighbor.data();
-    neighborSolver.QcorrNeighbor = qcorrNeighbor.data();
-    neighborSolver.T = matT.data();
-    neighborSolver.Tinv = identityTinv.data();
-    neighborSolver.star(0) = star.data();
-    neighborSolver.execute();
-
-    if (faceType == FaceType::FreeSurfaceGravity) {
-      kernel::foldFreeSurfaceGravity<Cfg> foldSolver{};
-      foldSolver.bindGlobals(seissol::Pool<Cfg>::host());
-      foldSolver.AplusT = aplus.data();
-      foldSolver.AminusT = aminus.data();
-      foldSolver.Tinv = matTinv.data();
-      foldSolver.execute();
-    } else {
-      std::normal_distribution<double> gauss(0.0, 1.0);
-      alignas(Alignment) std::array<real, tensor::dirichletMap<Cfg>::size()> dirichletMap{};
-      for (auto& value : dirichletMap) {
-        value = static_cast<real>(gauss(rng));
-      }
-      kernel::foldDirichlet<Cfg> foldSolver{};
-      foldSolver.AplusT = aplus.data();
-      foldSolver.AminusT = aminus.data();
-      foldSolver.Tinv = matTinv.data();
-      foldSolver.dirichletMap = dirichletMap.data();
-      foldSolver.execute();
-    }
-  }
-  std::copy(aplus.begin(), aplus.end(), target);
-  return frame.normal();
+  const auto operators =
+      facecorrectortest::formOperators<Cfg>(rng, local, neighbor, faceType, fluxScale);
+  std::copy(operators.own.begin(), operators.own.end(), target);
+  return operators.normal;
 }
 
 /// The impedances of a material for its pressure and its shear waves.

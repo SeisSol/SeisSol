@@ -114,7 +114,9 @@ class Spacetime : public SpacetimeKernel<Cfg> {
   kernel::gpu_derivative<Cfg> deviceKrnlPrototype_;
   std::conditional_t<JoinsStepsOnDevice, kernel::gpu_joinedStep<Cfg>, std::monostate>
       deviceJoinedStepKrnlPrototype_;
-  kernel::gpu_fsgKernel<Cfg> deviceFsgKernelPrototype_;
+  // (not where the surface hands its cells a trace, see LocalBoundary::moveSurfaceBatched)
+  std::conditional_t<SurfaceHandsPressure<Cfg>, std::monostate, kernel::gpu_fsgKernel<Cfg>>
+      deviceFsgKernelPrototype_;
   device::DeviceInstance& device_ = device::DeviceInstance::instance();
 #endif
 };

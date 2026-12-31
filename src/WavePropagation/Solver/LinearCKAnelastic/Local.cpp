@@ -225,6 +225,7 @@ void Local<Cfg>::computeBatchedIntegral(
     // the trace of the time integral on every face, which the corrector of the cell reads together
     // with the one its neighbor writes there, and what else the cells leave on their faces
     faceOutputs_.writeBatched(dataTable, resetBuffers, substeps, runtime);
+    boundary_.moveSurfaceBatched(dataTable, timeStepWidth, runtime);
 
     curvedSplit_.applyBatched(dataTable, runtime);
 

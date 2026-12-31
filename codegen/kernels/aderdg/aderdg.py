@@ -2499,6 +2499,18 @@ class ADERDGBase(ABC):
         leaves the pressure of the fluid as it is."""
         return not self.nodalMaterial and not extra_face_blocks(self.extendedBlocks())
 
+    def surfaceHandsPressure(self):
+        """Whether a face of the free surface with gravity hands its cell, on a device,
+        the pressure of what it displaces as the trace of a neighbour
+        (kernels.surface_displacement.addSurfaceTrace), as a fault does with its
+        traction (faultHandsTraction). It reads the traces of the time derivatives of the
+        cell for that, which the cell leaves on the face as on any other whose neighbour
+        evaluates them. So one kernel does all of these faces of a layer. (Not one of
+        GemmForge, which does not copy a column of a tensor to another one.)"""
+        return self.faultHandsTraction() and not self.kwargs.get(
+            "old_gpu_interface", True
+        )
+
     def nodalTemporary(self, name, shape, pattern=None):
         """A temporary of the nodal path.
 

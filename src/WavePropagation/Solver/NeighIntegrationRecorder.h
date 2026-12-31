@@ -15,6 +15,7 @@
 #include "Core/Memory/Descriptor/LTS.h"
 #include "GeneratedCode/configboundary.h"
 #include "WavePropagation/Physics/Common.h"
+#include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/IntegralExchange.h"
 #include "WavePropagation/Solver/Solver.h"
 #include "WavePropagation/Solver/SolverSelector.h"
@@ -40,9 +41,13 @@ class NeighIntegrationRecorder : public AbstractRecorder {
   public:
   using real = Real<Cfg>;
 
-  /// For the correction of the form `form`, with `integrals`, which has to outlive the recorder.
-  NeighIntegrationRecorder(const CorrectionForm& form, const IntegralExchange& integrals)
-      : form_(form), integrals_(integrals) {}
+  /// `deviceFaces` has the data of the faces of the boundary conditions of the layer on the device
+  /// (see Boundary). With `integrals` for the correction of the form `form`, which has to outlive
+  /// the recorder.
+  NeighIntegrationRecorder(const BoundaryFacesOfLayer<Cfg>& deviceFaces,
+                           const CorrectionForm& form,
+                           const IntegralExchange& integrals)
+      : deviceFaces_(deviceFaces), form_(form), integrals_(integrals) {}
 
   void record(LTS::Layer& layer) override;
 
@@ -62,9 +67,10 @@ class NeighIntegrationRecorder : public AbstractRecorder {
   private:
   /// The trace of the neighbor on each face of each cell over the time step of the cell, which the
   /// corrector of the face reads: what the neighbor wrote there, the traction of a fault that hands
-  /// the cell that (FaultHandsTraction), the trace of zeros of the layer on any other face without
-  /// neighbor, or for a neighbor that takes a larger time step the traces of its time derivatives
-  /// evaluated over the interval of the cell, into the scratch memory of the layer.
+  /// the cell that (FaultHandsTraction), the pressure of a surface that does so
+  /// (SurfaceHandsPressure), the trace of zeros of the layer on any other face without neighbor, or
+  /// for a neighbor that takes a larger time step the traces of its time derivatives evaluated over
+  /// the interval of the cell, into the scratch memory of the layer.
   void recordNeighborTraces();
   void recordFaceCorrectors();
   /// The correctors of the cells `cells`, which take the traces from the time integrals of the cell
@@ -93,6 +99,7 @@ class NeighIntegrationRecorder : public AbstractRecorder {
   /// The next `bytes` of the scratch of the faces between configurations.
   void* allocateConfigBoundaryScratch(std::size_t bytes);
 
+  BoundaryFacesOfLayer<Cfg> deviceFaces_;
   CorrectionForm form_;
   const IntegralExchange& integrals_;
 

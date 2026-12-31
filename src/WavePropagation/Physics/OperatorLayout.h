@@ -151,6 +151,14 @@ struct OperatorLayout {
   /// state than its traction.
   static constexpr bool FaultHandsTraction = Tables::FaultHandsTraction;
 
+  /// Whether a face of the free surface with gravity hands its cell, on a device, the pressure of
+  /// what it displaces as the trace of a neighbor (GravitationalFreeSurfaceFace::pressureTrace;
+  /// surfaceHandsPressure in the generator). It is then to the corrector as a fault that hands over
+  /// its traction; and it follows from the traces of the time derivatives of the cell. Otherwise,
+  /// and on the host, the local integral adds the flux that the displacement makes
+  /// (kernels::LocalBoundary), and the displacement follows from the time derivatives themselves.
+  static constexpr bool SurfaceHandsPressure = Tables::SurfaceHandsPressure;
+
   /// Whether what a cell writes on its faces, and its time integral, begin at a block of the memory
   /// of a device and have it to themselves up to the last one (paddedOutput), so that a kernel may
   /// fill these blocks (padsOutputs in the generator).
@@ -240,6 +248,8 @@ template <typename Cfg>
 inline constexpr bool FaultSubtractsOwnTrace = OperatorLayout<Cfg>::FaultSubtractsOwnTrace;
 template <typename Cfg>
 inline constexpr bool FaultHandsTraction = OperatorLayout<Cfg>::FaultHandsTraction;
+template <typename Cfg>
+inline constexpr bool SurfaceHandsPressure = OperatorLayout<Cfg>::SurfaceHandsPressure;
 template <typename Cfg>
 inline constexpr std::size_t FluxNumbersPerFace = OperatorLayout<Cfg>::FluxNumbersPerFace;
 template <typename Cfg>

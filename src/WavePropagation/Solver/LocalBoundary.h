@@ -28,12 +28,15 @@
 #include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/FaceTraces.h"
 #include "WavePropagation/Solver/Interface.h"
+#include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/Storage.h"
 
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <cstddef>
+#include <limits>
 #include <memory>
 #include <utils/logger.h>
 #include <vector>
@@ -48,8 +51,11 @@
 #include "Core/Common/Offset.h"
 #include "Core/Parallel/Runtime/HostRuntime.h"
 #include "Core/Parallel/Trace.h"
+#include "WavePropagation/Solver/LinearCK/GravitationalFreeSurfaceBC.h"
+#include "WavePropagation/Solver/TraceConversion.h"
 
 #include <cstring>
+#include <type_traits>
 #include <utility>
 #endif
 
@@ -69,7 +75,8 @@ namespace seissol::kernels {
  *
  * A boundary condition that the local integral computes lives here: its kernels, its contribution
  * on the host (apply()) and on the device (applyBatched(); for the analytical boundary, which
- * depends on the time, evaluateAnalyticalStates() and applyAnalyticalFlux()), and its FLOPs
+ * depends on the time, evaluateAnalyticalStates() and applyAnalyticalFlux(); for the free surface
+ * with gravity, where the corrector takes its flux, moveSurfaceBatched()), and its FLOPs
  * (estimate()); the recorders of the device gather its data (see LocalIntegrationRecorder).
  */
 template <typename Cfg>
@@ -80,13 +87,28 @@ class LocalBoundary {
   /// whether the kernels of the boundary conditions add to the extended update (Qext)
   static constexpr bool ExtendedUpdate = requires(kernel::fsgFlux<Cfg> kernel) { kernel.Qext; };
 
+  /// How much of the scratch memory of a layer on the device a face of the free surface with
+  /// gravity takes (LTS::SurfaceScratch), in reals.
+  static constexpr std::size_t SurfaceScratchSize =
+      SurfaceHandsPressure<Cfg> ? SolverOf<Cfg>::FaceDerivativesSize
+                                : tensor::averageNormalDisplacement<Cfg>::size();
+
+  /// Where the face `slot` of the free surface with gravity of the layer `layer`
+  /// (LTS::BoundarySlots) has its part of that. If the surface hands its cells a trace, they leave
+  /// the traces of their time derivatives there for it (LocalIntegrationRecorder).
+  static real* surfaceScratch(LTS::Layer& layer, std::size_t slot) {
+    return static_cast<real*>(
+               layer.var<LTS::SurfaceScratch>(Cfg(), initializer::AllocationPlace::Device)) +
+           slot * SurfaceScratchSize;
+  }
+
   void setGlobalData(const CompoundGlobalData<Cfg>& global) {
     fsgFlux_.bindGlobals(*global.onHost);
     dirichletFlux_.bindGlobals(*global.onHost);
     nodalFlux_.bindGlobals(*global.onHost);
     foldedBoundaryFlux_.bindGlobals(*global.onHost);
 #ifdef ACL_DEVICE
-    deviceFsgFlux_.bindGlobals(*global.onDevice);
+    deviceSurface_.bindGlobals(*global.onDevice);
     deviceDirichletFlux_.bindGlobals(*global.onDevice);
     deviceNodalFlux_.bindGlobals(*global.onDevice);
     deviceFoldedBoundaryFlux_.bindGlobals(*global.onDevice);
@@ -303,9 +325,57 @@ class LocalBoundary {
   [[nodiscard]] std::size_t batchedTmpMemRequired() const {
 #ifdef ACL_DEVICE
     return yateto::getMaxTmpMemRequired(
-        deviceFsgFlux_, deviceDirichletFlux_, deviceFoldedBoundaryFlux_);
+        deviceSurface_, deviceDirichletFlux_, deviceFoldedBoundaryFlux_);
 #else
     return 0;
+#endif
+  }
+
+  /**
+   * Moves the faces of the free surface with gravity of the cells of the table `dataTable` by a
+   * step of the width `timeStepWidth`, and writes the traces that they hand these cells, on the
+   * device: once the cells have left the traces of their time derivatives there (FaceOutputs).
+   * Nothing where the surface hands its cells no trace (SurfaceHandsPressure): there, the predictor
+   * moves it (GravitationalFreeSurfaceBc), and applyBatched() adds the flux.
+   */
+  void moveSurfaceBatched(SEISSOL_GPU_PARAM recording::ConditionalTable& dataTable,
+                          SEISSOL_GPU_PARAM double timeStepWidth,
+                          SEISSOL_GPU_PARAM parallel::runtime::StreamRuntime& runtime) {
+#ifdef ACL_DEVICE
+    if constexpr (SurfaceHandsPressure<Cfg>) {
+      using namespace seissol::recording;
+      const auto found = dataTable.find(surfaceKey());
+      if (found == dataTable.end()) {
+        return;
+      }
+      auto& entry = found->second;
+      auto kernel = deviceSurface_;
+      GravitationalFreeSurfaceBc<Cfg>::setSeries(kernel, timeStepWidth);
+      bindFaceDerivativesBatched<Cfg>(
+          kernel,
+          const_cast<const real**>(
+              entry.template get<real*>(inner_keys::Wp::Id::Derivatives)->getDeviceDataPtr()));
+      auto* displacements = entry.template get<real*>(inner_keys::Wp::Id::FaceDisplacement);
+      kernel.faceDisplacement = displacements->getDeviceDataPtr();
+
+      // what a face holds itself: the constants (see setConstants), the rotation into its
+      // coordinates and the trace
+      using Face = GravitationalFreeSurfaceFace<Cfg>;
+      SEISSOL_OFFSET_ASSERT(Face, fsgData);
+      SEISSOL_OFFSET_ASSERT(Face, dataTinv);
+      SEISSOL_OFFSET_ASSERT(Face, pressureTrace);
+      auto** faces = entry.template get<real*>(inner_keys::Wp::Id::FSGData)->getDeviceDataPtr();
+      const auto** constants = const_cast<const real**>(faces);
+      kernel.invImp = constants;
+      kernel.extraOffset_invImp = SEISSOL_OFFSET(Face, fsgData);
+      kernel.rhoG = constants;
+      kernel.extraOffset_rhoG = SEISSOL_OFFSET(Face, fsgData) + 1;
+      kernel.Tinv = constants;
+      kernel.extraOffset_Tinv = SEISSOL_OFFSET(Face, dataTinv);
+      kernel.faceTrace = faces;
+      kernel.extraOffset_faceTrace = SEISSOL_OFFSET(Face, pressureTrace);
+      executeBatched(kernel, displacements->getSize(), runtime.stream());
+    }
 #endif
   }
 
@@ -323,31 +393,33 @@ class LocalBoundary {
                     SEISSOL_GPU_PARAM parallel::runtime::StreamRuntime& runtime) {
 #ifdef ACL_DEVICE
     using namespace seissol::recording;
-    const ConditionalKey fsgKey(
-        *KernelNames::BoundaryConditions, *ComputationKind::FreeSurfaceGravity, face);
-    if (dataTable.contains(fsgKey)) {
-      auto& entry = dataTable[fsgKey];
+    if constexpr (!SurfaceHandsPressure<Cfg>) {
+      const auto fsgKey = surfaceKey(face);
+      if (dataTable.contains(fsgKey)) {
+        auto& entry = dataTable[fsgKey];
 
-      auto kernel = deviceFsgFlux_;
-      kernel.g2m = -2 * gravitationalAcceleration;
-      // the density, the third entry of the data of the boundary (see LocalIntegrationRecorder)
-      kernel.rho = const_cast<const real**>(
-          entry.get<real*>(inner_keys::Wp::Id::FSGData)->getDeviceDataPtr());
-      kernel.extraOffset_rho = 2;
-      kernel.averageNormalDisplacement = const_cast<const real**>(
-          entry.get<real*>(inner_keys::Wp::Id::NodalAvgDisplacements)->getDeviceDataPtr());
-      setUpdate(kernel, entry.get<real*>(updateId())->getDeviceDataPtr());
-      bindOutsideBatched(kernel, face, entry);
+        auto kernel = deviceSurface_;
+        kernel.g2m = -2 * gravitationalAcceleration;
+        // the density, the third of the constants of the face (see setConstants)
+        kernel.rho = const_cast<const real**>(
+            entry.template get<real*>(inner_keys::Wp::Id::FSGData)->getDeviceDataPtr());
+        kernel.extraOffset_rho = 2;
+        kernel.averageNormalDisplacement = const_cast<const real**>(
+            entry.template get<real*>(inner_keys::Wp::Id::NodalAvgDisplacements)
+                ->getDeviceDataPtr());
+        setUpdate(kernel, entry.template get<real*>(updateId())->getDeviceDataPtr());
+        bindOutsideBatched(kernel, face, entry);
 
-      kernel.numElements = entry.get<real*>(updateId())->getSize();
+        kernel.numElements = entry.template get<real*>(updateId())->getSize();
 
-      kernel.linearAllocator.initialize(tmpMem);
-      kernel.streamPtr = runtime.stream();
+        kernel.linearAllocator.initialize(tmpMem);
+        kernel.streamPtr = runtime.stream();
 
-      kernel.execute(face);
+        kernel.execute(face);
 
-      if constexpr (appliesFoldApart<Cfg>(FaceType::FreeSurfaceGravity)) {
-        applyFoldApart(face, entry, tmpMem, runtime);
+        if constexpr (appliesFoldApart<Cfg>(FaceType::FreeSurfaceGravity)) {
+          applyFoldApart(face, entry, tmpMem, runtime);
+        }
       }
     }
 
@@ -501,8 +573,13 @@ class LocalBoundary {
   static PerformanceEstimate estimateCondition(FaceType faceType, std::size_t face) {
     switch (faceType) {
     case FaceType::FreeSurfaceGravity:
-      return SEISSOL_KERNEL_ESTIMATE(seissol::kernel::fsgFlux<Cfg>,
-                                     seissol::kernel::gpu_fsgFlux<Cfg>)(face);
+      if constexpr (SurfaceHandsPressure<Cfg>) {
+        // the corrector of the face takes the flux
+        return {};
+      } else {
+        return SEISSOL_KERNEL_ESTIMATE(seissol::kernel::fsgFlux<Cfg>,
+                                       seissol::kernel::gpu_fsgFlux<Cfg>)(face);
+      }
     case FaceType::Dirichlet:
       return SEISSOL_KERNEL_ESTIMATE(seissol::kernel::dirichletFlux<Cfg>,
                                      seissol::kernel::gpu_dirichletFlux<Cfg>)(face);
@@ -518,6 +595,30 @@ class LocalBoundary {
 
   static void checkKey(const recording::ConditionalTable& table,
                        const recording::ConditionalKey& key);
+  /// The batch of the faces of the free surface with gravity on the sides `face` of the cells, or
+  /// of all of them.
+  static recording::ConditionalKey
+      surfaceKey(std::size_t face = std::numeric_limits<std::size_t>::max()) {
+    using namespace seissol::recording;
+    return ConditionalKey(
+        *KernelNames::BoundaryConditions, *ComputationKind::FreeSurfaceGravity, face);
+  }
+  /// Sets the constants of the face `target` of the free surface with gravity, whose cell has the
+  /// material `material`: the inverse of the impedance, the density times the gravitational
+  /// acceleration `g`, and the density.
+  static void setConstants(GravitationalFreeSurfaceFace<Cfg>& target,
+                           const CellMaterialData& material,
+                           double g) {
+    const auto rho = material.local->getDensity();
+    target.fsgData[0] = 1.0 / std::sqrt(rho * material.local->getLambdaBar());
+    target.fsgData[1] = rho * g;
+    target.fsgData[2] = rho;
+  }
+  static void recordSurface(LTS::Layer& layer,
+                            recording::ConditionalTable& table,
+                            double g,
+                            const BoundaryFacesOfLayer<Cfg>& hostFaces,
+                            const BoundaryFacesOfLayer<Cfg>& deviceFaces);
   static void recordFreeSurfaceGravity(LTS::Layer& layer,
                                        recording::ConditionalTable& table,
                                        const std::vector<real*>& cellDerivatives,
@@ -622,7 +723,9 @@ class LocalBoundary {
   AnalyticalBoundary<Cfg> analyticalBoundary_;
 
 #ifdef ACL_DEVICE
-  kernel::gpu_fsgFlux<Cfg> deviceFsgFlux_;
+  // what moves the free surface with gravity and writes its trace, or the flux of its displacement
+  std::conditional_t<SurfaceHandsPressure<Cfg>, kernel::gpu_fsgTrace<Cfg>, kernel::gpu_fsgFlux<Cfg>>
+      deviceSurface_;
   kernel::gpu_dirichletFlux<Cfg> deviceDirichletFlux_;
   kernel::gpu_localFluxNodal<Cfg> deviceNodalFlux_;
   kernel::gpu_foldedBoundaryFlux<Cfg> deviceFoldedBoundaryFlux_;
@@ -646,10 +749,58 @@ void LocalBoundary<Cfg>::recordBatches(LTS::Layer& layer,
                                        const BoundaryFacesOfLayer<Cfg>& hostFaces,
                                        const BoundaryFacesOfLayer<Cfg>& deviceFaces) {
   auto& table = layer.getConditionalTable();
-  recordFreeSurfaceGravity(
-      layer, table, derivatives, integrals, fluxTargets, g, hostFaces, deviceFaces);
+  if constexpr (SurfaceHandsPressure<Cfg>) {
+    recordSurface(layer, table, g, hostFaces, deviceFaces);
+  } else {
+    recordFreeSurfaceGravity(
+        layer, table, derivatives, integrals, fluxTargets, g, hostFaces, deviceFaces);
+  }
   recordDirichlet(layer, table, integrals, fluxTargets, deviceFaces);
   recordAnalytical(layer, table, fluxTargets);
+}
+
+/// Records the faces of the free surface with gravity that hand their cells a trace (see
+/// moveSurfaceBatched()).
+template <typename Cfg>
+void LocalBoundary<Cfg>::recordSurface(LTS::Layer& layer,
+                                       recording::ConditionalTable& table,
+                                       double g,
+                                       const BoundaryFacesOfLayer<Cfg>& hostFaces,
+                                       const BoundaryFacesOfLayer<Cfg>& deviceFaces) {
+  using namespace seissol::recording;
+  if (layer.size() == 0) {
+    return;
+  }
+  const auto* cellInformation = layer.var<LTS::CellInformation>();
+  const auto* boundarySlots = layer.var<LTS::BoundarySlots>();
+  const auto* surfaceSlots = layer.var<LTS::SurfaceSlots>();
+  const auto* materials = layer.var<LTS::Material>();
+
+  std::vector<real*> derivatives;
+  std::vector<real*> displacements;
+  std::vector<real*> faces;
+  for (std::size_t cell = 0; cell < layer.size(); ++cell) {
+    for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+      if (cellInformation[cell].faceTypes[face] == FaceType::FreeSurfaceGravity) {
+        const auto slot = boundarySlots[cell][face];
+        const auto surfaceSlot = surfaceSlots[cell][face];
+        assert(slot != LTS::NoBoundarySlot);
+        assert(deviceFaces.displacements != nullptr && surfaceSlot != LTS::NoSurfaceSlot);
+        setConstants(hostFaces.gravity[slot], materials[cell], g);
+        derivatives.push_back(surfaceScratch(layer, slot));
+        displacements.push_back(deviceFaces.displacements[surfaceSlot]);
+        faces.push_back(reinterpret_cast<real*>(&deviceFaces.gravity[slot]));
+      }
+    }
+  }
+  if (!faces.empty()) {
+    const auto key = surfaceKey();
+    checkKey(table, key);
+    auto& entry = table[key];
+    entry.set(inner_keys::Wp::Id::Derivatives, derivatives);
+    entry.set(inner_keys::Wp::Id::FaceDisplacement, displacements);
+    entry.set(inner_keys::Wp::Id::FSGData, faces);
+  }
 }
 
 template <typename Cfg>
@@ -664,10 +815,6 @@ void LocalBoundary<Cfg>::recordFreeSurfaceGravity(LTS::Layer& layer,
   using namespace seissol::recording;
   using initializer::AllocationPlace;
   const auto size = layer.size();
-  constexpr size_t NodalAvgDisplacementsSize = tensor::averageNormalDisplacement<Cfg>::size();
-
-  real* nodalAvgDisplacements =
-      static_cast<real*>(layer.var<LTS::NodalAvgDisplacements>(Cfg(), AllocationPlace::Device));
   auto* faceTraces = layer.var<LTS::FaceTracesDevice>(Cfg());
 
   if (size > 0) {
@@ -694,8 +841,6 @@ void LocalBoundary<Cfg>::recordFreeSurfaceGravity(LTS::Layer& layer,
     std::array<typename SolverBatchesOf<Cfg>::Flux, Cell::NumFaces> solverBatches{};
 
     std::array<std::size_t, Cell::NumFaces> counter{};
-
-    size_t nodalAvgDisplacementsCounter{0};
 
     for (std::size_t cell = 0; cell < size; ++cell) {
       auto data = layer.cellRef<Cfg>(cell, AllocationPlace::Device);
@@ -727,20 +872,10 @@ void LocalBoundary<Cfg>::recordFreeSurfaceGravity(LTS::Layer& layer,
           exteriors[face].push_back(reinterpret_cast<real*>(&deviceFaces.gravity[slot].exterior));
           traces[face].push_back(faceTraces[cell][face]);
 
-          real* displ{&nodalAvgDisplacements[nodalAvgDisplacementsCounter]};
-          nodalAvgDisplacementsPtrs[face].push_back(displ);
-          nodalAvgDisplacementsCounter += NodalAvgDisplacementsSize;
+          nodalAvgDisplacementsPtrs[face].push_back(surfaceScratch(layer, slot));
 
           fsgdata[face].push_back(deviceFaces.gravity[slot].fsgData);
-
-          const auto rho = dataHost.template get<LTS::Material>().local->getDensity();
-          const auto lambda = dataHost.template get<LTS::Material>().local->getLambdaBar();
-
-          auto* fsgdataPtrHost = hostFaces.gravity[slot].fsgData;
-
-          fsgdataPtrHost[0] = 1.0 / std::sqrt(rho * lambda);
-          fsgdataPtrHost[1] = rho * g;
-          fsgdataPtrHost[2] = rho;
+          setConstants(hostFaces.gravity[slot], dataHost.template get<LTS::Material>(), g);
 
           ++counter[face];
         }
@@ -749,8 +884,7 @@ void LocalBoundary<Cfg>::recordFreeSurfaceGravity(LTS::Layer& layer,
 
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
       if (!cellIndices[face].empty()) {
-        const ConditionalKey key(
-            *KernelNames::BoundaryConditions, *ComputationKind::FreeSurfaceGravity, face);
+        const auto key = surfaceKey(face);
         checkKey(table, key);
         table[key].set(inner_keys::Indices::Id::Cells, cellIndices[face]);
 

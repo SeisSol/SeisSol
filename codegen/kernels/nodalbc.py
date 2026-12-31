@@ -251,12 +251,15 @@ def addKernels(
                 target=target,
             )
 
-            generator.addFamily(
-                f"{name_prefix}fsgFlux",
-                simpleParameterSpace(4),
-                fsg_flux,
-                target=target,
-            )
+            # (on a device, the corrector may take this flux from a trace, see
+            # surface_displacement.addSurfaceTrace)
+            if target != "gpu" or not aderdg.surfaceHandsPressure():
+                generator.addFamily(
+                    f"{name_prefix}fsgFlux",
+                    simpleParameterSpace(4),
+                    fsg_flux,
+                    target=target,
+                )
 
         # Where the flux of a face is scalars at its points, the corrector reads
         # those for the cell's own side, and what the folds above add to its

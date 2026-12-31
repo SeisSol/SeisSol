@@ -83,7 +83,8 @@ the modes of a cell lie in layers over the face, and what is lifted into one of 
 follows from the layer below with three entries per row. An NVIDIA GPU takes these
 factors (``factorsLift``), the other GPUs and a CPU the one matrix, which is faster
 there. A face of a boundary reads the trace of
-zeros as the neighbour's, and a face of a fault the traction that the fault imposes (see
+zeros as the neighbour's, a face of a fault the traction that the fault imposes, and, on
+a device, a face of a free surface with gravity the pressure of what it displaces (see
 below).
 
 One part of a flux is not in that jump: what a skin between two poroelastic cells
@@ -143,7 +144,8 @@ time steps relate (``LtsSetup::faceBuffer``):
   cell of degree :math:`N` has the degree :math:`N-k` where the chain narrows them,
   and its trace the modes of that degree (``faceDerivatives``): over all derivatives
   as many modes as the cell has;
-- a boundary face: nothing.
+- a boundary face: nothing, except for the traces of the time derivatives on a free
+  surface with gravity, on a device (see below).
 
 A step that a synchronization point cuts off leaves the integrals over those steps of
 the neighbour that begin before it, the last one of them cut off as well.
@@ -246,6 +248,25 @@ imposes instead (``FaultHandsTraction``): there the corrector of a fault face
 subtracts the normal flux of the cell's own trace alone, and a kernel of its own
 lifts the flux of the imposed state from the points of the fault
 (``nodalFlux``).
+
+Free surface with gravity
+-------------------------
+
+The height of the surface, :math:`\eta`, follows from the velocity and the pressure on
+the face over the step, and the fluid it displaces presses on the cell. That pressure is
+the trace of a neighbour as well: one with the stress :math:`-\rho g \int \eta\,dt` in the
+normal components and nothing else in it, of which the operator of the face makes the flux.
+So on a device, the surface hands its cell this trace (``SurfaceHandsPressure``), as a
+fault does with its traction, and the corrector of the face is again the one of any other.
+The surface reads the traces of the time derivatives that the cell leaves there, as a fault
+does, and works with the modes of the face throughout: one kernel (``fsgTrace``) moves the
+surface and writes the traces, on all of these faces of a layer at once.
+
+A CPU works face by face, with the time derivatives of the cell at hand: one kernel moves
+the surface (``fsgKernel``), and another one lifts the flux of the pressure (``fsgFlux``),
+next to a corrector that reads the trace of zeros. So does a device where the material
+varies inside a cell, where cells are curved, in a porous medium, and in a build whose
+kernels come from GemmForge.
 
 Measured
 --------
