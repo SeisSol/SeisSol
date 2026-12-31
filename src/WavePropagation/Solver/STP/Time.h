@@ -21,6 +21,10 @@
 #include "WavePropagation/Solver/Time.h"
 
 #ifdef ACL_DEVICE
+#include "Core/Common/TensorTraits.h"
+#include "GeneratedCode/init.h"
+#include "WavePropagation/Physics/Datastructures.h"
+
 #include <Device/device.h>
 #include <type_traits>
 #endif // ACL_DEVICE
@@ -58,9 +62,14 @@ struct DevicePredictor<Cfg, true> {
   /// How many steps there are: every one gains an order in time, and the start has the first.
   static constexpr std::size_t Steps = Cfg::ConvergenceOrder - 1;
 
-  /// The functions of the time basis, and the reals the predictor takes for each.
+  /// The functions of the time basis, and how many reals apart the parts of the predictor lie that
+  /// belong to them.
   static constexpr std::size_t Levels = Cfg::ConvergenceOrder;
-  static constexpr std::size_t LevelSize = tensor::spaceTimePredictor<Cfg>::size() / Levels;
+  static constexpr std::size_t LevelDistance = kernels::LastStride<init::spaceTimePredictor<Cfg>>;
+  static_assert(kernels::LastStride<init::predictorLevel<Cfg>> *
+                        model::MaterialOf<Cfg>::NumQuantities ==
+                    LevelDistance,
+                "the operator takes such a part to lie as the predictor itself does");
 
   void bindGlobals(const GlobalData<Cfg>& global) {
     start.bindGlobals(global);
