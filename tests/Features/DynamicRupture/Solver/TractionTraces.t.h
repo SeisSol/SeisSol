@@ -130,6 +130,11 @@ LocalIntegrationData<Cfg> faceOperator(FaceType faceType,
   return local;
 }
 
+/// The number of the stresses of a medium. The velocities follow them, and behind these come the
+/// memory variables of an attenuating medium, where its solver counts them among the quantities.
+template <typename Cfg>
+constexpr std::size_t StressCount = model::MaterialOf<Cfg>::NumElasticQuantities - Cell::Dim;
+
 /// The waves of a medium along the first axis, in the columns, each with a velocity of size one:
 /// those that travel with the axis, or with `direction` -1 those that travel against it.
 template <typename Cfg>
@@ -144,11 +149,11 @@ Eigen::MatrixXd wavesAlongAxis(const model::MaterialOf<Cfg>& material, double di
   // The solver does not balance a matrix, and the entries of this one span the square of an
   // impedance: in an anisotropic medium, where all waves couple, it would lose half of the digits.
   // So the stresses count in units that make both blocks as large as the speeds of the waves.
-  constexpr std::size_t Stresses = Quantities - Cell::Dim;
+  constexpr std::size_t Stresses = StressCount<Cfg>;
   Eigen::VectorXd units = Eigen::VectorXd::Ones(Quantities);
   units.head(Stresses).setConstant(
-      std::sqrt(coefficients.topRightCorner(Stresses, Cell::Dim).cwiseAbs().maxCoeff() /
-                coefficients.bottomLeftCorner(Cell::Dim, Stresses).cwiseAbs().maxCoeff()));
+      std::sqrt(coefficients.block(0, Stresses, Stresses, Cell::Dim).cwiseAbs().maxCoeff() /
+                coefficients.block(Stresses, 0, Cell::Dim, Stresses).cwiseAbs().maxCoeff()));
   const Eigen::MatrixXd balanced =
       units.cwiseInverse().asDiagonal() * coefficients * units.asDiagonal();
 
@@ -159,7 +164,7 @@ Eigen::MatrixXd wavesAlongAxis(const model::MaterialOf<Cfg>& material, double di
     if (speeds(i) > 1e-6 * speeds.cwiseAbs().maxCoeff()) {
       waves.conservativeResize(Eigen::NoChange, waves.cols() + 1);
       const Eigen::VectorXd wave = units.asDiagonal() * solver.eigenvectors().col(i).real();
-      waves.col(waves.cols() - 1) = wave / wave.tail(Cell::Dim).norm();
+      waves.col(waves.cols() - 1) = wave / wave.segment(Stresses, Cell::Dim).norm();
     }
   }
   return waves;
@@ -202,7 +207,7 @@ void handsTheImposedState() {
       // the trace of the cell, and the one of the imposed state, in the parametrisations in which
       // the corrector takes the two traces of a face; both with stresses of the size that belongs
       // to their velocities, as the change of the state would be lost in the rounding otherwise
-      constexpr std::size_t Stresses = Quantities - Cell::Dim;
+      constexpr std::size_t Stresses = StressCount<Cfg>;
       const double stressScale = waves.topRows(Stresses).cwiseAbs().maxCoeff();
       alignas(Alignment) FaceTraceT<Cfg> own{};
       alignas(Alignment) FaceTraceT<Cfg> imposed{};
