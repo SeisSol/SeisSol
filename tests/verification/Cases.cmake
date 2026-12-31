@@ -1571,6 +1571,68 @@ foreach (variant nodal curved)
   endforeach()
 endforeach()
 
+# A solid whose moduli and quality factors change inside its cells, across the planes in which two
+# walls shear it at a constant rate (see sheared.py): in each of these planes, the stress relaxes by
+# the material there, and by none of the others.
+seissol_add_minitest(
+    NAME sheared-gradient
+    MESH walls162
+    PARAMETERS wave.par
+    MATERIAL material-sheared.yaml
+    # over the relaxation times of all three mechanisms, of which the longest one is 32 ms
+    STEPS 512
+    REQUIRE material-nodal=true "equations=elastic|anisotropic|viscoelastic|poroelastic"
+    SET "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+        "IniCondition.filename='inicondition-sheared.yaml'"
+        "equations.BoundaryFileName='boundary-sheared.yaml'"
+        "Output.EnergyOutput=1" "Output.EnergyOutputInterval=1.953125e-03"
+    FILES inicondition-sheared.yaml boundary-sheared.yaml
+    ACTIVITY "s_xy:1e5"
+    NO_SNAPSHOT
+    LABELS "exact;interaction")
+seissol_add_case_check(
+    NAME sheared-gradient
+    MESH walls162
+    KIND exact
+    CHECK sheared
+    ARGS --capabilities ${SEISSOL_VERIFICATION_DIR}/capabilities.json
+         --mesh-manifest ${SEISSOL_MINIMESH_DIR}/walls162.json
+         --thresholds ${CMAKE_CURRENT_SOURCE_DIR}/cases/thresholds-sheared.json
+    LABELS "exact;interaction")
+
+# A fluid that seeps from one of these walls to the other, through a solid of which nothing but the
+# permeability changes inside the cells. The pressure falls at the same rate everywhere, and the
+# fluid is as fast at a point as the permeability there lets it be: a steady state that is linear in
+# space, where the drag of every point holds the gradient of the pressure. The predictor solves its
+# system in time with one drag per cell and gets what the points deviate from that in the steps of
+# its fixed point, of which it does as many as the order: the velocity changes by what they leave,
+# less with every order. With one permeability per cell, it would change by almost 2 %.
+set(seepage_tolerance 4e-3)
+if (SEISSOL_VERIFICATION_CONFIG MATCHES "-o[4-8]-")
+  set(seepage_tolerance 3e-4)
+endif()
+seissol_add_minitest(
+    NAME seepage-gradient
+    MESH walls162
+    PARAMETERS wave.par
+    MATERIAL material-seepage.yaml
+    STEPS 128
+    REQUIRE material-nodal=true equations=poroelastic
+    SET "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+        "IniCondition.filename='inicondition-seepage.yaml'"
+        "equations.BoundaryFileName='boundary-seepage.yaml'"
+    FILES inicondition-seepage.yaml boundary-seepage.yaml
+    ACTIVITY "v1_f:1e-6"
+    NO_SNAPSHOT
+    LABELS "exact;interaction")
+seissol_add_case_check(
+    NAME seepage-gradient
+    MESH walls162
+    KIND exact
+    CHECK steady
+    ARGS --speed 4000 --impedance 1e7 --tolerance ${seepage_tolerance}
+    LABELS "exact;interaction")
+
 # ---------------------------------------------------------------------------
 # Curved cells (CURVILINEAR), on meshes that minimesh.py bends (see Spec.bend). The two steady
 # states of a body in one configuration, whose two media meet along a curved surface, and the

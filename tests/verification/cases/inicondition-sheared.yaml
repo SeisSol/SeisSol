@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A body without a stress whose velocity v2 grows along x: between walls that move along with it
+# (boundary-sheared.yaml), and without an end along y and z, its shear strain grows at the same
+# rate everywhere, 0.09 / s. In an isotropic solid, no stress acts on the planes z = const then,
+# so that layers of different solids along z do not feel each other.
+!Switch
+[v2]: !AffineMap
+  matrix:
+    v2: [0.09, 0.0, 0.0]
+  translation:
+    v2: 0.0
+[v1, v3, s_xx, s_yy, s_zz, s_xy, s_yz, s_xz, p, v1_f, v2_f, v3_f]: !ConstantMap
+  map:
+    v1: 0.0
+    v3: 0.0
+    s_xx: 0.0
+    s_yy: 0.0
+    s_zz: 0.0
+    s_xy: 0.0
+    s_yz: 0.0
+    s_xz: 0.0
+    p: 0.0
+    v1_f: 0.0
+    v2_f: 0.0
+    v3_f: 0.0

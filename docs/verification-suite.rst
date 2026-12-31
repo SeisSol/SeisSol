@@ -356,6 +356,22 @@ what its configuration does:
    impedances of both sides there: with one half anisotropic, it is the rupture in the
    isotropic solid, and with the halves in two orders, four ranks compute the bits of one.
 
+``sheared-gradient``
+   Two walls shear a solid at a constant rate. Inside its cells, its moduli change by up to
+   28 % and its quality factors by up to a factor of two, and in a porous one the permeability
+   by a factor of up to four. In every plane along the motion, the stress is the one of the
+   material there: it grows with the relaxed modulus, and the mechanisms relax by their share
+   of it.
+   ``run_case.py sheared`` holds the receivers and the energies to that (``sheared.py``), with
+   the thresholds of ``tests/verification/cases/thresholds-sheared.json``: to rounding in the
+   solids that do not attenuate. With one material for each cell, the stress would be off by
+   3 %.
+
+``seepage-gradient``
+   A fluid seeps at its steady rate through a porous solid of which only the permeability
+   changes inside the cells (:ref:`drag_in_a_porous_cell`). Nothing changes but by what the
+   predictor leaves of the velocity of the fluid.
+
 Curved cells
 ------------
 

@@ -200,6 +200,10 @@ seissol_add_minimesh(NAME box48-small PRESET box48
 # the cases give the Dirichlet faces their ghost state in an easi file
 seissol_add_minimesh(NAME box48-dirichlet PRESET box48 ARGS --bc xmin=dirichlet)
 seissol_add_minimesh(NAME mat48-dirichlet PRESET mat48 ARGS --bc all=dirichlet)
+# two walls, without an end along them
+seissol_add_minimesh(NAME walls162 PRESET box48
+                     ARGS --cells 3,3,3 --periodic y --periodic z
+                          --bc xmin=dirichlet,xmax=dirichlet)
 # the exact solution of the scenario behind every outer face
 seissol_add_minimesh(NAME skew48-analytical PRESET skew48 ARGS --bc all=analytical)
 
@@ -280,6 +284,14 @@ add_test(NAME verification.ring.self-test
          COMMAND ${Python3_EXECUTABLE}
                  ${CMAKE_CURRENT_SOURCE_DIR}/ring.py self-test)
 set_tests_properties(verification.ring.self-test PROPERTIES
+                     LABELS "verification;smoke")
+
+# the exact relaxation of a solid that is sheared at a constant rate, against the inverse transform of
+# its modulus and the work of the walls
+add_test(NAME verification.sheared.self-test
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/sheared.py self-test)
+set_tests_properties(verification.sheared.self-test PROPERTIES
                      LABELS "verification;smoke")
 
 # the exact slip of a fault along a ring on ring432-fault-upright, against the solution by Bessel

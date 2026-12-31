@@ -169,6 +169,20 @@ void initializeSpecificLocalData(const T& material,
       material, timeStepWidth, localData);
 }
 
+/// The source term of a cell whose material varies inside it, for a solver that solves a system
+/// with it once for the cell (NodalSourceDeviation): the data of the solver take one source term
+/// for all of the cell, and `deviation` what each of the `samples`, the materials at the sample
+/// points, deviates from that. After initializeSpecificLocalData, whose source term is that of one
+/// material.
+template <typename Cfg, typename SamplesT, typename DeviationT>
+void splitSource(const SamplesT& samples,
+                 double timeStepWidth,
+                 DeviationT& deviation,
+                 typename kernels::SolverOf<Cfg>::LocalData* localData) {
+  SolverSetup<kernels::SolverOf<Cfg>, MaterialOf<Cfg>>::splitSource(
+      samples, timeStepWidth, deviation, localData);
+}
+
 template <typename Cfg, typename T>
 void initializeSpecificNeighborData(const T& material,
                                     typename kernels::SolverOf<Cfg>::NeighborData* neighborData) {
