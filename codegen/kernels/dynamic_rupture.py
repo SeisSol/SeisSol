@@ -659,11 +659,16 @@ def addTractionTraces(
 
     for target in targets:
         prefix = generate_kernel_name_prefix(target)
-        modes = _likeState(
-            imposedState,
-            f"{prefix}tractionModes",
-            (aderdg.num2DBasisFunctions(), len(traction)),
-            temporary=True,
+        # laid out as the traces: ChainForge takes a product only if its result has
+        # as many rows as its first factor, the padding of the two included
+        modes, reflectedModes = (
+            _likeState(
+                aderdg.faceTrace,
+                f"{prefix}{name}",
+                (aderdg.num2DBasisFunctions(), len(traction)),
+                temporary=True,
+            )
+            for name in ("tractionModes", "tractionModesReflected")
         )
 
         def inGlobalCoordinates(ofModes):
@@ -677,10 +682,9 @@ def addTractionTraces(
             [
                 modes["mc"]
                 <= projection[aderdg.t("mk")] * imposedState["kq"] * toColumns["qc"],
-                traces[0]["mp"]
-                <= inGlobalCoordinates(
-                    aderdg.traceReflection[aderdg.t("mn")] * modes["nc"]
-                ),
+                reflectedModes["mc"]
+                <= aderdg.traceReflection[aderdg.t("mn")] * modes["nc"],
+                traces[0]["mp"] <= inGlobalCoordinates(reflectedModes["mc"]),
                 traces[1]["mp"] <= inGlobalCoordinates(modes["mc"]),
             ],
             target=target,
