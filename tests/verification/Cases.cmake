@@ -2432,6 +2432,11 @@ seissol_add_rupture(NAME reject-rupture-receivers-file FL 16 FAULT fault-lsw.yam
                     SET "Pickpoint.PPFileName=''"
                     EXPECT_FAILURE "no file of its receivers was given")
 
+# thermal pressurization has no effect on slip weakening, which may not pass unnoticed
+seissol_add_rupture(NAME rupture-lsw-tp FL 16 FAULT fault-lsw.yaml
+                    SET ${SEISSOL_TP}
+                    EXPECT_FAILURE "needs a rate-and-state friction law")
+
 # a prestressed fault below its strength is locked and must not radiate: the
 # initial stress is background, and nothing of it may leak into the wavefield
 seissol_add_rupture(NAME null-faultskew48-lsw FL 16 FAULT fault-lsw.yaml
@@ -3394,6 +3399,14 @@ seissol_add_fault1d(NAME fault1d-rs-fvw-tp FL 103 FAULT fault1d-rs-fvw-tp.yaml
 seissol_add_fault1d(NAME fault1d-rs-fvw-tp-pressurized FL 103
                     FAULT fault1d-rs-fvw-tp-pressurized.yaml STEPS 2048
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} "DynamicRupture.tp_iniPressure=-80.0e6"
+                        ${SEISSOL_FAULT1D_TP_OUTPUT}
+                    LABELS convergence)
+# heat and fluid diffuse alike, where the decoupling of the two after Noda & Lapusta (2010) divides
+# by zero
+seissol_add_fault1d(NAME fault1d-rs-fvw-tp-equal-diffusivities FL 103
+                    FAULT fault1d-rs-fvw-tp.yaml STEPS 2048
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_TP}
+                        "DynamicRupture.tp_thermalDiffusivity=4.0e-4"
                         ${SEISSOL_FAULT1D_TP_OUTPUT}
                     LABELS convergence)
 foreach (law yoffe:33 gaussian:34)

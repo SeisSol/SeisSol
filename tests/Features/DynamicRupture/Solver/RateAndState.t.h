@@ -83,7 +83,7 @@ struct Face {
   alignas(Alignment) Points halfWidthShearZone{};
   alignas(Alignment) Points hydraulicDiffusivity{};
   alignas(Alignment) real theta[NumWavenumbers][dr::misc::NumPaddedPoints<Cfg>]{};
-  alignas(Alignment) real sigma[NumWavenumbers][dr::misc::NumPaddedPoints<Cfg>]{};
+  alignas(Alignment) real pressureSpectrum[NumWavenumbers][dr::misc::NumPaddedPoints<Cfg>]{};
   dr::friction_law::tp::GridPoints<real> gridPoints{NumWavenumbers};
   dr::friction_law::tp::InverseFourierCoefficients<real> inverseFourierCoefficients{NumWavenumbers};
   dr::friction_law::tp::GaussianHeatSource<real> heatSource{NumWavenumbers};
@@ -147,7 +147,7 @@ struct Face {
     data.halfWidthShearZone = halfWidthShearZone;
     data.hydraulicDiffusivity = hydraulicDiffusivity;
     data.theta = theta;
-    data.sigma = sigma;
+    data.pressureSpectrum = pressureSpectrum;
     std::fill(std::begin(convergenceInner[0]), std::end(convergenceInner[0]), true);
     std::fill(std::begin(convergenceOuter[0]), std::end(convergenceOuter[0]), true);
     data.convergenceInner = convergenceInner;
