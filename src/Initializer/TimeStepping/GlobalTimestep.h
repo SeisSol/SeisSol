@@ -44,13 +44,14 @@ struct SeisSolParameters;
 class CellTimestep {
   public:
   /**
-   * v dt G for a step with TraceCFL = 1, at the orders up to 9.
+   * v dt G for a step with TraceCFL = 1.
    *
    * Up to this number, no polynomial loses more energy through the boundary of a cell within a step
    * than there is in the cell, whatever the shape of the tetrahedron. That is proven up to 2 at the
-   * order 2, and up to 1.993, 1.987, 1.979, 1.971, 1.954, 1.93 and 1.90 at the orders from 3 on.
-   * From 2 on, it fails for flat cells of which two vertices almost coincide, and there, the step
-   * is unstable. For the orders 2 and 3, 1.99 is a choice of ours, to keep a distance to that.
+   * order 2, up to 1.993, 1.987, 1.979, 1.971, 1.954, 1.93, 1.90, 1.85, 1.82 and 1.76 at the orders
+   * from 3 to 12, and up to 2 ln 2 = 1.386 at every order. From 2 on, it fails for flat cells of
+   * which two vertices almost coincide, and there, the step is unstable. For the orders 2 and 3,
+   * 1.99 is a choice of ours, to keep a distance to that.
    */
   [[nodiscard]] static double traceLimit(std::size_t convergenceOrder);
 

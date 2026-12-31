@@ -71,21 +71,28 @@ TEST_CASE("The upper limit of the time step" * doctest::test_suite("initializer"
 }
 
 TEST_CASE("The limit of the time step by the trace constant" * doctest::test_suite("initializer")) {
-  for (std::size_t order = 2; order <= 9; ++order) {
+  for (std::size_t order = 2; order <= 12; ++order) {
     CAPTURE(order);
     // In a flat cell of which two vertices coincide, a polynomial can lose more energy through the
     // boundary within a step than there is in the cell as soon as v dt is larger than twice the
     // first point of the Gauss-Jacobi rule on [0, 1] with the weight 1 - s, for an insphere with
-    // the radius 1. That is at v dt G = 2 to 2.0035, the lowest value for all shapes.
+    // the radius 1. That is at v dt G = 2 to 2.0036, the lowest value for all shapes.
     std::vector<double> points(order);
     std::vector<double> weights(order);
     quadrature::gaussJacobi(points.data(), weights.data(), static_cast<unsigned>(order), 1, 0);
     const double flat =
         (1 + std::ranges::min(points)) * numerical::TraceConstant::exact(order, {0.5, 0.5, 0, 0});
     CHECK(flat >= 2 * (1 - 1e-10));
-    CHECK(flat <= 2.0035);
+    CHECK(flat <= 2.0036);
     CHECK(initializer::CellTimestep::traceLimit(order) <= 0.995 * 2);
+    // it does not grow with the order, and is never below what holds for every order
+    CHECK(initializer::CellTimestep::traceLimit(order) <=
+          initializer::CellTimestep::traceLimit(order - 1));
+    CHECK(initializer::CellTimestep::traceLimit(order) >=
+          initializer::CellTimestep::traceLimit(20));
   }
+  CHECK(initializer::CellTimestep::traceLimit(13) == 2 * std::numbers::ln2);
+  CHECK(initializer::CellTimestep::traceLimit(20) == 2 * std::numbers::ln2);
 }
 
 TEST_CASE("The time step of a cell" * doctest::test_suite("initializer")) {

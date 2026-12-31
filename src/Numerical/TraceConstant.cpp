@@ -20,6 +20,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <vector>
 
 namespace seissol::numerical {
 
@@ -96,7 +97,7 @@ double TraceConstant::exact(std::size_t convergenceOrder,
 }
 
 TraceConstant::TraceConstant(std::size_t convergenceOrder) {
-  const auto masses = faceMasses(convergenceOrder);
+  std::vector<std::array<double, 4>> shapes;
   for (std::size_t i = 0; i <= Steps; ++i) {
     for (std::size_t j = 0; j <= i; ++j) {
       for (std::size_t k = 0; k <= j; ++k) {
@@ -104,10 +105,19 @@ TraceConstant::TraceConstant(std::size_t convergenceOrder) {
         const double c = static_cast<double>(j - k) / 3 + d;
         const double b = static_cast<double>(i - j) / 2 + c;
         const double a = static_cast<double>(Steps - i) + b;
-        assert(values_.size() == indexOf({i, j, k}));
-        values_.push_back(largestRatio(masses, {a, b, c, d}) / Steps);
+        assert(shapes.size() == indexOf({i, j, k}));
+        shapes.push_back({a, b, c, d});
       }
     }
+  }
+
+  // one eigenvalue problem per shape, with as many rows as there are basis functions: 120 at the
+  // order 8, but 364 at the order 12
+  const auto masses = faceMasses(convergenceOrder);
+  values_.resize(shapes.size());
+#pragma omp parallel for schedule(dynamic)
+  for (std::size_t i = 0; i < shapes.size(); ++i) {
+    values_[i] = largestRatio(masses, shapes[i]) / Steps;
   }
 }
 

@@ -26,7 +26,7 @@ namespace seissol::numerical {
  * that is linear in the inverse heights. So it is a convex function of them. The class computes it
  * for the points of a grid over all shapes and interpolates linearly in between. By the convexity,
  * the result is never too small; it is too large by 0.4 % on average, and by at most 1 % (orders 2
- * to 9).
+ * to 12).
  *
  * The grid: the constant scales with the inverse heights, so the ones with the sum 1 cover all
  * shapes. Sorted, a >= b >= c >= d, they lie in the region 1 >= 2b + c + d >= 3c + d >= 4d >= 0,

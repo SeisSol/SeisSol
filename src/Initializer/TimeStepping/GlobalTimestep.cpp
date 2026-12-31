@@ -25,15 +25,16 @@
 #include <cstddef>
 #include <limits>
 #include <mpi.h>
+#include <numbers>
 #include <vector>
 
 namespace seissol::initializer {
 
 double CellTimestep::traceLimit(std::size_t convergenceOrder) {
   // from the order 0 on
-  constexpr std::array<double, 10> Limits{
-      1.99, 1.99, 1.99, 1.99, 1.987, 1.979, 1.971, 1.954, 1.93, 1.90};
-  return Limits.at(convergenceOrder);
+  constexpr std::array<double, 13> Limits{
+      1.99, 1.99, 1.99, 1.99, 1.987, 1.979, 1.971, 1.954, 1.93, 1.90, 1.85, 1.82, 1.76};
+  return convergenceOrder < Limits.size() ? Limits.at(convergenceOrder) : 2 * std::numbers::ln2;
 }
 
 CellTimestep::CellTimestep(const parameters::TimeSteppingParameters& timeStepping,
