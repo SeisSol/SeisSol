@@ -39,13 +39,16 @@ struct BatchData {
 };
 
 /// The distance at which the pointers of a batch follow each other, in entries; 0 if they do not
-/// all follow at the same one.
+/// all follow at the same one, or if they point to nothing.
 template <typename DataType>
 std::size_t commonDistance(const std::vector<DataType*>& pointers) {
   const auto address = [&](std::size_t i) { return reinterpret_cast<std::uintptr_t>(pointers[i]); };
-  if (pointers.size() < 2) {
+  if (pointers.empty() || pointers.front() == nullptr) {
+    return 0;
+  }
+  if (pointers.size() == 1) {
     // for a single cell, any distance does
-    return pointers.size();
+    return 1;
   }
   const auto distance = address(1) - address(0);
   if (address(1) <= address(0) || distance % sizeof(DataType) != 0) {

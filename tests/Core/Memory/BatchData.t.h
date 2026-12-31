@@ -92,6 +92,9 @@ TEST_CASE("The distance between the cells of a batch" * doctest::test_suite("ini
   SUBCASE("A single cell, or none") {
     CHECK(recording::commonDistance(cellsAt(storage.data(), 7, 1)) > 0);
     CHECK(recording::commonDistance(std::vector<double*>{}) == 0);
+    // e.g. the time derivatives of a cell that nobody reads
+    CHECK(recording::commonDistance(std::vector<double*>{nullptr}) == 0);
+    CHECK(recording::commonDistance(std::vector<double*>{nullptr, nullptr}) == 0);
   }
 }
 

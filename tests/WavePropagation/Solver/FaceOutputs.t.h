@@ -438,6 +438,18 @@ TEST_CASE_TEMPLATE("Small layers take one kernel for all outputs on their faces"
   CHECK_FALSE(merges(5, BufferType::StepIntegrals, &trace));
   // derivatives that the kernel does not find by the number of the cell
   CHECK_FALSE(merges(5, BufferType::Derivatives, &buffer, 1));
+  // cells that keep their derivatives to themselves, down to a single one
+  for (const std::size_t cells : {1, 5}) {
+    CAPTURE(cells);
+    std::vector<real> integrals(cells);
+    std::vector<real*> ofCells(cells);
+    for (std::size_t cell = 0; cell < cells; ++cell) {
+      ofCells[cell] = &integrals[cell];
+    }
+    Batches batches(ofCells, std::vector<real*>(cells, nullptr));
+    batches.set(cells - 1, 2, &trace, BufferType::AccumulatedIntegrals, &buffer, nullptr);
+    CHECK_FALSE(batches.merges());
+  }
 }
 
 } // namespace seissol::unit_test
