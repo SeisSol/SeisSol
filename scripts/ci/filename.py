@@ -32,6 +32,8 @@ def main():
     args = argParser.parse_args()
 
     class Found:
+        """Whether a name is not as it should be; the functions below set it."""
+
         found = False
 
     foundobj = Found()

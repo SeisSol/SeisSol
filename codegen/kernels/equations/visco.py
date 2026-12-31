@@ -35,6 +35,8 @@ def visco_classes(equation_name, primary_groups, mechanism_groups):
     num_per_mechanism = total_extent(layout(mechanism_groups))
 
     class Fused(LinearCK):
+        """The memory variables are further quantities of Q."""
+
         def __init__(
             self,
             order,
@@ -112,6 +114,8 @@ def visco_classes(equation_name, primary_groups, mechanism_groups):
             return self.godunov_spp()
 
     class Split(LinearCKAnelastic):
+        """The memory variables have a tensor of their own."""
+
         def __init__(
             self,
             order,

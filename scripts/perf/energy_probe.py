@@ -332,6 +332,8 @@ def nvml_channels(notes):
     )
 
     class PciInfo(ctypes.Structure):
+        """nvmlPciInfo_t"""
+
         _fields_ = [
             ("busIdLegacy", ctypes.c_char * 16),
             ("domain", u32),
@@ -427,6 +429,8 @@ def amdsmi_channels(notes):
         return function
 
     class PowerCapInfo(ctypes.Structure):
+        """amdsmi_power_cap_info_t"""
+
         _fields_ = [
             ("power_cap", u64),
             ("default_power_cap", u64),
@@ -607,9 +611,13 @@ def levelzero_channels(notes):
         return function
 
     class PciAddress(ctypes.Structure):
+        """zes_pci_address_t"""
+
         _fields_ = [("domain", u32), ("bus", u32), ("device", u32), ("function", u32)]
 
     class PciSpeed(ctypes.Structure):
+        """zes_pci_speed_t"""
+
         _fields_ = [
             ("gen", ctypes.c_int32),
             ("width", ctypes.c_int32),
@@ -617,6 +625,8 @@ def levelzero_channels(notes):
         ]
 
     class PciProperties(ctypes.Structure):
+        """zes_pci_properties_t"""
+
         _fields_ = [
             ("stype", ctypes.c_int),
             ("pNext", ctypes.c_void_p),
@@ -628,6 +638,8 @@ def levelzero_channels(notes):
         ]
 
     class PowerProperties(ctypes.Structure):
+        """zes_power_properties_t"""
+
         _fields_ = [
             ("stype", ctypes.c_int),
             ("pNext", ctypes.c_void_p),
@@ -641,6 +653,8 @@ def levelzero_channels(notes):
         ]
 
     class EnergyCounter(ctypes.Structure):
+        """zes_power_energy_counter_t"""
+
         _fields_ = [("energy", ctypes.c_uint64), ("timestamp", ctypes.c_uint64)]
 
     try:
