@@ -1,0 +1,18 @@
+<!-- Order 12: as pspamm.xml, but only the matrices with few entries stay sparse. The code of a sparse
+     product is unrolled over all entries; at this order, it no longer fits into the caches, and is
+     slower than the dense product. -->
+<memory_layouts>
+
+<matrix name="fMrT(0)" sparse="aligned"/>
+<matrix name="fMrT(1)" sparse="aligned"/>
+
+<matrix name="fPrT(0)" sparse="aligned"/>
+<matrix name="fPrT(1)" sparse="aligned"/>
+
+<matrix name="rDivM(0)" sparse="aligned"/>
+<matrix name="rDivM(1)" sparse="aligned"/>
+
+<matrix name="star" sparse="True"/>
+<matrix name="ET" sparse="True"/>
+
+</memory_layouts>
