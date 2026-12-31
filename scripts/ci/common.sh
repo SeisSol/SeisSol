@@ -31,6 +31,17 @@ ci_keep_mpi_session_dir() {
 }
 ci_keep_mpi_session_dir
 
+# Open MPI 5 asks UCX whether it takes a shared window, for each of them, i.e. for each buffer of the
+# output on other processes (SEISSOL_ASYNC_MODE=NODE). UCX sets itself up completely, finds no
+# network card on the runner, and gives up again. Meanwhile, it follows the memory of the whole
+# process, and can clear the errno of another thread that opens a file. If two ranks create the
+# semaphore of that file at the same moment, sem_open of glibc then fails instead of trying again,
+# and the ranks wait for each other for good. Open MPI 4 needs UCX, though: in the image of NVHPC, it
+# has nothing else for MPI_Win_create.
+if [[ "$(ompi_info --version 2>/dev/null || true)" == "Open MPI v5"* ]]; then
+  export OMPI_MCA_osc="${OMPI_MCA_osc:-^ucx}"
+fi
+
 # The numpy of the image of the Intel compilers (seissol/gha-gpu-intel, Ubuntu 22.04: numpy 1.21.5
 # on OpenBLAS 0.3.20) multiplies large matrices wrongly with the kernels that OpenBLAS takes for
 # Cooper Lake, as it does on a runner whose CPU has AVX512-BF16: in fault1d.py self-test, a product
