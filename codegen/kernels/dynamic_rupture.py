@@ -11,7 +11,7 @@ import json
 import numpy as np
 from kernels.common import cold_kernel_attrs, generate_kernel_name_prefix
 from kernels.multsim import OptionalDimTensor
-from kernels.quantities import FACE_VECTOR_ROWS, voigt_weights
+from kernels.quantities import FACE_VECTOR_ROWS, rotation_spp, voigt_weights
 from yateto import Scalar, Tensor, simpleParameterSpace
 from yateto.functions import cast
 from yateto.input import openMaybeCompressed, parseJSONMatrixFile
@@ -506,7 +506,6 @@ def addKernels(
             aderdg,
             db,
             traceToDR,
-            rotationIntoFault,
             targets,
             isOldGpuInterface,
         )
@@ -736,7 +735,6 @@ def addTractionTraces(
     aderdg,
     db,
     traceToDR,
-    rotationIntoFault,
     targets,
     isOldGpuInterface,
 ):
@@ -759,7 +757,9 @@ def addTractionTraces(
     tractionTrace(1) for the one of the minus side, in global coordinates. Each cell
     reads the trace of a neighbour in the parametrisation of the neighbour. The points
     are stated in the one of the plus side, which is what the cell of the minus side
-    takes; the cell of the plus side takes the reflection of it.
+    takes; the cell of the plus side takes the reflection of it. The stress with a
+    given traction is that traction times the columns of the tractions of the
+    rotation out of the coordinates of the fault, tractionRotation.
 
     The face modes of the values at the points are their moments with the rule of the
     face, M2^-1 E^T W for the face basis at the points E (traceToDR) and the weights
@@ -786,14 +786,15 @@ def addTractionTraces(
                     f"the fault (face {face}, relation {relation}: {deviation})"
                 )
 
-    def constant(name, values):
-        if isOldGpuInterface and "gpu" in targets:
-            return Tensor(name, values.shape, values)
-        return Tensor(name, values.shape, values, CSCMemoryLayout)
-
-    # out of the coordinates of the fault: T = w Tinv^T w^-1, as in addFaultExchange
     traction = aderdg.extractTractions()
-    shear = np.array(voigt_weights(aderdg.inverseRotationBlocks()))
+    pattern = (traction != 0) @ rotation_spp(aderdg.inverseRotationBlocks())
+    if isOldGpuInterface and "gpu" in targets:
+        # ChainForge reads no packed operand (as with TinvT), and it leaves out the
+        # columns of a trace without an entry, those of the velocity here, instead of
+        # clearing them. A zero that is stored is an entry
+        rotation = Tensor("tractionRotation", pattern.shape, np.ones_like(pattern))
+    else:
+        rotation = Tensor("tractionRotation", pattern.shape, pattern, CSCMemoryLayout)
     projection = _faceOperator(aderdg, "tractionProjection", toModes)
     imposedTraction = _likeState(
         aderdg.faceTrace,
@@ -801,8 +802,6 @@ def addTractionTraces(
         (len(weights), len(traction)),
         alignStride=True,
     )
-    unweightedFromColumns = constant("tractionUnweighted", traction / shear)
-    weightShear = constant("tractionWeight", np.diag(shear))
     traces = [
         _likeState(aderdg.faceTrace, f"tractionTrace({side})")
         for side in range(NumFaceRelations)
@@ -810,28 +809,29 @@ def addTractionTraces(
 
     for target in targets:
         prefix = generate_kernel_name_prefix(target)
-        modes = _likeState(
-            imposedTraction,
-            f"{prefix}tractionModes",
-            (aderdg.num2DBasisFunctions(), len(traction)),
-            temporary=True,
+        # For ChainForge, which takes a product only if its result has as many rows as
+        # its first factor, the padding of the two included, the modes are laid out as
+        # the traces. It has room for two operands and intermediate results at a time
+        # (the places of more overlap), so the modes are done with before those of the
+        # other side are formed
+        modes, reflectedModes = (
+            _likeState(
+                aderdg.faceTrace,
+                f"{prefix}{name}",
+                (aderdg.num2DBasisFunctions(), len(traction)),
+                temporary=True,
+            )
+            for name in ("tractionModes", "tractionModesReflected")
         )
-
-        def inGlobalCoordinates(ofModes):
-            unweighted = ofModes * unweightedFromColumns["cr"]
-            if np.all(shear == 1.0):  # (a fluid)
-                return unweighted * rotationIntoFault("pr")
-            return unweighted * rotationIntoFault("qr") * weightShear["qp"]
 
         generator.add(
             f"{prefix}tractionTraces",
             [
                 modes["mc"] <= projection[aderdg.t("mk")] * imposedTraction["kc"],
-                traces[0]["mp"]
-                <= inGlobalCoordinates(
-                    aderdg.traceReflection[aderdg.t("mn")] * modes["nc"]
-                ),
-                traces[1]["mp"] <= inGlobalCoordinates(modes["mc"]),
+                traces[1]["mp"] <= modes["mc"] * rotation["cp"],
+                reflectedModes["mc"]
+                <= aderdg.traceReflection[aderdg.t("mn")] * modes["nc"],
+                traces[0]["mp"] <= reflectedModes["mc"] * rotation["cp"],
             ],
             target=target,
         )

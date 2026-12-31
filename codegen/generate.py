@@ -536,6 +536,7 @@ def main():
         "surfaceNormal",
         "surfaceStress",
         "traceToFace",
+        "tractionRotation",
         "volumeFused",
         "w",
     ]

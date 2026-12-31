@@ -169,11 +169,13 @@ def test_the_fault_reads_the_traction_back_out_of_the_traces(kernels, name, pref
     read = [state_of_a_side(kernels[name], relation) for relation in range(2)]
     operands = random_values([statements, *read])
     fluid = CONFIGURATIONS[name][0] in FLUIDS
+    seen = [0] if fluid else [0, 3, 5]
     operands["TinvT"] = into_fault(operands["TinvT"].shape[0], fluid)
+    # the stresses with a traction: the columns of the tractions of the rotation back
+    operands["tractionRotation"] = np.linalg.inv(operands["TinvT"])[seen]
 
     # the traction of a state that the trace of a cell can have, in the coordinates of the fault
     state = run(read[0], operands)["QInterpolated"]
-    seen = [0] if fluid else [0, 3, 5]
     imposed = np.zeros_like(operands["imposedTraction"])
     imposed[:, : len(seen)] = state[:, seen]
     traces = run(statements, operands | {"imposedTraction": imposed})

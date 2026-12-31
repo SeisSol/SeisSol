@@ -16,6 +16,7 @@
 #include "Core/Common/Real.h"
 #include "Core/IO/Datatype/Datatype.h"
 #include "Core/IO/Datatype/Inference.h"
+#include "Core/Kernels/Common.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
@@ -398,6 +399,9 @@ struct DRGodunovData {
   // side: what the quantities of the side, in global coordinates, contribute to the traction of a
   // fault that does not slip, and to the jump of the velocity across it (tensor::faultLoadMatrix)
   Real<Cfg> loadMatrices[2][seissol::dr::FaultLoadLayout<Cfg>::Matrix]{};
+  // where the fault hands its cells the traction (FaultHandsTraction): the stress, in global
+  // coordinates, that has a given traction in those of the fault (tensor::tractionRotation)
+  Real<Cfg> tractionRotation[zeroGuard(kernels::size<seissol::tensor::tractionRotation<Cfg>>())]{};
   // When integrating quantities over the fault
   // we need to integrate over each physical element.
   // The integration is effectively done in the reference element, and the scaling factor of
