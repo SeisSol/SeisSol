@@ -325,7 +325,11 @@ void compareOnDevice() {
     using T = std::decay_t<decltype(values)>::value_type;
     auto* target = static_cast<T*>(device.api().allocGlobMem(values.size() * sizeof(T)));
     memory.push_back(target);
-    device.api().copyTo(target, values.data(), values.size() * sizeof(T));
+    memory::memcopyTyped(target,
+                         values.data(),
+                         values.size(),
+                         memory::Memkind::DeviceGlobalMemory,
+                         memory::Memkind::Standard);
     return target;
   };
   const auto addresses = [](auto* first, std::size_t count, std::size_t distance) {
