@@ -103,6 +103,10 @@ void EquilibriumStage<Cfg>::predictDevice(
     auto& entry = table[key];
     const auto cells = entry.template get<real*>(inner_keys::Wp::Id::Idofs)->getSize();
 
+    // (so neither gets any)
+    static_assert(kernel::gpu_equilibriumWeightIntegral<Cfg>::TmpMaxMemRequiredInBytes == 0);
+    static_assert(kernel::gpu_equilibriumWeightDerivative<Cfg>::TmpMaxMemRequiredInBytes == 0);
+
     kernel::gpu_equilibriumWeightIntegral<Cfg> integralKrnl;
     integralKrnl.bindGlobals(*globalData_.onDevice);
     integralKrnl.numElements = cells;
