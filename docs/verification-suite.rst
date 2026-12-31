@@ -29,6 +29,13 @@ what they hold: ``ctest -L verification`` runs all of them, ``ctest -L dr``,
 part of them, and ``ctest -LE spectral`` leaves out the cases that take minutes
 each.
 
+The largest stable time step falls with the order. The cases therefore take two
+steps for one from order 7 on, four from order 12 on, and eight from order 15
+on; those with local time stepping divide the CFL number instead, so that their
+clusters stay the same. At the orders above 8, a case with a fault may run for
+more than five minutes, the limit that ``SEISSOL_MINITEST_TIMEOUT`` sets (in
+seconds, an option of CMake).
+
 The suite of an installation
 ----------------------------
 
@@ -149,24 +156,25 @@ The outputs of the wave field and of the free surface
 
 The cases ``output-box48``, ``output-box48-mpi2``, ``output-box48-restart``,
 ``output-box48-lts`` and ``output-box48-async-*`` (written off the path of the
-computation) write both outputs as values per cell, and those with
-``-vtkhdf`` at the end of the name as nodal values of the degree 8
-(``WaveFieldVtkOrder``, ``SurfaceVtkOrder``), with everything the material has
-for them: the unknowns, their time integrals (``int-*``), the integrated strain
-rate (``eps*``), the rotation (``rot*``) and, on the surface, the displacements;
-the integrals and the displacements continue from a checkpoint. Volume receivers
-record the same quantities at points of these outputs, one inside every cell and
-one inside every face of the free surface, eight times in each time step, and
+computation) write both outputs as values per cell, and those with ``-vtkhdf``
+at the end of the name as nodal values of the degree 8, or of that of the cells
+above order 9 (``WaveFieldVtkOrder``, ``SurfaceVtkOrder``), with everything the
+material has for them: the unknowns, their time integrals (``int-*``), the
+integrated strain rate (``eps*``), the rotation (``rot*``) and, on the surface,
+the displacements; the integrals and the displacements continue from a
+checkpoint. Volume receivers record the same quantities at points of these
+outputs, one inside every cell and one inside every face of the free surface,
+eight times in each time step or, above order 8, 16 times, and
 ``run_case.py outputs`` holds one against the other. The unknowns and the
 rotation are read off directly. The time integrals add up the values at the end
 of every time step times its width, and so does the comparison; the
 displacements integrate the velocities of the predictor, a polynomial in time
-that the eight samples of a time step integrate exactly. All of them agree to
-rounding, but for the poroelastic material: its predictor meets the unknowns at
-the start of a time step only weakly, and the receivers sample the predictor.
-With local time stepping, a cell adds up its own, wider time steps, so the time
-integrals agree to the first order in the time step only. A quantity that the
-receivers record and no output holds is an error as well.
+that these samples integrate exactly. All of them agree to rounding, but for the
+poroelastic material: its predictor meets the unknowns at the start of a time
+step only weakly, and the receivers sample the predictor. With local time
+stepping, a cell adds up its own, wider time steps, so the time integrals agree
+to the first order in the time step only. A quantity that the receivers record
+and no output holds is an error as well.
 
 Waves
 -----

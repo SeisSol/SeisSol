@@ -12,7 +12,7 @@ from kernels.common import cold_kernel_attrs, generate_kernel_name_prefix
 from kernels.multsim import OptionalDimTensor
 from yateto import Scalar, Tensor, ops, simpleParameterSpace
 from yateto.ast.node import Accumulate
-from yateto.input import parseJSONMatrixFile
+from yateto.input import openMaybeCompressed, parseJSONMatrixFile
 from yateto.memory import CSCMemoryLayout
 from yateto.type import Datatype
 
@@ -32,7 +32,7 @@ def quadratureRuleF64(path):
     for points as near, so that single precision would take other points than double precision.
     """
     tensors = {}
-    with open(path) as file:
+    with openMaybeCompressed(path) as file:
         for matrix in json.load(file):
             if matrix["name"] not in ("quadpoints", "quadweights"):
                 continue

@@ -1342,7 +1342,8 @@ def check_log(log, timestep, lts=False, speedup=None):
                 effective = float(value) * SI_PREFIXES[prefix]
                 # the value is printed with four decimals after the prefix,
                 # which bounds how closely it can be compared
-                if abs(effective - timestep) > 1e-5 * timestep:
+                printed = 0.51e-4 * SI_PREFIXES[prefix]
+                if abs(effective - timestep) > max(1e-5 * timestep, printed):
                     problems.append(
                         f"the time step is {effective:.6g} s, not the requested "
                         f"{timestep:.6g} s: FixTimeStep only caps the step, and the "
@@ -1446,6 +1447,12 @@ def _command_run(args):
         print(f"skipped: {'; '.join(unmet)}")
         return SKIP_RETURN_CODE
 
+    if args.subdivide > 1 and not args.lts:
+        # the same times, in smaller steps
+        args.timestep /= args.subdivide
+        args.steps = args.steps and args.steps * args.subdivide
+        args.restart = args.restart and args.restart * args.subdivide
+
     work = Path(args.work_dir)
     if work.exists():
         shutil.rmtree(work)
@@ -1541,11 +1548,18 @@ def _command_run(args):
             parameters.set("Discretization", "FixTimeStep", "5000.0")
         else:
             parameters.set("Discretization", "FixTimeStep", repr(args.timestep))
-        # one receiver sample per time step, at exactly its times
-        parameters.set("Output", "pickdt", repr(args.timestep))
+        # receiver samples at exactly the times of the steps, and as many in
+        # between as asked for
+        if args.samples < 1 or args.samples & (args.samples - 1):
+            raise SystemExit(f"{args.samples} samples per step: not a power of two")
+        parameters.set("Output", "pickdt", repr(args.timestep / args.samples))
         if args.steps is not None:
             parameters.set("AbortCriteria", "EndTime", repr(args.steps * args.timestep))
     apply_overrides(parameters, overrides)
+    if args.subdivide > 1 and args.lts:
+        # all cells take shorter steps, in the same clusters
+        cfl = float(parameters.get("Discretization", "CFL"))
+        parameters.set("Discretization", "CFL", repr(cfl / args.subdivide))
     if args.mesh_manifest and "rotation" in manifest:
         turn_case(work, parameters, manifest["rotation"])
 
@@ -4582,18 +4596,23 @@ def output_points(mesh, degree):
     return np.array(points)
 
 
-def integration_weights(count):
+def integration_weights(count, order):
     """The weights with which the values at the first `count` of the points
     0, 1/n, ..., 1 (n = `count`) give the integral over [0, 1], exactly for
-    polynomials of a degree below `count`."""
+    polynomials of a degree below `order`, which `count` must not be below. With
+    more points than that, they are the smallest weights that do, which keeps
+    the rounding of the values small."""
     import numpy as np
 
-    nodes = np.arange(count) / count
-    powers = np.arange(count)
-    return np.linalg.solve(nodes[None, :] ** powers[:, None], 1.0 / (powers + 1.0))
+    # by the Legendre polynomials on [0, 1], of which only the first has an integral
+    polynomials = np.polynomial.legendre.legvander(
+        2.0 * np.arange(count) / count - 1.0, order - 1
+    ).T
+    integrals = np.eye(order)[0]
+    return np.linalg.lstsq(polynomials, integrals, rcond=None)[0]
 
 
-def expected_outputs(names, samples, step, substeps, global_steps):
+def expected_outputs(names, samples, step, substeps, order, global_steps):
     """What the outputs of the wave field and of the free surface hold at the
     receivers, by the name of the field: its values at the start of every time
     step, by receiver, and the kind of quantity it is, which gives it a scale.
@@ -4604,9 +4623,10 @@ def expected_outputs(names, samples, step, substeps, global_steps):
     record as well. The outputs int-* and eps* integrate the unknowns, and the
     strain rate, by adding up their values at the end of every time step times
     the time step, and the displacements integrate the velocities exactly, as
-    their expansion within the time step is a polynomial in time. With time
-    steps of their own (not `global_steps`), the cells add up others, and both
-    are integrated by the trapezoidal rule."""
+    their expansion within the time step is a polynomial in time, of a degree
+    below the `order` of convergence. With time steps of their own (not
+    `global_steps`), the cells add up others, and both are integrated by the
+    trapezoidal rule."""
     import numpy as np
 
     starts = samples[:, ::substeps]
@@ -4617,7 +4637,7 @@ def expected_outputs(names, samples, step, substeps, global_steps):
         within = samples[:, : steps * substeps].reshape(
             samples.shape[0], steps, substeps, samples.shape[2]
         )
-        weights = integration_weights(substeps)
+        weights = integration_weights(substeps, order)
         moved = step * np.cumsum(np.einsum("j,rnjc->rnc", weights, within), axis=1)
     else:
         between = 0.5 * (samples[:, 1:] + samples[:, :-1]) * (step / substeps)
@@ -4681,20 +4701,19 @@ def _command_outputs(args):
     names = recorded[0][0]
     samples = np.array([rows for _, rows in recorded])
 
-    step = args.timestep
+    step = args.timestep / args.subdivide
     substeps = round(step / float(parameters.get("Output", "pickdt")))
     expected_times = np.arange(samples.shape[1]) * (step / substeps)
-    if not np.array_equal(
-        samples[:, :, 0], np.broadcast_to(expected_times, samples.shape[:2])
-    ):
+    # (the files hold 16 digits of the times)
+    if not np.allclose(samples[:, :, 0], expected_times, rtol=1e-14, atol=0.0):
         raise SystemExit("the receivers do not sample at the parts of the time steps")
-    expected = expected_outputs(
-        names,
-        samples,
-        step,
-        substeps,
-        parameters.get("Discretization", "ClusteredLTS") == "1",
-    )
+    order = case["capabilities"]["order"]
+    global_steps = parameters.get("Discretization", "ClusteredLTS") == "1"
+    if global_steps and substeps < order:
+        raise SystemExit(
+            f"{substeps} samples per time step do not determine its {order} coefficients"
+        )
+    expected = expected_outputs(names, samples, step, substeps, order, global_steps)
     tolerance = (
         args.tolerance_single
         if case["capabilities"].get("precision") == "single"
@@ -4846,6 +4865,21 @@ def main(argv=None):
     run.add_argument("--threads", type=int, default=1)
     run.add_argument("--steps", type=int)
     run.add_argument("--timestep", type=float)
+    run.add_argument(
+        "--subdivide",
+        type=int,
+        default=1,
+        metavar="N",
+        help="take N steps for each one of --steps and --restart, of an N-th of --timestep, "
+        "or with --lts, an N-th of the CFL number: for an order with a smaller stable step",
+    )
+    run.add_argument(
+        "--samples",
+        type=int,
+        default=1,
+        metavar="N",
+        help="sample the volume receivers N times in each time step, a power of two",
+    )
     run.add_argument(
         "--set-anelastic",
         action="append",
@@ -5141,6 +5175,9 @@ def main(argv=None):
     outputs.add_argument("--case-result", required=True)
     outputs.add_argument("--work", required=True)
     outputs.add_argument("--timestep", type=float, required=True)
+    outputs.add_argument(
+        "--subdivide", type=int, default=1, metavar="N", help="as for run"
+    )
     outputs.add_argument("--tolerance-double", type=float, required=True)
     outputs.add_argument("--tolerance-single", type=float, required=True)
     outputs.add_argument(

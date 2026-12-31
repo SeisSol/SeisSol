@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <limits>
 #include <memory>
@@ -265,9 +266,18 @@ TEST_CASE_TEMPLATE("Numerical/Projection: L2 projection reproduces interpolation
 
   REQUIRE(a.rows() == b.rows());
   REQUIRE(a.cols() == b.cols());
+
+  // the values of the basis functions grow with the order: at 16, they reach a million
+  double largest = 0;
   for (std::size_t r = 0; r < a.rows(); ++r) {
     for (std::size_t c = 0; c < a.cols(); ++c) {
-      REQUIRE(b(r, c) == AbsApprox(a(r, c)).epsilon(1e-9).delta(1e-9));
+      largest = std::max(largest, std::abs(a(r, c)));
+    }
+  }
+  const double tolerance = std::max(1e-9, 1e-12 * largest);
+  for (std::size_t r = 0; r < a.rows(); ++r) {
+    for (std::size_t c = 0; c < a.cols(); ++c) {
+      REQUIRE(b(r, c) == AbsApprox(a(r, c)).epsilon(tolerance).delta(1e-9));
     }
   }
 }

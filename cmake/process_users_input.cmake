@@ -65,8 +65,13 @@ option(TESTING_PYTHON "Also run the Python codegen tests via ctest" ${TESTING})
 
 #Seissol specific
 set(ORDER 6 CACHE STRING "Convergence order")  # must be INT type, by cmake-3.16 accepts only STRING
-set(ORDER_OPTIONS 2 3 4 5 6 7 8)
+set(ORDER_OPTIONS 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20)
 set_property(CACHE ORDER PROPERTY STRINGS ${ORDER_OPTIONS})
+
+# The repository keeps the matrices of the orders 2 to 8; those of the orders above are too large for
+# it (at order 12, more than 100 MB). codegen/CMakeLists.txt checks that the files are there.
+set(MATRICES_DIR "${PROJECT_SOURCE_DIR}/codegen/matrices" CACHE PATH
+  "Directory of the matrices that the code generator reads, as the generator of SeisSol/matrices writes it")
 
 set(NUMBER_OF_MECHANISMS 0 CACHE STRING "Number of mechanisms")
 

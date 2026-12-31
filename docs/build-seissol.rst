@@ -117,7 +117,7 @@ Why different builds?
 Currently, SeisSol builds have the following constraints: they are restricted to one PDE, one precision and one polynomial degree usage for discretization
 
 * a single equation system (isotropic elastic, anisotropic elastic, viscoelastic, poroelastic)
-* a single polynomial discretization degree (2 to 8)
+* a single order of convergence (2 to 8; for higher ones, see :ref:`high_orders`)
 * a precision (float or double)
 * a target architecture
 
