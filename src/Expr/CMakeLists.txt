@@ -75,12 +75,17 @@ if (WITH_GPU AND DEVICE_BACKEND STREQUAL "cuda")
     endif()
 endif()
 
-if (WITH_GPU AND DEVICE_BACKEND STREQUAL "hip")
-    find_package(hip QUIET)
-    find_library(SEISSOL_HIPRTC_LIBRARY hiprtc HINTS ${HIP_ROOT_DIR}/lib $ENV{ROCM_PATH}/lib)
-    if (SEISSOL_HIPRTC_LIBRARY)
-        target_link_libraries(seissol-expr PUBLIC ${SEISSOL_HIPRTC_LIBRARY})
-        target_compile_definitions(seissol-expr PRIVATE SEISSOL_EXPR_HAVE_HIPRTC)
+# The driver is host code, which the host compiler compiles: it needs the headers of HIP and the
+# definition of its platform, both of which hipcc brings along, and the runtime for its launches.
+if (WITH_GPU AND DEVICE_BACKEND STREQUAL "hip" AND NOT IS_NVCC_PLATFORM)
+    find_library(SEISSOL_HIPRTC_LIBRARY hiprtc HINTS ${HIP_PATH}/lib)
+    find_path(SEISSOL_HIPRTC_INCLUDE_DIR hip/hiprtc.h HINTS ${HIP_PATH}/include)
+    if (SEISSOL_HIPRTC_LIBRARY AND SEISSOL_HIPRTC_INCLUDE_DIR)
+        target_link_libraries(seissol-expr PUBLIC
+            ${SEISSOL_HIPRTC_LIBRARY} ${HIP_PATH}/lib/libamdhip64.so)
+        target_include_directories(seissol-expr SYSTEM PRIVATE ${SEISSOL_HIPRTC_INCLUDE_DIR})
+        target_compile_definitions(seissol-expr PRIVATE
+            SEISSOL_EXPR_HAVE_HIPRTC __HIP_PLATFORM_AMD__)
         message(STATUS "seissol-expr: HIPRTC backend enabled")
     else()
         message(STATUS "seissol-expr: no HIPRTC; device programs fall back")

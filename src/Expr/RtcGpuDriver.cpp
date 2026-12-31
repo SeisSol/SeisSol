@@ -241,7 +241,10 @@ void* allocCuda(std::size_t bytes) {
   // Zeroed, which is what makes hoisting work with no further ceremony: the
   // precompute stage writes every hoisted slot before anything reads one, and
   // zero-initialised declared state needs nothing more.
-  cuMemsetD8(pointer, 0, bytes);
+  if (cuMemsetD8(pointer, 0, bytes) != CUDA_SUCCESS) {
+    cuMemFree(pointer);
+    return nullptr;
+  }
   return reinterpret_cast<void*>(pointer);
 }
 
@@ -360,7 +363,7 @@ DeviceFunction compileHip(const std::string& source, const std::string& arch) {
   }
   hipFunction_t function = nullptr;
   if (hipModuleGetFunction(&function, module, "seissol_expr_run") != hipSuccess) {
-    hipModuleUnload(module);
+    static_cast<void>(hipModuleUnload(module));
     logWarning() << "expr: the generated module has no seissol_expr_run.";
     return loaded;
   }
@@ -378,13 +381,16 @@ void* allocHip(std::size_t bytes) {
   if (bytes == 0 || hipMalloc(&pointer, bytes) != hipSuccess) {
     return nullptr;
   }
-  hipMemset(pointer, 0, bytes);
+  if (hipMemset(pointer, 0, bytes) != hipSuccess) {
+    static_cast<void>(hipFree(pointer));
+    return nullptr;
+  }
   return pointer;
 }
 
 void freeHip(void* pointer) {
   if (pointer != nullptr) {
-    hipFree(pointer);
+    static_cast<void>(hipFree(pointer));
   }
 }
 
