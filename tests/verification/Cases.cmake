@@ -226,6 +226,74 @@ seissol_add_minitest(NAME plasticity-reject-tension-cutoff
                      FILES plasticity-reject-tension.yaml
                      EXPECT_FAILURE "tension cutoff .* has to be positive or zero"
                      LABELS "plasticity")
+# Soils with hysteresis, whose stress some elastic, perfectly plastic elements bear side by side:
+# between walls that move, the shear strain grows everywhere at the same rate, up to seven times
+# the reference strain, in a direction other than the one of the initial stress. The stress, which
+# bends and turns, the plastic strain and the energies hold to rounding against the same
+# elements in run_case.py (soil.py). The anisotropic solid without any symmetry takes its strength
+# from the mean shear modulus, and answers with all six components of the plastic strain.
+set(SEISSOL_SOIL
+    MESH walls162
+    INITIAL inicondition-sheared.yaml
+    BOUNDARY boundary-sheared.yaml
+    PLASTICITY plasticity-soil.yaml
+    STEPS 128
+    REQUIRE hysteresis=true
+    SET "equations.Tv=4.8828125e-04"
+    LABELS "soil")
+seissol_add_plastic_relaxation(NAME soil-strain ${SEISSOL_SOIL}
+                               REQUIRE equations=elastic|anisotropic|viscoelastic|poroelastic)
+seissol_add_plastic_relaxation(NAME soil-strain-anisotropic ${SEISSOL_SOIL}
+                               MATERIAL material-fault1d-anisotropic.yaml
+                               REQUIRE equations=anisotropic)
+seissol_add_plastic_relaxation(NAME soil-strain-attenuated ${SEISSOL_SOIL}
+                               REQUIRE equations=viscoelastic
+                               SET "equations.AttenuationStrain='elastic'")
+# Layers that do not pull at each other, as their strain lies within their planes: a soil that
+# goes back along a loop first, a solid without elements, and a soil that yields by its cohesion as
+# well. On several ranks, the elements lie in the layers of the storage that the ranks copy, too; and
+# a run that starts from a checkpoint goes on with the stresses of the elements that it finds there.
+set(SEISSOL_SOIL_LAYERS
+    MESH walls162-layers
+    INITIAL inicondition-sheared.yaml
+    BOUNDARY boundary-sheared.yaml
+    PLASTICITY plasticity-soil-layers.yaml
+    STEPS 128
+    REQUIRE hysteresis=true equations=elastic|anisotropic|viscoelastic|poroelastic
+    SET "equations.Tv=4.8828125e-04" "equations.BackboneExponent=0.919"
+    LABELS "soil")
+seissol_add_plastic_relaxation(NAME soil-layers ${SEISSOL_SOIL_LAYERS})
+seissol_add_plastic_relaxation(NAME soil-layers-mpi4 ${SEISSOL_SOIL_LAYERS} RANKS 4 LABELS "mpi")
+seissol_add_plastic_relaxation(NAME soil-layers-restart ${SEISSOL_SOIL_LAYERS} RESTART 40
+                               LABELS "checkpoint")
+# Waves with all three components that come up through a rock into a layer of soil, bend and turn
+# its stress and go back from its surface, against finite differences on a fine grid. The rock and
+# the soil step at different rates in the second case.
+seissol_add_soil_column(NAME soil-column)
+seissol_add_soil_column(NAME soil-column-lts LTS LABELS lts)
+set(SEISSOL_REJECTED_SOIL
+    MESH periodic162
+    PARAMETERS wave.par
+    STEPS 1
+    REQUIRE equations=elastic|anisotropic|viscoelastic|poroelastic
+    SET "equations.Plasticity=1" "equations.Tv=0.1"
+    LABELS "plasticity;soil")
+seissol_add_minitest(NAME soil-reject-reference-strain ${SEISSOL_REJECTED_SOIL}
+                     SET "equations.PlasticityFileName='plasticity-reject-reference-strain.yaml'"
+                     FILES plasticity-reject-reference-strain.yaml
+                     EXPECT_FAILURE "reference strain .* has to be positive")
+seissol_add_minitest(NAME soil-reject-backbone-exponent ${SEISSOL_REJECTED_SOIL}
+                     SET "equations.PlasticityFileName='plasticity-soil.yaml'"
+                         "equations.BackboneExponent=1.5"
+                     FILES plasticity-soil.yaml
+                     EXPECT_FAILURE "exponent of the backbone curve .* at most 1")
+# the GPU kernel for the elements is one that not all code generators have
+seissol_add_minitest(NAME soil-reject-device ${SEISSOL_REJECTED_SOIL}
+                     REQUIRE hysteresis=false
+                     SET "equations.PlasticityFileName='plasticity-soil.yaml'"
+                     FILES plasticity-soil.yaml
+                     EXPECT_FAILURE "no kernel for soils with hysteresis")
+
 # A planar wave through Drucker-Prager parameters without a yield relaxes as in
 # a Maxwell body, with Tv a quarter of the period of its S wave; its stresses
 # fall to a seventh over the 512 steps, and the split of the steps leaves them

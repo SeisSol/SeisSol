@@ -17,7 +17,9 @@
 #include "Core/Common/TensorTraits.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/Monitoring/Metric.h"
+#include "Features/Plasticity/Physics/Backbone.h"
 #include "Features/Plasticity/Physics/DruckerPrager.h"
+#include "Features/Plasticity/Physics/Hysteresis.h"
 #include "Features/Plasticity/Physics/Plasticity.h"
 #include "Features/Plasticity/PlasticityParameters.h"
 #include "Features/Plasticity/Solver/Plasticity.h"
@@ -38,10 +40,13 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <iterator>
 #include <limits>
+#include <optional>
 #include <random>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #ifdef ACL_DEVICE
@@ -176,10 +181,32 @@ TEST_CASE_TEMPLATE("Plasticity metrics" * doctest::test_suite("kernel"),
     CHECK(device.yield.nonzeroFlop == host.yield.nonzeroFlop);
   }
 
+  SUBCASE("The elements of a cell with hysteresis add to the check of the nodes and the yield") {
+    const auto soil = Plasticity::metrics(Executor::Host, true);
+    // (what comes before the check asks each node whether it has yielded before)
+    CHECK(soil.cell.nonzeroFlop ==
+          host.cell.nonzeroFlop + 2 * Cfg::NumSimulations * tensor::v<Cfg>::Shape[0]);
+    CHECK(soil.check.nonzeroFlop > host.check.nonzeroFlop);
+    CHECK(soil.yield.nonzeroFlop > host.yield.nonzeroFlop);
+    if (Plasticity::supportsHysteresis(Executor::Device)) {
+      const auto onDevice = Plasticity::metrics(Executor::Device, true);
+      CHECK(onDevice.cell.nonzeroFlop == soil.cell.nonzeroFlop);
+      CHECK(onDevice.check.nonzeroFlop == soil.check.nonzeroFlop);
+      CHECK(onDevice.yield.nonzeroFlop == soil.yield.nonzeroFlop);
+    }
+  }
+
   SUBCASE("The parts of the one kernel make up all that it does") {
     if constexpr (!std::is_void_v<kernel::plasticity<Cfg>>) {
       const auto parts = host.cell + host.check + host.yield;
       const auto kernel = PerformanceEstimate::fromKernel<kernel::plasticity<Cfg>>();
+      CHECK(parts.hardwareFlop == kernel.hardwareFlop);
+      CHECK(parts.nonzeroFlop == kernel.nonzeroFlop);
+    }
+    if constexpr (!std::is_void_v<kernel::plasticityHysteresis<Cfg>>) {
+      const auto soil = Plasticity::metrics(Executor::Host, true);
+      const auto parts = soil.cell + soil.check + soil.yield;
+      const auto kernel = PerformanceEstimate::fromKernel<kernel::plasticityHysteresis<Cfg>>();
       CHECK(parts.hardwareFlop == kernel.hardwareFlop);
       CHECK(parts.nonzeroFlop == kernel.nonzeroFlop);
     }
@@ -613,6 +640,39 @@ class LoadedPlasticityCell {
     }
   }
 
+  // gives the cell the elements `backbone`, with the reference stresses `referenceStress` at the
+  // nodes, those of one of the fused simulations after those of the other
+  void addHysteresis(const model::plasticity::Backbone& backbone,
+                     const std::vector<double>& referenceStress) {
+    REQUIRE(referenceStress.size() == NumNodes * Cfg::NumSimulations);
+    if constexpr (model::MaterialOf<Cfg>::SupportsPlasticity) {
+      hysteresis.emplace();
+      model::initHysteresis<Cfg>(
+          backbone, referenceStress.data(), hysteresis->elements, hysteresis->stresses, data_);
+    }
+  }
+
+  // how many elements a cell with hysteresis has
+  static constexpr std::size_t hysteresisElements() {
+    if constexpr (model::MaterialOf<Cfg>::SupportsPlasticity) {
+      return model::hysteresisElements<Cfg>();
+    } else {
+      return 2;
+    }
+  }
+
+  // what an element of a cell with hysteresis bears at a node
+  [[nodiscard]] real
+      elementStress(int sim, std::size_t node, std::size_t component, std::size_t element) const {
+    if constexpr (model::MaterialOf<Cfg>::SupportsPlasticity) {
+      if (hysteresis.has_value()) {
+        const auto view = init::elementStress<Cfg>::view::create(hysteresis->stresses);
+        return multisim::simtensor<Cfg>(view, sim)(node, component, element);
+      }
+    }
+    return 0;
+  }
+
   // the cell with its stress scaled such that the bound of it is `load` times the yield margin
   [[nodiscard]] LoadedPlasticityCell scaledTo(double load) const {
     auto cell = *this;
@@ -667,13 +727,18 @@ class LoadedPlasticityCell {
 
   kernels::PlasticityOutcome run() {
     const GlobalData<Cfg> global = seissol::Pool<Cfg>::host();
+    kernels::CellHysteresis<Cfg> ofCell;
+    if (hysteresis.has_value()) {
+      ofCell = {.elements = &hysteresis->elements, .stresses = hysteresis->stresses};
+    }
     return Plasticity::computePlasticity(
         static_cast<real>(Plasticity::computeRelaxTime(RelaxationTime, TimeStep)),
         &global,
         &data_,
         dofs.data(),
         memory.data(),
-        pstrain.data());
+        pstrain.data(),
+        ofCell);
   }
 
   [[nodiscard]] const model::PlasticityData<Cfg>& data() const { return data_; }
@@ -694,6 +759,13 @@ class LoadedPlasticityCell {
   alignas(Alignment)
       std::array<real,
                  tensor::QStressNodal<Cfg>::size() + tensor::QEtaNodal<Cfg>::size()> pstrain{};
+
+  // the elements of a cell with hysteresis, and what they bear
+  struct Hysteresis {
+    model::HysteresisData<Cfg> elements;
+    alignas(Alignment) model::ElementStresses<Cfg> stresses{};
+  };
+  std::optional<Hysteresis> hysteresis;
 
   private:
   static std::array<const model::Plasticity*, Cfg::NumSimulations>
@@ -755,6 +827,48 @@ TEST_CASE_TEMPLATE("Plasticity skips the check of the nodes only where none of t
   CHECK(checkedInVain > 0);
 }
 
+// What the elements of a soil do at a node in a step, as model::plasticity::Backbone describes
+// them.
+struct ElementsAtNode {
+  using Stress = std::array<double, model::plasticity::StressComponents>;
+
+  // what each of them bears, and what they release together
+  std::vector<Stress> stresses;
+  Stress released{};
+  bool yield{false};
+
+  // The elements `backbone` with the reference stress `reference`, where the deviator of the stress
+  // is `deviator` now: each takes its share of what it has changed by, and goes back to its
+  // strength where it exceeds that.
+  void take(const model::plasticity::Backbone& backbone,
+            double reference,
+            const double (&deviator)[model::plasticity::StressComponents]) {
+    Stress gained{};
+    for (std::size_t i = 0; i < gained.size(); ++i) {
+      gained[i] = deviator[i];
+      for (const auto& stress : stresses) {
+        gained[i] -= stress[i];
+      }
+    }
+    for (std::size_t n = 0; n < stresses.size(); ++n) {
+      auto& s = stresses[n];
+      for (std::size_t i = 0; i < s.size(); ++i) {
+        s[i] += backbone.shares[n] * gained[i];
+      }
+      const double tau = std::sqrt(0.5 * (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]) + s[3] * s[3] +
+                                   s[4] * s[4] + s[5] * s[5]);
+      const double strength = backbone.strengths[n] * reference;
+      if (tau > strength) {
+        yield = true;
+        for (std::size_t i = 0; i < s.size(); ++i) {
+          released[i] += s[i] * (strength / tau - 1);
+          s[i] *= strength / tau;
+        }
+      }
+    }
+  }
+};
+
 TEST_CASE_TEMPLATE("Plasticity corrects the nodes of a cell as the functions of a node do" *
                        doctest::test_suite("kernel"),
                    Cfg,
@@ -780,9 +894,14 @@ TEST_CASE_TEMPLATE("Plasticity corrects the nodes of a cell as the functions of 
   std::size_t yieldingNodes = 0;
   std::size_t openingNodes = 0;
   std::size_t otherNodes = 0;
-  for (int sample = 0; sample < 6; ++sample) {
+  // the nodes at which some elements of a soil yield, and those where the soil yields besides
+  std::size_t nodesWithYieldingElements = 0;
+  std::size_t nodesWithBoth = 0;
+  for (int sample = 0; sample < 10; ++sample) {
     // whether the mechanisms of an attenuating solid leave the plastic strain out
     const bool elastic = sample % 2 == 0;
+    // whether the cell has hysteresis
+    const bool soil = sample >= 6;
     const auto random = Cell::random(
         generator, elastic ? Cell::AttenuationStrain::Elastic : Cell::AttenuationStrain::Total);
     // (the largest one takes the pressure off many of the nodes)
@@ -790,6 +909,18 @@ TEST_CASE_TEMPLATE("Plasticity corrects the nodes of a cell as the functions of 
       CAPTURE(sample);
       CAPTURE(load);
       auto before = random.scaledTo(load);
+      model::plasticity::Backbone backbone;
+      std::vector<double> referenceStress(NumNodes * Cfg::NumSimulations);
+      if (soil) {
+        // at some nodes, and with strengths below and above that of the solid
+        for (std::size_t point = 0; point < referenceStress.size(); ++point) {
+          referenceStress[point] = point % 4 == 1 ? std::numeric_limits<double>::infinity()
+                                                  : 1e7 * std::exp(3 * uniform(generator));
+        }
+        const auto elements = before.hysteresisElements();
+        backbone = model::plasticity::Backbone::sample(elements, sample < 8 ? 1.0 : 0.8);
+        before.addHysteresis(backbone, referenceStress);
+      }
 
       // the stresses that the correction rounds
       double largest = 0;
@@ -829,6 +960,9 @@ TEST_CASE_TEMPLATE("Plasticity corrects the nodes of a cell as the functions of 
       double strainError = 0;
       double otherError = 0;
       double stiffnessError = 0;
+      // what the elements of a soil bear in the end, and how far off the cell is
+      double elementError = 0;
+      std::vector<ElementsAtNode> elementsOfNodes;
       // the growth of the plastic strain in the modes
       std::vector<std::vector<std::array<double, Components>>> growthOfModes;
       for (int sim = 0; sim < static_cast<int>(Cfg::NumSimulations); ++sim) {
@@ -847,15 +981,48 @@ TEST_CASE_TEMPLATE("Plasticity corrects the nodes of a cell as the functions of 
               }
             }
           }
+          // the elements of a soil bear the deviator, and the criterion holds for what they bear
+          ElementsAtNode elements;
+          if (soil) {
+            elements.stresses.resize(backbone.shares.size());
+            for (std::size_t n = 0; n < elements.stresses.size(); ++n) {
+              for (std::size_t i = 0; i < Components; ++i) {
+                elements.stresses[n][i] = before.elementStress(sim, node, i, n);
+              }
+            }
+            elements.take(backbone,
+                          referenceStress[node + NumNodes * sim],
+                          model::plasticity::SplitStress<double>::of(stress).deviator);
+            for (std::size_t i = 0; i < Components; ++i) {
+              stress[i] += elements.released[i];
+            }
+          }
           const auto yield = model::plasticity::yieldOfNode<double>(
               stress, of(cohesion)(node), of(friction)(node), of(tension)(node), relaxation);
+          const auto strainOf = before.data().strainAt(sim + Cfg::NumSimulations * node);
           double stressUpdate[Components];
           double strainUpdate[Components];
-          const auto growth = model::plasticity::relaxNode<double>(
-              yield,
-              before.data().strainAt(sim + Cfg::NumSimulations * node),
-              stressUpdate,
-              strainUpdate);
+          auto growth =
+              model::plasticity::relaxNode<double>(yield, strainOf, stressUpdate, strainUpdate);
+          if (elements.yield) {
+            // what they release turns into plastic strain as well
+            double released[Components];
+            std::copy(elements.released.begin(), elements.released.end(), released);
+            std::array<double, Components> grown{};
+            for (std::size_t i = 0; i < Components; ++i) {
+              stressUpdate[i] += released[i];
+              strainUpdate[i] -= strainOf(released, 0.0, static_cast<int>(i));
+              grown[i] = strainUpdate[i];
+            }
+            growth = Cell::norm(grown);
+          }
+          for (auto& ofElement : elements.stresses) {
+            for (auto& value : ofElement) {
+              value *= 1 + yield.factor;
+            }
+          }
+          nodesWithYieldingElements += elements.yield ? 1 : 0;
+          nodesWithBoth += elements.yield && yield.yields ? 1 : 0;
           // (the stiffness turns the plastic strain into the stress that the node released)
           const auto lost = stressOf(before.materials[node], strainUpdate);
           for (std::size_t i = 0; i < Components; ++i) {
@@ -871,7 +1038,8 @@ TEST_CASE_TEMPLATE("Plasticity corrects the nodes of a cell as the functions of 
                                           static_cast<double>(of(strainAfter)(node, i))));
           }
           strainError = raised(strainError, std::abs(growth - of(etaAfter)(node)));
-          yields = yields || yield.yields;
+          yields = yields || yield.yields || elements.yield;
+          elementsOfNodes.push_back(std::move(elements));
           ++(yield.yields ? yieldingNodes : otherNodes);
           openingNodes += yield.releasedMean > 0 ? 1 : 0;
         }
@@ -897,6 +1065,20 @@ TEST_CASE_TEMPLATE("Plasticity corrects the nodes of a cell as the functions of 
             raised(memoryError, std::abs(expected - after.memoryVariable(sim, mode, i, m) / omega));
       });
       CHECK(outcome.yielded == yields);
+      for (std::size_t point = 0; soil && point < elementsOfNodes.size(); ++point) {
+        const auto sim = static_cast<int>(point / NumNodes);
+        for (std::size_t n = 0; n < backbone.shares.size(); ++n) {
+          for (std::size_t i = 0; i < Components; ++i) {
+            // (without any yield, the stress just grows on, and the elements stay as they are)
+            const double expected = yields ? elementsOfNodes[point].stresses[n][i]
+                                           : before.elementStress(sim, point % NumNodes, i, n);
+            elementError =
+                raised(elementError,
+                       std::abs(expected - after.elementStress(sim, point % NumNodes, i, n)));
+          }
+        }
+      }
+      CHECK(elementError <= stressTolerance);
       CHECK(stressError <= stressTolerance);
       CHECK(strainError <= strainTolerance);
       CHECK(memoryError <= strainTolerance);
@@ -908,6 +1090,8 @@ TEST_CASE_TEMPLATE("Plasticity corrects the nodes of a cell as the functions of 
   CHECK(openingNodes > 0);
   CHECK(yieldingNodes > openingNodes);
   CHECK(otherNodes > 0);
+  CHECK(nodesWithBoth > 0);
+  CHECK(nodesWithYieldingElements > nodesWithBoth);
 }
 
 TEST_CASE_TEMPLATE("Plasticity: the nodes of a cell yield right beyond its yield margin under the "
@@ -929,6 +1113,9 @@ TEST_CASE_TEMPLATE("Plasticity: the nodes of a cell yield right beyond its yield
   const std::array<double, 6> direction{1, -0.25, -0.75, 0.5, -0.5, 1};
   auto parameters = Cell::parameters(direction, Load, Pressure, Cohesion, Friction);
   std::array<double, 6> worst{};
+  // the reference stress of a soil
+  double referenceStress = std::numeric_limits<double>::infinity();
+  model::plasticity::Backbone backbone;
 
   SUBCASE("in shear") {
     // The stress that reaches the yield surface with the smallest norm: its deviator adds to the
@@ -948,7 +1135,23 @@ TEST_CASE_TEMPLATE("Plasticity: the nodes of a cell yield right beyond its yield
     parameters.tensionCutoff = Cutoff;
     std::fill_n(worst.begin(), 3, Cutoff + Pressure);
   }
-  const Cell cell(std::vector<model::Plasticity>(Cell::NumNodes, parameters));
+  SUBCASE("in the elements of a soil") {
+    // The first element yields where the shear stress has grown to its strength over its share; the
+    // initial loading takes a part of that already. The solid itself bears any shear stress.
+    parameters.plastCo = std::numeric_limits<double>::infinity();
+    backbone = model::plasticity::Backbone::sample(Cell::hysteresisElements(), 1);
+    const double initial = Load * (Cohesion * std::cos(std::atan(Friction)) +
+                                   Pressure * std::sin(std::atan(Friction)));
+    referenceStress = 3 * initial / (backbone.strengths[0] / backbone.shares[0]);
+    for (std::size_t i = 0; i < worst.size(); ++i) {
+      worst[i] = 2 * initial * direction[i] / Cell::norm(direction);
+    }
+  }
+  Cell cell(std::vector<model::Plasticity>(Cell::NumNodes, parameters));
+  if (!backbone.shares.empty()) {
+    cell.addHysteresis(backbone,
+                       std::vector<double>(Cell::NumNodes * Cfg::NumSimulations, referenceStress));
+  }
 
   for (const double load : {0.99, 1.01}) {
     CAPTURE(load);
@@ -978,6 +1181,163 @@ TEST_CASE_TEMPLATE("Plasticity: the nodes of a cell yield right beyond its yield
     CHECK(outcome.checked == (load > 1));
     CHECK(outcome.yielded == (load > 1));
   }
+}
+
+TEST_CASE_TEMPLATE("Plasticity: the elements of a soil bear the initial loading from the start on" *
+                       doctest::test_suite("kernel"),
+                   Cfg,
+                   SEISSOL_CONFIG_TYPES) {
+  if constexpr (!model::MaterialOf<Cfg>::SupportsPlasticity) {
+    return;
+  }
+  using model::plasticity::Backbone;
+  using Cell = LoadedPlasticityCell<Cfg>;
+  constexpr double Infinity = std::numeric_limits<double>::infinity();
+  // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
+  std::mt19937 generator(20261231);
+  auto cell = Cell::random(generator);
+  const auto backbone = Backbone::sample(Cell::hysteresisElements(), 1);
+  std::vector<double> referenceStress(Cell::NumNodes * Cfg::NumSimulations);
+  for (std::size_t point = 0; point < referenceStress.size(); ++point) {
+    // from soils that cannot bear the loading to those that hardly notice it
+    referenceStress[point] =
+        point % 5 == 1 ? Infinity : 1e5 * std::pow(10.0, static_cast<double>(point % 7) / 2);
+  }
+  cell.addHysteresis(backbone, referenceStress);
+
+  std::size_t overloaded = 0;
+  std::size_t bent = 0;
+  double error = 0;
+  auto loading = init::initialLoading<Cfg>::view::create(cell.data().initialLoading);
+  for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
+    auto ofSimulation = multisim::simtensor<Cfg>(loading, static_cast<int>(sim));
+    for (std::size_t node = 0; node < Cell::NumNodes; ++node) {
+      double stress[Cell::Components];
+      for (std::size_t i = 0; i < Cell::Components; ++i) {
+        stress[i] = ofSimulation(node, i);
+      }
+      const auto split = model::plasticity::SplitStress<double>::of(stress);
+      const double reference = referenceStress[node + Cell::NumNodes * sim];
+      // the strain up to which the load has grown, in units of the reference strain: the largest
+      // one, if the soil cannot bear it
+      const double load = split.tau() / reference;
+      double strain = 0;
+      for (int halvings = 0; halvings < 70; ++halvings) {
+        const double step = std::ldexp(Backbone::LargestStrain, -halvings);
+        const double further = std::min(strain + step, Backbone::LargestStrain);
+        strain = backbone.stressAt(further) <= load ? further : strain;
+      }
+      overloaded += load > backbone.stressAt(Backbone::LargestStrain) ? 1 : 0;
+      bent += load > backbone.strengths[0] / backbone.shares[0] ? 1 : 0;
+      for (std::size_t n = 0; n < backbone.shares.size(); ++n) {
+        const double borne =
+            reference == Infinity
+                ? backbone.shares[n]
+                : std::min(backbone.shares[n] * strain, backbone.strengths[n]) / load;
+        for (std::size_t i = 0; i < Cell::Components; ++i) {
+          const double difference =
+              cell.elementStress(static_cast<int>(sim), node, i, n) - borne * split.deviator[i];
+          error = raised(error, std::abs(difference) / split.tau());
+        }
+      }
+    }
+  }
+  CHECK(error <= 1e2 * std::numeric_limits<Real<Cfg>>::epsilon());
+  CHECK(overloaded > 0);
+  CHECK(bent > overloaded);
+}
+
+// A shear strain that grows, turns and turns again, in a soil without another strength: the stress
+// follows the backbone curve of its elements first, and then, by the rules of Masing, the same
+// curve at twice the size from every turn on.
+TEST_CASE_TEMPLATE("Plasticity: the stress of a soil runs through the loops of Masing" *
+                       doctest::test_suite("kernel"),
+                   Cfg,
+                   SEISSOL_CONFIG_TYPES) {
+  if constexpr (!model::MaterialOf<Cfg>::SupportsPlasticity) {
+    return;
+  }
+  using real = Real<Cfg>;
+  using Cell = LoadedPlasticityCell<Cfg>;
+  constexpr std::size_t XY = 3;
+
+  model::Plasticity parameters{};
+  parameters.plastCo = std::numeric_limits<double>::infinity();
+  parameters.bulkFriction = 0.6;
+  parameters.sXX = parameters.sYY = parameters.sZZ = -1e7;
+  Cell cell(std::vector<model::Plasticity>(Cell::NumNodes, parameters));
+  const auto backbone = model::plasticity::Backbone::sample(Cell::hysteresisElements(), 0.919);
+  constexpr double ReferenceStress = 1e5;
+  cell.addHysteresis(backbone,
+                     std::vector<double>(Cell::NumNodes * Cfg::NumSimulations, ReferenceStress));
+
+  // adds the stress of a strain (in units of the reference strain) to the cell, as the waves do
+  const GlobalData<Cfg> global = seissol::Pool<Cfg>::host();
+  const auto strain = [&](double growth) {
+    alignas(Alignment) std::array<real, tensor::QStressNodal<Cfg>::size()> nodal{};
+    auto view = init::QStressNodal<Cfg>::view::create(nodal.data());
+    for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
+      auto ofSimulation = multisim::simtensor<Cfg>(view, static_cast<int>(sim));
+      for (std::size_t node = 0; node < Cell::NumNodes; ++node) {
+        ofSimulation(node, XY) = static_cast<real>(ReferenceStress * growth);
+      }
+    }
+    kernel::plConvertToModal<Cfg> toModal;
+    toModal.bindGlobals(global);
+    toModal.QStressNodal = nodal.data();
+    toModal.QStress = cell.dofs.data();
+    toModal.execute();
+  };
+  // the stress at the nodes, and how far off it is from the one expected
+  const auto toNodes = init::v<Cfg>::view::create(init::v<Cfg>::Values);
+  const auto errorTo = [&](double expected) {
+    const auto view = init::Q<Cfg>::view::create(cell.dofs.data());
+    double error = 0;
+    for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
+      const auto ofSimulation = multisim::simtensor<Cfg>(view, static_cast<int>(sim));
+      for (std::size_t node = 0; node < Cell::NumNodes; ++node) {
+        double stress = 0;
+        for (std::size_t mode = 0; mode < Cell::NumModes; ++mode) {
+          stress += toNodes(node, mode) * ofSimulation(mode, XY);
+        }
+        error = raised(error, std::abs(stress / ReferenceStress - expected));
+      }
+    }
+    return error;
+  };
+
+  constexpr int Steps = 40;
+  constexpr double Largest = 3;
+  const double tolerance = 1e3 * std::numeric_limits<real>::epsilon();
+  double turn = 0;
+  double stressAtTurn = 0;
+  double largestError = 0;
+  // the area of the last loop
+  double work = 0;
+  for (const double end : {Largest, -Largest, Largest}) {
+    double before = stressAtTurn;
+    work = 0;
+    const double start = turn;
+    for (int step = 1; step <= Steps; ++step) {
+      const double growth = (end - start) / Steps;
+      strain(growth);
+      const auto outcome = cell.run();
+      CHECK((outcome.checked || step == 1));
+      const double way = growth * step;
+      const double expected =
+          turn == 0 ? backbone.stressAt(way)
+                    : stressAtTurn + std::copysign(2 * backbone.stressAt(std::abs(way) / 2), way);
+      largestError = raised(largestError, errorTo(expected));
+      work += growth * (before + expected) / 2;
+      before = expected;
+    }
+    turn = end;
+    stressAtTurn = before;
+  }
+  CHECK(largestError <= tolerance);
+  // the loop closes, and has taken energy from the waves
+  CHECK(stressAtTurn == doctest::Approx(backbone.stressAt(Largest)));
+  CHECK(work > 0);
 }
 
 // The plastic moment is computed in double precision in every configuration. Its kernel
@@ -1169,16 +1529,31 @@ void checkLayerOnDevice() {
   auto& api = ::device::DeviceInstance::instance().api();
 
   // cells from far below their yield margin to far beyond it, where nodes open as well, and every
-  // seventh without plasticity
+  // seventh without plasticity; of the others, every fifth with hysteresis, where the device
+  // computes such cells
   const std::vector<double> loads{0.1, 0.9, 1.1, 4.0, 100.0, 1e4};
   const std::size_t cellCount = 8 * loads.size();
   const auto isPlastic = [](std::size_t cell) { return cell % 7 != 3; };
+  const auto isSoil = [&](std::size_t cell) {
+    return Plasticity::supportsHysteresis(Executor::Device) && isPlastic(cell) && cell % 5 == 2;
+  };
+  const auto backbone = model::plasticity::Backbone::sample(Cell::hysteresisElements(), 1);
   // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
   std::mt19937 generator(20261223);
   std::vector<Cell> cells;
   cells.reserve(cellCount);
+  std::vector<std::uint32_t> soils;
   for (std::size_t cell = 0; cell < cellCount; ++cell) {
     cells.push_back(Cell::random(generator).scaledTo(loads[cell % loads.size()]));
+    if (isSoil(cell)) {
+      std::vector<double> referenceStress(Cell::NumNodes * Cfg::NumSimulations);
+      for (std::size_t point = 0; point < referenceStress.size(); ++point) {
+        referenceStress[point] = point % 4 == 1 ? std::numeric_limits<double>::infinity()
+                                                : 1e6 * static_cast<double>(1 + point % 50);
+      }
+      cells.back().addHysteresis(backbone, referenceStress);
+      soils.push_back(static_cast<std::uint32_t>(cell));
+    }
   }
 
   // a layer of these cells
@@ -1212,7 +1587,20 @@ void checkLayerOnDevice() {
     std::copy(cells[cell].pstrain.begin(), cells[cell].pstrain.end(), pstrain[cell]);
     plasticity[cell] = cells[cell].data();
   }
+  LTSHysteresis::Storage hysteresisStorage;
+  LTSHysteresis::addTo(hysteresisStorage, storage);
+  std::vector<std::vector<std::uint32_t>> soilsOfLayer(map.size());
+  soilsOfLayer[layer.id()] = soils;
+  LTSHysteresis::layoutCells(hysteresisStorage, storage, soilsOfLayer);
+  auto& hysteresis = hysteresisStorage.layer(layer.id());
+  auto* elementStresses = hysteresis.template var<LTSHysteresis::Stresses>(Cfg());
+  for (std::size_t i = 0; i < soils.size(); ++i) {
+    const auto& ofCell = *cells[soils[i]].hysteresis;
+    hysteresis.template var<LTSHysteresis::Elements>(Cfg())[i] = ofCell.elements;
+    std::copy(std::begin(ofCell.stresses), std::end(ofCell.stresses), elementStresses[i]);
+  }
   storage.synchronizeTo(OnDevice, api.getDefaultStream());
+  hysteresisStorage.synchronizeTo(OnDevice, api.getDefaultStream());
   api.syncDefaultStreamWithHost();
   kernels::sizePlasticityScratchpads(storage);
   storage.allocateScratchPads();
@@ -1228,7 +1616,7 @@ void checkLayerOnDevice() {
       yieldedOnHost[cell] += outcome.yielded ? 1 : 0;
     }
   }
-  const std::vector<std::int32_t> zeros(2 * cellCount, 0);
+  const std::vector<std::int32_t> zeros(Plasticity::CountsPerCell * cellCount, 0);
   memory::MemkindArray<std::int32_t> steps(zeros, memory::Memkind::DeviceGlobalMemory);
   {
     memory::ManagedAllocator allocator;
@@ -1238,12 +1626,13 @@ void checkLayerOnDevice() {
     parallel::runtime::StreamRuntime runtime;
     for (int step = 0; step < Steps; ++step) {
       Plasticity::computePlasticityBatched(
-          Cell::TimeStep, Cell::RelaxationTime, &global, layer, steps.data(), runtime);
+          Cell::TimeStep, Cell::RelaxationTime, &global, layer, hysteresis, steps.data(), runtime);
     }
     runtime.wait();
   }
   const memory::MemkindArray<std::int32_t> stepsOnHost(steps, memory::Memkind::Standard);
   storage.synchronizeTo(initializer::AllocationPlace::Host, api.getDefaultStream());
+  hysteresisStorage.synchronizeTo(initializer::AllocationPlace::Host, api.getDefaultStream());
   api.syncDefaultStreamWithHost();
 
   // a single kernel leaves the cells within the margin alone, as the host does; the chain checks
@@ -1260,9 +1649,25 @@ void checkLayerOnDevice() {
       std::copy_n(memory[cell], actual.memory.size(), actual.memory.begin());
     }
     std::copy_n(pstrain[cell], actual.pstrain.size(), actual.pstrain.begin());
-    CHECK(stepsOnHost.data()[cell] == (Chain ? 0 : checkedOnHost[cell]));
-    CHECK(stepsOnHost.data()[cellCount + cell] == yieldedOnHost[cell]);
+    // (the cells with hysteresis count for themselves)
+    const auto countOnDevice = [&](std::size_t kind) {
+      return stepsOnHost.data()[kind * cellCount + cell];
+    };
+    const std::size_t own = isSoil(cell) ? 2 : 0;
+    CHECK(countOnDevice(own) == (Chain ? 0 : checkedOnHost[cell]));
+    CHECK(countOnDevice(own + 1) == yieldedOnHost[cell]);
+    CHECK(countOnDevice(2 - own) == 0);
+    CHECK(countOnDevice(3 - own) == 0);
+    if (isSoil(cell)) {
+      const auto* slots = layer.template var<LTSPlasticity::HysteresisSlot>();
+      std::copy_n(elementStresses[slots[cell] - 1],
+                  std::size(actual.hysteresis->stresses),
+                  actual.hysteresis->stresses);
+    }
     if (yieldedOnHost[cell] == 0) {
+      CHECK((!isSoil(cell) || std::equal(std::begin(actual.hysteresis->stresses),
+                                         std::end(actual.hysteresis->stresses),
+                                         expected.hysteresis->stresses)));
       CHECK(actual.dofs == expected.dofs);
       CHECK(actual.memory == expected.memory);
       CHECK(actual.pstrain == expected.pstrain);
@@ -1277,6 +1682,13 @@ void checkLayerOnDevice() {
       stress = std::max(stress, std::abs(static_cast<double>(value)));
     }
     CHECK(largestDifference(actual.dofs, expected.dofs) <= tolerance * stress);
+    double elementError = 0;
+    for (std::size_t i = 0; isSoil(cell) && i < std::size(expected.hysteresis->stresses); ++i) {
+      elementError = raised(elementError,
+                            std::abs(static_cast<double>(actual.hysteresis->stresses[i]) -
+                                     expected.hysteresis->stresses[i]));
+    }
+    CHECK(elementError <= tolerance * stress);
     CHECK(largestDifference(actual.pstrain, expected.pstrain) <=
           tolerance * stress * expected.largestCompliance());
     double memoryError = 0;
@@ -1288,6 +1700,11 @@ void checkLayerOnDevice() {
   }
   CHECK(std::count(yieldedOnHost.begin(), yieldedOnHost.end(), 0) > 0);
   CHECK(std::count(yieldedOnHost.begin(), yieldedOnHost.end(), Steps) > 0);
+  for (const bool yields : {false, true}) {
+    CHECK((soils.empty() || std::ranges::any_of(soils, [&](std::uint32_t cell) {
+             return (yieldedOnHost[cell] > 0) == yields;
+           })));
+  }
 }
 
 TEST_CASE("On GPUs the cells of a layer yield as on the host" * doctest::test_suite("kernel")) {

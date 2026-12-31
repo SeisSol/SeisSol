@@ -181,12 +181,14 @@ struct Material {
 
 /// The parameters of the off-fault plasticity at a point, as easi gives them: the bulk friction
 /// coefficient, the plastic cohesion [Pa], the largest mean stress in tension [Pa] (none unless the
-/// file gives one) and the initial stress [Pa].
+/// file gives one), the reference strain of a soil with hysteresis (none unless the file gives one,
+/// see plasticity::Backbone) and the initial stress [Pa].
 struct Plasticity {
   static const inline std::string Text = "plasticity";
   double bulkFriction{};
   double plastCo{};
   double tensionCutoff{std::numeric_limits<double>::infinity()};
+  double referenceStrain{std::numeric_limits<double>::infinity()};
   double sXX{};
   double sYY{};
   double sZZ{};
@@ -211,6 +213,7 @@ inline const std::unordered_map<std::string, double Plasticity::*> Plasticity::P
 
 inline const std::unordered_map<std::string, double Plasticity::*> Plasticity::OptionalParameterMap{
     {"tensionCutoff", &Plasticity::tensionCutoff},
+    {"referenceStrain", &Plasticity::referenceStrain},
 };
 
 /// The density [kg/m^3] and the wave speeds [m/s] of the material on one side of a fault face.

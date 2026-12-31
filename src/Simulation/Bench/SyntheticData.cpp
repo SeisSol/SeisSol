@@ -13,6 +13,7 @@
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/Constants.h"
+#include "Core/Common/Executor.h"
 #include "Core/Common/Typedefs.h"
 #include "Core/Memory/CellLocalInformation.h"
 #include "Core/Memory/Descriptor/LTS.h"
@@ -31,13 +32,18 @@
 #include "Features/DynamicRupture/Solver/DynamicRuptureRecorder.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "Features/DynamicRupture/Typedefs.h"
+#include "Features/Plasticity/Physics/Backbone.h"
 #include "Features/Plasticity/Physics/DruckerPrager.h"
+#include "Features/Plasticity/Physics/Hysteresis.h"
+#include "Features/Plasticity/Physics/Plasticity.h"
+#include "Features/Plasticity/Solver/Plasticity.h"
 #include "Features/Plasticity/Solver/PlasticityRecorder.h"
 #include "Features/Plasticity/Solver/Storage.h"
 #include "GeneratedCode/tensor.h"
 #include "Simulation/Bench/LoopBench.h"
 #include "Simulation/Bench/Proxy.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
+#include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Setup/DeviceBatches.h"
 #include "WavePropagation/Solver/FaultFluxLayout.h"
@@ -53,11 +59,13 @@
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <numeric>
 #include <random>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #ifdef ACL_DEVICE
 
@@ -265,6 +273,9 @@ void SyntheticData<Cfg>::initCells(FaceType faceType, const ProxyLayer* mesh) {
   LTSPlasticity::addTo(ltsStorage_, plasticity);
   ltsStorage_.setLayerCount(map);
   ltsStorage_.fixate();
+  if (plasticity) {
+    LTSHysteresis::addTo(hysteresis_, ltsStorage_);
+  }
 
   constexpr auto TraceSize = kernels::SolverOf<Cfg>::FaceTraceSize;
   // the trace of a cell on each of its faces, which is what it writes there for its neighbor too
@@ -397,7 +408,7 @@ void SyntheticData<Cfg>::initPlasticity() {
   // stays beyond the yield surface. Otherwise, the cohesion lies far above any stress of the
   // cells.
   const auto cohesion =
-      plasticity_ == CellPlasticity::Yield ? static_cast<real>(0) : static_cast<real>(1e20);
+      plasticity_ == CellPlasticity::Elastic ? static_cast<real>(1e20) : static_cast<real>(0);
   // the strain of a stress, with the moduli of crustal rock (32 GPa)
   constexpr double Modulus = 3.2e10;
   const auto strain = model::plasticity::IsotropicStrain<real>::of(Modulus, Modulus);
@@ -417,6 +428,34 @@ void SyntheticData<Cfg>::initPlasticity() {
     std::fill(std::begin(data.compliance), std::end(data.compliance), strain.factor);
     std::fill(std::begin(data.bulkCompliance), std::end(data.bulkCompliance), strain.factorOfMean);
     data.updateYieldMargin();
+  }
+
+  // the elements of the cells with hysteresis, whose strengths are about the values of the stress
+  std::vector<std::vector<std::uint32_t>> withHysteresis(ltsStorage_.getColorMap().size());
+  if (plasticity_ == CellPlasticity::Hysteresis) {
+    withHysteresis[layer.id()].resize(layer.size());
+    std::iota(withHysteresis[layer.id()].begin(), withHysteresis[layer.id()].end(), 0);
+  }
+  LTSHysteresis::layoutCells(hysteresis_, ltsStorage_, withHysteresis);
+  if constexpr (model::MaterialOf<Cfg>::SupportsPlasticity) {
+    if (plasticity_ == CellPlasticity::Hysteresis) {
+      if (!kernels::Plasticity<Cfg>::supportsHysteresis(isDeviceOn() ? Executor::Device
+                                                                     : Executor::Host)) {
+        throw std::invalid_argument("This build has no kernel for cells with hysteresis on the "
+                                    "device; only TensorForge generates it.");
+      }
+      const auto backbone =
+          model::plasticity::Backbone::sample(model::hysteresisElements<Cfg>(), 1.0);
+      const std::vector<double> referenceStress(
+          model::PlasticityData<Cfg>::PointCount * Cfg::NumSimulations, 1.0);
+      auto* elements = hysteresis().template var<LTSHysteresis::Elements>(Cfg());
+      auto* stresses = hysteresis().template var<LTSHysteresis::Stresses>(Cfg());
+#pragma omp parallel for schedule(static)
+      for (std::size_t cell = 0; cell < layer.size(); ++cell) {
+        model::initHysteresis<Cfg>(
+            backbone, referenceStress.data(), elements[cell], stresses[cell], plasticity[cell]);
+      }
+    }
   }
 }
 
@@ -624,6 +663,10 @@ void SyntheticData<Cfg>::initDevice() {
 #ifdef ACL_DEVICE
   const auto& device = device::DeviceInstance::instance();
   ltsStorage_.synchronizeTo(initializer::AllocationPlace::Device, device.api().getDefaultStream());
+  if (plasticity) {
+    hysteresis_.synchronizeTo(initializer::AllocationPlace::Device,
+                              device.api().getDefaultStream());
+  }
   if (dynamicRupture_) {
     drStorage_.synchronizeTo(initializer::AllocationPlace::Device, device.api().getDefaultStream());
   }

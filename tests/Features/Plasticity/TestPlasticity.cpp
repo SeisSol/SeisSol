@@ -7,4 +7,6 @@
 
 #include <doctest.h>
 
+#include "Backbone.t.h"
+#include "HysteresisStorage.t.h"
 #include "Plasticity.t.h"

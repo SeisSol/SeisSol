@@ -484,6 +484,18 @@ PRESETS["layer192"] = Spec(
 PRESETS["layer192-sphere"] = replace(
     PRESETS["layer192"], name="layer192-sphere", sphere=300.0 / np.pi
 )
+# a column of soil, group 2, of 96 m below a free surface at its far end along x, on 192 m of
+# rock, group 1, that waves come up through, in cells twice as long (see soil.py)
+PRESETS["soil324"] = Spec(
+    name="soil324",
+    cells=(6, 3, 3),
+    size=(288.0, 96.0, 96.0),
+    origin=(-192.0, -48.0, -48.0),
+    boundary=(("xmin", 5), ("xmax", 1)),
+    planes=(("x", (-192.0, -128.0, -64.0, 0.0, 32.0, 64.0, 96.0)),),
+    group_splits=(("x", None),),
+    periodic=(False, True, True),
+)
 # a ring around the axis y, closed in itself and periodic along it, of two layers
 # of 20 m, the outer one of which is group 2: they meet along a cylinder with the
 # radius of 60 m (see ring.py). And the same with a fault along this cylinder.

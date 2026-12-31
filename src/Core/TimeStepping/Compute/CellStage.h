@@ -19,9 +19,9 @@
 
 namespace seissol::solver {
 
-/// What a stage counts in the cells it works on, e.g. for the FLOPs it takes: two sums over the
+/// What a stage counts in the cells it works on, e.g. for the FLOPs it takes: four sums over the
 /// cells, whose meaning is up to the stage.
-using CellCounts = std::array<std::size_t, 2>;
+using CellCounts = std::array<std::size_t, 4>;
 
 /// What a cell cluster sees of a cell stage, whatever the configuration of its cells.
 class CellStageBase {

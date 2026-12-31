@@ -106,8 +106,7 @@ class KernelBench : public LoopBench {
   kernels::DynamicRupture<Cfg> dynRupKernel_;
 
   parallel::runtime::StreamRuntime runtime_;
-  //! for each cell, the steps in which the device checked its nodes for yielding, and behind them,
-  //! those in which it yielded
+  //! what the device counts of the plastic correction (see Plasticity::computePlasticityBatched())
   memory::MemkindArray<std::int32_t> plasticSteps_;
   //! the friction law on the host and on the device, which reads the time from the clock there
   std::unique_ptr<dr::friction_law::FrictionSolverImpl<Cfg>> frictionSolver_;
@@ -124,7 +123,7 @@ class KernelBench : public LoopBench {
 template <typename Cfg>
 KernelBench<Cfg>::KernelBench(const BenchSetup& setup)
     : onDevice_(setup.executor == Executor::Device), data_(setup),
-      plasticSteps_(2 * setup.cells,
+      plasticSteps_(kernels::Plasticity<Cfg>::CountsPerCell * setup.cells,
                     isDeviceOn() ? memory::Memkind::DeviceGlobalMemory
                                  : memory::Memkind::Standard) {
   const auto globalData = data_.globalData().template get<Cfg>();
@@ -173,9 +172,10 @@ void KernelBench<Cfg>::computeEstimates() {
 
   if (data_.plasticity() != CellPlasticity::None) {
     const auto estimate =
-        kernels::Plasticity<Cfg>::metrics(onDevice_ ? Executor::Device : Executor::Host);
+        kernels::Plasticity<Cfg>::metrics(onDevice_ ? Executor::Device : Executor::Host,
+                                          data_.plasticity() == CellPlasticity::Hysteresis);
     plasticityEstimate_ = estimate.cell * layer.size();
-    if (data_.plasticity() == CellPlasticity::Yield) {
+    if (data_.plasticity() != CellPlasticity::Elastic) {
       plasticityEstimate_ += (estimate.check + estimate.yield) * layer.size();
     }
   }
@@ -205,6 +205,7 @@ void KernelBench<Cfg>::run(Kernel kernel) {
     break;
   case Kernel::Plasticity:
   case Kernel::PlasticityYield:
+  case Kernel::PlasticityHysteresis:
     onDevice_ ? runPlasticityDevice() : runPlasticity();
     break;
   case Kernel::FrictionLaw:
@@ -241,6 +242,7 @@ auto KernelBench<Cfg>::estimate(Kernel kernel) const -> PerformanceEstimate {
     return godunovEstimate_;
   case Kernel::Plasticity:
   case Kernel::PlasticityYield:
+  case Kernel::PlasticityHysteresis:
     return plasticityEstimate_;
   case Kernel::FrictionLaw:
     // (the friction laws count no FLOPs)
@@ -410,6 +412,9 @@ void KernelBench<Cfg>::runPlasticity() {
   auto* pstrain = layer.var<LTSPlasticity::PStrain>(Cfg());
   real(*dofs)[tensor::Q<Cfg>::size()] = layer.var<LTS::Dofs>(Cfg());
   auto* memory = layer.var<LTS::DofsAne>(Cfg());
+  const bool hasHysteresis = data_.plasticity() == CellPlasticity::Hysteresis;
+  const auto* elements = data_.hysteresis().template var<LTSHysteresis::Elements>(Cfg());
+  auto* stresses = data_.hysteresis().template var<LTSHysteresis::Stresses>(Cfg());
   const auto* global = &data_.globalData().template onHost<Cfg>();
   const auto oneMinusIntegratingFactor =
       static_cast<real>(kernels::Plasticity<Cfg>::computeRelaxTime(RelaxationTime, Timestep));
@@ -419,12 +424,15 @@ void KernelBench<Cfg>::runPlasticity() {
     LIKWID_MARKER_START("plasticity");
 #pragma omp for schedule(static)
     for (std::size_t cell = 0; cell < layer.size(); ++cell) {
-      kernels::Plasticity<Cfg>::computePlasticity(oneMinusIntegratingFactor,
-                                                  global,
-                                                  &plasticity[cell],
-                                                  dofs[cell],
-                                                  memory == nullptr ? nullptr : memory[cell],
-                                                  pstrain[cell]);
+      kernels::Plasticity<Cfg>::computePlasticity(
+          oneMinusIntegratingFactor,
+          global,
+          &plasticity[cell],
+          dofs[cell],
+          memory == nullptr ? nullptr : memory[cell],
+          pstrain[cell],
+          {.elements = hasHysteresis ? &elements[cell] : nullptr,
+           .stresses = hasHysteresis ? stresses[cell] : nullptr});
     }
     LIKWID_MARKER_STOP("plasticity");
   }
@@ -530,7 +538,7 @@ void KernelBench<Cfg>::runPlasticityDevice() {
   const auto key = initializer::GraphKey(ComputeGraphType::Plasticity, Timestep);
   runtime_.runGraph(key, layer, [&](auto& runtime) {
     kernels::Plasticity<Cfg>::computePlasticityBatched(
-        Timestep, RelaxationTime, global, layer, plasticSteps_.data(), runtime);
+        Timestep, RelaxationTime, global, layer, data_.hysteresis(), plasticSteps_.data(), runtime);
   });
 #endif
 }

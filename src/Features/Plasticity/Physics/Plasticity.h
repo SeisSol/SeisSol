@@ -233,19 +233,18 @@ struct PlasticityData {
         for (int j = 0; j < plasticity::StressComponents; ++j) {
           stress[j] = initialLoadingVS(i, j);
         }
-        const double mean = (stress[0] + stress[1] + stress[2]) / 3;
-        double tauSquared = 0;
-        for (int j = 0; j < plasticity::StressComponents; ++j) {
-          const double deviator = j < 3 ? stress[j] - mean : stress[j];
-          tauSquared += (j < 3 ? 0.5 : 1.0) * deviator * deviator;
-        }
-        const double tau = std::sqrt(tauSquared);
+        const auto split = plasticity::SplitStress<double>::of(stress);
+        const double mean = split.mean;
+        const double tau = split.tau();
         const double cohesion = cohesionVS(i);
         const double friction = frictionVS(i);
-        const double rounding = Rounding * (std::abs(mean) + tau + std::abs(cohesion));
-        margin = std::min(margin,
-                          (cohesion - mean * friction - tau - rounding) /
-                              std::sqrt(1 + 2.0 / 3.0 * friction * friction));
+        // (an infinite one bears every shear stress)
+        if (cohesion < std::numeric_limits<double>::infinity()) {
+          const double rounding = Rounding * (std::abs(mean) + tau + std::abs(cohesion));
+          margin = std::min(margin,
+                            (cohesion - mean * friction - tau - rounding) /
+                                std::sqrt(1 + 2.0 / 3.0 * friction * friction));
+        }
         const double tension = tensionVS(i);
         if (tension < std::numeric_limits<double>::infinity()) {
           const double roundingOfMean = Rounding * (std::abs(mean) + tau + tension);
@@ -258,7 +257,7 @@ struct PlasticityData {
 
   static constexpr std::size_t NumQuantities = PlasticityQuantityCount;
   static constexpr std::size_t NumberPerMechanism = 0;
-  static constexpr std::size_t Parameters = 9;
+  static constexpr std::size_t Parameters = 10;
   static const inline std::string Text = "plasticity";
   static const inline std::array<std::string, NumQuantities> Quantities = PlasticityQuantities;
 };

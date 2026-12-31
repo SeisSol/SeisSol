@@ -126,13 +126,18 @@ ClusterBench<Cfg>::ClusterBench(const BenchSetup& setup) : data_(setup) {
                                                             context);
 
   if (data_.plasticity() != CellPlasticity::None) {
-    waveCluster_->addCellStage(std::make_unique<kernels::PlasticityStage<Cfg>>(
-        flopCounter_, RelaxationTime, data_.globalData().template get<Cfg>(), layer));
+    waveCluster_->addCellStage(
+        std::make_unique<kernels::PlasticityStage<Cfg>>(flopCounter_,
+                                                        RelaxationTime,
+                                                        data_.globalData().template get<Cfg>(),
+                                                        layer,
+                                                        data_.hysteresis()));
     // with the data that make the cells yield, every cell does
     const auto estimate =
-        kernels::Plasticity<Cfg>::metrics(isDeviceOn() ? Executor::Device : Executor::Host);
+        kernels::Plasticity<Cfg>::metrics(isDeviceOn() ? Executor::Device : Executor::Host,
+                                          data_.plasticity() == CellPlasticity::Hysteresis);
     plasticityEstimate_ = estimate.cell * layer.size();
-    if (data_.plasticity() == CellPlasticity::Yield) {
+    if (data_.plasticity() != CellPlasticity::Elastic) {
       plasticityEstimate_ += (estimate.check + estimate.yield) * layer.size();
     }
   }

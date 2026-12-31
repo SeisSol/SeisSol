@@ -41,8 +41,8 @@ int runMain(int argc, char* argv[]) {
   std::stringstream kernelHelp;
   const auto allowedKernels = Aux::getAllowedKernels();
   kernelHelp << "Kernels to benchmark. A comma-separated list of (those kernels will be run "
-                "sequentially in each pass; ader, localwoader, plast, plast_yield and fl in the "
-                "kernel mode only): ";
+                "sequentially in each pass; ader, localwoader, plast, plast_yield, "
+                "plast_hysteresis and fl in the kernel mode only): ";
   {
     bool comma = false;
     for (const auto& kernel : allowedKernels) {
@@ -56,7 +56,7 @@ int runMain(int argc, char* argv[]) {
 
   const std::vector<std::string> formatValues = {"plain", "json"};
   const std::vector<std::string> modeValues = {"kernel", "cluster", "engine"};
-  const std::vector<std::string> plasticityValues = {"none", "elastic", "yield"};
+  const std::vector<std::string> plasticityValues = {"none", "elastic", "yield", "hysteresis"};
 
   utils::Args args("The SeisSol proxy is used to benchmark the kernels used in the SeisSol "
                    "earthquake simulation software. This version of SeisSol proxy was built for "
@@ -79,8 +79,8 @@ int runMain(int argc, char* argv[]) {
                      plasticityValues,
                      'p',
                      "In the cluster mode, the plasticity of the cells: none (the default), "
-                     "cells that stay within the yield surface (elastic), or cells that yield in "
-                     "every step (yield)",
+                     "cells that stay within the yield surface (elastic), cells that yield in "
+                     "every step (yield), or such cells with hysteresis (hysteresis)",
                      false);
   args.addOption("friction-law",
                  'l',

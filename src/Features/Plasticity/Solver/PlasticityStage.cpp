@@ -40,8 +40,11 @@
 namespace seissol::kernels {
 
 namespace {
-/// how many counts the device needs for the cells of `layer`: two for each
-std::size_t countedSteps(const LTS::Layer& layer) { return isDeviceOn() ? 2 * layer.size() : 0; }
+/// how many counts the device needs for the cells of `layer`
+template <typename Cfg>
+std::size_t countedSteps(const LTS::Layer& layer) {
+  return isDeviceOn() ? Plasticity<Cfg>::CountsPerCell * layer.size() : 0;
+}
 
 /// where the device keeps them
 constexpr auto OnDevice =
@@ -52,10 +55,15 @@ template <typename Cfg>
 PlasticityStage<Cfg>::PlasticityStage(monitoring::FlopCounter& flopCounter,
                                       double tv,
                                       CompoundGlobalData<Cfg> globalData,
-                                      LTS::Layer& layer)
+                                      LTS::Layer& layer,
+                                      LTSHysteresis::Layer& hysteresis)
     : flopCounter_(flopCounter), tv_(tv), globalData_(globalData), layer_(layer),
+      hysteresis_(hysteresis),
       estimate_(Plasticity<Cfg>::metrics(isDeviceOn() ? Executor::Device : Executor::Host)),
-      steps_(countedSteps(layer), OnDevice), sums_(isDeviceOn() ? 2 : 0, OnDevice) {
+      estimateHysteresis_(
+          Plasticity<Cfg>::metrics(isDeviceOn() ? Executor::Device : Executor::Host, true)),
+      steps_(countedSteps<Cfg>(layer), OnDevice),
+      sums_(isDeviceOn() ? Plasticity<Cfg>::CountsPerCell : 0, OnDevice) {
   const auto* cellInformation = layer_.var<LTS::CellInformation>();
   for (std::size_t i = 0; i < layer_.size(); ++i) {
     if (cellInformation[i].plasticityEnabled) {
@@ -77,6 +85,9 @@ void PlasticityStage<Cfg>::beginCorrection(const seissol::solver::StepParams& pa
   oneMinusIntegratingFactor_ = Plasticity<Cfg>::computeRelaxTime(tv_, timestep_);
   plasticity_ = layer_.var<LTSPlasticity::Plasticity>(Cfg());
   pstrain_ = layer_.var<LTSPlasticity::PStrain>(Cfg());
+  hysteresisSlot_ = layer_.var<LTSPlasticity::HysteresisSlot>();
+  elements_ = hysteresis_.var<LTSHysteresis::Elements>(Cfg());
+  elementStresses_ = hysteresis_.var<LTSHysteresis::Stresses>(Cfg());
 }
 
 template <typename Cfg>
@@ -89,20 +100,38 @@ seissol::solver::CellCounts PlasticityStage<Cfg>::correctCell(std::size_t cell,
   if constexpr (size<tensor::Qane<Cfg>>() > 0) {
     memory = data.template get<LTS::DofsAne>();
   }
+  // (the slots count from one, see LTSPlasticity::HysteresisSlot)
+  const auto slot = hysteresisSlot_[cell];
+  CellHysteresis<Cfg> hysteresis;
+  if (slot > 0) {
+    hysteresis = {.elements = &elements_[slot - 1], .stresses = elementStresses_[slot - 1]};
+  }
   const auto outcome = Plasticity<Cfg>::computePlasticity(oneMinusIntegratingFactor_,
                                                           globalData_.onHost,
                                                           &plasticity_[cell],
                                                           data.template get<LTS::Dofs>(),
                                                           memory,
-                                                          pstrain_[cell]);
-  return {outcome.checked ? 1U : 0U, outcome.yielded ? 1U : 0U};
+                                                          pstrain_[cell],
+                                                          hysteresis);
+  seissol::solver::CellCounts counts{};
+  const std::size_t first = slot > 0 ? 2 : 0;
+  counts[first] = outcome.checked ? 1 : 0;
+  counts[first + 1] = outcome.yielded ? 1 : 0;
+  return counts;
 }
 
 template <typename Cfg>
 void PlasticityStage<Cfg>::endCorrection(const seissol::solver::CellCounts& counts) {
-  const auto [checked, yielded] = counts;
-  flopCounter_.incrementMetric(checkHandle_, estimate_.check * checked);
-  flopCounter_.incrementMetric(yieldHandle_, estimate_.yield * yielded);
+  countYielding(counts);
+}
+
+template <typename Cfg>
+void PlasticityStage<Cfg>::countYielding(const seissol::solver::CellCounts& counts) {
+  const auto [checked, yielded, checkedHysteresis, yieldedHysteresis] = counts;
+  flopCounter_.incrementMetric(
+      checkHandle_, estimate_.check * checked + estimateHysteresis_.check * checkedHysteresis);
+  flopCounter_.incrementMetric(
+      yieldHandle_, estimate_.yield * yielded + estimateHysteresis_.yield * yieldedHysteresis);
 }
 
 template <typename Cfg>
@@ -118,8 +147,13 @@ void PlasticityStage<Cfg>::correctDevice(
       plasticityGraphKey,
       layer_,
       [&](seissol::parallel::runtime::StreamRuntime& streamRuntime) {
-        Plasticity<Cfg>::computePlasticityBatched(
-            timeStepWidth, tv_, globalData_.onDevice, layer_, steps_.data(), streamRuntime);
+        Plasticity<Cfg>::computePlasticityBatched(timeStepWidth,
+                                                  tv_,
+                                                  globalData_.onDevice,
+                                                  layer_,
+                                                  hysteresis_,
+                                                  steps_.data(),
+                                                  streamRuntime);
       },
       recurring);
 #endif
@@ -130,7 +164,9 @@ void PlasticityStage<Cfg>::countCorrection() {
   // here instead of with the device work, which a replay of a recording skips; the cells whose
   // nodes get checked and those that yield get counted on the device, and added at the end of the
   // phase
-  flopCounter_.incrementMetric(checkHandle_, estimate_.cell * plasticCells_);
+  flopCounter_.incrementMetric(checkHandle_,
+                               estimate_.cell * (plasticCells_ - hysteresis_.size()) +
+                                   estimateHysteresis_.cell * hysteresis_.size());
 }
 
 template <typename Cfg>
@@ -143,7 +179,8 @@ void PlasticityStage<Cfg>::finishPhase() {
   // large
   const auto& device = ::device::DeviceInstance::instance();
   auto* stream = device.api().getDefaultStream();
-  for (std::size_t kind = 0; kind < sums_.size(); ++kind) {
+  const std::size_t kinds = hysteresis_.size() > 0 ? lastSums_.size() : 2;
+  for (std::size_t kind = 0; kind < kinds; ++kind) {
     device.algorithms().reduceVector(sums_.data() + kind,
                                      steps_.data() + kind * layer_.size(),
                                      true,
@@ -153,12 +190,12 @@ void PlasticityStage<Cfg>::finishPhase() {
   }
   device.api().syncDefaultStreamWithHost();
   const memory::MemkindArray<std::int64_t> sums(sums_, memory::Memkind::Standard);
-  const auto checked = static_cast<std::uint64_t>(sums[0] - checked_);
-  const auto yielded = static_cast<std::uint64_t>(sums[1] - yielded_);
-  flopCounter_.incrementMetric(checkHandle_, estimate_.check * checked);
-  flopCounter_.incrementMetric(yieldHandle_, estimate_.yield * yielded);
-  checked_ = sums[0];
-  yielded_ = sums[1];
+  seissol::solver::CellCounts counts{};
+  for (std::size_t kind = 0; kind < kinds; ++kind) {
+    counts[kind] = static_cast<std::size_t>(sums[kind] - lastSums_[kind]);
+    lastSums_[kind] = sums[kind];
+  }
+  countYielding(counts);
 #endif
 }
 

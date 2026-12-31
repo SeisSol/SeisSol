@@ -56,7 +56,7 @@ Options
 
 .. option:: -p PLASTICITY, --plasticity=PLASTICITY
 
-  The plasticity of the cells in the cluster mode: ``none`` (the default), ``elastic`` or ``yield``, see below.
+  The plasticity of the cells in the cluster mode: ``none`` (the default), ``elastic``, ``yield`` or ``hysteresis``, see below.
 
 .. option:: -y FILE, --layer=FILE
 
@@ -73,25 +73,27 @@ Kernels and their chaining
 
 The kernels are:
 
-=============== ==================================================================================
-Kernel          Description
-=============== ==================================================================================
-``local``       the time and the local integration of the cells
-``neigh``       the contributions of their neighbors
-``neigh_dr``    the same with all faces of the cells on a fault
-``godunov_dr``  the work of the fault faces (see the modes below)
-``all``         ``local,neigh``: a time step without dynamic rupture
-``all_dr``      ``local,godunov_dr,neigh_dr``: a time step with dynamic rupture
-``ader``        the time integration of the cells, the first part of ``local`` (kernel mode only)
-``localwoader`` the local integration of the cells, the second part of ``local`` (kernel mode only)
-``plast``       the plastic correction of cells that stay within the yield surface (kernel mode only)
-``plast_yield`` the plastic correction of cells that yield in every step (kernel mode only)
-``fl``          the friction law of the fault faces (kernel mode only)
-=============== ==================================================================================
+==================== =====================================================================================
+Kernel               Description
+==================== =====================================================================================
+``local``            the time and the local integration of the cells
+``neigh``            the contributions of their neighbors
+``neigh_dr``         the same with all faces of the cells on a fault
+``godunov_dr``       the work of the fault faces (see the modes below)
+``all``              ``local,neigh``: a time step without dynamic rupture
+``all_dr``           ``local,godunov_dr,neigh_dr``: a time step with dynamic rupture
+``ader``             the time integration of the cells, the first part of ``local`` (kernel mode only)
+``localwoader``      the local integration of the cells, the second part of ``local`` (kernel mode only)
+``plast``            the plastic correction of cells that stay within the yield surface (kernel mode only)
+``plast_yield``      the plastic correction of cells that yield in every step (kernel mode only)
+``plast_hysteresis`` the same of cells with hysteresis, which yield in every step (kernel mode only)
+``fl``               the friction law of the fault faces (kernel mode only)
+==================== =====================================================================================
 
 Kernels can be chained with commas: ``local,neigh,neigh_dr`` runs ``local``, then ``neigh``, then ``neigh_dr`` in each repetition.
-``plast`` and ``plast_yield`` need different cells, and cannot be chained with each other.
+``plast``, ``plast_yield`` and ``plast_hysteresis`` need different cells, and cannot be chained with each other.
 The cells of ``plast`` are far from yielding, like most cells of a simulation: on the host, and on a GPU with one kernel for the correction (see ``DEVICE_CODEGEN`` in :ref:`build_parameters`), their correction ends with a bound of their stress, before the yield criterion at their nodes.
+The cells of ``plast_hysteresis`` have as many elements as ``PLASTICITY_SURFACES`` says (see :ref:`plasticity-hysteresis`); on a GPU, their kernel exists with TensorForge for CUDA, HIP and oneAPI only.
 
 Modes
 ~~~~~
@@ -99,7 +101,7 @@ Modes
 The proxy runs the kernels in one of three modes (``--mode``):
 
 - ``kernel`` (the default): each kernel runs over all cells or faces on its own, with nothing of what a simulation does around it. ``godunov_dr`` is the space-time interpolation of the fault faces alone.
-- ``cluster``: the loops of the clusters of a simulation run, with all they do around the kernels, step by step and outside of the time stepping. ``local`` is the prediction of a cluster of cells, ``neigh`` its correction, and ``godunov_dr`` the work of a cluster of fault faces, the friction law included (a fault without friction). With ``--plasticity elastic`` or ``--plasticity yield``, the cells have a plasticity, which their correction runs: cells that stay within the yield surface, or cells that yield in every step.
+- ``cluster``: the loops of the clusters of a simulation run, with all they do around the kernels, step by step and outside of the time stepping. ``local`` is the prediction of a cluster of cells, ``neigh`` its correction, and ``godunov_dr`` the work of a cluster of fault faces, the friction law included (a fault without friction). With ``--plasticity elastic``, ``yield`` or ``hysteresis``, the cells have a plasticity, which their correction runs: cells that stay within the yield surface, cells that yield in every step, or such cells with hysteresis.
 - ``engine``: whole time steps (the kernels ``all`` only) of a simulation of the wave propagation, which the time manager of SeisSol steps, with local time stepping and, on several ranks, the exchange of the halos.
   The cells are those of a periodic box of cubes, each cut into six tetrahedra, with about the given number of cells on each rank (a slab of the box along x).
   The rows of cubes along y alternate between four materials, whose wave speeds give three time clusters with a rate of 2, with a quarter, a half and a quarter of the cells.

@@ -6,7 +6,10 @@
     "seissol_add_plastic_wave), keyed by case and build configuration. The",
     "stress and the velocity at the receivers are relative to the amplitude of",
     "the initial wave, the energies (energy-) and the plastic moment relative",
-    "to the largest value of their exact series."
+    "to the largest value of their exact series. The entries of soil-column*",
+    "are those of the waves in a layer of soil with hysteresis (see",
+    "run_case.py soil and seissol_add_soil_column): of the root mean square and",
+    "the largest value (-largest) over the time, at the worst receiver."
   ],
   "entries": {
     "plasticity-wave/elastic/o6/double": {
@@ -22,6 +25,62 @@
       "plastic-moment": 6.4e-05,
       "stress": 5.4e-05,
       "velocity": 3e-05
+    },
+    "soil-column-lts/anisotropic/o6/double": {
+      "plastic-moment": 0.018,
+      "stress": 0.015,
+      "stress-largest": 0.021,
+      "velocity": 0.021,
+      "velocity-largest": 0.044
+    },
+    "soil-column-lts/anisotropic/o6/single": {
+      "plastic-moment": 0.018,
+      "stress": 0.015,
+      "stress-largest": 0.021,
+      "velocity": 0.021,
+      "velocity-largest": 0.044
+    },
+    "soil-column-lts/elastic/o6/double": {
+      "plastic-moment": 0.018,
+      "stress": 0.015,
+      "stress-largest": 0.021,
+      "velocity": 0.021,
+      "velocity-largest": 0.044
+    },
+    "soil-column-lts/elastic/o6/single": {
+      "plastic-moment": 0.018,
+      "stress": 0.015,
+      "stress-largest": 0.021,
+      "velocity": 0.021,
+      "velocity-largest": 0.044
+    },
+    "soil-column/anisotropic/o6/double": {
+      "plastic-moment": 0.0083,
+      "stress": 0.013,
+      "stress-largest": 0.018,
+      "velocity": 0.018,
+      "velocity-largest": 0.041
+    },
+    "soil-column/anisotropic/o6/single": {
+      "plastic-moment": 0.0083,
+      "stress": 0.013,
+      "stress-largest": 0.018,
+      "velocity": 0.018,
+      "velocity-largest": 0.041
+    },
+    "soil-column/elastic/o6/double": {
+      "plastic-moment": 0.0083,
+      "stress": 0.013,
+      "stress-largest": 0.018,
+      "velocity": 0.018,
+      "velocity-largest": 0.041
+    },
+    "soil-column/elastic/o6/single": {
+      "plastic-moment": 0.0083,
+      "stress": 0.013,
+      "stress-largest": 0.018,
+      "velocity": 0.018,
+      "velocity-largest": 0.041
     }
   }
 }

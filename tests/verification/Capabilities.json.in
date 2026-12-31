@@ -12,6 +12,8 @@
   "mpi": @SEISSOL_CAP_MPI@,
   "openmp": @SEISSOL_CAP_OPENMP@,
   "material-nodal": @SEISSOL_CAP_MATERIAL_NODAL@,
+  "hysteresis": @SEISSOL_CAP_HYSTERESIS@,
+  "plasticity-surfaces": @PLASTICITY_SURFACES@,
   "device-backend": "@SEISSOL_CAP_DEVICE@",
   "scipy": @SEISSOL_CAP_SCIPY@
 }

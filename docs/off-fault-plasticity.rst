@@ -14,7 +14,9 @@ Off-fault plasticity
 A solid can yield where the stress exceeds a strength that grows with the pressure on it. SeisSol
 takes the yield criterion of Drucker and Prager for that, with a limit in tension if one is given, and
 lets the stress beyond the yield relax (`Wollherr et al., 2018
-<https://doi.org/10.1093/gji/ggy213>`_). :ref:`tpv-13` is an example.
+<https://doi.org/10.1093/gji/ggy213>`_). :ref:`tpv-13` is an example. A soil softens long before it
+fails, and takes energy from the waves in every cycle; SeisSol can give it a hysteresis as well (see
+:ref:`plasticity-hysteresis`).
 
 The yield
 ---------
@@ -68,6 +70,63 @@ other plastic strain. SeisSol does not remember that the solid has opened: once 
 again, the pressure on it rises at once, without closing it first, and its strength in tension stays
 the same.
 
+.. _plasticity-hysteresis:
+
+Soils with hysteresis
+---------------------
+
+Under a shear strain :math:`\gamma` that grows, the shear stress in a soil follows a curve that bends
+more and more, the backbone curve, for which SeisSol takes
+
+.. math::
+
+   \tau(\gamma) = \frac{G \gamma}{1 + (\gamma / \gamma_r)^a}
+
+with the shear modulus :math:`G` of the material, the reference strain :math:`\gamma_r`, at which half
+of the modulus is left, and an exponent :math:`a`: 1 for the hyperbola of `Hardin and Drnevich (1972)
+<https://doi.org/10.1061/JSFEAQ.0001760>`_, or 0.919 by Darendeli (2001). When the strain turns, the
+soil is as stiff again as at the beginning, and its stress runs through a loop. The parameter
+``referenceStrain`` gives :math:`\gamma_r`, and thereby hysteresis to the points where it is finite. If
+the strength :math:`\tau_{max}` of the soil is known instead, :math:`\gamma_r = \tau_{max} / G` with
+:math:`a = 1` makes the curve tend to it.
+
+The model is that of `Iwan (1967) <https://doi.org/10.1115/1.3607751>`_: some elastic, perfectly
+plastic elements bear the deviator :math:`s_{ij}` of the total stress side by side. The element
+:math:`n` has a share :math:`w_n` of the shear modulus, so that its stress follows the deviatoric
+strain with the modulus :math:`w_n G`, and the norm of its stress stays within a strength
+:math:`y_n G \gamma_r`, at once and whatever :math:`T_v` is. The elements yield one after the other, and
+together so bend the curve; when the strain turns, all of them are elastic at first. This gives the
+loops that Masing (1926) described, for any path of all components of the strain. What the elements
+bear together is then subject to the yield criterion above, with its cohesion, its friction and its
+limit in tension; ``plastCo: .inf`` leaves the strength to the elements alone.
+
+SeisSol chooses the shares and the strengths such that the stress stays as close to the curve as so
+many elements can hold it. Their number is the build parameter ``PLASTICITY_SURFACES``: the 10 of the
+default stay within 1.3 % of the curve with :math:`a = 1` and within 1.8 % for :math:`a = 0.919`, and
+20 of them within about 0.3 % and 0.4 %. The log says how far off they are. Beyond a strain of
+:math:`1000\, \gamma_r` all elements have yielded, and the stress stays as it is.
+
+Some things to know:
+
+- The initial stress loads the soil as well. The elements start with the stresses they have after a
+  load that has only grown up to it, so that a soil under an initial shear stress is soft from the
+  start on in its direction. What of it is beyond the strength of all elements together goes away in
+  the first time step.
+- In the loops, a soil loses more energy at large strains than experiments show: the damping ratio
+  tends to :math:`2/\pi` for :math:`\gamma \gg \gamma_r`. At the smallest strains it loses none; the
+  :ref:`attenuation` of a viscoelastic material can add that, best with ``AttenuationStrain`` set to
+  ``'elastic'``.
+- What the elements release turns into plastic strain like every other stress, so that :math:`\eta` and
+  the plastic moment contain it.
+- A cell with hysteresis at one of its points stores six stresses for each element and each of its
+  points, i.e. with 10 elements in double precision about 12 KB at order 4 and 38 KB at order 6. The
+  plastic correction of a cell in which elements yield takes three to five times as long as that of any
+  other cell that yields (see ``plast_hysteresis`` in :doc:`miniapp`), and with it, a whole time step of
+  the cell one and a half to a good two times as long as without plasticity. The other cells take
+  neither more memory nor more time.
+- On a GPU, soils with hysteresis need TensorForge as the code generator, and CUDA, HIP or oneAPI as
+  the backend (see ``DEVICE_CODEGEN`` in :ref:`build_parameters`).
+
 Setting it up
 -------------
 
@@ -83,11 +142,14 @@ The section ``equations`` of the parameter file has the parameters
   yield.
 - ``AttenuationStrain``: ``'total'`` (the default) or ``'elastic'``, for viscoelastic cells; see
   below.
+- ``BackboneExponent``: the exponent :math:`a` of the backbone curve of all soils with hysteresis,
+  above 0 and at most 1, which is the default.
 
 The easi file gives the cohesion ``plastCo`` in Pa, the coefficient of friction ``bulkFriction``,
 which is :math:`\tan\phi`, and the initial stress ``s_xx``, ``s_yy``, ``s_zz``, ``s_xy``, ``s_yz``
-and ``s_xz`` in Pa. It may give the ``tensionCutoff`` in Pa too; without it, or where it is ``.inf``,
-there is no limit in tension.
+and ``s_xz`` in Pa. It may give two more: the ``tensionCutoff`` in Pa, without which, or where it is
+``.inf``, there is no limit in tension; and the ``referenceStrain`` (above 0), without which, or where
+it is ``.inf``, there is no hysteresis.
 
 The solids
 ----------
@@ -98,7 +160,8 @@ material file need not define the parameters of the plasticity.
 **Anisotropic.** The yield criterion is the one above, and the relaxation scales the deviator of the
 stress down as in an isotropic solid. The plastic strain follows from the released stress by the
 compliance of the anisotropic solid, the inverse of its stiffness; it need not be a deviator, even
-without a limit in tension. The plastic moment of the :doc:`energy-output` takes the mean shear modulus.
+without a limit in tension. The plastic moment of the :doc:`energy-output` takes the mean shear modulus,
+and so does the strength :math:`G \gamma_r` of a soil with hysteresis.
 
 **Poroelastic.** The solid yields by its effective stress :math:`\sigma_{ij} + p \delta_{ij}`: the
 pressure :math:`p` of the fluid in the pores carries a part of the load, and the strength falls as it
@@ -142,4 +205,5 @@ Output
 
 The wave field output writes the plastic strain and :math:`\eta` (``iPlasticityMask``, see
 :doc:`wave-field-output`), and the energy output the plastic moment (:doc:`energy-output`). The cases
-``plasticity-*`` of the :doc:`verification-suite` hold both against exact solutions.
+``plasticity-*`` and ``soil-*`` of the :doc:`verification-suite` hold both against exact solutions,
+and the latter also the waves in a layer of soil with hysteresis.

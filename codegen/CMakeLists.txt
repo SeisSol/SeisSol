@@ -127,6 +127,7 @@ set(GENERATE_ARGS "${CMAKE_COMMAND}" -E env "PYTHONPATH=${CODEGEN_PYTHONPATH}"
      "--memLayout" ${MEMORY_LAYOUT}
      "--multipleSimulations" ${NUMBER_OF_FUSED_SIMULATIONS}
      "--PlasticityMethod" ${PLASTICITY_METHOD}
+     "--plasticity_surfaces" ${PLASTICITY_SURFACES}
      "--material_points" ${MATERIAL_POINTS}
      ${MATERIAL_NARROW_DERIVATIVES_PARAM}
      "--gemm_tools" ${GEMM_TOOLS_LIST}

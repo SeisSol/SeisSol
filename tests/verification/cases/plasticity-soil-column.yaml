@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The soil of material-soil-*.yaml with hysteresis, under a shear stress of a quarter of what its
+# elements bear together, 384 kPa; and the rock, which does not yield.
+!Any
+components:
+  - !GroupFilter
+    groups: 1
+    components: !ConstantMap
+      map:
+        bulkFriction:    0.0
+        plastCo:         .inf
+        referenceStrain: .inf
+        s_xx:            -1.0e6
+        s_yy:            -1.0e6
+        s_zz:            -1.0e6
+        s_xy:            1.0e5
+        s_yz:            0.0
+        s_xz:            0.0
+  - !GroupFilter
+    groups: 2
+    components: !ConstantMap
+      map:
+        bulkFriction:    0.0
+        plastCo:         .inf
+        referenceStrain: 3.0e-4
+        s_xx:            -1.0e6
+        s_yy:            -1.0e6
+        s_zz:            -1.0e6
+        s_xy:            1.0e5
+        s_yz:            0.0
+        s_xz:            0.0

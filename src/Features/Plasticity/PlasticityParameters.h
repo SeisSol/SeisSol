@@ -32,6 +32,9 @@ struct PlasticityParameters {
   double tv{0.1};
   /// what the attenuation of a solid acts on where it yields
   AttenuationStrain attenuationStrain{AttenuationStrain::Total};
+  /// the exponent of the backbone curve of the soils with hysteresis, in (0, 1] (see
+  /// model::plasticity::Backbone)
+  double backboneExponent{1};
 };
 
 } // namespace seissol::initializer::parameters

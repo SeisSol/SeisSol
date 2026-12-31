@@ -25,7 +25,8 @@ from kernel_values import (
     run,
     tensors_of,
 )
-from kernels import plasticity
+from kernels import addressing, plasticity
+from yateto.type import RUNTIME, indexed, strided
 
 # how the kernel of the four faces of a cell names the operands of one of them
 OF_FACE = {
@@ -161,19 +162,42 @@ def kernels_with_plasticity(tmp_path_factory):
     )
 
 
+HUGE = 1e10
+STRONG = {"cohesionTimesCosAngularFriction": HUGE, "sinAngularFriction": 0}
+UNCUT = {"tensionCutoff": HUGE}
+
+# parameters of a cell, and whether its nodes are checked and yield then: with the values that
+# are not given here, both happens
+PLASTICITY = (
+    ({"yieldMargin": HUGE}, 0, 0),
+    (STRONG | UNCUT, 1, 0),
+    (STRONG | {"tensionCutoff": 0}, 1, 1),
+    (UNCUT, 1, 1),
+    ({}, 1, 1),
+)
+# the same for one with hysteresis, whose elements bear all with the first of these
+ELASTIC = {"referenceStress": HUGE}
+HYSTERESIS = (
+    ({"yieldMargin": HUGE, "QEtaNodal": 0}, 0, 0),
+    (ELASTIC | STRONG | UNCUT, 1, 0),
+    # (a cell that has yielded before is checked whatever its bound)
+    (ELASTIC | STRONG | UNCUT | {"yieldMargin": HUGE}, 1, 0),
+    (ELASTIC | UNCUT, 1, 1),
+    (STRONG | UNCUT, 1, 1),
+    ({}, 1, 1),
+)
+
+
+@pytest.mark.parametrize(
+    "kernel, cases", (("plasticity", PLASTICITY), ("plasticityHysteresis", HYSTERESIS))
+)
 @pytest.mark.parametrize("configuration", SOLIDS)
-def test_the_plasticity_in_one_kernel(kernels_with_plasticity, configuration):
+def test_the_plasticity_in_one_kernel(
+    kernels_with_plasticity, configuration, kernel, cases
+):
     of = kernels_with_plasticity[configuration]
-    device, host = of["::gpu_plasticity"], of["::plasticity"]
-    huge = 1e10
-    strong = {"cohesionTimesCosAngularFriction": huge, "sinAngularFriction": 0}
-    for given, checked, yielded in (
-        ({"yieldMargin": huge}, 0, 0),
-        (strong | {"tensionCutoff": huge}, 1, 0),
-        (strong | {"tensionCutoff": 0}, 1, 1),
-        ({"tensionCutoff": huge}, 1, 1),
-        ({}, 1, 1),
-    ):
+    device, host = of[f"::gpu_{kernel}"], of[f"::{kernel}"]
+    for given, checked, yielded in cases:
         values = values_of(device, host)
         for name, value in given.items():
             values[name] = np.full_like(values[name], value)
@@ -183,12 +207,30 @@ def test_the_plasticity_in_one_kernel(kernels_with_plasticity, configuration):
         assert_same(results(device, values), expected)
 
 
+@pytest.mark.parametrize("configuration", SOLIDS)
+def test_the_plasticity_takes_some_of_the_cells(kernels_with_plasticity, configuration):
+    """It finds what every cell holds by the numbers of these cells, and what only they have, the
+    elements of those with hysteresis, by their place among them."""
+    ofElements = {"elementShare", "elementStrength", "elementStress", "referenceStress"}
+    for kernel, byPlace in (
+        ("plasticity", set()),
+        ("plasticityHysteresis", ofElements),
+    ):
+        found = {strided(stride=RUNTIME): set(), indexed(stride=RUNTIME): set()}
+        operands = tensors(kernels_with_plasticity[configuration][f"::gpu_{kernel}"])
+        for name, tensor in operands.items():
+            if addressing.ofCell(tensor):
+                found[tensor.addressing].add(name)
+        assert found[strided(stride=RUNTIME)] == byPlace
+        assert {"QStress", "pstrain", "yieldMargin"} <= found[indexed(stride=RUNTIME)]
+
+
 def test_the_plasticity_hands_over_what_it_releases(tmp_path, monkeypatch):
     """The kernel of the device may do something else with the change of the unknowns than to add
     it to them; here, it does just that."""
     correction = plasticity.wholeCorrection
 
-    def added(aderdg, db, operands, *args, onDevice=False):
+    def added(aderdg, db, operands, *args, onDevice=False, elements=None):
         stress, memory = operands[0], plasticity.memoryVariables(aderdg)
 
         def released(change, memoryChange, relax):
@@ -196,18 +238,18 @@ def test_the_plasticity_hands_over_what_it_releases(tmp_path, monkeypatch):
             if memory is not None:
                 yield relax(memory["kpm"], memory["kpm"] + memoryChange)
 
-        return correction(
-            aderdg, db, operands, *args, onDevice, released if onDevice else None
-        )
+        released = released if onDevice else None
+        return correction(aderdg, db, operands, *args, onDevice, released, elements)
 
     monkeypatch.setattr(plasticity, "wholeCorrection", added)
     names = ("elastic", "viscoelastic", "viscoelastic-fused-nodal")
     kernels = generated_kernels(tmp_path, names=names, features=("staged_writes",))
     for name in names:
-        device = kernels[name]["::gpu_plasticity"]
-        host = kernels[name]["::plasticity"]
-        values = values_of(device, host)
-        assert_same(results(device, values), results(host, values))
+        for kernel in ("plasticity", "plasticityHysteresis"):
+            device = kernels[name][f"::gpu_{kernel}"]
+            host = kernels[name][f"::{kernel}"]
+            values = values_of(device, host)
+            assert_same(results(device, values), results(host, values))
 
 
 @pytest.mark.parametrize("configuration", CONFIGURATIONS)

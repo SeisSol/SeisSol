@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A soil whose reference strain is zero: it has no strength at all.
+!ConstantMap
+map:
+  bulkFriction:    0.6
+  plastCo:         1.0e6
+  referenceStrain: 0.0
+  s_xx:            0.0
+  s_yy:            0.0
+  s_zz:            0.0
+  s_xy:            0.0
+  s_yz:            0.0
+  s_xz:            0.0

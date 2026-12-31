@@ -112,6 +112,92 @@ def bulkCompliance(aderdg, numNodes):
     return ofMaterial(aderdg, "plBulkCompliance", numNodes)
 
 
+def ratioOf(limit, value):
+    """What a limit leaves of a value, as a share: one below it, since value /
+    value = 1. (A value of zero, as at the nodes that pad the others, must not
+    divide.)"""
+    return yf.div(yf.minimum(limit, value), yf.maximum(value, 1e-30))
+
+
+class Elements:
+    """The elements of a solid with hysteresis (Iwan, 1967): elastic, perfectly
+    plastic ones, which bear the deviator of the stress in parallel and yield one
+    after the other (see model::plasticity::Backbone).
+
+    Each takes its share of all that the deviator has changed by since the
+    elements were stored last, and goes back to its strength where it exceeds
+    that, at once, whatever the relaxation time. As long as none of them yields,
+    they need not be stored: the change just grows on. And a node where none does
+    releases nothing at all, so that it goes on as in a solid without elements.
+    """
+
+    def __init__(self, aderdg, numNodes, numSurfaces):
+        def perNode(name, components=(), **kwargs):
+            return OptionalDimTensor(
+                name,
+                aderdg.Q.optName(),
+                aderdg.Q.optSize(),
+                aderdg.Q.optPos(),
+                (numNodes, *components),
+                alignStride=True,
+                **kwargs,
+            )
+
+        # what a cell holds: the deviators that the elements bear, the shares of the elements in the
+        # shear modulus, their strengths in units of the reference stress, and that one
+        self.stress = perNode("elementStress", (6, numSurfaces))
+        self.share = Tensor("elementShare", (numSurfaces,))
+        self.strength = Tensor("elementStrength", (numSurfaces,))
+        self.reference = perNode("referenceStress")
+
+        # what the deviator has changed by, and what each element would bear if it stayed elastic
+        self.gained = perNode("plGained", (6,), temporary=True)
+        self.loaded = perNode("plElementLoaded", (6, numSurfaces), temporary=True)
+        self.weighted = perNode("plElementWeighted", (6, numSurfaces), temporary=True)
+        self.tau = perNode("plElementTau", (numSurfaces,), temporary=True)
+        self.limit = perNode("plElementLimit", (numSurfaces,), temporary=True)
+        self.yields = perNode(
+            "plElementYields", (numSurfaces,), temporary=True, datatype=Datatype.BOOL
+        )
+        # by which factor less one each element goes back, and what they release and bear together
+        self.change = perNode("plElementChange", (numSurfaces,), temporary=True)
+        self.released = perNode("plElementReleased", (6,), temporary=True)
+        self.borne = perNode("plBorne", (6,), temporary=True)
+
+    def operands(self):
+        return self.stress, self.share, self.strength, self.reference
+
+    def bear(self, deviator, secondInvariant, check):
+        """The statements for what the elements bear of the deviator, `borne`,
+        and what they release of it, `released`."""
+        stored = yf.sum(self.stress["kpn"], "n")
+        square = yf.mul(self.loaded["kqn"], self.weighted["kqn"])
+        kept = ratioOf(self.limit["kn"], self.tau["kn"])
+        return [
+            check(self.gained["kp"], deviator["kp"] + -1.0 * stored),
+            check(
+                self.loaded["kpn"],
+                self.stress["kpn"] + self.gained["kp"] * self.share["n"],
+            ),
+            check(self.weighted["kqn"], self.loaded["kqn"] * secondInvariant["q"]),
+            check(self.tau["kn"], yf.sqrt(yf.sum(square, "q"))),
+            check(self.limit["kn"], self.reference["k"] * self.strength["n"]),
+            check(self.yields["kn"], yf.greater(self.tau["kn"], self.limit["kn"])),
+            check(self.change["kn"], yf.add(kept, -1.0)),
+            check(
+                self.released["kp"],
+                yf.sum(self.change["kn"] * self.loaded["kpn"], "n"),
+            ),
+            check(self.borne["kp"], deviator["kp"] + self.released["kp"]),
+        ]
+
+    def store(self, factor, relax):
+        """The statement that stores the elements, whose stresses the relaxation of
+        the solid changes by the `factor`."""
+        kept = yf.mul(yf.add(self.change["kn"], 1.0), yf.add(factor["k"], 1.0))
+        return relax(self.stress["kpn"], yf.mul(self.loaded["kpn"], kept))
+
+
 def strainOf(aderdg, compliances, change, releasedMean, bulkNegative):
     """The strain ["kp"] of the change `change` of the stress, which takes
     `releasedMean` off its mean: at the nodes, or in a cell with one material in
@@ -127,7 +213,14 @@ def strainOf(aderdg, compliances, change, releasedMean, bulkNegative):
 
 
 def wholeCorrection(
-    aderdg, db, operands, squaredModes, weights, onDevice=False, released=None
+    aderdg,
+    db,
+    operands,
+    squaredModes,
+    weights,
+    onDevice=False,
+    released=None,
+    elements=None,
 ):
     """The plastic correction of a cell as one kernel (see model::plasticity for
     the yield criterion and the relaxation of a node):
@@ -155,7 +248,12 @@ def wholeCorrection(
     The change of the unknowns is added to them, unless `released` is given:
     released(change, memory, relax) returns what is done with the change of the
     stress ["kp"] and of the memory variables ["kpm"] (None without them)
-    instead, by statements that it wraps in relax(target, value)."""
+    instead, by statements that it wraps in relax(target, value).
+
+    With the `elements` of a solid with hysteresis (see Elements), these bear the
+    deviator, and the criterion above holds for what they bear together. The
+    yield margin holds for a cell that has not yielded yet: one that has gets
+    its nodes checked in every step."""
     stress, loading, eta = operands
     bulkAverage, bulkNegative, secondInvariant = weights
     numNodes = db.v.shape()[0]
@@ -214,6 +312,16 @@ def wholeCorrection(
     growth = perNode("plGrowth", (6,), temporary=True)
     growthSquared = perNode("plGrowthSquared", temporary=True)
 
+    exceedsMargin = anyOf(exceeds[""], "")
+    exceedsLimits = yf.logical_or(
+        yf.greater(tau["k"], limit["k"]), yf.greater(mean["k"], held["k"])
+    )
+    if elements is not None:
+        hasYielded = anyOf(yf.greater(eta["k"], 0.0), "k")
+        exceedsMargin = yf.logical_or(exceedsMargin, hasYielded)
+        elementYields = yf.any(elements.yields["kn"], "n")
+        exceedsLimits = yf.logical_or(exceedsLimits, elementYields)
+
     def check(lhs, rhs):
         return yf.assignIf(mayYield[""], lhs, rhs)
 
@@ -253,6 +361,16 @@ def wholeCorrection(
         else:
             changes += released(change["kp"], memoryChange, relax)
 
+    # what bears the deviator, up to the yield stress, and how the stress changes
+    borne, bearing, storing = deviator, [], []
+    if elements is not None:
+        borne = elements.borne
+        bearing = elements.bear(deviator, secondInvariant, check)
+        storing = [elements.store(factor, relax)]
+    updated = factor["k"] * borne["kp"] + releasedMean["k"] * bulkNegative["p"]
+    if elements is not None:
+        updated = updated + elements.released["kp"]
+
     # the effective stress of the waves
     effective, ofPressure = stress, []
     if pressure is not None:
@@ -270,14 +388,15 @@ def wholeCorrection(
         squaredModes["l"] <= yf.sum(yf.mul(effective["lq"], weightedModes["lq"]), "q"),
         bound[""] <= largestNodalNorm(db.v, squaredModes),
         exceeds[""] <= yf.greater(bound[""], yieldMargin[""]),
-        mayYield[""] <= anyOf(exceeds[""], ""),
+        mayYield[""] <= exceedsMargin,
         check(checkedSteps[""], yf.add(checkedSteps[""], 1)),
         # the total stress and its deviator, and the yield criterion
         check(total["kp"], db.v["kl"] * effective["lp"] + loading["kp"]),
         check(mean["k"], total["kq"] * bulkAverage["q"]),
         check(deviator["kp"], total["kp"] + mean["k"] * bulkNegative["p"]),
-        check(weighted["kq"], deviator["kq"] * secondInvariant["q"]),
-        check(tauSquared["k"], yf.sum(yf.mul(deviator["kq"], weighted["kq"]), "q")),
+        *bearing,
+        check(weighted["kq"], borne["kq"] * secondInvariant["q"]),
+        check(tauSquared["k"], yf.sum(yf.mul(borne["kq"], weighted["kq"]), "q")),
         check(tau["k"], yf.sqrt(tauSquared["k"])),
         # (the shear stress goes back to the strength under the mean stress that the relaxation
         # leaves, so that the two do not depend on their order)
@@ -286,29 +405,14 @@ def wholeCorrection(
             limit["k"],
             yf.maximum(cohesion["k"] + -1.0 * held["k"] * friction["k"], 0.0),
         ),
-        check(
-            yields["k"],
-            yf.logical_or(
-                yf.greater(tau["k"], limit["k"]), yf.greater(mean["k"], held["k"])
-            ),
-        ),
+        check(yields["k"], exceedsLimits),
         check(adjusts[""], anyOf(yields["k"], "k")),
         relax(yieldedSteps[""], yf.add(yieldedSteps[""], 1)),
-        # the relaxation towards the yield stress; a node below it keeps its stress, tau / tau = 1
-        # (one without any stress, as those that pad the others, must not divide by it)
-        relax(
-            factor["k"],
-            relaxation
-            * yf.add(
-                yf.div(yf.minimum(limit["k"], tau["k"]), yf.maximum(tau["k"], 1e-30)),
-                -1.0,
-            ),
-        ),
+        # the relaxation towards the yield stress; a node below it keeps its stress
+        relax(factor["k"], relaxation * yf.add(ratioOf(limit["k"], tau["k"]), -1.0)),
         relax(releasedMean["k"], relaxation * (mean["k"] + -1.0 * held["k"])),
-        relax(
-            update["kp"],
-            factor["k"] * deviator["kp"] + releasedMean["k"] * bulkNegative["p"],
-        ),
+        relax(update["kp"], updated),
+        *storing,
         # the plastic strain that the released stress turns into, and its norm
         relax(
             growth["kp"],
@@ -330,12 +434,20 @@ def hasStresses(aderdg):
 
 
 def addKernels(
-    generator, aderdg, matricesDir, PlasticityMethod, targets, deviceKernel=False
+    generator,
+    aderdg,
+    matricesDir,
+    PlasticityMethod,
+    numSurfaces,
+    targets,
+    deviceKernel=False,
 ):
     """The kernels of the plasticity. The host runs the correction as one kernel
     (see wholeCorrection), and so does the device with `deviceKernel`;
     otherwise, it runs a chain of kernels, with the yield criterion and the
-    relaxation written by hand. A fluid, which cannot yield, needs none."""
+    relaxation written by hand. The cells with hysteresis have a kernel of their
+    own, for `numSurfaces` elements at each node (see Elements), which the chain
+    has no counterpart of. A fluid, which cannot yield, needs none."""
     # Load matrices
     db = parseJSONMatrixFile(
         f"{matricesDir}/plasticity-{PlasticityMethod}-matrices-{aderdg.order}.json",
@@ -432,33 +544,32 @@ def addKernels(
             stressBound[""] <= largestNodalNorm(db.v, squaredModes),
         ],
     )
-    if hasStresses(aderdg):
-        generator.add(
-            "plasticity",
-            wholeCorrection(
+    onDevice = "gpu" in targets and hasStresses(aderdg)
+
+    def addCorrection(name, elements=None):
+        def correction(**options):
+            return wholeCorrection(
                 aderdg,
                 db,
                 (QStress, initialLoading, QEtaNodal),
                 squaredModes,
                 (selectBulkAverage, selectBulkNegative, weightSecondInvariant),
-            ),
-        )
-    onDevice = "gpu" in targets and hasStresses(aderdg)
-    if onDevice and deviceKernel:
-        generator.add(
-            "gpu_plasticity",
-            addressing.overCells(
-                wholeCorrection(
-                    aderdg,
-                    db,
-                    (QStress, initialLoading, QEtaNodal),
-                    squaredModes,
-                    (selectBulkAverage, selectBulkNegative, weightSecondInvariant),
-                    onDevice=True,
-                )
-            ),
-            target="gpu",
-        )
+                elements=elements,
+                **options,
+            )
+
+        generator.add(name, correction())
+        if onDevice and deviceKernel:
+            operands = elements.operands() if elements is not None else ()
+            generator.add(
+                f"gpu_{name}",
+                addressing.overCells(correction(onDevice=True), ofThese=operands),
+                target="gpu",
+            )
+
+    if hasStresses(aderdg):
+        addCorrection("plasticity")
+        addCorrection("plasticityHysteresis", Elements(aderdg, numNodes, numSurfaces))
 
     # for the "old" output
     nodalVar = OptionalDimTensor(

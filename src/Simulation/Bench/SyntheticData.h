@@ -19,6 +19,7 @@
 #include "Features/DynamicRupture/Setup/Factory.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolver.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
+#include "Features/Plasticity/Solver/Storage.h"
 #include "Simulation/Bench/LoopBench.h"
 #include "Simulation/Bench/Proxy.h"
 
@@ -54,10 +55,11 @@ constexpr solver::StepParams Step{.time = 0,
  * neighbors read (GTS).
  *
  * With plasticity, the cells either stay within the yield surface, or have neither cohesion nor
- * friction and yield in every step (see RelaxationTime). The faults have the friction law of the
- * setup, with the parameters of a benchmark of it, the same at all points (see
- * docs/miniapp.rst), and the stress sources of a run by default; what the friction law derives
- * from these, its initializer derives (see BaseDRInitializer::deriveInitialState()).
+ * friction and yield in every step (see RelaxationTime), with hysteresis as well if they are to
+ * have it. The faults have the friction law of the setup, with the parameters of a benchmark of it,
+ * the same at all points (see docs/miniapp.rst), and the stress sources of a run by default; what
+ * the friction law derives from these, its initializer derives (see
+ * BaseDRInitializer::deriveInitialState()).
  */
 template <typename Cfg>
 class SyntheticData {
@@ -74,6 +76,9 @@ class SyntheticData {
 
   [[nodiscard]] LTS::Layer& cells() { return ltsStorage_.layer(layerId_); }
   [[nodiscard]] const LTS::Layer& cells() const { return ltsStorage_.layer(layerId_); }
+
+  /// the cells with hysteresis, all of them or none; only with plasticity
+  [[nodiscard]] LTSHysteresis::Layer& hysteresis() { return hysteresis_.layer(layerId_); }
 
   /// the fault faces; only with dynamic rupture
   [[nodiscard]] DynamicRupture::Layer& faces() { return drStorage_.layer(layerId_); }
@@ -114,6 +119,7 @@ class SyntheticData {
   memory::ManagedAllocator allocator_;
   GlobalDataStore globalData_;
   LTS::Storage ltsStorage_;
+  LTSHysteresis::Storage hysteresis_;
   DynamicRupture::Storage drStorage_;
   //! the derivatives of random cells, which the fault faces read
   real* faceDerivatives_{nullptr};

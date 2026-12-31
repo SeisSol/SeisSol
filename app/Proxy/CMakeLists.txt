@@ -36,7 +36,13 @@ if (TESTING)
     # the numbers it reports are checked in one go: in the kernel mode (the
     # default), the loops of the clusters in the cluster mode, and whole time
     # steps in the engine mode, on one rank and on two.
-    foreach(kernel all all_dr local neigh neigh_dr godunov_dr ader localwoader plast plast_yield)
+    set(PROXY_KERNELS all all_dr local neigh neigh_dr godunov_dr ader localwoader plast plast_yield)
+    set(PROXY_PLASTICITIES elastic yield)
+    if (SEISSOL_HYSTERESIS)
+        list(APPEND PROXY_KERNELS plast_hysteresis)
+        list(APPEND PROXY_PLASTICITIES hysteresis)
+    endif()
+    foreach(kernel IN LISTS PROXY_KERNELS)
         seissol_add_proxy_smoke_test(
             NAME "Proxy: ${kernel}"
             TARGET seissol-proxy-exe
@@ -82,7 +88,7 @@ if (TESTING)
         OPTIONS --mode=engine
         LABELS proxy
     )
-    foreach(plasticity elastic yield)
+    foreach(plasticity IN LISTS PROXY_PLASTICITIES)
         seissol_add_proxy_smoke_test(
             NAME "Proxy (clusters, plasticity ${plasticity}): all"
             TARGET seissol-proxy-exe
@@ -154,6 +160,13 @@ if (TESTING)
         NAME "Proxy: both kinds of plastic cells"
         TARGET seissol-proxy-exe
         ARGS 10 1 plast,plast_yield
+        EXPECT_FAILURE
+        LABELS proxy
+    )
+    seissol_add_smoke_test(
+        NAME "Proxy: plastic cells with and without hysteresis"
+        TARGET seissol-proxy-exe
+        ARGS 10 1 plast_yield,plast_hysteresis
         EXPECT_FAILURE
         LABELS proxy
     )

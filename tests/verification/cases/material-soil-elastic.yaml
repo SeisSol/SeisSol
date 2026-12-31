@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A rock with waves of 4000 m/s and 2000 m/s, group 1, below a soil with 1600 m/s and 800 m/s,
+# group 2: in the cells of soil324 (see minimesh.py), the time step of the rock is less than half
+# the one of the soil.
+!Any
+components:
+  - !GroupFilter
+    groups: 1
+    components: !ConstantMap
+      map:
+        rho:    2600.0
+        mu:     1.04e10
+        lambda: 2.08e10
+  - !GroupFilter
+    groups: 2
+    components: !ConstantMap
+      map:
+        rho:    2000.0
+        mu:     1.28e9
+        lambda: 2.56e9

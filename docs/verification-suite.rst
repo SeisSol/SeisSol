@@ -532,6 +532,33 @@ split itself leaves the stresses of the Maxwell body by about
 :math:`\Delta t / (2 T_v)`, 0.3 per cent in the case, which the comparison
 reports.
 
+The cases ``soil-*`` have soils with hysteresis (see :ref:`plasticity-hysteresis`).
+``tests/verification/soil.py`` computes the elastic, perfectly plastic elements
+that make up such a soil on its own. ``verification.soil.self-test`` holds them
+against the backbone curve and the loops of Masing, and the waves through a layer
+of the soil that it computes from them against closed forms.
+
+- In ``soil-strain``, two walls move against each other, and the shear strain
+  between them grows at the same rate everywhere, up to seven times the reference
+  strain, in a direction other than the one of the initial stress. The stress, which
+  bends and turns, the plastic strain, the plastic moment and the strain energy
+  hold to rounding against the elements of ``soil.py``. ``soil-strain-anisotropic``
+  is the same in a solid without any symmetry, and ``soil-strain-attenuated`` in a
+  viscoelastic solid with ``AttenuationStrain = 'elastic'``.
+- ``soil-layers`` strains three solids on top of each other: a soil whose
+  initial stress is opposed to the strain, so that it goes back along a loop first,
+  a solid that only yields by Drucker and Prager, and a soil that does both. It also
+  runs on four ranks (``-mpi4``) and starts again from a checkpoint (``-restart``).
+- In ``soil-column``, waves with all three components of the velocity come up through
+  192 m of rock into 96 m of soil, and turn at its free surface. The velocity and the
+  stress of the receivers in the rock and in the soil, and the plastic moment, hold to
+  the thresholds of ``thresholds-plasticity.json`` against finite differences on 768
+  cells, to which the rock is an exact boundary condition. At order 6, they are 1.2 per
+  cent off in the root mean square, and on cells half as large half a per cent.
+  ``soil-column-lts`` takes two steps in the rock for each one in the soil.
+- ``soil-reject-*`` have a reference strain or an exponent that no backbone curve has,
+  or a GPU without a kernel for the elements, which SeisSol has to refuse.
+
 Runs that end early
 -------------------
 

@@ -112,6 +112,7 @@ Generic parameters
     * ``sq``: symmetric quadrature (the default), the points of a quadrature rule that integrates the product of two basis functions exactly, is invariant under all permutations of the vertices and has all points inside the cell (4, 14, 24, 46, 79, 124 and 181 points for the orders 2 to 8). Converting back to the basis is the L2 projection with that rule.
     * ``nb``: nodal basis, the warp & blend nodes of the basis: one point per basis function, some of them on the boundary of the cell. Converting back to the basis interpolates.
     * ``ip``: interpolation points, the conical-product (Stroud) quadrature rule with (order + 1)^3 points. Converting back to the basis is the L2 projection with that rule.
+- ``PLASTICITY_SURFACES``: the number of elements that bear the stress in a soil with hysteresis, each with a yield surface of its own (default: 10; at least 2; see :ref:`plasticity-hysteresis`). More of them follow the backbone curve more closely, but the memory and the time of the cells with hysteresis grow with them; the other cells take neither.
 - ``PROXY_PYBINDING``: compile Python bindings for the SeisSol proxy
 - ``TESTING``: compile unit tests for SeisSol
 - ``TESTING_GENERATED``: compile unit tests for code-generated kernels. Useful for either developing a code generator, or when figuring out why a simulation runs into Inf/NaN or invalid results. Without it, the code generator writes no unit tests either.

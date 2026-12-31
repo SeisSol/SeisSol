@@ -138,6 +138,8 @@ set(PLASTICITY_METHOD "sq" CACHE STRING "Points the plastic correction is comput
 set(PLASTICITY_OPTIONS sq nb ip)
 set_property(CACHE PLASTICITY_METHOD PROPERTY STRINGS ${PLASTICITY_OPTIONS})
 
+set(PLASTICITY_SURFACES "10" CACHE STRING "Number of the elastic, perfectly plastic elements (each with a yield surface of its own) that bear the stress in a solid with hysteresis: with 10 of them, the stress is within 1.3 % of the backbone curve, with 20 of them within about 0.3 %. The memory and the time of a cell with hysteresis grow with it; cells without take neither.")
+
 
 set(MATERIAL_POINTS "sq" CACHE STRING "Point set the material is sampled at inside a cell, and the operator formed at: sq (the fully symmetric quadrature rule of degree 2(ORDER-1) with positive weights and every point inside the cell that SeisSol/matrices selects: 24 points at order 4) or ip (the conical-product rule with (ORDER+1)^3 points: 125 at order 4). Both are quadrature rules, so the operator formed there is projected back with their weights.")
 set(MATERIAL_POINTS_OPTIONS sq ip)
@@ -263,6 +265,9 @@ check_parameter("SOLVER" ${SOLVER} "${SOLVER_OPTIONS}")
 check_parameter("PRECISION" ${PRECISION} "${PRECISION_OPTIONS}")
 check_parameter("BASIS" "${BASIS}" "${BASIS_OPTIONS}")
 check_parameter("PLASTICITY_METHOD" ${PLASTICITY_METHOD} "${PLASTICITY_OPTIONS}")
+if (NOT PLASTICITY_SURFACES MATCHES "^[0-9]+$" OR PLASTICITY_SURFACES LESS 2)
+    message(FATAL_ERROR "PLASTICITY_SURFACES is ${PLASTICITY_SURFACES}, but has to be a whole number of at least 2.")
+endif()
 check_parameter("MATERIAL_POINTS" "${MATERIAL_POINTS}" "${MATERIAL_POINTS_OPTIONS}")
 check_parameter("MATERIAL_OPERATOR" "${MATERIAL_OPERATOR}" "${MATERIAL_OPERATOR_OPTIONS}")
 check_parameter("FACTORED_STAR" "${SEISSOL_FACTORED_STAR}" "${FACTORED_STAR_OPTIONS}")
@@ -532,6 +537,16 @@ if (WITH_GPU)
     endif()
 endif()
 
+# Whether the build computes cells with hysteresis (see PLASTICITY_SURFACES). On a GPU, their kernel
+# reads the stresses that it writes again later, which TensorForge generates for these backends only
+# (see plasticityKernel in codegen/generate.py).
+if (NOT WITH_GPU)
+    set(SEISSOL_HYSTERESIS ON)
+elseif (("tensorforge" IN_LIST AUTO_DEVICE_CODEGEN) AND (DEVICE_BACKEND MATCHES "^(cuda|hip|oneapi)$"))
+    set(SEISSOL_HYSTERESIS ON)
+else()
+    set(SEISSOL_HYSTERESIS OFF)
+endif()
 
 if (DEVICE_LAYOUT_RULE)
     if (NOT WITH_GPU OR NOT ("tensorforge" IN_LIST AUTO_DEVICE_CODEGEN))

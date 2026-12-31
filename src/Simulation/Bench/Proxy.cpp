@@ -49,7 +49,7 @@ namespace {
 using KernelName = std::pair<Kernel, std::string_view>;
 
 /// the kernels by their names, in the order the help lists them
-constexpr std::array<KernelName, 11> KernelNames{{
+constexpr std::array<KernelName, 12> KernelNames{{
     {Kernel::All, "all"},
     {Kernel::AllDR, "all_dr"},
     {Kernel::Local, "local"},
@@ -60,6 +60,7 @@ constexpr std::array<KernelName, 11> KernelNames{{
     {Kernel::LocalWOAder, "localwoader"},
     {Kernel::Plasticity, "plast"},
     {Kernel::PlasticityYield, "plast_yield"},
+    {Kernel::PlasticityHysteresis, "plast_hysteresis"},
     {Kernel::FrictionLaw, "fl"},
 }};
 
@@ -70,7 +71,8 @@ constexpr std::array<std::uint32_t, 4> ThermalPressurizationTypes{3, 4, 7, 103};
 /// Whether only the kernel mode runs `kernel`: a part of the loops of a cluster.
 constexpr auto kernelModeOnly(Kernel kernel) -> bool {
   return kernel == Kernel::Ader || kernel == Kernel::LocalWOAder || kernel == Kernel::Plasticity ||
-         kernel == Kernel::PlasticityYield || kernel == Kernel::FrictionLaw;
+         kernel == Kernel::PlasticityYield || kernel == Kernel::PlasticityHysteresis ||
+         kernel == Kernel::FrictionLaw;
 }
 
 /// The entry of KernelNames that `matches`; nullptr if there is none.
@@ -427,6 +429,9 @@ auto cellPlasticity(const ProxyConfig& config) -> CellPlasticity {
     if (kernel == Kernel::PlasticityYield) {
       return CellPlasticity::Yield;
     }
+    if (kernel == Kernel::PlasticityHysteresis) {
+      return CellPlasticity::Hysteresis;
+    }
   }
   return CellPlasticity::None;
 }
@@ -487,15 +492,17 @@ void checkConfig(const ProxyConfig& config) {
   }
   if (config.plasticity != CellPlasticity::None) {
     throw std::invalid_argument(
-        "In the kernel mode, the kernels plast and plast_yield run the plasticity.");
+        "In the kernel mode, the kernels plast, plast_yield and plast_hysteresis run the "
+        "plasticity.");
   }
-  const bool elastic =
-      std::ranges::find(config.kernels, Kernel::Plasticity) != config.kernels.end();
-  const bool yield =
-      std::ranges::find(config.kernels, Kernel::PlasticityYield) != config.kernels.end();
-  if (elastic && yield) {
-    throw std::invalid_argument(
-        "The kernels plast and plast_yield need cells of their own: run them one at a time.");
+  const auto runs = [&](Kernel kernel) -> int {
+    return std::ranges::find(config.kernels, kernel) != config.kernels.end() ? 1 : 0;
+  };
+  if (runs(Kernel::Plasticity) + runs(Kernel::PlasticityYield) +
+          runs(Kernel::PlasticityHysteresis) >
+      1) {
+    throw std::invalid_argument("The kernels plast, plast_yield and plast_hysteresis need cells of "
+                                "their own: run them one at a time.");
   }
 }
 

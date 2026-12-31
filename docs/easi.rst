@@ -143,6 +143,13 @@ when using an (isotropic) elastic, anisotropic (elastic), viscoelastic, and visc
      -
      - |checkmark|
      - Largest mean stress in tension (optional, see :ref:`plasticity-tension`).
+   * - referenceStrain
+     -
+     -
+     -
+     -
+     - |checkmark|
+     - Reference strain of a soil with hysteresis (optional, see :ref:`plasticity-hysteresis`).
    * - s_xx, s_yy, s_zz, s_xy, s_yz, s_xz
      - Pa
      -

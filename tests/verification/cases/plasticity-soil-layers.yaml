@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# Three layers along z, by the cells of the mesh: a soil with hysteresis whose strength lies
+# in its elements alone; a solid without them, which yields by its cohesion and its friction;
+# and a soil with both. The soil of the first layer starts under a shear stress against
+# the strain of the cases, so that it goes back along a loop first. The deviators of the initial
+# stresses lie within the planes z = const, as the strain of the cases does.
+!Any
+components:
+  - !GroupFilter
+    groups: 1
+    components: !ConstantMap
+      map:
+        bulkFriction:    0.0
+        plastCo:         .inf
+        referenceStrain: 1.0e-4
+        s_xx:            0.3e6
+        s_yy:            -0.3e6
+        s_zz:            0.0
+        s_xy:            -2.0e6
+        s_yz:            0.0
+        s_xz:            0.0
+  - !AxisAlignedCuboidalDomainFilter
+    limits:
+      x: [-.inf, .inf]
+      y: [-.inf, .inf]
+      z: [6.0, 38.0]
+    components: !ConstantMap
+      map:
+        bulkFriction:    0.6
+        plastCo:         1.0e6
+        referenceStrain: .inf
+        s_xx:            -1.6e6
+        s_yy:            -2.4e6
+        s_zz:            -2.0e6
+        s_xy:            0.3e6
+        s_yz:            0.0
+        s_xz:            0.0
+  - !ConstantMap
+    map:
+      bulkFriction:    0.4
+      plastCo:         1.2e6
+      referenceStrain: 2.0e-4
+      s_xx:            -1.5e6
+      s_yy:            -0.5e6
+      s_zz:            -1.0e6
+      s_xy:            0.6e6
+      s_yz:            0.0
+      s_xz:            0.0

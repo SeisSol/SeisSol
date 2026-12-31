@@ -16,13 +16,24 @@
 #include "Core/Memory/Typedefs.h"
 #include "Core/Monitoring/Metric.h"
 #include "Core/Parallel/Runtime/Stream.h"
+#include "Features/Plasticity/Physics/Hysteresis.h"
 #include "Features/Plasticity/Physics/Plasticity.h"
+#include "Features/Plasticity/Solver/Storage.h"
 #include "GeneratedCode/tensor.h"
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 
 namespace seissol::kernels {
+
+/// The elements of a cell with hysteresis, and the stresses they bear (see model::ElementStresses);
+/// null for a cell without.
+template <typename Cfg>
+struct CellHysteresis {
+  const seissol::model::HysteresisData<Cfg>* elements{nullptr};
+  Real<Cfg>* stresses{nullptr};
+};
 
 /// What the plastic correction of a cell did.
 struct PlasticityOutcome {
@@ -48,6 +59,9 @@ class Plasticity {
   public:
   using real = Real<Cfg>;
 
+  /// How many counts computePlasticityBatched() needs for each cell of a layer.
+  static constexpr std::size_t CountsPerCell = 4;
+
   /// The share of the stress beyond the yield that a step releases (not a time), with the
   /// relaxation time `tV`: 1 - exp(-timestep / tV), and one for tV = 0.
   static constexpr double computeRelaxTime(double tV, double timestep) {
@@ -59,7 +73,9 @@ class Plasticity {
    * get checked where the stress of the waves exceeds the yield margin of the cell (see
    * PlasticityData::updateYieldMargin), as none of them yields otherwise. `memory` are the memory
    * variables of a solver that keeps those of an attenuating material apart (LTS::DofsAne), else
-   * unused.
+   * unused. In a cell with `hysteresis`, the elements take up the change of the stress first, and
+   * those that reach their strength yield, whatever tV; what they bear together may then exceed the
+   * yield of the solid as elsewhere.
    */
   static PlasticityOutcome
       computePlasticity(real oneMinusIntegratingFactor,
@@ -67,12 +83,14 @@ class Plasticity {
                         const seissol::model::PlasticityData<Cfg>* plasticityData,
                         real degreesOfFreedom[tensor::Q<Cfg>::size()],
                         real* memory,
-                        real* pstrain);
+                        real* pstrain,
+                        const CellHysteresis<Cfg>& hysteresis = {});
 
   /** The plastic correction of the cells of `layer` with plasticity on the device, for a step of
-   * the width `timeStepWidth` with the relaxation time `tV`. `steps` counts for every cell of the
-   * layer the corrections that checked its nodes, because some might yield, and behind these counts
-   * those in which a node yielded.
+   * the width `timeStepWidth` with the relaxation time `tV`; `hysteresis` holds those of them with
+   * hysteresis. `steps` counts for every cell of the layer the corrections that checked its nodes,
+   * because some might yield, behind these counts those in which a node yielded, and then the same
+   * for the cells with hysteresis, which do not count among the first (CountsPerCell in all).
    *
    * As the host, the device runs one kernel of the code generator, if that one can write it for the
    * device (kernels.plasticity.wholeCorrection in codegen). With the other generators, it runs a
@@ -83,12 +101,17 @@ class Plasticity {
                                        double tV,
                                        const GlobalData<Cfg>* global,
                                        LTS::Layer& layer,
+                                       LTSHysteresis::Layer& hysteresis,
                                        std::int32_t* steps,
                                        seissol::parallel::runtime::StreamRuntime& runtime);
 
-  /// The work of the correction of a cell on `executor`; a chain of kernels on the device checks
-  /// the nodes of every cell.
-  static PlasticityEstimate metrics(Executor executor);
+  /// The work of the correction of a cell on `executor`, with or without `hysteresis`; a chain of
+  /// kernels on the device checks the nodes of every cell.
+  static PlasticityEstimate metrics(Executor executor, bool hysteresis = false);
+
+  /// Whether `executor` can correct cells with hysteresis: the chain of kernels on the device
+  /// cannot.
+  static bool supportsHysteresis(Executor executor);
 };
 
 } // namespace seissol::kernels

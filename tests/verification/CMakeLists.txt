@@ -107,6 +107,11 @@ endforeach()
 if (CURVILINEAR)
   set(SEISSOL_CAP_MATERIAL_NODAL "true")
 endif()
+if (SEISSOL_HYSTERESIS)
+  set(SEISSOL_CAP_HYSTERESIS "true")
+else()
+  set(SEISSOL_CAP_HYSTERESIS "false")
+endif()
 if (DEVICE_BACKEND)
   set(SEISSOL_CAP_DEVICE "${DEVICE_BACKEND}")
 else()
@@ -170,6 +175,9 @@ foreach (preset ${SEISSOL_WAVE_MESHES})
   seissol_add_minimesh(NAME ${preset} PRESET ${preset})
 endforeach()
 
+# the column of soil, with receivers of its own as well (seissol_add_soil_column)
+seissol_add_minimesh(NAME soil324 PRESET soil324)
+
 # Analytical has meshes of its own (skew48-analytical and box162-analytical,
 # below), for scenarios with an exact solution. Free surface with gravity is
 # meant for acoustic media only. fsg2 is there for cells with two such faces, a
@@ -195,6 +203,15 @@ seissol_add_minimesh(NAME box48-small PRESET box48
 # the cases give the Dirichlet faces their ghost state in an easi file
 seissol_add_minimesh(NAME box48-dirichlet PRESET box48 ARGS --bc xmin=dirichlet)
 seissol_add_minimesh(NAME mat48-dirichlet PRESET mat48 ARGS --bc all=dirichlet)
+# two walls, without an end along them; and the same with a receiver of receiver.dat in each of the
+# layers of cells along z, and a group of its own below z = 6
+seissol_add_minimesh(NAME walls162 PRESET box48
+                     ARGS --cells 3,3,3 --periodic y --periodic z
+                          --bc xmin=dirichlet,xmax=dirichlet)
+seissol_add_minimesh(NAME walls162-layers PRESET box48
+                     ARGS --cells 3,3,3 --periodic y --periodic z
+                          --size 100,100,96 --origin=-50,-48,-26 --group-split z=1
+                          --bc xmin=dirichlet,xmax=dirichlet)
 # the exact solution of the scenario behind every outer face
 seissol_add_minimesh(NAME skew48-analytical PRESET skew48 ARGS --bc all=analytical)
 
@@ -262,6 +279,14 @@ set_tests_properties(verification.antiplane.self-test PROPERTIES
                      SKIP_RETURN_CODE 77
                      LABELS "verification;smoke;dr")
 
+# the elements of the soils with hysteresis, against the curve and the loops they stand for, and
+# the waves through a layer of such a soil, against closed forms
+add_test(NAME verification.soil.self-test
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/soil.py self-test)
+set_tests_properties(verification.soil.self-test PROPERTIES
+                     LABELS "verification;smoke;plasticity;soil")
+
 # the exact oscillation of the ocean of layer192-sphere, against the equations it solves
 add_test(NAME verification.ocean.self-test
          COMMAND ${Python3_EXECUTABLE}
@@ -318,6 +343,16 @@ set_tests_properties(verification.faultreceivers PROPERTIES
                      FIXTURES_REQUIRED
                      "minimesh.fault48;minimesh.faultskew48;minimesh.fault1d;minimesh.fault1d-bimaterial;minimesh.fault1d-long;minimesh.fault1d-long-bimaterial;minimesh.fault1d-across;minimesh.matfault48;minimesh.fault1d-bent;minimesh.fault1d-bimaterial-bent;minimesh.fault1d-long-bimaterial-bent"
                      LABELS "verification;smoke;dr")
+
+# those of the column of soil
+add_test(NAME verification.receivers-soil
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/minimesh.py locate
+                 ${CMAKE_CURRENT_SOURCE_DIR}/cases/receiver-soil.dat
+                 ${SEISSOL_MINIMESH_DIR}/soil324.puml.h5)
+set_tests_properties(verification.receivers-soil PROPERTIES
+                     FIXTURES_REQUIRED "minimesh.soil324"
+                     LABELS "verification;smoke;soil")
 
 # the receivers of the layers, near their surface as well as near their bottom
 add_test(NAME verification.receivers-ocean-layer
@@ -1464,6 +1499,7 @@ endfunction()
 
 # ---------------------------------------------------------------------------
 # seissol_add_plastic_relaxation(NAME <name> [STEPS n] [MATERIAL file] [PLASTICITY file]
+#                                [MESH mesh INITIAL file BOUNDARY file] [RANKS n] [RESTART step]
 #                                [REQUIRE ...] [SET ...] [FILES ...] [LABELS ...])
 #
 # A uniform initial stress beyond the yield of its Drucker-Prager material
@@ -1473,10 +1509,17 @@ endfunction()
 # volume receivers, the plastic strain of the wave field output, as values per
 # cell and as nodal values, and the plastic moment and the strain energy of the
 # energy output, to rounding.
+#
+# With a MESH between two walls, whose faces are of Dirichlet type, the velocity of the INITIAL
+# state (an easi file), which is linear in space, and the BOUNDARY, which moves the walls along with
+# it, strain the solid at a rate that stays the same. No wave runs then either.
 # ---------------------------------------------------------------------------
 
 function(seissol_add_plastic_relaxation)
-  cmake_parse_arguments(PR "" "NAME;STEPS;MATERIAL;PLASTICITY" "REQUIRE;SET;FILES;LABELS" ${ARGN})
+  cmake_parse_arguments(PR
+                        ""
+                        "NAME;STEPS;MATERIAL;PLASTICITY;MESH;INITIAL;BOUNDARY;RANKS;RESTART"
+                        "REQUIRE;SET;FILES;LABELS" ${ARGN})
   if (NOT PR_PLASTICITY)
     set(PR_PLASTICITY plasticity-overstress.yaml)
   endif()
@@ -1487,12 +1530,25 @@ function(seissol_add_plastic_relaxation)
     set(PR_REQUIRE equations=elastic|anisotropic|viscoelastic|poroelastic)
   endif()
   set(options)
-  if (PR_MATERIAL)
-    list(APPEND options MATERIAL ${PR_MATERIAL})
+  foreach (option MATERIAL RANKS RESTART)
+    if (PR_${option})
+      list(APPEND options ${option} ${PR_${option}})
+    endif()
+  endforeach()
+  set(single 1e-4)
+  if (PR_MESH)
+    # each step adds the rounding of a further change to the plastic strain
+    set(single 5e-4)
+    list(APPEND PR_SET "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+                       "IniCondition.filename='${PR_INITIAL}'"
+                       "equations.BoundaryFileName='${PR_BOUNDARY}'")
+    list(APPEND PR_FILES ${PR_INITIAL} ${PR_BOUNDARY})
+  else()
+    set(PR_MESH periodic162)
   endif()
   seissol_add_minitest(
       NAME ${PR_NAME}
-      MESH periodic162
+      MESH ${PR_MESH}
       PARAMETERS wave.par
       STEPS ${PR_STEPS}
       REQUIRE ${PR_REQUIRE}
@@ -1515,9 +1571,9 @@ function(seissol_add_plastic_relaxation)
                    --name ${PR_NAME}
                    --case-result ${SEISSOL_VERIFICATION_DIR}/results/${PR_NAME}.json
                    --work ${SEISSOL_VERIFICATION_DIR}/work/${PR_NAME}
-                   --mesh-manifest ${SEISSOL_MINIMESH_DIR}/periodic162.json
+                   --mesh-manifest ${SEISSOL_MINIMESH_DIR}/${PR_MESH}.json
                    --tolerance-double 1e-10
-                   --tolerance-single 1e-4
+                   --tolerance-single ${single}
                    --result ${SEISSOL_VERIFICATION_DIR}/results/exact-${PR_NAME}.json)
   set_tests_properties(verification.exact.${PR_NAME}${SEISSOL_VERIFICATION_SUFFIX} PROPERTIES
       SKIP_RETURN_CODE 77
@@ -1525,7 +1581,7 @@ function(seissol_add_plastic_relaxation)
       TIMEOUT ${SEISSOL_MINITEST_TIMEOUT}
       LABELS "verification;plasticity;exact;${PR_LABELS}")
   set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
-      "    {\"name\": \"exact-${PR_NAME}\", \"mesh\": \"periodic162\", \"requires\": []},\n")
+      "    {\"name\": \"exact-${PR_NAME}\", \"mesh\": \"${PR_MESH}\", \"requires\": []},\n")
 endfunction()
 
 # ---------------------------------------------------------------------------
@@ -1576,6 +1632,68 @@ function(seissol_add_plastic_wave)
       LABELS "verification;plasticity;exact;${PW_LABELS}")
   set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
       "    {\"name\": \"exact-${PW_NAME}\", \"mesh\": \"periodic162\", \"requires\": []},\n")
+endfunction()
+
+# ---------------------------------------------------------------------------
+# seissol_add_soil_column(NAME <name> [STEPS n] [TIMESTEP dt] [LTS] [RANKS n]
+#                         [REQUIRE ...] [SET ...] [LABELS ...])
+#
+# Waves that come up through a rock, with v1, v2 and v3 of their own, into a layer of
+# soil with hysteresis, and go back from its free surface (soil324, inicondition-soil.yaml,
+# plasticity-soil-column.yaml). run_case.py soil holds the volume receivers and the
+# plastic moment against finite differences on a fine grid (soil.py), to the
+# thresholds of cases/thresholds-plasticity.json.
+# ---------------------------------------------------------------------------
+
+function(seissol_add_soil_column)
+  cmake_parse_arguments(SC "LTS" "NAME;STEPS;TIMESTEP;RANKS" "REQUIRE;SET;LABELS" ${ARGN})
+  if (NOT SC_STEPS)
+    set(SC_STEPS 2560)
+  endif()
+  if (NOT SC_TIMESTEP)
+    set(SC_TIMESTEP 1.220703125e-04)
+  endif()
+  set(options)
+  if (SC_LTS)
+    list(APPEND options LTS)
+  endif()
+  if (SC_RANKS)
+    list(APPEND options RANKS ${SC_RANKS})
+  endif()
+  seissol_add_minitest(
+      NAME ${SC_NAME}
+      MESH soil324
+      PARAMETERS wave.par
+      MATERIAL material-soil-{equations}.yaml
+      STEPS ${SC_STEPS}
+      TIMESTEP ${SC_TIMESTEP}
+      REQUIRE hysteresis=true equations=elastic|anisotropic ${SC_REQUIRE}
+      ${options}
+      SET "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+          "IniCondition.filename='inicondition-soil.yaml'"
+          "equations.Plasticity=1" "equations.PlasticityFileName='plasticity-soil-column.yaml'"
+          "Output.RFileName='receiver-soil.dat'"
+          "Output.EnergyOutput=1" "Output.EnergyOutputInterval=7.8125e-03" ${SC_SET}
+      FILES inicondition-soil.yaml plasticity-soil-column.yaml receiver-soil.dat
+      ACTIVITY "s_xy:1e5"
+      NO_SNAPSHOT
+      LABELS "plasticity;soil;exact;${SC_LABELS}")
+  add_test(NAME verification.exact.${SC_NAME}${SEISSOL_VERIFICATION_SUFFIX}
+           COMMAND ${Python3_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/run_case.py soil
+                   --name ${SC_NAME}
+                   --case-result ${SEISSOL_VERIFICATION_DIR}/results/${SC_NAME}.json
+                   --work ${SEISSOL_VERIFICATION_DIR}/work/${SC_NAME}
+                   --mesh-manifest ${SEISSOL_MINIMESH_DIR}/soil324.json
+                   --thresholds ${CMAKE_CURRENT_SOURCE_DIR}/cases/thresholds-plasticity.json
+                   --result ${SEISSOL_VERIFICATION_DIR}/results/exact-${SC_NAME}.json)
+  set_tests_properties(verification.exact.${SC_NAME}${SEISSOL_VERIFICATION_SUFFIX} PROPERTIES
+      SKIP_RETURN_CODE 77
+      FIXTURES_REQUIRED "case.${SEISSOL_VERIFICATION_CONFIG}.${SC_NAME};verification"
+      TIMEOUT ${SEISSOL_MINITEST_TIMEOUT}
+      LABELS "verification;plasticity;soil;exact;${SC_LABELS}")
+  set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
+      "    {\"name\": \"exact-${SC_NAME}\", \"mesh\": \"soil324\", \"requires\": []},\n")
 endfunction()
 
 # ---------------------------------------------------------------------------

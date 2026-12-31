@@ -29,6 +29,30 @@ namespace seissol::model::plasticity {
 /// the stress components that the correction acts on: xx, yy, zz, xy, yz, xz
 constexpr int StressComponents = 6;
 
+/// A stress as its mean m = stress_ii / 3 and its deviator s_ij = stress_ij - m delta_ij.
+template <typename RealT>
+struct SplitStress {
+  RealT mean{};
+  RealT deviator[StressComponents]{};
+
+  SEISSOL_HOSTDEVICE static SplitStress of(const RealT (&stress)[StressComponents]) {
+    SplitStress split{};
+    split.mean = (stress[0] + stress[1] + stress[2]) / static_cast<RealT>(3);
+    for (int i = 0; i < StressComponents; ++i) {
+      split.deviator[i] = i < 3 ? stress[i] - split.mean : stress[i];
+    }
+    return split;
+  }
+
+  /// the norm tau = sqrt(0.5 s_ij s_ji) of the deviator, where a shear component stands for the two
+  /// entries ij and ji of the tensor: the shear stress of a simple shear
+  [[nodiscard]] SEISSOL_HOSTDEVICE RealT tau() const {
+    const auto* s = deviator;
+    const RealT square = static_cast<RealT>(0.5) * (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]);
+    return std::sqrt(square + (s[3] * s[3] + s[4] * s[4] + s[5] * s[5]));
+  }
+};
+
 /// what the yield criterion finds at a node
 template <typename RealT>
 struct NodeYield {
@@ -44,11 +68,9 @@ struct NodeYield {
 
 /**
  * The yield criterion at a node whose total stress (sigma_ij + sigma0_ij) is `stress`:
- *   m = stress_ii / 3,  s_ij = stress_ij - m delta_ij,  tau = sqrt(0.5 s_ij s_ji),
- *   tau_c = max(0, c cos(phi) - min(m, T) sin(phi)),
- * where a shear component stands for the two entries ij and ji of the tensor, and T is the
- * `tensionCutoff`: the shear stress goes back to the strength under the mean stress that the
- * relaxation leaves.
+ *   tau_c = max(0, c cos(phi) - min(m, T) sin(phi))
+ * with its mean m and the norm tau of its deviator (see SplitStress), and T is the `tensionCutoff`:
+ * the shear stress goes back to the strength under the mean stress that the relaxation leaves.
  * `oneMinusIntegratingFactor` is 1 - exp(-dt / Tv), see Plasticity::computeRelaxTime.
  */
 template <typename RealT>
@@ -59,15 +81,12 @@ SEISSOL_HOSTDEVICE inline NodeYield<RealT> yieldOfNode(const RealT (&stress)[Str
                                                        RealT oneMinusIntegratingFactor) {
   NodeYield<RealT> node{};
 
-  const RealT meanStress = (stress[0] + stress[1] + stress[2]) / static_cast<RealT>(3);
+  const auto split = SplitStress<RealT>::of(stress);
+  const RealT meanStress = split.mean;
+  const RealT tau = split.tau();
   for (int i = 0; i < StressComponents; ++i) {
-    node.deviator[i] = i < 3 ? stress[i] - meanStress : stress[i];
+    node.deviator[i] = split.deviator[i];
   }
-
-  const auto* s = node.deviator;
-  RealT tau = static_cast<RealT>(0.5) * (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]);
-  tau += (s[3] * s[3] + s[4] * s[4] + s[5] * s[5]);
-  tau = std::sqrt(tau);
 
   const RealT heldMean = std::min(meanStress, tensionCutoff);
   const RealT taulim = std::max(static_cast<RealT>(0.0),

@@ -25,6 +25,7 @@ PYBIND11_MODULE(seissol_proxy_bindings, module) {
       .value("godunov_dr", Kernel::GodunovDR)
       .value("plast", Kernel::Plasticity)
       .value("plast_yield", Kernel::PlasticityYield)
+      .value("plast_hysteresis", Kernel::PlasticityHysteresis)
       .value("fl", Kernel::FrictionLaw)
       .export_values();
 
@@ -43,6 +44,7 @@ PYBIND11_MODULE(seissol_proxy_bindings, module) {
       .value("none", CellPlasticity::None)
       .value("elastic", CellPlasticity::Elastic)
       .value("yield", CellPlasticity::Yield)
+      .value("hysteresis", CellPlasticity::Hysteresis)
       .export_values();
 
   py::enum_<seissol::Executor>(module, "Executor")

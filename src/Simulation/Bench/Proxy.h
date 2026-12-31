@@ -38,6 +38,7 @@ namespace seissol::proxy {
  *   localwoader  their local integration (the second part of local)
  *   plast        the plastic correction of cells that stay within the yield surface
  *   plast_yield  the plastic correction of cells that yield
+ *   plast_hysteresis  the same of cells with hysteresis
  *   fl           the friction law of the fault faces (the second part of godunov_dr in the
  *                cluster mode)
  */
@@ -52,6 +53,7 @@ enum class Kernel {
   AllDR,
   Plasticity,
   PlasticityYield,
+  PlasticityHysteresis,
   FrictionLaw
 };
 
@@ -80,14 +82,16 @@ struct FrictionLaw {
  */
 enum class Mode { Kernel, Cluster, Engine };
 
-/// The plasticity of the cells in the cluster mode; in the kernel mode, the kernels plast and
-/// plast_yield choose it.
+/// The plasticity of the cells in the cluster mode; in the kernel mode, the kernels plast,
+/// plast_yield and plast_hysteresis choose it.
 enum class CellPlasticity : std::uint8_t {
   None,
   //! cells that stay within the yield surface: the correction only checks them
   Elastic,
   //! cells that yield in every step
-  Yield
+  Yield,
+  //! cells that yield in every step, and have hysteresis (see model::HysteresisData)
+  Hysteresis
 };
 
 /// How the proxy prints its results: as text to read, or as one line of JSON for programs.

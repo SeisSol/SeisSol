@@ -7,6 +7,7 @@
 
 add_library(seissol-plasticity OBJECT
     Output/PlasticMoment.cpp
+    Physics/Backbone.cpp
     Setup/PlasticityFeature.cpp
     Setup/ReadParameters.cpp
     Solver/Plasticity.cpp

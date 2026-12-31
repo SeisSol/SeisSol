@@ -170,6 +170,8 @@ def main():
     cmdLineParser.add_argument("--memLayout")
     cmdLineParser.add_argument("--multipleSimulations", type=int)
     cmdLineParser.add_argument("--PlasticityMethod")
+    # the elements that bear the stress of a solid with hysteresis (PLASTICITY_SURFACES)
+    cmdLineParser.add_argument("--plasticity_surfaces", type=int, default=10)
     cmdLineParser.add_argument(
         "--material_points",
         type=str,
@@ -519,6 +521,9 @@ def main():
         "Zinv",
         "dQane",
         "dQext",
+        "elementShare",
+        "elementStrength",
+        "elementStress",
         "exteriorMap",
         "exteriorOffset",
         "faceNormal",
@@ -529,6 +534,7 @@ def main():
         "plBulkCompliance",
         "plMemoryRate",
         "predictorLevel",
+        "referenceStress",
         "spaceTimePredictor",
         "surfaceNormal",
         "surfaceStress",
@@ -649,6 +655,7 @@ def main():
             adg,
             args.matricesDir,
             args.PlasticityMethod,
+            args.plasticity_surfaces,
             targets,
             deviceKernel=plasticityKernel,
         )
@@ -885,7 +892,9 @@ def main():
                 # the plasticity of a solid: one kernel, or a chain of them on the
                 # device
                 "plasticity",
+                "plasticityHysteresis",
                 "gpu_plasticity",
+                "gpu_plasticityHysteresis",
                 "gpu_plConvertToNodal",
                 "gpu_plConvertToModal",
                 # (only TensorForge generates it)

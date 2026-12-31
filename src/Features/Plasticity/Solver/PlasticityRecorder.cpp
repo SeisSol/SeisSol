@@ -19,6 +19,7 @@
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Solver/Storage.h"
 
+#include <cassert>
 #include <cstddef>
 #include <type_traits>
 #include <vector>
@@ -41,13 +42,22 @@ template <typename Cfg>
 void PlasticityRecorder<Cfg>::record(LTS::Layer& layer) {
   setUpContext(layer);
 
-  // the number of each cell with plasticity in the layer
+  // the number of each cell with plasticity in the layer; those of the cells with hysteresis in a
+  // batch of their own, in the order of their slots (see LTSHysteresis::layoutCells)
   std::vector<unsigned> cellIndices;
+  std::vector<unsigned> withHysteresis;
   for (std::size_t cell = 0; cell < currentLayer_->size(); ++cell) {
     const auto dataHost = currentLayer_->cellRef<Cfg>(cell);
     if (dataHost.template get<LTS::CellInformation>().plasticityEnabled) {
-      cellIndices.push_back(static_cast<unsigned>(cell));
+      const auto slot = dataHost.template get<LTSPlasticity::HysteresisSlot>();
+      (slot > 0 ? withHysteresis : cellIndices).push_back(static_cast<unsigned>(cell));
+      assert(slot == 0 || slot == withHysteresis.size());
     }
+  }
+  if (!withHysteresis.empty()) {
+    const ConditionalKey key(*KernelNames::PlasticityHysteresis);
+    checkKey(key);
+    (*currentTable_)[key].set(inner_keys::Indices::Id::Cells, withHysteresis);
   }
   if (cellIndices.empty()) {
     return;

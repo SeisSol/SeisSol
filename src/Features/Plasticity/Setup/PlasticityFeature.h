@@ -13,14 +13,17 @@
 #include "Core/Kernels/GlobalDataStore.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Backmap.h"
+#include "Core/Memory/Tree/Layer.h"
 #include "Core/Run/Context.h"
 #include "Core/TimeStepping/Feature.h"
 #include "Features/Plasticity/Output/PlasticMoment.h"
 #include "Features/Plasticity/PlasticityParameters.h"
+#include "Features/Plasticity/Solver/Storage.h"
 #include "WavePropagation/Output/Energies.h"
 #include "WavePropagation/Setup/MaterialPoints.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -29,8 +32,9 @@ namespace seissol::kernels {
 /**
  * The plasticity as a feature of a run: its variables in the storage of the cells (without memory
  * if the run has no plasticity), which cells may yield and their parameters (from its easi
- * files), a cell stage per cluster that lets the cells yield after each correction, and the
- * plastic moment for the energy output (PlasticMoment).
+ * files), a storage of its own for the cells with hysteresis, a cell stage per cluster that lets
+ * the cells yield after each correction, and the plastic moment for the energy output
+ * (PlasticMoment).
  */
 class PlasticityFeature : public seissol::solver::Feature, public writer::EnergyContribution {
   public:
@@ -58,7 +62,8 @@ class PlasticityFeature : public seissol::solver::Feature, public writer::Energy
   void addStages(seissol::solver::TimeManager& timeManager, LTS::Storage& cells) override;
 
   /// the parameters of the cells (of the materials with the stresses of a solid), from the easi
-  /// files of the simulations they hold
+  /// files of the simulations they hold; those with a reference strain get the elements of a soil
+  /// with hysteresis
   void initModel(const geometry::MeshReader& mesh,
                  LTS::Storage& cells,
                  const LTS::Backmap& backmap) override;
@@ -66,6 +71,8 @@ class PlasticityFeature : public seissol::solver::Feature, public writer::Energy
   void sizeScratchpads(LTS::Storage& cells) override;
 
   void recordBatches(LTS::Storage& cells) override;
+
+  void synchronizeTo(initializer::AllocationPlace place, void* stream) override;
 
   void registerCheckpoint(io::instance::checkpoint::CheckpointManager& checkpoint,
                           LTS::Storage& cells) override;
@@ -87,13 +94,32 @@ class PlasticityFeature : public seissol::solver::Feature, public writer::Energy
     moment_.printEnergies(energies, sim, printing, volume);
   }
 
+  /// The cells of a layer with hysteresis.
+  struct CellsWithHysteresis {
+    /// their numbers in the layer
+    std::vector<std::uint32_t> cells;
+    /// The reference stresses at the nodes of each: for the first of its simulations, then for the
+    /// next (see model::initHysteresis()).
+    std::vector<double> referenceStress;
+  };
+
   private:
+  /// Lays out the cells `cellsOfLayer` of `cells`, by the color of their layer, in the storage of
+  /// those with hysteresis, and sets up their elements.
+  void initHysteresis(LTS::Storage& cells, const std::vector<CellsWithHysteresis>& cellsOfLayer);
+
   RunContext& run_;
   initializer::parameters::PlasticityParameters parameters_;
   std::vector<std::string> files_;
   initializer::MaterialSource materialSource_;
   GlobalDataStore& globalData_;
   PlasticMoment moment_;
+
+  // the cells with hysteresis, how many of them all ranks have, and in how many copies the run has
+  // each cell
+  LTSHysteresis::Storage hysteresis_;
+  std::size_t hysteresisCount_{0};
+  std::size_t copyCount_{1};
 };
 
 } // namespace seissol::kernels

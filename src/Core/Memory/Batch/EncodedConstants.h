@@ -224,6 +224,9 @@ struct KernelNames {
   static constexpr KernelName<FaceDisplacementsTag> FaceDisplacements{};
   struct PlasticityTag {};
   static constexpr KernelName<PlasticityTag> Plasticity{};
+  // the plasticity of the cells with hysteresis
+  struct PlasticityHysteresisTag {};
+  static constexpr KernelName<PlasticityHysteresisTag> PlasticityHysteresis{};
   struct SpongeTag {};
   static constexpr KernelName<SpongeTag> Sponge{};
   struct DrSpaceMapTag {};

@@ -4004,15 +4004,24 @@ def _command_exact(args):
 
 
 def plastic_relaxation(
-    medium, values, pressure, relaxation, step, steps, order, driven=True
+    medium,
+    values,
+    pressure,
+    relaxation,
+    step,
+    steps,
+    order,
+    driven=True,
+    rate=None,
+    backbone=None,
 ):
-    """The stress, the plastic strain and its eta that a uniform state at rest
-    of the Drucker-Prager material `values` gets at the end of each of `steps`
+    """The stress, the plastic strain and its eta that a uniform state of the
+    Drucker-Prager material `values` gets at the end of each of `steps`
     timesteps of the length `step`, one row more than steps with the start: the
-    initial stress s_xx to s_xz lies beyond the yield, and relaxes
-    viscoplastically with the time `relaxation` in the `medium`
-    (fault1d.Medium). The stress is the one the receivers record: without the
-    initial one.
+    initial stress s_xx to s_xz lies beyond the yield, or the strain, which grows
+    at the constant `rate`, takes it there, and relaxes viscoplastically with the
+    time `relaxation` in the `medium` (fault1d.Medium). The stress is the one the
+    receivers record: without the initial one.
 
     The yield is tau_c = max(0, c cos(phi) - sigma_m sin(phi)), with
     phi = atan(bulkFriction), the cohesion c and the mean sigma_m of the
@@ -4037,13 +4046,24 @@ def plastic_relaxation(
     back in part, as after any strain. The total strain eps rests. SeisSol takes
     a step without the plastic strain first, by the Taylor series of its `order`
     in time, and the plastic strain after it. With `driven` false, the
-    mechanisms take up all of eps instead (equations.AttenuationStrain)."""
+    mechanisms take up all of eps instead (equations.AttenuationStrain).
+
+    Where the material has a referenceStrain gamma_r, some elements bear the
+    deviator (soil.Elements, of the soil.Backbone `backbone`), and yield at
+    once. The rest then holds for what they bear together."""
     import fault1d
     import numpy as np
+    import soil
 
     # the entries of a symmetric tensor as fault1d.Medium has them
     entries = ((0, 0), (1, 1), (2, 2), (1, 2), (0, 2), (0, 1))
     unit = np.eye(3)
+    # what the strain grows by in a step, and the stress of an elastic medium with it
+    strained = np.zeros((3, 3)) if rate is None else step * np.array(rate)
+    voigt = [strained[i, j] * (1.0 if i == j else 2.0) for i, j in entries]
+    loaded = np.zeros((3, 3))
+    for (i, j), value in zip(entries, medium.stiffness @ voigt):
+        loaded[i, j] = loaded[j, i] = value
 
     def strain_of(stress):
         solved = np.linalg.solve(medium.stiffness, [stress[entry] for entry in entries])
@@ -4068,31 +4088,48 @@ def plastic_relaxation(
             medium.dispersion.s_coefficients,
         ):
             mechanisms.append((omega, modulus * p - 2.0 * mu * s, 2.0 * mu * s))
+    reference = float(values.get("referenceStrain", math.inf))
+    elements = None
+    if math.isfinite(reference):
+        # the strength of an anisotropic solid takes its mean shear modulus
+        mu = float(np.mean(np.diag(medium.stiffness)[3:]))
+        elements = soil.Elements(backbone, mu * reference, soil.deviator_of(initial)[0])
 
     stress, strain, eta = np.zeros((3, 3)), np.zeros((3, 3)), 0.0
     zeta = [np.zeros((3, 3)) for _ in mechanisms]
     states = [(stress, strain, eta)]
+    relaxed = -math.expm1(-step / relaxation)
     for _ in range(steps):
+        stress = stress + loaded
         for index, (omega, bulk, shear) in enumerate(mechanisms):
-            series = sum(
-                (-omega) ** k * step ** (k + 1) / math.factorial(k + 1)
-                for k in range(order)
-            )
-            integral = series * zeta[index]
+            # the time derivatives of zeta, as long as the strain grows
+            derivative, integral = zeta[index], np.zeros((3, 3))
+            for k in range(order):
+                integral = integral + derivative * step ** (k + 1) / math.factorial(
+                    k + 1
+                )
+                derivative = -omega * derivative
+                if k == 0:
+                    derivative = derivative + omega * strained / step
             stress = stress - bulk * np.trace(integral) * unit - shear * integral
-            zeta[index] = zeta[index] - omega * integral
+            zeta[index] = zeta[index] + omega * (strained - integral)
 
         effective = initial + stress + pressure * unit
         mean = np.trace(effective) / 3.0
         deviator = effective - mean * unit
+        released = np.zeros((3, 3))
+        if elements is not None:
+            borne = elements.load(deviator)
+            released, deviator = deviator - borne, borne
         tau = math.sqrt(0.5 * np.sum(deviator * deviator))
         held = min(mean, cutoff)
         limit = max(0.0, cohesion * math.cos(angle) - held * math.sin(angle))
-        if tau > limit or mean > held:
-            beyond = (mean - held) * unit
-            if tau > limit:
-                beyond = beyond + (1.0 - limit / tau) * deviator
-            released = -math.expm1(-step / relaxation) * beyond
+        released = released + relaxed * (mean - held) * unit
+        if tau > limit:
+            released = released + relaxed * (1.0 - limit / tau) * deviator
+            if elements is not None:
+                elements.scale(1.0 - relaxed * (1.0 - limit / tau))
+        if np.any(released != 0.0):
             growth = strain_of(released)
             stress = stress - released
             strain = strain + growth
@@ -4260,14 +4297,85 @@ def _wave_energies(states, rho, mu, lam, volume):
     return kinetic, 0.5 * volume * density
 
 
+class _Layers:
+    """The layers of cells of a mesh `spec` (see minimesh.Spec) along the axis that
+    its groups lie one behind the other along, by the `middles` of them and the
+    `groups` of their cells."""
+
+    def __init__(self, spec):
+        import numpy as np
+
+        axes = {axis for axis, _ in spec["group_splits"]} or {"x"}
+        if spec["planes"] or len(axes) > 1:
+            raise SystemExit("the mesh has no equal layers along one axis")
+        self.axis = "xyz".index(axes.pop())
+        count, extent = spec["cells"][self.axis], spec["size"][self.axis]
+        origin = spec["origin"] or [-0.5 * edge for edge in spec["size"]]
+        self.origin = origin[self.axis]
+        self.thickness = extent / count
+        self.volume = float(np.prod(spec["size"])) / count
+        self.middles = [
+            self.origin + (index + 0.5) * self.thickness for index in range(count)
+        ]
+        splits = [
+            count // 2 if index is None else index for _, index in spec["group_splits"]
+        ]
+        self.groups = [
+            spec["group_base"] + sum((i >= at) << k for k, at in enumerate(splits))
+            for i in range(count)
+        ]
+
+    def at(self, points):
+        """The numbers of the layers with the `points`, whose coordinates are along
+        the last axis."""
+        import numpy as np
+
+        along = np.asarray(points)[..., self.axis]
+        places = np.floor((along - self.origin) / self.thickness)
+        return np.clip(places.astype(int), 0, len(self.middles) - 1)
+
+
+def _moving_state(model):
+    """The gradient of the velocity, which has to be linear in space, and the
+    pressure in the pores of the state that the easi model `model` gives, which
+    has to be without a stress."""
+    import easimodel
+    import numpy as np
+
+    components = ("v1", "v2", "v3")
+
+    def velocity(point):
+        state = easimodel.evaluate_at(model, point)
+        return np.array([state[name] for name in components])
+
+    gradient = np.stack([velocity(unit) for unit in np.eye(3)], axis=-1)
+    state = easimodel.evaluate_at(model, (7.0, -11.0, 13.0))
+    pressure = float(state.pop("p"))
+    moving = np.array([state.pop(name) for name in components])
+    if any(float(value) != 0.0 for value in state.values()) or not np.allclose(
+        moving, gradient @ (7.0, -11.0, 13.0), rtol=1e-14, atol=0.0
+    ):
+        raise SystemExit(
+            "the state has an exact solution without a stress only, and with a "
+            "velocity that is linear in space"
+        )
+    return gradient, pressure
+
+
 def _command_plastic(args):
     """Hold a Drucker-Prager material against its exact plastic relaxation:
     a uniform state beyond the yield, in any solid (see plastic_relaxation), or
     a planar wave through the elastic material without yield (see plastic_wave),
     and with the energy output, the plastic moment, and the energies of an
-    elastic solid."""
+    elastic solid.
+
+    The uniform state may be one whose strain grows everywhere at the same rate,
+    with the elements of a soil with hysteresis, and it may differ between layers
+    of the mesh, as long as none of them pulls at another."""
+    import easimodel
     import fault1d
     import numpy as np
+    import soil
 
     result = {"name": f"exact-{args.name}"}
     case, returncode = case_to_judge(args, result)
@@ -4279,9 +4387,6 @@ def _command_plastic(args):
     name = parameters.get("equations", "PlasticityFileName") or parameters.get(
         "equations", "MaterialFileName"
     )
-    maps = fault1d.read_constant_maps(work / name)
-    values = dict(maps.get(None, {}))
-    values.update(maps.get(1, {}))
     relaxation = float(parameters.get("equations", "Tv"))
     materials = fault1d.read_constant_maps(
         work / parameters.get("equations", "MaterialFileName")
@@ -4289,13 +4394,15 @@ def _command_plastic(args):
     capabilities = case["capabilities"]
     equations = capabilities["equations"]
     mechanisms = int(capabilities.get("mechanisms", 0))
-    medium = fault1d.medium_of(
-        materials, 1, attenuation_of(parameters, mechanisms), equations
-    )
-    rho = medium.rho
-    # the mean shear modulus, which the plastic moment takes
-    mu = float(np.mean(np.diag(medium.stiffness)[3:]))
-    impedance = math.sqrt(rho * mu)
+
+    def medium_in(group):
+        """The medium, and its mean shear modulus, which the plastic moment
+        takes."""
+        found = fault1d.medium_of(
+            materials, group, attenuation_of(parameters, mechanisms), equations
+        )
+        return found, float(np.mean(np.diag(found.stiffness)[3:]))
+
     step = float(parameters.get("Discretization", "FixTimeStep"))
     manifest = json.loads(Path(args.mesh_manifest).read_text(encoding="utf-8"))
     volume = float(np.prod(manifest["spec"]["size"]))
@@ -4324,40 +4431,72 @@ def _command_plastic(args):
         return np.asarray(times), np.asarray(series)
 
     if initial.lower() in ("zero", "easi"):
-        # a uniform state beyond the yield, in the pores under the pressure that easi gives;
-        # everything holds to rounding
-        pressure = 0.0
+        # a uniform state beyond the yield, in the pores under the pressure that easi gives,
+        # and with the velocity that it gives; everything holds to rounding
+        pressure, gradient = 0.0, np.zeros((3, 3))
         if initial.lower() == "easi":
-            state = fault1d.read_constant_maps(
-                work / parameters.get("IniCondition", "filename")
-            )[None]
-            pressure = float(state.pop("p"))
-            if any(float(value) != 0.0 for value in state.values()):
-                raise SystemExit("the state has an exact solution at rest only")
+            gradient, pressure = _moving_state(
+                easimodel.load(work / parameters.get("IniCondition", "filename"))
+            )
+        rate = 0.5 * (gradient + gradient.T)
         end = float(parameters.get("AbortCriteria", "EndTime"))
         strain_kind = parameters.get("equations", "AttenuationStrain") or "total"
-        stress, strain, eta = plastic_relaxation(
-            medium,
-            values,
-            pressure,
-            relaxation,
-            step,
-            round(end / step),
-            int(capabilities["order"]),
-            strain_kind.strip("'\"").lower() == "elastic",
+        backbone = soil.Backbone(
+            int(capabilities["plasticity-surfaces"]),
+            float(parameters.get("equations", "BackboneExponent") or 1.0),
         )
-        # what the plasticity releases in all
-        scale = math.sqrt(0.5 * float(np.max(np.sum(stress * stress, axis=(1, 2)))))
+        plasticity = easimodel.load(work / name)
+        layers, solutions = _Layers(manifest["spec"]), {}
+        # by layer, the impedance of its shear waves, its volume times its mean shear modulus,
+        # and the stress, the plastic strain and eta in it
+        states = []
+        for middle, group in zip(layers.middles, layers.groups):
+            point = [middle if axis == layers.axis else 0.0 for axis in range(3)]
+            values = easimodel.evaluate_at(plasticity, point, group)
+            medium, mu = medium_in(group)
+            which = (group, tuple(sorted(values.items())))
+            if which not in solutions:
+                solutions[which] = plastic_relaxation(
+                    medium,
+                    values,
+                    pressure,
+                    relaxation,
+                    step,
+                    round(end / step),
+                    int(capabilities["order"]),
+                    strain_kind.strip("'\"").lower() == "elastic",
+                    rate,
+                    backbone,
+                )
+            states.append(
+                (math.sqrt(medium.rho * mu), layers.volume * mu, *solutions[which])
+            )
+        # the largest stress, which at rest is what the plasticity releases in all
+        scale = max(float(np.max(soil.norm(stress))) for _, _, stress, _, _ in states)
         if scale <= 0.0:
             raise SystemExit("the initial stress does not yield")
+        for one, other in zip(states, states[1:]):
+            pulls = one[2][:, layers.axis] - other[2][:, layers.axis]
+            if np.max(np.abs(pulls)) > 1e-12 * scale:
+                raise SystemExit("the layers of the mesh pull at each other")
+        largest_eta = max(eta[-1] for *_, eta in states)
 
         def at(times, series):
             return series[np.rint(np.asarray(times, dtype=float) / step).astype(int)]
+
+        def by_cell(times, cells, quantity):
+            """A quantity of the states at the times and in the layers of cells."""
+            return np.stack(
+                [at(times, quantity(states[cell])) for cell in cells], axis=-1
+            )
 
         worst.update({"stress": 0.0, "velocity": 0.0})
         for path in paths:
             names, rows = read_receiver(path)
             rows = np.array(rows)
+            header = read_receiver_header(path)
+            place = np.array([float(header[f"x{axis}"][0]) for axis in (1, 2, 3)])
+            impedance, _, stress, _, _ = states[int(layers.at(place))]
             expected = at(rows[:, names.index("Time")], stress)
             for i, j, component in pairs:
                 for column in columns_of(names, f"s_{component}"):
@@ -4366,19 +4505,21 @@ def _command_plastic(args):
                         worst["stress"],
                         float(np.max(np.abs(recorded - expected[:, i, j]))) / scale,
                     )
-            for component in ("v1", "v2", "v3"):
-                # a uniform state stays at rest; the velocity is held against the one
-                # that a shear wave would carry of the stress the relaxation releases
+            for component, moving in zip(("v1", "v2", "v3"), gradient @ place):
+                # a uniform state goes on as it moves; what the velocity is off by is held
+                # against the one that a shear wave would carry of the largest stress
                 for column in columns_of(names, component):
                     recorded = rows[:, column]
                     worst["velocity"] = _larger(
                         worst["velocity"],
-                        float(np.max(np.abs(recorded))) * impedance / scale,
+                        float(np.max(np.abs(recorded - moving))) * impedance / scale,
                     )
         for path in field_outputs(work, prefix, "volume"):
-            times, _, fields = read_field_output(path)
-            strains = {f"ep_{c}": at(times, strain)[:, i, j] for i, j, c in pairs}
-            strains["eta"] = at(times, eta)
+            times, points, fields = read_field_output(path)
+            cells = layers.at(np.mean(points, axis=1))
+            strain = by_cell(times, cells, lambda state: state[3])
+            strains = {f"ep_{c}": strain[:, i, j] for i, j, c in pairs}
+            strains["eta"] = by_cell(times, cells, lambda state: state[4])
             for name, exact in strains.items():
                 written = [
                     recorded
@@ -4388,19 +4529,24 @@ def _command_plastic(args):
                 if not written:
                     raise SystemExit(f"{path.name} holds no {name}")
                 for recorded in written:
-                    deviation = np.max(np.abs(recorded - exact[:, None, None]))
+                    deviation = np.max(np.abs(recorded - exact[:, :, None]))
                     worst["plastic-strain"] = _larger(
-                        worst.get("plastic-strain", 0.0), float(deviation) / eta[-1]
+                        worst.get("plastic-strain", 0.0), float(deviation) / largest_eta
                     )
         if energies is not None:
             times, moment = measured("plastic_moment")
-            deviation = np.max(np.abs(moment - volume * mu * at(times, eta)))
-            worst["plastic-moment"] = float(deviation) / (volume * mu * eta[-1])
+            exact = sum(stiff * eta for _, stiff, _, _, eta in states)
+            deviation = np.max(np.abs(moment - at(times, exact)))
+            worst["plastic-moment"] = float(deviation) / exact[-1]
             if equations in ("elastic", "anisotropic"):
                 # the energy output takes the stress of the unknowns, without the initial one,
-                # whose elastic strain is what the plastic strain took away
+                # whose elastic strain is what the plastic strain left of all of it
                 times, stored = measured("elastic_strain_energy")
-                exact = 0.5 * volume * np.sum(-stress * strain, axis=(1, 2))
+                whole = np.arange(round(end / step) + 1)[:, None, None] * step * rate
+                exact = sum(
+                    0.5 * layers.volume * np.sum(stress * (whole - strain), axis=(1, 2))
+                    for _, _, stress, strain, _ in states
+                )
                 deviation = np.max(np.abs(stored - at(times, exact)))
                 worst["energy-strain"] = float(deviation) / float(np.max(exact))
         tolerance = (
@@ -4418,6 +4564,9 @@ def _command_plastic(args):
             if not value <= tolerance
         ]
     elif initial.lower() == "planarwave":
+        values = easimodel.evaluate_at(easimodel.load(work / name), (0.0, 0.0, 0.0), 1)
+        medium, mu = medium_in(1)
+        rho = medium.rho
         for key in ("plastCo", "bulkFriction") + tuple(f"s_{c}" for *_, c in pairs):
             if float(values.get(key, 0.0)) != 0.0:
                 raise SystemExit(
@@ -4517,6 +4666,179 @@ def _command_plastic(args):
     return 1 if problems else 0
 
 
+def _command_soil(args):
+    """Hold the waves in a layer of soil with hysteresis, which come up through a
+    rock along x and go back from the free surface at the top of the layer, against
+    finite differences on a fine grid (soil.Column).
+
+    The velocity and the stress at the volume receivers are compared by the root
+    mean square of their deviation over the time, and by the largest one: the
+    corners in the stress of the elements leave corners in the waves, where a cell
+    cannot follow. Both are the ones of the worst receiver, relative to the largest
+    root mean square and the largest value of the solution at any of them (near the
+    free surface, hardly any stress is left). The plastic moment is relative to
+    its last value."""
+    import easimodel
+    import fault1d
+    import numpy as np
+    import soil
+
+    result = {"name": f"exact-{args.name}"}
+    case, returncode = case_to_judge(args, result)
+    if case is None:
+        return returncode
+
+    work = Path(args.work)
+    parameters = ParameterFile((work / "parameters.par").read_text(encoding="utf-8"))
+    capabilities = case["capabilities"]
+    materials = fault1d.read_constant_maps(
+        work / parameters.get("equations", "MaterialFileName")
+    )
+    solids = []
+    for group in (1, 2):
+        medium = fault1d.medium_of(
+            materials, group, equations=capabilities["equations"]
+        )
+        stiffness = medium.stiffness
+        solids.append(soil.Solid(medium.rho, stiffness[5, 5], stiffness[0, 1]))
+        if not np.allclose(
+            stiffness,
+            fault1d.Medium.isotropic(
+                medium.rho, stiffness[5, 5], stiffness[0, 1]
+            ).stiffness,
+            rtol=1e-12,
+        ):
+            raise SystemExit("the solution is one for isotropic solids")
+    rock, layer = solids
+
+    # the waves at t = 0 lie between the bottom of the mesh and the soil, and reach it at x = 0
+    # with the speeds of the rock
+    spec = json.loads(Path(args.mesh_manifest).read_text(encoding="utf-8"))["spec"]
+    length = -float(spec["origin"][0])
+    height = float(spec["size"][0]) - length
+    waves = read_polynomials(work / parameters.get("IniCondition", "filename"))
+
+    def incoming(t):
+        t = np.asarray(t, dtype=float)
+        parts = []
+        for speed, name in zip(rock.speeds, ("v1", "v2", "v3")):
+            place = 1.0 - 2.0 * speed * t / length
+            inside = np.abs(place) <= 1.0
+            parts.append(np.where(inside, np.polyval(waves[name], place), 0.0))
+        return np.stack(parts, axis=-1)
+
+    for traction, name, impedance in zip(
+        ("s_xx", "s_xy", "s_xz"), ("v1", "v2", "v3"), rock.impedances
+    ):
+        if not np.allclose(
+            waves[traction], -impedance * np.array(waves[name]), rtol=1e-6
+        ):
+            raise SystemExit(f"{traction} and {name} are not a wave that comes up")
+
+    name = parameters.get("equations", "PlasticityFileName")
+    values = easimodel.evaluate_at(
+        easimodel.load(work / name), (0.5 * height, 0.0, 0.0), 2
+    )
+    if math.isfinite(values["plastCo"]):
+        raise SystemExit("the solution is one for a soil without another strength")
+    initial = np.zeros((3, 3))
+    for i, first in enumerate("xyz"):
+        for j, second in enumerate("xyz"):
+            initial[i, j] = values["s_" + "".join(sorted(first + second))]
+    column = soil.Column(
+        layer,
+        rock,
+        height,
+        soil.Backbone(
+            int(capabilities["plasticity-surfaces"]),
+            float(parameters.get("equations", "BackboneExponent") or 1.0),
+        ),
+        values["referenceStrain"],
+        initial,
+    )
+
+    prefix = Path(parameters.get("Output", "OutputFile") or "output/out")
+    receivers = []
+    for path in sorted((work / prefix.parent).glob(f"{prefix.name}-receiver-*.dat")):
+        names, rows = read_receiver(path)
+        header = read_receiver_header(path)
+        receivers.append((float(header["x1"][0]), names, np.array(rows)))
+    if not receivers:
+        raise SystemExit("the case wrote no receivers")
+    inside = [x for x, _, _ in receivers if x > 0.0]
+    end = float(parameters.get("AbortCriteria", "EndTime"))
+    solution = column.solve(incoming, end, args.cells, inside)
+
+    # by kind: the mean and the largest square over the time of the deviation, and those
+    # of the solution, for one receiver after the other
+    squares = {"velocity": [], "stress": []}
+
+    def compare(kind, recorded, expected):
+        """Add the components `recorded` at a receiver, and the solution, by time."""
+        square = np.sum(np.stack((recorded - expected, expected)) ** 2, axis=-1)
+        squares[kind].append((np.mean(square, axis=-1), np.max(square, axis=-1)))
+
+    pairs = ("xx", "yy", "zz", "xy", "yz", "xz")
+    for x, names, rows in receivers:
+        times = rows[:, names.index("Time")]
+        if x > 0.0:
+            found = [
+                np.stack(
+                    [
+                        np.interp(times, solution["time"], series)
+                        for series in solution[quantity][:, inside.index(x)]
+                        .reshape(solution["time"].size, -1)
+                        .T
+                    ],
+                    axis=-1,
+                )
+                for quantity in ("velocity", "stress")
+            ]
+        else:
+            velocity, stress = column.in_the_rock(solution, incoming, x, times)
+            found = [velocity, stress.reshape(times.size, 9)]
+        columns = [columns_of(names, component) for component in ("v1", "v2", "v3")]
+        for simulation in zip(*columns):
+            compare("velocity", rows[:, simulation], found[0])
+        columns = [columns_of(names, f"s_{pair}") for pair in pairs]
+        entries = ["xyz".index(a) * 3 + "xyz".index(b) for a, b in pairs]
+        for simulation in zip(*columns):
+            compare("stress", rows[:, simulation], found[1][:, entries])
+    worst = {}
+    for kind, values in squares.items():
+        off, size = np.moveaxis(np.array(values), -1, 0)
+        for which, name in enumerate((kind, f"{kind}-largest")):
+            ratio = np.max(off[:, which]) / np.max(size[:, which])
+            worst[name] = math.sqrt(float(ratio))
+
+    energies = read_energies(energy_file(work, prefix))
+    area = float(spec["size"][1]) * float(spec["size"][2])
+    moment = area * layer.mu * solution["eta"]
+    for (name, _), (times, series) in energies.items():
+        if name == "plastic_moment":
+            expected = np.interp(np.asarray(times), solution["time"], moment)
+            deviation = float(np.max(np.abs(np.asarray(series) - expected)))
+            worst["plastic-moment"] = _larger(
+                worst.get("plastic-moment", 0.0), deviation / moment[-1]
+            )
+
+    key = "{}/{}/o{}/{}".format(
+        args.name,
+        capabilities["equations"],
+        capabilities["order"],
+        capabilities["precision"],
+    )
+    problems = judge_deviations(args.thresholds, key, worst, args.record)
+    result["configuration"] = key
+    result["status"] = "run"
+    result["deviations"] = worst
+    result["problems"] = problems
+    record(args.result, result)
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
+    return 1 if problems else 0
+
+
 # --------------------------------------------------------------------------
 # two waves against receivers
 # --------------------------------------------------------------------------
@@ -4527,7 +4849,8 @@ def read_polynomials(path):
     a !PolynomialMap takes them: from the highest power down."""
     entry = re.compile(r"^\s*(\w+):\s*\[([^\]]*)\]\s*$", re.MULTILINE)
     return {
-        name: [float(value) for value in values.split(",")]
+        # (the limits of a filter are lists as well, which may hold YAML's infinity)
+        name: [float(value.replace(".inf", "inf")) for value in values.split(",")]
         for name, values in entry.findall(Path(path).read_text(encoding="utf-8"))
     }
 
@@ -6214,6 +6537,31 @@ def main(argv=None):
         help="print the deviations in a form that can be pasted into the table",
     )
     plastic.set_defaults(func=_command_plastic)
+
+    column = commands.add_parser(
+        "soil",
+        help="hold the waves in a layer of soil with hysteresis against finite "
+        "differences on a fine grid",
+    )
+    column.add_argument("--name", required=True)
+    column.add_argument("--case-result", required=True)
+    column.add_argument("--work", required=True)
+    column.add_argument("--mesh-manifest", required=True)
+    column.add_argument("--result")
+    column.add_argument("--thresholds", required=True)
+    column.add_argument(
+        "--cells",
+        type=int,
+        default=768,
+        help="the cells of the finite differences in the layer (default: 768)",
+    )
+    column.add_argument(
+        "--record",
+        action="store_true",
+        default=bool(os.environ.get("SEISSOL_RECORD_THRESHOLDS")),
+        help="print the deviations in a form that can be pasted into the table",
+    )
+    column.set_defaults(func=_command_soil)
 
     two_waves = commands.add_parser(
         "two-waves",

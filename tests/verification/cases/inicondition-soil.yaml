@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# Three waves that come up along x through the rock of material-soil-*.yaml, each as long as the
+# rock, 192 m, so that they get into the soil at x = 0 together: with s = (x + 96 m) / 96 m, v1 and
+# v2 are multiples of (1 - s^2)^2, and v3 one of s (1 - s^2)^2. The stresses are those of waves
+# along x: -Z v by the impedances of 1.04e7 Pa s/m for v1 and 5.2e6 Pa s/m for the others,
+# and half of s_xx across. A method of order 6 holds them exactly.
+!Switch
+[v1, v2, v3, s_xx, s_yy, s_zz, s_xy, s_xz]: !Any
+  components:
+    - !AxisAlignedCuboidalDomainFilter
+      limits:
+        x: [-.inf, 0.0]
+        y: [-.inf, .inf]
+        z: [-.inf, .inf]
+      components: !AffineMap
+        matrix:
+          s: [0.010416666666666666, 0.0, 0.0]
+        translation:
+          s: 1.0
+        components: !PolynomialMap
+          map:
+            v1: [0.0, 0.12, 0.0, -0.24, 0.0, 0.12]
+            v2: [0.0, 0.15, 0.0, -0.3, 0.0, 0.15]
+            v3: [0.28, 0.0, -0.56, 0.0, 0.28, 0.0]
+            s_xx: [0.0, -1248000, 0.0, 2496000, 0.0, -1248000]
+            s_yy: [0.0, -624000, 0.0, 1248000, 0.0, -624000]
+            s_zz: [0.0, -624000, 0.0, 1248000, 0.0, -624000]
+            s_xy: [0.0, -780000, 0.0, 1560000, 0.0, -780000]
+            s_xz: [-1456000, 0.0, 2912000, 0.0, -1456000, 0.0]
+    - !ConstantMap
+      map:
+        v1: 0.0
+        v2: 0.0
+        v3: 0.0
+        s_xx: 0.0
+        s_yy: 0.0
+        s_zz: 0.0
+        s_xy: 0.0
+        s_xz: 0.0
+[s_yz]: !ConstantMap
+  map:
+    s_yz: 0.0

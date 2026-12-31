@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# Walls that move with the velocity of inicondition-sheared.yaml, which is the same all over
+# a wall x = const: outside, the velocity is twice that one less the one inside, and the stress the
+# one inside, so that the face itself moves with the wall, whatever pulls at it.
+!Switch
+[map_v1_v1, map_v2_v2, map_v3_v3]: !ConstantMap
+  map:
+    map_v1_v1: -1.0
+    map_v2_v2: -1.0
+    map_v3_v3: -1.0
+[const_v2]: !AffineMap
+  matrix:
+    const_v2: [0.18, 0.0, 0.0]
+  translation:
+    const_v2: 0.0

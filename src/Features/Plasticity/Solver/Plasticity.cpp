@@ -21,6 +21,7 @@
 #include "Core/Parallel/Runtime/Stream.h"
 #include "Features/Plasticity/Physics/DruckerPrager.h"
 #include "Features/Plasticity/Physics/Plasticity.h"
+#include "Features/Plasticity/Solver/Storage.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Datastructures.h"
@@ -29,6 +30,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
 
 #ifdef ACL_DEVICE
 #include "Core/Common/MultipleSimulations.h"
@@ -36,10 +38,8 @@
 #include "Core/Memory/Batch/EncodedConstants.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "DeviceAux/PlasticityAux.h"
-#include "Features/Plasticity/Solver/Storage.h"
 #include "WavePropagation/Solver/Storage.h"
 
-#include <type_traits>
 using namespace device;
 #endif
 
@@ -90,6 +90,116 @@ void bindFurther(KernelT& krnl, Real<Cfg>* dofs, [[maybe_unused]] Real<Cfg>* dof
   }
 }
 
+/// Corrects a cell on the host by the kernel `krnl`, which already has the elements of the soil
+/// where the cell has hysteresis. (A function rather than a lambda: Clang 18 crashes where a lambda
+/// in a template asks which members its parameter has.)
+template <typename Cfg, typename KernelT>
+PlasticityOutcome correctCell(KernelT& krnl,
+                              Real<Cfg> oneMinusIntegratingFactor,
+                              const GlobalData<Cfg>& global,
+                              const model::PlasticityData<Cfg>& data,
+                              Real<Cfg>* dofs,
+                              Real<Cfg>* memory,
+                              Real<Cfg>* pstrain) {
+  std::int32_t checked = 0;
+  std::int32_t yielded = 0;
+  krnl.bindGlobals(global);
+  krnl.oneMinusIntegratingFactor = oneMinusIntegratingFactor;
+  krnl.QStress = dofs;
+  bindFurther<Cfg>(krnl, dofs, memory);
+  if constexpr (requires { krnl.plMemoryRate; }) {
+    krnl.plMemoryRate = data.memoryRate;
+  }
+  krnl.pstrain = pstrain;
+  krnl.QEtaNodal = pstrain + tensor::QStressNodal<Cfg>::size();
+  krnl.initialLoading = data.initialLoading;
+  krnl.cohesionTimesCosAngularFriction = data.cohesionTimesCosAngularFriction;
+  krnl.sinAngularFriction = data.sinAngularFriction;
+  krnl.tensionCutoff = data.tensionCutoff;
+  krnl.plCompliance = data.compliance;
+  if constexpr (requires { krnl.plBulkCompliance; }) {
+    krnl.plBulkCompliance = data.bulkCompliance;
+  }
+  krnl.yieldMargin = data.yieldMargin;
+  krnl.checkedSteps = &checked;
+  krnl.yieldedSteps = &yielded;
+  krnl.execute();
+  return {.checked = checked != 0, .yielded = yielded != 0};
+}
+
+#ifdef ACL_DEVICE
+/// Corrects the cells of the batch `key` of a layer on the device by the kernel `krnl`, which
+/// already has the elements of the soils where the cells have hysteresis. The kernel finds the
+/// cells by their number in the layer; `counts` takes those that check their nodes, and behind them
+/// those that yield.
+template <typename Cfg, typename KernelT>
+void correctBatch(KernelT& krnl,
+                  Real<Cfg> oneMinusIntegratingFactor,
+                  const GlobalData<Cfg>& global,
+                  LTS::Layer& layer,
+                  const recording::ConditionalKey& key,
+                  std::int32_t* counts,
+                  parallel::runtime::StreamRuntime& runtime) {
+  using namespace seissol::recording;
+  using real = Real<Cfg>;
+  constexpr auto OnDevice = initializer::AllocationPlace::Device;
+
+  using CellPlasticity = model::PlasticityData<Cfg>;
+  static_assert(sizeof(CellPlasticity) % sizeof(real) == 0,
+                "the parameters of the next cell lie a whole number of values further on");
+  constexpr std::size_t ParameterDistance = sizeof(CellPlasticity) / sizeof(real);
+  constexpr std::size_t StrainDistance = sizeof(LTSPlasticity::PStrainArray<Cfg>) / sizeof(real);
+  const auto* plasticity = layer.var<LTSPlasticity::Plasticity>(Cfg(), OnDevice);
+  auto* strains = reinterpret_cast<real*>(layer.var<LTSPlasticity::PStrain>(Cfg(), OnDevice));
+
+  auto* batch =
+      layer.getConditionalTable()[key].template get<unsigned>(inner_keys::Indices::Id::Cells);
+  krnl.bindGlobals(global);
+  krnl.oneMinusIntegratingFactor = oneMinusIntegratingFactor;
+  auto* dofs = reinterpret_cast<real*>(layer.var<LTS::Dofs>(Cfg(), OnDevice));
+  krnl.QStress = dofs;
+  krnl.stride_QStress = tensor::Q<Cfg>::size();
+  bindFurther<Cfg>(krnl, dofs, reinterpret_cast<real*>(layer.var<LTS::DofsAne>(Cfg(), OnDevice)));
+  if constexpr (requires { krnl.QPressure; }) {
+    krnl.stride_QPressure = tensor::Q<Cfg>::size();
+  }
+  if constexpr (requires { krnl.QMemory; }) {
+    constexpr std::size_t Apart = size<tensor::Qane<Cfg>>();
+    krnl.stride_QMemory = Apart > 0 ? Apart : tensor::Q<Cfg>::size();
+    krnl.plMemoryRate = plasticity->memoryRate;
+    krnl.stride_plMemoryRate = ParameterDistance;
+  }
+  krnl.pstrain = strains;
+  krnl.stride_pstrain = StrainDistance;
+  krnl.QEtaNodal = strains + tensor::QStressNodal<Cfg>::size();
+  krnl.stride_QEtaNodal = StrainDistance;
+  krnl.initialLoading = plasticity->initialLoading;
+  krnl.stride_initialLoading = ParameterDistance;
+  krnl.cohesionTimesCosAngularFriction = plasticity->cohesionTimesCosAngularFriction;
+  krnl.stride_cohesionTimesCosAngularFriction = ParameterDistance;
+  krnl.sinAngularFriction = plasticity->sinAngularFriction;
+  krnl.stride_sinAngularFriction = ParameterDistance;
+  krnl.tensionCutoff = plasticity->tensionCutoff;
+  krnl.stride_tensionCutoff = ParameterDistance;
+  krnl.plCompliance = plasticity->compliance;
+  krnl.stride_plCompliance = ParameterDistance;
+  if constexpr (requires { krnl.plBulkCompliance; }) {
+    krnl.plBulkCompliance = plasticity->bulkCompliance;
+    krnl.stride_plBulkCompliance = ParameterDistance;
+  }
+  krnl.yieldMargin = plasticity->yieldMargin;
+  krnl.stride_yieldMargin = ParameterDistance;
+  krnl.checkedSteps = counts;
+  krnl.stride_checkedSteps = 1;
+  krnl.yieldedSteps = counts + layer.size();
+  krnl.stride_yieldedSteps = 1;
+  krnl.elementIndices = batch->getDeviceDataPtr();
+  krnl.numElements = batch->getSize();
+  krnl.streamPtr = runtime.stream();
+  krnl.execute();
+}
+#endif
+
 } // namespace
 
 template <typename Cfg>
@@ -99,35 +209,33 @@ PlasticityOutcome
                                        const seissol::model::PlasticityData<Cfg>* plasticityData,
                                        real degreesOfFreedom[tensor::Q<Cfg>::size()],
                                        real* memory,
-                                       real* pstrain) {
+                                       real* pstrain,
+                                       const CellHysteresis<Cfg>& hysteresis) {
   if constexpr (model::MaterialOf<Cfg>::SupportsPlasticity) {
     assert(reinterpret_cast<uintptr_t>(degreesOfFreedom) % Vectorsize == 0);
 
-    std::int32_t checked = 0;
-    std::int32_t yielded = 0;
-    kernel::plasticity<Cfg> krnl;
-    krnl.bindGlobals(*global);
-    krnl.oneMinusIntegratingFactor = oneMinusIntegratingFactor;
-    krnl.QStress = degreesOfFreedom;
-    bindFurther<Cfg>(krnl, degreesOfFreedom, memory);
-    if constexpr (requires { krnl.plMemoryRate; }) {
-      krnl.plMemoryRate = plasticityData->memoryRate;
+    if (hysteresis.elements == nullptr) {
+      kernel::plasticity<Cfg> krnl;
+      return correctCell<Cfg>(krnl,
+                              oneMinusIntegratingFactor,
+                              *global,
+                              *plasticityData,
+                              degreesOfFreedom,
+                              memory,
+                              pstrain);
     }
-    krnl.pstrain = pstrain;
-    krnl.QEtaNodal = pstrain + tensor::QStressNodal<Cfg>::size();
-    krnl.initialLoading = plasticityData->initialLoading;
-    krnl.cohesionTimesCosAngularFriction = plasticityData->cohesionTimesCosAngularFriction;
-    krnl.sinAngularFriction = plasticityData->sinAngularFriction;
-    krnl.tensionCutoff = plasticityData->tensionCutoff;
-    krnl.plCompliance = plasticityData->compliance;
-    if constexpr (requires { krnl.plBulkCompliance; }) {
-      krnl.plBulkCompliance = plasticityData->bulkCompliance;
-    }
-    krnl.yieldMargin = plasticityData->yieldMargin;
-    krnl.checkedSteps = &checked;
-    krnl.yieldedSteps = &yielded;
-    krnl.execute();
-    return {.checked = checked != 0, .yielded = yielded != 0};
+    kernel::plasticityHysteresis<Cfg> krnl;
+    krnl.elementStress = hysteresis.stresses;
+    krnl.elementShare = hysteresis.elements->share;
+    krnl.elementStrength = hysteresis.elements->strength;
+    krnl.referenceStress = hysteresis.elements->referenceStress;
+    return correctCell<Cfg>(krnl,
+                            oneMinusIntegratingFactor,
+                            *global,
+                            *plasticityData,
+                            degreesOfFreedom,
+                            memory,
+                            pstrain);
   } else {
     // a material without the stresses of a solid has nothing that yields
     return {};
@@ -140,6 +248,7 @@ void Plasticity<Cfg>::computePlasticityBatched(
     SEISSOL_GPU_PARAM double tV,
     SEISSOL_GPU_PARAM const GlobalData<Cfg>* global,
     SEISSOL_GPU_PARAM LTS::Layer& layer,
+    SEISSOL_GPU_PARAM LTSHysteresis::Layer& hysteresis,
     SEISSOL_GPU_PARAM std::int32_t* steps,
     SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
 #ifdef ACL_DEVICE
@@ -148,72 +257,50 @@ void Plasticity<Cfg>::computePlasticityBatched(
 
   auto& table = layer.getConditionalTable();
   const ConditionalKey key(*KernelNames::Plasticity);
-  if (!table.contains(key)) {
-    return;
-  }
-  auto& entry = table[key];
-
-  // the batch holds only the cells with plasticity, by their number in the layer
-  auto* batch = entry.get<unsigned>(inner_keys::Indices::Id::Cells);
-  const unsigned* cells = batch->getDeviceDataPtr();
-  const std::size_t numElements = batch->getSize();
-  const auto* plasticity = layer.var<LTSPlasticity::Plasticity>(Cfg(), OnDevice);
   const auto oneMinusIntegratingFactor = static_cast<real>(computeRelaxTime(tV, timeStepWidth));
 
   // (the generator writes neither for a material without the stresses of a solid)
   if constexpr (!std::is_void_v<kernel::gpu_plasticity<Cfg>>) {
-    using CellPlasticity = seissol::model::PlasticityData<Cfg>;
-    static_assert(sizeof(CellPlasticity) % sizeof(real) == 0,
-                  "the parameters of the next cell lie a whole number of values further on");
-    constexpr std::size_t ParameterDistance = sizeof(CellPlasticity) / sizeof(real);
-    constexpr std::size_t StrainDistance = sizeof(LTSPlasticity::PStrainArray<Cfg>) / sizeof(real);
-    auto* strains = reinterpret_cast<real*>(layer.var<LTSPlasticity::PStrain>(Cfg(), OnDevice));
-
-    kernel::gpu_plasticity<Cfg> krnl;
-    krnl.bindGlobals(*global);
-    krnl.oneMinusIntegratingFactor = oneMinusIntegratingFactor;
-    auto* dofs = reinterpret_cast<real*>(layer.var<LTS::Dofs>(Cfg(), OnDevice));
-    krnl.QStress = dofs;
-    krnl.stride_QStress = tensor::Q<Cfg>::size();
-    bindFurther<Cfg>(krnl, dofs, reinterpret_cast<real*>(layer.var<LTS::DofsAne>(Cfg(), OnDevice)));
-    if constexpr (requires { krnl.QPressure; }) {
-      krnl.stride_QPressure = tensor::Q<Cfg>::size();
+    if (table.contains(key)) {
+      kernel::gpu_plasticity<Cfg> krnl;
+      correctBatch<Cfg>(krnl, oneMinusIntegratingFactor, *global, layer, key, steps, runtime);
     }
-    if constexpr (requires { krnl.QMemory; }) {
-      constexpr std::size_t Apart = size<tensor::Qane<Cfg>>();
-      krnl.stride_QMemory = Apart > 0 ? Apart : tensor::Q<Cfg>::size();
-      krnl.plMemoryRate = plasticity->memoryRate;
-      krnl.stride_plMemoryRate = ParameterDistance;
+    const ConditionalKey hysteresisKey(*KernelNames::PlasticityHysteresis);
+    if (table.contains(hysteresisKey)) {
+      using CellElements = seissol::model::HysteresisData<Cfg>;
+      static_assert(sizeof(CellElements) % sizeof(real) == 0,
+                    "the elements of the next cell lie a whole number of values further on");
+      constexpr std::size_t ElementsDistance = sizeof(CellElements) / sizeof(real);
+      // (the batch holds the cells in the order of their elements)
+      const auto* elements = hysteresis.var<LTSHysteresis::Elements>(Cfg(), OnDevice);
+      kernel::gpu_plasticityHysteresis<Cfg> krnl;
+      krnl.elementStress =
+          reinterpret_cast<real*>(hysteresis.var<LTSHysteresis::Stresses>(Cfg(), OnDevice));
+      krnl.stride_elementStress = sizeof(seissol::model::ElementStresses<Cfg>) / sizeof(real);
+      krnl.elementShare = elements->share;
+      krnl.stride_elementShare = ElementsDistance;
+      krnl.elementStrength = elements->strength;
+      krnl.stride_elementStrength = ElementsDistance;
+      krnl.referenceStress = elements->referenceStress;
+      krnl.stride_referenceStress = ElementsDistance;
+      correctBatch<Cfg>(krnl,
+                        oneMinusIntegratingFactor,
+                        *global,
+                        layer,
+                        hysteresisKey,
+                        steps + 2 * layer.size(),
+                        runtime);
     }
-    krnl.pstrain = strains;
-    krnl.stride_pstrain = StrainDistance;
-    krnl.QEtaNodal = strains + tensor::QStressNodal<Cfg>::size();
-    krnl.stride_QEtaNodal = StrainDistance;
-    krnl.initialLoading = plasticity->initialLoading;
-    krnl.stride_initialLoading = ParameterDistance;
-    krnl.cohesionTimesCosAngularFriction = plasticity->cohesionTimesCosAngularFriction;
-    krnl.stride_cohesionTimesCosAngularFriction = ParameterDistance;
-    krnl.sinAngularFriction = plasticity->sinAngularFriction;
-    krnl.stride_sinAngularFriction = ParameterDistance;
-    krnl.tensionCutoff = plasticity->tensionCutoff;
-    krnl.stride_tensionCutoff = ParameterDistance;
-    krnl.plCompliance = plasticity->compliance;
-    krnl.stride_plCompliance = ParameterDistance;
-    if constexpr (requires { krnl.plBulkCompliance; }) {
-      krnl.plBulkCompliance = plasticity->bulkCompliance;
-      krnl.stride_plBulkCompliance = ParameterDistance;
-    }
-    krnl.yieldMargin = plasticity->yieldMargin;
-    krnl.stride_yieldMargin = ParameterDistance;
-    krnl.checkedSteps = steps;
-    krnl.stride_checkedSteps = 1;
-    krnl.yieldedSteps = steps + layer.size();
-    krnl.stride_yieldedSteps = 1;
-    krnl.elementIndices = cells;
-    krnl.numElements = numElements;
-    krnl.streamPtr = runtime.stream();
-    krnl.execute();
   } else if constexpr (!std::is_void_v<kernel::gpu_plConvertToNodal<Cfg>>) {
+    if (!table.contains(key)) {
+      return;
+    }
+    auto& entry = table[key];
+    // the batch holds only the cells with plasticity, by their number in the layer
+    auto* batch = entry.get<unsigned>(inner_keys::Indices::Id::Cells);
+    const unsigned* cells = batch->getDeviceDataPtr();
+    const std::size_t numElements = batch->getSize();
+
     // the number of nodes is that of the plasticity point set and need not be the number of basis
     // functions; buffers and kernels take it from QStressNodal
     static_assert(tensor::QStressNodal<Cfg>::Shape[multisim::BasisDim<Cfg>] ==
@@ -230,6 +317,7 @@ void Plasticity<Cfg>::computePlasticityBatched(
                   "the chain of kernels leaves the memory variables out");
 
     auto* stream = runtime.stream();
+    const auto* plasticity = layer.var<LTSPlasticity::Plasticity>(Cfg(), OnDevice);
     auto* isAdjustableVector = layer.var<LTSPlasticity::FlagScratch>(OnDevice);
 
     // Convert modal to nodal
@@ -275,15 +363,17 @@ void Plasticity<Cfg>::computePlasticityBatched(
 }
 
 template <typename Cfg>
-PlasticityEstimate Plasticity<Cfg>::metrics(Executor executor) {
+PlasticityEstimate Plasticity<Cfg>::metrics(Executor executor, bool hysteresis) {
   if constexpr (model::MaterialOf<Cfg>::SupportsPlasticity) {
-    const auto host = estimateOf<kernel::plasticity<Cfg>>();
+    const auto host = hysteresis ? estimateOf<kernel::plasticityHysteresis<Cfg>>()
+                                 : estimateOf<kernel::plasticity<Cfg>>();
     if (executor == Executor::Host) {
       return host;
     }
 #ifdef ACL_DEVICE
     if constexpr (!std::is_void_v<kernel::gpu_plasticity<Cfg>>) {
-      const auto device = estimateOf<kernel::gpu_plasticity<Cfg>>();
+      const auto device = hysteresis ? estimateOf<kernel::gpu_plasticityHysteresis<Cfg>>()
+                                     : estimateOf<kernel::gpu_plasticity<Cfg>>();
       return {.cell = host.cell.runAs(device.cell),
               .check = host.check.runAs(device.check),
               .yield = host.yield.runAs(device.yield)};
@@ -304,6 +394,14 @@ PlasticityEstimate Plasticity<Cfg>::metrics(Executor executor) {
   } else {
     return {};
   }
+}
+
+template <typename Cfg>
+bool Plasticity<Cfg>::supportsHysteresis(Executor executor) {
+  if (executor == Executor::Host) {
+    return !std::is_void_v<kernel::plasticityHysteresis<Cfg>>;
+  }
+  return !std::is_void_v<kernel::gpu_plasticityHysteresis<Cfg>>;
 }
 
 #define SEISSOL_INSTANTIATE(Cfg) template class Plasticity<Cfg>;

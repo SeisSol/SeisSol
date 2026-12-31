@@ -12,6 +12,7 @@
 
 #include <string>
 #include <unordered_set>
+#include <utils/logger.h>
 #include <utils/stringutils.h>
 
 namespace seissol::initializer::parameters {
@@ -41,11 +42,21 @@ PlasticityParameters readPlasticityParameters(ParameterReader* baseReader) {
       defaults.attenuationStrain,
       {{"total", AttenuationStrain::Total}, {"elastic", AttenuationStrain::Elastic}});
 
+  const double backboneExponent =
+      reader->readWithDefault("backboneexponent", defaults.backboneExponent);
+  const bool isBackbone = backboneExponent > 0 && backboneExponent <= 1;
+  if (!isBackbone) {
+    logError() << "The exponent of the backbone curve of soils (BackboneExponent) is"
+               << backboneExponent << "but has to be larger than 0 and at most 1. With a larger one"
+               << "the stress would decrease again at large strains.";
+  }
+
   return PlasticityParameters{.enabled = plasticity,
                               .pointwise = plasticityPointwise,
                               .disabledGroups = plasticityDisabledGroups,
                               .tv = tv,
-                              .attenuationStrain = attenuationStrain};
+                              .attenuationStrain = attenuationStrain,
+                              .backboneExponent = backboneExponent};
 }
 
 } // namespace seissol::initializer::parameters
