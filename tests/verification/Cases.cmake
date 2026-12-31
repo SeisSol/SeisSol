@@ -3414,7 +3414,7 @@ seissol_add_comparison(
     CANDIDATE equilibrium-layers-mpi4
     TOLERANCE 0
     STRESS 0
-    LABELS "bitwise;equilibrium;mpi")
+    LABELS "bitwise;equilibrium;mpi;long")
 seissol_add_equilibrium(NAME equilibrium-layers-lts ${SEISSOL_LAYERS_SOLID} MESH layers162-lts
                         LTS LABELS lts)
 foreach (where sides bottom)
@@ -3497,7 +3497,7 @@ seissol_add_minitest(
         "Equations.PlasticityFileName='equilibrium-plasticity-fault.yaml'"
         "DynamicRupture.ModelFileName='equilibrium-fault-stressed.yaml'"
     EXPECT_LOG "Plastic moment:"
-    LABELS "equilibrium;dr;plasticity")
+    LABELS "equilibrium;dr;plasticity;long")
 foreach (ranks 1 4)
   seissol_add_minitest(
       NAME equilibrium-rupture-mpi${ranks}
@@ -3510,7 +3510,7 @@ foreach (ranks 1 4)
           "DynamicRupture.ModelFileName='equilibrium-fault.yaml'"
       EXPECT_LOG "The plasticity takes the initial stress of the rock from"
                  "The initial state is the stress of the rock beside the faults"
-      LABELS "equilibrium;dr;plasticity;mpi")
+      LABELS "equilibrium;dr;plasticity;mpi;long")
 endforeach()
 seissol_add_comparison(
     NAME identity-equilibrium-rupture
@@ -3520,14 +3520,14 @@ seissol_add_comparison(
     SINGLE_TOLERANCE 1e-3
     SCALE vector
     ENERGIES 1e-3
-    LABELS "identity;equilibrium;dr;plasticity")
+    LABELS "identity;equilibrium;dr;plasticity;long")
 seissol_add_comparison(
     NAME bitwise-equilibrium-rupture-mpi4
     REFERENCE equilibrium-rupture-mpi1
     CANDIDATE equilibrium-rupture-mpi4
     TOLERANCE 0
     STRESS 0
-    LABELS "bitwise;equilibrium;dr;plasticity;mpi")
+    LABELS "bitwise;equilibrium;dr;plasticity;mpi;long")
 seissol_add_minitest(
     NAME equilibrium-rupture-stressed
     ${SEISSOL_LAYERS_FAULT}
@@ -3537,7 +3537,7 @@ seissol_add_minitest(
         "Equations.PlasticityFileName='equilibrium-strength-fault.yaml'"
         "DynamicRupture.ModelFileName='equilibrium-fault-stressed.yaml'"
     EXPECT_LOG "Its traction is up to [^ ]+ MPa apart from the one of the rock beside the faults"
-    LABELS "equilibrium;dr;plasticity")
+    LABELS "equilibrium;dr;plasticity;long")
 seissol_add_comparison(
     NAME identity-equilibrium-rupture-stressed
     REFERENCE equilibrium-rupture-exact
@@ -3546,7 +3546,7 @@ seissol_add_comparison(
     SINGLE_TOLERANCE 1e-3
     SCALE vector
     ENERGIES 1e-3
-    LABELS "identity;equilibrium;dr;plasticity")
+    LABELS "identity;equilibrium;dr;plasticity;long")
 
 # What the pre-run and the run after it refuse: a pre-run without a stress to start from, one of
 # cells with a fluid in their pores, one that has no time to come to rest; and a run without the

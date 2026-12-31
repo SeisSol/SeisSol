@@ -1094,7 +1094,8 @@ endfunction()
 # waves, get wider ones; and where the polynomials of a cell cannot hold the stress
 # in balance, a multiple of what they leave out is added. Under a mountain, half of
 # the cells have to keep to them, and those at its foot to wider ones. TIMESTEP is
-# the one of the run, for a mesh whose cells do not allow the usual one.
+# the one of the run, for a mesh whose cells do not allow the usual one. As the
+# waves of a pre-run take hundreds of steps to settle, all have the label `long`.
 # ---------------------------------------------------------------------------
 
 function(seissol_add_equilibrium)
@@ -1131,7 +1132,7 @@ function(seissol_add_equilibrium)
           ${EQ_SET}
       FILES ${EQ_STRESS} equilibrium-strength.yaml receiver-layers.dat ${EQ_FILES}
       EXPECT_ZERO
-      LABELS "equilibrium;exact;${EQ_LABELS}"
+      LABELS "equilibrium;exact;long;${EQ_LABELS}"
       ${options})
   add_test(NAME verification.exact.${EQ_NAME}${SEISSOL_VERIFICATION_SUFFIX}
            COMMAND ${Python3_EXECUTABLE}
@@ -1147,7 +1148,7 @@ function(seissol_add_equilibrium)
       SKIP_RETURN_CODE 77
       FIXTURES_REQUIRED "case.${SEISSOL_VERIFICATION_CONFIG}.${EQ_NAME};verification"
       TIMEOUT ${SEISSOL_MINITEST_TIMEOUT}
-      LABELS "verification;equilibrium;exact;${EQ_LABELS}")
+      LABELS "verification;equilibrium;exact;long;${EQ_LABELS}")
   set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
       "    {\"name\": \"exact-${EQ_NAME}\", \"mesh\": \"${EQ_MESH}\", \"requires\": []},\n")
 endfunction()
