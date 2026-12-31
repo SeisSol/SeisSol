@@ -749,10 +749,11 @@ TEST_CASE("DR RateAndState logsinhOver" * doctest::test_suite("dynamicrupture"))
   }
 
   SUBCASE("Finite where nothing is left of the friction") {
+    // (half the smallest normal number may count as zero, e.g. with the Intel compiler)
     CHECK(rs::logsinhOver(2.0, 0.0) ==
-          doctest::Approx(std::log(std::numeric_limits<double>::min() / 2.0)));
+          doctest::Approx(std::log(std::numeric_limits<double>::min()) - std::log(2.0)));
     CHECK(rs::logsinhOver(2.0F, 0.0F) ==
-          doctest::Approx(std::log(std::numeric_limits<float>::min() / 2.0F)));
+          doctest::Approx(std::log(std::numeric_limits<float>::min()) - std::log(2.0F)));
     const auto result = rs::logsinhOver(Dual<double>(2.0, 3.0), Dual<double>(0.0));
     CHECK(std::isfinite(result.value));
     CHECK(result.derivative == doctest::Approx(-1.5));
