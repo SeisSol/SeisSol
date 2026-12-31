@@ -1,6 +1,9 @@
 # Script to compute isochrones (for S-wave radiation) of a single receiver from SeisSol's surface/fault.xdmf output
 # Isochrones are calculated from RT output and peak slip rate times
 
+"""Computes the isochrones of a receiver: which parts of the fault send the S waves that
+arrive at the same time. They need the output of the fault, and that of the surface."""
+
 import numpy as np
 import seissolxdmf
 import argparse
@@ -53,6 +56,8 @@ def ComputeTriangleMidpoints(geom, connect):
 
 
 def LoadSliprates(sliprateParameters):
+    """The slip rates over time of all faces, for each of the wanted components (along
+    strike, along dip, absolute)."""
     sliprates = []
     if "SRs" in sliprateParameters:
         sliprates.append(faultXdmf.ReadData("SRs")[indexBoundsFault[0]:indexBoundsFault[1]].T)
@@ -68,6 +73,7 @@ def LoadSliprates(sliprateParameters):
 
 
 def ClosestReceiverIndex(coords, receiver_array):
+    """The index of the receiver that is closest to a point."""
     dist = np.sum((receiver_array-coords)**2, axis=1)
     return np.argmin(dist)
 
@@ -87,6 +93,7 @@ def PTraveltime(receiverIndex, trigger=0.01):
 
 
 def ApproximateHypocenter(ruptureTimes, faultMidPoints):
+    """The mean position of the faces that slip first, at least 100 of them."""
 
     nucleationTime = dtFault
     indHypocenter = (ruptureTimes > 0) & (ruptureTimes <= nucleationTime)
@@ -101,12 +108,15 @@ def ApproximateHypocenter(ruptureTimes, faultMidPoints):
 
 
 def GetTraveltimesToAllFaultCells(receiverCoords, faultMidPoints, swaveVelocity):
+    """The travel times of S waves on straight rays from every face to the receiver."""
 
     distances = np.sqrt(np.sum((receiverCoords - faultMidPoints) ** 2, axis=1))
     return distances * (1 / swaveVelocity)
 
 
 def MedianSmoothing(input_tuple):
+    """The medians over all faces within a radius, for the faces of one chunk. Takes a
+    tuple (values, midpoints, faces of the chunk, radius)."""
     # input_tuple: (peakSliprateTimesLocal, xyz, indices, radius)
     peakSliprateTimesLocal, xyz, indices, radius = input_tuple
     peakSliprateTimesSmooth = np.zeros(indices.shape[0])
@@ -119,6 +129,7 @@ def MedianSmoothing(input_tuple):
 
 
 def MedianSmoothingParallel(peakSliprateTimesLocal, xyz, radius=250., nprocs=4):
+    """The medians over all faces within `radius`, computed by `nprocs` processes."""
 
     chunks = [(peakSliprateTimesLocal, xyz, i, radius) for i in np.array_split(np.arange(peakSliprateTimesLocal.shape[0]),
                                                                                nprocs)]

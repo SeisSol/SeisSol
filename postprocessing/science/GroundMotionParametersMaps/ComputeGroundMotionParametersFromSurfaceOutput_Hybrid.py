@@ -39,6 +39,9 @@
 # @section DESCRIPTION
 #
 
+"""Maps of the ground motion (PGA, PGV, PGD, CAV and the spectral acceleration at given
+periods) from the output of the free surface, with several processes and MPI ranks."""
+
 #Author: Thomas Ulrich
 #Date: 29.09.17
 #aim:
@@ -153,6 +156,8 @@ def gmrotdpp_withPG(acceleration_x, time_step_x, acceleration_y, time_step_y, pe
     return res
 
 def ComputeGroundMotionParameters(args2):
+   """The ground motion parameters of one cell of the surface, from its horizontal
+   velocities: PGA, PGV, PGD, on request CAV, then the spectral accelerations."""
    # This function encapsulate the ground motion estimates calculation
    # q is the queue required for keeping track of the remaining tasks of pool.map_async
    ir,q  = args2

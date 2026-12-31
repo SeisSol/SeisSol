@@ -38,6 +38,9 @@
 # @section DESCRIPTION
 #
 
+"""The filters of the receiver viewer: each of them is a box with settings that changes
+the waveforms before they are drawn."""
+
 from PyQt5.QtCore import *
 from PyQt5.QtWidgets import *
 import math
@@ -46,6 +49,9 @@ import numpy
 import abc
 
 class Filter(QGroupBox):
+  """A box that the user can switch on. It emits `filterChanged` when a setting changes;
+  `apply` changes a waveform in place."""
+
   activeItemChanged = pyqtSignal(name='filterChanged')
 
   def __init__(self, title, parent = None):
@@ -62,6 +68,9 @@ class Filter(QGroupBox):
     return
 
 class Lowpass(Filter):
+  """A Butterworth filter, applied forwards and backwards, so that nothing is shifted.
+  """
+
   def __init__(self, parent = None):
     super(Lowpass, self).__init__('Lowpass', parent)
 
@@ -80,6 +89,7 @@ class Lowpass(Filter):
     filterLayout.addRow(cutoffLabel, self.cutoff)
 
   def apply(self, wf):
+    """Filters all quantities."""
     Fs = 1.0 / (wf.time[1] - wf.time[0])
     cutoff = min(0.5 * Fs, max(1. / Fs, self.cutoff.value()))
     b, a = scipy.signal.butter(self.lowpassOrder.value(), cutoff, 'low', fs=Fs)
@@ -87,6 +97,8 @@ class Lowpass(Filter):
       wf.waveforms[name] = scipy.signal.filtfilt(b, a, wf.waveforms[name])
 
 class MultipleSimulations(Filter):
+  """Shows one of the simulations of a fused run."""
+
   def __init__(self, parent = None):
     super(MultipleSimulations, self).__init__('Multiple Simulations', parent)
 
@@ -99,12 +111,16 @@ class MultipleSimulations(Filter):
     filterLayout.addRow(simulationIndexLabel, self.simulationIndex)
 
   def apply(self, wf):
+    """Empties the waveforms of the other simulations."""
     # a receiver comes as a waveform per simulation; one of a single simulation has none
     if wf.simulation is not None and wf.simulation != self.simulationIndex.value():
       wf.norm = dict()
       wf.waveforms = dict()
 
 class Deconvolve(Filter):
+  """Replaces the source time function t/T^2 exp(-t/T), which the velocities result
+  from, by a Gaussian."""
+
   def __init__(self, parent = None):
     super(Deconvolve, self).__init__('Deconvolve', parent)
 
@@ -131,6 +147,7 @@ class Deconvolve(Filter):
     filterLayout.addRow(sigmaLabel, self.sigma)
 
   def deconv(self, waveform, dt):
+    """One velocity, with the time step dt, for the Gaussian instead."""
     y = numpy.zeros(waveform.size)
     T = self.T.value()
     s = self.sigma.value()
@@ -150,6 +167,7 @@ class Deconvolve(Filter):
 
 
   def apply(self, wf):
+    """Changes the three velocities."""
     dt = wf.time[1] - wf.time[0]
     keys = [f'v{i+1}' for i in range(3)]
     for k in keys:
@@ -157,6 +175,9 @@ class Deconvolve(Filter):
         wf.waveforms[k] = self.deconv(wf.waveforms[k], dt)
 
 class Rotate(Filter):
+  """Turns the velocities to the radial, transversal and vertical direction, seen from
+  the epicenter."""
+
   def __init__(self, parent = None):
     super(Rotate, self).__init__('Rotate', parent)
 
@@ -183,6 +204,7 @@ class Rotate(Filter):
     filterLayout.addRow(epicenterYLabel, self.epicenterY)
 
   def apply(self, wf):
+    """Replaces v1, v2 and v3 by the turned components."""
     if 'v1' in wf.waveforms and 'v2' in wf.waveforms and 'v3' in wf.waveforms:
       epicenter = numpy.array([self.epicenterX.value(), self.epicenterY.value(), 0.0])
       radial = wf.coordinates - epicenter
@@ -203,6 +225,8 @@ class Rotate(Filter):
         wf.show[new_comp] = True
 
 class Pick(Filter):
+  """Lets the user choose the quantities to draw."""
+
   def __init__(self, parent = None):
     super(Pick, self).__init__('Pick components', parent)
     self.cb_widget_list = []
@@ -210,11 +234,13 @@ class Pick(Filter):
     self.setLayout(self.layout)
 
   def create_checkbox(self, name):
+    """A box to tick for one quantity."""
     widget = QCheckBox(name)
     widget.stateChanged.connect(self.filterChanged)
     return widget
 
   def add_widgts_to_layout(self):
+    """Arranges the boxes in three columns."""
     cols = 3
     nwidget_over_3 = len(self.cb_widget_list) // cols
     rows = nwidget_over_3 + 1
@@ -224,6 +250,7 @@ class Pick(Filter):
       self.layout.addWidget(widget, row, col)
 
   def create_checkboxes(self, wf):
+    """Creates the boxes for all quantities of a waveform."""
     assert self.cb_widget_list == []
 
     for name in wf.waveforms.keys():
@@ -232,6 +259,7 @@ class Pick(Filter):
     self.add_widgts_to_layout()
 
   def update_checkboxes(self, wf):
+    """Adapts the boxes to the quantities of another waveform."""
     existing_widgets = [cb.text() for cb in self.cb_widget_list]
     required_widgets = list(wf.waveforms.keys())
 
@@ -253,6 +281,7 @@ class Pick(Filter):
     self.add_widgts_to_layout()
 
   def apply(self, wf):
+    """Removes the quantities that are not ticked."""
     if not self.cb_widget_list:
       self.create_checkboxes(wf)
     else:

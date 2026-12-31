@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 
+"""Subtracts the first of two outputs from the second one, writes the difference as an
+output of its own, and prints how large it is."""
+
 import h5py
 import numpy as np
 import argparse
@@ -9,7 +12,10 @@ import seissolxdmfwriter as sw
 
 # These 2 latter modules are on pypi (e.g. pip install seissolxdmf)
 class seissolxdmfExtended(sx.seissolxdmf):
+    """An output that may also consist of a single time step."""
+
     def ReadTimeStep(self):
+        """The time between two outputs, or 0 if there is only one."""
         try:
             return super().ReadTimeStep()
         except NameError:
@@ -63,6 +69,7 @@ def lookup_sorted_geom(geom, atol):
 
 
 def read_geom_connect(sx):
+    """The vertices and the cells of an output."""
     return sx.ReadGeometry(), sx.ReadConnect()
 
 
@@ -114,6 +121,7 @@ def multidim_intersect(arr1, arr2):
 
 
 def same_geometry(sx1, sx2, atol):
+    """Whether two outputs have the same vertices in the same order."""
     geom1 = sx1.ReadGeometry()
     geom2 = sx2.ReadGeometry()
     if geom1.shape[0] != geom2.shape[0]:
@@ -123,6 +131,7 @@ def same_geometry(sx1, sx2, atol):
 
 
 def compute_areas(geom, connect):
+    """The areas of the triangles."""
     triangles = geom[connect, :]
     a = triangles[:, 1, :] - triangles[:, 0, :]
     b = triangles[:, 2, :] - triangles[:, 0, :]
@@ -130,10 +139,13 @@ def compute_areas(geom, connect):
 
 
 def l1_norm(areas, q):
+    """The integral of |q| over the faces, q being constant on each of them."""
     return np.dot(areas, np.abs(q))
 
 
 def l2_norm(areas, q):
+    """The root of the integral of q^2 over the faces, q being constant on each of them.
+    """
     return np.dot(areas, np.power(q, 2))
 
 
