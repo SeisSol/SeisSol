@@ -437,6 +437,31 @@ PRESETS = {
         faults=(("x", None),),
         periodic=(True, False, True),
     ),
+    # two faults that cross at right angles, in a square that is periodic along
+    # all axes. An antiplane rupture on x = 0 that is even in y leaves no shear
+    # traction sigma_yz on y = 0, and the other way round: if both faults rupture
+    # alike, and from the line they share, each of them does so as if the other
+    # one were not there.
+    "fault2d-cross": Spec(
+        name="fault2d-cross",
+        cells=(16, 16, 3),
+        size=(1600.0 / 3.0, 1600.0 / 3.0, 100.0),
+        faults=(("x", None), ("y", None)),
+        periodic=(True, True, True),
+    ),
+    # a fault across a box that is periodic along z and open elsewhere, for a
+    # rupture that runs along y in a strip of the fault, which is locked beside it
+    # (see run_case.Strip): cells of 50 m along the fault, eight of them to the
+    # next strip, and coarser ones away from it
+    "fault3d-strip": Spec(
+        name="fault3d-strip",
+        cells=(4, 16, 8),
+        size=(300.0, 800.0, 400.0),
+        boundary=(("xmin", 5), ("xmax", 5), ("ymin", 5), ("ymax", 5)),
+        faults=(("x", None),),
+        periodic=(False, False, True),
+        planes=(("x", (-150.0, -50.0, 0.0, 50.0, 150.0)),),
+    ),
     # elongated and open on every side: energy has to decay monotonically.
     "open96": Spec(
         name="open96",

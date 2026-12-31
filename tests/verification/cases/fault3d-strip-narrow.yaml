@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# fault3d-strip-wide.yaml with a strip of 150 m, -50 m < z < 100 m, in which a
+# rupture that runs on would release 0.72 times the energy it takes to weaken the
+# fault: it stops soon after it has left the part that fails at the start.
+!Switch
+[T_n, T_d, Tnuc_n, Tnuc_s, Tnuc_d, d_c, cohesion]: !ConstantMap
+  map:
+    T_n:      -60.0e6
+    T_d:      0.0
+    Tnuc_n:   0.0
+    Tnuc_s:   0.0
+    Tnuc_d:   0.0
+    d_c:      0.036
+    cohesion: 0.0
+[mu_s, mu_d]: !Any
+  components:
+    - !AxisAlignedCuboidalDomainFilter
+      limits:
+        x: [-.inf, .inf]
+        y: [-.inf, .inf]
+        z: [-50.0, 100.0]
+      components: !ConstantMap
+        map:
+          mu_s: 0.75
+          mu_d: 0.5
+    - !ConstantMap
+      map:
+        mu_s: 100.0
+        mu_d: 100.0
+[T_s]: !Any
+  components:
+    - !AxisAlignedCuboidalDomainFilter
+      limits:
+        x: [-.inf, .inf]
+        y: [-.inf, -200.0]
+        z: [-50.0, 100.0]
+      components: !ConstantMap
+        map:
+          T_s: 45.45e6
+    - !ConstantMap
+      map:
+        T_s: 40.0e6
