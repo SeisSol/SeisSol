@@ -412,6 +412,13 @@ TEST_SUITE("ExprBinding") {
         CHECK(tile[xi * NumPoints + p] ==
               x[cell * CellStride + (p % PointsPerCell) * PointStride + Offset]);
       }
+      // a range of the column holds what its points do
+      const auto& column = table.dataEntries().front();
+      std::vector<double> range(NumPoints - 2);
+      column.getValues<double>(2, range.size(), range.data());
+      for (std::size_t p = 0; p < range.size(); ++p) {
+        CHECK(range[p] == column.getValue<double>(p + 2));
+      }
 
       std::vector<double> values(NumPoints);
       for (std::size_t p = 0; p < NumPoints; ++p) {

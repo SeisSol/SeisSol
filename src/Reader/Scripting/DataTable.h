@@ -195,7 +195,7 @@ struct DataEntry {
     } else if (view.has_value()) {
       const auto* bytes = static_cast<const char*>(view->base) + view->byteOffset;
       for (std::size_t i = 0; i < count; ++i) {
-        std::memcpy(out + i, bytes + view->element(first + i) * view->byteStride, sizeof(T));
+        std::memcpy(out + i, bytes + view->displacement(first + i), sizeof(T));
       }
     } else {
       for (std::size_t i = 0; i < count; ++i) {
