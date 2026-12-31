@@ -7,6 +7,7 @@
 
 #include "SeisSolParameters.h"
 
+#include "Common/ConfigDispatch.h"
 #include "Common/ConfigRegistry.h"
 #include "Initializer/FaceMap.h"
 #include "Initializer/Parameters/CubeGeneratorParameters.h"
@@ -18,11 +19,38 @@
 #include "Initializer/Parameters/OutputParameters.h"
 #include "Initializer/Parameters/ParameterReader.h"
 #include "Initializer/Parameters/SourceParameters.h"
+#include "Initializer/TimeStepping/GlobalTimestep.h"
 
 #include <cmath>
 #include <utils/logger.h>
 
 namespace seissol::initializer::parameters {
+
+namespace {
+
+/// Warns if the CFL number of the rule by the insphere is too large for the orders of the run. That
+/// is so for the 0.5 of many parameter files, from order 7 on.
+void checkCflNumber(const TimeSteppingParameters& timeStepping, const ModelParameters& model) {
+  if (timeStepping.cflRule != CflRule::Insphere) {
+    return;
+  }
+  // at order 6, the number 0.5 just meets the limit in a regular tetrahedron
+  constexpr double Tolerance = 1.05;
+  for (const auto config : model.configs()) {
+    dispatchConfig(config, [&](auto cfg) {
+      constexpr auto Order = decltype(cfg)::ConvergenceOrder;
+      const double steps = CellTimestep(timeStepping, Order).leastRelativeStep();
+      if (steps > Tolerance) {
+        logWarning() << "At order" << Order << "the number CFL =" << timeStepping.cfl
+                     << "is too large: it allows every cell a time step of at least" << steps
+                     << "times the largest one that is known to be stable. Use TraceCFL = 1"
+                     << "instead of CFL.";
+      }
+    });
+  }
+}
+
+} // namespace
 
 SeisSolParameters readSeisSolParameters(ParameterReader* parameterReader) {
   logInfo() << "Reading SeisSol parameter file...";
@@ -46,6 +74,7 @@ SeisSolParameters readSeisSolParameters(ParameterReader* parameterReader) {
       readOutputParameters(parameterReader, modelParameters.configs());
   const SourceParameters sourceParameters = readSourceParameters(parameterReader);
   const TimeSteppingParameters timeSteppingParameters = readTimeSteppingParameters(parameterReader);
+  checkCflNumber(timeSteppingParameters, modelParameters);
 
   // (see physics::Ocean)
   const bool ocean = initializationParameters.type == InitializationType::Ocean0 ||

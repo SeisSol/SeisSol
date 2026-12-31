@@ -112,7 +112,8 @@ flat: two vertices almost coincide               0.93 0.88 0.79 0.71 0.63 0.57 0
 ================================================ ==== ==== ==== ==== ==== ==== ==== ==== ==== ==== ====
 
 At higher orders, the insphere rule thus takes steps that are far too long: with ``CFL = 0.5``, the step at order 10
-is 1.5 to 2.4 times the one with ``TraceCFL = 1``.
+is 1.5 to 2.4 times the one with ``TraceCFL = 1``. We have seen runs with ``CFL = 0.5`` become unstable at the orders 8, 10,
+and 12. SeisSol warns if ``CFL`` is too large even for a regular tetrahedron: for 0.5, that is from order 7 on.
 
 Other limits
 ~~~~~~~~~~~~

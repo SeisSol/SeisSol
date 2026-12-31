@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstddef>
 #include <numbers>
+#include <random>
 #include <string>
 #include <vector>
 #include <yaml-cpp/yaml.h>
@@ -146,6 +147,39 @@ TEST_CASE("The time step of a cell" * doctest::test_suite("initializer")) {
                                               Eigen::Vector3d(1, 0, 0),
                                               Eigen::Vector3d(0, 1, 0)};
     CHECK(cellTimestep(flat, 3, Infinite) == 0);
+  }
+
+  SUBCASE("relative to the largest stable one") {
+    // NOLINTNEXTLINE(bugprone-random-generator-seed)
+    std::mt19937 generator(20);
+    std::uniform_real_distribution<double> distribution(-1, 1);
+    for (std::size_t order = 2; order <= 8; ++order) {
+      CAPTURE(order);
+      parameters.cflRule = CflRule::Insphere;
+      parameters.cfl = 0.5;
+      const initializer::CellTimestep byInsphere(parameters, order);
+      parameters.cflRule = CflRule::TraceConstant;
+      parameters.cfl = 1;
+      const initializer::CellTimestep stable(parameters, order);
+      CHECK(stable.leastRelativeStep() == 1);
+
+      const auto relativeStep = [&](const auto& vertices) {
+        return byInsphere(vertices, 3, Infinite) / stable(vertices, 3, Infinite);
+      };
+      const double least = byInsphere.leastRelativeStep();
+      CHECK(relativeStep(regular) == doctest::Approx(least));
+      for (int i = 0; i < 100; ++i) {
+        std::array<Eigen::Vector3d, 4> vertices{};
+        for (auto& vertex : vertices) {
+          vertex = Eigen::Vector3d::NullaryExpr([&] { return distribution(generator); });
+        }
+        CHECK(relativeStep(vertices) > least * (1 - 1e-10));
+      }
+
+      // the number that has served up to order 6
+      CHECK(least > (order > 6 ? 1.1 : 0.8));
+      CHECK(least < (order > 6 ? 1.3 : 1.01));
+    }
   }
 }
 

@@ -72,6 +72,18 @@ double CellTimestep::operator()(const std::array<Eigen::Vector3d, 4>& vertices,
                    cfl_ * 2.0 * insphere / (pWaveVel * (2 * convergenceOrder_ - 1)));
 }
 
+double CellTimestep::leastRelativeStep() const {
+  if (traceConstant_ != nullptr) {
+    return cfl_;
+  }
+  // The inverse heights add up to the inverse radius of the insphere, and the trace constant is a
+  // convex and symmetric function of them. So for a given insphere, it is smallest if all heights
+  // are equal, four times the radius (1 here), as those of a regular tetrahedron.
+  const double constant =
+      numerical::TraceConstant::exact(convergenceOrder_, {0.25, 0.25, 0.25, 0.25});
+  return cfl_ * 2.0 / (2 * convergenceOrder_ - 1) * constant / traceLimit(convergenceOrder_);
+}
+
 GlobalTimestep
     computeTimesteps(const seissol::initializer::CellToVertexArray& cellToVertex,
                      const seissol::initializer::parameters::SeisSolParameters& seissolParams) {

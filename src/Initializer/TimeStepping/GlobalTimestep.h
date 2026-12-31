@@ -64,6 +64,11 @@ class CellTimestep {
                                   double pWaveVel,
                                   double maximumAllowedTimeStep) const;
 
+  /// How long the time steps are at least, relative to the largest ones that are known to be stable
+  /// (TraceCFL = 1). With CflRule::Insphere, that is so in a regular tetrahedron; in cells of any
+  /// other shape, they are even longer in comparison.
+  [[nodiscard]] double leastRelativeStep() const;
+
   private:
   double cfl_;
   std::size_t convergenceOrder_;
