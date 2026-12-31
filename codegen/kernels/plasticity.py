@@ -6,6 +6,9 @@
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 # SPDX-FileContributor: Carsten Uphoff
 
+"""The kernels of the plasticity: they check at points of a cell whether it yields, and
+relax its stress there."""
+
 import numpy as np
 import yateto.functions as yf
 from kernels import addressing
@@ -165,6 +168,7 @@ class Elements:
         self.borne = perNode("plBorne", (6,), temporary=True)
 
     def operands(self):
+        """What a cell with elements holds beyond the one without."""
         return self.stress, self.share, self.strength, self.reference
 
     def bear(self, deviator, secondInvariant, check):
@@ -634,6 +638,7 @@ def addKernels(
 
 
 def includeTensors(matricesDir, aderdg, PlasticityMethod, includeTensors):
+    """Adds the tensors that the C++ code reads although no kernel uses them."""
     db = parseJSONMatrixFile(
         f"{matricesDir}/plasticity-{PlasticityMethod}-matrices-{aderdg.order}.json",
         clones=dict(),

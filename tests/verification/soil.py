@@ -542,6 +542,7 @@ def self_test():
 
 
 def main(argv=None):
+    """The command line; returns 1 if a check fails."""
     import argparse
     import sys
 

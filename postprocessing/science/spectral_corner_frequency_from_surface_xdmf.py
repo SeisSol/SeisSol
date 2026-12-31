@@ -1,6 +1,10 @@
 # Script for computing spectral corner frequencies of surface waveforms from seissol surface.xdmf output
 # Output of this script is either a numpy or xdmf file
 
+"""Computes the corner frequencies of the spectra of the velocities at the free surface:
+on request only for a window with the body waves, and for the radial and the transversal
+component instead of the horizontal ones."""
+
 import numpy as np
 import seissolxdmf as sx
 import seissolxdmfwriter as sxw
@@ -64,6 +68,8 @@ parser.add_argument('--avgSWaveVelocity', nargs=1, metavar=('avgSWaveVelocity'),
 args = parser.parse_args()
 
 def LoadSingleComponentParallel(component, surfaceData=True):
+    """The time series of one component at the cells of the surface (or of the fault),
+    read by several processes."""
     chunks = np.int_(np.linspace(0, nElements, nprocs+1)) if surfaceData else np.int_(np.linspace(0, nElementsFault, nprocs+1))
     chunks = np.array([chunks[:-1], chunks[1:]-chunks[:-1], np.full(nprocs, component)]).T
     chunks = [tuple(i) for i in chunks]
@@ -82,9 +88,13 @@ def LoadSingleComponentParallel(component, surfaceData=True):
         return np.concatenate(result, axis=1).T[::stepsize]
 
 def ReadSurfaceWithPool(chunk):
+    """Reads a chunk (first cell, number of cells, component) of the output of the
+    surface."""
     return surfacexdmf.ReadDataChunk(chunk[2], int(chunk[0]), int(chunk[1]))[timeIndices[0]:timeIndices[1]]
 
 def ReadFaultWithPool(chunk):
+    """Reads a chunk (first cell, number of cells, component) of the output of the
+    fault."""
     return faultxdmf.ReadDataChunk(chunk[2], int(chunk[0]), int(chunk[1]))[timeIndicesFault[0]:timeIndicesFault[1]]
 
 def ComputeTriangleMidpoints(geom, connect):
@@ -94,16 +104,21 @@ def ComputeTriangleMidpoints(geom, connect):
     return xyz
 
 def CalculateSlipCentroid(faultxdmf, faultxyz):
+    """The mean position of the faces, weighted by the slip during the event."""
     ASl = faultxdmf.ReadData("ASl", idt=timeIndicesFault[1]-1).T
     if timeIndicesFault[0]!=0:
         ASl -= faultxdmf.ReadData("ASl", idt=timeIndicesFault[0]).T
     return np.average(faultxyz, axis=0, weights=ASl)
 
 def ComputeBackazimuth(xyz, centroid):
+    """The direction from the cells of the surface to the centroid, clockwise from
+    north, in radians."""
     ba = np.arctan2(xyz[:,0]-centroid[0], xyz[:,1]-centroid[1]) + np.pi
     return ba
 
 def RotateToRadialTransversal(u, v, xyz, centroid):
+    """Turns the horizontal components u (east) and v (north) to the radial and the
+    transversal direction, seen from the centroid."""
     ba = ComputeBackazimuth(xyz, centroid)
     ba = ba.reshape(-1,1)
     r = -u * np.sin(ba) - v * np.cos(ba)
@@ -111,6 +126,7 @@ def RotateToRadialTransversal(u, v, xyz, centroid):
     return r, t
 
 def ComputeCornerFrequencyParallel(component, pphases, windowduration):
+    """The corner frequencies of all cells, computed by `nprocs` processes."""
     chunk_inds = np.linspace(0, component.shape[0], nprocs+1, dtype=int)
     chunks = []
     for i in range(nprocs):
@@ -228,6 +244,7 @@ def fc_Qzero_gridsearch(amplitude_tr, freq_tr, misfit="SSM", n=2, fc_end=0., q_d
     return fc, q
 
 def complete_fft(tr, dt):
+    """The spectrum of a time series, and its frequencies."""
     tr_fft=np.fft.rfft(tr.data)
     times_comp = np.fft.rfftfreq(tr.shape[0],dt)
     return tr_fft, times_comp
@@ -278,6 +295,8 @@ def compute_P2S_window_duration(xyz, pphase, hypocenter, centroid):
     return swaveDelay
 
 def GetTimeIndices(xdmfFile):
+    """The first and the last time step (exclusive) of the event: the whole output, or
+    its first or second half."""
     if args.events[0] == 0:
         return [0, xdmfFile.ReadNdt()]
     elif args.events[0] == 1:

@@ -6,6 +6,9 @@
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 # SPDX-FileContributor: Carsten Uphoff
 
+"""The kernels of the dynamic rupture: the states of both sides at the points of a fault
+face, the flux that the fault imposes, and the work of the friction."""
+
 import json
 
 import numpy as np
@@ -66,7 +69,8 @@ def addKernels(
 ):
     """Adds the kernels of the faces of the faults of the configuration of
     `aderdg`; with `exchange`, also those of a face between two configurations
-    (see kernels.configboundary.fault_exchange)."""
+    (see kernels.configboundary.fault_exchange). `drQuadRule` is the quadrature
+    rule of the fault faces, as in the name of its matrix file."""
 
     clones = dict()
 
@@ -914,6 +918,8 @@ def pointwiseLift(aderdg, faultFlux, imposedState, lift, rotation):
 
 
 def addKernelsGeneral(generator):
+    """Adds the kernels that do not depend on the configuration: the rotations of the
+    initial stress."""
     stressRotationMatrix = Tensor("stressRotationMatrix", (6, 6))
     initialStress = Tensor("initialStress", (6,))
     rotatedStress = Tensor("rotatedStress", (6,))

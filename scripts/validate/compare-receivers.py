@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 
+"""Compares the receivers and fault receivers of two runs by their relative errors over
+time."""
+
 # SPDX-FileCopyrightText: 2022 SeisSol Group
 #
 # SPDX-License-Identifier: BSD-3-Clause
@@ -453,6 +456,8 @@ def report_errors(
 
 
 def main():
+    """Compares two directories of output, or lists the quantities of one; exits with 1
+    if an error is too large."""
     parser = argparse.ArgumentParser(description="Compare two sets of receivers.")
     parser.add_argument("output", type=str)
     parser.add_argument("output_ref", type=str, nargs="?", default=None)

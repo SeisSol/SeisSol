@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 
+"""Writes the point source of the LOH benchmarks as an FSRM file, fsrm_source1.dat, for
+the tests of its reader."""
+
 # SPDX-FileCopyrightText: 2023 SeisSol Group
 #
 # SPDX-License-Identifier: BSD-3-Clause
@@ -12,6 +15,7 @@ import numpy as np
 
 
 def main():
+    """Writes the file to the current directory."""
     fout = open("fsrm_source1.dat", "w")
 
     # Note that we use a moment tensor definition that differs with the standards in Seismology (e.g. Komatitsch and Tromp, 1999).

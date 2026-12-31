@@ -171,6 +171,8 @@ class Spec:
     holes: tuple = ()
 
     def resolved_origin(self):
+        """The lowest corner of the box; without an entry, the box lies around the point
+        zero."""
         if self.origin is not None:
             return tuple(self.origin)
         return tuple(-0.5 * length for length in self.size)
@@ -195,6 +197,7 @@ class Spec:
         return tags
 
     def cell_count(self):
+        """The number of tetrahedra, six per cube that is no hole."""
         nx, ny, nz = self.cells
         return 6 * (nx * ny * nz - len(self.holes))
 
@@ -216,6 +219,8 @@ class Spec:
         return bool(self.scaling) or any(self.displacement)
 
     def scaling_matrix(self):
+        """The matrix that the vertices are multiplied with; the unit matrix without an
+        entry."""
         return np.reshape(self.scaling or np.eye(3), (3, 3)).astype(np.float64)
 
     def stored(self, coords):
@@ -694,6 +699,8 @@ PRESETS["box324-lts-bent"] = replace(
 
 @dataclass
 class Mesh:
+    """A generated mesh: its vertices, and the cells with their tags and groups."""
+
     spec: Spec
     coords: np.ndarray  # (nv, 3) float64
     lattice: np.ndarray  # (nv, 3) int, the structured index of each vertex
@@ -1245,6 +1252,8 @@ def conditions(raw, numbers=()):
 
 
 def encode_boundary(tags, boundary_format):
+    """Packs the four tags of each cell into the format of a PUML file; raises if one
+    does not fit."""
     dtype, bits = BOUNDARY_FORMATS[boundary_format]
     if bits is None:
         return tags.astype(dtype)
@@ -1425,23 +1434,30 @@ def rupture_sides_of(mesh):
 
 
 class Report:
+    """The outcome of checking a mesh: what is wrong, and remarks."""
+
     def __init__(self, label):
         self.label = label
         self.failures = []
         self.notes = []
 
     def require(self, condition, message):
+        """Notes the message as a failure unless the condition holds, and returns the
+        condition."""
         if not condition:
             self.failures.append(message)
         return condition
 
     def note(self, message):
+        """Adds a remark."""
         self.notes.append(message)
 
     def ok(self):
+        """Whether nothing is wrong."""
         return not self.failures
 
     def show(self, stream=sys.stdout):
+        """Prints the outcome with the remarks and failures."""
         status = "ok" if self.ok() else "FAILED"
         print(f"[{status}] {self.label}", file=stream)
         for note in self.notes:
@@ -2253,6 +2269,8 @@ def _command_locate(args):
 
 
 def main(argv=None):
+    """Reads the command line; writes, checks or lists the meshes, or checks where
+    receivers lie."""
     parser = argparse.ArgumentParser(
         description="generate the small PUML meshes used for verification"
     )

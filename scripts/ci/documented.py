@@ -82,6 +82,7 @@ class Repository:
 
 
 def line_of(text, position):
+    """The number of the line, from 1, that holds the character at `position` of `text`."""
     return text.count("\n", 0, position) + 1
 
 
@@ -107,24 +108,34 @@ class Documentation:
             self.sections |= set(re.findall(r"&([a-z]\w*)", text))
 
     def has_parameter(self, name):
+        """Whether the manual names the parameter `name`; upper and lower case do not
+        matter."""
         return name.lower() in self.names
 
     def has_numbered_parameter(self, name):
+        """Whether the manual names the parameter `name` with a number after it, as
+        ``name<i>`` or with one of the numbers."""
         name = name.lower()
         return name in self.numbered or any(
             re.fullmatch(re.escape(name) + r"\d+\w*", known) for known in self.names
         )
 
     def has_completed_parameter(self, name):
+        """Whether the manual names a parameter that starts with `name`: the code
+        completes the name at run time."""
         return any(known.startswith(name.lower()) for known in self.names)
 
     def has_section(self, name):
+        """Whether the manual names the section `name` of the parameter file."""
         return name.lower() in self.sections
 
     def has_argument(self, name):
+        """Whether the manual names the command line argument `name`."""
         return name in self.arguments
 
     def has_variable(self, name):
+        """Whether the manual names an environment variable that ends with `name`: the
+        code puts a prefix in front of it."""
         return any(known.endswith("_" + name) for known in self.variables)
 
 
@@ -193,6 +204,7 @@ def undocumented(root):
 
 
 def main():
+    """Prints what the manual does not name, and returns 1 if there is something."""
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )

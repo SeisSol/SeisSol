@@ -7,11 +7,16 @@
 # SPDX-FileContributor: Carsten Uphoff
 # SPDX-FileContributor: Sebastian Wolf
 
+"""The elastic wave equation in an anisotropic solid."""
+
 import numpy as np
 from kernels.equations.elastic import ElasticADERDG
 
 
 class AnisotropicADERDG(ElasticADERDG):
+    """The quantities of an elastic solid, but fuller star matrices, and fuller weights
+    for the tractions at a fault."""
+
     def name(self):
         return "anisotropic"
 
@@ -39,4 +44,5 @@ class AnisotropicADERDG(ElasticADERDG):
 
 
 def kernel_class(**kwargs):
+    """The class of the solver for this equation and the given options."""
     return AnisotropicADERDG

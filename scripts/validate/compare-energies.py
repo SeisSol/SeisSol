@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 
+"""Compares the energy outputs of two runs, a quantity at a time, relative to the
+reference."""
+
 # SPDX-FileCopyrightText: 2022 SeisSol Group
 #
 # SPDX-License-Identifier: BSD-3-Clause
@@ -17,6 +20,8 @@ from validation_report import write_report_json
 
 
 def pivot_if_necessary(df):
+    """The energies with a column per quantity. Since February 2023, the file has a row
+    per time and quantity instead."""
     if "variable" in df:
         # the format of the energy output changed following PR #773 (02.2023), allowing
         # to compute volume energies less frequently
@@ -33,6 +38,7 @@ def pivot_if_necessary(df):
 
 
 def get_number_of_fused_sims(df):
+    """The number of fused simulations; negative or zero if the run had none."""
     if "simulation_index" in df.columns:
         max_index = df["simulation_index"].max()
     else:
@@ -48,6 +54,7 @@ def get_number_of_fused_sims(df):
 
 
 def get_sub_simulation(df, fused_index):
+    """The energies of one of the fused simulations; all of them if the run had none."""
     if "simulation_index" not in df.columns:
         # if there's no simulation_index, we're not fused
         return df.loc[:, :].reset_index()
@@ -91,6 +98,8 @@ def reference_scale(energy_ref):
 
 
 def perform_check(energy, energy_ref, epsilon):
+    """Prints both tables and their relative differences. Returns whether one exceeds
+    `epsilon`, and the differences."""
     print("Energies")
     print(energy.to_string())
     print("Energies reference")
@@ -128,6 +137,8 @@ def _numeric_column_maxima(rel_diff):
 
 
 def main():
+    """Compares two files, or lists the quantities of one; exits with 1 if a difference
+    is too large."""
 
     parser = argparse.ArgumentParser(description="Compare energy output csv files.")
     parser.add_argument("energy", type=str)

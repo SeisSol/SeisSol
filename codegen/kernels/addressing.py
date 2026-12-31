@@ -64,6 +64,7 @@ def overCells(statements, ofThese=()):
 
 
 def names(tensors):
+    """The set of the names of some tensors."""
     return {tensor.name() for tensor in tensors}
 
 
