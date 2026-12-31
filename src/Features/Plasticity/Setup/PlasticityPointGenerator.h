@@ -15,6 +15,7 @@
 #include "Core/Geometry/CellToVertexArray.h"
 #include "Core/Geometry/QueryGenerator.h"
 
+#include <Eigen/Core>
 #include <array>
 #include <cstddef>
 #include <utility>
@@ -33,7 +34,14 @@ class PlasticityPointGenerator : public QueryGenerator {
   [[nodiscard]] data::DataTable generate() const override;
   [[nodiscard]] std::size_t outputPerCell() const override;
 
+  /// Where the points of the cell `cell` are in it. (The query asks the model for them elsewhere if
+  /// the cell is an extruded one, see CellToVertexArray::modelCoordinates.)
+  [[nodiscard]] std::vector<Eigen::Vector3d> placesIn(std::size_t cell) const;
+
   private:
+  /// the points of a cell, in reference coordinates
+  [[nodiscard]] std::vector<std::array<double, Cell::Dim>> referencePoints() const;
+
   CellToVertexArray cellToVertex_;
   std::vector<std::array<double, Cell::Dim>> nodes_;
   bool pointwise_{true};

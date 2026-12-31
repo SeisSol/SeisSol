@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A stress that depends on the distance d to the surface of layers162-slope only, along
+# d = x sin(20) + z cos(20). It grows with d by 15600, 20800, 24000, 6000, 2000 and 9000 Pa/m.
+!AffineMap
+matrix:
+  s_xx: [5335.514235880432, 0.0, 14659.20488426017]
+  s_yy: [7114.018981173909, 0.0, 19545.606512346894]
+  s_zz: [8208.48343981605, 0.0, 22552.622898861802]
+  s_xy: [2052.1208599540123, 0.0, 5638.155724715451]
+  s_yz: [684.0402866513374, 0.0, 1879.3852415718168]
+  s_xz: [3078.1812899310185, 0.0, 8457.233587073177]
+translation:
+  s_xx: 0.0
+  s_yy: -5.0e4
+  s_zz: -8.0e4
+  s_xy: 2.0e5
+  s_yz: 3.0e4
+  s_xz: -4.0e4

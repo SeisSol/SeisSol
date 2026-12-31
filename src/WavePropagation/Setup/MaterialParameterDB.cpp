@@ -291,7 +291,10 @@ std::shared_ptr<QueryGenerator> getBestQueryGenerator(bool useCellHomogenizedMat
 SEISSOL_FOR_EACH_MATERIAL(SEISSOL_MATERIAL_INSTANTIATE)
 #undef SEISSOL_MATERIAL_INSTANTIATE
 template class MaterialParameterDB<seissol::model::Plasticity>;
+template class MaterialParameterDB<seissol::model::PlasticityStrength>;
 template std::vector<std::string>
     missingMaterialParameters<seissol::model::Plasticity>(const std::set<std::string>&);
+template std::vector<std::string>
+    missingMaterialParameters<seissol::model::PlasticityStrength>(const std::set<std::string>&);
 
 } // namespace seissol::initializer

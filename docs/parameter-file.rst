@@ -208,9 +208,9 @@ reports the cells without a positive and finite wave speed and the range of the 
 steps of the cells, with the number of steps the smallest one takes up to the end time.
 It evaluates the model on one thread, as each rank of a run does; for the mesh of 10
 million cells, it took 16 s. A model that reads files with ASAGI it does not evaluate.
-If the run gives a stress to the rock (for the plasticity, or as ``StressFile`` in
-``&Equilibrium``), the check also tells how well this stress carries the weight of the
-rock, see :ref:`initial-stress`.
+If the run gives a stress to the rock (for the plasticity, as ``StressFile`` in
+``&Equilibrium``, or as ``InitialStressFile`` in ``&Equations``), the check also tells how
+well this stress carries the weight of the rock, see :ref:`initial-stress`.
 
 The login node has to be able to start the executable. One built with CUDA starts
 without the NVIDIA driver as well; where an executable does not start, ``ldd`` names the

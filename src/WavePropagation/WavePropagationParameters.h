@@ -84,6 +84,9 @@ struct WavePropagationParameters {
   // runs with one of them)
   double freqCentral{};
   double freqRatio{1.0};
+  // whether these materials attenuate; without, they keep the moduli of the material file, as with
+  // infinite quality factors (the pre-run for the equilibrium switches it off, not a parameter)
+  bool attenuation{true};
   // the material of a cell averaged over the cell, rather than taken at its barycenter
   bool useCellHomogenizedMaterial{true};
   // of the free surface with gravity

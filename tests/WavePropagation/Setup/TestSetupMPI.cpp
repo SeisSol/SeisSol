@@ -7,4 +7,5 @@
 
 #include <doctest.h>
 
+#include "MPI/CellStresses.t.h"
 #include "MPI/Timesteps.t.h"

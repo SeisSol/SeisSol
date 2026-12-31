@@ -96,6 +96,10 @@ struct Wp {
     // the rates at which the waves of a cell of the sponge decay
     struct SpongeRateTag {};
     static constexpr BatchVariable<SpongeRateTag> SpongeRate{};
+    // the rate at which the weight and the walls change the unknowns of a cell (in the pre-run for
+    // the equilibrium)
+    struct EquilibriumRateTag {};
+    static constexpr BatchVariable<EquilibriumRateTag> EquilibriumRate{};
     struct NodalAvgDisplacementsTag {};
     static constexpr BatchVariable<NodalAvgDisplacementsTag> NodalAvgDisplacements{};
     struct TTag {};
@@ -190,6 +194,8 @@ struct KernelNames {
   static constexpr KernelName<PlasticityTag> Plasticity{};
   struct SpongeTag {};
   static constexpr KernelName<SpongeTag> Sponge{};
+  struct EquilibriumTag {};
+  static constexpr KernelName<EquilibriumTag> Equilibrium{};
   struct DrSpaceMapTag {};
   static constexpr KernelName<DrSpaceMapTag> DrSpaceMap{};
   struct BoundaryConditionsTag {};

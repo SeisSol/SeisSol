@@ -136,6 +136,7 @@ TEST_CASE("readModelParameters parses YAML" * doctest::test_suite("initializer")
   const YAML::Node node = YAML::Load(R"(
     equations:
       materialfilename: material.yaml
+      initialstressfile: output/run-equilibrium.h5
       plasticity: 1
       plasticitypointwise: 0
       usecellhomogenizedmaterial: 0
@@ -150,6 +151,7 @@ TEST_CASE("readModelParameters parses YAML" * doctest::test_suite("initializer")
   auto params = readModelParameters(&reader, readRunConfigs(&reader));
 
   CHECK(params.materialFileNames.front() == "material.yaml");
+  CHECK(params.initialStressFile == "output/run-equilibrium.h5");
   CHECK(params.hasBoundaryFile == false);
 
   const auto plasticity = readPlasticityParameters(&reader);
@@ -178,6 +180,7 @@ TEST_CASE("readModelParameters defaults" * doctest::test_suite("initializer")) {
 
   // Check all defaults
   CHECK(params.hasBoundaryFile == false);
+  CHECK(params.initialStressFile.empty());
   // the plasticity of a simulation without a file of its own is in its material file
   CHECK(params.plasticityFileNames.front() == "mat.yaml");
 

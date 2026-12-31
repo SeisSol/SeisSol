@@ -188,6 +188,7 @@ void WaveCluster<Cfg>::setTime(double time) {
 
 template <typename Cfg>
 void WaveCluster<Cfg>::finalize() {
+  predictingStages_.clear();
   cellStages_.clear();
   CellCluster::finalize();
 }
@@ -245,6 +246,10 @@ void WaveCluster<Cfg>::computeLocalIntegration(const StepParams& params) {
   const auto timeBasis = seissol::kernels::timeBasis<Cfg>();
   const auto integrationCoeffs = timeBasis.integrate(0, timeStepWidth, timeStepWidth);
 
+  for (auto* stage : predictingStages_) {
+    stage->beginPrediction(params);
+  }
+
   const parallel::runtime::HostRuntime::LoopName loopName(traceLocalIntegration_);
   parallel::runtime::HostRuntime::forRange(
       clusterData_->size(), [&](std::size_t begin, std::size_t end) {
@@ -276,6 +281,9 @@ void WaveCluster<Cfg>::computeLocalIntegration(const StepParams& params) {
                                        bufferPointer,
                                        derivatives[cell],
                                        true);
+          for (auto* stage : predictingStages_) {
+            stage->predictCell(cell, data, bufferPointer, derivatives[cell]);
+          }
 
           // Compute local integrals (including local boundary conditions)
           localKernel_.computeIntegral(bufferPointer, data, rangeTmp, startTime, timeStepWidth);
@@ -352,6 +360,9 @@ void WaveCluster<Cfg>::computeLocalIntegrationDevice(SEISSOL_GPU_PARAM const Ste
                                             dataTable,
                                             true,
                                             streamRuntime);
+        for (auto* stage : predictingStages_) {
+          stage->predictDevice(params, streamRuntime);
+        }
 
         localKernel_.computeBatchedIntegral(dataTable, timeStepWidth, streamRuntime);
 
@@ -691,6 +702,9 @@ void WaveCluster<Cfg>::addCellStage(std::unique_ptr<CellStageBase> stage) {
   }
   // the configuration is that of the cluster, checked above
   cellStages_.emplace_back(static_cast<CellStage<Cfg>*>(stage.release()));
+  if (cellStages_.back()->predicts()) {
+    predictingStages_.push_back(cellStages_.back().get());
+  }
 }
 
 #define SEISSOL_INSTANTIATE(Cfg) template class WaveCluster<Cfg>;

@@ -424,6 +424,17 @@ PRESETS = {
         boundary=(("all", 7),),
         group_splits=(("z", None),),
     ),
+    # three layers of rock of 30 m each, the groups 1, 2 and 4 from below, under a
+    # free surface at z = 0: for the pre-run that balances the stress with the weight
+    "layers162": Spec(
+        name="layers162",
+        cells=(3, 3, 3),
+        size=(90.0, 90.0, 90.0),
+        origin=(-45.0, -45.0, -90.0),
+        boundary=(("all", 5), ("zmax", 1)),
+        group_splits=(("z", 1), ("z", 2)),
+        skew=0.2,
+    ),
     # a slot across an open box, whose walls face each other at 50 m: a boundary
     # that turns inwards at the edges at the bottom of the slot
     "slot60": Spec(
@@ -497,6 +508,36 @@ PRESETS["ocean120-lts"] = replace(
     name="ocean120-lts",
     cells=(5, 4, 1),
     planes=(("x", (0.0, 0.25, 1.5, 4.5, 7.25, 10.0)),),
+)
+
+# layers162 without an end along the layers; on a slope of 20 degrees, which falls along x; with
+# a thin upper layer, whose cells step in a cluster of their own; with tags that a face map tells
+# apart, 10 at its sides and 11 at its bottom; as a single layer; and with a fault across all
+# layers, the plane x = 0
+PRESETS["layers162-endless"] = replace(
+    PRESETS["layers162"], name="layers162-endless", periodic=(True, True, False)
+)
+PRESETS["layers162-slope"] = replace(
+    PRESETS["layers162-endless"], name="layers162-slope", rotation=(("y", 20.0),)
+)
+PRESETS["layers162-lts"] = replace(
+    PRESETS["layers162"],
+    name="layers162-lts",
+    planes=(("z", (-90.0, -50.0, -10.0, 0.0)),),
+)
+PRESETS["layers162-tags"] = replace(
+    PRESETS["layers162"],
+    name="layers162-tags",
+    boundary=(("all", 10), ("zmin", 11), ("zmax", 1)),
+)
+PRESETS["layer162"] = replace(PRESETS["layers162"], name="layer162", group_splits=())
+PRESETS["layers144-fault"] = replace(
+    PRESETS["layers162"],
+    name="layers144-fault",
+    cells=(4, 2, 3),
+    size=(100.0, 50.0, 90.0),
+    origin=(-50.0, -25.0, -90.0),
+    faults=(("x", None),),
 )
 
 # periodic in all directions, with two layers of thin cells in its middle, which take

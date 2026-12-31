@@ -1,0 +1,68 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# equilibrium-strength-fault.yaml with the stress that brings equilibrium-stress-fault.yaml into
+# balance with the weight of the layers of material-layers.yaml: s_zz is this weight, and s_xx
+# and s_yy take the shares of what s_zz lacked that material-layers.yaml states.
+!Switch
+[bulkFriction, plastCo]: !ConstantMap
+  map:
+    bulkFriction: 0.6
+    plastCo:      1.0e5
+[s_xx, s_yy, s_zz, s_xy, s_yz, s_xz]: !Any
+  components:
+    - !GroupFilter
+      groups: 4
+      components: !AffineMap
+        matrix:
+          s_xx: [0.0, 0.0, 15417.6]
+          s_yy: [0.0, 0.0, 20617.6]
+          s_zz: [0.0, 0.0, 23544.0]
+          s_xy: [0.0, 0.0, -6500.0]
+          s_yz: [0.0, 0.0, 0.0]
+          s_xz: [0.0, 0.0, 0.0]
+        translation:
+          s_xx: -68000.0
+          s_yy: -118000.0
+          s_zz: 0.0
+          s_xy: -20000.0
+          s_yz: 0.0
+          s_xz: 0.0
+    - !GroupFilter
+      groups: 2
+      components: !AffineMap
+        matrix:
+          s_xx: [0.0, 0.0, 15976.5]
+          s_yy: [0.0, 0.0, 21176.5]
+          s_zz: [0.0, 0.0, 25506.0]
+          s_xy: [0.0, 0.0, -6500.0]
+          s_yz: [0.0, 0.0, 0.0]
+          s_xz: [0.0, 0.0, 0.0]
+        translation:
+          s_xx: -65285.0
+          s_yy: -115285.0
+          s_zz: 58860.0
+          s_xy: -20000.0
+          s_yz: 0.0
+          s_xz: 0.0
+    - !GroupFilter
+      groups: 1
+      components: !AffineMap
+        matrix:
+          s_xx: [0.0, 0.0, 16532.625]
+          s_yy: [0.0, 0.0, 21732.625]
+          s_zz: [0.0, 0.0, 26487.0]
+          s_xy: [0.0, 0.0, -6500.0]
+          s_yz: [0.0, 0.0, 0.0]
+          s_xz: [0.0, 0.0, 0.0]
+        translation:
+          s_xx: -25855.0
+          s_yy: -75855.0
+          s_zz: 117720.0
+          s_xy: -20000.0
+          s_yz: 0.0
+          s_xz: 0.0

@@ -263,6 +263,31 @@ split itself leaves the stresses of the Maxwell body by about
 :math:`\Delta t / (2 T_v)`, 0.3 per cent in the case, which the comparison
 reports.
 
+The stress in balance with the weight
+-------------------------------------
+
+The cases ``equilibrium-*`` start a pre-run (:ref:`initial-stress`) from a stress that does not
+carry the weight of the rock, and a short run that takes the stress it finds, in which nothing
+moves. ``run_case.py equilibrium`` holds this stress against the exact one, in every cell.
+``tests/verification/equilibrium.py`` knows the exact one in closed form:
+
+- in three flat layers on rollers, the vertical stress is the weight of all above, and the
+  horizontal ones grow with :math:`\nu / (1 - \nu)` of what the vertical one lacked; the same with a
+  thin layer that takes small time steps, with pressure in the pores, with cells that SeisSol
+  makes beside or below the mesh, in anisotropic rock, and with water;
+- on a slope of 20\ :math:`^\circ`, and in rock that moves sideways as it settles, the bottom holds a
+  shear stress as well;
+- a vertical stress of 1 MPa that changes sideways as a cosine, half a wave over the width of the
+  model, leaves the field of an Airy function. No polynomial meets it, so the pre-run has to come as
+  near to it as the best polynomials of the cells do, up to a factor of 2. That is 1.4 to 1.7
+  times their distance: 23 %, 6 %, 1.1 % and 0.014 % of the largest stress with the orders 2, 3, 4
+  and 6.
+
+For all of them, the check of the run has to find the forces in balance at the nodes of the mesh,
+which it computes in another way. ``identity-equilibrium-rupture*`` compares a rupture in rock that
+yields, with the stress of a pre-run, with one whose files give the exact stress; and
+``bitwise-equilibrium-*`` the same on one and on four ranks.
+
 Runs that end early
 -------------------
 

@@ -10,6 +10,7 @@
 
 #include "Core/Common/RunConfigs.h"
 #include "Core/Data/DataReader.h"
+#include "Features/Equilibrium/Setup/StressModel.h"
 #include "Features/Plasticity/PlasticityParameters.h"
 #include "Simulation/PreflightMesh.h"
 
@@ -20,7 +21,6 @@
 #include <iterator>
 #include <map>
 #include <optional>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -46,6 +46,9 @@ struct StressCheckSettings {
   //! gives the stress of the rock, as s_xx, s_yy, s_zz, s_xy, s_yz and s_xz, and the pressure p in
   //! its pores as well if they are effective stresses
   data::DataReader* stress{nullptr};
+  //! the file with the stress that a pre-run for the equilibrium found (see readCellStresses()), in
+  //! place of that model, if there is one
+  std::optional<std::string> stressFile{std::nullopt};
   //! gives the parameters of the plasticity, if the run has it
   data::DataReader* plasticity{nullptr};
   //! gives the stress on the faults, if the run has any
@@ -68,8 +71,8 @@ struct StressFindings {
   std::size_t nodes{0};
   std::size_t cells{0};
 
-  //! whether the model gives the pressure in the pores, i.e. effective stresses
-  bool effective{false};
+  //! whether the pressure in the pores counts, which effective stresses leave out
+  bool withPressure{false};
 
   //! the share of the weight at all of these nodes together that the stress carries
   double carried{0};
@@ -97,9 +100,6 @@ struct StressFindings {
   //! the largest component of the stress of the rock that the check met, to tell rounding by [Pa]
   double scale{0};
 };
-
-//! @brief The components of the stress of the rock that a model which supplies @p supplied lacks.
-std::vector<std::string> missingStresses(const std::set<std::string>& supplied);
 
 /**
  * @brief Of the things offered to it, it keeps those with the smallest hashes, at most `limit`:
@@ -171,10 +171,16 @@ class StressCheck {
     //! whether all cells around it are rock
     bool complete{true};
   };
+  //! a cell of the mesh, by its index in the mesh file
+  struct CellPlace {
+    std::size_t id{0};
+    Eigen::Vector3d center{Eigen::Vector3d::Zero()};
+  };
   //! a face, seen from outside of one of its cells
   struct FaceCorners {
     std::array<Eigen::Vector3d, 3> corners{};
     int group{0};
+    CellPlace cell;
   };
   //! a face of a fault: from outside of the cell on its plus side, and the cells on both sides
   struct FaultSides {
@@ -197,6 +203,13 @@ class StressCheck {
   void addYielding(const meshscan::CellChunk& chunk, const std::vector<std::size_t>& cells);
   void checkSurface(StressFindings& findings) const;
   void checkFaults(StressFindings& findings) const;
+
+  //! points in the rock
+  class RockPoints;
+  //! the cell `cell` of the chunk
+  static CellPlace placeOf(const meshscan::CellChunk& chunk, std::size_t cell);
+  //! the stress of the rock at the points `points`
+  [[nodiscard]] std::vector<equilibrium::PointStress> stressAt(const RockPoints& points) const;
 
   StressCheckSettings settings_;
   bool withPressure_{false};

@@ -24,6 +24,7 @@
 #include <cmath>
 #include <cstddef>
 #include <functional>
+#include <limits>
 #include <string>
 #include <unordered_map>
 #include <utils/logger.h>
@@ -231,11 +232,15 @@ struct ViscoElasticMaterial : public ElasticMaterial {
   [[nodiscard]] MaterialType getMaterialType() const override { return Type; }
 
   void initialize(const initializer::parameters::WavePropagationParameters& parameters) override {
+    if (!parameters.attenuation) {
+      qp = std::numeric_limits<double>::infinity();
+      qs = std::numeric_limits<double>::infinity();
+    }
     [[maybe_unused]] const double qpLimit = losslessCompressionQp();
     physics::fitAttenuation<Mechanisms>(*this, parameters.freqCentral, parameters.freqRatio);
 
     if constexpr (Mechanisms > 0) {
-      if (!attenuationWellPosed()) {
+      if (parameters.attenuation && !attenuationWellPosed()) {
         // initialize() runs per cell, and from an OpenMP loop -- warn once
         static std::atomic<bool> warned{false};
         if (!warned.exchange(true)) {

@@ -43,6 +43,18 @@ TEST_CASE("MeshReader" * doctest::test_suite("geometry")) {
     CHECK(rdr.getElements()[0].boundaries[2] == FaceType::Regular);
     CHECK(rdr.getElements()[0].boundaries[3] == FaceType::Regular);
   }
+
+  SUBCASE("A face type in place of another") {
+    MockReader2 reader(FaceType::Outflow);
+    reader.replaceFaceType(FaceType::FreeSurfaceGravity, FaceType::FreeSurface);
+    for (const auto type : reader.getElements()[0].boundaries) {
+      CHECK(type == FaceType::Outflow);
+    }
+    reader.replaceFaceType(FaceType::Outflow, FaceType::Roller);
+    for (const auto type : reader.getElements()[0].boundaries) {
+      CHECK(type == FaceType::Roller);
+    }
+  }
 }
 
 } // namespace seissol::unit_test

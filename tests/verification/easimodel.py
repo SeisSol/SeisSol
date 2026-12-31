@@ -8,10 +8,10 @@
 """Evaluate the easi models of the verification cases without easi.
 
 Only what the cases use is understood: the components !ConstantMap,
-!AffineMap, !Any, !Switch, !GroupFilter and !AxisAlignedCuboidalDomainFilter,
-in block style, with flow style for lists of numbers and for the parameter
-lists of !Switch. Anything else is refused, rather than read as something it
-is not.
+!AffineMap, !PolynomialMap, !Any, !Switch, !GroupFilter and
+!AxisAlignedCuboidalDomainFilter, in block style, with flow style for lists of
+numbers and for the parameter lists of !Switch. Anything else is refused,
+rather than read as something it is not.
 
 A component maps the values it receives, the coordinates x, y and z at the
 root, to its own outputs and hands them to the first of its components that
@@ -28,6 +28,7 @@ from pathlib import Path
 _COMPONENTS = (
     "ConstantMap",
     "AffineMap",
+    "PolynomialMap",
     "Any",
     "Switch",
     "GroupFilter",
@@ -67,7 +68,12 @@ def _lines(path):
     lines = []
     for raw in Path(path).read_text(encoding="utf-8").splitlines():
         text = raw.split("#", 1)[0].rstrip()
-        if text.strip():
+        if not text.strip():
+            continue
+        if lines and lines[-1][1].count("[") > lines[-1][1].count("]"):
+            # the rest of a list that began on the line before
+            lines[-1][1] += " " + text.strip()
+        else:
             lines.append([len(text) - len(text.lstrip()), text.strip()])
     return lines
 
@@ -155,6 +161,16 @@ def evaluate(node, values, group=None):
                 raise Unsupported(f"!AffineMap row {name} does not match {names}")
             outputs[name] = sum(c * values[n] for c, n in zip(row, names))
             outputs[name] += float(body.get("translation", {}).get(name, 0.0))
+    elif node.tag == "PolynomialMap":
+        if len(values) != 1:
+            raise Unsupported(f"!PolynomialMap takes one input, not {sorted(values)}")
+        (variable,) = values.values()
+        outputs = {}
+        for name, coefficients in body["map"].items():
+            outputs[name] = 0.0
+            # from the highest power down
+            for coefficient in coefficients:
+                outputs[name] = outputs[name] * variable + coefficient
     elif node.tag == "GroupFilter":
         groups = body["groups"]
         groups = groups if isinstance(groups, list) else [groups]

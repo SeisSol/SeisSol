@@ -23,6 +23,7 @@ import kernels.arch
 import kernels.configboundary
 import kernels.depfile
 import kernels.dynamic_rupture
+import kernels.equilibrium
 import kernels.general
 import kernels.memlayout
 import kernels.nodalbc
@@ -543,6 +544,7 @@ def main():
             args.matricesDir, adg, args.PlasticityMethod, include_tensors
         )
         kernels.sponge.addKernels(generator, adg, elementwiseTargets)
+        kernels.equilibrium.addKernels(generator, adg, elementwiseTargets)
 
         kernels.nodalbc.addKernels(
             generator,
@@ -689,6 +691,17 @@ def main():
                 "gpu_fromCoupledCanonical",
                 # (only TensorForge generates it)
                 "gpu_sponge",
+                # the flux of the solvers whose memory variables are in Q, or outside of it
+                "localFlux",
+                "localFluxExt",
+                # (only for solvers with a Taylor expansion in time; and on devices,
+                # only TensorForge generates them)
+                "equilibrium",
+                "equilibriumWeightDerivative",
+                "equilibriumWeightIntegral",
+                "gpu_equilibrium",
+                "gpu_equilibriumWeightDerivative",
+                "gpu_equilibriumWeightIntegral",
             ],
             precompiled=[exchange["summary"] for exchange in exchanges],
         )

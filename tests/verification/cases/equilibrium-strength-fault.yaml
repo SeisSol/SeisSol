@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The strength of the rock beside the fault of layers144-fault, in which it yields as the rupture
+# passes, without its stress, which the run takes from the file of a pre-run (InitialStressFile).
+!ConstantMap
+map:
+  bulkFriction: 0.6
+  plastCo:      1.0e5

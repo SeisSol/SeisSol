@@ -135,12 +135,16 @@ void initSeisSol(seissol::SeisSol& seissolInstance) {
 
   // set up simulator
   auto& sim = seissolInstance.simulator();
-  sim.setFinalTime(seissolParams.timeStepping.endTime);
+  double endTime = seissolParams.timeStepping.endTime;
+  for (const auto& feature : seissolInstance.engine().features()) {
+    endTime = std::min(endTime, feature->endTime());
+  }
+  sim.setFinalTime(endTime);
   if (const auto steps = seissolInstance.measuringSteps()) {
     // a run that measures what the cells cost goes for some time steps of the largest cluster
     const auto& layout = seissolInstance.engine().clusterLayout();
     const double length = steps.value() * layout.timestepRate(layout.globalClusterCount - 1);
-    sim.setFinalTime(std::min(seissolParams.timeStepping.endTime, length));
+    sim.setFinalTime(std::min(endTime, length));
     logInfo() << "This run measures what the cells cost, over" << steps.value()
               << "time steps of the largest cluster (" << length << "s).";
 #ifdef ACL_DEVICE

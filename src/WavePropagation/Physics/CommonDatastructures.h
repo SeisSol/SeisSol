@@ -119,6 +119,16 @@ inline const std::unordered_map<std::string, double Plasticity::*> Plasticity::P
     {"s_xz", &Plasticity::sXZ},
 };
 
+/// The parameters of the off-fault plasticity where easi need not give the initial stress, since
+/// the run has it from elsewhere.
+struct PlasticityStrength : public Plasticity {
+  static const std::unordered_map<std::string, double PlasticityStrength::*> ParameterMap;
+};
+
+inline const std::unordered_map<std::string, double PlasticityStrength::*>
+    PlasticityStrength::ParameterMap{{"bulkFriction", &PlasticityStrength::bulkFriction},
+                                     {"plastCo", &PlasticityStrength::plastCo}};
+
 /// The density [kg/m^3] and the wave speeds [m/s] of the material on one side of a fault face.
 struct IsotropicWaveSpeeds {
   double density;

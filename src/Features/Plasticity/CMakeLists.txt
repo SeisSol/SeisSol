@@ -8,6 +8,7 @@
 add_library(seissol-plasticity OBJECT
     Output/PlasticMoment.cpp
     Setup/PlasticityFeature.cpp
+    Setup/PlasticityModel.cpp
     Setup/PlasticityPointGenerator.cpp
     Setup/ReadParameters.cpp
     Solver/Plasticity.cpp

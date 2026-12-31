@@ -7,6 +7,7 @@
 
 #include "InitMesh.h"
 
+#include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Instrumentation.h"
 #include "Core/Geometry/AbsorbingLayer.h"
@@ -17,6 +18,7 @@
 #include "Core/TimeStepping/Clustering/Clustering.h"
 #include "Core/TimeStepping/Clustering/MeshPartitioning.h"
 #include "Core/TimeStepping/Clustering/VertexWeights/VertexWeightModel.h"
+#include "Features/Equilibrium/EquilibriumParameters.h"
 #include "Simulation/Estimator.h"
 #include "Simulation/Parameters/CubeGeneratorParameters.h"
 #include "Simulation/Parameters/SeisSolParameters.h"
@@ -98,6 +100,20 @@ void postMeshread(seissol::geometry::MeshReader& meshReader,
   } else {
     logInfo() << "Extracting fault information.";
     meshReader.extractFaultInformation(center, drParameters.refPointMethod);
+  }
+
+  const auto& equilibrium = seissolInstance.parameters().equilibrium;
+  if (equilibrium.balancing) {
+    // the pre-run for the equilibrium: the sea stays still, and walls hold the sides of the model,
+    // through which the waves of the run get out (not through the face map, which also says where
+    // SeisSol puts layers in front of the mesh)
+    const bool fixed = equilibrium.sides == parameters::EquilibriumSides::Fixed;
+    const auto wall = fixed ? FaceType::Fixed : FaceType::Roller;
+    logInfo() << "The sides and the bottom of the model are" << (fixed ? "fixed." : "on rollers.");
+    meshReader.replaceFaceType(FaceType::FreeSurfaceGravity, FaceType::FreeSurface);
+    for (const auto side : {FaceType::Outflow, FaceType::Dirichlet, FaceType::Analytical}) {
+      meshReader.replaceFaceType(side, wall);
+    }
   }
 
   logInfo() << "Check the mesh for geometric errors.";

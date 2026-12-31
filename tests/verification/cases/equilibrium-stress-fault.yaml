@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The stress of the rock beside the fault of layers144-fault before it is in balance with the
+# weight. The horizontal shear stress has no part in that.
+!AffineMap
+matrix:
+  s_xx: [0.0, 0.0, 15600.0]
+  s_yy: [0.0, 0.0, 20800.0]
+  s_zz: [0.0, 0.0, 24000.0]
+  s_xy: [0.0, 0.0, -6500.0]
+  s_yz: [0.0, 0.0, 0.0]
+  s_xz: [0.0, 0.0, 0.0]
+translation:
+  s_xx: -100000.0
+  s_yy: -150000.0
+  s_zz: -80000.0
+  s_xy: -20000.0
+  s_yz: 0.0
+  s_xz: 0.0

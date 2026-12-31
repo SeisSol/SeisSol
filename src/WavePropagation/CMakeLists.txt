@@ -25,6 +25,7 @@ add_library(seissol-wavepropagation OBJECT
     Setup/BoxSimulation.cpp
     Setup/Buckets.cpp
     Setup/CellLocalMatrices.cpp
+    Setup/CellStresses.cpp
     Setup/DeviceBatches.cpp
     Setup/DirichletCondition.cpp
     Setup/Engine.cpp

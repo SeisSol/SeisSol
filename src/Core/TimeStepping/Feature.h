@@ -18,6 +18,7 @@
 #include "Core/TimeStepping/Layout/MeshLayout.h"
 
 #include <cstddef>
+#include <limits>
 #include <string>
 
 namespace seissol::solver {
@@ -125,6 +126,10 @@ class Feature {
   /// starts the outputs of the feature with the simulation, at the time `time` (that of the
   /// checkpoint the run starts from, if any), before the first time step
   virtual void startOutputs(double /*time*/) {}
+
+  /// the simulated time after which the feature ends the run [s], asked for before the first time
+  /// step; without one, the end time of the run holds
+  [[nodiscard]] virtual double endTime() const { return std::numeric_limits<double>::infinity(); }
 
   /// registers what the checkpoints hold of the feature in `checkpoint`, after the variables of
   /// the cells of `cells` (the tree "lts"), e.g. its own variables of the cells or a tree of its

@@ -59,9 +59,9 @@ class ElementAverageGenerator : public QueryGenerator {
   std::vector<std::array<double, Cell::Dim>> quadraturePoints_;
 };
 
-/// Evaluates a model for the parameters of `T`, a material or model::Plasticity, at the points of a
-/// query. A model with the parameters of an elastic or acoustic material does as well, if `T` can
-/// be made of one.
+/// Evaluates a model for the parameters of `T`, a material, model::Plasticity or
+/// model::PlasticityStrength, at the points of a query. A model with the parameters of an elastic
+/// or acoustic material does as well, if `T` can be made of one.
 template <class T>
 class MaterialParameterDB {
   public:

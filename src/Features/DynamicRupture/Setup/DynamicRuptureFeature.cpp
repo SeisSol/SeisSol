@@ -36,6 +36,7 @@
 #include <memory>
 #include <mpi.h>
 #include <optional>
+#include <string>
 #include <utility>
 #include <utils/logger.h>
 #include <vector>
@@ -79,6 +80,7 @@ DynamicRuptureFeature::DynamicRuptureFeature(
     RunContext& run,
     const seissol::initializer::parameters::DRParameters& parameters,
     const geometry::MeshReader& mesh,
+    const std::string& rockStressFile,
     const FaultOutputs& outputs,
     writer::DofSync& dofSync,
     std::size_t copyCount,
@@ -96,7 +98,8 @@ DynamicRuptureFeature::DynamicRuptureFeature(
   // the parameters has them; the faults come from the mesh, their parameters from their files
   const auto factory =
       factory::getFactory(parameters_,
-                          dr::initializer::FaultMesh{.mesh = mesh, .backmap = backmap_},
+                          dr::initializer::FaultMesh{
+                              .mesh = mesh, .backmap = backmap_, .rockStressFile = rockStressFile},
                           run.modelLoader());
   auto product = factory->produce();
   descriptor_ = std::move(product.storage);

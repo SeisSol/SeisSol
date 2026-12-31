@@ -8,7 +8,9 @@
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/viscoacoustic/Attenuation.h"
 #include "WavePropagation/Physics/viscoelastic/Attenuation.h"
+#include "WavePropagation/WavePropagationParameters.h"
 
+#include <cmath>
 #include <complex>
 #include <cstddef>
 
@@ -168,6 +170,62 @@ TEST_CASE("Attenuation fit leaves a well posed material" * doctest::test_suite("
     CHECK(material.getBulkRelaxed() > 0.0);
     CHECK(material.getBulkRelaxed() < material.lambda);
     CHECK(material.attenuationWellPosed());
+  }
+}
+
+TEST_CASE("A run without attenuation has no relaxing moduli" * doctest::test_suite("model")) {
+  using namespace attenuationfit;
+
+  initializer::parameters::WavePropagationParameters parameters;
+  parameters.freqCentral = FreqCentral;
+  parameters.freqRatio = FreqRatio;
+
+  const auto relaxation = [](const auto& material) {
+    double sum = 0;
+    for (const auto& mechanism : material.theta) {
+      for (const auto entry : mechanism) {
+        sum += std::abs(entry);
+      }
+    }
+    return sum;
+  };
+
+  SUBCASE("viscoelastic") {
+    model::ViscoElasticMaterial<3> material;
+    material.rho = 2700.0;
+    material.mu = 2.0e10;
+    material.lambda = 3.0e10;
+    material.qp = 60.0;
+    material.qs = 30.0;
+    auto elastic = material;
+
+    material.initialize(parameters);
+    CHECK(relaxation(material) > 0.0);
+
+    parameters.attenuation = false;
+    elastic.initialize(parameters);
+    CHECK(relaxation(elastic) == 0.0);
+    // the moduli that the file gives, not those of a fit at the central frequency
+    CHECK(elastic.mu == 2.0e10);
+    CHECK(elastic.lambda == 3.0e10);
+    CHECK(elastic.getMuRelaxed() == elastic.mu);
+  }
+
+  SUBCASE("viscoacoustic") {
+    model::ViscoAcousticMaterial<3> material;
+    material.rho = 1000.0;
+    material.lambda = 2.2e9;
+    material.qp = 40.0;
+    auto elastic = material;
+
+    material.initialize(parameters);
+    CHECK(relaxation(material) > 0.0);
+
+    parameters.attenuation = false;
+    elastic.initialize(parameters);
+    CHECK(relaxation(elastic) == 0.0);
+    CHECK(elastic.lambda == 2.2e9);
+    CHECK(elastic.getBulkRelaxed() == elastic.lambda);
   }
 }
 

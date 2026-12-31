@@ -88,15 +88,13 @@ const std::map<std::pair<int, std::size_t>, std::size_t>& MeshReader::toLinearGh
   return toLinearGhostlayer_;
 }
 
-void MeshReader::disableDR() {
-  for (auto& elem : elements_) {
-    for (std::size_t j = 0; j < Cell::NumFaces; ++j) {
-      if (elem.boundaries[j] == FaceType::DynamicRupture) {
-        elem.boundaries[j] = FaceType::Regular;
-      }
-    }
+void MeshReader::replaceFaceType(FaceType from, FaceType to) {
+  for (auto& element : elements_) {
+    std::ranges::replace(element.boundaries, from, to);
   }
 }
+
+void MeshReader::disableDR() { replaceFaceType(FaceType::DynamicRupture, FaceType::Regular); }
 
 /**
  * Reconstruct the fault information from the boundary conditions

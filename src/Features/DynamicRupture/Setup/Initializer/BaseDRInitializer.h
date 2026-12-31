@@ -25,11 +25,14 @@
 
 namespace seissol::dr::initializer {
 
-/// What the initializers of the rupture use of the run: its mesh, and where its fault faces lie in
-/// the storage.
+/// What the initializers of the rupture use of the run: its mesh, where its fault faces lie in the
+/// storage, and the initial stress of the rock around them.
 struct FaultMesh {
   const seissol::geometry::MeshReader& mesh;
   const DynamicRupture::Backmap& backmap;
+  /// the file with the initial stress of the rock (see RockStress), which is that of the faults
+  /// where the fault files give none; empty if the run has none
+  std::string rockStressFile;
 };
 
 /// Sets what the fault faces in the storage start from: reads the parameters that vary along the
@@ -173,6 +176,9 @@ class BaseDRInitializer {
 
   /// Whether the fault file provides the parameter (see faultParameterNames_).
   bool faultProvides(const std::string& parameter);
+
+  /// Whether the fault file provides an initial stress, at least in part.
+  bool faultProvidesInitialStress();
 
   /// The first one of the names `parameter` of a parameter that the fault file provides; if it
   /// provides none, the first one (for clean error messages). The names after the first one are

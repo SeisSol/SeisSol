@@ -34,10 +34,12 @@ namespace seissol::kernels {
 class PlasticityFeature : public seissol::solver::Feature, public writer::EnergyContribution {
   public:
   /// The plasticity of the cells `cells` of the mesh `mesh`, with the parameters of the cells from
-  /// the easi files `files`, one for each simulation of the run.
+  /// the easi files `files`, one for each simulation of the run. Their initial stress comes from
+  /// `stressFile` instead if it is not empty (see initializer::readCellStresses()).
   PlasticityFeature(RunContext& run,
                     initializer::parameters::PlasticityParameters parameters,
                     std::vector<std::string> files,
+                    std::string stressFile,
                     GlobalDataStore& globalData,
                     LTS::Storage& cells,
                     const geometry::MeshReader& mesh);
@@ -86,6 +88,7 @@ class PlasticityFeature : public seissol::solver::Feature, public writer::Energy
   RunContext& run_;
   initializer::parameters::PlasticityParameters parameters_;
   std::vector<std::string> files_;
+  std::string stressFile_;
   GlobalDataStore& globalData_;
   PlasticMoment moment_;
 };

@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# Three layers of a fluid, whose density grows with the depth, for the meshes layers162
+# and those like it.
+!Any
+components:
+  - !GroupFilter
+    groups: 1
+    components: !ConstantMap
+      map:
+        rho:    1100.0
+        mu:     0.0
+        lambda: 2.6e9
+        Qp:     40.0
+  - !GroupFilter
+    groups: 2
+    components: !ConstantMap
+      map:
+        rho:    1050.0
+        mu:     0.0
+        lambda: 2.4e9
+        Qp:     40.0
+  - !GroupFilter
+    groups: 4
+    components: !ConstantMap
+      map:
+        rho:    1000.0
+        mu:     0.0
+        lambda: 2.2e9
+        Qp:     40.0

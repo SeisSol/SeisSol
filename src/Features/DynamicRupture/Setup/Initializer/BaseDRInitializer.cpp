@@ -16,31 +16,34 @@
 #include "Core/Geometry/MeshReader.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Numerical/Transformation.h"
+#include "Core/Parallel/MPI.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Setup/FaultParameterDB.h"
+#include "Features/DynamicRupture/Setup/RockStress.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "GeneratedCode/general/init.h"
 #include "GeneratedCode/general/kernel.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Datastructures.h"
+#include "WavePropagation/Setup/CellStresses.h"
 
 #include <Eigen/Dense>
+#include <algorithm>
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
+#include <mpi.h>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <utility>
 #include <utils/logger.h>
 #include <vector>
-
-#ifndef NDEBUG
-#include <cmath>
-#endif
 
 namespace seissol::dr::initializer {
 
@@ -197,6 +200,77 @@ void rotateStressToFaultCS(DynamicRupture::Layer& layer,
     }
   }
 }
+
+/// The stress of the rock at the points of the faces of a layer: (face, point, component), in
+/// cartesian coordinates.
+template <typename Cfg>
+using StressOfFaces =
+    std::vector<std::array<std::array<double, seissol::initializer::CellStresses::Components>,
+                           misc::NumPaddedPointsSingleSim<Cfg>>>;
+
+/// The stress of the rock `rock` at the points of the faces of `layer`.
+template <typename Cfg>
+StressOfFaces<Cfg> stressBeside(const DynamicRupture::Layer& layer,
+                                const RockStress& rock,
+                                const geometry::MeshReader& mesh) {
+  const auto* information = layer.var<DynamicRupture::FaceInformation>();
+  StressOfFaces<Cfg> stress(layer.size());
+#pragma omp parallel for schedule(static)
+  for (std::size_t ltsFace = 0; ltsFace < layer.size(); ++ltsFace) {
+    const auto meshFace = information[ltsFace].meshFace;
+    const seissol::initializer::FaultFacePlace face(mesh.getFault().at(meshFace), mesh);
+    for (std::size_t point = 0; point < stress[ltsFace].size(); ++point) {
+      stress[ltsFace][point] = rock.at(meshFace, face.template at<Cfg>(point));
+    }
+  }
+  return stress;
+}
+
+/// Sets the stress `stress` of the faces, for all fused simulations, to the one of the rock.
+template <typename Cfg>
+void takeStress(const StressOfFaces<Cfg>& ofRock, StressTensor<Cfg>& stress) {
+  using namespace misc::quantity_indices;
+  for (std::size_t ltsFace = 0; ltsFace < ofRock.size(); ++ltsFace) {
+    for (std::size_t i = 0; i < misc::NumPaddedPoints<Cfg>; ++i) {
+      const auto& given = ofRock[ltsFace][i / Cfg::NumSimulations];
+      stress.xx[ltsFace][i] = static_cast<Real<Cfg>>(given[XX]);
+      stress.yy[ltsFace][i] = static_cast<Real<Cfg>>(given[YY]);
+      stress.zz[ltsFace][i] = static_cast<Real<Cfg>>(given[ZZ]);
+      stress.xy[ltsFace][i] = static_cast<Real<Cfg>>(given[XY]);
+      stress.yz[ltsFace][i] = static_cast<Real<Cfg>>(given[YZ]);
+      stress.xz[ltsFace][i] = static_cast<Real<Cfg>>(given[XZ]);
+    }
+  }
+}
+
+/// How far the traction of the stress `stress`, in cartesian coordinates, on the faces of `layer`
+/// is from that of the rock, at most.
+template <typename Cfg>
+double largestDifference(const DynamicRupture::Layer& layer,
+                         const StressOfFaces<Cfg>& ofRock,
+                         const StressTensor<Cfg>& stress,
+                         const geometry::MeshReader& mesh) {
+  using namespace misc::quantity_indices;
+  const auto* information = layer.var<DynamicRupture::FaceInformation>();
+  double largest = 0;
+  for (std::size_t ltsFace = 0; ltsFace < ofRock.size(); ++ltsFace) {
+    const auto& normal = mesh.getFault().at(information[ltsFace].meshFace).normal;
+    for (std::size_t i = 0; i < misc::NumPaddedPoints<Cfg>; ++i) {
+      const auto& given = ofRock[ltsFace][i / Cfg::NumSimulations];
+      const double xx = stress.xx[ltsFace][i] - given[XX];
+      const double yy = stress.yy[ltsFace][i] - given[YY];
+      const double zz = stress.zz[ltsFace][i] - given[ZZ];
+      const double xy = stress.xy[ltsFace][i] - given[XY];
+      const double yz = stress.yz[ltsFace][i] - given[YZ];
+      const double xz = stress.xz[ltsFace][i] - given[XZ];
+      largest = std::max(largest,
+                         std::hypot(xx * normal[0] + xy * normal[1] + xz * normal[2],
+                                    xy * normal[0] + yy * normal[1] + yz * normal[2],
+                                    xz * normal[0] + yz * normal[1] + zz * normal[2]));
+    }
+  }
+  return largest;
+}
 } // namespace
 
 void BaseDRInitializer::initializeFault(DynamicRupture::Storage& drStorage) {
@@ -258,6 +332,16 @@ void BaseDRInitializer::readFault(DynamicRupture::Storage& drStorage) {
   }
   std::vector<bool> riseTimeNegative(sourceCount);
 
+  // the stress of the rock beside the faults, if the run has it: the faults take it where their
+  // files give none
+  const auto& mesh = faultMesh().mesh;
+  std::optional<RockStress> rock;
+  if (!faultMesh().rockStressFile.empty()) {
+    rock.emplace(faultMesh().rockStressFile, mesh);
+  }
+  const bool fromRock = rock.has_value() && !faultProvidesInitialStress();
+  double difference = 0;
+
   const auto requestLayer = [&](seissol::initializer::FaultParameterDB& faultParameterDB,
                                 DynamicRupture::Layer& layer) -> StoreLayer {
     return dispatchConfig(layer.getIdentifier().config, [&](auto cfg) -> StoreLayer {
@@ -272,19 +356,19 @@ void BaseDRInitializer::readFault(DynamicRupture::Storage& drStorage) {
       const auto values = std::make_shared<std::vector<StressSourceValues<Cfg>>>(
           sourceCount, StressSourceValues<Cfg>(layer.size()));
 
+      // return pointer to first element, which a layer without faces does not have
+      const auto getRawData = [](StressTensor<Cfg>::VectorOfArraysT& vectorOfArrays) {
+        return vectorOfArrays.empty() ? nullptr : vectorOfArrays.front().data();
+      };
+      // (the porous cells of a run may all lie away from its faults, which then need no pore
+      // pressure)
+      const bool withPressure =
+          model::MaterialOf<Cfg>::Type == model::MaterialType::Poroelastic && layer.size() > 0;
+
       // read initial stress and nucleation stress
-      const auto addStressesToStorageMap = [&parameterToStorageMap, &layer, this](
-                                               StressTensor<Cfg>& stress, int readNucleation) {
-        // return pointer to first element, which a layer without faces does not have
-        const auto getRawData = [](StressTensor<Cfg>::VectorOfArraysT& vectorOfArrays) {
-          return vectorOfArrays.empty() ? nullptr : vectorOfArrays.front().data();
-        };
+      const auto addStressesToStorageMap = [&](StressTensor<Cfg>& stress, int readNucleation) {
         // fault can be either initialized by traction or by cartesian stress
         // this method reads either the nucleation stress or the initial stress
-        // (the porous cells of a run may all lie away from its faults, which then need no pore
-        // pressure)
-        const bool withPressure =
-            model::MaterialOf<Cfg>::Type == model::MaterialType::Poroelastic && layer.size() > 0;
         auto [identifiers, parametrization] = this->stressIdentifiers(readNucleation, withPressure);
         const bool isFaultParameterizedByTraction = parametrization == Parametrization::Traction;
         // (the arrays start with zeros, which stay where the files give nothing)
@@ -309,8 +393,13 @@ void BaseDRInitializer::readFault(DynamicRupture::Storage& drStorage) {
         return isFaultParameterizedByTraction;
       };
 
-      parameterizedByTraction[initialSource] =
-          addStressesToStorageMap(values->at(initialSource).stress, 0);
+      auto& initialStress = values->at(initialSource).stress;
+      if (!fromRock) {
+        parameterizedByTraction[initialSource] = addStressesToStorageMap(initialStress, 0);
+      } else if (withPressure) {
+        // the rock has the stress only
+        parameterToStorageMap.insert({"p", getRawData(initialStress.p)});
+      }
       for (std::uint32_t i = 0; i < drParameters_->nucleationCount; ++i) {
         auto& ofNucleation = values->at(i);
         parameterizedByTraction[i] = addStressesToStorageMap(ofNucleation.stress, i + 1);
@@ -332,15 +421,22 @@ void BaseDRInitializer::readFault(DynamicRupture::Storage& drStorage) {
       requestParameters<Cfg>(faultParameterDB, layer, parameterToStorageMap);
 
       return [&, values, this] {
+        if (fromRock) {
+          takeStress<Cfg>(stressBeside<Cfg>(layer, *rock, mesh), values->at(initialSource).stress);
+        }
         // rotate the stresses to the fault coordinate system
         auto* stressInFaultCS = layer.var<DynamicRupture::StressSourceInFaultCS>(Cfg());
         for (std::uint32_t source = 0; source < sourceCount; ++source) {
           auto& stress = values->at(source).stress;
           if (parameterizedByTraction[source]) {
-            rotateTractionToCartesianStress(layer, stress, faultMesh().mesh);
+            rotateTractionToCartesianStress(layer, stress, mesh);
           }
-          rotateStressToFaultCS(
-              layer, stressInFaultCS, source, sourceCount, stress, faultMesh().mesh);
+          if (source == initialSource && rock.has_value() && !fromRock) {
+            difference = std::max(
+                difference,
+                largestDifference<Cfg>(layer, stressBeside<Cfg>(layer, *rock, mesh), stress, mesh));
+          }
+          rotateStressToFaultCS(layer, stressInFaultCS, source, sourceCount, stress, mesh);
         }
 
         auto* pressure = layer.var<DynamicRupture::StressSourcePressure>(Cfg());
@@ -390,9 +486,19 @@ void BaseDRInitializer::readFault(DynamicRupture::Storage& drStorage) {
                    << "onset.";
     }
   }
+  if (fromRock) {
+    logInfo() << "The initial state is the stress of the rock beside the faults, from"
+              << faultMesh().rockStressFile << ", and is in effect from the start.";
+    return;
+  }
   logInfo() << "The initial state is parameterized by"
             << (parameterizedByTraction[initialSource] ? "traction" : "stress")
             << "and is in effect from the start.";
+  if (rock.has_value()) {
+    logInfo() << "Its traction is up to" << Mpi::mpi.allreduce(difference, MPI_MAX) / 1e6
+              << "MPa apart from the one of the rock beside the faults, from"
+              << faultMesh().rockStressFile;
+  }
 }
 
 void BaseDRInitializer::logQuadratureRules(DynamicRupture::Storage& drStorage) {
@@ -495,6 +601,12 @@ void BaseDRInitializer::initializeOtherVariables(DynamicRupture::Layer& layer) {
 
 bool BaseDRInitializer::faultProvides(const std::string& parameter) {
   return faultParameterNames_.contains(parameter);
+}
+
+bool BaseDRInitializer::faultProvidesInitialStress() {
+  const auto names = {
+      "T_n", "Pn0", "T_s", "Ts0", "T_d", "Td0", "s_xx", "s_yy", "s_zz", "s_xy", "s_yz", "s_xz"};
+  return std::ranges::any_of(names, [&](const char* name) { return faultProvides(name); });
 }
 
 std::string BaseDRInitializer::onsetIdentifier(int readNucleation) {

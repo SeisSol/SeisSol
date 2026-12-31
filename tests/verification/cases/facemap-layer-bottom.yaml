@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# the mesh layers162-tags: the layer of the parameter file below the bottom (tag 11), and none in
+# front of the sides (tag 10)
+regular: 0
+freeSurface: 1
+outflow:
+  - 11
+  - tags: 10
+    layer: none

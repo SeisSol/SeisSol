@@ -7,6 +7,7 @@
 
 #include <doctest.h>
 
+#include "EquilibriumRun.t.h"
 #include "Estimator.t.h"
 #include "Parameters/FluxParameters.t.h"
 #include "Parameters/ModelParameters.t.h"

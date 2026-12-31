@@ -156,6 +156,13 @@ foreach (preset ${SEISSOL_WAVE_MESHES})
   seissol_add_minimesh(NAME ${preset} PRESET ${preset})
 endforeach()
 
+# those of the pre-runs that balance the stress with the weight (seissol_add_equilibrium), as well
+set(SEISSOL_LAYER_MESHES layers162 layers162-endless layers162-lts layers162-tags layer162
+                         layers144-fault)
+foreach (preset ${SEISSOL_LAYER_MESHES} layers162-slope)
+  seissol_add_minimesh(NAME ${preset} PRESET ${preset})
+endforeach()
+
 # Analytical has a mesh of its own (skew48-analytical, below), for a scenario
 # with an exact solution. Free surface with gravity is meant for
 # acoustic media only. fsg2 is there for cells with two such faces,
@@ -241,14 +248,21 @@ set_tests_properties(verification.antiplane.self-test PROPERTIES
                      SKIP_RETURN_CODE 77
                      LABELS "verification;smoke;dr")
 
+# the stress in balance with the weight, against closed forms and the equations it solves
+add_test(NAME verification.equilibrium.self-test
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/equilibrium.py self-test)
+set_tests_properties(verification.equilibrium.self-test PROPERTIES
+                     LABELS "verification;smoke;equilibrium")
+
 # every receiver strictly inside a cell of every mesh, but of fault2d-surface, whose cases take
 # receivers of their own (below), as it is the half y > 0 of fault2d-periodic, of box48-lts,
-# whose case puts them at points of its outputs, of the meshes of the waves (below), and of the
-# ones that the run moves to where another one is (box48-small and those of
+# whose case puts them at points of its outputs, of the meshes of the waves and of the layers
+# (below), and of the ones that the run moves to where another one is (box48-small and those of
 # SEISSOL_PLACED_MESHES); see minimesh.py locate
 get_property(meshes GLOBAL PROPERTY SEISSOL_MINIMESHES)
 list(REMOVE_ITEM meshes fault2d-surface box48-lts box48-small ${SEISSOL_WAVE_MESHES}
-                        ${SEISSOL_PLACED_MESHES})
+                        ${SEISSOL_LAYER_MESHES} layers162-slope ${SEISSOL_PLACED_MESHES})
 set(mesh_files "")
 set(mesh_fixtures "")
 foreach (mesh ${meshes})
@@ -360,8 +374,10 @@ set_tests_properties(verification.faultreceivers3d-strip PROPERTIES
                      FIXTURES_REQUIRED minimesh.fault3d-strip
                      LABELS "verification;smoke;dr")
 
-# the receivers of the waves on meshes of their own, which lie in the box of each of them
-foreach (pair "ocean:ocean96;ocean120-lts" "interface:scholte108;snell48" "lts:lts120;lts120-near")
+# the receivers of the waves and of the layers on meshes of their own, which lie in the box of each
+# of them (layers162-slope is layers162-endless, turned)
+foreach (pair "ocean:ocean96;ocean120-lts" "interface:scholte108;snell48" "lts:lts120;lts120-near"
+              "layers:${SEISSOL_LAYER_MESHES}")
   string(REGEX MATCH "^[a-z]+" receivers "${pair}")
   string(REGEX REPLACE "^[a-z]+:" "" meshes "${pair}")
   set(mesh_files "")
@@ -406,7 +422,7 @@ endif()
 #                      [EXPECT_SUMMARY path=value ...] [EXPECT_LOG regex ...]
 #                      [EXPECT_QUANTITIES output=names ...]
 #                      [RESTART step [RESTART_SET Section.Key=Value ...]]
-#                      [OUTPUT_POINTS degree] [LABELS label ...])
+#                      [EQUILIBRIUM] [OUTPUT_POINTS degree] [LABELS label ...])
 #
 # ACTIVITY and AT_MOST require the largest size of a column of the receivers, on
 # and off the fault, to exceed a threshold and to stay within a bound.
@@ -439,6 +455,10 @@ endif()
 # on top of SET; EXPECT_FAILURE then concerns the restart. Its identity with
 # the case run without a restart is tested directly, so it gets no snapshot.
 #
+# A case with EQUILIBRIUM lets a pre-run (seissol --equilibrium) balance its
+# initial stress first, and takes the stress from the file of that; see
+# seissol_add_equilibrium. EXPECT_FAILURE concerns the first of both that fails.
+#
 # A case with LTS steps locally, at the rate 2, as its cells' CFL limits let
 # them: TIMESTEP then samples the volume receivers and, with STEPS, sets the
 # end time, and the run has to put the cells in more than one cluster. SPEEDUP
@@ -470,7 +490,7 @@ endforeach()
 
 function(seissol_add_minitest)
   cmake_parse_arguments(MT
-      "EXPECT_ZERO;NO_SNAPSHOT;SNAPSHOT_EVERYWHERE;LTS;GENERATE_MESH"
+      "EXPECT_ZERO;NO_SNAPSHOT;SNAPSHOT_EVERYWHERE;LTS;GENERATE_MESH;EQUILIBRIUM"
       "NAME;MESH;PARAMETERS;MATERIAL;RANKS;THREADS;STEPS;TIMESTEP;THRESHOLDS;THRESHOLDS_BY;EXPECT_FAILURE;SNAPSHOT_KEY;RESTART;OUTPUT_POINTS;SPEEDUP"
       "REQUIRE;SET;ENV;FILES;ACTIVITY;AT_MOST;EXPECT_SUMMARY;EXPECT_LOG;EXPECT_QUANTITIES;RESTART_SET;LABELS"
       ${ARGN})
@@ -540,6 +560,9 @@ function(seissol_add_minitest)
   endif()
   if (MT_GENERATE_MESH)
     list(APPEND arguments --generate-mesh)
+  endif()
+  if (MT_EQUILIBRIUM)
+    list(APPEND arguments --equilibrium)
   endif()
   if (MT_SPEEDUP)
     list(APPEND arguments --lts-speedup ${MT_SPEEDUP})
@@ -670,7 +693,8 @@ endfunction()
 #                        [SIMULATIONS r:c ...]
 #                        [RECEIVERS all|volume|fault] [NEGATE column ...]
 #                        [SCALE value|column|vector] [RESTARTED tolerance]
-#                        [DECAY rate] [ENERGIES tolerance] [UNTIL time] [LABELS label ...])
+#                        [DECAY rate] [ENERGIES tolerance] [STRESS tolerance]
+#                        [UNTIL time] [LABELS label ...])
 #
 # Holds two runs against each other. A tolerance of zero demands identical
 # output; SINGLE_TOLERANCE, if given, is the one of a build in single
@@ -690,7 +714,9 @@ endfunction()
 # ENERGIES compares the energy output as well, each quantity to this
 # tolerance relative to its largest value (0 where the waves of the two runs are
 # the same bit by bit); those of a candidate in the medium
-# and in its sponge add up to those of a reference without one. The runner propagates a skip: if
+# and in its sponge add up to those of a reference without one. STRESS compares
+# the stresses that the pre-runs of two cases with EQUILIBRIUM found as well, to
+# this tolerance relative to the largest one. The runner propagates a skip: if
 # either input was skipped because this build lacks the configuration, so is
 # the comparison. With UNTIL, the candidate ends at this time, and its receivers
 # are held against those of the reference up to then. RESTARTED is for a candidate
@@ -704,7 +730,7 @@ endfunction()
 function(seissol_add_comparison)
   cmake_parse_arguments(CMP
       ""
-      "NAME;REFERENCE;CANDIDATE;TOLERANCE;SINGLE_TOLERANCE;PREFIX;RECEIVERS;SCALE;DECAY;ENERGIES;UNTIL;RESTARTED"
+      "NAME;REFERENCE;CANDIDATE;TOLERANCE;SINGLE_TOLERANCE;PREFIX;RECEIVERS;SCALE;DECAY;ENERGIES;STRESS;UNTIL;RESTARTED"
       "SIMULATIONS;NEGATE;LABELS"
       ${ARGN})
   if (NOT CMP_TOLERANCE)
@@ -735,6 +761,9 @@ function(seissol_add_comparison)
   endif()
   if (DEFINED CMP_ENERGIES)
     list(APPEND simulations --energies ${CMP_ENERGIES})
+  endif()
+  if (DEFINED CMP_STRESS)
+    list(APPEND simulations --stress ${CMP_STRESS})
   endif()
   if (DEFINED CMP_UNTIL)
     list(APPEND simulations --until ${CMP_UNTIL})
@@ -1044,6 +1073,79 @@ function(seissol_add_plastic_wave)
       LABELS "verification;plasticity;exact;${PW_LABELS}")
   set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
       "    {\"name\": \"exact-${PW_NAME}\", \"mesh\": \"periodic162\", \"requires\": []},\n")
+endfunction()
+
+# ---------------------------------------------------------------------------
+# seissol_add_equilibrium(NAME <name> [MESH mesh] [STRESS file] [MATERIAL file]
+#                         [RANKS n] [LTS] [REQUIRE key=value ...]
+#                         [SET Section.Key=Value ...] [FILES file ...]
+#                         [LABELS label ...])
+#
+# A pre-run that brings the stress of the easi file STRESS into balance with the
+# weight of the rock (seissol --equilibrium), and a few steps of a run that takes
+# the stress it found for its plasticity, in which nothing moves. Unless given,
+# the stress is the one of cases/equilibrium-stress.yaml in the three layers of
+# cases/material-layers.yaml, on the mesh layers162. run_case.py equilibrium holds
+# the stress against the one that equilibrium.py knows in closed form, at the
+# corners, the middles of the edges and the center of every cell, relative to the
+# largest one, and the forces that the check of the run (seissol --check) misses
+# at the nodes against the weight at them. The tolerances follow from the one of
+# the pre-run (cases/equilibrium.par); orders 2 and 3, whose cells keep more of its
+# waves, get wider ones; and where the polynomials of a cell cannot hold the stress
+# in balance, a multiple of what they leave out is added.
+# ---------------------------------------------------------------------------
+
+function(seissol_add_equilibrium)
+  cmake_parse_arguments(EQ "LTS" "NAME;MESH;STRESS;MATERIAL;RANKS"
+                        "REQUIRE;SET;FILES;LABELS" ${ARGN})
+  if (NOT EQ_MESH)
+    set(EQ_MESH layers162)
+  endif()
+  if (NOT EQ_STRESS)
+    set(EQ_STRESS equilibrium-stress.yaml)
+  endif()
+  if (NOT EQ_MATERIAL)
+    set(EQ_MATERIAL material-layers.yaml)
+  endif()
+  set(options "")
+  if (EQ_RANKS)
+    list(APPEND options RANKS ${EQ_RANKS})
+  endif()
+  if (EQ_LTS)
+    list(APPEND options LTS)
+  endif()
+  seissol_add_minitest(
+      NAME ${EQ_NAME}
+      MESH ${EQ_MESH}
+      PARAMETERS equilibrium.par
+      MATERIAL ${EQ_MATERIAL}
+      EQUILIBRIUM
+      STEPS 8
+      REQUIRE ${EQ_REQUIRE}
+      SET "Equilibrium.StressFile='${EQ_STRESS}'"
+          "Output.RFileName='receiver-layers.dat'"
+          ${EQ_SET}
+      FILES ${EQ_STRESS} equilibrium-strength.yaml receiver-layers.dat ${EQ_FILES}
+      EXPECT_ZERO
+      LABELS "equilibrium;exact;${EQ_LABELS}"
+      ${options})
+  add_test(NAME verification.exact.${EQ_NAME}${SEISSOL_VERIFICATION_SUFFIX}
+           COMMAND ${Python3_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/run_case.py equilibrium
+                   --name ${EQ_NAME}
+                   --case-result ${SEISSOL_VERIFICATION_DIR}/results/${EQ_NAME}.json
+                   --work ${SEISSOL_VERIFICATION_DIR}/work/${EQ_NAME}
+                   --mesh-manifest ${SEISSOL_MINIMESH_DIR}/${EQ_MESH}.json
+                   --tolerance-double 2e-5
+                   --tolerance-single 2e-4
+                   --result ${SEISSOL_VERIFICATION_DIR}/results/exact-${EQ_NAME}.json)
+  set_tests_properties(verification.exact.${EQ_NAME}${SEISSOL_VERIFICATION_SUFFIX} PROPERTIES
+      SKIP_RETURN_CODE 77
+      FIXTURES_REQUIRED "case.${SEISSOL_VERIFICATION_CONFIG}.${EQ_NAME};verification"
+      TIMEOUT ${SEISSOL_MINITEST_TIMEOUT}
+      LABELS "verification;equilibrium;exact;${EQ_LABELS}")
+  set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
+      "    {\"name\": \"exact-${EQ_NAME}\", \"mesh\": \"${EQ_MESH}\", \"requires\": []},\n")
 endfunction()
 
 # ---------------------------------------------------------------------------

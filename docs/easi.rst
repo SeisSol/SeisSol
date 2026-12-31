@@ -142,7 +142,8 @@ when using an (isotropic) elastic, anisotropic (elastic), viscoelastic, and visc
      -
      -
      - |checkmark|
-     - Initial stress tensor.
+     - Initial stress tensor. Not needed if the run takes it from a pre-run (``InitialStressFile``,
+       see :ref:`initial-stress`).
 
 .. [#] See :ref:`anisotropic` for more details.
 
@@ -157,6 +158,8 @@ which has to be given for the same cartesian coordinate system as the mesh,
 or you may specify a traction vector (T_n, T_s, T_d),
 which has to be given in a fault local coordinate system.
 You must not specify both.
+Without either, the fault takes the stress of the rock beside it, if the run has it from a pre-run
+(``InitialStressFile``, see :ref:`initial-stress`).
 
 .. list-table::
    :widths: 25 10 10 55
@@ -202,6 +205,27 @@ You must not specify both.
      - Pa
      - all, in a poroelastic medium only
      - Pore pressure on the fault of the initial state and of the nucleation (see :ref:`faults-in-porous-media`).
+
+The stress of the rock before the run
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The file that ``StressFile`` in the block ``Equilibrium`` names is for the check, which compares the
+stress with the weight of the rock, and for the pre-run that brings it into balance (see
+:ref:`initial-stress`). A tension is positive.
+
+.. list-table::
+   :widths: 25 10 65
+   :header-rows: 1
+
+   * - Parameter
+     - Unit
+     - Description
+   * - s_xx, s_yy, s_zz, s_xy, s_yz, s_xz
+     - Pa
+     - Stress tensor.
+   * - p
+     - Pa
+     - Pressure in the pores, if the stress is the effective one; it may be left out.
 
 Debugging easi script
 ---------------------

@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# Linear slip weakening on the fault of layers144-fault without an initial stress, which the run
+# takes from the rock beside the fault (InitialStressFile). The nucleation makes it slip.
+!ConstantMap
+map:
+  nuc_xx:   0.0
+  nuc_yy:   0.0
+  nuc_zz:   0.0
+  nuc_xy:   -5.0e5
+  nuc_yz:   0.0
+  nuc_xz:   0.0
+  mu_s:     0.6
+  mu_d:     0.3
+  d_c:      2.0e-4
+  cohesion: 0.0

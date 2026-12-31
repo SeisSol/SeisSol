@@ -27,6 +27,8 @@ plasticitydisabledgroups=''
 Tv=0.05
 !yaml file defining spatial dependance of properties necessary for plasticity. MaterialFileName is taken for plasticity if this is not provided; PlasticityFileName<i> for the simulation i >= 1 of the run (counted from 0), which takes PlasticityFileName if not given, and its material file if neither is
 PlasticityFileName = ''
+!file of a pre-run (seissol --equilibrium, see docs/initial-stress.rst) with the stress of the rock in balance with its weight: the plasticity takes its initial stress from there instead of PlasticityFileName, and so do the faults if their file gives none
+!InitialStressFile = 'output/data-equilibrium.h5'
 !yaml file defining the Dirichlet boundary condition, needed if the mesh has Dirichlet faces; BoundaryFileName<i> for the simulation i >= 1 of the run (counted from 0), which takes BoundaryFileName if not given; the simulations fused into a cell can differ in the constant terms of their conditions only
 !BoundaryFileName = 'boundary.yaml'
 !yaml file with the rate at which the waves decay in a sponge in front of the absorbing boundaries (damping, in 1/s); no sponge if not given
@@ -49,10 +51,16 @@ fluxrpart = 0.0 ! 'mixed': the factor of the dissipation of the Rusanov flux add
 fluxdamping = '1 1 1 1' ! The shares of the upwind damping in the Godunov part of the flux: of the velocity jumps (normal, tangential) and of the traction jumps (normal, tangential); poroelastic materials take two more for the fluid (the jumps of its normal velocity and of its pressure; without them, those of the solid's normal ones). '1 1 1 0' removes the damping of tangential traction jumps (fluxdampingnearfault for the faces near the fault)
 /
 
-! (optional) The stress that the rock has before the start, for comparing it with the weight (see docs/initial-stress.rst)
+! (optional) The stress that the rock has before the start, for the check, which compares it with the weight, and for the
+! pre-run that brings it into balance (seissol --equilibrium, see docs/initial-stress.rst)
 &Equilibrium
 !yaml file with s_xx, s_yy, s_zz, s_xy, s_yz and s_xz, and the pressure p in the pores with effective stresses; the file of the plasticity if not given
 !StressFile = 'stress.yaml'
+Tolerance = 1.0e5                 ! the stress that the rock may still lack to carry its weight when the pre-run ends [Pa]
+Sides = 'rollers'                 ! what holds the sides and the bottom of the model: 'rollers' (the rock moves along them, but not across) or 'fixed' (it does not move there)
+!Configuration = 'elastic-o4-f64' ! the configuration that the pre-run computes in; the one of the run if not given
+!Damping = 0.7                    ! the rate at which the motion fades [1/s]; by the size of the model and its wave speeds if not given
+!MaximumTime = 300.0              ! the simulated time after which the pre-run gives up [s]; 100 looks at the stress if not given
 /
 
 &IniCondition

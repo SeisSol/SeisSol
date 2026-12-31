@@ -1,0 +1,84 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# equilibrium-fault.yaml with the initial stress of equilibrium-plasticity-fault.yaml, by the depth
+# in place of the mesh groups.
+!Switch
+[nuc_xx, nuc_yy, nuc_zz, nuc_xy, nuc_yz, nuc_xz, mu_s, mu_d, d_c, cohesion]: !ConstantMap
+  map:
+    nuc_xx:   0.0
+    nuc_yy:   0.0
+    nuc_zz:   0.0
+    nuc_xy:   -5.0e5
+    nuc_yz:   0.0
+    nuc_xz:   0.0
+    mu_s:     0.6
+    mu_d:     0.3
+    d_c:      2.0e-4
+    cohesion: 0.0
+[s_xx, s_yy, s_zz, s_xy, s_yz, s_xz]: !Any
+  components:
+    - !AxisAlignedCuboidalDomainFilter
+      limits:
+        x: [-.inf, .inf]
+        y: [-.inf, .inf]
+        z: [-30.0, .inf]
+      components: !AffineMap
+        matrix:
+          s_xx: [0.0, 0.0, 15417.6]
+          s_yy: [0.0, 0.0, 20617.6]
+          s_zz: [0.0, 0.0, 23544.0]
+          s_xy: [0.0, 0.0, -6500.0]
+          s_yz: [0.0, 0.0, 0.0]
+          s_xz: [0.0, 0.0, 0.0]
+        translation:
+          s_xx: -68000.0
+          s_yy: -118000.0
+          s_zz: 0.0
+          s_xy: -20000.0
+          s_yz: 0.0
+          s_xz: 0.0
+    - !AxisAlignedCuboidalDomainFilter
+      limits:
+        x: [-.inf, .inf]
+        y: [-.inf, .inf]
+        z: [-60.0, -30.0]
+      components: !AffineMap
+        matrix:
+          s_xx: [0.0, 0.0, 15976.5]
+          s_yy: [0.0, 0.0, 21176.5]
+          s_zz: [0.0, 0.0, 25506.0]
+          s_xy: [0.0, 0.0, -6500.0]
+          s_yz: [0.0, 0.0, 0.0]
+          s_xz: [0.0, 0.0, 0.0]
+        translation:
+          s_xx: -65285.0
+          s_yy: -115285.0
+          s_zz: 58860.0
+          s_xy: -20000.0
+          s_yz: 0.0
+          s_xz: 0.0
+    - !AxisAlignedCuboidalDomainFilter
+      limits:
+        x: [-.inf, .inf]
+        y: [-.inf, .inf]
+        z: [-.inf, -60.0]
+      components: !AffineMap
+        matrix:
+          s_xx: [0.0, 0.0, 16532.625]
+          s_yy: [0.0, 0.0, 21732.625]
+          s_zz: [0.0, 0.0, 26487.0]
+          s_xy: [0.0, 0.0, -6500.0]
+          s_yz: [0.0, 0.0, 0.0]
+          s_xz: [0.0, 0.0, 0.0]
+        translation:
+          s_xx: -25855.0
+          s_yy: -75855.0
+          s_zz: 117720.0
+          s_xy: -20000.0
+          s_yz: 0.0
+          s_xz: 0.0

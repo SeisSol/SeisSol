@@ -42,7 +42,8 @@ namespace seissol::solver {
  * The cells of one layer, all of the configuration `Cfg`, whose waves the discontinuous Galerkin
  * scheme propagates: a prediction integrates them locally in time and space, a correction adds
  * the fluxes from their neighbors, and runs the cell stages of the features on each cell after
- * it. The cells also sample the receivers that lie in them.
+ * it; some of these work on the predictions as well. The cells also sample the receivers that lie
+ * in them.
  **/
 template <typename Cfg>
 class WaveCluster : public CellCluster {
@@ -152,6 +153,8 @@ class WaveCluster : public CellCluster {
   //! MaxCellStages of them, whose counts the loop over the cells sums up without allocating
   static constexpr std::size_t MaxCellStages = 4;
   std::vector<std::unique_ptr<CellStage<Cfg>>> cellStages_;
+  //! those of them that work on the predictions as well
+  std::vector<CellStage<Cfg>*> predictingStages_;
 
   std::array<PerformanceEstimate, static_cast<std::size_t>(ComputePart::NumComputeParts)>
       estimate_{};

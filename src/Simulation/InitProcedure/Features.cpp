@@ -10,6 +10,7 @@
 #include "Core/Memory/SimulationSettings.h"
 #include "Features/DynamicRupture/Output/FaultOutputParameters.h"
 #include "Features/DynamicRupture/Setup/DynamicRuptureFeature.h"
+#include "Features/Equilibrium/Setup/EquilibriumFeature.h"
 #include "Features/Plasticity/Setup/PlasticityFeature.h"
 #include "Features/SourceTerm/Setup/SourceTermFeature.h"
 #include "Features/Sponge/Setup/SpongeFeature.h"
@@ -62,6 +63,7 @@ void makeFeatures(seissol::SeisSol& seissolInstance, const SimulationSettings& s
       std::make_unique<kernels::PlasticityFeature>(seissolInstance,
                                                    parameters.plasticity,
                                                    parameters.model.plasticityFileNames,
+                                                   parameters.model.initialStressFile,
                                                    engine.globalDataStore(),
                                                    engine.ltsStorage(),
                                                    seissolInstance.meshReader()));
@@ -73,6 +75,7 @@ void makeFeatures(seissol::SeisSol& seissolInstance, const SimulationSettings& s
   engine.addFeature(std::make_unique<dr::DynamicRuptureFeature>(seissolInstance,
                                                                 parameters.drParameters,
                                                                 seissolInstance.meshReader(),
+                                                                parameters.model.initialStressFile,
                                                                 faultOutputs(parameters.output),
                                                                 engine.dofSync(),
                                                                 settings.copyCount(),
@@ -84,6 +87,17 @@ void makeFeatures(seissol::SeisSol& seissolInstance, const SimulationSettings& s
                                                                  parameters.timeMirror,
                                                                  parameters.wavePropagation,
                                                                  seissolInstance.meshReader()));
+  if (parameters.equilibrium.balancing) {
+    engine.addFeature(std::make_unique<equilibrium::EquilibriumFeature>(
+        seissolInstance,
+        equilibrium::EquilibriumFeature::Settings{
+            .parameters = parameters.equilibrium,
+            .gravitationalAcceleration = parameters.wavePropagation.gravitationalAcceleration,
+            .file = seissolInstance.outputPrefix() + ".h5",
+            .stop = [&seissolInstance] { seissolInstance.simulator().abort(); }},
+        engine.globalDataStore(),
+        seissolInstance.meshReader()));
+  }
 }
 
 } // namespace seissol::initializer::initprocedure

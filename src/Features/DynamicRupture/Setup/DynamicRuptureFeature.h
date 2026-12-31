@@ -56,10 +56,12 @@ class DynamicRuptureFeature : public solver::Feature, public writer::EnergyContr
   public:
   /// The faults of `mesh` with the friction law that `parameters` describe, in `copyCount` copies
   /// of the faces for the simulations of the run `run`, until `endTime`; with the outputs
-  /// `outputs`, of the DOFs that `dofSync` brings up to date.
+  /// `outputs`, of the DOFs that `dofSync` brings up to date. `rockStressFile` has the initial
+  /// stress of the rock around them (see initializer::RockStress), if it is not empty.
   DynamicRuptureFeature(RunContext& run,
                         const seissol::initializer::parameters::DRParameters& parameters,
                         const geometry::MeshReader& mesh,
+                        const std::string& rockStressFile,
                         const FaultOutputs& outputs,
                         writer::DofSync& dofSync,
                         std::size_t copyCount,

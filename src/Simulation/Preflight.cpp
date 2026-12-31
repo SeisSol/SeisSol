@@ -28,10 +28,12 @@
 #include "Features/DynamicRupture/DRParameters.h"
 #include "Features/DynamicRupture/Output/FaultOutputParameters.h"
 #include "Features/DynamicRupture/Output/OutputAux.h"
+#include "Features/Equilibrium/Setup/StressModel.h"
 #include "Features/InitialConditions/InitializationParameters.h"
 #include "Features/SourceTerm/Setup/FSRMReader.h"
 #include "Features/SourceTerm/SourceParameters.h"
 #include "Features/Sponge/SpongeParameters.h"
+#include "Simulation/EquilibriumRun.h"
 #include "Simulation/InitProcedure/Internal/FaceTypeCheck.h"
 #include "Simulation/Parameters/CubeGeneratorParameters.h"
 #include "Simulation/Parameters/OutputParameters.h"
@@ -235,6 +237,9 @@ bool runOpens(const std::vector<std::string>& field,
   if (name.starts_with("equations.plasticityfilename")) {
     return parameters.plasticity.enabled;
   }
+  if (name == "equations.initialstressfile") {
+    return parameters.plasticity.enabled || parameters.drParameters.isDynamicRuptureEnabled;
+  }
   if (name.starts_with("inicondition.filename")) {
     return parameters.initialization.type == parameters::InitializationType::Easi;
   }
@@ -433,6 +438,27 @@ data::DataReader* modelOf(const Models& models, const std::string& file) {
   return found == models.end() ? nullptr : found->second.get();
 }
 
+//! @brief The file with the stress of the rock that a pre-run found, if the run takes it from one
+//! that is there already.
+std::optional<std::string> balancedStressFile(const parameters::SeisSolParameters& parameters) {
+  const auto& file = parameters.model.initialStressFile;
+  std::error_code error;
+  if (!std::filesystem::is_regular_file(file, error)) {
+    return {};
+  }
+  return file;
+}
+
+//! @brief The parameters of the plasticity that an easi model which supplies @p supplied lacks: the
+//! stress is none of them in a run that has it from a pre-run.
+std::vector<std::string>
+    missingPlasticityParameters(const parameters::SeisSolParameters& parameters,
+                                const std::set<std::string>& supplied) {
+  return parameters.model.initialStressFile.empty()
+             ? missingMaterialParameters<model::Plasticity>(supplied)
+             : missingMaterialParameters<model::PlasticityStrength>(supplied);
+}
+
 //! @brief What the files of an easi model refer to.
 struct EasiReferences {
   //! whether a component reads a file with ASAGI
@@ -579,7 +605,7 @@ json::Value checkEasiModel(const std::string& parameter,
               "the material " + std::string(MaterialT::Text) + " of the configuration " + name);
       }
       if (plasticity && parameters.plasticity.enabled && MaterialT::SupportsPlasticity) {
-        needs(missingMaterialParameters<model::Plasticity>(supplied),
+        needs(missingPlasticityParameters(parameters, supplied),
               "the plasticity of the configuration " + name);
       }
     });
@@ -597,7 +623,7 @@ json::Value checkEasiModel(const std::string& parameter,
     needs({parameters::SpongeParameters::Damping}, "the sponge");
   }
   if (parameter == "equilibrium.stressfile") {
-    needs(stresscheck::missingStresses(supplied), "the balance of the initial stress");
+    needs(equilibrium::missingStresses(supplied), "the balance of the initial stress");
   }
   if (!timeDependent) {
     models[modelFile] =
@@ -1025,35 +1051,28 @@ std::string placeText(const Eigen::Vector3d& place) {
 }
 
 /**
- * @brief The file that gives the initial stress of the rock: the one of the section equilibrium, or
- * that of the plasticity; empty if the run has neither.
- */
-std::string stressFileOf(const parameters::SeisSolParameters& parameters) {
-  if (!parameters.equilibrium.stressFile.empty()) {
-    return parameters.equilibrium.stressFile;
-  }
-  return parameters.plasticity.enabled ? parameters.model.plasticityFileNames.front()
-                                       : std::string();
-}
-
-/**
  * @brief Prepares the check of the initial stress of the rock (of the first simulation), if the run
  * has one and the check has read its model.
  */
 std::optional<stresscheck::StressCheck> prepareStressCheck(
     const parameters::SeisSolParameters& parameters, const Models& models, std::size_t nodes) {
-  auto* stress = modelOf(models, stressFileOf(parameters));
-  if (stress == nullptr ||
-      !stresscheck::missingStresses(data::suppliedParameters(*stress)).empty()) {
-    return {};
-  }
   stresscheck::StressCheckSettings settings;
-  settings.stress = stress;
+  settings.stressFile = balancedStressFile(parameters);
+  if (!settings.stressFile.has_value()) {
+    settings.stress = modelOf(models, stressModelFile(parameters));
+    if (settings.stress == nullptr ||
+        !equilibrium::missingStresses(data::suppliedParameters(*settings.stress)).empty()) {
+      return {};
+    }
+  }
   if (parameters.plasticity.enabled) {
     auto* plasticity = modelOf(models, parameters.model.plasticityFileNames.front());
-    if (plasticity != nullptr &&
-        missingMaterialParameters<model::Plasticity>(data::suppliedParameters(*plasticity))
-            .empty()) {
+    const auto complete = [&](const std::set<std::string>& supplied) {
+      return settings.stressFile.has_value()
+                 ? missingMaterialParameters<model::PlasticityStrength>(supplied).empty()
+                 : missingMaterialParameters<model::Plasticity>(supplied).empty();
+    };
+    if (plasticity != nullptr && complete(data::suppliedParameters(*plasticity))) {
       settings.plasticity = plasticity;
     }
   }
@@ -1093,7 +1112,7 @@ json::Value stressSection(const std::string& file,
               << nodes << "nodes of the mesh, from" << file;
     auto carried =
         "  the stress carries " + percent(findings.carried) + " of the weight on average";
-    if (findings.carried < 0.99 && !findings.effective) {
+    if (findings.carried < 0.99 && !findings.withPressure) {
       carried += " (if it is an effective stress, give the pore pressure as p)";
     }
     logInfo() << carried.c_str();
@@ -1334,7 +1353,7 @@ void checkMeshContent(const parameters::SeisSolParameters& parameters,
       logInfo() << text.str().c_str();
     }
 
-    const auto stressFile = stressFileOf(parameters);
+    const auto stressFile = balancedStressFile(parameters).value_or(stressModelFile(parameters));
     if (stressCheck.has_value()) {
       report["initialStress"] = stressSection(stressFile, stressCheck->findings(), scan.vertices);
     } else if (!stressFile.empty()) {
@@ -1476,7 +1495,10 @@ int preflight(const std::string& parameterFile,
     file["exists"] = exists;
     file["used"] = opened;
     if (!exists && opened) {
-      report.problem("The file " + entry.path + " that " + name + " names does not exist.");
+      report.problem("The file " + entry.path + " that " + name + " names does not exist." +
+                     (name == "equations.initialstressfile"
+                          ? " The pre-run for the equilibrium (--equilibrium) writes such a file."
+                          : ""));
     }
   }
 

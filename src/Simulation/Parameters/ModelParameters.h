@@ -29,6 +29,10 @@ struct ModelParameters {
   std::vector<std::string> materialFileNames;
   // one per simulation
   std::vector<std::string> plasticityFileNames;
+  // the initial stress of the rock that a pre-run for the equilibrium found (see
+  // initializer::readCellStresses()), for the plasticity and the faults; empty if their files give
+  // it
+  std::string initialStressFile;
 };
 
 /// The configuration the cells of the run compute in: the one named by `configuration` in the

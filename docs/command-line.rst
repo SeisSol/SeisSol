@@ -15,6 +15,7 @@ Command line
 
   seissol [-c FILE] [--set SECTION.FIELD=VALUE]... [PARAMETERFILE]
   seissol --check[=REPORT] [--check-depth=DEPTH] [-c FILE] [--set SECTION.FIELD=VALUE]... [PARAMETERFILE]
+  seissol --equilibrium [--set SECTION.FIELD=VALUE]... [PARAMETERFILE]
 
 SeisSol computes the waves and the ruptures that a parameter file describes, on as many processes as MPI starts, each with the threads of OpenMP:
 
@@ -53,6 +54,11 @@ Options
 
   How far the check goes: ``files`` reads no more than the head of the mesh, ``mesh`` (the default) the whole mesh, and ``model`` evaluates the material model for every cell as well.
   Implies ``--check``.
+
+.. option:: --equilibrium
+
+  Brings the initial stress of the rock into balance with its weight, in place of the run, and writes it to ``<OutputFile>-equilibrium.h5``.
+  A run with ``InitialStressFile`` takes it from there (see :ref:`initial-stress`).
 
 .. option:: -h, --help
 

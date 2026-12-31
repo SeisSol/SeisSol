@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# material-layers.yaml with water in place of the upper layer.
+!Any
+components:
+  - !GroupFilter
+    groups: 1
+    components: !ConstantMap
+      map:
+        rho:    2700.0
+        mu:     2.5e10
+        lambda: 3.0e10
+        Qp:     40.0
+        Qs:     20.0
+  - !GroupFilter
+    groups: 2
+    components: !ConstantMap
+      map:
+        rho:    2600.0
+        mu:     2.1e10
+        lambda: 1.4e10
+        Qp:     40.0
+        Qs:     20.0
+  - !GroupFilter
+    groups: 4
+    components: !ConstantMap
+      map:
+        rho:    1000.0
+        mu:     0.0
+        lambda: 2.25e9
+        Qp:     40.0
+        Qs:     20.0

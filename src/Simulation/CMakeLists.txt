@@ -32,6 +32,7 @@ add_library(seissol-simulation OBJECT
     Parameters/OutputParameters.cpp
     Parameters/ParameterOverrides.cpp
     Parameters/SeisSolParameters.cpp
+    EquilibriumRun.cpp
     Preflight.cpp
     PreflightMesh.cpp
     PreflightStress.cpp

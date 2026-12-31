@@ -239,9 +239,12 @@ def deviation(single, fused):
         else:
             value = tensor.values_as_ndarray()
         if name not in tensors_single:
-            # which of the simulations a point source acts on: here, on all
-            assert name == "oneSimToMultSim"
-            values_fused[name] = np.ones(tensor.shape())
+            # which of the simulations something acts on: the damping of the pre-run for the
+            # equilibrium on all, by a constant; a point source here on all, too
+            assert name in ("equilibriumSimulations", "oneSimToMultSim")
+            values_fused[name] = (
+                np.ones(tensor.shape()) if tensor.values() is None else value
+            )
             continue
         values_fused[name] = value
 

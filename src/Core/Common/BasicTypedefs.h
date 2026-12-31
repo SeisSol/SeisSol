@@ -174,6 +174,7 @@ enum class ComputeGraphType {
   /// the plastic correction
   Plasticity,
   Sponge,
+  Equilibrium,
   Count
 };
 

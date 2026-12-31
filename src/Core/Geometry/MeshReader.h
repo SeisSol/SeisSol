@@ -136,6 +136,9 @@ class MeshReader {
   /// Exchanges the metadata of the cells at the shared faces between the ranks. Collective.
   void exchangeGhostlayerMetadata();
 
+  /// Gives all faces of the type `from` the type `to`.
+  void replaceFaceType(FaceType from, FaceType to);
+
   /**
    * Disable the DR by converting all DR faces (BC = 3) to regular faces (BC = 0).
    */

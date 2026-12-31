@@ -3377,3 +3377,213 @@ foreach (criterion
       UNTIL ${end}
       LABELS "bitwise;dr;abort")
 endforeach()
+
+# ---------------------------------------------------------------------------
+# The stress of the rock in balance with its weight: a pre-run (seissol
+# --equilibrium) starts from a stress that is not, and a run takes the stress it
+# ends with from its file. equilibrium.py knows that one in closed form.
+#
+# Three layers on rollers, and between them: the vertical stress becomes the
+# weight of all above, and the horizontal ones take a share of what it lacked,
+# another one in each layer. The same on four ranks, to the same bits; with a thin
+# layer, whose cells take smaller time steps; with cells that SeisSol makes in
+# front of the sides of the mesh or below it (with both, the ones between spread
+# out, and nothing is in layers there); with a stress less the pressure in the
+# pores, which takes a part of the weight; for a rock that is stiffer along one
+# axis; for one whose waves a run attenuates, but not the pre-run; and with water in
+# place of the upper layer, or of all of them. With several configurations, the
+# water is in cells with the unknowns of a fluid, the upper layer computes in
+# another order than the rest, or the pre-run in another one than the run.
+#
+# On a slope, the rock also has to carry the part of the weight that pulls it down;
+# and one whose stiffness is another one in every direction moves sideways as it
+# settles. The bottom has to hold both.
+#
+# A vertical stress that changes sideways as a cosine leaves one behind that no
+# polynomial meets: the pre-run comes near it as the best polynomials of the cells
+# do, and nearer with every order.
+# ---------------------------------------------------------------------------
+
+set(SEISSOL_LAYERS_SOLID REQUIRE "equations=elastic|viscoelastic")
+seissol_add_equilibrium(NAME equilibrium-layers ${SEISSOL_LAYERS_SOLID})
+seissol_add_equilibrium(NAME equilibrium-layers-mpi4 ${SEISSOL_LAYERS_SOLID} RANKS 4 LABELS mpi)
+seissol_add_comparison(
+    NAME bitwise-equilibrium-layers-mpi4
+    REFERENCE equilibrium-layers
+    CANDIDATE equilibrium-layers-mpi4
+    TOLERANCE 0
+    STRESS 0
+    LABELS "bitwise;equilibrium;mpi")
+seissol_add_equilibrium(NAME equilibrium-layers-lts ${SEISSOL_LAYERS_SOLID} MESH layers162-lts
+                        LTS LABELS lts)
+foreach (where sides bottom)
+  seissol_add_equilibrium(NAME equilibrium-layers-extruded-${where} ${SEISSOL_LAYERS_SOLID}
+                          MESH layers162-tags
+                          SET "AbsorbingLayer.Thickness=60" "AbsorbingLayer.Cells=2"
+                              "MeshNml.facemapfile='facemap-layer-${where}.yaml'"
+                          FILES facemap-layer-${where}.yaml
+                          LABELS sponge)
+endforeach()
+seissol_add_equilibrium(NAME equilibrium-layers-effective ${SEISSOL_LAYERS_SOLID}
+                        STRESS equilibrium-stress-effective.yaml)
+seissol_add_equilibrium(NAME equilibrium-layers-anisotropic REQUIRE equations=anisotropic
+                        MATERIAL material-layers-anisotropic.yaml)
+seissol_add_equilibrium(NAME equilibrium-layers-ocean ${SEISSOL_LAYERS_SOLID}
+                        MATERIAL material-layers-ocean.yaml LABELS coupling)
+seissol_add_equilibrium(NAME equilibrium-layers-fluid REQUIRE "equations=acoustic|viscoacoustic"
+                        MATERIAL material-layers-fluid.yaml)
+seissol_add_equilibrium(NAME equilibrium-interaction-ocean
+                        REQUIRE configuration=elastic-o6-f64 configurations=acoustic-o4-f64
+                        MATERIAL material-layers-ocean.yaml
+                        SET "Equations.ConfigMap='4:acoustic-o4-f64'"
+                        LABELS "interaction;coupling")
+seissol_add_equilibrium(NAME equilibrium-interaction-orders
+                        REQUIRE configuration=elastic-o6-f64 configurations=elastic-o4-f64
+                        SET "Equations.ConfigMap='4:elastic-o4-f64'"
+                        LABELS interaction)
+seissol_add_equilibrium(NAME equilibrium-interaction-own
+                        REQUIRE configuration=elastic-o6-f64 configurations=elastic-o4-f64
+                        SET "Equilibrium.Configuration='elastic-o4-f64'"
+                        LABELS interaction)
+seissol_add_equilibrium(NAME equilibrium-slope ${SEISSOL_LAYERS_SOLID} MESH layers162-slope
+                        STRESS equilibrium-stress-slope.yaml
+                        SET "Equilibrium.Sides='fixed'"
+                        LABELS periodic)
+seissol_add_equilibrium(NAME equilibrium-oblique REQUIRE equations=anisotropic
+                        MESH layers162-endless
+                        STRESS equilibrium-stress-oblique.yaml
+                        MATERIAL material-layers-oblique.yaml
+                        SET "Equilibrium.Sides='fixed'"
+                        LABELS periodic)
+seissol_add_equilibrium(NAME equilibrium-sideways ${SEISSOL_LAYERS_SOLID} MESH layer162
+                        STRESS equilibrium-stress-sideways.yaml
+                        SET "Equilibrium.Tolerance=1000.0")
+
+# A rupture that starts from the stress of the pre-run, in rock that yields around it, against one
+# whose files give the stress in balance. The other way around, a fault with a stress of its own
+# keeps it, and the log says how far it is from the one of the rock.
+set(SEISSOL_LAYERS_FAULT
+    MESH layers144-fault
+    PARAMETERS rupture.par
+    MATERIAL material-layers.yaml
+    STEPS 64
+    REQUIRE equations=elastic "order>=3"
+    ACTIVITY "SRs|SRd:1e-2"
+    NO_SNAPSHOT)
+set(SEISSOL_LAYERS_FAULT_SET
+    "Equations.Plasticity=1"
+    "Equations.Tv=1.0e-3"
+    "Equilibrium.StressFile='equilibrium-stress-fault.yaml'"
+    "Equilibrium.Tolerance=10.0"
+    "Output.RFileName='receiver-layers.dat'"
+    "Pickpoint.PPFileName='faultreceiver-layers.dat'"
+    "Output.EnergyOutput=1"
+    "Output.EnergyOutputInterval=9.765625e-04"
+    "Output.EnergyTerminalOutput=1")
+set(SEISSOL_LAYERS_FAULT_FILES
+    equilibrium-stress-fault.yaml equilibrium-strength-fault.yaml equilibrium-plasticity-fault.yaml
+    equilibrium-fault.yaml equilibrium-fault-stressed.yaml receiver-layers.dat
+    faultreceiver-layers.dat)
+seissol_add_minitest(
+    NAME equilibrium-rupture-exact
+    ${SEISSOL_LAYERS_FAULT}
+    FILES ${SEISSOL_LAYERS_FAULT_FILES}
+    SET ${SEISSOL_LAYERS_FAULT_SET}
+        "Equations.PlasticityFileName='equilibrium-plasticity-fault.yaml'"
+        "DynamicRupture.ModelFileName='equilibrium-fault-stressed.yaml'"
+    EXPECT_LOG "Plastic moment:"
+    LABELS "equilibrium;dr;plasticity")
+foreach (ranks 1 4)
+  seissol_add_minitest(
+      NAME equilibrium-rupture-mpi${ranks}
+      ${SEISSOL_LAYERS_FAULT}
+      RANKS ${ranks}
+      EQUILIBRIUM
+      FILES ${SEISSOL_LAYERS_FAULT_FILES}
+      SET ${SEISSOL_LAYERS_FAULT_SET}
+          "Equations.PlasticityFileName='equilibrium-strength-fault.yaml'"
+          "DynamicRupture.ModelFileName='equilibrium-fault.yaml'"
+      EXPECT_LOG "The plasticity takes the initial stress of the rock from"
+                 "The initial state is the stress of the rock beside the faults"
+      LABELS "equilibrium;dr;plasticity;mpi")
+endforeach()
+seissol_add_comparison(
+    NAME identity-equilibrium-rupture
+    REFERENCE equilibrium-rupture-exact
+    CANDIDATE equilibrium-rupture-mpi1
+    TOLERANCE 1e-4
+    SINGLE_TOLERANCE 1e-3
+    SCALE vector
+    ENERGIES 1e-3
+    LABELS "identity;equilibrium;dr;plasticity")
+seissol_add_comparison(
+    NAME bitwise-equilibrium-rupture-mpi4
+    REFERENCE equilibrium-rupture-mpi1
+    CANDIDATE equilibrium-rupture-mpi4
+    TOLERANCE 0
+    STRESS 0
+    LABELS "bitwise;equilibrium;dr;plasticity;mpi")
+seissol_add_minitest(
+    NAME equilibrium-rupture-stressed
+    ${SEISSOL_LAYERS_FAULT}
+    EQUILIBRIUM
+    FILES ${SEISSOL_LAYERS_FAULT_FILES}
+    SET ${SEISSOL_LAYERS_FAULT_SET}
+        "Equations.PlasticityFileName='equilibrium-strength-fault.yaml'"
+        "DynamicRupture.ModelFileName='equilibrium-fault-stressed.yaml'"
+    EXPECT_LOG "Its traction is up to [^ ]+ MPa apart from the one of the rock beside the faults"
+    LABELS "equilibrium;dr;plasticity")
+seissol_add_comparison(
+    NAME identity-equilibrium-rupture-stressed
+    REFERENCE equilibrium-rupture-exact
+    CANDIDATE equilibrium-rupture-stressed
+    TOLERANCE 1e-4
+    SINGLE_TOLERANCE 1e-3
+    SCALE vector
+    ENERGIES 1e-3
+    LABELS "identity;equilibrium;dr;plasticity")
+
+# What the pre-run and the run after it refuse: a pre-run without a stress to start from, one of
+# cells with a fluid in their pores, one that has no time to come to rest; and a run without the
+# file it is to take the stress from.
+seissol_add_minitest(
+    NAME equilibrium-no-stress-refused
+    MESH layers162
+    PARAMETERS equilibrium.par
+    MATERIAL material-layers.yaml
+    EQUILIBRIUM
+    REQUIRE equations=elastic
+    SET "Equilibrium.StressFile=''" "Equations.Plasticity=0"
+    EXPECT_FAILURE "starts from a stress, but the run has none"
+    LABELS "smoke;equilibrium;refused")
+seissol_add_minitest(
+    NAME equilibrium-poroelastic-refused
+    MESH layers162
+    PARAMETERS equilibrium.par
+    EQUILIBRIUM
+    REQUIRE equations=poroelastic
+    FILES equilibrium-stress.yaml equilibrium-strength.yaml
+    EXPECT_FAILURE "cannot do poroelastic cells yet"
+    LABELS "smoke;equilibrium;refused")
+seissol_add_minitest(
+    NAME equilibrium-restless-refused
+    MESH layers162
+    PARAMETERS equilibrium.par
+    MATERIAL material-layers.yaml
+    EQUILIBRIUM
+    REQUIRE equations=elastic
+    SET "Equilibrium.MaximumTime=0.01"
+    FILES equilibrium-stress.yaml equilibrium-strength.yaml
+    EXPECT_FAILURE "not at rest at the end of the pre-run"
+    LABELS "smoke;equilibrium;refused")
+seissol_add_minitest(
+    NAME equilibrium-no-file-refused
+    MESH layers162
+    PARAMETERS equilibrium.par
+    MATERIAL material-layers.yaml
+    STEPS 8
+    REQUIRE equations=elastic
+    SET "Equations.InitialStressFile='output/none.h5'"
+    FILES equilibrium-stress.yaml equilibrium-strength.yaml
+    EXPECT_FAILURE "There is no file .*none.h5.* for the initial stress of the rock"
+    LABELS "smoke;equilibrium;refused")

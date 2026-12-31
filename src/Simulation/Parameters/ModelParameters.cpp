@@ -176,7 +176,8 @@ ModelParameters readModelParameters(ParameterReader* baseReader, const RunConfig
   return ModelParameters{.hasBoundaryFile = hasBoundaryFile,
                          .boundaryFileNames = boundaryFileNames,
                          .materialFileNames = materialFileNames,
-                         .plasticityFileNames = plasticityFileNames};
+                         .plasticityFileNames = plasticityFileNames,
+                         .initialStressFile = reader->readPath("initialstressfile").value_or("")};
 }
 
 WavePropagationParameters readWavePropagationParameters(ParameterReader* baseReader,

@@ -23,6 +23,7 @@ add_library(seissol-dynamicrupture OBJECT
     Setup/Initializer/LinearSlipWeakeningInitializer.cpp
     Setup/Initializer/RateAndStateInitializer.cpp
     Setup/ReadParameters.cpp
+    Setup/RockStress.cpp
     Solver/DynamicRupture.cpp
     Solver/DynamicRuptureCluster.cpp
     Solver/DynamicRuptureClusterFactory.cpp

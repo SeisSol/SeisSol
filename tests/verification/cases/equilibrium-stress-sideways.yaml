@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A vertical stress of 1 MPa cos(pi (x + 45) / 90), half a wave between the sides of layer162, as
+# the polynomial of the degree 19 in x / 45 next to it, and no stress beyond.
+!Switch
+[s_xx, s_yy, s_xy, s_yz, s_xz]: !ConstantMap
+  map:
+    s_xx: 0.0
+    s_yy: 0.0
+    s_xy: 0.0
+    s_yz: 0.0
+    s_xz: 0.0
+[s_zz]: !AffineMap
+  matrix:
+    t: [0.022222222222222223, 0.0, 0.0]
+  translation:
+    t: 0.0
+  components: !PolynomialMap
+    map:
+      s_zz: [4.377065467313739e-08, 0.0, -6.066935731106192e-06, 0.0, 0.0006688035109811463, 0.0,
+             -0.056921729219679244, 0.0, 3.5988432352120836, 0.0, -160.44118478735976, 0.0,
+             4681.754135318687, 0.0, -79692.62624616704, 0.0, 645964.0975062462, 0.0,
+             -1570796.3267948965, 0.0]

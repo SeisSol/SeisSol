@@ -254,7 +254,7 @@ TEST_CASE_TEMPLATE("The check of the initial stress" * doctest::test_suite("init
       CHECK(findings.cells == 6 * box.cubes * box.cubes * box.cubes);
       CHECK(findings.carried == doctest::Approx(1).epsilon(Exact));
       CHECK(findings.missing.value < Exact);
-      CHECK_FALSE(findings.effective);
+      CHECK_FALSE(findings.withPressure);
       // the shear stress at the surface grows with x
       CHECK(findings.surfaceFaces == 2 * box.cubes * box.cubes);
       CHECK(findings.surface.value < Shear * Length);
@@ -284,7 +284,7 @@ TEST_CASE_TEMPLATE("The check of the initial stress" * doctest::test_suite("init
       stress["p"] = [](const Eigen::Vector3d& x, int) { return -0.37 * Density * Gravity * x(2); };
       FunctionModel model(stress);
       const auto findings = findingsFor(Box{}, Config, {.stress = &model});
-      CHECK(findings.effective);
+      CHECK(findings.withPressure);
       CHECK(findings.carried == doctest::Approx(1).epsilon(Exact));
       CHECK(findings.missing.value < Exact);
     }

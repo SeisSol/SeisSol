@@ -1783,6 +1783,19 @@ def _command_run(args):
     prefix = parameters.get("Output", "OutputFile") or "output/out"
     (work / Path(prefix).parent).mkdir(parents=True, exist_ok=True)
 
+    # A case with a pre-run for the equilibrium runs `seissol --equilibrium` first, from the same
+    # parameters, and then takes the stress of the rock from the file that this wrote. The time
+    # step of the case is none of the pre-run, which ends when it is done.
+    if args.equilibrium:
+        if args.restart is not None:
+            raise SystemExit("a case has either a pre-run or a restart")
+        balancing = ParameterFile(parameters.render())
+        balancing.set("Discretization", "FixTimeStep", "5000.0")
+        (work / "parameters-equilibrium.par").write_text(
+            balancing.render(), encoding="utf-8"
+        )
+        parameters.set("Equations", "InitialStressFile", f"'{prefix}-equilibrium.h5'")
+
     # A case with a restart runs up to the restart first, which writes a
     # checkpoint at its end; the run of the case restarts from it, with the
     # overrides of the restart on top of those of the case.
@@ -1863,6 +1876,26 @@ def _command_run(args):
         name, _, value = entry.partition("=")
         environment[name] = value
 
+    def refusal_problems(returncode, log):
+        # a configuration that SeisSol refuses on purpose has to be refused
+        # cleanly, with the reason in the log, rather than crash or run
+        if returncode == 0:
+            return ["the run succeeded, but a refusal was expected"]
+        if re.search(args.expect_failure, log) is None:
+            return [
+                f"the run failed with exit code {returncode}, but the "
+                f"log does not contain {args.expect_failure!r}"
+            ]
+        return []
+
+    def finish(problems):
+        result["status"] = "run"
+        result["problems"] = problems
+        record(args.result, result)
+        for problem in problems:
+            print(f"error: {problem}", file=sys.stderr)
+        return 1 if problems else 0
+
     restart_arguments = []
     if args.restart is not None:
         before_command = launch + [args.binary, "parameters-before-restart.par"]
@@ -1880,17 +1913,52 @@ def _command_run(args):
             key=lambda path: int(path.stem.rpartition("-")[2]),
         )
         if before_returncode != 0 or not checkpoints:
-            result["status"] = "run"
-            result["problems"] = [
-                f"the run up to the restart failed with exit code {before_returncode} "
-                f"or wrote no checkpoint (see seissol-before-restart.log)"
-            ]
-            record(args.result, result)
-            print(f"error: {result['problems'][0]}", file=sys.stderr)
-            return 1
+            return finish(
+                [
+                    f"the run up to the restart failed with exit code {before_returncode} "
+                    f"or wrote no checkpoint (see seissol-before-restart.log)"
+                ]
+            )
         checkpoint = checkpoints[-1].relative_to(work)
         restart_arguments = ["-c", str(checkpoint)]
         command = launch + [args.binary] + restart_arguments + ["parameters.par"]
+
+    if args.equilibrium:
+        balancing_command = launch + [
+            args.binary,
+            "--equilibrium",
+            "parameters-equilibrium.par",
+        ]
+        print("balancing the stress:", " ".join(balancing_command), flush=True)
+        files_before = files_below(work / Path(prefix).parent)
+        balancing_returncode, output = run_logged(
+            balancing_command,
+            work / "seissol-equilibrium.log",
+            cwd=work,
+            env=environment,
+        )
+        log = output.decode("utf-8", errors="replace").replace("\r\n", "\n")
+        balancing_problems = []
+        if balancing_returncode != 0:
+            if args.expect_failure is not None:
+                return finish(refusal_problems(balancing_returncode, log))
+            balancing_problems.append(
+                f"the pre-run failed with exit code {balancing_returncode} "
+                "(see seissol-equilibrium.log)"
+            )
+        else:
+            reports = sanitizer_reports(log)
+            if reports:
+                balancing_problems.append(
+                    f"{len(reports)} sanitizer report(s) of the pre-run, the first: "
+                    f"{reports[0].strip()}"
+                )
+            balancing_problems += check_log(log, None)
+            balancing_problems += check_files(
+                work, f"{prefix}-equilibrium", files_before
+            )
+        if balancing_problems:
+            return finish(balancing_problems)
 
     # the check of the run, which has to pass wherever the run is meant to; on one process, as it
     # runs without MPI
@@ -1899,6 +1967,8 @@ def _command_run(args):
         check_command = args.launcher + [
             args.binary,
             "--check=check.json",
+            # (down to the initial stress, which the run takes from the pre-run)
+            *(["--check-depth=model"] if args.equilibrium else []),
             *restart_arguments,
             "parameters.par",
         ]
@@ -1931,7 +2001,6 @@ def _command_run(args):
     log = output.decode("utf-8", errors="replace").replace("\r\n", "\n")
     sys.stdout.write(log)
 
-    result["status"] = "run"
     result["command"] = command
     result["returncode"] = returncode
     problems = []
@@ -1949,20 +2018,7 @@ def _command_run(args):
             f"{len(reports)} sanitizer report(s), the first: {reports[0].strip()}"
         )
     if args.expect_failure is not None:
-        # a configuration that SeisSol refuses on purpose has to be refused
-        # cleanly, with the reason in the log, rather than crash or run
-        if returncode == 0:
-            problems.append("the run succeeded, but a refusal was expected")
-        elif re.search(args.expect_failure, log) is None:
-            problems.append(
-                f"the run failed with exit code {returncode}, but the "
-                f"log does not contain {args.expect_failure!r}"
-            )
-        result["problems"] = problems
-        record(args.result, result)
-        for problem in problems:
-            print(f"error: {problem}", file=sys.stderr)
-        return 1 if problems else 0
+        return finish(problems + refusal_problems(returncode, log))
     problems += check_problems
     if returncode != 0:
         problems.append(f"exit code {returncode}")
@@ -2008,12 +2064,42 @@ def _command_run(args):
         problems += analysis_problems
         result["analysis"] = observed
         result["configuration"] = key
+    return finish(problems)
 
-    result["problems"] = problems
-    record(args.result, result)
-    for problem in problems:
-        print(f"error: {problem}", file=sys.stderr)
-    return 1 if problems else 0
+
+def compare_stresses(reference, candidate, prefix, tolerance):
+    """Hold the files of two pre-runs for the equilibrium against each other: the corners of the
+    cells have to be the same, and the stresses may differ by `tolerance`, relative to the largest
+    coefficient of the reference. Returns the problems and the largest difference."""
+    import h5py
+    import numpy as np
+
+    paths = [root / f"{prefix}-equilibrium.h5" for root in (reference, candidate)]
+    values = []
+    for path in paths:
+        with h5py.File(path, "r") as file:
+            values.append({name: np.array(file[name]) for name in sorted(file)})
+    expected, found = values
+    if set(expected) != set(found):
+        return [f"{paths[1]} holds {sorted(found)}, not {sorted(expected)}"], {}
+    problems = []
+    worst = {}
+    for name, entries in expected.items():
+        if entries.shape != found[name].shape:
+            problems.append(f"the shape of {name} differs between the stress files")
+            continue
+        difference = float(np.max(np.abs(entries - found[name])))
+        scale = float(np.max(np.abs(entries)))
+        worst[f"{name} of the pre-run"] = (
+            difference / scale if scale > 0.0 else difference
+        )
+        limit = 0.0 if name == "corners" else tolerance
+        if not difference <= limit * scale:
+            problems.append(
+                f"{name} of the pre-run differs by {difference:.3g}, up to {scale:.3g} large "
+                f"(tolerance {limit:g})"
+            )
+    return problems, worst
 
 
 def _command_compare(args):
@@ -2084,6 +2170,12 @@ def _command_compare(args):
         )
         problems += energy_problems
         worst.update(energy_worst)
+    if args.stress is not None:
+        stress_problems, stress_worst = compare_stresses(
+            Path(args.reference), Path(args.candidate), args.prefix, args.stress
+        )
+        problems += stress_problems
+        worst.update(stress_worst)
     result["receivers"] = args.receivers
     result["status"] = "run"
     result["tolerance"] = args.tolerance
@@ -4640,6 +4732,112 @@ def _command_plastic(args):
 
 
 # --------------------------------------------------------------------------
+# the stress in balance with the weight
+# --------------------------------------------------------------------------
+
+# How much further from the stress in balance than its projection onto the polynomials of the cells
+# the one of a pre-run may be. (A stress at rest is the discrete solution of an elliptic problem,
+# whose error is a multiple of the one of the best approximation.)
+BEYOND_POLYNOMIALS = 2.0
+
+
+def _command_equilibrium(args):
+    """Hold the stress that the pre-run of a case found against the one in balance with the
+    weight (see equilibrium.py), and look at what the check of the run said about it."""
+    import easimodel
+    import equilibrium
+    import h5py
+    import numpy as np
+
+    result = {"name": f"exact-{args.name}"}
+    case, returncode = case_to_judge(args, result)
+    if case is None:
+        return returncode
+
+    work = Path(args.work)
+    parameters = ParameterFile((work / "parameters.par").read_text(encoding="utf-8"))
+    prefix = parameters.get("Output", "OutputFile") or "output/out"
+
+    def model(section, key):
+        return easimodel.load(work / parameters.get(section, key))
+
+    material = model("Equations", "MaterialFileName")
+    before = model("Equilibrium", "StressFile")
+    manifest = json.loads(Path(args.mesh_manifest).read_text(encoding="utf-8"))
+    mesh = Path(args.mesh_manifest).parent / manifest["file"]
+    normal = np.array([0.0, 0.0, 1.0])
+    if "rotation" in manifest:
+        normal = np.array(manifest["rotation"])[:, 2]
+    with h5py.File(mesh, "r") as file:
+        groups = np.array(file["group"])
+        bottom = float((np.array(file["geometry"]) @ normal).min())
+    spec = manifest["spec"]
+    found = equilibrium.Found(work / f"{prefix}-equilibrium.h5")
+    groups = equilibrium.groups_of_layers(found.corners, groups, normal)
+    problem = equilibrium.Problem(
+        lambda group: easimodel.evaluate_at(material, (0.0, 0.0, 0.0), group),
+        lambda point, group: easimodel.evaluate_at(before, point, group),
+        found.corners,
+        groups,
+        float(parameters.get("Equations", "GravitationalAcceleration") or 9.81),
+        normal,
+        periodic=spec["periodic"][0] and spec["periodic"][1],
+        fixed=parameters.get("Equilibrium", "Sides") == "fixed",
+        bottom=bottom,
+    )
+    deviations, largest = problem.deviations(found, groups)
+    # the check of the run after the pre-run (see _command_run), on the same stress
+    checked = json.loads((work / "check.json").read_text(encoding="utf-8")).get(
+        "initialStress", {}
+    )
+    if checked.get("nodes", 0) > 0:
+        deviations["force-missing"] = checked["missingForce"]["largest"]["value"]
+    print(
+        f"the largest stress is {largest:.6g} Pa; the pre-run came to rest after "
+        f"{found.attributes['time']:.4g} s of the simulation"
+    )
+
+    capabilities = case["capabilities"]
+    key = "{}/{}/o{}/{}".format(
+        args.name,
+        capabilities["equations"],
+        capabilities["order"],
+        capabilities["precision"],
+    )
+    # What the cells keep of the waves of the pre-run falls steeply with the order: from order 4 on,
+    # it is less than what the pre-run may leave.
+    tolerance = args.tolerance_double * {2: 50.0, 3: 20.0}.get(found.order, 1.0)
+    if capabilities["precision"] == "single":
+        tolerance = max(tolerance, args.tolerance_single)
+    # what a cell cannot hold is missing in any case
+    beyond = problem.beyond_polynomials(found) / largest
+    allowed = tolerance + BEYOND_POLYNOMIALS * beyond
+    print(
+        "deviations from the stress in balance: "
+        + ", ".join(f"{name}={value:.3g}" for name, value in deviations.items())
+        + (f"; the best polynomials deviate by {beyond:.3g}" if beyond > 0.0 else "")
+    )
+    problems = [
+        f"{name} is {value:.3g}, above {allowed:.3g}"
+        for name, value in deviations.items()
+        if not value <= allowed
+    ]
+    if found.attributes["atRest"] != 1:
+        problems.append("the stress was not at rest")
+    own = parameters.get("Equilibrium", "Configuration")
+    if own and f"-o{found.order}-" not in own:
+        problems.append(f"the pre-run did not compute in {own}")
+    result["status"] = "run"
+    result["configuration"] = key
+    result["deviations"] = deviations
+    result["problems"] = problems
+    record(args.result, result)
+    for problem_text in problems:
+        print(f"error: {problem_text}", file=sys.stderr)
+    return 1 if problems else 0
+
+
+# --------------------------------------------------------------------------
 # waves with an exact solution
 # --------------------------------------------------------------------------
 
@@ -5454,6 +5652,11 @@ def main(argv=None):
         help="require every recorded value to be exactly zero",
     )
     run.add_argument(
+        "--equilibrium",
+        action="store_true",
+        help="let a pre-run balance the initial stress first, and take the stress from its file",
+    )
+    run.add_argument(
         "--restart",
         type=int,
         metavar="STEP",
@@ -5552,6 +5755,13 @@ def main(argv=None):
         metavar="TOLERANCE",
         help="compare the energy output as well, each quantity to this "
         "tolerance relative to its largest value",
+    )
+    compare.add_argument(
+        "--stress",
+        type=float,
+        metavar="TOLERANCE",
+        help="compare the stresses that the pre-runs of the two cases found as well, to this "
+        "tolerance relative to the largest one",
     )
     compare.add_argument("--result")
     compare.set_defaults(func=_command_compare)
@@ -5671,6 +5881,19 @@ def main(argv=None):
         help="print the deviations in a form that can be pasted into the table",
     )
     plastic.set_defaults(func=_command_plastic)
+
+    equilibrium = commands.add_parser(
+        "equilibrium",
+        help="hold the stress that a pre-run found against the one in balance with the weight",
+    )
+    equilibrium.add_argument("--name", required=True)
+    equilibrium.add_argument("--case-result", required=True)
+    equilibrium.add_argument("--work", required=True)
+    equilibrium.add_argument("--mesh-manifest", required=True)
+    equilibrium.add_argument("--tolerance-double", type=float, required=True)
+    equilibrium.add_argument("--tolerance-single", type=float, required=True)
+    equilibrium.add_argument("--result")
+    equilibrium.set_defaults(func=_command_equilibrium)
 
     wave = commands.add_parser("wave", help="hold a wave against its exact solution")
     wave.add_argument("--name", required=True)

@@ -16,13 +16,14 @@
 #include "Core/Geometry/MeshTools.h"
 #include "Core/Numerical/Quadrature.h"
 #include "Features/DynamicRupture/Misc.h"
+#include "Features/Equilibrium/Setup/StressModel.h"
 #include "Features/Plasticity/Physics/DruckerPrager.h"
+#include "Features/Plasticity/Setup/PlasticityModel.h"
 #include "Features/Plasticity/Setup/PlasticityNodes.h"
 #include "Features/Plasticity/Setup/PlasticityPointGenerator.h"
 #include "Simulation/PreflightMesh.h"
-#include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Datastructures.h"
-#include "WavePropagation/Setup/MaterialParameterDB.h"
+#include "WavePropagation/Setup/CellStresses.h"
 
 #include <Eigen/Core>
 #include <Eigen/Dense>
@@ -33,8 +34,8 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
-#include <set>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -42,8 +43,9 @@ namespace seissol::initializer::stresscheck {
 
 namespace {
 
-constexpr std::array<const char*, 6> StressNames{"s_xx", "s_yy", "s_zz", "s_xy", "s_yz", "s_xz"};
-constexpr const char* PressureName = "p";
+using equilibrium::PointStress;
+using equilibrium::StressNames;
+
 //! the components of the traction in the model of the faults: normal, along the strike and along
 //! the dip; each with its older name
 constexpr std::array<std::pair<const char*, const char*>, 3> TractionNames{
@@ -77,42 +79,6 @@ class Points {
   std::vector<double> xyz_;
   std::vector<std::int32_t> groups_;
 };
-
-//! @brief The stress at a point.
-struct PointStress {
-  //! as the model gives it: s_xx, s_yy, s_zz, s_xy, s_yz and s_xz
-  std::array<double, StressNames.size()> given{};
-  double pressure{0};
-
-  [[nodiscard]] Eigen::Matrix3d effective() const {
-    const auto& s = given;
-    Eigen::Matrix3d tensor;
-    tensor << s[0], s[3], s[5], s[3], s[1], s[4], s[5], s[4], s[2];
-    return tensor;
-  }
-  //! @brief The stress that carries the weight: the pore pressure, if there is one, takes its part.
-  [[nodiscard]] Eigen::Matrix3d total() const {
-    return effective() - pressure * Eigen::Matrix3d::Identity();
-  }
-};
-
-std::vector<PointStress>
-    stressAt(data::DataReader& model, const Points& points, bool withPressure) {
-  std::vector<PointStress> stress(points.size());
-  if (stress.empty()) {
-    return stress;
-  }
-  auto table = points.table();
-  constexpr std::size_t Stride = sizeof(PointStress) / sizeof(double);
-  for (std::size_t i = 0; i < StressNames.size(); ++i) {
-    table.bindView<double>(StressNames[i], data::Direction::Out, stress[0].given.data(), Stride, i);
-  }
-  if (withPressure) {
-    table.bindView<double>(PressureName, data::Direction::Out, &stress[0].pressure, Stride);
-  }
-  data::evaluate(model, table, "the initial stress of the rock");
-  return stress;
-}
 
 //! @brief Spreads the numbers of the nodes evenly (the finalizer of splitmix64).
 std::uint64_t hashOf(std::uint64_t value) {
@@ -165,7 +131,7 @@ std::vector<std::string> faultStressNames(data::DataReader& model) {
   if (traction.size() == Cell::Dim) {
     return traction;
   }
-  if (missingStresses(supplied).empty()) {
+  if (equilibrium::missingStresses(supplied).empty()) {
     return {StressNames.begin(), StressNames.end()};
   }
   return {};
@@ -219,19 +185,36 @@ double quantile(const std::vector<double>& sorted, double share) {
 
 } // namespace
 
-std::vector<std::string> missingStresses(const std::set<std::string>& supplied) {
-  std::vector<std::string> missing;
-  for (const auto* name : StressNames) {
-    if (!supplied.contains(name)) {
-      missing.emplace_back(name);
+//! @brief Points in the rock, each in a cell of the mesh.
+class StressCheck::RockPoints : public Points {
+  public:
+  void add(const Eigen::Vector3d& point, int group, const CellPlace& cell) {
+    Points::add(point, group);
+    const auto [found, isNew] = positions_.emplace(cell.id, ids_.size());
+    if (isNew) {
+      ids_.push_back(cell.id);
+      centers_.push_back(cell.center);
     }
+    cells_.push_back(found->second);
   }
-  return missing;
-}
+  //! @brief The indices of the cells in the mesh file, each once, and their centers.
+  [[nodiscard]] const std::vector<std::size_t>& ids() const { return ids_; }
+  [[nodiscard]] const std::vector<Eigen::Vector3d>& centers() const { return centers_; }
+  //! @brief The position in ids() of the cell of the point @p i .
+  [[nodiscard]] std::size_t cellOf(std::size_t i) const { return cells_[i]; }
+
+  private:
+  std::unordered_map<std::size_t, std::size_t> positions_;
+  std::vector<std::size_t> ids_;
+  std::vector<Eigen::Vector3d> centers_;
+  std::vector<std::size_t> cells_;
+};
 
 StressCheck::StressCheck(StressCheckSettings settings)
     : settings_(std::move(settings)),
-      withPressure_(data::suppliedParameters(*settings_.stress).contains(PressureName)),
+      withPressure_(
+          settings_.stressFile.has_value() ||
+          data::suppliedParameters(*settings_.stress).contains(equilibrium::PressureName)),
       largestHash_(settings_.nodes <= settings_.sample ? std::numeric_limits<std::uint64_t>::max()
                                                        : std::numeric_limits<std::uint64_t>::max() /
                                                              settings_.nodes * settings_.sample),
@@ -243,6 +226,33 @@ bool StressCheck::isRock(int group) const {
   return dispatchConfig(settings_.runConfigs.configOfGroup(group), [](auto cfg) {
     return model::MaterialOf<decltype(cfg)>::SupportsPlasticity;
   });
+}
+
+StressCheck::CellPlace StressCheck::placeOf(const meshscan::CellChunk& chunk, std::size_t cell) {
+  const auto corners = cornersOf(chunk, cell);
+  return {.id = chunk.first + cell,
+          .center = 0.25 * (corners[0] + corners[1] + corners[2] + corners[3])};
+}
+
+std::vector<PointStress> StressCheck::stressAt(const RockPoints& points) const {
+  std::vector<PointStress> stress(points.size());
+  if (stress.empty()) {
+    return stress;
+  }
+  if (!settings_.stressFile.has_value()) {
+    auto table = points.table();
+    equilibrium::bindStress(table, stress, withPressure_);
+    data::evaluate(*settings_.stress, table, "the initial stress of the rock");
+    return stress;
+  }
+  const auto stresses =
+      readCellStresses(settings_.stressFile.value(), points.ids(), points.centers());
+#pragma omp parallel for schedule(static)
+  for (std::size_t i = 0; i < stress.size(); ++i) {
+    stress[i].given = stresses.at(points.cellOf(i), points[i]);
+    stress[i].pressure = stresses.pressureAt(points.cellOf(i), points[i]);
+  }
+  return stress;
 }
 
 void StressCheck::visit(const meshscan::CellChunk& chunk, const std::vector<double>& densities) {
@@ -284,6 +294,7 @@ void StressCheck::offerFaces(const meshscan::CellChunk& chunk, std::size_t cell)
     }
     FaceCorners seen;
     seen.group = chunk.groups[cell];
+    seen.cell = placeOf(chunk, cell);
     std::array<std::uint64_t, 3> nodes{};
     for (std::size_t k = 0; k < nodes.size(); ++k) {
       const auto vertex = MeshTools::FACE2NODES[face][k];
@@ -313,13 +324,15 @@ void StressCheck::addForces(const meshscan::CellChunk& chunk,
     std::size_t face{0};
   };
   std::vector<BoundaryFace> boundary;
-  Points points;
+  RockPoints points;
   for (const auto cell : cells) {
     const auto corners = cornersOf(chunk, cell);
+    const auto place = placeOf(chunk, cell);
     for (const auto& point : cellPoints) {
       points.add((1 - point[0] - point[1] - point[2]) * corners[0] + point[0] * corners[1] +
                      point[1] * corners[2] + point[2] * corners[3],
-                 chunk.groups[cell]);
+                 chunk.groups[cell],
+                 place);
     }
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
       const auto type = chunk.faces[cell][face].type;
@@ -339,10 +352,10 @@ void StressCheck::addForces(const meshscan::CellChunk& chunk,
   for (const auto& face : boundary) {
     const auto corners = cornersOfFace(face);
     for (const auto& point : facePoints) {
-      points.add(pointOf(corners, point), chunk.groups[face.cell]);
+      points.add(pointOf(corners, point), chunk.groups[face.cell], placeOf(chunk, face.cell));
     }
   }
-  const auto stress = stressAt(*settings_.stress, points, withPressure_);
+  const auto stress = stressAt(points);
   for (const auto& point : stress) {
     findings_.scale = std::max(findings_.scale, point.total().cwiseAbs().maxCoeff());
   }
@@ -424,10 +437,19 @@ void StressCheck::addYielding(const meshscan::CellChunk& chunk,
         const PlasticityPointGenerator generator(CellToVertexArray::subset(all, ofConfig),
                                                  plasticityNodes<Cfg>(),
                                                  settings_.plasticityParameters.pointwise);
-        std::vector<model::Plasticity> parameters;
-        MaterialParameterDB<model::Plasticity> database;
-        database.setMaterialVector(&parameters);
-        database.evaluate(*settings_.plasticity, generator);
+        const bool fromFile = settings_.stressFile.has_value();
+        auto parameters = evaluatePlasticity(*settings_.plasticity, generator, fromFile);
+        if (fromFile) {
+          std::vector<std::size_t> ids;
+          std::vector<Eigen::Vector3d> centers;
+          for (const auto cell : ofConfig) {
+            const auto place = placeOf(chunk, cell);
+            ids.push_back(place.id);
+            centers.push_back(place.center);
+          }
+          setInitialStress(
+              readCellStresses(settings_.stressFile.value(), ids, centers), generator, parameters);
+        }
 
         const auto pointsPerCell = generator.outputPerCell();
         for (std::size_t i = 0; i < ofConfig.size(); ++i) {
@@ -453,9 +475,7 @@ void StressCheck::addYielding(const meshscan::CellChunk& chunk,
           ++findings_.plasticCells;
           if (beyond > 0) {
             ++findings_.yieldingCells;
-            const auto corners = cornersOf(chunk, ofConfig[i]);
-            findings_.beyondStrength.offer(
-                beyond, 0.25 * (corners[0] + corners[1] + corners[2] + corners[3]));
+            findings_.beyondStrength.offer(beyond, placeOf(chunk, ofConfig[i]).center);
           }
         }
       }
@@ -465,16 +485,16 @@ void StressCheck::addYielding(const meshscan::CellChunk& chunk,
 
 void StressCheck::checkSurface(StressFindings& findings) const {
   const auto facePoints = quadrature::simplexRule<2>(QuadraturePoints).first;
-  Points points;
+  RockPoints points;
   std::vector<Eigen::Vector3d> normals;
   for (const auto& [hash, face] : surface_.entries()) {
     const Eigen::Vector3d normal = areaNormal(face.corners).normalized();
     for (const auto& point : facePoints) {
-      points.add(pointOf(face.corners, point), face.group);
+      points.add(pointOf(face.corners, point), face.group, face.cell);
       normals.push_back(normal);
     }
   }
-  const auto stress = stressAt(*settings_.stress, points, withPressure_);
+  const auto stress = stressAt(points);
   findings.surfaceFaces = surface_.entries().size();
   for (std::size_t p = 0; p < stress.size(); ++p) {
     findings.surface.offer((stress[p].effective() * normals[p]).norm(), points[p]);
@@ -492,7 +512,7 @@ void StressCheck::checkFaults(StressFindings& findings) const {
   const auto facePoints = quadrature::simplexRule<2>(QuadraturePoints).first;
   // the same points in the model of the faults, and in the rock on one side or both sides of them
   Points onFault;
-  Points inRock;
+  RockPoints inRock;
   std::vector<Eigen::Vector3d> normals;
   std::vector<std::size_t> sides;
   for (const auto& [hash, face] : faults_.entries()) {
@@ -513,13 +533,13 @@ void StressCheck::checkFaults(StressFindings& findings) const {
       sides.push_back(0);
       for (const auto& side : {face.plus, face.minus}) {
         if (side.has_value()) {
-          inRock.add(point, side->group);
+          inRock.add(point, side->group, side->cell);
           ++sides.back();
         }
       }
     }
   }
-  const auto rock = stressAt(*settings_.stress, inRock, withPressure_);
+  const auto rock = stressAt(inRock);
   const auto fault = faultTractionAt(*settings_.fault, names, onFault, normals);
   findings.faultFaces = faults_.entries().size();
   std::size_t next = 0;
@@ -535,7 +555,7 @@ void StressCheck::checkFaults(StressFindings& findings) const {
 
 StressFindings StressCheck::findings() const {
   auto findings = findings_;
-  findings.effective = withPressure_;
+  findings.withPressure = withPressure_;
   std::vector<double> missing;
   double force = 0;
   double weight = 0;

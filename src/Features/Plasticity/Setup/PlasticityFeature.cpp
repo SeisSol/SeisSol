@@ -8,9 +8,11 @@
 #include "PlasticityFeature.h"
 
 #include "Core/Common/ConfigDispatch.h"
+#include "Core/Common/Constants.h"
 #include "Core/Data/DataReader.h"
 #include "Core/Data/SimulationFiles.h"
 #include "Core/Geometry/CellToVertexArray.h"
+#include "Core/Geometry/CellTransform.h"
 #include "Core/Geometry/MeshReader.h"
 #include "Core/IO/Instance/Checkpoint/CheckpointManager.h"
 #include "Core/Kernels/GlobalDataStore.h"
@@ -22,6 +24,7 @@
 #include "Core/TimeStepping/TimeManager.h"
 #include "Features/Plasticity/Physics/Plasticity.h"
 #include "Features/Plasticity/PlasticityParameters.h"
+#include "Features/Plasticity/Setup/PlasticityModel.h"
 #include "Features/Plasticity/Setup/PlasticityNodes.h"
 #include "Features/Plasticity/Setup/PlasticityPointGenerator.h"
 #include "Features/Plasticity/Solver/PlasticityRecorder.h"
@@ -29,9 +32,10 @@
 #include "Features/Plasticity/Solver/Storage.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Datastructures.h"
-#include "WavePropagation/Setup/MaterialParameterDB.h"
+#include "WavePropagation/Setup/CellStresses.h"
 #include "WavePropagation/Solver/Storage.h"
 
+#include <Eigen/Core>
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -39,20 +43,41 @@
 #include <mpi.h>
 #include <string>
 #include <utility>
+#include <utils/logger.h>
 #include <vector>
 
 namespace seissol::kernels {
 
 namespace {
 
+/// The initial stress that the file `file` has in the cells `meshIds` of the mesh `mesh`.
+/// Collective.
+initializer::CellStresses stressOf(const std::string& file,
+                                   const std::vector<std::size_t>& meshIds,
+                                   const geometry::MeshReader& mesh) {
+  std::vector<std::size_t> ids;
+  std::vector<Eigen::Vector3d> centers;
+  ids.reserve(meshIds.size());
+  centers.reserve(meshIds.size());
+  for (const auto meshId : meshIds) {
+    ids.push_back(mesh.getElements()[meshId].globalId);
+    centers.push_back(geometry::AffineTransform::fromMeshCell(meshId, mesh)
+                          .refToSpace(Eigen::Vector3d(Cell::ReferenceBarycenter.data())));
+  }
+  return initializer::readCellStresses(file, ids, centers, Mpi::mpi.comm());
+}
+
 /**
  * Sets the parameters of the plasticity of the cells of the configuration `Cfg` in `cells`: queries
- * the easi files `files` at the nodes of the plasticity of the cells of the mesh `ctv` that the
- * configuration holds (or at their barycenters, unless `pointwise`), each file once, with `loader`.
+ * the easi files `files` at the nodes of the plasticity of the cells of the mesh `mesh` that the
+ * configuration holds (or at their barycenters, unless `pointwise`), each file once, with `loader`;
+ * and the initial stress from `stressFile`, if it is not empty. `ctv` has the cells of the mesh.
  */
 template <typename Cfg>
 void initPlasticityOfConfig(LTS::Storage& cells,
+                            const geometry::MeshReader& mesh,
                             const initializer::CellToVertexArray& ctv,
+                            const std::string& stressFile,
                             const initializer::parameters::SimulationFiles& files,
                             const data::ModelLoader& loader,
                             bool pointwise) {
@@ -80,15 +105,21 @@ void initPlasticityOfConfig(LTS::Storage& cells,
     positions[meshIds[i]] = i;
   }
 
-  const auto generator = std::make_shared<initializer::PlasticityPointGenerator>(
+  const initializer::PlasticityPointGenerator generator(
       initializer::CellToVertexArray::subset(ctv, meshIds),
       initializer::plasticityNodes<Cfg>(),
       pointwise);
-  std::vector<std::vector<model::Plasticity>> parameters(files.files.size());
-  for (std::size_t i = 0; i < parameters.size(); ++i) {
-    initializer::MaterialParameterDB<model::Plasticity> parameterDB;
-    parameterDB.setMaterialVector(&parameters[i]);
-    parameterDB.evaluate(*loader(files.files[i], {"x", "y", "z"}), *generator);
+  std::vector<std::vector<model::Plasticity>> parameters;
+  parameters.reserve(files.files.size());
+  for (const auto& file : files.files) {
+    parameters.push_back(initializer::evaluatePlasticity(
+        *loader(file, {"x", "y", "z"}), generator, !stressFile.empty()));
+  }
+  if (!stressFile.empty()) {
+    const auto stresses = stressOf(stressFile, meshIds, mesh);
+    for (auto& ofFile : parameters) {
+      initializer::setInitialStress(stresses, generator, ofFile);
+    }
   }
 
   const std::size_t pointsPerCell = pointwise ? model::PlasticityData<Cfg>::PointCount : 1;
@@ -123,11 +154,13 @@ void initPlasticityOfConfig(LTS::Storage& cells,
 PlasticityFeature::PlasticityFeature(RunContext& run,
                                      initializer::parameters::PlasticityParameters parameters,
                                      std::vector<std::string> files,
+                                     std::string stressFile,
                                      GlobalDataStore& globalData,
                                      LTS::Storage& cells,
                                      const geometry::MeshReader& mesh)
     : run_(run), parameters_(std::move(parameters)), files_(std::move(files)),
-      globalData_(globalData), moment_(cells, mesh, parameters_.enabled) {}
+      stressFile_(std::move(stressFile)), globalData_(globalData),
+      moment_(cells, mesh, parameters_.enabled) {}
 
 void PlasticityFeature::addStorage(LTS::Storage& cells) {
   LTSPlasticity::addTo(cells, parameters_.enabled);
@@ -166,10 +199,14 @@ void PlasticityFeature::initModel(const geometry::MeshReader& mesh,
   const auto ctv = initializer::CellToVertexArray::fromMeshReader(mesh);
   const initializer::parameters::SimulationFiles files(files_);
   const auto loader = run_.modelLoader();
+  if (!stressFile_.empty()) {
+    logInfo() << "The plasticity takes the initial stress of the rock from" << stressFile_;
+  }
   forEachConfig([&](auto cfg) {
     using Cfg = decltype(cfg);
     if constexpr (model::MaterialOf<Cfg>::SupportsPlasticity) {
-      initPlasticityOfConfig<Cfg>(cells, ctv, files, loader, parameters_.pointwise);
+      initPlasticityOfConfig<Cfg>(
+          cells, mesh, ctv, stressFile_, files, loader, parameters_.pointwise);
     }
   });
 }

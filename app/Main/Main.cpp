@@ -19,6 +19,7 @@
 #include "Core/Parallel/MPI.h"
 #include "Core/Parallel/SystemInfo.h"
 #include "Core/TimeStepping/Clustering/VertexWeights/MeasuredCellCosts.h"
+#include "Simulation/EquilibriumRun.h"
 #include "Simulation/InitProcedure/Init.h"
 #include "Simulation/Parameters/OutputParameters.h"
 #include "Simulation/Parameters/ParameterOverrides.h"
@@ -253,6 +254,13 @@ utils::Args commandLine() {
   args.addAdditionalOption("parameterfile", "The parameter file", false);
   args.addOption(
       "checkpoint", 'c', "The checkpoint file to restart from", utils::Args::Required, false);
+  args.addOption("equilibrium",
+                 0,
+                 "Looks for the initial stress that carries the weight of the rock, instead of "
+                 "running the simulation, and writes it to a file for the run (see the section "
+                 "equilibrium of the parameter file)",
+                 utils::Args::No,
+                 false);
   // taken out of the command line before parsing it (see extractOverrides); here for the help
   args.addOption("set",
                  0,
@@ -289,6 +297,10 @@ int checkMain(int argc, char* argv[], const seissol::initializer::CheckOptions& 
   const auto parsed = args.parse(argc, argv);
   if (parsed != utils::Args::Success) {
     return parsed == utils::Args::Help ? 0 : 1;
+  }
+  if (args.isSet("equilibrium")) {
+    logError() << "--check is about the run, whose initial stress it compares with the weight of"
+               << "the rock; not about the pre-run (--equilibrium).";
   }
   const auto* parameterFile = args.getAdditionalArgument("parameterfile", "parameters.par");
   const auto checkpoint =
@@ -513,7 +525,7 @@ int main(int argc, char* argv[]) {
     seissol::initializer::parameters::applyOverrides(*yamlParams, overrides);
     seissol::initializer::parameters::ParameterReader parameterReader(
         *yamlParams, parameterFile, false);
-    const auto parameters = [&] {
+    const auto givenParameters = [&] {
       try {
         return seissol::initializer::parameters::readSeisSolParameters(&parameterReader);
       } catch (const std::exception& error) {
@@ -528,6 +540,15 @@ int main(int argc, char* argv[]) {
       logError() << "The override" << entry.name()
                  << "names a parameter that SeisSol does not read; check its spelling.";
     }
+
+    const bool balancing = args.isSet("equilibrium");
+    if (balancing) {
+      logInfo() << "This is the pre-run that looks for the initial stress in equilibrium.";
+      if (args.isSet("checkpoint")) {
+        logError() << "The pre-run for the equilibrium cannot start from a checkpoint.";
+      }
+    }
+    const auto parameters = balancing ? seissol::equilibriumRun(givenParameters) : givenParameters;
 
     // Short runs first, each measuring what the cells cost for the partition of the next one; then
     // the actual run, partitioned by the costs the last of them measured.
@@ -565,6 +586,7 @@ int main(int argc, char* argv[]) {
           args.isSet("checkpoint")
               ? std::make_optional<std::string>(args.getArgument<const char*>("checkpoint"))
               : std::nullopt);
+      seissolInstance.runSummary()["invocation"]["equilibrium"] = balancing;
       if (measuredCosts.has_value()) {
         seissolInstance.setMeasuredCosts(&measuredCosts.value());
       }
