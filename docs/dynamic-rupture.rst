@@ -308,6 +308,7 @@ What it costs, and what it does not do:
 * The cells at the faults need a solid without pores: an elastic, an anisotropic or a viscoelastic one.
   On a GPU, TensorForge has to generate the kernels.
   SeisSol refuses :code:`'weak'` otherwise.
+  In porous rock, :code:`strengthNormalStress = 'linear'` does most of the same: in TPV5 with such a rock, it takes the error of the final slip from 12 % to 0.6 %, and from 57 % to 2.5 % with twice the friction and half the normal stress.
 * The output on the fault and the seismograms contain what the fields do.
   The volume output shows the stress projected onto the polynomials of the cell, and the :ref:`energy output<energy_output>` leaves the energy of the fields out.
 
