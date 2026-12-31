@@ -1,0 +1,41 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The sandstone of material-poroelastic.yaml with the permeability of gravel. The drag stops the
+# pore fluid within rho_fluid * tortuosity / porosity * permeability / viscosity = 16 ms, about a
+# period of the waves of the cases; in the sandstone, within 9 us, less than a time step.
+# Group 2, the far half of mat48, has a matrix of half the moduli.
+!Any
+components:
+  - !GroupFilter
+    groups: 1
+    components: !ConstantMap
+      map:
+        bulk_solid:   40.0e9
+        rho:          2500.0
+        lambda:       12.0e9
+        mu:           10.0e9
+        porosity:     0.2
+        permeability: 1.0e-9
+        tortuosity:   3.0
+        bulk_fluid:   2.5e9
+        rho_fluid:    1040.0
+        viscosity:    0.001
+  - !GroupFilter
+    groups: 2
+    components: !ConstantMap
+      map:
+        bulk_solid:   40.0e9
+        rho:          2500.0
+        lambda:       6.0e9
+        mu:           5.0e9
+        porosity:     0.2
+        permeability: 1.0e-9
+        tortuosity:   3.0
+        bulk_fluid:   2.5e9
+        rho_fluid:    1040.0
+        viscosity:    0.001

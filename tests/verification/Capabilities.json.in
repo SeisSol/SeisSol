@@ -12,5 +12,6 @@
   "openmp": @SEISSOL_CAP_OPENMP@,
   "device-backend": "@SEISSOL_CAP_DEVICE@",
   "scipy": @SEISSOL_CAP_SCIPY@,
+  "easi-lua": @SEISSOL_CAP_EASI_LUA@,
   "asagi": @SEISSOL_CAP_ASAGI@
 }
