@@ -28,8 +28,8 @@ jobs:
   # Build SeisSol once per compiler, as master does: one executable of all
   # configurations of the set ci-cpu (scripts/compile/compile-variants.yaml),
   # whose tests run the verification cases in each of them. NVHPC builds the
-  # smaller set ci-nvhpc, three files at a time, as it needs far more memory than
-  # the other compilers.
+  # smaller set ci-nvhpc, two files at a time: it takes up to 6.5 GB for one of
+  # them, and the runner has 16 GB.
   # ---------------------------------------------------------------------------
   seissol-build-test:
     name: seissol-build-test<${{matrix.setup.name}}, ${{matrix.arch}}, ${{matrix.build_type}}>
@@ -80,7 +80,7 @@ jobs:
             container: seissol/gha-gpu-nvhpc:davschneller-gpu-image
             configs: ci-nvhpc
             parallel-builds: 1
-            jobs: 3
+            jobs: 2
             pythonbreak: true
             werror: "OFF"
     steps:
