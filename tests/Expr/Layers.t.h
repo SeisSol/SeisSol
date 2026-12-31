@@ -486,8 +486,8 @@ TEST_SUITE("expr layers") {
         }
       }
       if (down) {
-        std::reverse(depthsInFile.begin(), depthsInFile.end());
-        std::reverse(xsInFile.begin(), xsInFile.end());
+        std::ranges::reverse(depthsInFile);
+        std::ranges::reverse(xsInFile);
       }
       REQUIRE(nc_put_var_double(file, depth, depthsInFile.data()) == NC_NOERR);
       REQUIRE(nc_put_var_double(file, x, xsInFile.data()) == NC_NOERR);
@@ -501,7 +501,7 @@ TEST_SUITE("expr layers") {
       for (std::size_t i = 0; i < xs.size(); ++i) {
         values += (i == 0 ? "(" : ", (") + std::to_string(rhoAt(k, i)) + ")";
       }
-      values += ")";
+      values += ')';
     }
     const double nan = std::numeric_limits<double>::quiet_NaN();
     const std::vector<double> x = {0.5, 0.25, 0.0, 1.0, 0.75, -1.0, 2.0, nan, 0.5, 1.5, 1.25};

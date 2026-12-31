@@ -299,7 +299,7 @@ std::optional<std::vector<AsagiAxis>>
     }
     axes.push_back(axis);
   }
-  std::reverse(axes.begin(), axes.end());
+  std::ranges::reverse(axes);
   return axes;
 }
 
@@ -498,7 +498,7 @@ AsagiLiteGrid::Error AsagiLiteGrid::open(const std::string& filename,
     if (!axis.kind.has_value()) {
       return problem("has coordinates that neither increase nor decrease");
     }
-    const bool isTime = timeAxis_.has_value() && static_cast<std::size_t>(*timeAxis_) == d;
+    const bool isTime = timeAxis_.has_value() && std::cmp_equal(*timeAxis_, d);
     if (isTime && (axis.kind != AxisKind::Uniform || axis.descends)) {
       return problem("is the time axis, whose coordinates have to increase, at equal distances "
                      "(without `time` in the declaration, SeisSol reads the whole file, and any "
@@ -540,7 +540,7 @@ AsagiLiteGrid::Error AsagiLiteGrid::open(const std::string& filename,
                      ", more than " + std::to_string(MaxKnotsOfFile));
     }
     if (axis.descends) {
-      std::reverse(nodes.begin(), nodes.end());
+      std::ranges::reverse(nodes);
     }
     inverseSpacings_[d].clear();
     for (std::size_t k = 0; k + 1 < nodes.size(); ++k) {
@@ -813,9 +813,8 @@ void AsagiLiteGrid::geometry(GridGeometry& out) const {
 }
 
 bool AsagiLiteGrid::lookupsOnly() const noexcept {
-  return lookupsOnly_ || std::any_of(knots_.begin(), knots_.end(), [](const auto& knots) {
-           return !knots.empty();
-         });
+  return lookupsOnly_ ||
+         std::ranges::any_of(knots_, [](const auto& knots) { return !knots.empty(); });
 }
 
 void AsagiLiteGrid::sample(const double* x, double* out) const {

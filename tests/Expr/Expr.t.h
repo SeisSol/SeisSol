@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <numbers>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -558,7 +559,7 @@ TEST_SUITE("Expr::Lower") {
       for (const auto& [prefix, x, y] :
            {std::make_tuple("peak", "v1", "v2"), std::make_tuple("peak_hp", "y1", "y2")}) {
         for (int i = 0; i < n; ++i) {
-          const NodeId angle = a.konst(3.141592653589793 * i / n);
+          const NodeId angle = a.konst(std::numbers::pi * i / n);
           const NodeId along = a.pw(Fn::Add,
                                     a.pw(Fn::Mul, a.field(x), a.pw(Fn::Cos, angle)),
                                     a.pw(Fn::Mul, a.field(y), a.pw(Fn::Sin, angle)));

@@ -90,7 +90,7 @@ expr::Program withOutputsOf(const expr::Program& program, const DataTable& table
   const bool all =
       std::all_of(program.outputs().begin(),
                   program.outputs().end(),
-                  [&](const expr::VarSpec& output) { return columns.count(output.name) != 0; });
+                  [&](const expr::VarSpec& output) { return columns.contains(output.name); });
   if (all) {
     return program;
   }
@@ -109,7 +109,7 @@ expr::Program withOutputsOf(const expr::Program& program, const DataTable& table
   }
   std::vector<expr::NodeId> roots;
   for (std::size_t i = 0; i < program.outputs().size(); ++i) {
-    if (columns.count(program.outputs()[i].name) != 0) {
+    if (columns.contains(program.outputs()[i].name)) {
       roots.push_back(program.roots()[i]);
     }
   }
@@ -122,7 +122,7 @@ expr::Program withOutputsOf(const expr::Program& program, const DataTable& table
   }
   const auto read = expr::channelsRead(program, roots);
   for (const auto& input : program.inputs()) {
-    if (read.count(input.name) != 0) {
+    if (read.contains(input.name)) {
       pruned.addInput(input.name, input.type);
     }
   }
@@ -131,7 +131,7 @@ expr::Program withOutputsOf(const expr::Program& program, const DataTable& table
   }
   for (std::size_t i = 0; i < program.outputs().size(); ++i) {
     const auto& output = program.outputs()[i];
-    if (columns.count(output.name) != 0) {
+    if (columns.contains(output.name)) {
       pruned.addOutput(output.name, output.type, program.roots()[i]);
     }
   }

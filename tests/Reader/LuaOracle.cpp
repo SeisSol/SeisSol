@@ -269,7 +269,7 @@ std::vector<std::string> parameterNames(lua_State* luaState) {
   lua_pushvalue(luaState, -1);
   lua_getinfo(luaState, ">u", &debug);
   std::vector<std::string> names;
-  for (int i = 1; i <= debug.nparams; ++i) {
+  for (int i = 1; std::cmp_less_equal(i, debug.nparams); ++i) {
     const char* name = lua_getlocal(luaState, nullptr, i);
     if (name == nullptr) {
       break;
@@ -289,7 +289,7 @@ std::vector<std::string> sortedKeys(lua_State* luaState, int index) {
     }
     lua_pop(luaState, 1);
   }
-  std::sort(keys.begin(), keys.end());
+  std::ranges::sort(keys);
   return keys;
 }
 
@@ -344,7 +344,7 @@ void LuaOracle::readMetadata(const LuaStateState& state) {
     }
   } else {
     for (std::size_t i = 1; i < parameters.size(); ++i) {
-      const auto found = std::find(stateNames_.begin(), stateNames_.end(), parameters[i]);
+      const auto found = std::ranges::find(stateNames_, parameters[i]);
       if (found != stateNames_.end()) {
         arguments_.push_back(Argument{
             .state = true, .index = static_cast<std::size_t>(found - stateNames_.begin())});
@@ -404,7 +404,7 @@ void LuaOracle::call(const reader::scripting::DataTable& table) {
   // With positional results, a state takes the output of its name.
   std::vector<std::size_t> stateOutput(stateNames_.size(), outputs_.size());
   for (std::size_t s = 0; s < stateNames_.size(); ++s) {
-    const auto found = std::find(outputs_.begin(), outputs_.end(), stateNames_[s]);
+    const auto found = std::ranges::find(outputs_, stateNames_[s]);
     stateOutput[s] = static_cast<std::size_t>(found - outputs_.begin());
   }
 
@@ -478,7 +478,7 @@ void LuaOracle::call(const reader::scripting::DataTable& table) {
           lua_getfield(luaState, named, name.c_str());
         }
       } else {
-        if (results < static_cast<int>(outputs_.size())) {
+        if (std::cmp_less(results, outputs_.size())) {
           logError() << "Lua: `evaluate` returned" << results << "values instead of"
                      << outputs_.size() << ".";
         }

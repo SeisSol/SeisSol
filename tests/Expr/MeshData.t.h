@@ -47,7 +47,7 @@ std::string withoutPositions(const Program& program) {
   while (from < text.size()) {
     const std::size_t end = text.find('\n', from);
     const std::string line = text.substr(from, end - from + 1);
-    if (line.rfind("meta line", 0) != 0) {
+    if (!line.starts_with("meta line")) {
       out += line;
     }
     from = end == std::string::npos ? text.size() : end + 1;

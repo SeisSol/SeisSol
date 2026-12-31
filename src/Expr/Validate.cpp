@@ -38,7 +38,7 @@ void checkNames(const Program& program) {
   for (const StateSpec& s : program.state()) {
     // A name that is both an input and a state has two readers with two
     // different storage classes and no rule to pick between them.
-    if (inputs.count(s.name) != 0) {
+    if (inputs.contains(s.name)) {
       fail("state '" + s.name + "' collides with an input of the same name");
     }
     if (!inputs.insert(s.name).second) {
@@ -78,7 +78,7 @@ void checkNode(const Program& program, NodeId id, const std::unordered_set<int>&
   case Kind::Const:
     break;
   case Kind::Field:
-    if (bound.count(n.ch) == 0) {
+    if (!bound.contains(n.ch)) {
       fail("channel '" + arena.channelName(n.ch) +
            "' is read but declared as neither an input "
            "nor a state");

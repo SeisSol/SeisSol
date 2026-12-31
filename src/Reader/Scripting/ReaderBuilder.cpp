@@ -214,8 +214,7 @@ std::unique_ptr<DataReader> buildEasi(const std::string& path,
 }
 
 bool endsWith(const std::string& text, const std::string& suffix) {
-  return text.size() >= suffix.size() &&
-         text.compare(text.size() - suffix.size(), suffix.size(), suffix) == 0;
+  return text.size() >= suffix.size() && text.ends_with(suffix);
 }
 
 /// The kind of a script path: its prefix, else its extension; easi without either.

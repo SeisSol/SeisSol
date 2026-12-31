@@ -362,11 +362,11 @@ void checkGrids(const Program& program, GridStore& store, const std::vector<std:
       logError() << "expr: the grid" << path << "keeps no array to sample.";
       continue;
     }
-    if (static_cast<std::int32_t>(view->dimensions) != use.dimensions) {
+    if (std::cmp_not_equal(view->dimensions, use.dimensions)) {
       logError() << "expr: a lookup on the grid" << path << "passes" << use.dimensions
                  << "coordinates, but the grid has" << view->dimensions << "dimensions.";
     }
-    if (use.components > static_cast<std::int32_t>(view->components)) {
+    if (std::cmp_greater(use.components, view->components)) {
       logError() << "expr: a lookup on the grid" << path << "requests component"
                  << use.components - 1 << "of" << view->components << ".";
     }
@@ -652,7 +652,7 @@ void gatherStates(const Binding& binding,
   if (binding.dataType() == ComputeType::F32) {
     std::vector<float> values(binding.states().size() * count);
     binding.gatherState(bases, baseCount, first, count, values.data());
-    std::copy(values.begin(), values.end(), dst);
+    std::ranges::copy(values, dst);
   } else {
     binding.gatherState(bases, baseCount, first, count, dst);
   }
@@ -800,7 +800,7 @@ class CheckedKernel final : public Kernel {
       return;
     }
     const auto& points = tracker_->points;
-    const auto lower = std::lower_bound(points.begin(), points.end(), first);
+    const auto lower = std::ranges::lower_bound(points, first);
     const auto upper = std::lower_bound(lower, points.end(), first + count);
     if (lower == upper ||
         !samePoints(*binding_,
@@ -867,7 +867,7 @@ class CheckedKernel final : public Kernel {
             gave.end(), value.begin(), value.begin() + static_cast<std::ptrdiff_t>(stateCount));
       }
     }
-    const std::lock_guard<std::mutex> lock(tracker_->mutex);
+    const std::scoped_lock lock(tracker_->mutex);
     const auto offset = static_cast<std::size_t>(lower - points.begin());
     for (std::size_t j = 0; j < before.size(); ++j) {
       tracker_->inputs[offset + j] = std::move(before[j]);
@@ -982,11 +982,11 @@ CallPool poolOf(std::size_t first,
       const std::uint64_t hash = splitMix64(identity(point));
       if (heap.size() < size) {
         heap.emplace_back(hash, point);
-        std::push_heap(heap.begin(), heap.end());
+        std::ranges::push_heap(heap);
       } else if (hash < heap.front().first) {
-        std::pop_heap(heap.begin(), heap.end());
+        std::ranges::pop_heap(heap);
         heap.back() = Hashed{hash, point};
-        std::push_heap(heap.begin(), heap.end());
+        std::ranges::push_heap(heap);
       }
     }
   }
@@ -1007,7 +1007,7 @@ CallPool poolOf(std::size_t first,
     pool.scope.bound = std::max(pool.scope.bound, hash);
     pool.points.push_back(point);
   }
-  std::sort(pool.points.begin(), pool.points.end());
+  std::ranges::sort(pool.points);
   for (const std::size_t point : pool.points) {
     pool.identities.push_back(identity(point));
   }
@@ -1640,7 +1640,7 @@ void reportFailure(const std::string& message, bool raise) {
   }
   // the first of the threads that find something ends the run, the others wait for that
   static std::mutex mutex;
-  const std::lock_guard<std::mutex> lock(mutex);
+  const std::scoped_lock lock(mutex);
   logError() << message.c_str();
 }
 
@@ -1670,7 +1670,7 @@ std::string failedCheckMessage(const Program& program,
       const auto given = spec.names.find(input);
       const std::string& name = given != spec.names.end() ? given->second : input;
       const bool place = name == "x" || name == "y" || name == "z" || name == "t";
-      if (read ? reads.count(input) > 0 : place) {
+      if (read ? reads.contains(input) : place) {
         show(name, inputs[i]);
       }
     }
@@ -1769,7 +1769,7 @@ Records& records() {
 
 bool recording() {
   auto& state = records();
-  const std::lock_guard<std::mutex> lock(state.mutex);
+  const std::scoped_lock lock(state.mutex);
   return !state.directory.empty();
 }
 
@@ -1789,7 +1789,7 @@ void writeRecord(const Program& program,
                  const Binding* binding,
                  GridStore* grids) {
   auto& state = records();
-  const std::lock_guard<std::mutex> lock(state.mutex);
+  const std::scoped_lock lock(state.mutex);
   if (state.directory.empty()) {
     return;
   }
@@ -1829,7 +1829,7 @@ void writeRecord(const Program& program,
   for (std::size_t k = 0; k < record.sample.size(); ++k) {
     points.emplace_back(record.sample[k].point, k);
   }
-  std::sort(points.begin(), points.end());
+  std::ranges::sort(points);
   for (const auto& [point, k] : points) {
     tracker->points.push_back(point);
     tracker->sample.push_back(k);
@@ -1844,7 +1844,7 @@ void writeRecord(const Program& program,
 std::shared_ptr<Tracker>
     trackerOf(const Program& program, BackendKind kind, const Binding* binding) {
   auto& state = records();
-  const std::lock_guard<std::mutex> lock(state.mutex);
+  const std::scoped_lock lock(state.mutex);
   const auto found = state.trackers.find(fingerprintOf(program) + "-" + seissol::expr::name(kind));
   if (found == state.trackers.end() || binding == nullptr || found->second->binding != binding) {
     return nullptr;
@@ -1858,7 +1858,7 @@ std::vector<std::shared_ptr<Tracker>> trackersOf(Records& state, const Program& 
   const std::string prefix = fingerprintOf(program) + "-";
   std::vector<std::shared_ptr<Tracker>> found;
   for (const auto& [key, tracker] : state.trackers) {
-    if (key.compare(0, prefix.size(), prefix) == 0) {
+    if (key.starts_with(prefix)) {
       found.push_back(tracker);
     }
   }
@@ -1869,16 +1869,16 @@ std::vector<std::shared_ptr<Tracker>> trackersOf(Records& state, const Program& 
 
 void recordSource(const Program& program, const std::string& source) {
   auto& state = records();
-  const std::lock_guard<std::mutex> lock(state.mutex);
+  const std::scoped_lock lock(state.mutex);
   state.sources[fingerprintOf(program)] = source;
 }
 
 std::vector<std::uint64_t> recordedIdentities(const Program& program) {
   auto& state = records();
-  const std::lock_guard<std::mutex> lock(state.mutex);
+  const std::scoped_lock lock(state.mutex);
   std::set<std::uint64_t> identities;
   for (const auto& tracker : trackersOf(state, program)) {
-    const std::lock_guard<std::mutex> trackerLock(tracker->mutex);
+    const std::scoped_lock trackerLock(tracker->mutex);
     for (const auto& point : tracker->record.sample) {
       identities.insert(point.identity);
     }
@@ -1891,9 +1891,9 @@ void recordConsumer(const Program& program,
                     const std::vector<std::string>& names,
                     const std::map<std::uint64_t, std::vector<double>>& rows) {
   auto& state = records();
-  const std::lock_guard<std::mutex> lock(state.mutex);
+  const std::scoped_lock lock(state.mutex);
   for (const auto& tracker : trackersOf(state, program)) {
-    const std::lock_guard<std::mutex> trackerLock(tracker->mutex);
+    const std::scoped_lock trackerLock(tracker->mutex);
     Record& record = tracker->record;
     Record::Layer layer{.title = title, .names = names, .rows = {}};
     for (const auto& point : record.sample) {
@@ -1902,10 +1902,8 @@ void recordConsumer(const Program& program,
         layer.rows.emplace(point.identity, found->second);
       }
     }
-    const auto kept =
-        std::find_if(record.consumers.begin(),
-                     record.consumers.end(),
-                     [&](const Record::Layer& other) { return other.title == title; });
+    const auto kept = std::ranges::find_if(
+        record.consumers, [&](const Record::Layer& other) { return other.title == title; });
     if (kept == record.consumers.end()) {
       record.consumers.push_back(std::move(layer));
     } else if (kept->names != names) {
@@ -1923,10 +1921,10 @@ void recordConsumer(const Program& program,
 void finishRecords() {
   const SubnormalNumbers subnormal;
   auto& state = records();
-  const std::lock_guard<std::mutex> lock(state.mutex);
+  const std::scoped_lock lock(state.mutex);
   for (auto& [key, tracker] : state.trackers) {
     static_cast<void>(key);
-    const std::lock_guard<std::mutex> trackerLock(tracker->mutex);
+    const std::scoped_lock trackerLock(tracker->mutex);
     if (tracker->unwritten) {
       tracker->unwritten = false;
       writeText(tracker->path, printRecord(tracker->record));
@@ -2005,7 +2003,7 @@ void setRecordDirectory(const std::string& directory,
                         const std::vector<std::string>& build,
                         int rank) {
   auto& state = records();
-  const std::lock_guard<std::mutex> lock(state.mutex);
+  const std::scoped_lock lock(state.mutex);
   state.directory = directory;
   state.build = build;
   state.rank = rank;
@@ -2074,21 +2072,19 @@ void reportLaterComparison(const Program& program,
                         .c_str();
   }
   auto& state = records();
-  const std::lock_guard<std::mutex> lock(state.mutex);
+  const std::scoped_lock lock(state.mutex);
   const auto tracked = state.trackers.find(fingerprint + "-" + name);
   if (tracked == state.trackers.end() || binding == nullptr ||
       tracked->second->binding != binding) {
     // the record is of a kernel of another binding, or there is none
     return;
   }
-  const std::lock_guard<std::mutex> trackerLock(tracked->second->mutex);
+  const std::scoped_lock trackerLock(tracked->second->mutex);
   Record& record = tracked->second->record;
   auto points = samplePointsOf(record, found);
-  if (!std::equal(points.begin(),
-                  points.end(),
-                  record.sample.begin(),
-                  record.sample.end(),
-                  [](const auto& a, const auto& b) { return a.identity == b.identity; })) {
+  if (!std::ranges::equal(points, record.sample, [](const auto& a, const auto& b) {
+        return a.identity == b.identity;
+      })) {
     return;
   }
   record.lastCall = std::move(points);
@@ -2438,7 +2434,7 @@ std::vector<GridRecord> gridRecordsOf(const Program& program, GridStore& grids) 
           axis.max = view->knots[d][view->num[d] - 1];
         }
       }
-      if (desc.timeAxis.has_value() && static_cast<std::size_t>(*desc.timeAxis) == d) {
+      if (desc.timeAxis.has_value() && std::cmp_equal(*desc.timeAxis, d)) {
         axis.slices = grids.timeSlicesOf(ids[g]);
       }
       record.axes.push_back(axis);
@@ -2483,7 +2479,7 @@ std::vector<GridClamps> clampsAt(const Program& program,
   if (lookups.empty() || contracts || points == 0) {
     return {};
   }
-  std::sort(lookups.begin(), lookups.end());
+  std::ranges::sort(lookups);
 
   // a program of the coordinates of every lookup, on the inputs of the program, and on its states
   // where `inputs` has them after the inputs
@@ -2632,7 +2628,7 @@ std::vector<std::size_t> internGrids(const Program& program, GridStore& grids) {
     if (warning.empty()) {
       continue;
     }
-    const std::lock_guard lock(mutex);
+    const std::scoped_lock lock(mutex);
     if (warned.insert(desc.sourceKey() + '\x1d' + warning).second) {
       const std::string message = "expr: the grid of the variable " + desc.variable + " in " +
                                   desc.path + " -- " + warning + ". Is that what the file holds?";
@@ -2643,8 +2639,7 @@ std::vector<std::size_t> internGrids(const Program& program, GridStore& grids) {
 }
 
 bool KnownGrids::complete() const {
-  return std::none_of(
-      arrays.begin(), arrays.end(), [](const auto* array) { return array == nullptr; });
+  return std::ranges::none_of(arrays, [](const auto* array) { return array == nullptr; });
 }
 
 std::function<const reader::datafield::ArrayView*(GridId)> KnownGrids::view() const {

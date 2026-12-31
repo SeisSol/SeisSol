@@ -727,7 +727,7 @@ TEST_CASE("DerivedOutput: a program written in sderiv gives the built-in outputs
       }
     }
   }
-  source += "\n";
+  source += '\n';
   const std::string axes = "xyz";
   for (const auto& prefix : {std::string("int_"), std::string()}) {
     for (std::size_t i = 0; i < 3; ++i) {
@@ -737,7 +737,7 @@ TEST_CASE("DerivedOutput: a program written in sderiv gives the built-in outputs
           source += (k == 0 ? "" : " + ") + prefix + v(i) + "_r" + std::to_string(k) + " * jinv" +
                     std::to_string(k) + std::to_string(d);
         }
-        source += "\n";
+        source += '\n';
       }
     }
   }
@@ -813,10 +813,10 @@ TEST_CASE("DerivedOutput: a check of a program is tested at the output points") 
   reader::datafield::GridStore store;
   kernelFor(reference, expr::BackendKind::Interpreter, store)->run(reference.table);
   // the fastest point, and a limit between it and the next
-  const auto fastest = std::max_element(reference.values.begin(), reference.values.end());
+  const auto fastest = std::ranges::max_element(reference.values);
   const auto point = static_cast<std::size_t>(fastest - reference.values.begin());
   auto sorted = reference.values;
-  std::sort(sorted.begin(), sorted.end());
+  std::ranges::sort(sorted);
   std::array<char, 32> limit{};
   std::snprintf(limit.data(),
                 limit.size(),
@@ -919,9 +919,8 @@ TEST_CASE("DerivedOutput: a sampling interval takes every k-th step, and the syn
       last = time;
     }
     for (const double sync : syncs) {
-      CHECK(std::any_of(sampled.begin(), sampled.end(), [&](double time) {
-        return time == doctest::Approx(sync).epsilon(1e-12);
-      }));
+      CHECK(std::ranges::any_of(
+          sampled, [&](double time) { return time == doctest::Approx(sync).epsilon(1e-12); }));
     }
   }
 }

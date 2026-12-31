@@ -30,7 +30,7 @@ namespace {
 /// The fields of a line: separated by spaces or commas.
 std::vector<std::string> fieldsOf(const std::string& line) {
   std::string spaced = line;
-  std::replace(spaced.begin(), spaced.end(), ',', ' ');
+  std::ranges::replace(spaced, ',', ' ');
   std::istringstream stream(spaced);
   std::vector<std::string> fields;
   std::string field;
@@ -75,7 +75,7 @@ std::string listed(const std::vector<std::string>& names) {
 } // namespace
 
 const std::vector<double>* TextTable::column(const std::string& name) const {
-  const auto found = std::find(names.begin(), names.end(), name);
+  const auto found = std::ranges::find(names, name);
   return found == names.end() ? nullptr : &columns[static_cast<std::size_t>(found - names.begin())];
 }
 
@@ -170,8 +170,8 @@ GridData tableGridData(const TextTable& table,
       }
     }
     std::vector<double> knots = *axes[d];
-    std::sort(knots.begin(), knots.end());
-    knots.erase(std::unique(knots.begin(), knots.end()), knots.end());
+    std::ranges::sort(knots);
+    knots.erase(std::ranges::unique(knots).begin(), knots.end());
     if (knots.empty()) {
       throw std::runtime_error("the table " + path + " has no rows");
     }
@@ -199,8 +199,8 @@ GridData tableGridData(const TextTable& table,
     std::size_t node = 0;
     for (std::size_t d = axes.size(); d-- > 0;) {
       const auto& knots = data.knots[d];
-      index[d] = static_cast<std::size_t>(
-          std::lower_bound(knots.begin(), knots.end(), (*axes[d])[row]) - knots.begin());
+      index[d] = static_cast<std::size_t>(std::ranges::lower_bound(knots, (*axes[d])[row]) -
+                                          knots.begin());
       node = node * knots.size() + index[d];
     }
     if (rowOf[node] != None) {

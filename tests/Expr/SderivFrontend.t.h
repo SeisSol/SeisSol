@@ -2036,13 +2036,13 @@ TEST_SUITE("SderivFrontend") {
       peaks[k] = std::abs(3.0 * std::cos(t) + 4.0 * std::sin(t));
     }
     std::vector<double> sorted = peaks;
-    std::sort(sorted.begin(), sorted.end());
+    std::ranges::sort(sorted);
     CHECK(values[0] == doctest::Approx(0.5 * (sorted[89] + sorted[90])).epsilon(1e-12));
     std::vector<double> means(90);
     for (std::size_t k = 0; k < 90; ++k) {
       means[k] = std::sqrt(peaks[k] * peaks[k + 90]);
     }
-    std::sort(means.begin(), means.end());
+    std::ranges::sort(means);
     CHECK(values[1] == doctest::Approx(0.5 * (means[44] + means[45])).epsilon(1e-12));
   }
 
@@ -2081,12 +2081,12 @@ TEST_SUITE("SderivFrontend") {
       for (std::size_t k = 0; k < u.size(); ++k) {
         const double a = std::tan(M_PI * 0.1 * h[k]);
         const double r0 = x0 + a * x1;
-        const double r1 = x1 + a * (last - std::sqrt(2.0) * x1 - x0 + u[k]);
-        const double q = 1 + std::sqrt(2.0) * a;
+        const double r1 = x1 + a * (last - std::numbers::sqrt2 * x1 - x0 + u[k]);
+        const double q = 1 + std::numbers::sqrt2 * a;
         x0 = (q * r0 + a * r1) / (q + a * a);
         x1 = (r1 - a * r0) / (q + a * a);
         last = u[k];
-        values.push_back(last - std::sqrt(2.0) * x1 - x0);
+        values.push_back(last - std::numbers::sqrt2 * x1 - x0);
       }
       return values;
     };
@@ -2116,9 +2116,9 @@ TEST_SUITE("SderivFrontend") {
     const auto zerophase = [&](const std::vector<double>& u) {
       const std::vector<double> steps(u.size(), 0.5);
       auto values = passed(u, steps);
-      std::reverse(values.begin(), values.end());
+      std::ranges::reverse(values);
       values = passed(values, steps);
-      std::reverse(values.begin(), values.end());
+      std::ranges::reverse(values);
       return values;
     };
     const auto values = inCalls(twice, calls);
@@ -2212,7 +2212,7 @@ TEST_SUITE("SderivFrontend") {
     CHECK(program.callInterval() == 0.1);
     const auto names = stateNames(program);
     const auto has = [&](const std::string& name) {
-      return std::find(names.begin(), names.end(), name) != names.end();
+      return std::ranges::find(names, name) != names.end();
     };
     CHECK(has("motions.pgv_v_hp.highpass.s.band"));
     CHECK(has("motions.pgv_v_hp.peak.p"));
@@ -2653,7 +2653,7 @@ out def b = y
     for (int i = 0; i < 100000; ++i) {
       sum += " + 1.0";
     }
-    sum += "\n";
+    sum += '\n';
     for (const auto& [source, expected] :
          {std::pair{chain, Chain + 0.5}, std::pair{sum, 100000.5}}) {
       const auto program = compileSderivModule(source);

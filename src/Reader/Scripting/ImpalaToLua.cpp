@@ -160,9 +160,7 @@ std::string luaString(const std::string& text) {
 /// reads.
 bool isImpalaName(const std::string& name) {
   return !name.empty() && isLetter(name.front()) &&
-         std::all_of(name.begin(), name.end(), [](char c) {
-           return isLetter(c) || isDigit(c) || c == '_';
-         });
+         std::ranges::all_of(name, [](char c) { return isLetter(c) || isDigit(c) || c == '_'; });
 }
 
 /// A constant of Impala as a number of Lua with a fraction: ImpalaJIT computes in binary64, and an
@@ -273,8 +271,7 @@ class Converter {
       return false;
     }
     std::size_t i = position_;
-    return std::all_of(
-        kinds.begin(), kinds.end(), [&](Tok kind) { return tokens_[i++].kind == kind; });
+    return std::ranges::all_of(kinds, [&](Tok kind) { return tokens_[i++].kind == kind; });
   }
   bool probeConsume(Tok kind) {
     if (probe({kind})) {
@@ -340,7 +337,7 @@ class Converter {
     out_ << " " + luaVariable(variable) + " = ";
     expression();
     // known after its assignment, as in ImpalaJIT; an input stays one, its local copy changed
-    if (inputs_.count(variable) == 0 && locals_.insert(variable).second) {
+    if (!inputs_.contains(variable) && locals_.insert(variable).second) {
       localsInOrder_.push_back(variable);
     }
   }
@@ -381,7 +378,7 @@ class Converter {
       call();
     } else if (probe({Tok::Variable})) {
       const std::string variable = tokens_[position_].text;
-      if (inputs_.count(variable) == 0 && locals_.count(variable) == 0) {
+      if (!inputs_.contains(variable) && !locals_.contains(variable)) {
         fail("Unknown variable: " + variable);
       }
       consume();

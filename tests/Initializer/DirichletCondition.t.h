@@ -84,7 +84,7 @@ TEST_CASE("DirichletCondition: a script reads the group and the material of the 
     // what the model does not give: the identity, and no offset
     CHECK(mapView(0, 0) == 1);
     CHECK(multisim::multisimWrap<Cfg>(offsetView, 0, 0) == 0);
-    std::for_each(parameters.begin(), parameters.end(), [](double& value) { value *= 2.0; });
+    std::ranges::for_each(parameters, [](double& value) { value *= 2.0; });
   }
 }
 

@@ -40,6 +40,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace seissol::expr::test {
@@ -174,7 +175,7 @@ std::vector<T> referenceEvaluate(const Program& program,
 
   std::vector<int> inputOf(arena.size(), -1);
   std::vector<int> stateOf(arena.size(), -1);
-  for (NodeId id = 0; id < static_cast<NodeId>(arena.size()); ++id) {
+  for (NodeId id = 0; std::cmp_less(id, arena.size()); ++id) {
     if (arena[id].kind != Kind::Field) {
       continue;
     }
@@ -194,7 +195,7 @@ std::vector<T> referenceEvaluate(const Program& program,
   std::vector<T> value(arena.size(), T(0));
   std::vector<NodeId> kids;
   for (std::size_t point = 0; point < numPoints; ++point) {
-    for (NodeId id = 0; id < static_cast<NodeId>(arena.size()); ++id) {
+    for (NodeId id = 0; std::cmp_less(id, arena.size()); ++id) {
       const Node& node = arena[id];
       switch (node.kind) {
       case Kind::Const:
@@ -927,7 +928,7 @@ TEST_SUITE("Expr::Interp") {
     const std::vector<double> inputs = {1.0, 1.25, std::sin(1.0)};
     const LoweredProgram lowered = lower(program);
     const auto& code = lowered.run().code;
-    const auto select = std::find_if(code.begin(), code.end(), [](const Instruction& inst) {
+    const auto select = std::ranges::find_if(code, [](const Instruction& inst) {
       return inst.op == Opcode::Pw && inst.fn == Fn::Select;
     });
     REQUIRE(select != code.end());

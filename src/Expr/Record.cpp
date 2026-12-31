@@ -103,7 +103,7 @@ std::vector<std::string> wordsOf(const std::string& line) {
 }
 
 bool startsWith(const std::string& text, const std::string& prefix) {
-  return text.compare(0, prefix.size(), prefix) == 0;
+  return text.starts_with(prefix);
 }
 
 class Reader {
@@ -330,7 +330,7 @@ std::string poolText(const PoolScope& scope) {
 
 /// The index of the input `group`, if the record has one.
 std::optional<std::size_t> groupColumn(const Record& record) {
-  const auto found = std::find(record.inputs.begin(), record.inputs.end(), "group");
+  const auto found = std::ranges::find(record.inputs, "group");
   if (found == record.inputs.end()) {
     return std::nullopt;
   }
@@ -823,9 +823,7 @@ Record parseRecord(const std::string& text, const std::string& file) {
   for (; c < columns.size() && columns[c].find(':') == std::string::npos; ++c) {
     record.inputs.push_back(columns[c]);
   }
-  for (; c < columns.size() && columns[c].size() > 6 &&
-         columns[c].compare(columns[c].size() - 6, 6, ":state") == 0;
-       ++c) {
+  for (; c < columns.size() && columns[c].size() > 6 && columns[c].ends_with(":state"); ++c) {
     record.states.push_back(columns[c].substr(0, columns[c].size() - 6));
   }
   std::size_t nextStates = 0;
@@ -1004,8 +1002,8 @@ Record mergeRecords(const std::vector<Record>& records, reader::datafield::GridS
   merged.outputs = first.outputs;
   merged.states = first.states;
   merged.backendValues = first.backendValues;
-  merged.tolerances = std::all_of(
-      records.begin(), records.end(), [](const Record& record) { return record.tolerances; });
+  merged.tolerances =
+      std::ranges::all_of(records, [](const Record& record) { return record.tolerances; });
   merged.scope.globalIdentities = true;
   merged.scope.closedAll = true;
   merged.scope.bound = std::numeric_limits<std::uint64_t>::max();
@@ -1033,9 +1031,8 @@ Record mergeRecords(const std::vector<Record>& records, reader::datafield::GridS
   // the clamps of every grid, summed
   for (const auto& record : records) {
     for (const auto& count : record.clamps) {
-      auto found = std::find_if(merged.clamps.begin(),
-                                merged.clamps.end(),
-                                [&](const ClampCount& kept) { return kept.grid == count.grid; });
+      auto found = std::ranges::find_if(
+          merged.clamps, [&](const ClampCount& kept) { return kept.grid == count.grid; });
       if (found == merged.clamps.end()) {
         merged.clamps.push_back(ClampCount{.grid = count.grid, .axes = {}, .of = 0});
         found = merged.clamps.end() - 1;
@@ -1126,9 +1123,7 @@ Record mergeRecords(const std::vector<Record>& records, reader::datafield::GridS
     hashes[k] = splitMix64(points[k].identity);
     byHash[k] = k;
   }
-  std::sort(byHash.begin(), byHash.end(), [&](std::size_t a, std::size_t b) {
-    return hashes[a] < hashes[b];
-  });
+  std::ranges::sort(byHash, [&](std::size_t a, std::size_t b) { return hashes[a] < hashes[b]; });
   Record view;
   view.backendValues = merged.backendValues;
   view.sample = points;
@@ -1234,7 +1229,7 @@ Record mergeRecords(const std::vector<Record>& records, reader::datafield::GridS
   }
   std::size_t unstableChosen = 0;
   for (const std::size_t k : byHash) {
-    if (unstable.count(points[k].identity) != 0 && unstableChosen++ < SmallestHashes) {
+    if (unstable.contains(points[k].identity) && unstableChosen++ < SmallestHashes) {
       chosen[k] = true;
     }
   }
@@ -1245,7 +1240,7 @@ Record mergeRecords(const std::vector<Record>& records, reader::datafield::GridS
       merged.sample.push_back(points[k]);
     }
   }
-  std::sort(merged.sample.begin(), merged.sample.end(), [](const auto& a, const auto& b) {
+  std::ranges::sort(merged.sample, [](const auto& a, const auto& b) {
     return std::make_pair(a.rank, a.point) < std::make_pair(b.rank, b.point);
   });
   // the last calls, at the points of the sample, a point once
@@ -1256,21 +1251,19 @@ Record mergeRecords(const std::vector<Record>& records, reader::datafield::GridS
   std::set<std::uint64_t> lastTaken;
   for (const auto& record : records) {
     for (const auto& point : record.lastCall) {
-      if (sampled.count(point.identity) != 0 && lastTaken.insert(point.identity).second) {
+      if (sampled.contains(point.identity) && lastTaken.insert(point.identity).second) {
         merged.lastCall.push_back(point);
       }
     }
   }
-  std::sort(merged.lastCall.begin(), merged.lastCall.end(), [](const auto& a, const auto& b) {
+  std::ranges::sort(merged.lastCall, [](const auto& a, const auto& b) {
     return std::make_pair(a.rank, a.point) < std::make_pair(b.rank, b.point);
   });
   // what the consumers made of the values, at the points of the sample
   for (const auto& record : records) {
     for (const auto& layer : record.consumers) {
-      auto found =
-          std::find_if(merged.consumers.begin(),
-                       merged.consumers.end(),
-                       [&](const Record::Layer& kept) { return kept.title == layer.title; });
+      auto found = std::ranges::find_if(
+          merged.consumers, [&](const Record::Layer& kept) { return kept.title == layer.title; });
       if (found == merged.consumers.end()) {
         merged.consumers.push_back(
             Record::Layer{.title = layer.title, .names = layer.names, .rows = {}});
@@ -1280,7 +1273,7 @@ Record mergeRecords(const std::vector<Record>& records, reader::datafield::GridS
         continue;
       }
       for (const auto& [identity, values] : layer.rows) {
-        if (sampled.count(identity) != 0) {
+        if (sampled.contains(identity)) {
           found->rows.emplace(identity, values);
         }
       }
@@ -1288,17 +1281,16 @@ Record mergeRecords(const std::vector<Record>& records, reader::datafield::GridS
   }
   for (const auto& record : records) {
     for (const auto& entry : record.unstable) {
-      if (std::none_of(merged.unstable.begin(), merged.unstable.end(), [&](const auto& kept) {
-            return kept.second == entry.second;
-          })) {
+      if (std::ranges::none_of(merged.unstable,
+                               [&](const auto& kept) { return kept.second == entry.second; })) {
         merged.unstable.push_back(entry);
       }
     }
   }
 
   if (!checks.empty()) {
-    const bool same = std::all_of(
-        checks.begin(), checks.end(), [&](const std::string& check) { return check == checks[0]; });
+    const bool same =
+        std::ranges::all_of(checks, [&](const std::string& check) { return check == checks[0]; });
     merged.head.emplace_back("check", same ? checks[0] : "differs between the ranks");
     if (!same) {
       for (std::size_t r = 0; r < records.size(); ++r) {

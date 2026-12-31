@@ -27,9 +27,8 @@ namespace seissol::unit_test::script_scope {
 /// The names of two configurations of a run, of a solid (0) and of a fluid (1), by rule; the ids
 /// are not dispatched, so they need not be built.
 inline physics::KnowsName namesOf(const std::map<ConfigId, std::set<std::string>>& names) {
-  return [names](ConfigId config, const std::string& name) {
-    return names.at(config).count(name) > 0;
-  };
+  return
+      [names](ConfigId config, const std::string& name) { return names.at(config).contains(name); };
 }
 
 inline std::vector<std::string> outputsOf(const expr::Program& program) {
@@ -107,8 +106,8 @@ TEST_CASE("ScriptScope: a declared input of another material is dropped where no
   std::filesystem::remove(path);
   CHECK(solid->inputVars() == std::vector<std::string>{"rho", "mu", "x", "unknown"});
   const auto& inputs = fluid->inputVars();
-  CHECK(std::find(inputs.begin(), inputs.end(), "mu") == inputs.end());
-  CHECK(std::find(inputs.begin(), inputs.end(), "rho") != inputs.end());
+  CHECK(std::ranges::find(inputs, "mu") == inputs.end());
+  CHECK(std::ranges::find(inputs, "rho") != inputs.end());
   CHECK(fluid->outputVars() == std::vector<std::string>{"v1"});
 }
 

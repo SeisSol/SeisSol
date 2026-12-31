@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <numbers>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -27,7 +28,7 @@ namespace seissol::expr {
 namespace {
 
 constexpr double Inf = Interval::Infinity;
-constexpr double Pi = 3.14159265358979323846;
+constexpr double Pi = std::numbers::pi;
 
 template <typename T>
 T below(T x) {

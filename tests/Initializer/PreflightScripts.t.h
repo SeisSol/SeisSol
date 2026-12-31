@@ -113,8 +113,8 @@ class Run {
         parameters.model.useCellHomogenizedMaterial, cells, FirstConfig::ConvergenceOrder);
     const auto table = generator->generate();
     const auto& entries = table.dataEntries();
-    const auto x = std::find_if(
-        entries.begin(), entries.end(), [](const auto& entry) { return entry.name == "x"; });
+    const auto x =
+        std::ranges::find_if(entries, [](const auto& entry) { return entry.name == "x"; });
     std::vector<double> points;
     for (std::size_t p = 0; p < table.numPoints(); ++p) {
       points.push_back(x->template getValueAs<double>(p));
@@ -173,7 +173,7 @@ class Run {
 };
 
 inline bool startsWith(const std::string& text, const std::string& start) {
-  return text.compare(0, start.size(), start) == 0;
+  return text.starts_with(start);
 }
 
 TEST_CASE("The check of a run: a material that is proven to be valid" *
@@ -212,7 +212,7 @@ TEST_CASE("The check of a run: a material is evaluated where the run does" *
                  "check x * (10 - x) <= 25, \"true, but not proven\"");
     run.check();
     const auto beyond = [](double x) { return !(x < 7.25); };
-    const auto first = std::find_if(points.begin(), points.end(), beyond);
+    const auto first = std::ranges::find_if(points, beyond);
     const auto count = std::count_if(points.begin(), points.end(), beyond);
     REQUIRE(count > 1);
     const auto verdict = run.materialVerdict("0 < rho < inf");

@@ -437,7 +437,7 @@ SlipRateEvaluator::SlipRateEvaluator(std::shared_ptr<const SlipRateScript> scrip
     } else {
       impl_->inputKinds.push_back(Impl::Input::Row);
     }
-    const auto row = std::find(rowNames.begin(), rowNames.end(), name);
+    const auto row = std::ranges::find(rowNames, name);
     impl_->inputRows.push_back(static_cast<std::size_t>(row - rowNames.begin()));
   }
   impl_->ends.resize(timeSteps);

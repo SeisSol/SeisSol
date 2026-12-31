@@ -148,7 +148,7 @@ GhostStateIntegral::GhostStateIntegral(const expr::Program& ghost,
   }
   for (const auto& input : ghost.inputs()) {
     if (input.name != "t" && !scriptInputOf(input.name).has_value() &&
-        std::find(inner.begin(), inner.end(), input.name) == inner.end() &&
+        std::ranges::find(inner, input.name) == inner.end() &&
         !model::parameterIndexOf(parameters, input.name).has_value()) {
       throw std::invalid_argument(
           std::string(name)
@@ -164,7 +164,7 @@ GhostStateIntegral::GhostStateIntegral(const expr::Program& ghost,
   // the script per component; what else it gives is not asked for
   std::vector<expr::NodeId> roots(names.size(), expr::NoNode);
   for (std::size_t i = 0; i < ghost.outputs().size(); ++i) {
-    const auto found = std::find(names.begin(), names.end(), ghost.outputs()[i].name);
+    const auto found = std::ranges::find(names, ghost.outputs()[i].name);
     if (found != names.end()) {
       roots[static_cast<std::size_t>(found - names.begin())] = ghost.roots()[i];
     }
@@ -184,7 +184,7 @@ GhostStateIntegral::GhostStateIntegral(const expr::Program& ghost,
   auto& arena = program.arena();
   const auto timeChannel = arena.findChannel("t");
   const auto isInner = [&](const std::string& component) {
-    return std::find(inner.begin(), inner.end(), component) != inner.end();
+    return std::ranges::find(inner, component) != inner.end();
   };
 
   std::vector<expr::NodeId> integrals(names.size(), expr::NoNode);
@@ -259,7 +259,7 @@ GhostStateIntegral::GhostStateIntegral(const expr::Program& ghost,
   bool readsInner = false;
   for (std::size_t point = 0; point < timePoints && !readsInner; ++point) {
     for (const auto& component : inner) {
-      readsInner = readsInner || read.count(innerName(point, component)) > 0;
+      readsInner = readsInner || read.contains(innerName(point, component));
     }
   }
   if (readsInner) {
@@ -536,9 +536,8 @@ std::unique_ptr<AnalyticalGhostState>
   std::vector<std::size_t> integralOfField;
   for (const auto* script : scripts) {
     const auto& program = *script->program();
-    const auto found = std::find_if(programs.begin(), programs.end(), [&](const auto* other) {
-      return sameProgram(*other, program);
-    });
+    const auto found = std::ranges::find_if(
+        programs, [&](const auto* other) { return sameProgram(*other, program); });
     integralOfField.push_back(static_cast<std::size_t>(found - programs.begin()));
     if (found != programs.end()) {
       continue;

@@ -138,9 +138,8 @@ class GridFile {
       }
     }
     std::vector<float> singles(values.size());
-    std::transform(values.begin(), values.end(), singles.begin(), [](double value) {
-      return static_cast<float>(value);
-    });
+    std::ranges::transform(
+        values, singles.begin(), [](double value) { return static_cast<float>(value); });
     REQUIRE(nc_put_var(file,
                        data,
                        singlePrecision ? static_cast<const void*>(singles.data())
@@ -1020,7 +1019,7 @@ class MixedFile {
     int file = 0;
     ok(nc_create(path_.c_str(), mode | NC_CLOBBER, &file));
     std::array<int, 4> dims{};
-    ok(nc_def_dim(file, "t", unlimited ? NC_UNLIMITED : Nodes[0], &dims[0]));
+    ok(nc_def_dim(file, "t", unlimited ? NC_UNLIMITED : Nodes[0], dims.data()));
     ok(nc_def_dim(file, "z", Nodes[1], &dims[1]));
     ok(nc_def_dim(file, "y", Nodes[2], &dims[2]));
     ok(nc_def_dim(file, "x", Nodes[3], &dims[3]));

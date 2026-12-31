@@ -196,7 +196,7 @@ std::unique_ptr<Grid> makeGrid(const GridDesc& desc) {
     const auto& names = scecComponentNames();
     std::vector<std::size_t> columns;
     for (const auto& column : desc.columns) {
-      const auto found = std::find(names.begin(), names.end(), column);
+      const auto found = std::ranges::find(names, column);
       if (found == names.end()) {
         logError() << "datafield: a SCEC file has no component" << column << ".";
         return nullptr;

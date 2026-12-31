@@ -115,7 +115,7 @@ std::string withoutLines(const std::string& text) {
   std::string out;
   std::istringstream lines(text);
   for (std::string line; std::getline(lines, line);) {
-    if (line.rfind("meta line", 0) != 0) {
+    if (!line.starts_with("meta line")) {
       out += line + "\n";
     }
   }
@@ -724,11 +724,11 @@ out u = t2
   TEST_CASE("deep nesting is an error, and long chains take no stack") {
     std::string deep = "#!sderiv 1\nin x\nout u = ";
     for (int i = 0; i < 5000; ++i) {
-      deep += "(";
+      deep += '(';
     }
-    deep += "x";
+    deep += 'x';
     for (int i = 0; i < 5000; ++i) {
-      deep += ")";
+      deep += ')';
     }
     CHECK(failureOf(deep + "\n").message.find("nests deeper") != std::string::npos);
     // 256 levels load
@@ -736,9 +736,9 @@ out u = t2
     for (int i = 0; i < 256; ++i) {
       nested += "sqrt(";
     }
-    nested += "x";
+    nested += 'x';
     for (int i = 0; i < 256; ++i) {
-      nested += ")";
+      nested += ')';
     }
     CHECK_NOTHROW(static_cast<void>(loadCore(nested + "\n", "")));
 
@@ -1030,7 +1030,7 @@ out w = t1
       const std::uint64_t identity = 1000003ULL * point + 7;
       hashes.emplace_back(splitMix64(identity), identity);
     }
-    std::sort(hashes.begin(), hashes.end());
+    std::ranges::sort(hashes);
     for (std::size_t i = 0; i < 64; ++i) {
       CHECK(chosen.count(hashes[i].second) == 1);
     }

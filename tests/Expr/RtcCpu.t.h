@@ -604,7 +604,7 @@ TEST_SUITE("ExprRtcCpu") {
 
     // One point per call: the shape EasiBoundary::query needs, and it must not
     // be a second numerical path.
-    std::fill(out.begin(), out.end(), -1.0);
+    std::ranges::fill(out, -1.0);
     for (std::size_t n = 0; n < Nodes; ++n) {
       args.first = n;
       args.count = 1;

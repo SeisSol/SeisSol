@@ -91,7 +91,7 @@ void substituteChannels(Program& program,
   const auto live = reachable(program);
   std::vector<NodeId> map(old.size(), NoNode);
   std::vector<NodeId> coordinates;
-  for (NodeId id = 0; id < static_cast<NodeId>(old.size()); ++id) {
+  for (NodeId id = 0; std::cmp_less(id, old.size()); ++id) {
     if (live[id] == 0) {
       continue;
     }
@@ -103,7 +103,7 @@ void substituteChannels(Program& program,
     case Kind::Field: {
       const std::string& name = old.channelName(node.ch);
       const auto builder = builders.find(name);
-      map[id] = (builder != builders.end() && inputs.count(name) != 0)
+      map[id] = (builder != builders.end() && inputs.contains(name))
                     ? builder->second(arena)
                     : arena.field(arena.channel(name), node.type);
       break;
@@ -162,14 +162,14 @@ void substituteChannels(Program& program,
   for (const auto& input : program.inputs()) {
     if (arena.findChannel(input.name) >= 0) {
       rebuilt.addInput(input.name, input.type);
-    } else if (keepInputs && builders.count(input.name) == 0) {
+    } else if (keepInputs && !builders.contains(input.name)) {
       static_cast<void>(arena.channel(input.name));
       rebuilt.addInput(input.name, input.type);
     }
   }
   for (std::size_t ch = 0; ch < arena.channelCount(); ++ch) {
     const std::string& name = arena.channelName(static_cast<int>(ch));
-    if (inputs.count(name) == 0 && states.count(name) == 0) {
+    if (!inputs.contains(name) && !states.contains(name)) {
       rebuilt.addInput(name, reader::scripting::DataType::F64);
     }
   }
@@ -512,7 +512,7 @@ Contractions contractionsOf(const Program& program) {
     arena.children(id, kids);
     stack.insert(stack.end(), kids.begin(), kids.end());
   }
-  std::sort(contractions.nodes.begin(), contractions.nodes.end());
+  std::ranges::sort(contractions.nodes);
   for (const NodeId id : contractions.nodes) {
     const Node& node = arena[id];
     contractions.names.push_back(program.matrices().at(static_cast<std::size_t>(node.matrix)).name +
@@ -681,7 +681,7 @@ Program restrictProgram(const Program& program,
   while (changed) {
     changed = false;
     for (std::size_t s = 0; s < states.size(); ++s) {
-      if (missing.count(states[s].name) > 0) {
+      if (missing.contains(states[s].name)) {
         continue;
       }
       for (const auto& read : stateReads[s]) {
@@ -774,7 +774,7 @@ Program restrictProgram(const Program& program,
     read.insert(checkReads[c].begin(), checkReads[c].end());
   }
   for (std::size_t s = 0; s < states.size(); ++s) {
-    if (needed.count(states[s].name) > 0) {
+    if (needed.contains(states[s].name)) {
       read.insert(stateReads[s].begin(), stateReads[s].end());
     }
   }
@@ -783,7 +783,7 @@ Program restrictProgram(const Program& program,
   restricted.setComputeType(program.computeType());
   restricted.setCallInterval(program.callInterval());
   for (const auto& input : program.inputs()) {
-    if (read.count(input.name) > 0) {
+    if (read.contains(input.name)) {
       restricted.addInput(input.name, input.type);
     }
   }
@@ -794,7 +794,7 @@ Program restrictProgram(const Program& program,
         output.name, output.type, importNode(restricted, program.roots()[i], imports));
   }
   for (const auto& state : states) {
-    if (needed.count(state.name) > 0) {
+    if (needed.contains(state.name)) {
       restricted.addState(
           state.name, state.initial, importNode(restricted, state.root, imports), state.type);
     }
@@ -831,7 +831,7 @@ Program updatesOf(const Program& program, const std::vector<CheckSpec>& checks) 
   Program part;
   part.setComputeType(program.computeType());
   for (const auto& input : program.inputs()) {
-    if (read.count(input.name) > 0) {
+    if (read.contains(input.name)) {
       part.addInput(input.name, input.type);
     }
   }
@@ -887,10 +887,10 @@ std::optional<Program> outputsOfStates(const Program& program) {
   while (!stack.empty()) {
     const NodeId id = stack.back();
     stack.pop_back();
-    if (id == NoNode || !seen.insert(id).second || held.count(id) != 0) {
+    if (id == NoNode || !seen.insert(id).second || held.contains(id)) {
       continue;
     }
-    if (arena[id].kind == Kind::Field && stateChannels.count(arena[id].ch) != 0) {
+    if (arena[id].kind == Kind::Field && stateChannels.contains(arena[id].ch)) {
       return std::nullopt;
     }
     arena.children(id, kids);
@@ -909,7 +909,7 @@ std::optional<Program> outputsOfStates(const Program& program) {
   Program written;
   written.setComputeType(program.computeType());
   for (const auto& input : program.inputs()) {
-    if (channels.count(input.name) != 0) {
+    if (channels.contains(input.name)) {
       written.addInput(input.name, input.type);
     }
   }
@@ -959,7 +959,7 @@ Program holdingOutputs(const Program& program,
       if (id == NoNode || !seen.insert(id).second) {
         continue;
       }
-      if (nextValues.count(id) != 0) {
+      if (nextValues.contains(id)) {
         readsState = true;
         continue;
       }

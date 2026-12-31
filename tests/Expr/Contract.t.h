@@ -686,9 +686,9 @@ TEST_SUITE("ExprContract") {
     for (const auto& input : part.inputs()) {
       inputs.push_back(input.name);
     }
-    CHECK(std::find(inputs.begin(), inputs.end(), "proj.v") != inputs.end());
-    CHECK(std::find(inputs.begin(), inputs.end(), "proj.w") != inputs.end());
-    CHECK(std::find(inputs.begin(), inputs.end(), "t") != inputs.end());
+    CHECK(std::ranges::find(inputs, "proj.v") != inputs.end());
+    CHECK(std::ranges::find(inputs, "proj.w") != inputs.end());
+    CHECK(std::ranges::find(inputs, "t") != inputs.end());
     CHECK(definitionsOf(program, "r").find("select(") != std::string::npos);
     CHECK_THROWS_AS(static_cast<void>(definitionsOf(program, "nothere")), std::invalid_argument);
 

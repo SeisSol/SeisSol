@@ -936,8 +936,8 @@ TEST_SUITE("ExprRtcGpu") {
     for (const Case& c : cases) {
       CAPTURE(c.x[0]);
       CAPTURE(c.y[0]);
-      std::copy(c.x.begin(), c.x.end(), xs.begin());
-      std::copy(c.y.begin(), c.y.end(), ys.begin());
+      std::ranges::copy(c.x, xs.begin());
+      std::ranges::copy(c.y, ys.begin());
       codegen::GridDescriptor descriptor = codegen::gridDescriptor(*view, view->data);
       std::vector<void*> bases = {out.data()};
       KernelArgs args{};
@@ -2010,9 +2010,9 @@ TEST_SUITE("ExprRtcGpu") {
         std::vector<unsigned char> record(gpuFailureBytes(layout), 0);
         CHECK(!gpuFailureOf(record).has_value());
         const auto call = [&](std::size_t first, std::size_t count) {
-          std::fill(wide.begin(), wide.end(), 0.0);
-          std::fill(narrow.begin(), narrow.end(), 0.0F);
-          std::fill(u.begin(), u.end(), 0.0);
+          std::ranges::fill(wide, 0.0);
+          std::ranges::fill(narrow, 0.0F);
+          std::ranges::fill(u, 0.0);
           KernelArgs args{};
           args.first = first;
           args.count = count;
@@ -2041,7 +2041,7 @@ TEST_SUITE("ExprRtcGpu") {
         found = call(4, 2);
         REQUIRE(found.has_value());
         CHECK(found->point == 3);
-        std::fill(record.begin(), record.end(), static_cast<unsigned char>(0));
+        std::ranges::fill(record, static_cast<unsigned char>(0));
         found = call(5, 1);
         REQUIRE(found.has_value());
         // of the checks a point does not meet, the first

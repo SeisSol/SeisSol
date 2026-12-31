@@ -239,7 +239,7 @@ void recordMaterial(reader::scripting::DataReader& model,
   for (std::size_t point = 0; point < table.numPoints(); ++point) {
     const std::uint64_t id = identity ? identity(point) : static_cast<std::uint64_t>(point);
     const std::size_t cell = point / pointsPerCell;
-    if (wanted.count(id) == 0 || cell >= materials.size()) {
+    if (!wanted.contains(id) || cell >= materials.size()) {
       continue;
     }
     std::vector<double> values(names.size());
@@ -454,9 +454,8 @@ CellToVertexArray CellToVertexArray::join(std::vector<CellToVertexArray> arrays)
         throw std::out_of_range(std::to_string(idx) + " vs " + std::to_string(totalSize));
       });
   // the cells are identified only if the cells of every part are
-  const bool identified = std::all_of(arrays.begin(), arrays.end(), [](const auto& array) {
-    return static_cast<bool>(array.elementIds);
-  });
+  const bool identified = std::ranges::all_of(
+      arrays, [](const auto& array) { return static_cast<bool>(array.elementIds); });
   if (identified) {
     result.elementIds = [=](size_t idx) {
       for (std::size_t i = 0; i < sizes.size(); ++i) {

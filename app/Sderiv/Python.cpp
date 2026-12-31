@@ -89,12 +89,11 @@ std::string readFile(const std::string& path) {
 }
 
 bool startsWith(const std::string& text, const std::string& prefix) {
-  return text.compare(0, prefix.size(), prefix) == 0;
+  return text.starts_with(prefix);
 }
 
 bool endsWith(const std::string& text, const std::string& suffix) {
-  return text.size() >= suffix.size() &&
-         text.compare(text.size() - suffix.size(), suffix.size(), suffix) == 0;
+  return text.size() >= suffix.size() && text.ends_with(suffix);
 }
 
 /// The program of the sderiv text `text` of the file `file`: in the core format where it starts

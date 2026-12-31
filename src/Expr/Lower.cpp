@@ -23,6 +23,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace seissol::expr {
@@ -179,7 +180,7 @@ Analysis analyse(const Program& program,
     }
   }
 
-  for (NodeId id = 0; id < static_cast<NodeId>(n); ++id) {
+  for (NodeId id = 0; std::cmp_less(id, n); ++id) {
     if (an.reachable[id] == 0) {
       continue;
     }
@@ -202,7 +203,7 @@ Analysis analyse(const Program& program,
       break;
     case Kind::Field: {
       sp = Space::Point;
-      if (channels.state.count(node.ch) != 0) {
+      if (channels.state.contains(node.ch)) {
         inv = false; // a state slot changes by definition
       } else {
         const auto it = channels.input.find(node.ch);
@@ -211,17 +212,17 @@ Analysis analyse(const Program& program,
                "' is bound to neither an input nor a "
                "state; run validate() first");
         }
-        inv = invariantInputs.count(program.inputs()[it->second].name) != 0;
+        inv = invariantInputs.contains(program.inputs()[it->second].name);
       }
       break;
     }
     case Kind::GridParam:
       // the geometry of a grid the store does not update stays
-      inv = invariantGrids.count(node.grid) != 0;
+      inv = invariantGrids.contains(node.grid);
       sp = Space::Uniform;
       break;
     case Kind::GridLoad:
-      inv = inv && invariantGrids.count(node.grid) != 0;
+      inv = inv && invariantGrids.contains(node.grid);
       break;
     case Kind::Cast:
       break;
@@ -391,7 +392,7 @@ class Emitter {
       }
     }
     for (auto& ids : dying) {
-      std::sort(ids.begin(), ids.end());
+      std::ranges::sort(ids);
     }
 
     std::vector<Branch> open;
@@ -509,7 +510,7 @@ class Emitter {
     if (!open.empty()) {
       fail("a branch does not end");
     }
-    std::sort(stage.branches.begin(), stage.branches.end(), [](const Branch& x, const Branch& y) {
+    std::ranges::sort(stage.branches, [](const Branch& x, const Branch& y) {
       return x.begin != y.begin ? x.begin < y.begin : x.end > y.end;
     });
 
@@ -541,7 +542,7 @@ class Emitter {
     const auto it = boundary_.find(id);
     return it == boundary_.end() ? -1 : it->second;
   }
-  [[nodiscard]] bool isImported(NodeId id) const { return boundary_.count(id) != 0; }
+  [[nodiscard]] bool isImported(NodeId id) const { return boundary_.contains(id); }
 
   const Program& program_;
   const Analysis& analysis_;
@@ -591,14 +592,14 @@ const char* name(Opcode op) {
 std::uint64_t LowerOptions::fingerprint() const {
   std::string s = "lo2;";
   std::vector<std::string> names = invariantInputs;
-  std::sort(names.begin(), names.end());
+  std::ranges::sort(names);
   for (const std::string& n : names) {
     s += n;
     s += ',';
   }
   s += ';';
   std::vector<GridId> grids = invariantGrids;
-  std::sort(grids.begin(), grids.end());
+  std::ranges::sort(grids);
   for (const GridId g : grids) {
     s += std::to_string(g);
     s += ',';
@@ -652,13 +653,13 @@ std::string LoweredProgram::dump() const {
     // the writes before the instruction at `index`, where they run
     const auto writes = [&](std::size_t index) {
       for (const Store& st : s.outputs) {
-        if (st.position == static_cast<std::int32_t>(index)) {
+        if (std::cmp_equal(st.position, index)) {
           out += indent + "out[" + std::to_string(st.target) + "] <- t" +
                  std::to_string(st.source) + "\n";
         }
       }
       for (const Store& st : s.persistent) {
-        if (st.position == static_cast<std::int32_t>(index)) {
+        if (std::cmp_equal(st.position, index)) {
           out += indent + "p[" + std::to_string(st.target) + "] <- t" + std::to_string(st.source) +
                  "\n";
         }
@@ -668,7 +669,7 @@ std::string LoweredProgram::dump() const {
       const Instruction& i = s.code[index];
       writes(index);
       for (const Branch& b : s.branches) {
-        if (b.begin == static_cast<std::int32_t>(index)) {
+        if (std::cmp_equal(b.begin, index)) {
           out +=
               indent + "if t" + std::to_string(b.condition) + (b.side ? " != 0" : " == 0") + " {\n";
           indent += "  ";
@@ -684,7 +685,7 @@ std::string LoweredProgram::dump() const {
       if (i.op == Opcode::Const) {
         std::array<char, 32> buf{};
         std::snprintf(buf.data(), buf.size(), "%.17g", i.value);
-        out += " ";
+        out += ' ';
         out += buf.data();
       }
       if (i.op == Opcode::LoadInput || i.op == Opcode::LoadPersistent) {
@@ -731,8 +732,7 @@ std::string LoweredProgram::dump() const {
 }
 
 bool LoweredProgram::usesGrids() const {
-  return std::any_of(
-      gridUses_.begin(), gridUses_.end(), [](const GridUse& use) { return use.dimensions > 0; });
+  return std::ranges::any_of(gridUses_, [](const GridUse& use) { return use.dimensions > 0; });
 }
 
 bool LoweredProgram::hasStrict() const {
@@ -824,7 +824,7 @@ LoweredProgram lower(const Program& untyped, const LowerOptions& options) {
   // Precompute closure: everything reachable from a hoisted value. All invariant
   // by construction, so the closure never pulls a run-stage value in.
   std::vector<char> inPrecompute(arena.size(), 0);
-  for (NodeId id = 0; id < static_cast<NodeId>(arena.size()); ++id) {
+  for (NodeId id = 0; std::cmp_less(id, arena.size()); ++id) {
     if (hoisted[id] != 0) {
       stack.push_back(id);
     }
@@ -857,7 +857,7 @@ LoweredProgram lower(const Program& untyped, const LowerOptions& options) {
   std::unordered_map<NodeId, std::int32_t> persistentSlot;
   std::int32_t nextPersistent = out.stateSlotCount_;
   std::vector<NodeId> hoistedOrder;
-  for (NodeId id = 0; id < static_cast<NodeId>(arena.size()); ++id) {
+  for (NodeId id = 0; std::cmp_less(id, arena.size()); ++id) {
     if (hoisted[id] != 0) {
       persistentSlot.emplace(id, nextPersistent++);
       hoistedOrder.push_back(id);
@@ -876,7 +876,7 @@ LoweredProgram lower(const Program& untyped, const LowerOptions& options) {
 
   if (!hoistedOrder.empty()) {
     std::vector<NodeId> values;
-    for (NodeId id = 0; id < static_cast<NodeId>(arena.size()); ++id) {
+    for (NodeId id = 0; std::cmp_less(id, arena.size()); ++id) {
       if (inPrecompute[id] != 0) {
         values.push_back(id);
       }
@@ -897,7 +897,7 @@ LoweredProgram lower(const Program& untyped, const LowerOptions& options) {
 
   {
     std::vector<NodeId> values;
-    for (NodeId id = 0; id < static_cast<NodeId>(arena.size()); ++id) {
+    for (NodeId id = 0; std::cmp_less(id, arena.size()); ++id) {
       if (neededInRun[id] != 0 || hoisted[id] != 0) {
         values.push_back(id);
       }
@@ -922,7 +922,7 @@ LoweredProgram lower(const Program& untyped, const LowerOptions& options) {
       // an input of the same name may be the column the output is written into
       const std::string& output = program.outputs()[i].name;
       const NodeId input =
-          channels.input.count(arena.findChannel(output)) != 0 ? readOf(output) : NoNode;
+          channels.input.contains(arena.findChannel(output)) ? readOf(output) : NoNode;
       writes.push_back(Write{
           .value = r, .persistent = false, .target = static_cast<std::int32_t>(i), .after = input});
     }

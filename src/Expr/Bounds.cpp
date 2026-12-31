@@ -297,7 +297,7 @@ Interval SampleBounds::sample(std::int32_t component,
     }
   }
   if (!view_.has_value() || coordinates.size() != view_->dimensions || component < 0 ||
-      static_cast<unsigned>(component) >= view_->components) {
+      std::cmp_greater_equal(component, view_->components)) {
     return Interval::any();
   }
   const auto count = [](const std::vector<Nodes>& nodes) {
@@ -779,7 +779,7 @@ void Bounds::allow(std::size_t operations) {
 }
 
 void Bounds::forget() {
-  std::fill(rootStamps_.begin(), rootStamps_.end(), 0);
+  std::ranges::fill(rootStamps_, 0);
   root_.branches_.clear();
 }
 
@@ -1412,8 +1412,7 @@ double Bounds::widened(double end, int round, ComputeType type) const {
     // the logarithm of a number just beyond a power of two is that of the power
     power += powerOfTwo() < end ? (end > 0 ? step : -step) : 0;
     next = std::min(next, powerOfTwo());
-    if (const auto rung = std::lower_bound(rungs_.begin(), rungs_.end(), end);
-        rung != rungs_.end()) {
+    if (const auto rung = std::ranges::lower_bound(rungs_, end); rung != rungs_.end()) {
       next = std::min(next, *rung);
     }
   }
@@ -1509,7 +1508,7 @@ Bounds::Bounds(const Program& program, const Domain& domain, std::size_t stateBu
       }
     }
   }
-  std::sort(rungs_.begin(), rungs_.end());
+  std::ranges::sort(rungs_);
 
   onePass();
   if (program.state().empty() || domain.statesFromElsewhere) {

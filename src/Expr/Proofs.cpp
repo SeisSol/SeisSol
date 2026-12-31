@@ -303,7 +303,7 @@ class Prover {
     for (const NodeId id : reached_) {
       const Node& node = arena_[id];
       if (node.kind == Kind::Field && channels.insert(node.ch).second &&
-          domain_.inputs.count(arena_.channelName(node.ch)) > 0) {
+          domain_.inputs.contains(arena_.channelName(node.ch))) {
         inputs_.push_back(id);
       }
     }
@@ -315,7 +315,7 @@ class Prover {
       for (const NodeId id : nodesOf({before})) {
         if (arena_[id].kind == Kind::Field) {
           ranges.emplace_back(id, bounds_.value(id, part));
-          shared = shared || channels.count(arena_[id].ch) > 0;
+          shared = shared || channels.contains(arena_[id].ch);
         }
       }
       if (shared &&
@@ -345,14 +345,14 @@ class Prover {
       arena_.children(id, kids);
       roots.insert(roots.end(), kids.begin(), kids.end());
     }
-    std::sort(nodes.begin(), nodes.end());
+    std::ranges::sort(nodes);
     return nodes;
   }
 
   /// Whether no point of `part` passes the checks before: `group == 1 or group == 2`, say, bounds
   /// the groups of all points together to 1 to 3, and in the case of group 3, it fails.
   [[nodiscard]] bool barred(Bounds::Part& part) {
-    return std::any_of(guards_.begin(), guards_.end(), [&](NodeId guard) {
+    return std::ranges::any_of(guards_, [&](NodeId guard) {
       const Interval condition = bounds_.value(guard, part);
       return condition.isNone() || truthOf(condition) == false;
     });
@@ -476,7 +476,7 @@ class Prover {
         std::array<double, 3> args{};
         std::array<float, 3> singles{};
         bool known = true;
-        for (std::size_t k = 0; k < static_cast<std::size_t>(arity(node.fn)); ++k) {
+        for (std::size_t k = 0; std::cmp_less(k, arity(node.fn)); ++k) {
           known = known && of(kids[k]).has_value();
           args[k] = of(kids[k]).value_or(0.0);
           singles[k] = static_cast<float>(args[k]);
@@ -508,7 +508,7 @@ class Prover {
     computeAt(values);
     const auto isZero = [&](NodeId id) { return computed_[static_cast<std::size_t>(id)] == 0.0; };
     if ((truthIn(bounds_.value(root, point)) == false || isZero(root)) &&
-        std::none_of(guards_.begin(), guards_.end(), isZero)) {
+        std::ranges::none_of(guards_, isZero)) {
       left_ = Proof{};
       left_.verdict = Verdict::Fails;
       for (std::size_t k = 0; k < values.size(); ++k) {
@@ -745,7 +745,7 @@ class Prover {
         if (truthOf(valuesOf(id)).has_value()) {
           continue;
         }
-        if (goals.count(id) == 0) {
+        if (!goals.contains(id)) {
           compare(node, valuesOf, compared, constants);
         }
       } else if (node.kind == Kind::Lookup && !atKnot.has_value()) {
@@ -763,8 +763,8 @@ class Prover {
       stack.insert(stack.end(), kids.rbegin(), kids.rend());
     }
     if (!constants.empty()) {
-      std::sort(constants.begin(), constants.end());
-      constants.erase(std::unique(constants.begin(), constants.end()), constants.end());
+      std::ranges::sort(constants);
+      constants.erase(std::ranges::unique(constants).begin(), constants.end());
       return Cut{.node = compared, .at = constants[constants.size() / 2]};
     }
     return atKnot;
@@ -820,7 +820,7 @@ class Prover {
     const auto sizeOf = [](const Interval& values) {
       return std::max(std::abs(values.lo), std::abs(values.hi));
     };
-    std::sort(live.begin(), live.end());
+    std::ranges::sort(live);
     std::optional<Cut> chosen;
     double best = 0.0;
     for (const NodeId id : live) {
@@ -1057,11 +1057,11 @@ class Prover {
     }
     std::vector<NodeId> kids;
     arena_.children(id, kids);
-    kids.erase(std::remove_if(kids.begin(),
-                              kids.end(),
-                              [&](NodeId kid) { return arena_[kid].kind == Kind::Const; }),
-               kids.end());
-    kids.erase(std::unique(kids.begin(), kids.end()), kids.end());
+    kids.erase(
+        std::ranges::remove_if(kids, [&](NodeId kid) { return arena_[kid].kind == Kind::Const; })
+            .begin(),
+        kids.end());
+    kids.erase(std::ranges::unique(kids).begin(), kids.end());
     std::string operands;
     for (const NodeId kid : kids) {
       operands += (operands.empty() ? "" : ", ") + valueText(kid);

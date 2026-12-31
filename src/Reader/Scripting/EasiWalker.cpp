@@ -323,7 +323,7 @@ class Walker {
       Values out = evaluate(node["model"], in, wanted, reach);
       // a parameter the model does not give fails a check there; NaN here
       for (const auto& name : wanted) {
-        if (out.count(name) == 0) {
+        if (!out.contains(name)) {
           out[name] = Value{.node = konst(std::numeric_limits<double>::quiet_NaN()), .from = {}};
         }
       }
@@ -527,7 +527,7 @@ class Walker {
     static std::mutex mutex;
     static std::set<std::string> warned;
     const std::string at = file() + "@" + std::to_string(chain.line);
-    const std::lock_guard<std::mutex> lock(mutex);
+    const std::scoped_lock lock(mutex);
     if (!warned.insert(at + "/" + chain.name + "/" + chain.op).second) {
       return;
     }
@@ -570,7 +570,7 @@ class Walker {
 #ifndef ASAGI_HAS_COORDINATES
     static std::mutex mutex;
     static std::set<std::string> warned;
-    const std::lock_guard<std::mutex> lock(mutex);
+    const std::scoped_lock lock(mutex);
     if (!warned.insert(where(node)).second) {
       return;
     }
@@ -602,9 +602,8 @@ class Walker {
     spec.components = parameters;
     spec.interpolation = {interpolation};
     spec.boundary = {"clamp"};
-    if (std::any_of(axes.begin(), axes.end(), [](const auto& axis) {
-          return axis.kind == datafield::AxisKind::Knots;
-        })) {
+    if (std::ranges::any_of(
+            axes, [](const auto& axis) { return axis.kind == datafield::AxisKind::Knots; })) {
       warnUneven(node, axes);
       for (const auto& axis : axes) {
         spec.axes.emplace_back(
@@ -641,10 +640,9 @@ class Walker {
     }
     const auto given = as<std::string>(node, "interpolation");
     std::string interpolation = given;
-    std::transform(interpolation.begin(),
-                   interpolation.end(),
-                   interpolation.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    std::ranges::transform(interpolation, interpolation.begin(), [](unsigned char c) {
+      return static_cast<char>(std::tolower(c));
+    });
     if (interpolation != "nearest" && interpolation != "linear" && interpolation != "cubic") {
       fail(node,
            "Invalid interpolation type " + given + " (expected one of nearest, linear, cubic).");
@@ -717,10 +715,9 @@ class Walker {
     }
     const YAML::Node map = node["map"];
     std::string interpolation = as<std::string>(node, "interpolation");
-    std::transform(interpolation.begin(),
-                   interpolation.end(),
-                   interpolation.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    std::ranges::transform(interpolation, interpolation.begin(), [](unsigned char c) {
+      return static_cast<char>(std::tolower(c));
+    });
     const auto nodes = as<std::map<double, std::vector<double>>>(node, "nodes");
     const auto parameters = as<std::vector<std::string>>(node, "parameters");
     if (interpolation != "lower" && interpolation != "upper" && interpolation != "linear") {
@@ -796,7 +793,7 @@ class Walker {
     Values out;
     std::set<std::string> missing;
     for (const auto& parameter : wanted) {
-      const auto found = std::find(parameters.begin(), parameters.end(), parameter);
+      const auto found = std::ranges::find(parameters, parameter);
       if (found == parameters.end()) {
         missing.insert(parameter);
         continue;
@@ -875,7 +872,7 @@ class Walker {
     Values out;
     std::set<std::string> missing;
     for (const auto& parameter : wanted) {
-      const auto found = std::find(parameters.begin(), parameters.end(), parameter);
+      const auto found = std::ranges::find(parameters, parameter);
       if (found == parameters.end()) {
         missing.insert(parameter);
         continue;
@@ -939,7 +936,7 @@ class Walker {
     std::set<std::string> missing;
     const NodeId d = along.node;
     for (const auto& parameter : wanted) {
-      const auto found = std::find(parameters.begin(), parameters.end(), parameter);
+      const auto found = std::ranges::find(parameters, parameter);
       if (found == parameters.end()) {
         missing.insert(parameter);
         continue;
@@ -1121,11 +1118,7 @@ class Walker {
         fail(node, std::string("a branch of a switch names parameters: ") + error.what());
       }
       std::set<std::string> overlap;
-      std::set_intersection(restrictions.begin(),
-                            restrictions.end(),
-                            all.begin(),
-                            all.end(),
-                            std::inserter(overlap, overlap.end()));
+      std::ranges::set_intersection(restrictions, all, std::inserter(overlap, overlap.end()));
       if (!overlap.empty()) {
         fail(node,
              "Switch requires a partition of parameters. The parameters {" + listOf(overlap) +
@@ -1137,7 +1130,7 @@ class Walker {
     Values out;
     std::set<std::string> missing;
     for (const auto& parameter : wanted) {
-      if (all.count(parameter) == 0) {
+      if (!all.contains(parameter)) {
         missing.insert(parameter);
       }
     }
@@ -1149,11 +1142,7 @@ class Walker {
     }
     for (const auto& [restrictions, child] : branches) {
       std::set<std::string> sub;
-      std::set_intersection(restrictions.begin(),
-                            restrictions.end(),
-                            wanted.begin(),
-                            wanted.end(),
-                            std::inserter(sub, sub.end()));
+      std::ranges::set_intersection(restrictions, wanted, std::inserter(sub, sub.end()));
       if (sub.empty()) {
         continue;
       }
@@ -1227,7 +1216,7 @@ class Walker {
         if (gives) {
           given = true;
           for (const auto& position : found->second.from) {
-            if (std::find(from.begin(), from.end(), position) == from.end()) {
+            if (std::ranges::find(from, position) == from.end()) {
               from.push_back(position);
             }
           }

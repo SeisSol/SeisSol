@@ -15,6 +15,7 @@
 #include "Reader/Datafield/Grid.h"
 #include "Reader/Datafield/Interpolation.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <functional>
@@ -22,6 +23,7 @@
 #include <numeric>
 #include <optional>
 #include <random>
+#include <utility>
 #include <vector>
 
 namespace seissol::unit_test {
@@ -132,14 +134,14 @@ void oracle(const ArrayView& v, Interpolation type, const double* x, std::size_t
         interpolationWeights(type, s, wd);
       } else {
         const long maxStart = num - static_cast<long>(width);
-        long ws = (num >= static_cast<long>(width)) ? index + k.offset : 0;
+        long ws = (std::cmp_greater_equal(num, width)) ? index + k.offset : 0;
         if (ws < 0) {
           ws = 0;
         } else if (ws > maxStart) {
           ws = maxStart > 0 ? maxStart : 0;
         }
         const unsigned slot = static_cast<unsigned>(index - ws);
-        if (num >= static_cast<long>(width) && slot == static_cast<unsigned>(-k.offset)) {
+        if (std::cmp_greater_equal(num, width) && std::cmp_equal(slot, -k.offset)) {
           interpolationWeights(type, s, wd);
         } else {
           linearFallbackWeights(width, slot, s, wd);
@@ -154,9 +156,7 @@ void oracle(const ArrayView& v, Interpolation type, const double* x, std::size_t
       for (unsigned d = 0; d < dim; ++d) {
         long node = start[d] + static_cast<long>(si[d]);
         const long limit = static_cast<long>(v.num[d]) - 1;
-        if (node > limit) {
-          node = limit;
-        }
+        node = std::min(node, limit);
         off += static_cast<std::size_t>(node) * v.stride[d];
       }
       for (unsigned c = 0; c < comps; ++c) {
@@ -595,12 +595,12 @@ TEST_CASE("Datafield sampling honours the pointer-array contract") {
     xs[1 * N + i] = 1.1 + 0.4 * static_cast<double>(i);
     xs[2 * N + i] = 2.2 + 0.3 * static_cast<double>(i);
   }
-  const double* coords[3] = {&xs[0], &xs[N], &xs[2 * N]};
+  const double* coords[3] = {xs.data(), &xs[N], &xs[2 * N]};
 
   for (const auto type : {Interpolation::Nearest, Interpolation::Linear, Interpolation::Cubic}) {
     // Reference: every component requested.
     std::vector<double> all(3 * N, 0.0);
-    double* allPtr[3] = {&all[0], &all[N], &all[2 * N]};
+    double* allPtr[3] = {all.data(), &all[N], &all[2 * N]};
     SampleScratch scratch;
     sampleBatch(store.view, type, coords, N, allPtr, scratch);
 
@@ -609,7 +609,7 @@ TEST_CASE("Datafield sampling honours the pointer-array contract") {
       // to agree to within a tolerance. Bitwise, or the null-skip is a second
       // numerical path and Grid.h's cross-path argument no longer holds.
       std::vector<double> only(N, -1.0);
-      double* onlyPtr[3] = {nullptr, &only[0], nullptr};
+      double* onlyPtr[3] = {nullptr, only.data(), nullptr};
       SampleScratch s2;
       sampleBatch(store.view, type, coords, N, onlyPtr, s2);
       for (std::size_t i = 0; i < N; ++i) {
@@ -619,7 +619,7 @@ TEST_CASE("Datafield sampling honours the pointer-array contract") {
 
     SUBCASE("out may alias x, because the slot allocator can make it so") {
       std::vector<double> aliased = xs;
-      const double* aliasCoords[3] = {&aliased[0], &aliased[N], &aliased[2 * N]};
+      const double* aliasCoords[3] = {aliased.data(), &aliased[N], &aliased[2 * N]};
       // Component 1 lands on top of the y coordinate run it was computed from.
       double* aliasOut[3] = {nullptr, &aliased[N], nullptr};
       SampleScratch s3;
@@ -631,7 +631,7 @@ TEST_CASE("Datafield sampling honours the pointer-array contract") {
 
     SUBCASE("the float overload differs from the f64 one only by the store") {
       std::vector<float> f(3 * N, 0.0F);
-      float* fPtr[3] = {&f[0], &f[N], &f[2 * N]};
+      float* fPtr[3] = {f.data(), &f[N], &f[2 * N]};
       SampleScratch s4;
       sampleBatch(store.view, type, coords, N, fPtr, s4);
       for (std::size_t k = 0; k < 3 * N; ++k) {

@@ -102,7 +102,7 @@ class GhostStateBatch {
     if (data.zeroOthers) {
       // the components the program does not give, as outputs of their own that are zero
       for (std::size_t component = 0; component < Columns; ++component) {
-        if (std::find(components_.begin(), components_.end(), component) == components_.end()) {
+        if (std::ranges::find(components_, component) == components_.end()) {
           program_.addOutput("$zero" + std::to_string(component),
                              reader::scripting::DataTypeTraits<real>::Type,
                              program_.arena().konst(0.0));

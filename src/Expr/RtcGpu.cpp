@@ -737,15 +737,14 @@ void emitStage(std::ostringstream& out,
   addressing.failCheck = gpuFailCheck;
 
   // where the states lie alike, the place of the point in them, once for all of them
-  const bool readsStates =
-      std::any_of(stage.code.begin(),
-                  stage.code.end(),
-                  [&](const Instruction& inst) {
-                    return inst.op == Opcode::LoadPersistent && inst.imm < addressing.stateSlots;
-                  }) ||
-      std::any_of(stage.persistent.begin(), stage.persistent.end(), [&](const Store& store) {
-        return store.target < addressing.stateSlots;
-      });
+  const bool readsStates = std::ranges::any_of(stage.code,
+                                               [&](const Instruction& inst) {
+                                                 return inst.op == Opcode::LoadPersistent &&
+                                                        inst.imm < addressing.stateSlots;
+                                               }) ||
+                           std::ranges::any_of(stage.persistent, [&](const Store& store) {
+                             return store.target < addressing.stateSlots;
+                           });
   if (layout.stateStride != 0 && readsStates) {
     const std::string global = globalQualifier(target);
     out << "  " << global << "char* const " << StatePoint << " = (" << global

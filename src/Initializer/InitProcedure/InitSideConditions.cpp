@@ -107,7 +107,7 @@ void checkUniformMaterial(seissol::SeisSol& seissolInstance, const std::vector<C
   for (std::size_t cell = 0; cell < cellCount; ++cell) {
     const auto position = backmap.get(cell);
     const auto config = storage.lookup<LTS::SecondaryInformation>(position).configId;
-    if (std::find(group.begin(), group.end(), config) == group.end()) {
+    if (std::ranges::find(group, config) == group.end()) {
       continue;
     }
     storage.lookup<LTS::Material>(position).local->scriptParameters(values.data());
@@ -298,7 +298,7 @@ void initAnalyticalBoundary(seissol::SeisSol& seissolInstance) {
       continue;
     }
     const auto& fields = memoryManager.initialConditions(config);
-    const bool compared = std::any_of(fields.begin(), fields.end(), [](const auto& field) {
+    const bool compared = std::ranges::any_of(fields, [](const auto& field) {
       const auto* script = dynamic_cast<const physics::ScriptField*>(field.get());
       return script != nullptr && script->comparedWithEasi();
     });

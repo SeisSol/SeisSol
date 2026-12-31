@@ -454,7 +454,7 @@ TEST_SUITE("ExprBackend") {
     args.outputCount = 3;
 
     SUBCASE("the whole range in one call") {
-      std::fill(out.begin(), out.end(), -1.0);
+      std::ranges::fill(out, -1.0);
       args.first = 0;
       args.count = Nodes;
       kernel->run(args);
@@ -464,7 +464,7 @@ TEST_SUITE("ExprBackend") {
     }
 
     SUBCASE("one point per call") {
-      std::fill(out.begin(), out.end(), -1.0);
+      std::ranges::fill(out, -1.0);
       for (std::size_t n = 0; n < Nodes; ++n) {
         args.first = n;
         args.count = 1;
@@ -478,7 +478,7 @@ TEST_SUITE("ExprBackend") {
     SUBCASE("a null base keeps the one the binding was built with") {
       // `group` is passed as null above, so it must still read the bound
       // constant rather than whatever inputs[3] happened to be.
-      std::fill(out.begin(), out.end(), -1.0);
+      std::ranges::fill(out, -1.0);
       args.first = 0;
       args.count = Nodes;
       kernel->run(args);

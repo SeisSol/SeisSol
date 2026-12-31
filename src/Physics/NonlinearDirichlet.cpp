@@ -145,7 +145,7 @@ void NonlinearDirichlet::setUp(const expr::Program& program,
       faceAligned_ = value == 1.0;
       continue;
     }
-    if (std::find(quantities_.begin(), quantities_.end(), output.name) == quantities_.end()) {
+    if (std::ranges::find(quantities_, output.name) == quantities_.end()) {
       std::string message = name_ + " gives `" + output.name;
       message += "`, which is no quantity of the material, nor the frame; the quantities are ";
       message += listOf(quantities_);

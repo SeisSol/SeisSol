@@ -696,7 +696,7 @@ inline std::string wrongVerdict(std::uint64_t seed, ComputeType type, Verdicts& 
     }
     for (const auto& [name, value] : proof.point) {
       const auto& pieces = domain.inputs.at(name);
-      if (std::none_of(pieces.begin(), pieces.end(), [&, at = value](const Interval& piece) {
+      if (std::ranges::none_of(pieces, [&, at = value](const Interval& piece) {
             return convert(piece, type).holds(at);
           })) {
         return source + "the point is not in the domain: " + pointText(proof.point);
@@ -711,12 +711,10 @@ inline std::string wrongVerdict(std::uint64_t seed, ComputeType type, Verdicts& 
     bool fails = failsAt(c);
     for (std::size_t before = 0; before < c; ++before) {
       const auto read = inputsOf(own, own.checks()[before].root);
-      const bool decided =
-          !read.empty() && std::all_of(read.begin(), read.end(), [&](const std::string& name) {
-            return std::any_of(proof.point.begin(), proof.point.end(), [&](const auto& known) {
-              return known.first == name;
-            });
-          });
+      const bool decided = !read.empty() && std::ranges::all_of(read, [&](const std::string& name) {
+        return std::ranges::any_of(proof.point,
+                                   [&](const auto& known) { return known.first == name; });
+      });
       counts.decided += decided ? 1 : 0;
       if (decided && failsAt(before)) {
         return source + "check " + std::to_string(before) + " fails before check " +

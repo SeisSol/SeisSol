@@ -974,17 +974,17 @@ class DeviceReports {
   }
 
   void add(const void* who, std::function<void()> report) {
-    const std::lock_guard<std::mutex> lock(mutex_);
+    const std::scoped_lock lock(mutex_);
     reports_.emplace_back(who, std::move(report));
   }
 
   void remove(const void* who) {
-    const std::lock_guard<std::mutex> lock(mutex_);
+    const std::scoped_lock lock(mutex_);
     std::erase_if(reports_, [&](const auto& entry) { return entry.first == who; });
   }
 
   void report() {
-    const std::lock_guard<std::mutex> lock(mutex_);
+    const std::scoped_lock lock(mutex_);
     for (const auto& [who, report] : reports_) {
       report();
     }
@@ -1034,7 +1034,7 @@ class DeviceGridMirror final : public df::GridStore::Mirror {
 
   /// A queue a kernel that samples the copy runs on, which a refresh waits for (OpenCL).
   void addQueue(void* queue) {
-    if (std::find(queues_.begin(), queues_.end(), queue) == queues_.end()) {
+    if (std::ranges::find(queues_, queue) == queues_.end()) {
       queues_.push_back(queue);
     }
   }
@@ -1216,8 +1216,8 @@ bool deviceGrids(const Program& program,
     if (view == nullptr) {
       return reject("keeps no array");
     }
-    if (static_cast<std::int32_t>(view->dimensions) != dimensions[grid] ||
-        components[grid] > static_cast<std::int32_t>(view->components) ||
+    if (std::cmp_not_equal(view->dimensions, dimensions[grid]) ||
+        std::cmp_greater(components[grid], view->components) ||
         view->dimensions > df::MaxGridDimensions) {
       return reject("has other dimensions or fewer components than the lookups");
     }
@@ -1395,7 +1395,7 @@ class PointReader {
     const auto address = [](const Strip& strip) {
       return reinterpret_cast<std::uintptr_t>(strip.source);
     };
-    std::sort(strips.begin(), strips.end(), [&](const Strip& a, const Strip& b) {
+    std::ranges::sort(strips, [&](const Strip& a, const Strip& b) {
       return a.allocation != b.allocation ? a.allocation < b.allocation : address(a) < address(b);
     });
     std::vector<char> copied;
@@ -1634,7 +1634,7 @@ class RtcGpuKernel final : public Kernel {
     if (failure_ == nullptr) {
       return;
     }
-    const std::lock_guard<std::mutex> lock(failureMutex_);
+    const std::scoped_lock lock(failureMutex_);
     const auto copied = [](bool done) {
       if (!done) {
         logError() << "expr: what a check found on the device could not be read.";
@@ -1651,7 +1651,7 @@ class RtcGpuKernel final : public Kernel {
     copied(copyFromDeviceFor(target_, record.data(), failure_, record.size(), queue_));
     const auto failure = gpuFailureOf(record);
     // for the next one, where the caller goes on
-    std::fill(record.begin(), record.end(), static_cast<unsigned char>(0));
+    std::ranges::fill(record, static_cast<unsigned char>(0));
     copied(copyToDeviceFor(target_, failure_, record.data(), record.size(), queue_));
     if (failure.has_value()) {
       reportFailure(failedCheckMessage(
@@ -1691,7 +1691,7 @@ class RtcGpuKernel final : public Kernel {
     }
     Compared call;
     {
-      const std::lock_guard<std::mutex> lock(checkMutex_);
+      const std::scoped_lock lock(checkMutex_);
       if (checked_) {
         if (!followed_.has_value() || args.first != followed_->first ||
             args.count != followed_->count ||
@@ -1821,7 +1821,7 @@ class RtcGpuKernel final : public Kernel {
     followed.pool.identities = comparison->identities;
     followed.pool.scope = pool.scope;
     followed.pool.followed = true;
-    const std::lock_guard<std::mutex> lock(checkMutex_);
+    const std::scoped_lock lock(checkMutex_);
     followed_ = std::move(followed);
   }
 
@@ -1888,8 +1888,8 @@ class RtcGpuKernel final : public Kernel {
     for (const std::size_t point : points) {
       cells.push_back(point / pointsPerCell);
     }
-    std::sort(cells.begin(), cells.end());
-    cells.erase(std::unique(cells.begin(), cells.end()), cells.end());
+    std::ranges::sort(cells);
+    cells.erase(std::ranges::unique(cells).begin(), cells.end());
     operands.places.assign(cells.back() + 1, 0);
     for (std::size_t k = 0; k < cells.size(); ++k) {
       operands.places[cells[k]] = static_cast<std::uint32_t>(k);
@@ -1965,13 +1965,13 @@ class RtcGpuKernel final : public Kernel {
       if (!read(index.data(), view.index + firstElement, elementCount * sizeof(std::uint32_t))) {
         return false;
       }
-      std::copy(index.begin(), index.end(), elements.begin());
+      std::ranges::copy(index, elements.begin());
     } else {
       for (std::size_t e = 0; e < elementCount; ++e) {
         elements[e] = firstElement + e;
       }
     }
-    const auto [lowest, highest] = std::minmax_element(elements.begin(), elements.end());
+    const auto [lowest, highest] = std::ranges::minmax_element(elements);
     const std::size_t from = view.byteOffset + *lowest * view.byteStride;
     const std::size_t to = view.byteOffset + *highest * view.byteStride +
                            (view.divisor - 1) * view.pointStride + widthOf(column.tableType);
@@ -2040,8 +2040,8 @@ class RtcGpuKernel final : public Kernel {
   bool launch(void* entry, const KernelArgs& args) {
     GpuArguments packed(*binding_, args, persistent_, ownState_, grids_, failure_);
     if (failure_ != nullptr && target_ == GpuTarget::OpenCl) {
-      const std::lock_guard<std::mutex> lock(failureMutex_);
-      if (std::find(queues_.begin(), queues_.end(), streamFor(args)) == queues_.end()) {
+      const std::scoped_lock lock(failureMutex_);
+      if (std::ranges::find(queues_, streamFor(args)) == queues_.end()) {
         queues_.push_back(streamFor(args));
       }
     }
@@ -2060,7 +2060,7 @@ class RtcGpuKernel final : public Kernel {
   /// call that a graph records. The copy waits for it, so the image is complete before any launch
   /// reads it; and the image is never rewritten, so no launch in flight sees it change.
   const void* deviceImage(const std::vector<unsigned char>& image) {
-    const std::lock_guard<std::mutex> lock(imagesMutex_);
+    const std::scoped_lock lock(imagesMutex_);
     const auto found = images_.find(image);
     if (found != images_.end()) {
       return found->second;
@@ -2164,7 +2164,7 @@ bool deviceRuntimeAvailable() {
 void reportDeviceFailures() { DeviceReports::instance().report(); }
 
 std::size_t rtcGpuCacheSize() {
-  const std::lock_guard<std::mutex> lock(cacheMutex());
+  const std::scoped_lock lock(cacheMutex());
   return cache().size();
 }
 
@@ -2221,7 +2221,7 @@ std::unique_ptr<Kernel> makeRtcGpuKernel(const Program& program,
     // Held across the compile. This runs from prepare(), where serialising a
     // handful of compiles costs nothing and two threads building the same
     // kernel would be pure waste.
-    const std::lock_guard<std::mutex> lock(cacheMutex());
+    const std::scoped_lock lock(cacheMutex());
     auto found = cache().find(key);
     if (found == cache().end()) {
       const std::string source = emitGpuSource(program, lowered, layout, target);

@@ -67,8 +67,7 @@ struct SideParameter {
 std::optional<SideParameter> sideParameterOf(const std::string& name) {
   for (const auto& [suffix, plus] :
        std::array<std::pair<std::string, bool>, 2>{{{"_plus", true}, {"_minus", false}}}) {
-    if (name.size() > suffix.size() &&
-        name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0) {
+    if (name.size() > suffix.size() && name.ends_with(suffix)) {
       return SideParameter{.parameter = name.substr(0, name.size() - suffix.size()), .plus = plus};
     }
   }
@@ -261,7 +260,7 @@ void ImposedSlipRatesScriptInitializer::initializeFault(DynamicRupture::Storage&
     if (rowKinds[row] != Row::Parameter) {
       continue;
     }
-    if (faultParameterNames_.count(rowNames[row]) > 0) {
+    if (faultParameterNames_.contains(rowNames[row])) {
       faultRow[row] = true;
     } else {
       sideRow[row] = sideParameterOf(rowNames[row]);
@@ -296,8 +295,7 @@ void ImposedSlipRatesScriptInitializer::initializeFault(DynamicRupture::Storage&
 
       if (faces > 0) {
         const auto faceIDs = getFaceIDsInIterator(layer);
-        const bool readsParameters =
-            std::find(faultRow.begin(), faultRow.end(), true) != faultRow.end();
+        const bool readsParameters = std::ranges::find(faultRow, true) != faultRow.end();
         for (std::size_t sim = 0; readsParameters && sim < Simulations; ++sim) {
           seissol::initializer::FaultParameterDB<double> faultParameterDB(sim, Simulations);
           for (std::size_t row = 0; row < rowNames.size(); ++row) {

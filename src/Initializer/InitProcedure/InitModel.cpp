@@ -400,7 +400,7 @@ void initializeNonlinearDirichlet(seissol::SeisSol& seissolInstance) {
   const auto& fileName = seissolParams.model.nonlinearDirichletFileName;
   const auto configs = seissolParams.model.configs();
   const auto scope = physics::ghostStateScope(configs);
-  const bool anyFace = std::any_of(present.begin(), present.end(), [](bool face) { return face; });
+  const bool anyFace = std::ranges::any_of(present, [](bool face) { return face; });
   if (!fileName.empty()) {
     if (const auto program = reader::scripting::buildProgram(fileName)) {
       if (anyFace) {

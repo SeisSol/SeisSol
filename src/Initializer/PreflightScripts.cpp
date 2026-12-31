@@ -371,10 +371,9 @@ class ScriptCheck {
             return std::vector<std::string>(supplied.begin(), supplied.end());
           }
           auto asked = request.required;
-          std::copy_if(request.optional.begin(),
-                       request.optional.end(),
-                       std::back_inserter(asked),
-                       [&](const auto& name) { return supplied.contains(name); });
+          std::ranges::copy_if(request.optional, std::back_inserter(asked), [&](const auto& name) {
+            return supplied.contains(name);
+          });
           return asked;
         },
         &reason,

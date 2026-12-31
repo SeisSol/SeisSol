@@ -34,6 +34,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <string>
 #include <tuple>
@@ -77,7 +78,7 @@ void checkGrids(const std::vector<GridDeclaration>& grids,
     // one namespace for grids and definitions, as in the core format; a bare name of a grid is
     // none of an input either (Lowering)
     const auto& qualifier = modules[static_cast<std::size_t>(grid.module)].qualifier;
-    if (defNames.count(qualifiedBy(qualifier, grid.name)) != 0) {
+    if (defNames.contains(qualifiedBy(qualifier, grid.name))) {
       throw SderivError(
           "dataset", "dataset `" + grid.name + "` has the name of a definition", grid.position);
     }
@@ -158,7 +159,7 @@ struct Value {
   /// The field `name` of a record, or null.
   [[nodiscard]] const Value* field(const std::string& name) const {
     const auto& fields = names();
-    const auto found = std::find(fields.begin(), fields.end(), name);
+    const auto found = std::ranges::find(fields, name);
     return found == fields.end() ? nullptr : &items()[found - fields.begin()];
   }
 
@@ -300,7 +301,7 @@ const std::map<std::string, std::size_t> Intrinsics = {{"sum", 1},
 /// Whether a call of `name` is a function of the language: a builtin, a conversion, an intrinsic
 /// of arrays, a comparison it swaps, `lnot`, `percentile` or `median`.
 bool isCalledFunction(const std::string& name) {
-  return isFunction(name) || Intrinsics.count(name) != 0 || SwappedComparisons.count(name) != 0 ||
+  return isFunction(name) || Intrinsics.contains(name) || SwappedComparisons.contains(name) ||
          name == "lnot" || name == "percentile" || name == "median";
 }
 
@@ -559,11 +560,11 @@ class Lowering {
         }
       }
     }
-    std::stable_sort(roots.begin(), roots.end(), [&](SurfaceId a, SurfaceId b) {
+    std::ranges::stable_sort(roots, [&](SurfaceId a, SurfaceId b) {
       return surface_[a].position < surface_[b].position;
     });
     for (const SurfaceId root : roots) {
-      reads_[root] = definitionsRead(root, lengths.count(root) != 0);
+      reads_[root] = definitionsRead(root, lengths.contains(root));
     }
     if (!undeclared_.empty()) {
       failUndeclared();
@@ -583,7 +584,7 @@ class Lowering {
   Value lowerOutput(SurfaceId id) {
     const SurfaceNode& definition = surface_[id];
     if (definition.params.empty()) {
-      const bool read = lowered_.count(id) != 0 || failed_.count(id) != 0;
+      const bool read = lowered_.contains(id) || failed_.contains(id);
       return read ? definitionOfModule(id) : valueOfDefinition(id, nullptr);
     }
     Scope inner = scopeOfOutput(id);
@@ -652,7 +653,7 @@ class Lowering {
     }
 
     // in the order of the source, and a call before those in the function it calls
-    std::stable_sort(rated_.begin(), rated_.end(), [](const Rated& a, const Rated& b) {
+    std::ranges::stable_sort(rated_, [](const Rated& a, const Rated& b) {
       return a.first != b.first ? a.first < b.first : a.last > b.last;
     });
     for (const Rated& call : rated_) {
@@ -720,10 +721,10 @@ class Lowering {
     if (type.fixed) {
       failAt(at, what + " is an input, a value of the point, and none that is fixed");
     }
-    const bool numbers = type.kind == Type::Kind::Record &&
-                         std::all_of(type.items.begin(), type.items.end(), [](const Type& field) {
-                           return field.kind == Type::Kind::Number;
-                         });
+    const bool numbers =
+        type.kind == Type::Kind::Record && std::ranges::all_of(type.items, [](const Type& field) {
+          return field.kind == Type::Kind::Number;
+        });
     if (type.kind != Type::Kind::Number && !numbers) {
       failAt(position, what + " is a number or a record of numbers, not a `" + type.name + "`");
     }
@@ -810,8 +811,8 @@ class Lowering {
   /// The scope from `scope` outwards that has the name `name`, or null.
   static Scope* scopeOf(Scope* scope, const std::string& name) {
     for (; scope != nullptr; scope = scope->outer) {
-      if (scope->values.count(name) != 0 || scope->functions.count(name) != 0 ||
-          (scope->block != nullptr && scope->block->definitions.count(name) != 0)) {
+      if (scope->values.contains(name) || scope->functions.contains(name) ||
+          (scope->block != nullptr && scope->block->definitions.contains(name))) {
         return scope;
       }
     }
@@ -881,7 +882,7 @@ class Lowering {
 
   /// Whether `name` is the name a node of the module `module` imports a module as.
   [[nodiscard]] bool importsAs(int module, const std::string& name) const {
-    return modules_[static_cast<std::size_t>(module)].imports.count(name) != 0;
+    return modules_[static_cast<std::size_t>(module)].imports.contains(name);
   }
 
   /// The dataset that `text` names in the module `module`: one of its own, or as `b.m` the dataset
@@ -911,7 +912,7 @@ class Lowering {
         continue;
       }
       const auto& components = parsed_.grids[dataset].components;
-      const auto component = std::find(components.begin(), components.end(), text.substr(dot + 1));
+      const auto component = std::ranges::find(components, text.substr(dot + 1));
       if (component != components.end()) {
         return {.dataset = dataset,
                 .component = static_cast<std::int32_t>(component - components.begin())};
@@ -928,16 +929,16 @@ class Lowering {
   [[nodiscard]] Meaning meaningOf(const SurfaceNode& node) const {
     const std::string& name = node.text;
     const bool library = node.module != 0;
-    if (!library && inputs_.count(name) != 0) {
+    if (!library && inputs_.contains(name)) {
       return Meaning::Input;
     }
-    if (!library && states_.count(name) != 0) {
+    if (!library && states_.contains(name)) {
       return Meaning::State;
     }
     if (definitionNamed(node.module, name) >= 0) {
       return Meaning::Definition;
     }
-    if (Constants.count(name) != 0) {
+    if (Constants.contains(name)) {
       return Meaning::Constant;
     }
     if (importsAs(node.module, name)) {
@@ -1011,7 +1012,7 @@ class Lowering {
         if (const auto found = definitions.find(name); found != definitions.end()) {
           return {.scope = scope, .definition = found->second, .signature = NoType};
         }
-      } else if (const auto found = std::find(scope->values.begin(), scope->values.end(), name);
+      } else if (const auto found = std::ranges::find(scope->values, name);
                  found != scope->values.end()) {
         const auto i = static_cast<std::size_t>(found - scope->values.begin());
         return {.scope = scope, .definition = -1, .signature = signatureOf(scope->function, i)};
@@ -1385,8 +1386,7 @@ class Lowering {
       if (!function.stateful && frame.state >= 0) {
         const SurfaceNode& state = surface_[frame.state];
         const bool output =
-            std::find(parsed_.exports.begin(), parsed_.exports.end(), frame.function) !=
-            parsed_.exports.end();
+            std::ranges::find(parsed_.exports, frame.function) != parsed_.exports.end();
         fail(state,
              (state.kind == SurfaceKind::State ? "the state `" : "the call of `") + state.text +
                  "` makes `" + unqualified(function) +
@@ -1418,10 +1418,9 @@ class Lowering {
     const auto needed = dependencyOrder(blockReads_.at(id), blockReads_, [](const auto&) {});
     const std::unordered_set<SurfaceId> read(needed.begin(), needed.end());
     std::vector<SurfaceId> starts;
-    std::copy_if(definitions.begin(),
-                 definitions.end(),
-                 std::back_inserter(starts),
-                 [&](SurfaceId definition) { return read.count(definition) != 0; });
+    std::ranges::copy_if(definitions, std::back_inserter(starts), [&](SurfaceId definition) {
+      return read.contains(definition);
+    });
     blocks_.at(id).order = dependencyOrder(starts, blockReads_, [](const auto&) {});
   }
 
@@ -1434,7 +1433,7 @@ class Lowering {
         return &declaration;
       }
     }
-    if (builtinTypes_.count(expression.name) == 0) {
+    if (!builtinTypes_.contains(expression.name)) {
       std::string known;
       for (const auto& [name, fields] : builtinTypes_) {
         known += (known.empty() ? "" : ", ") + name;
@@ -1481,7 +1480,7 @@ class Lowering {
 
   /// Checks the type `declaration`: that it names types that are, and not itself.
   void checkDeclared(const TypeDeclaration& declaration) const {
-    if (partsOf(declaration.type).named.count(&declaration) != 0) {
+    if (partsOf(declaration.type).named.contains(&declaration)) {
       failAt(declaration.position,
              "the type `" + declaration.name + "` is defined in terms of itself");
     }
@@ -1544,7 +1543,7 @@ class Lowering {
   [[noreturn]] void failUndeclared() const {
     std::vector<std::string> names;
     for (const SurfaceNode* node : undeclared_) {
-      if (std::find(names.begin(), names.end(), node->text) == names.end()) {
+      if (std::ranges::find(names, node->text) == names.end()) {
         names.push_back(node->text);
       }
     }
@@ -1552,9 +1551,8 @@ class Lowering {
     for (const auto& name : names) {
       list += (list.empty() ? "" : ", ") + name;
     }
-    const bool functions = std::any_of(parsed_.exports.begin(),
-                                       parsed_.exports.end(),
-                                       [&](SurfaceId id) { return !surface_[id].params.empty(); });
+    const bool functions = std::ranges::any_of(
+        parsed_.exports, [&](SurfaceId id) { return !surface_[id].params.empty(); });
     fail(*undeclared_.front(),
          "`" + names.front() + "` is not declared; " +
              (functions ? "the inputs of this module are the parameters of its outputs, which a "
@@ -1599,8 +1597,8 @@ class Lowering {
       return i;
     }
     const auto& params = definition.params;
-    return static_cast<std::size_t>(
-        std::find(params.begin(), params.end(), node.params[i - byPosition]) - params.begin());
+    return static_cast<std::size_t>(std::ranges::find(params, node.params[i - byPosition]) -
+                                    params.begin());
   }
 
   /// How many values a function of the signature `signature` takes.
@@ -1644,7 +1642,7 @@ class Lowering {
     if (name == "percentile") {
       return {2, Any};
     }
-    std::size_t count = SwappedComparisons.count(name) != 0 ? 2 : 1;
+    std::size_t count = SwappedComparisons.contains(name) ? 2 : 1;
     if (const auto intrinsic = Intrinsics.find(name); intrinsic != Intrinsics.end()) {
       count = intrinsic->second;
     } else if (const auto builtin = Builtins.find(name); builtin != Builtins.end()) {
@@ -1766,7 +1764,7 @@ class Lowering {
       failCount(node, params.size(), node.args.size());
     }
     for (const auto& name : node.params) {
-      const auto place = std::find(params.begin(), params.end(), name);
+      const auto place = std::ranges::find(params, name);
       if (place == params.end()) {
         std::string list;
         for (const auto& param : params) {
@@ -1776,12 +1774,12 @@ class Lowering {
              "`" + node.text + "` has no parameter `" + name + "`; it has " +
                  (list.empty() ? "none" : list));
       }
-      if (static_cast<std::size_t>(place - params.begin()) < byPosition) {
+      if (std::cmp_less(place - params.begin(), byPosition)) {
         fail(node, "the parameter `" + name + "` of `" + node.text + "` is given twice");
       }
     }
     for (std::size_t i = byPosition; i < params.size(); ++i) {
-      if (std::find(node.params.begin(), node.params.end(), params[i]) == node.params.end()) {
+      if (std::ranges::find(node.params, params[i]) == node.params.end()) {
         fail(node,
              "the call of `" + node.text + "` does not give its parameter `" + params[i] + "`");
       }
@@ -2213,7 +2211,7 @@ class Lowering {
           nodes = {n.a};
           nodes.insert(nodes.end(), values, values + n.argCount);
         }
-        nodes.erase(std::remove(nodes.begin(), nodes.end(), NoNode), nodes.end());
+        nodes.erase(std::ranges::remove(nodes, NoNode).begin(), nodes.end());
       }
       return nodes;
     };
@@ -2242,8 +2240,7 @@ class Lowering {
   [[nodiscard]] bool isFixed(const Value& value) {
     std::vector<NodeId> leaves;
     leavesOf(value, leaves);
-    return std::all_of(
-        leaves.begin(), leaves.end(), [&](NodeId leaf) { return fixedValueOf(leaf).has_value(); });
+    return std::ranges::all_of(leaves, [&](NodeId leaf) { return fixedValueOf(leaf).has_value(); });
   }
 
   /// What `value` is, which the program does not fix, for a message: a value of the point, or else
@@ -2682,7 +2679,7 @@ class Lowering {
         type.items.push_back(typeOf(expression.items[i], scope, measured));
         type.name += (i == 0 ? "" : ", ") + expression.fields[i];
       }
-      type.name += "}";
+      type.name += '}';
       return type;
     }
     case TypeExpression::Kind::Array: {
@@ -2864,7 +2861,7 @@ class Lowering {
 
   /// Evaluates the definition `id` of a module, which has no parameters, if it is not yet.
   void prepareOne(SurfaceId id) {
-    if (lowered_.count(id) != 0 || failed_.count(id) != 0) {
+    if (lowered_.contains(id) || failed_.contains(id)) {
       return;
     }
     const std::size_t before = kept_.size();
@@ -3299,8 +3296,8 @@ private:
   /// the call that it is in, whose arguments do not meet it.
   [[noreturn]] void failCheck(SurfaceId id) const {
     const std::string& message = checks_.at(id);
-    const auto call = std::find_if(
-        sites_.rbegin(), sites_.rend(), [](const auto& site) { return site.function != nullptr; });
+    const auto call = std::ranges::find_if(
+        std::views::reverse(sites_), [](const auto& site) { return site.function != nullptr; });
     if (call == sites_.rend()) {
       fail(surface_[id], "the check fails: " + message);
     }
@@ -3438,9 +3435,7 @@ private:
     for (int n = 2;; ++n) {
       names.clear();
       leafNames(first, name, names);
-      if (std::none_of(names.begin(), names.end(), [&](const auto& leaf) {
-            return names_.count(leaf) != 0;
-          })) {
+      if (std::ranges::none_of(names, [&](const auto& leaf) { return names_.count(leaf) != 0; })) {
         break;
       }
       name = path_ + "~" + std::to_string(n);
@@ -3720,7 +3715,7 @@ private:
     const auto& params = definition.params;
     std::vector<std::size_t> typed;
     for (std::size_t i = 0; i < params.size(); ++i) {
-      if (definition.paramTypes[i] != NoType && inner.functions.count(params[i]) == 0) {
+      if (definition.paramTypes[i] != NoType && !inner.functions.contains(params[i])) {
         bindLengths(definition.paramTypes[i], inner.values.at(params[i]), inner);
         typed.push_back(i);
       }
@@ -3742,9 +3737,7 @@ private:
       for (const TypeId type : surface_.type(given.steps.back().signature).items) {
         keyOf(typeOf(type, &inner), signature);
       }
-      if (given.key.size() < signature.size() ||
-          given.key.compare(given.key.size() - signature.size(), signature.size(), signature) !=
-              0) {
+      if (given.key.size() < signature.size() || !given.key.ends_with(signature)) {
         given.key += signature;
       }
     }
@@ -3938,18 +3931,18 @@ private:
   /// of them, or, where none has, the one that has the most; none, where they all have few.
   [[nodiscard]] std::optional<Share> largestShare() const {
     auto operations = nodesRead(program_);
-    operations.erase(std::remove_if(operations.begin(),
-                                    operations.end(),
-                                    [&](NodeId id) {
-                                      const Node& node = program_.arena()[id];
-                                      return node.kind == Kind::Const || node.kind == Kind::Field ||
-                                             isGuarded(node);
-                                    }),
+    operations.erase(std::ranges::remove_if(operations,
+                                            [&](NodeId id) {
+                                              const Node& node = program_.arena()[id];
+                                              return node.kind == Kind::Const ||
+                                                     node.kind == Kind::Field || isGuarded(node);
+                                            })
+                         .begin(),
                      operations.end());
     std::optional<Share> largest;
     for (Share share : shares_) {
-      const auto first = std::lower_bound(operations.begin(), operations.end(), share.begin);
-      const auto last = std::lower_bound(operations.begin(), operations.end(), share.end);
+      const auto first = std::ranges::lower_bound(operations, share.begin);
+      const auto last = std::ranges::lower_bound(operations, share.end);
       share.operations = static_cast<std::size_t>(last - first);
       // one inside another one has no more than that; and is noted before it
       const bool half = 2 * share.operations >= operations.size();
@@ -4031,7 +4024,7 @@ void checkImportNames(const ParsedProgram& parsed,
     taken.insert(input.name);
   }
   for (const auto& declaration : parsed.imports) {
-    if (taken.count(qualifiedBy(qualifier, declaration.name)) != 0) {
+    if (taken.contains(qualifiedBy(qualifier, declaration.name))) {
       throw SderivError("import",
                         "the module is imported as `" + declaration.name +
                             "`, the name of an input, a definition, a state or a dataset",
@@ -4054,7 +4047,7 @@ void loadImports(ParsedProgram& parsed,
   // the module `importer` imports by `declaration`, from the directory `directory`
   const std::function<int(int, const ImportDeclaration&, const std::string&)> load =
       [&](int importer, const ImportDeclaration& declaration, const std::string& directory) {
-        if (modules[static_cast<std::size_t>(importer)].imports.count(declaration.name) != 0) {
+        if (modules[static_cast<std::size_t>(importer)].imports.contains(declaration.name)) {
           throw SderivError("import",
                             "the module is imported as `" + declaration.name + "` twice",
                             declaration.position);
@@ -4093,7 +4086,7 @@ void loadImports(ParsedProgram& parsed,
           text = found->second;
         }
         // a module that imports one that imports it, directly or not
-        if (std::find(loading.begin(), loading.end(), key) != loading.end()) {
+        if (std::ranges::find(loading, key) != loading.end()) {
           throw SderivError(
               "import", "the module `" + file + "` imports itself", declaration.position);
         }
@@ -4152,8 +4145,7 @@ Program checkedProgram(const Program& program,
   const Arena& arena = program.arena();
   const auto nodes = nodesRead(program);
   const bool converted =
-      std::any_of(
-          nodes.begin(), nodes.end(), [&](NodeId id) { return arena[id].kind == Kind::Cast; }) ||
+      std::ranges::any_of(nodes, [&](NodeId id) { return arena[id].kind == Kind::Cast; }) ||
       std::any_of(program.state().begin(), program.state().end(), [](const auto& state) {
         return state.type != ValueType::Real;
       });
@@ -4307,7 +4299,7 @@ void compileModules(const std::string& source,
     const auto builtins = recordTypes();
     std::set<std::string> typeNames;
     for (const auto& declaration : parsed.types) {
-      if (declaration.name == "number" || builtins.count(declaration.name) != 0) {
+      if (declaration.name == "number" || builtins.contains(declaration.name)) {
         throw SderivError("type",
                           "the type `" + declaration.name +
                               "` is one of SeisSol; a type of the module has another name",
@@ -4328,8 +4320,7 @@ void compileModules(const std::string& source,
       throw SderivError("state", "duplicate state `" + state.name + "`", state.position);
     }
     for (const auto& grid : parsed.grids) {
-      if (grid.module == 0 &&
-          std::any_of(grid.components.begin(), grid.components.end(), [&](const auto& component) {
+      if (grid.module == 0 && std::ranges::any_of(grid.components, [&](const auto& component) {
             return grid.name + "." + component == state.name;
           })) {
         throw SderivError("state",
@@ -4339,7 +4330,7 @@ void compileModules(const std::string& source,
     }
   }
   for (const SurfaceId id : parsed.defs) {
-    if (const auto& name = surface[id].text; stateNames.count(name) != 0) {
+    if (const auto& name = surface[id].text; stateNames.contains(name)) {
       throw SderivError("state",
                         "`" + name +
                             "` is a state and a definition; the next value of a state is `next " +
@@ -4349,7 +4340,7 @@ void compileModules(const std::string& source,
   }
   std::map<std::string, SurfaceId> nextValues;
   for (const auto& next : parsed.nexts) {
-    if (stateNames.count(next.name) == 0) {
+    if (!stateNames.contains(next.name)) {
       throw SderivError("state",
                         "`next` gives the next value of a state, and `" + next.name + "` is none",
                         next.position);
@@ -4360,7 +4351,7 @@ void compileModules(const std::string& source,
     }
   }
   for (const auto& state : parsed.states) {
-    if (nextValues.count(state.name) == 0) {
+    if (!nextValues.contains(state.name)) {
       throw SderivError("state",
                         "the state `" + state.name +
                             "` is never updated; its next value is `next " + state.name + " = ...`",
@@ -4377,10 +4368,10 @@ void compileModules(const std::string& source,
         throw SderivError(
             "parse", "the input `" + input.name + "` is declared twice", input.position);
       }
-      if (stateNames.count(input.name) != 0) {
+      if (stateNames.contains(input.name)) {
         throw SderivError("parse", "`" + input.name + "` is an input and a state", input.position);
       }
-      if (std::any_of(parsed.grids.begin(), parsed.grids.end(), [&](const auto& grid) {
+      if (std::ranges::any_of(parsed.grids, [&](const auto& grid) {
             return grid.module == 0 && grid.name == input.name;
           })) {
         throw SderivError(
@@ -4390,7 +4381,7 @@ void compileModules(const std::string& source,
     for (const SurfaceId id : parsed.defs) {
       // where the definition is: the input is declared rightly, at a boundary, say, whose ghost
       // state has the names of the state inside
-      if (inputNames.count(surface[id].text) != 0) {
+      if (inputNames.contains(surface[id].text)) {
         throw SderivError("parse",
                           "`" + surface[id].text +
                               "` is an input and a definition; an output of the name of an input "
@@ -4416,7 +4407,7 @@ void compileModules(const std::string& source,
       if (!names.insert(name).second) {
         throw SderivError("parse", "the input `" + name + "` is declared twice", position);
       }
-      if (stateNames.count(name) != 0) {
+      if (stateNames.contains(name)) {
         throw SderivError("parse", "`" + name + "` is an input and a state", position);
       }
     }
@@ -4618,7 +4609,7 @@ void compileModules(const std::string& source,
     const SourcePosition position{.file = values[1].text,
                                   .line = std::stoi(values[2].text),
                                   .column = std::stoi(values[3].text)};
-    if (defNames.count(name) != 0) {
+    if (defNames.contains(name)) {
       // of a definition the program does not read, nothing
       if (const auto node = lowering.definition(name); node.has_value()) {
         lines.push_back(SourceOf{.what = SourceOf::What::Node,
@@ -4627,15 +4618,12 @@ void compileModules(const std::string& source,
                                  .position = position});
       }
       lined.emplace(SourceOf::What::Node, name);
-    } else if (std::any_of(stateLeaves.begin(), stateLeaves.end(), [&](const auto& leaf) {
-                 return leaf.name == name;
-               })) {
+    } else if (std::ranges::any_of(stateLeaves,
+                                   [&](const auto& leaf) { return leaf.name == name; })) {
       lines.push_back(SourceOf{
           .what = SourceOf::What::State, .node = NoNode, .name = name, .position = position});
       lined.emplace(SourceOf::What::State, name);
-    } else if (std::any_of(roots.begin(), roots.end(), [&](const auto& root) {
-                 return root.first == name;
-               })) {
+    } else if (std::ranges::any_of(roots, [&](const auto& root) { return root.first == name; })) {
       lines.push_back(SourceOf{
           .what = SourceOf::What::Output, .node = NoNode, .name = name, .position = position});
       lined.emplace(SourceOf::What::Output, name);
@@ -4647,7 +4635,7 @@ void compileModules(const std::string& source,
     }
   }
   for (const SurfaceId id : parsed.defs) {
-    if (!surface[id].params.empty() || lined.count({SourceOf::What::Node, surface[id].text}) != 0) {
+    if (!surface[id].params.empty() || lined.contains({SourceOf::What::Node, surface[id].text})) {
       continue;
     }
     if (const auto node = lowering.definition(surface[id].text); node.has_value()) {
@@ -4658,7 +4646,7 @@ void compileModules(const std::string& source,
     }
   }
   for (std::size_t i = 0; i < roots.size(); ++i) {
-    if (lined.count({SourceOf::What::Output, roots[i].first}) == 0) {
+    if (!lined.contains({SourceOf::What::Output, roots[i].first})) {
       program.addSource(SourceOf{.what = SourceOf::What::Output,
                                  .node = NoNode,
                                  .name = roots[i].first,
@@ -4666,7 +4654,7 @@ void compileModules(const std::string& source,
     }
   }
   for (const auto& leaf : stateLeaves) {
-    if (lined.count({SourceOf::What::State, leaf.name}) == 0) {
+    if (!lined.contains({SourceOf::What::State, leaf.name})) {
       program.addSource(SourceOf{.what = SourceOf::What::State,
                                  .node = NoNode,
                                  .name = leaf.name,
@@ -4779,12 +4767,12 @@ std::map<std::string, std::vector<std::string>>& recordTypeTable() {
 } // namespace
 
 void registerRecordType(const std::string& name, const std::vector<std::string>& fields) {
-  const std::lock_guard lock(recordTypesMutex());
+  const std::scoped_lock lock(recordTypesMutex());
   recordTypeTable()[name] = fields;
 }
 
 std::map<std::string, std::vector<std::string>> recordTypes() {
-  const std::lock_guard lock(recordTypesMutex());
+  const std::scoped_lock lock(recordTypesMutex());
   return recordTypeTable();
 }
 

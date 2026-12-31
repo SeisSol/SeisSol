@@ -409,7 +409,7 @@ class Lexer {
     }
     if (error == std::errc::result_out_of_range) {
       // beyond binary64: an infinity or zero, as strtod gives
-      value = text.find_first_of("-") != std::string::npos && !hex ? 0.0 : HUGE_VAL;
+      value = text.find_first_of('-') != std::string::npos && !hex ? 0.0 : HUGE_VAL;
     }
     token.number = value;
     return token;

@@ -27,6 +27,7 @@
 #include <map>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace seissol::expr::test {
@@ -149,7 +150,7 @@ class Machine {
     }
     std::array<T, 3> args{};
     const std::array<NodeId, 3> kids{node.a, node.b, node.c};
-    for (std::size_t k = 0; k < static_cast<std::size_t>(arity(node.fn)); ++k) {
+    for (std::size_t k = 0; std::cmp_less(k, arity(node.fn)); ++k) {
       args[k] = operand<T>(kids[k]);
     }
     const T value = applyPw<T>(node.fn, args.data());

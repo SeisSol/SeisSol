@@ -241,7 +241,7 @@ inline std::string goldenText(const std::string& name, const Golden& golden) {
     for (const auto& output : evaluation.outputs) {
       out += " " + output;
     }
-    out += "\n";
+    out += '\n';
     for (std::size_t k = 0; k < evaluation.in.size(); ++k) {
       std::string line = "|";
       for (const double value : evaluation.in[k]) {
@@ -291,13 +291,13 @@ inline Golden goldenOf(const std::string& text) {
     }
     block = nullptr;
     evaluation = nullptr;
-    if (line.rfind("fingerprint = ", 0) == 0) {
+    if (line.starts_with("fingerprint = ")) {
       golden.fingerprint = line.substr(14);
     } else if (line == "canonical form") {
       block = &golden.canonical;
     } else if (line == "normal form") {
       block = &golden.normal;
-    } else if (line.rfind("evaluation ", 0) == 0) {
+    } else if (line.starts_with("evaluation ")) {
       const auto colon = line.find(':');
       golden.evaluations.emplace_back();
       evaluation = &golden.evaluations.back();
@@ -498,7 +498,7 @@ TEST_SUITE("expr conformance") {
         sources.push_back(entry.path());
       }
     }
-    std::sort(sources.begin(), sources.end());
+    std::ranges::sort(sources);
     REQUIRE(!sources.empty());
     for (const auto& source : sources) {
       const std::string stem = source.stem().string();
@@ -652,8 +652,7 @@ TEST_SUITE("expr conformance") {
     const auto standIn = judge(
         written([&](std::size_t k) { return moved(std::sin(x[k]), static_cast<int>(k % 7) - 3); }));
     CHECK(standIn.deviating == 0);
-    CHECK(std::find(standIn.unstable.begin(), standIn.unstable.end(), Critical) !=
-          standIn.unstable.end());
+    CHECK(std::ranges::find(standIn.unstable, Critical) != standIn.unstable.end());
     CHECK(standIn.worstRatio <= 1.0);
 
     // mutants: a sine in binary32
@@ -941,7 +940,7 @@ TEST_SUITE("expr conformance") {
     for (std::size_t f = 0; f < functions.size(); ++f) {
       text += std::string(f == 0 ? "" : ", ") + "a" + std::to_string(f) + ", b" + std::to_string(f);
     }
-    text += "\n";
+    text += '\n';
     for (std::size_t f = 0; f < functions.size(); ++f) {
       const std::string a = "a" + std::to_string(f);
       const std::string b = "b" + std::to_string(f);

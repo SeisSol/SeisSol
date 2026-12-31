@@ -24,9 +24,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <numbers>
 #include <optional>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace seissol::expr::test::interval {
@@ -62,8 +64,8 @@ class Draws {
                                            T(3),
                                            T(-0.5),
                                            T(1.5707963267948966),
-                                           T(3.141592653589793),
-                                           T(-3.141592653589793),
+                                           T(std::numbers::pi),
+                                           T(-std::numbers::pi),
                                            T(100),
                                            Limits::infinity(),
                                            -Limits::infinity(),
@@ -181,7 +183,7 @@ std::string wrongInterval(Fn fn, std::uint64_t seed, int rounds) {
           })) {
         // where a condition left only such numbers, there is no zero among them
         bool zeros = true;
-        for (std::size_t k = 0; k < static_cast<std::size_t>(count); ++k) {
+        for (std::size_t k = 0; std::cmp_less(k, count); ++k) {
           values[k] = flushed(values[k]);
           zeros = zeros && (std::isnan(values[k]) ? args[k].nan : args[k].holds(values[k]));
         }
@@ -202,7 +204,7 @@ std::string wrongInterval(Fn fn, std::uint64_t seed, int rounds) {
       }
       if (!result.holds(static_cast<double>(value))) {
         std::string text = std::string(name(fn)) + (same ? " of the same" : "") + " of ";
-        for (std::size_t k = 0; k < static_cast<std::size_t>(count); ++k) {
+        for (std::size_t k = 0; std::cmp_less(k, count); ++k) {
           text += std::to_string(values[k]) + " in [" + args[k].text() + "], ";
         }
         return text + "is " + std::to_string(value) + ", not in [" + result.text() + "]";

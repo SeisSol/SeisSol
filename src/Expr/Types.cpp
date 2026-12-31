@@ -203,7 +203,7 @@ class Typer {
 
   [[nodiscard]] bool isInput(NodeId id) const {
     const Node& node = arena_[id];
-    return node.kind == Kind::Field && stateTypes_.count(node.ch) == 0;
+    return node.kind == Kind::Field && !stateTypes_.contains(node.ch);
   }
 
   /// The operands of `id` in type `type`, with the types they are built in.

@@ -74,7 +74,7 @@ void checkMirrorScript(reader::scripting::DataReader& reader, const std::string&
     parameters.push_back(parameter.first);
   }
   for (const auto& output : reader.outputVars()) {
-    if (std::find(parameters.begin(), parameters.end(), output) == parameters.end()) {
+    if (std::ranges::find(parameters, output) == parameters.end()) {
       logError() << "The time mirror script" << name << "gives" << output
                  << ", which is no parameter of the material that a mirror can change; it gives"
                  << model::parameterList(parameters);

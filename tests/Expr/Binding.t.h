@@ -307,7 +307,7 @@ TEST_SUITE("ExprBinding") {
 
     for (const auto backend : {BackendKind::Interpreter, BackendKind::RtcCpu}) {
       CAPTURE(name(backend));
-      std::fill(out.begin(), out.end(), -1.0);
+      std::ranges::fill(out, -1.0);
       reader::datafield::GridStore store;
       BackendOptions options;
       options.preferred = backend;

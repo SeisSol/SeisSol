@@ -670,7 +670,7 @@ TEST_SUITE("ExprState") {
         }
         plain->run(plainTable);
         step->run(heldTable);
-        std::fill(v1.begin(), v1.end(), 1e10);
+        std::ranges::fill(v1, 1e10);
         write->run(heldTable);
         CHECK(unit_test::bitwiseEqual(once.data(), kept.data(), once.size()));
       }

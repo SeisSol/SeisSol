@@ -1114,7 +1114,7 @@ TEST_CASE_FIXTURE(SubnormalNumbers,
       x.push_back(1 + length * static_cast<double>(k) / static_cast<double>(Points - 1));
     }
     const auto values = interpretValues(program, store, x, Points);
-    const double highest = *std::max_element(values.begin(), values.end());
+    const double highest = *std::ranges::max_element(values);
     CHECK(highest == doctest::Approx(1 + length * length / (1 + length) * 4 / 27).epsilon(1e-4));
     for (const double value : values) {
       REQUIRE(after.holds(value));

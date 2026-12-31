@@ -136,7 +136,7 @@ void CellDataStore::load(const GridDesc& desc, const std::vector<std::size_t>& i
   datasets_[keyOf(desc)] = std::move(target);
 }
 
-bool CellDataStore::loaded(const GridDesc& desc) const { return datasets_.count(keyOf(desc)) != 0; }
+bool CellDataStore::loaded(const GridDesc& desc) const { return datasets_.contains(keyOf(desc)); }
 
 const double* CellDataStore::row(const GridDesc& desc, std::size_t id) const {
   const auto found = datasets_.find(keyOf(desc));

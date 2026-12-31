@@ -12,6 +12,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <vector>
@@ -128,7 +129,7 @@ Stress choose(const E& condition, Then then, Otherwise otherwise) {
                 .bXz = select(condition, a.bXz, b.bXz)};
 }
 
-constexpr double Pi = 3.141592653589793;
+constexpr double Pi = std::numbers::pi;
 
 // ------------------------------------------------------ STRESS_STR_DIP_SLIP_AM ---
 

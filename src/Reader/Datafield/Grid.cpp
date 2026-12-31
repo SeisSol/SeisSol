@@ -53,7 +53,7 @@ bool GridDesc::operator==(const GridDesc& other) const {
 
 bool GridDesc::failsAnywhere() const {
   return boundary == BoundaryMode::Fail ||
-         std::find(boundaries.begin(), boundaries.end(), BoundaryMode::Fail) != boundaries.end();
+         std::ranges::find(boundaries, BoundaryMode::Fail) != boundaries.end();
 }
 
 namespace {
@@ -249,7 +249,7 @@ GridDesc gridDescOf(const GridSpec& spec) {
     // the components by name, among the ten of the layout
     const auto& names = scecComponentNames();
     for (const auto& component : spec.components) {
-      if (std::find(names.begin(), names.end(), component) == names.end()) {
+      if (std::ranges::find(names, component) == names.end()) {
         std::string list;
         for (const auto& name : names) {
           list += (list.empty() ? "" : ", ") + name;
@@ -268,8 +268,7 @@ GridDesc gridDescOf(const GridSpec& spec) {
            std::to_string(spec.coordinates.size()));
     }
     for (const auto& component : spec.components) {
-      if (std::find(spec.coordinates.begin(), spec.coordinates.end(), component) !=
-          spec.coordinates.end()) {
+      if (std::ranges::find(spec.coordinates, component) != spec.coordinates.end()) {
         fail("the column \"" + component + "\" of a table is a coordinate and a component");
       }
     }
@@ -368,8 +367,8 @@ std::string componentNamesWarning(const std::vector<std::string>& declared,
                      listed(declared) + ", which the file names " + listed(inFile);
   auto sortedDeclared = declared;
   auto sortedInFile = inFile;
-  std::sort(sortedDeclared.begin(), sortedDeclared.end());
-  std::sort(sortedInFile.begin(), sortedInFile.end());
+  std::ranges::sort(sortedDeclared);
+  std::ranges::sort(sortedInFile);
   if (sortedDeclared == sortedInFile) {
     text += ": the same names in another order";
   }
@@ -377,8 +376,8 @@ std::string componentNamesWarning(const std::vector<std::string>& declared,
 }
 
 bool GridAttributes::has(const std::string& name) const {
-  return std::find(required.begin(), required.end(), name) != required.end() ||
-         std::find(optional.begin(), optional.end(), name) != optional.end();
+  return std::ranges::find(required, name) != required.end() ||
+         std::ranges::find(optional, name) != optional.end();
 }
 
 const GridAttributes& gridAttributesOf(GridKind kind) {
@@ -609,7 +608,7 @@ std::size_t GridStore::timeSlicesOf(std::size_t id) const {
   GridGeometry geom;
   get(id).geometry(geom);
   const int axis = *desc.timeAxis;
-  return (axis >= 0 && static_cast<unsigned>(axis) < geom.dimensions) ? geom.num[axis] : 1;
+  return (axis >= 0 && std::cmp_less(axis, geom.dimensions)) ? geom.num[axis] : 1;
 }
 
 void GridStore::setDefaultTimeSpacing(double dt) {
@@ -628,7 +627,7 @@ std::optional<double> GridStore::timeSpacing(std::size_t id) const {
   const int axis = *desc.timeAxis;
   GridGeometry geom;
   get(id).geometry(geom);
-  if (axis >= 0 && static_cast<unsigned>(axis) < geom.dimensions) {
+  if (axis >= 0 && std::cmp_less(axis, geom.dimensions)) {
     const double dt = geom.delta[axis];
     if (std::isfinite(dt) && dt > 0.0) {
       return dt;

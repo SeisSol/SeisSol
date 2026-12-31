@@ -27,6 +27,7 @@
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace seissol::expr {
@@ -364,10 +365,8 @@ TileInterpreter<T>::TileInterpreter(const Program& program,
   const std::size_t precomputeBytes =
       slotOffsets(lowered.precompute(), tileSize_, precomputeOffsets_);
   const std::size_t runBytes = slotOffsets(lowered.run(), tileSize_, runOffsets_);
-  scratch_.assign(std::max<std::size_t>(std::max(precomputeBytes, runBytes), sizeof(double)) /
-                          sizeof(double) +
-                      1,
-                  0.0);
+  scratch_.assign(
+      std::max<std::size_t>({precomputeBytes, runBytes, sizeof(double)}) / sizeof(double) + 1, 0.0);
   inputTile_.assign(static_cast<std::size_t>(std::max(numInputs_, 1)) * tileSize_, T(0));
   outputTile_.assign(static_cast<std::size_t>(std::max(numOutputs_, 1)) * tileSize_, T(0));
   stateTile_.assign(static_cast<std::size_t>(std::max(stateSlots_, 1)) * tileSize_, T(0));
@@ -821,7 +820,7 @@ void TileInterpreter<T>::runStage(const StageCode& stage,
   std::size_t next = 0;
   for (std::size_t i = 0; i < stage.code.size();) {
     writesBefore(i);
-    if (skips && next < branches.size() && branches[next].begin == static_cast<std::int32_t>(i)) {
+    if (skips && next < branches.size() && std::cmp_equal(branches[next].begin, i)) {
       const Branch& branch = branches[next];
       ++next;
       if (!taken(branch)) {

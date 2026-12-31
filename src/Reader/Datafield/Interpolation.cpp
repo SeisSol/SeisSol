@@ -38,7 +38,7 @@ double roundingTo32(double x) {
 
 /// Whether `coordinates`, at least two, lie `mean` apart up to the rounding of the file.
 bool areEquallySpaced(const std::vector<double>& coordinates, double mean) {
-  const bool rounded = std::all_of(coordinates.begin(), coordinates.end(), isBinary32);
+  const bool rounded = std::ranges::all_of(coordinates, isBinary32);
   const auto rounding = [&](double x) { return rounded ? roundingTo32(x) : 0.0; };
   const double first = coordinates.front();
   const double digits = 1e-3 * std::abs(mean);
@@ -68,8 +68,7 @@ std::optional<AxisKind> axisKindOf(const std::vector<double>& coordinates) {
   if (coordinates.size() < 2) {
     return AxisKind::Uniform;
   }
-  if (!std::all_of(
-          coordinates.begin(), coordinates.end(), [](double x) { return std::isfinite(x); })) {
+  if (!std::ranges::all_of(coordinates, [](double x) { return std::isfinite(x); })) {
     return std::nullopt;
   }
   const double mean =
@@ -198,7 +197,7 @@ inline bool locateAxis(
       interpolationWeights(Type, s, weights);
     } else {
       const std::int64_t maxStart = num - static_cast<std::int64_t>(Width);
-      windowStart = (num >= static_cast<std::int64_t>(Width)) ? index + Kernel.offset : 0;
+      windowStart = (std::cmp_greater_equal(num, Width)) ? index + Kernel.offset : 0;
       if (windowStart < 0) {
         windowStart = 0;
       } else if (windowStart > maxStart) {
@@ -208,8 +207,7 @@ inline bool locateAxis(
       // scheme expects it in. Anywhere else the window has been shifted to stay
       // inside the array, and using the full weights would extrapolate.
       const unsigned slotOfBase = static_cast<unsigned>(index - windowStart);
-      if (num >= static_cast<std::int64_t>(Width) &&
-          slotOfBase == static_cast<unsigned>(-Kernel.offset)) {
+      if (std::cmp_greater_equal(num, Width) && std::cmp_equal(slotOfBase, -Kernel.offset)) {
         interpolationWeights(Type, s, weights);
       } else {
         linearFallbackWeights(Width, slotOfBase, s, weights);
@@ -274,9 +272,7 @@ std::size_t sampleBatchTyped(const ArrayView& view,
         std::int64_t node = start[static_cast<std::size_t>(d) * count + lane] +
                             static_cast<std::int64_t>(stencilIndex[d]);
         // Only the upper end needs clamping here: windowStart is already >= 0.
-        if (node > limit) {
-          node = limit;
-        }
+        node = std::min(node, limit);
         offset += static_cast<std::size_t>(node) * view.stride[d];
       }
       for (unsigned c = 0; c < comps; ++c) {
@@ -464,7 +460,7 @@ bool windowServes(const TimeWindow& window,
   if (window.start == 0 && local < lo) {
     return true;
   }
-  if (static_cast<std::int64_t>(window.start) == maxStart && local > hi) {
+  if (std::cmp_equal(window.start, maxStart) && local > hi) {
     return true;
   }
   return false;

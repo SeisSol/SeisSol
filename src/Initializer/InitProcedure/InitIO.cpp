@@ -229,7 +229,7 @@ void addOutputAttributes(io::instance::geometry::GeometryWriter& writer,
   if (computed.empty()) {
     return;
   }
-  const bool alike = std::all_of(computed.begin(), computed.end(), [&](const auto& entry) {
+  const bool alike = std::ranges::all_of(computed, [&](const auto& entry) {
     return entry.second->fingerprint == computed.front().second->fingerprint &&
            entry.second->definitions == computed.front().second->definitions;
   });
@@ -561,8 +561,7 @@ initializer::OutputRegions::Parameters
       namesOfConfig[config] = model::scriptParameterNames<model::MaterialOf<decltype(cfg)>>();
     });
     for (const auto& name : namesOfConfig[config]) {
-      if (std::find(parameters.names.begin(), parameters.names.end(), name) ==
-          parameters.names.end()) {
+      if (std::ranges::find(parameters.names, name) == parameters.names.end()) {
         parameters.names.push_back(name);
       }
     }

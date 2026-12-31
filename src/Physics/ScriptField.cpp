@@ -143,7 +143,7 @@ void ScriptField::Impl::evaluateByEasi(Thread& thread,
   table.bindViewConst<double>("z", Direction::In, points->data(), 3, 2);
   table.bindConstant<double>("t", time);
   for (const auto& name : thread.easi->outputVars()) {
-    const auto found = std::find(quantities.begin(), quantities.end(), name);
+    const auto found = std::ranges::find(quantities, name);
     if (found != quantities.end()) {
       table.bindView<double>(name,
                              Direction::Out,
@@ -183,7 +183,7 @@ void ScriptField::Impl::compareWithEasi(Thread& thread,
     logWarning() << "The program of the scripted field" << path << "differs from easi by" << worst
                  << "(relative) in" << where.str() << "-- easi evaluates the field from here on.";
   }
-  std::copy(expected.begin(), expected.end(), values);
+  std::ranges::copy(expected, values);
 }
 
 ScriptField::ScriptField(const std::string& path,

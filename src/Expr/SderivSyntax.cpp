@@ -50,7 +50,7 @@ const std::unordered_map<std::string, ValueType> Conversions = {
     {"f64", ValueType::F64}, {"f32", ValueType::F32}, {"real", ValueType::Real}};
 
 bool isFunction(const std::string& name) {
-  return Builtins.count(name) != 0 || Conversions.count(name) != 0;
+  return Builtins.contains(name) || Conversions.contains(name);
 }
 
 const std::unordered_map<std::string, Fn> SwappedComparisons = {{"gt", Fn::Lt}, {"ge", Fn::Le}};
@@ -576,7 +576,7 @@ class Parser {
 
   /// What a message adds about `token` where a name may be meant, and it is a word that is none.
   static std::string reservedNote(const Token& token) {
-    if (token.escaped || token.kind == TokenKind::Str || Keywords.count(token.value) == 0) {
+    if (token.escaped || token.kind == TokenKind::Str || !Keywords.contains(token.value)) {
       return "";
     }
     return "; `" + token.value + "` is a reserved word, which an escaped name, `" + token.value +
@@ -593,7 +593,7 @@ class Parser {
     while (true) {
       const Token& value = peek();
       const bool whole = value.kind == TokenKind::Num && !value.value.empty() &&
-                         std::all_of(value.value.begin(), value.value.end(), [](char c) {
+                         std::ranges::all_of(value.value, [](char c) {
                            return std::isdigit(static_cast<unsigned char>(c)) != 0;
                          });
       if (value.kind != TokenKind::Str && !whole) {
@@ -719,7 +719,7 @@ class Parser {
     eat(TokenKind::Op, "(");
     while (true) {
       const Token& key = eat(TokenKind::Name);
-      if (std::find(names.begin(), names.end(), key.value) == names.end()) {
+      if (std::ranges::find(names, key.value) == names.end()) {
         throw SderivError(
             "dataset",
             "dataset `" + grid.name + "`: unknown attribute `" + key.value +
@@ -793,7 +793,7 @@ class Parser {
 
     // every grid gives its kind, components and interpolation, and what its kind gives; the
     // variable of an ASAGI file and the boundary have defaults
-    if (given.count("kind") == 0) {
+    if (!given.contains("kind")) {
       throw SderivError("dataset", "dataset `" + grid.name + "` gives no kind", grid.position);
     }
     const auto kind = reader::datafield::parseGridKind(grid.kind);
@@ -807,15 +807,14 @@ class Parser {
     const auto& attributes = reader::datafield::gridAttributesOf(*kind);
     const auto& common = reader::datafield::commonGridAttributes(*kind);
     for (const auto& [attribute, position] : given) {
-      if (std::find(common.begin(), common.end(), attribute) == common.end() &&
-          !attributes.has(attribute)) {
+      if (std::ranges::find(common, attribute) == common.end() && !attributes.has(attribute)) {
         throw SderivError("dataset",
                           "dataset `" + grid.name + "`: a dataset of the kind \"" + grid.kind +
                               "\" has no attribute `" + attribute + "`",
                           position);
       }
     }
-    if (*kind == reader::datafield::GridKind::AsagiLite && given.count("variable") == 0) {
+    if (*kind == reader::datafield::GridKind::AsagiLite && !given.contains("variable")) {
       grid.variable = DefaultGridVariable;
       given.emplace("variable", grid.position);
     }
@@ -828,7 +827,7 @@ class Parser {
     std::vector<std::string> required = common;
     required.insert(required.end(), attributes.required.begin(), attributes.required.end());
     for (const auto& name : required) {
-      if (given.count(name) == 0) {
+      if (!given.contains(name)) {
         throw SderivError("dataset",
                           "dataset `" + grid.name + "` gives no " + name +
                               "; a dataset of the kind \"" + grid.kind + "\" gives " +
@@ -952,8 +951,7 @@ class Parser {
       // a parameter, and what it is: `p : velocities`, `n : fixed`, `f : (number) -> number`
       const auto parameter = [&]() {
         const Token& parameterName = eat(TokenKind::Name);
-        if (std::find(node.params.begin(), node.params.end(), parameterName.value) !=
-            node.params.end()) {
+        if (std::ranges::find(node.params, parameterName.value) != node.params.end()) {
           throw SderivError("parse",
                             "the definition `" + name + "` has the parameter `" +
                                 parameterName.value + "` twice",
@@ -987,8 +985,8 @@ class Parser {
     // format, whose names of operations are no reserved words. One with parameters may not, as a
     // call of the name would be the definition, and the function out of reach. It may hide a
     // function of arrays, though: `sum` and `norm` are names a script may well have.
-    if (!node.params.empty() && (Constants.count(name) != 0 || isFunction(name) ||
-                                 SwappedComparisons.count(name) != 0 || name == "lnot")) {
+    if (!node.params.empty() && (Constants.contains(name) || isFunction(name) ||
+                                 SwappedComparisons.contains(name) || name == "lnot")) {
       throw SderivError("parse",
                         "the definition `" + name +
                             "` takes parameters and has the name of a constant or function",
@@ -1070,7 +1068,7 @@ class Parser {
       type.kind = TypeExpression::Kind::Record;
       while (true) {
         const Token& field = eat(TokenKind::Name);
-        if (std::find(type.fields.begin(), type.fields.end(), field.value) != type.fields.end()) {
+        if (std::ranges::find(type.fields, field.value) != type.fields.end()) {
           throw SderivError(
               "parse", "the type has the field `" + field.value + "` twice", field.position);
         }
@@ -1539,7 +1537,7 @@ private:
       eat(TokenKind::Op, "{");
       while (true) {
         const Token& field = eat(TokenKind::Name);
-        if (std::find(node.params.begin(), node.params.end(), field.value) != node.params.end()) {
+        if (std::ranges::find(node.params, field.value) != node.params.end()) {
           throw SderivError(
               "parse", "the record has the field `" + field.value + "` twice", field.position);
         }
@@ -1600,7 +1598,7 @@ private:
     if (peek().kind == TokenKind::Name && peekAt(1).kind == TokenKind::Op &&
         peekAt(1).value == "=") {
       const Token& name = next();
-      if (std::find(node.params.begin(), node.params.end(), name.value) != node.params.end()) {
+      if (std::ranges::find(node.params, name.value) != node.params.end()) {
         throw SderivError("parse",
                           "the parameter `" + name.value + "` of `" + node.text +
                               "` is given twice",

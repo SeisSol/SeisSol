@@ -246,9 +246,8 @@ void emitStage(std::ostringstream& out,
 
   if (tiledStage(stage, operands, shape)) {
     // four cache lines of a transient per block: 64 lanes in binary32, 32 where one is in binary64
-    const bool narrow = std::all_of(stage.slotTypes.begin(),
-                                    stage.slotTypes.end(),
-                                    [](ComputeType type) { return type == ComputeType::F32; });
+    const bool narrow = std::ranges::all_of(
+        stage.slotTypes, [](ComputeType type) { return type == ComputeType::F32; });
     const std::size_t block = narrow ? 64 : 32;
     codegen::emitStageBodyTiled(
         out, stage, operands, dataType, codegen::MathStyle::Namespaced, addressing, block, "  ");
@@ -1102,16 +1101,15 @@ bool tiledStage(const StageCode& stage,
   if (shape == KernelShape::Point) {
     return false;
   }
-  const bool contracts = std::any_of(stage.code.begin(), stage.code.end(), [](const auto& inst) {
-    return inst.op == Opcode::Contract;
-  });
+  const bool contracts =
+      std::ranges::any_of(stage.code, [](const auto& inst) { return inst.op == Opcode::Contract; });
   if (contracts || stage.code.empty()) {
     return false;
   }
   if (shape == KernelShape::Tile) {
     return true;
   }
-  const bool calls = std::any_of(stage.code.begin(), stage.code.end(), [](const auto& inst) {
+  const bool calls = std::ranges::any_of(stage.code, [](const auto& inst) {
     return inst.op == Opcode::Pw && codegen::callsLibrary(inst.fn);
   });
   return calls && codegen::criticalPath(stage, operands) >= TileDepth;
@@ -1137,7 +1135,7 @@ std::string emitCpuSource(const Program& program,
 }
 
 std::size_t rtcCpuCacheSize() {
-  const std::lock_guard<std::mutex> lock(cacheMutex());
+  const std::scoped_lock lock(cacheMutex());
   return cache().size();
 }
 
@@ -1191,7 +1189,7 @@ std::unique_ptr<Kernel> makeRtcCpuKernel(const Program& program,
     // two threads compiling the same program would be pure waste. If this path
     // is ever reached during the timestep loop, that is the bug to fix rather
     // than the lock.
-    const std::lock_guard<std::mutex> lock(cacheMutex());
+    const std::scoped_lock lock(cacheMutex());
     auto found = cache().find(key);
     if (found == cache().end()) {
       const std::string source =

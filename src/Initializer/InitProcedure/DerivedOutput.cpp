@@ -213,7 +213,7 @@ std::optional<Channel> classify(const std::string& name,
   if (name == "dt") {
     return Channel{.kind = Kind::TimeStep, .source = 0, .direction = 0};
   }
-  if (name.size() == 6 && name.compare(0, 4, "jinv") == 0) {
+  if (name.size() == 6 && name.starts_with("jinv")) {
     const auto row = directionOf(name[4]);
     const auto column = directionOf(name[5]);
     if (row.has_value() && column.has_value()) {
@@ -341,7 +341,7 @@ numerical::AffineMap<2, 3> faceEmbedding(std::size_t side) {
 }
 
 bool startsWith(const std::string& text, const std::string& prefix) {
-  return text.compare(0, prefix.size(), prefix) == 0;
+  return text.starts_with(prefix);
 }
 
 /// The projection of a value per element onto its `points` points: a column of ones.
@@ -689,9 +689,8 @@ void DerivedProgram::bindMatrices(DataTable& table, const std::vector<const void
 }
 
 const DerivedProgram::Matrix& DerivedProgram::matrixNamed(const std::string& name) const {
-  const auto found = std::find_if(matrices_.begin(), matrices_.end(), [&](const Matrix& matrix) {
-    return matrix.name == name;
-  });
+  const auto found =
+      std::ranges::find_if(matrices_, [&](const Matrix& matrix) { return matrix.name == name; });
   if (found == matrices_.end()) {
     throw std::logic_error("derived output: the program contracts against an unknown matrix " +
                            name);
@@ -749,7 +748,7 @@ expr::Program waveFieldProgram(const WaveFieldSelection& selection) {
   // The inputs in the order of first use, which is what the binding sees.
   std::vector<std::string> inputs;
   const auto read = [&](const std::string& name) {
-    if (std::find(inputs.begin(), inputs.end(), name) == inputs.end()) {
+    if (std::ranges::find(inputs, name) == inputs.end()) {
       inputs.push_back(name);
     }
     return arena.field(name);
@@ -1295,7 +1294,7 @@ class DerivedElementOutput final : public DerivedOutput {
   }
 
   void write(double time) override {
-    const std::lock_guard lock(mutex_);
+    const std::scoped_lock lock(mutex_);
     std::vector<std::size_t> pending;
     std::vector<std::size_t> pendingOnDevice;
     // a program in two kernels computes its outputs now, at every run (writes_)
@@ -1338,7 +1337,7 @@ class DerivedElementOutput final : public DerivedOutput {
   }
 
   void step(std::size_t layerId, double time, double next, void* stream) override {
-    const std::lock_guard lock(mutex_);
+    const std::scoped_lock lock(mutex_);
     const auto found = runsOfLayer_.find(layerId);
     if (found == runsOfLayer_.end()) {
       return;
@@ -1646,7 +1645,7 @@ void DerivedElementOutput<Cfg>::resolveState(bool faces) {
       seissolInstance_, faces ? DerivedOutputKind::Surface : DerivedOutputKind::WaveField);
   std::vector<std::size_t> stateOfLayout;
   for (const auto& state : states) {
-    const auto found = std::find(layout.states.begin(), layout.states.end(), state.name);
+    const auto found = std::ranges::find(layout.states, state.name);
     if (found == layout.states.end()) {
       logWarning() << "derived output: the state" << state.name
                    << "is not one of the configured program, so it is not written to "

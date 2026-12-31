@@ -315,7 +315,7 @@ class DeviceGhostStates {
     std::vector<const physics::GhostStateIntegral*> integrals;
     for (std::size_t s = 0; s < Cfg::NumSimulations; ++s) {
       const auto* integral = &state.integral(s);
-      const auto found = std::find(integrals.begin(), integrals.end(), integral);
+      const auto found = std::ranges::find(integrals, integral);
       all.batchOf.push_back(static_cast<std::size_t>(found - integrals.begin()));
       if (found == integrals.end()) {
         integrals.push_back(integral);

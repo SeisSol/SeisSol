@@ -133,7 +133,7 @@ std::vector<std::pair<std::size_t, std::size_t>>
     ranges.emplace_back(first, std::min(first + PerGroup, count));
   }
   // in the order of the file, each cell once
-  std::sort(ranges.begin(), ranges.end());
+  std::ranges::sort(ranges);
   std::vector<std::pair<std::size_t, std::size_t>> apart;
   for (const auto& range : ranges) {
     if (!apart.empty() && range.first <= apart.back().second) {
@@ -197,9 +197,8 @@ std::optional<MeshFileSample>
       wantedVertices.insert(wantedVertices.end(), vertices.begin(), vertices.end());
     }
   }
-  std::sort(wantedVertices.begin(), wantedVertices.end());
-  wantedVertices.erase(std::unique(wantedVertices.begin(), wantedVertices.end()),
-                       wantedVertices.end());
+  std::ranges::sort(wantedVertices);
+  wantedVertices.erase(std::ranges::unique(wantedVertices).begin(), wantedVertices.end());
   if (wantedVertices.back() >= geometry.count()) {
     return std::nullopt;
   }
@@ -238,8 +237,7 @@ std::optional<MeshFileSample>
     std::array<const double*, Cell::NumVertices> coords{};
     std::array<PUML::GlobalId, Cell::NumVertices> ids{};
     for (std::size_t k = 0; k < Cell::NumVertices; ++k) {
-      const auto at =
-          std::lower_bound(wantedVertices.begin(), wantedVertices.end(), verticesOf[i][k]);
+      const auto at = std::ranges::lower_bound(wantedVertices, verticesOf[i][k]);
       coords[k] = found[static_cast<std::size_t>(at - wantedVertices.begin())].data();
       ids[k] = static_cast<PUML::GlobalId>(verticesOf[i][k]);
     }

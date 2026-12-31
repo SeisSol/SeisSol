@@ -129,7 +129,7 @@ void InstantaneousTimeMirrorManager::init(double velocityScalingFactor,
                                      [](ConfigId config) {
                                        auto names = parameterNamesOf(config);
                                        for (auto& name : names) {
-                                         name += "0";
+                                         name += '0';
                                        }
                                        return names;
                                      }),

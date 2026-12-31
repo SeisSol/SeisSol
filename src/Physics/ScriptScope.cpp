@@ -43,9 +43,8 @@ bool keeps(const std::vector<ConfigId>& configs,
   if (knows(config, name)) {
     return true;
   }
-  return std::none_of(configs.begin(), configs.end(), [&](ConfigId other) {
-    return other != config && knows(other, name);
-  });
+  return std::ranges::none_of(
+      configs, [&](ConfigId other) { return other != config && knows(other, name); });
 }
 
 } // namespace
@@ -87,7 +86,7 @@ KnowsName knowsAmong(const std::vector<ConfigId>& configs,
   }
   return [names](ConfigId config, const std::string& name) {
     const auto found = names->find(config);
-    return found != names->end() && found->second.count(name) > 0;
+    return found != names->end() && found->second.contains(name);
   };
 }
 
@@ -164,7 +163,7 @@ void ScriptScope::checkKept(const expr::Program& program, const std::string& nam
     }
   }
   for (const auto& output : program.outputs()) {
-    if (kept.count(output.name) == 0) {
+    if (!kept.contains(output.name)) {
       logError() << "The script" << name << "gives" << output.name
                  << "in none of the configurations of the run: it reads or gives names of "
                     "several materials, which no configuration has all of.";

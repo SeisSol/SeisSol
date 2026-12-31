@@ -78,7 +78,7 @@ class MixedResultsAdapter : public easi::ResultAdapter {
     for (std::size_t i = 0; i < entries.size(); ++i) {
       if (entries[i].direction != Direction::In) {
         indices_[entries[i].name] = i;
-        if (providedMap.find(entries[i].name) == providedMap.end()) {
+        if (!providedMap.contains(entries[i].name)) {
           logError() << "Easi script output parameter not found:" << entries[i].name;
         }
       }
@@ -115,14 +115,13 @@ class MixedResultsAdapter : public easi::ResultAdapter {
   }
   [[nodiscard]] bool isSubset(const std::set<std::string>& parameters) const override {
     const auto myParams = this->parameters();
-    return std::all_of(myParams.begin(), myParams.end(), [&](const auto& param) {
-      return parameters.find(param) != parameters.end();
-    });
+    return std::ranges::all_of(
+        myParams, [&](const auto& param) { return parameters.find(param) != parameters.end(); });
   }
   ResultAdapter* subsetAdapter(const std::set<std::string>& subset) override {
     std::vector<std::size_t> subIndices;
     for (const auto& [_, index] : indices_) {
-      if (subset.find(entries_[index].name) != subset.end()) {
+      if (subset.contains(entries_[index].name)) {
         subIndices.emplace_back(index);
       }
     }
@@ -192,7 +191,7 @@ void EasiReader::call(const scripting::DataTable& table) {
       // special behavior: group is int
       groupEntry = i;
     }
-    if (inVarMap.find(entry.name) != inVarMap.end()) {
+    if (inVarMap.contains(entry.name)) {
       const auto index = inVarMap.at(entry.name);
       inVarToEntry[index] = i;
       found[index] = true;

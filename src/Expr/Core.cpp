@@ -175,8 +175,7 @@ std::string spellString(const std::string& text) {
 /// escaped in backquotes otherwise.
 std::string spellName(const std::string& name) {
   const bool plain = !name.empty() && nameStart(name.front()) &&
-                     std::all_of(name.begin(), name.end(), nameContinues) &&
-                     reservedWords().count(name) == 0;
+                     std::ranges::all_of(name, nameContinues) && !reservedWords().contains(name);
   if (plain) {
     return name;
   }
@@ -228,7 +227,7 @@ std::string bodyOf(const std::string& text) {
 /// Whether `value` is a hash as `meta` records them: "sha256:" and 64 hexadecimal digits.
 bool isHash(const std::string& value) {
   const std::string prefix = "sha256:";
-  return value.size() == prefix.size() + 64 && value.compare(0, prefix.size(), prefix) == 0 &&
+  return value.size() == prefix.size() + 64 && value.starts_with(prefix) &&
          std::all_of(value.begin() + static_cast<std::ptrdiff_t>(prefix.size()),
                      value.end(),
                      [](char c) { return asciiDigit(c) || (c >= 'a' && c <= 'f'); });
@@ -269,11 +268,11 @@ class Lexer {
 
   /// Reads the header and gives the version it names.
   int header() {
-    if (text_.compare(0, 3, "\xEF\xBB\xBF") == 0) {
+    if (text_.starts_with("\xEF\xBB\xBF")) {
       fail(1, 1, "a core file has no byte order mark");
     }
     const std::string magic = "#!sderiv";
-    if (text_.compare(0, magic.size(), magic) != 0) {
+    if (!text_.starts_with(magic)) {
       fail(1, 1, "a core file starts with the header `#!sderiv 1`");
     }
     for (std::size_t i = 0; i < magic.size(); ++i) {
@@ -329,7 +328,7 @@ class Lexer {
           advance();
         }
         token.text = text_.substr(start, pos_ - start);
-        token.kind = reservedWords().count(token.text) != 0 ? Tok::Word : Tok::Name;
+        token.kind = reservedWords().contains(token.text) ? Tok::Word : Tok::Name;
         if (token.text == "inf" || token.text == "nan") {
           token.kind = Tok::Number;
           token.number = token.text == "inf" ? std::numeric_limits<double>::infinity()
@@ -681,7 +680,7 @@ class Loader {
 
   /// Declares `name` in the namespace of inputs, states, definitions and grids.
   void declare(const Token& at, const std::string& name, Entry entry) {
-    if (names_.count(name) != 0) {
+    if (names_.contains(name)) {
       fail(at, "`" + name + "` is declared twice");
     }
     names_.emplace(name, entry);
@@ -746,9 +745,8 @@ class Loader {
       } else if (found != names_.end() && found->second.what == What::State) {
         source.what = SourceOf::What::State;
         source.name = line.name;
-      } else if (std::any_of(outputs_.begin(), outputs_.end(), [&](const auto& output) {
-                   return output.first == line.name;
-                 })) {
+      } else if (std::ranges::any_of(
+                     outputs_, [&](const auto& output) { return output.first == line.name; })) {
         source.what = SourceOf::What::Output;
         source.name = line.name;
       } else {
@@ -896,7 +894,7 @@ class Loader {
     expect(Tok::Close, "`)` after the attributes of the dataset");
 
     // no defaults: every grid gives what all grids give, and what its kind gives
-    if (given.count("kind") == 0) {
+    if (!given.contains("kind")) {
       fail(at, "the dataset `" + gridName + "` gives no kind; the core format has no defaults");
     }
     const auto kind = reader::datafield::parseGridKind(spec.kind);
@@ -909,8 +907,7 @@ class Loader {
     const auto& attributes = reader::datafield::gridAttributesOf(*kind);
     const auto& common = reader::datafield::commonGridAttributes(*kind);
     for (const auto& [attribute, key] : given) {
-      if (std::find(common.begin(), common.end(), attribute) == common.end() &&
-          !attributes.has(attribute)) {
+      if (std::ranges::find(common, attribute) == common.end() && !attributes.has(attribute)) {
         fail(key,
              "a dataset of the kind \"" + spec.kind + "\" has no attribute `" + attribute + "`");
       }
@@ -918,7 +915,7 @@ class Loader {
     std::vector<std::string> required = common;
     required.insert(required.end(), attributes.required.begin(), attributes.required.end());
     for (const auto& each : required) {
-      if (given.count(each) == 0) {
+      if (!given.contains(each)) {
         fail(at,
              "the dataset `" + gridName + "` gives no " + each +
                  "; the core format has no defaults");
@@ -978,10 +975,8 @@ class Loader {
     if (peek().kind == Tok::Name) {
       // `state f64 s = 0`: the type of the state, then its name
       const auto& conversions = conversionSpellings();
-      const auto found =
-          std::find_if(conversions.begin(), conversions.end(), [&](const auto& conversion) {
-            return conversion.first == stateName;
-          });
+      const auto found = std::ranges::find_if(
+          conversions, [&](const auto& conversion) { return conversion.first == stateName; });
       if (at.escaped || found == conversions.end()) {
         fail(at, "the type of a state is f64, f32 or real, not `" + stateName + "`");
       }
@@ -1021,9 +1016,8 @@ class Loader {
     next();
     const Token at = peek();
     const std::string outputName = name("the name of the output");
-    if (std::any_of(outputs_.begin(), outputs_.end(), [&](const auto& output) {
-          return output.first == outputName;
-        })) {
+    if (std::ranges::any_of(outputs_,
+                            [&](const auto& output) { return output.first == outputName; })) {
       fail(at, "the output `" + outputName + "` is given twice");
     }
     expect(Tok::Equals, "`=` and the value of the output");
@@ -1137,15 +1131,11 @@ class Loader {
       return arena().percentile(p, args);
     }
     const auto& operations = operationSpellings();
-    const auto operation =
-        std::find_if(operations.begin(), operations.end(), [&](const auto& spelling) {
-          return spelling.first == at.text;
-        });
+    const auto operation = std::ranges::find_if(
+        operations, [&](const auto& spelling) { return spelling.first == at.text; });
     const auto& conversions = conversionSpellings();
-    const auto conversion =
-        std::find_if(conversions.begin(), conversions.end(), [&](const auto& spelling) {
-          return spelling.first == at.text;
-        });
+    const auto conversion = std::ranges::find_if(
+        conversions, [&](const auto& spelling) { return spelling.first == at.text; });
     if (operation == operations.end() && conversion == conversions.end()) {
       const auto found = names_.find(at.text);
       if (found != names_.end() && found->second.what == What::Grid) {
@@ -1157,7 +1147,7 @@ class Loader {
     }
     const std::vector<NodeId> args = arguments(depth);
     const int expected = operation != operations.end() ? arity(operation->second) : 1;
-    if (static_cast<int>(args.size()) != expected) {
+    if (std::cmp_not_equal(args.size(), expected)) {
       fail(at,
            "`" + at.text + "` takes " + std::to_string(expected) + " argument" +
                (expected == 1 ? "" : "s") + ", not " + std::to_string(args.size()));
@@ -1184,7 +1174,7 @@ class Loader {
     const Token component = peek();
     const std::string componentName = name("the name of a component of the dataset");
     const GridDeclaration& grid = grids_[found->second.index];
-    const auto index = std::find(grid.components.begin(), grid.components.end(), componentName);
+    const auto index = std::ranges::find(grid.components, componentName);
     if (index == grid.components.end()) {
       fail(component, "the dataset `" + at.text + "` has no component `" + componentName + "`");
     }
@@ -1219,9 +1209,8 @@ class Loader {
   NodeId reference(const Token& at) {
     const auto found = names_.find(at.text);
     if (found == names_.end()) {
-      const bool output = std::any_of(outputs_.begin(), outputs_.end(), [&](const auto& output) {
-        return output.first == at.text;
-      });
+      const bool output = std::ranges::any_of(
+          outputs_, [&](const auto& output) { return output.first == at.text; });
       fail(at,
            "`" + at.text + "` is not declared" +
                (output ? "; an output cannot be read, but a definition of its value can"
@@ -1292,7 +1281,7 @@ class Printer {
     // another order is another program, with another fingerprint
     std::vector<std::string> inputs;
     for (const auto& input : program_.inputs()) {
-      if (cellChannels_.count(input.name) == 0) {
+      if (!cellChannels_.contains(input.name)) {
         inputs.push_back(input.name);
       }
     }
@@ -1301,7 +1290,7 @@ class Printer {
       for (std::size_t i = 0; i < inputs.size(); ++i) {
         out += (i == 0 ? "" : ", ") + spellName(inputs[i]);
       }
-      out += "\n";
+      out += '\n';
     }
 
     for (std::size_t g = 0; g < program_.grids().size(); ++g) {
@@ -1406,7 +1395,7 @@ class Printer {
                      MetaValue{.text = std::to_string(source.position.column), .quoted = false}}});
     }
     const auto rank = [&](const std::string& key) {
-      const auto found = std::find(order.begin(), order.end(), key);
+      const auto found = std::ranges::find(order, key);
       return static_cast<std::size_t>(found - order.begin());
     };
     const auto values = [](const MetaEntry& entry) {
@@ -1416,7 +1405,7 @@ class Printer {
       }
       return texts;
     };
-    std::stable_sort(entries.begin(), entries.end(), [&](const MetaEntry& a, const MetaEntry& b) {
+    std::ranges::stable_sort(entries, [&](const MetaEntry& a, const MetaEntry& b) {
       if (rank(a.key) != rank(b.key)) {
         return rank(a.key) < rank(b.key);
       }
@@ -1433,11 +1422,12 @@ class Printer {
       return false;
     });
     // a position given twice is written once
-    entries.erase(std::unique(entries.begin(),
-                              entries.end(),
-                              [&](const MetaEntry& a, const MetaEntry& b) {
-                                return a.key == "line" && b.key == "line" && values(a) == values(b);
-                              }),
+    entries.erase(std::ranges::unique(entries,
+                                      [&](const MetaEntry& a, const MetaEntry& b) {
+                                        return a.key == "line" && b.key == "line" &&
+                                               values(a) == values(b);
+                                      })
+                      .begin(),
                   entries.end());
     for (auto& entry : entries) {
       if (entry.key == "body") {
@@ -1448,7 +1438,7 @@ class Printer {
         out += (i == 0 ? "" : ", ") +
                (entry.values[i].quoted ? spellString(entry.values[i].text) : entry.values[i].text);
       }
-      out += "\n";
+      out += '\n';
     }
   }
 
@@ -1461,8 +1451,7 @@ class Printer {
     std::vector<std::int32_t> components(count, 0);
     for (std::size_t id = 0; id < arena_.size(); ++id) {
       const Node& node = arena_[static_cast<NodeId>(id)];
-      if (node.kind == Kind::Lookup && node.grid >= 0 &&
-          static_cast<std::size_t>(node.grid) < count) {
+      if (node.kind == Kind::Lookup && node.grid >= 0 && std::cmp_less(node.grid, count)) {
         auto& used = components[static_cast<std::size_t>(node.grid)];
         used = std::max(used, node.comp + 1);
       }
@@ -1472,8 +1461,8 @@ class Printer {
         gridNames_[g] = given[g];
       } else {
         std::string name = "g" + std::to_string(g);
-        while (taken_.count(name) != 0) {
-          name += "_";
+        while (taken_.contains(name)) {
+          name += '_';
         }
         gridNames_[g].name = name;
       }
@@ -1619,7 +1608,7 @@ class Printer {
   std::string freshName() {
     while (true) {
       std::string candidate = "t" + std::to_string(counter_++);
-      if (taken_.count(candidate) == 0) {
+      if (!taken_.contains(candidate)) {
         taken_.insert(candidate);
         return candidate;
       }
@@ -1724,10 +1713,8 @@ class Printer {
         break;
       }
       const auto& operations = operationSpellings();
-      const auto spelling =
-          std::find_if(operations.begin(), operations.end(), [&](const auto& candidate) {
-            return candidate.second == node.fn;
-          });
+      const auto spelling = std::ranges::find_if(
+          operations, [&](const auto& candidate) { return candidate.second == node.fn; });
       if (spelling == operations.end()) {
         throw std::invalid_argument(std::string("expr: the core format has no spelling of ") +
                                     name(node.fn));
@@ -1791,14 +1778,14 @@ class Printer {
 CoreError::CoreError(const CorePosition& position, const std::string& what)
     : SderivError(located(position), what, -1), where_(position) {}
 
-bool isCoreText(const std::string& text) { return text.compare(0, 8, "#!sderiv") == 0; }
+bool isCoreText(const std::string& text) { return text.starts_with("#!sderiv"); }
 
 double numberOf(const std::string& spelling) {
   const bool hex =
       spelling.size() > 2 && spelling[0] == '0' && (spelling[1] == 'x' || spelling[1] == 'X');
   const std::string body = hex ? spelling.substr(2) : spelling;
   // what the lexers let through, and nothing else: digits, a point, an exponent
-  const bool valid = !body.empty() && std::all_of(body.begin(), body.end(), [hex](char c) {
+  const bool valid = !body.empty() && std::ranges::all_of(body, [hex](char c) {
     return (hex ? hexDigit(c) : asciiDigit(c)) || c == '.' || c == '+' || c == '-' ||
            (hex ? (c == 'p' || c == 'P') : (c == 'e' || c == 'E'));
   });
@@ -1831,7 +1818,7 @@ LineTable::LineTable(const std::string& text) : text_(&text), starts_{0} {
 CorePosition LineTable::positionOf(std::size_t offset, const std::string& file) const {
   offset = std::min(offset, text_->size());
   // the last line that starts at the byte or before it
-  const auto line = std::upper_bound(starts_.begin(), starts_.end(), offset) - 1;
+  const auto line = std::ranges::upper_bound(starts_, offset) - 1;
   CorePosition position{
       .file = file, .line = static_cast<int>(line - starts_.begin()) + 1, .column = 1};
   for (std::size_t i = *line; i < offset; ++i) {

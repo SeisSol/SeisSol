@@ -282,7 +282,7 @@ NodeId Reach::withinFromUses(NodeId node) {
     for (std::int32_t r = use.region; r != home; r = regions_[r].parent) {
       term = choose(condition_(regions_[r].condition), regions_[r].side, term, false_);
     }
-    if (std::find(terms.begin(), terms.end(), term) == terms.end()) {
+    if (std::ranges::find(terms, term) == terms.end()) {
       terms.push_back(term);
     }
   }
@@ -366,7 +366,7 @@ std::vector<NodeId> rootsByAffinity(const Arena& arena,
   }
   // what a value many roots share needs is shared by as many: also where a root reached it before
   // the value was found to be shared by many
-  for (NodeId id = 0; id < static_cast<NodeId>(arena.size()); ++id) {
+  for (NodeId id = 0; std::cmp_less(id, arena.size()); ++id) {
     if (many[static_cast<std::size_t>(id)] != 0) {
       stack.push_back(id);
     }
@@ -512,7 +512,7 @@ std::vector<Step> branchedOrder(const Arena& arena,
   const auto straight = [&] {
     steps.clear();
     std::vector<NodeId> ordered = values;
-    std::sort(ordered.begin(), ordered.end(), before);
+    std::ranges::sort(ordered, before);
     for (const NodeId value : ordered) {
       steps.push_back(Step{.kind = Step::Kind::Value, .node = value, .side = true});
     }
@@ -624,7 +624,7 @@ std::vector<Step> branchedOrder(const Arena& arena,
   // other where it has values, so that a backend makes an `else` of it
   std::map<std::tuple<std::int32_t, NodeId, bool>, std::int32_t> sides;
   for (std::size_t r = 1; r < count; ++r) {
-    if (layout[r] == static_cast<std::int32_t>(r)) {
+    if (std::cmp_equal(layout[r], r)) {
       const Region& region = regions[static_cast<std::int32_t>(r)];
       sides.emplace(std::make_tuple(outer[r], region.condition, region.side),
                     static_cast<std::int32_t>(r));

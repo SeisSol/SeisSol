@@ -99,7 +99,7 @@ std::vector<std::size_t> shuffled(std::size_t first, std::size_t last) {
   for (std::size_t point = first; point < last; ++point) {
     points.push_back(point);
   }
-  std::sort(points.begin(), points.end(), [](std::size_t a, std::size_t b) {
+  std::ranges::sort(points, [](std::size_t a, std::size_t b) {
     return expr::splitMix64(a ^ 0x5555U) < expr::splitMix64(b ^ 0x5555U);
   });
   return points;

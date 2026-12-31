@@ -450,9 +450,8 @@ void Binding::buildGroupRanges(const Program& program, const DataTable& table) {
   // Stable, so the permutation is a function of the data and not of the sort's
   // internal choices -- two ranks with the same points must agree, or the state
   // slots they carry across calls stop describing the same points.
-  std::stable_sort(order.begin(), order.end(), [&groups](std::size_t a, std::size_t b) {
-    return groups[a] < groups[b];
-  });
+  std::ranges::stable_sort(
+      order, [&groups](std::size_t a, std::size_t b) { return groups[a] < groups[b]; });
 
   groupRanges_.clear();
   std::size_t begin = 0;
@@ -468,7 +467,7 @@ void Binding::buildGroupRanges(const Program& program, const DataTable& table) {
   // would buy nothing and cost an indirection per lane in every gather, so it
   // is dropped and `permutation()` stays empty, exactly as for a program with
   // no group input.
-  const bool identity = std::is_sorted(groups.begin(), groups.end());
+  const bool identity = std::ranges::is_sorted(groups);
   if (!identity) {
     permutation_ = std::move(order);
   }
@@ -497,8 +496,7 @@ void Binding::allocatePersistent(const Program& program, std::int32_t slotCount)
   persistent_.assign(slots > stateSlots ? (slots - stateSlots) * numPoints_ * width : 0,
                      std::byte{0});
 
-  const bool ownsState =
-      std::any_of(stateKept_.begin(), stateKept_.end(), [](bool kept) { return !kept; });
+  const bool ownsState = std::ranges::any_of(stateKept_, [](bool kept) { return !kept; });
   ownState_.assign(ownsState ? stateSlots * numPoints_ * width : 0, std::byte{0});
   if (ownsState) {
     if (dataType_ == ComputeType::F32) {

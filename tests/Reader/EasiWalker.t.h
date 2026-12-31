@@ -450,7 +450,7 @@ private:
   interpreter.run(io, points.size(), persistent.data());
   std::vector<std::size_t> accepted;
   for (std::size_t k = 0; k < points.size(); ++k) {
-    if (std::find(arrays.failing.begin(), arrays.failing.end(), k) == arrays.failing.end()) {
+    if (std::ranges::find(arrays.failing, k) == arrays.failing.end()) {
       accepted.push_back(k);
     }
   }
@@ -479,7 +479,7 @@ TEST_CASE("easi walker: the files of SEISSOL_EASI_EXAMPLES agree with easi where
       paths.push_back(entry.path().string());
     }
   }
-  std::sort(paths.begin(), paths.end());
+  std::ranges::sort(paths);
   std::size_t translated = 0;
   std::map<std::string, std::size_t> refused;
   for (const auto& path : paths) {
@@ -730,10 +730,10 @@ TEST_CASE("easi walker: a grid of ASAGI samples as easi's" * doctest::test_suite
     auto xsInFile = xs;
     auto ysInFile = ys;
     if ((down & 1) != 0) {
-      std::reverse(xsInFile.begin(), xsInFile.end());
+      std::ranges::reverse(xsInFile);
     }
     if ((down & 2) != 0) {
-      std::reverse(ysInFile.begin(), ysInFile.end());
+      std::ranges::reverse(ysInFile);
     }
     // a file of its own: ASAGI may still hold the one before
     const std::string grid = "grid" + std::to_string(down) + ".nc";
@@ -774,9 +774,9 @@ TEST_CASE("easi walker: a grid of ASAGI in the classic format of NetCDF" *
     int y = 0;
     int x = 0;
     int data = 0;
-    REQUIRE(nc_def_dim(file, "y", ys.size(), &dims[0]) == NC_NOERR);
+    REQUIRE(nc_def_dim(file, "y", ys.size(), dims.data()) == NC_NOERR);
     REQUIRE(nc_def_dim(file, "x", xs.size(), &dims[1]) == NC_NOERR);
-    REQUIRE(nc_def_var(file, "y", NC_FLOAT, 1, &dims[0], &y) == NC_NOERR);
+    REQUIRE(nc_def_var(file, "y", NC_FLOAT, 1, dims.data(), &y) == NC_NOERR);
     REQUIRE(nc_def_var(file, "x", NC_FLOAT, 1, &dims[1], &x) == NC_NOERR);
     REQUIRE(nc_def_var(file, "data", NC_FLOAT, 2, dims.data(), &data) == NC_NOERR);
     REQUIRE(nc_enddef(file) == NC_NOERR);
@@ -993,8 +993,8 @@ TEST_CASE("easi walker: Impala means what it meant with ImpalaJIT" *
   for (const auto& [check, point] : failuresOf(program, some)) {
     failing.push_back(point);
   }
-  std::sort(failing.begin(), failing.end());
-  failing.erase(std::unique(failing.begin(), failing.end()), failing.end());
+  std::ranges::sort(failing);
+  failing.erase(std::ranges::unique(failing).begin(), failing.end());
   CHECK(failing == std::vector<std::size_t>{1, 2, 3});
 
   // names that are no names of Lua: an input no Impala reads, a parameter
@@ -1535,8 +1535,8 @@ TEST_CASE("easi walker: a point no component accepts fails a check, as easi fail
   for (const auto& [check, point] : failures) {
     failing.push_back(point);
   }
-  std::sort(failing.begin(), failing.end());
-  failing.erase(std::unique(failing.begin(), failing.end()), failing.end());
+  std::ranges::sort(failing);
+  failing.erase(std::ranges::unique(failing).begin(), failing.end());
   // x = 2 outside group 2, and NaN, which no box contains
   CHECK(failing == std::vector<std::size_t>{1, 3});
 }

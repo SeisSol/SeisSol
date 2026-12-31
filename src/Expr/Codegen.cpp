@@ -27,6 +27,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace seissol::expr::codegen {
@@ -243,8 +244,7 @@ void emitPercentileFunctions(std::ostringstream& out,
   std::vector<ComputeType> types;
   for (const StageCode* stage : {&lowered.precompute(), &lowered.run()}) {
     for (const Instruction& inst : stage->code) {
-      if (inst.op == Opcode::Percentile &&
-          std::find(types.begin(), types.end(), inst.type) == types.end()) {
+      if (inst.op == Opcode::Percentile && std::ranges::find(types, inst.type) == types.end()) {
         types.push_back(inst.type);
       }
     }
@@ -479,23 +479,21 @@ void emitStageBody(std::ostringstream& out,
     return converted(slotName(store.source), slotType(stage, store.source), dataType);
   };
   const auto writesAt = [&](std::size_t index) {
-    return std::any_of(stage.outputs.begin(),
-                       stage.outputs.end(),
-                       [&](const Store& store) {
-                         return store.position == static_cast<std::int32_t>(index);
-                       }) ||
-           std::any_of(stage.persistent.begin(), stage.persistent.end(), [&](const Store& store) {
-             return store.position == static_cast<std::int32_t>(index);
+    return std::ranges::any_of(
+               stage.outputs,
+               [&](const Store& store) { return std::cmp_equal(store.position, index); }) ||
+           std::ranges::any_of(stage.persistent, [&](const Store& store) {
+             return std::cmp_equal(store.position, index);
            });
   };
   const auto writeAt = [&](std::size_t index) {
     for (const Store& store : stage.outputs) {
-      if (store.position == static_cast<std::int32_t>(index)) {
+      if (std::cmp_equal(store.position, index)) {
         out << indent << addressing.storeOutput(store.target, value(store)) << ";\n";
       }
     }
     for (const Store& store : stage.persistent) {
-      if (store.position != static_cast<std::int32_t>(index)) {
+      if (std::cmp_not_equal(store.position, index)) {
         continue;
       }
       if (store.target < addressing.stateSlots) {
@@ -522,8 +520,7 @@ void emitStageBody(std::ostringstream& out,
   const auto& branches = stage.branches;
   for (std::size_t index = 0; index < stage.code.size(); ++index) {
     writeAt(index);
-    while (nextBranch < branches.size() &&
-           branches[nextBranch].begin == static_cast<std::int32_t>(index)) {
+    while (nextBranch < branches.size() && std::cmp_equal(branches[nextBranch].begin, index)) {
       const Branch& branch = branches[nextBranch++];
       if (branch.begin == branch.end) {
         continue;
@@ -671,12 +668,12 @@ void emitStageBodyTiled(std::ostringstream& out,
   };
   const auto writeAt = [&](std::size_t index) {
     for (const Store& store : stage.outputs) {
-      if (store.position == static_cast<std::int32_t>(index)) {
+      if (std::cmp_equal(store.position, index)) {
         laneLoop(addressing.storeOutput(store.target, value(store)), true);
       }
     }
     for (const Store& store : stage.persistent) {
-      if (store.position != static_cast<std::int32_t>(index)) {
+      if (std::cmp_not_equal(store.position, index)) {
         continue;
       }
       if (store.target < addressing.stateSlots) {
@@ -697,8 +694,7 @@ void emitStageBodyTiled(std::ostringstream& out,
   std::size_t nextBranch = 0;
   for (std::size_t index = 0; index < stage.code.size(); ++index) {
     writeAt(index);
-    while (nextBranch < branches.size() &&
-           branches[nextBranch].begin == static_cast<std::int32_t>(index)) {
+    while (nextBranch < branches.size() && std::cmp_equal(branches[nextBranch].begin, index)) {
       const std::string flag = "b" + std::to_string(nextBranch);
       const Branch& branch = branches[nextBranch++];
       if (branch.begin == branch.end) {
@@ -797,9 +793,8 @@ void emitStageBodyTiled(std::ostringstream& out,
 }
 
 bool failsPoints(const StageCode& stage) {
-  return std::any_of(stage.checks.begin(), stage.checks.end(), [](const CheckStore& check) {
-    return check.kind == CheckKind::User;
-  });
+  return std::ranges::any_of(stage.checks,
+                             [](const CheckStore& check) { return check.kind == CheckKind::User; });
 }
 
 bool callsLibrary(Fn fn) {

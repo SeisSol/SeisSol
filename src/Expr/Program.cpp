@@ -276,7 +276,7 @@ std::vector<NodeId> nodesRead(const Program& program) {
     const auto children = arena.children(id);
     stack.insert(stack.end(), children.begin(), children.end());
   }
-  std::sort(nodes.begin(), nodes.end());
+  std::ranges::sort(nodes);
   return nodes;
 }
 
@@ -299,12 +299,12 @@ std::vector<SourcePosition> Program::sourcesOfOutput(std::size_t o) const {
   std::vector<SourcePosition> positions;
   for (const auto& source : sources_) {
     if (source.what == SourceOf::What::Output && source.name == outputs_.at(o).name &&
-        std::find(positions.begin(), positions.end(), source.position) == positions.end()) {
+        std::ranges::find(positions, source.position) == positions.end()) {
       positions.push_back(source.position);
     }
   }
   for (const auto& position : sourcesOfNode(roots_.at(o))) {
-    if (std::find(positions.begin(), positions.end(), position) == positions.end()) {
+    if (std::ranges::find(positions, position) == positions.end()) {
       positions.push_back(position);
     }
   }
@@ -315,7 +315,7 @@ std::vector<SourcePosition> Program::sourcesOfNode(NodeId node) const {
   std::vector<SourcePosition> positions;
   for (const auto& source : sources_) {
     if (source.what == SourceOf::What::Node && source.node == node &&
-        std::find(positions.begin(), positions.end(), source.position) == positions.end()) {
+        std::ranges::find(positions, source.position) == positions.end()) {
       positions.push_back(source.position);
     }
   }

@@ -100,8 +100,7 @@ int finish(int status) {
 }
 
 bool endsWith(const std::string& text, const std::string& suffix) {
-  return text.size() >= suffix.size() &&
-         text.compare(text.size() - suffix.size(), suffix.size(), suffix) == 0;
+  return text.size() >= suffix.size() && text.ends_with(suffix);
 }
 
 std::string readFile(const std::string& path) {
@@ -124,7 +123,7 @@ seissol::reader::datafield::GridStore& gridStore() {
 
 /// The program of the file `path`.
 Program loadProgram(const std::string& path) {
-  if (endsWith(path, ".lua") || path.rfind("lua:", 0) == 0) {
+  if (endsWith(path, ".lua") || path.starts_with("lua:")) {
     std::string reason;
     auto program = seissol::reader::scripting::buildProgram(path, &reason);
     if (!program.has_value()) {
@@ -132,10 +131,10 @@ Program loadProgram(const std::string& path) {
     }
     return *program;
   }
-  if (endsWith(path, ".yaml") || endsWith(path, ".yml") || path.rfind("easi:", 0) == 0) {
+  if (endsWith(path, ".yaml") || endsWith(path, ".yml") || path.starts_with("easi:")) {
     fail(path + ": an easi model does not compile to a program");
   }
-  const std::string file = path.rfind("sderiv:", 0) == 0 ? path.substr(7) : path;
+  const std::string file = path.starts_with("sderiv:") ? path.substr(7) : path;
   const std::string text = readFile(file);
   seissol::expr::SderivOptions options;
   options.file = file;
@@ -208,7 +207,7 @@ struct Points {
   std::size_t count{0};
 
   [[nodiscard]] const std::vector<double>* column(const std::string& name) const {
-    const auto found = std::find(names.begin(), names.end(), name);
+    const auto found = std::ranges::find(names, name);
     return found == names.end() ? nullptr : &columns[found - names.begin()];
   }
 };
@@ -299,9 +298,7 @@ std::vector<seissol::expr::Interval> valuesOf(const std::string& text) {
     }
     values.push_back(range);
   }
-  std::sort(values.begin(), values.end(), [](const Interval& a, const Interval& b) {
-    return a.lo < b.lo;
-  });
+  std::ranges::sort(values, [](const Interval& a, const Interval& b) { return a.lo < b.lo; });
   std::vector<Interval> apart;
   for (const auto& range : values) {
     if (!apart.empty() && range.lo <= apart.back().hi) {
@@ -341,7 +338,7 @@ seissol::expr::Domain domainOf(const Program& program,
   // no backend is less exact
   domain.arithmetic.openCl = true;
   domain.arithmetic.quotientUlps = 3;
-  if (domain.inputs.find("dt") == domain.inputs.end()) {
+  if (!domain.inputs.contains("dt")) {
     // which a program knows that says when it is called
     return seissol::physics::ScriptDomain::atCallsOf(program, std::move(domain));
   }
@@ -603,12 +600,12 @@ int compare(const std::vector<std::string>& args) {
     secondOutputs.insert(output.name);
   }
   for (const auto& name : firstOutputs) {
-    if (secondOutputs.count(name) == 0) {
+    if (!secondOutputs.contains(name)) {
       std::cout << "  `" << name << "` only in the first\n";
     }
   }
   for (const auto& name : secondOutputs) {
-    if (firstOutputs.count(name) == 0) {
+    if (!firstOutputs.contains(name)) {
       std::cout << "  `" << name << "` only in the second\n";
     }
   }
@@ -775,10 +772,8 @@ int diff(const std::vector<std::string>& args) {
   }
   // the grids first: what the program samples
   for (const auto& grid : first.grids) {
-    const auto other =
-        std::find_if(second.grids.begin(), second.grids.end(), [&](const auto& candidate) {
-          return candidate.grid == grid.grid;
-        });
+    const auto other = std::ranges::find_if(
+        second.grids, [&](const auto& candidate) { return candidate.grid == grid.grid; });
     if (other == second.grids.end()) {
       std::cout << "the grid " << grid.grid << " only in the first\n";
       status = 1;
@@ -819,9 +814,8 @@ int diff(const std::vector<std::string>& args) {
     }
   }
   for (const auto& grid : second.grids) {
-    if (std::none_of(first.grids.begin(), first.grids.end(), [&](const auto& candidate) {
-          return candidate.grid == grid.grid;
-        })) {
+    if (std::ranges::none_of(first.grids,
+                             [&](const auto& candidate) { return candidate.grid == grid.grid; })) {
       std::cout << "the grid " << grid.grid << " only in the second\n";
       status = 1;
     }
@@ -839,7 +833,7 @@ int diff(const std::vector<std::string>& args) {
   const auto mapOf = [](const std::vector<std::string>& from, const std::vector<std::string>& to) {
     std::vector<std::optional<std::size_t>> map;
     for (const auto& name : from) {
-      const auto found = std::find(to.begin(), to.end(), name);
+      const auto found = std::ranges::find(to, name);
       map.push_back(found == to.end()
                         ? std::nullopt
                         : std::optional<std::size_t>(static_cast<std::size_t>(found - to.begin())));
@@ -930,10 +924,8 @@ int diff(const std::vector<std::string>& args) {
   }
   // what the consumers made of the values, layer by layer, at the points in both
   for (const auto& layer : first.consumers) {
-    const auto other =
-        std::find_if(second.consumers.begin(), second.consumers.end(), [&](const auto& candidate) {
-          return candidate.title == layer.title;
-        });
+    const auto other = std::ranges::find_if(
+        second.consumers, [&](const auto& candidate) { return candidate.title == layer.title; });
     if (other == second.consumers.end()) {
       std::cout << "the consumer's " << layer.title << " only in the first\n";
       status = 1;
