@@ -10,7 +10,7 @@
   map:
     rho_fluid:       1.0
     bulk_fluid:      1.0
-    bulk_solid:      2.0
+    bulk_solid:      1.0e11
     porosity:        0.2
     tortuosity:      6
     permeability:    6.0e-13
