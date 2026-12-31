@@ -107,8 +107,11 @@ TEST_CASE_TEMPLATE("Two materials differ in any of their parameters, but not by 
   // from a permeability in m^2 to a modulus in Pa
   for (const double value : {1e-18, 1e-13, 1e-3, 1.0, 1e11}) {
     CAPTURE(value);
-    for (const auto& [name, member] : MaterialT::ParameterMap) {
-      CAPTURE(std::string(name));
+    for (const auto& parameter : MaterialT::ParameterMap) {
+      // (a structured binding cannot be captured with Clang 18)
+      const auto& name = parameter.first;
+      const auto member = parameter.second;
+      CAPTURE(name);
       MaterialT first;
       for (const auto& other : MaterialT::ParameterMap) {
         first.*other.second = value;
@@ -165,8 +168,9 @@ TEST_CASE_TEMPLATE("A cell takes the operators for a material in it if one param
     const auto nodal = static_cast<std::uint8_t>(OperatorVariant::Nodal);
 
     CHECK(needed("none", 0.0) == std::pair<unsigned, bool>(standard, false));
-    for (const auto& [name, member] : MaterialT::ParameterMap) {
-      CAPTURE(std::string(name));
+    for (const auto& parameter : MaterialT::ParameterMap) {
+      const auto& name = parameter.first;
+      CAPTURE(name);
       if (valueOf(name) != 0.0) {
         CHECK(needed(name, 0.01) == std::pair<unsigned, bool>(nodal, true));
         CHECK(needed(name, 1e-15) == std::pair<unsigned, bool>(standard, false));
