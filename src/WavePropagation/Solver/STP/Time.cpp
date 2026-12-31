@@ -278,7 +278,6 @@ void Spacetime<Cfg>::computeBatchedAder(
       run(predictor.whole);
     } else {
       using Chain = DevicePredictor<Cfg>;
-      static_assert(Chain::LevelSize == tensor::predictorLevel<Cfg>::size());
       const auto atStart =
           init::wHat<Cfg>::view::create(const_cast<real*>(init::wHat<Cfg>::Values));
 
@@ -288,7 +287,7 @@ void Spacetime<Cfg>::computeBatchedAder(
           run(predictor.levelOperator,
               kernels::operand<tensor::timeBasisAtStart>(atStart(level)),
               kernels::operand<tensor::predictorLevel>(kernels::placeIn<Cfg>(
-                  entry, inner_keys::Wp::Id::Derivatives, level * Chain::LevelSize)));
+                  entry, inner_keys::Wp::Id::Derivatives, level * Chain::LevelDistance)));
         }
         run(predictor.system);
       }

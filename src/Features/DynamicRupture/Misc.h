@@ -14,6 +14,7 @@
 #include "Core/Common/MaterialType.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
+#include "Core/Common/TensorTraits.h"
 #include "Core/Geometry/MeshDefinition.h"
 #include "Core/Numerical/GaussianNucleationFunction.h"
 #include "Core/Numerical/VectorMath.h"
@@ -91,8 +92,7 @@ inline constexpr uint32_t TimeSteps = Cfg::ConvergenceOrder;
 template <typename TensorT, typename RealT>
 class PointColumns {
   public:
-  static constexpr std::size_t ColumnStride =
-      TensorT::Stride[sizeof(TensorT::Stride) / sizeof(TensorT::Stride[0]) - 1];
+  static constexpr std::size_t ColumnStride = kernels::LastStride<TensorT>;
 
   SEISSOL_HOSTDEVICE explicit PointColumns(RealT* data) : data_(data) {}
 

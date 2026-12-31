@@ -278,7 +278,10 @@ class FastVelocityWeakeningLaw
     const real c = steadyStateFriction / p.a;
     CoupledStateStep step{};
     step.steadyState = p.a * rs::logsinhOver(slipRate * (static_cast<real>(0.5) / p.sr0), c);
-    step.steadyStateSlope = frictionSlope / tanh(c) - p.a;
+    // (Where nothing is left of the friction, logsinhOver has a bound in place of sinh(c), which
+    // does not change with the slip rate.)
+    constexpr auto Zero = static_cast<real>(0);
+    step.steadyStateSlope = (c > Zero ? frictionSlope / tanh(c) : Zero) - p.a;
     step.slip = slipRate * (timeIncrement / p.sl0);
     step.relaxation = -expm1(-step.slip);
     return step;
