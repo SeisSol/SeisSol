@@ -188,11 +188,11 @@ class LinearCKAnelastic(ADERDGBase):
 
         projectIniCondEla = (
             self.Q["kp"]
-            <= self.db.projectQP[self.t("kl")] * iniCond["lq"] * selectElaFull["qp"]
+            <= self.V3QuadTo3m[self.t("kl")] * iniCond["lq"] * selectElaFull["qp"]
         )
         projectIniCondAne = (
             self.Qane["kpm"]
-            <= self.db.projectQP[self.t("kl")] * iniCond["lq"] * selectAneFull["qpm"]
+            <= self.V3QuadTo3m[self.t("kl")] * iniCond["lq"] * selectAneFull["qpm"]
         )
         generator.add(
             "projectIniCond",
@@ -201,7 +201,7 @@ class LinearCKAnelastic(ADERDGBase):
         )
         generator.add(
             "evalAtQP",
-            dofsQP["kp"] <= self.db.evalAtQP[self.t("kl")] * self.Q["lp"],
+            dofsQP["kp"] <= self.V3mTo3Quad[self.t("kl")] * self.Q["lp"],
             attrs=cold_kernel_attrs(),
         )
 

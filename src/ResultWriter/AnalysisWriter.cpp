@@ -27,10 +27,10 @@
 #include "Initializer/Parameters/SimulationFiles.h"
 #include "Initializer/PreProcessorMacros.h"
 #include "Initializer/Typedefs.h"
+#include "Kernels/VolumeQuadrature.h"
 #include "Memory/Descriptor/LTS.h"
 #include "Memory/HostData.h"
 #include "Memory/Tree/Layer.h"
-#include "Numerical/Quadrature.h"
 #include "Parallel/MPI.h"
 #include "Parallel/OpenMP.h"
 #include "Physics/InitialField.h" // IWYU pragma: keep
@@ -121,8 +121,8 @@ void AnalysisWriter::printAnalysisOf(double simulationTime,
 
   // Initialize quadrature nodes and weights.
   // TODO(Lukas) Increase quadrature order later.
-  constexpr auto QuadPolyDegree = Cfg::ConvergenceOrder + 1;
-  constexpr auto NumQuadPoints = QuadPolyDegree * QuadPolyDegree * QuadPolyDegree;
+  using Quadrature = kernels::VolumeQuadrature<Cfg>;
+  constexpr auto NumQuadPoints = Quadrature::PointCount;
 
   // The quantities that the exact solution states, for which the errors are given: all quantities
   // of the solver, or from easi, which takes them by name, those of the medium. The memory
@@ -147,9 +147,10 @@ void AnalysisWriter::printAnalysisOf(double simulationTime,
                                             seissolInstance_.parameters().initialization.hasTime);
   }
 
-  const auto rule = seissol::quadrature::simplexRule<3>(QuadPolyDegree);
+  const auto rule = Quadrature::rule();
   const auto& quadraturePoints = rule.first;
   const auto& quadratureWeights = rule.second;
+  const auto& evaluation = Quadrature::evaluation();
 
   // the errors of all simulations, gathered on rank 0 as they are printed; "LInf_rel" is the
   // longest norm name
@@ -279,6 +280,7 @@ void AnalysisWriter::printAnalysisOf(double simulationTime,
 
         // Evaluate numerical solution at quad. nodes
         runtime::kernel::evalAtQP krnl;
+        krnl.V3mTo3Quad = runtime::init::V3mTo3Quad::view(Variant, evaluation.data());
         krnl.dofsQP = runtime::init::dofsQP::view(Variant, numericalSolutionData);
         krnl.Q = runtime::init::Q::view(Variant, dofsData[cell]);
         krnl.execute(Variant);

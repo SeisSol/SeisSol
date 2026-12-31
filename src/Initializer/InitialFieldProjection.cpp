@@ -22,9 +22,9 @@
 #include "Initializer/PreProcessorMacros.h"
 #include "Initializer/Typedefs.h"
 #include "Kernels/Common.h"
+#include "Kernels/VolumeQuadrature.h"
 #include "Memory/Descriptor/LTS.h"
 #include "Memory/Tree/Layer.h"
-#include "Numerical/Quadrature.h"
 #include "ParameterDB.h"
 #include "Physics/InitialField.h"
 #include "Solver/MultipleSimulations.h"
@@ -121,11 +121,12 @@ void projectInitialFieldOnLayer(
   // Looked up rather than named: a configuration without anelastic unknowns has no Qane.
   const auto* anelasticLayout = runtime::tensorTable(Variant).find("Qane", {});
 
-  constexpr auto QuadPolyDegree = Cfg::ConvergenceOrder + 1;
-  constexpr auto NumQuadPoints = QuadPolyDegree * QuadPolyDegree * QuadPolyDegree;
+  using Quadrature = kernels::VolumeQuadrature<Cfg>;
+  constexpr auto NumQuadPoints = Quadrature::PointCount;
 
-  const auto rule = seissol::quadrature::simplexRule<Cell::Dim>(QuadPolyDegree);
+  const auto rule = Quadrature::rule();
   const auto& quadraturePoints = rule.first;
+  const auto& projection = Quadrature::projection();
 
 #if !NVHPC_AVOID_OMP
 #pragma omp parallel
@@ -138,6 +139,7 @@ void projectInitialFieldOnLayer(
     quadraturePointsXyz.resize(NumQuadPoints);
 
     runtime::kernel::projectIniCond krnl;
+    krnl.V3QuadTo3m = runtime::init::V3QuadTo3m::view(Variant, projection.data());
     krnl.iniCond = runtime::init::iniCond::view(Variant, iniCondData);
 
     const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
@@ -183,8 +185,9 @@ void projectEasiFieldsOnLayer(const std::vector<double>& data,
   constexpr auto Variant = configIdOf<Cfg>();
   // Looked up rather than named: a configuration without anelastic unknowns has no Qane.
   const auto* anelasticLayout = runtime::tensorTable(Variant).find("Qane", {});
-  constexpr auto QuadPolyDegree = Cfg::ConvergenceOrder + 1;
-  constexpr auto NumQuadPoints = QuadPolyDegree * QuadPolyDegree * QuadPolyDegree;
+  using Quadrature = kernels::VolumeQuadrature<Cfg>;
+  constexpr auto NumQuadPoints = Quadrature::PointCount;
+  const auto& projection = Quadrature::projection();
 
   const auto quantityCount = model::MaterialOf<Cfg>::Quantities.size();
   const auto dataStride = NumQuadPoints * fieldCount * quantityCount;
@@ -197,6 +200,7 @@ void projectEasiFieldsOnLayer(const std::vector<double>& data,
     auto iniCond = init::iniCond<Cfg>::view::create(iniCondData);
 
     runtime::kernel::projectIniCond krnl;
+    krnl.V3QuadTo3m = runtime::init::V3QuadTo3m::view(Variant, projection.data());
     krnl.iniCond = runtime::init::iniCond::view(Variant, iniCondData);
 
     const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
@@ -252,12 +256,12 @@ std::vector<double> projectEasiFields(const std::vector<std::string>& iniFields,
   using MaterialT = model::MaterialOf<Cfg>;
   const auto& elements = meshReader.getElements();
 
-  constexpr auto QuadPolyDegree = Cfg::ConvergenceOrder + 1;
-  constexpr auto NumQuadPoints = QuadPolyDegree * QuadPolyDegree * QuadPolyDegree;
+  using Quadrature = kernels::VolumeQuadrature<Cfg>;
+  constexpr auto NumQuadPoints = Quadrature::PointCount;
 
   const int dimensions = needsTime ? (Cell::Dim + 1) : Cell::Dim;
   const int spaceStart = needsTime ? 1 : 0;
-  const auto rule = seissol::quadrature::simplexRule<Cell::Dim>(QuadPolyDegree);
+  const auto rule = Quadrature::rule();
   const auto& quadraturePoints = rule.first;
 
   // a query of its own for every file: easi maps the points of a query in place as it evaluates it

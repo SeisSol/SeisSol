@@ -57,12 +57,12 @@ class LinearCK(ADERDGBase):
 
         generator.add(
             "projectIniCond",
-            self.Q["kp"] <= self.db.projectQP[self.t("kl")] * iniCond["lp"],
+            self.Q["kp"] <= self.V3QuadTo3m[self.t("kl")] * iniCond["lp"],
             attrs=cold_kernel_attrs(),
         )
         generator.add(
             "evalAtQP",
-            dofsQP["kp"] <= self.db.evalAtQP[self.t("kl")] * self.Q["lp"],
+            dofsQP["kp"] <= self.V3mTo3Quad[self.t("kl")] * self.Q["lp"],
             attrs=cold_kernel_attrs(),
         )
 

@@ -390,7 +390,6 @@ class TestRuntime:
             "evaluateDOFSAtPoint",
             "evalAtQP",
             "momentQQCompute",
-            "plProject",
             "projectNodalToVtkFace",
             "rotateFluxMatrix",
             "evaluateFaceAlignedDOFSAtPoint",
