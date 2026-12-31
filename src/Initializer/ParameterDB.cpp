@@ -598,7 +598,7 @@ reader::scripting::DataTable FaultGPGenerator<Cfg>::generate() const {
   };
   const std::vector<Fault>& fault = meshReader_.getFault();
   const auto cellToVertex = CellToVertexArray::fromMeshReader(meshReader_);
-  auto faces = std::make_shared<std::vector<FaultFace>>();
+  const auto faces = std::make_shared<std::vector<FaultFace>>();
   faces->reserve(faceIDs_.size());
   for (const auto& faultId : faceIDs_) {
     const Fault& f = fault.at(faultId);
@@ -847,7 +847,7 @@ struct MaterialAverager<ViscoAcousticMaterial<Mechanisms>> {
 
 template <typename MaterialT>
 std::optional<MaterialSource> materialSourceOf(const std::set<std::string>& supplied) {
-  auto source = sourceFrom<MaterialT>(supplied);
+  const auto source = sourceFrom<MaterialT>(supplied);
   return source.has_value()
              ? source
              : surrogateSource<MaterialT, ElasticMaterial, AcousticMaterial>(supplied);

@@ -51,7 +51,7 @@ const char* name(BackendKind kind);
 
 /// The backend of the device this build runs on: RtcCpu in a build without one.
 [[nodiscard]] constexpr BackendKind deviceBackendOfBuild() {
-#if defined(SEISSOL_KERNELS_CUDA)
+#ifdef SEISSOL_KERNELS_CUDA
   return BackendKind::RtcCuda;
 #elif defined(SEISSOL_KERNELS_HIP)
   return BackendKind::RtcHip;

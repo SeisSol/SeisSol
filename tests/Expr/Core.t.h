@@ -480,7 +480,7 @@ out u = t2
                  "(\"rho\"), interpolation = \"linear\", boundary = \"clamp\")\n",
          .line = 2,
          .column = 12,
-         .fragment = "\"asagi\", \"scec\", \"table\", \"inline\" or \"cells\""},
+         .fragment = R"("asagi", "scec", "table", "inline" or "cells")"},
         // the attributes of the kind, and the values of an inline grid as its axes nest them
         {.text = "#!sderiv 1\ndataset f (kind = \"scec\", path = \"f.txt\", variable = \"z\", "
                  "components = "
@@ -695,7 +695,7 @@ out u = t2
     std::string body = "in x\ndef t0 = x + 1\n";
     for (int i = 0; i < Chain; ++i) {
       for (int twice = 0; twice < 2; ++twice) {
-        head += "meta line = \"t" + std::to_string(i) + "\", \"chain.sderiv\", " +
+        head += "meta line = \"t" + std::to_string(i) + R"(", "chain.sderiv", )" +
                 std::to_string(i + 1) + ", 1\n";
       }
       if (i > 0) {

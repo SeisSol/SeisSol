@@ -788,7 +788,7 @@ class CheckedKernel final : public Kernel {
     }
     const std::size_t first = table != nullptr ? 0 : args->first;
     const std::size_t count = table != nullptr ? binding_->numPoints() : args->count;
-    const auto run = [&]() {
+    const auto run = [&] {
       if (table != nullptr) {
         inner_->run(*table);
       } else {
@@ -1854,7 +1854,7 @@ std::shared_ptr<Tracker>
 }
 
 /// The trackers of the records of `program`, of every backend.
-std::vector<std::shared_ptr<Tracker>> trackersOf(Records& state, const Program& program) {
+std::vector<std::shared_ptr<Tracker>> trackersOf(const Records& state, const Program& program) {
   const std::string prefix = fingerprintOf(program) + "-";
   std::vector<std::shared_ptr<Tracker>> found;
   for (const auto& [key, tracker] : state.trackers) {
@@ -2035,10 +2035,10 @@ void reportComparison(const Program& program,
           : "; " + std::to_string(found.unstable.size()) +
                 " of them unstable, where a perturbed evaluation decides a select otherwise";
   if (found.deviating == 0) {
-    std::string how = found.perturbed && found.worstRatio > 0.0
-                          ? "is within the tolerance of the interpreter, at most " +
-                                std::to_string(found.worstRatio) + " of it,"
-                          : "gives the bits of the interpreter";
+    const std::string how = found.perturbed && found.worstRatio > 0.0
+                                ? "is within the tolerance of the interpreter, at most " +
+                                      std::to_string(found.worstRatio) + " of it,"
+                                : "gives the bits of the interpreter";
     logInfo() << "expr: the" << name.c_str() << "kernel of program"
               << fingerprintOf(program).c_str() << how.c_str() << "at" << found.compared
               << ("points of its first call" + unstable + ".").c_str();

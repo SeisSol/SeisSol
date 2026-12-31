@@ -474,9 +474,9 @@ class DeviceGhostStates {
   }
 
   /// What a batch of the faces of `cells` reads, besides the state inside.
-  static typename GlobalBatch::Data dataOf(LTS::Layer& layer,
-                                           recording::GenericTableEntry<unsigned>& cells,
-                                           const memory::MemkindArray<real>& nodes) {
+  static GlobalBatch::Data dataOf(LTS::Layer& layer,
+                                  recording::GenericTableEntry<unsigned>& cells,
+                                  const memory::MemkindArray<real>& nodes) {
     typename GlobalBatch::Data data;
     data.faces = cells.getSize();
     data.nodes = nodes.data();

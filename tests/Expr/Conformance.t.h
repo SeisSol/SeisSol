@@ -61,7 +61,7 @@ inline std::filesystem::path directory() {
 }
 
 inline std::string textOf(const std::filesystem::path& path) {
-  std::ifstream file(path);
+  const std::ifstream file(path);
   std::stringstream text;
   text << file.rdbuf();
   return text.str();
@@ -737,7 +737,7 @@ TEST_SUITE("expr conformance") {
       std::vector<std::string> values = {"x", "y", "z", "w"};
       std::vector<std::string> unread;
       // mostly what nothing reads yet, so that most operations matter
-      const auto operand = [&]() {
+      const auto operand = [&] {
         if (!unread.empty() && below(4) != 0) {
           const auto at = unread.begin() + static_cast<std::ptrdiff_t>(below(unread.size()));
           std::string name = *at;

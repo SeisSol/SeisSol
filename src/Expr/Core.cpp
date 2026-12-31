@@ -848,15 +848,15 @@ class Loader {
       expect(Tok::Equals, "`=` and the value of the attribute");
       const Token value = peek();
       if (attribute == "components") {
-        spec.components = strings("the names of the components, as (\"a\", \"b\")");
+        spec.components = strings(R"(the names of the components, as ("a", "b"))");
       } else if (attribute == "coordinates") {
-        spec.coordinates = strings("the names of the coordinates, as (\"x\", \"z\")");
+        spec.coordinates = strings(R"(the names of the coordinates, as ("x", "z"))");
       } else if (attribute == "interpolation") {
         spec.interpolation = strings("an interpolation, or one per axis");
       } else if (attribute == "boundary") {
         spec.boundary = strings("a boundary, or one per axis");
       } else if (attribute == "axes") {
-        spec.axes = strings("the kind of every axis, as (\"uniform\", \"knots\")");
+        spec.axes = strings(R"(the kind of every axis, as ("uniform", "knots"))");
       } else if (attribute == "knots") {
         // per axis its knots: ((1, 2, 3), (0, 10))
         expect(Tok::Open, "`(` and the knots of every axis");
@@ -900,8 +900,7 @@ class Loader {
     const auto kind = reader::datafield::parseGridKind(spec.kind);
     if (!kind.has_value()) {
       fail(given.at("kind"),
-           "the kind of a dataset is \"asagi\", \"scec\", \"table\", \"inline\" or \"cells\", "
-           "not \"" +
+           R"(the kind of a dataset is "asagi", "scec", "table", "inline" or "cells", not ")" +
                spec.kind + "\"");
     }
     const auto& attributes = reader::datafield::gridAttributesOf(*kind);
@@ -921,7 +920,7 @@ class Loader {
                  "; the core format has no defaults");
       }
     }
-    std::set<std::string> distinct(spec.components.begin(), spec.components.end());
+    const std::set<std::string> distinct(spec.components.begin(), spec.components.end());
     if (distinct.size() != spec.components.size()) {
       fail(at, "the dataset `" + gridName + "` names a component twice");
     }

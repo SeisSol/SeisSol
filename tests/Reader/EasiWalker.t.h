@@ -99,6 +99,8 @@ class Files {
   Files(Files&&) = delete;
   Files& operator=(Files&&) = delete;
 
+  // some want the file only
+  // NOLINTNEXTLINE(modernize-use-nodiscard)
   std::string write(const std::string& name, const std::string& text) const {
     const auto path = directory_ / name;
     std::ofstream(path) << text;

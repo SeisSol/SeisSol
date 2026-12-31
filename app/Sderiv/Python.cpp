@@ -321,7 +321,7 @@ py::tuple step(const Program& program, const py::object& inputs, const py::objec
   const std::size_t points = count.value_or(1);
   const auto stateColumns = columnsOf(stateArrays, points);
   const auto values = interpret(program, columnsOf(inputArrays, points), points, &stateColumns);
-  py::dict next;
+  const py::dict next;
   const std::size_t base = program.outputs().size();
   for (std::size_t s = 0; s < program.state().size(); ++s) {
     next[py::str(program.state()[s].name)] = arrayOf(values, (base + s) * points, points);
@@ -372,7 +372,7 @@ PYBIND11_MODULE(sderiv, module) {
       }
     } catch (const SourceError& error) {
       const py::object& type = errorType.get_stored();
-      py::object value = type(error.what());
+      const py::object value = type(error.what());
       value.attr("file") = error.file().empty() ? py::object(py::none()) : py::str(error.file());
       value.attr("line") = error.line() > 0 ? py::object(py::int_(error.line())) : py::none();
       value.attr("column") = error.column() > 0 ? py::object(py::int_(error.column())) : py::none();

@@ -247,7 +247,7 @@ std::vector<std::string> readStringArray(lua_State* luaState) {
 } // namespace
 
 LuaOracle::~LuaOracle() {
-  for (auto& state : luaStates_) {
+  for (const auto& state : luaStates_) {
     lua_close(state.luaState);
   }
 }

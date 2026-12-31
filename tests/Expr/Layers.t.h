@@ -510,7 +510,7 @@ TEST_SUITE("expr layers") {
     for (const std::string along : {"previous", "next", "nearest", "linear", "cubic"}) {
       CAPTURE(along);
       const std::string schemes =
-          "interpolation = (\"linear\", \"" + along + "\"), boundary = \"clamp\")\n";
+          R"(interpolation = ("linear", ")" + along + "\"), boundary = \"clamp\")\n";
       const Program inlined =
           loadCore("#!sderiv 1\nin x, z\ndataset m (kind = \"inline\", components = (\"rho\"), "
                    "knots = ((0, 1, 2), (0, 100, 1000, 1300, 5000)), values = (" +
@@ -561,7 +561,7 @@ TEST_SUITE("expr layers") {
         "interpolation = (\"linear\", \"previous\"), boundary = \"clamp\")\n";
     const Program table =
         loadCore("#!sderiv 1\nin x, z\ndataset m (kind = \"table\", path = \"" + path +
-                     "\", components = (\"rho\"), coordinates = (\"x\", \"depth\"), " + schemes +
+                     R"(", components = ("rho"), coordinates = ("x", "depth"), )" + schemes +
                      "def t0 = m.rho(x, z)\nout rho = t0\n",
                  "");
     const Program inlined = loadCore(

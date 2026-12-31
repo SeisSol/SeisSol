@@ -380,7 +380,7 @@ struct DerivedStateLayout {
 
 /// The state layout of the configured program of output `kind`; empty if the output is off or its
 /// program keeps no state.
-[[nodiscard]] DerivedStateLayout derivedStateLayout(seissol::SeisSol& seissolInstance,
+[[nodiscard]] DerivedStateLayout derivedStateLayout(const seissol::SeisSol& seissolInstance,
                                                     DerivedOutputKind kind);
 
 /// Sets the state of the derived outputs to its initial values, in the storage of the cells and
@@ -443,7 +443,7 @@ struct ScriptCall {
 
 /// Whether the configured outputs of the wave field and of the free surface read the time
 /// integral of the solution, which then has to be kept.
-[[nodiscard]] bool derivedOutputsReadIntegrals(seissol::SeisSol& seissolInstance);
+[[nodiscard]] bool derivedOutputsReadIntegrals(const seissol::SeisSol& seissolInstance);
 
 /// The derived outputs of the elements of one configuration, evaluated into a buffer at once and
 /// handed to the writer from there.

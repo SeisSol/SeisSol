@@ -213,7 +213,7 @@ class Lexer {
   }
 
   /// At `[`: the level of a long bracket `[==[`, or npos where none opens here.
-  std::size_t longBracketLevel() const {
+  [[nodiscard]] std::size_t longBracketLevel() const {
     std::size_t at = position_ + 1;
     std::size_t level = 0;
     while (at < source_.size() && source_[at] == '=') {

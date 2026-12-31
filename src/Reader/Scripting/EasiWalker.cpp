@@ -714,7 +714,7 @@ class Walker {
       fail(node, "the component has no `map`");
     }
     const YAML::Node map = node["map"];
-    std::string interpolation = as<std::string>(node, "interpolation");
+    auto interpolation = as<std::string>(node, "interpolation");
     std::ranges::transform(interpolation, interpolation.begin(), [](unsigned char c) {
       return static_cast<char>(std::tolower(c));
     });

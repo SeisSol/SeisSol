@@ -159,7 +159,7 @@ Stress stressStrDipSlipAm(const StressStrDipSlipAmIn& i) {
   const E c2bis = c2 - c2xyz;
   const E szzInv = 1.0 / i.sZz;
 
-  const auto strikeSlip = [&]() {
+  const auto strikeSlip = [&] {
     const E ds = (i.muD * i.sZz + i.r * (i.cohesion + (i.muS - i.muD) * i.sZz)) /
                  (s2 + i.muD * c2 + i.r * (i.muS - i.muD) * c2);
     const E sm = i.sZz;
@@ -197,7 +197,7 @@ Stress stressStrDipSlipAm(const StressStrDipSlipAmIn& i) {
     return Stress{.bXx = bXx, .bYy = bYy, .bZz = bZz, .bXy = bXy, .bYz = bYz, .bXz = bXz};
   };
 
-  const auto dipSlip = [&]() {
+  const auto dipSlip = [&] {
     // ds (delta_sigma) is deduced from R (A5, Aochi and Madariaga 2003), assuming that sig1 and
     // sig3 are in the yz plane; sigzz and sigma_ini are then related by a phi+dip rotation (using
     // A3, AM03): s_zz = sm - ds * cos(2.*(Phi+dip_rad)). Now we have to assume that P = sm (not
@@ -417,7 +417,7 @@ std::map<std::string, NodeId> easiSpecialValues(expr::Arena& arena,
                                                 const EasiSpecial& special,
                                                 const std::map<std::string, NodeId>& in) {
   const auto at = [&](const char* name) { return E(arena, in.at(name)); };
-  const Stress stress = [&]() {
+  const Stress stress = [&] {
     if (special.tag == "!STRESS_STR_DIP_SLIP_AM") {
       return stressStrDipSlipAm(StressStrDipSlipAmIn{.muD = at("mu_d"),
                                                      .muS = at("mu_s"),

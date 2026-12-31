@@ -1368,7 +1368,7 @@ TEST_CASE("DerivedOutput: the strain and rotation cost less than by hand" * doct
   const HandWritten master(geometry, Degree);
   const std::size_t pointsPerSubcell = derived.pointsPerSubcell();
   std::vector<double> target(9 * cells.count * pointsPerSubcell);
-  const auto handWritten = [&]() {
+  const auto handWritten = [&] {
     for (std::size_t cell = 0; cell < cells.count; ++cell) {
       const RealT* dofs = cells.dofs.data() + cell * CellStride;
       const RealT* integrals = cells.integrals.data() + cell * CellStride;
@@ -1408,7 +1408,7 @@ TEST_CASE("DerivedOutput: the strain and rotation cost less than by hand" * doct
   for (const auto backend : {expr::BackendKind::Interpreter, expr::BackendKind::RtcCpu}) {
     Evaluation evaluation(derived, cells);
     auto kernel = kernelFor(evaluation, backend, store);
-    const double program = measure([&]() { kernel->run(evaluation.table); });
+    const double program = measure([&] { kernel->run(evaluation.table); });
     MESSAGE("strain and rotation of " << cells.count << " cells: by hand " << byHand * 1e3
                                       << " ms, " << expr::name(kernel->kind()) << " "
                                       << program * 1e3 << " ms, ratio " << byHand / program);

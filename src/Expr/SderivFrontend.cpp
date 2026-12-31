@@ -92,7 +92,7 @@ void checkGrids(const std::vector<GridDeclaration>& grids,
     if (!cells && !reader::datafield::parseBoundaryMode(grid.boundary).has_value()) {
       throw SderivError("dataset",
                         "dataset `" + grid.name + "`: unknown boundary \"" + grid.boundary +
-                            "\"; it is \"clamp\" or \"fail\"",
+                            R"("; it is "clamp" or "fail")",
                         grid.position);
     }
     if (grid.components.empty()) {
@@ -1670,7 +1670,7 @@ class Lowering {
     if (!name.has_value()) {
       fail(surface_[id], takes + ", which is given by its name");
     }
-    const auto noFunction = [&]() { fail(*name, takes + ", and `" + name->text + "` is none"); };
+    const auto noFunction = [&] { fail(*name, takes + ", and `" + name->text + "` is none"); };
     const std::size_t count = takenBy(signature);
     // the function takes `least` to `most` values, those fixed of which `isFixed` tells
     const auto fits = [&](std::size_t least, std::size_t most, const auto& isFixed) {
@@ -1708,7 +1708,7 @@ class Lowering {
         return isFixedType(function.paramTypes[i]);
       });
     };
-    const auto fitsLanguage = [&]() {
+    const auto fitsLanguage = [&] {
       const auto [least, most] = argumentsOf(name->text);
       fits(least, most, [](std::size_t) { return false; });
     };
@@ -2322,7 +2322,7 @@ class Lowering {
   /// The rows of the matrix `value`, an array of vectors of one length; `what` takes it.
   std::vector<std::vector<NodeId>>
       matrixOf(const SurfaceNode& at, const std::string& what, const Value& value) const {
-    const auto refused = [&]() {
+    const auto refused = [&] {
       fail(at,
            what + " takes a matrix, an array of arrays of numbers of one length, not " +
                described(value));
@@ -2889,7 +2889,7 @@ class Lowering {
                const Value& shape,
                const std::string& what,
                const char* first) const {
-    const auto misfit = [&]() {
+    const auto misfit = [&] {
       fail(at, what + " has the shape of its " + first + ", and " + described(value) + " has not");
     };
     if (value.shape != shape.shape) {

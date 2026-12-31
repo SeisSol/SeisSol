@@ -586,7 +586,7 @@ class ScriptCheck {
     std::vector<std::string> open;
     auto& checks = entry["checks"] = json::Value::array();
     for (std::size_t c = 0; c < proofs.size(); ++c) {
-      auto& proof = proofs[c];
+      const auto& proof = proofs[c];
       const auto& spec = program.checks()[c];
       const bool condition = own.has_value() && c >= *own;
       auto& known = checks.push(json::Value::object());

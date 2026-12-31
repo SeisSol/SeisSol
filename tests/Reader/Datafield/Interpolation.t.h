@@ -16,6 +16,7 @@
 #include "Reader/Datafield/Interpolation.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <functional>
@@ -52,7 +53,7 @@ Store makeStore(const std::vector<double>& min,
   s.minv = min;
   s.deltav = delta;
   s.numv = num;
-  const unsigned dim = static_cast<unsigned>(num.size());
+  const auto dim = static_cast<unsigned>(num.size());
   std::size_t total = 1;
   std::vector<std::size_t> stride(dim);
   for (unsigned d = 0; d < dim; ++d) {
@@ -99,14 +100,15 @@ void oracle(const ArrayView& v, Interpolation type, const double* x, std::size_t
   for (unsigned d = 0; d < dim; ++d) {
     stencilSize *= width;
   }
-  std::vector<double> stencil(stencilSize * comps), work(stencilSize * comps);
+  std::vector<double> stencil(stencilSize * comps);
+  std::vector<double> work(stencilSize * comps);
 
   for (std::size_t i = 0; i < n; ++i) {
     std::vector<double> w(dim * MaxStencilWidth, 0.0);
     std::vector<long> start(dim);
     for (unsigned d = 0; d < dim; ++d) {
       const long num = static_cast<long>(v.num[d]);
-      const double top = static_cast<double>(num - 1);
+      const auto top = static_cast<double>(num - 1);
       double raw = (x[i * dim + d] - v.min[d]) * v.deltaInv[d];
       if (!(raw > 0.0)) {
         raw = 0.0;
@@ -140,7 +142,7 @@ void oracle(const ArrayView& v, Interpolation type, const double* x, std::size_t
         } else if (ws > maxStart) {
           ws = maxStart > 0 ? maxStart : 0;
         }
-        const unsigned slot = static_cast<unsigned>(index - ws);
+        const auto slot = static_cast<unsigned>(index - ws);
         if (std::cmp_greater_equal(num, width) && std::cmp_equal(slot, -k.offset)) {
           interpolationWeights(type, s, wd);
         } else {
@@ -222,7 +224,9 @@ std::size_t sampleBatchFlat(const ArrayView& v,
 std::vector<double>
     interp(const ArrayView& v, Interpolation t, const std::vector<std::vector<double>>& pts) {
   const std::size_t n = pts.size();
-  std::vector<double> xs(n * v.dimensions), ys(n * v.components), r(n * v.components);
+  std::vector<double> xs(n * v.dimensions);
+  std::vector<double> ys(n * v.components);
+  std::vector<double> r(n * v.components);
   for (std::size_t i = 0; i < n; ++i) {
     for (unsigned d = 0; d < v.dimensions; ++d) {
       xs[d * n + i] = pts[i][d];
@@ -316,7 +320,7 @@ TEST_CASE("Datafield interpolation matches the easi reference") {
 
   SUBCASE("cubic weights are Keys a = -1/2 and sum to one") {
     const std::vector<double> nodes = {3.0, -1.0, 4.0, 1.0, -5.0, 9.0};
-    auto store = makeStore({0.0}, {1.0}, {6}, 1, [&](const double* p, unsigned) {
+    const auto store = makeStore({0.0}, {1.0}, {6}, 1, [&](const double* p, unsigned) {
       return nodes[static_cast<std::size_t>(std::lround(p[0]))];
     });
     const double expected = -1.0 / 16.0 * nodes[1] + 9.0 / 16.0 * nodes[2] + 9.0 / 16.0 * nodes[3] -
@@ -331,9 +335,9 @@ TEST_CASE("Datafield interpolation matches the easi reference") {
   }
 
   SUBCASE("every scheme reproduces the node values") {
-    auto f = [](const double* p, unsigned) { return std::sin(1.7 * p[0]) + 0.3 * p[0]; };
-    for (auto type : {Interpolation::Nearest, Interpolation::Linear, Interpolation::Cubic}) {
-      auto store = makeStore({0.0}, {0.25}, {12}, 1, f);
+    const auto f = [](const double* p, unsigned) { return std::sin(1.7 * p[0]) + 0.3 * p[0]; };
+    for (const auto type : {Interpolation::Nearest, Interpolation::Linear, Interpolation::Cubic}) {
+      const auto store = makeStore({0.0}, {0.25}, {12}, 1, f);
       for (unsigned i = 0; i < 12; ++i) {
         const double x = 0.25 * i;
         REQUIRE(interp(store.view, type, {{x}})[0] == doctest::Approx(f(&x, 0)).epsilon(1e-13));
@@ -349,7 +353,7 @@ TEST_CASE("Datafield interpolation matches the easi reference") {
     for (const Case& c : {Case{.type = Interpolation::Linear, .maxDegree = 1},
                           Case{.type = Interpolation::Cubic, .maxDegree = 2}}) {
       for (unsigned degree = 0; degree <= 3; ++degree) {
-        auto store = makeStore({-2.0}, {0.5}, {16}, 1, [degree](const double* p, unsigned) {
+        const auto store = makeStore({-2.0}, {0.5}, {16}, 1, [degree](const double* p, unsigned) {
           return std::pow(p[0], degree);
         });
         double maxError = 0.0;
@@ -368,7 +372,9 @@ TEST_CASE("Datafield interpolation matches the easi reference") {
   }
 
   SUBCASE("convergence order is second for linear and third for cubic") {
-    auto f = [](const double* p, unsigned) { return std::sin(3.1 * p[0]) * std::exp(0.7 * p[1]); };
+    const auto f = [](const double* p, unsigned) {
+      return std::sin(3.1 * p[0]) * std::exp(0.7 * p[1]);
+    };
     struct Case {
       Interpolation type;
       double order;
@@ -376,9 +382,9 @@ TEST_CASE("Datafield interpolation matches the easi reference") {
     for (const Case& c : {Case{.type = Interpolation::Linear, .order = 2.0},
                           Case{.type = Interpolation::Cubic, .order = 3.0}}) {
       std::vector<double> errors;
-      for (unsigned n : {33u, 65u, 129u}) {
+      for (const unsigned n : {33U, 65U, 129U}) {
         const double h = 1.0 / (n - 1);
-        auto store = makeStore({0.0, 0.0}, {h, h}, {n, n}, 1, f);
+        const auto store = makeStore({0.0, 0.0}, {h, h}, {n, n}, 1, f);
         std::vector<std::vector<double>> points;
         for (int i = 0; i < 25; ++i) {
           for (int j = 0; j < 25; ++j) {
@@ -398,8 +404,10 @@ TEST_CASE("Datafield interpolation matches the easi reference") {
   }
 
   SUBCASE("the stencil degrades to linear near an edge instead of extrapolating") {
-    auto f = [](const double* p, unsigned) { return std::sin(1.3 * p[0]) + 0.5 * p[0] * p[0]; };
-    auto store = makeStore({0.0}, {0.5}, {10}, 1, f);
+    const auto f = [](const double* p, unsigned) {
+      return std::sin(1.3 * p[0]) + 0.5 * p[0] * p[0];
+    };
+    const auto store = makeStore({0.0}, {0.5}, {10}, 1, f);
     for (double x : {0.05, 0.25, 0.49, 4.05, 4.3, 4.49}) {
       REQUIRE(interp(store.view, Interpolation::Cubic, {{x}})[0] ==
               doctest::Approx(interp(store.view, Interpolation::Linear, {{x}})[0]).epsilon(1e-15));
@@ -409,7 +417,7 @@ TEST_CASE("Datafield interpolation matches the easi reference") {
   }
 
   SUBCASE("out-of-domain and non-finite coordinates clamp instead of indexing wild") {
-    auto store =
+    const auto store =
         makeStore({0.0}, {1.0}, {5}, 1, [](const double* p, unsigned) { return 2.0 * p[0] + 1.0; });
     const double nan = std::numeric_limits<double>::quiet_NaN();
     const double inf = std::numeric_limits<double>::infinity();
@@ -434,8 +442,10 @@ TEST_CASE("Datafield interpolation matches the easi reference") {
   }
 
   SUBCASE("results do not depend on lane order or batch size") {
-    auto f = [](const double* p, unsigned) { return std::sin(2.0 * p[0]) * std::cos(1.4 * p[1]); };
-    auto store = makeStore({0.0, 0.0}, {0.25, 0.25}, {20, 20}, 1, f);
+    const auto f = [](const double* p, unsigned) {
+      return std::sin(2.0 * p[0]) * std::cos(1.4 * p[1]);
+    };
+    const auto store = makeStore({0.0, 0.0}, {0.25, 0.25}, {20, 20}, 1, f);
     std::vector<std::vector<double>> clustered;
     std::vector<std::vector<double>> scrambled;
     for (int i = 0; i < 64; ++i) {
@@ -459,14 +469,14 @@ TEST_CASE("Datafield interpolation matches the easi reference") {
       return std::sin(1.9 * p[0] + 0.3) * std::cos(0.7 * p[1]) + 0.11 * p[2] + 0.5 * c;
     };
     for (unsigned dim = 1; dim <= 3; ++dim) {
-      std::vector<double> min(dim, -1.0);
+      const std::vector<double> min(dim, -1.0);
       std::vector<double> delta(dim);
       std::vector<unsigned> num(dim);
       for (unsigned d = 0; d < dim; ++d) {
         delta[d] = 0.3 + 0.05 * d;
         num[d] = 9 + 2 * d;
       }
-      auto store = makeStore(min, delta, num, 2, [&](const double* p, unsigned c) {
+      const auto store = makeStore(min, delta, num, 2, [&](const double* p, unsigned c) {
         const double q[3] = {p[0], dim > 1 ? p[1] : 0.0, dim > 2 ? p[2] : 0.0};
         return f(q, c);
       });
@@ -480,7 +490,8 @@ TEST_CASE("Datafield interpolation matches the easi reference") {
           soa[d * n + i] = x;
         }
       }
-      for (auto type : {Interpolation::Nearest, Interpolation::Linear, Interpolation::Cubic}) {
+      for (const auto type :
+           {Interpolation::Nearest, Interpolation::Linear, Interpolation::Cubic}) {
         std::vector<double> reference(n * 2);
         std::vector<double> actual(n * 2);
         oracle(store.view, type, aos.data(), n, reference.data());
@@ -504,7 +515,7 @@ TEST_CASE("Datafield interpolation matches the easi reference") {
     // identically once stride/num/min/deltaInv are permuted. If this ever fails,
     // the reversal has leaked into the hot path and a transposed velocity model
     // has somewhere to hide.
-    auto f = [](const double* p, unsigned c) {
+    const auto f = [](const double* p, unsigned c) {
       return 1.0 + p[0] + 2.0 * p[1] * p[1] - 0.5 * p[2] + 0.25 * c;
     };
     const std::vector<unsigned> num = {9, 7, 11};
@@ -543,7 +554,7 @@ TEST_CASE("Datafield interpolation matches the easi reference") {
     for (auto& e : xs) {
       e = uniform(rng);
     }
-    for (auto type : {Interpolation::Nearest, Interpolation::Linear, Interpolation::Cubic}) {
+    for (const auto type : {Interpolation::Nearest, Interpolation::Linear, Interpolation::Cubic}) {
       std::vector<double> a(n * components);
       std::vector<double> b(n * components);
       SampleScratch s1;
@@ -557,7 +568,7 @@ TEST_CASE("Datafield interpolation matches the easi reference") {
   }
 
   SUBCASE("f32 storage tracks f64 to float precision") {
-    auto f = [](const double* p, unsigned) { return std::sin(1.1 * p[0]) + 0.3 * p[1]; };
+    const auto f = [](const double* p, unsigned) { return std::sin(1.1 * p[0]) + 0.3 * p[1]; };
     auto store = makeStore({0.0, 0.0}, {0.5, 0.5}, {12, 10}, 1, f);
     ArrayView view32 = store.view;
     view32.data = store.f32.data();
@@ -600,18 +611,18 @@ TEST_CASE("Datafield sampling honours the pointer-array contract") {
   for (const auto type : {Interpolation::Nearest, Interpolation::Linear, Interpolation::Cubic}) {
     // Reference: every component requested.
     std::vector<double> all(3 * N, 0.0);
-    double* allPtr[3] = {all.data(), &all[N], &all[2 * N]};
+    const std::array<double*, 3> allPtr = {all.data(), &all[N], &all[2 * N]};
     SampleScratch scratch;
-    sampleBatch(store.view, type, coords, N, allPtr, scratch);
+    sampleBatch(store.view, type, coords, N, allPtr.data(), scratch);
 
     SUBCASE("a skipped component does not change the ones that are kept") {
       // Skipping must be exactly that -- not a different code path that happens
       // to agree to within a tolerance. Bitwise, or the null-skip is a second
       // numerical path and Grid.h's cross-path argument no longer holds.
       std::vector<double> only(N, -1.0);
-      double* onlyPtr[3] = {nullptr, only.data(), nullptr};
+      const std::array<double*, 3> onlyPtr = {nullptr, only.data(), nullptr};
       SampleScratch s2;
-      sampleBatch(store.view, type, coords, N, onlyPtr, s2);
+      sampleBatch(store.view, type, coords, N, onlyPtr.data(), s2);
       for (std::size_t i = 0; i < N; ++i) {
         REQUIRE(only[i] == all[N + i]);
       }
@@ -621,9 +632,9 @@ TEST_CASE("Datafield sampling honours the pointer-array contract") {
       std::vector<double> aliased = xs;
       const double* aliasCoords[3] = {aliased.data(), &aliased[N], &aliased[2 * N]};
       // Component 1 lands on top of the y coordinate run it was computed from.
-      double* aliasOut[3] = {nullptr, &aliased[N], nullptr};
+      const std::array<double*, 3> aliasOut = {nullptr, &aliased[N], nullptr};
       SampleScratch s3;
-      sampleBatch(store.view, type, aliasCoords, N, aliasOut, s3);
+      sampleBatch(store.view, type, aliasCoords, N, aliasOut.data(), s3);
       for (std::size_t i = 0; i < N; ++i) {
         REQUIRE(aliased[N + i] == all[N + i]);
       }
@@ -631,9 +642,9 @@ TEST_CASE("Datafield sampling honours the pointer-array contract") {
 
     SUBCASE("the float overload differs from the f64 one only by the store") {
       std::vector<float> f(3 * N, 0.0F);
-      float* fPtr[3] = {f.data(), &f[N], &f[2 * N]};
+      const std::array<float*, 3> fPtr = {f.data(), &f[N], &f[2 * N]};
       SampleScratch s4;
-      sampleBatch(store.view, type, coords, N, fPtr, s4);
+      sampleBatch(store.view, type, coords, N, fPtr.data(), s4);
       for (std::size_t k = 0; k < 3 * N; ++k) {
         REQUIRE(f[k] == static_cast<float>(all[k]));
       }
@@ -645,9 +656,9 @@ TEST_CASE("Datafield sampling honours the pointer-array contract") {
       std::vector<double> a(N, 0.0);
       std::vector<double> b(N, 0.0);
       std::vector<double> c(N, 0.0);
-      double* scattered[3] = {a.data(), b.data(), c.data()};
+      const std::array<double*, 3> scattered = {a.data(), b.data(), c.data()};
       SampleScratch s5;
-      sampleBatch(store.view, type, coords, N, scattered, s5);
+      sampleBatch(store.view, type, coords, N, scattered.data(), s5);
       for (std::size_t i = 0; i < N; ++i) {
         REQUIRE(a[i] == all[i]);
         REQUIRE(b[i] == all[N + i]);

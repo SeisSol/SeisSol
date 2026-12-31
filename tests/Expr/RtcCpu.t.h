@@ -17,6 +17,7 @@
 #include "Reader/Scripting/DataTable.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
@@ -596,10 +597,10 @@ TEST_SUITE("ExprRtcCpu") {
 
     KernelArgs args{};
     const void* inputs[3] = {face.data(), face.data(), face.data()};
-    void* outputs[3] = {out.data(), out.data(), out.data()};
+    const std::array<void*, 3> outputs = {out.data(), out.data(), out.data()};
     args.inputs = inputs;
     args.inputCount = 3;
-    args.outputs = outputs;
+    args.outputs = outputs.data();
     args.outputCount = 3;
 
     // One point per call: the shape EasiBoundary::query needs, and it must not

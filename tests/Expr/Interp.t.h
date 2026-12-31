@@ -355,7 +355,7 @@ TEST_SUITE("Expr::Interp") {
     CHECK(chooseTileSize(8, ComputeType::F32, 16384) == 512);
     // Clamped at both ends, and always a whole number of vector lanes.
     CHECK(chooseTileSize(100000, ComputeType::F64, 16384) == MinTileSize);
-    CHECK(chooseTileSize(1, ComputeType::F64, 1u << 30U) == MaxTileSize);
+    CHECK(chooseTileSize(1, ComputeType::F64, 1U << 30U) == MaxTileSize);
     CHECK(chooseTileSize(7, ComputeType::F64, 16384) % TileLaneGranularity == 0);
   }
 
@@ -395,8 +395,7 @@ TEST_SUITE("Expr::Interp") {
 
     for (int trial = 0; trial < 40; ++trial) {
       const bool withLookup = (trial % 3) == 0;
-      const Program program = randomProgram(
-          rng, 3 + static_cast<int>(trial % 3), withLookup, 1 + static_cast<int>(trial % 3));
+      const Program program = randomProgram(rng, 3 + (trial % 3), withLookup, 1 + (trial % 3));
       validate(program);
 
       // Point counts that are not multiples of the tile width, so every run ends

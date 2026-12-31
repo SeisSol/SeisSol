@@ -1278,7 +1278,7 @@ GpuArguments::GpuArguments(const Binding& binding,
     appendScalar(state.pointStride);
     appendPointer(state.cellIndex);
   }
-  for (void* grid : grids) {
+  for (const void* grid : grids) {
     appendPointer(grid);
   }
   if (failure != nullptr) {

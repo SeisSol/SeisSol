@@ -57,7 +57,7 @@ template <typename MaterialT>
 void fillScriptParameters(const MaterialT& material, double* values) {
   std::size_t i = 0;
   for (const auto& parameter : MaterialT::ParameterList) {
-    values[i++] = material.*(parameter.second);
+    values[i++] = material.*parameter.second;
   }
   DerivedScriptParameters<MaterialT>::values(material, values + i);
 }

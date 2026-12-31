@@ -396,11 +396,11 @@ TEST_SUITE("SderivFrontend") {
                              "components = (\"rho\")";
     const std::string sample = "\nout r = m.rho(x, y, z)\n";
     mustReject(head + ")" + sample, "gives no interpolation");
-    mustReject(head + ", interpolation = \"linear\", boundary = \"wrap\")" + sample,
+    mustReject(head + R"(, interpolation = "linear", boundary = "wrap"))" + sample,
                "unknown boundary \"wrap\"");
-    mustReject(head + ", interpolation = \"linear\", colour = \"red\")" + sample,
+    mustReject(head + R"(, interpolation = "linear", colour = "red"))" + sample,
                "unknown attribute `colour`");
-    mustReject(head + ", interpolation = \"linear\", boundary = \"clamp\", boundary = \"fail\")" +
+    mustReject(head + R"(, interpolation = "linear", boundary = "clamp", boundary = "fail"))" +
                    sample,
                "`boundary` is given twice");
     mustReject(head + ", interpolation = \"linear\", time = 1.5)" + sample, "the time is an axis");
@@ -1823,8 +1823,7 @@ TEST_SUITE("SderivFrontend") {
     write("cvm/model.sderiv",
           "import \"base/top.sderiv\" as base\n"
           "dataset m (kind = \"asagi\", path = \"cvm.nc\", components = (\"rho\", \"vs\")" +
-              linear +
-              "dataset other (kind = \"asagi\", path = \"other.nc\", components = (\"rho\")" +
+              linear + R"(dataset other (kind = "asagi", path = "other.nc", components = ("rho"))" +
               linear +
               "dataset zones (kind = \"cells\", path = \"zones.h5\", variable = \"zone\", "
               "components = (\"id\"))\n"
@@ -1920,12 +1919,12 @@ TEST_SUITE("SderivFrontend") {
       reject("import \"bad.sderiv\" as bad\nout a = x\n", fragment);
     };
     const std::string m =
-        "dataset m (kind = \"asagi\", path = \"m.nc\", components = (\"rho\")" + linear;
+        R"(dataset m (kind = "asagi", path = "m.nc", components = ("rho"))" + linear;
     rejectModule(m + m, "bad.sderiv:2:1: dataset: duplicate dataset `m`");
     rejectModule(m + "def m(x) = x\n", "bad.sderiv:1:1: dataset: dataset `m` has the name of a");
     rejectModule(m + "import motion as m\n",
                  "bad.sderiv:2:1: import: the module is imported as `m`");
-    rejectModule("dataset m (kind = \"grid\", path = \"m.nc\", components = (\"rho\")" + linear,
+    rejectModule(R"(dataset m (kind = "grid", path = "m.nc", components = ("rho"))" + linear,
                  "bad.sderiv:1:");
     std::filesystem::remove_all(directory);
   }
@@ -2017,7 +2016,7 @@ TEST_SUITE("SderivFrontend") {
                                             "next peak = now\n"
                                             "out def rotd100 = max(now)\n");
     CHECK(motion.state().size() == 180);
-    std::vector<double> states(180, 0.0);
+    const std::vector<double> states(180, 0.0);
     const auto first = interpretValues(motion, store, {3.0, 4.0}, 1, nullptr, &states);
     // |3 cos t + 4 sin t| is largest, 5, at t = atan(4 / 3) = 53.13 degrees: the angle 53
     CHECK(first[0] == doctest::Approx(5.0).epsilon(1e-3));

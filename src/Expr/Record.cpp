@@ -132,7 +132,7 @@ class Reader {
   std::size_t next_{0};
 };
 
-std::size_t countOf(Reader& reader, const std::string& value, const std::string& unit) {
+std::size_t countOf(const Reader& reader, const std::string& value, const std::string& unit) {
   const auto words = wordsOf(value);
   if (words.size() != 2 || words[1] != unit) {
     reader.fail("expected `<number> " + unit + "`, not `" + value + "`");
@@ -144,7 +144,7 @@ std::size_t countOf(Reader& reader, const std::string& value, const std::string&
   }
 }
 
-void readPool(Reader& reader, const std::string& value, PoolScope& scope) {
+void readPool(const Reader& reader, const std::string& value, PoolScope& scope) {
   if (value == "all points") {
     scope.closedAll = true;
     return;
@@ -182,7 +182,7 @@ std::string numberText(double value) {
 }
 
 /// The items of `a 1, b "x y" "z", c`: per item its words, quoted strings unquoted.
-std::vector<std::vector<std::string>> itemsOf(Reader& reader, const std::string& value) {
+std::vector<std::vector<std::string>> itemsOf(const Reader& reader, const std::string& value) {
   std::vector<std::vector<std::string>> items(1);
   std::size_t i = 0;
   while (i < value.size()) {
@@ -215,7 +215,7 @@ std::vector<std::vector<std::string>> itemsOf(Reader& reader, const std::string&
   return items;
 }
 
-double doubleOf(Reader& reader, const std::string& text) {
+double doubleOf(const Reader& reader, const std::string& text) {
   double value = 0.0;
   const auto result = fromChars(text.data(), text.data() + text.size(), value);
   if (result.ec != std::errc() || result.ptr != text.data() + text.size()) {

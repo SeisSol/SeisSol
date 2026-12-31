@@ -609,7 +609,7 @@ AsagiLiteGrid::Error AsagiLiteGrid::resizeWindow(std::size_t residentSlices) {
   const bool useShmem = decideShmem(bytes, comm_, probeNodeComm);
   if (useShmem) {
     nodeComm_ = probeNodeComm;
-    if (auto e = allocateShared(bytes); e != Error::Success) {
+    if (const auto e = allocateShared(bytes); e != Error::Success) {
       close();
       return e;
     }
@@ -617,14 +617,14 @@ AsagiLiteGrid::Error AsagiLiteGrid::resizeWindow(std::size_t residentSlices) {
     if (probeNodeComm != MPI_COMM_NULL) {
       MPI_Comm_free(&probeNodeComm);
     }
-    if (auto e = allocateLocal(bytes); e != Error::Success) {
+    if (const auto e = allocateLocal(bytes); e != Error::Success) {
       close();
       return e;
     }
   }
 
   window_ = TimeWindow{.start = 0, .count = count};
-  if (auto e = readSlices(0, count, 0); e != Error::Success) {
+  if (const auto e = readSlices(0, count, 0); e != Error::Success) {
     close();
     return e;
   }

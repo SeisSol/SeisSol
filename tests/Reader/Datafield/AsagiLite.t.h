@@ -196,7 +196,7 @@ TEST_CASE("Datafield AsagiLite: a sliding window serves the times until the next
   REQUIRE(grid.resizeWindow(Resident) == df::AsagiLiteGrid::Error::Success);
   REQUIRE(grid.arrayView() != nullptr);
 
-  const double interval = static_cast<double>(Resident - 2 - 2);
+  const auto interval = static_cast<double>(Resident - 2 - 2);
   std::uint64_t revision = grid.revision();
   for (double update = 0.0; update + interval <= static_cast<double>(Slices - 1);
        update += interval) {
@@ -367,8 +367,8 @@ TEST_CASE("Datafield AsagiLite: the grids of a program that a proof may rely on"
   const LinearInTime file(12);
   const auto declaration =
       [](const std::string& name, const std::string& path, const std::string& rest) {
-        return "dataset " + name + " (kind = \"asagi\", path = \"" + path +
-               "\", components = (\"v\"), interpolation = \"linear\"" + rest + ")\n";
+        return "dataset " + name + R"( (kind = "asagi", path = ")" + path +
+               R"(", components = ("v"), interpolation = "linear")" + rest + ")\n";
       };
   const std::string missing = file.path() + ".missing";
   const auto program = expr::compileSderivModule(

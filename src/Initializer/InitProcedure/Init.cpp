@@ -44,7 +44,7 @@
 #include <system_error>
 #include <utils/logger.h>
 #include <vector>
-#if defined(__GLIBC__)
+#ifdef __GLIBC__
 #include <gnu/libc-version.h>
 #endif
 
@@ -271,7 +271,7 @@ void seissolMain(seissol::SeisSol& seissolInstance) {
                                       "commit = " + BuildInfo::CommitHash,
                                       std::string("compiler = ") + __VERSION__,
                                       "ranks = " + std::to_string(seissol::Mpi::mpi.size())};
-#if defined(__GLIBC__)
+#ifdef __GLIBC__
     build.push_back(std::string("libm = glibc ") + gnu_get_libc_version());
 #endif
     // what changes the values besides the build: the settings of the scripts, and the switches of

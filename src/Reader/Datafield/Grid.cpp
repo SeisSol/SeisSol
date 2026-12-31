@@ -180,8 +180,7 @@ GridDesc gridDescOf(const GridSpec& spec) {
   GridDesc desc;
   const auto kind = parseGridKind(spec.kind);
   if (!kind.has_value()) {
-    fail("the kind of a dataset is \"asagi\", \"scec\", \"table\", \"inline\" or \"cells\", "
-         "not \"" +
+    fail(R"(the kind of a dataset is "asagi", "scec", "table", "inline" or "cells", not ")" +
          spec.kind + "\"");
   }
   desc.kind = *kind;
@@ -284,7 +283,7 @@ GridDesc gridDescOf(const GridSpec& spec) {
     for (const auto& axis : spec.axes) {
       const auto parsed = parseAxisKind(axis);
       if (!parsed.has_value()) {
-        fail("an axis is \"uniform\" or \"knots\", not \"" + axis + "\"");
+        fail(R"(an axis is "uniform" or "knots", not ")" + axis + "\"");
       }
       desc.axes.push_back(*parsed);
     }
@@ -319,7 +318,7 @@ GridDesc gridDescOf(const GridSpec& spec) {
   for (const auto& text : spec.boundary) {
     const auto parsed = parseBoundaryMode(text);
     if (!parsed.has_value()) {
-      fail("the boundary of a dataset is \"clamp\" or \"fail\", not \"" + text + "\"");
+      fail(R"(the boundary of a dataset is "clamp" or "fail", not ")" + text + "\"");
     }
     desc.boundaries.push_back(*parsed);
   }

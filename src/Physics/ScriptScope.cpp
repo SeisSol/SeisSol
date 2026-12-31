@@ -79,7 +79,7 @@ std::vector<std::string> parameterNamesOf(ConfigId config) {
 
 KnowsName knowsAmong(const std::vector<ConfigId>& configs,
                      const std::function<std::vector<std::string>(ConfigId)>& namesOf) {
-  auto names = std::make_shared<std::map<ConfigId, std::set<std::string>>>();
+  const auto names = std::make_shared<std::map<ConfigId, std::set<std::string>>>();
   for (const auto config : configs) {
     const auto list = namesOf(config);
     (*names)[config] = std::set<std::string>(list.begin(), list.end());

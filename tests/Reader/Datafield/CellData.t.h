@@ -138,7 +138,7 @@ TEST_CASE("Datafield cells: a dataset that does not fit the mesh or the declarat
   const CellFile file;
   file.write("material", 5, 2);
   CellDataStore store;
-  const auto comm = seissol::Mpi::mpi.comm();
+  MPI_Comm comm = seissol::Mpi::mpi.comm();
   CHECK(failureOf([&] {
           store.load(file.desc("material", {"rho", "vs", "vp"}), {0, 1, 2, 3, 4}, comm);
         }).find("a cell has 2 values in the file, but the declaration names 3 components") !=

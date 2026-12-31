@@ -500,7 +500,7 @@ class DataTable {
   /// ranges.
   template <typename T, typename F>
   void bindComputedBatch(std::string name, F&& fn) {
-    auto batch = std::make_shared<std::decay_t<F>>(std::forward<F>(fn));
+    const auto batch = std::make_shared<std::decay_t<F>>(std::forward<F>(fn));
 
     const auto accessor = [batch](std::size_t idx, void* out) {
       (*batch)(idx, std::size_t{1}, reinterpret_cast<T*>(out));

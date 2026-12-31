@@ -647,7 +647,7 @@ std::vector<Step> branchedOrder(const Arena& arena,
         continue;
       }
     }
-    auto& here = ready[static_cast<std::size_t>(current)];
+    const auto& here = ready[static_cast<std::size_t>(current)];
     if (here.empty()) {
       // into the branch in the current one of the first value ready in it, or out of this one
       NodeId next = NoNode;

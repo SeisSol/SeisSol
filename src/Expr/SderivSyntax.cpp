@@ -133,8 +133,8 @@ const char* describe(TokenKind kind) {
 std::vector<Token> tokenize(const std::string& source) {
   std::vector<Token> tokens;
   const std::size_t n = source.size();
-  auto nameStart = [](unsigned char c) { return std::isalpha(c) != 0 || c == '_'; };
-  auto nameCont = [](unsigned char c) { return std::isalnum(c) != 0 || c == '_'; };
+  const auto nameStart = [](unsigned char c) { return std::isalpha(c) != 0 || c == '_'; };
+  const auto nameCont = [](unsigned char c) { return std::isalnum(c) != 0 || c == '_'; };
 
   std::size_t i = 0;
   while (i < n) {
@@ -541,7 +541,7 @@ class Parser {
         peek().position);
   }
 
-  const Token& peek() const { return tokens_[index_]; }
+  [[nodiscard]] const Token& peek() const { return tokens_[index_]; }
   const Token& next() { return tokens_[index_++]; }
 
   /// The value of a number, with correct rounding (Core.h); an infinity or zero beyond the range of
@@ -949,7 +949,7 @@ class Parser {
     if (valueIs("(")) {
       eat(TokenKind::Op, "(");
       // a parameter, and what it is: `p : velocities`, `n : fixed`, `f : (number) -> number`
-      const auto parameter = [&]() {
+      const auto parameter = [&] {
         const Token& parameterName = eat(TokenKind::Name);
         if (std::ranges::find(node.params, parameterName.value) != node.params.end()) {
           throw SderivError("parse",
@@ -1425,7 +1425,7 @@ private:
   }
 
   SurfaceId power() {
-    SurfaceId base = postfix();
+    const SurfaceId base = postfix();
     if (peek().kind == TokenKind::Pow) {
       SurfaceNode node;
       node.kind = SurfaceKind::Binary;
@@ -1524,7 +1524,7 @@ private:
     }
     if (token.kind == TokenKind::Op && token.value == "(") {
       eat(TokenKind::Op, "(");
-      SurfaceId inner = expression();
+      const SurfaceId inner = expression();
       eat(TokenKind::Op, ")");
       return inner;
     }

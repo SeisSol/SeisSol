@@ -868,7 +868,8 @@ DerivedSurfaceGeometry surfaceGeometry(const parameters::FreeSurfaceOutputParame
   return result;
 }
 
-DerivedStateLayout derivedStateLayout(seissol::SeisSol& seissolInstance, DerivedOutputKind kind) {
+DerivedStateLayout derivedStateLayout(const seissol::SeisSol& seissolInstance,
+                                      DerivedOutputKind kind) {
   const auto& output = seissolInstance.parameters().output;
   std::string script;
   std::size_t pointsPerElement = 0;
@@ -996,7 +997,7 @@ std::string stateCadence(seissol::SeisSol& seissolInstance,
   }
   // per layer, as the cell clusters choose where they run (CellCluster)
   std::array<int, 2> places{0, 0};
-  for (auto& layer : seissolInstance.memoryManager().ltsStorage().leaves(LayerMask(Ghost))) {
+  for (const auto& layer : seissolInstance.memoryManager().ltsStorage().leaves(LayerMask(Ghost))) {
     if (layer.size() > 0) {
       places[seissolInstance.executionPlace(layer.size()) == Executor::Host ? 0 : 1] = 1;
     }
@@ -1175,7 +1176,7 @@ std::string samplingConflict(const expr::Program& program,
   return message.str();
 }
 
-bool derivedOutputsReadIntegrals(seissol::SeisSol& seissolInstance) {
+bool derivedOutputsReadIntegrals(const seissol::SeisSol& seissolInstance) {
   const auto& output = seissolInstance.parameters().output;
   const auto scriptReadsIntegrals = [](const std::string& path) {
     const auto program = loadDerivedProgram(path);
@@ -1791,11 +1792,10 @@ expr::PointValues DerivedElementOutput<Cfg>::pointValues(
   if (derived_.program().checks().empty()) {
     return {};
   }
-  std::optional<double> number;
-  if constexpr (multisim::MultisimHelperWrapper<Cfg>::MultisimEnabled) {
-    // as the names of the outputs count them
-    number = static_cast<double>(simulation + 1);
-  }
+  // as the names of the outputs count them
+  const auto number = multisim::MultisimHelperWrapper<Cfg>::MultisimEnabled
+                          ? std::optional<double>(static_cast<double>(simulation + 1))
+                          : std::nullopt;
   return [this, number, reference](std::size_t point) {
     const auto& element = checked_.at(point / reference.size());
     const auto& position = reference[point % reference.size()];
@@ -1857,7 +1857,7 @@ DerivedElementOutput<Cfg>::DerivedElementOutput(seissol::SeisSol& seissolInstanc
   // the elements across the partition, which the evaluation record names the points by: the global
   // id of the cell, and for a face its side
   const auto& elements = seissolInstance.meshReader().getElements();
-  auto identities = std::make_shared<std::vector<std::uint64_t>>(written.size());
+  const auto identities = std::make_shared<std::vector<std::uint64_t>>(written.size());
   for (std::size_t i = 0; i < written.size(); ++i) {
     const auto global = static_cast<std::uint64_t>(elements[written[i].meshId].globalId);
     (*identities)[i] = faces ? global * Cell::NumFaces + written[i].variant : global;
@@ -2201,7 +2201,7 @@ void DerivedElementOutput<Cfg>::makeDevice(
                              Direction::Out,
                              simulation.values.data() + j * numPoints_);
     }
-    const auto kernelOf = [&](const Part& part, typename Device::Kernel& kernel) {
+    const auto kernelOf = [&](const Part& part, Device::Kernel& kernel) {
       kernel.binding = std::make_unique<expr::Binding>(expr::Binding::bind(part.program, table));
       expr::BackendOptions options;
       options.preferred = expr::deviceBackendOfBuild();
@@ -2456,7 +2456,7 @@ std::shared_ptr<DerivedOutput>
                             const DerivedGeometry& geometry,
                             const expr::Program& program) {
   auto& storage = seissolInstance.memoryManager().ltsStorage();
-  auto& backmap = seissolInstance.memoryManager().backmap();
+  const auto& backmap = seissolInstance.memoryManager().backmap();
   std::vector<WrittenElement> written;
   for (std::size_t index = 0; index < cells->size(); ++index) {
     const auto position = backmap.get(cells->at(index));
@@ -2480,7 +2480,7 @@ std::shared_ptr<DerivedOutput>
                              const DerivedSurfaceGeometry& geometry,
                              const expr::Program& program) {
   auto& storage = seissolInstance.memoryManager().ltsStorage();
-  auto& backmap = seissolInstance.memoryManager().backmap();
+  const auto& backmap = seissolInstance.memoryManager().backmap();
   const auto& integrator = seissolInstance.freeSurfaceIntegrator();
   auto& surfaceStorage = *integrator.surfaceStorage;
   const auto* meshIds = surfaceStorage.var<SurfaceLTS::MeshId>();

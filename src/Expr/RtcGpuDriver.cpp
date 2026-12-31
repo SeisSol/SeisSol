@@ -37,17 +37,17 @@
 #include <utility>
 #include <vector>
 
-#if defined(SEISSOL_EXPR_HAVE_NVRTC)
+#ifdef SEISSOL_EXPR_HAVE_NVRTC
 #include <cuda.h>
 #include <nvrtc.h>
 #endif
 
-#if defined(SEISSOL_EXPR_HAVE_HIPRTC)
+#ifdef SEISSOL_EXPR_HAVE_HIPRTC
 #include <hip/hip_runtime.h>
 #include <hip/hiprtc.h>
 #endif
 
-#if defined(SEISSOL_EXPR_HAVE_SYCL)
+#ifdef SEISSOL_EXPR_HAVE_SYCL
 #include <sycl/sycl.hpp>
 #endif
 
@@ -137,7 +137,7 @@ constexpr unsigned MaxBlocks = 16384;
 // it. The arithmetic, the argument packing and the rejection rules all sit in
 // RtcGpu.cpp, where a host test covers them.
 
-#if defined(SEISSOL_EXPR_HAVE_NVRTC)
+#ifdef SEISSOL_EXPR_HAVE_NVRTC
 
 bool ensureContext() {
   // The driver API needs a current context, and SeisSol's device layer creates
@@ -275,9 +275,11 @@ void* allocCuda(std::size_t bytes) {
     cuMemFree(pointer);
     return nullptr;
   }
+  // NOLINTNEXTLINE(performance-no-int-to-ptr): the driver gives an address as a number
   return reinterpret_cast<void*>(pointer);
 }
 
+// NOLINTNEXTLINE(misc-const-correctness): only a number for the driver, but no memory to read
 void freeCuda(void* pointer) {
   if (pointer != nullptr) {
     cuMemFree(reinterpret_cast<CUdeviceptr>(pointer));
@@ -311,6 +313,7 @@ bool launchCuda(void* entry, GpuArguments& args, std::size_t count, void* stream
   return result == CUDA_SUCCESS;
 }
 
+// NOLINTNEXTLINE(misc-const-correctness): only a number for the driver, but it writes there
 bool copyToCuda(void* target, const void* source, std::size_t bytes) {
   return ensureContext() &&
          cuMemcpyHtoD(reinterpret_cast<CUdeviceptr>(target), source, bytes) == CUDA_SUCCESS &&
@@ -337,7 +340,7 @@ bool deviceAccessibleCuda(const void* pointer) {
   // Checked rather than declared. A consumer that got this wrong would not get
   // a diagnostic but a fault inside the kernel, and the pointer is the one
   // thing the runtime can answer authoritatively.
-  CUmemorytype kind{};
+  CUmemorytype kind = CU_MEMORYTYPE_HOST;
   const CUresult result = cuPointerGetAttribute(
       &kind, CU_POINTER_ATTRIBUTE_MEMORY_TYPE, reinterpret_cast<CUdeviceptr>(pointer));
   if (result != CUDA_SUCCESS) {
@@ -348,7 +351,7 @@ bool deviceAccessibleCuda(const void* pointer) {
 
 #endif // SEISSOL_EXPR_HAVE_NVRTC
 
-#if defined(SEISSOL_EXPR_HAVE_HIPRTC)
+#ifdef SEISSOL_EXPR_HAVE_HIPRTC
 
 DeviceFunction compileHip(const std::string& source, const std::string& arch) {
   DeviceFunction loaded;
@@ -504,7 +507,7 @@ bool deviceAccessibleHip(const void* pointer) {
 
 #endif // SEISSOL_EXPR_HAVE_HIPRTC
 
-#if defined(SEISSOL_EXPR_HAVE_SYCL)
+#ifdef SEISSOL_EXPR_HAVE_SYCL
 
 namespace syclex = sycl::ext::oneapi::experimental;
 
@@ -734,6 +737,9 @@ bool synchronizeOpenCl(void* queuePointer) {
 
 #endif // SEISSOL_EXPR_HAVE_SYCL
 
+// What becomes of a pointer in the functions of all targets depends on the backends of the build.
+// NOLINTBEGIN(misc-const-correctness)
+
 DeviceFunction compileFor(GpuTarget target,
                           const std::string& source,
                           const std::string& arch,
@@ -741,17 +747,17 @@ DeviceFunction compileFor(GpuTarget target,
                           const std::string& dumpName,
                           bool strict) {
   codegen::dump(dumpName + (target == GpuTarget::OpenCl ? ".cl" : ".cu"), source);
-#if defined(SEISSOL_EXPR_HAVE_NVRTC)
+#ifdef SEISSOL_EXPR_HAVE_NVRTC
   if (target == GpuTarget::Cuda) {
     return compileCuda(source, arch, dumpName);
   }
 #endif
-#if defined(SEISSOL_EXPR_HAVE_HIPRTC)
+#ifdef SEISSOL_EXPR_HAVE_HIPRTC
   if (target == GpuTarget::Hip) {
     return compileHip(source, arch);
   }
 #endif
-#if defined(SEISSOL_EXPR_HAVE_SYCL)
+#ifdef SEISSOL_EXPR_HAVE_SYCL
   if (target == GpuTarget::OpenCl) {
     return compileOpenCl(source, queue, strict);
   }
@@ -766,17 +772,17 @@ DeviceFunction compileFor(GpuTarget target,
 }
 
 bool launchFor(GpuTarget target, void* entry, GpuArguments& args, std::size_t count, void* stream) {
-#if defined(SEISSOL_EXPR_HAVE_SYCL)
+#ifdef SEISSOL_EXPR_HAVE_SYCL
   if (target == GpuTarget::OpenCl) {
     return launchOpenCl(entry, args, count, stream);
   }
 #endif
-#if defined(SEISSOL_EXPR_HAVE_NVRTC)
+#ifdef SEISSOL_EXPR_HAVE_NVRTC
   if (target == GpuTarget::Cuda) {
     return launchCuda(entry, args, count, stream);
   }
 #endif
-#if defined(SEISSOL_EXPR_HAVE_HIPRTC)
+#ifdef SEISSOL_EXPR_HAVE_HIPRTC
   if (target == GpuTarget::Hip) {
     return launchHip(entry, args, count, stream);
   }
@@ -790,18 +796,18 @@ bool launchFor(GpuTarget target, void* entry, GpuArguments& args, std::size_t co
 }
 
 void* allocFor(GpuTarget target, std::size_t bytes, void* queue) {
-#if defined(SEISSOL_EXPR_HAVE_SYCL)
+#ifdef SEISSOL_EXPR_HAVE_SYCL
   if (target == GpuTarget::OpenCl) {
     return allocOpenCl(bytes, queue);
   }
 #endif
   static_cast<void>(queue);
-#if defined(SEISSOL_EXPR_HAVE_NVRTC)
+#ifdef SEISSOL_EXPR_HAVE_NVRTC
   if (target == GpuTarget::Cuda) {
     return allocCuda(bytes);
   }
 #endif
-#if defined(SEISSOL_EXPR_HAVE_HIPRTC)
+#ifdef SEISSOL_EXPR_HAVE_HIPRTC
   if (target == GpuTarget::Hip) {
     return allocHip(bytes);
   }
@@ -812,20 +818,20 @@ void* allocFor(GpuTarget target, std::size_t bytes, void* queue) {
 }
 
 void freeFor(GpuTarget target, void* pointer, void* queue) {
-#if defined(SEISSOL_EXPR_HAVE_SYCL)
+#ifdef SEISSOL_EXPR_HAVE_SYCL
   if (target == GpuTarget::OpenCl) {
     freeOpenCl(pointer, queue);
     return;
   }
 #endif
   static_cast<void>(queue);
-#if defined(SEISSOL_EXPR_HAVE_NVRTC)
+#ifdef SEISSOL_EXPR_HAVE_NVRTC
   if (target == GpuTarget::Cuda) {
     freeCuda(pointer);
     return;
   }
 #endif
-#if defined(SEISSOL_EXPR_HAVE_HIPRTC)
+#ifdef SEISSOL_EXPR_HAVE_HIPRTC
   if (target == GpuTarget::Hip) {
     freeHip(pointer);
     return;
@@ -838,18 +844,18 @@ void freeFor(GpuTarget target, void* pointer, void* queue) {
 /// A copy of `bytes` from the host to the device; done when it returns.
 bool copyToDeviceFor(
     GpuTarget target, void* device, const void* host, std::size_t bytes, void* queue) {
-#if defined(SEISSOL_EXPR_HAVE_SYCL)
+#ifdef SEISSOL_EXPR_HAVE_SYCL
   if (target == GpuTarget::OpenCl) {
     return copyOpenCl(device, host, bytes, queue);
   }
 #endif
   static_cast<void>(queue);
-#if defined(SEISSOL_EXPR_HAVE_NVRTC)
+#ifdef SEISSOL_EXPR_HAVE_NVRTC
   if (target == GpuTarget::Cuda) {
     return copyToCuda(device, host, bytes);
   }
 #endif
-#if defined(SEISSOL_EXPR_HAVE_HIPRTC)
+#ifdef SEISSOL_EXPR_HAVE_HIPRTC
   if (target == GpuTarget::Hip) {
     return copyToHip(device, host, bytes);
   }
@@ -864,18 +870,18 @@ bool copyToDeviceFor(
 /// A copy of `bytes` from the device to the host; done when it returns.
 bool copyFromDeviceFor(
     GpuTarget target, void* host, const void* device, std::size_t bytes, void* queue) {
-#if defined(SEISSOL_EXPR_HAVE_SYCL)
+#ifdef SEISSOL_EXPR_HAVE_SYCL
   if (target == GpuTarget::OpenCl) {
     return copyOpenCl(host, device, bytes, queue);
   }
 #endif
   static_cast<void>(queue);
-#if defined(SEISSOL_EXPR_HAVE_NVRTC)
+#ifdef SEISSOL_EXPR_HAVE_NVRTC
   if (target == GpuTarget::Cuda) {
     return copyFromCuda(host, device, bytes);
   }
 #endif
-#if defined(SEISSOL_EXPR_HAVE_HIPRTC)
+#ifdef SEISSOL_EXPR_HAVE_HIPRTC
   if (target == GpuTarget::Hip) {
     return copyFromHip(host, device, bytes);
   }
@@ -890,7 +896,7 @@ bool copyFromDeviceFor(
 /// The work done that was submitted before: on the whole device for CUDA and HIP, on `queues` for
 /// OpenCL, whose kernels each run on the queue they were built for.
 bool synchronizeFor(GpuTarget target, const std::vector<void*>& queues) {
-#if defined(SEISSOL_EXPR_HAVE_SYCL)
+#ifdef SEISSOL_EXPR_HAVE_SYCL
   if (target == GpuTarget::OpenCl) {
     bool done = true;
     for (void* queue : queues) {
@@ -900,12 +906,12 @@ bool synchronizeFor(GpuTarget target, const std::vector<void*>& queues) {
   }
 #endif
   static_cast<void>(queues);
-#if defined(SEISSOL_EXPR_HAVE_NVRTC)
+#ifdef SEISSOL_EXPR_HAVE_NVRTC
   if (target == GpuTarget::Cuda) {
     return synchronizeCuda();
   }
 #endif
-#if defined(SEISSOL_EXPR_HAVE_HIPRTC)
+#ifdef SEISSOL_EXPR_HAVE_HIPRTC
   if (target == GpuTarget::Hip) {
     return synchronizeHip();
   }
@@ -917,17 +923,17 @@ bool synchronizeFor(GpuTarget target, const std::vector<void*>& queues) {
 /// Whether the work given to `stream` is recorded into a graph: it runs when that is launched, so
 /// nothing can wait for it, or read what it writes, before.
 bool recordedFor(GpuTarget target, void* stream) {
-#if defined(SEISSOL_EXPR_HAVE_SYCL)
+#ifdef SEISSOL_EXPR_HAVE_SYCL
   if (target == GpuTarget::OpenCl) {
     return recordedOpenCl(stream);
   }
 #endif
-#if defined(SEISSOL_EXPR_HAVE_NVRTC)
+#ifdef SEISSOL_EXPR_HAVE_NVRTC
   if (target == GpuTarget::Cuda) {
     return recordedCuda(stream);
   }
 #endif
-#if defined(SEISSOL_EXPR_HAVE_HIPRTC)
+#ifdef SEISSOL_EXPR_HAVE_HIPRTC
   if (target == GpuTarget::Hip) {
     return recordedHip(stream);
   }
@@ -940,17 +946,17 @@ bool recordedFor(GpuTarget target, void* stream) {
 /// Whether the device reaches what a pointer points to, as the driver of `target` knows; that of
 /// OpenCL knows it for the context of `queue`. None where there is no driver to ask.
 std::function<bool(const void*)> accessibilityCheck(GpuTarget target, void* queue) {
-#if defined(SEISSOL_EXPR_HAVE_SYCL)
+#ifdef SEISSOL_EXPR_HAVE_SYCL
   if (target == GpuTarget::OpenCl && queue != nullptr) {
     return [queue](const void* pointer) { return deviceAccessibleOpenCl(pointer, queue); };
   }
 #endif
-#if defined(SEISSOL_EXPR_HAVE_NVRTC)
+#ifdef SEISSOL_EXPR_HAVE_NVRTC
   if (target == GpuTarget::Cuda) {
     return deviceAccessibleCuda;
   }
 #endif
-#if defined(SEISSOL_EXPR_HAVE_HIPRTC)
+#ifdef SEISSOL_EXPR_HAVE_HIPRTC
   if (target == GpuTarget::Hip) {
     return deviceAccessibleHip;
   }
@@ -959,6 +965,8 @@ std::function<bool(const void*)> accessibilityCheck(GpuTarget target, void* queu
   static_cast<void>(queue);
   return nullptr;
 }
+
+// NOLINTEND(misc-const-correctness)
 
 // --- what a device found -----------------------------------------------------
 
@@ -2012,7 +2020,7 @@ class RtcGpuKernel final : public Kernel {
   /// was BUILT against, so a per-call queue of another context falls back to that queue, which
   /// then orders nothing: the queues of SeisSol share the default context of their device.
   [[nodiscard]] void* streamFor(const KernelArgs& args) const {
-#if defined(SEISSOL_EXPR_HAVE_SYCL)
+#ifdef SEISSOL_EXPR_HAVE_SYCL
     if (target_ == GpuTarget::OpenCl) {
       if (args.stream == nullptr || queue_ == nullptr) {
         return queue_;
@@ -2129,17 +2137,17 @@ class RtcGpuKernel final : public Kernel {
 } // namespace
 
 bool gpuRuntimeAvailable(GpuTarget target) {
-#if defined(SEISSOL_EXPR_HAVE_SYCL)
+#ifdef SEISSOL_EXPR_HAVE_SYCL
   if (target == GpuTarget::OpenCl) {
     return true;
   }
 #endif
-#if defined(SEISSOL_EXPR_HAVE_NVRTC)
+#ifdef SEISSOL_EXPR_HAVE_NVRTC
   if (target == GpuTarget::Cuda) {
     return true;
   }
 #endif
-#if defined(SEISSOL_EXPR_HAVE_HIPRTC)
+#ifdef SEISSOL_EXPR_HAVE_HIPRTC
   if (target == GpuTarget::Hip) {
     return true;
   }

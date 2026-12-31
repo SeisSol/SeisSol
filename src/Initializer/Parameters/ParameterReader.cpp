@@ -31,7 +31,7 @@ std::optional<std::string> ParameterReader::readPath(const std::string& field) {
   // A script keeps the prefix that names its kind; the file after it resolves like any other.
   const std::string fileName = reader::scripting::scriptFileOf(rawName.value());
   const std::string prefix = rawName->substr(0, rawName->size() - fileName.size());
-  auto resolved = [&]() -> std::string {
+  const auto resolved = [&]() -> std::string {
     if (fileName.empty()) {
       // no file; relative to the directory of the parameter file, it would name that directory
       return fileName;

@@ -21,6 +21,7 @@
 #include "TestHelper.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -414,7 +415,7 @@ bool lookupsAgree(df::Interpolation interpolation,
   for (std::size_t i = 0; i < outputs; ++i) {
     table.bindView<double>(program.outputs()[i].name, Direction::Out, &emitted[i * numPoints]);
   }
-  Binding binding = Binding::bind(program, table);
+  const Binding binding = Binding::bind(program, table);
   REQUIRE(gpuRejection(program, lower(program), binding, nullptr) == GpuRejection::None);
 
   GpuLayout layout = gpuLayoutOf(binding);
@@ -517,7 +518,7 @@ bool samplesAgree(df::Interpolation interpolation,
     }
     axes.push_back(column.data());
   }
-  const ArrayGrid& grid = dynamic_cast<const ArrayGrid&>(store.get(id));
+  const auto& grid = dynamic_cast<const ArrayGrid&>(store.get(id));
   std::vector<double> expected(2 * numPoints);
   if (narrow) {
     std::vector<float> samples(2 * numPoints);
@@ -827,7 +828,7 @@ TEST_SUITE("ExprRtcGpu") {
         table.bindView<double>(program.outputs()[i].name, Direction::Out, &out[i]);
         bases.push_back(&out[i]);
       }
-      Binding binding = Binding::bind(program, table);
+      const Binding binding = Binding::bind(program, table);
       GpuLayout layout = gpuLayoutOf(binding);
       layout.grids = {df::ElementType::Double};
       const std::string generated =
@@ -905,7 +906,7 @@ TEST_SUITE("ExprRtcGpu") {
     table.bindViewConst<double>("x", Direction::In, xs.data());
     table.bindViewConst<double>("y", Direction::In, ys.data());
     table.bindView<double>("u", Direction::Out, out.data());
-    Binding binding = Binding::bind(program, table);
+    const Binding binding = Binding::bind(program, table);
     GpuLayout layout = gpuLayoutOf(binding);
     layout.grids = {df::ElementType::Double};
     const std::string source = emitGpuSource(program, lowered, layout, GpuTarget::Cuda);
@@ -1386,7 +1387,7 @@ TEST_SUITE("ExprRtcGpu") {
       KernelArgs args{};
       args.first = 0;
       args.count = NumPoints;
-      GpuArguments packed(binding, args, nullptr);
+      const GpuArguments packed(binding, args, nullptr);
       CHECK(packed.staticImage().size() == gpuArgumentBytes(layout));
       CHECK(packed.dynamicImage().size() == 3 * sizeof(double));
       // another time, as a caller passes it for a call (KernelArgs::inputs), and another range
@@ -1401,7 +1402,7 @@ TEST_SUITE("ExprRtcGpu") {
       args.inputCount = inputs.size();
       args.first = 1;
       args.count = 4;
-      GpuArguments other(binding, args, nullptr);
+      const GpuArguments other(binding, args, nullptr);
       CHECK(other.staticImage() == packed.staticImage());
       CHECK(other.dynamicImage() != packed.dynamicImage());
     }
@@ -1460,7 +1461,7 @@ TEST_SUITE("ExprRtcGpu") {
       args.stateCount = states.size();
       args.first = 0;
       args.count = NumPoints;
-      GpuArguments packed(binding, args, nullptr);
+      const GpuArguments packed(binding, args, nullptr);
       const std::vector<unsigned char> image = packed.staticImage();
       GpuArguments throughMemory(GpuArguments::Indirect{}, image.data(), packed.dynamicImage());
       invoke(throughMemory.data());
@@ -1488,7 +1489,7 @@ TEST_SUITE("ExprRtcGpu") {
     const std::vector<std::uint32_t> cellIndex = {2, 0, 3};
     std::vector<double> x(NumPoints);
     std::vector<double> y(NumPoints);
-    const auto keptStates = [&]() {
+    const auto keptStates = [&] {
       std::vector<double> storage(4 * CellValues);
       for (std::size_t cell = 0; cell < 4; ++cell) {
         for (std::size_t row = 0; row < Rows; ++row) {
@@ -1724,8 +1725,8 @@ TEST_SUITE("ExprRtcGpu") {
     auto* invoke = reinterpret_cast<void (*)(void**)>(dlsym(handle, "seissol_expr_invoke"));
     REQUIRE(invoke != nullptr);
     KernelArgs args{};
-    void* base = emitted.data();
-    args.outputs = &base;
+    const std::array<void*, 1> bases = {emitted.data()};
+    args.outputs = bases.data();
     args.outputCount = 1;
     args.first = 0;
     args.count = NumPoints;
@@ -1790,8 +1791,8 @@ TEST_SUITE("ExprRtcGpu") {
     auto* invoke = reinterpret_cast<void (*)(void**)>(dlsym(handle, "seissol_expr_invoke"));
     REQUIRE(invoke != nullptr);
     KernelArgs args{};
-    void* base = emitted.data();
-    args.outputs = &base;
+    const std::array<void*, 1> bases = {emitted.data()};
+    args.outputs = bases.data();
     args.outputCount = 1;
     args.first = 0;
     args.count = NumPoints;
@@ -1852,13 +1853,13 @@ TEST_SUITE("ExprRtcGpu") {
         args.inputCount = inputs.size();
         args.first = 0;
         args.count = NumPoints;
-        void* interpretedBase = interpreted.data();
-        args.outputs = &interpretedBase;
+        const std::array<void*, 1> interpretedBase = {interpreted.data()};
+        args.outputs = interpretedBase.data();
         args.outputCount = 1;
         kernel->run(args);
 
-        void* emittedBase = emitted.data();
-        args.outputs = &emittedBase;
+        const std::array<void*, 1> emittedBase = {emitted.data()};
+        args.outputs = emittedBase.data();
         GpuArguments packed(binding, args, nullptr);
         invoke(packed.data());
         CHECK(unit_test::bitwiseEqual(interpreted.data(), emitted.data(), NumPoints));

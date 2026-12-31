@@ -42,7 +42,7 @@ std::string stripPrefix(const std::string& path) {
 }
 
 std::string readFile(const std::string& path) {
-  std::ifstream file(path);
+  const std::ifstream file(path);
   if (!file) {
     // an unchecked stream would give an empty script, and a reader that
     // silently returns nothing

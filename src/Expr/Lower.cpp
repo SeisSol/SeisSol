@@ -146,10 +146,10 @@ Analysis analyse(const Program& program,
   an.cost.assign(n, 0);
   an.space.assign(n, Space::Point);
 
-  std::unordered_set<std::string> invariantInputs(options.invariantInputs.begin(),
-                                                  options.invariantInputs.end());
-  std::unordered_set<GridId> invariantGrids(options.invariantGrids.begin(),
-                                            options.invariantGrids.end());
+  const std::unordered_set<std::string> invariantInputs(options.invariantInputs.begin(),
+                                                        options.invariantInputs.end());
+  const std::unordered_set<GridId> invariantGrids(options.invariantGrids.begin(),
+                                                  options.invariantGrids.end());
 
   std::vector<NodeId> stack;
   std::vector<NodeId> kids;

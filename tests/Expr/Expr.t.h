@@ -323,7 +323,7 @@ TEST_SUITE("Expr::Fingerprint") {
   }
 
   TEST_CASE("lowering options are not in the program fingerprint") {
-    LowerOptions bare;
+    const LowerOptions bare;
     LowerOptions hoisting;
     hoisting.invariantInputs = {"x"};
     CHECK(bare.fingerprint() != hoisting.fingerprint());

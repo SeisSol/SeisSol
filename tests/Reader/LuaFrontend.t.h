@@ -342,7 +342,7 @@ class RandomModule {
     return items[static_cast<std::size_t>(pick(static_cast<int>(items.size())))];
   }
 
-  std::vector<std::string> visible(std::vector<std::string> Scope::* kind) const {
+  [[nodiscard]] std::vector<std::string> visible(std::vector<std::string> Scope::* kind) const {
     std::vector<std::string> out;
     for (const auto& scope : scopes_) {
       out.insert(out.end(), (scope.*kind).begin(), (scope.*kind).end());

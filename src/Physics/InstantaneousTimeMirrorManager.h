@@ -150,7 +150,7 @@ void mirrorMaterials(reader::scripting::DataReader& reader,
                  << centers[i][0] << centers[i][1] << centers[i][2] << ".";
     }
     for (std::size_t k = 0; k < list.size(); ++k) {
-      (*materials[i]).*(list[k].second) = after[k][i];
+      (*materials[i]).*list[k].second = after[k][i];
     }
     materials[i]->initialize(modelParameters);
   }

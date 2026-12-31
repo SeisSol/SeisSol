@@ -158,8 +158,8 @@ inline bool locateAxis(
   constexpr StencilKernel Kernel = kernelOf(Type);
   constexpr unsigned Width = Kernel.width;
 
-  const std::int64_t num = static_cast<std::int64_t>(view.num[axis]);
-  const double top = static_cast<double>(num - 1);
+  const auto num = static_cast<std::int64_t>(view.num[axis]);
+  const auto top = static_cast<double>(num - 1);
 
   double raw = (x - view.min[axis]) * view.deltaInv[axis];
   bool clamped = false;
@@ -183,7 +183,7 @@ inline bool locateAxis(
     // than opening a cell that does not exist.
     const std::int64_t maxBase = (num >= 2) ? num - 2 : 0;
     const double lower = std::floor(raw);
-    std::int64_t index = static_cast<std::int64_t>(lower);
+    auto index = static_cast<std::int64_t>(lower);
     double s = 0.0;
     if (index > maxBase) {
       index = maxBase;
@@ -206,7 +206,7 @@ inline bool locateAxis(
       // The full stencil is only valid when the base cell sits in the slot the
       // scheme expects it in. Anywhere else the window has been shifted to stay
       // inside the array, and using the full weights would extrapolate.
-      const unsigned slotOfBase = static_cast<unsigned>(index - windowStart);
+      const auto slotOfBase = static_cast<unsigned>(index - windowStart);
       if (std::cmp_greater_equal(num, Width) && std::cmp_equal(slotOfBase, -Kernel.offset)) {
         interpolationWeights(Type, s, weights);
       } else {
@@ -332,7 +332,7 @@ std::size_t sampleBatchTyped(const ArrayView& view,
         }
       }
     }
-    double* next = const_cast<double*>(source);
+    auto* next = const_cast<double*>(source);
     source = target;
     target = next;
   }
@@ -456,7 +456,7 @@ bool windowServes(const TimeWindow& window,
   }
   // At the file ends the window is already as far as it goes, and the edge
   // fallback is the correct answer rather than a reason to reload.
-  const std::int64_t maxStart = static_cast<std::int64_t>(numSlices - window.count);
+  const auto maxStart = static_cast<std::int64_t>(numSlices - window.count);
   if (window.start == 0 && local < lo) {
     return true;
   }
@@ -477,7 +477,7 @@ TimeWindow placeTimeWindow(std::int64_t base,
   if (count >= numSlices) {
     return {.start = 0, .count = numSlices};
   }
-  const std::int64_t maxStart = static_cast<std::int64_t>(numSlices - count);
+  const auto maxStart = static_cast<std::int64_t>(numSlices - count);
   std::int64_t start = base + kernel.offset - static_cast<std::int64_t>(TimeWindowSlack);
   if (start < 0) {
     start = 0;

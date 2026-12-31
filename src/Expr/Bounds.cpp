@@ -1346,7 +1346,7 @@ void Bounds::solveGroup(std::size_t group) {
     setState(s, initialOf(s));
   }
   std::vector<Interval> next(states.size());
-  const auto call = [&]() {
+  const auto call = [&] {
     for (std::size_t k = 0; k < states.size(); ++k) {
       next[k] = value(program_.state()[states[k]].root, root_);
     }

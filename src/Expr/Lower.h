@@ -246,7 +246,7 @@ class LoweredProgram {
   [[nodiscard]] bool usesPercentile() const;
 
   private:
-  friend LoweredProgram lower(const Program&, const LowerOptions&);
+  friend LoweredProgram lower(const Program& /*untyped*/, const LowerOptions& /*options*/);
   StageCode precompute_;
   StageCode run_;
   std::vector<std::int32_t> operands_;

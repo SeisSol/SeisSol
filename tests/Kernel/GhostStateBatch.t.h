@@ -264,7 +264,7 @@ TEST_CASE("GhostStateBatch: a node that does not meet a check of the script") {
   std::vector<double> times(TimePoints, 2.0);
   times[1] = 1.0;
   std::vector<RealT> ghost(2 * Batch::TargetSize);
-  typename Batch::Data data;
+  Batch::Data data;
   data.faces = 2;
   data.nodes = nodes.data();
   data.parameters = materials.data();

@@ -569,7 +569,7 @@ initializer::OutputRegions::Parameters
   parameters.values = [&seissolInstance, count, cellOf = std::move(cellOf), namesOfConfig](
                           const std::string& name) {
     auto& storage = seissolInstance.memoryManager().ltsStorage();
-    auto& backmap = seissolInstance.memoryManager().backmap();
+    const auto& backmap = seissolInstance.memoryManager().backmap();
     std::vector<std::optional<std::size_t>> indexOfConfig;
     indexOfConfig.reserve(namesOfConfig.size());
     for (const auto& names : namesOfConfig) {

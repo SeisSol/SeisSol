@@ -260,7 +260,7 @@ class ImposedSlipRatesScriptFactory : public AbstractFactory {
           config, [&](auto cfg) { types.push_back(expr::stepComputeType<Real<decltype(cfg)>>()); });
     }
     const auto& path = drParameters_->slipRateScript;
-    auto script = std::make_shared<const seissol::dr::friction_law::SlipRateScript>(
+    const auto script = std::make_shared<const seissol::dr::friction_law::SlipRateScript>(
         path, [&](const expr::Program& program) {
           return seissolInstance_.scriptDomain().withoutProven(program, path, types, std::nullopt);
         });

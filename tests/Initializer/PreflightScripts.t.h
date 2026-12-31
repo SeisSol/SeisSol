@@ -312,7 +312,7 @@ TEST_CASE("The check of a run: the datasets of a script" * doctest::test_suite("
   const std::string attributes =
       ", coordinates = (\"depth\"), components = (\"rho\"), interpolation = \"linear\")\n";
   const auto table = run.write("profile.csv", "depth rho\n0 2600\n1 2700\n5 2800\n");
-  run.material("dataset profile (kind = \"table\", path = \"profile.csv\"" + attributes +
+  run.material(R"(dataset profile (kind = "table", path = "profile.csv")" + attributes +
                "out rho = profile.rho(-z)\ncheck profile.rho(-z) > 2500, \"dense\"");
   run.check();
   CHECK(run.materialVerdict("dense") == "holds by proof");
@@ -320,7 +320,7 @@ TEST_CASE("The check of a run: the datasets of a script" * doctest::test_suite("
   CHECK(run.findings.problems.empty());
 
   // a run ends without one of its files; the check goes on, and says so
-  run.material("dataset profile (kind = \"table\", path = \"profile.csv.missing\"" + attributes +
+  run.material(R"(dataset profile (kind = "table", path = "profile.csv.missing")" + attributes +
                "out rho = profile.rho(-z)\ncheck x < 5, \"near\"");
   run.check();
   CHECK(run.materialVerdict("near") == "holds by proof");

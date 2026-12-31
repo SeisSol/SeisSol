@@ -190,7 +190,7 @@ TEST_CASE("The sample of a large mesh file has cells from all over it and of eve
   meshfilesampletest::writeRow(file, Count, [](std::size_t cell) {
     return cell >= 14321 && cell < 14324 ? 7 : (cell < 9000 ? 65 : 2);
   });
-  auto mesh = file.parameters();
+  const auto mesh = file.parameters();
 
   const auto all = geometry::sampleMeshFile(mesh, Count);
   REQUIRE(all.has_value());

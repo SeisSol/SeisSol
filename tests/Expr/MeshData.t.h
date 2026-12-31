@@ -42,7 +42,7 @@ out mu = t2
 /// The core text of `program` without its `meta line`s, the positions the full language gives.
 std::string withoutPositions(const Program& program) {
   std::string out;
-  std::string text = printCore(program);
+  const std::string text = printCore(program);
   std::size_t from = 0;
   while (from < text.size()) {
     const std::size_t end = text.find('\n', from);

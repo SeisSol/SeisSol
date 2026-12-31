@@ -25,6 +25,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -50,7 +51,7 @@ using ExprKind = Expression::Kind;
 using StatKind = Statement::Kind;
 
 constexpr double TwoTo63 = 9223372036854775808.0;
-constexpr double Pi = 3.141592653589793238462643383279502884;
+constexpr double Pi = std::numbers::pi;
 constexpr double Nan = std::numeric_limits<double>::quiet_NaN();
 constexpr double Inf = std::numeric_limits<double>::infinity();
 constexpr std::size_t MaxCallDepth = 200;
@@ -282,8 +283,8 @@ struct Truth {
   }
 };
 
-constexpr Truth True{NoNode, true};
-constexpr Truth False{NoNode, false};
+constexpr Truth True{.node = NoNode, .value = true};
+constexpr Truth False{.node = NoNode, .value = false};
 Truth known(bool value) { return value ? True : False; }
 
 // ================================================================== values ==
@@ -622,10 +623,10 @@ class Evaluator {
 
   /// Runs the chunk, and gives what it returns.
   std::vector<Value> runChunk(const std::shared_ptr<FunctionBody>& chunk) {
-    auto root = std::make_shared<Scope>();
+    const auto root = std::make_shared<Scope>();
     root->captured = true;
     declare(*root, "_ENV", table(globals_), false);
-    auto closure = std::make_shared<Closure>();
+    const auto closure = std::make_shared<Closure>();
     closure->body = chunk;
     closure->scope = root;
     closure->visible = root->names.size();
@@ -694,8 +695,7 @@ class Evaluator {
       throw LuaError(0, "`state` has to be a table of initial values");
     }
     const auto isState = [&](const std::string& name) {
-      return std::any_of(
-          states.begin(), states.end(), [&](const auto& entry) { return entry.first == name; });
+      return std::ranges::any_of(states, [&](const auto& entry) { return entry.first == name; });
     };
 
     // M.field_specs: the grids, and the object of each in `fields`
@@ -780,8 +780,7 @@ class Evaluator {
         outputNames.assign(keys.begin(), keys.end());
       }
       for (const auto& key : keys) {
-        if (std::find(outputNames.begin(), outputNames.end(), key) == outputNames.end() &&
-            !isState(key)) {
+        if (std::ranges::find(outputNames, key) == outputNames.end() && !isState(key)) {
           throw LuaUnsupported(
               line, "`evaluate` returns `" + key + "`, which is neither an output nor a state");
         }
@@ -790,7 +789,7 @@ class Evaluator {
         roots.push_back(outputNode(outputField(result, name, line, wrongType), wrongType, line));
       }
       for (const auto& [name, initial] : states) {
-        if (keys.count(name) == 0) {
+        if (!keys.contains(name)) {
           throw LuaUnsupported(line,
                                "the state `" + name + "` gets no next value: return it by name");
         }
@@ -807,7 +806,7 @@ class Evaluator {
         roots.push_back(outputNode(results[i], wrongType, line));
       }
       for (const auto& [name, initial] : states) {
-        const auto found = std::find(outputNames.begin(), outputNames.end(), name);
+        const auto found = std::ranges::find(outputNames, name);
         if (found == outputNames.end()) {
           throw LuaUnsupported(line,
                                "the state `" + name +
@@ -818,7 +817,9 @@ class Evaluator {
       }
     }
 
-    program_.addMeta(expr::MetaEntry{"generator", {expr::MetaValue{"seissol lua frontend", true}}});
+    program_.addMeta(expr::MetaEntry{
+        .key = "generator",
+        .values = {expr::MetaValue{.text = "seissol lua frontend", .quoted = true}}});
     // ssol.g, where the module reads it, is the input g after those it declares
     {
       std::vector<NodeId> all = roots;
@@ -826,8 +827,8 @@ class Evaluator {
       for (const auto& check : checks_) {
         all.push_back(check.holds);
       }
-      if (std::find(inputs.begin(), inputs.end(), GravityInput) == inputs.end() &&
-          !isState(GravityInput) && expr::channelsRead(program_, all).count(GravityInput) != 0) {
+      if (std::ranges::find(inputs, GravityInput) == inputs.end() && !isState(GravityInput) &&
+          expr::channelsRead(program_, all).contains(GravityInput)) {
         inputs.emplace_back(GravityInput);
       }
     }
@@ -840,11 +841,12 @@ class Evaluator {
     for (std::size_t i = 0; i < outputNames.size(); ++i) {
       program_.addOutput(outputNames[i], DataType::F64, roots[i]);
       for (const int at : returnLines_) {
-        program_.addSource(
-            expr::SourceOf{expr::SourceOf::What::Output,
-                           NoNode,
-                           outputNames[i],
-                           expr::SourcePosition{origin_.file, origin_.firstLine + at - 1, 1}});
+        program_.addSource(expr::SourceOf{
+            .what = expr::SourceOf::What::Output,
+            .node = NoNode,
+            .name = outputNames[i],
+            .position = expr::SourcePosition{
+                .file = origin_.file, .line = origin_.firstLine + at - 1, .column = 1}});
       }
     }
     for (const auto& check : checks_) {
@@ -864,7 +866,7 @@ class Evaluator {
 
   Truth truthOf(NodeId node) {
     truthNodes_.insert(node);
-    return Truth{node, true};
+    return Truth{.node = node, .value = true};
   }
   NodeId nodeOf(Truth t) { return t.known() ? konst(t.value ? 1.0 : 0.0) : t.node; }
 
@@ -878,7 +880,7 @@ class Evaluator {
       return std::nullopt;
     }
     const auto& n = arena_[t.node];
-    if (n.kind == expr::Kind::PW && n.fn == Fn::Eq && truthNodes_.count(n.a) != 0 && isZero(n.b)) {
+    if (n.kind == expr::Kind::PW && n.fn == Fn::Eq && truthNodes_.contains(n.a) && isZero(n.b)) {
       return n.a;
     }
     return std::nullopt;
@@ -894,7 +896,7 @@ class Evaluator {
       return known(!t.value);
     }
     if (const auto inner = negated(t)) {
-      return Truth{*inner, true};
+      return Truth{.node = *inner, .value = true};
     }
     return truthOf(pw(Fn::Eq, t.node, konst(0.0)));
   }
@@ -1349,7 +1351,7 @@ class Evaluator {
       value = merge(state_.flow.live, value, readCell(id));
     }
     if (recording_ && id < cellBase_) {
-      leaks_.insert(Location{id, -1, Key{}});
+      leaks_.insert(Location{.cell = id, .table = -1, .key = Key{}});
     }
     auto& slot = state_.store.cells[id];
     if (slot != nullptr && slot.use_count() == 1) {
@@ -1407,7 +1409,7 @@ class Evaluator {
       value = merge(where, value, readField(id, key));
     }
     if (recording_ && id < tableBase_) {
-      leaks_.insert(Location{-1, id, key});
+      leaks_.insert(Location{.cell = -1, .table = id, .key = key});
     }
     rawSet(id, key, std::move(value));
   }
@@ -1569,7 +1571,8 @@ class Evaluator {
     if (at.isTrue()) {
       throw LuaError(line, message);
     }
-    checks_.push_back(LuaCheck{nodeOf(tNot(at)), origin_.at(line) + ": " + message});
+    checks_.push_back(
+        LuaCheck{.holds = nodeOf(tNot(at)), .message = origin_.at(line) + ": " + message});
     if (where.isTrue()) {
       state_.flow.returned = tOr(state_.flow.returned, state_.flow.live);
       state_.flow.live = False;
@@ -1953,7 +1956,7 @@ class Evaluator {
   };
 
   void execBlock(const Block& block, const ScopePtr& parent) {
-    auto scope = childOf(parent);
+    const auto scope = childOf(parent);
     execStatements(block, scope);
     release(scope);
   }
@@ -2003,7 +2006,7 @@ class Evaluator {
     }
     case StatKind::Function: {
       // `function a.b.c:m()`: a is a variable, the rest fields
-      Value value = closureOf(s.function, scope);
+      const Value value = closureOf(s.function, scope);
       if (s.path.size() == 1 && s.method.empty()) {
         assignName(s.path.front(), value, scope, s.line);
         return;
@@ -2027,11 +2030,11 @@ class Evaluator {
       std::vector<Target> targets;
       for (const auto& target : s.targets) {
         if (target->kind == ExprKind::Name) {
-          targets.push_back(Target{true, nil(), string(target->text)});
+          targets.push_back(Target{.name = true, .table = nil(), .key = string(target->text)});
         } else {
           Value t = eval(*target->a, scope);
           Value k = eval(*target->b, scope);
-          targets.push_back(Target{false, std::move(t), std::move(k)});
+          targets.push_back(Target{.name = false, .table = std::move(t), .key = std::move(k)});
         }
       }
       auto values = evalList(s.values, scope);
@@ -2165,7 +2168,7 @@ class Evaluator {
   void repeatLoop(const Statement& s, const ScopePtr& scope) {
     loop(s.line, [&] {
       // the condition sees the locals of the body
-      auto inner = childOf(scope);
+      const auto inner = childOf(scope);
       execStatements(*s.body, inner);
       bool more = false;
       if (!state_.flow.live.isFalse()) {
@@ -2196,7 +2199,7 @@ class Evaluator {
     const Constant stepValue =
         s.step != nullptr ? loopBound(*s.step, scope, "step") : Constant::integer(1);
     const auto body = [&](const Constant& value) {
-      auto inner = childOf(scope);
+      const auto inner = childOf(scope);
       declare(*inner, s.names.front(), number(value), false);
       execStatements(*s.body, inner);
       release(inner);
@@ -2289,7 +2292,7 @@ class Evaluator {
         }
       }
       control = first;
-      auto inner = childOf(scope);
+      const auto inner = childOf(scope);
       for (std::size_t i = 0; i < s.names.size(); ++i) {
         declare(*inner, s.names[i], results[i], false);
       }
@@ -2672,7 +2675,7 @@ class Evaluator {
     if (calls_.size() >= MaxCallDepth) {
       throw LuaUnsupported(line, "the calls nest too deep");
     }
-    auto scope = std::make_shared<Scope>();
+    const auto scope = std::make_shared<Scope>();
     scope->parent = closure.scope;
     scope->parentVisible = closure.visible;
     for (std::size_t i = 0; i < body->parameters.size(); ++i) {
@@ -2977,7 +2980,7 @@ class Evaluator {
                                                      "boundary",
                                                      "time"};
     for (const auto& [key, value] : tableAt(id).fields) {
-      if (key.kind == Key::Kind::String && Attributes.count(key.text) == 0) {
+      if (key.kind == Key::Kind::String && !Attributes.contains(key.text)) {
         throw LuaError(0,
                        "field `" + name + "` has no attribute `" + key.text +
                            "`; a field spec has name, kind, file, variable, parameters, "
@@ -3021,10 +3024,9 @@ class Evaluator {
       declared.boundary = {"clamp"};
     }
     if (const Value time = attribute("time"); !definitelyNil(time)) {
-      const bool whole =
-          time.is(Type::Number) && time.only().number.known && time.only().number.k.isInt &&
-          time.only().number.k.i >= 0 &&
-          time.only().number.k.i < static_cast<std::int64_t>(datafield::MaxGridDimensions);
+      const bool whole = time.is(Type::Number) && time.only().number.known &&
+                         time.only().number.k.isInt && time.only().number.k.i >= 0 &&
+                         std::cmp_less(time.only().number.k.i, datafield::MaxGridDimensions);
       if (!whole) {
         throw LuaError(0,
                        "field `" + name + "`: the time is an axis, an integer from 0 to " +
@@ -3067,7 +3069,9 @@ class Evaluator {
       throw LuaError(0, "field `" + name + "`: " + error.what());
     }
     const int slot = static_cast<int>(grids_.size());
-    grids_.push_back(Grid{program_.internGrid(desc), static_cast<int>(parameters.size()), name});
+    grids_.push_back(Grid{.id = program_.internGrid(desc),
+                          .components = static_cast<int>(parameters.size()),
+                          .name = name});
     const int object = newTable();
     rawSet(object, Key::string("sample"), builtin("sample", slot));
     rawSet(fields, Key::string(name), table(object));
@@ -3136,10 +3140,10 @@ class Evaluator {
   std::vector<Value>
       callBuiltin(const std::string& name, int datum, std::vector<Value>& args, int line) {
     const auto arg = [&](std::size_t i) { return i < args.size() ? args[i] : nil(); };
-    if (name.rfind("math.", 0) == 0 || name.rfind("mathx.", 0) == 0) {
+    if (name.starts_with("math.") || name.starts_with("mathx.")) {
       return {mathFunction(name, args, line)};
     }
-    if (name.rfind("ssol.", 0) == 0) {
+    if (name.starts_with("ssol.")) {
       return {ssolFunction(name.substr(5), args, line)};
     }
     if (name == "sample") {
@@ -3506,9 +3510,9 @@ class Evaluator {
   }
 
   Value mathFunction(const std::string& qualified, const std::vector<Value>& args, int line) {
-    const bool lmathx = qualified.rfind("mathx.", 0) == 0;
+    const bool lmathx = qualified.starts_with("mathx.");
     const std::string name = qualified.substr(qualified.find('.') + 1);
-    const auto x = [&]() { return argument(args, 0, name, line); };
+    const auto x = [&] { return argument(args, 0, name, line); };
     const auto floatOf = [&](const Number& n) { return nodeOf(n); };
     static const std::map<std::string, Fn> Unary = {{"sqrt", Fn::Sqrt},
                                                     {"exp", Fn::Exp},
