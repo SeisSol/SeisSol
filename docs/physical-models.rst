@@ -116,6 +116,9 @@ A material without pores (elastic, viscoelastic, anisotropic) seals a face to a 
 Towards a fluid (acoustic, viscoacoustic), the skin of the poroelastic side alone decides: without one, the fluid takes the pore pressure as its pressure and moves with the solid plus the relative fluid velocity normal to the face.
 Cells of different materials are face neighbors through several configurations in one run (see :ref:`several_configurations`).
 
+With the build parameter ``MATERIAL_NODAL``, the permeability may vary inside a cell like the other parameters, by any factor.
+At a boundary between rocks whose permeabilities differ by more than a few times, the faces of the mesh should follow the boundary all the same: in a cell that contains both rocks, the velocity of the fluid relative to the solid is inaccurate at an instant (see :ref:`drag_in_a_porous_cell`).
+
 The implementation of poroelasticity is tested for point sources, material interfaces and free-surfaces.
 Dynamic rupture is tested on planar faults that slip uniformly (see :doc:`verification-exact-solutions`); its friction acts on the effective normal stress, and the fault file has to give the pore pressure on the fault (see :ref:`faults-in-porous-media`).
 Plasticity acts on the effective stress (see :ref:`off-fault-plasticity`); it is tested on a uniform stress that relaxes under a pressure in the pores.
