@@ -40,7 +40,10 @@ if (IS_NVCC_PLATFORM)
                     --compiler-options -fPIC;
                     -DCUDA_UNDERHOOD)
 else()
-    set(SEISSOL_HIPCC ${SEISSOL_HIPCC} --offload-arch=${DEVICE_ARCH})
+    # TensorForge may write a sum as one expression, with a pair of brackets for each of its terms.
+    # The sums for a weak faultStressSymmetry have up to 720 terms (order 8), and Clang, but for its
+    # latest versions, stops at 256 pairs by default.
+    set(SEISSOL_HIPCC ${SEISSOL_HIPCC} --offload-arch=${DEVICE_ARCH} -fbracket-depth=1024)
 endif()
 
 if (DEVICE_KERNEL_INFOPRINT)
