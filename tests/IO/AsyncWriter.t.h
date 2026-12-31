@@ -132,7 +132,8 @@ TEST_CASE("IO/AsyncWriter: one executor runs several plans" * doctest::test_suit
     adhoc->setData(info.bufferData(dataId).data());
     sources.front()->assignId(dataId);
 
-    const auto plan = writer.serialize();
+    // the buffer of the plan may be larger than the plan, with line ends in the rest of it
+    const auto plan = writer.serialize() + std::string(static_cast<std::size_t>(100 * step), '\n');
     info.resizeBuffer(planId, plan.size());
     std::ranges::copy(plan, info.bufferData(planId).begin());
 
@@ -209,8 +210,8 @@ TEST_CASE("IO/AsyncWriter: a file every write appends to holds every step once c
 }
 
 /**
- * The plan is written into a buffer of exactly its own length, so a serialization that is not
- * stable under a round trip would truncate or corrupt it on the next step.
+ * The executor reads the plan back from its serialization, so nothing may get lost or change on
+ * the way.
  */
 TEST_CASE("IO/AsyncWriter: the serialized plan is stable" * doctest::test_suite("io")) {
   auto [writer, expected] = makePlan("some.h5", "values", 0);

@@ -17,6 +17,7 @@
 #include "Parallel/Pin.h"
 #include "SeisSol.h"
 
+#include <algorithm>
 #include <async/Config.h>
 #include <cassert>
 #include <chrono>
@@ -86,7 +87,7 @@ void WriterModule::startup() {
   init();
 
   // we want ASYNC to like us, hence we need to enter a non-zero size here
-  planId_ = AsyncWriterModule::addBuffer(nullptr, 1, true);
+  planId_ = AsyncWriterModule::addBuffer(nullptr, planSize_, true);
   assert(planId_ == 0);
 
   callInit(AsyncWriterInit{});
@@ -147,12 +148,24 @@ void WriterModule::processSyncPoint(double time) {
   const auto idsToSend = registry_.assign(writer);
   const auto generated = std::chrono::steady_clock::now();
 
-  // take care of the plan (i.e. resize our managed buffer and send it)
+  // Take care of the plan, i.e. put it into our managed buffer and send it. The buffer only grows:
+  // with ranks of their own for the output, a buffer of another size is another shared window,
+  // which all ranks of a node make together, while other threads may use MPI as well. The plan is
+  // text, so line ends fill the rest.
   const auto serialized = writer.serialize();
-  AsyncWriterModule::resizeBuffer(planId_, nullptr, serialized.size());
+  std::vector<int> outgrown{serialized.size() > planSize_ ? 1 : 0};
+  if (collective()) {
+    agreeOnAny(outgrown);
+  }
+  if (outgrown.front() != 0) {
+    // (with room for the longer numbers of the later plans)
+    planSize_ = std::max(planSize_, serialized.size() + serialized.size() / 8 + 1024);
+    AsyncWriterModule::resizeBuffer(planId_, nullptr, planSize_);
+  }
   auto* planBuffer = AsyncWriterModule::managedBuffer<char*>(planId_);
-  std::memcpy(planBuffer, serialized.c_str(), serialized.size());
-  sendBuffer(planId_, serialized.size());
+  std::memcpy(planBuffer, serialized.data(), serialized.size());
+  std::memset(planBuffer + serialized.size(), '\n', planSize_ - serialized.size());
+  sendBuffer(planId_, planSize_);
 
   // send the plan data
   for (const int id : idsToSend) {
