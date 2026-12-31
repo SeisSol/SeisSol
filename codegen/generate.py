@@ -196,6 +196,11 @@ def main():
     cmdLineParser.add_argument("--drQuadRule")
     cmdLineParser.add_argument("--factored_star", action="store_true", default=False)
     cmdLineParser.add_argument("--curvilinear", action="store_true", default=False)
+    # kernels of the device that take the flux of a face from numbers (FACTORED_FLUX); auto, where
+    # they are faster (see rowLanes below)
+    cmdLineParser.add_argument(
+        "--factored_flux", choices=["auto", "on", "off"], default="auto"
+    )
     cmdLineParser.add_argument("--executable_libxsmm", default="")
     cmdLineParser.add_argument("--executable_pspamm", default="")
     cmdLineParser.add_argument(
@@ -454,6 +459,10 @@ def main():
     # Whether the kernels of the device that run over all cells of a layer find what a cell holds by
     # its number, rather than through a table of pointers per operand (see kernels.addressing).
     ownAddressing = False
+    # Whether TensorForge hands every thread a row of a trace with all of its quantities, in the
+    # kernels that are written for that, on the architecture of the build. Only there, the kernel
+    # that takes the flux of a face from numbers is faster than the one with the matrices.
+    rowLanes = False
     # Whether TensorForge generates the plastic correction for the device as one kernel (see
     # kernels.plasticity.wholeCorrection): the kernel reads the stress of a cell first and writes it
     # last, and a TensorForge without the feature staged_writes leaves what it writes in a copy.
@@ -487,6 +496,10 @@ def main():
             exporter = tensorforge.get_routine_generator(yateto)
             custom_routine_generators["gpu"] = exporter
             ownAddressing = kernels.addressing.supported(exporter)
+            rowLanes = bool(
+                supports("row_lanes", cmdLineArgs.device_backend)
+                and re.fullmatch(r"sm_(90|100)[af]?", cmdLineArgs.device_arch or "")
+            )
             plasticityKernel = ownAddressing and bool(
                 supports("staged_writes", cmdLineArgs.device_backend)
             )
@@ -523,10 +536,12 @@ def main():
         "V3mTo2nTWDivM",
         "W",
         "Zinv",
+        "cellFluxNumbers",
         "dQane",
         "dQext",
         "exteriorMap",
         "exteriorOffset",
+        "faceFluxNumbers",
         "faceNormal",
         "faultState",
         "fluxBuffer",
@@ -597,6 +612,9 @@ def main():
         cmdArgsDict["old_gpu_interface"] = isOldGpuInterface
         cmdArgsDict["trace_blocks"] = traceBlocks
         cmdArgsDict["own_addressing"] = ownAddressing
+        cmdArgsDict["factored_flux"] = args.factored_flux == "on" or (
+            args.factored_flux == "auto" and rowLanes
+        )
         cmdArgsDict["material_points"] = materialPoints
         cmdArgsDict["material_operator"] = args.material_operator
 
@@ -741,6 +759,7 @@ def main():
             interface_pairs=adg.interface.pairs if adg.nodalMaterial else 0,
             fault_flux_indices=adg.faultFluxCoefficients(),
             fault_hands_traction=adg.faultHandsTraction(),
+            flux_numbers=adg.fluxNumbers(),
             weight_adjustable=adg.weightAdjustable(),
         )
 
@@ -888,6 +907,9 @@ def main():
                 "dynamicRupture::gpu_tractionTraces",
                 "dynamicRupture::nodalFlux",
                 "dynamicRupture::gpu_nodalFlux",
+                # the correctors of the faces from the numbers of their waves
+                # (see FactoredFlux in OperatorLayout.h)
+                "gpu_faceCorrectorsFactored",
                 # the predictor on the device: the derivatives in time, or in
                 # space and time at once, by one kernel or a chain of them
                 "gpu_derivative",

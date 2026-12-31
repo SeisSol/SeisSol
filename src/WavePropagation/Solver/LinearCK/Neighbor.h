@@ -25,6 +25,10 @@
 #include "WavePropagation/Solver/StarOperands.h"
 #include "WavePropagation/Solver/WeightAdjustment.h"
 
+#ifdef ACL_DEVICE
+#include "WavePropagation/Solver/FaceTraces.h"
+#endif
+
 namespace seissol::kernels::solver::linearck {
 
 /// The neighbor integration of the linear Cauchy-Kovalevskaya solver. The solver with the
@@ -65,7 +69,7 @@ class Neighbor : public NeighborKernel<Cfg> {
 
 #ifdef ACL_DEVICE
   // the correctors of the four faces of a cell at once, with the side of each face as data
-  kernel::gpu_faceCorrectors<Cfg> deviceCorrectorsKrnlPrototype_;
+  kernels::BatchedFaceCorrectors<Cfg> deviceCorrectorsKrnlPrototype_;
 #endif
 };
 

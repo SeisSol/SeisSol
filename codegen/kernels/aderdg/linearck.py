@@ -479,7 +479,9 @@ class LinearCK(ADERDGBase):
         kernel reads the field of the last step, and writes the one that waits
         for the faces of the next. For `written`, see predictor; the first
         derivative is the corrected field itself, for whoever works on it
-        although the prediction is done."""
+        although the prediction is done. In a build with factorsFlux, the
+        correctors take the flux from the numbers of the waves: the few cells
+        without such numbers keep the two kernels."""
         corrected = OptionalDimTensor(
             "correctedField",
             self.Q.optName(),
@@ -489,7 +491,9 @@ class LinearCK(ADERDGBase):
             alignStride=True,
             temporary=True,
         )
-        correctors = self.faceCorrectorsStatements(into=corrected)
+        correctors = self.faceCorrectorsStatements(
+            into=corrected, numbers=self.waveFlux is not None
+        )
         prediction, dQs = self.predictor(target, powers, written, field=corrected)
         return correctors + prediction, dQs + self.faceCorrectorTables()
 

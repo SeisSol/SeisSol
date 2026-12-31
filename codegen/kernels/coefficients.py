@@ -873,6 +873,7 @@ def generate_layout(
     interface_pairs: int = 0,
     fault_flux_indices=(),
     fault_hands_traction: bool = False,
+    flux_numbers=(0, 0),
     weight_adjustable: bool = False,
 ) -> None:
     """Write how the configuration `key` stores the operator of a cell and the
@@ -973,6 +974,11 @@ def generate_layout(
         "// trace of a neighbor (the kernel tractionTraces)\n",
         "inline constexpr bool FaultHandsTraction = "
         f"{'true' if fault_hands_traction else 'false'};\n",
+        "// how many numbers of its waves a face has, and a cell for all of its\n",
+        "// faces, for the kernel of a device that takes the flux from them (see\n",
+        "// kernels/waveflux.py). None, where there is no such kernel.\n",
+        "inline constexpr std::size_t FluxNumbersPerFace = " f"{flux_numbers[0]};\n",
+        "inline constexpr std::size_t FluxNumbersPerCell = " f"{flux_numbers[1]};\n",
         "\n",
     ]
 

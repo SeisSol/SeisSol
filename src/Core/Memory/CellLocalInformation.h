@@ -53,6 +53,11 @@ struct CellLocalInformation {
     return ((static_cast<std::uint32_t>(ownTraceFluxes) >> face) & 1U) != 0;
   }
 
+  // whether the numbers of the waves at the faces of the cell stand for its flux matrices, so that
+  // a kernel of a device can take the correctors of its faces from them (see FactoredFlux). Set
+  // with the flux matrices.
+  bool factoredFlux{false};
+
   // whether the cell belongs to the sponge, in which the waves decay
   bool spongeEnabled{false};
 };

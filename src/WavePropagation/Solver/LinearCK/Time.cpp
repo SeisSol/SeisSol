@@ -271,9 +271,13 @@ void Spacetime<Cfg>::computeBatchedJoinedStep(const StepCoefficients<Cfg>& coeff
       runtime,
       [](auto& krnl, BatchTable& layer, BatchTable& batch) {
         kernels::bindTracesBatched<Cfg>(krnl, batch);
-        kernels::bindFaceCorrectorOperandsBatched<Cfg>(
-            krnl,
-            layer.template get<real*>(inner_keys::Wp::Id::LocalIntegrationData)->getBatchData());
+        const auto localIntegration =
+            layer.template get<real*>(inner_keys::Wp::Id::LocalIntegrationData)->getBatchData();
+        if constexpr (FactoredFlux<Cfg>) {
+          kernels::bindFluxNumbersBatched<Cfg>(krnl, localIntegration);
+        } else {
+          kernels::bindFaceCorrectorOperandsBatched<Cfg>(krnl, localIntegration);
+        }
       });
 }
 #endif

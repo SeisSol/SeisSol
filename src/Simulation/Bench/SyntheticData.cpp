@@ -329,6 +329,8 @@ void SyntheticData<Cfg>::initCells(FaceType faceType, const ProxyLayer* mesh) {
     }
     cellInformation[cell].ltsSetup = gts;
     cellInformation[cell].weightAdjusted = AlwaysWeightAdjusted<Cfg>;
+    // (as nearly all cells of a mesh, see initializer::FluxNumbers)
+    cellInformation[cell].factoredFlux = FactoredFlux<Cfg>;
   }
 
 #pragma omp parallel for schedule(static)

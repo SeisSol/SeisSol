@@ -36,6 +36,7 @@
 #include "WavePropagation/Setup/CellFlux.h"
 #include "WavePropagation/Setup/CurvedCell.h"
 #include "WavePropagation/Setup/FaceSamples.h"
+#include "WavePropagation/Setup/FluxNumbers.h"
 #include "WavePropagation/Setup/FluxStates.h"
 #include "WavePropagation/Setup/InterfaceFace.h"
 #include "WavePropagation/Solver/BoundaryHelper.h"
@@ -315,6 +316,7 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
       const double volume = MeshTools::volume(elements[meshId], vertices);
       // the faces of the cell with a second matrix, for its own trace (splitGodunovStates)
       std::uint8_t ownTraceFluxes = 0;
+      std::array<CoordinateT, Cell::NumFaces> faceNormals{};
 
       for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
         CoordinateT normal{};
@@ -325,6 +327,7 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
         MeshTools::normalize(normal, normal);
         MeshTools::normalize(tangent1, tangent1);
         MeshTools::normalize(tangent2, tangent2);
+        faceNormals[side] = normal;
 
         // Defines a rotation matrix for computing material properties in face-local coordinates
         // for anisotropy. It has no effect for isotropic materials.
@@ -748,6 +751,10 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
       }
 
       cellInformation[cell].ownTraceFluxes = ownTraceFluxes;
+      if constexpr (FactoredFlux<Cfg>) {
+        cellInformation[cell].factoredFlux =
+            FluxNumbers<Cfg>::set(faceNormals, materialLocal, localIntegration[cell]);
+      }
 
       seissol::model::initializeSpecificLocalData<Cfg>(
           materialLocal, timeStepWidth, &localIntegration[cell].specific);
@@ -789,6 +796,27 @@ void logFluxes(const parameters::WavePropagationParameters& parameters,
   }
 }
 
+/// How many cells have the numbers of the waves at their faces, for the kernels of a device that
+/// take the flux from them (FactoredFlux), in the log of a build with such kernels.
+void logFluxNumbers(LTS::Storage& ltsStorage) {
+  std::vector<std::size_t> counts(2);
+  for (auto& layer : ltsStorage.leaves(Ghost)) {
+    dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
+      if constexpr (FactoredFlux<decltype(cfg)>) {
+        const auto* cells = layer.var<LTS::CellInformation>();
+        counts[0] += std::count_if(
+            cells, cells + layer.size(), [](const auto& cell) { return cell.factoredFlux; });
+        counts[1] += layer.size();
+      }
+    });
+  }
+  seissol::Mpi::mpi.allreduceContainer(counts, MPI_SUM);
+  if (counts[1] != 0) {
+    logInfo() << "The flux from the numbers of the waves at the faces:" << counts[0] << "of"
+              << counts[1] << "cells have them. The others take their flux matrices.";
+  }
+}
+
 } // namespace
 
 void initializeCellLocalMatrices(const seissol::geometry::MeshReader& meshReader,
@@ -823,6 +851,7 @@ void initializeCellLocalMatrices(const seissol::geometry::MeshReader& meshReader
     });
   }
   logFluxes(parameters, faceCounts);
+  logFluxNumbers(ltsStorage);
 }
 
 } // namespace seissol::initializer

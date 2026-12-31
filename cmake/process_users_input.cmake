@@ -63,6 +63,17 @@ option(TESTING_BUILD_ONLY "Only compile the unit tests, but do not collect them 
 # configure time, not a hard error.
 option(TESTING_PYTHON "Also run the Python codegen tests via ctest" ${TESTING})
 
+# A setting that is auto, on or off, in this spelling; on and off as cmake writes them as well.
+function(read_switch value result)
+  string(TOLOWER "${value}" value)
+  if (value MATCHES "^(true|yes|y|1)$")
+    set(value "on")
+  elseif (value MATCHES "^(false|no|n|0)$")
+    set(value "off")
+  endif()
+  set(${result} "${value}" PARENT_SCOPE)
+endfunction()
+
 #Seissol specific
 set(ORDER 6 CACHE STRING "Convergence order")  # must be INT type, by cmake-3.16 accepts only STRING
 set(ORDER_OPTIONS 2 3 4 5 6 7 8)
@@ -73,12 +84,7 @@ set(FACTORED_STAR "auto" CACHE STRING "How a cell stores its operator: as the co
 set(FACTORED_STAR_OPTIONS auto on off)
 set_property(CACHE FACTORED_STAR PROPERTY STRINGS ${FACTORED_STAR_OPTIONS})
 # (ON and OFF as well, which this option took when it was one for the whole build)
-string(TOLOWER "${FACTORED_STAR}" SEISSOL_FACTORED_STAR)
-if (SEISSOL_FACTORED_STAR MATCHES "^(true|yes|y|1)$")
-  set(SEISSOL_FACTORED_STAR "on")
-elseif (SEISSOL_FACTORED_STAR MATCHES "^(false|no|n|0)$")
-  set(SEISSOL_FACTORED_STAR "off")
-endif()
+read_switch("${FACTORED_STAR}" SEISSOL_FACTORED_STAR)
 option(CURVILINEAR "Build, for every configuration, a companion configuration <name>-curved whose cells may be curved: a cell carries the rows of its inverse Jacobian at the points the operator is formed at, and a face its normal with the surface Jacobian at the points its flux is integrated at, with the material sampled there as with MATERIAL_NODAL and the operator assembled at the samples. Runs on the CPU. A curved cell of the mesh computes in the companion, the other cells in their configuration; a curved cell is weight-adjusted with its Jacobian determinant" OFF)
 option(MATERIAL_NODAL "Build, for every configuration, a companion configuration <name>-nodal in which the material varies inside a cell: it is sampled at MATERIAL_POINTS and the operator formed there, instead of one operator per cell. A face carries its flux operator the same way, at the points of the symmetric rule its flux is integrated with, where that operator is a handful of scalars of the face, which is where the medium is isotropic and one medium per cell; elsewhere the flux keeps the one operator per side built from the material of the two cells. A cell whose material varies computes in the companion, and so do its neighbors; the other cells in their configuration" OFF)
 
@@ -205,6 +211,11 @@ set_property(CACHE DEVICE_CODEGEN PROPERTY STRINGS ${DEVICE_CODEGEN_OPTIONS})
 
 option(DEVICE_LAYOUT_RULE "Lay the tensors out as the GPU code generator asks for it: TensorForge has their columns start on 16 bytes and every tensor on 64, where the vector width of the architecture pads every column to 64 or 128. The cells take less memory then, on the host as well. Needs DEVICE_CODEGEN=tensorforge, and a TensorForge that states its rule" OFF)
 
+set(FACTORED_FLUX "auto" CACHE STRING "Whether the kernels of the GPU take the flux of a face in an isotropic solid from the few numbers of its waves instead of from a matrix (kernels/waveflux.py), in the cells whose flux is made of such numbers. auto: where that is faster, i.e. where TensorForge can hand every thread a row of a trace with all its quantities, on GPUs of sm_90 and sm_100; on: wherever TensorForge generates the kernels; off: nowhere")
+set(FACTORED_FLUX_OPTIONS auto on off)
+set_property(CACHE FACTORED_FLUX PROPERTY STRINGS ${FACTORED_FLUX_OPTIONS})
+read_switch("${FACTORED_FLUX}" SEISSOL_FACTORED_FLUX)
+
 set(DEVICE_CODEGEN_SHARDS 0 CACHE STRING
     "Number of files the generated GPU routines are spread over, which compile at the same time (0: four per configuration)")
 
@@ -266,6 +277,7 @@ check_parameter("PLASTICITY_METHOD" ${PLASTICITY_METHOD} "${PLASTICITY_OPTIONS}"
 check_parameter("MATERIAL_POINTS" "${MATERIAL_POINTS}" "${MATERIAL_POINTS_OPTIONS}")
 check_parameter("MATERIAL_OPERATOR" "${MATERIAL_OPERATOR}" "${MATERIAL_OPERATOR_OPTIONS}")
 check_parameter("FACTORED_STAR" "${SEISSOL_FACTORED_STAR}" "${FACTORED_STAR_OPTIONS}")
+check_parameter("FACTORED_FLUX" "${SEISSOL_FACTORED_FLUX}" "${FACTORED_FLUX_OPTIONS}")
 if ((MATERIAL_NODAL OR CURVILINEAR) AND SEISSOL_FACTORED_STAR STREQUAL "off")
   message(FATAL_ERROR
     "MATERIAL_NODAL=ON and CURVILINEAR=ON need the factored star (FACTORED_STAR=auto or on): what "
@@ -544,6 +556,12 @@ if (DEVICE_LAYOUT_RULE)
             "DEVICE_LAYOUT_RULE=ON decides what the tensors are padded to and start on: it cannot "
             "be combined with OVERRIDE_VECTORSIZE or OVERRIDE_ALIGNMENT.")
     endif()
+endif()
+
+if (SEISSOL_FACTORED_FLUX STREQUAL "on" AND (NOT WITH_GPU OR NOT ("tensorforge" IN_LIST AUTO_DEVICE_CODEGEN)))
+    message(FATAL_ERROR
+        "FACTORED_FLUX=on adds a kernel for the GPU that only TensorForge generates well: it needs a "
+        "GPU build with DEVICE_CODEGEN=tensorforge.")
 endif()
 
 # check compute sub architecture (relevant only for GPU)

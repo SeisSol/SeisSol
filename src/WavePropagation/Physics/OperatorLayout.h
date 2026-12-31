@@ -150,6 +150,15 @@ struct OperatorLayout {
   /// state than its traction.
   static constexpr bool FaultHandsTraction = Tables::FaultHandsTraction;
 
+  /// Whether a device has a second kernel for the correctors of the four faces of a cell, which
+  /// takes the flux of a face from a few numbers of its waves instead of from a matrix
+  /// (FACTORED_FLUX; kernels/waveflux.py in the generator), and how many of these numbers a face
+  /// has, and a cell for all of its faces. The setup sets them next to the matrices, and says for
+  /// which cells they are the flux (initializer::FluxNumbers, CellLocalInformation::factoredFlux).
+  static constexpr std::size_t FluxNumbersPerFace = Tables::FluxNumbersPerFace;
+  static constexpr std::size_t FluxNumbersPerCell = Tables::FluxNumbersPerCell;
+  static constexpr bool FactoredFlux = FluxNumbersPerFace > 0;
+
   static_assert(Cfg::Curvilinear == Tables::Curvilinear,
                 "The configuration and its generated code disagree about whether a cell may be "
                 "curved.");
@@ -219,6 +228,12 @@ template <typename Cfg>
 inline constexpr bool FaultSubtractsOwnTrace = OperatorLayout<Cfg>::FaultSubtractsOwnTrace;
 template <typename Cfg>
 inline constexpr bool FaultHandsTraction = OperatorLayout<Cfg>::FaultHandsTraction;
+template <typename Cfg>
+inline constexpr std::size_t FluxNumbersPerFace = OperatorLayout<Cfg>::FluxNumbersPerFace;
+template <typename Cfg>
+inline constexpr std::size_t FluxNumbersPerCell = OperatorLayout<Cfg>::FluxNumbersPerCell;
+template <typename Cfg>
+inline constexpr bool FactoredFlux = OperatorLayout<Cfg>::FactoredFlux;
 
 /// Whether some configuration of the build has a property of OperatorLayout, for the code that
 /// runs before a cell has a configuration, or for all of them at once (e.g. the reader of the

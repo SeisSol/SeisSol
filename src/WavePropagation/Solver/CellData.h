@@ -15,6 +15,7 @@
 #include "Core/Common/Constants.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
+#include "Core/Common/TensorTraits.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/Data.h"
@@ -146,6 +147,15 @@ struct alignas(Alignment) LocalIntegrationData {
   // that fold a boundary map into it store it aligned; every face of it starts aligned then, as the
   // whole does.
   alignas(Alignment) Real<Cfg> nApNm1[4][seissol::tensor::AplusT<Cfg>::size()]{};
+
+  // The numbers of the waves at the faces, and those of the medium for all of them, that a kernel
+  // of a device takes the correctors of the faces from in the place of these operators
+  // (FactoredFlux), where the cell has them (CellLocalInformation::factoredFlux): together, so that
+  // they take as few lines of a cache as they can.
+  alignas(kernels::operandAlignment<Real<Cfg>>(FluxNumbersPerFace<Cfg>))
+      Real<Cfg> faceFluxNumbers[zeroGuard(FactoredFlux<Cfg> ? Cell::NumFaces : 0)]
+                               [zeroGuard(FluxNumbersPerFace<Cfg>)]{};
+  Real<Cfg> cellFluxNumbers[zeroGuard(FluxNumbersPerCell<Cfg>)]{};
 
   // Where the material varies along a face, the flux operator does too, and a face carries the
   // scalars it is built from at the points of that face its flux is integrated at, rather than the

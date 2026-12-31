@@ -20,6 +20,7 @@
 #include "Core/Memory/Batch/EncodedConstants.h"
 #include "Core/Memory/Batch/Table.h"
 #include "Core/Parallel/Runtime/Stream.h"
+#include "GeneratedCode/kernel.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/CellData.h"
@@ -28,6 +29,8 @@
 
 #include <array>
 #include <cstddef>
+#include <type_traits>
+#include <variant>
 #include <yateto.h>
 
 /// The corrector of a cell works from face traces (see docs/face-traces.rst): after the predictor,
@@ -277,22 +280,48 @@ std::size_t bindTracesBatched(KernelT& krnl, recording::BatchTable& entry) {
   return cells;
 }
 
+/// The kernels of the device for the correctors of the four faces of a cell, with their globals
+/// bound (applyFaceCorrectorsBatched).
+template <typename Cfg>
+struct BatchedFaceCorrectors {
+  // with the flux matrices of the faces, or what forms them
+  kernel::gpu_faceCorrectors<Cfg> matrices;
+  // with the numbers of the waves at the faces, in a build that has it (FactoredFlux)
+  std::conditional_t<FactoredFlux<Cfg>, kernel::gpu_faceCorrectorsFactored<Cfg>, std::monostate>
+      numbers;
+
+  template <typename GlobalDataT>
+  void bindGlobals(const GlobalDataT& global) {
+    matrices.bindGlobals(global);
+    if constexpr (FactoredFlux<Cfg>) {
+      numbers.bindGlobals(global);
+    }
+  }
+};
+
 /// applyFaceCorrectors on the device: one kernel applies the correctors of the four faces of every
 /// cell of the batch the recorder noted (see recording::NeighIntegrationRecorder);
 /// `bindTarget(krnl, entry)` hands the kernel what the cells lift into. A face that takes no
 /// corrector (appliesFaceCorrector) reads a trace of zeros on both sides, which its corrector turns
 /// into nothing; so does a face of a companion towards a neighbor of another family of
-/// configurations, which takes a corrector of its own (CoupledCorrector). The cells with a face
-/// whose flux has a part in their own trace alone run once more, with that trace there, zeros
-/// elsewhere, and the operator for it (NeighboringIntegrationData::nAmNm1).
-template <typename Cfg, typename KernelT, typename BindTargetT>
-void applyFaceCorrectorsBatched(const KernelT& prototype,
+/// configurations, which takes a corrector of its own (CoupledCorrector).
+///
+/// The cells with the numbers of the waves at their faces (FactoredFlux) take the flux from these,
+/// in a kernel of their own, and the others from their flux matrices. The cells with a face whose
+/// flux has a part in their own trace alone run once more, with that trace there, zeros elsewhere,
+/// and the operator for it (NeighboringIntegrationData::nAmNm1).
+template <typename Cfg, typename BindTargetT>
+void applyFaceCorrectorsBatched(const BatchedFaceCorrectors<Cfg>& prototypes,
                                 recording::ConditionalTable& table,
                                 parallel::runtime::StreamRuntime& runtime,
                                 const BindTargetT& bindTarget) {
   using namespace seissol::recording;
   using real = Real<Cfg>;
-  const auto run = [&](recording::BatchTable& entry, auto operatorId, const auto& bindOperator) {
+  const auto run = [&](const auto& prototype,
+                       recording::BatchTable& entry,
+                       auto operatorId,
+                       const auto& bindOperator) {
+    using KernelT = std::decay_t<decltype(prototype)>;
     KernelT krnl = prototype;
     const auto cells = bindTracesBatched<Cfg>(krnl, entry);
     krnl.numElements = cells;
@@ -312,17 +341,31 @@ void applyFaceCorrectorsBatched(const KernelT& prototype,
 
   const ConditionalKey key(*KernelNames::FaceCorrector, *ComputationKind::None);
   if (table.contains(key)) {
-    run(table[key],
+    run(prototypes.matrices,
+        table[key],
         inner_keys::Wp::Id::LocalIntegrationData,
         [](auto& krnl, const auto& localIntegration) {
           bindFaceCorrectorOperandsBatched<Cfg>(krnl, localIntegration);
         });
   }
 
+  if constexpr (FactoredFlux<Cfg>) {
+    const ConditionalKey numbersKey(KernelNames::FaceCorrector || KernelNames::FluxNumbers);
+    if (table.contains(numbersKey)) {
+      run(prototypes.numbers,
+          table[numbersKey],
+          inner_keys::Wp::Id::LocalIntegrationData,
+          [](auto& krnl, const auto& localIntegration) {
+            bindFluxNumbersBatched<Cfg>(krnl, localIntegration);
+          });
+    }
+  }
+
   if constexpr (OwnTraceFluxes<Cfg>) {
     const ConditionalKey ownTraceKey(KernelNames::FaceCorrector || KernelNames::OwnTrace);
     if (table.contains(ownTraceKey)) {
-      run(table[ownTraceKey],
+      run(prototypes.matrices,
+          table[ownTraceKey],
           inner_keys::Wp::Id::NeighborIntegrationData,
           [](auto& krnl, const auto& neighboringIntegration) {
             using Data = NeighboringIntegrationData<Cfg>;

@@ -254,45 +254,63 @@ void NeighIntegrationRecorder<Cfg>::recordFaceCorrectors() {
     return;
   }
 
-  // the four faces of every cell, face after face: the kernel that applies the correctors of the
-  // four at once reads them so (kernels::applyFaceCorrectorsBatched). A face that takes no
-  // corrector (appliesFaceCorrector), or one of its own (kernels::CoupledCorrector), reads a trace
-  // of zeros on both sides, which its corrector turns into nothing.
-  std::vector<real*> tracePtrs(Cell::NumFaces * size);
-  std::vector<real*> neighborTracePtrs(Cell::NumFaces * size);
   // what the faces lift into, see fluxTargetOf, and where a cell keeps the operators of its faces
   std::vector<real*> fluxTargetPtrs(size);
   std::vector<real*> localPtrs(size);
+  // The cells whose correctors take the flux from the numbers of the waves at their faces, and
+  // those that take it from matrices (FactoredFlux). That is up to the cell, whatever the others of
+  // the layer have: so its result does not depend on the partition.
+  std::vector<unsigned> cellsWithNumbers;
+  std::vector<unsigned> cellsWithMatrices;
 
   for (std::size_t cell = 0; cell < size; ++cell) {
-    auto data = currentLayer_->cellRef<Cfg>(cell, AllocationPlace::Device);
     fluxTargetPtrs[cell] = fluxTargetOf<Cfg>(*currentLayer_, cell);
-    localPtrs[cell] = reinterpret_cast<real*>(&data.template get<LTS::LocalIntegration>());
-
-    for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-      const auto index = face * size + cell;
-      if (appliesFaceCorrector<Cfg>(cellInformation[cell].faceTypes[face]) &&
-          !(NodalMaterial<Cfg> && coupledTraces_[cell][face] != nullptr)) {
-        tracePtrs[index] = faceTraces[cell][face];
-        neighborTracePtrs[index] = neighborTraces_[cell][face];
-      } else {
-        tracePtrs[index] = zeroTrace;
-        neighborTracePtrs[index] = zeroTrace;
-      }
-    }
+    localPtrs[cell] =
+        reinterpret_cast<real*>(&currentLayer_->cellRef<Cfg>(cell, AllocationPlace::Device)
+                                     .template get<LTS::LocalIntegration>());
+    const bool numbers = FactoredFlux<Cfg> && cellInformation[cell].factoredFlux;
+    (numbers ? cellsWithNumbers : cellsWithMatrices).push_back(static_cast<unsigned>(cell));
   }
 
-  const ConditionalKey key(*KernelNames::FaceCorrector, *ComputationKind::None);
-  checkKey(key);
-  (*currentTable_)[key].set(inner_keys::Wp::Id::FaceTrace, tracePtrs);
-  (*currentTable_)[key].set(inner_keys::Wp::Id::FaceTraceNeighbor, neighborTracePtrs);
-  (*currentTable_)[key].set(inner_keys::Wp::Id::FluxTarget, fluxTargetPtrs);
-  (*currentTable_)[key].set(inner_keys::Wp::Id::LocalIntegrationData, localPtrs);
-  if constexpr (kernels::Spacetime<Cfg>::JoinsStepsOnDevice) {
-    // the kernel takes the numbers of its cells, as some of them may leave it (see JoinedStep)
-    std::vector<unsigned> cells(size);
-    std::iota(cells.begin(), cells.end(), 0U);
-    (*currentTable_)[key].set(inner_keys::Indices::Id::Cells, cells);
+  const auto recordCells = [&](const ConditionalKey& key, const std::vector<unsigned>& cells) {
+    if (cells.empty()) {
+      return;
+    }
+    // the four faces of every cell, face after face: the kernel that applies the correctors of the
+    // four at once reads them so (kernels::applyFaceCorrectorsBatched). A face that takes no
+    // corrector (appliesFaceCorrector), or one of its own (kernels::CoupledCorrector), reads a
+    // trace of zeros on both sides, which its corrector turns into nothing.
+    const auto count = cells.size();
+    std::vector<real*> tracePtrs(Cell::NumFaces * count, zeroTrace);
+    std::vector<real*> neighborTracePtrs(Cell::NumFaces * count, zeroTrace);
+    for (std::size_t i = 0; i < count; ++i) {
+      const auto cell = cells[i];
+      for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+        if (!appliesFaceCorrector<Cfg>(cellInformation[cell].faceTypes[face]) ||
+            (NodalMaterial<Cfg> && coupledTraces_[cell][face] != nullptr)) {
+          continue;
+        }
+        tracePtrs[face * count + i] = faceTraces[cell][face];
+        neighborTracePtrs[face * count + i] = neighborTraces_[cell][face];
+      }
+    }
+    checkKey(key);
+    auto& entry = (*currentTable_)[key];
+    entry.set(inner_keys::Wp::Id::FaceTrace, tracePtrs);
+    entry.set(inner_keys::Wp::Id::FaceTraceNeighbor, neighborTracePtrs);
+    if constexpr (FactoredFlux<Cfg> || kernels::Spacetime<Cfg>::JoinsStepsOnDevice) {
+      // the kernel takes the numbers of its cells, as others of the layer may take another kernel
+      // (see also JoinedStep), and finds what they hold themselves by these numbers
+      entry.set(inner_keys::Indices::Id::Cells, cells);
+    }
+    entry.set(inner_keys::Wp::Id::FluxTarget, fluxTargetPtrs);
+    entry.set(inner_keys::Wp::Id::LocalIntegrationData, localPtrs);
+  };
+  recordCells(ConditionalKey(*KernelNames::FaceCorrector, *ComputationKind::None),
+              cellsWithMatrices);
+  if constexpr (FactoredFlux<Cfg>) {
+    recordCells(ConditionalKey(KernelNames::FaceCorrector || KernelNames::FluxNumbers),
+                cellsWithNumbers);
   }
 
   if constexpr (NodalMaterial<Cfg>) {

@@ -30,6 +30,7 @@ from kernels.quantities import (
     voigt_weights,
     well_formed,
 )
+from kernels.waveflux import WaveFlux
 from kernels.widening import Widening
 from yateto import Scalar, Tensor, simpleParameterSpace
 from yateto.ast.indices import Indices
@@ -1374,6 +1375,7 @@ class ADERDGBase(ABC):
             )
             # the jump of the two traces, which the corrector applies the flux to
             self.traceJump = self.nodalTemporary("traceJump", shape)
+        self.waveFlux = WaveFlux(self) if self.factorsFlux() else None
         if any(self.fusesFaces(target) for target in self.kwargs.get("targets") or []):
             self._configureFusedFaces()
             if self.factorsLift():
@@ -1643,6 +1645,25 @@ class ADERDGBase(ABC):
                 for face in range(4)
             ]
 
+    def factorsFlux(self):
+        """Whether the build has a second kernel for the correctors of the four
+        faces of a cell, which takes the flux from the numbers of the waves at
+        each face instead of from a matrix (FACTORED_FLUX, waveflux.WaveFlux):
+        where the kernels take the four at once, and the matrix is those numbers
+        in a cell whose neighbours are of its kind (WaveFlux.holds)."""
+        return (
+            bool(self.kwargs.get("factored_flux", False))
+            and any(
+                self.fusesFaces(target) for target in self.kwargs.get("targets") or []
+            )
+            and WaveFlux.holds(self)
+        )
+
+    def fluxNumbers(self):
+        """How many numbers of its waves a face has, and a cell for all of its
+        faces, for that kernel; none, where the build does not have it."""
+        return self.waveFlux.counts() if self.waveFlux is not None else (0, 0)
+
     def faceOperands(self, face):
         """What the corrector of a face reads of the cell in a kernel that takes
         the four faces of a cell at once (_configureFusedFaces)."""
@@ -1663,6 +1684,7 @@ class ADERDGBase(ABC):
         target=None,
         accumulate=True,
         factored=False,
+        numbers=False,
     ):
         """What the corrector of one face adds to the field the faces lift into:
         the flux of the two traces of the face, lifted into the cell, less the
@@ -1691,10 +1713,11 @@ class ADERDGBase(ABC):
 
         `operands` are the tensors of the face it reads the operator of the
         corrector from (faceOperands); the ones of the single face a kernel
-        applies otherwise. `target` takes the place of the field, and is
-        written instead of added to without `accumulate`. Where the flux is one
-        matrix per side, `factored` lifts it through the factors of the lift
-        (_configureLiftFactors).
+        applies otherwise. With `numbers`, the flux is taken from the numbers of
+        the waves of the face (waveFlux) instead of a matrix. `target` takes the
+        place of the field, and is written instead of added to without
+        `accumulate`. Where the flux is one matrix per side, `factored` lifts it
+        through the factors of the lift (_configureLiftFactors).
         """
         own = self.faceTrace if ownTrace is None else ownTrace
         neighbor = self.faceTraceNeighbor if neighborTrace is None else neighborTrace
@@ -1724,8 +1747,11 @@ class ADERDGBase(ABC):
             )
         statements = [jump["mq"] <= own["mq"] - self.reflectedTrace(neighbor)]
         product = self.definedOnce(self.traceProduct)
-        fluxMatrix = operands.get("fluxMatrix", self.AplusT)
-        statements.append(product["mp"] <= jump["mq"] * fluxMatrix["qp"])
+        if numbers:
+            statements += self.waveFlux.flux(face, jump, product)
+        else:
+            fluxMatrix = operands.get("fluxMatrix", self.AplusT)
+            statements.append(product["mp"] <= jump["mq"] * fluxMatrix["qp"])
         if factored:
             return statements + self._liftThroughFactors(
                 face, product, target, accumulate
@@ -1856,11 +1882,11 @@ class ADERDGBase(ABC):
             for face in range(4)
         ]
 
-    def faceCorrectorsStatements(self, into=None):
+    def faceCorrectorsStatements(self, into=None, numbers=False):
         """The correctors of the four faces of a cell (traceCorrector), each
-        with the operands of its face (_configureFusedFaces). They change the
-        field, or leave it as it is and write the corrected one into the
-        temporary `into`.
+        with the operands of its face (_configureFusedFaces), or with the numbers
+        of its waves (`numbers`, see factorsFlux). They change the field, or
+        leave it as it is and write the corrected one into the temporary `into`.
 
         Where the faces lift into the field itself, they are summed among
         themselves first and added to it once, as on the host. What a face adds
@@ -1887,6 +1913,7 @@ class ADERDGBase(ABC):
                 target=update,
                 accumulate=not summed or face > 0,
                 factored=self.factorsLift(),
+                numbers=numbers,
             )
         if summed:
             result = target if into is None else into
@@ -1941,7 +1968,9 @@ class ADERDGBase(ABC):
         A target that fuses the faces of a cell (fusesFaces) has a kernel for
         the traces of the time integral on the four faces of a cell
         (faceTraces) and one for the correctors of the four (faceCorrectors)
-        in place of the families of one face."""
+        in place of the families of one face, and where it can take the flux of
+        a face from numbers, another one for that (faceCorrectorsFactored, see
+        factorsFlux)."""
         for target in targets:
             prefix = generate_kernel_name_prefix(target)
             with self.singleDefinitions(target == "gpu"):
@@ -1962,8 +1991,9 @@ class ADERDGBase(ABC):
                         target=target,
                     )
                     correctors = self.faceCorrectorsStatements()
-                    if self.joinsSteps(target):
-                        # some of the cells may take the joined kernel instead
+                    if self.joinsSteps(target) or self.waveFlux is not None:
+                        # some of the cells may take the joined kernel instead,
+                        # or the one that takes the flux from numbers
                         correctors = self.overCells(
                             target, correctors, tables=self.faceCorrectorTables()
                         )
@@ -1975,6 +2005,16 @@ class ADERDGBase(ABC):
                             target, correctors, tables=self.faceCorrectorTables()
                         )
                     generator.add(f"{prefix}faceCorrectors", correctors, target=target)
+                    if self.waveFlux is not None:
+                        generator.add(
+                            f"{prefix}faceCorrectorsFactored",
+                            self.overCells(
+                                target,
+                                self.faceCorrectorsStatements(numbers=True),
+                                tables=self.faceCorrectorTables(),
+                            ),
+                            target=target,
+                        )
                 else:
                     generator.addFamily(
                         f"{prefix}faceTrace",
