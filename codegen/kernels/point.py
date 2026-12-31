@@ -7,6 +7,8 @@
 # SPDX-FileContributor: Carsten Uphoff
 # SPDX-FileContributor: Sebastian Wolf
 
+"""The kernels for single points in a cell: point sources and receivers."""
+
 from kernels.common import cold_kernel_attrs
 from kernels.multsim import OptionalDimTensor
 from kernels.quantities import moment_tensor_selector
@@ -14,6 +16,7 @@ from yateto import Scalar, Tensor
 
 
 def addKernels(generator, aderdg):
+    """Adds the kernels of a configuration."""
     num3DBasisFunctions = aderdg.num3DBasisFunctions()
     numQuantities = aderdg.numQuantities()
     # Point sources

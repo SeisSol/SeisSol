@@ -5,6 +5,8 @@
 #
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
+"""Double precision for the outputs of a configuration in single precision."""
+
 from kernels.multsim import OptionalDimTensor
 from yateto import Tensor
 from yateto.functions import cast

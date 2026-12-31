@@ -160,6 +160,7 @@ def quadratureInterpolation(matricesDir, aderdg, pointSet):
 
 
 def pointCount(matricesDir, aderdg, pointSet):
+    """The number of points in a point set of a cell."""
     return _db(matricesDir, pointSet, aderdg.order, aderdg.alignStride).vNodes.shape()[
         0
     ]

@@ -39,6 +39,8 @@
 # @section DESCRIPTION
 #
 
+"""The list of receivers of the viewer."""
+
 from PyQt5.QtCore import *
 from PyQt5.QtGui import *
 from PyQt5.QtWidgets import *
@@ -51,6 +53,8 @@ import Tecplot
 import Waveform
 
 class Navigation(QWidget):
+  """Lists the receivers of a folder and tells which of them are selected."""
+
   activeItemChanged = pyqtSignal(name='activeItemChanged')
   folderChanged = pyqtSignal(str, str, name='folderChanged')
   close = pyqtSignal(QWidget, name='close')
@@ -89,6 +93,7 @@ class Navigation(QWidget):
     layout.addWidget(self.receiverList)
 
   def selectFolder(self):
+    """Asks the user for a folder and reads it."""
     folder = QFileDialog.getExistingDirectory(self, 'Open directory', self.currentFolder, QFileDialog.ShowDirsOnly)
     if not folder=='':
       folder = str(folder)
@@ -97,6 +102,7 @@ class Navigation(QWidget):
       self.currentFolder = folder
 
   def readFolder(self, folder):
+    """Lists the receivers of a folder. The selected row stays the same."""
     if len(folder) != 0:
       currentIndex = self.receiverList.currentIndex()
       self.model.clear()
@@ -125,6 +131,7 @@ class Navigation(QWidget):
         self.activeItemChanged.emit()
 
   def getActiveWaveforms(self):
+    """Copies of the waveforms of the selected receivers, for the filters to change."""
     waveforms = []
     for index in self.receiverList.selectedIndexes():
       for wf in self.model.itemFromIndex(index).data():
@@ -132,16 +139,20 @@ class Navigation(QWidget):
     return waveforms
 
   def refreshFolder(self):
+    """Reads the folder again."""
     self.readFolder(self.currentFolder)
     if not self.receiverList.selectionModel().hasSelection():
       self.activeItemChanged.emit()
 
   def numberOfRows(self):
+    """The number of receivers in the list."""
     return self.model.rowCount()
 
   def selectWaveformAt(self, row):
+    """Selects the receiver in the given row, and only this one."""
     self.receiverList.selectionModel().select(self.model.index(row, 0), QItemSelectionModel.ClearAndSelect)
 
   def emitClose(self):
+    """Tells the viewer that this list is to go."""
     self.folderChanged.emit(self.currentFolder, '')
     self.close.emit(self)

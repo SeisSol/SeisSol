@@ -1,3 +1,6 @@
+"""Writes the fault file (YAML) and the NetCDF files for friction law 33 or 34 from a
+kinematic model in the standard rupture format (SRF), which it refines."""
+
 import os
 import argparse
 from FaultPlane import FaultPlane

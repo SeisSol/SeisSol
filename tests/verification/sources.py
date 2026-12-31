@@ -74,6 +74,8 @@ def write(
     tensor=((0.0, 1.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
     velocity=(0.0, 0.0, 1.0),
 ):
+    """Writes point sources as an FSRM file, with one moment tensor and one velocity for
+    all of them; `sources` holds the parameters and the samples of the rate of each."""
     lines = ["moment tensor"]
     lines += [" ".join(map(repr, row)) for row in tensor]
     lines += [
@@ -224,6 +226,8 @@ def write_nrf(path, subfaults):
 
 
 def main():
+    """Writes the source files for the given numbers of fused simulations, with
+    `--finite` those of finite sources."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("directory", type=Path)
     parser.add_argument("simulations", type=int, nargs="+")

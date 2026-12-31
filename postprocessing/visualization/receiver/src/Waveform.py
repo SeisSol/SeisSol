@@ -38,6 +38,8 @@
 # @section DESCRIPTION
 #
 
+"""What a receiver has recorded."""
+
 import numpy
 import re
 
@@ -46,6 +48,8 @@ import re
 INITIAL_STRESS = {'P_0': 'P_n', 'T_s': 'T_s', 'T_d': 'T_d'}
 
 class Waveform:
+  """The time series of one receiver, for one simulation of a fused run."""
+
   def __init__(self, names, data, coordinates, simulation = None):
     data = numpy.array(data)
 
@@ -66,6 +70,8 @@ class Waveform:
     self.coordinates = numpy.array(coordinates)
 
   def subtract(self, other):
+    """Subtracts another receiver, at the times of both; quantities that only one of
+    them has are dropped."""
     newTime = numpy.union1d(self.time, other.time)
     self.waveforms = { key: value for key,value in self.waveforms.items() if key in other.waveforms }
     for name, wf in self.waveforms.items():
@@ -75,15 +81,18 @@ class Waveform:
     self.time = newTime
 
   def normalize(self):
+    """Divides each quantity by its largest absolute value."""
     for name, wf in self.waveforms.items():
       if self.norm[name] > numpy.finfo(float).eps:
         self.waveforms[name] = wf / self.norm[name]
 
   def differentiate(self):
+    """Replaces each quantity by its derivative in time."""
     for name, wf in self.waveforms.items():
       self.waveforms[name] = numpy.gradient(wf, self.time)
 
   def integrate(self):
+    """Replaces each quantity by its integral over time."""
     dt = self.time[1] - self.time[0]
     for name, wf in self.waveforms.items():
       self.waveforms[name] = numpy.cumsum(wf) * dt

@@ -1,5 +1,8 @@
 # Script to determine the rise time (time the absolute slip rate is above a certain threshold) from seissol fault.xdmf output
 
+"""Computes the rise time of all faces from the slip rates of a fault output: for how
+long they slip faster than a threshold."""
+
 import numpy as np
 import seissolxdmf as sx
 import seissolxdmfwriter as sxw
@@ -73,6 +76,9 @@ def counting_loop(row, array, threshold=0.1):
 
 @jit(nopython=True)
 def get_rise_time(ASR_array, threshold=0.1, dt=0.1, events=1):
+    """The time during which each face slips faster than `threshold`. With two events,
+    the first half of the output belongs to the first one (row 0), the rest to the
+    second one (row 1)."""
 
     RT = np.zeros_like(ASR_array[0:2, :])
     mid = int(ASR_array.shape[0] / 2)
@@ -94,6 +100,7 @@ def get_rise_time(ASR_array, threshold=0.1, dt=0.1, events=1):
 
 
 def get_absolute_slip_rate(sx_object):
+    """The absolute slip rates of all faces and time steps."""
     SRs = sx_object.ReadData("SRs")
     SRd = sx_object.ReadData("SRd")
     ASR = np.sqrt(SRs**2 + SRd**2)
@@ -102,6 +109,9 @@ def get_absolute_slip_rate(sx_object):
 
 @jit(nopython=True)
 def MedianSmoothing(input_tuple):
+    """The medians over all faces within a radius, for the faces of one chunk. Takes a
+    tuple (values, midpoints, faces of the chunk, radius). For complicated faults, it
+    leaves out the faces around that do not slip."""
     # input_tuple: (variable, xyz, indices, radius)
     variable, xyz, indices, radius = input_tuple
     variableSmooth = np.zeros(indices.shape[0])
@@ -127,6 +137,7 @@ def MedianSmoothing(input_tuple):
 
 
 def MedianSmoothingParallel(variable, xyz, radius=250.0, nprocs=4):
+    """The medians over all faces within `radius`, computed by `nprocs` processes."""
 
     chunks = [
         (variable, xyz, i, radius)
@@ -140,6 +151,7 @@ def MedianSmoothingParallel(variable, xyz, radius=250.0, nprocs=4):
 
 
 def get_xyz_from_connect(geom, connect):
+    """The midpoints of the faces."""
     # Genrate array with coordinates of triangle midpoints (same dimension as connect)
     xyz = np.zeros_like(connect, dtype=float)
     xyz = (1.0 / 3.0) * (

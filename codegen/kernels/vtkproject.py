@@ -5,6 +5,8 @@
 #
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
+"""The kernels that take the unknowns to the nodes of the mesh outputs."""
+
 import yateto.functions as yf
 from kernels.basis import shared
 from kernels.common import cold_kernel_attrs, generate_kernel_name_prefix
@@ -14,10 +16,12 @@ from yateto.input import parseJSONMatrixFile
 
 
 def volumePointCount(degree):
+    """The number of nodes of a tetrahedron of the output, which grows with its degree."""
     return ((degree + 1) * (degree + 2) * (degree + 3)) // 6
 
 
 def facePointCount(degree):
+    """The number of nodes of a triangle of the output, which grows with its degree."""
     return ((degree + 1) * (degree + 2)) // 2
 
 
@@ -187,6 +191,7 @@ def addIntegration(generator, aderdg, targets):
 
 
 def includeTensors(matricesDir, includeTensors):
+    """Adds the matrices that the C++ code reads although no kernel uses them."""
     vtkbase = parseJSONMatrixFile(shared(matricesDir, "vtkbase.json"))
     for x in vtkbase.__dict__:
         if isinstance(vtkbase.__dict__[x], dict):

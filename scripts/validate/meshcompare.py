@@ -334,6 +334,9 @@ def list_quantities(file):
 
 
 def compare(file, file_ref, epsilon, report_json=None, category="mesh"):
+    """Compares the last output of two files (see above) and prints the errors. Ends the
+    script with 1 if one exceeds `epsilon`, or if the global ids do not match. Writes
+    the errors to `report_json`, too."""
     mesh = sx.seissolxdmf(file)
     mesh_ref = sx.seissolxdmf(file_ref)
 
