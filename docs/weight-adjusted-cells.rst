@@ -493,7 +493,13 @@ by :math:`t = 1`. Where the material varies smoothly -- a cosine bump by 2 in th
 density and by 4 in :math:`\lambda` and :math:`\mu` over :math:`0.5 < x < 1.5` --
 the weight-adjusted cells are as accurate as the plain ones: with all of them
 weight-adjusted, eight receivers differ from a run on cells half as large by 2.25e-2
-in the stresses (relative, over the whole run), and by 2.21e-2 with none.
+in the stresses (relative, over the whole run), and by 2.21e-2 with none. Both have the
+full order against an exact solution, the layer of :doc:`physical-models` whose moduli
+fall towards its free surfaces (``graded-layer`` and ``graded-layer-weighted`` in the
+:doc:`verification-suite`): on 3, 6 and 12 cells over its height, the relative L2 error of
+the velocity at order 4 is 1.9e-2, 1.1e-3 and 6.4e-5 with every cell weight-adjusted, and
+1.8e-2, 1.1e-3 and 6.5e-5 with none. At order 6, on 3 and 6 cells, it is 4.4e-5 and 5.1e-7
+with either.
 
 With the default, ``weightadjustedjumpratio = 2``, the first slab weight-adjusts
 the same 414 cells, and its energies are those of the run with 1 bit for bit. A
