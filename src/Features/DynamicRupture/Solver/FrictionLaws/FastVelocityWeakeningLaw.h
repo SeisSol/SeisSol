@@ -292,7 +292,11 @@ class FastVelocityWeakeningLaw
     step.steadyState = friction - p.a * step.logRate;
     step.steadyStateSlope = frictionSlope - p.a;
     if (c < rs::asymptoticExponent<real>()) {
-      const real difference = -expm1(static_cast<real>(-2) * c);
+      // (The friction of a fault that strengthens with the slip rate falls to zero at the lowest
+      // ones, and the state variable of its steady state without bound. The bound leaves the
+      // product with the relaxation, which vanishes there, a number.)
+      const real difference =
+          std::max(-expm1(static_cast<real>(-2) * c), std::numeric_limits<real>::min());
       step.steadyState += p.a * log(difference);
       // coth(f_ss / a) = (2 - d) / d
       step.steadyStateSlope =

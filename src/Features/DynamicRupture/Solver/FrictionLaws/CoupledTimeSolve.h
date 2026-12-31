@@ -217,9 +217,9 @@ SEISSOL_HOSTDEVICE inline PointSolution<RealT, TimePoints>
     }
 
     // Where the strength dominates the residual, it is nearly linear in log V, and in V where the
-    // radiation damping does.
+    // radiation damping does; but a step in V that ends at zero or below tells no slip rate.
     const auto moved = [&](std::uint32_t j, RealT step) {
-      const RealT x = slope[j] < -Two * v[j]
+      const RealT x = slope[j] < -Two * v[j] || step <= -One
                           ? v[j] * exp(std::min(std::max(step, -LogClip), LogClip))
                           : v[j] * (One + step);
       return std::min(std::max(x, Lowest), freeSlip(j));

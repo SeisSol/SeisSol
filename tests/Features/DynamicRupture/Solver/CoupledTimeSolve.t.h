@@ -14,6 +14,7 @@
 #include "Core/Common/Real.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Physics/Dual.h"
+#include "Features/DynamicRupture/Physics/RateAndStateCommon.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/AgingLaw.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/CoupledTimeSolve.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FastVelocityWeakeningLaw.h"
@@ -724,49 +725,77 @@ TEST_CASE_TEMPLATE_DEFINE("DR coupled time solve: points at the ends of the rang
     // -a, as the steady-state friction stays at mu_w
     CHECK(relative(step.steadyStateSlope, -0.01, 1e-3) <= 0.01);
   }
+  // solves the problem, and checks that its residual changes its sign next to the solution
+  const auto check = [&](const auto& law, double state, double start) {
+    const auto state0 = static_cast<real>(state);
+    const auto solution = coupled::solve<LawT>(
+        law, problem, deltaT, state0, static_cast<real>(start), tolerance, 60 * TimePoints);
+    REQUIRE(solution.converged);
+    real change = 0;
+    for (std::uint32_t o = 0; o < TimePoints; ++o) {
+      CAPTURE(o);
+      const auto residual = [&](double by, real* changeAt) {
+        const auto v = static_cast<real>(solution.slipRate[o] * by);
+        const auto step = LawT::coupledStateStep(law, v, deltaT[o]);
+        const real after = change + LawT::coupledStateChange(step, state0 + change);
+        if (changeAt != nullptr) {
+          *changeAt = after;
+        }
+        const auto friction = LawT::coupledFriction(law, step, v, state0 + after);
+        return problem.invEta * (problem.tau[o] - problem.absSigma[o] * friction.mu) - v;
+      };
+      const double by = std::is_same_v<real, float> ? 1e-3 : 1e-9;
+      CHECK(residual(1 - by, nullptr) > 0);
+      CHECK(residual(1 + by, nullptr) < 0);
+      real next{};
+      residual(1, &next);
+      change = next;
+    }
+    CHECK(relative(solution.stateVariableBuffer, change, 1e-3) <=
+          10 * static_cast<double>(tolerance));
+  };
   SUBCASE("from rest to a fast slip rate, and back") {
     // the state variable of a fault at rest does not bear the load, that of a sliding one does
-    const auto check = [&](double state, double start, double sigma) {
+    const auto under = [&](double state, double start, double sigma) {
       for (std::uint32_t o = 0; o < TimePoints; ++o) {
         problem.absSigma[o] = static_cast<real>(sigma * (1 + 0.01 * o));
       }
-      const auto state0 = static_cast<real>(state);
-      const auto solution = coupled::solve<LawT>(parameters,
-                                                 problem,
-                                                 deltaT,
-                                                 state0,
-                                                 static_cast<real>(start),
-                                                 tolerance,
-                                                 60 * TimePoints);
-      REQUIRE(solution.converged);
-      // the residual changes its sign next to the solution
-      real change = 0;
-      for (std::uint32_t o = 0; o < TimePoints; ++o) {
-        CAPTURE(o);
-        const auto residual = [&](double by, real* changeAt) {
-          const auto v = static_cast<real>(solution.slipRate[o] * by);
-          const auto step = LawT::coupledStateStep(parameters, v, deltaT[o]);
-          const real after = change + LawT::coupledStateChange(step, state0 + change);
-          if (changeAt != nullptr) {
-            *changeAt = after;
-          }
-          const auto friction = LawT::coupledFriction(parameters, step, v, state0 + after);
-          return problem.invEta * (problem.tau[o] - problem.absSigma[o] * friction.mu) - v;
-        };
-        const double by = std::is_same_v<real, float> ? 1e-3 : 1e-9;
-        CHECK(residual(1 - by, nullptr) > 0);
-        CHECK(residual(1 + by, nullptr) < 0);
-        real next{};
-        residual(1, &next);
-        change = next;
-      }
-      CHECK(relative(solution.stateVariableBuffer, change, 1e-3) <=
-            10 * static_cast<double>(tolerance));
+      check(parameters, state, start);
     };
-    check(0.2, 1e-16, 5e7);
-    check(0.9, 5.0, 5e7);
-    check(0.9, 1e-35, 3e7);
-    check(0.4, 1e-8, 1e6);
+    under(0.2, 1e-16, 5e7);
+    under(0.9, 5.0, 5e7);
+    under(0.9, 1e-35, 3e7);
+    under(0.4, 1e-8, 1e6);
+  }
+
+  // A fault that strengthens with the slip rate so much that the steady-state friction is zero at
+  // the lowest slip rates, where the state variable of the steady state has no bound.
+  const Face<Cfg> strengtheningFace(0.02, 0.01, 0.55, 0.25, 1e-6);
+  const auto strengthening = LawT::coupledParameters(strengtheningFace.data, 0, 0);
+  SUBCASE("at the lowest slip rate, a strengthening fault keeps its state variable") {
+    const auto step =
+        LawT::coupledStateStep(strengthening, rs::almostZero<real>(), static_cast<real>(1e-3));
+    const auto state = static_cast<real>(0.4);
+    CHECK(LawT::coupledState(step, state) == state);
+    real slope{};
+    real decay{};
+    LawT::coupledStateDerivatives(step, state, state, slope, decay);
+    CHECK(std::abs(slope) <= static_cast<real>(1e-30));
+    CHECK(decay == static_cast<real>(1));
+  }
+  SUBCASE("a strengthening fault under a load that falls within the step") {
+    // From the slip rate of the start, the step to the lower load ends below zero if it is linear
+    // in the slip rate, as the radiation damping dominates the residual.
+    constexpr double Start = 1.0;
+    constexpr double State = 0.43;
+    constexpr double Sigma = 5e7;
+    const double strength = Sigma * (State + 0.02 * std::log(Start / 1e-6));
+    for (std::uint32_t o = 0; o < TimePoints; ++o) {
+      const double residual = o % 2 == 0 ? 0.6 : -2.1;
+      problem.absSigma[o] = static_cast<real>(Sigma);
+      problem.tau[o] = static_cast<real>(strength + 4.6e6 * (Start + residual));
+    }
+    check(strengthening, State, Start);
   }
 }
 
