@@ -76,13 +76,23 @@ class LoopStatistics {
   void recordLayers() { recordLayers_ = true; }
   [[nodiscard]] bool recordsLayers() const { return recordLayers_; }
 
+  /// The loops of one region on one layer.
+  struct LayerLoops {
+    /// The median time of a loop, in seconds. It leaves out the few loops that take much longer
+    /// than the others, such as the first ones, which e.g. capture graphs or touch memory for the
+    /// first time.
+    double time{0};
+    std::size_t loops{0};
+    /// the number of iterations of a loop, e.g. the cells of the layer
+    std::size_t iterations{0};
+  };
+
+  //! @brief The loops of `region` on the layer `subRegion` since recordLayers().
+  [[nodiscard]] LayerLoops layerLoops(unsigned region, unsigned subRegion) const;
+
   /**
    * @brief The time the loops of `region` spent on the layer `subRegion` since recordLayers(): the
-   * median time of a loop, times the number of loops.
-   *
-   * The median leaves out the few loops that take much longer than the others, such as the first
-   * ones, which e.g. capture graphs or touch memory for the first time. Zero for a layer without
-   * loops.
+   * median time of a loop, times the number of loops. Zero for a layer without loops.
    */
   [[nodiscard]] double layerTime(unsigned region, unsigned subRegion) const;
 
@@ -92,6 +102,7 @@ class LoopStatistics {
     //! the times of the first MaxLayerSamples loops, for their median
     std::vector<double> times;
     std::size_t loops{0};
+    std::size_t iterations{0};
   };
   static constexpr std::size_t MaxLayerSamples = 4096;
 

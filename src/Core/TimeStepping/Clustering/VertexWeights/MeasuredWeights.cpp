@@ -9,6 +9,8 @@
 
 #include "Alignment.h"
 #include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/ConfigRegistry.h"
+#include "Core/Common/ConfigValue.h"
 #include "Core/Geometry/MeshReader.h"
 #include "Core/IO/Reader/Distribution.h"
 #include "Core/IO/Reader/File/Hdf5Reader.h"
@@ -19,6 +21,7 @@
 #include "Core/Monitoring/LoopStatistics.h"
 #include "Core/Parallel/Helper.h"
 #include "Core/Parallel/MPI.h"
+#include "Core/TimeStepping/Clustering/VertexWeights/LoopCosts.h"
 #include "Core/TimeStepping/Clustering/VertexWeights/MeasuredCellCosts.h"
 #include "Core/TimeStepping/Clustering/VertexWeights/WeightsModels.h"
 
@@ -27,12 +30,14 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <hdf5.h>
 #include <limits>
 #include <mpi.h>
 #include <numeric>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <utils/env.h>
 #include <utils/logger.h>
@@ -96,6 +101,61 @@ void writeRun(hid_t file,
   checked(H5Sclose(fileSpace), name, fileName);
 }
 
+//! the loops that count: those over the cells, over the point sources in them, and over the faces
+constexpr std::array Regions{"computeLocalIntegration",
+                             "computeNeighboringIntegration",
+                             "computePointSources",
+                             "computeDynamicRupture"};
+constexpr std::size_t SourceRegion = 2;
+constexpr std::size_t FaceRegion = 3;
+
+/// What the loops take by the fits to the times of all ranks, for each of the Regions in each
+/// configuration. Collective.
+std::vector<LoopCost> costsOfAllRanks(const std::vector<LoopCostFit>& fits, MPI_Comm comm) {
+  std::vector<double> sums;
+  for (const auto& fit : fits) {
+    sums.insert(sums.end(), fit.sums().begin(), fit.sums().end());
+  }
+  Mpi::mpi.allreduceContainer(sums, MPI_SUM, comm);
+
+  std::vector<LoopCost> costs(fits.size());
+  LoopCostFit::Sums ofFit{};
+  for (std::size_t i = 0; i < fits.size(); ++i) {
+    std::copy_n(
+        sums.begin() + static_cast<std::ptrdiff_t>(i * ofFit.size()), ofFit.size(), ofFit.begin());
+    // Often, all sources of a run are in one layer, and so are the faces of a small fault. Such a
+    // loop has a fixed part all the same: about that of the local integration.
+    const auto localRegion = i - i % Regions.size();
+    costs[i] = LoopCostFit(ofFit).cost(costs[localRegion].fixed);
+  }
+  return costs;
+}
+
+/// `costs`: those of costsOfAllRanks()
+void logLoopCosts(const std::vector<LoopCost>& costs) {
+  constexpr double Nanoseconds = 1e9;
+  constexpr double Microseconds = 1e6;
+  for (std::size_t config = 0; config * Regions.size() < costs.size(); ++config) {
+    const auto name = configName(configValue(config));
+    const auto report = [&](const char* element, const LoopCost& cost) {
+      if (cost.fixed + cost.perElement > 0) {
+        logInfo() << "A step of a" << element << "of" << name << "takes"
+                  << Nanoseconds * cost.perElement << "ns, and one of a layer of them"
+                  << Microseconds * cost.fixed << "us more.";
+      }
+    };
+    const auto* ofConfig = &costs[config * Regions.size()];
+    LoopCost cells;
+    std::for_each_n(ofConfig, SourceRegion, [&](const LoopCost& cost) {
+      cells.fixed += cost.fixed;
+      cells.perElement += cost.perElement;
+    });
+    report("cell", cells);
+    report("point source", ofConfig[SourceRegion]);
+    report("fault face", ofConfig[FaceRegion]);
+  }
+}
+
 } // namespace
 
 std::optional<MeasuredCellCosts> measureCellCosts(const LoopStatistics& statistics,
@@ -105,10 +165,9 @@ std::optional<MeasuredCellCosts> measureCellCosts(const LoopStatistics& statisti
                                                   const geometry::MeshReader& meshReader,
                                                   double simulatedTime,
                                                   MPI_Comm comm) {
-  const auto cellRegions = std::array{statistics.getRegion("computeLocalIntegration"),
-                                      statistics.getRegion("computeNeighboringIntegration"),
-                                      statistics.getRegion("computePointSources")};
-  const auto faceRegion = statistics.getRegion("computeDynamicRupture");
+  std::array<unsigned, Regions.size()> regions{};
+  std::ranges::transform(
+      Regions, regions.begin(), [&](const char* name) { return statistics.getRegion(name); });
 
   const auto& colorMap = ltsStorage.getColorMap();
   const auto colors = colorMap.size();
@@ -124,27 +183,41 @@ std::optional<MeasuredCellCosts> measureCellCosts(const LoopStatistics& statisti
     identifier.halo = HaloType::Interior;
     return colorMap.colorId(identifier);
   };
-  std::vector<double> cellTime(colors, 0.0);
-  std::vector<double> faceTime(colors, 0.0);
-  double measured = 0;
-  for (std::size_t color = 0; color < colors; ++color) {
-    if (ltsStorage.layer(color).getIdentifier().halo == HaloType::Ghost) {
-      continue;
+  const auto forLoops = [&](const auto& function) {
+    for (std::size_t color = 0; color < colors; ++color) {
+      const auto identifier = ltsStorage.layer(color).getIdentifier();
+      if (identifier.halo != HaloType::Ghost) {
+        for (std::size_t region = 0; region < regions.size(); ++region) {
+          const auto kind = regions.size() * identifier.config + region;
+          function(color, region, kind, statistics.layerLoops(regions[region], color));
+        }
+      }
     }
-    double time = 0;
-    for (const auto region : cellRegions) {
-      time += statistics.layerTime(region, color);
-    }
-    const auto face = statistics.layerTime(faceRegion, color);
-    cellTime[groupOf(color)] += time;
-    faceTime[groupOf(color)] += face;
-    measured += time + face;
-  }
+  };
 
+  // what the loops of a region over the layers of a configuration take in general, on all ranks
+  std::vector<LoopCostFit> fits(regions.size() * builtConfigCount());
+  double measured = 0;
+  forLoops([&](std::size_t /*color*/, std::size_t /*region*/, std::size_t kind, const auto& loops) {
+    fits[kind].add(static_cast<double>(loops.iterations), loops.time);
+    measured += loops.time;
+  });
   const int timed = Mpi::mpi.allreduce(measured > 0 ? 1 : 0, MPI_MIN, comm);
   if (timed == 0) {
     return {};
   }
+  const auto loopCosts = costsOfAllRanks(fits, comm);
+  logLoopCosts(loopCosts);
+
+  std::vector<LoopTime> cellLoops(colors);
+  std::vector<LoopTime> faceLoops(colors);
+  forLoops([&](std::size_t color, std::size_t region, std::size_t kind, const auto& loops) {
+    auto& group = region == FaceRegion ? faceLoops[groupOf(color)] : cellLoops[groupOf(color)];
+    group.add(static_cast<double>(loops.loops),
+              loops.time,
+              static_cast<double>(loops.iterations),
+              loopCosts[kind]);
+  });
 
   const auto& elements = meshReader.getElements();
   const auto& faults = meshReader.getFault();
@@ -165,12 +238,29 @@ std::optional<MeasuredCellCosts> measureCellCosts(const LoopStatistics& statisti
     }
   }
 
+  // per element of each group: the time, and the fixed part of it
+  const auto perElement = [&](const std::vector<LoopTime>& loops,
+                              const std::vector<double>& counts) {
+    std::vector<std::pair<double, double>> times(colors);
+    for (std::size_t group = 0; group < colors; ++group) {
+      if (counts[group] > 0) {
+        const auto& time = loops[group];
+        times[group] = {time.total() / counts[group],
+                        (time.total() - time.ofElements()) / counts[group]};
+      }
+    }
+    return times;
+  };
+  const auto cellTimes = perElement(cellLoops, cells);
+  const auto faceTimes = perElement(faceLoops, faces);
+
   MeasuredCellCosts costs;
   costs.ids.resize(elements.size());
   costs.costs.resize(elements.size());
+  costs.fixedCosts.resize(elements.size());
   for (std::size_t cell = 0; cell < elements.size(); ++cell) {
     costs.ids[cell] = elements[cell].globalId;
-    costs.costs[cell] = cellTime[cellGroup[cell]] / cells[cellGroup[cell]];
+    std::tie(costs.costs[cell], costs.fixedCosts[cell]) = cellTimes[cellGroup[cell]];
   }
 
   // a face goes to the cells at it that are on this rank; a face between two ranks is computed on
@@ -180,23 +270,23 @@ std::optional<MeasuredCellCosts> measureCellCosts(const LoopStatistics& statisti
     if (!position.has_value()) {
       continue;
     }
-    const auto group = groupOf(position->color);
+    const auto& [time, fixedTime] = faceTimes[groupOf(position->color)];
     const auto& fault = faults[face];
     const bool plus = fault.element.hasValue();
     const bool minus = fault.neighborElement.hasValue();
     const double share = plus && minus ? 0.5 : 1.0;
-    const double time = share * faceTime[group] / faces[group];
-    if (plus) {
-      costs.costs[fault.element.value()] += time;
-    }
-    if (minus) {
-      costs.costs[fault.neighborElement.value()] += time;
+    for (const auto& side : {fault.element, fault.neighborElement}) {
+      if (side.hasValue()) {
+        costs.costs[side.value()] += share * time;
+        costs.fixedCosts[side.value()] += share * fixedTime;
+      }
     }
   }
 
   if (simulatedTime > 0) {
-    for (auto& cost : costs.costs) {
-      cost /= simulatedTime;
+    for (std::size_t cell = 0; cell < elements.size(); ++cell) {
+      costs.costs[cell] /= simulatedTime;
+      costs.fixedCosts[cell] /= simulatedTime;
     }
   }
   return costs;
@@ -224,6 +314,14 @@ void writeCellCosts(const std::string& file,
            costs.costs.size(),
            total,
            file);
+  writeRun(h5file,
+           "fixedcosts",
+           H5T_NATIVE_DOUBLE,
+           costs.fixedCosts.data(),
+           first,
+           costs.fixedCosts.size(),
+           total,
+           file);
 
   // the simulated time the costs were measured over, for whoever looks at them
   const hid_t scalar = checked(H5Screate(H5S_SCALAR), "H5Screate", file);
@@ -240,6 +338,7 @@ void writeCellCosts(const std::string& file,
 std::vector<double> distributeCellCosts(const MeasuredCellCosts& costs,
                                         std::size_t firstCell,
                                         std::size_t count,
+                                        bool withFixedCosts,
                                         MPI_Comm comm) {
   const auto [measuredFirst, measuredTotal] = runOf(costs.ids.size(), comm);
   const auto [first, total] = runOf(count, comm);
@@ -252,26 +351,42 @@ std::vector<double> distributeCellCosts(const MeasuredCellCosts& costs,
   std::iota(cells.begin(), cells.end(), firstCell);
   io::reader::Distributor distributor(comm);
   distributor.setup(costs.ids, cells);
+  auto wanted = costs.costs;
+  if (!withFixedCosts) {
+    std::ranges::transform(wanted, costs.fixedCosts, wanted.begin(), std::minus<>());
+  }
   std::vector<double> result(count);
-  distributor.distribute(result.data(), costs.costs.data()).complete();
+  distributor.distribute(result.data(), wanted.data()).complete();
   return result;
 }
 
 std::vector<double> readCellCosts(const std::string& file,
                                   std::size_t firstCell,
                                   std::size_t count,
+                                  bool withFixedCosts,
                                   MPI_Comm comm) {
   MeasuredCellCosts costs;
   io::reader::file::Hdf5Reader reader(comm);
   reader.openFile(file);
   costs.ids = reader.readData<std::size_t>("ids");
   costs.costs = reader.readData<double>("costs");
-  reader.closeFile();
-  if (costs.ids.size() != costs.costs.size()) {
-    logError() << "The file" << file << "holds" << costs.ids.size() << "cell ids, but"
-               << costs.costs.size() << "costs.";
+  costs.fixedCosts.resize(costs.costs.size());
+  if (!withFixedCosts) {
+    if (reader.hasEntry("fixedcosts")) {
+      costs.fixedCosts = reader.readData<double>("fixedcosts");
+    } else {
+      logWarning()
+          << "The file" << file
+          << "does not say which part of a cost is a share of the fixed costs of the loops, "
+             "as an older version wrote it. So the cells count with all of their costs.";
+    }
   }
-  return distributeCellCosts(costs, firstCell, count, comm);
+  reader.closeFile();
+  if (costs.ids.size() != costs.costs.size() || costs.ids.size() != costs.fixedCosts.size()) {
+    logError() << "The file" << file << "holds" << costs.ids.size() << "cell ids, but"
+               << costs.costs.size() << "costs and" << costs.fixedCosts.size() << "fixed ones.";
+  }
+  return distributeCellCosts(costs, firstCell, count, withFixedCosts, comm);
 }
 
 std::vector<std::size_t> constraintGroups(const std::vector<double>& shares, double minShare) {
@@ -309,6 +424,8 @@ void MeasuredWeights::readSettings() {
   // much less that their devices computed only 65 to 73 % of the time in the Turkey case
   constexpr double GroupImbalance{1.02};
   const bool concurrent = isDeviceOn() && useConcurrentClusters(env);
+  // while the loops over a few cells take their fixed time there, the device computes others
+  withFixedCosts_ = !concurrent;
   minShare_ = env.get<double>("MEASURED_CLUSTER_SHARE", concurrent ? ConcurrentClusterShare : 0.0);
   groupImbalance_ = env.get("MEASURED_CLUSTER_IMBALANCE", GroupImbalance);
 }
@@ -320,13 +437,14 @@ std::size_t MeasuredWeights::evaluateNumberOfConstraints() {
 
   // the cells of this rank are a run of those of the file
   const auto first = runOf(count, comm).first;
+  const std::string which = withFixedCosts_ ? "." : "(without the fixed costs of the loops).";
   if (costs_ != nullptr) {
-    logInfo() << "Partition by the costs of the cells measured in the run before.";
+    logInfo() << "Partition by the costs of the cells measured in the run before" << which.c_str();
   } else {
-    logInfo() << "Partition by the costs of the cells measured in" << file_;
+    logInfo() << "Partition by the costs of the cells measured in" << file_ << which.c_str();
   }
-  cellCosts_ = costs_ != nullptr ? distributeCellCosts(*costs_, first, count, comm)
-                                 : readCellCosts(file_, first, count, comm);
+  cellCosts_ = costs_ != nullptr ? distributeCellCosts(*costs_, first, count, withFixedCosts_, comm)
+                                 : readCellCosts(file_, first, count, withFixedCosts_, comm);
 
   const auto clusters = clustering.clusterCount();
   if (!(minShare_ > 0)) {

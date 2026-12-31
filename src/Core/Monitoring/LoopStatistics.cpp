@@ -95,22 +95,28 @@ void LoopStatistics::addTime(unsigned region,
         samples.times.push_back(time);
       }
       ++samples.loops;
+      samples.iterations = numIterations;
     }
   }
 }
 
-double LoopStatistics::layerTime(unsigned region, unsigned subRegion) const {
+LoopStatistics::LayerLoops LoopStatistics::layerLoops(unsigned region, unsigned subRegion) const {
   if (region >= layers_.size() || subRegion >= layers_[region].size()) {
-    return 0;
+    return {};
   }
   const auto& samples = layers_[region][subRegion];
   if (samples.times.empty()) {
-    return 0;
+    return {};
   }
   auto times = samples.times;
   const auto middle = times.begin() + static_cast<std::ptrdiff_t>(times.size() / 2);
   std::nth_element(times.begin(), middle, times.end());
-  return *middle * static_cast<double>(samples.loops);
+  return {.time = *middle, .loops = samples.loops, .iterations = samples.iterations};
+}
+
+double LoopStatistics::layerTime(unsigned region, unsigned subRegion) const {
+  const auto loops = layerLoops(region, subRegion);
+  return loops.time * static_cast<double>(loops.loops);
 }
 
 void LoopStatistics::reset() {

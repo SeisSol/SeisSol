@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <filesystem>
+#include <hdf5.h>
 #include <mpi.h>
 #include <string>
 #include <vector>
@@ -28,7 +29,8 @@ constexpr std::size_t CellsPerRank = 7;
 
 /**
  * The costs a run measured, as a partition leaves them: rank r holds the cells r, r + size, ...
- * (backwards, so that no rank holds its cells in order), each costing a tenth of its id.
+ * (backwards, so that no rank holds its cells in order), each costing a tenth of its id, a quarter
+ * of which is a share of the fixed costs of the loops.
  */
 inline initializer::MeasuredCellCosts scattered() {
   const auto rank = static_cast<std::size_t>(Mpi::mpi.rank());
@@ -37,9 +39,11 @@ inline initializer::MeasuredCellCosts scattered() {
   for (std::size_t cell = rank; cell < CellsPerRank * size; cell += size) {
     costs.ids.push_back(cell);
     costs.costs.push_back(0.1 * static_cast<double>(cell));
+    costs.fixedCosts.push_back(0.025 * static_cast<double>(cell));
   }
   std::ranges::reverse(costs.ids);
   std::ranges::reverse(costs.costs);
+  std::ranges::reverse(costs.fixedCosts);
   return costs;
 }
 
@@ -61,10 +65,15 @@ TEST_CASE("Measured costs reach the ranks that read the cells" * doctest::test_s
   const auto costs = scattered();
   const auto [first, count] = runOfRank();
 
-  const auto received = initializer::distributeCellCosts(costs, first, count, Mpi::mpi.comm());
-  REQUIRE(received.size() == count);
-  for (std::size_t i = 0; i < count; ++i) {
-    CHECK(received[i] == doctest::Approx(0.1 * static_cast<double>(first + i)));
+  for (const auto withFixedCosts : {true, false}) {
+    CAPTURE(withFixedCosts);
+    const auto received =
+        initializer::distributeCellCosts(costs, first, count, withFixedCosts, Mpi::mpi.comm());
+    REQUIRE(received.size() == count);
+    for (std::size_t i = 0; i < count; ++i) {
+      const auto cost = (withFixedCosts ? 0.1 : 0.075) * static_cast<double>(first + i);
+      CHECK(received[i] == doctest::Approx(cost));
+    }
   }
 }
 
@@ -82,10 +91,34 @@ TEST_CASE("Measured costs go through a file" * doctest::test_suite("mpi")) {
   initializer::writeCellCosts(file, costs, 2.5, Mpi::mpi.comm());
 
   const auto [first, count] = runOfRank();
-  const auto read = initializer::readCellCosts(file, first, count, Mpi::mpi.comm());
-  REQUIRE(read.size() == count);
-  for (std::size_t i = 0; i < count; ++i) {
-    CHECK(read[i] == doctest::Approx(0.1 * static_cast<double>(first + i)));
+  for (const auto withFixedCosts : {true, false}) {
+    CAPTURE(withFixedCosts);
+    const auto read =
+        initializer::readCellCosts(file, first, count, withFixedCosts, Mpi::mpi.comm());
+    REQUIRE(read.size() == count);
+    for (std::size_t i = 0; i < count; ++i) {
+      const auto cost = (withFixedCosts ? 0.1 : 0.075) * static_cast<double>(first + i);
+      CHECK(read[i] == doctest::Approx(cost));
+    }
+  }
+
+  // a file of an older version does not name the fixed costs: the cells count with all of theirs
+  Mpi::mpi.barrier();
+  if (Mpi::mpi.rank() == 0) {
+    const hid_t h5file = H5Fopen(file.c_str(), H5F_ACC_RDWR, H5P_DEFAULT);
+    REQUIRE(h5file >= 0);
+    CHECK(H5Ldelete(h5file, "fixedcosts", H5P_DEFAULT) >= 0);
+    CHECK(H5Fclose(h5file) >= 0);
+  }
+  Mpi::mpi.barrier();
+  for (const auto withFixedCosts : {true, false}) {
+    CAPTURE(withFixedCosts);
+    const auto read =
+        initializer::readCellCosts(file, first, count, withFixedCosts, Mpi::mpi.comm());
+    REQUIRE(read.size() == count);
+    for (std::size_t i = 0; i < count; ++i) {
+      CHECK(read[i] == doctest::Approx(0.1 * static_cast<double>(first + i)));
+    }
   }
 
   Mpi::mpi.barrier();

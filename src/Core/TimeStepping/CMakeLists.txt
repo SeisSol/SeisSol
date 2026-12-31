@@ -25,6 +25,7 @@ add_library(seissol-timestepping OBJECT
     Clustering/Placement/ClusterPlacement.cpp
     Clustering/Placement/RankLeveling.cpp
     Clustering/TimestepHistogram.cpp
+    Clustering/VertexWeights/LoopCosts.cpp
     Clustering/VertexWeights/MeasuredWeights.cpp
     Clustering/VertexWeights/VertexWeightModel.cpp
     Clustering/VertexWeights/WeightsModels.cpp

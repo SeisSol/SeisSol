@@ -21,6 +21,9 @@ struct MeasuredCellCosts {
   //! the cells, by their ids in the mesh file; in the order of the elements of the mesh reader
   std::vector<std::size_t> ids;
   std::vector<double> costs;
+  //! the part of each cost that is a share of the fixed costs of the loops, which take that long
+  //! however few cells they run over
+  std::vector<double> fixedCosts;
 };
 
 } // namespace seissol::initializer

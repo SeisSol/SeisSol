@@ -47,6 +47,7 @@
 #include <cstddef>
 #include <functional>
 #include <mpi.h>
+#include <numeric>
 #include <optional>
 #include <string>
 #include <utility>
@@ -178,15 +179,18 @@ json::Value writeVertexWeights(SeisSol& seissolInstance, double simulatedTime) {
     initializer::writeCellCosts(file, costs.value(), simulatedTime, Mpi::mpi.comm());
   }
 
-  // what the ranks cost, as measured: what partitioning by it would even out
-  double rankCost = 0;
-  for (const auto cost : costs->costs) {
-    rankCost += cost;
-  }
+  // what the ranks cost, as measured: what partitioning by it would even out (with concurrent
+  // clusters on a device, that is only what is not fixed; see initializer::MeasuredWeights)
+  const auto rankCost = std::accumulate(costs->costs.begin(), costs->costs.end(), 0.0);
+  const auto fixedCost = std::accumulate(costs->fixedCosts.begin(), costs->fixedCosts.end(), 0.0);
   const auto summary = statistics::parallelSummary(rankCost);
+  const auto variableSummary = statistics::parallelSummary(rankCost - fixedCost);
   logInfo() << "Per rank, the cells cost" << summary.mean
             << "s per simulated s on average, and up to" << summary.max << "("
-            << summary.max / summary.mean << "times the mean), as measured.";
+            << summary.max / summary.mean
+            << "times the mean), as measured; without the fixed costs of the loops,"
+            << variableSummary.mean << "s on average, and up to" << variableSummary.max << "("
+            << variableSummary.max / variableSummary.mean << "times the mean).";
   if (write) {
     logInfo() << "The measured costs of the cells (vertex weights) went to" << file;
   }
@@ -195,6 +199,7 @@ json::Value writeVertexWeights(SeisSol& seissolInstance, double simulatedTime) {
     section["file"] = file;
   }
   section["rankCost"] = monitoring::toJson(summary);
+  section["rankCostWithoutFixed"] = monitoring::toJson(variableSummary);
   // for the partition of the run after this one
   if (seissolInstance.measuringSteps().has_value()) {
     seissolInstance.cellCosts() = std::move(costs);

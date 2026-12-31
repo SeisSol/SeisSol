@@ -38,6 +38,9 @@ namespace seissol::initializer {
  * cluster share the time of its face loops the same way; a cell gets the share of each face it
  * lies at (a half, if the cell on the other side is on this rank as well).
  *
+ * Which part of a cost is a share of the fixed costs comes from the times of the layers of
+ * different sizes, on all ranks (see LoopCostFit and LoopTime).
+ *
  * Nothing if no loop was timed at all on some rank (as within recordings of super-timesteps, or on
  * HSA queues without DEVICE_HSA_QUEUE_TIMING). Collective.
  */
@@ -50,8 +53,8 @@ std::optional<MeasuredCellCosts> measureCellCosts(const LoopStatistics& statisti
                                                   MPI_Comm comm);
 
 /**
- * @brief Writes the measured costs of all ranks to the HDF5 file `file`, as the datasets `ids` and
- * `costs` (in no particular order of the cells). Collective.
+ * @brief Writes the measured costs of all ranks to the HDF5 file `file`, as the datasets `ids`,
+ * `costs` and `fixedcosts` (in no particular order of the cells). Collective.
  */
 void writeCellCosts(const std::string& file,
                     const MeasuredCellCosts& costs,
@@ -60,10 +63,14 @@ void writeCellCosts(const std::string& file,
 
 /**
  * @brief Reads the costs of the cells `firstCell` ... `firstCell + count - 1` (by their ids in the
- * mesh file) from a file writeCellCosts() wrote. Collective.
+ * mesh file) from a file writeCellCosts() wrote, with or without the fixed ones. Files of older
+ * versions do not name these: then, it is with them in any case. Collective.
  */
-std::vector<double>
-    readCellCosts(const std::string& file, std::size_t firstCell, std::size_t count, MPI_Comm comm);
+std::vector<double> readCellCosts(const std::string& file,
+                                  std::size_t firstCell,
+                                  std::size_t count,
+                                  bool withFixedCosts,
+                                  MPI_Comm comm);
 
 /**
  * @brief Brings the measured costs of the cells to the ranks that read the cells
@@ -72,6 +79,7 @@ std::vector<double>
 std::vector<double> distributeCellCosts(const MeasuredCellCosts& costs,
                                         std::size_t firstCell,
                                         std::size_t count,
+                                        bool withFixedCosts,
                                         MPI_Comm comm);
 
 /**
@@ -85,6 +93,9 @@ std::vector<std::size_t> constraintGroups(const std::vector<double>& shares, dou
 /**
  * @brief Vertex weights from measured costs: a cell weighs what it cost (see measureCellCosts()),
  * scaled such that the weights of all cells sum to those of ExponentialWeights.
+ *
+ * With concurrent clusters on a device, the fixed costs of the loops do not count: the device
+ * computes the cells of other clusters meanwhile.
  *
  * With SEISSOL_MEASURED_CLUSTER_SHARE=s, the time clusters go to groups of at least the share s of
  * the costs each (see constraintGroups()), and each group is a constraint of its own, with the
@@ -117,6 +128,7 @@ class MeasuredWeights : public VertexWeightModel {
   const MeasuredCellCosts* costs_{nullptr};
   double minShare_{0};
   double groupImbalance_{1.02};
+  bool withFixedCosts_{true};
   //! the costs of the cells of this rank, and the constraint of each cluster
   std::vector<double> cellCosts_;
   std::vector<std::size_t> groups_;

@@ -243,6 +243,10 @@ TEST_CASE("LoopStatistics layer times" * doctest::test_suite("monitoring")) {
     ls.addTime(work, 10, 3, 1.0);
     ls.addTime(work, 10, 3, 1.0);
     CHECK(ls.layerTime(work, 3) == doctest::Approx(5.0));
+    const auto loops = ls.layerLoops(work, 3);
+    CHECK(loops.time == doctest::Approx(1.0));
+    CHECK(loops.loops == 5);
+    CHECK(loops.iterations == 10);
   }
 
   SUBCASE("Layers and regions apart") {
@@ -253,6 +257,7 @@ TEST_CASE("LoopStatistics layer times" * doctest::test_suite("monitoring")) {
     CHECK(ls.layerTime(work, 1) == doctest::Approx(6.0));
     CHECK(ls.layerTime(work, 2) == 0.0);
     CHECK(ls.layerTime(work, 7) == 0.0);
+    CHECK(ls.layerLoops(work, 7).loops == 0);
     // a region outside of the kernels, such as an actor state, keeps no layers
     ls.addTime(state, 1, 0, 9.0);
     CHECK(ls.layerTime(state, 0) == 0.0);

@@ -284,6 +284,9 @@ The cells of a cluster share the time of its loops evenly, the interior and the 
 the fault faces of a cluster share the time of its dynamic rupture loops, and a cell gets the share of the faces it lies at.
 At the end, the run writes these costs, in seconds per simulated second, to :code:`<OutputFile>-vertexweights.h5`
 (the datasets :code:`ids`, the cells by their ids in the mesh file, and :code:`costs`).
+The dataset :code:`fixedcosts` says which part of a cost is a share of the fixed costs of the loops.
+It follows from the loops over layers of different sizes, on all ranks: they take a fixed time, and a time per cell,
+point source or fault face of a configuration, both of which the log names.
 A later run of the same mesh and clustering partitions by them with :code:`vertexWeightFile`;
 the weights sum to what the default model would give.
 
@@ -305,7 +308,12 @@ A run with :code:`VertexWeightOutput = 1` measures with the settings it runs wit
 the time clusters one after another: on GPUs, with ``SEISSOL_CONCURRENT_CLUSTERS=0`` and ``SEISSOL_TIMESTEPPING_PLAN=0``
 (the log warns otherwise).
 
-With concurrent clusters, balancing what the ranks cost in all is not enough: each cluster of a rank waits for those
+With concurrent clusters, the device computes the cells of other clusters while the loops over a few cells take their
+fixed time. So the partition leaves the fixed costs out there; otherwise, the few cells of the smallest time clusters
+would weigh as much as a large part of the mesh. (A :code:`vertexWeightFile` of an older version does not name them; its
+costs count as they are, with a warning.)
+
+Balancing what the ranks cost in all is not enough there, either: each cluster of a rank waits for those
 of its neighbors in every step, and a rank overlaps these waits only with the work of its other clusters.
 Partitioned by the costs in all, some ranks can get cells of the largest cluster only,
 and their neighbors wait for them.

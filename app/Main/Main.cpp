@@ -128,12 +128,18 @@ seissol::initializer::parameters::SeisSolParameters
  * time-stepping plan and recorded super-timesteps. With concurrent clusters, the time of a loop on
  * the device also counts the time its kernels share the device with those of other clusters, and
  * recorded super-timesteps time nothing at all.
+ *
+ * If the clusters of the actual run are `concurrent`, each layer still gets the memory of its own
+ * that it has there: the kernels of the cells can depend on that.
  */
 class MeasuringSettings {
   public:
-  MeasuringSettings() {
+  explicit MeasuringSettings(bool concurrent) {
     for (const auto* name : SequentialNames) {
       set(name, "0");
+    }
+    if (concurrent) {
+      set("SEISSOL_SCRATCHPAD_PER_LAYER", "1");
     }
   }
   // (the environment changes only before and after the runs, while no other thread reads it)
@@ -546,7 +552,7 @@ int main(int argc, char* argv[]) {
       // (see MeasuringSettings; the variables get read anew for the measuring run)
       std::optional<MeasuringSettings> measuringSettings;
       if (measuring) {
-        measuringSettings.emplace();
+        measuringSettings.emplace(isDeviceOn() && useConcurrentClusters(env));
       }
       const utils::Env measuringEnv("SEISSOL_");
 
