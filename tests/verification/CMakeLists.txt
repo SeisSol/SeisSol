@@ -158,7 +158,7 @@ endforeach()
 
 # those of the pre-runs that balance the stress with the weight (seissol_add_equilibrium), as well
 set(SEISSOL_LAYER_MESHES layers162 layers162-endless layers162-lts layers162-tags layer162
-                         layers144-fault)
+                         layer162-mountain layers144-fault)
 foreach (preset ${SEISSOL_LAYER_MESHES} layers162-slope)
   seissol_add_minimesh(NAME ${preset} PRESET ${preset})
 endforeach()
@@ -1077,9 +1077,9 @@ endfunction()
 
 # ---------------------------------------------------------------------------
 # seissol_add_equilibrium(NAME <name> [MESH mesh] [STRESS file] [MATERIAL file]
-#                         [RANKS n] [LTS] [REQUIRE key=value ...]
-#                         [SET Section.Key=Value ...] [FILES file ...]
-#                         [LABELS label ...])
+#                         [RANKS n] [LTS] [TIMESTEP dt]
+#                         [REQUIRE key=value ...] [SET Section.Key=Value ...]
+#                         [FILES file ...] [LABELS label ...])
 #
 # A pre-run that brings the stress of the easi file STRESS into balance with the
 # weight of the rock (seissol --equilibrium), and a few steps of a run that takes
@@ -1092,11 +1092,13 @@ endfunction()
 # at the nodes against the weight at them. The tolerances follow from the one of
 # the pre-run (cases/equilibrium.par); orders 2 and 3, whose cells keep more of its
 # waves, get wider ones; and where the polynomials of a cell cannot hold the stress
-# in balance, a multiple of what they leave out is added.
+# in balance, a multiple of what they leave out is added. Under a mountain, half of
+# the cells have to keep to them, and those at its foot to wider ones. TIMESTEP is
+# the one of the run, for a mesh whose cells do not allow the usual one.
 # ---------------------------------------------------------------------------
 
 function(seissol_add_equilibrium)
-  cmake_parse_arguments(EQ "LTS" "NAME;MESH;STRESS;MATERIAL;RANKS"
+  cmake_parse_arguments(EQ "LTS" "NAME;MESH;STRESS;MATERIAL;RANKS;TIMESTEP"
                         "REQUIRE;SET;FILES;LABELS" ${ARGN})
   if (NOT EQ_MESH)
     set(EQ_MESH layers162)
@@ -1108,9 +1110,11 @@ function(seissol_add_equilibrium)
     set(EQ_MATERIAL material-layers.yaml)
   endif()
   set(options "")
-  if (EQ_RANKS)
-    list(APPEND options RANKS ${EQ_RANKS})
-  endif()
+  foreach (option RANKS TIMESTEP)
+    if (EQ_${option})
+      list(APPEND options ${option} ${EQ_${option}})
+    endif()
+  endforeach()
   if (EQ_LTS)
     list(APPEND options LTS)
   endif()

@@ -4740,6 +4740,12 @@ def _command_plastic(args):
 # whose error is a multiple of the one of the best approximation.)
 BEYOND_POLYNOMIALS = 2.0
 
+# What may be left in the cells at the foot of a mountain, where the stress is singular as long as
+# the rock moves (see equilibrium.py), at any order: of the stress, relative to the largest one, and
+# of the weight at the nodes. At most 1.1e-3 and 1.5e-4 were seen, from a stress that lacked up to
+# 0.29 of the largest one.
+IN_VALLEYS = {"stress": 2e-3, "force-missing": 3e-4}
+
 
 def _command_equilibrium(args):
     """Hold the stress that the pre-run of a case found against the one in balance with the
@@ -4784,6 +4790,7 @@ def _command_equilibrium(args):
         periodic=spec["periodic"][0] and spec["periodic"][1],
         fixed=parameters.get("Equilibrium", "Sides") == "fixed",
         bottom=bottom,
+        falls=spec.get("mountain", [])[2:],
     )
     deviations, largest = problem.deviations(found, groups)
     # the check of the run after the pre-run (see _command_run), on the same stress
@@ -4811,16 +4818,18 @@ def _command_equilibrium(args):
         tolerance = max(tolerance, args.tolerance_single)
     # what a cell cannot hold is missing in any case
     beyond = problem.beyond_polynomials(found) / largest
-    allowed = tolerance + BEYOND_POLYNOMIALS * beyond
+    allowed = dict.fromkeys(deviations, tolerance + BEYOND_POLYNOMIALS * beyond)
+    if spec.get("mountain"):
+        allowed.update(IN_VALLEYS)
     print(
         "deviations from the stress in balance: "
         + ", ".join(f"{name}={value:.3g}" for name, value in deviations.items())
         + (f"; the best polynomials deviate by {beyond:.3g}" if beyond > 0.0 else "")
     )
     problems = [
-        f"{name} is {value:.3g}, above {allowed:.3g}"
+        f"{name} is {value:.3g}, above {allowed[name]:.3g}"
         for name, value in deviations.items()
-        if not value <= allowed
+        if not value <= allowed[name]
     ]
     if found.attributes["atRest"] != 1:
         problems.append("the stress was not at rest")

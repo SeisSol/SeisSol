@@ -36,9 +36,10 @@ The stress :math:`\sigma`, in which a tension is positive, carries the weight if
    \nabla \cdot \sigma + \rho \mathbf{g} = 0,
 
 with the density :math:`\rho` of the rock and all that is in it, and if there is no traction at
-the surface. Under a flat surface, and with a density that depends on the depth only, that is a
-vertical stress equal to the weight above, and horizontal stresses that depend on the depth only.
-Topography, and a density that changes sideways, need shear stresses as well.
+the surface. Under a flat surface, a vertical stress equal to the weight above does, together with
+horizontal stresses that depend on the depth only. Horizontal stresses that change along their own
+direction need shear stresses as well. Under topography, or where the density changes sideways,
+those that are a share of the vertical stress already do.
 
 Rock yields, and a fault slips, according to the effective stress
 :math:`\sigma' = \sigma + p I`, which leaves out the pressure :math:`p` in the pores, and files
@@ -103,8 +104,8 @@ cannot evaluate a model that reads files with ASAGI. In the report of the check
 Bringing it into balance
 ------------------------
 
-Under topography, or where the density changes sideways, no formula gives a stress that carries
-the weight. A pre-run finds one:
+Under topography, or where the density changes sideways, there is no formula for a realistic stress
+that carries the weight. A pre-run finds one:
 
 .. code-block:: bash
 
@@ -189,6 +190,12 @@ stress is to the exact one then also depends on the cells:
   20\ :math:`^\circ` with three layers, the stress is off by 7e-4, 3e-4, 1e-6 and 2e-7 of its
   largest value with the orders 2, 3, 4 and 6. **Take order 4 or higher**; an order lower than the
   one of the run makes the pre-run cheaper, and its file fits any order.
+- Along the ground of a sharp valley, and at every other edge of the surface that points into the
+  rock, the stress of the waves is singular. In the cells there, a part of what the first stress
+  lacked stays behind, at any order and size of the cells: about 1 % below flanks of 14\ :math:`^\circ`
+  and 27\ :math:`^\circ`. The stress carries the weight there as well, but it is not quite the one of
+  an elastic rock that has settled. So start from a stress that lacks as little as possible, e.g.
+  with the weight of the rock right above each point, up to the topography.
 - A stress that jumps has to do so at faces of the mesh, e.g. between two mesh groups. Within a
   cell, no polynomial holds a jump. It overshoots, there may be rock that yields for this reason
   only, and the stress goes on to change a little even though it carries the weight. TPV13 has such

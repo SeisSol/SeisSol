@@ -3397,7 +3397,8 @@ endforeach()
 #
 # On a slope, the rock also has to carry the part of the weight that pulls it down;
 # and one whose stiffness is another one in every direction moves sideways as it
-# settles. The bottom has to hold both.
+# settles. The bottom has to hold both. Under a mountain, whose flanks are inclined
+# along x and y, every column carries its own weight.
 #
 # A vertical stress that changes sideways as a cosine leaves one behind that no
 # polynomial meets: the pre-run comes near it as the best polynomials of the cells
@@ -3455,6 +3456,10 @@ seissol_add_equilibrium(NAME equilibrium-oblique REQUIRE equations=anisotropic
                         MATERIAL material-layers-oblique.yaml
                         SET "Equilibrium.Sides='fixed'"
                         LABELS periodic)
+seissol_add_equilibrium(NAME equilibrium-mountain ${SEISSOL_LAYERS_SOLID} MESH layer162-mountain
+                        STRESS equilibrium-stress-mountain.yaml
+                        # (its cells are flatter than those below a plane)
+                        TIMESTEP 3.0517578125e-05)
 seissol_add_equilibrium(NAME equilibrium-sideways ${SEISSOL_LAYERS_SOLID} MESH layer162
                         STRESS equilibrium-stress-sideways.yaml
                         SET "Equilibrium.Tolerance=1000.0")

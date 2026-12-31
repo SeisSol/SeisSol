@@ -1,0 +1,67 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A stress for layer162-mountain, whose surface falls by 0.25 |x + 15| + 0.5 |y + 15| from its
+# summit at z = 0. The rock weighs 26487 Pa/m. The vertical stress lacks 1e5 - 6487 z of the weight
+# above it, the same everywhere at one height, and the horizontal ones have 3/8 of that, which goes
+# as the rock settles.
+!Switch
+[s_xx, s_yy, s_xy, s_yz, s_xz]: !AffineMap
+  matrix:
+    s_xx: [0.0, 0.0, -2432.625]
+    s_yy: [0.0, 0.0, -2432.625]
+    s_xy: [0.0, 0.0, 0.0]
+    s_yz: [0.0, 0.0, 0.0]
+    s_xz: [0.0, 0.0, 0.0]
+  translation:
+    s_xx: 37500.0
+    s_yy: 37500.0
+    s_xy: 0.0
+    s_yz: 0.0
+    s_xz: 0.0
+[s_zz]: !Any
+  components:
+    - !AxisAlignedCuboidalDomainFilter
+      limits:
+        x: [-15.0, .inf]
+        y: [-15.0, .inf]
+        z: [-.inf, .inf]
+      components: !AffineMap
+        matrix:
+          s_zz: [6621.75, 13243.5, 20000.0]
+        translation:
+          s_zz: 397978.75
+    - !AxisAlignedCuboidalDomainFilter
+      limits:
+        x: [-.inf, -15.0]
+        y: [-15.0, .inf]
+        z: [-.inf, .inf]
+      components: !AffineMap
+        matrix:
+          s_zz: [-6621.75, 13243.5, 20000.0]
+        translation:
+          s_zz: 199326.25
+    - !AxisAlignedCuboidalDomainFilter
+      limits:
+        x: [-15.0, .inf]
+        y: [-.inf, -15.0]
+        z: [-.inf, .inf]
+      components: !AffineMap
+        matrix:
+          s_zz: [6621.75, -13243.5, 20000.0]
+        translation:
+          s_zz: 673.75
+    - !AxisAlignedCuboidalDomainFilter
+      limits:
+        x: [-.inf, -15.0]
+        y: [-.inf, -15.0]
+        z: [-.inf, .inf]
+      components: !AffineMap
+        matrix:
+          s_zz: [-6621.75, -13243.5, 20000.0]
+        translation:
+          s_zz: -197978.75

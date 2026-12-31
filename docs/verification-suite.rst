@@ -277,6 +277,7 @@ moves. ``run_case.py equilibrium`` holds this stress against the exact one, in e
   makes beside or below the mesh, in anisotropic rock, and with water;
 - on a slope of 20\ :math:`^\circ`, and in rock that moves sideways as it settles, the bottom holds a
   shear stress as well;
+- under a mountain with plane flanks, every column carries its own weight;
 - a vertical stress of 1 MPa that changes sideways as a cosine, half a wave over the width of the
   model, leaves the field of an Airy function. No polynomial meets it, so the pre-run has to come as
   near to it as the best polynomials of the cells do, up to a factor of 2. That is 1.4 to 1.7

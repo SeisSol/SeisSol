@@ -16,7 +16,7 @@ moves any more. What it adds is the stress of a displacement u,
 
 where p is the pressure in the pores, if the file gives one. Nothing moves across the sides and
 the bottom, along which the traction stays the one of s0 (rollers), or nothing moves there at all
-(fixed). Two problems of this kind have a solution in closed form.
+(fixed). Three problems of this kind have a solution in closed form.
 
 Layers: the medium, s0 and p depend on the depth below a plane surface only, which may be inclined
 if the model repeats itself along it, and with it its sides do not hold anything. Then u depends on
@@ -38,6 +38,16 @@ s_zz = f_xx, s_xz = -f_xz, and s_yy = nu (s_xx + s_zz), as nothing moves along y
 
     A = P (sinh h + h cosh h) / (k^2 (h + sinh h cosh h)),
     B = -P sinh h / (k^2 (h + sinh h cosh h)).
+
+A mountain: the surface of a homogeneous isotropic medium between rollers falls from a summit by
+b_x |x - x_0| + b_y |y - y_0|. If every column carries its own weight, i.e. s_zz is -rho g times the
+depth below the surface right above, and there is no other stress, then nothing is missing inside,
+nor at the surface, whatever its slope is. That is what the pre-run finds from an s0 that differs
+from it by C : (e_z e_z^T) times a function of the height, as the rock then has moved up and down
+only, and by the same everywhere at one height. On its way there, it moves in all directions. In
+front of the rollers, which are planes of symmetry, the foot of a flank is the ground of a valley,
+an edge of more than 180 degrees, where the stress is singular meanwhile. The cells around keep a
+part of what they cannot hold of it, which falls neither with their order nor with their size.
 
 The coordinates are those of the mesh, a tension is positive, and stresses are arrays with the
 components in the order xx, yy, zz, xy, yz, xz.
@@ -165,6 +175,21 @@ class Layers:
         slope = np.outer(self.motion(point, group, given, pressure), self.normal)
         added = np.einsum("ijkl,kl->ij", layer.stiffness, slope)
         return np.asarray(given, dtype=float) + components(added)
+
+
+class Mountain(Layers):
+    """A mountain of the medium `medium` in the mesh group `group`, whose surface falls by `falls`
+    per length along x and y from its summit at `summit`; it reaches down to `thickness` below it.
+    """
+
+    def __init__(self, summit, falls, group, medium, thickness, gravity):
+        super().__init__(summit, [0.0, 0.0, 1.0], [(group, medium, thickness)], gravity)
+        self.falls = np.asarray(falls, dtype=float)
+
+    def depth(self, point):
+        """How far a point is below the surface right above it."""
+        fallen = np.dot(self.falls, np.abs(self.surface[:2] - np.asarray(point)[:2]))
+        return super().depth(point) - float(fallen)
 
 
 class SidewaysLoad:
@@ -334,10 +359,21 @@ class Problem:
     `normal` is the one of the surface, `periodic` says whether the model repeats itself along it,
     and `fixed` whether its sides and its bottom hold it completely. Below the height `bottom`,
     SeisSol made the cells: they have the media and the stress at this height, and their own weight.
+    `falls` are those of a mountain, if the surface is one (see Mountain).
     """
 
     def __init__(
-        self, media, before, corners, groups, gravity, normal, periodic, fixed, bottom
+        self,
+        media,
+        before,
+        corners,
+        groups,
+        gravity,
+        normal,
+        periodic,
+        fixed,
+        bottom,
+        falls=(),
     ):
         self.before = before
         self.bottom = bottom
@@ -364,12 +400,22 @@ class Problem:
                 raise NoSolution(
                     f"the mesh groups {over} and {below} are not two layers"
                 )
-        self.layers = Layers(
-            self.surface,
-            normal,
-            [(group, media(group), upper - lower) for lower, upper, group in spans],
-            gravity,
-        )
+        if len(falls) > 0:
+            group = spans[0][2]
+            if len(spans) != 1 or fixed or periodic or "mu" not in media(group):
+                raise NoSolution("a mountain needs one isotropic medium on rollers")
+            places = corners.reshape(-1, 3)
+            summit = places[np.argmax(places[:, 2])]
+            self.layers = Mountain(
+                summit, falls, group, media(group), self.thickness, gravity
+            )
+        else:
+            self.layers = Layers(
+                self.surface,
+                normal,
+                [(group, media(group), upper - lower) for lower, upper, group in spans],
+                gravity,
+            )
         self.load = self._sideways_load(corners, spans, media)
 
     def _given(self, point, group):
@@ -389,7 +435,11 @@ class Problem:
         vertical = np.array(
             [self._given(np.array([x, *point[1:]]), group)[0][2] for x in places]
         )
-        if np.ptp(vertical) == 0.0 or self.layers.normal[2] != 1.0:
+        if (
+            np.ptp(vertical) == 0.0
+            or self.layers.normal[2] != 1.0
+            or isinstance(self.layers, Mountain)
+        ):
             # (on a slope, it changes with x as the depth does)
             return None
         amplitude = 0.5 * np.ptp(vertical)
@@ -418,6 +468,8 @@ class Problem:
             return
         normal = self.layers.normal
         moved = self.layers.motion(point, group, given, pressure)
+        if isinstance(self.layers, Mountain):
+            self._check_mountain(point, group, given, pressure, moved)
         along = moved - np.dot(moved, normal) * normal
         if np.linalg.norm(along) <= EXACT * np.linalg.norm(moved):
             return
@@ -427,6 +479,19 @@ class Problem:
             )
         if not self.fixed:
             raise NoSolution("the rock slides along the bottom, which does not hold it")
+
+    def _check_mountain(self, point, group, given, pressure, moved):
+        """Whether the rock under a mountain moves by `moved` everywhere at the height of the
+        point, and leaves its columns no stress but the one of their weight."""
+        inside = np.array([*self.layers.surface[:2], point[2]])
+        there = self.layers.motion(inside, group, *self._given(inside, group))
+        if np.linalg.norm(moved - there) > EXACT * np.linalg.norm(there):
+            raise NoSolution("the columns of the mountain do not move alike")
+        left = tensor(self.layers.stress(point, group, given, pressure))
+        left[2, 2] = 0.0
+        weight = self.layers.weight[2] * self.layers.layers[group].mass(self.thickness)
+        if np.max(np.abs(left)) > EXACT * abs(weight) or pressure != 0.0:
+            raise NoSolution("the columns of the mountain push each other")
 
     def expected(self, point, group):
         """The stress in balance and the pressure in the pores at a point."""
@@ -441,22 +506,25 @@ class Problem:
 
     def deviations(self, found, groups):
         """The largest deviation of the stress `found` from the one in balance, and of its
-        pressure from the one given, each relative to the largest stress; and this stress.
+        pressure from the one given, each relative to the largest stress; and this stress. Under a
+        mountain, the deviation of the stress that half of the cells do not exceed as well.
         """
         largest = 0.0
-        stress = 0.0
+        stress = np.zeros(len(groups))
         pressure = 0.0
         for cell, group in enumerate(groups):
             for sample, point in enumerate(found.points[cell]):
                 exact, inside = self.expected(point, int(group))
                 largest = max(largest, float(np.max(np.abs(exact))))
                 error = np.max(np.abs(found.stress[cell, sample] - exact))
-                stress = max(stress, float(error))
+                stress[cell] = max(stress[cell], error)
                 if found.pressure is not None:
                     pressure = max(pressure, abs(found.pressure[cell, sample] - inside))
                 elif inside != 0.0:
                     raise NoSolution("the file has no pressure, but the case gives one")
-        result = {"stress": stress / largest}
+        result = {"stress": float(stress.max()) / largest}
+        if isinstance(self.layers, Mountain):
+            result["stress-median"] = float(np.median(stress)) / largest
         if found.pressure is not None:
             result["pressure"] = float(pressure) / largest
         return result, largest
@@ -618,9 +686,44 @@ def _test_sideways_load():
     assert np.allclose(load.stress(places, 25.0)[:, 7], load.stress(places[7], 25.0))
 
 
+def _test_mountain():
+    """The columns under a mountain: their balance by differences, and nothing at the surface."""
+    gravity = 9.81
+    medium = {"rho": 2700.0, "mu": 2.5e10, "lambda": 3.0e10}
+    falls = np.array([0.5, 0.25])
+    summit = np.array([-10.0, 20.0, 0.0])
+    mountain = Mountain(summit, falls, 1, medium, 90.0, gravity)
+    share = 3.0 / 8.0
+
+    def lacks(height):
+        # what the vertical stress lacks, a function of the height
+        return -2.0e5 + 3000.0 * height
+
+    def surface(x, y):
+        return summit[2] - falls @ np.abs(np.array([x, y]) - summit[:2])
+
+    def stress(point):
+        weight = -2700.0 * gravity * (surface(*point[:2]) - point[2])
+        lacking = lacks(point[2])
+        before = [-share * lacking, -share * lacking, weight - lacking, 0.0, 0.0, 0.0]
+        return tensor(mountain.stress(point, 1, before))
+
+    step = 1e-2
+    for place in ((-31.0, 12.0), (4.0, 33.0), (17.0, -8.0)):
+        point = np.array([*place, surface(*place) - 13.0])
+        change = sum(
+            (stress(point + step * one) - stress(point - step * one)) @ one
+            for one in np.eye(3)
+        )
+        balance = change / (2.0 * step) - np.array([0.0, 0.0, 2700.0 * gravity])
+        assert np.max(np.abs(balance)) < 1e-5
+        assert np.isclose(stress(point)[2, 2], -2700.0 * gravity * 13.0)
+        assert np.max(np.abs(stress(np.array([*place, surface(*place)])))) < 1e-6
+
+
 def _command_self_test(_args):
     """Holds the solutions against closed forms and against the equations they solve."""
-    for test in (_test_basis, _test_layers, _test_sideways_load):
+    for test in (_test_basis, _test_layers, _test_sideways_load, _test_mountain):
         test()
         print(f"{test.__name__.strip('_')}: passed")
     return 0

@@ -144,6 +144,11 @@ class Spec:
     # cubes, each by its position in the lattice, that are left out; the faces
     # around them are absorbing
     holes: tuple = ()
+    # a mountain in place of the plane upper side of the box: the indices along
+    # x and y of its summit in the lattice, and how much its surface falls per
+    # length along x and y from there. The vertices below come down with it, by
+    # the more the higher they are.
+    mountain: tuple = ()
 
     def resolved_origin(self):
         """The lowest corner of the box; without an entry, the box lies around the point
@@ -512,8 +517,9 @@ PRESETS["ocean120-lts"] = replace(
 
 # layers162 without an end along the layers; on a slope of 20 degrees, which falls along x; with
 # a thin upper layer, whose cells step in a cluster of their own; with tags that a face map tells
-# apart, 10 at its sides and 11 at its bottom; as a single layer; and with a fault across all
-# layers, the plane x = 0
+# apart, 10 at its sides and 11 at its bottom; as a single layer; as one under a mountain, whose
+# flanks are 14 degrees steep along x and 27 along y; and with a fault across all layers, the plane
+# x = 0
 PRESETS["layers162-endless"] = replace(
     PRESETS["layers162"], name="layers162-endless", periodic=(True, True, False)
 )
@@ -531,6 +537,9 @@ PRESETS["layers162-tags"] = replace(
     boundary=(("all", 10), ("zmin", 11), ("zmax", 1)),
 )
 PRESETS["layer162"] = replace(PRESETS["layers162"], name="layer162", group_splits=())
+PRESETS["layer162-mountain"] = replace(
+    PRESETS["layer162"], name="layer162-mountain", mountain=(1, 1, 0.25, 0.5)
+)
 PRESETS["layers144-fault"] = replace(
     PRESETS["layers162"],
     name="layers144-fault",
@@ -627,6 +636,9 @@ def _preserved_planes(spec):
         preserved[axis].add(index)
     for axis, index in _normalise_planes(spec, spec.group_splits):
         preserved[axis].add(index)
+    # the flanks of a mountain meet in the planes through its summit
+    for axis, index in enumerate(spec.mountain[:2]):
+        preserved[axis].add(index)
     return preserved
 
 
@@ -697,6 +709,14 @@ def _vertices(spec):
                     continue
                 offset = _jitter(reduced[vertex], axis, spec.seed)
                 coords[vertex, axis] += spec.skew * spacing[axis] * offset
+
+    if spec.mountain:
+        fallen = np.zeros(len(coords))
+        for axis, (index, fall) in enumerate(zip(spec.mountain[:2], spec.mountain[2:])):
+            summit = coords[lattice[:, axis] == index, axis][0]
+            fallen += fall * np.abs(coords[:, axis] - summit)
+        heights = coords[:, 2] - origin[2]
+        coords[:, 2] = origin[2] + heights * (1.0 - fallen / size[2])
 
     return coords, lattice
 
