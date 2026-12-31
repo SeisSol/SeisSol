@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 
+"""Generates the kernels of SeisSol, called by the build. Yateto writes the C++ code of
+the formulas that the files in kernels/ describe."""
+
 # SPDX-FileCopyrightText: 2019 SeisSol Group
 #
 # SPDX-License-Identifier: BSD-3-Clause
@@ -139,6 +142,8 @@ def forge_device_arch(device_arch):
 
 
 def main():
+    """Reads the command line, and generates the steps that it asks for or lists their
+    files."""
 
     cmdLineParser = argparse.ArgumentParser()
     cmdLineParser.add_argument("--equations")

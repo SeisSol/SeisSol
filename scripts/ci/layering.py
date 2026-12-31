@@ -58,6 +58,8 @@ try:
 except ImportError:  # the layout is complete
 
     def target(path, batches=None):
+        """Where the file `path` of src/ belongs: where it is, as the layout is
+        complete."""
         return path
 
 
@@ -185,6 +187,9 @@ def rule_break(source, destination):
 
 
 class Graph:
+    """The files of src/ with their includes, and what the files and the libraries
+    depend on."""
+
     def __init__(self, root):
         self.root = root
         sources = Sources(root)
@@ -227,9 +232,11 @@ class Graph:
         return self.linked[unit]
 
     def where(self, path):
+        """The unit of the file and its part (see `classify`)."""
         return classify(self.target[path])
 
     def rule_breaks(self):
+        """The includes that break a rule, as (rule, file, what it includes)."""
         breaks = set()
         for path in self.files:
             source = self.where(path)
@@ -246,6 +253,7 @@ class Graph:
         return breaks
 
     def closure(self, path):
+        """Every file that `path` includes, directly or by way of others."""
         seen, stack = set(), [path]
         while stack:
             for included in self.edges[stack.pop()]:
@@ -301,6 +309,8 @@ def strongly_connected(edges):
 
 
 def read_baseline(root):
+    """The rule breaks of the baseline, which are tolerated; none if there is no such
+    file."""
     path = os.path.join(root, BASELINE)
     if not os.path.exists(path):
         return set()
@@ -314,6 +324,7 @@ def read_baseline(root):
 
 
 def write_baseline(root, breaks):
+    """Writes the rule breaks into the baseline."""
     with open(os.path.join(root, BASELINE), "w", encoding="utf-8") as file:
         file.write(
             LICENSE_HEADER + "#\n"
@@ -326,6 +337,8 @@ def write_baseline(root, breaks):
 
 
 def report(graph, breaks):
+    """Prints how many includes break a rule, and measures of the coupling between the
+    units; in the CI, the summary of the job gets them as well."""
     lines = []
     counts = defaultdict(int)
     for rule, _, _ in breaks:
@@ -391,6 +404,8 @@ def report(graph, breaks):
 
 
 def main():
+    """Compares the rule breaks with the ones in the baseline; returns 1 if there are
+    new ones, or if some of the baseline are gone."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--update", action="store_true", help="rewrite the baseline")
     parser.add_argument(

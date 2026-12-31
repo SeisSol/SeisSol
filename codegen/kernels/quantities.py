@@ -77,6 +77,7 @@ class QuantityGroup:
 
     @property
     def extent(self) -> int:
+        """The number of quantities."""
         return EXTENT[self.kind]
 
 
@@ -91,10 +92,12 @@ class Block:
 
     @property
     def extent(self) -> int:
+        """The number of quantities."""
         return self.group.extent
 
     @property
     def slice(self) -> slice:
+        """The quantities as a slice of the axis."""
         return slice(self.offset, self.offset + self.extent)
 
 

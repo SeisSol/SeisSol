@@ -215,6 +215,7 @@ class Layout:
     gpus_per_rank: int = 0
 
     def to_dict(self) -> dict[str, int]:
+        """The layout for a JSON file."""
         return {
             "ranks_per_node": self.ranks_per_node,
             "threads_per_rank": self.threads_per_rank,
@@ -239,6 +240,9 @@ def partition_for(slurm: dict[str, Any], nodes: int) -> str | None:
 
 @dataclass
 class Machine:
+    """A machine: what a node has, how the scheduler and the launcher are called, and
+    the layout of the runs if a variant does not say otherwise."""
+
     name: str
     scheduler: str
     cores_per_node: int
@@ -263,6 +267,7 @@ class Machine:
     source: str = ""
 
     def to_dict(self) -> dict[str, Any]:
+        """The machine for a JSON file, in the form of a machine profile."""
         return {
             "name": self.name,
             "description": self.description,
@@ -323,6 +328,8 @@ def find_machine_profile(name: str, base: Path) -> Path:
 
 
 def parse_machine(data: dict[str, Any], source: Path) -> Machine:
+    """Reads a machine profile; raises a ConfigError that names the entry if something
+    is wrong."""
     where = f"machine profile {source}"
     data = _check_keys(data, MACHINE_KEYS, where)
     scheduler = data.get("scheduler", "slurm")
@@ -498,6 +505,8 @@ JOB_KEYS = {
 
 @dataclass
 class Case:
+    """The case that all runs compute."""
+
     parameter_file: Path
     #: --set overrides of every run, section.field -> value
     overrides: dict[str, str]
@@ -509,6 +518,9 @@ class Case:
 
 @dataclass
 class Build:
+    """An executable of the campaign: one that is built already, or one that
+    compile_variants.py builds."""
+
     name: str
     #: an executable built already
     binary: Path | None = None
@@ -524,6 +536,9 @@ class Build:
 
 @dataclass
 class Variant:
+    """A way to run an executable: environment, parameters, layout and arguments of the
+    launcher."""
+
     name: str
     env: dict[str, str] = field(default_factory=dict)
     overrides: dict[str, str] = field(default_factory=dict)
@@ -553,6 +568,10 @@ class Variant:
 
 @dataclass
 class Scaling:
+    """The numbers of nodes, as a list or as a range (lowest, highest, factor), how
+    often each run is repeated, and the bounds on the cells that leave out numbers of
+    nodes."""
+
     nodes: list[int] | None
     node_range: tuple[int | None, int, int] | None
     repetitions: int
@@ -563,6 +582,8 @@ class Scaling:
 
 @dataclass
 class JobSettings:
+    """How the runs are put into jobs and how long these may take (times in seconds)."""
+
     time_limit: int
     run_time_limit: int | None
     max_attempts: int
@@ -573,6 +594,8 @@ class JobSettings:
 
 @dataclass
 class Campaign:
+    """A campaign as its file describes it."""
+
     name: str
     path: Path
     directory: Path
@@ -777,6 +800,8 @@ def _parse_job(data: Any) -> JobSettings:
 
 
 def parse_campaign(data: dict[str, Any], path: Path) -> Campaign:
+    """Reads a campaign file; raises a ConfigError that names the entry if something is
+    wrong. Relative paths start at the directory of the file, `path`."""
     data = _check_keys(data, CAMPAIGN_KEYS, f"campaign {path}")
     version = data.get("version", 1)
     if version != 1:

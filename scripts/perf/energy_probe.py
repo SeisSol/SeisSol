@@ -91,15 +91,18 @@ class Channel:
 
 
 def read_text(path):
+    """What a file holds, without the white space around it."""
     with open(path) as handle:
         return handle.read().strip()
 
 
 def sysfs(root, path):
+    """The path below `root`, which stands in for the root of the file system in tests."""
     return os.path.join(root, path.lstrip("/"))
 
 
 def pci_address(domain, bus, device, function):
+    """The address of a PCI device as sysfs writes it."""
     return "{:04x}:{:02x}:{:02x}.{:x}".format(domain, bus, device, function)
 
 
@@ -119,6 +122,8 @@ def parse_cray_pm(text):
 
 
 def cray_pm_channels(root, notes):
+    """The energy and power files of the Cray power management, and its files that say
+    how they are measured."""
     base = sysfs(root, "/sys/cray/pm_counters")
     if not os.path.isdir(base):
         return [], {}
@@ -160,6 +165,7 @@ def cray_pm_channels(root, notes):
 
 
 def powercap_channels(root, notes):
+    """The energy counters of the powercap interface of Linux (RAPL)."""
     channels = []
     for zone in sorted(glob.glob(sysfs(root, "/sys/class/powercap/*"))):
         energy = os.path.join(zone, "energy_uj")
@@ -199,6 +205,7 @@ def powercap_channels(root, notes):
 
 
 def hwmon_channels(root, notes):
+    """The energy and power files of the hwmon drivers."""
     channels = []
     for hwmon in sorted(glob.glob(sysfs(root, "/sys/class/hwmon/hwmon*"))):
         try:
@@ -272,6 +279,7 @@ def pci_gpus(root):
 
 
 def load_library(candidates):
+    """The first of the libraries that loads and its name, or None and the reasons."""
     errors = []
     for candidate in candidates:
         try:
@@ -282,6 +290,7 @@ def load_library(candidates):
 
 
 def rocm_candidates(name):
+    """Where a library of ROCm may lie."""
     paths = [name]
     roots = [os.environ.get("ROCM_PATH", ""), "/opt/rocm"] + sorted(
         glob.glob("/opt/rocm-*"), reverse=True
@@ -293,6 +302,7 @@ def rocm_candidates(name):
 
 
 def nvml_channels(notes):
+    """The energy counters and the power of NVIDIA GPUs."""
     lib, where = load_library(["libnvidia-ml.so.1", "libnvidia-ml.so"])
     if lib is None:
         notes.append("nvml: not found ({})".format(where))
@@ -322,6 +332,8 @@ def nvml_channels(notes):
     )
 
     class PciInfo(ctypes.Structure):
+        """nvmlPciInfo_t"""
+
         _fields_ = [
             ("busIdLegacy", ctypes.c_char * 16),
             ("domain", u32),
@@ -401,6 +413,7 @@ def nvml_channels(notes):
 
 
 def amdsmi_channels(notes):
+    """The energy counters and the power of AMD GPUs, by way of AMD SMI."""
     lib, where = load_library(rocm_candidates("libamd_smi.so"))
     if lib is None:
         notes.append("amdsmi: not found ({})".format(where))
@@ -416,6 +429,8 @@ def amdsmi_channels(notes):
         return function
 
     class PowerCapInfo(ctypes.Structure):
+        """amdsmi_power_cap_info_t"""
+
         _fields_ = [
             ("power_cap", u64),
             ("default_power_cap", u64),
@@ -507,6 +522,7 @@ def amdsmi_channels(notes):
 
 
 def rocmsmi_channels(notes):
+    """The energy counters and the power of AMD GPUs, by way of the older ROCm SMI."""
     candidates = []
     for name in ("librocm_smi64.so", "librocm_smi64.so.7", "librocm_smi64.so.6"):
         candidates += rocm_candidates(name)
@@ -580,6 +596,7 @@ def rocmsmi_channels(notes):
 
 
 def levelzero_channels(notes):
+    """The energy counters of Intel GPUs."""
     lib, where = load_library(["libze_loader.so.1", "libze_loader.so"])
     if lib is None:
         notes.append("levelzero: not found ({})".format(where))
@@ -594,9 +611,13 @@ def levelzero_channels(notes):
         return function
 
     class PciAddress(ctypes.Structure):
+        """zes_pci_address_t"""
+
         _fields_ = [("domain", u32), ("bus", u32), ("device", u32), ("function", u32)]
 
     class PciSpeed(ctypes.Structure):
+        """zes_pci_speed_t"""
+
         _fields_ = [
             ("gen", ctypes.c_int32),
             ("width", ctypes.c_int32),
@@ -604,6 +625,8 @@ def levelzero_channels(notes):
         ]
 
     class PciProperties(ctypes.Structure):
+        """zes_pci_properties_t"""
+
         _fields_ = [
             ("stype", ctypes.c_int),
             ("pNext", ctypes.c_void_p),
@@ -615,6 +638,8 @@ def levelzero_channels(notes):
         ]
 
     class PowerProperties(ctypes.Structure):
+        """zes_power_properties_t"""
+
         _fields_ = [
             ("stype", ctypes.c_int),
             ("pNext", ctypes.c_void_p),
@@ -628,6 +653,8 @@ def levelzero_channels(notes):
         ]
 
     class EnergyCounter(ctypes.Structure):
+        """zes_power_energy_counter_t"""
+
         _fields_ = [("energy", ctypes.c_uint64), ("timestamp", ctypes.c_uint64)]
 
     try:
@@ -726,6 +753,7 @@ def levelzero_channels(notes):
 
 
 def discover(root):
+    """Every source on this machine; the notes say why a kind of source is missing."""
     notes = []
     channels, cray_meta = cray_pm_channels(root, notes)
     channels += powercap_channels(root, notes)
@@ -749,6 +777,7 @@ def discover(root):
 
 
 def try_read(channel):
+    """Reads a channel; None if that fails, and the channel keeps the reason."""
     try:
         return channel.read()
     except (OSError, ValueError, IndexError) as error:
@@ -757,6 +786,7 @@ def try_read(channel):
 
 
 def latency(channel, reads):
+    """The median time that reading the channel takes, in seconds."""
     times = []
     for _ in range(reads):
         start = time.perf_counter()
@@ -794,6 +824,9 @@ def watch(channels, seconds, pause):
 
 
 def characterize(channels, seconds, pause, reads):
+    """Watches the channels that can be read for `seconds`: how long a read takes, how
+    often the value changes and by how much, and the power meanwhile. Returns these
+    channels."""
     readable = []
     for channel in channels:
         if try_read(channel) is not None:
@@ -844,6 +877,7 @@ class Sampler(threading.Thread):
         self.stopped = threading.Event()
 
     def run(self):
+        """Reads the channels once per period until `stop`."""
         while not self.stopped.is_set():
             for channel in self.channels:
                 try:
@@ -854,6 +888,7 @@ class Sampler(threading.Thread):
             self.stopped.wait(self.period)
 
     def stop(self):
+        """Ends the reading and waits for it."""
         self.stopped.set()
         self.join()
 
@@ -901,6 +936,8 @@ def slurm_step_energy():
 
 
 def energy_delta(channel, before, after):
+    """The energy between two readings, also when the counter started again in between,
+    and the time between them if the source gives time stamps."""
     delta = after.value - before.value
     if delta < 0 and channel.wrap:
         delta += channel.wrap
@@ -911,6 +948,7 @@ def energy_delta(channel, before, after):
 
 
 def run_workload(channels, command, period):
+    """Runs a command, and returns what each channel counted meanwhile."""
     energy = [channel for channel in channels if channel.quantity == "energy"]
     sampled = list(channels)
     before = {channel.name: try_read(channel) for channel in energy}
@@ -961,6 +999,7 @@ def run_workload(channels, command, period):
 
 
 def cross_checks(channels, measured, slurm):
+    """Remarks on how the sources that measure the same agree."""
     checks = []
     by_name = {channel.name: channel for channel in channels}
 
@@ -1031,6 +1070,7 @@ def cross_checks(channels, measured, slurm):
 
 
 def host_info(root):
+    """What the results have to say about the machine."""
     info = {
         "hostname": socket.gethostname(),
         "kernel": platform.release(),
@@ -1062,6 +1102,7 @@ def host_info(root):
 
 
 def format_quantity(value, unit):
+    """A value with its unit and a prefix, such as 3.2 kJ."""
     if value is None:
         return "-"
     for factor, prefix in (
@@ -1078,6 +1119,7 @@ def format_quantity(value, unit):
 
 
 def print_list(channels, readable, notes):
+    """Prints the sources with what `characterize` found."""
     names = {channel.name for channel in readable}
     print(
         "{:<52} {:>6} {:>10} {:>10} {:>10} {:>10}".format(
@@ -1120,6 +1162,7 @@ def print_list(channels, readable, notes):
 
 
 def print_run(results):
+    """Prints what a command took by each source."""
     print(
         "ran {} in {:.2f} s (exit code {})".format(
             " ".join(results["command"]), results["wallTime"], results["returncode"]
@@ -1141,6 +1184,7 @@ def print_run(results):
 
 
 def channel_json(channel, readable):
+    """The channel for the JSON file."""
     entry = {
         "source": channel.source,
         "quantity": channel.quantity,
@@ -1156,6 +1200,7 @@ def channel_json(channel, readable):
 
 
 def main(argv=None):
+    """Lists the sources, or measures the command given."""
     parser = argparse.ArgumentParser(
         description=__doc__.split("\n\n")[0],
         formatter_class=argparse.RawDescriptionHelpFormatter,

@@ -44,6 +44,8 @@
 #
 # for tetrahedral meshes only!!!!
 
+"""Converts a tetrahedral mesh from the Gambit format (.neu) to VTK."""
+
 import sys
 
 fi = open(sys.argv[1], 'r')

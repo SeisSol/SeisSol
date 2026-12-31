@@ -5,6 +5,9 @@
 #
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
+"""The kernels of the boundary conditions that are evaluated at the nodes of a face:
+Dirichlet, a free surface with gravity, and analytical solutions."""
+
 import numpy as np
 from kernels.common import cold_kernel_attrs, generate_kernel_name_prefix
 from kernels.multsim import OptionalDimTensor
@@ -21,6 +24,7 @@ def addKernels(
     dynamicRuptureMethod,
     targets,
 ):
+    """Adds the kernels of a configuration."""
     dirichlet_offset = OptionalDimTensor(
         "dirichletOffset",
         aderdg.Q.optName(),

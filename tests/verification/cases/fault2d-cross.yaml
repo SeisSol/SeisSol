@@ -1,0 +1,98 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A spontaneous antiplane rupture on both faults of fault2d-cross, with linear
+# slip weakening: the stress and the friction of fault2d-antiplane.yaml, with a
+# nucleation of 14 MPa over |y| <= 80 m on the fault x = 0, which falls off
+# linearly to nothing at |y| = 180 m. The fault fails within |y| < 114 m, and the
+# rupture runs on to both sides on its own. The fault y = 0 has the same along x.
+# The slip is along z, the line that the two faults share.
+!Switch
+[s_xx, s_yy, s_zz, s_xy, s_yz, s_xz, nuc_xx, nuc_yy, nuc_zz, nuc_xy, mu_s, mu_d, d_c, cohesion]: !ConstantMap
+  map:
+    s_xx:     -120.0e6
+    s_yy:     -120.0e6
+    s_zz:     0.0
+    s_xy:     0.0
+    s_yz:     72.0e6
+    s_xz:     72.0e6
+    nuc_xx:   0.0
+    nuc_yy:   0.0
+    nuc_zz:   0.0
+    nuc_xy:   0.0
+    mu_s:     0.677
+    mu_d:     0.525
+    d_c:      0.08
+    cohesion: 0.0
+# on the fault x = 0
+[nuc_xz]: !Any
+  components:
+    - !AxisAlignedCuboidalDomainFilter
+      limits:
+        x: [-.inf, .inf]
+        y: [-80.0, 80.0]
+        z: [-.inf, .inf]
+      components: !ConstantMap
+        map:
+          nuc_xz: 14.0e6
+    - !AxisAlignedCuboidalDomainFilter
+      limits:
+        x: [-.inf, .inf]
+        y: [80.0, 180.0]
+        z: [-.inf, .inf]
+      components: !AffineMap
+        matrix:
+          nuc_xz: [0.0, -1.4e5, 0.0]
+        translation:
+          nuc_xz: 25.2e6
+    - !AxisAlignedCuboidalDomainFilter
+      limits:
+        x: [-.inf, .inf]
+        y: [-180.0, -80.0]
+        z: [-.inf, .inf]
+      components: !AffineMap
+        matrix:
+          nuc_xz: [0.0, 1.4e5, 0.0]
+        translation:
+          nuc_xz: 25.2e6
+    - !ConstantMap
+      map:
+        nuc_xz: 0.0
+# on the fault y = 0
+[nuc_yz]: !Any
+  components:
+    - !AxisAlignedCuboidalDomainFilter
+      limits:
+        x: [-80.0, 80.0]
+        y: [-.inf, .inf]
+        z: [-.inf, .inf]
+      components: !ConstantMap
+        map:
+          nuc_yz: 14.0e6
+    - !AxisAlignedCuboidalDomainFilter
+      limits:
+        x: [80.0, 180.0]
+        y: [-.inf, .inf]
+        z: [-.inf, .inf]
+      components: !AffineMap
+        matrix:
+          nuc_yz: [-1.4e5, 0.0, 0.0]
+        translation:
+          nuc_yz: 25.2e6
+    - !AxisAlignedCuboidalDomainFilter
+      limits:
+        x: [-180.0, -80.0]
+        y: [-.inf, .inf]
+        z: [-.inf, .inf]
+      components: !AffineMap
+        matrix:
+          nuc_yz: [1.4e5, 0.0, 0.0]
+        translation:
+          nuc_yz: 25.2e6
+    - !ConstantMap
+      map:
+        nuc_yz: 0.0

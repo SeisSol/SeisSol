@@ -190,6 +190,8 @@ class CaseSpec:
 
 @dataclasses.dataclass
 class CompareResult:
+    """The outcome of comparing one kind of output with the reference."""
+
     category: str
     passed: bool
     epsilon: float  # the category threshold that was applied
@@ -227,6 +229,8 @@ def _compare_is_failure(cr: "CompareResult", xfail_strict: bool) -> bool:
 
 @dataclasses.dataclass
 class CaseResult:
+    """The outcome of a case: the run and the comparisons."""
+
     case: CaseSpec
     ran: bool
     run_returncode: int
@@ -241,6 +245,8 @@ class CaseResult:
 
     @property
     def passed(self) -> bool:
+        """Whether the case is as it should be; an expected failure counts as such, a
+        skipped case as well."""
         if self.skipped:
             return True
         if self.ran and self.run_returncode != 0:
@@ -262,6 +268,7 @@ class CaseResult:
 
 
 def load_cases(precomputed_dir: Path) -> dict[str, CaseSpec]:
+    """Reads the cases of the directory with the reference data."""
     cases_file = precomputed_dir / "cases.json"
     if not cases_file.is_file():
         raise FileNotFoundError(f"cases.json not found in {precomputed_dir}")
@@ -737,6 +744,7 @@ def compare_mesh(
 
 
 def compare_receivers(case: CaseSpec, epsilon: float) -> CompareResult:
+    """Compares the receivers of a case with the reference."""
     rc, summary = _run_compare(
         COMPARE_RECEIVERS,
         [
@@ -753,6 +761,7 @@ def compare_receivers(case: CaseSpec, epsilon: float) -> CompareResult:
 
 
 def compare_energies(case: CaseSpec, epsilon: float) -> CompareResult:
+    """Compares the energies of a case with the reference."""
     out_csv = case.workdir / f"{case.prefix}-energy.csv"
     ref_csv = case.reference_dir / f"{case.prefix}-energy.csv"
     for path, what in [(out_csv, "output"), (ref_csv, "reference")]:
@@ -1062,6 +1071,7 @@ def select_cases(
     requested: Iterable[str],
     all_: bool,
 ) -> list[CaseSpec]:
+    """The cases that the command line names, or all of them."""
     if all_:
         return list(cases.values())
     selected: list[CaseSpec] = []
@@ -1516,6 +1526,8 @@ def build_run_report(
 def write_run_report_json(
     results: list[CaseResult], path: Path, drift: Optional[list[tuple]] = None
 ) -> None:
+    """Writes the results of the cases as JSON, with the drift against earlier results
+    if there is any."""
     path.write_text(json.dumps(build_run_report(results, drift), indent=2) + "\n")
 
 
@@ -1789,6 +1801,7 @@ def suggest_epsilons(results: list[CaseResult], factor: float) -> dict:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """The parser of the command line."""
     p = argparse.ArgumentParser(
         description=__doc__.split("\n", 1)[0] if __doc__ else None,
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -1976,6 +1989,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[list[str]] = None) -> int:
+    """Runs the cases and compares them with the references; returns 0 only if all are
+    as they should be."""
     args = build_parser().parse_args(argv)
     setup_color(args.color)
 

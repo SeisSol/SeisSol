@@ -286,7 +286,7 @@ void ThermalPressurizationInitializer::deriveInitialState(DynamicRupture::Storag
       real(*pressure)[misc::NumPaddedPoints<Cfg>] =
           layer.var<LTSThermalPressurization::Pressure>(Cfg());
       auto* theta = layer.var<LTSThermalPressurization::Theta>(Cfg());
-      auto* sigma = layer.var<LTSThermalPressurization::Sigma>(Cfg());
+      auto* pressureSpectrum = layer.var<LTSThermalPressurization::PressureSpectrum>(Cfg());
 
       for (std::size_t ltsFace = 0; ltsFace < layer.size(); ++ltsFace) {
         for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>; ++pointIndex) {
@@ -296,7 +296,7 @@ void ThermalPressurizationInitializer::deriveInitialState(DynamicRupture::Storag
                ++tpGridPointIndex) {
             const std::size_t gridIndex = ltsFace * drParameters_->tpGridPoints + tpGridPointIndex;
             theta[gridIndex][pointIndex] = 0.0;
-            sigma[gridIndex][pointIndex] = 0.0;
+            pressureSpectrum[gridIndex][pointIndex] = 0.0;
           }
         }
       }

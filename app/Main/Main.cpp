@@ -14,6 +14,7 @@
 #include "Core/Common/Json.h"
 #include "Core/Common/RunId.h"
 #include "Core/Data/ParameterReader.h"
+#include "Core/Monitoring/CrashHint.h"
 #include "Core/Monitoring/FailureReport.h"
 #include "Core/Parallel/MPI.h"
 #include "Core/Parallel/SystemInfo.h"
@@ -80,6 +81,7 @@ using namespace seissol;
  * the report of the check), and ends all ranks of the run. Runs in the signal handler.
  */
 void endOnCrash(const utils::LogSignal& signal) {
+  seissol::monitoring::writeCrashHint();
   seissol::monitoring::writeFailureReport(signal.json);
 #ifndef _WIN32
   // MPI_Abort() is not async-signal-safe; should it hang, the alarm ends the process
