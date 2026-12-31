@@ -39,6 +39,7 @@ class CommandError(Exception):
 
 
 def log(message: str) -> None:
+    """Prints a message at once, so that it stands in the right place of a job's log."""
     print(message, flush=True)
 
 
@@ -61,6 +62,8 @@ def open_campaign(args: argparse.Namespace) -> tuple[Campaign, Layout, State]:
 def known_cells(
     campaign: Campaign, state: State, given: int | None = None
 ) -> int | None:
+    """The cells of the mesh: as given, else as the campaign file says, else from a
+    check; None if nobody knows."""
     if given is not None:
         return given
     if campaign.case.cells is not None:
@@ -74,6 +77,7 @@ def known_cells(
 def make_plan(
     campaign: Campaign, state: State, cells: int | None = None
 ) -> planning.Plan:
+    """The plan of the campaign with what is known of the mesh and the builds."""
     return planning.make_plan(
         campaign,
         known_cells(campaign, state, cells),
@@ -84,17 +88,20 @@ def make_plan(
 def write_plan(
     campaign: Campaign, directory: Layout, state: State, cells: int | None = None
 ) -> planning.Plan:
+    """Makes the plan and writes it to the directory of the campaign."""
     plan = make_plan(campaign, state, cells)
     write_json(directory.plan, plan.to_dict())
     return plan
 
 
 def print_findings(result: CheckResult) -> None:
+    """Prints the findings of a check, a line each."""
     for finding in result.findings:
         log(f"{finding.level}: {finding.text}")
 
 
 def record_checks(state: State, result: CheckResult) -> None:
+    """Puts the reports of a check into the state of the campaign."""
     for key, report in result.reports.items():
         state.checks[key] = {
             "status": report.get("status"),
@@ -109,6 +116,7 @@ def record_checks(state: State, result: CheckResult) -> None:
 
 
 def cmd_plan(args: argparse.Namespace) -> int:
+    """The command `plan`: prints and writes the runs and jobs."""
     campaign, directory, state = open_campaign(args)
     plan = write_plan(campaign, directory, state, args.cells)
     for line in planning.describe(plan):
@@ -125,6 +133,8 @@ def run_checks(
     submitting: bool,
     run_seissol: bool = True,
 ) -> CheckResult:
+    """Checks the campaign and, with `run_seissol`, each build and variant with `seissol
+    --check`, and records the reports."""
     scheduler = scheduler_for(campaign.machine)
     try:
         counts = make_plan(campaign, state).node_counts
@@ -145,6 +155,7 @@ def run_checks(
 
 
 def cmd_check(args: argparse.Namespace) -> int:
+    """The command `check`; returns 1 if there is an error."""
     campaign, directory, state = open_campaign(args)
     binaries = known_binaries(campaign, state.builds)
     result = run_checks(
@@ -167,6 +178,7 @@ def cmd_check(args: argparse.Namespace) -> int:
 
 
 def cmd_build(args: argparse.Namespace) -> int:
+    """The command `build`: builds the executables that are not built yet."""
     campaign, directory, state = open_campaign(args)
     try:
         binaries = build_all(campaign, directory, state.builds, log=log)
@@ -260,6 +272,8 @@ def stale_jobs(plan: planning.Plan, state: State, jobs: dict[str, str]) -> list[
 
 
 def cmd_submit(args: argparse.Namespace) -> int:
+    """The command `submit`: builds and checks unless told not to, and submits the jobs
+    of the runs that have not completed; returns 1 if the check fails."""
     campaign, directory, state = open_campaign(args)
     scheduler = scheduler_for(campaign.machine)
     if args.no_build:
@@ -375,6 +389,7 @@ def cmd_submit(args: argparse.Namespace) -> int:
 
 
 def cmd_status(args: argparse.Namespace) -> int:
+    """The command `status`: prints how far the runs and jobs are."""
     campaign, directory, state = open_campaign(args)
     if not directory.plan.exists():
         raise CommandError("the campaign has no plan yet; run 'plan' or 'submit'")
@@ -396,6 +411,7 @@ def cmd_status(args: argparse.Namespace) -> int:
 
 
 def cmd_cancel(args: argparse.Namespace) -> int:
+    """The command `cancel`: cancels the jobs of the campaign that wait or run."""
     campaign, directory, state = open_campaign(args)
     scheduler = scheduler_for(campaign.machine)
     jobs = job_states(scheduler, state)
@@ -416,6 +432,7 @@ def cmd_cancel(args: argparse.Namespace) -> int:
 
 
 def cmd_collect(args: argparse.Namespace) -> int:
+    """The command `collect`: writes the tables."""
     from .collect import collect
 
     campaign, directory, state = open_campaign(args)
@@ -429,6 +446,7 @@ def cmd_collect(args: argparse.Namespace) -> int:
 def write_report(
     campaign: Campaign, directory: Layout, state: State, metric: str
 ) -> None:
+    """Collects the results and writes the report for one metric."""
     from .collect import collect
     from .report import report
 
@@ -439,12 +457,14 @@ def write_report(
 
 
 def cmd_report(args: argparse.Namespace) -> int:
+    """The command `report`: writes the tables and the report."""
     campaign, directory, state = open_campaign(args)
     write_report(campaign, directory, state, args.metric)
     return 0
 
 
 def cmd_profile(args: argparse.Namespace) -> int:
+    """The command `profile`: drafts a machine profile from a job script."""
     from .profile import draft_profile, render
 
     script = Path(args.jobscript)
@@ -462,6 +482,7 @@ def cmd_profile(args: argparse.Namespace) -> int:
 
 
 def parser() -> argparse.ArgumentParser:
+    """The parser of the command line, with its commands."""
     main = argparse.ArgumentParser(
         prog="scaling.py",
         description="Strong scaling series of SeisSol, from a campaign file. "
@@ -535,6 +556,7 @@ def parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Runs a command; returns its exit code, or 2 if it stopped with an error."""
     args = parser().parse_args(argv)
     with contextlib.ExitStack() as stack:
         args.stack = stack

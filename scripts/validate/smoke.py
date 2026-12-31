@@ -133,6 +133,8 @@ def describe_exit(returncode: int) -> str:
 def run_command(
     command: list[str], timeout: float | None
 ) -> subprocess.CompletedProcess[str]:
+    """Runs a command and collects its output; fails if it takes longer than `timeout`
+    seconds."""
     try:
         return subprocess.run(
             command,
@@ -161,6 +163,7 @@ def echo_output(proc: subprocess.CompletedProcess[str]) -> None:
 
 
 def check_termination(returncode: int, expect_failure: bool) -> None:
+    """Fails if the command ended with an error, or with `expect_failure` if it did not."""
     if expect_failure:
         if returncode == 0:
             raise CheckFailed("expected an unsuccessful exit, got a successful one")
@@ -169,11 +172,14 @@ def check_termination(returncode: int, expect_failure: bool) -> None:
 
 
 def check_output_matches(text: str, pattern: str | None) -> None:
+    """Fails if the output does not hold the pattern; without a pattern, it does
+    nothing."""
     if pattern and re.search(pattern, text) is None:
         raise CheckFailed(f"output does not match: {pattern}")
 
 
 def check_no_sanitizer_report(text: str) -> None:
+    """Fails if a sanitizer reported something."""
     reports = SANITIZER_REPORT.findall(text)
     if reports:
         raise CheckFailed(
@@ -182,6 +188,7 @@ def check_no_sanitizer_report(text: str) -> None:
 
 
 def mode_run(args: argparse.Namespace) -> int:
+    """The mode `run`: runs a command and checks how it ended and what it printed."""
     proc = run_command(args.command, args.timeout)
     echo_output(proc)
     check_no_sanitizer_report(proc.stdout + proc.stderr)
@@ -223,6 +230,7 @@ def _reject_constant(token: str) -> Any:
 
 
 def parse_proxy_json(text: str) -> dict[str, Any]:
+    """The JSON that the proxy printed; fails if it is not valid."""
     try:
         document = json.loads(text, parse_constant=_reject_constant)
     except json.JSONDecodeError as error:
@@ -252,6 +260,8 @@ def is_energy(value: Any) -> bool:
 def check_proxy_fields(
     document: dict[str, Any], kernel: str, expected_mode: str = "kernel"
 ) -> None:
+    """Fails if the output of the proxy lacks a field, holds an unknown one, or has
+    values that make no sense for the kernel."""
     missing = sorted(set(PROXY_FIELDS) - set(document))
     unexpected = sorted(set(document) - set(PROXY_FIELDS))
     if missing:
@@ -364,6 +374,7 @@ def proxy_mode_of(options: list[str]) -> str:
 
 
 def mode_proxy(args: argparse.Namespace) -> int:
+    """The mode `proxy`: runs the proxy and checks its JSON."""
     command = (
         args.command
         + [
@@ -401,6 +412,7 @@ def mode_proxy(args: argparse.Namespace) -> int:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Reads the command line."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = p.add_subparsers(dest="mode", required=True)
 
@@ -443,6 +455,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Runs a mode; returns 1 if a check failed."""
     args = parse_args(argv)
     try:
         return args.func(args)

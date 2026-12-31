@@ -17,6 +17,7 @@ CPP_SUFFIXES = (".h", ".hpp", ".cuh", ".cpp", ".cu", ".cc", ".h.in", ".cpp.in")
 
 
 def repo_root():
+    """The top directory of the git repository."""
     result = subprocess.run(
         ["git", "rev-parse", "--show-toplevel"],
         check=True,
@@ -38,6 +39,7 @@ def tracked_files(root, *dirs):
 
 
 def is_cpp(path):
+    """Whether the file is a source or a header of C++, by its suffix."""
     return path.endswith(CPP_SUFFIXES)
 
 

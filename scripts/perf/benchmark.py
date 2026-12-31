@@ -69,6 +69,7 @@ class BenchmarkError(Exception):
 
 
 def median(values: list[float]) -> float:
+    """The median."""
     return statistics.median(values)
 
 
@@ -100,6 +101,7 @@ def _read(path: str) -> str | None:
 
 
 def cpu_model() -> str:
+    """The name of the processor."""
     text = _read("/proc/cpuinfo") or ""
     for key in ("model name", "Model", "cpu model", "Hardware"):
         match = re.search(rf"^{key}\s*:\s*(.+)$", text, re.MULTILINE)
@@ -134,6 +136,7 @@ def describe_environment() -> dict[str, Any]:
 
 
 def file_digest(path: Path) -> str:
+    """The SHA-256 of a file, which tells two executables apart."""
     digest = hashlib.sha256()
     with path.open("rb") as handle:
         for block in iter(lambda: handle.read(1 << 20), b""):
@@ -179,6 +182,7 @@ def run_proxy(
     timesteps: int,
     proxy_mode: str = "kernel",
 ) -> dict[str, Any]:
+    """Runs the proxy once and returns what it reports."""
     command = proxy + [str(cells), str(timesteps), kernel, "-f", "json", "-c", config]
     # (only where it is not the default, which proxies from before the modes take as well)
     if proxy_mode != "kernel":
@@ -198,6 +202,7 @@ def run_proxy(
 
 
 def benchmark_name(config: str, kernel: str, proxy_mode: str = "kernel") -> str:
+    """The name of a measurement in the reports."""
     # the kernel mode keeps the names of the measurements from before the modes
     if proxy_mode == "kernel":
         return f"{config}/{kernel}"
@@ -205,6 +210,7 @@ def benchmark_name(config: str, kernel: str, proxy_mode: str = "kernel") -> str:
 
 
 def mode_run(args: argparse.Namespace) -> int:
+    """The mode `run`: measures the kernels and writes a report."""
     # absolute, as a bare name (also ./proxyseissol as a Path) would be looked up in the PATH
     proxy = shlex.split(args.launcher) + [str(args.proxy.resolve())]
     configs = args.config or built_configs(proxy)
@@ -296,6 +302,7 @@ def github_benchmark_entries(report: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def load_report(path: Path) -> dict[str, Any]:
+    """Reads a report; raises an error if it is none of this script."""
     report = json.loads(path.read_text(encoding="utf-8"))
     if report.get("schema") != REPORT_SCHEMA:
         raise BenchmarkError(f"{path} is no report of the schema {REPORT_SCHEMA}")
@@ -305,6 +312,8 @@ def load_report(path: Path) -> dict[str, Any]:
 def environment_differences(
     baseline: dict[str, Any], current: dict[str, Any]
 ) -> list[str]:
+    """What differs between the machines and settings of two reports, so that their
+    times cannot be compared."""
     return [
         f"{key}: {baseline['environment'].get(key)} -> {current['environment'].get(key)}"
         for key in COMPARABLE_KEYS
@@ -363,6 +372,7 @@ def compare_reports(
 
 
 def render_comparison(rows: list[dict[str, Any]], differences: list[str]) -> str:
+    """The comparison as Markdown."""
     lines = ["### Kernel performance (proxy)", ""]
     if differences:
         lines += [
@@ -389,6 +399,8 @@ def render_comparison(rows: list[dict[str, Any]], differences: list[str]) -> str
 
 
 def mode_compare(args: argparse.Namespace) -> int:
+    """The mode `compare`: compares two reports; with `--fail-on-regression`, returns 1
+    if a kernel became slower."""
     baseline = load_report(args.baseline)
     current = load_report(args.current)
     differences = environment_differences(baseline, current)
@@ -410,6 +422,7 @@ def mode_compare(args: argparse.Namespace) -> int:
 
 
 def mode_noise(args: argparse.Namespace) -> int:
+    """The mode `noise`: prints how much the times of a report scatter."""
     report = load_report(args.report)
     print(f"{'benchmark':<55} {'median':>10} {'spread':>8} {'min..max':>18}")
     worst = 0.0
@@ -433,6 +446,7 @@ def mode_noise(args: argparse.Namespace) -> int:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Reads the command line."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="mode", required=True)
 
@@ -500,6 +514,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Runs a mode; returns its exit code, or 2 if it stopped with an error."""
     args = parse_args(argv)
     try:
         return args.func(args)
