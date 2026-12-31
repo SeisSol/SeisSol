@@ -7,6 +7,7 @@
 
 #include <doctest.h>
 
+#include "Common/Bits.h"
 #include "Expr/Ir.h"
 #include "Expr/Lower.h"
 #include "Expr/Program.h"
@@ -24,22 +25,18 @@
 
 namespace seissol::expr::test {
 
-namespace {
+namespace irtest {
 
 using DT = reader::scripting::DataType;
 
-std::uint64_t bitsOf(double v) {
-  std::uint64_t u = 0;
-  std::memcpy(&u, &v, sizeof(u));
-  return u;
-}
-
-int countOpcode(const StageCode& stage, Opcode op) {
+inline int countOpcode(const StageCode& stage, Opcode op) {
   return static_cast<int>(std::count_if(
       stage.code.begin(), stage.code.end(), [op](const Instruction& i) { return i.op == op; }));
 }
 
-} // namespace
+} // namespace irtest
+
+using namespace irtest;
 
 TEST_SUITE("Expr::Ir") {
 
@@ -127,6 +124,7 @@ TEST_SUITE("Expr::Ir") {
   }
 
   TEST_CASE("property: independent construction of the same tree yields one node") {
+    // NOLINTNEXTLINE(bugprone-random-generator-seed)
     std::mt19937 rng(20260821);
     for (int trial = 0; trial < 200; ++trial) {
       Arena arena;

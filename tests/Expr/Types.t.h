@@ -25,14 +25,14 @@
 
 namespace seissol::expr::test {
 
-namespace {
+namespace typestest {
 
 namespace df = reader::datafield;
 using reader::scripting::DataTable;
 using reader::scripting::Direction;
 
 /// The message of what compiling `source` throws, or empty.
-std::string errorOf(const std::string& source) {
+inline std::string errorOf(const std::string& source) {
   try {
     static_cast<void>(compileSderivModule(source));
   } catch (const std::exception& error) {
@@ -44,13 +44,13 @@ std::string errorOf(const std::string& source) {
 /// The outputs of `program` (in its compute type `type`) at the points `x` and `t` (double
 /// columns), into double columns, after `calls` runs, on the backend `preferred`; whether that
 /// backend ran.
-bool evaluate(const std::string& source,
-              ComputeType type,
-              const std::vector<double>& x,
-              const std::vector<double>& t,
-              std::size_t calls,
-              BackendKind preferred,
-              std::vector<double>& out) {
+inline bool evaluate(const std::string& source,
+                     ComputeType type,
+                     const std::vector<double>& x,
+                     const std::vector<double>& t,
+                     std::size_t calls,
+                     BackendKind preferred,
+                     std::vector<double>& out) {
   Program program = compileSderivModule(source);
   program.setComputeType(type);
   const std::size_t points = x.size();
@@ -74,7 +74,9 @@ bool evaluate(const std::string& source,
   return kernel->kind() == preferred;
 }
 
-} // namespace
+} // namespace typestest
+
+using namespace typestest;
 
 TEST_SUITE("ExprTypes") {
 

@@ -7,6 +7,7 @@
 
 #include <doctest.h>
 
+#include "Common/Bits.h"
 #include "Common/Concat.h"
 #include "Expr/Backend.h"
 #include "Expr/Binding.h"
@@ -33,8 +34,6 @@
 
 namespace seissol::expr::test {
 
-namespace {
-
 namespace branches {
 
 using DT = reader::scripting::DataType;
@@ -42,7 +41,7 @@ constexpr double Nan = std::numeric_limits<double>::quiet_NaN();
 constexpr double Inf = std::numeric_limits<double>::infinity();
 
 /// What `roots` need of the arena of `program`, in ascending order.
-std::vector<NodeId> needed(const Program& program, const std::vector<NodeId>& roots) {
+inline std::vector<NodeId> needed(const Program& program, const std::vector<NodeId>& roots) {
   const Arena& arena = program.arena();
   std::vector<char> seen(arena.size(), 0);
   std::vector<NodeId> stack(roots.begin(), roots.end());
@@ -122,12 +121,12 @@ class Columns final : public TileIo<double> {
 /// The outputs of `program` by the interpreter at `points` points of `inputs` ([input][point]),
 /// lowered with the threshold `threshold` for the branches, in tiles of `tile` points; the checks
 /// the grids reported in `reports`.
-std::vector<double> interpret(const Program& program,
-                              const std::vector<double>& inputs,
-                              std::size_t points,
-                              std::int32_t threshold,
-                              std::size_t tile,
-                              std::vector<CheckKind>* reports = nullptr) {
+inline std::vector<double> interpret(const Program& program,
+                                     const std::vector<double>& inputs,
+                                     std::size_t points,
+                                     std::int32_t threshold,
+                                     std::size_t tile,
+                                     std::vector<CheckKind>* reports = nullptr) {
   LowerOptions options;
   options.branchThreshold = threshold;
   const LoweredProgram lowered = lower(program, options);
@@ -150,12 +149,12 @@ std::vector<double> interpret(const Program& program,
 
 /// The outputs of `program` at `points` points of `inputs` on `backend` in the shape `shape`, with
 /// the lowering's default branches; whether that backend ran.
-bool evaluate(const Program& program,
-              const std::vector<double>& inputs,
-              std::size_t points,
-              BackendKind backend,
-              KernelShape shape,
-              std::vector<double>& outputs) {
+inline bool evaluate(const Program& program,
+                     const std::vector<double>& inputs,
+                     std::size_t points,
+                     BackendKind backend,
+                     KernelShape shape,
+                     std::vector<double>& outputs) {
   outputs.assign(program.outputs().size() * points, -1.0);
   reader::scripting::DataTable table(points);
   for (std::size_t i = 0; i < program.inputs().size(); ++i) {
@@ -180,12 +179,12 @@ bool evaluate(const Program& program,
 
 /// The same bits, or both NaN: which NaN an operation of two NaNs gives depends on the order of its
 /// operands in the machine code, as the backends compare (compareAt()).
-bool sameBits(const std::vector<double>& a, const std::vector<double>& b) {
+inline bool sameValues(const std::vector<double>& a, const std::vector<double>& b) {
   if (a.size() != b.size()) {
     return false;
   }
   for (std::size_t k = 0; k < a.size(); ++k) {
-    if (std::memcmp(&a[k], &b[k], sizeof(double)) != 0 && !(std::isnan(a[k]) && std::isnan(b[k]))) {
+    if (!sameBits(a[k], b[k]) && !(std::isnan(a[k]) && std::isnan(b[k]))) {
       return false;
     }
   }
@@ -209,7 +208,7 @@ const char* const Dispatch =
     "out v = select(c, a + 2, x)\n"
     "out w = select(lt(z, 30), x * z, sqrt(abs(x)) * exp(z / 100) + log(abs(x) + 2))\n";
 
-Program dispatch(const char* boundary) {
+inline Program dispatch(const char* boundary) {
   std::string text(Dispatch);
   text.replace(text.find("%s"), 2, boundary);
   return loadCore(text, "");
@@ -218,7 +217,7 @@ Program dispatch(const char* boundary) {
 /// Points around the grid of Dispatch: in either branch, inside and beyond the knots, NaN and the
 /// infinities; and runs of points that take the same branches, so that tiles of a few take them
 /// all alike or not.
-void dispatchPoints(std::vector<double>& inputs, std::size_t& points) {
+inline void dispatchPoints(std::vector<double>& inputs, std::size_t& points) {
   std::vector<double> x;
   std::vector<double> z;
   for (int i = 0; i < 24; ++i) {
@@ -247,8 +246,6 @@ void dispatchPoints(std::vector<double>& inputs, std::size_t& points) {
 }
 
 } // namespace branches
-
-} // namespace
 
 TEST_SUITE("expr branches") {
   using namespace branches;
@@ -376,8 +373,9 @@ TEST_SUITE("expr branches") {
         interpret(program, inputs, points, std::numeric_limits<std::int32_t>::max(), 64);
     for (const std::size_t tile : {1UL, 3UL, 8UL, 64UL, 256UL}) {
       CAPTURE(tile);
-      CHECK(sameBits(interpret(program, inputs, points, DefaultBranchThreshold, tile), everything));
-      CHECK(sameBits(interpret(program, inputs, points, 0, tile), everything));
+      CHECK(
+          sameValues(interpret(program, inputs, points, DefaultBranchThreshold, tile), everything));
+      CHECK(sameValues(interpret(program, inputs, points, 0, tile), everything));
     }
 
     // the compiled CPU kernel, one point after the other and in blocks of points
@@ -388,7 +386,7 @@ TEST_SUITE("expr branches") {
         WARN_MESSAGE(false, "no usable C++ compiler; the compiled CPU kernel was not run");
         continue;
       }
-      CHECK(sameBits(compiled, everything));
+      CHECK(sameValues(compiled, everything));
     }
   }
 

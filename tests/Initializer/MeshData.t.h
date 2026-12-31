@@ -47,13 +47,13 @@ class Directory {
 };
 
 /// The material of the row `row` of the file: rho, mu and lambda.
-std::array<double, 3> materialOfRow(std::size_t row) {
+inline std::array<double, 3> materialOfRow(std::size_t row) {
   const auto r = static_cast<double>(row);
   return {1000.0 + r, (r + 1.0) * 1.0e9, (r + 2.0) * 1.0e9};
 }
 
 /// The dataset `material` of `rows` cells, a row of rho, mu and lambda each (materialOfRow()).
-void writeMaterial(const std::string& path, std::size_t rows) {
+inline void writeMaterial(const std::string& path, std::size_t rows) {
   const hid_t file = H5Fcreate(path.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT);
   const std::array<hsize_t, 2> dims{rows, 3};
   const hid_t space = H5Screate_simple(2, dims.data(), nullptr);

@@ -8,6 +8,7 @@
 #include <doctest.h>
 
 #include "Common/Concat.h"
+#include "Common/NumberText.h"
 #include "Expr/Backend.h"
 #include "Expr/Binding.h"
 #include "Expr/Core.h"
@@ -42,7 +43,7 @@
 
 namespace seissol::expr::test {
 
-namespace {
+namespace layerstest {
 
 /// Three layers of rho and mu at the depths 1000, 2000 and 3000, as easi's layered model has them;
 /// one grid per interpolation.
@@ -66,11 +67,11 @@ const char* const LayeredModel =
 /// The outputs of `program` at the points of `columns`, one per input of the program in its order,
 /// [output][point], on `backend`; the backend that ran in `used`. `grid`, where given, is the grid
 /// of the program's first grid.
-std::vector<double> evaluateAt(const Program& program,
-                               const std::vector<std::vector<double>>& columns,
-                               BackendKind backend = BackendKind::Interpreter,
-                               BackendKind* used = nullptr,
-                               std::unique_ptr<reader::datafield::Grid> grid = nullptr) {
+inline std::vector<double> evaluateAt(const Program& program,
+                                      const std::vector<std::vector<double>>& columns,
+                                      BackendKind backend = BackendKind::Interpreter,
+                                      BackendKind* used = nullptr,
+                                      std::unique_ptr<reader::datafield::Grid> grid = nullptr) {
   REQUIRE(columns.size() == program.inputs().size());
   const std::size_t count = columns.front().size();
   reader::scripting::DataTable table(count);
@@ -101,18 +102,20 @@ std::vector<double> evaluateAt(const Program& program,
 }
 
 /// The outputs of `program`, of the one input z, at the points of `z`.
-std::vector<double> evaluate(const Program& program,
-                             const std::vector<double>& z,
-                             BackendKind backend = BackendKind::Interpreter,
-                             BackendKind* used = nullptr) {
+inline std::vector<double> evaluate(const Program& program,
+                                    const std::vector<double>& z,
+                                    BackendKind backend = BackendKind::Interpreter,
+                                    BackendKind* used = nullptr) {
   return evaluateAt(program, {z}, backend, used);
 }
 
-bool bitwiseEqual(const std::vector<double>& a, const std::vector<double>& b) {
+inline bool bitwiseEqual(const std::vector<double>& a, const std::vector<double>& b) {
   return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(double)) == 0;
 }
 
-} // namespace
+} // namespace layerstest
+
+using namespace layerstest;
 
 TEST_SUITE("expr layers") {
   TEST_CASE("layers interpolate linearly, and step as easi's lower and upper") {
@@ -214,12 +217,9 @@ TEST_SUITE("expr layers") {
     std::string places;
     std::string values;
     for (std::size_t k = 0; k < knots.size(); ++k) {
-      std::array<char, 128> text{};
       const std::string next = k == 0 ? "" : ", ";
-      std::snprintf(text.data(), text.size(), "%s%a", next.c_str(), knots[k]);
-      places += text.data();
-      std::snprintf(text.data(), text.size(), "%s(%a, %a)", next.c_str(), rho[k], square[k]);
-      values += text.data();
+      places += next + hexText(knots[k]);
+      values += next + "(" + hexText(rho[k]) + ", " + hexText(square[k]) + ")";
     }
     const auto programOf = [&](const std::string& interpolation) {
       return loadCore("#!sderiv 1\nin z\ndataset m (kind = \"inline\", components = (\"rho\", "
@@ -422,7 +422,7 @@ TEST_SUITE("expr layers") {
         }
       }
     }
-    std::remove(path.c_str());
+    static_cast<void>(std::remove(path.c_str()));
   }
 #endif
 
@@ -550,7 +550,7 @@ TEST_SUITE("expr layers") {
         }
       }
     }
-    std::remove(path.c_str());
+    static_cast<void>(std::remove(path.c_str()));
   }
 #endif
 
@@ -600,7 +600,7 @@ TEST_SUITE("expr layers") {
                        "\"depth\"),\n           interpolation = (\"linear\", \"previous\"), "
                        "boundary = \"clamp\")\n") != std::string::npos);
     CHECK(printCore(loadCore(printed, "")) == printed);
-    std::remove(path.c_str());
+    static_cast<void>(std::remove(path.c_str()));
   }
 
   TEST_CASE("a record names an inline grid, and its axes of knots, and replays it") {

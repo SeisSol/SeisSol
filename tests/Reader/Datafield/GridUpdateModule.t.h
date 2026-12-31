@@ -17,7 +17,7 @@
 
 namespace seissol::unit_test {
 
-namespace {
+namespace gridupdatetest {
 
 namespace df = reader::datafield;
 
@@ -66,7 +66,7 @@ class RecordingGrid final : public df::Grid {
   double timeSpacing_;
 };
 
-df::GridDesc staticDesc() {
+inline df::GridDesc staticDesc() {
   df::GridDesc desc;
   desc.path = "static.nc";
   desc.variable = "z";
@@ -75,7 +75,7 @@ df::GridDesc staticDesc() {
   return desc;
 }
 
-df::GridDesc timeDesc(int axis, df::Interpolation interp) {
+inline df::GridDesc timeDesc(int axis, df::Interpolation interp) {
   df::GridDesc desc = staticDesc();
   desc.path = "time.nc";
   desc.interpolation = interp;
@@ -93,7 +93,9 @@ class CountingMirror final : public df::GridStore::Mirror {
   int finishes{0};
 };
 
-} // namespace
+} // namespace gridupdatetest
+
+using namespace gridupdatetest;
 
 TEST_SUITE("GridUpdateModule") {
 

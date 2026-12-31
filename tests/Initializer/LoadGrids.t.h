@@ -53,7 +53,7 @@ class Model {
 };
 
 /// Checks that the store has one grid more than `before`, loaded, with the values of the table.
-void checkLoaded(std::size_t before) {
+inline void checkLoaded(std::size_t before) {
   const auto& store = reader::datafield::sharedGridStore();
   REQUIRE(store.size() == before + 1);
   CHECK(store.get(before).components() == 1);

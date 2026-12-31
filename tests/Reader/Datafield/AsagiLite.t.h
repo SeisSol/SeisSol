@@ -36,7 +36,7 @@
 
 namespace seissol::unit_test {
 
-namespace {
+namespace asagilitetest {
 
 namespace df = reader::datafield;
 
@@ -72,7 +72,7 @@ class LinearInTime {
     REQUIRE(nc_put_var_double(file, values, z.data()) == NC_NOERR);
     REQUIRE(nc_close(file) == NC_NOERR);
   }
-  ~LinearInTime() { std::remove(path_.c_str()); }
+  ~LinearInTime() { static_cast<void>(std::remove(path_.c_str())); }
   LinearInTime(const LinearInTime&) = delete;
   LinearInTime& operator=(const LinearInTime&) = delete;
   LinearInTime(LinearInTime&&) = delete;
@@ -146,7 +146,7 @@ class GridFile {
                                        : static_cast<const void*>(values.data())) == NC_NOERR);
     REQUIRE(nc_close(file) == NC_NOERR);
   }
-  ~GridFile() { std::remove(path_.c_str()); }
+  ~GridFile() { static_cast<void>(std::remove(path_.c_str())); }
   GridFile(const GridFile&) = delete;
   GridFile& operator=(const GridFile&) = delete;
   GridFile(GridFile&&) = delete;
@@ -159,7 +159,7 @@ class GridFile {
 };
 
 /// The values of the nodes of `view`, axis 0 fastest, the components of a node side by side.
-std::vector<double> valuesOf(const df::ArrayView& view) {
+inline std::vector<double> valuesOf(const df::ArrayView& view) {
   std::vector<double> values;
   std::array<unsigned, df::MaxGridDimensions> at{};
   unsigned d = 0;
@@ -181,7 +181,9 @@ std::vector<double> valuesOf(const df::ArrayView& view) {
   return values;
 }
 
-} // namespace
+} // namespace asagilitetest
+
+using namespace asagilitetest;
 
 TEST_CASE("Datafield AsagiLite: a sliding window serves the times until the next update") {
   // The update module advances the window at most (W - w - 2) cells apart
@@ -196,10 +198,10 @@ TEST_CASE("Datafield AsagiLite: a sliding window serves the times until the next
   REQUIRE(grid.resizeWindow(Resident) == df::AsagiLiteGrid::Error::Success);
   REQUIRE(grid.arrayView() != nullptr);
 
-  const auto interval = static_cast<double>(Resident - 2 - 2);
+  constexpr std::size_t Interval = Resident - 2 - 2;
   std::uint64_t revision = grid.revision();
-  for (double update = 0.0; update + interval <= static_cast<double>(Slices - 1);
-       update += interval) {
+  for (std::size_t slice = 0; slice + Interval < Slices; slice += Interval) {
+    const auto update = static_cast<double>(slice);
     CAPTURE(update);
     REQUIRE(grid.advanceTo(update) == df::AsagiLiteGrid::Error::Success);
     if (update > 0.0) {
@@ -215,7 +217,8 @@ TEST_CASE("Datafield AsagiLite: a sliding window serves the times until the next
     CHECK(view->before[1] + view->num[1] + view->after[1] == Slices);
     CHECK(view->before[0] == 0);
     CHECK(view->after[0] == 0);
-    for (double time = update; time <= update + interval; time += 0.25) {
+    for (std::size_t quarter = 0; quarter <= 4 * Interval; ++quarter) {
+      const double time = update + 0.25 * static_cast<double>(quarter);
       CAPTURE(time);
       const double point[2] = {0.5, time};
       double value = 0;
@@ -341,7 +344,7 @@ TEST_CASE("Datafield AsagiLite: how many values a file has, without reading them
   REQUIRE(nc_def_var(out, "data", pair, 1, &dim, &data) == NC_NOERR);
   REQUIRE(nc_close(out) == NC_NOERR);
   CHECK(df::asagiValuesOf(path, "data") == std::optional<std::size_t>(10));
-  std::remove(path.c_str());
+  static_cast<void>(std::remove(path.c_str()));
 }
 
 TEST_CASE("Datafield AsagiLite: a store hashes the files, unless nothing records them") {
@@ -463,7 +466,7 @@ TEST_CASE("Datafield AsagiLite: the dimensions of the file and the attributes of
       df::AsagiLiteGrid::Error::Success);
   // in the order of the axes of the grid, the opposite of the dimensions of the file
   const auto axes = grid.axisInfo();
-  std::remove(path.c_str());
+  static_cast<void>(std::remove(path.c_str()));
   REQUIRE(axes.size() == 2);
   CHECK(axes[0].dimension == "x");
   CHECK(axes[0].units == "m");
@@ -509,7 +512,7 @@ TEST_CASE("Datafield AsagiLite: a compound names its components, which a declara
   REQUIRE(
       grid.open(path, "data", df::Interpolation::Linear, df::BoundaryMode::Clamp, std::nullopt) ==
       df::AsagiLiteGrid::Error::Success);
-  std::remove(path.c_str());
+  static_cast<void>(std::remove(path.c_str()));
   const auto names = grid.componentNamesInFile();
   REQUIRE(names == std::vector<std::string>{"rho", "mu", "lambda"});
 
@@ -614,7 +617,7 @@ TEST_CASE("Datafield AsagiLite: an axis declared knots reads its coordinates who
     CHECK(open(grid, "rho", {AxisKind::Knots}) == df::AsagiLiteGrid::Error::BadAxes);
     CHECK(open(grid, "up", {}) == df::AsagiLiteGrid::Error::Success);
   }
-  std::remove(path.c_str());
+  static_cast<void>(std::remove(path.c_str()));
 }
 
 TEST_CASE("Datafield AsagiLite: an axis whose coordinates decrease is turned round") {
@@ -974,33 +977,33 @@ TEST_CASE("Datafield AsagiLite: the declaration of an axis has to be that of the
   }
 }
 
-namespace {
+namespace asagilitetest {
 
 /// The formats of a file that netCDF writes, by the mode of nc_create: NetCDF-4, and the three
 /// versions of the classic format, 1, 2 and 5.
-const std::vector<int>& fileFormats() {
+inline const std::vector<int>& fileFormats() {
   static const std::vector<int> Formats = {NC_NETCDF4, 0, NC_64BIT_OFFSET, NC_64BIT_DATA};
   return Formats;
 }
 
 /// Whether the netCDF of this build writes the format `mode` (version 5 is optional).
-bool writesFormat(int mode) {
+inline bool writesFormat(int mode) {
   const std::string path = "seissol-test-asagilite-format-" + std::to_string(::getpid()) + ".nc";
   int file = 0;
-  const bool writes = nc_create(path.c_str(), mode | NC_CLOBBER, &file) == NC_NOERR;
+  const bool writes = nc_create(path.c_str(), mode, &file) == NC_NOERR;
   if (writes) {
     nc_close(file);
   }
-  std::remove(path.c_str());
+  static_cast<void>(std::remove(path.c_str()));
   return writes;
 }
 
 /// The bytes of a file, and a file of bytes.
-std::string bytesOf(const std::string& path) {
+inline std::string bytesOf(const std::string& path) {
   std::ifstream stream(path, std::ios::binary);
   return {std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
 }
-void writeBytes(const std::string& path, const std::string& bytes) {
+inline void writeBytes(const std::string& path, const std::string& bytes) {
   std::ofstream(path, std::ios::binary)
       .write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
 }
@@ -1019,7 +1022,7 @@ class MixedFile {
       : path_("seissol-test-asagilite-mixed-" + std::to_string(::getpid()) + ".nc") {
     const auto ok = [](int status) { REQUIRE(status == NC_NOERR); };
     int file = 0;
-    ok(nc_create(path_.c_str(), mode | NC_CLOBBER, &file));
+    ok(nc_create(path_.c_str(), mode, &file));
     std::array<int, 4> dims{};
     ok(nc_def_dim(file, "t", unlimited ? NC_UNLIMITED : Nodes[0], dims.data()));
     ok(nc_def_dim(file, "z", Nodes[1], &dims[1]));
@@ -1067,7 +1070,7 @@ class MixedFile {
     }
     ok(nc_close(file));
   }
-  ~MixedFile() { std::remove(path_.c_str()); }
+  ~MixedFile() { static_cast<void>(std::remove(path_.c_str())); }
   MixedFile(const MixedFile&) = delete;
   MixedFile& operator=(const MixedFile&) = delete;
   MixedFile(MixedFile&&) = delete;
@@ -1083,7 +1086,7 @@ class MixedFile {
   std::string path_;
 };
 
-} // namespace
+} // namespace asagilitetest
 
 TEST_CASE("Datafield AsagiLite: a grid in the classic format of NetCDF") {
   for (const int format : fileFormats()) {
@@ -1201,7 +1204,7 @@ TEST_CASE("Datafield AsagiLite: coordinates of every type of NetCDF") {
       int dim = 0;
       int coordinates = 0;
       int data = 0;
-      ok(nc_create(path.c_str(), format | NC_CLOBBER, &file));
+      ok(nc_create(path.c_str(), format, &file));
       ok(nc_def_dim(file, "a", 3, &dim));
       ok(nc_def_var(file, "a", type, 1, &dim, &coordinates));
       ok(nc_def_var(file, "v", NC_FLOAT, 1, &dim, &data));
@@ -1221,7 +1224,7 @@ TEST_CASE("Datafield AsagiLite: coordinates of every type of NetCDF") {
         continue;
       }
       // alone in the records of a file, a variable does not fill up to four bytes in each
-      ok(nc_create(path.c_str(), format | NC_CLOBBER, &file));
+      ok(nc_create(path.c_str(), format, &file));
       ok(nc_def_dim(file, "a", NC_UNLIMITED, &dim));
       ok(nc_def_var(file, "a", type, 1, &dim, &coordinates));
       ok(nc_enddef(file));
@@ -1251,7 +1254,7 @@ TEST_CASE("Datafield AsagiLite: coordinates of every type of NetCDF") {
   REQUIRE(axes.has_value());
   CHECK(axes.value()[0].lower == 0.0);
   CHECK(axes.value()[0].upper == 2.0);
-  std::remove(path.c_str());
+  static_cast<void>(std::remove(path.c_str()));
 }
 
 TEST_CASE("Datafield AsagiLite: a file in the classic format that is not whole") {
@@ -1291,7 +1294,7 @@ TEST_CASE("Datafield AsagiLite: a file in the classic format that is not whole")
   std::string tag = fixed;
   tag[11] = 9;
   CHECK(problemOf(tag, "rho") == "the file has a header that is not of the format");
-  std::remove(path.c_str());
+  static_cast<void>(std::remove(path.c_str()));
   std::string problem;
   CHECK(df::openGridVariable(path, "rho", &problem) == nullptr);
   CHECK(problem == "there is no such file, or it cannot be read");
@@ -1329,7 +1332,7 @@ TEST_CASE("Datafield AsagiLite: a file in the classic format that is not whole")
     }
   }
   CHECK(opens > 100);
-  std::remove(path.c_str());
+  static_cast<void>(std::remove(path.c_str()));
 }
 
 } // namespace seissol::unit_test

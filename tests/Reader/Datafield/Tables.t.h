@@ -21,7 +21,7 @@
 
 namespace seissol::unit_test {
 
-namespace {
+namespace tablestest {
 
 namespace df = reader::datafield;
 
@@ -36,7 +36,9 @@ std::string messageOf(const Body& body) {
   return {};
 }
 
-} // namespace
+} // namespace tablestest
+
+using namespace tablestest;
 
 TEST_CASE("Datafield table: the rows of a table are the nodes of its grid, in any order") {
   const auto table = df::parseTextTable("# rho and vs over x and z\n"
@@ -155,7 +157,7 @@ TEST_CASE("Datafield SCEC: a grid has the components a declaration names, in its
   CHECK(desc.columns == spec.components);
   CHECK(desc.variable.empty());
   const auto grid = df::makeGrid(desc);
-  std::remove(path.c_str());
+  static_cast<void>(std::remove(path.c_str()));
   REQUIRE(grid != nullptr);
   REQUIRE(grid->components() == 2);
   for (int j = 0; j < 2; ++j) {

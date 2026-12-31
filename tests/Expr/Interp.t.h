@@ -18,6 +18,7 @@
 
 #include <doctest.h>
 
+#include "Common/Bits.h"
 #include "Expr/Core.h"
 #include "Expr/Expand.h"
 #include "Expr/Interp.h"
@@ -45,14 +46,9 @@
 
 namespace seissol::expr::test {
 
-namespace {
+namespace interptest {
 
 using DT = reader::scripting::DataType;
-
-template <typename T>
-bool sameBits(T a, T b) {
-  return std::memcmp(&a, &b, sizeof(T)) == 0;
-}
 
 // Two grids with arrays of their own: one in two dimensions, sampled linearly, one in one
 // dimension, sampled with the cubic stencil, two components each, values that no scheme reproduces
@@ -277,7 +273,7 @@ Mismatch firstDifference(const std::vector<T>& a, const std::vector<T>& b) {
 }
 
 // Builds a random but well-formed pointwise program over x, y, z, t and one grid.
-Program randomProgram(std::mt19937& rng, int depth, bool withLookup, int outputCount) {
+inline Program randomProgram(std::mt19937& rng, int depth, bool withLookup, int outputCount) {
   static constexpr Fn Pool[] = {Fn::Add,  Fn::Sub, Fn::Mul, Fn::Div,   Fn::Min,   Fn::Max,
                                 Fn::Sqrt, Fn::Abs, Fn::Exp, Fn::Log,   Fn::Sin,   Fn::Cos,
                                 Fn::Tanh, Fn::Neg, Fn::Rcp, Fn::Sign,  Fn::Floor, Fn::Atan2,
@@ -324,7 +320,7 @@ Program randomProgram(std::mt19937& rng, int depth, bool withLookup, int outputC
 }
 
 /// The products that `lowered` contracts into sums.
-int multiplyAdds(const LoweredProgram& lowered) {
+inline int multiplyAdds(const LoweredProgram& lowered) {
   int count = 0;
   for (const StageCode* stage : {&lowered.precompute(), &lowered.run()}) {
     for (const Instruction& inst : stage->code) {
@@ -344,7 +340,9 @@ std::vector<T> randomInputs(std::mt19937& rng, std::size_t numInputs, std::size_
   return values;
 }
 
-} // namespace
+} // namespace interptest
+
+using namespace interptest;
 
 TEST_SUITE("Expr::Interp") {
 
@@ -390,6 +388,7 @@ TEST_SUITE("Expr::Interp") {
     // with lookups: their instructions against datafield::sampleBatch(); and the lowering that
     // contracts products into sums, computed as written
     TestGrids grids;
+    // NOLINTNEXTLINE(bugprone-random-generator-seed)
     std::mt19937 rng(20260821);
     int contractions = 0;
 
@@ -522,6 +521,7 @@ TEST_SUITE("Expr::Interp") {
   // shows up here as a bit mismatch rather than as a plausible-looking number.
   TEST_CASE("hoisting does not change results") {
     TestGrids grids;
+    // NOLINTNEXTLINE(bugprone-random-generator-seed)
     std::mt19937 rng(987654321);
 
     for (int trial = 0; trial < 30; ++trial) {
@@ -574,6 +574,7 @@ TEST_SUITE("Expr::Interp") {
     validate(program);
 
     const std::size_t numPoints = 37;
+    // NOLINTNEXTLINE(bugprone-random-generator-seed)
     std::mt19937 rng(4242);
     const std::vector<double> inputs = randomInputs<double>(rng, 1, numPoints);
 
@@ -613,6 +614,7 @@ TEST_SUITE("Expr::Interp") {
 
   TEST_CASE("tiling never crosses a partition boundary") {
     TestGrids grids;
+    // NOLINTNEXTLINE(bugprone-random-generator-seed)
     std::mt19937 rng(13579);
     const Program program = randomProgram(rng, 3, true, 1);
     validate(program);
@@ -649,6 +651,7 @@ TEST_SUITE("Expr::Interp") {
     validate(program);
 
     const std::size_t numPoints = 33;
+    // NOLINTNEXTLINE(bugprone-random-generator-seed)
     std::mt19937 rng(2468);
     const std::vector<float> inputs = randomInputs<float>(rng, 1, numPoints);
     const std::vector<float> expected =

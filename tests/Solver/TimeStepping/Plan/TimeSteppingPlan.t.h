@@ -135,6 +135,7 @@ using namespace timesteppingplan;
 
 TEST_CASE("The time stepping plan is a legal order of all steps" * doctest::test_suite("solver")) {
   // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
+  // NOLINTNEXTLINE(bugprone-random-generator-seed)
   std::mt19937 random(4321);
   std::size_t notReady = 0;
   for (int trial = 0; trial < 300; ++trial) {

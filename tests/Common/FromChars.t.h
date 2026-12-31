@@ -97,6 +97,7 @@ TEST_CASE("fromChars reads a number as std::from_chars does" * doctest::test_sui
 }
 
 TEST_CASE("both ways of fromChars round to the same number" * doctest::test_suite("common")) {
+  // NOLINTNEXTLINE(bugprone-random-generator-seed)
   std::mt19937_64 random(11);
   std::array<char, 64> text{};
   std::size_t different = 0;

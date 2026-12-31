@@ -412,6 +412,7 @@ TEST_CASE("Without device work, the clusters only keep the books" * doctest::tes
 TEST_CASE("Concurrent clusters wait for their neighbors on the device" *
           doctest::test_suite("solver")) {
   // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
+  // NOLINTNEXTLINE(bugprone-random-generator-seed)
   std::mt19937 random(2468);
   // waiting for the latest action of each neighbor, or only for its latest writes before reading
   // and for its latest reads before writing; with events of the device, or with the nodes of a

@@ -11,6 +11,7 @@
 #include "Common/Concat.h"
 #include "Common/ConfigDispatch.h"
 #include "Common/Constants.h"
+#include "Common/NumberText.h"
 #include "Common/Real.h"
 #include "Config.h"
 #include "Equations/Datastructures.h"
@@ -818,16 +819,13 @@ TEST_CASE("DerivedOutput: a check of a program is tested at the output points") 
   const auto point = static_cast<std::size_t>(fastest - reference.values.begin());
   auto sorted = reference.values;
   std::ranges::sort(sorted);
-  std::array<char, 32> limit{};
-  std::snprintf(limit.data(),
-                limit.size(),
-                "%.17g",
-                0.5 * (sorted[sorted.size() - 1] + sorted[sorted.size() - 2]));
+  const std::string limit =
+      roundedText(0.5 * (sorted[sorted.size() - 1] + sorted[sorted.size() - 2]), 17);
 
-  const DerivedProgram derived(expr::compileSderivModule(script + "check abs(" + v1 + ") < " +
-                                                         limit.data() + ", \"slow\"\n"),
-                               sources(),
-                               geometry);
+  const DerivedProgram derived(
+      expr::compileSderivModule(script + "check abs(" + v1 + ") < " + limit + ", \"slow\"\n"),
+      sources(),
+      geometry);
   REQUIRE(derived.program().checks().size() == 1);
   for (const auto backend : {expr::BackendKind::Interpreter, expr::BackendKind::RtcCpu}) {
     CAPTURE(expr::name(backend));
@@ -837,8 +835,8 @@ TEST_CASE("DerivedOutput: a check of a program is tested at the output points") 
     options.raise = true;
     // what the output knows of the point, whose inputs are the coefficients of its cell
     options.pointValues = [&](std::size_t of) {
-      return std::vector<std::pair<std::string, double>>{
-          {"cell", static_cast<double>(of / derived.pointsPerElement())}};
+      const std::size_t cell = of / derived.pointsPerElement();
+      return std::vector<std::pair<std::string, double>>{{"cell", static_cast<double>(cell)}};
     };
     const auto kernel = expr::makeKernel(derived.program(), evaluation.binding, store, options);
     kernel->precompute(evaluation.table);

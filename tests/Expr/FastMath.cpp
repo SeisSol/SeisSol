@@ -10,15 +10,15 @@
 
 #include "Expr/Interp.h"
 
-#include <cstdio>
+#include <iostream>
 #include <string>
 
 int main() {
   const std::string fault = seissol::expr::interpreterFault();
   if (fault.empty()) {
-    std::printf("the self-test passed an interpreter built with -ffast-math\n");
+    std::cout << "the self-test passed an interpreter built with -ffast-math\n";
     return 1;
   }
-  std::printf("the self-test rejects an interpreter built with -ffast-math: %s\n", fault.c_str());
+  std::cout << "the self-test rejects an interpreter built with -ffast-math: " << fault << "\n";
   return 0;
 }

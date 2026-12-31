@@ -44,11 +44,11 @@ struct Store {
   std::vector<unsigned> numv;
 };
 
-Store makeStore(const std::vector<double>& min,
-                const std::vector<double>& delta,
-                const std::vector<unsigned>& num,
-                unsigned comps,
-                const std::function<double(const double*, unsigned)>& f) {
+inline Store makeStore(const std::vector<double>& min,
+                       const std::vector<double>& delta,
+                       const std::vector<unsigned>& num,
+                       unsigned comps,
+                       const std::function<double(const double*, unsigned)>& f) {
   Store s;
   s.minv = min;
   s.deltav = delta;
@@ -91,7 +91,8 @@ Store makeStore(const std::vector<double>& min,
 // --------------------------------------------------------------------------
 // Oracle: easi's scalar driver, AoS in / AoS out.
 // --------------------------------------------------------------------------
-void oracle(const ArrayView& v, Interpolation type, const double* x, std::size_t n, double* out) {
+inline void
+    oracle(const ArrayView& v, Interpolation type, const double* x, std::size_t n, double* out) {
   const StencilKernel k = kernelOf(type);
   const unsigned width = k.width;
   const unsigned dim = v.dimensions;
@@ -104,7 +105,7 @@ void oracle(const ArrayView& v, Interpolation type, const double* x, std::size_t
   std::vector<double> work(stencilSize * comps);
 
   for (std::size_t i = 0; i < n; ++i) {
-    std::vector<double> w(dim * MaxStencilWidth, 0.0);
+    std::vector<double> w(static_cast<std::size_t>(dim) * MaxStencilWidth, 0.0);
     std::vector<long> start(dim);
     for (unsigned d = 0; d < dim; ++d) {
       const long num = static_cast<long>(v.num[d]);
@@ -115,7 +116,7 @@ void oracle(const ArrayView& v, Interpolation type, const double* x, std::size_t
       } else if (raw > top) {
         raw = top;
       }
-      double* wd = w.data() + d * MaxStencilWidth;
+      double* wd = &w[static_cast<std::size_t>(d) * MaxStencilWidth];
       if (k.roundToNearest) {
         start[d] = std::lround(raw);
         wd[0] = 1.0;
@@ -179,7 +180,7 @@ void oracle(const ArrayView& v, Interpolation type, const double* x, std::size_t
     std::size_t cnt = stencilSize;
     for (int d = static_cast<int>(dim) - 1; d >= 0; --d) {
       cnt /= width;
-      const double* wd = w.data() + static_cast<unsigned>(d) * MaxStencilWidth;
+      const double* wd = &w[static_cast<std::size_t>(d) * MaxStencilWidth];
       for (std::size_t p = 0; p < cnt; ++p) {
         for (unsigned c = 0; c < comps; ++c) {
           double acc = 0.0;
@@ -221,7 +222,7 @@ std::size_t sampleBatchFlat(const ArrayView& v,
 }
 
 // AoS helper over the SoA kernel
-std::vector<double>
+inline std::vector<double>
     interp(const ArrayView& v, Interpolation t, const std::vector<std::vector<double>>& pts) {
   const std::size_t n = pts.size();
   std::vector<double> xs(n * v.dimensions);
@@ -242,7 +243,7 @@ std::vector<double>
   return r;
 }
 
-const char* nameOf(Interpolation t) {
+inline const char* nameOf(Interpolation t) {
   switch (t) {
   case Interpolation::Nearest:
     return "nearest";
@@ -450,7 +451,8 @@ TEST_CASE("Datafield interpolation matches the easi reference") {
     std::vector<std::vector<double>> scrambled;
     clustered.reserve(64);
     for (int i = 0; i < 64; ++i) {
-      clustered.push_back({1.05 + 0.001 * (i % 8), 2.05 + 0.001 * (i / 8)});
+      const int row = i / 8;
+      clustered.push_back({1.05 + 0.001 * (i % 8), 2.05 + 0.001 * row});
     }
     scrambled.reserve(64);
     for (int i = 0; i < 64; ++i) {
@@ -465,6 +467,7 @@ TEST_CASE("Datafield interpolation matches the easi reference") {
   }
 
   SUBCASE("the batch kernel agrees with the easi oracle bit for bit") {
+    // NOLINTNEXTLINE(bugprone-random-generator-seed)
     std::mt19937_64 rng(9001);
     std::uniform_real_distribution<double> uniform(-1.5, 6.5);
     auto f = [](const double* p, unsigned c) {
@@ -549,6 +552,7 @@ TEST_CASE("Datafield interpolation matches the easi reference") {
       view.stride[d] = reversedStride[d] * components;
     }
 
+    // NOLINTNEXTLINE(bugprone-random-generator-seed)
     std::mt19937_64 rng(31337);
     std::uniform_real_distribution<double> uniform(-2.0, 5.0);
     const std::size_t n = 128;
@@ -575,6 +579,7 @@ TEST_CASE("Datafield interpolation matches the easi reference") {
     ArrayView view32 = store.view;
     view32.data = store.f32.data();
     view32.type = ElementType::Float;
+    // NOLINTNEXTLINE(bugprone-random-generator-seed)
     std::mt19937_64 rng(7);
     std::uniform_real_distribution<double> uniform(0.0, 4.0);
     std::vector<std::vector<double>> points;

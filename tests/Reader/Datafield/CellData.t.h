@@ -94,7 +94,7 @@ class CellFile {
 
 /// The message of what `load` throws, empty where it throws nothing.
 template <typename F>
-std::string failureOf(F&& load) {
+std::string failureOf(const F& load) {
   try {
     load();
   } catch (const std::runtime_error& error) {

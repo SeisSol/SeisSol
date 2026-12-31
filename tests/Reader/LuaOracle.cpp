@@ -34,6 +34,7 @@ extern "C" {
 }
 
 #ifdef SEISSOL_LUA_LMATHX
+// NOLINTNEXTLINE(readability-identifier-naming)
 extern "C" int luaopen_mathx(lua_State* luaState);
 
 // Lua changes a lot between the different versions, hence we need quite some ifdefs here

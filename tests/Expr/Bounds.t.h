@@ -1071,6 +1071,7 @@ TEST_CASE_FIXTURE(SubnormalNumbers, "A sample between equal values may be a roun
   df::GridStore store;
   static_cast<void>(store.intern(desc));
   constexpr std::size_t Points = 1000;
+  // NOLINTNEXTLINE(bugprone-random-generator-seed)
   std::mt19937_64 random(1);
   std::uniform_real_distribution<double> uniform(0.0, 1.0);
   std::vector<double> coordinates;
@@ -1192,6 +1193,7 @@ TEST_CASE_FIXTURE(SubnormalNumbers, "The samples of a table are those of its nod
   SampleBounds missing(file, nullptr);
   CHECK_FALSE(missing.known());
   CHECK(missing.sample(0, {Interval::of(0)}, cost) == Interval::any());
+  // NOLINTNEXTLINE(bugprone-random-generator-seed)
   std::mt19937_64 random(1);
   const ValuesGrid grid(random, file, 1, false);
   df::ArrayView window = *grid.arrayView();

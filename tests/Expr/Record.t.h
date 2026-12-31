@@ -7,6 +7,7 @@
 
 #include <doctest.h>
 
+#include "Common/Bits.h"
 #include "Expr/Backend.h"
 #include "Expr/Binding.h"
 #include "Expr/Core.h"
@@ -40,20 +41,20 @@
 
 namespace seissol::unit_test {
 
-namespace {
+namespace recordtest {
 
 /// The program of the tests of the records: a select, a group, an output with ties.
 const char* const RecordProgram = "#!sderiv 1\nin x, group\nout u = select(lt(x, 0.5), x, 2 * x)\n"
                                   "out g = group * 1\n";
 
 /// The identity of the point `point` of the whole point set.
-std::uint64_t identityOf(std::size_t point) { return 1000003ULL * point + 7; }
+inline std::uint64_t identityOf(std::size_t point) { return 1000003ULL * point + 7; }
 
 /// The record of `rank` that evaluates the points `points` of the whole point set, in their order.
-expr::Record recordOfRank(const expr::Program& program,
-                          const std::vector<std::size_t>& points,
-                          int rank,
-                          bool identified = true) {
+inline expr::Record recordOfRank(const expr::Program& program,
+                                 const std::vector<std::size_t>& points,
+                                 int rank,
+                                 bool identified = true) {
   const std::size_t count = points.size();
   std::vector<double> x(count);
   std::vector<double> group(count);
@@ -85,7 +86,7 @@ expr::Record recordOfRank(const expr::Program& program,
   return expr::recordOf(program, "interpreter", comparison.value(), {"build = the test"}, rank);
 }
 
-std::set<std::uint64_t> identitiesOf(const expr::Record& record) {
+inline std::set<std::uint64_t> identitiesOf(const expr::Record& record) {
   std::set<std::uint64_t> identities;
   for (const auto& point : record.sample) {
     identities.insert(point.identity);
@@ -94,7 +95,7 @@ std::set<std::uint64_t> identitiesOf(const expr::Record& record) {
 }
 
 /// `first` to `last` (exclusive), in a fixed order other than theirs.
-std::vector<std::size_t> shuffled(std::size_t first, std::size_t last) {
+inline std::vector<std::size_t> shuffled(std::size_t first, std::size_t last) {
   std::vector<std::size_t> points;
   for (std::size_t point = first; point < last; ++point) {
     points.push_back(point);
@@ -105,7 +106,9 @@ std::vector<std::size_t> shuffled(std::size_t first, std::size_t last) {
   return points;
 }
 
-} // namespace
+} // namespace recordtest
+
+using namespace recordtest;
 
 TEST_SUITE("expr records") {
   TEST_CASE("a call spreads over the threads, and its sample is that of one thread") {
@@ -157,7 +160,7 @@ TEST_SUITE("expr records") {
     std::vector<double> one;
     const expr::BackendComparison spread = evaluate(4, many);
     const expr::BackendComparison single = evaluate(1, one);
-    CHECK(std::memcmp(many.data(), one.data(), Points * sizeof(double)) == 0);
+    CHECK(sameBits(many, one));
     CHECK(spread.identities == single.identities);
     CHECK(spread.scope.bound == single.scope.bound);
     CHECK(spread.compared == single.compared);

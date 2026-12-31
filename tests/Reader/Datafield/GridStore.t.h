@@ -14,7 +14,7 @@ namespace seissol::unit_test {
 
 using namespace seissol::reader::datafield;
 
-namespace {
+namespace gridstoretest {
 
 /// Stands in for a backend. Nothing the store computes depends on where the
 /// bytes come from, so none of this needs a file.
@@ -66,7 +66,7 @@ class StubGrid : public Grid {
   std::size_t sliceBytes_;
 };
 
-GridDesc makeDesc(Interpolation interp = Interpolation::Cubic) {
+inline GridDesc makeDesc(Interpolation interp = Interpolation::Cubic) {
   GridDesc desc;
   desc.path = "model.nc";
   desc.variable = "rho";
@@ -75,7 +75,9 @@ GridDesc makeDesc(Interpolation interp = Interpolation::Cubic) {
   return desc;
 }
 
-} // namespace
+} // namespace gridstoretest
+
+using namespace gridstoretest;
 
 TEST_CASE("Datafield GridStore") {
   SUBCASE("descriptors deduplicate by value") {

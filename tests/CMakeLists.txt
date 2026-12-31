@@ -197,7 +197,7 @@ if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
     # (clang warns that an infinity and a NaN are undefined then)
     set_source_files_properties(${PROJECT_SOURCE_DIR}/src/Expr/Interp.cpp
         TARGET_DIRECTORY seissol-test-expr-fastmath
-        PROPERTIES COMPILE_OPTIONS "-ffast-math;-Wno-error")
+        PROPERTIES COMPILE_OPTIONS "-ffast-math;-Wno-nan-infinity-disabled;-Wno-error")
     if (NOT TESTING_BUILD_ONLY)
         add_test(NAME "expr/the self-test of the interpreter rejects a build with -ffast-math"
                  COMMAND seissol-test-expr-fastmath)

@@ -41,7 +41,7 @@
 
 namespace seissol::expr::test {
 
-namespace {
+namespace rtcgputest {
 
 namespace df = reader::datafield;
 using reader::scripting::DataTable;
@@ -68,8 +68,8 @@ constexpr auto HostShim = R"(
 using namespace std;
 )";
 
-void* compileForHost(const std::string& source,
-                     ScratchFile::Place place = ScratchFile::Place::Memory) {
+inline void* compileForHost(const std::string& source,
+                            ScratchFile::Place place = ScratchFile::Place::Memory) {
   // for good, as the libraries are loaded until the end (see ScratchFile)
   static std::vector<std::unique_ptr<ScratchFile>> objects;
   objects.push_back(std::make_unique<ScratchFile>(place));
@@ -106,7 +106,7 @@ void* compileForHost(const std::string& source,
 
 /// The status clang ends with for `source` as OpenCL C, 127 if there is none; `log` gets its
 /// diagnostics.
-int openclStatus(const std::string& source, std::string& log) {
+inline int openclStatus(const std::string& source, std::string& log) {
   const ScratchFile input;
   const ScratchFile errors;
   std::ofstream(input.path()) << source;
@@ -142,7 +142,7 @@ int openclStatus(const std::string& source, std::string& log) {
 /// built-ins, in the OpenCL C 1.2 that ocloc compiles by default for the kernel_compiler of the
 /// driver. So the OpenCL C dialect of the emitted source is checked without a device of Intel's --
 /// such as `abs` of a double, which OpenCL C does not have.
-bool openclAccepts(const std::string& source, bool& ran, std::string& log) {
+inline bool openclAccepts(const std::string& source, bool& ran, std::string& log) {
   // not every clang comes with the header that declares the built-ins
   static const bool Usable =
       openclStatus("kernel void f(global float* x) { x[0] = sin(x[0]); }\n", log) == 0;
@@ -154,7 +154,7 @@ bool openclAccepts(const std::string& source, bool& ran, std::string& log) {
 /// accordingly; `log` gets its diagnostics). Loaded at run time, so the test needs no toolkit to
 /// build and is skipped where there is none -- where there is one, the CUDA dialect of the
 /// emitted source is checked by the real compiler rather than by the host shim alone.
-bool nvrtcAccepts(const std::string& source, bool& ran, std::string& log) {
+inline bool nvrtcAccepts(const std::string& source, bool& ran, std::string& log) {
   ran = false;
   void* library = dlopen("libnvrtc.so", RTLD_NOW | RTLD_LOCAL);
   if (library == nullptr) {
@@ -196,7 +196,8 @@ bool nvrtcAccepts(const std::string& source, bool& ran, std::string& log) {
 
 /// Whether HIPRTC, if this machine has it, compiles `source` as the driver does, for `arch` (set
 /// `ran` accordingly; `log` gets its diagnostics): as nvrtcAccepts() for the HIP dialect.
-bool hiprtcAccepts(const std::string& source, const char* arch, bool& ran, std::string& log) {
+inline bool
+    hiprtcAccepts(const std::string& source, const char* arch, bool& ran, std::string& log) {
   ran = false;
   void* library = dlopen("libhiprtc.so", RTLD_NOW | RTLD_LOCAL);
   if (library == nullptr) {
@@ -303,7 +304,7 @@ class ArrayGrid final : public df::Grid {
 /// The program that samples both components of a grid `desc` of `dimensions` axes at coordinates
 /// computed from the inputs x and y, in the compute type `type`, and gives the samples and a value
 /// computed from one; and its grid.
-Program lookupProgram(const df::GridDesc& desc, unsigned dimensions, ComputeType type) {
+inline Program lookupProgram(const df::GridDesc& desc, unsigned dimensions, ComputeType type) {
   Program program;
   program.setComputeType(type);
   const GridId grid = program.internGrid(desc);
@@ -327,15 +328,15 @@ Program lookupProgram(const df::GridDesc& desc, unsigned dimensions, ComputeType
 
 /// The outputs of `program`, which reads x and y and samples the grid `desc`, an ArrayGrid, on
 /// `backend` in the shape `shape`; whether that backend ran.
-bool evaluateLookups(const Program& program,
-                     const df::GridDesc& desc,
-                     const std::vector<unsigned>& num,
-                     df::ElementType element,
-                     const std::vector<double>& x,
-                     const std::vector<double>& y,
-                     BackendKind backend,
-                     KernelShape shape,
-                     std::vector<double>& out) {
+inline bool evaluateLookups(const Program& program,
+                            const df::GridDesc& desc,
+                            const std::vector<unsigned>& num,
+                            df::ElementType element,
+                            const std::vector<double>& x,
+                            const std::vector<double>& y,
+                            BackendKind backend,
+                            KernelShape shape,
+                            std::vector<double>& out) {
   const std::size_t numPoints = x.size();
   const std::size_t outputs = program.outputs().size();
   out.assign(outputs * numPoints, -1.0);
@@ -365,17 +366,17 @@ bool evaluateLookups(const Program& program,
 /// `outside` is what the device kernel left in GridDescriptor::outside. The backends of the host
 /// evaluate the program with a grid that clamps: one that fails would stop the test at a point
 /// beyond it, and the samples are the same.
-bool lookupsAgree(df::Interpolation interpolation,
-                  df::BoundaryMode boundary,
-                  const std::vector<unsigned>& num,
-                  df::ElementType element,
-                  ComputeType type,
-                  const std::vector<double>& x,
-                  const std::vector<double>& y,
-                  KernelShape shape,
-                  bool& ran,
-                  std::uint64_t& outside,
-                  bool withCpu = true) {
+inline bool lookupsAgree(df::Interpolation interpolation,
+                         df::BoundaryMode boundary,
+                         const std::vector<unsigned>& num,
+                         df::ElementType element,
+                         ComputeType type,
+                         const std::vector<double>& x,
+                         const std::vector<double>& y,
+                         KernelShape shape,
+                         bool& ran,
+                         std::uint64_t& outside,
+                         bool withCpu = true) {
   ran = false;
   df::GridDesc desc;
   desc.path = "grid.nc";
@@ -456,12 +457,12 @@ bool lookupsAgree(df::Interpolation interpolation,
 /// against those of datafield::sampleBatch() at the same points -- inputs of the program, so that
 /// nothing is computed before the lookup: whether they are the same bits. In a program of binary32,
 /// the coordinates arrive in binary32, and the samples leave in it.
-bool samplesAgree(df::Interpolation interpolation,
-                  const std::vector<unsigned>& num,
-                  df::ElementType element,
-                  ComputeType type,
-                  const std::vector<double>& x,
-                  const std::vector<double>& y) {
+inline bool samplesAgree(df::Interpolation interpolation,
+                         const std::vector<unsigned>& num,
+                         df::ElementType element,
+                         ComputeType type,
+                         const std::vector<double>& x,
+                         const std::vector<double>& y) {
   df::GridDesc desc;
   desc.path = "grid.nc";
   desc.interpolation = interpolation;
@@ -536,7 +537,7 @@ bool samplesAgree(df::Interpolation interpolation,
 
 /// Points around a grid of the geometry of ArrayGrid: inside, on its nodes and edges, beyond them,
 /// and NaN and the infinities.
-void lookupPoints(std::vector<double>& x, std::vector<double>& y) {
+inline void lookupPoints(std::vector<double>& x, std::vector<double>& y) {
   constexpr double Nan = std::numeric_limits<double>::quiet_NaN();
   constexpr double Inf = std::numeric_limits<double>::infinity();
   x = {-1.0, -0.75, -0.3, 0.0,  0.123, 0.5, 0.77, 1.0, 1.25, 1.5,  2.0,
@@ -551,7 +552,7 @@ void lookupPoints(std::vector<double>& x, std::vector<double>& y) {
 }
 
 /// Points inside a grid of the geometry of ArrayGrid in two dimensions.
-void insidePoints(std::vector<double>& x, std::vector<double>& y) {
+inline void insidePoints(std::vector<double>& x, std::vector<double>& y) {
   x = {-0.9, -0.2, 0.0, 0.5, 1.1};
   y = {-0.6, 0.0, 0.3, 0.9, 1.4};
 }
@@ -564,7 +565,7 @@ void insidePoints(std::vector<double>& x, std::vector<double>& y) {
 /// (GpuLayout::indirect), here host memory, as a device copy of GpuArguments::staticImage() and
 /// the dynamic fields by value; with `contract`, both contract products into sums
 /// (LowerOptions::contract). A program that reads `t` gets it as a uniform input.
-bool deviceCodeAgrees(const std::string& source, bool& ran, bool indirect, bool contract) {
+inline bool deviceCodeAgrees(const std::string& source, bool& ran, bool indirect, bool contract) {
   ran = false;
   const Program program = compileSderivModule(source);
   const std::size_t numPoints = 14;
@@ -642,7 +643,9 @@ bool deviceCodeAgrees(const std::string& source, bool& ran, bool indirect, bool 
   return std::memcmp(interpreted.data(), emitted.data(), interpreted.size() * sizeof(double)) == 0;
 }
 
-} // namespace
+} // namespace rtcgputest
+
+using namespace rtcgputest;
 
 TEST_SUITE("ExprRtcGpu") {
 
@@ -1431,9 +1434,10 @@ TEST_SUITE("ExprRtcGpu") {
     // the limit, and its override
     CHECK(gpuArgumentLimit(GpuTarget::OpenCl) == 1024);
     CHECK(gpuArgumentLimit(GpuTarget::Cuda) == 4096);
-    setenv("SEISSOL_EXPR_GPU_ARGUMENT_LIMIT", "0", 1);
-    CHECK(gpuArgumentLimit(GpuTarget::Hip) == 0);
-    unsetenv("SEISSOL_EXPR_GPU_ARGUMENT_LIMIT");
+    {
+      const unit_test::ScopedEnvironment none("SEISSOL_EXPR_GPU_ARGUMENT_LIMIT", "0");
+      CHECK(gpuArgumentLimit(GpuTarget::Hip) == 0);
+    }
 
     void* handle =
         compileForHost(std::string(HostShim) + cuda + emitGpuHostTrampoline(layout, "double"));

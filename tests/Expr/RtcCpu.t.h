@@ -7,6 +7,7 @@
 
 #include <doctest.h>
 
+#include "Common/Bits.h"
 #include "Common/Concat.h"
 #include "Expr/Backend.h"
 #include "Expr/Binding.h"
@@ -16,6 +17,7 @@
 #include "Expr/SderivFrontend.h"
 #include "Reader/Datafield/Grid.h"
 #include "Reader/Scripting/DataTable.h"
+#include "TestHelper.h"
 
 #include <algorithm>
 #include <array>
@@ -31,7 +33,7 @@
 
 namespace seissol::expr::test {
 
-namespace {
+namespace rtccputest {
 
 namespace df = reader::datafield;
 using reader::scripting::DataTable;
@@ -47,7 +49,7 @@ const std::vector<double> Ladder = {
 /// bitwise equal. `compiled` reports whether the RTC backend was actually used;
 /// on a machine with no usable C++ compiler it falls back, and a test that
 /// silently passed on the interpreter twice would be worthless.
-bool agreesBitwise(const std::string& source, bool& compiled) {
+inline bool agreesBitwise(const std::string& source, bool& compiled) {
   const Program program = compileSderivModule(source);
   const std::size_t numPoints = Ladder.size();
 
@@ -94,7 +96,9 @@ bool agreesBitwise(const std::string& source, bool& compiled) {
   return std::memcmp(interpreted.data(), emitted.data(), interpreted.size() * sizeof(double)) == 0;
 }
 
-} // namespace
+} // namespace rtccputest
+
+using namespace rtccputest;
 
 TEST_SUITE("ExprRtcCpu") {
 
@@ -221,16 +225,17 @@ TEST_SUITE("ExprRtcCpu") {
     // a kernel compiled with contraction deviates, and the check says where; compilers for x86 have
     // to be told that the processor has the instruction
 #ifdef __x86_64__
-    setenv("SEISSOL_EXPR_CXXFLAGS", "-O2 -ffp-contract=fast -march=native", 1);
+    const std::string flags = "-O2 -ffp-contract=fast -march=native";
 #else
-    setenv("SEISSOL_EXPR_CXXFLAGS", "-O2 -ffp-contract=fast", 1);
+    const std::string flags = "-O2 -ffp-contract=fast";
 #endif
-    setenv("SEISSOL_EXPR_CHECK", "warn", 1);
-    const auto contracted = makeKernel(program, binding, store, options);
-    contracted->precompute(table);
-    contracted->run(table);
-    unsetenv("SEISSOL_EXPR_CXXFLAGS");
-    unsetenv("SEISSOL_EXPR_CHECK");
+    {
+      const unit_test::ScopedEnvironment contracting("SEISSOL_EXPR_CXXFLAGS", flags);
+      const unit_test::ScopedEnvironment warning("SEISSOL_EXPR_CHECK", "warn");
+      const auto contracted = makeKernel(program, binding, store, options);
+      contracted->precompute(table);
+      contracted->run(table);
+    }
     const auto comparison = compareWithInterpreter(program, binding, store, &table, nullptr);
     REQUIRE(comparison.has_value());
     if (u[0] == 0.0) {
@@ -723,8 +728,8 @@ TEST_SUITE("ExprRtcCpu") {
     REQUIRE(kind == BackendKind::RtcCpu);
     for (std::size_t i = 0; i < interpreted.size(); ++i) {
       CAPTURE(i);
-      CHECK(std::memcmp(&tiled[i], &interpreted[i], sizeof(double)) == 0);
-      CHECK(std::memcmp(&pointwise[i], &interpreted[i], sizeof(double)) == 0);
+      CHECK(sameBits(tiled[i], interpreted[i]));
+      CHECK(sameBits(pointwise[i], interpreted[i]));
     }
   }
 

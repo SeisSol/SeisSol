@@ -12,7 +12,9 @@
 
 #include <doctest.h>
 
+#include "Common/Bits.h"
 #include "Common/Concat.h"
+#include "Common/NumberText.h"
 #include "DeviceSetup.h"
 #include "Expr/Backend.h"
 #include "Expr/Binding.h"
@@ -23,6 +25,7 @@
 #include "Reader/Datafield/Grid.h"
 #include "Reader/Scripting/DataTable.h"
 #include "Setup.h"
+#include "TestHelper.h"
 
 #ifdef ACL_DEVICE
 #include "Memory/MemoryAllocator.h"
@@ -43,6 +46,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iomanip>
 #include <limits>
 #include <optional>
 #include <set>
@@ -68,17 +72,7 @@ inline std::string textOf(const std::filesystem::path& path) {
   return text.str();
 }
 
-inline std::string hexOf(std::uint64_t bits) {
-  std::array<char, 17> buffer{};
-  std::snprintf(buffer.data(), buffer.size(), "%016llx", static_cast<unsigned long long>(bits));
-  return buffer.data();
-}
-
-inline std::string hexOf(double value) {
-  std::uint64_t bits = 0;
-  std::memcpy(&bits, &value, sizeof(bits));
-  return hexOf(bits);
-}
+inline std::string hexOf(double value) { return hexDigits(bitsOf(value)); }
 
 inline double valueOf(const std::string& hex) {
   const std::uint64_t bits = std::stoull(hex, nullptr, 16);
@@ -88,9 +82,7 @@ inline double valueOf(const std::string& hex) {
 }
 
 /// The same bits, or both NaN: the sign and the payload of a NaN are not kept (the core format).
-inline bool same(double a, double b) {
-  return (std::isnan(a) && std::isnan(b)) || std::memcmp(&a, &b, sizeof(double)) == 0;
-}
+inline bool same(double a, double b) { return (std::isnan(a) && std::isnan(b)) || sameBits(a, b); }
 
 inline std::uint64_t splitMix(std::uint64_t& state) {
   std::uint64_t z = (state += 0x9e3779b97f4a7c15ULL);
@@ -185,9 +177,8 @@ inline std::string blockOf(const std::string& text) {
     std::string escaped;
     for (const char c : line) {
       if (static_cast<unsigned char>(c) < 0x20 || c == '\\' || c == 0x7f) {
-        std::array<char, 5> code{};
-        std::snprintf(code.data(), code.size(), "\\x%02x", static_cast<unsigned char>(c));
-        escaped += code.data();
+        // the last two of 16 digits
+        escaped += "\\x" + hexDigits(static_cast<unsigned char>(c)).substr(14);
       } else {
         escaped += c;
       }
@@ -492,6 +483,7 @@ inline ComputeType computeTypeOf(const std::string& type) {
 
 TEST_SUITE("expr conformance") {
   TEST_CASE("golden files: the program of a core file, and its values on every backend") {
+    // NOLINTNEXTLINE(concurrency-mt-unsafe)
     const char* mode = std::getenv("SEISSOL_EXPR_GOLDEN");
     const bool write = mode != nullptr && std::string(mode) == "write";
     std::vector<std::filesystem::path> sources;
@@ -507,13 +499,13 @@ TEST_SUITE("expr conformance") {
       CAPTURE(stem);
       const Program program = loadCore(textOf(source), source.string());
       Golden now;
-      now.fingerprint = hexOf(program.fingerprint());
+      now.fingerprint = hexDigits(program.fingerprint());
       now.canonical = program.canonicalForm();
       now.normal = printCore(program);
 
       // round trips: the normal form gives the same program, and prints as itself
       const Program again = loadCore(now.normal, source.string());
-      CHECK(hexOf(again.fingerprint()) == now.fingerprint);
+      CHECK(hexDigits(again.fingerprint()) == now.fingerprint);
       CHECK(again.canonicalForm() == now.canonical);
       CHECK(printCore(again) == now.normal);
 
@@ -724,8 +716,9 @@ TEST_SUITE("expr conformance") {
     if (device == BackendKind::RtcCpu) {
       return;
     }
+    // NOLINTNEXTLINE(concurrency-mt-unsafe)
     const char* asked = std::getenv("SEISSOL_EXPR_FUZZ");
-    const int programs = asked == nullptr ? 8 : std::atoi(asked);
+    const int programs = asked == nullptr ? 8 : std::stoi(asked);
     constexpr std::size_t Points = 1024;
     double worst = 0.0;
     int contracted = 0;
@@ -791,9 +784,10 @@ TEST_SUITE("expr conformance") {
           pool.identities.push_back(k);
         }
         // the check of makeKernel() would stop the tests, where this one says what deviates
-        setenv("SEISSOL_EXPR_CHECK", "off", 1);
-        const auto written = outputsAt(program, points, device);
-        unsetenv("SEISSOL_EXPR_CHECK");
+        const auto written = [&] {
+          const unit_test::ScopedEnvironment unchecked("SEISSOL_EXPR_CHECK", "off");
+          return outputsAt(program, points, device);
+        }();
         if (!written.has_value()) {
           MESSAGE("this build has no backend " << name(device) << " at hand");
           return;
@@ -1004,9 +998,9 @@ TEST_SUITE("expr conformance") {
             at = k;
           }
         }
-        std::array<char, 64> line{};
-        std::snprintf(line.data(), line.size(), " %s %.3f", functions[f].name, worst);
-        report += line.data();
+        std::ostringstream entry;
+        entry << ' ' << functions[f].name << ' ' << std::fixed << std::setprecision(3) << worst;
+        report += entry.str();
         INFO("at " << hexOf(points[at][2 * f]) << ", " << hexOf(points[at][2 * f + 1]) << ": "
                    << hexOf((*values)[at][f]));
         CHECK(worst <= 4.0);
@@ -1094,9 +1088,7 @@ TEST_SUITE("expr conformance") {
         WARN_MESSAGE(false, "no device at hand; the strict arithmetic was not run");
         continue;
       }
-      double got = (*asWritten)[0][0];
-      double want = reference.value()[0][0];
-      CHECK(std::memcmp(&got, &want, sizeof(double)) == 0);
+      CHECK(sameBits((*asWritten)[0][0], reference.value()[0][0]));
       if (contracted.has_value()) {
         MESSAGE("contracted on the device: " << (*contracted)[0][0]);
       }
@@ -1150,7 +1142,9 @@ TEST_SUITE("expr conformance") {
       mpfr_t a;
       mpfr_t b;
       mpfr_t r;
-      mpfr_inits2(53, a, b, r, static_cast<mpfr_ptr>(nullptr));
+      mpfr_init2(a, 53);
+      mpfr_init2(b, 53);
+      mpfr_init2(r, 53);
       mpfr_set_d(a, x, MPFR_RNDN);
       mpfr_set_d(b, y, MPFR_RNDN);
       int inexact = 0;
@@ -1184,7 +1178,9 @@ TEST_SUITE("expr conformance") {
       inexact = mpfr_subnormalize(r, inexact, MPFR_RNDN);
       static_cast<void>(inexact);
       const double value = mpfr_get_d(r, MPFR_RNDN);
-      mpfr_clears(a, b, r, static_cast<mpfr_ptr>(nullptr));
+      mpfr_clear(a);
+      mpfr_clear(b);
+      mpfr_clear(r);
       mpfr_set_emin(oldMin);
       mpfr_set_emax(oldMax);
       return value;

@@ -7,6 +7,7 @@
 
 #include <doctest.h>
 
+#include "Common/Bits.h"
 #include "Expr/Backend.h"
 #include "Expr/Binding.h"
 #include "Expr/Core.h"
@@ -142,10 +143,6 @@ inline std::vector<double> evaluate(const Program& program,
     *used = kernel->kind();
   }
   return out;
-}
-
-inline bool sameBits(const std::vector<double>& a, const std::vector<double>& b) {
-  return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(double)) == 0;
 }
 
 TEST_SUITE("ExprContract") {

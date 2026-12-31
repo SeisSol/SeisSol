@@ -23,7 +23,7 @@
 
 namespace seissol::expr::test {
 
-namespace {
+namespace bindingtest {
 
 using reader::scripting::DataTable;
 using reader::scripting::Direction;
@@ -33,7 +33,7 @@ using reader::scripting::Direction;
 // that want a particular channel therefore look it up rather than assuming a
 // position -- assuming one would make these tests pass for the wrong reason if
 // the order ever changed.
-std::size_t inputIndex(const Program& program, const std::string& name) {
+inline std::size_t inputIndex(const Program& program, const std::string& name) {
   for (std::size_t i = 0; i < program.inputs().size(); ++i) {
     if (program.inputs()[i].name == name) {
       return i;
@@ -43,7 +43,9 @@ std::size_t inputIndex(const Program& program, const std::string& name) {
   return 0;
 }
 
-} // namespace
+} // namespace bindingtest
+
+using namespace bindingtest;
 
 TEST_SUITE("ExprBinding") {
 

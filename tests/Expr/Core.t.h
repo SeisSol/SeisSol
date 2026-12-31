@@ -10,6 +10,8 @@
 
 #include <doctest.h>
 
+#include "Common/Bits.h"
+#include "Common/NumberText.h"
 #include "Expr/Backend.h"
 #include "Expr/Binding.h"
 #include "Expr/Core.h"
@@ -44,12 +46,12 @@ namespace seissol::unit_test {
 
 using namespace seissol::expr;
 
-namespace {
+namespace coretest {
 
 /// The outputs of `program` at one point, with the inputs `inputs` (by name), by the interpreter,
 /// in the order of program.outputs().
-std::vector<double> evaluateAt(const Program& program,
-                               const std::vector<std::pair<std::string, double>>& inputs) {
+inline std::vector<double> evaluateAt(const Program& program,
+                                      const std::vector<std::pair<std::string, double>>& inputs) {
   reader::scripting::DataTable table(1);
   std::vector<double> in(inputs.size());
   for (std::size_t i = 0; i < inputs.size(); ++i) {
@@ -70,8 +72,6 @@ std::vector<double> evaluateAt(const Program& program,
   return out;
 }
 
-bool sameBits(double a, double b) { return std::memcmp(&a, &b, sizeof(double)) == 0; }
-
 /// The error loading `text` gives: its line, its column and its message.
 struct Failure {
   int line{0};
@@ -79,7 +79,7 @@ struct Failure {
   std::string message;
 };
 
-Failure failureOf(const std::string& text) {
+inline Failure failureOf(const std::string& text) {
   try {
     static_cast<void>(loadCore(text, "model.sderiv"));
   } catch (const CoreError& error) {
@@ -107,11 +107,13 @@ out rho = t4
 )";
 
 /// `text` without its first line, the header: a module of the full language.
-std::string withoutHeader(const std::string& text) { return text.substr(text.find('\n') + 1); }
+inline std::string withoutHeader(const std::string& text) {
+  return text.substr(text.find('\n') + 1);
+}
 
 /// `text` without its `meta line`s: the full language gives the positions in the file itself,
 /// where a core file without them has none.
-std::string withoutLines(const std::string& text) {
+inline std::string withoutLines(const std::string& text) {
   std::string out;
   std::istringstream lines(text);
   for (std::string line; std::getline(lines, line);) {
@@ -125,7 +127,7 @@ std::string withoutLines(const std::string& text) {
 /// That the core text `text` of the file `file` is, without its header, a module of the full
 /// language, of the same program: the same normal form but for the positions, and the same
 /// fingerprint.
-void sameInFullLanguage(const std::string& text, const std::string& file = "") {
+inline void sameInFullLanguage(const std::string& text, const std::string& file = "") {
   CAPTURE(text);
   SderivOptions options;
   options.file = file;
@@ -150,7 +152,9 @@ next pgv = t6
 out pgv = t6
 )";
 
-} // namespace
+} // namespace coretest
+
+using namespace coretest;
 
 TEST_SUITE("ExprCore") {
 
@@ -937,7 +941,7 @@ out w = t1
     CHECK(stale.line == 2);
     CHECK(stale.message.find("changed since") != std::string::npos);
     CHECK(stale.message.find("python -m model -o m.sderiv") != std::string::npos);
-    std::remove(source.c_str());
+    static_cast<void>(std::remove(source.c_str()));
     // a source that is not there is no error: a generated file may travel without it
     CHECK_NOTHROW(static_cast<void>(loadCore(text, "")));
     // a hash that is not one is
@@ -966,18 +970,14 @@ out w = t1
     CHECK(values[0] == 5.0);
     setRecordDirectory("");
 
-    std::array<char, 32> fingerprint{};
-    std::snprintf(fingerprint.data(),
-                  fingerprint.size(),
-                  "%016llx",
-                  static_cast<unsigned long long>(once.fingerprint()));
-    const std::string path = directory + "/" + fingerprint.data() + "-interpreter-r0.txt";
+    const std::string fingerprint = hexDigits(once.fingerprint());
+    const std::string path = directory + "/" + fingerprint + "-interpreter-r0.txt";
     std::ifstream file(path);
     REQUIRE(file.good());
     const std::string record((std::istreambuf_iterator<char>(file)),
                              std::istreambuf_iterator<char>());
     CAPTURE(record);
-    CHECK(record.find(std::string("fingerprint = ") + fingerprint.data()) != std::string::npos);
+    CHECK(record.find("fingerprint = " + fingerprint) != std::string::npos);
     CHECK(record.find("backend = interpreter\n") != std::string::npos);
     CHECK(record.find("build = the test\n") != std::string::npos);
     // the program in the normal form, and the sample in hexadecimal

@@ -27,6 +27,7 @@
 
 #ifdef ACL_DEVICE
 #include "Parallel/Runtime/Stream.h"
+#include "TestHelper.h"
 
 #include <Device/device.h>
 #endif
@@ -124,7 +125,7 @@ struct Data {
 
   /// The place of the state `s` of `point`.
   [[nodiscard]] std::size_t stateAt(std::size_t s, std::size_t point) const {
-    return (cells[point / Rows] * 2 + s) * PaddedRows + point % Rows;
+    return (std::size_t{cells[point / Rows]} * 2 + s) * PaddedRows + point % Rows;
   }
 
   /// What a contraction reads on the host.
@@ -407,10 +408,9 @@ void checkOnDevice(ComputeType type, Moved how) {
   Binding binding = Binding::bind(program, table);
   df::GridStore store;
   // a deviation is for the test to say
-  setenv("SEISSOL_EXPR_CHECK", "warn", 1);
+  const unit_test::ScopedEnvironment warning("SEISSOL_EXPR_CHECK", "warn");
   const auto kernel = makeKernel(program, binding, store, optionsFor(backend));
   if (kernel->kind() != backend) {
-    unsetenv("SEISSOL_EXPR_CHECK");
     WARN_MESSAGE(false, "this machine has no such backend");
     return;
   }
@@ -467,7 +467,6 @@ void checkOnDevice(ComputeType type, Moved how) {
   step(5);
   finishRecords();
   setRecordDirectory("");
-  unsetenv("SEISSOL_EXPR_CHECK");
 
   const auto records = takeRecords(directory);
   REQUIRE(records.size() == 1);

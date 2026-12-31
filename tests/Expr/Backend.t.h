@@ -28,7 +28,7 @@
 
 namespace seissol::expr::test {
 
-namespace {
+namespace backendtest {
 
 namespace df = reader::datafield;
 using reader::scripting::DataTable;
@@ -108,7 +108,9 @@ class LinearRampGrid final : public df::Grid {
   mutable df::SampleScratch scratch_;
 };
 
-} // namespace
+} // namespace backendtest
+
+using namespace backendtest;
 
 TEST_SUITE("ExprBackend") {
 

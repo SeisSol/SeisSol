@@ -38,7 +38,7 @@ namespace seissol::unit_test {
 
 using namespace seissol::expr;
 
-namespace {
+namespace frontendtest {
 
 constexpr auto GridAndDef = R"(
 # density and Lame parameters from a velocity model
@@ -136,9 +136,9 @@ constexpr auto PositionalGrid = R"(dataset m = "asagi", "model.nc", "linear", "r
 in x, y, z
 out r = m.rho(x, y, z))";
 
-Program mustCompile(const std::string& source) { return compileSderivModule(source); }
+inline Program mustCompile(const std::string& source) { return compileSderivModule(source); }
 
-void mustReject(const std::string& source, const std::string& fragment) {
+inline void mustReject(const std::string& source, const std::string& fragment) {
   // The message is part of the contract here: these are user-facing syntax
   // errors in a parameter file, and "parse error" alone sends someone to the
   // wrong line. (Checked by hand: doctest::Contains needs a newer doctest than
@@ -157,7 +157,7 @@ void mustReject(const std::string& source, const std::string& fragment) {
 }
 
 /// The names of the states of `program`.
-std::vector<std::string> stateNames(const Program& program) {
+inline std::vector<std::string> stateNames(const Program& program) {
   std::vector<std::string> names;
   for (const auto& state : program.state()) {
     names.push_back(state.name);
@@ -166,8 +166,8 @@ std::vector<std::string> stateNames(const Program& program) {
 }
 
 /// The outputs of `program` at a point in calls of the inputs `calls`, call after call.
-std::vector<std::vector<double>> inCalls(const Program& program,
-                                         const std::vector<std::vector<double>>& calls) {
+inline std::vector<std::vector<double>> inCalls(const Program& program,
+                                                const std::vector<std::vector<double>>& calls) {
   reader::datafield::GridStore store;
   std::vector<double> states;
   for (const auto& state : program.state()) {
@@ -183,7 +183,9 @@ std::vector<std::vector<double>> inCalls(const Program& program,
   return outputs;
 }
 
-} // namespace
+} // namespace frontendtest
+
+using namespace frontendtest;
 
 TEST_SUITE("SderivFrontend") {
 

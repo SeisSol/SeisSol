@@ -40,7 +40,7 @@ out mu = t2
 )";
 
 /// The core text of `program` without its `meta line`s, the positions the full language gives.
-std::string withoutPositions(const Program& program) {
+inline std::string withoutPositions(const Program& program) {
   std::string out;
   const std::string text = printCore(program);
   std::size_t from = 0;
@@ -55,7 +55,7 @@ std::string withoutPositions(const Program& program) {
   return out;
 }
 
-std::vector<std::string> inputNames(const Program& program) {
+inline std::vector<std::string> inputNames(const Program& program) {
   std::vector<std::string> names;
   for (const auto& input : program.inputs()) {
     names.push_back(input.name);
@@ -65,7 +65,7 @@ std::vector<std::string> inputNames(const Program& program) {
 
 /// The message of the error `compile` throws, empty where it throws none.
 template <typename F>
-std::string failureOf(F&& compile) {
+std::string failureOf(const F& compile) {
   try {
     compile();
   } catch (const std::exception& error) {

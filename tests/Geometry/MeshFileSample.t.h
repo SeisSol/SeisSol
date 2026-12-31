@@ -46,7 +46,7 @@ class MeshFile {
         file_(H5Fcreate(path_.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT)) {}
   ~MeshFile() {
     close();
-    std::remove(path_.c_str());
+    static_cast<void>(std::remove(path_.c_str()));
   }
   MeshFile(const MeshFile&) = delete;
   MeshFile& operator=(const MeshFile&) = delete;
@@ -210,7 +210,7 @@ TEST_CASE("The sample of a large mesh file has cells from all over it and of eve
     CHECK(sample->upper == geometry::MeshFileSample::Point{Count, 1, 0});
     // about as many as wanted, and some of every group; those of the whole file at their place
     CHECK(sample->cells.size() >= wanted);
-    CHECK(sample->cells.size() <= wanted + std::min<std::size_t>(wanted, 1024) + 3 * 32);
+    CHECK(sample->cells.size() <= wanted + std::min<std::size_t>(wanted, 1024) + 96);
     std::array<std::size_t, 3> ofGroup{};
     std::size_t largestGap = 0;
     std::size_t last = 0;

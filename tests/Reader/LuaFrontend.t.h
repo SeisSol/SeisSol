@@ -11,6 +11,7 @@
 
 #include <doctest.h>
 
+#include "Common/Bits.h"
 #include "Expr/Backend.h"
 #include "Expr/Interp.h"
 #include "Expr/Lower.h"
@@ -159,7 +160,7 @@ inline std::map<std::string, std::vector<double>>
 }
 
 inline bool sameValue(double a, double b) {
-  return (std::isnan(a) && std::isnan(b)) || std::memcmp(&a, &b, sizeof(double)) == 0;
+  return (std::isnan(a) && std::isnan(b)) || sameBits(a, b);
 }
 
 #ifdef USE_LUA
@@ -1262,10 +1263,12 @@ TEST_CASE("lua frontend: a state carries over calls as in Lua" * doctest::test_s
 TEST_CASE("lua frontend: random modules give Lua's bits (SEISSOL_LUA_FUZZ)" *
           doctest::test_suite("reader")) {
   // opt-in: SEISSOL_LUA_FUZZ modules, made from SEISSOL_LUA_FUZZ_SEED on (0 without)
+  // NOLINTNEXTLINE(concurrency-mt-unsafe)
   const char* count = std::getenv("SEISSOL_LUA_FUZZ");
   if (count == nullptr) {
     return;
   }
+  // NOLINTNEXTLINE(concurrency-mt-unsafe)
   const char* seed = std::getenv("SEISSOL_LUA_FUZZ_SEED");
   const std::uint64_t first = seed == nullptr ? 0 : std::stoull(seed);
   const std::uint64_t modules = std::stoull(count);

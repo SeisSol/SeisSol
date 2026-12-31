@@ -7,6 +7,7 @@
 
 #include <doctest.h>
 
+#include "Common/Bits.h"
 #include "Common/Concat.h"
 #include "Expr/Backend.h"
 #include "Expr/Interp.h"
@@ -184,8 +185,6 @@ inline std::vector<std::vector<double>> valuesOf(sc::DataReader& reader,
   reader.call(table);
   return values;
 }
-
-inline bool sameBits(double a, double b) { return std::memcmp(&a, &b, sizeof(double)) == 0; }
 
 /// Units in the last place between `a` and `b`.
 inline double ulpsBetween(double a, double b) {
@@ -475,6 +474,7 @@ TEST_CASE("easi walker: the files of SEISSOL_EASI_EXAMPLES agree with easi where
   // files lie next to them. A file is translated, and compared with easi at points of every scale
   // that easi evaluates (those that meet every check of the program); a file the walker does not
   // translate is counted.
+  // NOLINTNEXTLINE(concurrency-mt-unsafe)
   const char* directory = std::getenv("SEISSOL_EASI_EXAMPLES");
   if (directory == nullptr) {
     return;
@@ -732,14 +732,14 @@ TEST_CASE("easi walker: a grid of ASAGI samples as easi's" * doctest::test_suite
   }
   const std::vector<float> ys = {0.0F, 1.0F, 2.0F, 3.0F};
   // the coordinates in the file increase, or those of one axis or of both decrease
-  for (int down = 0; down < 4; ++down) {
+  for (unsigned down = 0; down < 4; ++down) {
     CAPTURE(down);
     auto xsInFile = xs;
     auto ysInFile = ys;
-    if ((down & 1) != 0) {
+    if ((down & 1U) != 0) {
       std::ranges::reverse(xsInFile);
     }
-    if ((down & 2) != 0) {
+    if ((down & 2U) != 0) {
       std::ranges::reverse(ysInFile);
     }
     // a file of its own: ASAGI may still hold the one before
@@ -773,7 +773,7 @@ TEST_CASE("easi walker: a grid of ASAGI in the classic format of NetCDF" *
     CAPTURE(format);
     const std::string grid = "classic" + std::to_string(format) + ".nc";
     int file = 0;
-    if (nc_create(files.path(grid).c_str(), format | NC_CLOBBER, &file) != NC_NOERR) {
+    if (nc_create(files.path(grid).c_str(), format, &file) != NC_NOERR) {
       MESSAGE("this netCDF does not write the format ", format);
       continue;
     }
@@ -1300,6 +1300,7 @@ TEST_CASE("easi walker: the module stress of the library gives the bits of the s
           doctest::test_suite("reader")) {
   // the inputs of every component, at points of every branch: strike or dip slip, the vertical
   // principal stress 1, 2 or 3
+  // NOLINTNEXTLINE(bugprone-random-generator-seed)
   std::mt19937_64 random(20261113);
   const auto uniform = [&](double low, double high) {
     return std::uniform_real_distribution<double>(low, high)(random);
@@ -1372,7 +1373,7 @@ TEST_CASE("easi walker: the module stress of the library gives the bits of the s
       for (std::size_t i = 0; i < Count; ++i) {
         const double a = expected[o * Count + i];
         const double b = actual[o * Count + i];
-        differing += std::memcmp(&a, &b, sizeof(double)) == 0 ? 0 : 1;
+        differing += sameBits(a, b) ? 0 : 1;
       }
       CHECK(differing == 0);
     }
