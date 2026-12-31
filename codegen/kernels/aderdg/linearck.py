@@ -6,6 +6,9 @@
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 # SPDX-FileContributor: Carsten Uphoff
 
+"""The solver for linear equations: a predictor after Cauchy and Kovalevskaya, for
+materials without a stiff source term."""
+
 from kernels.common import cold_kernel_attrs, generate_kernel_name_prefix
 from kernels.multsim import OptionalDimTensor
 from yateto import Scalar, ops, simpleParameterSpace
@@ -19,10 +22,14 @@ from .aderdg import ADERDGBase
 
 
 class LinearCK(ADERDGBase):
+    """The predictor writes the derivatives in time as derivatives in space, one order
+    after the other, and sums up the Taylor series."""
+
     def name(self):
         return "linearck"
 
     def sourceMatrix(self):
+        """The matrix of the source term, or None if the equation has none."""
         return None
 
     def extendedQTensor(self):

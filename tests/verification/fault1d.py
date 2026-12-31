@@ -210,6 +210,7 @@ class Medium:
         return cls(porosity.unrelaxed, stiffness, porosity)
 
     def is_isotropic(self):
+        """Whether the stiffness is the one of an isotropic medium."""
         mu, lam = self.stiffness[3, 3], self.stiffness[0, 1]
         reference = Medium.isotropic(self.rho, mu, lam).stiffness
         return bool(
@@ -756,11 +757,15 @@ class Inputs:
         self.fault = dict(fault)
 
     def has(self, *names):
+        """Whether the case gives one of these values, in the fault file or as a
+        parameter."""
         return any(
             name in self.fault or name.lower() in self.parameters for name in names
         )
 
     def get(self, *names, default=None):
+        """The first of these values that the case gives, the fault file before the
+        parameters; without a default, raises Unsupported if it gives none."""
         for name in names:
             if name in self.fault:
                 return float(self.fault[name])
@@ -1055,6 +1060,7 @@ class PrakashClifton:
         self.length = inputs.get("pc_prakashLength", "L")
 
     def change(self, rate, value, target):
+        """dq/dt at the slip rate `rate`, for the value q and its target q_0."""
         return -(rate + self.v_star) / self.length * (value - target)
 
 
@@ -1104,7 +1110,8 @@ class SlipWeakening:
             self.pore_pressure = inputs.get("tp_iniPressure", "iniPressure")
 
     def initial_state(self, loading):
-        # slip along y and z, accumulated slip, and the regularized strength
+        """The slip along both directions and the accumulated slip, all zero, and the
+        strength if it is regularized."""
         state = [0.0, 0.0, 0.0]
         if self.regularization is not None:
             normal = loading(0.0)[0] + loading.pore_pressure(0.0) - self.pore_pressure
@@ -1112,9 +1119,12 @@ class SlipWeakening:
         return state
 
     def strength(self, t, state, normal):
+        """The strength under the effective normal stress `normal`."""
         return -self.cohesion - min(0.0, normal) * self.friction(t, state)
 
     def friction(self, t, state):
+        """The friction coefficient at the accumulated slip, or after the time of forced
+        rupture."""
         slip = state[2]
         if self.law == 1058:
             return self.mu_d + (self.mu_s - self.mu_d) / (1.0 + slip / self.d_c) ** (
@@ -1130,6 +1140,10 @@ class SlipWeakening:
         return self.mu_s - (self.mu_s - self.mu_d) * weakening
 
     def evaluate(self, t, state, normal, shear, eta, pressure, coupling=0.0):
+        """What the fault does at the time `t`: its outputs, and the rate of the state
+        after the slip. `shear` is the shear traction of a locked fault, `eta` the
+        impedance that the slip rate meets, and `coupling` how strongly the slip changes
+        the normal stress."""
         friction = self.friction(t, state)
         effective = normal + pressure
         if self.regularization is not None:
@@ -1230,14 +1244,17 @@ class RateAndState:
             self.psi0 = self.length / self.v0 * math.exp((psi - self.f0) / self.b)
 
     def initial_state(self, loading):
-        # slip along y and z, accumulated slip, the state of the law, and the
-        # regularized normal stress, positive in compression
+        """The slip along both directions and the accumulated slip, all zero, the state
+        variable, and the normal stress, positive in compression, if it is
+        regularized."""
         state = [0.0, 0.0, 0.0, self.psi0]
         if self.regularization is not None:
             state.append(max(0.0, self.normal0))
         return state
 
     def big_psi(self, psi):
+        """The state as it enters the friction coefficient, from the state variable of
+        the law."""
         if self.law == 103:
             return psi
         return self.f0 + self.b * math.log(self.v0 * psi / self.length)
@@ -1303,6 +1320,7 @@ class RateAndState:
         return math.exp(u)
 
     def state_rate(self, rate, psi):
+        """The rate of the state variable."""
         if self.law == 3:
             return 1.0 - rate * psi / self.length
         if self.law == 7:
@@ -1318,6 +1336,7 @@ class RateAndState:
         return -rate / self.length * (psi - psi_ss)
 
     def evaluate(self, t, state, normal, shear, eta, pressure, coupling=0.0):
+        """What the fault does at the time `t`, as SlipWeakening.evaluate."""
         sigma = -(normal + pressure)
         psi = state[3]
         if self.regularization is None:
@@ -1678,6 +1697,7 @@ class Problem:
 
     @property
     def imposed(self):
+        """Whether the slip rate is imposed."""
         return isinstance(self.friction, ImposedSlipRate)
 
     # the solution ------------------------------------------------------
@@ -2882,6 +2902,7 @@ def _turn(rotations):
 
 
 def main(argv=None):
+    """Runs the comparison with closed forms (`self-test`)."""
     import argparse
     import sys
 

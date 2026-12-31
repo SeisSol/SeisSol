@@ -121,6 +121,8 @@ def relevance(paths: list[str]) -> str:
 
 
 def git(source: str, *args: str, check: bool = True) -> str:
+    """The output of a git command in the clone `source`; raises if it fails, unless
+    `check` is False."""
     result = subprocess.run(
         ["git", "-C", source, *args], capture_output=True, text=True, check=False
     )
@@ -131,6 +133,8 @@ def git(source: str, *args: str, check: bool = True) -> str:
 
 @dataclass
 class Commit:
+    """A commit of the history, and why its files matter for the results."""
+
     sha: str
     subject: str
     date: str
@@ -138,6 +142,7 @@ class Commit:
 
     @property
     def short(self) -> str:
+        """The abbreviated hash."""
         return self.sha[:9]
 
 
@@ -188,6 +193,8 @@ def read_commits(source: str, path: str) -> list[Commit]:
 
 @dataclass
 class SearchResult:
+    """What a search found; the numbers count the commits from the oldest one."""
+
     evaluated: dict  # index -> whether the run succeeded
     changes: list  # (index before, index of the change)
     unresolved: list  # (index before, index after): a change among failed commits
@@ -242,6 +249,8 @@ def search(count: int, evaluate, differs, stride: int) -> SearchResult:
 
 @dataclass
 class Tolerances:
+    """How far the results of two commits may lie apart and still count as equal."""
+
     nrms: float = 1e-9  # percent
     rupture_ms: float = 1e-6
     moment: float = 1e-5
@@ -305,6 +314,8 @@ def parse_axes(text: str) -> dict:
 
 
 def differ(measured: dict, tolerances: Tolerances) -> bool:
+    """Whether two commits count as different: a distance exceeds its tolerance, is not
+    finite, or could not be measured."""
     if not measured["compared"]:
         return True
 
@@ -356,6 +367,9 @@ def find_executable(build: str) -> str | None:
 
 @dataclass
 class Campaign:
+    """Builds and runs the commits of a history for one case, in the directory `work`,
+    and keeps what came out; a commit is not computed twice."""
+
     source: str
     case: str
     work: str
@@ -375,20 +389,25 @@ class Campaign:
 
     @property
     def build_dir(self) -> str:
+        """The build directory, which all commits share."""
         return os.path.join(self.work, "build")
 
     def log(self, commit: Commit, kind: str) -> str:
+        """The log of a step (`kind`) for the commit; creates its directory."""
         os.makedirs(os.path.join(self.work, "logs"), exist_ok=True)
         return os.path.join(self.work, "logs", f"{commit.short}.{kind}.log")
 
     def run_dir(self, commit: Commit, suffix: str = "") -> str:
+        """The directory of the run of the commit."""
         return os.path.join(self.work, "runs", commit.short + suffix)
 
     def output(self, commit: Commit, suffix: str = "") -> str:
+        """The prefix of the output files of the run, with its path."""
         case = os.path.basename(self.case.rstrip("/"))
         return os.path.join(self.run_dir(commit, suffix), case, self.output_prefix)
 
     def save(self) -> None:
+        """Writes what is known of the commits, all or nothing."""
         path = os.path.join(self.work, "state.json")
         with open(path + ".new", "w") as handle:
             json.dump(self.state, handle, indent=1)
@@ -414,6 +433,9 @@ class Campaign:
         return result.returncode == 0
 
     def checkout(self, commit: Commit, log: str) -> bool:
+        """Brings the clone and its submodules to the commit, and applies the fixes that
+        old commits need to be built. Everything else in the clone goes: it has to be
+        the script's own."""
         # the clone is the script's own: what a commit does not track goes, also the
         # submodules that another commit has and this one has not
         steps = (
@@ -526,6 +548,8 @@ class Campaign:
         return target
 
     def run(self, commit: Commit, executable: str, suffix: str = "") -> bool:
+        """Runs the case with the executable of the commit; returns whether it ended
+        well and wrote its output."""
         case = self.prepare_case(commit, suffix)
         env = dict(os.environ, OMP_NUM_THREADS=str(self.threads))
         command = shlex.split(self.launcher.format(ranks=self.ranks)) + [
@@ -538,6 +562,8 @@ class Campaign:
         return ran and bool(os.listdir(output))
 
     def evaluate(self, commit: Commit) -> bool:
+        """Whether the commit can be built and the case runs through with it; looks it
+        up if it is known."""
         record = self.state.get(commit.sha, {})
         if "ok" in record:
             return record["ok"]
@@ -733,6 +759,7 @@ def write_manifest(
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """The parser of the command line."""
     parser = argparse.ArgumentParser(
         description=__doc__.split("\n\n")[0],
         epilog="Details at the top of this script.",
@@ -808,6 +835,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Searches the history for the commits that changed the results, and writes the
+    report."""
     args = build_parser().parse_args(argv)
     source = os.path.abspath(args.source)
     if os.path.realpath(source) == os.path.realpath(os.path.join(HERE, "..", "..")):

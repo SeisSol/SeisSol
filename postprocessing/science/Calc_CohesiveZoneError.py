@@ -35,6 +35,10 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
+"""The errors to expect in the output of a fault (rupture arrival, peak slip rate and
+its time, slip), from the order, the size of the faces and the width of the cohesive
+zone. They come from the convergence study of Wollherr et al. (2018)."""
+
 #Description:
 #script to calculate the estimated error given a discretization, order and cohesive zone width
 

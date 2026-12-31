@@ -441,16 +441,16 @@ class TestMomentTensorSelector:
 
 
 # =============================================================================
-# Poroelastic choose() — binomial coefficient helper
+# choose() of the space-time predictor — binomial coefficient helper
 # =============================================================================
 
 
-class TestPoroelasticChoose:
-    """poroelastic.choose(n, k) — binomial, used for STP basis functions."""
+class TestChoose:
+    """stp.choose(n, k) — binomial, used for STP basis functions."""
 
     @pytest.fixture
     def choose(self):
-        from kernels.equations.poroelastic import choose
+        from kernels.aderdg.stp import choose
 
         return choose
 

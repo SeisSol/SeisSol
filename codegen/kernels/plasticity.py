@@ -6,6 +6,9 @@
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 # SPDX-FileContributor: Carsten Uphoff
 
+"""The kernels of the plasticity: they take the stress of a cell to the points at which
+it may yield, and back."""
+
 from kernels.common import cold_kernel_attrs, generate_kernel_name_prefix
 from kernels.multsim import OptionalDimTensor
 from yateto import Tensor
@@ -13,6 +16,8 @@ from yateto.input import parseJSONMatrixFile
 
 
 def addKernels(generator, aderdg, matricesDir, PlasticityMethod, targets):
+    """Adds the kernels of a configuration. ``PlasticityMethod`` names the points at
+    which a cell may yield: ``sq``, ``nb`` or ``ip``."""
     # Load matrices
     db = parseJSONMatrixFile(
         f"{matricesDir}/plasticity-{PlasticityMethod}-matrices-{aderdg.order}.json",
@@ -171,6 +176,7 @@ def addKernels(generator, aderdg, matricesDir, PlasticityMethod, targets):
 
 
 def includeTensors(matricesDir, aderdg, PlasticityMethod, includeTensors):
+    """Adds the tensors that the C++ code reads although no kernel uses them."""
     db = parseJSONMatrixFile(
         f"{matricesDir}/plasticity-{PlasticityMethod}-matrices-{aderdg.order}.json",
         clones=dict(),

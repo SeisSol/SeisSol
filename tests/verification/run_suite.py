@@ -244,6 +244,8 @@ def run(tests, move, jobs, timeout_factor, logs, log):
 
 
 def main(argv=None):
+    """Runs the cases of a suite file that the executable supports, or lists them;
+    returns 1 if one failed or did not run."""
     here = Path(__file__).resolve().parent
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--suite", default=here / "suite.json", type=Path)

@@ -6,11 +6,15 @@
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 # SPDX-FileContributor: Carsten Uphoff
 
+"""The elastic wave equation in an isotropic solid."""
+
 from kernels.aderdg.linearck import LinearCK
 from kernels.quantities import FaceRole, QuantityGroup, QuantityKind
 
 
 class ElasticADERDG(LinearCK):
+    """Nine quantities: the six components of the stress and the three velocities."""
+
     def __init__(self, order, multipleSimulations, matricesDir, memLayout, **kwargs):
         super().__init__(order, multipleSimulations, matricesDir)
         self.configure(matricesDir, memLayout, kwargs)
@@ -26,4 +30,5 @@ class ElasticADERDG(LinearCK):
 
 
 def kernel_class(**kwargs):
+    """The class of the solver for this equation and the given options."""
     return ElasticADERDG

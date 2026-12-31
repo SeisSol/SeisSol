@@ -1,3 +1,6 @@
+"""Plots the rupture velocity on a fault that can be described by x and z, from the
+rupture times in an "RF" file. The slope of the fault in y is taken into account."""
+
 import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib.cm as cm

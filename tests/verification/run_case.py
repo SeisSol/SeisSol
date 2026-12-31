@@ -132,9 +132,13 @@ class ParameterFile:
 
     @property
     def sections(self):
+        """The sections as pairs of a name and its lines; other text between them is
+        left out."""
         return [item for item in self.items if not isinstance(item, str)]
 
     def set(self, section, key, value):
+        """Sets a parameter: in its line if there is one, which keeps its comment, else
+        in a new line, or in a new section."""
         for name, lines in self.sections:
             if name.lower() != section.lower():
                 continue
@@ -159,6 +163,8 @@ class ParameterFile:
         self.items.append([section, [f"{key} = {value}"]])
 
     def get(self, section, key):
+        """The value of a parameter as text, without quotes and comments; None if the
+        file does not give it."""
         for name, lines in self.sections:
             if name.lower() != section.lower():
                 continue
@@ -190,6 +196,7 @@ class ParameterFile:
         return found
 
     def render(self):
+        """The text of the parameter file."""
         parts = []
         for item in self.items:
             if isinstance(item, str):
@@ -208,6 +215,7 @@ def simulation_count(parameters, capabilities):
 
 
 def apply_overrides(parameters, overrides):
+    """Sets the parameters of the overrides, each as `Section.Key=Value`."""
     for override in overrides:
         target, _, value = override.partition("=")
         if not value:
@@ -1616,6 +1624,7 @@ def available_cores():
 
 
 def record(path, payload):
+    """Writes what a check measured as JSON to `path`, if there is one."""
     if path is None:
         return
     path = Path(path)
@@ -2133,6 +2142,8 @@ def _fingerprint_analysis(path):
 
 
 def fingerprint(work, prefix):
+    """Numbers that stand for the outputs of a run, per file of receivers and of the
+    analysis, to compare with a snapshot."""
     directory = work / Path(prefix).parent
     name = Path(prefix).name
     outputs = {}
@@ -5380,6 +5391,8 @@ def _command_coverage(args):
 
 
 def main(argv=None):
+    """Reads the command line; runs a case, or holds the outputs of runs against each
+    other, against a snapshot or against an exact solution."""
     parser = argparse.ArgumentParser(description="run a SeisSol verification case")
     commands = parser.add_subparsers(dest="command", required=True)
 

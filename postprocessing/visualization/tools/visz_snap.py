@@ -41,6 +41,9 @@
 # @section DESCRIPTION
 # visualize Seissol output
 
+"""Draws a component of a two-dimensional wavefield on triangles, from a Tecplot file.
+"""
+
 import numpy as np
 import sys
 import matplotlib.pyplot as plt
