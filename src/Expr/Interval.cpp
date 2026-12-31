@@ -7,6 +7,7 @@
 
 #include "Expr/Interval.h"
 
+#include "Common/NumberText.h"
 #include "Expr/Interp.h"
 #include "Expr/Ir.h"
 #include "Expr/Program.h"
@@ -14,7 +15,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstdio>
 #include <limits>
 #include <numbers>
 #include <optional>
@@ -609,9 +609,7 @@ std::string numberText(double value) {
   if (std::abs(value) < std::numeric_limits<float>::min()) {
     return "0";
   }
-  std::array<char, 40> buffer{};
-  std::snprintf(buffer.data(), buffer.size(), "%.6g", value);
-  return buffer.data();
+  return roundedText(value, 6);
 }
 
 [[noreturn]] void noNumbers() {

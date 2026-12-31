@@ -6,6 +6,7 @@
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 #include "Expr/Codegen.h"
 
+#include "Common/NumberText.h"
 #include "Expr/Interp.h"
 #include "Expr/Ir.h"
 #include "Expr/Lower.h"
@@ -16,14 +17,14 @@
 #include "utils/logger.h"
 
 #include <algorithm>
-#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <functional>
+#include <ios>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -427,22 +428,22 @@ std::string substitute(const std::string& text,
 std::string slotName(std::int32_t slot) { return "s" + std::to_string(slot); }
 
 void dump(const std::string& name, const std::string& text) {
+  // NOLINTNEXTLINE(concurrency-mt-unsafe)
   static const char* directory = std::getenv("SEISSOL_EXPR_DUMP");
   if (directory == nullptr || *directory == '\0') {
     return;
   }
   const std::string path = std::string(directory) + "/" + name;
-  std::FILE* file = std::fopen(path.c_str(), "w");
-  if (file == nullptr) {
+  std::ofstream file(path, std::ios::binary);
+  file << text;
+  file.close();
+  if (!file) {
     logWarning() << "expr: could not write" << path.c_str() << "(SEISSOL_EXPR_DUMP).";
-    return;
   }
-  std::fwrite(text.data(), 1, text.size(), file);
-  std::fclose(file);
 }
 
 std::string literal(double value, const std::string& computeType) {
-  // what %.17g writes of these is no C: `nan` and `inf` no numbers, `-0` the whole number 0
+  // what roundedText() writes of these is no C: `nan` and `inf` no numbers, `-0` the whole number 0
   if (std::isnan(value)) {
     return "((" + computeType + ")(0.0 / 0.0))";
   }
@@ -452,9 +453,7 @@ std::string literal(double value, const std::string& computeType) {
   if (value == 0.0 && std::signbit(value)) {
     return "((" + computeType + ")-0.0)";
   }
-  std::array<char, 48> buffer{};
-  std::snprintf(buffer.data(), buffer.size(), "%.17g", value);
-  return "((" + computeType + ")" + buffer.data() + ")";
+  return "((" + computeType + ")" + roundedText(value, 17) + ")";
 }
 
 void emitStageBody(std::ostringstream& out,

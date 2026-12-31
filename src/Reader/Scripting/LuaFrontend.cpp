@@ -6,6 +6,8 @@
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 #include "LuaFrontend.h"
 
+#include "Common/Bits.h"
+#include "Common/NumberText.h"
 #include "Expr/Interp.h"
 #include "Expr/Ir.h"
 #include "Expr/Program.h"
@@ -19,9 +21,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <limits>
 #include <map>
 #include <memory>
@@ -60,13 +60,6 @@ constexpr std::size_t MaxCallDepth = 200;
 constexpr const char* GravityInput = "g";
 
 // ================================================================= numbers ==
-
-/// The bits of a float (without std::bit_cast, which NVHPC 24 does not have).
-std::uint64_t bitsOf(double value) {
-  std::uint64_t bits = 0;
-  std::memcpy(&bits, &value, sizeof(bits));
-  return bits;
-}
 
 /// A number of Lua that the script fixes: an integer or a float, Lua 5.4's two subtypes.
 struct Constant {
@@ -198,13 +191,10 @@ double apply(Fn fn, double x, double y = 0.0) {
 
 /// A number as Lua writes it (tostring, `..`).
 std::string numberText(const Constant& c) {
-  char buffer[64];
   if (c.isInt) {
-    std::snprintf(buffer, sizeof buffer, "%lld", static_cast<long long>(c.i));
-    return buffer;
+    return std::to_string(c.i);
   }
-  std::snprintf(buffer, sizeof buffer, "%.14g", c.f);
-  std::string text = buffer;
+  std::string text = roundedText(c.f, 14);
   if (text.find_first_not_of("-0123456789") == std::string::npos) {
     text += ".0";
   }

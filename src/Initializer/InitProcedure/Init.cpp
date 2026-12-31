@@ -283,6 +283,7 @@ void seissolMain(seissol::SeisSol& seissolInstance) {
                                                                     : "f64"));
     build.push_back(std::string("scripts.strict = ") + (scripts.strict ? "1" : "0"));
     for (const char* variable : {"SEISSOL_EASI", "SEISSOL_EXPR_CHECK"}) {
+      // NOLINTNEXTLINE(concurrency-mt-unsafe)
       if (const char* value = std::getenv(variable); value != nullptr) {
         build.push_back(std::string(variable) + " = " + value);
       }

@@ -14,6 +14,7 @@
 #include "IntegerMaskParser.t.h"
 #include "Iterator.t.h"
 #include "Json.t.h"
+#include "NumberText.t.h"
 #include "RunId.t.h"
 #include "SegmentMap.t.h"
 #include "Utf8.t.h"

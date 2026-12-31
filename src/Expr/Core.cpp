@@ -8,6 +8,7 @@
 #include "Expr/Core.h"
 
 #include "Common/FromChars.h"
+#include "Common/NumberText.h"
 #include "Common/Utf8.h"
 #include "Expr/Ir.h"
 #include "Expr/Program.h"
@@ -19,7 +20,6 @@
 #include "utils/logger.h"
 
 #include <algorithm>
-#include <array>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
@@ -152,9 +152,7 @@ std::string spellNumber(double value) {
   if (std::isinf(value)) {
     return value < 0 ? "-inf" : "inf";
   }
-  std::array<char, 64> buffer{};
-  const auto result = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
-  return std::string(buffer.data(), result.ptr);
+  return shortestText(value);
 }
 
 std::string spellString(const std::string& text) {
@@ -1849,6 +1847,7 @@ void checkProvenance(const Program& program,
       command = entry.values.front().text;
     }
   }
+  // NOLINTNEXTLINE(concurrency-mt-unsafe)
   const char* stale = std::getenv("SEISSOL_SDERIV_STALE");
   const bool warn = stale != nullptr && std::string(stale) == "warn";
   const std::string where = file.empty() ? std::string("the core file") : file;

@@ -12,6 +12,7 @@ add_library(seissol-common OBJECT
     FromChars.cpp
     IntegerMaskParser.cpp
     Json.cpp
+    NumberText.cpp
     RunId.cpp
 )
 

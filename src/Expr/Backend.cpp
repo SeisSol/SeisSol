@@ -6,6 +6,8 @@
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 #include "Expr/Backend.h"
 
+#include "Common/Bits.h"
+#include "Common/NumberText.h"
 #include "Expr/Binding.h"
 #include "Expr/Branches.h"
 #include "Expr/Cost.h"
@@ -29,7 +31,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
@@ -435,6 +436,7 @@ std::unique_ptr<Kernel> makeInterpreter(const Program& program,
 enum class CheckPolicy : std::uint8_t { Off, Warn, Error };
 
 CheckPolicy checkPolicy() {
+  // NOLINTNEXTLINE(concurrency-mt-unsafe)
   const char* env = std::getenv("SEISSOL_EXPR_CHECK");
   const std::string value = env != nullptr ? env : "";
   if (value == "off") {
@@ -921,12 +923,6 @@ double ulpOf(double x) {
     return std::numeric_limits<double>::infinity();
   }
   return std::nextafter(magnitude, std::numeric_limits<double>::infinity()) - magnitude;
-}
-
-std::string hexOf(double x) {
-  std::array<char, 64> buffer{};
-  std::snprintf(buffer.data(), buffer.size(), "%a", x);
-  return buffer.data();
 }
 
 /// The size of the pool of a call on the host, from which the sample of the record is chosen and
@@ -1450,7 +1446,7 @@ BackendComparison compareAt(const Program& program,
     for (std::size_t k = 0; k < pool; ++k) {
       const double a = backend[o * pool + k];
       const double r = reference.stored[o * pool + k];
-      if (std::memcmp(&a, &r, sizeof(double)) == 0 || (std::isnan(a) && std::isnan(r))) {
+      if (sameBits(a, r) || (std::isnan(a) && std::isnan(r))) {
         continue;
       }
       const double deviation = std::fabs(a - r);
@@ -1476,7 +1472,8 @@ BackendComparison compareAt(const Program& program,
       if (comparison.worst.empty() || ulps > worstUlps || std::isnan(ulps)) {
         worstUlps = ulps;
         comparison.worst = "`" + rowName(o) + "` at point " + std::to_string(points[k]) + " is " +
-                           hexOf(a) + ", the interpreter's " + hexOf(r) + fromText(sourcesOfRow(o));
+                           hexText(a) + ", the interpreter's " + hexText(r) +
+                           fromText(sourcesOfRow(o));
       }
     }
   }
@@ -1621,15 +1618,6 @@ BackendComparison compareAt(const Program& program,
   return comparison;
 }
 
-std::string fingerprintOf(const Program& program) {
-  std::array<char, 32> buffer{};
-  std::snprintf(buffer.data(),
-                buffer.size(),
-                "%016llx",
-                static_cast<unsigned long long>(program.fingerprint()));
-  return buffer.data();
-}
-
 } // namespace
 
 void reportFailure(const std::string& message, bool raise) {
@@ -1657,9 +1645,7 @@ std::string failedCheckMessage(const Program& program,
     }
     // a whole number, such as that of a cell, in full
     const bool whole = std::abs(value) < 1e15 && value == std::trunc(value);
-    std::array<char, 32> text{};
-    std::snprintf(text.data(), text.size(), whole ? "%.0f" : "%.9g", value);
-    where += (where.empty() ? "" : ", ") + name + " = " + text.data();
+    where += (where.empty() ? "" : ", ") + name + " = " + roundedText(value, whole ? 15 : 9);
   };
   // what the check reads, then where and when the point is
   for (const bool read : {true, false}) {
@@ -1791,7 +1777,7 @@ void writeRecord(const Program& program,
   if (state.directory.empty()) {
     return;
   }
-  const std::string fingerprint = fingerprintOf(program);
+  const std::string fingerprint = fingerprintText(program);
   const std::string backend = seissol::expr::name(kind);
   const std::string key = fingerprint + "-" + backend;
   if (!state.written.insert(key).second) {
@@ -1844,7 +1830,8 @@ std::shared_ptr<Tracker>
     trackerOf(const Program& program, BackendKind kind, const Binding* binding) {
   auto& state = records();
   const std::scoped_lock lock(state.mutex);
-  const auto found = state.trackers.find(fingerprintOf(program) + "-" + seissol::expr::name(kind));
+  const auto found =
+      state.trackers.find(fingerprintText(program) + "-" + seissol::expr::name(kind));
   if (found == state.trackers.end() || binding == nullptr || found->second->binding != binding) {
     return nullptr;
   }
@@ -1854,7 +1841,7 @@ std::shared_ptr<Tracker>
 
 /// The trackers of the records of `program`, of every backend.
 std::vector<std::shared_ptr<Tracker>> trackersOf(const Records& state, const Program& program) {
-  const std::string prefix = fingerprintOf(program) + "-";
+  const std::string prefix = fingerprintText(program) + "-";
   std::vector<std::shared_ptr<Tracker>> found;
   for (const auto& [key, tracker] : state.trackers) {
     if (key.starts_with(prefix)) {
@@ -1869,7 +1856,7 @@ std::vector<std::shared_ptr<Tracker>> trackersOf(const Records& state, const Pro
 void recordSource(const Program& program, const std::string& source) {
   auto& state = records();
   const std::scoped_lock lock(state.mutex);
-  state.sources[fingerprintOf(program)] = source;
+  state.sources[fingerprintText(program)] = source;
 }
 
 std::vector<std::uint64_t> recordedIdentities(const Program& program) {
@@ -1973,8 +1960,7 @@ void finishRecords() {
           const double expected =
               o < tracker->stored.size() ? storedIn(tracker->stored[o], interpreted) : interpreted;
           const double gave = record.lastCall[k].backend[o];
-          if (std::memcmp(&expected, &gave, sizeof(double)) != 0 &&
-              !(std::isnan(expected) && std::isnan(gave))) {
+          if (!sameBits(expected, gave) && !(std::isnan(expected) && std::isnan(gave))) {
             ++deviating;
           }
           record.lastCall[k].interpreter[o] = interpreted;
@@ -1984,7 +1970,7 @@ void finishRecords() {
           deviating == 0 ? "the same bits" : "deviates at " + std::to_string(deviating) + " values";
       if (deviating > 0) {
         logWarning() << "expr: the" << seissol::expr::name(tracker->kind) << "kernel of program"
-                     << fingerprintOf(program).c_str() << "deviates from the interpreter at"
+                     << fingerprintText(program).c_str() << "deviates from the interpreter at"
                      << deviating
                      << "values of the last call that reached the points of its record.";
       }
@@ -2039,11 +2025,11 @@ void reportComparison(const Program& program,
                                       std::to_string(found.worstRatio) + " of it,"
                                 : "gives the bits of the interpreter";
     logInfo() << "expr: the" << name.c_str() << "kernel of program"
-              << fingerprintOf(program).c_str() << how.c_str() << "at" << found.compared
+              << fingerprintText(program).c_str() << how.c_str() << "at" << found.compared
               << ("points of its first call" + unstable + ".").c_str();
     return;
   }
-  const std::string what = "the " + name + " kernel of program " + fingerprintOf(program) +
+  const std::string what = "the " + name + " kernel of program " + fingerprintText(program) +
                            " deviates from the interpreter" +
                            (found.perturbed ? " beyond its tolerance" : "") + " at " +
                            std::to_string(found.deviating) + " values of its first call" +
@@ -2062,7 +2048,7 @@ void reportLaterComparison(const Program& program,
                            const Binding* binding,
                            std::size_t calls) {
   const std::string name = seissol::expr::name(kind);
-  const std::string fingerprint = fingerprintOf(program);
+  const std::string fingerprint = fingerprintText(program);
   if (found.deviating > 0) {
     logWarning() << "expr: the" << name.c_str() << "kernel of program" << fingerprint.c_str()
                  << "deviates from the interpreter beyond its tolerance at" << found.deviating

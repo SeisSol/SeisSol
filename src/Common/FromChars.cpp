@@ -7,12 +7,13 @@
 
 #include "Common/FromChars.h"
 
+#include "Common/Bits.h"
+
 #include <cctype>
 #include <cerrno>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <locale.h> // NOLINT(modernize-deprecated-headers)
 #include <stdlib.h> // NOLINT(modernize-deprecated-headers)
 #include <string>
@@ -69,9 +70,7 @@ std::from_chars_result fromCharsByStrtod(const char* first,
   const char* end = first + (read - prefix);
   // beyond the range are an infinity and zero, not the subnormal numbers, though strtod may say so
   // of them; told by the bits, as they may count for zero here (see expr::SubnormalNumbers)
-  std::uint64_t magnitude = 0;
-  std::memcpy(&magnitude, &number, sizeof(magnitude));
-  magnitude <<= 1U;
+  const std::uint64_t magnitude = bitsOf(number) << 1U;
   constexpr std::uint64_t Infinity = std::uint64_t{0x7ff} << 53U;
   if (outOfRange && (magnitude == 0 || magnitude == Infinity)) {
     return {.ptr = end, .ec = std::errc::result_out_of_range};

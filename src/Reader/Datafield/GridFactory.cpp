@@ -252,6 +252,7 @@ std::optional<std::size_t> fileValuesOf(const GridDesc& desc) {
 }
 
 std::string fileHashOf(const std::string& path) {
+  // NOLINTNEXTLINE(concurrency-mt-unsafe)
   if (const char* env = std::getenv("SEISSOL_EXPR_GRID_HASH"); env != nullptr) {
     const std::string value(env);
     if (value == "off" || value == "0" || value == "none") {

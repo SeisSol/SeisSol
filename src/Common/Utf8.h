@@ -11,7 +11,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <string>
 
 namespace seissol {
@@ -43,9 +42,8 @@ inline std::string characterAt(const std::string& text, std::size_t at) {
   if (valid) {
     return text.substr(at, length);
   }
-  std::array<char, 8> number{};
-  std::snprintf(number.data(), number.size(), "\\x%02x", static_cast<unsigned>(first));
-  return number.data();
+  constexpr const char* Digits = "0123456789abcdef";
+  return {'\\', 'x', Digits[first >> 4U], Digits[first & 0xFU]};
 }
 
 } // namespace seissol

@@ -7,6 +7,7 @@
 
 #include "Expr/SderivFrontend.h"
 
+#include "Common/NumberText.h"
 #include "Expr/Branches.h"
 #include "Expr/Core.h"
 #include "Expr/Interp.h"
@@ -20,7 +21,6 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -170,13 +170,6 @@ struct Value {
   };
   std::shared_ptr<const Parts> parts_;
 };
-
-/// `value` as briefly as it reads back.
-std::string shortest(double value) {
-  std::array<char, 32> text{};
-  const auto result = std::to_chars(text.data(), text.data() + text.size(), value);
-  return {text.data(), result.ptr};
-}
 
 /// What `value` is, for a message: "a number", "a record of rho, mu", "an array of 3".
 std::string described(const Value& value) {
@@ -639,17 +632,18 @@ class Lowering {
         by = output;
       } else if (*interval != own) {
         fail(surface_[every],
-             output + " is called every " + shortest(own) + ", and " + by + " every " +
-                 shortest(*interval) +
+             output + " is called every " + shortestText(own) + ", and " + by + " every " +
+                 shortestText(*interval) +
                  "; the outputs of a module are one program, which has one interval");
       }
     }
     if (interval.has_value() && parsed_.every < 0 && without.has_value()) {
       failAt(without->first,
              without->second + " gives no interval, and " + by + " is called every " +
-                 shortest(*interval) +
+                 shortestText(*interval) +
                  "; the outputs of a module are one program, which has one: `every " +
-                 shortest(*interval) + "`, a declaration of the module, gives it for all of them");
+                 shortestText(*interval) +
+                 "`, a declaration of the module, gives it for all of them");
     }
 
     // in the order of the source, and a call before those in the function it calls
@@ -662,12 +656,12 @@ class Lowering {
       if (interval == call.interval || std::find(begin, end, true) == end) {
         continue;
       }
-      const std::string every = shortest(call.interval);
+      const std::string every = shortestText(call.interval);
       throw SderivError(
           "resolve",
           "`" + surface_[call.node].text + "` is made for calls every " + every +
               (interval.has_value()
-                   ? ", and " + by + " is called every " + shortest(*interval)
+                   ? ", and " + by + " is called every " + shortestText(*interval)
                    : ", and the module gives no interval: `every " + every +
                          "`, a declaration of it, or in the heads of its outputs, `out state def "
                          "f(...) every " +
@@ -841,7 +835,7 @@ class Lowering {
       fail(node, what + " is a number the program fixes, not " + unfixed(value));
     }
     if (!(*fixed > 0 && std::isfinite(*fixed))) {
-      fail(node, what + " is a positive number, not " + shortest(*fixed));
+      fail(node, what + " is a positive number, not " + shortestText(*fixed));
     }
     return *fixed;
   }
@@ -2295,7 +2289,7 @@ class Lowering {
         std::floor(*fixed) != *fixed) {
       fail(at,
            what + " is a whole number from " + std::to_string(least) + " to " +
-               std::to_string(limit - 1) + ", not " + shortest(*fixed));
+               std::to_string(limit - 1) + ", not " + shortestText(*fixed));
     }
     return static_cast<std::size_t>(*fixed);
   }

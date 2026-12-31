@@ -6,6 +6,7 @@
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 #include "Expr/RtcCpu.h"
 
+#include "Common/NumberText.h"
 #include "Expr/Backend.h"
 #include "Expr/Binding.h"
 #include "Expr/Codegen.h"
@@ -24,7 +25,6 @@
 #include "utils/logger.h"
 
 #include <algorithm>
-#include <array>
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
@@ -51,6 +51,7 @@
 #include <vector>
 
 #ifdef __APPLE__
+#include <array>
 #include <sys/sysctl.h>
 #endif
 
@@ -271,8 +272,14 @@ struct Artifact {
   std::shared_ptr<ScratchFile> object;
 };
 
+/// The environment variable `name`, nullptr if it is not set.
+const char* environment(const char* name) {
+  // NOLINTNEXTLINE(concurrency-mt-unsafe)
+  return std::getenv(name);
+}
+
 const char* compilerCommand() {
-  if (const char* env = std::getenv("SEISSOL_EXPR_CXX"); env != nullptr) {
+  if (const char* env = environment("SEISSOL_EXPR_CXX"); env != nullptr) {
     return env;
   }
   return "c++";
@@ -339,7 +346,9 @@ Artifact loadArtifact(const std::shared_ptr<ScratchFile>& object) {
     // Hardened kernels can make a file in memory non-executable (vm.memfd_noexec), and
     // /proc may not be mounted. Both are configuration, not programming errors,
     // so this is a warning and the interpreter takes over.
-    logWarning() << "expr: could not load the compiled CPU kernel (" << dlerror()
+    // NOLINTNEXTLINE(concurrency-mt-unsafe)
+    const char* error = dlerror();
+    logWarning() << "expr: could not load the compiled CPU kernel (" << error
                  << "); falling back to the interpreter.";
     return artifact;
   }
@@ -435,15 +444,15 @@ std::shared_ptr<ScratchFile> compile(const std::string& source, const std::strin
 const std::string& cacheDirectory() {
   static const std::string Directory = []() -> std::string {
     std::string directory;
-    if (const char* env = std::getenv("SEISSOL_EXPR_CACHE"); env != nullptr) {
+    if (const char* env = environment("SEISSOL_EXPR_CACHE"); env != nullptr) {
       const std::string value(env);
       if (value.empty() || value == "off" || value == "0" || value == "none") {
         return {};
       }
       directory = value;
-    } else if (const char* xdg = std::getenv("XDG_CACHE_HOME"); xdg != nullptr && *xdg != '\0') {
+    } else if (const char* xdg = environment("XDG_CACHE_HOME"); xdg != nullptr && *xdg != '\0') {
       directory = std::string(xdg) + "/seissol/expr";
-    } else if (const char* home = std::getenv("HOME"); home != nullptr && *home != '\0') {
+    } else if (const char* home = environment("HOME"); home != nullptr && *home != '\0') {
       directory = std::string(home) + "/.cache/seissol/expr";
     } else {
       return {};
@@ -469,7 +478,7 @@ const std::string& compilerIdentity() {
     std::filesystem::path path;
     if (command.find('/') != std::string::npos) {
       path = command;
-    } else if (const char* env = std::getenv("PATH"); env != nullptr) {
+    } else if (const char* env = environment("PATH"); env != nullptr) {
       std::istringstream directories(env);
       for (std::string directory; std::getline(directories, directory, ':');) {
         const auto candidate = std::filesystem::path(directory) / command;
@@ -507,13 +516,8 @@ const std::string& processorIdentity() {
       identity = std::string(brand.data()) + "\n";
     }
 #else
-    std::FILE* cpuinfo = std::fopen("/proc/cpuinfo", "r");
-    if (cpuinfo == nullptr) {
-      return identity;
-    }
-    std::array<char, 8192> line{};
-    while (std::fgets(line.data(), static_cast<int>(line.size()), cpuinfo) != nullptr) {
-      const std::string text(line.data());
+    std::ifstream cpuinfo("/proc/cpuinfo");
+    for (std::string line; std::getline(cpuinfo, line);) {
       // on x86, then on ARM
       for (const char* name : {"vendor_id",
                                "model name",
@@ -522,16 +526,15 @@ const std::string& processorIdentity() {
                                "CPU variant",
                                "CPU part",
                                "Features"}) {
-        if (text.starts_with(name)) {
-          identity += text;
+        if (line.starts_with(name)) {
+          identity.append(line).append("\n");
         }
       }
-      if (text == "\n" && !identity.empty()) {
+      if (line.empty() && !identity.empty()) {
         // the first processor is enough
         break;
       }
     }
-    std::fclose(cpuinfo);
 #endif
     return identity;
   }();
@@ -560,13 +563,7 @@ std::string cacheName(const std::string& key) {
     first = (first ^ c) * 0x100000001b3ULL;
     second = (second ^ (c + 0x9eU)) * 0x100000001b3ULL;
   }
-  std::array<char, 40> name{};
-  std::snprintf(name.data(),
-                name.size(),
-                "%016llx%016llx",
-                static_cast<unsigned long long>(first),
-                static_cast<unsigned long long>(second));
-  return name.data();
+  return hexDigits(first) + hexDigits(second);
 }
 
 /// Writes `content` to `path` through a temporary file and a rename. The name of that file has a
@@ -575,7 +572,7 @@ void writeFileAtomically(const std::string& path, const std::string& content) {
   const std::string temporary =
       path + ".tmp." + std::to_string(getpid()) + "." + std::to_string(std::random_device{}());
   if (!writeFile(temporary, content) || std::rename(temporary.c_str(), path.c_str()) != 0) {
-    std::remove(temporary.c_str());
+    static_cast<void>(std::remove(temporary.c_str()));
   }
 }
 
@@ -985,7 +982,7 @@ constexpr const char* NativeFlag = " -march=native";
 #endif
 
 std::string defaultFlags(const BackendOptions& options) {
-  if (const char* env = std::getenv("SEISSOL_EXPR_CXXFLAGS"); env != nullptr) {
+  if (const char* env = environment("SEISSOL_EXPR_CXXFLAGS"); env != nullptr) {
     return env;
   }
   // -ffp-contract=off is not optional and not a tuning knob. Without it GCC

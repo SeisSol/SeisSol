@@ -9,14 +9,13 @@
 
 #include "Common/ConfigRegistry.h"
 #include "Common/ConfigValue.h"
+#include "Common/NumberText.h"
 #include "Expr/Program.h"
 #include "Expr/Rewrite.h"
 #include "Expr/SderivFrontend.h"
 #include "Physics/InitialField.h"
 #include "Physics/ScriptField.h"
 
-#include <array>
-#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <initializer_list>
@@ -38,15 +37,8 @@ std::string literal(double value) {
   if (std::isinf(value)) {
     return value > 0 ? "(1.0 / 0.0)" : "(-1.0 / 0.0)";
   }
-  std::array<char, 32> buffer{};
-  const auto result = std::to_chars(buffer.data(), buffer.data() + buffer.size(), std::abs(value));
-  std::string digits(buffer.data(), result.ptr);
-  if (!std::signbit(value)) {
-    return digits;
-  }
-  std::string negative = "(-";
-  negative.append(digits).append(")");
-  return negative;
+  const std::string digits = shortestText(value);
+  return std::signbit(value) ? "(" + digits + ")" : digits;
 }
 
 std::string concat(std::initializer_list<std::string_view> parts) {

@@ -10,6 +10,8 @@
 // programs, and reads the evaluation records of a run: evaluates them again with the interpreter
 // of this build, merges those of the ranks into the sample of all points, and compares two runs.
 
+#include "Common/Bits.h"
+#include "Common/NumberText.h"
 #include "Expr/Backend.h"
 #include "Expr/Bounds.h"
 #include "Expr/Core.h"
@@ -27,13 +29,11 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -96,6 +96,7 @@ int finish(int status) {
 
 [[noreturn]] void fail(const std::string& what) {
   std::cerr << "sderiv: " << what << "\n";
+  // NOLINTNEXTLINE(concurrency-mt-unsafe)
   std::exit(finish(1));
 }
 
@@ -158,26 +159,8 @@ Program loadProgram(const std::string& path) {
   }
 }
 
-std::string fingerprintOf(const Program& program) {
-  std::array<char, 32> buffer{};
-  std::snprintf(buffer.data(),
-                buffer.size(),
-                "%016llx",
-                static_cast<unsigned long long>(program.fingerprint()));
-  return buffer.data();
-}
-
 std::string valueText(double value, bool hex) {
-  std::array<char, 64> buffer{};
-  std::snprintf(buffer.data(), buffer.size(), hex ? "%a" : "%.17g", value);
-  return buffer.data();
-}
-
-/// The fewest digits that read back as `value`.
-std::string shortText(double value) {
-  std::array<char, 32> buffer{};
-  const auto end = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
-  return {buffer.data(), end.ptr};
+  return hex ? seissol::hexText(value) : seissol::roundedText(value, 17);
 }
 
 /// A number as sderiv spells it, signed: decimal or hexadecimal, `inf` or `nan`.
@@ -196,8 +179,8 @@ double numberOf(const std::string& spelling) {
   return negative ? -value : value;
 }
 
-bool sameBits(double a, double b) {
-  return std::memcmp(&a, &b, sizeof(double)) == 0 || (std::isnan(a) && std::isnan(b));
+bool sameNumber(double a, double b) {
+  return seissol::sameBits(a, b) || (std::isnan(a) && std::isnan(b));
 }
 
 /// Points by the names of their columns: columns[name][point].
@@ -393,7 +376,7 @@ int check(const std::vector<std::string>& args) {
     options.outputCases = 200;
     proofs = seissol::expr::prove(program, domain, options);
   }
-  std::cout << "program " << fingerprintOf(program) << ", "
+  std::cout << "program " << fingerprintText(program) << ", "
             << (program.computeType() == seissol::expr::ComputeType::F32 ? "f32" : "f64") << "\n";
   const auto list = [](const auto& items, const auto& nameOf) {
     std::string text;
@@ -426,7 +409,7 @@ int check(const std::vector<std::string>& args) {
     }
   }
   if (program.callInterval().has_value()) {
-    std::cout << "  calls:   every " << shortText(*program.callInterval()) << " s\n";
+    std::cout << "  calls:   every " << seissol::shortestText(*program.callInterval()) << " s\n";
   }
   const auto& states = program.state();
   if (!states.empty()) {
@@ -587,10 +570,11 @@ int compare(const std::vector<std::string>& args) {
   const Program first = loadProgram(args[0]);
   const Program second = loadProgram(args[1]);
   if (first.fingerprint() == second.fingerprint()) {
-    std::cout << "the same program, " << fingerprintOf(first) << "\n";
+    std::cout << "the same program, " << fingerprintText(first) << "\n";
     return 0;
   }
-  std::cout << "two programs: " << fingerprintOf(first) << " and " << fingerprintOf(second) << "\n";
+  std::cout << "two programs: " << fingerprintText(first) << " and " << fingerprintText(second)
+            << "\n";
   std::set<std::string> firstOutputs;
   for (const auto& output : first.outputs()) {
     firstOutputs.insert(output.name);
@@ -635,7 +619,7 @@ int compare(const std::vector<std::string>& args) {
     const auto p = static_cast<std::size_t>(other - second.outputs().begin());
     std::size_t here = 0;
     for (std::size_t k = 0; k < n; ++k) {
-      if (!sameBits(a[o * n + k], b[p * n + k])) {
+      if (!sameNumber(a[o * n + k], b[p * n + k])) {
         if (here++ == 0) {
           std::cout << "  `" << name << "`" << seissol::expr::fromText(first.sourcesOfOutput(o))
                     << " differs, first at point " << k << ": " << valueText(a[o * n + k], true)
@@ -884,7 +868,7 @@ int diff(const std::vector<std::string>& args) {
       const auto& other = theirs[found->second];
       const std::string at = " at the point of identity " + std::to_string(point.identity) + ": ";
       for (std::size_t i = 0; i < inputMap.size(); ++i) {
-        if (inputMap[i].has_value() && !sameBits(point.inputs[i], other.inputs[*inputMap[i]])) {
+        if (inputMap[i].has_value() && !sameNumber(point.inputs[i], other.inputs[*inputMap[i]])) {
           note(0,
                "`" + inputNames[i] + "`" + at + valueText(point.inputs[i], true) + " and " +
                    valueText(other.inputs[*inputMap[i]], true));
@@ -895,13 +879,13 @@ int diff(const std::vector<std::string>& args) {
           continue;
         }
         const std::size_t p = *rowMap[o];
-        if (!sameBits(point.interpreter[o], other.interpreter[p])) {
+        if (!sameNumber(point.interpreter[o], other.interpreter[p])) {
           note(1,
                "`" + rowNames[o] + "`" + rowFrom[o] + at + valueText(point.interpreter[o], true) +
                    " and " + valueText(other.interpreter[p], true));
         }
         if (first.backendValues && second.backendValues &&
-            !sameBits(point.backend[o], other.backend[p])) {
+            !sameNumber(point.backend[o], other.backend[p])) {
           note(2,
                "`" + rowNames[o] + "`" + rowFrom[o] + at + valueText(point.backend[o], true) +
                    " and " + valueText(other.backend[p], true));
@@ -942,7 +926,7 @@ int diff(const std::vector<std::string>& args) {
       }
       ++shared;
       for (std::size_t c = 0; c < map.size(); ++c) {
-        if (map[c].has_value() && !sameBits(values[c], found->second[*map[c]])) {
+        if (map[c].has_value() && !sameNumber(values[c], found->second[*map[c]])) {
           if (differing++ == 0) {
             firstDifference = "`" + layer.names[c] + "` at the point of identity " +
                               std::to_string(identity) + ": " + valueText(values[c], true) +

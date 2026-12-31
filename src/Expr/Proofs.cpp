@@ -7,6 +7,8 @@
 
 #include "Expr/Proofs.h"
 
+#include "Common/FromChars.h"
+#include "Common/NumberText.h"
 #include "Expr/Bounds.h"
 #include "Expr/Interp.h"
 #include "Expr/Interval.h"
@@ -17,7 +19,6 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -52,13 +53,8 @@ std::string numberText(double value) {
     return value < 0 ? "-inf" : "inf";
   }
   // the shortest that reads back as the value, whole numbers without an exponent
-  std::array<char, 64> buffer{};
   const bool whole = std::abs(value) < 1e15 && value == std::trunc(value);
-  const auto result =
-      whole ? std::to_chars(
-                  buffer.data(), buffer.data() + buffer.size(), value, std::chars_format::fixed)
-            : std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
-  return std::string(buffer.data(), result.ptr);
+  return whole ? roundedText(value, 15) : shortestText(value);
 }
 
 /// Writes the expression of a node, down to a depth.
@@ -362,10 +358,10 @@ class Prover {
   /// model is written with, if that is in the range, too.
   [[nodiscard]] double
       shortened(double value, int digits, const Interval& range, NodeId input) const {
-    std::array<char, 40> buffer{};
-    std::snprintf(buffer.data(), buffer.size(), "%.*g", digits, value);
-    const double text = std::strtod(buffer.data(), nullptr);
-    const double number = convert(Interval::of(text), bounds_.typeOf(input)).lo;
+    const std::string text = roundedText(value, digits);
+    double read = value;
+    fromChars(text.data(), text.data() + text.size(), read);
+    const double number = convert(Interval::of(read), bounds_.typeOf(input)).lo;
     return range.holds(number) ? number : value;
   }
 

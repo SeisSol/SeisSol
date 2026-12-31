@@ -7,6 +7,7 @@
 
 #include "Expr/Lower.h"
 
+#include "Common/NumberText.h"
 #include "Expr/Branches.h"
 #include "Expr/Expand.h"
 #include "Expr/Ir.h"
@@ -17,7 +18,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -683,10 +683,8 @@ std::string LoweredProgram::dump() const {
         out += std::string(" ") + name(i.fn);
       }
       if (i.op == Opcode::Const) {
-        std::array<char, 32> buf{};
-        std::snprintf(buf.data(), buf.size(), "%.17g", i.value);
         out += ' ';
-        out += buf.data();
+        out += roundedText(i.value, 17);
       }
       if (i.op == Opcode::LoadInput || i.op == Opcode::LoadPersistent) {
         out += " #" + std::to_string(i.imm);

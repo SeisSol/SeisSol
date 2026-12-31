@@ -7,12 +7,11 @@
 
 #include "Reader/Datafield/TableGrid.h"
 
+#include "Common/NumberText.h"
 #include "Expr/Core.h"
 #include "Reader/Datafield/Grid.h"
 
 #include <algorithm>
-#include <array>
-#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <fstream>
@@ -54,13 +53,6 @@ double numberOf(const std::string& spelling) {
     value = expr::numberOf(body);
   }
   return negative ? -value : value;
-}
-
-/// `value` as briefly as it reads back.
-std::string spelled(double value) {
-  std::array<char, 32> text{};
-  const auto result = std::to_chars(text.data(), text.data() + text.size(), value);
-  return {text.data(), result.ptr};
 }
 
 /// The names `names` as a list for a message.
@@ -168,7 +160,7 @@ GridData tableGridData(const TextTable& table,
       if (!std::isfinite((*axes[d])[row])) {
         throw std::runtime_error(path + ":" + std::to_string(table.lines[row]) +
                                  ": the coordinate `" + coordinates[d] + "` is " +
-                                 spelled((*axes[d])[row]) + ", not finite");
+                                 shortestText((*axes[d])[row]) + ", not finite");
       }
     }
     std::vector<double> knots = *axes[d];
@@ -190,7 +182,7 @@ GridData tableGridData(const TextTable& table,
   const auto where = [&](const std::vector<std::size_t>& index) {
     std::string text = "(";
     for (std::size_t d = 0; d < index.size(); ++d) {
-      text += (d == 0 ? "" : ", ") + coordinates[d] + " = " + spelled(data.knots[d][index[d]]);
+      text += (d == 0 ? "" : ", ") + coordinates[d] + " = " + shortestText(data.knots[d][index[d]]);
     }
     return text + ")";
   };

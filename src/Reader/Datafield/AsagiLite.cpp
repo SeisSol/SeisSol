@@ -36,6 +36,7 @@ namespace {
 
 /// Tri-state parse: unset -> nullopt, "0"/"off"/... -> false, otherwise true.
 std::optional<bool> envBool(const char* name) noexcept {
+  // NOLINTNEXTLINE(concurrency-mt-unsafe)
   const char* v = std::getenv(name);
   if ((v == nullptr) || ((*v) == 0)) {
     return std::nullopt;

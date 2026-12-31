@@ -7,7 +7,9 @@
 
 #include "Expr/Record.h"
 
+#include "Common/Bits.h"
 #include "Common/FromChars.h"
+#include "Common/NumberText.h"
 #include "Expr/Backend.h"
 #include "Expr/Core.h"
 #include "Expr/Interp.h"
@@ -19,12 +21,9 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
-#include <cstring>
 #include <limits>
 #include <map>
 #include <optional>
@@ -59,19 +58,7 @@ constexpr const char* ClampComment =
 /// The points of the smallest hash in a sample (as Backend.cpp chooses them).
 constexpr std::size_t SmallestHashes = 64;
 
-std::string hexOf(double x) {
-  std::array<char, 64> buffer{};
-  std::snprintf(buffer.data(), buffer.size(), "%a", x);
-  return buffer.data();
-}
-
-std::string hashText(std::uint64_t hash) {
-  std::array<char, 32> buffer{};
-  std::snprintf(buffer.data(), buffer.size(), "0x%016llx", static_cast<unsigned long long>(hash));
-  return buffer.data();
-}
-
-/// The value of the spelling `%a` gives: hexadecimal floating point, `inf` and `nan`, signed.
+/// The value of the spelling hexText() gives: hexadecimal floating point, `inf` and `nan`, signed.
 double valueOf(const std::string& spelling) {
   const bool negative = !spelling.empty() && spelling[0] == '-';
   const std::string body =
@@ -88,8 +75,8 @@ double valueOf(const std::string& spelling) {
 }
 
 /// Whether two values have the same bits, any NaN equal to any other.
-bool sameBits(double a, double b) {
-  return std::memcmp(&a, &b, sizeof(double)) == 0 || (std::isnan(a) && std::isnan(b));
+bool sameNumber(double a, double b) {
+  return seissol::sameBits(a, b) || (std::isnan(a) && std::isnan(b));
 }
 
 std::vector<std::string> wordsOf(const std::string& line) {
@@ -172,13 +159,6 @@ std::string quoted(const std::string& text) {
     out.push_back(c);
   }
   return out + "\"";
-}
-
-/// The shortest decimal spelling that reads back as `value`.
-std::string numberText(double value) {
-  std::array<char, 64> buffer{};
-  const auto result = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
-  return std::string(buffer.data(), result.ptr);
 }
 
 /// The items of `a 1, b "x y" "z", c`: per item its words, quoted strings unquoted.
@@ -324,8 +304,8 @@ std::string poolText(const PoolScope& scope) {
   if (scope.closedAll) {
     return "all points";
   }
-  return std::to_string(scope.closed) + " points of the smallest hashes, up to " +
-         hashText(scope.bound);
+  return std::to_string(scope.closed) + " points of the smallest hashes, up to 0x" +
+         hexDigits(scope.bound);
 }
 
 /// The index of the input `group`, if the record has one.
@@ -373,14 +353,7 @@ const char* nameOf(reader::scripting::DataType type) {
 
 } // namespace
 
-std::string fingerprintText(const Program& program) {
-  std::array<char, 32> buffer{};
-  std::snprintf(buffer.data(),
-                buffer.size(),
-                "%016llx",
-                static_cast<unsigned long long>(program.fingerprint()));
-  return buffer.data();
-}
+std::string fingerprintText(const Program& program) { return hexDigits(program.fingerprint()); }
 
 std::string checkText(const BackendComparison& found) {
   std::string check =
@@ -585,10 +558,10 @@ std::string printRecord(const Record& record) {
       attribute("positive", axis.file.positive);
       attribute("standard_name", axis.file.standardName);
       if (axis.knots) {
-        out << " knots, min " << numberText(axis.min) << ", max " << numberText(axis.max)
+        out << " knots, min " << shortestText(axis.min) << ", max " << shortestText(axis.max)
             << ", nodes " << axis.nodes;
       } else {
-        out << " min " << numberText(axis.min) << ", spacing " << numberText(axis.spacing)
+        out << " min " << shortestText(axis.min) << ", spacing " << shortestText(axis.spacing)
             << ", nodes " << axis.nodes;
       }
       if (axis.slices > 0) {
@@ -641,17 +614,17 @@ std::string printRecord(const Record& record) {
       }
       out << point.point << " " << point.identity;
       for (const double value : point.inputs) {
-        out << " " << hexOf(value);
+        out << " " << hexText(value);
       }
       const auto at = [](const std::vector<double>& values, std::size_t o) {
         return o < values.size() ? values[o] : std::numeric_limits<double>::quiet_NaN();
       };
       for (std::size_t o = 0; o < record.rows(); ++o) {
-        out << " " << hexOf(at(point.interpreter, o));
+        out << " " << hexText(at(point.interpreter, o));
         if (record.backendValues) {
-          out << " " << hexOf(at(point.backend, o));
+          out << " " << hexText(at(point.backend, o));
           if (record.tolerances) {
-            out << " " << hexOf(at(point.tolerance, o));
+            out << " " << hexText(at(point.tolerance, o));
           }
         }
       }
@@ -668,7 +641,7 @@ std::string printRecord(const Record& record) {
     for (const auto& [identity, values] : layer.rows) {
       out << identity;
       for (const double value : values) {
-        out << " " << hexOf(value);
+        out << " " << hexText(value);
       }
       out << "\n";
     }
@@ -1094,10 +1067,10 @@ Record mergeRecords(const std::vector<Record>& records, reader::datafield::GridS
       closed[found->second] = closed[found->second] || inClosed;
       bool same = true;
       for (std::size_t i = 0; i < point.inputs.size(); ++i) {
-        same = same && sameBits(point.inputs[i], other.inputs[i]);
+        same = same && sameNumber(point.inputs[i], other.inputs[i]);
       }
       for (std::size_t o = 0; o < point.interpreter.size(); ++o) {
-        same = same && sameBits(point.interpreter[o], other.interpreter[o]);
+        same = same && sameNumber(point.interpreter[o], other.interpreter[o]);
       }
       if (!same) {
         if (inconsistent++ == 0) {
@@ -1156,7 +1129,7 @@ Record mergeRecords(const std::vector<Record>& records, reader::datafield::GridS
           largest = k;
         }
       }
-      if (merged.backendValues && !sameBits(points[k].backend[o], points[k].interpreter[o])) {
+      if (merged.backendValues && !sameNumber(points[k].backend[o], points[k].interpreter[o])) {
         const double deviation = std::fabs(points[k].backend[o] - points[k].interpreter[o]);
         const double measure =
             std::isnan(deviation) ? std::numeric_limits<double>::infinity() : deviation;
@@ -1406,7 +1379,7 @@ Replay replayRecord(const Record& record, reader::datafield::GridStore& grids) {
       for (std::size_t o = 0; o < record.rows(); ++o) {
         const double now = values[o * n + k];
         const double then = (*points)[k].interpreter[o];
-        if (sameBits(now, then)) {
+        if (sameNumber(now, then)) {
           continue;
         }
         if (replay.differing++ < Described) {
@@ -1416,7 +1389,7 @@ Replay replayRecord(const Record& record, reader::datafield::GridStore& grids) {
           replay.differences.push_back("`" + name + "` at the point of identity " +
                                        std::to_string((*points)[k].identity) +
                                        (points == &record.lastCall ? " in the last call" : "") +
-                                       ": " + hexOf(now) + ", recorded " + hexOf(then));
+                                       ": " + hexText(now) + ", recorded " + hexText(then));
         }
       }
     }

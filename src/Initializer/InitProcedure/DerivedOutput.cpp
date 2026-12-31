@@ -11,6 +11,7 @@
 #include "Common/ConfigRegistry.h"
 #include "Common/Constants.h"
 #include "Common/Executor.h"
+#include "Common/NumberText.h"
 #include "Common/Real.h"
 #include "Config.h"
 #include "Equations/Datastructures.h"
@@ -50,7 +51,6 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -986,14 +986,8 @@ std::string stateCadence(seissol::SeisSol& seissolInstance,
                          const std::optional<double>& calls,
                          double interval,
                          double sampling) {
-  // the shortest digits that give a time back
-  const auto digitsOf = [](double time) {
-    std::array<char, 32> digits{};
-    const auto written = std::to_chars(digits.data(), digits.data() + digits.size(), time);
-    return std::string(digits.data(), written.ptr);
-  };
   if (calls.has_value()) {
-    return "every " + digitsOf(*calls);
+    return "every " + shortestText(*calls);
   }
   // per layer, as the cell clusters choose where they run (CellCluster)
   std::array<int, 2> places{0, 0};
@@ -1003,8 +997,8 @@ std::string stateCadence(seissol::SeisSol& seissolInstance,
     }
   }
   MPI_Allreduce(MPI_IN_PLACE, places.data(), 2, MPI_INT, MPI_MAX, seissol::Mpi::mpi.comm());
-  const std::string writes = "device=write interval=" + digitsOf(interval);
-  const std::string steps = sampling > 0 ? "step interval<=" + digitsOf(sampling) : "step";
+  const std::string writes = "device=write interval=" + shortestText(interval);
+  const std::string steps = sampling > 0 ? "step interval<=" + shortestText(sampling) : "step";
   if (places[1] == 0 || derivedStateOnDevice()) {
     return steps;
   }

@@ -245,6 +245,7 @@ std::string fileOf(const std::string& path) {
 } // namespace
 
 EasiMode easiMode() {
+  // NOLINTNEXTLINE(concurrency-mt-unsafe)
   const char* given = std::getenv("SEISSOL_EASI");
   const std::string mode = given == nullptr ? std::string("walker") : std::string(given);
   if (mode == "easi") {

@@ -6,6 +6,7 @@
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 #include "Grid.h"
 
+#include "Common/Bits.h"
 #include "GridFactory.h"
 #include "InlineGrid.h"
 #include "ScecGrid.h"
@@ -14,7 +15,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <cstring>
 #include <map>
 #include <memory>
 #include <optional>
@@ -26,15 +26,11 @@
 namespace seissol::reader::datafield {
 
 bool GridData::operator==(const GridData& other) const {
-  const auto same = [](const std::vector<double>& a, const std::vector<double>& b) {
-    return a.size() == b.size() &&
-           (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(double)) == 0);
-  };
-  if (knots.size() != other.knots.size() || !same(values, other.values)) {
+  if (knots.size() != other.knots.size() || !sameBits(values, other.values)) {
     return false;
   }
   for (std::size_t d = 0; d < knots.size(); ++d) {
-    if (!same(knots[d], other.knots[d])) {
+    if (!sameBits(knots[d], other.knots[d])) {
       return false;
     }
   }
@@ -82,8 +78,7 @@ const char* token(BoundaryMode boundary) { return spelling(boundary); }
 /// FNV-1a over the bits of `values`.
 void hashInto(std::uint64_t& hash, const std::vector<double>& values) {
   for (const double value : values) {
-    std::uint64_t bits = 0;
-    std::memcpy(&bits, &value, sizeof(bits));
+    const std::uint64_t bits = bitsOf(value);
     for (int byte = 0; byte < 8; ++byte) {
       hash ^= (bits >> (8 * byte)) & 0xffU;
       hash *= 0x100000001b3ULL;

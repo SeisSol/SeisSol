@@ -989,6 +989,7 @@ std::optional<GpuFailure> gpuFailureOf(const std::vector<unsigned char>& record)
 }
 
 std::size_t gpuArgumentLimit(GpuTarget target) {
+  // NOLINTNEXTLINE(concurrency-mt-unsafe)
   if (const char* env = std::getenv("SEISSOL_EXPR_GPU_ARGUMENT_LIMIT"); env != nullptr) {
     return static_cast<std::size_t>(std::strtoull(env, nullptr, 10));
   }
