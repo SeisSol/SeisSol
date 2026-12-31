@@ -80,8 +80,9 @@ the matrices of the two sides are each other's negated (``toCorrectorForm``). Th
 goes through ``traceLift``, :math:`\mathrm{rDivM}(i)\,M_2`. In the Bernstein basis
 (``BASIS=bernstein``), this matrix is a product of sparse ones (Chan and Warburton 2017):
 the modes of a cell lie in layers over the face, and what is lifted into one of them
-follows from the layer below with three entries per row. The device takes these factors
-(``factorsLift``), a CPU the one matrix. A face of a boundary reads the trace of
+follows from the layer below with three entries per row. An NVIDIA GPU takes these
+factors (``factorsLift``), the other GPUs and a CPU the one matrix, which is faster
+there. A face of a boundary reads the trace of
 zeros as the neighbour's, and a face of a fault the traction that the fault imposes (see
 below).
 

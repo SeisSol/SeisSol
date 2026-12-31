@@ -1446,11 +1446,16 @@ class ADERDGBase(ABC):
         on a device whose code generator reads a sparse matrix by its entries,
         which the old GPU interface does not (see traceMatrixArgs). A flux that
         is formed at the points of a face is lifted from there (nodalMaterial).
+        Only on an NVIDIA GPU: elsewhere, the kernel would keep the layers of all
+        faces in the shared memory. On an Intel Max 1550, it takes three times as
+        long (elastic, orders 4 and 6); for the AMD gfx90a and gfx942, it has
+        twice the instructions and registers.
         """
         return (
             self.basis.name == "bernstein"
             and not self.nodalMaterial
             and not self.kwargs.get("old_gpu_interface", True)
+            and self.kwargs.get("device_backend") == "cuda"
         )
 
     def _configureLiftFactors(self):

@@ -118,7 +118,7 @@ Generic parameters
 
     * ``dubiner``: (default) the Dubiner basis, orthogonal and ordered by degree, with diagonal mass matrices.
     * ``dubiner-normalized``: the Dubiner functions scaled to unit norm, so that the mass matrices are identities.
-    * ``bernstein``: the Bernstein polynomials of the degree of the scheme, ordered by grade. The mass matrices are dense; a derivative has two entries per row, which the time derivatives of the predictor take through the basis of one degree less, and a GPU lifts the flux of a face through sparse matrices (:doc:`face-traces`).
+    * ``bernstein``: the Bernstein polynomials of the degree of the scheme, ordered by grade. The mass matrices are dense; a derivative has two entries per row, which the time derivatives of the predictor take through the basis of one degree less, and an NVIDIA GPU lifts the flux of a face through sparse matrices (:doc:`face-traces`).
 
   The matrices of the Dubiner basis lie in ``codegen/matrices``, the ones of every other basis in a directory of its name there, as written by SeisSol/matrices (``generate.py seissol --basis <name> --reference-dir codegen/matrices``, compressed with ``xz``). A checkpoint can only be read by a build of the basis it was written in.
 - ``FACTORED_STAR``: how a cell stores its operator, chosen per configuration as the solver is. Either as its star matrices, assembled once (the coefficient matrices of its material times the rows of its Jacobian), or factored: as the coefficients of its material together with the rows of its Jacobian, which the kernels fold together where they apply the operator. A material that varies inside a cell needs the factored form, since what varies are the coefficients.
