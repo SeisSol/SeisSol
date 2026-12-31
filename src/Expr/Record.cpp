@@ -7,6 +7,7 @@
 
 #include "Expr/Record.h"
 
+#include "Common/FromChars.h"
 #include "Expr/Backend.h"
 #include "Expr/Core.h"
 #include "Expr/Interp.h"
@@ -216,7 +217,7 @@ std::vector<std::vector<std::string>> itemsOf(Reader& reader, const std::string&
 
 double doubleOf(Reader& reader, const std::string& text) {
   double value = 0.0;
-  const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
+  const auto result = fromChars(text.data(), text.data() + text.size(), value);
   if (result.ec != std::errc() || result.ptr != text.data() + text.size()) {
     reader.fail("expected a number, not `" + text + "`");
   }

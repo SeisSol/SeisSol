@@ -7,6 +7,7 @@
 
 #include "Reader/Datafield/ScecGrid.h"
 
+#include "Common/FromChars.h"
 #include "Reader/Datafield/Grid.h"
 #include "Reader/Datafield/Interpolation.h"
 #include "utils/logger.h"
@@ -65,7 +66,7 @@ class Numbers {
     double value = 0.0;
     const char* begin = token.data() + (token.size() > 1 && token[0] == '+' ? 1 : 0);
     const auto* end = token.data() + token.size();
-    const auto [last, error] = std::from_chars(begin, end, value, std::chars_format::general);
+    const auto [last, error] = fromChars(begin, end, value);
     if (error != std::errc() || last != end) {
       fail(std::string(what) + " is a number, not `" + token + "`");
     }

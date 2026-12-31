@@ -6,6 +6,7 @@
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 #include "LuaSyntax.h"
 
+#include "Common/FromChars.h"
 #include "Common/Utf8.h"
 
 #include <array>
@@ -398,11 +399,10 @@ class Lexer {
     }
     double value = 0.0;
     const char* first = text.data() + (hex ? 2 : 0);
-    const auto [end, error] =
-        std::from_chars(first,
-                        text.data() + text.size(),
-                        value,
-                        hex ? std::chars_format::hex : std::chars_format::general);
+    const auto [end, error] = fromChars(first,
+                                        text.data() + text.size(),
+                                        value,
+                                        hex ? std::chars_format::hex : std::chars_format::general);
     if (end != text.data() + text.size() ||
         (error != std::errc() && error != std::errc::result_out_of_range)) {
       throw LuaError(line_, "malformed number near '" + text + "'");

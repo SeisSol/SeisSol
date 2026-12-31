@@ -7,6 +7,7 @@
 
 #include "Expr/Core.h"
 
+#include "Common/FromChars.h"
 #include "Common/Utf8.h"
 #include "Expr/Ir.h"
 #include "Expr/Program.h"
@@ -89,7 +90,7 @@ bool hexDigit(char c) { return asciiDigit(c) || (c >= 'a' && c <= 'f') || (c >= 
 bool nameStart(char c) { return asciiLetter(c) || c == '_'; }
 bool nameContinues(char c) { return asciiLetter(c) || asciiDigit(c) || c == '_'; }
 
-/// Whether a number that from_chars finds beyond the range of binary64 overflows rather than
+/// Whether a number that fromChars() finds beyond the range of binary64 overflows rather than
 /// underflows: its magnitude is the base to the power of the position of its first digit that is
 /// not zero, against the point, plus its exponent -- far from 0 either way.
 bool overflows(const std::string& body, bool hex) {
@@ -128,10 +129,10 @@ bool overflows(const std::string& body, bool hex) {
 /// infinity or zero, as the specification has it.
 double convert(const std::string& body, bool hex) {
   double value = 0.0;
-  const auto result = std::from_chars(body.data(),
-                                      body.data() + body.size(),
-                                      value,
-                                      hex ? std::chars_format::hex : std::chars_format::general);
+  const auto result = fromChars(body.data(),
+                                body.data() + body.size(),
+                                value,
+                                hex ? std::chars_format::hex : std::chars_format::general);
   if (result.ec == std::errc::result_out_of_range) {
     return overflows(body, hex) ? std::numeric_limits<double>::infinity() : 0.0;
   }
@@ -1794,10 +1795,10 @@ double numberOf(const std::string& spelling) {
   });
   double value = 0.0;
   if (valid) {
-    const auto result = std::from_chars(body.data(),
-                                        body.data() + body.size(),
-                                        value,
-                                        hex ? std::chars_format::hex : std::chars_format::general);
+    const auto result = fromChars(body.data(),
+                                  body.data() + body.size(),
+                                  value,
+                                  hex ? std::chars_format::hex : std::chars_format::general);
     if (result.ptr == body.data() + body.size()) {
       if (result.ec == std::errc()) {
         return value;

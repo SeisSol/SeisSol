@@ -9,6 +9,7 @@ add_library(seissol-common OBJECT
     ConfigRegistry.cpp
     ConfigValue.cpp
     Filesystem.cpp
+    FromChars.cpp
     IntegerMaskParser.cpp
     Json.cpp
     RunId.cpp

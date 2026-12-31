@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -132,10 +133,12 @@ std::string sha256OfFile(const std::string& path) {
   if (error) {
     return {};
   }
-  const auto changed = std::filesystem::last_write_time(path, error).time_since_epoch().count();
+  const auto time = std::filesystem::last_write_time(path, error);
   if (error) {
     return {};
   }
+  const std::int64_t changed =
+      std::chrono::duration_cast<std::chrono::nanoseconds>(time.time_since_epoch()).count();
   // the entry of the cache: the size, the time of change and the hash, then the path
   const std::string identity = std::to_string(size) + " " + std::to_string(changed);
   const std::string& directory = cacheDirectory();
