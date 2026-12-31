@@ -13,12 +13,6 @@ from kernels.quantities import FaceRole, QuantityGroup, QuantityKind
 from yateto.input import memoryLayoutFromFile, parseJSONMatrixFile
 
 
-def choose(n, k):
-    num = np.prod(np.arange(n, n - k, -1))
-    denom = np.prod(np.arange(1, k + 1))
-    return num // denom
-
-
 class PoroelasticADERDG(STP):
     """13 quantities: the stress, the velocities of the solid, the pressure in the
     pores, and the velocities of the fluid relative to the solid."""
