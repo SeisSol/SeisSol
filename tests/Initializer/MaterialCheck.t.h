@@ -17,6 +17,7 @@
 #include "Reader/Datafield/Grid.h"
 #include "Reader/Scripting/DataTable.h"
 #include "TestConfigs.h"
+#include "TestHelper.h"
 
 #include <cmath>
 #include <cstddef>
@@ -131,18 +132,21 @@ void checkConditions(const MaterialT& typical, std::size_t count) {
   // the values a condition may turn at
   std::mt19937 random(MaterialT::Quantities.size() + parameters.size());
   const auto below = [&](std::size_t bound) { return random() % bound; };
-  const std::vector<double> special{0.0,
-                                    -0.0,
-                                    1.0,
-                                    std::nextafter(1.0, 2.0),
-                                    -1.0,
-                                    std::numeric_limits<double>::min(),
-                                    std::numeric_limits<double>::denorm_min(),
-                                    std::numeric_limits<double>::max(),
-                                    std::numeric_limits<double>::lowest(),
-                                    Infinity,
-                                    -Infinity,
-                                    std::numeric_limits<double>::quiet_NaN()};
+  std::vector<double> special{0.0,
+                              -0.0,
+                              1.0,
+                              std::nextafter(1.0, 2.0),
+                              -1.0,
+                              Infinity,
+                              -Infinity,
+                              std::numeric_limits<double>::quiet_NaN()};
+  if (IeeeByDefault) {
+    // where the conditions of the material overflow or lose a number otherwise
+    special.push_back(std::numeric_limits<double>::min());
+    special.push_back(std::numeric_limits<double>::denorm_min());
+    special.push_back(std::numeric_limits<double>::max());
+    special.push_back(std::numeric_limits<double>::lowest());
+  }
   std::vector<MaterialT> materials(count, typical);
   for (std::size_t m = 1; m < count; ++m) {
     // one or two parameters, or any number of them

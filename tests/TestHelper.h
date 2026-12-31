@@ -28,6 +28,16 @@
 
 namespace seissol::unit_test {
 
+/// Whether the compiler rounds every operation by itself and keeps the subnormal numbers, as
+/// IEEE 754 says, where it is not told so (cmake/ieee_math.cmake): icpx and nvc++ reassociate,
+/// contract, and take the subnormal numbers for zero. For a test that compares with code that is
+/// built without such options.
+#if defined(__INTEL_LLVM_COMPILER) || defined(__NVCOMPILER)
+constexpr bool IeeeByDefault = false;
+#else
+constexpr bool IeeeByDefault = true;
+#endif
+
 /// Whether two floating-point values have the same bits: for a result that is to be reproduced
 /// exactly, down to the sign of a zero.
 template <typename T>

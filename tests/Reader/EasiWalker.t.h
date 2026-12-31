@@ -24,6 +24,7 @@
 #include "Reader/Scripting/EasiWalker.h"
 #include "Reader/Scripting/ImpalaToLua.h"
 #include "Reader/Scripting/ReaderBuilder.h"
+#include "TestHelper.h"
 
 #include <algorithm>
 #include <array>
@@ -184,11 +185,15 @@ inline double ulpsBetween(double a, double b) {
 }
 
 /// That the walker gives easi's values of `parameters` at `points`: the same bits, or at most
-/// `ulps` apart.
+/// `ulps` apart -- or as far as SEISSOL_EASI=check lets them be, where the compiler builds easi
+/// with other roundings than the walker's.
 inline void sameAsEasi(const std::string& path,
                        const std::vector<std::string>& parameters,
                        const Points& points,
                        double ulps = 0.0) {
+  if (!IeeeByDefault) {
+    ulps = 1e-10 / std::numeric_limits<double>::epsilon();
+  }
   sc::EasiReader easi(path, {"x", "y", "z"});
   sc::EasiProgramReader walker(path, {"x", "y", "z"}, nullptr);
   const auto expected = valuesOf(easi, points, parameters);
