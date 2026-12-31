@@ -654,13 +654,25 @@ left is the time integration of the slip rate.
 the cylinder between them, without a gap, so that the normal stress of this fault
 stays what it was. Plane faces cannot do that: each slips into its neighbor, by the
 slip times the angle between the two, which leaves the stress of a dislocation at the
-edge between them. On a finer mesh, the angle is smaller, but the edge is closer by as
-much, and the stress at the same place of a face stays as large: with linear slip
-weakening, the normal stress is off by more than half of the largest stress, and the
-slip by a quarter, however fine the mesh. On curved faces, both converge. These are the
-largest deviations from the exact solution at the receivers on the fault, relative to
-the largest exact value, at order 4 (``ring-slip-lsw``, see
-:doc:`verification-exact-solutions`):
+edge between them. With a slip :math:`s` along the curvature, of radius :math:`R`, the row
+of these dislocations changes the normal stress of a face of the width :math:`h` by about
+
+.. math::
+
+  \Delta \sigma_n = \frac{G s}{2 (1 - \nu) R} \cot \frac{\pi x}{h}
+
+at the distance :math:`x` from its edge. At a quarter of the width, that is 2 MPa per meter
+of slip for a radius of 10 km and a shear modulus of 30 GPa. (With an imposed slip on the
+ring, the normal stress correlates with this shape to 0.99, and is 1.1 to 1.5 times as
+large, on two meshes alike.) On a finer mesh, the angle is smaller, but the edge is closer
+by as much, and the stress at the same place of a face stays as large. Its mean over the
+face is zero; what holds the slip back is the energy of the strain around the edges, which
+goes down with the width of the faces, but slowly.
+
+On curved faces, the normal stress and the slip both converge. The table gives the
+deviations from the exact solution at order 4 (``ring-slip-lsw``, see
+:doc:`verification-exact-solutions`): the largest one of the normal stress on the fault,
+relative to the normal stress, and that of the mean slip, relative to its final value.
 
 .. list-table::
   :header-rows: 1
@@ -668,18 +680,23 @@ the largest exact value, at order 4 (``ring-slip-lsw``, see
   * - Faces around the ring
     - Normal stress, plane faces
     - Normal stress, curved faces
-    - Slip, plane faces
-    - Slip, curved faces
+    - Mean slip, plane faces
+    - Mean slip, curved faces
   * - 12
-    - 6.2e-1
-    - 6.2e-3
-    - 2.3e-1
-    - 2.8e-3
+    - 1.0
+    - 7.4e-3
+    - 2.5e-1
+    - 9.5e-4
   * - 24
-    - 1.3
-    - 1.5e-3
-    - 2.7e-1
-    - 4.0e-4
+    - 1.2
+    - 1.7e-3
+    - 1.6e-1
+    - 3.2e-4
+  * - 48
+    - 1.2
+    - 3.9e-4
+    - 1.0e-1
+    - 1.7e-4
 
 **The split on curved cells.** The curved box -- the periodic box of
 :math:`3 \times 4 \times 4` cubes of edge 1/3 cut into six tetrahedra each (288
