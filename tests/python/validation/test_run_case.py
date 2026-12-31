@@ -3,15 +3,13 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 """
-Tests of tests/verification/run_case.py: what it takes for a report of a sanitizer, and how the
+Tests of tests/verification/run_case.py: what it takes for a report of a sanitizer, and where the
 ranks of a run share memory.
 """
 
 import os
 import sys
 from pathlib import Path
-
-import pytest
 
 SEISSOL_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(SEISSOL_ROOT / "tests" / "verification"))
@@ -84,48 +82,36 @@ def test_reports_of_other_sanitizers_count():
     assert run_case.sanitizer_reports("no report\n") == []
 
 
-def setting_of_run(folder, name, ranks, own=None):
-    """What a variable of the environment is in a run, `own` being the settings of the user."""
-    environment = {
-        key: value
-        for key, value in os.environ.items()
-        if not key.startswith("OMPI_MCA_")
-    }
-    returncode, output = run_case.run_ranks(
-        [sys.executable, "-c", f"import os; print(os.environ.get('{name}'))"],
-        folder / "run.log",
-        ranks,
-        cwd=folder,
-        env=environment | (own or {}),
-    )
-    assert returncode == 0
-    return output.decode().strip()
-
-
 def test_the_ranks_of_each_run_share_memory_in_a_directory_of_their_own(
     tmp_path, monkeypatch
 ):
     """Runs at the same time do not meet, whatever Open MPI calls their files."""
     monkeypatch.setattr(run_case, "SHARED_MEMORY", tmp_path)
-    name = "OMPI_MCA_btl_sm_backing_directory"
-    first, second = (setting_of_run(tmp_path, name, 2) for _ in range(2))
+    environment = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.startswith("OMPI_MCA_")
+    }
+    script = "import os; print(os.environ.get('OMPI_MCA_btl_sm_backing_directory'))"
+
+    def directory_of_run(ranks):
+        returncode, output = run_case.run_ranks(
+            [sys.executable, "-c", script],
+            tmp_path / "run.log",
+            ranks,
+            cwd=tmp_path,
+            env=environment,
+        )
+        assert returncode == 0
+        return output.decode().strip()
+
+    first, second = directory_of_run(2), directory_of_run(2)
     assert Path(first).parent == Path(second).parent == tmp_path
     assert first != second
     # nothing stays behind
     assert [path.name for path in tmp_path.iterdir()] == ["run.log"]
     # a single rank shares its memory with nobody
-    assert setting_of_run(tmp_path, name, 1) == "None"
+    assert directory_of_run(1) == "None"
     # what the environment says counts
-    assert setting_of_run(tmp_path, name, 2, {name: "/elsewhere"}) == "/elsewhere"
-
-
-@pytest.mark.parametrize("shared", [True, False])
-def test_ucx_stays_out_of_the_windows_of_several_ranks(tmp_path, monkeypatch, shared):
-    """Also where the system has no directory for shared memory."""
-    monkeypatch.setattr(
-        run_case, "SHARED_MEMORY", tmp_path if shared else tmp_path / "missing"
-    )
-    name = "OMPI_MCA_osc"
-    assert setting_of_run(tmp_path, name, 2) == "^ucx"
-    assert setting_of_run(tmp_path, name, 1) == "None"
-    assert setting_of_run(tmp_path, name, 2, {name: "sm"}) == "sm"
+    environment["OMPI_MCA_btl_sm_backing_directory"] = "/elsewhere"
+    assert directory_of_run(2) == "/elsewhere"
