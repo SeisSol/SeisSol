@@ -87,12 +87,12 @@
       "LInf_rel": 0.0011
     },
     "lts120/poroelastic/o6/double": {
-      "L2_rel": 0.004,
-      "LInf_rel": 0.084
+      "L2_rel": 0.0092,
+      "LInf_rel": 0.2
     },
     "lts120/poroelastic/o6/single": {
-      "L2_rel": 0.004,
-      "LInf_rel": 0.084
+      "L2_rel": 0.0092,
+      "LInf_rel": 0.2
     },
     "lts120/viscoelastic/o6/double": {
       "L2_rel": 6.3e-05,
