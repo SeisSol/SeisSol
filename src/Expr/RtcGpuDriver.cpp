@@ -543,6 +543,32 @@ DeviceFunction compileOpenCl(const std::string& source, void* queuePointer, bool
   return loaded;
 }
 
+/// Sets argument `index` of the kernel of `handler` to the `bytes` bytes at `data`. Bytes, because
+/// the kernel's arity is a property of the PROGRAM and there is no compile-time type list to hand
+/// to set_args. This is the flat view of the same packing cuLaunchKernel gets as one struct.
+void setArgument(sycl::handler& handler, int index, const void* data, std::size_t bytes) {
+#ifdef SYCL_EXT_ONEAPI_RAW_KERNEL_ARG
+  handler.set_arg(index, syclex::raw_kernel_arg(data, bytes));
+#else
+  // oneAPI before 2025.0: an object of a class goes by its bytes as well, here an array of the
+  // words the argument consists of (GpuArguments) -- one, or a few for the fields of a call
+  const auto set = [&](auto words) {
+    if (sizeof(words) != bytes) {
+      return false;
+    }
+    std::memcpy(&words, data, bytes);
+    handler.set_arg(index, words);
+    return true;
+  };
+  const bool found = [&]<std::size_t... Less>(std::index_sequence<Less...>) {
+    return (set(std::array<std::uint64_t, Less + 1>{}) || ...);
+  }(std::make_index_sequence<64>{});
+  if (!found) {
+    logError() << "expr: this SYCL passes no argument of" << bytes << "bytes to an OpenCL kernel.";
+  }
+#endif
+}
+
 bool launchOpenCl(void* entry, GpuArguments& args, std::size_t count, void* queuePointer) {
   if (entry == nullptr || queuePointer == nullptr) {
     return false;
@@ -559,12 +585,8 @@ bool launchOpenCl(void* entry, GpuArguments& args, std::size_t count, void* queu
 
   try {
     queue->submit([&](sycl::handler& handler) {
-      // raw_kernel_arg, because the kernel's arity is a property of the PROGRAM
-      // and there is no compile-time type list to hand to set_args. This is the
-      // flat view of the same packing cuLaunchKernel gets as one struct.
       for (std::size_t i = 0; i < args.fieldCount(); ++i) {
-        handler.set_arg(static_cast<int>(i),
-                        syclex::raw_kernel_arg(args.fieldData(i), args.fieldSize(i)));
+        setArgument(handler, static_cast<int>(i), args.fieldData(i), args.fieldSize(i));
       }
       handler.parallel_for(sycl::nd_range<1>{sycl::range<1>{global}, sycl::range<1>{local}},
                            *kernel);
