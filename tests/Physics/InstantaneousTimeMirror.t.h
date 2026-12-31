@@ -144,7 +144,7 @@ TEST_CASE("Instantaneous Time Mirror: the mirror of an anisotropic material scal
   const model::ElasticMaterial elastic({2.0, 3.0, 4.0});
   std::vector<model::AnisotropicMaterial> materials(1, model::AnisotropicMaterial(elastic));
   const double c11 = materials.front().c11;
-  itm::mirror(*source, 1.5, materials);
+  itm::mirror(source.value(), 1.5, materials);
   CHECK(materials.front().rho == 2.0 / (1.5 * 1.5));
   CHECK(materials.front().c11 == c11);
 }

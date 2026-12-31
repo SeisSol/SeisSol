@@ -251,7 +251,7 @@ TEST_CASE("Datafield AsagiLite: a store moves the window of a file it holds in p
     if (resident < 12) {
       // (W - w - 2) cells of the file's time step of 1
       REQUIRE(interval.has_value());
-      CHECK(*interval == doctest::Approx(static_cast<double>(resident - 2 - 2)));
+      CHECK(interval.value() == doctest::Approx(static_cast<double>(resident - 2 - 2)));
     } else {
       // the whole file is resident, and the window never moves
       CHECK_FALSE(interval.has_value());
@@ -969,8 +969,8 @@ TEST_CASE("Datafield AsagiLite: the declaration of an axis has to be that of the
                     axes) == expected);
     const auto described = df::asagiAxesOf(file.path(), "v");
     REQUIRE(described.has_value());
-    REQUIRE(described->size() == 1);
-    CHECK((*described)[0].kind == kind);
+    REQUIRE(described.value().size() == 1);
+    CHECK(described.value()[0].kind == kind);
   }
 }
 
@@ -1212,10 +1212,10 @@ TEST_CASE("Datafield AsagiLite: coordinates of every type of NetCDF") {
       ok(nc_close(file));
       const auto axes = df::asagiAxesOf(path, "v");
       REQUIRE(axes.has_value());
-      REQUIRE(axes->size() == 1);
-      CHECK((*axes)[0].kind == df::AxisKind::Uniform);
-      CHECK((*axes)[0].lower == first);
-      CHECK((*axes)[0].upper == first + 4.0);
+      REQUIRE(axes.value().size() == 1);
+      CHECK(axes.value()[0].kind == df::AxisKind::Uniform);
+      CHECK(axes.value()[0].lower == first);
+      CHECK(axes.value()[0].upper == first + 4.0);
 
       if (format == NC_NETCDF4) {
         continue;
@@ -1249,8 +1249,8 @@ TEST_CASE("Datafield AsagiLite: coordinates of every type of NetCDF") {
   ok(nc_close(file));
   const auto axes = df::asagiAxesOf(path, "v");
   REQUIRE(axes.has_value());
-  CHECK((*axes)[0].lower == 0.0);
-  CHECK((*axes)[0].upper == 2.0);
+  CHECK(axes.value()[0].lower == 0.0);
+  CHECK(axes.value()[0].upper == 2.0);
   std::remove(path.c_str());
 }
 

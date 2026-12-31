@@ -424,13 +424,13 @@ TEST_SUITE("ExprState") {
     const auto writes = outputsOfStates(program);
     REQUIRE(writes.has_value());
     CHECK(steps.outputs().empty());
-    CHECK(writes->state().size() == program.state().size());
-    CHECK(writes->outputs().size() == program.outputs().size());
+    CHECK(writes.value().state().size() == program.state().size());
+    CHECK(writes.value().outputs().size() == program.outputs().size());
     // the outputs do not read dt, and their kernel writes no state back
-    CHECK(std::none_of(writes->inputs().begin(), writes->inputs().end(), [](const VarSpec& input) {
-      return input.name == "dt";
-    }));
-    CHECK(lower(*writes).run().persistent.empty());
+    CHECK(std::none_of(writes.value().inputs().begin(),
+                       writes.value().inputs().end(),
+                       [](const VarSpec& input) { return input.name == "dt"; }));
+    CHECK(lower(writes.value()).run().persistent.empty());
 
     constexpr std::size_t NumPoints = 5;
     constexpr std::size_t Calls = 7;
@@ -466,13 +466,13 @@ TEST_SUITE("ExprState") {
       bind(splitTable, twice, true);
       Binding plainBinding = Binding::bind(program, plainTable);
       Binding stepBinding = Binding::bind(steps, splitTable);
-      Binding writeBinding = Binding::bind(*writes, splitTable);
+      Binding writeBinding = Binding::bind(writes.value(), splitTable);
       df::GridStore store;
       BackendOptions options;
       options.preferred = backend;
       const auto plain = makeKernel(program, plainBinding, store, options);
       const auto step = makeKernel(steps, stepBinding, store, options);
-      const auto write = makeKernel(*writes, writeBinding, store, options);
+      const auto write = makeKernel(writes.value(), writeBinding, store, options);
       plain->precompute(plainTable);
       step->precompute(splitTable);
       write->precompute(splitTable);
@@ -529,9 +529,9 @@ TEST_SUITE("ExprState") {
     // the outputs, when they are written, come after a step that has tested it
     const auto writes = outputsOfStates(program);
     REQUIRE(writes.has_value());
-    CHECK(writes->checks().empty());
-    CHECK(hasInput(*writes, "v2"));
-    CHECK_FALSE(hasInput(*writes, "w"));
+    CHECK(writes.value().checks().empty());
+    CHECK(hasInput(writes.value(), "v2"));
+    CHECK_FALSE(hasInput(writes.value(), "w"));
     // and it is no part of what the states mean, which a checkpoint keeps with them
     CHECK(stateOf(program).checks().empty());
     CHECK(stateFingerprintText(program) == stateFingerprintText(compileSderivModule(script)));
@@ -560,7 +560,8 @@ TEST_SUITE("ExprState") {
     CHECK_THROWS_AS(static_cast<void>(makeKernel(program, binding, store, {})),
                     std::invalid_argument);
     CHECK_FALSE(outputsOfStates(holdingOutputs(program, [](const std::string&) { return false; }))
-                    ->callInterval()
+                    .value()
+                    .callInterval()
                     .has_value());
 
     // a program of two intervals is none
@@ -613,7 +614,7 @@ TEST_SUITE("ExprState") {
     }));
     const auto writes = outputsOfStates(held);
     REQUIRE(writes.has_value());
-    CHECK(writes->inputs().empty());
+    CHECK(writes.value().inputs().empty());
     // a name that is taken, and types of their own
     const Program taken = holdingOutputs(
         compileSderivModule("in v1\nstate `out.u` = 0\nnext `out.u` = -v1\nout u = 2 * v1\n"
@@ -654,13 +655,13 @@ TEST_SUITE("ExprState") {
       const Program steps = stepsOf(held);
       Binding plainBinding = Binding::bind(plainProgram, plainTable);
       Binding stepBinding = Binding::bind(steps, heldTable);
-      Binding writeBinding = Binding::bind(*writes, heldTable);
+      Binding writeBinding = Binding::bind(writes.value(), heldTable);
       df::GridStore store;
       BackendOptions options;
       options.preferred = backend;
       const auto plain = makeKernel(plainProgram, plainBinding, store, options);
       const auto step = makeKernel(steps, stepBinding, store, options);
-      const auto write = makeKernel(*writes, writeBinding, store, options);
+      const auto write = makeKernel(writes.value(), writeBinding, store, options);
       plain->precompute(plainTable);
       step->precompute(heldTable);
       write->precompute(heldTable);

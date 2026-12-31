@@ -257,7 +257,7 @@ ScriptField::ScriptField(const expr::Program& program,
 
 void ScriptField::setUp() {
   const auto& path = impl_->path;
-  const auto& program = *impl_->program;
+  const auto& program = impl_->program.value();
   if (!program.state().empty()) {
     impl_->error =
         "the scripted field " + path + " keeps state, which a field of position and time cannot";

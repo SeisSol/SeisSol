@@ -619,7 +619,8 @@ TEST_SUITE("expr layers") {
     kernel->run(table);
     const auto comparison = compareWithInterpreter(program, binding, store, &table, nullptr);
     REQUIRE(comparison.has_value());
-    const std::string text = printRecord(recordOf(program, "interpreter", *comparison, {}, 0));
+    const std::string text =
+        printRecord(recordOf(program, "interpreter", comparison.value(), {}, 0));
     CAPTURE(text);
     CHECK(text.find("grid m = inline, components \"rho\" \"mu\"\n") != std::string::npos);
     CHECK(text.find("grid m axis 0 = knots, min 1000, max 3000, nodes 3\n") != std::string::npos);
@@ -627,7 +628,7 @@ TEST_SUITE("expr layers") {
     CHECK(text.find("clamped m = 1 1 1 of 8 points\n") != std::string::npos);
     const Record read = parseRecord(text);
     REQUIRE(read.grids.size() == 1);
-    CHECK(read.grids[0] == comparison->grids.at(0));
+    CHECK(read.grids[0] == comparison.value().grids.at(0));
     CHECK(read.grids[0].inlined);
     CHECK(read.grids[0].axes.at(0).knots);
     CHECK(printRecord(read) == text);

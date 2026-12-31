@@ -99,7 +99,7 @@ class Run {
   /// The points x at which a run evaluates its material, in the order in which it does.
   [[nodiscard]] std::vector<double> pointsOfMaterial() const {
     const auto cells = initializer::CellToVertexArray(
-        mesh->cells.size(),
+        mesh.value().cells.size(),
         [this](std::size_t i) {
           std::array<Eigen::Vector3d, 4> vertices;
           for (std::size_t k = 0; k < 4; ++k) {
@@ -242,7 +242,7 @@ TEST_CASE("The check of a run: a material is evaluated where the run does" *
     CHECK(run.findings.problems.empty());
 
     // a sample of a larger mesh that finds nothing proves nothing
-    run.mesh->cellCount = 1000;
+    run.mesh.value().cellCount = 1000;
     run.check();
     CHECK(startsWith(run.materialVerdict("0 < rho < inf"), "open: it does not hold at x = "));
     CHECK(startsWith(run.materialVerdict("true, but not proven"), "open"));

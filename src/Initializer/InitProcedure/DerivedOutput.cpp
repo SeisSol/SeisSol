@@ -1141,18 +1141,19 @@ void registerDerivedStateCheckpoints(io::instance::checkpoint::CheckpointManager
 
 expr::Program loadDerivedProgram(const std::string& path) {
   std::string reason;
-  auto program =
+  auto read =
       reader::scripting::buildProgram(path, &reason, reader::scripting::ScriptCalls::ByScript);
-  if (!program.has_value()) {
+  if (!read.has_value()) {
     // there is no interpreted fallback for a program that reads contractions
     logError() << "derived output: the program" << path << "cannot be used --" << reason
                << "; a derived output is an sderiv module or a Lua model.";
   }
-  if (program->callInterval().has_value()) {
+  auto& program = read.value();
+  if (program.callInterval().has_value()) {
     // here, so that the storage, the checkpoints and every configuration know the same states
-    return expr::holdingOutputs(*program, lastsUntilNextCall);
+    return expr::holdingOutputs(program, lastsUntilNextCall);
   }
-  return std::move(*program);
+  return std::move(program);
 }
 
 std::string samplingConflict(const expr::Program& program,
@@ -2252,7 +2253,7 @@ void DerivedElementOutput<Cfg>::evaluateOnDevice(const std::vector<std::size_t>&
   void* queue =
       stream != nullptr ? stream : device::DeviceInstance::instance().api().getDefaultStream();
   const std::size_t pointsPerElement = derived_.pointsPerElement();
-  const Part& part = writing ? *writes_ : steps_;
+  const Part& part = writing ? writes_.value() : steps_;
   std::vector<const void*> inputs(part.program.inputs().size(), nullptr);
   for (const auto r : runs) {
     auto& run = runs_[r];
@@ -2328,7 +2329,7 @@ void DerivedElementOutput<Cfg>::evaluate(const std::vector<std::size_t>& runs,
     std::size_t firstElement;
     std::size_t elementCount;
   };
-  const Part& part = writing ? *writes_ : steps_;
+  const Part& part = writing ? writes_.value() : steps_;
   std::vector<WorkItem> items;
   for (const auto r : runs) {
     auto& run = runs_[r];

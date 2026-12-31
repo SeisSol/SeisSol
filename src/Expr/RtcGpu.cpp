@@ -853,8 +853,9 @@ GpuRejection gpuRejection(const Program& program,
   for (const auto* set : {&binding.inputs(), &binding.outputs()}) {
     for (const auto& column : *set) {
       const std::size_t element = elementSize(column.tableType);
-      if (column.view->byteStride % element != 0 || column.view->byteOffset % element != 0 ||
-          column.view->pointStride % element != 0) {
+      const auto& view = column.view.value();
+      if (view.byteStride % element != 0 || view.byteOffset % element != 0 ||
+          view.pointStride % element != 0) {
         return GpuRejection::Misaligned;
       }
     }
@@ -868,12 +869,13 @@ GpuRejection gpuRejection(const Program& program,
   if (deviceAccessible != nullptr) {
     for (const auto* set : {&binding.inputs(), &binding.outputs()}) {
       for (const auto& column : *set) {
-        if (column.view->uniform) {
+        const auto& view = column.view.value();
+        if (view.uniform) {
           // read on the host when a call is packed
           continue;
         }
-        if (!deviceAccessible(column.view->base) ||
-            (column.view->index != nullptr && !deviceAccessible(column.view->index))) {
+        if (!deviceAccessible(view.base) ||
+            (view.index != nullptr && !deviceAccessible(view.index))) {
           return GpuRejection::HostPointer;
         }
       }

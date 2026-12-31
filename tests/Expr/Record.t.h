@@ -82,7 +82,7 @@ expr::Record recordOfRank(const expr::Program& program,
   kernel->run(table);
   const auto comparison = expr::compareWithInterpreter(program, binding, store, &table, nullptr);
   REQUIRE(comparison.has_value());
-  return expr::recordOf(program, "interpreter", *comparison, {"build = the test"}, rank);
+  return expr::recordOf(program, "interpreter", comparison.value(), {"build = the test"}, rank);
 }
 
 std::set<std::uint64_t> identitiesOf(const expr::Record& record) {
@@ -232,12 +232,12 @@ TEST_SUITE("expr records") {
     const auto comparison =
         expr::compareWithInterpreter(program, binding, store, &table, nullptr, false, &before);
     REQUIRE(comparison.has_value());
-    CHECK(comparison->deviating == 0);
+    CHECK(comparison.value().deviating == 0);
     // without the states before, nothing
     CHECK_FALSE(expr::compareWithInterpreter(program, binding, store, &table, nullptr).has_value());
 
     const expr::Record record =
-        expr::recordOf(program, "interpreter", *comparison, {"build = the test"}, 0);
+        expr::recordOf(program, "interpreter", comparison.value(), {"build = the test"}, 0);
     CHECK(record.states == std::vector<std::string>{"s"});
     const std::string text = expr::printRecord(record);
     CAPTURE(text);

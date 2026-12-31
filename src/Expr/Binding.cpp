@@ -673,18 +673,19 @@ void gatherViewDispatch(const ColumnBinding& column,
                         std::size_t first,
                         std::size_t count,
                         Tile* dst) {
+  const auto& view = column.view.value();
   switch (column.tableType) {
   case DataType::F32:
-    gatherView<Tile, float>(*column.view, base, permutation, first, count, dst);
+    gatherView<Tile, float>(view, base, permutation, first, count, dst);
     return;
   case DataType::F64:
-    gatherView<Tile, double>(*column.view, base, permutation, first, count, dst);
+    gatherView<Tile, double>(view, base, permutation, first, count, dst);
     return;
   case DataType::I32:
-    gatherView<Tile, std::int32_t>(*column.view, base, permutation, first, count, dst);
+    gatherView<Tile, std::int32_t>(view, base, permutation, first, count, dst);
     return;
   case DataType::I64:
-    gatherView<Tile, std::int64_t>(*column.view, base, permutation, first, count, dst);
+    gatherView<Tile, std::int64_t>(view, base, permutation, first, count, dst);
     return;
   }
 }
@@ -711,18 +712,19 @@ void scatterViewDispatch(const ColumnBinding& column,
                          std::size_t first,
                          std::size_t count,
                          const Tile* src) {
+  const auto& view = column.view.value();
   switch (column.tableType) {
   case DataType::F32:
-    scatterView<Tile, float>(*column.view, base, permutation, first, count, src);
+    scatterView<Tile, float>(view, base, permutation, first, count, src);
     return;
   case DataType::F64:
-    scatterView<Tile, double>(*column.view, base, permutation, first, count, src);
+    scatterView<Tile, double>(view, base, permutation, first, count, src);
     return;
   case DataType::I32:
-    scatterView<Tile, std::int32_t>(*column.view, base, permutation, first, count, src);
+    scatterView<Tile, std::int32_t>(view, base, permutation, first, count, src);
     return;
   case DataType::I64:
-    scatterView<Tile, std::int64_t>(*column.view, base, permutation, first, count, src);
+    scatterView<Tile, std::int64_t>(view, base, permutation, first, count, src);
     return;
   }
 }
@@ -763,7 +765,8 @@ void Binding::gatherFromImpl(const void* const* inputs,
     }
     // A null override keeps the bound base, so a caller that moves only some
     // columns per face need not restate the rest.
-    const void* base = (i < inputCount && inputs[i] != nullptr) ? inputs[i] : column.view->base;
+    const void* base =
+        (i < inputCount && inputs[i] != nullptr) ? inputs[i] : column.view.value().base;
     gatherViewDispatch<Tile>(column, base, permutation_, first, count, dst + i * count);
   }
 }
@@ -779,7 +782,7 @@ void Binding::scatterToImpl(void* const* outputs,
     if (!column.view.has_value()) {
       logError() << "expr: this binding has a computed output column; use run(table).";
     }
-    void* base = (i < outputCount && outputs[i] != nullptr) ? outputs[i] : column.view->base;
+    void* base = (i < outputCount && outputs[i] != nullptr) ? outputs[i] : column.view.value().base;
     scatterViewDispatch<Tile>(column, base, permutation_, first, count, src + i * count);
   }
 }

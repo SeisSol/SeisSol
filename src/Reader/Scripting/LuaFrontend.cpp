@@ -1498,7 +1498,7 @@ class Evaluator {
             return;
           }
         }
-        writeField(alternative.id, *key, v, alternative.guard);
+        writeField(alternative.id, key.value(), v, alternative.guard);
       } else if (alternative.type == Type::Stale) {
         refuseStale(alternative, line);
       } else {

@@ -1524,7 +1524,7 @@ return M
   CHECK(wall.axisOf(1) == df::AxisKind::Knots);
   CHECK(wall.interpolationOf(1) == df::Interpolation::Nearest);
   REQUIRE(wall.timeAxis.has_value());
-  CHECK(*wall.timeAxis == 0);
+  CHECK(wall.timeAxis.value() == 0);
 
   const auto messageOf = [](const std::string& specs) {
     try {

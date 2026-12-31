@@ -153,7 +153,7 @@ TEST_SUITE("GridUpdateModule") {
 
       const auto interval = store.suggestedSyncInterval();
       REQUIRE(interval.has_value());
-      CHECK(*interval == doctest::Approx(static_cast<double>(Resident - 2 - 2) * Dt));
+      CHECK(interval.value() == doctest::Approx(static_cast<double>(Resident - 2 - 2) * Dt));
     }
 
     SUBCASE("a wider stencil buys a shorter interval") {
@@ -165,10 +165,10 @@ TEST_SUITE("GridUpdateModule") {
 
       const auto interval = store.suggestedSyncInterval();
       REQUIRE(interval.has_value());
-      CHECK(*interval == doctest::Approx(static_cast<double>(Resident - 4 - 2) * Dt));
+      CHECK(interval.value() == doctest::Approx(static_cast<double>(Resident - 4 - 2) * Dt));
       // The point of the case: cubic must NOT get the linear interval, or the
       // window expires two slices before anyone reloads it.
-      CHECK(*interval < static_cast<double>(Resident - 2 - 2) * Dt);
+      CHECK(interval.value() < static_cast<double>(Resident - 2 - 2) * Dt);
     }
   }
 
@@ -223,7 +223,7 @@ TEST_SUITE("GridUpdateModule") {
     REQUIRE(interval.has_value());
     // The minimum, not the first or the last: one grid expiring early is enough
     // to make every later sample wrong.
-    CHECK(*interval == doctest::Approx(static_cast<double>(8 - 4 - 2) * 0.25));
+    CHECK(interval.value() == doctest::Approx(static_cast<double>(8 - 4 - 2) * 0.25));
   }
 
 } // TEST_SUITE

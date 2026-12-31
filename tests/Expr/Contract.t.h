@@ -307,7 +307,7 @@ TEST_SUITE("ExprContract") {
     REQUIRE(comparison.has_value());
 
     // the contractions as inputs after those of the program, of their values at the points
-    const Record record = recordOf(program, "interpreter", *comparison, {}, 0);
+    const Record record = recordOf(program, "interpreter", comparison.value(), {}, 0);
     CHECK(record.inputs == std::vector<std::string>{"t", "proj.v", "proj.w"});
     CHECK_FALSE(record.coreFingerprint.empty());
     CHECK(record.coreFingerprint != record.fingerprint);
@@ -345,7 +345,7 @@ TEST_SUITE("ExprContract") {
     const auto comparison = compareWithInterpreter(program, binding, store, &table, nullptr);
     REQUIRE(comparison.has_value());
 
-    const Record record = recordOf(program, "interpreter", *comparison, {}, 0);
+    const Record record = recordOf(program, "interpreter", comparison.value(), {}, 0);
     CHECK(record.inputs == std::vector<std::string>{"t"});
     CHECK(record.fingerprint == fingerprintText(program));
     CHECK(record.coreFingerprint == fingerprintText(plain));

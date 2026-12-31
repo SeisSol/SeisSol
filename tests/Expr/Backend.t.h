@@ -250,8 +250,8 @@ TEST_SUITE("ExprBackend") {
 
     const auto comparison = compareWithInterpreter(program, binding, store, &table, nullptr);
     REQUIRE(comparison.has_value());
-    REQUIRE(comparison->clamps.size() == 1);
-    const ClampCount& count = comparison->clamps[0];
+    REQUIRE(comparison.value().clamps.size() == 1);
+    const ClampCount& count = comparison.value().clamps[0];
     CHECK(count.grid == "m");
     CHECK(count.of == NumPoints);
     REQUIRE(count.axes.size() == 3);
@@ -261,13 +261,14 @@ TEST_SUITE("ExprBackend") {
     CHECK(count.axes[1] == std::array<std::size_t, 3>{0, 0, 0});
     CHECK(count.axes[2] == std::array<std::size_t, 3>{0, 0, 1});
     std::size_t beyond = 0;
-    for (const std::size_t point : comparison->points) {
+    for (const std::size_t point : comparison.value().points) {
       beyond += x[point] < 0.0 || x[point] > 7.0 || std::isnan(z[point]) ? 1 : 0;
     }
     CHECK(beyond >= 2);
 
     // the record keeps the counts, and reads them back
-    const std::string text = printRecord(recordOf(program, "interpreter", *comparison, {}, 0));
+    const std::string text =
+        printRecord(recordOf(program, "interpreter", comparison.value(), {}, 0));
     CAPTURE(text);
     CHECK(text.find("clamped m = " + std::to_string(below) + " " + std::to_string(above) +
                     " 0, 0 0 0, 0 0 1 of 100 points\n") != std::string::npos);
@@ -277,7 +278,7 @@ TEST_SUITE("ExprBackend") {
     CHECK(printRecord(read) == text);
     // and the grid as it is: a ramp from 0 by 1 over 8 nodes on every axis
     REQUIRE(read.grids.size() == 1);
-    CHECK(read.grids[0] == comparison->grids.at(0));
+    CHECK(read.grids[0] == comparison.value().grids.at(0));
     CHECK(read.grids[0].path == "ramp.nc");
     REQUIRE(read.grids[0].axes.size() == 3);
     CHECK(read.grids[0].axes[2].nodes == 8);

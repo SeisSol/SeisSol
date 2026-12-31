@@ -96,7 +96,7 @@ TEST_CASE("Datafield GridStore") {
     store.injectForTesting(id, std::make_unique<StubGrid>(0.25, 400, 1024));
     const auto dt = store.timeSpacing(id);
     REQUIRE(dt.has_value());
-    REQUIRE(*dt == doctest::Approx(0.25));
+    REQUIRE(dt.value() == doctest::Approx(0.25));
   }
 
   SUBCASE("bounds follow from the geometry") {
@@ -187,10 +187,10 @@ TEST_CASE("Datafield GridStore") {
     store.setWindowMemoryBudget(64ULL << 20); // -> 64 slices, cubic w = 4
     const auto interval = store.suggestedSyncInterval();
     REQUIRE(interval.has_value());
-    REQUIRE(*interval == doctest::Approx((64 - 4 - 2) * 0.25));
+    REQUIRE(interval.value() == doctest::Approx((64 - 4 - 2) * 0.25));
 
     store.setWindowMemoryBudget(32ULL << 20);
-    REQUIRE(*store.suggestedSyncInterval() == doctest::Approx((32 - 4 - 2) * 0.25));
+    REQUIRE(store.suggestedSyncInterval().value() == doctest::Approx((32 - 4 - 2) * 0.25));
   }
 
   SUBCASE("a cheaper scheme buys a longer interval at the same memory") {
@@ -204,7 +204,7 @@ TEST_CASE("Datafield GridStore") {
     linear.injectForTesting(lid, std::make_unique<StubGrid>(0.25, 400, 1ULL << 20));
     linear.setWindowMemoryBudget(16ULL << 20);
 
-    REQUIRE(*linear.suggestedSyncInterval() > *cubic.suggestedSyncInterval());
+    REQUIRE(linear.suggestedSyncInterval().value() > cubic.suggestedSyncInterval().value());
   }
 
   SUBCASE("the tightest grid sets the interval") {
@@ -216,7 +216,7 @@ TEST_CASE("Datafield GridStore") {
     store.injectForTesting(slow, std::make_unique<StubGrid>(10.0, 400, 1ULL << 20));
     store.injectForTesting(fast, std::make_unique<StubGrid>(0.01, 400, 1ULL << 20));
     store.setWindowMemoryBudget(64ULL << 20); // 32 slices each
-    REQUIRE(*store.suggestedSyncInterval() == doctest::Approx((32 - 4 - 2) * 0.01));
+    REQUIRE(store.suggestedSyncInterval().value() == doctest::Approx((32 - 4 - 2) * 0.01));
   }
 
   SUBCASE("a static grid has neither spacing nor interval") {

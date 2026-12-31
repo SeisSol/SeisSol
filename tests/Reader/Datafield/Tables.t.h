@@ -205,8 +205,8 @@ TEST_CASE("Datafield grid: the values of an inline grid nest as its axes") {
   shortRow.items[1].items.pop_back();
   const auto problem = df::flattenGridValues(shortRow, knots, {"a", "b"}, flat);
   REQUIRE(problem.has_value());
-  CHECK(problem->mark == 7);
-  CHECK(problem->what == "expected the 3 nodes along axis 0, not 2");
+  CHECK(problem.value().mark == 7);
+  CHECK(problem.value().what == "expected the 3 nodes along axis 0, not 2");
 }
 
 } // namespace seissol::unit_test

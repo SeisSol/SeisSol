@@ -463,7 +463,7 @@ class Prover {
           }
         }
       } else if (node.kind == Kind::Cast && of(node.a).has_value()) {
-        value = rounded(*of(node.a));
+        value = rounded(of(node.a).value());
       } else if (node.kind == Kind::PW && node.fn == Fn::Select) {
         if (const auto condition = of(node.a)) {
           value = of(*condition != 0 ? node.b : node.c);

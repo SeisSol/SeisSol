@@ -210,11 +210,11 @@ TEST_SUITE("ExprRtcCpu") {
       kernel->run(table);
       const auto comparison = compareWithInterpreter(program, binding, store, &table, nullptr);
       REQUIRE(comparison.has_value());
-      CHECK(comparison->points.size() == 2);
-      CHECK(comparison->deviating == 0);
+      CHECK(comparison.value().points.size() == 2);
+      CHECK(comparison.value().deviating == 0);
       CHECK(u[0] == 0.0);
-      REQUIRE(comparison->inputs.size() == 6);
-      CHECK(comparison->interpreter[1] == 7.0);
+      REQUIRE(comparison.value().inputs.size() == 6);
+      CHECK(comparison.value().interpreter[1] == 7.0);
     }
 
     // a kernel compiled with contraction deviates, and the check says where; compilers for x86 have
@@ -236,23 +236,23 @@ TEST_SUITE("ExprRtcCpu") {
       WARN_MESSAGE(false, "the compiler did not contract; the check had nothing to find");
       return;
     }
-    CHECK(comparison->deviating == 1);
-    CHECK(comparison->worst.find("`u` at point 0") != std::string::npos);
+    CHECK(comparison.value().deviating == 1);
+    CHECK(comparison.value().worst.find("`u` at point 0") != std::string::npos);
 
     // against the perturbed reference, as a GPU is checked, whose evaluations contract as well, the
     // contraction is within the tolerance; a value beyond it is not
     const auto tolerant = compareWithInterpreter(program, binding, store, &table, nullptr, true);
     REQUIRE(tolerant.has_value());
-    CHECK(tolerant->perturbed);
-    CHECK(tolerant->deviating == 0);
-    CHECK(tolerant->tolerance[0] == std::ldexp(1.0, -53));
-    CHECK(tolerant->worstRatio == 0.5);
-    CHECK(tolerant->unstable.empty());
+    CHECK(tolerant.value().perturbed);
+    CHECK(tolerant.value().deviating == 0);
+    CHECK(tolerant.value().tolerance[0] == std::ldexp(1.0, -53));
+    CHECK(tolerant.value().worstRatio == 0.5);
+    CHECK(tolerant.value().unstable.empty());
     u[0] = 1e-10;
     const auto beyond = compareWithInterpreter(program, binding, store, &table, nullptr, true);
     REQUIRE(beyond.has_value());
-    CHECK(beyond->deviating == 1);
-    CHECK(beyond->worstRatio > 1.0);
+    CHECK(beyond.value().deviating == 1);
+    CHECK(beyond.value().worstRatio > 1.0);
   }
 
   TEST_CASE("values read back from a device are compared with the perturbed reference") {
@@ -268,18 +268,18 @@ TEST_SUITE("ExprRtcCpu") {
     const auto contracted = compareValues(
         program, store, pool, inputs, {-std::ldexp(1.0, -54), 7.0}, BackendKind::RtcCuda, false);
     REQUIRE(contracted.has_value());
-    CHECK(contracted->deviating == 0);
-    CHECK(contracted->interpreter == std::vector<double>{0.0, 7.0});
+    CHECK(contracted.value().deviating == 0);
+    CHECK(contracted.value().interpreter == std::vector<double>{0.0, 7.0});
     const auto off =
         compareValues(program, store, pool, inputs, {0.0, 7.5}, BackendKind::RtcCuda, false);
     REQUIRE(off.has_value());
-    CHECK(off->deviating == 1);
-    CHECK(off->worst.find("`u` at point 7") != std::string::npos);
+    CHECK(off.value().deviating == 1);
+    CHECK(off.value().worst.find("`u` at point 7") != std::string::npos);
     // of a kernel that computes as written, the contraction deviates
     const auto exact = compareValues(
         program, store, pool, inputs, {-std::ldexp(1.0, -54), 7.0}, BackendKind::RtcCuda, true);
     REQUIRE(exact.has_value());
-    CHECK(exact->deviating == 1);
+    CHECK(exact.value().deviating == 1);
   }
 
   TEST_CASE("values that a device stores in binary32 are compared as stored") {
@@ -322,8 +322,8 @@ TEST_SUITE("ExprRtcCpu") {
                                     BackendKind::RtcCuda,
                                     false);
     REQUIRE(zero.has_value());
-    CHECK(zero->deviating == 0);
-    CHECK(zero->worstRatio == 0.0);
+    CHECK(zero.value().deviating == 0);
+    CHECK(zero.value().worstRatio == 0.0);
   }
 
   TEST_CASE("a division through OpenCL is not rounded correctly in binary32, and may deviate so") {

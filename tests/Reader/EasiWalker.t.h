@@ -1670,10 +1670,10 @@ TEST_CASE("a model in Python is read through the core file next to it" *
     CAPTURE(path);
     const auto program = sc::buildProgram(path);
     REQUIRE(program.has_value());
-    REQUIRE(program->outputs().size() == 1);
-    CHECK(program->outputs()[0].name == "rho");
+    REQUIRE(program.value().outputs().size() == 1);
+    CHECK(program.value().outputs()[0].name == "rho");
     reader::datafield::GridStore store;
-    CHECK(expr::interpretValues(*program, store, {-3000.0, 0.0}, 2) ==
+    CHECK(expr::interpretValues(program.value(), store, {-3000.0, 0.0}, 2) ==
           std::vector<double>{2700.0, 2600.0});
   }
   const auto reader = sc::buildReader(source, {"x", "y", "z"});
@@ -1714,8 +1714,8 @@ TEST_CASE("the program of a script of any kind, an easi file for the parameters 
   CHECK(outputsOf(sc::buildProgram("easi:" + easi, dimensions, asking({"rho"}))) == Names{"rho"});
   const auto lacking = sc::buildProgram(easi, dimensions, asking({"vp"}));
   REQUIRE(lacking.has_value());
-  REQUIRE(lacking->checks().size() == 1);
-  CHECK(lacking->checks().front().message.find("Missing: {vp}") != std::string::npos);
+  REQUIRE(lacking.value().checks().size() == 1);
+  CHECK(lacking.value().checks().front().message.find("Missing: {vp}") != std::string::npos);
 
   // the outputs of a script of another kind are all those it has, whatever is asked for
   told.clear();

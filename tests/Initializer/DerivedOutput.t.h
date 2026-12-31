@@ -1001,9 +1001,10 @@ TEST_CASE("DerivedOutput: the outputs of a program with an interval stay until t
   CHECK(held.callInterval() == 0.1);
   const auto writes = expr::outputsOfStates(held);
   REQUIRE(writes.has_value());
-  CHECK(std::all_of(writes->inputs().begin(), writes->inputs().end(), [](const auto& input) {
-    return input.name == "x" || input.name == "jinv01" || input.name == "dt";
-  }));
+  CHECK(std::all_of(
+      writes.value().inputs().begin(), writes.value().inputs().end(), [](const auto& input) {
+        return input.name == "x" || input.name == "jinv01" || input.name == "dt";
+      }));
   // without an interval, the outputs are computed of the time they are written at
   const auto plain = load("in v3, x, jinv01, rho, t, dt\n" + outputs);
   CHECK(namesOf(plain) ==

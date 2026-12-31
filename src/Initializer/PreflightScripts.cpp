@@ -594,7 +594,7 @@ class ScriptCheck {
       known["from"] = condition ? std::string("SeisSol") : placeOf(program, spec.root);
 
       const std::size_t failing = evaluation.has_value() ? evaluation->failing[c] : 0;
-      const auto& point = failing > 0 ? evaluation->firstPoint[c] : proof.point;
+      const auto& point = failing > 0 ? evaluation.value().firstPoint[c] : proof.point;
       const std::string at = expr::pointText(point);
       if (failing == 0 && (proof.verdict == Verdict::Proven || everyPoint)) {
         ++holding;
@@ -608,7 +608,7 @@ class ScriptCheck {
         const std::string where =
             failing > 0
                 ? " at " + at + " (and at " + std::to_string(failing - 1) + " more of the " +
-                      std::to_string(evaluation->points) + " points looked at)"
+                      std::to_string(evaluation.value().points) + " points looked at)"
                 : " anywhere" + (at.empty() ? std::string() : ", as at " + at);
         findings_.problems.push_back(
             condition ? "The material file " + path + " gives no valid material" + where + ": " +

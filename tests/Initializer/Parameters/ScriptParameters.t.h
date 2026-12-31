@@ -44,7 +44,7 @@ TEST_CASE("readScriptParameters: the precision and the strictness of the scripts
     ParameterReader reader(node, "", false);
     const auto parameters = readScriptParameters(&reader);
     REQUIRE(parameters.precision.has_value());
-    CHECK(*parameters.precision == type);
+    CHECK(parameters.precision.value() == type);
     CHECK(parameters.strict);
   }
 }

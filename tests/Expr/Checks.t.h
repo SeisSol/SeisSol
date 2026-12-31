@@ -657,8 +657,8 @@ TEST_SUITE("expr checks") {
     const auto found =
         compareValues(program, store, pool, {1.0, sine}, {sine}, BackendKind::RtcCuda, false);
     REQUIRE(found.has_value());
-    CHECK(found->deviating == 0);
-    CHECK(found->tolerance[0] > 0.0);
+    CHECK(found.value().deviating == 0);
+    CHECK(found.value().tolerance[0] > 0.0);
   }
 }
 

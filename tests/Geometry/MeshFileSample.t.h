@@ -284,9 +284,10 @@ TEST_CASE("A file that is no mesh gives no sample" * doctest::test_suite("geomet
     file.close();
     const auto sample = geometry::sampleMeshFile(file.parameters(), 100);
     REQUIRE(sample.has_value());
-    CHECK(sample->groups == std::vector<int>{1});
-    CHECK(sample->cells.front().vertices == std::array<geometry::MeshFileSample::Point, 4>{
-                                                {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}}});
+    CHECK(sample.value().groups == std::vector<int>{1});
+    CHECK(sample.value().cells.front().vertices ==
+          std::array<geometry::MeshFileSample::Point, 4>{
+              {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}}});
   }
   H5Eset_auto2(H5E_DEFAULT, print, data);
 }

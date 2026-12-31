@@ -274,8 +274,8 @@ TEST_CASE_TEMPLATE_DEFINE("Material check: what a run asks a material file for",
   // supplies them
   auto source = materialSourceOf<MaterialT>(supplied);
   REQUIRE(source.has_value());
-  CHECK(source->type == MaterialT::Type);
-  CHECK(source->parameters == wanted);
+  CHECK(source.value().type == MaterialT::Type);
+  CHECK(source.value().parameters == wanted);
   if constexpr (requires { MaterialT::OptionalParameterMap; }) {
     for (const auto& parameter : MaterialT::OptionalParameterMap) {
       supplied.insert(parameter.first);
@@ -283,21 +283,21 @@ TEST_CASE_TEMPLATE_DEFINE("Material check: what a run asks a material file for",
     }
     source = materialSourceOf<MaterialT>(supplied);
     REQUIRE(source.has_value());
-    CHECK(source->parameters == wanted);
+    CHECK(source.value().parameters == wanted);
   }
 
   // or those of a material it can be made of
   if constexpr (std::is_constructible_v<MaterialT, model::ElasticMaterial>) {
     source = materialSourceOf<MaterialT>({"lambda", "mu", "rho"});
     REQUIRE(source.has_value());
-    CHECK(source->type == model::MaterialType::Elastic);
-    CHECK(source->parameters == Names{"rho", "mu", "lambda"});
+    CHECK(source.value().type == model::MaterialType::Elastic);
+    CHECK(source.value().parameters == Names{"rho", "mu", "lambda"});
   }
   if constexpr (std::is_constructible_v<MaterialT, model::AcousticMaterial>) {
     source = materialSourceOf<MaterialT>({"lambda", "rho"});
     REQUIRE(source.has_value());
-    CHECK(source->type == model::MaterialType::Acoustic);
-    CHECK(source->parameters == Names{"rho", "lambda"});
+    CHECK(source.value().type == model::MaterialType::Acoustic);
+    CHECK(source.value().parameters == Names{"rho", "lambda"});
   }
   CHECK_FALSE(materialSourceOf<MaterialT>({"rho", "vp", "vs"}).has_value());
   CHECK_FALSE(materialSourceOf<MaterialT>({}).has_value());

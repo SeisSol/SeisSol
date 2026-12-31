@@ -97,7 +97,8 @@ class Expander {
     // the checks of the samples the program uses at some points only, now that the conditions of
     // the selects after them are made
     for (const Pending& check : pending_) {
-      addCheck(check.grid, check.kind, reach_->masked(check.lookup, check.root, truth(false)));
+      addCheck(
+          check.grid, check.kind, reach_.value().masked(check.lookup, check.root, truth(false)));
     }
 
     for (std::size_t i = 0; i < in_.outputs().size(); ++i) {

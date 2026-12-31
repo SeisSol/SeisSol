@@ -68,17 +68,18 @@ std::size_t elementSize(DataType type) {
 SlipRateScript::SlipRateScript(const std::string& path, const physics::ProgramFilter& filter)
     : path_(path) {
   std::string reason;
-  auto script = reader::scripting::buildProgram(path, &reason);
-  if (!script.has_value()) {
+  const auto read = reader::scripting::buildProgram(path, &reason);
+  if (!read.has_value()) {
     logError() << "imposed slip rates: the script" << path << "cannot be used --" << reason
                << "; it is an sderiv module or a Lua model.";
   }
+  const auto& script = read.value();
   try {
-    *this = SlipRateScript(filter ? filter(*script) : *script, path);
+    *this = SlipRateScript(filter ? filter(script) : script, path);
   } catch (const std::invalid_argument& error) {
     logError() << "imposed slip rates:" << error.what();
   }
-  if (cumulative_ && !readsInput(*script, Time)) {
+  if (cumulative_ && !readsInput(script, Time)) {
     logWarning() << "imposed slip rates: the slip of" << path
                  << "does not depend on the time t, so nothing slips.";
   }

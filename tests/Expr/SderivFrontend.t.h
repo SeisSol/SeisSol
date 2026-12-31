@@ -369,7 +369,7 @@ TEST_SUITE("SderivFrontend") {
     CHECK(desc.interpolation == reader::datafield::Interpolation::Cubic);
     CHECK(desc.boundary == reader::datafield::BoundaryMode::Fail);
     REQUIRE(desc.timeAxis.has_value());
-    CHECK(*desc.timeAxis == 3);
+    CHECK(desc.timeAxis.value() == 3);
     bool sampled = false;
     for (std::size_t i = 0; i < program.arena().size(); ++i) {
       const auto& node = program.arena()[static_cast<NodeId>(i)];

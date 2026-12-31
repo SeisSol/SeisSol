@@ -126,7 +126,8 @@ SampleBounds::SampleBounds(const df::GridDesc& desc, const df::ArrayView* view) 
 /// The nodes a sample at `x` reads along axis `axis`, as the written-out lookup finds them
 /// (Expand.cpp): a NaN those of the lower end.
 SampleBounds::Nodes SampleBounds::nodesAt(std::size_t axis, double x) const {
-  const auto num = static_cast<std::int64_t>(view_->num[axis]);
+  const df::ArrayView& view = view_.value();
+  const auto num = static_cast<std::int64_t>(view.num[axis]);
   const std::int64_t top = num - 1;
   const df::Interpolation scheme = interpolations_[axis];
   const auto from = [&](std::int64_t first, std::int64_t width) {
@@ -148,7 +149,7 @@ SampleBounds::Nodes SampleBounds::nodesAt(std::size_t axis, double x) const {
                                                       4);
   };
 
-  if (const double* knots = view_->knots[axis]; knots != nullptr) {
+  if (const double* knots = view.knots[axis]; knots != nullptr) {
     if (steps) {
       return step(std::isnan(x) ? 0 : std::lower_bound(knots, knots + num, x) - knots);
     }
@@ -160,7 +161,7 @@ SampleBounds::Nodes SampleBounds::nodesAt(std::size_t axis, double x) const {
     return around(index);
   }
 
-  double raw = (x - view_->min[axis]) * view_->deltaInv[axis];
+  double raw = (x - view.min[axis]) * view.deltaInv[axis];
   const bool above = raw > static_cast<double>(top);
   raw = raw > 0.0 ? std::min(raw, static_cast<double>(top)) : 0.0;
   if (steps) {
@@ -177,6 +178,7 @@ SampleBounds::Nodes SampleBounds::nodesAt(std::size_t axis, double x) const {
 /// one that they give the weight zero, which spoils a sample if it is no number.
 SampleBounds::Nodes
     SampleBounds::nodesOf(std::size_t axis, const Interval& coordinate, bool idle) const {
+  const df::ArrayView& view = view_.value();
   constexpr double Undefined = std::numeric_limits<double>::quiet_NaN();
   if (!coordinate.hasNumber()) {
     return nodesAt(axis, Undefined);
@@ -186,10 +188,10 @@ SampleBounds::Nodes
   // a sample on a node gives the node after it the weight zero
   if (!idle && interpolations_[axis] == df::Interpolation::Linear && nodes.last > nodes.first) {
     const std::size_t node = nodes.last - 1;
-    const bool on = view_->knots[axis] != nullptr
-                        ? coordinate.hi == view_->knots[axis][node]
-                        : (coordinate.hi - view_->min[axis]) * view_->deltaInv[axis] ==
-                              static_cast<double>(node);
+    const bool on =
+        view.knots[axis] != nullptr
+            ? coordinate.hi == view.knots[axis][node]
+            : (coordinate.hi - view.min[axis]) * view.deltaInv[axis] == static_cast<double>(node);
     nodes.last = on ? node : nodes.last;
   }
   if (coordinate.nan) {
@@ -205,11 +207,12 @@ SampleBounds::Nodes
 /// ones: -lower0 s (1 - s)^2 and -upper1 s^2 (1 - s) (Expand.cpp), no more together than a quarter
 /// of the larger one of lower0 and upper1. At equal distances both are a half.
 double SampleBounds::weightOf(std::size_t axis, const Interval& coordinate, std::size_t& cost) {
-  const double* knots = view_->knots[axis];
+  const df::ArrayView& view = view_.value();
+  const double* knots = view.knots[axis];
   if (knots == nullptr) {
     return 1.25;
   }
-  const auto num = static_cast<std::int64_t>(view_->num[axis]);
+  const auto num = static_cast<std::int64_t>(view.num[axis]);
   const auto largest = [&](std::int64_t first, std::int64_t last) {
     double factor = 0.0;
     // the cells at the ends of the axis are linear
@@ -245,12 +248,13 @@ double SampleBounds::weightOf(std::size_t axis, const Interval& coordinate, std:
 }
 
 Interval SampleBounds::valuesOf(std::int32_t component, const std::vector<Nodes>& nodes) const {
+  const df::ArrayView& view = view_.value();
   const std::size_t dimensions = nodes.size();
   std::vector<std::size_t> at(dimensions);
-  std::size_t offset = static_cast<std::size_t>(component) * view_->componentStride;
+  std::size_t offset = static_cast<std::size_t>(component) * view.componentStride;
   for (std::size_t d = 0; d < dimensions; ++d) {
     at[d] = nodes[d].first;
-    offset += at[d] * view_->stride[d];
+    offset += at[d] * view.stride[d];
   }
   Interval values = Interval::none();
   const auto scan = [&](const auto* data) {
@@ -258,7 +262,7 @@ Interval SampleBounds::valuesOf(std::int32_t component, const std::vector<Nodes>
       // the first axis innermost
       for (std::size_t i = nodes[0].first; i <= nodes[0].last; ++i) {
         const auto value =
-            static_cast<double>(data[offset + (i - nodes[0].first) * view_->stride[0]]);
+            static_cast<double>(data[offset + (i - nodes[0].first) * view.stride[0]]);
         if (std::isnan(value)) {
           values.nan = true;
         } else {
@@ -270,10 +274,10 @@ Interval SampleBounds::valuesOf(std::int32_t component, const std::vector<Nodes>
       for (; d < dimensions; ++d) {
         if (at[d] < nodes[d].last) {
           ++at[d];
-          offset += view_->stride[d];
+          offset += view.stride[d];
           break;
         }
-        offset -= (at[d] - nodes[d].first) * view_->stride[d];
+        offset -= (at[d] - nodes[d].first) * view.stride[d];
         at[d] = nodes[d].first;
       }
       if (d >= dimensions) {
@@ -281,10 +285,10 @@ Interval SampleBounds::valuesOf(std::int32_t component, const std::vector<Nodes>
       }
     }
   };
-  if (view_->type == df::ElementType::Float) {
-    scan(static_cast<const float*>(view_->data));
+  if (view.type == df::ElementType::Float) {
+    scan(static_cast<const float*>(view.data));
   } else {
-    scan(static_cast<const double*>(view_->data));
+    scan(static_cast<const double*>(view.data));
   }
   return values;
 }

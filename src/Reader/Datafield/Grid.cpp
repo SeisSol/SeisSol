@@ -178,7 +178,7 @@ GridDesc gridDescOf(const GridSpec& spec) {
     fail(R"(the kind of a dataset is "asagi", "scec", "table", "inline" or "cells", not ")" +
          spec.kind + "\"");
   }
-  desc.kind = *kind;
+  desc.kind = kind.value();
   const std::string kindName = std::string("\"") + spelling(desc.kind) + "\"";
   // the attributes of its kind, and none of another
   const GridAttributes& attributes = gridAttributesOf(desc.kind);
@@ -280,7 +280,7 @@ GridDesc gridDescOf(const GridSpec& spec) {
       if (!parsed.has_value()) {
         fail(R"(an axis is "uniform" or "knots", not ")" + axis + "\"");
       }
-      desc.axes.push_back(*parsed);
+      desc.axes.push_back(parsed.value());
     }
     if (spec.timeAxis.has_value() && static_cast<std::size_t>(*spec.timeAxis) < desc.axes.size() &&
         desc.axes[static_cast<std::size_t>(*spec.timeAxis)] == AxisKind::Knots) {
@@ -308,14 +308,14 @@ GridDesc gridDescOf(const GridSpec& spec) {
            "\"next\", not \"" +
            text + "\"");
     }
-    desc.interpolations.push_back(*parsed);
+    desc.interpolations.push_back(parsed.value());
   }
   for (const auto& text : spec.boundary) {
     const auto parsed = parseBoundaryMode(text);
     if (!parsed.has_value()) {
       fail(R"(the boundary of a dataset is "clamp" or "fail", not ")" + text + "\"");
     }
-    desc.boundaries.push_back(*parsed);
+    desc.boundaries.push_back(parsed.value());
   }
   desc.interpolation = desc.interpolations.front();
   desc.boundary = desc.boundaries.front();
@@ -601,7 +601,7 @@ std::size_t GridStore::timeSlicesOf(std::size_t id) const {
   }
   GridGeometry geom;
   get(id).geometry(geom);
-  const int axis = *desc.timeAxis;
+  const int axis = desc.timeAxis.value();
   return (axis >= 0 && std::cmp_less(axis, geom.dimensions)) ? geom.num[axis] : 1;
 }
 
@@ -618,7 +618,7 @@ std::optional<double> GridStore::timeSpacing(std::size_t id) const {
     return std::nullopt;
   }
 
-  const int axis = *desc.timeAxis;
+  const int axis = desc.timeAxis.value();
   GridGeometry geom;
   get(id).geometry(geom);
   if (axis >= 0 && std::cmp_less(axis, geom.dimensions)) {
@@ -760,7 +760,8 @@ std::optional<double> GridStore::suggestedSyncInterval() const {
     }
     // the stencil and the slices to spare on either side of it
     const std::size_t span =
-        kernelOf(descs_[i].interpolationOf(static_cast<std::size_t>(*descs_[i].timeAxis))).width +
+        kernelOf(descs_[i].interpolationOf(static_cast<std::size_t>(descs_[i].timeAxis.value())))
+            .width +
         2 * TimeWindowSlack;
     if (resident <= span) {
       throw std::invalid_argument("datafield: " + descs_[i].path + " needs more than " +

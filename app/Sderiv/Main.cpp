@@ -926,11 +926,12 @@ int diff(const std::vector<std::string>& args) {
       }
       ++shared;
       for (std::size_t c = 0; c < map.size(); ++c) {
-        if (map[c].has_value() && !sameNumber(values[c], found->second[*map[c]])) {
+        const auto& column = map[c];
+        if (column.has_value() && !sameNumber(values[c], found->second[*column])) {
           if (differing++ == 0) {
             firstDifference = "`" + layer.names[c] + "` at the point of identity " +
                               std::to_string(identity) + ": " + valueText(values[c], true) +
-                              " and " + valueText(found->second[*map[c]], true);
+                              " and " + valueText(found->second[*column], true);
           }
         }
       }

@@ -806,13 +806,13 @@ TEST_SUITE("expr conformance") {
         const auto found = compareValues(program, store, pool, inputs, backend, device, false);
         REQUIRE(found.has_value());
         CAPTURE(found->worst);
-        CHECK(found->deviating == 0);
+        CHECK(found.value().deviating == 0);
         if (!calls) {
           // the tolerance is twice the distance of the contracted value
-          CHECK((found->worstRatio == 0.0 || found->worstRatio == 0.5));
-          contracted += found->worstRatio == 0.5 ? 1 : 0;
+          CHECK((found.value().worstRatio == 0.0 || found.value().worstRatio == 0.5));
+          contracted += found.value().worstRatio == 0.5 ? 1 : 0;
         }
-        worst = std::max(worst, found->worstRatio);
+        worst = std::max(worst, found.value().worstRatio);
       }
     }
     CHECK(contracted > 0);
@@ -833,8 +833,8 @@ TEST_SUITE("expr conformance") {
     const auto values = outputsAt(program, {{2.0}, {-1.0}}, BackendKind::Interpreter);
     REQUIRE(values.has_value());
     // by turns half of the last and that plus x: x, after a halving, where they settle
-    CHECK((*values)[0][0] == 2.0);
-    CHECK((*values)[1][0] == -1.0);
+    CHECK(values.value()[0][0] == 2.0);
+    CHECK(values.value()[1][0] == -1.0);
   }
 
 #ifdef SEISSOL_TEST_MPFR
@@ -1082,7 +1082,7 @@ TEST_SUITE("expr conformance") {
       const std::vector<std::vector<double>> points{{1.0 + e, 1.0 - e, -1.0}};
       const auto reference = outputsAt(program, points, BackendKind::Interpreter);
       REQUIRE(reference.has_value());
-      CHECK((*reference)[0][0] == 0.0);
+      CHECK(reference.value()[0][0] == 0.0);
       const ScriptSettings before = scriptSettings();
       ScriptSettings strict = before;
       strict.strict = true;
@@ -1095,7 +1095,7 @@ TEST_SUITE("expr conformance") {
         continue;
       }
       double got = (*asWritten)[0][0];
-      double want = (*reference)[0][0];
+      double want = reference.value()[0][0];
       CHECK(std::memcmp(&got, &want, sizeof(double)) == 0);
       if (contracted.has_value()) {
         MESSAGE("contracted on the device: " << (*contracted)[0][0]);
