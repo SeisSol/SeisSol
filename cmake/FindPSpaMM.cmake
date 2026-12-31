@@ -23,8 +23,14 @@
 
 include(FindPackageHandleStandardArgs)
 
+# PSpaMM is a Python package; the program is next to the Python it was installed for, which a virtual
+# environment does not need to have in the PATH
+if (Python3_EXECUTABLE)
+  get_filename_component(_PSpaMM_PYTHON_DIR "${Python3_EXECUTABLE}" DIRECTORY)
+endif()
+
 find_program(PSpaMM_PROGRAM pspamm-generator pspamm.py
-  HINTS ENV PSpaMM_DIR
+  HINTS ENV PSpaMM_DIR ${_PSpaMM_PYTHON_DIR}
   DOC "Directory where the PSpaMM python script is located"
 )
 

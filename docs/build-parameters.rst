@@ -97,6 +97,13 @@ Generic parameters
     * ``sq``: symmetric quadrature (the default), the points of a quadrature rule that integrates the product of two basis functions exactly, is invariant under all permutations of the vertices and has all points inside the cell (4, 14, 24, 46, 79, 128 and 188 points for the orders 2 to 8). Converting back to the basis is the L2 projection with that rule.
     * ``nb``: nodal basis, the warp & blend nodes of the basis: one point per basis function, some of them on the boundary of the cell. Converting back to the basis interpolates.
     * ``ip``: interpolation points, the conical-product (Stroud) quadrature rule with (order + 1)^3 points. Converting back to the basis is the L2 projection with that rule.
+- ``CODEGEN_PYTHON_ENV``: where the Python packages of the build come from. These are the ones in ``codegen/requirements.txt``; for GPUs, also the ones in ``codegen/requirements-gpu.txt``, or in ``codegen/requirements-gemmforge.txt`` with ``DEVICE_CODEGEN=gemmforge-chainforge``; and with ``TESTING``, also the ones in ``tests/requirements.txt``. Options are
+
+    * ``auto``: the Python that CMake found, if it can import all packages that the code generation needs; otherwise, a virtual environment in ``python-venv`` of the build directory, with the packages installed into it (default). The packages of the tests go into that environment as well; missing on their own, they do not call for it. If the environment cannot be set up, e.g. without network access, the build goes on with the found Python, provided that it has numpy; later runs of CMake do not try again then.
+    * ``venv``: always the virtual environment in the build directory; if it cannot be set up, CMake stops.
+    * ``system``: always the Python that CMake found, as it is.
+
+  Another Python than the one that CMake finds by itself, or that the virtual environment is made from, is chosen with ``Python3_EXECUTABLE``. The virtual environment is set up with ``uv`` if CMake finds it, and with ``venv`` and ``pip`` of the found Python otherwise; and it is set up again whenever that Python or one of the requirement files changes. On machines without network access, see :ref:`python_packages_offline`.
 - ``PROXY_PYBINDING``: compile Python bindings for the SeisSol proxy
 - ``TESTING``: compile unit tests for SeisSol
 - ``TESTING_GENERATED``: compile unit tests for code-generated kernels. Useful for either developing a code generator, or when figuring out why a simulation runs into Inf/NaN or invalid results. Without it, the code generator writes no unit tests either.
