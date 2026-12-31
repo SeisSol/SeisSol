@@ -157,7 +157,7 @@ void checkBalance(const Point& point, const Found& found, double eta) {
 /// follows from the friction alone, as far as it does not reach the lowest one.
 template <typename Cfg, typename Law>
 void checkLocked(const Point& point, double (*stateBefore)(const Point&)) {
-  const double lowest = dr::friction_law::rs::almostZero<Real<Cfg>>();
+  const auto lowest = static_cast<double>(dr::friction_law::rs::almostZero<Real<Cfg>>());
   // so short that V t / L is subnormal in single precision at the lowest slip rate
   constexpr double Timestep = 1e-5;
   constexpr double Eta = 0.04;
@@ -191,6 +191,7 @@ void checkArrested(Point point, double (*stateBefore)(const Point&)) {
 template <typename Cfg, typename Law>
 void checkRandom(double (*stateBefore)(const Point&)) {
   constexpr int Faces = 50;
+  // NOLINTNEXTLINE(bugprone-random-generator-seed)
   std::mt19937 generator(20261231);
   std::uniform_real_distribution<double> unit(0, 1);
   const auto between = [&](double low, double high) {
