@@ -55,15 +55,23 @@ void writeFaceTraces(const KernelT& prototype,
   }
 }
 
+/// Where the trace of the time derivative `derivative` of a cell of the configuration `Cfg` starts
+/// among those that the cell leaves on a face. They lie one after the other, each with the modes it
+/// reaches; where the kernels of a device may fill whole blocks of its memory (paddedOutput), each
+/// one starts at such a block. Behind the last one, this is how much room all of them take
+/// (Solver::FaceDerivativesSize).
+template <typename Cfg>
+constexpr std::size_t faceDerivativeOffset(std::size_t derivative) {
+  return yateto::computeFamilySize<tensor::faceDerivatives<Cfg>>(paddedOutput<Cfg>(1), derivative);
+}
+
 /// Hands a kernel the traces of the time derivatives of a cell of the configuration `Cfg` on a
-/// face, at `faceDerivatives`: one trace per derivative, each with the modes it reaches, one after
-/// the other (SpacetimeKernel::computeFaceDerivatives); for a predictor without derivatives, its
-/// one trace.
+/// face, at `faceDerivatives` (faceDerivativeOffset, SpacetimeKernel::computeFaceDerivatives); for
+/// a predictor without derivatives, its one trace.
 template <typename Cfg, typename KernelT, typename PtrT>
 void bindFaceDerivatives(KernelT& krnl, PtrT* faceDerivatives) {
   for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::faceDerivatives<Cfg>>(); ++i) {
-    krnl.faceDerivatives(i) =
-        faceDerivatives + yateto::computeFamilySize<tensor::faceDerivatives<Cfg>>(1, i);
+    krnl.faceDerivatives(i) = faceDerivatives + faceDerivativeOffset<Cfg>(i);
   }
 }
 
@@ -72,8 +80,7 @@ template <typename Cfg, typename KernelT, typename PtrT>
 void bindFaceDerivativesBatched(KernelT& krnl, PtrT** faceDerivatives) {
   for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::faceDerivatives<Cfg>>(); ++i) {
     krnl.faceDerivatives(i) = faceDerivatives;
-    krnl.extraOffset_faceDerivatives(i) =
-        yateto::computeFamilySize<tensor::faceDerivatives<Cfg>>(1, i);
+    krnl.extraOffset_faceDerivatives(i) = faceDerivativeOffset<Cfg>(i);
   }
 }
 
@@ -197,14 +204,15 @@ T** ofFace(T** pointers, std::size_t face, std::size_t cells) {
 /// under `kernelName` and `kind` for that face, once `bind(krnl, entry, face)` has handed it the
 /// batch; `counted` is a pointer array of the batch. The batches run one after the other on the
 /// stream of `runtime`.
-template <typename Cfg, typename KernelT, typename CountedT, typename BindT>
+template <typename Cfg, typename KernelT, typename CountedT, typename BindT, typename... MemberT>
 void runFaceBatches(const KernelT& prototype,
                     std::size_t kernelName,
                     std::size_t kind,
                     CountedT counted,
                     recording::ConditionalTable& table,
                     parallel::runtime::StreamRuntime& runtime,
-                    const BindT& bind) {
+                    const BindT& bind,
+                    MemberT... member) {
   using namespace seissol::recording;
   using real = Real<Cfg>;
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
@@ -220,7 +228,7 @@ void runFaceBatches(const KernelT& prototype,
     krnl.linearAllocator.initialize(tmpMem.get());
     bind(krnl, entry, face);
     krnl.streamPtr = runtime.stream();
-    krnl.execute(face);
+    krnl.execute(face, member...);
   }
 }
 } // namespace internal
@@ -247,6 +255,9 @@ void writeFaceTracesBatched(const KernelT& prototype,
       krnl, I, entry.template get<real*>(inner_keys::Wp::Id::Idofs)->getBatchData(), 0);
   auto** traces = entry.template get<real*>(inner_keys::Wp::Id::FaceTrace)->getDeviceDataPtr();
   if constexpr (requires { krnl.faceTracesBlock; }) {
+    static_assert(paddedOutput<Cfg>(kernels::size<tensor::faceTrace<Cfg>>()) ==
+                      kernels::size<tensor::faceTrace<Cfg>>(),
+                  "The four traces of a cell have to follow each other without a gap.");
     krnl.faceTracesBlock = internal::ofFace(traces, 0, cells);
   } else {
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {

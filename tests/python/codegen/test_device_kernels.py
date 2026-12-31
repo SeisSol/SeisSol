@@ -26,7 +26,7 @@ from kernel_values import (
     tensors_of,
 )
 from kernels import plasticity
-from kernels.aderdg.aderdg import MAX_SUBSTEPS
+from kernels.aderdg.aderdg import MAX_SUBSTEPS, SUBSTEPS_OF_KERNELS
 from kernels.faceoutputs import KINDS
 
 # how the kernel of the four faces of a cell names the operands of one of them
@@ -66,13 +66,20 @@ SOLIDS = (
 # the configurations with a kernel of the device that corrects a cell and predicts its next step
 # along, with the two members of the predictor (LinearCK.joinsSteps)
 JOINING = ["elastic", "anisotropic", "acoustic", "acoustic-high"]
+# those that leave a gap behind what a cell writes where a kernel may write over it
+# (LinearCK.padsOutputs)
+PADDING = JOINING
 
 
 @pytest.fixture(scope="module", params=["dubiner", "bernstein"])
 def kernels(request, tmp_path_factory):
     """The kernels of each configuration by their names. The Bernstein basis takes ways of its
     own on a device (ADERDGBase.factorsLift)."""
-    return generated_kernels(tmp_path_factory.mktemp("kernels"), basis=request.param)
+    return generated_kernels(
+        tmp_path_factory.mktemp("kernels"),
+        basis=request.param,
+        features=("condition_bits",),
+    )
 
 
 def tensors(statements):
@@ -144,7 +151,9 @@ def test_every_kernel_has_a_test(kernels, configuration):
     inSteps = configuration.startswith("poroelastic-")
     # (the integral of the output adds what it reads, and the host does so without a kernel)
     alone -= {"gpu_faceTraces", "gpu_faceCorrectors", "gpu_integrateDofs"}
-    alone -= {f"_gpu_faceSubsteps_{face}" for face in range(4)} | {"gpu_faceOutputs"}
+    members = range(len(SUBSTEPS_OF_KERNELS))
+    alone -= {f"_gpu_faceSubsteps_{face + 4 * k}" for face in range(4) for k in members}
+    alone -= {f"_gpu_faceOutputs_{k}" for k in members}
     joined = {f"_gpu_joinedStep_{member}" for member in range(2)}
     assert (joined <= alone) == (configuration in JOINING)
     assert alone - joined == set(CHAIN if inSteps else [])
@@ -339,17 +348,18 @@ def substeps_of(of, derivatives):
 @pytest.mark.parametrize("configuration", CONFIGURATIONS)
 def test_the_integrals_over_the_steps_of_a_neighbour(kernels, configuration):
     """What a neighbour with a smaller time step reads: the traces of the time integral over
-    each of its steps, for which a device has one kernel."""
+    each of its steps, for which a device has a kernel for the usual number of steps, and one for
+    as many as there can be."""
     of = kernels[configuration]
     for face in range(4):
-        device = of[f"::_gpu_faceSubsteps_{face}"]
         derivatives = of[f"::_faceDerivatives_{face}"]
-        found = results(device, values_of(device))
         derivatives = results(derivatives, values_of(derivatives))
-        for substep, expected in enumerate(substeps_of(of, derivatives)):
-            assert_same(
-                {"trace": found[f"faceSubsteps({substep})"]}, {"trace": expected}
-            )
+        ofSteps = substeps_of(of, derivatives)
+        for member, count in enumerate(SUBSTEPS_OF_KERNELS):
+            device = of[f"::_gpu_faceSubsteps_{face + 4 * member}"]
+            found = results(device, values_of(device))
+            expected = {f"faceSubsteps({k})": ofSteps[k] for k in range(count)}
+            assert_same(found, expected)
 
 
 def test_gemmforge_writes_the_start_of_the_buffer_last(tmp_path):
@@ -358,21 +368,26 @@ def test_gemmforge_writes_the_start_of_the_buffer_last(tmp_path):
     of = generated_kernels(
         tmp_path, names=("elastic",), flags=("--device_codegen=gemmforge",)
     )["elastic"]
-    for face in range(4):
-        written = [
-            statement.leftTerm().name()
-            for statement in of[f"::_gpu_faceSubsteps_{face}"]
-        ]
-        expected = [f"faceSubsteps({k})" for k in reversed(range(MAX_SUBSTEPS))]
-        assert written[-MAX_SUBSTEPS:] == expected
+    for member, count in enumerate(SUBSTEPS_OF_KERNELS):
+        for face in range(4):
+            statements = of[f"::_gpu_faceSubsteps_{face + 4 * member}"]
+            written = [statement.leftTerm().name() for statement in statements]
+            expected = [f"faceSubsteps({k})" for k in reversed(range(count))]
+            assert written[-count:] == expected
 
 
-@pytest.mark.parametrize("configuration", CONFIGURATIONS)
-def test_the_outputs_on_the_faces_in_one_kernel(kernels, configuration):
-    """What a cell writes on its faces: with flags for each face, that has to be what the
-    kernels of the host for each of the outputs write, and nothing without the flag."""
-    of = kernels[configuration]
-    device = of["::gpu_faceOutputs"]
+def saying(ofFaces):
+    """The number that says what a cell writes on each face, a bit for each of the KINDS."""
+    bits = [flag for flags in ofFaces for flag in flags]
+    return {
+        "wantedOutputs": np.asarray(sum(int(flag) << k for k, flag in enumerate(bits)))
+    }
+
+
+def check_the_outputs_on_the_faces(of, member):
+    """What a cell writes on its faces: with the bits for each face, that has to be what the
+    kernels of the host for each of the outputs write, and nothing without the bit."""
+    device = of[f"::_gpu_faceOutputs_{member}"]
     values = values_of(device, of["::addVelocity"])
     host = []
     for face in range(4):
@@ -380,18 +395,19 @@ def test_the_outputs_on_the_faces_in_one_kernel(kernels, configuration):
             results(kernel, values_of(kernel))
             for kernel in (of[f"::_faceTrace_{face}"], of[f"::_faceDerivatives_{face}"])
         )
-        host.append((trace["faceTrace"], derivatives, substeps_of(of, derivatives)))
+        substeps = substeps_of(of, derivatives)[: SUBSTEPS_OF_KERNELS[member]]
+        host.append((trace["faceTrace"], derivatives, substeps))
     # (every selection of the kinds comes to every face)
     assert KINDS == ("derivatives", "substeps", "copy", "sum", "displacement")
     for selection in range(2 ** len(KINDS)):
         expected = {}
+        ofFaces = [
+            [bool((selection + face) >> kind & 1) for kind in range(len(KINDS))]
+            for face in range(4)
+        ]
+        values |= saying(ofFaces)
         for face, (trace, derivatives, substeps) in enumerate(host):
-            written = [bool((selection + face) >> kind & 1) for kind in range(5)]
-            values |= {
-                f"faceWrites({face},{kind})": np.asarray(flag)
-                for kind, flag in enumerate(written)
-            }
-            ofDerivatives, ofSubsteps, copied, added, moved = written
+            ofDerivatives, ofSubsteps, copied, added, moved = ofFaces[face]
 
             expected[f"faceTraces({face})"] = trace
 
@@ -412,6 +428,63 @@ def test_the_outputs_on_the_faces_in_one_kernel(kernels, configuration):
             after = results(of["::addVelocity"], values | before)["faceDisplacement"]
             expected[target] = after if moved else values[target]
         assert_same(results(device, values), expected)
+
+
+@pytest.mark.parametrize("member", range(len(SUBSTEPS_OF_KERNELS)))
+@pytest.mark.parametrize("configuration", CONFIGURATIONS)
+def test_the_outputs_on_the_faces_in_one_kernel(kernels, configuration, member):
+    check_the_outputs_on_the_faces(kernels[configuration], member)
+
+
+def test_one_kernel_for_all_outputs_needs_conditions_of_one_bit(tmp_path):
+    of = generated_kernels(tmp_path, names=("elastic",))["elastic"]
+    assert "::_gpu_faceSubsteps_0" in of
+    assert "::_gpu_faceOutputs_0" not in of
+
+
+@pytest.mark.parametrize("basis", ["dubiner", "bernstein"])
+def test_a_kernel_may_write_over_the_gap_behind_a_trace(tmp_path, basis):
+    kernels = generated_kernels(
+        tmp_path,
+        names=(*PADDING, "viscoelastic"),
+        basis=basis,
+        features=("condition_bits", "padded"),
+    )
+    for name, of in kernels.items():
+        operands = tensors(of["::_gpu_faceOutputs_0"])
+        padded = {
+            operands[f"{output}({face})"].attributes().padded
+            for output in ("faceTraces", "faceBuffers")
+            for face in range(4)
+        }
+        assert padded == {32 if name in PADDING else None}, name
+        for member in range(len(SUBSTEPS_OF_KERNELS)):
+            check_the_outputs_on_the_faces(of, member)
+
+
+@pytest.mark.parametrize("features", [(), ("padded",)], ids=["", "padded"])
+def test_a_kernel_fills_only_the_blocks_of_a_cell(tmp_path, features):
+    """A kernel may write up to the end of the last block of an operand where the storage of each
+    cell takes whole blocks, or where the code leaves a gap behind it. That columns are aligned
+    is not enough: those of six doubles are, in the trace of a poroelastic cell as well, which is
+    stored without a gap."""
+    names = ("elastic", "acoustic", "viscoelastic", "poroelastic")
+    kernels = generated_kernels(
+        tmp_path,
+        names=names,
+        features=("condition_bits", *features),
+        flags=("--device_layout_rule",),
+    )
+    trace = tensors(kernels["poroelastic"]["::_gpu_faceOutputs_0"])["faceTraces(0)"]
+    assert trace.deviceLayout().alignedStride()
+    for name in names:
+        leavesGaps = "padded" in features and name in PADDING
+        for kernel, statements in kernels[name].items():
+            for operand in tensors(statements).values():
+                block = operand.attributes().padded
+                if block is not None and not leavesGaps:
+                    size = 8 * operand.deviceLayout().requiredReals()
+                    assert size % block == 0, (name, kernel, operand.name())
 
 
 @pytest.mark.parametrize("configuration", CONFIGURATIONS)

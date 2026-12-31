@@ -51,6 +51,39 @@ from yateto.util import (
 # them for (MaxSubsteps in Core/Memory/LtsSetup.h)
 MAX_SUBSTEPS = 4
 
+# How many of them the kernels of a device write: there is one for the two that a
+# neighbour usually takes, and one for as many as there can be (substepsMember in
+# Substeps.h).
+SUBSTEPS_OF_KERNELS = (2, MAX_SUBSTEPS)
+
+# In blocks of how many bytes a device moves its memory: a store that fills one
+# costs much less than one that leaves a part of it (see padsOutputs). The C++
+# side rounds what a cell writes up to such blocks (kernels::OutputBlock).
+OUTPUT_BLOCK = 32
+
+
+def storedInBlocks(tensor):
+    """Whether each element of `tensor` is stored in whole blocks (OUTPUT_BLOCK)
+    for a device: then what lies behind its values, up to the end of the last
+    one, belongs to it. (Columns of an even number of doubles are aligned for a
+    device in a tensor that is stored without any gap as well.)"""
+    layout = tensor.deviceLayout()
+    if not layout.alignedStride():
+        return False
+    arch = layout.alignmentArch()
+    size = layout.requiredReals() * arch.alignment // arch.alignedReals
+    return arch.startAlignment() % OUTPUT_BLOCK == 0 and size % OUTPUT_BLOCK == 0
+
+
+def claimBlocks(tensor, room=False):
+    """`tensor`, which a cell writes, with the claim that the memory is its own up
+    to the end of the last block (OUTPUT_BLOCK), for a code generator that knows
+    the attribute: because the C++ code leaves the `room` for that, or because the
+    tensor is stored in whole blocks anyway."""
+    if room or storedInBlocks(tensor):
+        tensor.setAttributes({"padded": OUTPUT_BLOCK})
+    return tensor
+
 
 def cloneOperand(tensor, name):
     """A tensor of its own with the shape, the pattern and the memory layout of
@@ -205,6 +238,9 @@ class ADERDGBase(ABC):
         self.I = OptionalDimTensor(
             "I", "s", multipleSimulations, 0, qShape, alignStride=True
         )
+
+        for tensor in (self.Q, self.I):
+            claimBlocks(tensor)
 
         Aplusminus_spp = self.flux_solver_spp()
         self.AplusT = Tensor("AplusT", Aplusminus_spp.shape, spp=Aplusminus_spp)
@@ -1461,6 +1497,20 @@ class ADERDGBase(ABC):
         """
         return False
 
+    def padsOutputs(self):
+        """Whether what a cell writes on its faces, and its time integral, begin
+        at a block of the memory (OUTPUT_BLOCK) and have it to themselves up to
+        the last one, so that the kernels may fill these blocks (claimBlocks).
+        The same in all variants of a configuration: the cells of one read the
+        traces of another as those of their own (traceCompatible and
+        SameFaultTraces in the C++ code)."""
+        return False
+
+    def claimBlocks(self, tensor):
+        """claimBlocks for a trace, or whatever else a cell writes for which the
+        C++ code leaves the room of whole blocks (padsOutputs)."""
+        return claimBlocks(tensor, self.padsOutputs())
+
     def factorsLift(self):
         """Whether the kernel of the four correctors of a cell lifts the flux of
         a face through the sparse factors of the lift (_configureLiftFactors)
@@ -1582,10 +1632,12 @@ class ADERDGBase(ABC):
         padding (faceTracesBlock): where TensorForge stores a stacked product as
         that block (trace_blocks, its feature row_blocks), and the traces are
         not transposed for fused simulations. Otherwise it writes them as four
-        outputs into the block."""
+        outputs into the block; and also where every trace begins at a block of
+        the memory of its own (padsOutputs)."""
         return (
             bool(self.kwargs.get("trace_blocks", False))
             and self.multipleSimulations == 1
+            and not self.padsOutputs()
             and any(
                 self.fusesFaces(target) for target in self.kwargs.get("targets") or []
             )
@@ -1826,13 +1878,15 @@ class ADERDGBase(ABC):
                 pattern = np.zeros(fullShape, dtype=bool)
                 pattern[rows] = True
                 self._faceDerivatives.append(
-                    OptionalDimTensor(
-                        f"faceDerivatives({k})",
-                        self.Q.optName(),
-                        self.Q.optSize(),
-                        self.Q.optPos(),
-                        shape,
-                        spp=None if reached == modes else pattern,
+                    self.claimBlocks(
+                        OptionalDimTensor(
+                            f"faceDerivatives({k})",
+                            self.Q.optName(),
+                            self.Q.optSize(),
+                            self.Q.optPos(),
+                            shape,
+                            spp=None if reached == modes else pattern,
+                        )
                     )
                 )
         return self._faceDerivatives
@@ -1984,8 +2038,8 @@ class ADERDGBase(ABC):
         return [self.faceTraceNeighbor["mq"] <= self.faceTraceAtTime(powers)]
 
     def faceSubstepsStatements(self, face, buffers):
-        """The traces of the field on one face over each of up to MAX_SUBSTEPS
-        intervals, into `buffers`: what a neighbour reads there that takes
+        """The traces of the field on one face over each of several intervals,
+        into `buffers`, one for each: what a neighbour reads there that takes
         several steps within one of the cell. The scalars substepPower(s, k)
         are what power(k) is to the interval s in faceDerivativesAtTime; the
         traces of the time derivatives stay in the kernel."""
@@ -2005,12 +2059,13 @@ class ADERDGBase(ABC):
             statements.append(buffer["mq"] <= self.faceTraceAtTime(powers, derivatives))
         return statements
 
-    def substepBuffers(self, name):
-        """The operands of faceSubstepsStatements, the members of the family
-        `name` (which may have further indices, as in "name(2,{})")."""
+    def substepBuffers(self, name, count):
+        """The operands of faceSubstepsStatements for `count` intervals, the
+        first members of the family `name` (which may have further indices, as
+        in "name(2,{})")."""
         return [
-            cloneOperand(self.faceTrace, name.format(substep))
-            for substep in range(MAX_SUBSTEPS)
+            self.claimBlocks(cloneOperand(self.faceTrace, name.format(substep)))
+            for substep in range(count)
         ]
 
     def addTraces(self, generator, targets):
@@ -2027,9 +2082,10 @@ class ADERDGBase(ABC):
         factorsFlux).
 
         The integrals over the steps of a neighbour that takes several within
-        one of the cell (faceSubsteps) are one kernel on a device. The host
-        evaluates the traces of the time derivatives for each of them."""
-        substeps = self.substepBuffers("faceSubsteps({})")
+        one of the cell (faceSubsteps) are one kernel on a device, with a second
+        index for how many there are (SUBSTEPS_OF_KERNELS). The host evaluates
+        the traces of the time derivatives for each of them."""
+        substeps = self.substepBuffers("faceSubsteps({})", MAX_SUBSTEPS)
         for target in targets:
             prefix = generate_kernel_name_prefix(target)
             with self.singleDefinitions(target == "gpu"):
@@ -2102,8 +2158,10 @@ class ADERDGBase(ABC):
                 if target == "gpu":
                     generator.addFamily(
                         f"{prefix}faceSubsteps",
-                        simpleParameterSpace(4),
-                        lambda i: self.faceSubstepsStatements(i, substeps),
+                        simpleParameterSpace(4, len(SUBSTEPS_OF_KERNELS)),
+                        lambda i, member: self.faceSubstepsStatements(
+                            i, substeps[: SUBSTEPS_OF_KERNELS[member]]
+                        ),
                         target=target,
                     )
 

@@ -21,6 +21,7 @@
 #include <array>
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <vector>
 
@@ -42,7 +43,8 @@
 namespace seissol::kernels {
 
 /// Whether one kernel writes all that the cells of a layer leave on their faces (FaceOutputs). The
-/// generator has it where a kernel can find what a cell holds by the number of the cell.
+/// generator has it where a kernel can find what a cell holds by the number of the cell, and ask a
+/// bit of a number of the cell whether it has an output (FaceWrites).
 #ifdef ACL_DEVICE
 template <typename Cfg>
 inline constexpr bool MergesFaceOutputs = !std::is_void_v<kernel::gpu_faceOutputs<Cfg>>;
@@ -51,8 +53,8 @@ template <typename Cfg>
 inline constexpr bool MergesFaceOutputs = false;
 #endif
 
-/// What a cell writes on its faces beside the traces of its time integral, as the flags that the
-/// kernel for all of it takes (KINDS in codegen/kernels/faceoutputs.py).
+/// What a cell writes on its faces beside the traces of its time integral, as the bits of the
+/// number that the kernel for all of it takes (KINDS in codegen/kernels/faceoutputs.py).
 struct FaceWrites {
   static constexpr std::size_t Derivatives = 0;
   static constexpr std::size_t Substeps = 1;
@@ -61,19 +63,32 @@ struct FaceWrites {
   static constexpr std::size_t Displacement = 4;
   static constexpr std::size_t KindCount = 5;
 
-  /// By whether the step starts the buffers anew, in which a neighbor with a larger time step finds
-  /// the sum over its own; the face; and the kind.
-  std::array<std::array<std::array<bool, KindCount>, Cell::NumFaces>, 2> flags{};
+  /// The bit for the kind `kind` on the face `face`.
+  static constexpr std::uint32_t onFace(std::size_t face, std::size_t kind) {
+    return std::uint32_t{1} << (face * KindCount + kind);
+  }
 
-  /// Where the kernel finds a flag, from the first one on.
-  static constexpr std::size_t offset(bool resetBuffers, std::size_t face, std::size_t kind) {
-    return ((resetBuffers ? Cell::NumFaces : 0) + face) * KindCount + kind;
+  /// The number for a step that adds to the buffers in which a neighbor with a larger time step
+  /// finds the sum over its own, and behind it the one for a step that starts them anew.
+  std::array<std::uint32_t, 2> wanted{};
+
+  /// Has the cell write what these bits say, in either step.
+  void add(std::uint32_t bits) { addTo(bits, bits); }
+  void addTo(std::uint32_t whenAdding, std::uint32_t whenStarting) {
+    wanted[0] |= whenAdding;
+    wanted[1] |= whenStarting;
+  }
+
+  /// Whether the cell writes `kind` on the face `face`, in a step that adds.
+  [[nodiscard]] bool has(std::size_t face, std::size_t kind) const {
+    return (wanted[0] & onFace(face, kind)) != 0;
   }
 
   /// Whether the cell writes nothing but its traces.
-  [[nodiscard]] bool none() const { return flags == decltype(flags){}; }
+  [[nodiscard]] bool none() const { return wanted[0] == 0; }
 };
-static_assert(sizeof(FaceWrites) == FaceWrites::offset(true, Cell::NumFaces, 0) * sizeof(bool));
+static_assert(Cell::NumFaces * FaceWrites::KindCount < 32, "A number has a bit for everything.");
+static_assert(sizeof(FaceWrites) == 2 * sizeof(int), "The kernels read the numbers as integers.");
 
 /// The batches of a layer for what its cells write on their faces (FaceOutputs).
 template <typename Cfg>
@@ -106,27 +121,28 @@ class FaceOutputBatches {
            real* displacement) {
     const auto index = face * integrals_.size() + cell;
     traces_[index] = trace;
-    auto& [adds, starts] = writes_[cell].flags;
+    auto& writes = writes_[cell];
     if (type.has_value() && buffer != trace) {
       buffers_[index] = buffer;
       switch (*type) {
       case BufferType::StepIntegrals:
-        adds[face][FaceWrites::Copy] = starts[face][FaceWrites::Copy] = true;
+        writes.add(FaceWrites::onFace(face, FaceWrites::Copy));
         break;
       case BufferType::Derivatives:
-        adds[face][FaceWrites::Derivatives] = starts[face][FaceWrites::Derivatives] = true;
+        writes.add(FaceWrites::onFace(face, FaceWrites::Derivatives));
         break;
       case BufferType::AccumulatedIntegrals:
-        adds[face][FaceWrites::Sum] = starts[face][FaceWrites::Copy] = true;
+        writes.addTo(FaceWrites::onFace(face, FaceWrites::Sum),
+                     FaceWrites::onFace(face, FaceWrites::Copy));
         break;
       case BufferType::SubstepIntegrals:
-        adds[face][FaceWrites::Substeps] = starts[face][FaceWrites::Substeps] = true;
+        writes.add(FaceWrites::onFace(face, FaceWrites::Substeps));
         break;
       }
     }
     if (displacement != nullptr) {
       displacements_[index] = displacement;
-      adds[face][FaceWrites::Displacement] = starts[face][FaceWrites::Displacement] = true;
+      writes.add(FaceWrites::onFace(face, FaceWrites::Displacement));
     }
   }
 
@@ -135,7 +151,7 @@ class FaceOutputBatches {
   [[nodiscard]] bool merges() const {
     return MergesFaceOutputs<Cfg> && writes_.size() <= MostMergedCells &&
            std::any_of(
-               writes_.begin(), writes_.end(), [](const auto& ofCell) { return !ofCell.none(); }) &&
+               writes_.begin(), writes_.end(), [](const auto& writes) { return !writes.none(); }) &&
            recording::commonDistance(derivatives_) != 0;
   }
 
@@ -202,7 +218,7 @@ class FaceOutputBatches {
     std::vector<real*> to;
     for (std::size_t cell = 0; cell < writes_.size(); ++cell) {
       for (std::size_t face = first; face < last; ++face) {
-        if (writes_[cell].flags[0][face][kind]) {
+        if (writes_[cell].has(face, kind)) {
           const auto index = face * writes_.size() + cell;
           from.push_back(ofDerivatives ? derivatives_[cell] : traces_[index]);
           to.push_back(moves ? displacements_[index] : buffers_[index]);
@@ -243,8 +259,8 @@ class FaceOutputBatches {
 ///
 /// Each of these has a kernel of its own, which runs over the faces that need it. In a layer with
 /// few cells, though, the launch of a kernel takes longer than its work. Where the generator has
-/// one for all of it, such a layer takes that one: it runs over all of its cells, which have flags
-/// for what their faces need (FaceWrites). FaceOutputBatches has the choice.
+/// one for all of it, such a layer takes that one: it runs over all of its cells, each of which has
+/// a number that says what its faces need (FaceWrites). FaceOutputBatches has the choice.
 template <typename Cfg>
 class FaceOutputs {
   public:
@@ -301,22 +317,6 @@ class FaceOutputs {
 
   static_assert(yateto::numFamilyMembers<tensor::faceSubsteps<Cfg>>() == MaxSubsteps);
 
-  /// Hands a kernel that writes the integrals over the steps `substeps` of a neighbor what these
-  /// take. `bind(i, offset)` has to hand it where its output `i` goes, `offset` reals behind the
-  /// start of the buffer of a face. The kernel has MaxSubsteps outputs: those that the neighbor
-  /// has no step for write the integral over the last one again.
-  template <typename KernelT, typename BindT>
-  static void bindSubsteps(KernelT& krnl, const Substeps<Cfg>& substeps, const BindT& bind) {
-    for (std::size_t i = 0; i < MaxSubsteps; ++i) {
-      const auto substep = std::min(i, std::max<std::size_t>(substeps.count, 1) - 1);
-      const auto& powers = substeps.coeffs[substep].state;
-      for (std::size_t k = 0; k < powers.size(); ++k) {
-        krnl.substepPower(i, k) = powers[k];
-      }
-      bind(i, substep * SolverOf<Cfg>::FaceTraceSize);
-    }
-  }
-
   /// All outputs in one kernel.
   template <typename EntryT>
   void writeAll(EntryT& entry,
@@ -332,33 +332,33 @@ class FaceOutputs {
     const auto ofFace = [&](auto id, std::size_t face) {
       return internal::ofFace(entry.template get<real*>(id)->getDeviceDataPtr(), face, cells);
     };
-    // (as many flags as FaceWrites::flags has, one after the other)
-    const auto* writes = reinterpret_cast<const bool*>(
-        entry.template get<FaceWrites>(Id::FaceWrites)->getDeviceDataPtr());
+    static_assert(
+        faceDerivativeOffset<Cfg>(yateto::numFamilyMembers<tensor::faceDerivatives<Cfg>>()) <=
+            SolverOf<Cfg>::FaceDerivativesSize,
+        "A face has room for the traces of all derivatives.");
+    krnl.wantedOutputs = reinterpret_cast<const int*>(
+                             entry.template get<FaceWrites>(Id::FaceWrites)->getDeviceDataPtr()) +
+                         (resetBuffers ? 1 : 0);
+    krnl.stride_wantedOutputs = sizeof(FaceWrites) / sizeof(int);
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
       krnl.faceTraces(face) = ofFace(Id::FaceTrace, face);
       krnl.faceBuffers(face) = ofFace(Id::FaceBuffer, face);
       krnl.faceDisplacements(face) = ofFace(Id::FaceDisplacement, face);
       for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::faceDerivatives<Cfg>>(); ++i) {
         krnl.faceBufferDerivatives(face, i) = ofFace(Id::FaceBuffer, face);
-        krnl.extraOffset_faceBufferDerivatives(face, i) =
-            yateto::computeFamilySize<tensor::faceDerivatives<Cfg>>(1, i);
+        krnl.extraOffset_faceBufferDerivatives(face, i) = faceDerivativeOffset<Cfg>(i);
       }
-      bindSubsteps(krnl, substeps, [&](std::size_t i, std::size_t offset) {
+      bindSubsteps(krnl, substeps, [&](std::size_t i, std::size_t substep) {
         krnl.faceBufferSubsteps(face, i) = ofFace(Id::FaceBuffer, face);
-        krnl.extraOffset_faceBufferSubsteps(face, i) = offset;
+        krnl.extraOffset_faceBufferSubsteps(face, i) = substep * SolverOf<Cfg>::FaceTraceSize;
       });
-      for (std::size_t kind = 0; kind < FaceWrites::KindCount; ++kind) {
-        krnl.faceWrites(face, kind) = writes + FaceWrites::offset(resetBuffers, face, kind);
-        krnl.stride_faceWrites(face, kind) = sizeof(FaceWrites) / sizeof(bool);
-      }
     }
 
     auto tmpMem = runtime.memoryHandle<real>((decltype(krnl)::TmpMaxMemRequiredInBytes * cells) /
                                              sizeof(real));
     krnl.linearAllocator.initialize(tmpMem.get());
     krnl.streamPtr = runtime.stream();
-    krnl.execute();
+    krnl.execute(substepsMember(substeps.count));
   }
 
   /// The traces of the time derivatives, for a neighbor or a fault that evaluates them over an
@@ -396,11 +396,12 @@ class FaceOutputs {
         [&](auto& krnl, auto& entry, std::size_t /*face*/) {
           assert(substeps.count > 0);
           bindDerivatives(krnl, entry.template get<real*>(Id::Derivatives)->getBatchData());
-          bindSubsteps(krnl, substeps, [&](std::size_t i, std::size_t offset) {
+          bindSubsteps(krnl, substeps, [&](std::size_t i, std::size_t substep) {
             krnl.faceSubsteps(i) = entry.template get<real*>(Id::FaceBuffer)->getDeviceDataPtr();
-            krnl.extraOffset_faceSubsteps(i) = offset;
+            krnl.extraOffset_faceSubsteps(i) = substep * SolverOf<Cfg>::FaceTraceSize;
           });
-        });
+        },
+        substepsMember(substeps.count));
   }
 
   /// By how much the step moves the faces of the surface.

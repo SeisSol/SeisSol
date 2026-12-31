@@ -132,10 +132,15 @@ def generated_kernels(
         "unit_tests": "none",
     }
     # nothing is generated for the device: TensorForge need not be there (its interface takes
-    # the numbers of the cells, see kernels.addressing)
+    # the numbers of the cells, see kernels.addressing; and it states how the tensors are to lie
+    # in the memory, for whoever asks with --device_layout_rule)
     tensorforge = SimpleNamespace(
         use_fusedgemm_cost=lambda: False,
-        get_routine_generator=lambda yateto: SimpleNamespace(INTERFACE_VERSION=8),
+        get_routine_generator=lambda yateto: SimpleNamespace(
+            INTERFACE_VERSION=8,
+            DEVICE_LAYOUTS=True,
+            device_layout_rule=lambda arch: {"columns": 16, "base": 64},
+        ),
         supports=lambda feature, backend: feature in features,
     )
     with pytest.MonkeyPatch.context() as patch:
@@ -223,6 +228,17 @@ def evaluate(node, values):
     raise NotImplementedError(f"no value for {node}")
 
 
+def holds(statement, values):
+    """Whether the condition of a statement holds: where it is a bit of a number, that one."""
+    condition = statement.condition()
+    if condition is True:
+        return True
+    value = evaluate(condition, values)
+    if statement.bit() is not None:
+        value = int(value) >> statement.bit() & 1
+    return bool(value)
+
+
 def run(statements, values):
     """The values of the tensors that the kernel writes, as they were where the condition of
     a statement does not hold."""
@@ -235,8 +251,8 @@ def run(statements, values):
         target, expression = statement.leftTerm(), statement.rightTerm()
         tensor = target.viewed().tensor
         condition = statement.condition()
-        computed[tensor.name()] = condition is True or bool(
-            computed.get(condition.name(), True) and evaluate(condition, values)
+        computed[tensor.name()] = condition is True or (
+            computed.get(condition.name(), True) and holds(statement, values)
         )
         if computed[tensor.name()]:
             result = evaluate(expression, values)

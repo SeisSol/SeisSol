@@ -57,13 +57,14 @@ struct Solver {
   /// quantities.
   static constexpr bool FusedMechanisms = true;
 
-  static constexpr std::size_t IntegralsSize = tensor::I<Cfg>::size();
+  static constexpr std::size_t IntegralsSize = paddedOutput<Cfg>(tensor::I<Cfg>::size());
   static constexpr std::size_t DerivativesSize = yateto::computeFamilySize<tensor::dQ<Cfg>>();
   /// What a cell writes on a face: the trace of its time integral, and the traces of its time
-  /// derivatives (see kernels::writeFaceTraces).
-  static constexpr std::size_t FaceTraceSize = kernels::size<tensor::faceTrace<Cfg>>();
+  /// derivatives (see kernels::writeFaceTraces and kernels::faceDerivativeOffset).
+  static constexpr std::size_t FaceTraceSize =
+      paddedOutput<Cfg>(kernels::size<tensor::faceTrace<Cfg>>());
   static constexpr std::size_t FaceDerivativesSize =
-      yateto::computeFamilySize<tensor::faceDerivatives<Cfg>>();
+      yateto::computeFamilySize<tensor::faceDerivatives<Cfg>>(paddedOutput<Cfg>(1));
 
   using LocalData = LinearLocalData<Cfg>;
   using NeighborData = std::monostate;

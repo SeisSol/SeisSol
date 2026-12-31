@@ -497,6 +497,15 @@ class LinearCK(ADERDGBase):
         prediction, dQs = self.predictor(target, powers, written, field=corrected)
         return correctors + prediction, dQs + self.faceCorrectorTables()
 
+    def padsOutputs(self):
+        """See the base class: where the code generator of the device makes use of
+        it (padded_outputs). Several simulations fill whole blocks as it is."""
+        return (
+            bool(self.kwargs.get("padded_outputs", False))
+            and self.fusesFaces("gpu")
+            and self.multipleSimulations == 1
+        )
+
     def taylorExpansion(self, powers):
         """The Taylor expansion of the derivatives a cell has written."""
         if self.derivativesByDegree():

@@ -873,6 +873,7 @@ def generate_layout(
     interface_pairs: int = 0,
     fault_flux_indices=(),
     fault_hands_traction: bool = False,
+    pads_outputs: bool = False,
     flux_numbers=(0, 0),
     weight_adjustable: bool = False,
 ) -> None:
@@ -974,6 +975,10 @@ def generate_layout(
         "// trace of a neighbor (the kernel tractionTraces)\n",
         "inline constexpr bool FaultHandsTraction = "
         f"{'true' if fault_hands_traction else 'false'};\n",
+        "// whether what a cell writes on its faces, and its time integral, fill\n",
+        "// whole blocks of the memory of a device (see padsOutputs)\n",
+        "inline constexpr bool PadsOutputs = "
+        f"{'true' if pads_outputs else 'false'};\n",
         "// how many numbers of its waves a face has, and a cell for all of its\n",
         "// faces, for the kernel of a device that takes the flux from them (see\n",
         "// kernels/waveflux.py). None, where there is no such kernel.\n",

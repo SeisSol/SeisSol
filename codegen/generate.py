@@ -460,6 +460,13 @@ def main():
     # Whether the kernels of the device that run over all cells of a layer find what a cell holds by
     # its number, rather than through a table of pointers per operand (see kernels.addressing).
     ownAddressing = False
+    # Whether the condition of a statement can be a bit of a number of the cell, so that one number
+    # says which of its outputs a cell has (see kernels.faceoutputs).
+    conditionBits = False
+    # Whether a kernel makes use of it that it may write over what lies behind the data of a cell, up
+    # to the end of the last block of the memory. The code leaves that room only then (see padsOutputs
+    # in aderdg.py).
+    paddedOutputs = False
     # Whether TensorForge hands every thread a row of a trace with all of its quantities, in the
     # kernels that are written for that, on the architecture of the build. Only there, the kernel
     # that takes the flux of a face from numbers is faster than the one with the matrices.
@@ -497,6 +504,8 @@ def main():
             exporter = tensorforge.get_routine_generator(yateto)
             custom_routine_generators["gpu"] = exporter
             ownAddressing = kernels.addressing.supported(exporter)
+            conditionBits = bool(supports("condition_bits", cmdLineArgs.device_backend))
+            paddedOutputs = bool(supports("padded", cmdLineArgs.device_backend))
             rowLanes = bool(
                 supports("row_lanes", cmdLineArgs.device_backend)
                 and re.fullmatch(r"sm_(90|100)[af]?", cmdLineArgs.device_arch or "")
@@ -616,6 +625,8 @@ def main():
         cmdArgsDict["factored_flux"] = args.factored_flux == "on" or (
             args.factored_flux == "auto" and rowLanes
         )
+        cmdArgsDict["condition_bits"] = conditionBits
+        cmdArgsDict["padded_outputs"] = paddedOutputs
         cmdArgsDict["material_points"] = materialPoints
         cmdArgsDict["material_operator"] = args.material_operator
 
@@ -703,7 +714,7 @@ def main():
         faceDisplacement = kernels.surface_displacement.addKernels(
             generator, adg, include_tensors, targets
         )
-        if ownAddressing:
+        if ownAddressing and conditionBits:
             kernels.faceoutputs.addKernels(generator, adg, faceDisplacement)
         kernels.vtkproject.addKernels(
             generator,
@@ -762,6 +773,7 @@ def main():
             interface_pairs=adg.interface.pairs if adg.nodalMaterial else 0,
             fault_flux_indices=adg.faultFluxCoefficients(),
             fault_hands_traction=adg.faultHandsTraction(),
+            pads_outputs=adg.padsOutputs(),
             flux_numbers=adg.fluxNumbers(),
             weight_adjustable=adg.weightAdjustable(),
         )

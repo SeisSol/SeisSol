@@ -254,8 +254,9 @@ void checkConversion() {
 
   // the same in the second one of two steps, for which the neighbor writes a trace of its own
   {
-    alignas(Alignment) std::array<NeighborReal, 2 * trace.size()> traces{};
-    std::copy(trace.begin(), trace.end(), traces.begin() + trace.size());
+    constexpr auto TraceSize = kernels::SolverOf<NeighborCfg>::FaceTraceSize;
+    alignas(Alignment) std::array<NeighborReal, 2 * TraceSize> traces{};
+    std::copy(trace.begin(), trace.end(), traces.begin() + TraceSize);
     alignas(Alignment) std::array<RealT, ConvertedT::size()> second{};
     boundary.setIntervals(step(1));
     convertOnHost<Cfg, NeighborCfg>(boundary, traces.data(), coupling.data(), second.data(), 2);

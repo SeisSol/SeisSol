@@ -347,7 +347,7 @@ void checkOnDevice(bool merged, bool resetBuffers, std::size_t substepCount) {
         [&]<std::size_t... Members>(std::index_sequence<Members...> /*members*/) {
           const auto memberOf = [&]<std::size_t Member>(auto& values) {
             return init::faceDerivatives<Cfg>::template view<Member>::create(
-                values.data() + yateto::computeFamilySize<tensor::faceDerivatives<Cfg>>(1, Member));
+                values.data() + kernels::faceDerivativeOffset<Cfg>(Member));
           };
           (checkTensor<real>("trace of a derivative",
                              memberOf.template operator()<Members>(buffer),

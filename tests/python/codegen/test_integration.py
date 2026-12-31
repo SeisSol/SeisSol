@@ -1023,6 +1023,29 @@ class TestTraceReflection:
         # the host keeps a trace per face
         assert set(recorder.kernels["faceTrace"]) == {(face,) for face in range(4)}
 
+    @pytest.mark.parametrize("order", [4, 6])
+    def test_a_trace_with_whole_blocks_to_itself_is_an_output_of_its_own(self, order):
+        """Where TensorForge fills the last block of what a cell writes
+        (padded_outputs), there is a gap behind each trace, and the four are no
+        block without padding any more."""
+        adg = self._elastic(
+            "bernstein",
+            order,
+            trace_blocks=True,
+            own_addressing=True,
+            padded_outputs=True,
+        )
+        assert adg.padsOutputs() and not adg.blocksFaceTraces()
+        recorder = _KernelRecorder()
+        adg.addTime(recorder, ["cpu", "gpu"])
+        adg.addTraces(recorder, ["cpu", "gpu"])
+        traces = _written(recorder.kernels["gpu_faceTraces"])
+        assert traces == [f"faceTraces({face})" for face in range(4)]
+        before = self._elastic(
+            "bernstein", order, trace_blocks=True, own_addressing=True
+        )
+        assert before.blocksFaceTraces() and not before.padsOutputs()
+
     def test_fused_simulations_keep_four_outputs(self):
         adg = self._elastic("dubiner", 4, trace_blocks=True, simulations=2)
         assert not adg.blocksFaceTraces()

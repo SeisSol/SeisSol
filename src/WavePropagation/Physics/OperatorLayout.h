@@ -10,6 +10,7 @@
 #include "Config.h"
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Constants.h"
+#include "Core/Common/Real.h"
 #include "Core/Common/Typedefs.h"
 #include "GeneratedCode/operatorlayout.h"
 
@@ -150,6 +151,11 @@ struct OperatorLayout {
   /// state than its traction.
   static constexpr bool FaultHandsTraction = Tables::FaultHandsTraction;
 
+  /// Whether what a cell writes on its faces, and its time integral, begin at a block of the memory
+  /// of a device and have it to themselves up to the last one (paddedOutput), so that a kernel may
+  /// fill these blocks (padsOutputs in the generator).
+  static constexpr bool PadsOutputs = Tables::PadsOutputs;
+
   /// Whether a device has a second kernel for the correctors of the four faces of a cell, which
   /// takes the flux of a face from a few numbers of its waves instead of from a matrix
   /// (FACTORED_FLUX; kernels/waveflux.py in the generator), and how many of these numbers a face
@@ -234,6 +240,18 @@ template <typename Cfg>
 inline constexpr std::size_t FluxNumbersPerCell = OperatorLayout<Cfg>::FluxNumbersPerCell;
 template <typename Cfg>
 inline constexpr bool FactoredFlux = OperatorLayout<Cfg>::FactoredFlux;
+
+/// In blocks of how many bytes a device moves its memory (OUTPUT_BLOCK in the generator).
+inline constexpr std::size_t OutputBlock = 32;
+
+/// How much room `reals` numbers take that a cell of the configuration `Cfg` writes: up to the end
+/// of the last block of the memory in which some of them are, where the kernels of the
+/// configuration may fill it (PadsOutputs).
+template <typename Cfg>
+constexpr std::size_t paddedOutput(std::size_t reals) {
+  constexpr std::size_t Block = OutputBlock / sizeof(Real<Cfg>);
+  return OperatorLayout<Cfg>::PadsOutputs ? (reals + Block - 1) / Block * Block : reals;
+}
 
 /// Whether some configuration of the build has a property of OperatorLayout, for the code that
 /// runs before a cell has a configuration, or for all of them at once (e.g. the reader of the

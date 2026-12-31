@@ -25,43 +25,67 @@ step. What else it writes depends on what is across the face (BufferType):
 A kernel for each of these runs over the faces that need it. In a layer with
 few cells, its launch costs more than its work, and with local time stepping
 most launches are for such layers. The one here runs over all cells, and every
-cell has a flag per face for each of the items above.
+cell says which of the items above it has on each face (Wanted).
+
+It needs a code generator whose kernels can ask a bit of a number for the
+condition of a statement (condition_bits in generate.py): with a truth value for
+each output of a cell, the kernel would have twenty operands for these alone.
 """
 
 import yateto.functions as yf
-from kernels.aderdg.aderdg import cloneOperand
+from kernels.aderdg.aderdg import SUBSTEPS_OF_KERNELS, claimBlocks, cloneOperand
 from kernels.common import generate_kernel_name_prefix
 from kernels.surface_displacement import addVelocity, velocitiesOf
-from yateto import Tensor
+from yateto import Tensor, simpleParameterSpace
 from yateto.type import Datatype
 
 # what a cell can write on a face beside the trace of the time integral, in the
-# order of the flags of a face
+# order of what it says of a face (Wanted)
 KINDS = ("derivatives", "substeps", "copy", "sum", "displacement")
 
 
-def addKernels(generator, aderdg, faceDisplacement):
-    """Adds the kernel for the configuration `aderdg`; `faceDisplacement` is the
-    displacement of a face (surface_displacement.py)."""
+class Wanted:
+    """Which of the outputs a cell has, as the conditions of the statements that
+    write them: the bits of one number, `wantedOutputs`, with the KINDS of one
+    face after the other (FaceWrites in FaceOutputs.h)."""
+
+    def __init__(self):
+        self.number = Tensor("wantedOutputs", (), datatype=Datatype.I32)
+
+    def onFace(self, face, kind, statement):
+        """`statement` for the cells that write `kind` on the face."""
+        bit = face * len(KINDS) + KINDS.index(kind)
+        target, value = statement
+        return yf.assignIf(yf.bit(self.number[""], bit), target, value)
+
+
+def outputStatements(aderdg, faceDisplacement, substepCount):
+    """What a cell of the configuration `aderdg` writes on its faces: the
+    statements, and the operands that a kernel finds through tables of pointers.
+    `faceDisplacement` is the displacement of a face (surface_displacement.py),
+    and `substepCount` says over how many steps of a neighbour with a smaller
+    time step it integrates."""
+    wanted = Wanted()
     statements = []
     tables = []
     for face in range(4):
-        trace = aderdg.faceTraces[face]
-        buffer = cloneOperand(aderdg.faceTrace, f"faceBuffers({face})")
-        displacement = cloneOperand(faceDisplacement, f"faceDisplacements({face})")
+        trace = aderdg.claimBlocks(aderdg.faceTraces[face])
+        buffer = aderdg.claimBlocks(
+            cloneOperand(aderdg.faceTrace, f"faceBuffers({face})")
+        )
+        # (the C++ code leaves no room behind this one)
+        displacement = claimBlocks(
+            cloneOperand(faceDisplacement, f"faceDisplacements({face})")
+        )
         derivatives = [
-            cloneOperand(derivative, f"faceBufferDerivatives({face},{k})")
+            aderdg.claimBlocks(
+                cloneOperand(derivative, f"faceBufferDerivatives({face},{k})")
+            )
             for k, derivative in enumerate(aderdg.faceDerivativeTraces())
         ]
-        substeps = aderdg.substepBuffers(f"faceBufferSubsteps({face},{{}})")
-        needs = {
-            kind: Tensor(f"faceWrites({face},{i})", (), datatype=Datatype.BOOL)
-            for i, kind in enumerate(KINDS)
-        }
-
-        def where(kind, statement):
-            target, value = statement
-            return yf.assignIf(needs[kind][""], target, value)
+        substeps = aderdg.substepBuffers(
+            f"faceBufferSubsteps({face},{{}})", substepCount
+        )
 
         statements.append(
             trace["mq"] <= aderdg.traceMatrix[face][aderdg.t("ml")] * aderdg.I["lq"]
@@ -69,25 +93,40 @@ def addKernels(generator, aderdg, faceDisplacement):
         # (all orders of a face one after the other, so that they are under one
         # condition in the kernel)
         statements += [
-            where("derivatives", statement)
+            wanted.onFace(face, "derivatives", statement)
             for statement in aderdg.faceDerivativeStatements(face, derivatives)
         ]
         statements += [
-            where("substeps", statement)
+            wanted.onFace(face, "substeps", statement)
             for statement in aderdg.faceSubstepsStatements(face, substeps)
         ]
         statements += [
-            where("copy", buffer["mq"] <= trace["mq"]),
-            where("sum", buffer["mq"] <= buffer["mq"] + trace["mq"]),
-            where(
+            wanted.onFace(face, "copy", buffer["mq"] <= trace["mq"]),
+            wanted.onFace(face, "sum", buffer["mq"] <= buffer["mq"] + trace["mq"]),
+            wanted.onFace(
+                face,
                 "displacement",
                 addVelocity(aderdg, displacement, velocitiesOf(aderdg, trace)),
             ),
         ]
         tables += [trace, buffer, displacement, *derivatives, *substeps]
+    return statements, tables
 
-    generator.add(
+
+def addKernels(generator, aderdg, faceDisplacement):
+    """Adds the kernels for the configuration `aderdg`, one for each of
+    SUBSTEPS_OF_KERNELS; `faceDisplacement` is the displacement of a face
+    (surface_displacement.py)."""
+
+    def outputs(member):
+        statements, tables = outputStatements(
+            aderdg, faceDisplacement, SUBSTEPS_OF_KERNELS[member]
+        )
+        return aderdg.overLayer("gpu", statements, tables=tables)
+
+    generator.addFamily(
         f"{generate_kernel_name_prefix('gpu')}faceOutputs",
-        aderdg.overLayer("gpu", statements, tables=tables),
+        simpleParameterSpace(len(SUBSTEPS_OF_KERNELS)),
+        outputs,
         target="gpu",
     )

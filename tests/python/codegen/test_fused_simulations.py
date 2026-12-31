@@ -39,7 +39,10 @@ def kernels(request, tmp_path_factory):
     several. The Bernstein basis takes ways of its own (ADERDGBase.factorsLift)."""
     return tuple(
         generated_kernels(
-            tmp_path_factory.mktemp("kernels"), simulations, basis=request.param
+            tmp_path_factory.mktemp("kernels"),
+            simulations,
+            basis=request.param,
+            features=("condition_bits",),
         )
         for simulations in (1, SIMULATIONS)
     )

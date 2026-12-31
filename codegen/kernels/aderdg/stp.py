@@ -70,6 +70,10 @@ class STP(LinearCK):
         (see the base class)."""
         return self.curvilinear
 
+    def padsOutputs(self):
+        """No: the predictor solves for all points in time at once."""
+        return False
+
     def predictorInSteps(self, target):
         """Whether the predictor of a target is a chain of kernels: on the
         device, where the material varies inside a cell. One kernel starts the

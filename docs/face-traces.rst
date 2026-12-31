@@ -110,7 +110,9 @@ time steps relate (``LtsSetup::faceBuffer``):
   step of the neighbour is complete;
 - the neighbour takes a smaller step, and up to four of them (``MaxSubsteps``) within
   the one of the cell: the trace of the time integral over each of these, one after
-  the other (``faceSubsteps``), of which the neighbour reads one per step;
+  the other (``faceSubsteps``), of which the neighbour reads one per step. On a
+  device, the kernels that write them come twice: for two of these steps, as
+  there are with the usual rate of 2, and for four;
 - the neighbour takes more steps within the one of the cell, or the face is one of a
   fault: the traces of the time derivatives, which the neighbour or the fault
   evaluates over its own interval. The :math:`k`-th derivative of the predictor of a
@@ -138,10 +140,14 @@ lie together, region by region, so a cell copies the trace of a step into the
 buffer of a face whose neighbour at the same step is on another rank; a
 neighbour on the same rank reads the trace where the cell wrote it.
 
-The four traces of a cell lie one after the other, a block of the face modes,
-the quantities and the faces, without padding: the shape a kernel writes the
-four in at once, one product of the time integral with the four trace matrices
-stacked.
+The four traces of a cell lie one after the other. On a device, each of them begins
+at a block of the memory (32 bytes) and has it to itself up to the last one, and so
+do the traces of each time derivative and of the integral over each step of a
+neighbour, where TensorForge knows how to make use of that (its feature ``padded``):
+a store that fills a block costs much less than one that leaves a part of it.
+Otherwise, the four traces are a block of the face modes, the quantities and the
+faces, without padding: the shape a kernel writes the four in at once, as one
+product of the time integral with the four trace matrices stacked.
 
 On the device, a layer of many cells takes a kernel for each of these outputs, which
 runs over the faces that need it: the traces of the step, on all faces; those of the
@@ -149,9 +155,9 @@ time derivatives; those over the steps of a neighbour; the copies into the buffe
 that cross to another rank; the sums; and the displacement of the faces of the
 surface, which follows from the trace as well (``FaceOutputs``). But with local time
 stepping, most kernels run for layers with few cells, in which the launch of a kernel
-takes longer than its work. Where TensorForge generates the kernels, a layer of up to
-16384 cells therefore writes all of its outputs in one kernel (``faceOutputs``), in
-which each face has a flag for every output. On an
+takes longer than its work. Where TensorForge generates the kernels, in a version that takes
+a bit of a number as a condition, a layer of up to 16384 cells therefore writes all of its
+outputs in one kernel (``faceOutputs``), and a number of each cell says which it has. On an
 NVIDIA B200, that takes 4 to 10 µs for a layer of up to 2000 cells, in the place of 13 to
 19 µs (one of ten faces with time derivatives, one of twenty with a copy, one of
 fifty with a displacement; orders 3 to 6, in single precision). For ten times as many
