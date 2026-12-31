@@ -16,8 +16,8 @@
 #include "GeneratedCode/init.h"
 
 #include <Eigen/Core>
-#include <Eigen/Geometry>
-#include <Eigen/LU> // IWYU pragma: keep
+#include <Eigen/Geometry> // IWYU pragma: keep
+#include <Eigen/LU>       // IWYU pragma: keep
 #include <cassert>
 #include <cmath>
 #include <cstddef>

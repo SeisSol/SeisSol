@@ -27,7 +27,7 @@
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Solver/Storage.h"
 
-#include <Eigen/Cholesky>
+#include <Eigen/Cholesky> // IWYU pragma: keep
 #include <Eigen/Core>
 #include <Eigen/LU> // IWYU pragma: keep
 #include <array>
