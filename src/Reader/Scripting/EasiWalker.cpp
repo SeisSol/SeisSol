@@ -148,13 +148,6 @@ class Walker {
     }
     return pw(Fn::And, a, b);
   }
-  /// `a or b`, where NoNode is true.
-  NodeId either(NodeId a, NodeId b) {
-    if (a == NoNode || b == NoNode) {
-      return NoNode;
-    }
-    return pw(Fn::Or, a, b);
-  }
   NodeId negation(NodeId a) { return pw(Fn::Eq, a, konst(0.0)); }
 
   [[nodiscard]] const std::string& file() const { return files_.back(); }

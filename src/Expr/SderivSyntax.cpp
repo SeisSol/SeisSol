@@ -330,10 +330,9 @@ using reader::datafield::DefaultGridVariable;
 // ============================================================== parser ======
 class Parser {
   public:
-  Parser(const std::vector<Token>& tokens, SurfaceArena& arena) : tokens_(tokens), arena_(arena) {}
-
   /// A parser of a module imported as `qualifier`, of definitions, types, datasets and imports
-  /// only, whose definitions and types are named `qualifier.name`.
+  /// only, whose definitions and types are named `qualifier.name`; or, without a qualifier, of a
+  /// program.
   Parser(const std::vector<Token>& tokens, SurfaceArena& arena, std::string qualifier)
       : tokens_(tokens), arena_(arena), qualifier_(std::move(qualifier)) {}
 

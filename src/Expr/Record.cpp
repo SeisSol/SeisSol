@@ -107,7 +107,6 @@ class Reader {
   [[nodiscard]] bool done() const { return next_ >= lines_.size(); }
   [[nodiscard]] const std::string& peek() const { return lines_[next_]; }
   const std::string& take() { return lines_[next_++]; }
-  [[nodiscard]] std::size_t lineNumber() const { return next_; }
 
   [[noreturn]] void fail(const std::string& what) const {
     throw std::runtime_error((file_.empty() ? std::string("record") : file_) + ":" +

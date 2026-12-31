@@ -614,8 +614,6 @@ class Evaluator {
   }
 
   [[nodiscard]] const std::set<Location>& leaks() const { return leaks_; }
-  [[nodiscard]] std::vector<LuaCheck> checks() const { return checks_; }
-  [[nodiscard]] const std::vector<int>& returnLines() const { return returnLines_; }
 
   /// Runs the chunk, and gives what it returns.
   std::vector<Value> runChunk(const std::shared_ptr<FunctionBody>& chunk) {
