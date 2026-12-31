@@ -327,34 +327,34 @@ void ConfigBoundary<Cfg>::computeBatchedFromCanonical(
       1 + model::FamilyCount,
       [&](void* stream, std::size_t part) {
         auto& entry = table.at(keyOf(part));
-        auto* canonical =
-            entry.template get<CanonicalReal<Cfg>*>(inner_keys::Wp::Id::CanonicalTrace);
-        auto* traces = entry.template get<real*>(inner_keys::Wp::Id::FaceTraceNeighbor);
+        const auto canonical = [&] {
+          return const_cast<const CanonicalReal<Cfg>**>(
+              entry.template get<CanonicalReal<Cfg>*>(inner_keys::Wp::Id::CanonicalTrace)
+                  ->getDeviceDataPtr());
+        };
+        const auto traces = [&]() -> auto& {
+          return *entry.template get<real*>(inner_keys::Wp::Id::FaceTraceNeighbor);
+        };
         assert(pool != nullptr);
         if (part == 0) {
           if constexpr (Kernels::Device) {
             fromCanonicalTraces<Cfg>(
-                *pool,
-                const_cast<const CanonicalReal<Cfg>**>(canonical->getDeviceDataPtr()),
-                traces->getDeviceDataPtr(),
-                traces->getSize(),
-                stream);
+                *pool, canonical(), traces().getDeviceDataPtr(), traces().getSize(), stream);
           }
         } else {
           if constexpr (!std::is_void_v<kernel::gpu_fromCoupledCanonical<Cfg>>) {
             const std::size_t family = part - 1;
             kernel::gpu_fromCoupledCanonical<Cfg> krnl;
             krnl.bindGlobals(*pool);
-            krnl.coupledCanonicalTrace(family) =
-                const_cast<const CanonicalReal<Cfg>**>(canonical->getDeviceDataPtr());
+            krnl.coupledCanonicalTrace(family) = canonical();
             if constexpr (CoupledCorrectors<Cfg>) {
-              krnl.coupledTrace(family) = traces->getDeviceDataPtr();
+              krnl.coupledTrace(family) = traces().getDeviceDataPtr();
             } else {
               auto* coupling = entry.template get<real*>(inner_keys::Wp::Id::Coupling);
               krnl.coupling(family) = const_cast<const real**>(coupling->getDeviceDataPtr());
-              krnl.faceTraceNeighbor = traces->getDeviceDataPtr();
+              krnl.faceTraceNeighbor = traces().getDeviceDataPtr();
             }
-            executeBatched(krnl, traces->getSize(), stream, family);
+            executeBatched(krnl, traces().getSize(), stream, family);
           }
         }
       },

@@ -388,23 +388,27 @@ void checkBatchedConversion() {
   auto* deviceConverted = static_cast<RealT*>(device.api().allocGlobMem(Size * sizeof(RealT)));
   upload(deviceTrace, trace.data(), trace.size());
   // the coupling matrix of the shared face, as on the host
-  std::vector<RealT*> deviceCoupling;
-  if constexpr (TakesCoupling<Cfg, NeighborCfg>) {
-    deviceCoupling = {static_cast<RealT*>(device.api().allocGlobMem(sizeof(coupling)))};
-    upload(deviceCoupling[0], coupling.data(), coupling.size());
-  }
+  const auto deviceCoupling = [&]() -> std::vector<RealT*> {
+    if constexpr (TakesCoupling<Cfg, NeighborCfg>) {
+      auto* matrix = static_cast<RealT*>(device.api().allocGlobMem(sizeof(coupling)));
+      upload(matrix, coupling.data(), coupling.size());
+      return {matrix};
+    } else {
+      return {};
+    }
+  }();
   // the conversion writes all of it
   const std::vector<RealT> nan(Size, std::numeric_limits<RealT>::quiet_NaN());
   upload(deviceConverted, nan.data(), nan.size());
 
   {
     recording::ConditionalTable table;
-    std::vector<NeighborReal*> traces{deviceTrace};
-    std::vector<Canonical*> canonical{deviceCanonical};
+    const std::vector<NeighborReal*> traces{deviceTrace};
+    const std::vector<Canonical*> canonical{deviceCanonical};
     auto& toCanonical = table[kernels::configboundary::toCanonicalKey(configIdOf<NeighborCfg>())];
     toCanonical.set(recording::inner_keys::Wp::Id::FaceTrace, traces);
     toCanonical.set(recording::inner_keys::Wp::Id::CanonicalTrace, canonical);
-    std::vector<RealT*> converted{deviceConverted};
+    const std::vector<RealT*> converted{deviceConverted};
     const auto key =
         kernels::FamilyConvertible<Cfg, NeighborCfg>
             ? kernels::configboundary::fromCanonicalKey()
