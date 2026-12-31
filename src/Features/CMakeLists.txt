@@ -7,6 +7,8 @@
 
 add_subdirectory(DynamicRupture)
 
+add_subdirectory(Equilibrium)
+
 add_subdirectory(InitialConditions)
 
 add_subdirectory(Plasticity)

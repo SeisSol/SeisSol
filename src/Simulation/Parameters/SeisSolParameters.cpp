@@ -13,6 +13,8 @@
 #include "Core/TimeStepping/LtsParameters.h"
 #include "Features/DynamicRupture/DRParameters.h"
 #include "Features/DynamicRupture/Setup/ReadParameters.h"
+#include "Features/Equilibrium/EquilibriumParameters.h"
+#include "Features/Equilibrium/Setup/ReadParameters.h"
 #include "Features/InitialConditions/InitializationParameters.h"
 #include "Features/InitialConditions/Setup/ReadParameters.h"
 #include "Features/Plasticity/PlasticityParameters.h"
@@ -47,6 +49,7 @@ SeisSolParameters readSeisSolParameters(ParameterReader* parameterReader) {
   const CubeGeneratorParameters cubeGeneratorParameters =
       readCubeGeneratorParameters(parameterReader);
   const DRParameters drParameters = readDRParameters(parameterReader, runConfigs);
+  const EquilibriumParameters equilibriumParameters = readEquilibriumParameters(parameterReader);
   const InitializationParameters initializationParameters =
       readInitializationParameters(parameterReader, runConfigs);
   const MeshParameters meshParameters = readMeshParameters(parameterReader);
@@ -93,6 +96,7 @@ SeisSolParameters readSeisSolParameters(ParameterReader* parameterReader) {
 
   return SeisSolParameters{.cubeGenerator = cubeGeneratorParameters,
                            .drParameters = drParameters,
+                           .equilibrium = equilibriumParameters,
                            .initialization = initializationParameters,
                            .mesh = meshParameters,
                            .model = modelParameters,

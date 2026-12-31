@@ -49,6 +49,12 @@ fluxrpart = 0.0 ! 'mixed': the factor of the dissipation of the Rusanov flux add
 fluxdamping = '1 1 1 1' ! The shares of the upwind damping in the Godunov part of the flux: of the velocity jumps (normal, tangential) and of the traction jumps (normal, tangential); poroelastic materials take two more for the fluid (the jumps of its normal velocity and of its pressure; without them, those of the solid's normal ones). '1 1 1 0' removes the damping of tangential traction jumps (fluxdampingnearfault for the faces near the fault)
 /
 
+! (optional) The stress that the rock has before the start, for comparing it with the weight (see docs/initial-stress.rst)
+&Equilibrium
+!yaml file with s_xx, s_yy, s_zz, s_xy, s_yz and s_xz, and the pressure p in the pores with effective stresses; the file of the plasticity if not given
+!StressFile = 'stress.yaml'
+/
+
 &IniCondition
 cICType = 'Zero'                  ! Initial Condition
 !If not specified the default value is Zero

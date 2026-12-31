@@ -14,6 +14,7 @@
 #include "Core/TimeStepping/LtsParameters.h"
 #include "CubeGeneratorParameters.h"
 #include "Features/DynamicRupture/DRParameters.h"
+#include "Features/Equilibrium/EquilibriumParameters.h"
 #include "Features/InitialConditions/InitializationParameters.h"
 #include "Features/Plasticity/PlasticityParameters.h"
 #include "Features/SourceTerm/SourceParameters.h"
@@ -30,6 +31,7 @@ namespace seissol::initializer::parameters {
 struct SeisSolParameters {
   CubeGeneratorParameters cubeGenerator;
   DRParameters drParameters;
+  EquilibriumParameters equilibrium;
   InitializationParameters initialization;
   MeshParameters mesh;
   ModelParameters model;

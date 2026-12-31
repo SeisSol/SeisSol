@@ -69,6 +69,15 @@ struct FaultPoints {
   std::vector<std::optional<Found>> found;
 };
 
+//! @brief A face of a cell of a chunk (see CellChunk).
+struct ChunkFace {
+  FaceType type{FaceType::Regular};
+  //! its tag in the mesh file
+  std::uint32_t tag{0};
+  //! for a face of dynamic rupture: whether the cell is on its plus side
+  bool plus{false};
+};
+
 //! @brief The cells of a chunk of the mesh file, as the run takes them.
 struct CellChunk {
   //! the index of the first of them in the file
@@ -76,6 +85,12 @@ struct CellChunk {
   //! their vertices, displaced and scaled, in the order the run puts them in (zero for a cell
   //! with vertices the file does not have)
   std::vector<std::array<std::array<double, 3>, 4>> vertices;
+  //! the nodes at their vertices, which connect the cells: the vertices of the file, of which a
+  //! periodic mesh takes some for the same one
+  std::vector<std::array<std::uint64_t, 4>> nodes;
+  //! their faces, in the numbering of MeshTools; one with a tag that the face map does not know
+  //! is a regular one here
+  std::vector<std::array<ChunkFace, 4>> faces;
   std::vector<int> groups;
   //! whether the file has the vertices of the cell
   std::vector<std::uint8_t> valid;
@@ -86,6 +101,8 @@ struct MeshScanSettings {
   std::string file;
   //! Auto takes the one the file gives (see boundaryFormatOf)
   parameters::BoundaryFormat boundaryFormat{parameters::BoundaryFormat::Auto};
+  //! what connects the cells, for visitCells; Auto takes what the file gives (see topologyFormatOf)
+  parameters::TopologyFormat topologyFormat{parameters::TopologyFormat::Auto};
   //! where the positions of the file go, as in the run (see MeshParameters)
   parameters::MeshTransform transform;
   FaceMap faceMap;

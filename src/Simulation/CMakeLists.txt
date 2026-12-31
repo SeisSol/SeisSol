@@ -34,6 +34,7 @@ add_library(seissol-simulation OBJECT
     Parameters/SeisSolParameters.cpp
     Preflight.cpp
     PreflightMesh.cpp
+    PreflightStress.cpp
     Simulator.cpp
 )
 
@@ -41,7 +42,7 @@ target_link_libraries(seissol-simulation PUBLIC seissol-common-properties)
 # the composition includes all of SeisSol, and the libraries those take along
 get_property(SEISSOL_CORE_TARGETS GLOBAL PROPERTY SEISSOL_CORE_TARGETS)
 target_link_libraries(seissol-simulation PUBLIC
-    ${SEISSOL_CORE_TARGETS} seissol-wavepropagation seissol-dynamicrupture
+    ${SEISSOL_CORE_TARGETS} seissol-wavepropagation seissol-dynamicrupture seissol-equilibrium
     seissol-initialconditions seissol-plasticity seissol-sourceterm seissol-sponge
     seissol-timemirror)
 # the models of easi (preflight), the meshes in HDF5, and the parameter files in YAML

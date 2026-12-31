@@ -208,6 +208,9 @@ reports the cells without a positive and finite wave speed and the range of the 
 steps of the cells, with the number of steps the smallest one takes up to the end time.
 It evaluates the model on one thread, as each rank of a run does; for the mesh of 10
 million cells, it took 16 s. A model that reads files with ASAGI it does not evaluate.
+If the run gives a stress to the rock (for the plasticity, or as ``StressFile`` in
+``&Equilibrium``), the check also tells how well this stress carries the weight of the
+rock, see :ref:`initial-stress`.
 
 The login node has to be able to start the executable. One built with CUDA starts
 without the NVIDIA driver as well; where an executable does not start, ``ldd`` names the
@@ -246,7 +249,16 @@ check ``parsed`` it, and the parameters it ``supplied``; with ``--check-depth=mo
 ``model`` gives whether the material model was ``evaluated``, for how many ``cells``,
 the ``invalidCells`` without a wave speed, and the smallest and the largest time step of
 a cell (``minTimestep`` of the cell ``minTimestepCell``, ``maxTimestep``) with the
-``steps`` up to the end time; ``files`` lists the files the parameters name, whether
+``steps`` up to the end time; ``initialStress`` compares the stress of the rock from the
+``file`` with its weight, if it could be ``evaluated``, at a number of ``nodes`` with the
+``cells`` around them: the share of the weight that it carries (``weightCarried``), the
+force that is missing as a share of the weight (``missingForce``: the ``median``, the
+``quantile99`` that 99 % of the nodes do not exceed, and the ``largest``, a ``value`` at a
+``place``), the ``largest`` traction on ``faces`` of the surface (``surfaceTraction``, in
+Pa), the ``cells`` ``of`` those with plasticity that yield from the start, with the
+largest stress ``beyondStrength`` (``yielding``), and the ``largestDifference`` of the
+traction between the ``faces`` of the faults and the rock beside them (``fault``);
+``files`` lists the files the parameters name, whether
 they exist and whether the run opens them; ``output`` gives the output directory,
 whether it is ``writable``, and which outputs are ``enabled``; the report has the
 ``build``, the ``invocation``, the ``configurations``, the ``endTime`` and the

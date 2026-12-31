@@ -13,6 +13,7 @@
 #include "Core/Common/ConfigValue.h"
 #include "Core/Common/Filesystem.h"
 #include "Core/Common/Json.h"
+#include "Core/Common/MaterialType.h"
 #include "Core/Data/DataReader.h"
 #include "Core/Data/ParameterReader.h"
 #include "Core/Geometry/CellToVertexArray.h"
@@ -37,6 +38,7 @@
 #include "Simulation/Parameters/ParameterOverrides.h"
 #include "Simulation/Parameters/SeisSolParameters.h"
 #include "Simulation/PreflightMesh.h"
+#include "Simulation/PreflightStress.h"
 #include "WavePropagation/Output/ReceiverParameters.h"
 #include "WavePropagation/Output/ReceiverWriter.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
@@ -58,7 +60,9 @@
 #include <exception>
 #include <filesystem>
 #include <fty/fty.hpp>
+#include <iomanip>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -399,7 +403,7 @@ bool isEasiModel(const std::string& name) {
   return name.starts_with("equations.materialfilename") ||
          name.starts_with("equations.plasticityfilename") ||
          name.starts_with("equations.boundaryfilename") ||
-         name.starts_with("equations.spongefilename") ||
+         name.starts_with("equations.spongefilename") || name == "equilibrium.stressfile" ||
          name.starts_with("dynamicrupture.modelfilename") ||
          name.starts_with("inicondition.filename");
 }
@@ -418,6 +422,15 @@ std::filesystem::path easiPath(const std::string& entry, const std::filesystem::
     }
   }
   return path;
+}
+
+//! @brief The models that the check has read, by their files, for evaluating them at positions.
+using Models = std::map<std::string, std::unique_ptr<data::DataReader>>;
+
+//! @brief The model of the file @p file ; nullptr if the check could not read it.
+data::DataReader* modelOf(const Models& models, const std::string& file) {
+  const auto found = models.find(file);
+  return found == models.end() ? nullptr : found->second.get();
 }
 
 //! @brief What the files of an easi model refer to.
@@ -480,13 +493,14 @@ void checkEasiReferences(const YAML::Node& node,
 
 /**
  * @brief Parses the easi model @p model as the run does, if it can be without MPI, and checks that
- * a material file supplies the parameters of the materials of the run.
+ * a material file supplies the parameters of the materials of the run. A model that depends on the
+ * position only goes to @p models .
  */
 json::Value checkEasiModel(const std::string& parameter,
                            const std::string& modelFile,
                            const parameters::SeisSolParameters& parameters,
                            Report& report,
-                           std::unique_ptr<data::DataReader>* parsed) {
+                           Models& models) {
   json::Value section;
   section["parameter"] = parameter;
   section["file"] = modelFile;
@@ -582,8 +596,12 @@ json::Value checkEasiModel(const std::string& parameter,
       !supplied.contains(parameters::SpongeParameters::Damping)) {
     needs({parameters::SpongeParameters::Damping}, "the sponge");
   }
-  if (parsed != nullptr) {
-    *parsed = std::make_unique<data::EasiReader>(std::move(component), modelFile, dimensions);
+  if (parameter == "equilibrium.stressfile") {
+    needs(stresscheck::missingStresses(supplied), "the balance of the initial stress");
+  }
+  if (!timeDependent) {
+    models[modelFile] =
+        std::make_unique<data::EasiReader>(std::move(component), modelFile, dimensions);
   }
   return section;
 }
@@ -598,15 +616,28 @@ struct ModelEvaluation {
   double maxTimestep{0};
 };
 
+//! @brief The density of the medium of @p material as a whole, i.e. with the fluid in its pores.
+template <typename MaterialT>
+double densityOfMedium(const MaterialT& material) {
+  if constexpr (MaterialT::Type == model::MaterialType::Poroelastic) {
+    return (1 - material.porosity) * material.rho + material.porosity * material.rhoFluid;
+  } else {
+    return material.getDensity();
+  }
+}
+
 /**
  * @brief Evaluates the material model @p material for the cells of @p chunk , as the run does for
  * their time steps (see computeTimesteps), and takes the time steps and the cells without a wave
  * speed into @p evaluation .
+ *
+ * @return the density of the medium of each cell
  */
-void evaluateMaterial(const meshscan::CellChunk& chunk,
-                      data::DataReader& material,
-                      const parameters::SeisSolParameters& parameters,
-                      ModelEvaluation& evaluation) {
+std::vector<double> evaluateMaterial(const meshscan::CellChunk& chunk,
+                                     data::DataReader& material,
+                                     const parameters::SeisSolParameters& parameters,
+                                     ModelEvaluation& evaluation) {
+  std::vector<double> densities(chunk.vertices.size());
   std::vector<std::size_t> valid;
   for (std::size_t i = 0; i < chunk.vertices.size(); ++i) {
     if (chunk.valid[i] != 0) {
@@ -641,6 +672,7 @@ void evaluateMaterial(const meshscan::CellChunk& chunk,
 
       for (std::size_t i = 0; i < cellsOfConfig.size; ++i) {
         const auto cell = chunk.first + cells[i];
+        densities[cells[i]] = densityOfMedium(materials[i]);
         const double speed = materials[i].getMaxWaveSpeed();
         ++evaluation.cells;
         if (!(speed > 0) || !std::isfinite(speed)) {
@@ -665,6 +697,7 @@ void evaluateMaterial(const meshscan::CellChunk& chunk,
       }
     });
   }
+  return densities;
 }
 
 //! @brief The number @p value as text, as short as it can be to read back the same.
@@ -974,13 +1007,148 @@ void checkScannedMesh(const parameters::SeisSolParameters& parameters,
   }
 }
 
+//! @brief The share @p share in percent, as text.
+std::string percent(double share) { return shortest(std::round(share * 1e4) / 1e2) + " %"; }
+
+//! @brief The stress @p stress as text, with the digits that matter.
+std::string pascal(double stress) {
+  std::ostringstream text;
+  text << std::setprecision(3) << stress << " Pa";
+  return text.str();
+}
+
+//! @brief The position @p place as text, to the size of a cell or so.
+std::string placeText(const Eigen::Vector3d& place) {
+  std::ostringstream text;
+  text << std::setprecision(6) << "(" << place(0) << ", " << place(1) << ", " << place(2) << ")";
+  return text.str();
+}
+
+/**
+ * @brief The file that gives the initial stress of the rock: the one of the section equilibrium, or
+ * that of the plasticity; empty if the run has neither.
+ */
+std::string stressFileOf(const parameters::SeisSolParameters& parameters) {
+  if (!parameters.equilibrium.stressFile.empty()) {
+    return parameters.equilibrium.stressFile;
+  }
+  return parameters.plasticity.enabled ? parameters.model.plasticityFileNames.front()
+                                       : std::string();
+}
+
+/**
+ * @brief Prepares the check of the initial stress of the rock (of the first simulation), if the run
+ * has one and the check has read its model.
+ */
+std::optional<stresscheck::StressCheck> prepareStressCheck(
+    const parameters::SeisSolParameters& parameters, const Models& models, std::size_t nodes) {
+  auto* stress = modelOf(models, stressFileOf(parameters));
+  if (stress == nullptr ||
+      !stresscheck::missingStresses(data::suppliedParameters(*stress)).empty()) {
+    return {};
+  }
+  stresscheck::StressCheckSettings settings;
+  settings.stress = stress;
+  if (parameters.plasticity.enabled) {
+    auto* plasticity = modelOf(models, parameters.model.plasticityFileNames.front());
+    if (plasticity != nullptr &&
+        missingMaterialParameters<model::Plasticity>(data::suppliedParameters(*plasticity))
+            .empty()) {
+      settings.plasticity = plasticity;
+    }
+  }
+  const auto& rupture = parameters.drParameters;
+  if (rupture.isDynamicRuptureEnabled && !rupture.faultFileNames.empty()) {
+    settings.fault = modelOf(models, rupture.faultFileNames.front().value_or(""));
+  }
+  settings.plasticityParameters = parameters.plasticity;
+  settings.runConfigs = parameters.runConfigs;
+  settings.gravitationalAcceleration = parameters.wavePropagation.gravitationalAcceleration;
+  settings.nodes = nodes;
+  return stresscheck::StressCheck(settings);
+}
+
+//! @brief Reports how the initial stress of the rock from @p file fits the rest of the model.
+json::Value stressSection(const std::string& file,
+                          const stresscheck::StressFindings& findings,
+                          std::size_t nodes) {
+  json::Value section;
+  section["file"] = file;
+  section["evaluated"] = true;
+  section["nodes"] = findings.nodes;
+  section["cells"] = findings.cells;
+  const auto largest = [](const stresscheck::Largest& found) {
+    json::Value value;
+    value["value"] = found.value;
+    value["place"] = pointValue(found.place);
+    return value;
+  };
+  if (findings.nodes > 0) {
+    section["weightCarried"] = findings.carried;
+    auto& missing = section["missingForce"];
+    missing["median"] = findings.missingMedian;
+    missing["quantile99"] = findings.missing99;
+    missing["largest"] = largest(findings.missing);
+    logInfo() << "The initial stress of the rock against its weight, at" << findings.nodes << "of"
+              << nodes << "nodes of the mesh, from" << file;
+    auto carried =
+        "  the stress carries " + percent(findings.carried) + " of the weight on average";
+    if (findings.carried < 0.99 && !findings.effective) {
+      carried += " (if it is an effective stress, give the pore pressure as p)";
+    }
+    logInfo() << carried.c_str();
+    logInfo() << "  force that is missing:" << percent(findings.missingMedian).c_str()
+              << "of the weight or less at half of the nodes,"
+              << percent(findings.missing99).c_str() << "or less at 99 % of them, up to"
+              << percent(findings.missing.value).c_str() << "at"
+              << placeText(findings.missing.place).c_str();
+  }
+  // a stress in the log, with where it is; `none` where there is nothing but rounding
+  const double rounding = 1e-9 * findings.scale;
+  const auto upTo =
+      [&](const stresscheck::Largest& found, const std::string& what, const char* none) {
+        return found.value > rounding
+                   ? "up to " + pascal(found.value) + what + " at " + placeText(found.place)
+                   : std::string(none);
+      };
+  if (findings.surfaceFaces > 0) {
+    auto& surface = section["surfaceTraction"];
+    surface["faces"] = findings.surfaceFaces;
+    surface["largest"] = largest(findings.surface);
+    logInfo() << "  traction at the surface:" << upTo(findings.surface, "", "none").c_str();
+  }
+  if (findings.plasticCells > 0) {
+    auto& yielding = section["yielding"];
+    yielding["cells"] = findings.yieldingCells;
+    yielding["of"] = findings.plasticCells;
+    yielding["beyondStrength"] = largest(findings.beyondStrength);
+    const auto share =
+        static_cast<double>(findings.yieldingCells) / static_cast<double>(findings.plasticCells);
+    if (findings.yieldingCells > 0) {
+      logInfo() << "  yield from the start:" << percent(share).c_str() << "of the cells, up to"
+                << pascal(findings.beyondStrength.value).c_str() << "beyond their strength at"
+                << placeText(findings.beyondStrength.place).c_str();
+    } else {
+      logInfo() << "  yield from the start: no cells";
+    }
+  }
+  if (findings.faultFaces > 0) {
+    auto& fault = section["fault"];
+    fault["faces"] = findings.faultFaces;
+    fault["largestDifference"] = largest(findings.fault);
+    logInfo() << "  traction on the faults against the one in the rock beside them:"
+              << upTo(findings.fault, " apart", "the same").c_str();
+  }
+  return section;
+}
+
 /**
  * @brief Reads the whole mesh, and checks its faces and cells and where the points of the run lie
  * in it (see meshscan::scanMesh).
  */
 void checkMeshContent(const parameters::SeisSolParameters& parameters,
                       CheckDepth depth,
-                      data::DataReader* material,
+                      const Models& models,
                       Report& report) {
   const auto& output = parameters.output;
   const auto& rupture = parameters.drParameters;
@@ -1074,6 +1242,7 @@ void checkMeshContent(const parameters::SeisSolParameters& parameters,
   meshscan::MeshScanSettings settings;
   settings.file = parameters.mesh.meshFileName;
   settings.boundaryFormat = parameters.mesh.pumlBoundaryFormat;
+  settings.topologyFormat = parameters.mesh.pumlTopologyFormat;
   settings.transform = parameters.mesh.transform;
   settings.faceMap = parameters.mesh.faceMap;
   settings.absorbingLayers = parameters.mesh.absorbingLayers;
@@ -1081,13 +1250,20 @@ void checkMeshContent(const parameters::SeisSolParameters& parameters,
   settings.referencePoint = rupture.referencePoint;
   settings.refPointMethod = rupture.refPointMethod;
   ModelEvaluation evaluation;
+  auto* material = modelOf(models, parameters.model.materialFileNames.front());
   const bool evaluate = depth == CheckDepth::Model && material != nullptr;
+  std::optional<stresscheck::StressCheck> stressCheck;
   if (evaluate) {
     // the material at the points of the cells, which the run homogenizes the material over, takes
     // about 3 KB per cell
     settings.chunk = std::size_t{1} << 16;
+    stressCheck =
+        prepareStressCheck(parameters, models, static_cast<std::size_t>(vertices->asDouble()));
     settings.visitCells = [&](const meshscan::CellChunk& chunk) {
-      evaluateMaterial(chunk, *material, parameters, evaluation);
+      const auto densities = evaluateMaterial(chunk, *material, parameters, evaluation);
+      if (stressCheck.has_value()) {
+        stressCheck->visit(chunk, densities);
+      }
     };
   }
   logInfo() << "Reading the whole mesh, with" << receivers.points.size() << "receivers,"
@@ -1156,6 +1332,17 @@ void checkMeshContent(const parameters::SeisSolParameters& parameters,
            << "; up to the end time, the cells with the smallest one take " << std::ceil(steps)
            << " steps.";
       logInfo() << text.str().c_str();
+    }
+
+    const auto stressFile = stressFileOf(parameters);
+    if (stressCheck.has_value()) {
+      report["initialStress"] = stressSection(stressFile, stressCheck->findings(), scan.vertices);
+    } else if (!stressFile.empty()) {
+      report["initialStress"]["file"] = stressFile;
+      report["initialStress"]["evaluated"] = false;
+      report.warning("The check does not compare the initial stress of the rock, " + stressFile +
+                     ", with its weight: the model reads files with ASAGI, which needs MPI, or it "
+                     "does not parse or lacks a stress.");
     }
   }
 }
@@ -1313,7 +1500,7 @@ int preflight(const std::string& parameterFile,
   // the easi models: the files they refer to, whether they parse, and what they supply
   report.step("easi");
   auto& easiModels = report["easi"] = json::Value::array();
-  std::unique_ptr<data::DataReader> material;
+  Models models;
   for (const auto& entry : paths) {
     std::error_code error;
     const auto name = joined(entry.field);
@@ -1321,11 +1508,7 @@ int preflight(const std::string& parameterFile,
         !std::filesystem::is_regular_file(entry.path, error)) {
       continue;
     }
-    easiModels.push(checkEasiModel(name,
-                                   entry.path,
-                                   seissolParameters,
-                                   report,
-                                   name == "equations.materialfilename" ? &material : nullptr));
+    easiModels.push(checkEasiModel(name, entry.path, seissolParameters, report, models));
   }
 
   report.step("mesh");
@@ -1343,7 +1526,7 @@ int preflight(const std::string& parameterFile,
   report["output"] = outputSection(seissolParameters, report);
 
   if (options.depth != CheckDepth::Files) {
-    checkMeshContent(seissolParameters, options.depth, material.get(), report);
+    checkMeshContent(seissolParameters, options.depth, models, report);
   }
 
   return report.finish();

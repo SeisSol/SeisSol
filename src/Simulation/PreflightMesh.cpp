@@ -44,6 +44,7 @@ namespace seissol::initializer::meshscan {
 namespace {
 
 using parameters::BoundaryFormat;
+using parameters::TopologyFormat;
 
 //! @brief A dataset of the mesh file, which the scan reads a run of rows of at a time.
 class Dataset {
@@ -491,6 +492,31 @@ MeshScan scanMesh(const MeshScanSettings& settings,
   const hid_t boundaryType =
       hasBoundaries && boundary.signedIntegers() ? H5T_NATIVE_INT64 : H5T_NATIVE_UINT64;
 
+  // what connects the cells, for whoever visits them (see PUMLReader)
+  auto topologyFormat = TopologyFormat::Geometric;
+  if (settings.visitCells) {
+    topologyFormat = settings.topologyFormat == TopologyFormat::Auto
+                         ? geometry::topologyFormatOf(file)
+                         : settings.topologyFormat;
+  }
+  const Dataset identify(file, "/identify");
+  const Dataset topology(file, "/topology");
+  std::vector<std::uint64_t> identified;
+  if (topologyFormat == TopologyFormat::IdentifyVertex) {
+    if (!identify.valid() || identify.rows() != scan.vertices || identify.columns() != 1) {
+      logError() << "The mesh file" << settings.file
+                 << "does not say which vertices are the same (/identify).";
+    }
+    identified.resize(scan.vertices);
+    identify.read(0, scan.vertices, H5T_NATIVE_UINT64, identified.data());
+  }
+  if (topologyFormat == TopologyFormat::IdentifyFace &&
+      (!topology.valid() || topology.rows() != scan.cells ||
+       topology.columns() != Cell::NumVertices)) {
+    logError() << "The mesh file" << settings.file
+               << "does not say what connects its cells (/topology).";
+  }
+
   for (auto* points : {&receivers, &sources}) {
     points->found.assign(points->points.size(), CellPoints::Found{});
   }
@@ -513,6 +539,7 @@ MeshScan scanMesh(const MeshScanSettings& settings,
 
   const auto chunk = std::max<std::size_t>(settings.chunk, 1);
   std::vector<std::uint64_t> cells;
+  std::vector<std::uint64_t> connections;
   std::vector<int> groups;
   std::vector<std::uint64_t> boundaries;
   CellChunk visited;
@@ -521,10 +548,16 @@ MeshScan scanMesh(const MeshScanSettings& settings,
     if (settings.visitCells) {
       visited.first = first;
       visited.vertices.assign(count, {});
+      visited.nodes.assign(count, {});
+      visited.faces.assign(count, {});
       visited.valid.assign(count, 0);
     }
     cells.resize(Cell::NumVertices * count);
     connect.read(first, count, H5T_NATIVE_UINT64, cells.data());
+    if (topologyFormat == TopologyFormat::IdentifyFace) {
+      connections.resize(Cell::NumVertices * count);
+      topology.read(first, count, H5T_NATIVE_UINT64, connections.data());
+    }
     groups.assign(count, 0);
     if (hasGroups) {
       group.read(first, count, H5T_NATIVE_INT, groups.data());
@@ -567,6 +600,20 @@ MeshScan scanMesh(const MeshScanSettings& settings,
       if (settings.visitCells) {
         visited.vertices[local] = vertices;
         visited.valid[local] = 1;
+        auto& nodes = visited.nodes[local];
+        for (std::size_t k = 0; k < Cell::NumVertices; ++k) {
+          switch (topologyFormat) {
+          case TopologyFormat::IdentifyVertex:
+            nodes[k] = identified[vertexIds[k]];
+            break;
+          case TopologyFormat::IdentifyFace:
+            nodes[k] = connections[Cell::NumVertices * local + order[k]];
+            break;
+          default:
+            nodes[k] = vertexIds[k];
+            break;
+          }
+        }
       }
 
       // as MeshReader::verifyMeshOrientation
@@ -689,6 +736,11 @@ MeshScan scanMesh(const MeshScanSettings& settings,
 
         const std::size_t face = faceMap[pumlFace];
         const auto& nodes = MeshTools::FACE2NODES[face];
+        const bool plus =
+            faceType == FaceType::DynamicRupture && isPlusSide(vertices, face, settings);
+        if (settings.visitCells) {
+          visited.faces[local][face] = {.type = faceType, .tag = tag, .plus = plus};
+        }
         if (const auto layer = settings.absorbingLayers.at(tag);
             faceType == FaceType::Outflow && layer.enabled()) {
           auto& layerFaces = mine.layerFaces[tag];
@@ -704,7 +756,7 @@ MeshScan scanMesh(const MeshScanSettings& settings,
           mine.faultFaces.push_back(
               FaultFace{.vertices = {vertexIds[nodes[0]], vertexIds[nodes[1]], vertexIds[nodes[2]]},
                         .cell = cell,
-                        .plus = isPlusSide(vertices, face, settings)});
+                        .plus = plus});
         }
         if (faceType == FaceType::FreeSurface || faceType == FaceType::FreeSurfaceGravity) {
           const auto& a = vertices[nodes[0]];
@@ -830,7 +882,8 @@ MeshScan scanMesh(const MeshScanSettings& settings,
   scan.faultFaces = faultFaces.size();
   locateFaultPoints(faultReceivers, faultFaces, fileVertices, settings);
 
-  scan.bytes = fileVertices.size() * sizeof(double) + faultFaces.size() * sizeof(FaultFace) +
+  scan.bytes = fileVertices.size() * sizeof(double) + identified.size() * sizeof(std::uint64_t) +
+               faultFaces.size() * sizeof(FaultFace) +
                chunk * (Cell::NumVertices * sizeof(std::uint64_t) + sizeof(int) +
                         boundaryValuesPerCell * sizeof(std::uint64_t));
   scan.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();

@@ -8,7 +8,10 @@
 #include <doctest.h>
 
 #include "Config.h"
+#include "Core/Common/ConfigDispatch.h"
+#include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/Filesystem.h"
+#include "Core/Common/MaterialType.h"
 #include "Simulation/Preflight.h"
 #include "TestHelper.h"
 #include "WavePropagation/Physics/Datastructures.h"
@@ -21,7 +24,9 @@
 #include <string>
 #include <tuple>
 #include <type_traits>
+#include <utility>
 #include <vector>
+#include <yaml-cpp/yaml.h>
 
 // an error ends the process that checks, so that the check runs in a child; Windows has no fork()
 #ifndef _WIN32
@@ -325,6 +330,89 @@ TEST_CASE("The check of a run finds the receivers that lie in no cell" *
     CHECK(report.find("\"cells\": 24") != std::string::npos);
     CHECK(report.find("\"minTimestep\"") != std::string::npos);
     CHECK(report.find("\"supplied\": [") != std::string::npos);
+  }
+  SUBCASE("With the initial stress of the rock") {
+    // an acoustic configuration has none; a porous rock weighs with the fluid in its pores
+    const auto [rock, density] = dispatchConfig(defaultConfig(), [](auto cfg) {
+      using MaterialT = model::MaterialOf<decltype(cfg)>;
+      const bool porous = MaterialT::Type == model::MaterialType::Poroelastic;
+      return std::pair<bool, double>(MaterialT::SupportsPlasticity, porous ? 0.88 : 1.0);
+    });
+    const double vertical = 9.81 * density;
+    const auto writeStress = [&](double carried, const std::string& last) {
+      // it grows from the top of the cube to its bottom
+      std::ofstream file(directory + "/stress.yaml");
+      file << "!AffineMap\nmatrix:\n  height: [0, 0, 1]\ntranslation:\n  height: -1\n"
+           << "components: !PolynomialMap\n  map:\n    s_xx: [4, 0]\n    s_yy: [4, 0]\n"
+           << "    s_zz: [" << carried * vertical << ", 0]\n    s_xy: [0, 0]\n    s_yz: [0, 0]\n"
+           << "    " << last << ": [0, 0]\n    bulkFriction: [0, 0]\n    plastCo: [0, 1]\n";
+    };
+    {
+      std::ofstream file(directory + "/facemap.yaml");
+      file << "regular: 0\nfreeSurface: 5\n";
+    }
+    std::vector<std::string> overrides{"output.receiveroutput=0",
+                                       "meshnml.facemapfile=facemap.yaml",
+                                       "equilibrium.stressfile=stress.yaml"};
+    const auto check = [&] {
+      const int code = initializer::preflight(
+          directory + "/parameters.par",
+          overrides,
+          std::nullopt,
+          {.reportPath = reportPath, .depth = initializer::CheckDepth::Model});
+      // (JSON is YAML as well)
+      return std::pair(code, YAML::LoadFile(reportPath));
+    };
+
+    writeStress(1, "s_xz");
+    {
+      const auto [code, report] = check();
+      CHECK(code == 0);
+      const auto stress = report["initialStress"];
+      REQUIRE(stress["evaluated"].as<bool>());
+      CHECK(stress["file"].as<std::string>().find("stress.yaml") != std::string::npos);
+      if (rock) {
+        CHECK(stress["nodes"].as<int>() == report["mesh"]["vertices"].as<int>());
+        CHECK(stress["cells"].as<int>() == 24);
+        CHECK(stress["weightCarried"].as<double>() == doctest::Approx(1).epsilon(1e-5));
+        CHECK(stress["missingForce"]["largest"]["value"].as<double>() < 1e-5);
+        // the whole cube has a free surface here; at its bottom, the weight is on it
+        CHECK(stress["surfaceTraction"]["faces"].as<int>() == 24);
+        CHECK(stress["surfaceTraction"]["largest"]["value"].as<double>() ==
+              doctest::Approx(vertical).epsilon(1e-5));
+      } else {
+        CHECK(stress["nodes"].as<int>() == 0);
+      }
+      CHECK_FALSE(stress["yielding"].IsDefined());
+      CHECK_FALSE(stress["fault"].IsDefined());
+    }
+
+    if (rock) {
+      // the file of the plasticity gives the stress if there is no other
+      overrides = {"output.receiveroutput=0",
+                   "equations.plasticity=1",
+                   "equations.plasticityfilename=stress.yaml"};
+      writeStress(0.5, "s_xz");
+      const auto [code, report] = check();
+      CHECK(code == 0);
+      const auto stress = report["initialStress"];
+      REQUIRE(stress["evaluated"].as<bool>());
+      CHECK(stress["weightCarried"].as<double>() == doctest::Approx(0.5).epsilon(1e-5));
+      CHECK(stress["missingForce"]["median"].as<double>() == doctest::Approx(0.5).epsilon(1e-5));
+      CHECK(stress["yielding"]["of"].as<int>() == 24);
+      CHECK_FALSE(stress["surfaceTraction"].IsDefined());
+    }
+
+    overrides.emplace_back("equilibrium.stressfile=stress.yaml");
+    writeStress(1, "s_zx");
+    CHECK(check().first == 1);
+    std::stringstream content;
+    {
+      const std::ifstream stream(reportPath);
+      content << stream.rdbuf();
+    }
+    CHECK(content.str().find("does not supply s_xz, which the balance of the initial stress") !=
+          std::string::npos);
   }
   SUBCASE("With a material model that misses a parameter") {
     {

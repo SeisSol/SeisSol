@@ -8,7 +8,6 @@
 #include "PlasticityFeature.h"
 
 #include "Core/Common/ConfigDispatch.h"
-#include "Core/Common/Constants.h"
 #include "Core/Data/DataReader.h"
 #include "Core/Data/SimulationFiles.h"
 #include "Core/Geometry/CellToVertexArray.h"
@@ -23,11 +22,11 @@
 #include "Core/TimeStepping/TimeManager.h"
 #include "Features/Plasticity/Physics/Plasticity.h"
 #include "Features/Plasticity/PlasticityParameters.h"
+#include "Features/Plasticity/Setup/PlasticityNodes.h"
 #include "Features/Plasticity/Setup/PlasticityPointGenerator.h"
 #include "Features/Plasticity/Solver/PlasticityRecorder.h"
 #include "Features/Plasticity/Solver/PlasticityStage.h"
 #include "Features/Plasticity/Solver/Storage.h"
-#include "GeneratedCode/init.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Setup/MaterialParameterDB.h"
@@ -45,21 +44,6 @@
 namespace seissol::kernels {
 
 namespace {
-
-/// The nodes of the plasticity of the configuration `Cfg`, in reference coordinates.
-template <typename Cfg>
-std::vector<std::array<double, Cell::Dim>> plasticityNodes() {
-  const auto nodes = init::vNodes<Cfg>::view::create(init::vNodes<Cfg>::Values);
-  std::vector<std::array<double, Cell::Dim>> points(model::PlasticityData<Cfg>::PointCount);
-  for (std::size_t i = 0; i < points.size(); ++i) {
-    for (std::size_t j = 0; j < Cell::Dim; ++j) {
-      if (nodes.isInRange(i, j)) {
-        points[i][j] = nodes(i, j);
-      }
-    }
-  }
-  return points;
-}
 
 /**
  * Sets the parameters of the plasticity of the cells of the configuration `Cfg` in `cells`: queries
@@ -97,7 +81,9 @@ void initPlasticityOfConfig(LTS::Storage& cells,
   }
 
   const auto generator = std::make_shared<initializer::PlasticityPointGenerator>(
-      initializer::CellToVertexArray::subset(ctv, meshIds), plasticityNodes<Cfg>(), pointwise);
+      initializer::CellToVertexArray::subset(ctv, meshIds),
+      initializer::plasticityNodes<Cfg>(),
+      pointwise);
   std::vector<std::vector<model::Plasticity>> parameters(files.files.size());
   for (std::size_t i = 0; i < parameters.size(); ++i) {
     initializer::MaterialParameterDB<model::Plasticity> parameterDB;

@@ -82,6 +82,7 @@ We gratefully acknowledge the funding of the German Research Foundation (as part
   command-line
   parameter-file
   initial-condition
+  initial-stress
   boundary-conditions
   numerical-flux
   sponge
