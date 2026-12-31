@@ -13,6 +13,8 @@
 # full list see the documentation:
 # http://www.sphinx-doc.org/en/master/config
 
+"""The configuration of the manual for Sphinx."""
+
 # -- Path setup --------------------------------------------------------------
 
 # If extensions (or modules to document with autodoc) are in another directory,
@@ -185,6 +187,7 @@ def name_man_pages(app, doctree, _):
 
 
 def setup(app):
+    """Lets the links between man pages name the page they lead to (see name_man_pages)."""
     app.connect("doctree-resolved", name_man_pages)
 
 

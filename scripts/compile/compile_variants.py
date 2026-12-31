@@ -124,31 +124,38 @@ def _c(code: str, text: str) -> str:
 
 
 def green(t: str) -> str:
+    """The text in green, where the terminal shows colors."""
     return _c("32", t)
 
 
 def red(t: str) -> str:
+    """The text in red, where the terminal shows colors."""
     return _c("31", t)
 
 
 def yellow(t: str) -> str:
+    """The text in yellow, where the terminal shows colors."""
     return _c("33", t)
 
 
 def dim(t: str) -> str:
+    """The text in a paler color, where the terminal shows colors."""
     return _c("2", t)
 
 
 def log(msg: str) -> None:
+    """Prints a line at once; the lines of builds that run at the same time do not mix."""
     with _PRINT_LOCK:
         print(msg, flush=True)
 
 
 def warn(msg: str) -> None:
+    """Prints a warning."""
     log(yellow(f"warning: {msg}"))
 
 
 def die(msg: str) -> NoReturn:
+    """Prints an error and ends the script with the exit code 2."""
     print(red(f"error: {msg}"), file=sys.stderr, flush=True)
     raise SystemExit(2)
 
@@ -159,6 +166,7 @@ def die(msg: str) -> NoReturn:
 
 
 def load_config(path: Path) -> dict[str, Any]:
+    """Reads a variant-set file, YAML or JSON by its suffix."""
     text = path.read_text(encoding="utf-8")
     suffix = path.suffix.lower()
     if suffix in (".yaml", ".yml"):
@@ -309,6 +317,7 @@ def expand_matrix(matrix: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def preset_variants(preset: dict[str, Any]) -> list[dict[str, Any]]:
+    """The variants of a preset, as it lists them or from its matrix."""
     if "matrix" in preset:
         return expand_matrix(preset["matrix"])
     if "variants" in preset:
@@ -323,6 +332,9 @@ def preset_variants(preset: dict[str, Any]) -> list[dict[str, Any]]:
 
 @dataclass
 class Variant:
+    """One build: what SeisSol is configured with, where it is built and installed, and
+    how it is tested."""
+
     spec: dict[str, Any]  # canonical field -> value (equations, order, ...)
     meta: dict[str, Any]  # source_dir, build_root, install_prefix, generator, jobs
     env: dict[str, str]
@@ -332,10 +344,12 @@ class Variant:
 
     @property
     def toolchain(self) -> str | None:
+        """The name of the toolchain, if the variant has one."""
         return self.meta.get("toolchain")
 
     @property
     def runs_tests(self) -> bool:
+        """Whether the tests are run after the build."""
         return bool(self.testing.get("enabled")) and not self.testing.get("build_only")
 
     @property
@@ -370,6 +384,7 @@ class Variant:
 
     @property
     def binary_name(self) -> str:
+        """The name of the executable."""
         return f"seissol-{self.name_suffix}" if self.name_suffix else "seissol"
 
     def base_slug(self) -> str:
@@ -394,6 +409,7 @@ class Variant:
         return "-".join(p for p in parts if p).replace("/", "_")
 
     def spec_hash(self) -> str:
+        """A short digest of everything that changes the build."""
         payload = json.dumps(
             {
                 "spec": self.spec,
@@ -410,17 +426,21 @@ class Variant:
 
     @property
     def build_dir(self) -> Path:
+        """The build directory."""
         return Path(self.meta["build_root"]) / self.slug
 
     @property
     def install_prefix(self) -> Path:
+        """The directory to install to."""
         return Path(self.meta["install_prefix"])
 
     @property
     def binary_path(self) -> Path:
+        """Where the installed executable lies."""
         return self.install_prefix / "bin" / self.binary_name
 
     def cmake_configure_cmd(self) -> list[str]:
+        """The call of CMake that configures the build."""
         cmd = [
             "cmake",
             "-S",
@@ -439,6 +459,7 @@ class Variant:
         return cmd
 
     def cmake_build_cmd(self, jobs: int) -> list[str]:
+        """The call of CMake that builds and installs with `jobs` processes."""
         return [
             "cmake",
             "--build",
@@ -451,9 +472,11 @@ class Variant:
 
     @property
     def junit_path(self) -> Path:
+        """The results of the tests in the format of JUnit."""
         return self.build_dir / "ctest-results.xml"
 
     def ctest_cmd(self, jobs: int) -> list[str]:
+        """The call of CTest with `jobs` tests at a time."""
         cmd = [
             "ctest",
             "--test-dir",
@@ -475,6 +498,7 @@ class Variant:
         return cmd
 
     def effective_env(self) -> dict[str, str]:
+        """The environment of the script with the variables of the variant on top."""
         env = os.environ.copy()
         env.update({k: str(v) for k, v in self.env.items()})
         return env
@@ -492,6 +516,8 @@ def _anchor(path_value: str, base: Path) -> str:
 
 
 def build_variants(config: dict[str, Any], preset_name: str | None) -> list[Variant]:
+    """The variants of a preset, with the defaults of the file, the toolchain and the
+    preset merged in; without a name, the preset `default` or the only one."""
     global_defaults = config.get("defaults", {}) or {}
 
     presets = config.get("presets")
@@ -728,6 +754,8 @@ def _domain_warnings(variants: list[Variant]) -> None:
 
 @dataclass
 class Result:
+    """How the build and the tests of a variant went, and how long they took."""
+
     variant: Variant
     status: str = "pending"  # ok | failed | skipped
     phase_failed: str | None = None  # configure | build | test | None
@@ -909,6 +937,8 @@ def test_one(variant: Variant, jobs: int, stream: bool) -> Result:
 def build_one(
     variant: Variant, jobs: int, clean: bool, stream: bool, test_jobs: int = 0
 ) -> Result:
+    """Configures, builds and tests a variant, and stops at the first step that fails;
+    the output goes to a log, and with `stream` to the terminal as well."""
     res = Result(variant=variant)
     build_dir = variant.build_dir
     if clean and build_dir.exists():
@@ -984,6 +1014,9 @@ def run_builds(
     test_jobs: int = 0,
     test_only: bool = False,
 ) -> list[Result]:
+    """Builds the variants, up to `max_parallel` at a time, and returns the results in
+    their order. With `fail_fast`, the ones that have not started when one fails are
+    skipped; with `test_only`, only the tests run, in the builds that exist."""
     results: dict[str, Result] = {}
     stop = threading.Event()
     total = len(variants)
@@ -1056,6 +1089,7 @@ def run_builds(
 
 
 def result_to_dict(r: Result) -> dict[str, Any]:
+    """The result for the report."""
     v = r.variant
     return {
         "id": v.slug,
@@ -1090,6 +1124,7 @@ def result_to_dict(r: Result) -> dict[str, Any]:
 def write_report(
     path: Path, results: list[Result], preset: str | None, wall: float
 ) -> None:
+    """Writes the report on all variants as JSON."""
     n_ok = sum(r.status == "ok" for r in results)
     n_failed = sum(r.status == "failed" for r in results)
     n_skipped = sum(r.status == "skipped" for r in results)
@@ -1115,6 +1150,7 @@ def write_report(
 def write_step_summary(
     path: Path, results: list[Result], preset: str | None, wall: float
 ) -> None:
+    """Adds a table of the results to the summary of a job in the CI."""
     n_ok = sum(r.status == "ok" for r in results)
     n_failed = sum(r.status == "failed" for r in results)
     toolchains = sorted({r.variant.toolchain for r in results if r.variant.toolchain})
@@ -1164,6 +1200,7 @@ def write_step_summary(
 
 
 def print_summary(results: list[Result]) -> None:
+    """Prints how each variant went, and how many did."""
     n_ok = sum(r.status == "ok" for r in results)
     n_failed = sum(r.status == "failed" for r in results)
     n_skipped = sum(r.status == "skipped" for r in results)
@@ -1199,6 +1236,7 @@ def print_summary(results: list[Result]) -> None:
 
 
 def list_variants(variants: list[Variant]) -> None:
+    """Prints the variants with their directories and settings."""
     log(f"{len(variants)} variant(s):\n")
     for v in variants:
         log(green(v.slug))
@@ -1218,6 +1256,7 @@ def list_variants(variants: list[Variant]) -> None:
 
 
 def list_toolchains(config: dict[str, Any]) -> None:
+    """Prints the toolchains of the file."""
     registry = config.get("toolchains") or {}
     if not registry:
         log("no toolchains defined")
@@ -1240,6 +1279,7 @@ def list_toolchains(config: dict[str, Any]) -> None:
 def dry_run(
     variants: list[Variant], max_parallel: int, cli_jobs: int, test_jobs: int
 ) -> None:
+    """Prints the commands that would run, with their environment."""
     log(f"dry-run: {len(variants)} variant(s), max_parallel={max_parallel}\n")
     for v in variants:
         jobs = compute_jobs(v.meta["jobs"], cli_jobs, max_parallel)
@@ -1260,6 +1300,7 @@ def dry_run(
 
 
 def filter_failed(variants: list[Variant], report_path: Path) -> list[Variant]:
+    """The variants that did not succeed according to an earlier report."""
     doc = json.loads(report_path.read_text(encoding="utf-8"))
     failed_ids = {v["id"] for v in doc.get("variants", []) if v.get("status") != "ok"}
     kept = [v for v in variants if v.slug in failed_ids]
@@ -1276,6 +1317,7 @@ def filter_failed(variants: list[Variant], report_path: Path) -> list[Variant]:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Reads the command line."""
     p = argparse.ArgumentParser(
         description="Build several SeisSol variants from a variant-set file.",
     )
@@ -1418,6 +1460,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Builds the variants that the command line asks for; returns 1 if one failed."""
     args = parse_args(argv)
     if not args.config.exists():
         die(f"config not found: {args.config}")

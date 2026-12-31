@@ -5,19 +5,18 @@
 #
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
+"""Biot's equations for a porous solid that is filled with a fluid."""
+
 import numpy as np
 from kernels.aderdg.stp import STP
 from kernels.quantities import FaceRole, QuantityGroup, QuantityKind
 from yateto.input import memoryLayoutFromFile, parseJSONMatrixFile
 
 
-def choose(n, k):
-    num = np.prod(np.arange(n, n - k, -1))
-    denom = np.prod(np.arange(1, k + 1))
-    return num // denom
-
-
 class PoroelasticADERDG(STP):
+    """13 quantities: the stress, the velocities of the solid, the pressure in the
+    pores, and the velocities of the fluid relative to the solid."""
+
     def __init__(
         self,
         order,
@@ -74,4 +73,5 @@ class PoroelasticADERDG(STP):
 
 
 def kernel_class(**kwargs):
+    """The class of the solver for this equation and the given options."""
     return PoroelasticADERDG

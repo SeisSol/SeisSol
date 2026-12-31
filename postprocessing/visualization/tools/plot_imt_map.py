@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+"""Draws a map of the ground motion parameters that
+ComputeGroundMotionParametersFromSurfaceOutput_Hybrid.py computes."""
+
 import argparse
 import numpy as np
 import matplotlib.pyplot as plt
@@ -6,6 +10,7 @@ from seissolxdmf import seissolxdmf as sx
 
 
 def main():
+    """Reads the file given on the command line and writes the image."""
     description = '''Plots a map view of the ground motion intensity.'''
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument(

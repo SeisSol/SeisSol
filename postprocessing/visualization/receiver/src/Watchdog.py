@@ -39,9 +39,13 @@
 # @section DESCRIPTION
 #
 
+"""Keeps the plots of a running simulation up to date."""
+
 from PyQt5.QtCore import QThread, pyqtSignal
 
 class Watchdog(QThread):
+	"""A thread that lets the viewer read its folders again every three seconds."""
+
 	fileChanged = pyqtSignal(name='fileChanged')
 
 	def __init__(self, parent = None):
@@ -55,15 +59,18 @@ class Watchdog(QThread):
 		self.wait()
 
 	def toggle(self):
+		"""Switches the thread on or off."""
 		self.__enabled = not self.__enabled
 		if self.__enabled:
 			self.start()
 
 	def addFolder(self, folder):
+		"""Adds a folder to those that are watched."""
 		if folder:
 			self.__folders.append(folder)
 
 	def removeFolder(self, folder):
+		"""Removes a folder from those that are watched."""
 		try:
 			self.__folders.remove(folder)
 		except ValueError:
@@ -71,6 +78,7 @@ class Watchdog(QThread):
 			pass
 
 	def run(self):
+		"""The loop of the thread."""
 		while self.__enabled:
 			# TODO check files
 			self.fileChanged.emit()

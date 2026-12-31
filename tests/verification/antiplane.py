@@ -1189,6 +1189,7 @@ class _Bond:
         return self.strength * share + self.loss * np.clip(gap / self.width, 0.0, 1.0)
 
     def friction(self, opened):
+        """The friction coefficient after a slip or an opening by `opened`."""
         weakening = np.minimum(opened / self.d_c, 1.0)
         return self.mu_s - (self.mu_s - self.mu_d) * weakening
 
@@ -1441,21 +1442,26 @@ class _ImposedSlipRate:
             self.rise = fault["rupture_rise_time"]
 
     def initial_state(self, shear, normal):
+        """A law without state keeps zeros."""
         return np.zeros(np.shape(shear))
 
     def advance(self, state, rate, guess, step, t, normal):
+        """Nothing to advance."""
         return state
 
     def rate(self, shear, normal, state, t, eta, start=None):
+        """The imposed slip rate at the time `t`, whatever the traction."""
         local = t - self.onset
         if self.law == 33:
             return self.slip * _yoffe_rate(local, self.tau_s, self.tau_r)
         return self.slip * _smooth_step_rate(local, self.rise)
 
     def friction(self, state, rate, t, normal):
+        """An imposed slip rate has no friction coefficient."""
         return np.full(np.shape(rate), np.nan)
 
     def weakened(self, solution):
+        """Such a fault never weakens."""
         return np.full(solution["slip-rate"].shape[1], np.nan)
 
 
@@ -1543,6 +1549,8 @@ class _SlipWeakening:
         )
 
     def initial_state(self, shear, normal):
+        """The rows of the state before any slip: the accumulated slip, for FL=6 the
+        strength, and what the healing needs."""
         accumulated = np.zeros(np.shape(shear))
         rows = [accumulated]
         if self.law == 6:
@@ -2580,6 +2588,7 @@ def self_test():
 
 
 def main(argv=None):
+    """Runs the comparison with closed forms (`self-test`)."""
     import argparse
     import importlib.util
     import sys

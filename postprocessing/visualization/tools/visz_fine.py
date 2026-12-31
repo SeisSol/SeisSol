@@ -42,6 +42,9 @@
 #
 # visualize Seissol output
 
+"""Draws a component of a two-dimensional wavefield on a regular grid, from a Tecplot
+file."""
+
 import numpy as np
 import sys
 import matplotlib.pyplot as plt
