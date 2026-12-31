@@ -86,8 +86,9 @@ void recordLayer(LTS::Layer& cells, LTSWeakSymmetry::Layer& fields) {
     // of the correction: what the friction imposes on the side of the cell
     std::vector<real*> imposed;
   };
-  std::array<Batch, Cell::NumFaces> predictions{};
-  std::array<std::array<Batch, misc::NumFaceRelations>, Cell::NumFaces> corrections{};
+  // (in vectors: NVHPC 24.9 fails with an internal error at a value-initialized array of batches)
+  std::vector<Batch> predictions(Cell::NumFaces);
+  std::vector<std::array<Batch, misc::NumFaceRelations>> corrections(Cell::NumFaces);
 
   for (std::size_t place = 0; place < fields.size(); ++place) {
     const auto cell = owners[place].cell;
