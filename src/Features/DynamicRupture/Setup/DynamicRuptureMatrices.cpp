@@ -37,6 +37,7 @@
 #include "Features/DynamicRupture/Setup/FaultParameterDB.h"
 #include "Features/DynamicRupture/Solver/FaultConfigBoundary.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
+#include "Features/DynamicRupture/Solver/TractionTraces.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/tensor.h"
@@ -304,12 +305,15 @@ FaultFace<Cfg> faultFaceOf(const seissol::geometry::MeshReader& meshReader,
   return face;
 }
 
-/// Hands the rotation of a trace into the coordinates of the fault and the areas of the face `face`
-/// to the evaluations of the traces there.
+/// Hands the rotation of a trace into the coordinates of the fault, the one of a traction out of
+/// them, and the areas of the face `face` to the kernels of the fault.
 template <typename Cfg>
 void setGodunovData(DRGodunovData<Cfg>& godunovData, const FaultFace<Cfg>& face) {
   std::copy(face.rotationIntoFault.begin(), face.rotationIntoFault.end(), godunovData.dataTinvT);
   godunovData.doubledSurfaceArea = face.doubledSurfaceArea;
+  if constexpr (FaultHandsTraction<Cfg> && seissol::model::MaterialOf<Cfg>::SupportsDR) {
+    kernels::setTractionRotation<Cfg>(godunovData, face.rotationOutOfFault.data());
+  }
   if constexpr (Curvilinear<Cfg>) {
     std::copy(
         face.surfaceJacobians.begin(), face.surfaceJacobians.end(), godunovData.surfaceJacobians);

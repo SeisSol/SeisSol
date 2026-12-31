@@ -85,9 +85,11 @@ of the face at its points (interfaceflux.py):
 
 A face of a fault computes in the configuration of one of its two sides (see
 dr::faultConfig). It reads a side of another one as that side would write its
-trace in the configuration of the face, and hands that side the state it imposes:
-at the points of the face if both have the same ones, and as a trace again
-otherwise (dynamic_rupture.addFaultExchange). The traces convert as above;
+trace in the configuration of the face, and hands that side what it imposes: the
+traction, as a trace again (dynamic_rupture.addTractionExchange), or between two
+configurations that need more of a fault than that the state, at the points of the
+face if both have the same ones, and as a trace otherwise
+(dynamic_rupture.addFaultExchange). The traces convert as above;
 between two families that can meet at a fault (FAULT_FAMILIES), with
 
 - fromFaultCanonical(family): as fromCanonical, from the canonical form of the
@@ -171,7 +173,7 @@ def family(args):
 
 class FaultExchange(NamedTuple):
     """What the kernels of a face of a fault between two configurations need to
-    know of the build (dynamic_rupture.addFaultExchange)."""
+    know of the build (dynamic_rupture.addTractionExchange, addFaultExchange)."""
 
     #: the datatype of the configuration
     real: Datatype
@@ -913,8 +915,9 @@ def emit_header(aderdg, output_dir, key, plan, material, targets):
         f"  static constexpr std::array<bool, 3> CorrectorDevice = {coupled_correctors('gpu')};",
         "  // whether a fault can lie between the configuration and another one, by the family of that",
         "  // one: the conversion of its traces for the face, fromFaultCanonical next to another family",
-        "  // and fromCanonical within the own one, and what hands it the state that the face imposes",
-        "  // (dynamicRupture::kernel::toFaultState to fromFaultChangeTraceAbsorbing)",
+        "  // and fromCanonical within the own one, and what hands it what the face imposes: the",
+        "  // traction (dynamicRupture::kernel::tractionTraceOfState, outgoingTraction and",
+        "  // stateOfTractionTrace) or the state (toFaultState to fromFaultChangeTraceAbsorbing)",
         f"  static constexpr std::array<bool, 3> FaultHost = {faults('cpu')};",
         f"  static constexpr std::array<bool, 3> FaultDevice = {faults('gpu')};",
         "};",

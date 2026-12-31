@@ -15,11 +15,14 @@
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "Features/DynamicRupture/Typedefs.h"
+#include "GeneratedCode/init.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/pool.h"
+#include "WavePropagation/Physics/Datastructures.h"
+#include "WavePropagation/Physics/Impedance.h" // IWYU pragma: keep
+#include "WavePropagation/Physics/ImpedanceBase.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/SolverSelector.h"
-#include "WavePropagation/Solver/StarOperands.h"
 #include "WavePropagation/Solver/TraceConversion.h"
 
 #include <cstddef>
@@ -41,10 +44,23 @@
 /// that its neighbor across the fault would write a trace in.
 namespace seissol::kernels {
 
+/// Sets the matrix with which a fault face turns its traction into the stress of its traces
+/// (DRGodunovData::tractionRotation): the columns of the tractions of `rotationOutOfFault`, the
+/// rotation of the quantities out of the coordinates of the face (tensor::T).
+template <typename Cfg>
+void setTractionRotation(DRGodunovData<Cfg>& godunovData, const Real<Cfg>* rotationOutOfFault) {
+  using Impedance = seissol::model::ImpedanceCompute<seissol::model::MaterialOf<Cfg>>;
+  const auto outOfFault = init::T<Cfg>::view::create(rotationOutOfFault);
+  init::tractionRotation<Cfg>::view::create(godunovData.tractionRotation)
+      .forall([&](const auto* entry, auto& value) {
+        value = outOfFault(entry[1], Impedance::TractionIndices[entry[0]]);
+      });
+}
+
 /// Writes the traces of the traction `imposedTraction` that a fault face of the configuration `Cfg`
 /// imposes at its points, in its coordinates, summed up over the step: `traces[0]` for the cell of
-/// the plus side, and `traces[1]` for the one of the minus side. `godunovData` has the rotation
-/// into the coordinates of the face.
+/// the plus side, and `traces[1]` for the one of the minus side. `godunovData` has the rotation of
+/// the traction (setTractionRotation).
 template <typename Cfg>
 void writeTractionTraces(const DRGodunovData<Cfg>& godunovData,
                          const Real<Cfg>* imposedTraction,
@@ -54,7 +70,7 @@ void writeTractionTraces(const DRGodunovData<Cfg>& godunovData,
 
   dynamicRupture::kernel::tractionTraces<Cfg> krnl;
   krnl.bindGlobals(HostPool);
-  bindFaultRotation<Cfg>(krnl, godunovData.dataTinvT);
+  krnl.tractionRotation = godunovData.tractionRotation;
   krnl.imposedTraction = imposedTraction;
   for (std::size_t side = 0; side < dr::misc::NumFaceRelations; ++side) {
     krnl.tractionTrace(side) = traces[side];
@@ -63,8 +79,16 @@ void writeTractionTraces(const DRGodunovData<Cfg>& godunovData,
 }
 
 #ifdef ACL_DEVICE
+/// How far DRGodunovData::tractionRotation is behind the rotation into the coordinates of the face,
+/// DRGodunovData::dataTinvT, to which the batches of the faces point.
+template <typename Cfg>
+constexpr std::size_t TractionRotationOffset =
+    (offsetof(DRGodunovData<Cfg>, tractionRotation) - offsetof(DRGodunovData<Cfg>, dataTinvT)) /
+    sizeof(Real<Cfg>);
+
 /// The same for the `count` faces of a batch on the device, where the constants of the kernels are
-/// in `pool`, and `traces` points to both traces of each face.
+/// in `pool`, and `traces` points to both traces of each face; `rotations` to the rotations into
+/// the coordinates of the faces.
 template <typename Cfg>
 void writeTractionTracesBatched(const GlobalData<Cfg>& pool,
                                 const Real<Cfg>** rotations,
@@ -74,7 +98,8 @@ void writeTractionTracesBatched(const GlobalData<Cfg>& pool,
                                 parallel::runtime::StreamRuntime& runtime) {
   dynamicRupture::kernel::gpu_tractionTraces<Cfg> krnl;
   krnl.bindGlobals(pool);
-  bindFaultRotation<Cfg>(krnl, rotations);
+  krnl.tractionRotation = rotations;
+  krnl.extraOffset_tractionRotation = TractionRotationOffset<Cfg>;
   krnl.imposedTraction = imposedTractions;
   for (std::size_t side = 0; side < dr::misc::NumFaceRelations; ++side) {
     krnl.tractionTrace(side) = traces;

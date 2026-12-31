@@ -79,11 +79,16 @@ class Recorder:
 
 
 def generated_kernels(
-    directory, simulations=1, names=(*CONFIGURATIONS,), features=(), basis="dubiner"
+    directory,
+    simulations=1,
+    names=(*CONFIGURATIONS,),
+    features=(),
+    basis="dubiner",
+    flags=(),
 ):
     """The kernels of each of the CONFIGURATIONS in `names` by their names, for so many
-    fused simulations, for a TensorForge with these features and in this basis;
-    `directory` takes what generate.py writes."""
+    fused simulations, for a TensorForge with these features, in this basis, and with
+    these options of generate.py; `directory` takes what generate.py writes."""
     configs = directory / "configs.json"
     configs.write_text(
         json.dumps(
@@ -135,7 +140,7 @@ def generated_kernels(
         patch.setattr(Recorder, "generators", {})
         patch.setitem(sys.modules, "tensorforge", tensorforge)
         command = [f"--{name}={value}" for name, value in arguments.items()]
-        patch.setattr(sys, "argv", ["generate.py", *command])
+        patch.setattr(sys, "argv", ["generate.py", *command, *flags])
         generate.main()
         generators = Recorder.generators
     return {name: named_kernels(generators[name]) for name in names}

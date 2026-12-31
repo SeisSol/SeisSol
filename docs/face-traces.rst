@@ -186,6 +186,17 @@ subtracts the normal flux of the cell's own trace alone, and a kernel of its own
 lifts the flux of the imposed state from the points of the fault
 (``nodalFlux``).
 
+A side in another configuration than the face enters and leaves by the same two
+kinds of traces, converted as those of any other face. Its trace is formed at each
+point in time of the friction law; the two sides of such a face then add to the six
+columns one after the other (``faultLoadOfSide``). What it gets back is the trace of
+the traction. If the face has the lower order, the side adds the traction of the wave
+out of its cell in the part of its own trace that the face does not see
+(``outgoingTraction``). A fault that imposes states forms the trace of their traction
+for such a side (``tractionTraceOfState``), and a side that lifts states forms its own
+one under the traction (``stateOfTractionTrace``); see
+:ref:`fault_between_configurations`.
+
 Measured
 --------
 
