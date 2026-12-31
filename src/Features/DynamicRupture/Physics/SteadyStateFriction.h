@@ -49,7 +49,7 @@ struct FlashHeatingCurve {
   /// the friction coefficient at the slip rate `slipRate` (m/s)
   template <typename S>
   SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE S operator()(S slipRate) const {
-    return atRatio(slipRate, slipRate / srW);
+    return muW + excess(slipRate) / weakening(slipRate / srW);
   }
 
   /// The same with the slip rate `weakeningSlipRate` (m/s) in the place of srW. It may fall to
@@ -57,23 +57,38 @@ struct FlashHeatingCurve {
   template <typename S>
   [[nodiscard]] SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE S at(S slipRate,
                                                               S weakeningSlipRate) const {
-    // The power of a larger ratio of the two leaves the range of single precision. All but a
-    // ten-thousandth of the weakening has happened there.
-    const T smallestShare = static_cast<T>(exponent < 1 ? 1e-8 : 1e-4);
-    return atRatio(slipRate, slipRate / larger(weakeningSlipRate, slipRate * smallestShare));
+    using std::sqrt;
+    // Where V_w is a smaller part of V than this, the 1 in 1 + (V / V_w)^(8p) is lost in rounding,
+    // and (V_w / V)^p is all that is left. That stays in the range of single precision. The power
+    // does not, and its slope leaves it all the sooner the slower a hot fault slips.
+    const T smallestShare = static_cast<T>(exponent < 1 ? 1e-4 : 1e-2);
+    const S smallest = slipRate * smallestShare;
+    const S share = weakeningSlipRate / slipRate;
+    // (the root has no slope at zero)
+    const S left = exponent < 1 ? sqrt(larger(share, S(static_cast<T>(1e-16)))) : share;
+    const S excessThere = excess(slipRate);
+    return muW + (valueOf(weakeningSlipRate) >= valueOf(smallest)
+                      ? excessThere / weakening(slipRate / larger(weakeningSlipRate, smallest))
+                      : excessThere * left);
   }
 
   private:
-  /// the friction coefficient at the slip rate `slipRate` (m/s), which is `ratio` times the one
-  /// above which the fault weakens
+  /// by how much the friction coefficient of the slip law exceeds the weakened one at the slip rate
+  /// `slipRate` (m/s)
   template <typename S>
-  [[nodiscard]] SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE S atRatio(S slipRate, S ratio) const {
+  [[nodiscard]] SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE S excess(S slipRate) const {
     using vmath::log;
     const S lowVelocityFriction = positivePart(f0 - (b - a) * log(slipRate / sr0));
+    return lowVelocityFriction - muW;
+  }
+
+  /// what divides that at a slip rate which is `ratio` times the one above which the fault weakens
+  template <typename S>
+  [[nodiscard]] SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE S weakening(S ratio) const {
     // the power 8 p of the ratio
     const S fourth = misc::power<4>(ratio);
     const S power = fourth * (exponent < 1 ? S(static_cast<T>(1.0)) : fourth);
-    return muW + (lowVelocityFriction - muW) / eighthRoot(static_cast<T>(1.0) + power);
+    return eighthRoot(static_cast<T>(1.0) + power);
   }
 };
 
