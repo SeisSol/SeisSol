@@ -13,17 +13,18 @@
 #include "Expr/Backend.h"
 #include "Expr/Core.h"
 #include "Expr/Interp.h"
-#include "Expr/Ir.h"
 #include "Expr/Program.h"
 #include "Expr/Rewrite.h"
 #include "Expr/Sha256.h"
 #include "Reader/Datafield/Grid.h"
+#include "Reader/Scripting/DataTable.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <limits>
 #include <map>
 #include <optional>

@@ -11,6 +11,8 @@
 #include "Expr/Codegen.h"
 #include "Expr/Cost.h"
 #include "Expr/Expand.h"
+#include "Expr/Interp.h"
+#include "Expr/Ir.h"
 #include "Expr/Lower.h"
 #include "Expr/Program.h"
 #include "Expr/Record.h"
@@ -27,6 +29,7 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <ios>
 #include <map>
 #include <memory>
 #include <mutex>

@@ -15,6 +15,7 @@
 #include "Expr/Rewrite.h"
 #include "Memory/MemoryAllocator.h"
 #include "Parallel/OpenMP.h"
+#include "Physics/ScriptScope.h"
 #include "Reader/Datafield/Grid.h"
 #include "Reader/Scripting/DataTable.h"
 #include "Reader/Scripting/ReaderBuilder.h"

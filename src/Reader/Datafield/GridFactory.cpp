@@ -19,7 +19,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdlib>
+#include <exception>
 #include <memory>
+#include <mpi.h>
 #include <optional>
 #include <stdexcept>
 #include <string>

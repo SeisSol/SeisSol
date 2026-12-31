@@ -34,7 +34,6 @@
 #include "Solver/Estimator.h"
 #include "Solver/Settings.h"
 
-#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstddef>

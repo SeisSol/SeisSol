@@ -14,6 +14,7 @@
 #include "Expr/Program.h"
 #include "Expr/SubnormalNumbers.h"
 #include "Reader/Datafield/Grid.h"
+#include "Reader/Scripting/DataTable.h"
 #include "Reader/Scripting/LuaSyntax.h"
 
 #include <algorithm>
@@ -2890,7 +2891,7 @@ class Evaluator {
                                 "mod",
                                 "atan2",
                                 "pow"});
-      set(ssol, "pi", number(Constant::real(M_PI)));
+      set(ssol, "pi", number(Constant::real(std::numbers::pi)));
       // the gravitational acceleration of the run, an input of the module where it reads it
       set(ssol, "g", number(Number::at(arena_.field(GravityInput))));
     }

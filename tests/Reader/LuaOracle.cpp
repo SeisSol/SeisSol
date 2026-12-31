@@ -17,11 +17,9 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <exception>
-#include <memory>
+#include <numbers>
 #include <string>
 #include <utility>
 #include <utils/logger.h>
@@ -151,7 +149,7 @@ void registerSsol(lua_State* luaState) {
     lua_pushcfunction(luaState, function);
     lua_setfield(luaState, -2, name);
   }
-  lua_pushnumber(luaState, M_PI);
+  lua_pushnumber(luaState, std::numbers::pi);
   lua_setfield(luaState, -2, "pi");
   lua_pushnumber(luaState, 9.80665);
   lua_setfield(luaState, -2, "g");

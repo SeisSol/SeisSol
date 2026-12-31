@@ -19,6 +19,7 @@
 #include "Expr/SderivSyntax.h"
 #include "Expr/SubnormalNumbers.h"
 #include "Reader/Datafield/Grid.h"
+#include "Reader/Scripting/DataTable.h"
 
 #include <algorithm>
 #include <array>
@@ -29,6 +30,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <ios>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -37,6 +39,7 @@
 #include <optional>
 #include <ranges>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <unordered_map>

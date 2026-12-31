@@ -8,18 +8,17 @@
 
 #include "Common/Concat.h"
 #include "Expr/Backend.h"
-#include "Expr/Core.h"
 #include "Expr/Ir.h"
 #include "Expr/Program.h"
 #include "Reader/Datafield/AsagiLite.h"
 #include "Reader/Datafield/Grid.h"
 #include "Reader/Datafield/ScecGrid.h"
 #include "Reader/Scripting/CompiledReader.h"
-#include "Reader/Scripting/DataReader.h"
 #include "Reader/Scripting/DataTable.h"
 #include "Reader/Scripting/EasiSpecial.h"
 #include "Reader/Scripting/ImpalaToLua.h"
 #include "Reader/Scripting/LuaFrontend.h"
+#include "Reader/Scripting/LuaSyntax.h"
 
 #include <algorithm>
 #include <cctype>
@@ -43,7 +42,7 @@
 #include <yaml-cpp/yaml.h>
 
 #ifdef USE_ASAGI
-#include <asagi.h>
+#include <asagi.h> // IWYU pragma: keep
 #endif
 
 namespace seissol::reader::scripting {

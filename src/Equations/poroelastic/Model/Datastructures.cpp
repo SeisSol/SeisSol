@@ -9,7 +9,6 @@
 
 #include "Equations/Setup.h" // IWYU pragma: keep
 #include "Equations/elastic/Model/Datastructures.h"
-#include "Model/CommonDatastructures.h"
 
 #include <array>
 #include <cmath>

@@ -8,10 +8,12 @@
 
 #include "Common/Concat.h"
 #include "Common/NumberText.h"
+#include "Expr/Expand.h"
 #include "Expr/Interp.h"
 #include "Expr/Ir.h"
 #include "Expr/Lower.h"
 #include "Expr/Maths.h"
+#include "Expr/Program.h"
 #include "Reader/Datafield/Grid.h"
 #include "Reader/Datafield/Interpolation.h"
 #include "Reader/Scripting/DataTable.h"

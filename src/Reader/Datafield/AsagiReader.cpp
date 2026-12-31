@@ -7,19 +7,23 @@
 
 #include "AsagiReader.h"
 
-#include "Monitoring/Instrumentation.h"
-#include "Reader/Datafield/AsagiLite.h"
 #include "Reader/Datafield/AsagiModule.h"
-#include "Reader/Datafield/Grid.h"
 
-#include <cstddef>
 #include <mpi.h>
 #include <string>
 #include <utils/env.h>
 #include <utils/logger.h>
 
 #ifdef USE_ASAGI
+#include "Monitoring/Instrumentation.h"
+
 #include <asagi.h>
+#include <cstddef>
+
+#ifndef ASAGI_HAS_COORDINATES
+#include "Reader/Datafield/AsagiLite.h"
+#include "Reader/Datafield/Grid.h"
+#endif
 #endif
 
 namespace seissol::asagi {

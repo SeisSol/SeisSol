@@ -14,6 +14,7 @@
 #include "Reader/Scripting/EasiReader.h"
 #include "Reader/Scripting/EasiWalker.h"
 #include "Reader/Scripting/LuaFrontend.h"
+#include "Reader/Scripting/LuaSyntax.h"
 
 #include <cstdlib>
 #include <exception>
@@ -25,6 +26,7 @@
 #include <sstream>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <utils/logger.h>
 #include <utils/stringutils.h>
 #include <vector>

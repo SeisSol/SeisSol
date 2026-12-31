@@ -47,6 +47,7 @@
 #include <cstddef>
 #include <limits>
 #include <memory>
+#include <mpi.h>
 #include <optional>
 #include <sstream>
 #include <string>

@@ -37,8 +37,7 @@
 #include "Common/Offset.h"
 #include "Initializer/BatchRecorders/DataTypes/ConditionalKey.h"
 #include "Initializer/BatchRecorders/DataTypes/EncodedConstants.h"
-
-#include <utility>
+#include "Kernels/LinearCK/DeviceGhostStates.h"
 #endif
 
 #ifndef ACL_DEVICE

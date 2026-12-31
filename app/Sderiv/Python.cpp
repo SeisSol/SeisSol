@@ -28,12 +28,17 @@
 #include <cstddef>
 #include <exception>
 #include <fstream>
+#include <ios>
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <pybind11/cast.h>
+#include <pybind11/detail/common.h>
+#include <pybind11/gil_safe_call_once.h>
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
-#include <pybind11/stl.h>
+#include <pybind11/pytypes.h>
+#include <pybind11/stl.h> // IWYU pragma: keep
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -104,6 +109,7 @@ Program compileText(const std::string& text, const std::string& file) {
   options.warn = [&](const std::string& warning) {
     const std::string message =
         (file.empty() ? "the program" : file) + " is unusually large: " + warning;
+    // NOLINTNEXTLINE(misc-include-cleaner): from <Python.h>, which pybind11 includes
     if (PyErr_WarnEx(PyExc_UserWarning, message.c_str(), 1) != 0) {
       throw py::error_already_set(); // which a filter of the warnings makes of it
     }
@@ -361,10 +367,12 @@ PYBIND11_MODULE(sderiv, module) {
   // sderiv.EvaluationError, a RuntimeError where a point does not meet a check of the program
   PYBIND11_CONSTINIT static py::gil_safe_call_once_and_store<py::object> errorType;
   errorType.call_once_and_store_result([&]() -> py::object {
+    // NOLINTNEXTLINE(misc-include-cleaner): from <Python.h>, which pybind11 includes
     return py::exception<SourceError>(module, "Error", PyExc_ValueError);
   });
-  py::register_exception<seissol::expr::EvaluationError>(
-      module, "EvaluationError", PyExc_RuntimeError);
+  // NOLINTNEXTLINE(misc-include-cleaner)
+  auto* const runtimeError = PyExc_RuntimeError;
+  py::register_exception<seissol::expr::EvaluationError>(module, "EvaluationError", runtimeError);
   // (pybind11 calls a function that takes the pointer by value)
   // NOLINTNEXTLINE(performance-unnecessary-value-param)
   py::register_exception_translator([](std::exception_ptr pointer) {

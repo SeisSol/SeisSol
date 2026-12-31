@@ -14,10 +14,8 @@
 #include "Expr/SubnormalNumbers.h"
 #include "Reader/Datafield/Interpolation.h"
 #include "Reader/Scripting/DataTable.h"
-#include "utils/logger.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>

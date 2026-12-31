@@ -28,6 +28,7 @@
 #include <cstddef>
 #include <initializer_list>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <utility>
@@ -231,13 +232,13 @@ std::string planeWaveModule(const PlaneWaveSum& sum, const std::vector<std::stri
         if (sum.origin.has_value()) {
           // one period of the mode
           term = concat({"select(land(lt(",
-                         literal(-0.5 * M_PI),
+                         literal(-0.5 * std::numbers::pi),
                          ", ",
                          theta,
                          "), lt(",
                          theta,
                          ", ",
-                         literal(1.5 * M_PI),
+                         literal(1.5 * std::numbers::pi),
                          ")), ",
                          term,
                          ", 0.0)"});
@@ -273,7 +274,7 @@ std::string planeWaveModule(const PlaneWaveSum& sum, const std::vector<std::stri
 std::vector<std::unique_ptr<InitialField>>
     planarwave(const CellMaterialData& materialData, ConfigId config, const Eigen::Vector3d& kVec) {
   const auto [modes, amplitudes] = defaultPlaneWaveModes(materialData, config);
-  const Eigen::Vector3d k = kVec.isZero(0.0) ? Eigen::Vector3d(M_PI, M_PI, M_PI) : kVec;
+  const Eigen::Vector3d k = kVec.isZero(0.0) ? Eigen::Vector3d::Constant(std::numbers::pi) : kVec;
   PlaneWaveSum sum;
   sum.waves.push_back(planeWaveModes(materialData, config, k, modes, amplitudes));
   sum.phase = phasePerSimulation(config);
@@ -284,9 +285,9 @@ std::vector<std::unique_ptr<InitialField>>
     superimposedPlanarwave(const CellMaterialData& materialData, ConfigId config) {
   const auto [modes, amplitudes] = defaultPlaneWaveModes(materialData, config);
   PlaneWaveSum sum;
-  for (const auto& k : {Eigen::Vector3d(M_PI, 0.0, 0.0),
-                        Eigen::Vector3d(0.0, M_PI, 0.0),
-                        Eigen::Vector3d(0.0, 0.0, M_PI)}) {
+  for (const auto& k : {Eigen::Vector3d(std::numbers::pi, 0.0, 0.0),
+                        Eigen::Vector3d(0.0, std::numbers::pi, 0.0),
+                        Eigen::Vector3d(0.0, 0.0, std::numbers::pi)}) {
     sum.waves.push_back(planeWaveModes(materialData, config, k, modes, amplitudes));
   }
   sum.phase = phasePerSimulation(config);
@@ -312,7 +313,7 @@ std::vector<std::unique_ptr<InitialField>>
       materialData, config, parameters.kVec, parameters.varField, parameters.ampField));
   // a zero at the origin; the wave travels in the direction of kVec, its wave length is
   // 2 pi / |kVec|
-  sum.phase = literal(0.5 * M_PI);
+  sum.phase = literal(0.5 * std::numbers::pi);
   sum.origin = parameters.origin;
   return fieldsOf(sum, config, "the travelling wave", false);
 }

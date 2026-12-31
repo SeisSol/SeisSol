@@ -45,8 +45,6 @@
 #include "Monitoring/Metric.h"
 #include "Monitoring/Trace.h"
 #include "Parallel/Runtime/HostRuntime.h"
-#include "Physics/GhostState.h"
-#include "Physics/NonlinearDirichlet.h"
 #include "SeisSol.h"
 #include "Solver/Settings.h"
 #include "Solver/TimeStepping/Actor/AbstractTimeCluster.h"
@@ -58,10 +56,10 @@
 #include <atomic>
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <limits>
 #include <string>
-#include <type_traits>
 #include <utility>
 #include <utils/logger.h>
 #include <vector>
@@ -73,6 +71,7 @@
 #include "Kernels/DeviceAux/IntegralAux.h"
 
 #include <Device/AbstractAPI.h>
+#include <type_traits>
 #endif
 
 namespace seissol::solver {

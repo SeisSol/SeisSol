@@ -9,7 +9,8 @@
 
 #ifdef USE_EASI
 
-#include "Reader/Datafield/AsagiReader.h"
+// (the whole type of the member asagiReader_, also without ASAGI)
+#include "Reader/Datafield/AsagiReader.h" // IWYU pragma: keep
 #include "Reader/Scripting/DataTable.h"
 
 #include <algorithm>

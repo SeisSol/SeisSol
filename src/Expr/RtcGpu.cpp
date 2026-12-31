@@ -10,10 +10,9 @@
 #include "Expr/Binding.h"
 #include "Expr/Codegen.h"
 #include "Expr/Expand.h"
+#include "Expr/Ir.h"
 #include "Expr/Lower.h"
 #include "Expr/Program.h"
-#include "Reader/Datafield/Grid.h"
-#include "Reader/Datafield/Interpolation.h"
 #include "Reader/Scripting/DataTable.h"
 
 #include <algorithm>

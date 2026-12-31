@@ -19,6 +19,7 @@
 #include "Expr/Record.h"
 #include "Expr/Rewrite.h"
 #include "Expr/RtcCpu.h"
+#include "Expr/RtcGpu.h"
 #include "Expr/RtcGpuDriver.h"
 #include "Expr/SubnormalNumbers.h"
 #include "Reader/Datafield/Grid.h"
@@ -36,13 +37,14 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <queue>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <system_error>
 #include <unordered_map>

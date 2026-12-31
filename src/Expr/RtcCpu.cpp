@@ -25,7 +25,6 @@
 #include "utils/logger.h"
 
 #include <algorithm>
-#include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -43,6 +42,7 @@
 #include <sstream>
 #include <string>
 #include <sys/stat.h>
+#include <sys/types.h>
 #include <sys/wait.h>
 #include <system_error>
 #include <tuple>
@@ -418,9 +418,11 @@ std::shared_ptr<ScratchFile> compile(const std::string& source, const std::strin
   int status = 0;
   waitpid(pid, &status, 0);
 
-  if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+  // NOLINTNEXTLINE(misc-include-cleaner): from <sys/wait.h>, where POSIX has them
+  const int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+  if (code != 0) {
     logWarning() << "expr: the CPU kernel did not compile (" << compilerCommand() << " exited with"
-                 << WEXITSTATUS(status) << "); falling back to the interpreter.";
+                 << code << "); falling back to the interpreter.";
     return nullptr;
   }
   return object;

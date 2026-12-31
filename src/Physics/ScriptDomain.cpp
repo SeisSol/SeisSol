@@ -8,14 +8,17 @@
 #include "Physics/ScriptDomain.h"
 
 #include "Common/ConfigRegistry.h"
+#include "Common/Constants.h"
 #include "Expr/Bounds.h"
 #include "Expr/Interval.h"
 #include "Expr/Program.h"
 #include "Expr/Proofs.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
+#include <map>
 #include <optional>
 #include <string>
 #include <utils/logger.h>

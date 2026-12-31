@@ -8,6 +8,8 @@
 #include "Expr/Program.h"
 
 #include "Expr/Ir.h"
+#include "Reader/Datafield/Grid.h"
+#include "Reader/Scripting/DataTable.h"
 #include "utils/logger.h"
 
 #include <algorithm>

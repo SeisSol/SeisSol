@@ -19,7 +19,6 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
-#include <new>
 #include <numeric>
 #include <stdexcept>
 #include <string>

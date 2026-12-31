@@ -16,11 +16,11 @@
 
 #include <algorithm>
 #include <cctype>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <optional>
 #include <ranges>
 #include <set>
@@ -34,7 +34,7 @@
 namespace seissol::expr::sderiv {
 
 // =============================================== catalogs (spec-defined) ====
-const std::unordered_map<std::string, double> Constants = {{"pi", M_PI}};
+const std::unordered_map<std::string, double> Constants = {{"pi", std::numbers::pi}};
 
 const std::unordered_map<std::string, Fn> Builtins = {
     {"sqrt", Fn::Sqrt},   {"abs", Fn::Abs},       {"exp", Fn::Exp},     {"log", Fn::Log},
