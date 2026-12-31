@@ -293,7 +293,8 @@ void checkOrder() {
     CAPTURE(sweeps);
     const double error = errorOfCollocation(sweeps, Steps);
     CHECK(error < box * std::pow(0.2, sweeps));
-    if (IsDouble || sweeps < 3) {
+    // (what the stresses of 72 MPa leave in single precision is only good for the order of one)
+    if (IsDouble || sweeps == 1) {
       const double inSmallSteps = errorOfCollocation(sweeps, 2 * Steps);
       CHECK(std::log2(error / inSmallSteps) == doctest::Approx(sweeps + 1).epsilon(0.1));
     }

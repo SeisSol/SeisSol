@@ -2058,8 +2058,9 @@ seissol_add_comparison(
     NAME identity-rs-fvw-tp-unregularized
     REFERENCE rupture-rs-fvw-tp
     CANDIDATE rupture-rs-fvw-tp-unregularized
-    TOLERANCE 1e-11
-    SINGLE_TOLERANCE 1e-4
+    TOLERANCE 1e-12
+    SINGLE_TOLERANCE 1e-5
+    SCALE vector
     RECEIVERS volume
     LABELS "identity;dr")
 

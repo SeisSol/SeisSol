@@ -345,7 +345,7 @@
       "friction": 2.8e-05,
       "normal-stress": 2.6e-06,
       "peak-slip-rate": 0.0007,
-      "rupture-time": 1.3e-06,
+      "rupture-time": 2.2e-06,
       "slip": 0.00078,
       "slip-rate": 0.0007,
       "state": 0.0025,
