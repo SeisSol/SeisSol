@@ -44,6 +44,9 @@
 #
 # for tetrahedral meshes only!
 
+"""Converts a tetrahedral mesh with data at its vertices from Tecplot to VTK's XML
+format."""
+
 import sys
 import numpy as np
 

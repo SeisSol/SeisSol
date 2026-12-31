@@ -6,6 +6,10 @@
 #
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
+"""Checks that the headers and source files end in .h, .cpp or .cu, and that their names
+are PascalCase; `--fix` renames the ones that are not, and `--dirs` looks at the
+directories as well."""
+
 import argparse
 import os
 import pathlib
@@ -16,6 +20,8 @@ import sys
 
 
 def main():
+    """Checks everything below the paths given; exits with 1 if some name does not
+    conform."""
     print("SeisSol Filename Conformity Checker")
 
     argParser = argparse.ArgumentParser()
@@ -26,6 +32,8 @@ def main():
     args = argParser.parse_args()
 
     class Found:
+        """Whether a name is not as it should be; the functions below set it."""
+
         found = False
 
     foundobj = Found()

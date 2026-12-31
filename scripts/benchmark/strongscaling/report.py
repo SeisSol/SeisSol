@@ -66,6 +66,7 @@ SCALING_COLUMNS = [
 
 
 def load_runs(path: Path) -> list[dict[str, Any]]:
+    """The rows of the table of the runs, with the numbers as numbers."""
     with path.open(newline="", encoding="utf-8") as stream:
         rows = list(csv.DictReader(stream))
     for row in rows:
@@ -88,6 +89,8 @@ def load_runs(path: Path) -> list[dict[str, Any]]:
 
 
 def metric_value(row: dict[str, Any], metric: str) -> float | None:
+    """The time of a run by the metric: `total`, `compute`, or the steady time scaled to
+    the whole run; None if the run has none."""
     if metric == "total":
         return row.get("wallTime")
     if metric == "compute":
@@ -101,11 +104,15 @@ def metric_value(row: dict[str, Any], metric: str) -> float | None:
 
 
 def median(values: list[float]) -> float | None:
+    """The median, or None without values."""
     return statistics.median(values) if values else None
 
 
 @dataclass
 class Point:
+    """The runs of a series on one number of nodes, with the median time, the speedup
+    and the parallel efficiency."""
+
     nodes: int
     ranks: int
     runs: int
@@ -116,6 +123,7 @@ class Point:
     efficiency: float | None = None
 
     def median_of(self, key: str) -> float | None:
+        """The median of a column over the runs of the point."""
         return median(
             [row[key] for row in self.rows if isinstance(row.get(key), float)]
         )
@@ -123,16 +131,21 @@ class Point:
 
 @dataclass
 class Series:
+    """The points of a build and variant over the number of nodes."""
+
     build: str
     variant: str
     points: list[Point] = field(default_factory=list)
 
     @property
     def label(self) -> str:
+        """The name of the series in tables and plots."""
         return f"{self.build}/{self.variant}"
 
 
 def make_series(rows: list[dict[str, Any]], metric: str) -> list[Series]:
+    """Groups the runs into series. Speedup and efficiency refer to the lowest number of
+    nodes of a series that has a time."""
     order: list[tuple[str, str]] = []
     for row in rows:
         key = (row["build"], row["variant"])
@@ -167,6 +180,7 @@ def make_series(rows: list[dict[str, Any]], metric: str) -> list[Series]:
 
 
 def scaling_rows(all_series: list[Series]) -> list[dict[str, Any]]:
+    """The rows of the table of the scaling, one per point."""
     rows = []
     for series in all_series:
         for point in series.points:
@@ -250,6 +264,8 @@ def checks(rows: list[dict[str, Any]], all_series: list[Series]) -> list[str]:
 
 
 def fmt(value: Any, digits: int = 3) -> str:
+    """The value for a table, a number with `digits` significant digits, nothing as a
+    dash."""
     if value is None or value == "":
         return "-"
     if isinstance(value, float):

@@ -1,3 +1,5 @@
+"""Extracts time steps, quantities and cells of an output to a new one."""
+
 import os
 import os.path
 import seissolxdmf
@@ -47,6 +49,8 @@ parser.add_argument(
 )
 args = parser.parse_args()
 class SeissolxdmfExtended(seissolxdmf.seissolxdmf):
+    """An output with a choice of time steps, and with the absolute slip rate."""
+
     def OutputTimes(self):
         """returns the list of output times written in the file"""
         root = self.tree.getroot()
@@ -85,6 +89,8 @@ class SeissolxdmfExtended(seissolxdmf.seissolxdmf):
         return sorted(list(set(lidt)))
 
     def ReadData(self, dataName, idt=-1):
+        """Reads a quantity. SR is computed from SRs and SRd if the output does not
+        contain it."""
         if dataName == "SR" and "SR" not in sx.ReadAvailableDataFields():
             SRs = super().ReadData("SRs", idt)
             SRd = super().ReadData("SRd", idt)
@@ -105,6 +111,7 @@ if spatial_filtering:
     xyzc = (xyz[connect[:, 0], :] + xyz[connect[:, 1], :] + xyz[connect[:, 2], :]) / 3.0
 
     def filter_cells(coords, filter_range):
+        """The cells whose coordinate is within the range."""
         m = 0.5 * (filter_range[0] + filter_range[1])
         d = 0.5 * (filter_range[1] - filter_range[0])
         return np.where(np.abs(coords[:] - m) < d)[0]

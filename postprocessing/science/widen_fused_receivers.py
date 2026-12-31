@@ -89,6 +89,8 @@ def widen(lines, fault):
 
 
 def main():
+    """Converts the files given on the command line and copies those that need no
+    change."""
     parser = argparse.ArgumentParser(
         description="Convert the text receivers of a fused run to a column per "
         "simulation, as SeisSol wrote them before."

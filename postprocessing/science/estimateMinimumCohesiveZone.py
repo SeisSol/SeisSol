@@ -1,3 +1,6 @@
+"""Estimates the width of the cohesive zone, (DS - RT) * Vr, from the last time step of
+a fault output, and prints its percentiles."""
+
 import argparse
 import seissolxdmf
 import numpy as np

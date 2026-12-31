@@ -39,6 +39,8 @@
 # @section DESCRIPTION
 #
 
+"""Starts the receiver viewer."""
+
 import sys
 from PyQt5 import QtWidgets
 import View
