@@ -3618,7 +3618,7 @@ foreach (law imposed:34 lsw:16 rs-fvw:103)
                       MESH ring432-fault-upright MATERIAL material-ring-slip.yaml
                       STEPS 768 TIMESTEP 6.103515625e-05
                       REQUIRE variant=curved "order>=3"
-                              "equations=elastic|anisotropic|viscoelastic"
+                              "equations=elastic|anisotropic|viscoelastic|damage"
                       FILES faultreceiver-ring.dat receiver-ring.dat
                       SET ${parameters} "DynamicRupture.XRef=0.0"
                           ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK}

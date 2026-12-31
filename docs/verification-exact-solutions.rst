@@ -342,12 +342,12 @@ Case                   FL     What it does
 ``ring-slip-rs-fvw``   103    follows a rate-and-state law with fast weakening
 ====================== ====== ======================================================
 
-They run on curved cells, from order 3 on, in the elastic, the anisotropic and the
-viscoelastic equations. Plane faces cannot slip along themselves here (see
-:doc:`curvilinear-elements`). The shape of the curved ones is a polynomial of degree
-two, which leaves a little of what plane faces do to the normal stress: order 6, which
-resolves more of it next to the edges, has a larger error there than order 3. At order 4,
-it falls to a quarter with faces of half the width.
+They run on curved cells, from order 3 on, in the elastic, the anisotropic, the
+viscoelastic and, in their elastic limit, the damaged equations. Plane faces cannot slip
+along themselves here (see :doc:`curvilinear-elements`). The shape of the curved ones is a
+polynomial of degree two, which leaves a little of what plane faces do to the normal
+stress: order 6, which resolves more of it next to the edges, has a larger error there
+than order 3. At order 4, it falls to a quarter with faces of half the width.
 
 The imposed slip rate FL=35 imposes all of the slip within the sub-step of the
 onset: its slip rate, and the field it sends out, depend on the time step and

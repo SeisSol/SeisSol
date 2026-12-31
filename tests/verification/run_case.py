@@ -3022,7 +3022,11 @@ def compare_sliding_ring(
             problem.radiated(series, radius - problem.relaxation.radius),
             np.column_stack((outwards, np.cross(axis, outwards), axis)),
         )
-        found.append(_volume_deviations(names, rows, step, fields))
+        medium = problem.left if radius < problem.relaxation.radius else problem.right
+        found.append(
+            # only a damaged solid needs the stiffness, which is isotropic here
+            _volume_deviations(names, rows, step, fields, stiffness=medium.stiffness)
+        )
         largest.append([np.linalg.norm(field, axis=1).max() for field in fields[:2]])
     for name, scales in zip(("velocity", "stress"), np.transpose(largest)):
         for each, scale in zip(found, scales):

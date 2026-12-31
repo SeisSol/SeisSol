@@ -5,9 +5,11 @@
 #
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
-# The media of a ring whose layers slide past each other (see ringfault.py): two solids, the outer one
-# the softer, in both of which an anelastic configuration damps the waves. The stiffness tensors are
-# those of isotropic solids.
+# The media of a ring whose layers slide past each other (see ringfault.py): two solids, the
+# outer one the softer, in both of which an anelastic configuration damps the waves. The
+# stiffness tensors are those of isotropic solids, and a damaged solid stays in its elastic
+# limit, with a damage of zero that does not grow. Above 2 / sqrt(3), xi0 leaves it the
+# timestep of the elastic solid as well.
 !Any
 components:
   # a solid with the wave speeds 5543 and 3200 m/s
@@ -18,6 +20,17 @@ components:
         rho:    2700.0
         mu:     2.7648e10
         lambda: 2.7648e10
+        mu0:    2.7648e10
+        lambda0: 2.7648e10
+        gammaR: 3.31776e10
+        xi0:    1.2
+        Cd:     0.0
+        eps_xx0: 0.0
+        eps_yy0: 0.0
+        eps_zz0: 0.0
+        eps_xy0: 0.0
+        eps_yz0: 0.0
+        eps_xz0: 0.0
         Qp:     60.0
         Qs:     30.0
         c11:    8.2944e10
@@ -49,6 +62,17 @@ components:
         rho:    2600.0
         mu:     2.0384e10
         lambda: 2.0384e10
+        mu0:    2.0384e10
+        lambda0: 2.0384e10
+        gammaR: 2.44608e10
+        xi0:    1.2
+        Cd:     0.0
+        eps_xx0: 0.0
+        eps_yy0: 0.0
+        eps_zz0: 0.0
+        eps_xy0: 0.0
+        eps_yz0: 0.0
+        eps_xz0: 0.0
         Qp:     40.0
         Qs:     20.0
         c11:    6.1152e10
