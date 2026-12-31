@@ -274,9 +274,8 @@ struct LTSThermalPressurization {
   /// the Fourier coefficient of the change of temperature at one wavenumber, per point; the
   /// wavenumbers of a face follow each other: the index is ltsFace * tpGridPointCount + tpGridPoint
   struct Theta : public initializer::VariantVariable<PointReals> {};
-  /// as Theta, of the combination of pore pressure and temperature that
-  /// dr::friction_law::ThermalPressurization explains
-  struct Sigma : public initializer::VariantVariable<PointReals> {};
+  /// as Theta, for the pore pressure
+  struct PressureSpectrum : public initializer::VariantVariable<PointReals> {};
   /// the half width of the shear zone (m), per point
   struct HalfWidthShearZone : public initializer::VariantVariable<PointReals> {};
   /// the hydraulic diffusivity (m^2/s), per point
