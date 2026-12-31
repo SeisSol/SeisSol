@@ -3500,7 +3500,9 @@ def compare_cohesive_zone(reference, faults, simulations):
     zones = faults.get("cohesiveZone") or []
     if len(zones) != simulations:
         raise SystemExit("the summary of the run holds no cohesive zone")
-    median, narrow = np.quantile(widths, (0.5, 0.05), method="inverted_cdf")
+    # (what NumPy calls the quantiles of the "inverted_cdf", which it knows since version 1.22)
+    widths = np.sort(widths)
+    median, narrow = (widths[math.ceil(q * widths.size) - 1] for q in (0.5, 0.05))
     # (there are laws for which SeisSol expects nothing)
     expected = faults.get("expectedCohesiveZone") or []
     pairs = {
