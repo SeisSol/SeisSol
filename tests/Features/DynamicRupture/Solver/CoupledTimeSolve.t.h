@@ -642,6 +642,44 @@ TEST_CASE_TEMPLATE_DEFINE("DR coupled time solve: the interface of the laws of r
 
 TEST_CASE_TEMPLATE_APPLY(CoupledTimeSolveInterface, DynamicRuptureConfigs);
 
+// The low-velocity friction of a fault that strengthens with the slip rate falls to zero at the
+// lowest slip rates, and there the state variable of the steady state has no bound: the state of a
+// fault at rest does not move all the same. In double precision, the steady-state friction is
+// already zero where its slope is not yet (1 + (V / V_w)^8 rounds to one).
+TEST_CASE_TEMPLATE_DEFINE("DR coupled time solve: a fault that strengthens with the slip rate" *
+                              doctest::test_suite("dynamicrupture"),
+                          Cfg,
+                          CoupledTimeSolveStrengthening) {
+  using namespace coupledtest;
+  using real = Real<Cfg>;
+  using LawT = FastVelocityWeakeningLaw<Cfg, NoTP<Cfg>>;
+
+  const auto keepsItsState = [](double a, double slipRate) {
+    CAPTURE(a);
+    CAPTURE(slipRate);
+    const Face<Cfg> face(a, 0.01, 0.55, 0.25, 1e-6);
+    const auto parameters = LawT::coupledParameters(face.data, 0, 0);
+    const auto step =
+        LawT::coupledStateStep(parameters, static_cast<real>(slipRate), static_cast<real>(1e-3));
+    CHECK(std::isfinite(step.steadyState));
+    CHECK(relative(step.steadyStateSlope, -a, 1) <= 1e-6);
+
+    constexpr auto State = static_cast<real>(0.4);
+    const real state = LawT::coupledState(step, State);
+    CHECK(relative(state, State, 1) <= 1e-15);
+    real slope{};
+    real decay{};
+    LawT::coupledStateDerivatives(step, State, state, slope, decay);
+    CHECK(std::abs(slope) <= static_cast<real>(1e-14));
+    CHECK(relative(decay, 1, 1) <= 1e-15);
+  };
+  keepsItsState(0.02, static_cast<double>(rs::almostZero<real>()));
+  keepsItsState(0.04, static_cast<double>(rs::almostZero<real>()));
+  keepsItsState(0.04, 1e-15);
+}
+
+TEST_CASE_TEMPLATE_APPLY(CoupledTimeSolveStrengthening, DynamicRuptureConfigs);
+
 TEST_CASE_TEMPLATE_DEFINE("DR coupled time solve: a step of a face as with the sequential solve" *
                               doctest::test_suite("dynamicrupture"),
                           Cfg,
@@ -768,34 +806,33 @@ TEST_CASE_TEMPLATE_DEFINE("DR coupled time solve: points at the ends of the rang
     under(0.4, 1e-8, 1e6);
   }
 
-  // A fault that strengthens with the slip rate so much that the steady-state friction is zero at
-  // the lowest slip rates, where the state variable of the steady state has no bound.
-  const Face<Cfg> strengtheningFace(0.02, 0.01, 0.55, 0.25, 1e-6);
-  const auto strengthening = LawT::coupledParameters(strengtheningFace.data, 0, 0);
-  SUBCASE("at the lowest slip rate, a strengthening fault keeps its state variable") {
-    const auto step =
-        LawT::coupledStateStep(strengthening, rs::almostZero<real>(), static_cast<real>(1e-3));
-    const auto state = static_cast<real>(0.4);
-    CHECK(LawT::coupledState(step, state) == state);
-    real slope{};
-    real decay{};
-    LawT::coupledStateDerivatives(step, state, state, slope, decay);
-    CHECK(std::abs(slope) <= static_cast<real>(1e-30));
-    CHECK(decay == static_cast<real>(1));
-  }
+  // Faults that strengthen with the slip rate so much that the steady-state friction is zero at the
+  // lowest slip rates, where the state variable of the steady state has no bound.
+  constexpr double Sigma = 5e7;
   SUBCASE("a strengthening fault under a load that falls within the step") {
     // From the slip rate of the start, the step to the lower load ends below zero if it is linear
     // in the slip rate, as the radiation damping dominates the residual.
+    const Face<Cfg> strengtheningFace(0.02, 0.01, 0.55, 0.25, 1e-6);
     constexpr double Start = 1.0;
     constexpr double State = 0.43;
-    constexpr double Sigma = 5e7;
     const double strength = Sigma * (State + 0.02 * std::log(Start / 1e-6));
     for (std::uint32_t o = 0; o < TimePoints; ++o) {
       const double residual = o % 2 == 0 ? 0.6 : -2.1;
       problem.absSigma[o] = static_cast<real>(Sigma);
       problem.tau[o] = static_cast<real>(strength + 4.6e6 * (Start + residual));
     }
-    check(strengthening, State, Start);
+    check(LawT::coupledParameters(strengtheningFace.data, 0, 0), State, Start);
+  }
+  SUBCASE("a strengthening fault at rest slips under a load") {
+    // the steady-state friction at the start is zero, its slope not yet in double precision
+    const Face<Cfg> strengtheningFace(0.04, 0.01, 0.55, 0.25, 1e-6);
+    constexpr double State = 0.5;
+    for (std::uint32_t o = 0; o < TimePoints; ++o) {
+      const double slipRate = 1e-9 * (o + 1);
+      problem.absSigma[o] = static_cast<real>(Sigma);
+      problem.tau[o] = static_cast<real>(Sigma * (State + 0.04 * std::log(slipRate / 1e-6)));
+    }
+    check(LawT::coupledParameters(strengtheningFace.data, 0, 0), State, 1e-20);
   }
 }
 

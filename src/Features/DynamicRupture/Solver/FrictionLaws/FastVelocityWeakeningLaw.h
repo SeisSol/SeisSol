@@ -295,12 +295,14 @@ class FastVelocityWeakeningLaw
       // (The friction of a fault that strengthens with the slip rate falls to zero at the lowest
       // ones, and the state variable of its steady state without bound. The bound leaves the
       // product with the relaxation, which vanishes there, a number.)
-      const real difference =
-          std::max(-expm1(static_cast<real>(-2) * c), std::numeric_limits<real>::min());
-      step.steadyState += p.a * log(difference);
-      // coth(f_ss / a) = (2 - d) / d
+      const real difference = -expm1(static_cast<real>(-2) * c);
+      step.steadyState += p.a * log(std::max(difference, std::numeric_limits<real>::min()));
+      // coth(f_ss / a) = (2 - d) / d; the bound does not change with the slip rate, although the
+      // friction rounds to zero while its slope, mu_w (V / V_w)^8 there, does not yet
       step.steadyStateSlope =
-          frictionSlope * ((static_cast<real>(2) - difference) / difference) - p.a;
+          (difference > Zero ? frictionSlope * ((static_cast<real>(2) - difference) / difference)
+                             : Zero) -
+          p.a;
     }
     step.slip = slipRate * (timeIncrement * p.invSl0);
     step.relaxation = -expm1(-step.slip);
