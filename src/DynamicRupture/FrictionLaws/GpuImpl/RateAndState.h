@@ -64,7 +64,7 @@ class RateAndStateBase : public BaseFrictionSolver<Cfg, RateAndStateBase<Cfg, De
 
     updateStateVariableIterative(ctx, timeIndex);
 
-    TPMethod::finalizeFluidPressure(ctx, timeIndex);
+    TPMethod::finalizeFluidPressure(ctx, shearHeating(ctx), timeIndex);
     updateDirectionAndProjections(ctx);
     updateNormalStress(ctx);
     calcSlipRateAndTraction(ctx, timeIndex);
@@ -186,8 +186,8 @@ class RateAndStateBase : public BaseFrictionSolver<Cfg, RateAndStateBase<Cfg, De
     bool hasConvergedInner = true;
 
     // The pressurization of this step is affine in the shear heating, so one walk over the
-    // wavenumber grid covers every iteration below; what the iterations then do is evaluate two
-    // coefficients.
+    // wavenumber grid covers every iteration below. They need no pressure of their own: the inner
+    // solve takes the one that the shear heating at its trial slip rate leaves.
     TPMethod::prepareFluidPressure(ctx, timeIndex);
 
     for (uint32_t j = 0; j < ctx.data->drParameters.rsNumberStateVariableUpdates; j++) {
@@ -196,9 +196,7 @@ class RateAndStateBase : public BaseFrictionSolver<Cfg, RateAndStateBase<Cfg, De
       if constexpr (!Derived::FoldsStateVariable) {
         Derived::updateStateVariable(ctx, dt);
       }
-      TPMethod::applyShearHeating(ctx);
       const real invEta = updateDirectionAndProjections(ctx);
-      updateNormalStress(ctx);
 
       const auto localStateVariable = ctx.stateVariableBuffer;
       const auto normalStressStick = ctx.initialVariables.normalStressStick;
@@ -356,13 +354,42 @@ class RateAndStateBase : public BaseFrictionSolver<Cfg, RateAndStateBase<Cfg, De
     }
   }
 
+  /// tau * V, the shear heating of this step at the slip rate that the solve has found: under the
+  /// normal stress that this heating leaves, as in the solve.
+  SEISSOL_DEVICE static real shearHeating(FrictionLawContext<Cfg>& __restrict ctx) {
+    const real slipRate = ctx.data->slipRateMagnitude[ctx.ltsFace][ctx.pointIndex];
+    const real mu = ctx.data->mu[ctx.ltsFace][ctx.pointIndex];
+    return -mu *
+           normalStressAt(ctx,
+                          ctx.initialVariables.normalStressStick,
+                          ctx.initialVariables.etaNormal,
+                          slipRate,
+                          mu) *
+           slipRate;
+  }
+
+  /// The effective normal stress at the slip rate `slipRate` with the friction coefficient `mu`,
+  /// with the pressure of the shear heating of this step.
+  template <typename S>
+  SEISSOL_DEVICE static S normalStressAt(FrictionLawContext<Cfg>& __restrict ctx,
+                                         real normalStressStick,
+                                         real etaNormal,
+                                         S slipRate,
+                                         S mu) {
+    return rs::effectiveNormalStress(
+        stickAt(normalStressStick, etaNormal, TPMethod::fluidPressureOffset(ctx), slipRate),
+        TPMethod::fluidPressureSlope(ctx),
+        slipRate,
+        mu);
+  }
+
   /**
    * The normal stress a trial slip rate belongs to, before the pressurization of this step: the
    * stick, less the pore pressure the step reaches without shear heating (pressureOffset), and less
    * the normal traction the slip moves through the anisotropic coupling, which vanishes for every
    * other material. rs::effectiveNormalStress adds the pressurization by the shear heating of the
    * trial slip rate. The effective normal stress of updateNormalStress is no stick here: it already
-   * holds the pressure of the shear heating of the previous iterate.
+   * holds the pressure of a shear heating.
    */
   template <typename S>
   SEISSOL_DEVICE static S
@@ -465,12 +492,7 @@ class RateAndStateBase : public BaseFrictionSolver<Cfg, RateAndStateBase<Cfg, De
       // moves the normal coupling and the pressurization out of the outer fixed point and into
       // this Newton. The dual carries d|sigma|/dV of the whole composition, including the part
       // that reaches through mu.
-      const Dual<real> sigmaDual = rs::effectiveNormalStress(
-          stickAt(normalStressStick, etaNormal, TPMethod::fluidPressureOffset(ctx), trial),
-          TPMethod::fluidPressureSlope(ctx),
-          trial,
-          mu);
-      const auto absSigmaDual = abs(sigmaDual);
+      const auto absSigmaDual = abs(normalStressAt(ctx, normalStressStick, etaNormal, trial, mu));
       const real absSigma = absSigmaDual.value;
       const real dAbsSigma = absSigmaDual.derivative;
       const real g = -invEtaS * (absSigma * muF - tau) - x;
@@ -563,9 +585,9 @@ class RateAndStateBase : public BaseFrictionSolver<Cfg, RateAndStateBase<Cfg, De
    *   sigma(V) = sigma_stick - V * etaNormal,   etaNormal = (eta * n)_n
    * For every isotropic material etaNormal is zero and this reduces to the previous formula.
    *
-   * The slip rate is taken from the previous outer fixed-point iteration (or, on entry, from the
-   * previous time step). normalStressStick keeps the part that does not depend on it, so that the
-   * Newton solve can follow sigma(V) itself.
+   * The slip rate is taken from slipRateMagnitude, i.e. from the previous time step or, after the
+   * solve, from this one, and so is the pressure of the pore fluid. normalStressStick keeps the
+   * part that does not depend on them, so that the Newton solve can follow sigma(V) itself.
    */
   SEISSOL_DEVICE static void updateNormalStress(FrictionLawContext<Cfg>& __restrict ctx) {
     // the stick keeps what does not follow this step's shear heating; the pressurization enters

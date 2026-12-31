@@ -23,9 +23,8 @@ class NoTP {
   SEISSOL_DEVICE static void prepareFluidPressure(FrictionLawContext<Cfg>& __restrict ctx,
                                                   uint32_t timeIndex) {}
 
-  SEISSOL_DEVICE static void applyShearHeating(FrictionLawContext<Cfg>& __restrict ctx) {}
-
   SEISSOL_DEVICE static void finalizeFluidPressure(FrictionLawContext<Cfg>& __restrict ctx,
+                                                   real tauV,
                                                    uint32_t timeIndex) {}
 
   SEISSOL_DEVICE static real getFluidPressure(FrictionLawContext<Cfg>& /*unused*/) {

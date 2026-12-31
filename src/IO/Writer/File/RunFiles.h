@@ -8,12 +8,8 @@
 #ifndef SEISSOL_SRC_IO_WRITER_FILE_RUNFILES_H_
 #define SEISSOL_SRC_IO_WRITER_FILE_RUNFILES_H_
 
-#include "Common/Filesystem.h"
-
-#include <ctime>
 #include <string>
 #include <unordered_set>
-#include <utils/timeutils.h>
 
 namespace seissol::io::writer::file {
 
@@ -38,20 +34,11 @@ struct RunFiles {
 /**
  * @brief Moves an existing file @p name out of the way, to a name carrying the time of the move.
  *
- * Meant to be called on one rank only, before the file is created anew.
+ * Meant to be called on one rank only, before the file is created anew. An Xdmf file refers to its
+ * data by their names. So once it is moved, it refers to the backups of those data files that have
+ * been moved as well; the output that replaces it writes them first.
  */
-inline void backUpFile(const std::string& name) {
-  const auto path = std::filesystem::path(name);
-  if (!seissol::directoryExists(std::filesystem::directory_entry(path))) {
-    return;
-  }
-  // one stamp for all files of this process, so that the backups of one restart belong together
-  static const std::string Stamp =
-      utils::TimeUtils::timeAsString(BackupTimeStampFormat, std::time(nullptr));
-  auto backup = path;
-  backup.replace_filename(path.stem().string() + ".bak_" + Stamp + path.extension().string());
-  std::filesystem::rename(path, backup);
-}
+void backUpFile(const std::string& name);
 
 } // namespace seissol::io::writer::file
 

@@ -84,6 +84,29 @@ default where the GPU shares its memory with the CPU (e.g. Grace Hopper, Grace B
 APUs). The host then keeps a copy of the data; on an APU, it takes memory from the same pool as the
 GPU. ``SEISSOL_USM=1`` brings back the former behavior.
 
+Thermal pressurization
+~~~~~~~~~~~~~~~~~~~~~~
+(since SeisSol refuses thermal pressurization where it has no effect)
+
+SeisSol stops with an error if ``thermalPress = 1`` is set with a friction law other than the
+rate-and-state ones (FL=3, 4, 7 and 103). It used to ignore the parameter, although the log said
+``Thermal pressurization: on``; ``thermalPress = 0`` gives the results of before.
+
+The pore pressure is accurate for any hydraulic and thermal diffusivity now. It used to lose digits
+where the two are close to each other, above all in single precision and in long runs, and was not a
+number where they are equal.
+
+The pore fluid takes the heat of the slip rate that the friction solver finds for the same moment now.
+It used to take the heat of an iteration before, so that the strength of the fault did not quite match
+the traction on it. The thinner the shear zone is, and the longer the time step, the more the results
+change: in TPV105, the pore pressure changes by 0.0002 %, and by 0.1 % if ``tp_halfWidthShearZone`` is
+0.5 mm in place of 20 mm.
+
+For that, a checkpoint of a run with thermal pressurization holds the spectrum of the pore pressure as
+``pressureSpectrum``, where it used to hold a combination of it with the one of the temperature as
+``sigma``. A checkpoint written before does not have it: SeisSol warns, and the pore pressure would set
+out without its history, so please start such a run anew.
+
 The files of a mesh output in VTKHDF
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 (since a single time series is the default of VTKHDF)
@@ -92,8 +115,8 @@ A mesh output written as VTKHDF (with a ``vtkorder``) that is given no grouping
 of its steps writes them all into one file, as a VTKHDF time series
 (``monolith``), instead of one file per step; see :ref:`io_infrastructure`. Setting
 ``outputtimeseries = 'snapshot'`` in the ``output`` section brings back a file
-per step for all mesh outputs. An output written as Xdmf writes a file per step
-as before.
+per step for all mesh outputs written as VTKHDF. Nothing changes for an output
+written as Xdmf, whose files hold all steps anyway.
 
 The numerical flux next to the fault on several ranks
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -332,13 +355,15 @@ Output file names
 ~~~~~~~~~~~~~~~~~
 (since the unification of the output modules)
 
-Every mesh output is now named after what it holds, so three file names changed.
-Post-processing that opens them by name has to follow.
+Every mesh output is now named after the part of the mesh it covers, so four file
+names changed, and the data of the Xdmf outputs has moved. Post-processing that
+opens them by name has to follow.
 
 * The wavefield written through Xdmf was ``<prefix>.xdmf``; it is now
-  ``<prefix>-wavefield.xdmf``, next to the ``<prefix>-wavefield.vtkhdf`` that the
-  high-order output already used. The bare prefix carried no indication of what
-  was in the file.
+  ``<prefix>-volume.xdmf``. The bare prefix carried no indication of what was in the
+  file. (development versions in between called it ``<prefix>-wavefield.xdmf``)
+* The high-order wavefield output was ``<prefix>-wavefield.vtkhdf``; it is now
+  ``<prefix>-volume.vtkhdf``, matching the Xdmf output.
 * The high-order free-surface output was ``<prefix>-free-surface.vtkhdf``; it is
   now ``<prefix>-surface.vtkhdf``, which is what the Xdmf free-surface output has
   always been called.
@@ -346,6 +371,14 @@ Post-processing that opens them by name has to follow.
   it is now ``<prefix>-fault.vtkhdf``, matching the Xdmf fault output. The output
   it is distinguished from -- the on-fault receivers -- is written by a different
   module under a different name, so the qualifier distinguished nothing.
+* The data of an Xdmf output, e.g. of the fault, was in the groups ``/mesh0`` of
+  ``<prefix>-fault_cell.h5`` and ``<prefix>-fault_vertex.h5``, or in the folders
+  ``<prefix>-fault_cell/mesh0`` and ``<prefix>-fault_vertex/mesh0`` for the
+  ``posix`` backend. It is now beside the ``.xdmf`` file: in
+  ``<prefix>-fault-data.h5``, e.g. ``/SRs``, or in one file per field, e.g.
+  ``<prefix>-fault-data-SRs.bin``. The fields and the mesh (``connect`` and
+  ``geometry``) keep their names, see :ref:`xdmf_files`. ParaView, seissolxdmf and
+  other readers that follow the ``.xdmf`` file need no change.
 
 Refined wavefield output
 ~~~~~~~~~~~~~~~~~~~~~~~~
