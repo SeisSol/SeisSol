@@ -11,7 +11,8 @@
 #include <doctest.h>
 
 #include "Core/Common/BasicTypedefs.h"
-#include "FaceCoupling.t.h"
+#include "CoupledMedia.h"
+#include "InterfaceVariables.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/FaceCoupling.h"
@@ -31,26 +32,6 @@ using namespace facecouplingtest;
 
 /// The scale of the normals in the tests.
 constexpr double NormalScale = 0.37;
-
-/// The interface variables of a cell of the material `MaterialT` in the state `state` of the
-/// quantities of its Riemann problem at a point with the scaled normal `normal`.
-template <typename MaterialT>
-model::InterfaceVariables<MaterialT>::Vector variablesOf(const Eigen::VectorXd& state,
-                                                         const Eigen::Vector3d& normal) {
-  using Variables = model::InterfaceVariables<MaterialT>;
-  typename Variables::Vector variables;
-  if constexpr (Variables::Fluid) {
-    variables << state(0), state.segment<3>(1).dot(normal);
-  } else {
-    variables.template head<3>() = stressTensor(state.head<6>()) * normal;
-    variables.template segment<3>(Variables::Pairs) = state.segment<3>(6);
-    if constexpr (Variables::Porous) {
-      variables(3) = -state(9);
-      variables(7) = state.segment<3>(10).dot(normal);
-    }
-  }
-  return variables;
-}
 
 /// Checks two sets of the interface variables of a cell of `MaterialT` against each other, the ones
 /// like a traction to the scale of the stresses in the tests.

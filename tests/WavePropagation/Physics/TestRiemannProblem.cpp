@@ -7,8 +7,5 @@
 
 #include <doctest.h>
 
-#include "CoupledCorrector.t.h" // IWYU pragma: keep
-#include "FaceCorrector.t.h"    // IWYU pragma: keep
-#include "FaceCoupling.t.h"     // IWYU pragma: keep
+#include "FaceCoupling.t.h" // IWYU pragma: keep
 #include "GodunovState.t.h"
-#include "InterfaceFlux.t.h" // IWYU pragma: keep

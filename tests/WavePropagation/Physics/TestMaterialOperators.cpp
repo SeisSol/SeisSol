@@ -7,10 +7,9 @@
 
 #include <doctest.h>
 
-#include "CoefficientStructure.t.h" // IWYU pragma: keep
-#include "InverseWeight.t.h"        // IWYU pragma: keep
-#include "NodalCorrector.t.h"       // IWYU pragma: keep
-#include "NodalEnergy.t.h"          // IWYU pragma: keep
+#include "InverseWeight.t.h"  // IWYU pragma: keep
+#include "NodalCorrector.t.h" // IWYU pragma: keep
+#include "NodalEnergy.t.h"    // IWYU pragma: keep
 // the volume term and the time derivatives of the solvers whose volume kernel forms the field
 #if defined(SEISSOL_KERNELS_LINEARCK) || defined(SEISSOL_KERNELS_STP)
 #include "NodalDerivatives.t.h" // IWYU pragma: keep
