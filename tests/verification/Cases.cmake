@@ -1893,7 +1893,7 @@ set(SEISSOL_SPONGE_LTS
     NO_SNAPSHOT
     ACTIVITY "v1:1e-12"
     FILES sponge-thin.yaml
-    LABELS "identity;sponge;lts")
+    LABELS "identity;sponge;lts;long")
 seissol_add_minitest(
     NAME sponge-thin-gts
     ${SEISSOL_SPONGE_LTS}
@@ -1912,13 +1912,13 @@ seissol_add_comparison(
     CANDIDATE sponge-thin-lts-mpi1
     TOLERANCE 4e-2
     SCALE vector
-    LABELS "identity;sponge;lts")
+    LABELS "identity;sponge;lts;long")
 seissol_add_comparison(
     NAME bitwise-sponge-thin-lts
     REFERENCE sponge-thin-lts-mpi1
     CANDIDATE sponge-thin-lts-mpi3
     TOLERANCE 0
-    LABELS "bitwise;sponge;lts;mpi")
+    LABELS "bitwise;sponge;lts;mpi;long")
 # where the waves would grow, or the file says nothing of a sponge
 seissol_add_minitest(
     NAME reject-sponge-negative
@@ -2192,8 +2192,9 @@ seissol_add_comparison(
     NAME identity-rs-fvw-tp-unregularized
     REFERENCE rupture-rs-fvw-tp
     CANDIDATE rupture-rs-fvw-tp-unregularized
-    TOLERANCE 1e-11
-    SINGLE_TOLERANCE 1e-4
+    TOLERANCE 1e-12
+    SINGLE_TOLERANCE 1e-5
+    SCALE vector
     RECEIVERS volume
     LABELS "identity;dr")
 
