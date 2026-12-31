@@ -35,6 +35,7 @@ import json
 import math
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1685,39 +1686,91 @@ def record(path, payload):
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
+def started_processes(pid):
+    """The process, and all processes that it has started, directly or through others (on Linux)."""
+    children = {}
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            # behind the name of the program, which may hold anything: the state and the parent
+            parent = stat.read_text(errors="replace").rpartition(")")[2].split()[1]
+        except OSError:
+            continue  # over in the meantime
+        children.setdefault(int(parent), []).append(int(stat.parent.name))
+    processes, new = [], [pid]
+    while new:
+        processes.extend(new)
+        new = [child for process in new for child in children.get(process, [])]
+    return processes
+
+
+def write_stacks(pid, log):
+    """Writes the stacks of all threads of a run to its log, as far as the debugger gets at them."""
+    debugger = shlex.split(os.environ.get("SEISSOL_CASE_DEBUGGER", "gdb"))
+    for process in started_processes(pid):
+        log.write(f"\nThe stacks of process {process}:\n".encode())
+        log.flush()
+        command = [*debugger, "-batch", "-ex", "thread apply all backtrace"]
+        try:
+            subprocess.run(
+                [*command, "-p", str(process)],
+                check=False,
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                timeout=300,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            log.write(f"{error}\n".encode())
+            log.flush()
+
+
 def run_logged(command, path, **arguments):
     """
     Runs a command whose output (both streams) goes to a file, from its start on: CTest ends a run
-    that hangs, and then this is all that tells where it was.
+    that hangs, and then this is all that tells where it was. If it takes longer than
+    SEISSOL_CASE_STACKS_AFTER seconds (from the environment), the stacks of its threads go there too.
 
     Returns its exit code and the output.
     """
+    limit = float(os.environ.get("SEISSOL_CASE_STACKS_AFTER") or "inf")
     with open(path, "wb") as log:
-        completed = subprocess.run(
-            command, check=False, stdout=log, stderr=subprocess.STDOUT, **arguments
-        )
-    return completed.returncode, path.read_bytes()
+        with subprocess.Popen(
+            command, stdout=log, stderr=subprocess.STDOUT, **arguments
+        ) as run:
+            try:
+                run.wait(limit if limit < math.inf else None)
+            except subprocess.TimeoutExpired:
+                write_stacks(run.pid, log)
+    return run.returncode, path.read_bytes()
 
 
 def run_ranks(command, path, ranks, cwd, env):
     """
-    Runs a command that starts `ranks` ranks, as run_logged does; several ranks get a directory of
-    their own for the memory that they share.
+    Runs a command that starts `ranks` ranks, as run_logged does. Several ranks run with these
+    settings of Open MPI, unless the environment has its own:
 
-    Open MPI names the files of this memory after the node, the user and a number of 16 bits for the
-    run, a hash of the process id of mpiexec. Two runs at the same time that get the same number
-    write into each other's memory: where CTest had started dozens of them side by side, one crashed
-    in an MPI_Allreduce, and another one waited in MPI_Init until its time was up.
+    - A directory of their own for the memory that they share. Open MPI names the files of this
+      memory after the node, the user and a number of 16 bits for the run, a hash of the process id
+      of mpiexec. Two runs at the same time that get the same number write into each other's
+      memory: where CTest had started dozens of them side by side, one crashed in an
+      MPI_Allreduce, and another one waited in MPI_Init until its time was up.
+    - No UCX for their shared windows. Open MPI 5 offers each window to UCX, which sets itself up
+      for it, and gives up again where it finds no network card. Meanwhile, it follows the memory
+      of the whole process, and can clear the error number of a thread that opens a file. If two
+      ranks create the semaphore of this file at the same moment, sem_open of glibc then fails
+      instead of trying again, and the ranks wait for each other for good. Without UCX, runs with
+      output through such windows are also several times faster.
     """
-    if ranks == 1 or not os.access(SHARED_MEMORY, os.W_OK):
+    if ranks == 1:
         return run_logged(command, path, cwd=cwd, env=env)
+    settings = {"OMPI_MCA_osc": "^ucx", **env}
+    if not os.access(SHARED_MEMORY, os.W_OK):
+        return run_logged(command, path, cwd=cwd, env=settings)
     with tempfile.TemporaryDirectory(prefix="seissol-", dir=SHARED_MEMORY) as directory:
         # for the messages of Open MPI 5, for those of Open MPI 4, and for the windows of both
-        own = {
-            f"OMPI_MCA_{part}_backing_directory": directory
-            for part in ("btl_sm", "btl_vader", "osc_sm")
-        }
-        return run_logged(command, path, cwd=cwd, env={**own, **env})
+        for part in ("btl_sm", "btl_vader", "osc_sm"):
+            settings.setdefault(f"OMPI_MCA_{part}_backing_directory", directory)
+        return run_logged(command, path, cwd=cwd, env=settings)
 
 
 def _command_run(args):

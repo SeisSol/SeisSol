@@ -96,7 +96,7 @@ jobs:
       - name: apt-get
         run: |
           sudo apt-get update
-          sudo apt-get install ninja-build hdf5-tools libeigen3-dev libhdf5-openmpi-dev libomp-dev libopenmpi-dev libyaml-cpp-dev openmpi-bin openmpi-common python3 python3-pip clang
+          sudo apt-get install ninja-build gdb hdf5-tools libeigen3-dev libhdf5-openmpi-dev libomp-dev libopenmpi-dev libyaml-cpp-dev openmpi-bin openmpi-common python3 python3-pip clang
 
           # h5py for the verification tests, which write their meshes with it
           sudo pip3 install setuptools numpy h5py --break-system-packages
@@ -138,6 +138,12 @@ jobs:
         env:
           CXX: ${{ matrix.setup.cxx }}
           THREADS: ${{ matrix.setup.threads }}
+          # a verification case that hangs (none takes five minutes otherwise) writes the stacks of
+          # its threads to its log, with the names and lines of the libraries of Ubuntu
+          SEISSOL_CASE_STACKS_AFTER: 900
+          SEISSOL_CASE_DEBUGGER: >-
+            sudo -n env DEBUGINFOD_URLS=https://debuginfod.ubuntu.com
+            gdb -iex "set debuginfod enabled on"
         run: scripts/ci/jobs/sanitizer.sh test
 
       - name: upload-test-logs
