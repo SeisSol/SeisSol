@@ -13,10 +13,13 @@ Overview
 --------
 
 SeisSol includes various physical models to simulate realistic earthquake scenarios.
-SeisSol assumes constant material values per element.
-By default, the elastic and viscoelastic materials are sampled by averaging over the whole element (c.f. https://mediatum.ub.tum.de/node?id=1664043).
-You can turn this feature off, by setting :code:`UseCellHomogenizedMaterial = 0` in the :ref:`parameter-file` to fall back to sampling at the element barycenter.
-Anisotropic and poroelastic materials are never averaged and always sampled at the element barycenter.
+By default, SeisSol takes one material per cell.
+For that, it averages the elastic, the acoustic and the attenuating materials over the whole cell (c.f. https://mediatum.ub.tum.de/node?id=1664043).
+You can turn this feature off, by setting :code:`UseCellHomogenizedMaterial = 0` in the :ref:`parameter-file` to fall back to sampling at the barycenter of the cell.
+Anisotropic and poroelastic materials are never averaged and always sampled at the barycenter.
+
+With the build parameter ``MATERIAL_NODAL`` (see :ref:`build_parameters`), the material may vary inside a cell.
+Where the points of a cell do not all have the same material, SeisSol then takes the one at each point.
 
 Elastic
 ^^^^^^^
