@@ -3021,12 +3021,14 @@ def compare_antiplane(
         # friction coefficient jump; the time it heals, the first at which
         # the friction coefficient rises, is compared as an event, and those
         # three from a sample before the earlier of the two times on to a
-        # sample after the later are not compared
+        # sample after the later are not compared. A receiver off the Gauss
+        # points reports the friction coefficient of the nearest one, which
+        # heals a little earlier or later; there, only the samples are left out
         keep = [True] * len(time)
-        if on_gauss_point and law in (2, 6, 16, 1058):
+        if law in (2, 6, 16, 1058):
             expected = _first_rise(time, reference["friction"][samples, point])
             reported = _first_rise(time, column("Mud"))
-            if expected is not None or reported is not None:
+            if on_gauss_point and (expected is not None or reported is not None):
                 worst("healing-time", _event_deviation(reported or 0.0, expected))
             if expected is not None and reported is not None:
                 interval = time[1] - time[0]

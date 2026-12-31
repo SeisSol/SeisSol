@@ -3319,7 +3319,7 @@
       "velocity": 0.037
     },
     "fault2d-supershear/anisotropic/o6/double": {
-      "direction": 0.0002,
+      "direction": 0.00057,
       "normal-stress": 0.00017,
       "rupture-velocity": 0.025,
       "slip-rate": 0.019,
@@ -3327,7 +3327,7 @@
       "velocity": 0.042
     },
     "fault2d-supershear/anisotropic/o6/single": {
-      "direction": 0.0002,
+      "direction": 0.00057,
       "normal-stress": 0.00017,
       "rupture-velocity": 0.025,
       "slip-rate": 0.019,
@@ -3335,7 +3335,7 @@
       "velocity": 0.042
     },
     "fault2d-supershear/elastic/o6/double": {
-      "direction": 0.0002,
+      "direction": 0.00057,
       "normal-stress": 0.00017,
       "rupture-velocity": 0.025,
       "slip-rate": 0.019,
@@ -3343,7 +3343,7 @@
       "velocity": 0.042
     },
     "fault2d-supershear/elastic/o6/single": {
-      "direction": 0.0002,
+      "direction": 0.00057,
       "normal-stress": 0.00017,
       "rupture-velocity": 0.025,
       "slip-rate": 0.019,
