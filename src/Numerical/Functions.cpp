@@ -7,9 +7,8 @@
 
 #include "Functions.h"
 
-#include "Numerical/StableSum.h"
-
 #include <array>
+#include <cassert>
 
 namespace seissol::functions {
 
@@ -163,35 +162,25 @@ std::array<double, 3> gradTetraDubinerP(const std::array<unsigned, 3>& i,
 }
 
 double shiftedLegendre(int n, double x, int d) {
-  // cf. https://en.wikipedia.org/wiki/Legendre_polynomials#Shifted_Legendre_polynomials
-  double xp = 1;
-  double coeff = 1;
-  numerical::StableAccumulator<double> y;
-  for (int i = 0; i < -d; ++i) {
-    xp *= x;
+  const auto degree = static_cast<unsigned>(n);
+  const double t = 2.0 * x - 1.0;
+  if (d < 0) {
+    // (2 n + 1) P_n is the derivative of P_{n+1} - P_{n-1}, which is zero at both ends
+    assert(d == -1);
+    return n == 0 ? x
+                  : (jacobiP(degree + 1, 0, 0, t) - jacobiP(degree - 1, 0, 0, t)) /
+                        (2.0 * (2.0 * n + 1.0));
   }
-  for (int k = 0; k <= n; ++k) {
-    if (k >= d) {
-      double dcoeff = 1;
-      for (int i = 0; i < -d; ++i) {
-        dcoeff /= (k + i + 1);
-      }
-      for (int i = 0; i < d; ++i) {
-        dcoeff *= (k - i);
-      }
-      if ((n + k) % 2 == 0) {
-        y += xp * coeff * dcoeff;
-      } else {
-        y -= xp * coeff * dcoeff;
-      }
-
-      xp *= x;
-    }
-
-    coeff *= (n - k) * (n + k + 1);
-    coeff /= (k + 1) * (k + 1);
+  if (d > n) {
+    return 0.0;
   }
-  return y.result();
+  // the derivatives of Jacobi polynomials are Jacobi polynomials again
+  const auto derivative = static_cast<unsigned>(d);
+  double factor = 1.0;
+  for (int i = 1; i <= d; ++i) {
+    factor *= n + i;
+  }
+  return factor * jacobiP(degree - derivative, derivative, derivative, t);
 }
 
 template <>

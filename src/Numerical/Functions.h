@@ -116,8 +116,8 @@ std::array<double, 3> gradTetraDubinerP(const std::array<unsigned, 3>& i,
  *
  * @param n The index of the Legendre basis function.
  * @param x The point to evailaute at.
- * @param d The (anti)derivative to evaluate. I.e. d = 1 yields the derivative value; d = 0 the
- * value of f_n itself; and d = -1 the antiderivative for integral computations.
+ * @param d The (anti)derivative to evaluate, from -1 on. I.e. d = 1 yields the derivative value;
+ * d = 0 the value of f_n itself; and d = -1 the integral from 0 to x.
  * @return Value of f_n^{(d)}(x) .
  */
 double shiftedLegendre(int n, double x, int d);

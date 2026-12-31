@@ -11,6 +11,9 @@
 #include "Numerical/StableSum.h"
 #include "TestHelper.h"
 
+#include <array>
+#include <limits>
+
 namespace seissol::unit_test {
 
 TEST_CASE("Test Jacobi polynomials" * doctest::test_suite("numerical")) {
@@ -138,7 +141,6 @@ TEST_CASE("Test Dubiner polynomials" * doctest::test_suite("numerical")) {
 
 TEST_CASE("Legendre Polynomials" * doctest::test_suite("numerical")) {
   constexpr double Epsilon = 10 * std::numeric_limits<double>::epsilon();
-  constexpr double EpsilonRelaxed = 1e8 * std::numeric_limits<double>::epsilon();
 
   // compare some common contraints first
   CHECK(seissol::functions::shiftedLegendre(0, 0.5, 1) == AbsApprox(0.0).epsilon(Epsilon));
@@ -153,16 +155,35 @@ TEST_CASE("Legendre Polynomials" * doctest::test_suite("numerical")) {
   CHECK(seissol::functions::shiftedLegendre(2, 0, 2) ==
         AbsApprox(seissol::functions::shiftedLegendre(2, 1.0, 2)).epsilon(Epsilon));
 
+  // the values, derivatives and integrals at 1/4, from exact rational arithmetic
+  const std::array<std::array<double, 4>, 6> atQuarter = {
+      {{1, -0.5, 2.0, -0.1875},
+       {5, -0.08984375, -4.453125, 0.02783203125},
+       {8, -0.073638916015625, -5.5458984375, 0.01444244384765625},
+       {11, -0.06387138366699219, -6.458152770996094, 0.00917351245880127},
+       {15, 0.21001850068569183, 1.9134244322776794, -0.001494862837716937},
+       {19, -0.13776721022441052, 6.252905929577537, -0.00308531542577839}}};
+  for (const auto& [degree, value, derivative, integral] : atQuarter) {
+    const auto n = static_cast<int>(degree);
+    CHECK(seissol::functions::shiftedLegendre(n, 0.25, 0) == AbsApprox(value).epsilon(Epsilon));
+    CHECK(seissol::functions::shiftedLegendre(n, 0.25, 1) ==
+          AbsApprox(derivative).epsilon(n * (n + 1) * Epsilon));
+    CHECK(seissol::functions::shiftedLegendre(n, 0.25, -1) == AbsApprox(integral).epsilon(Epsilon));
+  }
+
   // compare derivatives
   constexpr auto Spacing = 1000;
-  for (unsigned n = 0; n < 10; ++n) {
-    // test pointwise
+  for (unsigned n = 0; n < 20; ++n) {
+    // test pointwise; the recurrences round in every step, and compilers that reorder operations
+    // (ICX by default) do not even round the same expression alike everywhere
+    const double tolerance = (1 + n) * Epsilon;
     for (int i = 0; i <= Spacing; ++i) {
       const auto x = i / static_cast<double>(Spacing);
       CHECK(seissol::functions::shiftedLegendre(n, x, 0) ==
-            AbsApprox(functions::dubinerP<1>({n}, {x})).epsilon(EpsilonRelaxed));
+            AbsApprox(functions::dubinerP<1>({n}, {x})).epsilon(tolerance));
       CHECK(seissol::functions::shiftedLegendre(n, x, 1) ==
-            AbsApprox(functions::gradDubinerP<1>({n}, {x})[0]).epsilon(EpsilonRelaxed));
+            AbsApprox(functions::gradDubinerP<1>({n}, {x})[0])
+                .epsilon((1 + n * (n + 1)) * tolerance));
     }
 
     // test integral
