@@ -12,6 +12,7 @@
 
 #include <doctest.h>
 
+#include "DeviceSetup.h"
 #include "Expr/Backend.h"
 #include "Expr/Binding.h"
 #include "Expr/Core.h"
@@ -23,8 +24,6 @@
 
 #ifdef ACL_DEVICE
 #include "Memory/MemoryAllocator.h"
-
-#include <Device/device.h>
 #endif
 
 #ifdef SEISSOL_TEST_MPFR
@@ -317,18 +316,6 @@ inline Golden goldenOf(const std::string& text) {
   return golden;
 }
 
-#ifdef ACL_DEVICE
-inline void setUpDevice() {
-  static const bool done = [] {
-    const auto& device = ::device::DeviceInstance::instance();
-    device.api().setDevice(0);
-    device.api().initialize();
-    return true;
-  }();
-  static_cast<void>(done);
-}
-#endif
-
 /// The outputs of `program` at `points` ([point][input]), [point][output], on `backend`: nothing
 /// where this build has no such backend at hand (no compiler at run time, no device). The columns
 /// lie where the backend reads them: on the device for a device backend.
@@ -355,7 +342,7 @@ inline std::optional<std::vector<std::vector<double>>> outputsAt(
     narrowStates.emplace_back(narrow.back() ? count : 0, static_cast<float>(state.initial));
   }
   // where the backend reads and writes them: on the device for a device backend
-  const bool device = backend != BackendKind::Interpreter && backend != BackendKind::RtcCpu;
+  const bool device = isDevice(backend);
   std::vector<void*> bases;
   for (auto& column : columns) {
     bases.push_back(column.data());
@@ -370,7 +357,7 @@ inline std::optional<std::vector<std::vector<double>>> outputsAt(
   };
 #ifdef ACL_DEVICE
   if (device) {
-    setUpDevice();
+    static_cast<void>(deviceApi());
     for (std::size_t b = 0; b < bases.size(); ++b) {
       void* onDevice = memory::allocate(
           std::max<std::size_t>(bytesOf(b), 8), 64, memory::Memkind::DeviceGlobalMemory);
@@ -406,10 +393,7 @@ inline std::optional<std::vector<std::vector<double>>> outputsAt(
   }
   Binding binding = Binding::bind(program, table);
   df::GridStore store;
-  BackendOptions options;
-  options.quiet = true;
-  options.preferred = backend;
-  const auto kernel = makeKernel(program, binding, store, options);
+  const auto kernel = makeKernel(program, binding, store, optionsFor(backend));
   const bool ran = kernel != nullptr && kernel->kind() == backend;
   if (ran) {
     kernel->precompute(table);
@@ -450,19 +434,12 @@ inline std::vector<BackendKind> backends() {
   return kinds;
 }
 
-/// Whether the value of `root` holds a product into a sum, which a GPU may contract into a fused
-/// multiply-add (the specification, "Accuracy"): its bits may differ there. Through a conversion
-/// as well, which may be none in the compute type (`real(x * y) + z` in binary64).
-inline bool contractible(const Program& program, NodeId root) {
+/// Whether `test` holds for a node that the value of `root` needs.
+template <typename Test>
+bool needs(const Program& program, NodeId root, const Test& test) {
   const Arena& arena = program.arena();
   std::vector<NodeId> stack = {root};
   std::set<NodeId> seen;
-  const auto isProduct = [&](NodeId id) {
-    while (id != NoNode && arena[id].kind == Kind::Cast) {
-      id = arena[id].a;
-    }
-    return id != NoNode && arena[id].kind == Kind::PW && arena[id].fn == Fn::Mul;
-  };
   while (!stack.empty()) {
     const NodeId id = stack.back();
     stack.pop_back();
@@ -470,8 +447,7 @@ inline bool contractible(const Program& program, NodeId root) {
       continue;
     }
     const Node& node = arena[id];
-    if (node.kind == Kind::PW && (node.fn == Fn::Add || node.fn == Fn::Sub) &&
-        (isProduct(node.a) || isProduct(node.b))) {
+    if (test(node)) {
       return true;
     }
     for (const NodeId child : {node.a, node.b, node.c}) {
@@ -479,6 +455,32 @@ inline bool contractible(const Program& program, NodeId root) {
     }
   }
   return false;
+}
+
+/// Whether the value of `root` holds a product into a sum, which a GPU may contract into a fused
+/// multiply-add (the specification, "Accuracy"): its bits may differ there. Through a conversion
+/// as well, which may be none in the compute type (`real(x * y) + z` in binary64).
+inline bool contractible(const Program& program, NodeId root) {
+  const Arena& arena = program.arena();
+  const auto isProduct = [&](NodeId id) {
+    while (id != NoNode && arena[id].kind == Kind::Cast) {
+      id = arena[id].a;
+    }
+    return id != NoNode && arena[id].kind == Kind::PW && arena[id].fn == Fn::Mul;
+  };
+  return needs(program, root, [&](const Node& node) {
+    return node.kind == Kind::PW && (node.fn == Fn::Add || node.fn == Fn::Sub) &&
+           (isProduct(node.a) || isProduct(node.b));
+  });
+}
+
+/// Whether the value of `root` holds a quotient or a square root, which OpenCL C need not round
+/// correctly in binary32.
+inline bool divides(const Program& program, NodeId root) {
+  return needs(program, root, [](const Node& node) {
+    return node.kind == Kind::PW &&
+           (node.fn == Fn::Div || node.fn == Fn::Rcp || node.fn == Fn::Sqrt);
+  });
 }
 
 inline ComputeType computeTypeOf(const std::string& type) {
@@ -555,14 +557,17 @@ TEST_SUITE("expr conformance") {
             MESSAGE("this build has no backend " << name(backend) << " at hand");
             continue;
           }
-          const bool onDevice =
-              backend != BackendKind::Interpreter && backend != BackendKind::RtcCpu;
+          const bool onDevice = isDevice(backend);
           std::size_t differing = 0;
           std::string first;
           for (std::size_t o = 0; o < evaluation.outputs.size(); ++o) {
             // a GPU contracts a product into a sum; its first call is checked against the
             // perturbed reference instead (makeKernel())
             if (onDevice && contractible(program, program.roots()[o])) {
+              continue;
+            }
+            if (backend == BackendKind::RtcOpenCl && evaluation.type == "f32" &&
+                divides(program, program.roots()[o])) {
               continue;
             }
             for (std::size_t k = 0; k < evaluation.in.size(); ++k) {

@@ -12,6 +12,7 @@
 
 #include <doctest.h>
 
+#include "DeviceSetup.h"
 #include "Expr/Backend.h"
 #include "Expr/Binding.h"
 #include "Expr/Interp.h"
@@ -391,12 +392,9 @@ void checkOnDevice(ComputeType type, bool moved) {
   const DataTable table = (moved ? elsewhere : bases).table();
   Binding binding = Binding::bind(program, table);
   df::GridStore store;
-  BackendOptions options;
-  options.quiet = true;
-  options.preferred = backend;
   // a deviation is for the test to say
   setenv("SEISSOL_EXPR_CHECK", "warn", 1);
-  const auto kernel = makeKernel(program, binding, store, options);
+  const auto kernel = makeKernel(program, binding, store, optionsFor(backend));
   if (kernel->kind() != backend) {
     unsetenv("SEISSOL_EXPR_CHECK");
     WARN_MESSAGE(false, "this machine has no such backend");

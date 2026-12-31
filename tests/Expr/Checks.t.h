@@ -11,6 +11,7 @@
 
 #include <doctest.h>
 
+#include "DeviceSetup.h"
 #include "Expr/Backend.h"
 #include "Expr/Binding.h"
 #include "Expr/Ir.h"
@@ -72,13 +73,7 @@ class Columns {
   explicit Columns(bool onDevice) : onDevice_(onDevice) {
 #ifdef ACL_DEVICE
     if (onDevice_) {
-      static const bool initialized = [] {
-        const auto& device = ::device::DeviceInstance::instance();
-        device.api().setDevice(0);
-        device.api().initialize();
-        return true;
-      }();
-      static_cast<void>(initialized);
+      static_cast<void>(deviceApi());
     }
 #endif
   }
@@ -161,8 +156,7 @@ class Evaluation {
              PointValues pointValues = {})
       : count_(inputs.front().size()), inputs_(std::move(inputs)),
         outputs_(program.outputs().size(), std::vector<double>(count_, Untouched)),
-        narrow_(program.computeType() == ComputeType::F32),
-        columns_(target.kind != BackendKind::Interpreter && target.kind != BackendKind::RtcCpu),
+        narrow_(program.computeType() == ComputeType::F32), columns_(isDevice(target.kind)),
         table_(count_) {
     REQUIRE(inputs_.size() == program.inputs().size());
     for (std::size_t i = 0; i < inputs_.size(); ++i) {
@@ -183,9 +177,7 @@ class Evaluation {
       }
     }
     binding_ = Binding::bind(program, table_);
-    BackendOptions options;
-    options.quiet = true;
-    options.preferred = target.kind;
+    BackendOptions options = optionsFor(target.kind);
     options.shape = target.shape;
     options.tileSize = tileSize;
     options.raise = true;
@@ -280,9 +272,7 @@ class Evaluation {
   bool available_{false};
 };
 
-inline bool onDevice(const Target& target) {
-  return target.kind != BackendKind::Interpreter && target.kind != BackendKind::RtcCpu;
-}
+inline bool onDevice(const Target& target) { return isDevice(target.kind); }
 
 inline Program typed(const std::string& source, ComputeType type) {
   SderivOptions options;
@@ -541,7 +531,7 @@ TEST_SUITE("expr checks") {
     if (!evaluation.available()) {
       return;
     }
-    auto& api = ::device::DeviceInstance::instance().api();
+    auto& api = deviceApi();
     void* stream = api.getDefaultStream();
     const auto all = [&] {
       api.syncDevice();
