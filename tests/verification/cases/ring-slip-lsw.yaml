@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A fault along a ring that weakens with its slip, as fault1d-lsw-traction.yaml does on a plane: the
+# tractions are those along the normal, the strike and the dip of every face. The nucleation loads it
+# around the ring, and turns the slip that way; before the end, the friction has dropped to mu_d.
+!ConstantMap
+map:
+  T_n:     -120.0e6
+  T_s:     -50.0e6
+  T_d:     -35.0e6
+  Tnuc_n:  0.0
+  Tnuc_s:  -30.0e6
+  Tnuc_d:  0.0
+  mu_s:     0.677
+  mu_d:     0.525
+  d_c:      0.08
+  cohesion: 0.0

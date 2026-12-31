@@ -14,6 +14,7 @@
 #include "Core/Geometry/FaceTransform.h"
 #include "Core/Geometry/MeshTools.h"
 #include "Core/Numerical/BasisFunction.h"
+#include "Core/Numerical/Transformation.h"
 #include "Features/DynamicRupture/Output/DataTypes.h"
 #include "Features/DynamicRupture/Output/Geometry.h"
 #include "GeneratedCode/init.h"
@@ -31,12 +32,39 @@
 #include <tuple>
 #include <utility>
 #include <vector>
+#include <yateto.h>
 
 namespace {
 double distance(const double v1[2], const double v2[2]) {
   const Eigen::Vector2d vector1(v1[0], v1[1]);
   const Eigen::Vector2d vector2(v2[0], v2[1]);
   return (vector1 - vector2).norm();
+}
+
+/// turns the six components of a stress in the frame `from`, i.e. along its normal and tangents,
+/// into the ones in the frame `to`; column-major
+std::array<double, 36> stressBetweenFrames(const seissol::dr::FaultDirections& from,
+                                           const seissol::dr::FaultDirections& to) {
+  using RotationMatrixViewT = yateto::DenseTensorView<2, double, unsigned>;
+  std::array<double, 36> toGlobal{};
+  std::array<double, 36> fromGlobal{};
+  RotationMatrixViewT toGlobalView(toGlobal.data(), {6, 6});
+  RotationMatrixViewT fromGlobalView(fromGlobal.data(), {6, 6});
+  seissol::transformations::symmetricTensor2RotationMatrix(
+      from.faceNormal, from.tangent1, from.tangent2, toGlobalView, 0, 0);
+  seissol::transformations::inverseSymmetricTensor2RotationMatrix(
+      to.faceNormal, to.tangent1, to.tangent2, fromGlobalView, 0, 0);
+  std::array<double, 36> composed{};
+  for (std::size_t column = 0; column < 6; ++column) {
+    for (std::size_t row = 0; row < 6; ++row) {
+      double entry = 0;
+      for (std::size_t k = 0; k < 6; ++k) {
+        entry += fromGlobalView(row, k) * toGlobalView(k, column);
+      }
+      composed[row + 6 * column] = entry;
+    }
+  }
+  return composed;
 }
 } // namespace
 
@@ -341,6 +369,26 @@ geometry::FaceTransform::FaceVectorT
     }
   }
   return chi;
+}
+
+QuadraturePointFrame quadraturePointFrame(const FaultDirections& there,
+                                          const FaultDirections& own) {
+  // the tangents of a frame in the normal, the strike and the dip, which stand in for the axes of
+  // the medium to what turns with the fault
+  const auto alongFault = [](const FaultDirections& directions) {
+    const auto components = [&](const CoordinateT& vector) {
+      return CoordinateT{MeshTools::dot(vector, directions.faceNormal),
+                         MeshTools::dot(vector, directions.strike),
+                         MeshTools::dot(vector, directions.dip)};
+    };
+    return FaultDirections{.faceNormal = components(directions.faceNormal),
+                           .tangent1 = components(directions.tangent1),
+                           .tangent2 = components(directions.tangent2)};
+  };
+  return QuadraturePointFrame{.stressToPoint = stressBetweenFrames(there, own),
+                              .tractionToPoint =
+                                  stressBetweenFrames(alongFault(there), alongFault(own)),
+                              .directions = there};
 }
 
 double computeTriangleArea(ExtTriangle& triangle) {

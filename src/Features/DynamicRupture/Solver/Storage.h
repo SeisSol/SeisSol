@@ -153,6 +153,9 @@ struct DynamicRupture {
   struct StressSourceOnset : public initializer::VariantVariable<PointReals> {};
   /// the rise time (s) of every source of this face, per point; see dr::stressSourceCount
   struct StressSourceRiseTime : public initializer::VariantVariable<PointReals> {};
+  /// whether the fault files give this source as a traction along the normal, the strike and the
+  /// dip, or as a stress of the medium: only the former turns with a curved face
+  struct StressSourceIsTraction : public initializer::Variable<bool> {};
   /// the friction coefficient, per point
   struct Mu : public initializer::VariantVariable<PointReals> {};
   /// the magnitude of the slip rate, integrated over time (m), per point; the slip that linear slip

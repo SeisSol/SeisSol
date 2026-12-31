@@ -13,6 +13,7 @@
 #include "Core/Geometry/FaceTransform.h"
 #include "Core/Geometry/MeshReader.h"
 #include "DataTypes.h"
+#include "Features/DynamicRupture/Misc.h"
 #include "GeneratedCode/tensor.h"
 
 #include <algorithm>
@@ -139,6 +140,53 @@ geometry::FaceTransform::FaceVectorT
     closestPointOnFace(const geometry::FaceTransform& face,
                        const geometry::FaceTransform::VectorT& point,
                        const geometry::FaceTransform::FaceVectorT& start);
+
+/// What a point of the output on a curved face, where the fault has the directions `own`, reads
+/// off a quadrature point with, where the fault has the directions `there`.
+QuadraturePointFrame quadraturePointFrame(const FaultDirections& there, const FaultDirections& own);
+
+/**
+ * The stress of a point of the output at the given time, summed over the stress sources of its
+ * face: the one at the quadrature point that the point reads the fault at, in the frame of the
+ * face, or, on a curved one, in the frame that the point has itself.
+ *
+ * @param[in] point the point of the output
+ * @param[in] isTraction whether the fault files give each source as a traction (see
+ * DynamicRupture::StressSourceIsTraction)
+ * @param[in] sources the stress of every source; it, the rise times, the onsets, the number of the
+ * sources and the time are as for stressAtTime()
+ * @param[in] riseTimes the rise times of every source
+ * @param[in] onsets the onsets of every source
+ * @param[in] sourceCount the number of the sources
+ * @param[in] pointIndex the quadrature point, an index below NumPaddedPoints
+ * @param[in] time the simulation time (s)
+ */
+template <typename Cfg>
+std::array<double, 6> stressAtOutputPoint(const OutputPoint& point,
+                                          const bool* isTraction,
+                                          const Real<Cfg> (*sources)[6][misc::NumPaddedPoints<Cfg>],
+                                          const Real<Cfg> (*riseTimes)[misc::NumPaddedPoints<Cfg>],
+                                          const Real<Cfg> (*onsets)[misc::NumPaddedPoints<Cfg>],
+                                          std::uint32_t sourceCount,
+                                          std::uint32_t pointIndex,
+                                          Real<Cfg> time) {
+  if (!point.quadraturePointFrame.has_value()) {
+    return toDouble(stressAtTime<Cfg>(sources, riseTimes, onsets, sourceCount, pointIndex, time));
+  }
+  // one by one, since each turns in its own way
+  const auto& frame = point.quadraturePointFrame.value();
+  std::array<double, 6> stress{};
+  for (std::uint32_t source = 0; source < sourceCount; ++source) {
+    const auto ofSource = toDouble(stressAtTime<Cfg>(
+        sources + source, riseTimes + source, onsets + source, 1, pointIndex, time));
+    const auto turned =
+        isTraction[source] ? frame.turnTraction(ofSource) : frame.turnStress(ofSource);
+    for (std::size_t component = 0; component < stress.size(); ++component) {
+      stress[component] += turned[component];
+    }
+  }
+  return stress;
+}
 
 double computeTriangleArea(ExtTriangle& triangle);
 

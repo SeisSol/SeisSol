@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# Rate and state with fast velocity weakening along a ring, after fault1d-rs-fvw.yaml, with the
+# tractions along the normal, the strike and the dip of every face.
+!ConstantMap
+map:
+  T_n:     -60.0e6
+  T_s:     -35.0e6
+  T_d:     -15.0e6
+  Tnuc_n:  0.0
+  Tnuc_s:  -30.0e6
+  Tnuc_d:  0.0
+  rs_a:     0.01
+  rs_sl0:   0.2
+  rs_srW:   0.1

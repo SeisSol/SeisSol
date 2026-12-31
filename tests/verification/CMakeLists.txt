@@ -162,9 +162,9 @@ foreach (preset box6 box48 skew48 fault48 faultskew48 fault1d fault1d-bimaterial
                 periodic216-halves matfault48 fault324-lts periodic216-fault
                 mat48-bent periodic162-bent periodic324-bent periodic216-halves-bent fault1d-bent
                 fault1d-bimaterial-bent fault1d-long-bimaterial-bent matfault48-bent
-                periodic216-fault-bent surface96-bent fault1d-curved fault1d-periodic-curved
-                layer192 layer192-sphere ring432 ring432-fault
-                half48 mirrored96 half48-bent mirrored96-bent
+                 periodic216-fault-bent surface96-bent fault1d-curved fault1d-periodic-curved
+                 layer192 layer192-sphere ring432 ring432-fault ring432-fault-upright
+                 half48 mirrored96 half48-bent mirrored96-bent
                 periodic324-lts periodic324-lts-bent periodic324-lts-fault-bent box324-lts
                 box324-lts-bent)
   seissol_add_minimesh(NAME ${preset} PRESET ${preset})
@@ -282,6 +282,14 @@ add_test(NAME verification.ring.self-test
 set_tests_properties(verification.ring.self-test PROPERTIES
                      LABELS "verification;smoke")
 
+# the exact slip of a fault along a ring on ring432-fault-upright, against the solution by Bessel
+# functions, that of a plane fault and the balance of its energies
+add_test(NAME verification.ringfault.self-test
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/ringfault.py self-test)
+set_tests_properties(verification.ringfault.self-test PROPERTIES
+                     LABELS "verification;dr;smoke")
+
 # every receiver strictly inside a cell of every mesh, but of fault2d-surface, whose cases take
 # receivers of their own (below), as it is the half y > 0 of fault2d-periodic, and those of the
 # layers, the rings and the halves x < 0 (half48) do, of box48-lts, whose case puts them at points of its
@@ -289,7 +297,7 @@ set_tests_properties(verification.ring.self-test PROPERTIES
 # (box48-small and those of SEISSOL_PLACED_MESHES); see minimesh.py locate
 get_property(meshes GLOBAL PROPERTY SEISSOL_MINIMESHES)
 list(REMOVE_ITEM meshes fault2d-surface box48-lts box48-small layer192 layer192-sphere ring432 ring432-fault
-     half48 half48-bent ${SEISSOL_WAVE_MESHES} ${SEISSOL_PLACED_MESHES})
+     ring432-fault-upright half48 half48-bent ${SEISSOL_WAVE_MESHES} ${SEISSOL_PLACED_MESHES})
 set(mesh_files "")
 set(mesh_fixtures "")
 foreach (mesh ${meshes})
@@ -1853,9 +1861,10 @@ endfunction()
 # A friction law on a fault1d mesh, held against the exact solution of the
 # ordinary differential equation that every point of a uniform fault solves
 # there (see fault1d.py), on fault2d, against the one of a forced rupture
-# front (see fault1d.Front), or on fault2d-periodic, fault2d-surface and
+# front (see fault1d.Front), on fault2d-periodic, fault2d-surface and
 # fault2d-cross, against the antiplane rupture of a spectral boundary integral
-# method (see antiplane.py), which needs scipy. The run is a case of its own, without a snapshot,
+# method (see antiplane.py), which needs scipy, or on ring432-fault-upright, against the slip
+# of a closed fault along a ring (see ringfault.py). The run is a case of its own, without a snapshot,
 # since the exact solution is the better reference; the comparison is a test of
 # its own, so that it can be repeated, and its thresholds recorded, without
 # running SeisSol again. Without MATERIAL, the case takes the material of its

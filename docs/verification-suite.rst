@@ -389,7 +389,9 @@ Waves that cross such a face have an exact solution in a ring:
    computes it from the eigenfunctions of the equations along the radius, apart from
    SeisSol, and ``run_case.py ring`` holds the receivers against it over an eighth to a
    third of a period, to the thresholds of ``thresholds-ring.json``. In ``ring-fault-*``,
-   the face between two solids is a fault without a friction law.
+   the face between two solids is a fault without a friction law. With one, the layers of
+   the ring slide past each other in ``ring-slip-*``, which have an exact solution as well
+   (:doc:`verification-exact-solutions`).
    A damaged solid is one of the solids in its elastic limit, with a damage of zero that
    does not grow; there, the receivers hold the strain.
 
