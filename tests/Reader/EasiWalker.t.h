@@ -126,6 +126,16 @@ struct Points {
   std::vector<double> z;
   std::vector<double> group;
   [[nodiscard]] std::size_t size() const { return x.size(); }
+  /// The values of an input of a program: x, y, z or the group.
+  [[nodiscard]] const std::vector<double>& column(const std::string& name) const {
+    if (name == "x") {
+      return x;
+    }
+    if (name == "y") {
+      return y;
+    }
+    return name == "z" ? z : group;
+  }
 };
 
 inline Points pointsIn(double lo, double hi, const std::vector<double>& planes, std::size_t count) {
@@ -343,10 +353,7 @@ public:
     void gather(std::size_t first, std::size_t count, double* dst) const override {
       for (std::size_t i = 0; i < program_.inputs().size(); ++i) {
         const auto& name = program_.inputs()[i].name;
-        const auto& column = name == "x"   ? points_.x
-                             : name == "y" ? points_.y
-                             : name == "z" ? points_.z
-                                           : points_.group;
+        const auto& column = points_.column(name);
         for (std::size_t l = 0; l < count; ++l) {
           dst[i * count + l] = column[first + l];
         }
@@ -407,10 +414,7 @@ public:
     void gather(std::size_t first, std::size_t count, double* dst) const override {
       for (std::size_t i = 0; i < program_.inputs().size(); ++i) {
         const auto& name = program_.inputs()[i].name;
-        const auto& column = name == "x"   ? points_.x
-                             : name == "y" ? points_.y
-                             : name == "z" ? points_.z
-                                           : points_.group;
+        const auto& column = points_.column(name);
         for (std::size_t l = 0; l < count; ++l) {
           dst[i * count + l] = column[first + l];
         }

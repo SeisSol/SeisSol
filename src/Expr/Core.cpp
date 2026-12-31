@@ -880,9 +880,12 @@ class Loader {
                    " axes");
         }
         spec.timeAxis = static_cast<int>(value.number);
-      } else if (attribute == "kind" || attribute == "path" || attribute == "variable") {
-        const std::string text = expect(Tok::String, "a string").text;
-        (attribute == "kind" ? spec.kind : attribute == "path" ? spec.path : spec.variable) = text;
+      } else if (attribute == "kind") {
+        spec.kind = expect(Tok::String, "a string").text;
+      } else if (attribute == "path") {
+        spec.path = expect(Tok::String, "a string").text;
+      } else if (attribute == "variable") {
+        spec.variable = expect(Tok::String, "a string").text;
       } else {
         fail(key,
              "a dataset has no attribute `" + attribute +

@@ -718,7 +718,8 @@ Interval Bounds::sum(const Node& node, ComputeType type, const Interval& x, cons
     if (factors.kind != Kind::PW || factors.fn != Fn::Mul || factors.strict) {
       continue;
     }
-    const Interval other = left ? (node.fn == Fn::Sub ? negated(y) : y) : x;
+    const Interval added = node.fn == Fn::Sub ? negated(y) : y;
+    const Interval other = left ? added : x;
     const Interval fused = contracted(
         known(factors.a), known(factors.b), negative, factors.a == factors.b, other, type);
     // no further from the product as it is rounded than a rounding, which may be known to be less
@@ -1195,7 +1196,7 @@ void Bounds::propagatePower(
     return;
   }
   const double most = std::max(std::abs(power.lo), std::abs(power.hi));
-  const double least = power.lo > 0 ? power.lo : power.hi < 0 ? -power.hi : 0.0;
+  const double least = std::max({0.0, power.lo, -power.hi});
   // the roots of these, further out by more than pow() and the rounded inverse may be off
   const double inverse = 1.0 / exponent;
   const auto root = [&](double size, double direction) {
@@ -1416,7 +1417,9 @@ double Bounds::widened(double end, int round, ComputeType type) const {
     double power = (end > 0 ? std::ceil(exponent) : std::floor(exponent)) * step;
     const auto powerOfTwo = [&] { return end > 0 ? std::exp2(power) : -std::exp2(power); };
     // the logarithm of a number just beyond a power of two is that of the power
-    power += powerOfTwo() < end ? (end > 0 ? step : -step) : 0;
+    if (powerOfTwo() < end) {
+      power += end > 0 ? step : -step;
+    }
     next = std::min(next, powerOfTwo());
     if (const auto rung = std::ranges::lower_bound(rungs_, end); rung != rungs_.end()) {
       next = std::min(next, *rung);

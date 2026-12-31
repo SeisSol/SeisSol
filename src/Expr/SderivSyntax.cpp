@@ -859,7 +859,10 @@ class Parser {
     }
     std::string list;
     for (std::size_t i = 0; i < names.size(); ++i) {
-      list += (i == 0 ? "" : i + 1 == names.size() ? " and " : ", ") + names[i];
+      if (i > 0) {
+        list += i + 1 == names.size() ? " and " : ", ";
+      }
+      list += names[i];
     }
     return list;
   }

@@ -9,6 +9,7 @@
 #define SEISSOL_SRC_COMMON_UTF8_H_
 
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -24,11 +25,8 @@ inline std::string characterAt(const std::string& text, std::size_t at) {
   };
   const std::uint32_t first = byte(at);
   // the first byte has as many leading ones as the character has bytes, but for ASCII
-  const std::size_t length = first < 0x80U                     ? 1
-                             : first >= 0xC0U && first < 0xE0U ? 2
-                             : first >= 0xE0U && first < 0xF0U ? 3
-                             : first >= 0xF0U && first < 0xF8U ? 4
-                                                               : 0;
+  constexpr std::array<std::size_t, 9> Bytes{1, 0, 2, 3, 4, 0, 0, 0, 0};
+  const std::size_t length = Bytes[std::countl_one(static_cast<std::uint8_t>(first))];
   bool valid = length > 0;
   std::uint32_t code = length > 1 ? first & (0x7FU >> length) : first;
   for (std::size_t k = 1; k < length; ++k) {

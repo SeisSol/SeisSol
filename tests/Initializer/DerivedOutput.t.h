@@ -875,9 +875,10 @@ TEST_CASE("DerivedOutput: a sampling interval takes every k-th step, and the syn
       const auto steps = static_cast<long>(std::ceil((sync - previous) / dt - 1e-5));
       for (long step = 0; step < steps; ++step) {
         const double end = step + 1 == steps ? time + (sync - time) : time + dt;
-        const double next = step + 1 == steps   ? std::numeric_limits<double>::infinity()
-                            : step + 2 == steps ? end + (sync - end)
-                                                : end + dt;
+        double next = step + 2 == steps ? end + (sync - end) : end + dt;
+        if (step + 1 == steps) {
+          next = std::numeric_limits<double>::infinity();
+        }
         time = end;
         if (sampledAfter(last, next, interval)) {
           times.push_back(time);

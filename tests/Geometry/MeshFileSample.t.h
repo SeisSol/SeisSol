@@ -188,7 +188,10 @@ TEST_CASE("The sample of a large mesh file has cells from all over it and of eve
   meshfilesampletest::MeshFile file;
   // the group 7 has three cells only, amid those of the group 2
   meshfilesampletest::writeRow(file, Count, [](std::size_t cell) {
-    return cell >= 14321 && cell < 14324 ? 7 : (cell < 9000 ? 65 : 2);
+    if (cell >= 14321 && cell < 14324) {
+      return 7;
+    }
+    return cell < 9000 ? 65 : 2;
   });
   const auto mesh = file.parameters();
 
@@ -222,7 +225,8 @@ TEST_CASE("The sample of a large mesh file has cells from all over it and of eve
       const bool same =
           other.id == cell.id && other.group == cell.group && other.vertices == cell.vertices;
       CHECK(same);
-      ofGroup[cell.group == 2 ? 0 : (cell.group == 7 ? 1 : 2)] += 1;
+      const std::size_t rare = cell.group == 7 ? 1 : 2;
+      ofGroup[cell.group == 2 ? 0 : rare] += 1;
     }
     CHECK(ofGroup[0] >= 32);
     CHECK(ofGroup[1] == 3);

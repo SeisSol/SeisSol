@@ -357,9 +357,10 @@ std::string fingerprintText(const Program& program) { return hexDigits(program.f
 
 std::string checkText(const BackendComparison& found) {
   std::string check =
-      found.deviating == 0
-          ? (found.perturbed && found.worstRatio > 0.0 ? "within the tolerance" : "the same bits")
-          : "deviates at " + std::to_string(found.deviating) + " values";
+      found.perturbed && found.worstRatio > 0.0 ? "within the tolerance" : "the same bits";
+  if (found.deviating != 0) {
+    check = "deviates at " + std::to_string(found.deviating) + " values";
+  }
   if (found.perturbed && (found.worstRatio > 0.0 || !found.unstable.empty())) {
     check += ", at most " + std::to_string(found.worstRatio) + " of the tolerance, " +
              std::to_string(found.unstable.size()) + " unstable points";

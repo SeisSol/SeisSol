@@ -586,10 +586,14 @@ class Prover {
       return inside.empty() ? range.lo : inside[std::min(which, inside.size() - 1)];
     }
     const double odds = fraction / (1.0 - fraction);
-    const double value = range.isBounded() ? (1.0 - fraction) * range.lo + fraction * range.hi
-                         : range.lo > -Inf ? range.lo + odds * (1.0 + std::abs(range.lo))
-                         : range.hi < Inf  ? range.hi - odds * (1.0 + std::abs(range.hi))
-                                           : std::log(odds);
+    double value = std::log(odds);
+    if (range.isBounded()) {
+      value = (1.0 - fraction) * range.lo + fraction * range.hi;
+    } else if (range.lo > -Inf) {
+      value = range.lo + odds * (1.0 + std::abs(range.lo));
+    } else if (range.hi < Inf) {
+      value = range.hi - odds * (1.0 + std::abs(range.hi));
+    }
     const Interval below = fitted(Interval::number(range.lo, value), bounds_.typeOf(input));
     return below.hasNumber() ? shortened(std::min(below.hi, range.hi), digits, range, input)
                              : range.lo;
@@ -894,10 +898,8 @@ class Prover {
         const std::size_t end = (turn + next) % 3;
         for (std::size_t k = 0; k < cases.size() && !cut.has_value(); ++k) {
           const Interval& values = cases[k].values;
-          const bool has = end == 0   ? values.lo == range.lo
-                           : end == 1 ? values.hi == range.hi
-                                      : values.nan;
-          if (cases[k].whole && !values.isNone() && !values.isPoint() && has) {
+          const std::array<bool, 3> has{values.lo == range.lo, values.hi == range.hi, values.nan};
+          if (cases[k].whole && !values.isNone() && !values.isPoint() && has[end]) {
             cut = chooseCut(root, partOf(k));
             cases[k].whole = cut.has_value();
             from = k;

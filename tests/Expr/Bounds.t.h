@@ -241,7 +241,10 @@ class RandomDomain {
       return Nan;
     }
     if (!range.isBounded()) {
-      return random_() % 12 == 0 ? (random_() % 2 == 0 ? Inf : -Inf) : 3 * number();
+      if (random_() % 12 == 0) {
+        return random_() % 2 == 0 ? Inf : -Inf;
+      }
+      return 3 * number();
     }
     for (int k = 0; k < 3 && random_() % 2 == 0; ++k) {
       if (const double value = number(); range.holds(value)) {
@@ -251,7 +254,10 @@ class RandomDomain {
     std::uniform_real_distribution<double> uniform(0.0, 1.0);
     const std::size_t end = random_() % 6;
     const double between = range.lo + (range.hi - range.lo) * uniform(random_);
-    return end == 0 ? range.lo : end == 1 ? range.hi : std::clamp(between, range.lo, range.hi);
+    if (end < 2) {
+      return end == 0 ? range.lo : range.hi;
+    }
+    return std::clamp(between, range.lo, range.hi);
   }
 
   std::mt19937_64& random_;
@@ -1002,12 +1008,15 @@ inline std::string wrongSample(std::uint64_t seed, std::size_t& tight) {
       for (std::size_t p = 0; p < Points; ++p) {
         const double node = random() % 4 == 0 ? own.middleAt(d, random()) : own.nodeAt(d, random());
         const double between = range.lo + (range.hi - range.lo) * (uniform(random) + 0.2) / 1.4;
-        coordinates.push_back(range.nan && p % 8 == 0 ? Nan
-                              : p % 8 == 1            ? range.lo
-                              : p % 8 == 2            ? range.hi
-                              : p % 4 == 3 && range.holds(node)
-                                  ? node
-                                  : std::clamp(between, range.lo, range.hi));
+        double coordinate = std::clamp(between, range.lo, range.hi);
+        if (range.nan && p % 8 == 0) {
+          coordinate = Nan;
+        } else if (p % 8 == 1 || p % 8 == 2) {
+          coordinate = p % 8 == 1 ? range.lo : range.hi;
+        } else if (p % 4 == 3 && range.holds(node)) {
+          coordinate = node;
+        }
+        coordinates.push_back(coordinate);
       }
     }
     const auto values = interpretValues(program, store, coordinates, Points);

@@ -360,9 +360,12 @@ out def w = exp(-x) / two
       const NodeId x = arena.field("x");
       const NodeId y = arena.field("y");
       const NodeId z = arena.field("z");
-      const NodeId value = arity(fn) == 1   ? arena.pw(fn, x)
-                           : arity(fn) == 2 ? arena.pw(fn, x, y)
-                                            : arena.pw(fn, x, y, z);
+      NodeId value = NoNode;
+      if (arity(fn) == 1) {
+        value = arena.pw(fn, x);
+      } else {
+        value = arity(fn) == 2 ? arena.pw(fn, x, y) : arena.pw(fn, x, y, z);
+      }
       program.addOutput("u", reader::scripting::DataType::F64, value);
       const std::string text = printCore(program);
       const Program loaded = loadCore(text, "");

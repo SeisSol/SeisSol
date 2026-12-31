@@ -123,13 +123,13 @@ std::optional<int> compareIntFloat(std::int64_t i, double f) {
 
 std::optional<int> compareConstants(const Constant& a, const Constant& b) {
   if (a.isInt && b.isInt) {
-    return a.i < b.i ? -1 : (a.i > b.i ? 1 : 0);
+    return static_cast<int>(a.i > b.i) - static_cast<int>(a.i < b.i);
   }
   if (!a.isInt && !b.isInt) {
     if (std::isnan(a.f) || std::isnan(b.f)) {
       return std::nullopt;
     }
-    return a.f < b.f ? -1 : (a.f > b.f ? 1 : 0);
+    return static_cast<int>(a.f > b.f) - static_cast<int>(a.f < b.f);
   }
   if (a.isInt) {
     return compareIntFloat(a.i, b.f);
@@ -3569,7 +3569,11 @@ class Evaluator {
         const Number next = argument(args, i, name, line);
         const Truth better =
             name == "max" ? lessNumbers(m, next, false) : lessNumbers(next, m, false);
-        m = better.known() ? (better.value ? next : m) : selectNumber(better, next, m);
+        if (!better.known()) {
+          m = selectNumber(better, next, m);
+        } else if (better.value) {
+          m = next;
+        }
       }
       return number(m);
     }
@@ -3601,7 +3605,10 @@ class Evaluator {
       const Number base = argument(args, 1, name, line);
       if (base.known) {
         const double b = base.k.asFloat();
-        const Fn fn = b == 10.0 ? Fn::Log10 : (b == 2.0 ? Fn::Log2 : Fn::Log);
+        Fn fn = Fn::Log;
+        if (b == 10.0 || b == 2.0) {
+          fn = b == 10.0 ? Fn::Log10 : Fn::Log2;
+        }
         if (n.known) {
           const double value = apply(fn, n.k.asFloat());
           return number(Constant::real(fn == Fn::Log ? value / std::log(b) : value));
@@ -3670,11 +3677,13 @@ class Evaluator {
       const Number n = x();
       if (n.known) {
         const double v = n.k.asFloat();
-        const bool result = name == "isnan"      ? std::isnan(v)
-                            : name == "isinf"    ? std::isinf(v)
-                            : name == "isfinite" ? std::isfinite(v)
-                                                 : std::isnormal(v);
-        return boolean(known(result));
+        if (name == "isnan") {
+          return boolean(known(std::isnan(v)));
+        }
+        if (name == "isinf") {
+          return boolean(known(std::isinf(v)));
+        }
+        return boolean(known(name == "isfinite" ? std::isfinite(v) : std::isnormal(v)));
       }
       const NodeId magnitude = pw(Fn::Abs, n.node);
       if (name == "isnan") {

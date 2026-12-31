@@ -277,10 +277,11 @@ void seissolMain(seissol::SeisSol& seissolInstance) {
     // what changes the values besides the build: the settings of the scripts, and the switches of
     // the environment that choose how a script is evaluated
     const auto& scripts = seissolInstance.parameters().scripts;
-    build.push_back(std::string("scripts.precision = ") +
-                    (!scripts.precision.has_value()                 ? "auto"
-                     : *scripts.precision == expr::ComputeType::F32 ? "f32"
-                                                                    : "f64"));
+    std::string precision = "auto";
+    if (scripts.precision.has_value()) {
+      precision = scripts.precision == expr::ComputeType::F32 ? "f32" : "f64";
+    }
+    build.push_back("scripts.precision = " + precision);
     build.push_back(std::string("scripts.strict = ") + (scripts.strict ? "1" : "0"));
     for (const char* variable : {"SEISSOL_EASI", "SEISSOL_EXPR_CHECK"}) {
       // NOLINTNEXTLINE(concurrency-mt-unsafe)

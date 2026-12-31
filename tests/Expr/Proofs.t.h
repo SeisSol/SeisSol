@@ -511,9 +511,10 @@ inline std::string randomSource(std::mt19937_64& random, bool states) {
   };
   const auto expression = [&](const auto& self, int depth) -> std::string {
     if (depth == 0) {
-      return random() % 3 == 0    ? number()
-             : random() % 24 == 0 ? "v"
-                                  : inputs[random() % inputs.size()];
+      if (random() % 3 == 0) {
+        return number();
+      }
+      return random() % 24 == 0 ? "v" : inputs[random() % inputs.size()];
     }
     const std::string a = self(self, depth - 1);
     const std::string b = self(self, random() % static_cast<unsigned>(depth));
@@ -545,9 +546,10 @@ inline std::string randomSource(std::mt19937_64& random, bool states) {
     if (depth > 0 && random() % 3 == 0) {
       const std::string a = self(self, depth - 1);
       const std::string b = self(self, depth - 1);
-      return random() % 5 == 0   ? "not (" + a + ")"
-             : random() % 2 == 0 ? "(" + a + " and " + b + ")"
-                                 : "(" + a + " or " + b + ")";
+      if (random() % 5 == 0) {
+        return "not (" + a + ")";
+      }
+      return "(" + a + (random() % 2 == 0 ? " and " : " or ") + b + ")";
     }
     static const std::vector<std::string> Signs{" < ", " <= ", " > ", " >= ", " != ", " == "};
     const std::string left = expression(expression, 1 + static_cast<int>(random() % 3));

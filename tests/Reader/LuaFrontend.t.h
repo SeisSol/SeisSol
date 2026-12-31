@@ -1223,8 +1223,15 @@ TEST_CASE("lua frontend: an if on a value of the point becomes a select" *
     const double x = columns.at("x")[p];
     const double y = columns.at("y")[p];
     const double z = columns.at("z")[p];
-    const double rho = z > -1000 ? 2200 + 0.1 * z : (z > -5000 ? (x < 0 ? 2500 : 2600) : 2700);
-    const double mu = z > -1000 ? 1e9 : (z > -5000 ? (x < 0 ? 2e9 : 3e9 + y) : 4e9);
+    double rho = 2700;
+    double mu = 4e9;
+    if (z > -1000) {
+      rho = 2200 + 0.1 * z;
+      mu = 1e9;
+    } else if (z > -5000) {
+      rho = x < 0 ? 2500 : 2600;
+      mu = x < 0 ? 2e9 : 3e9 + y;
+    }
     CHECK(sameValue(evaluation.outputs[0][p], rho));
     CHECK(sameValue(evaluation.outputs[1][p], mu));
   }

@@ -2663,6 +2663,14 @@ KnownGrids loadKnownGrids(const Program& program, GridStore& grids, std::size_t 
   return known;
 }
 
+/// The target of a backend that compiles for a GPU.
+static GpuTarget targetOf(BackendKind kind) {
+  if (kind == BackendKind::RtcCuda) {
+    return GpuTarget::Cuda;
+  }
+  return kind == BackendKind::RtcHip ? GpuTarget::Hip : GpuTarget::OpenCl;
+}
+
 const char* name(BackendKind kind) {
   switch (kind) {
   case BackendKind::Interpreter:
@@ -2728,15 +2736,8 @@ std::unique_ptr<Kernel> makeKernel(const Program& program,
     BackendOptions device = options;
     device.lowering.contract = !options.strict && !scriptSettings().strict;
     LoweredProgram lowered = lower(program, device.lowering);
-    auto kernel = makeRtcGpuKernel(program,
-                                   binding,
-                                   std::move(lowered),
-                                   device,
-                                   options.preferred == BackendKind::RtcCuda  ? GpuTarget::Cuda
-                                   : options.preferred == BackendKind::RtcHip ? GpuTarget::Hip
-                                                                              : GpuTarget::OpenCl,
-                                   grids,
-                                   ids);
+    auto kernel = makeRtcGpuKernel(
+        program, binding, std::move(lowered), device, targetOf(options.preferred), grids, ids);
     if (kernel != nullptr) {
       return kernel;
     }

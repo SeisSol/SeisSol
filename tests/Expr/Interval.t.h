@@ -193,9 +193,11 @@ std::string wrongInterval(Fn fn, std::uint64_t seed, int rounds) {
       }
       T value = applyPw<T>(fn, values.data());
       const bool product = fn == Fn::Pow && values[1] == T(2);
-      const int ulps = isElementary(fn) && !product ? arithmetic.ulpsOf(fn, Type)
-                       : fn == Fn::Div || fn == Fn::Rcp || fn == Fn::Sqrt ? arithmetic.quotientUlps
-                                                                          : 0;
+      const bool quotient = fn == Fn::Div || fn == Fn::Rcp || fn == Fn::Sqrt;
+      int ulps = quotient ? arithmetic.quotientUlps : 0;
+      if (isElementary(fn) && !product) {
+        ulps = arithmetic.ulpsOf(fn, Type);
+      }
       if (ulps > 0) {
         value = moved(fn, value, static_cast<int>(draws.next() % (2 * ulps + 1)) - ulps);
       }

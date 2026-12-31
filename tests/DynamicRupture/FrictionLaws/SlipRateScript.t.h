@@ -26,6 +26,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <random>
 #include <stdexcept>
@@ -138,8 +139,10 @@ TEST_CASE("The slip rates from the slip of a script are computed in binary64 for
   constexpr std::size_t Points = 100;
   const std::vector<double> deltaT = {0.1, 0.25};
   const auto value = [](Row kind, const std::string& /*name*/, std::size_t p) {
-    return kind == Row::Parameter ? 1.0 + 0.01 * static_cast<double>(p)
-                                  : (kind == Row::Cos ? 1.0 : 0.0);
+    if (kind == Row::Parameter) {
+      return 1.0 + 0.01 * static_cast<double>(p);
+    }
+    return kind == Row::Cos ? 1.0 : 0.0;
   };
   Layer layer(*script, Points, deltaT.size(), value);
   // a step late in a run, whose slip rates are none that binary32 has; the kernel is compared with
@@ -345,14 +348,14 @@ TEST_CASE("A slip rate script is checked at the times it is evaluated at") {
     CHECK(std::count(script->rowKinds().begin(), script->rowKinds().end(), row) == 1);
   }
   const auto reported = [&](double start, double end, double strikeSlip) -> std::string {
+    const std::map<std::string, double> known = {{SlipRateScript::StartTime, start},
+                                                 {SlipRateScript::Time, end},
+                                                 {"strike_slip", strikeSlip},
+                                                 {"x", 100.0}};
     std::vector<double> inputs;
     for (const auto& input : program.inputs()) {
-      const auto& name = input.name;
-      inputs.push_back(name == SlipRateScript::StartTime ? start
-                       : name == SlipRateScript::Time    ? end
-                       : name == "strike_slip"           ? strikeSlip
-                       : name == "x"                     ? 100.0
-                                                         : 0.5);
+      const auto found = known.find(input.name);
+      inputs.push_back(found == known.end() ? 0.5 : found->second);
     }
     reader::datafield::GridStore store;
     try {

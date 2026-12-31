@@ -263,9 +263,12 @@ std::optional<Value> spread(const Value& form, const Value& value) {
   std::vector<Value> items = form.items();
   bool any = false;
   for (std::size_t i = 0; i < items.size(); ++i) {
-    const Value* part = form.shape == Value::Shape::Record ? value.field(form.names()[i])
-                        : i < value.items().size()         ? &value.items()[i]
-                                                           : nullptr;
+    const Value* part = nullptr;
+    if (form.shape == Value::Shape::Record) {
+      part = value.field(form.names()[i]);
+    } else if (i < value.items().size()) {
+      part = &value.items()[i];
+    }
     if (part == nullptr) {
       continue;
     }
@@ -2184,9 +2187,10 @@ class Lowering {
                   const std::vector<Value>& args) {
     return leafwise(at, what, args, [&](const std::vector<NodeId>& n) {
       auto& arena = program_.arena();
-      return n.size() == 1   ? arena.pw(fn, n[0])
-             : n.size() == 2 ? arena.pw(fn, n[0], n[1])
-                             : arena.pw(fn, n[0], n[1], n[2]);
+      if (n.size() == 1) {
+        return arena.pw(fn, n[0]);
+      }
+      return n.size() == 2 ? arena.pw(fn, n[0], n[1]) : arena.pw(fn, n[0], n[1], n[2]);
     });
   }
 

@@ -759,9 +759,10 @@ TEST_SUITE("expr conformance") {
           e = "sin(" + a + ")";
         } else if (kind == 1) {
           e = "exp(-abs(" + a + "))";
+        } else if (kind < 11) {
+          e = a + (kind < 7 ? " + " : " - ") + operand();
         } else {
-          const char* const sign = kind < 7 ? " + " : kind < 11 ? " - " : kind < 19 ? " * " : " / ";
-          e = a + sign + operand();
+          e = a + (kind < 19 ? " * " : " / ") + operand();
         }
         // what the check allows a deviation for: a function, or a division through OpenCL
         calls = calls || kind < 2 || (kind == 19 && device == BackendKind::RtcOpenCl);

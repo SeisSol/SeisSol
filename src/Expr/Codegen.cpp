@@ -52,6 +52,21 @@ std::string converted(const std::string& value, ComputeType from, ComputeType to
   return from == to ? value : "(" + std::string(typeName(to)) + ")(" + value + ")";
 }
 
+/// The macro of an operation that is computed as written (emitStrictMacros()); none for one that no
+/// compiler contracts.
+const char* strictMacro(Fn fn) {
+  switch (fn) {
+  case Fn::Add:
+    return "SEISSOL_EXPR_DADD";
+  case Fn::Sub:
+    return "SEISSOL_EXPR_DSUB";
+  case Fn::Mul:
+    return "SEISSOL_EXPR_DMUL";
+  default:
+    return nullptr;
+  }
+}
+
 /// The text of a pointwise operation: that of the interpreter's table, or, computed as written
 /// (Instruction::strict), the macro of its operation (emitStrictMacros()); with the operand `a0`
 /// of type `first`. The operations of the lowering's types are spelled out: a comparison of type
@@ -112,11 +127,7 @@ std::string pwText(const Instruction& inst,
            ")";
   }
   if (inst.strict && inst.type == ComputeType::F64) {
-    const char* macro = inst.fn == Fn::Add   ? "SEISSOL_EXPR_DADD"
-                        : inst.fn == Fn::Sub ? "SEISSOL_EXPR_DSUB"
-                        : inst.fn == Fn::Mul ? "SEISSOL_EXPR_DMUL"
-                                             : nullptr;
-    if (macro != nullptr) {
+    if (const char* const macro = strictMacro(inst.fn); macro != nullptr) {
       return std::string(macro) + "(" + a0 + ", " + a1 + ")";
     }
   }

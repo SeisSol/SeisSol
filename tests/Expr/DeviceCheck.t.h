@@ -380,13 +380,21 @@ void checkStandIn(ComputeType type) {
 /// and either their points or that these stay.
 enum class Moved : std::uint8_t { No, Named, Fixed };
 
+/// Another program each, as the check looks at the first call of one only.
+inline double weightOf(Moved how) {
+  if (how == Moved::Named) {
+    return 0.25;
+  }
+  return how == Moved::Fixed ? 0.5 : 0.75;
+}
+
 /// The program on the device of this build.
 template <typename T>
 void checkOnDevice(ComputeType type, Moved how) {
   const bool moved = how != Moved::No;
   const bool named = how == Moved::Named;
   const auto backend = deviceBackendOfBuild();
-  const Program program = model(type, named ? 0.25 : moved ? 0.5 : 0.75);
+  const Program program = model(type, weightOf(how));
   const std::filesystem::path directory =
       std::filesystem::temp_directory_path() /
       ("seissol-test-device-check-" + std::to_string(std::random_device{}()));

@@ -926,10 +926,8 @@ class Walker {
     for (std::size_t n = 0; n <= knots.size(); ++n) {
       const double lower = n == 0 ? -Infinity : knots[n - 1];
       const double upper = n == knots.size() ? Infinity : knots[n];
-      const std::size_t taken = n == 0                     ? 0
-                                : n == knots.size()        ? knots.size() - 1
-                                : interpolation == "lower" ? n - 1
-                                                           : n;
+      const bool below = n > 0 && (n == knots.size() || interpolation == "lower");
+      const std::size_t taken = below ? n - 1 : n;
       layers.push_back(Layer{.lower = lower, .upper = upper, .node = taken});
     }
     Values out;

@@ -755,9 +755,10 @@ void AsagiLiteGrid::buildView() noexcept {
   view_.data = data_;
   view_.type = elemType_;
   view_.dimensions = static_cast<unsigned>(nspatial);
-  view_.components = members_ > 0        ? static_cast<unsigned>(members_)
-                     : hasComponentAxis_ ? static_cast<unsigned>(size_[ndims_ - 1])
-                                         : 1U;
+  view_.components = hasComponentAxis_ ? static_cast<unsigned>(size_[ndims_ - 1]) : 1U;
+  if (members_ > 0) {
+    view_.components = static_cast<unsigned>(members_);
+  }
   view_.componentStride = hasComponentAxis_ ? stride_[ndims_ - 1] : 1;
 
   for (std::size_t d = 0; d < nspatial; ++d) {

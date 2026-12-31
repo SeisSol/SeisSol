@@ -142,8 +142,8 @@ class Machine {
       }
       if (const Node& factors = arena_[product];
           factors.kind == Kind::PW && factors.fn == Fn::Mul && !factors.strict && !node.strict) {
-        const T other = left ? (node.fn == Fn::Sub ? -operand<T>(node.b) : operand<T>(node.b))
-                             : operand<T>(node.a);
+        const T addend = operand<T>(left ? node.b : node.a);
+        const T other = left && node.fn == Fn::Sub ? -addend : addend;
         const T a = operand<T>(factors.a);
         return std::fma(negative ? -a : a, operand<T>(factors.b), other);
       }
@@ -156,9 +156,10 @@ class Machine {
     const T value = applyPw<T>(node.fn, args.data());
     const bool quotient = node.fn == Fn::Div || node.fn == Fn::Rcp || node.fn == Fn::Sqrt;
     constexpr ComputeType Type = sizeof(T) == 4 ? ComputeType::F32 : ComputeType::F64;
-    const int ulps = isElementary(node.fn)        ? arithmetic_.ulpsOf(node.fn, Type)
-                     : quotient && sizeof(T) == 4 ? arithmetic_.quotientUlps
-                                                  : 0;
+    int ulps = quotient && sizeof(T) == 4 ? arithmetic_.quotientUlps : 0;
+    if (isElementary(node.fn)) {
+      ulps = arithmetic_.ulpsOf(node.fn, Type);
+    }
     // (the power with the exponent 2 is a product)
     if (ulps == 0 || exact_ || (node.fn == Fn::Pow && args[1] == T(2))) {
       return value;
