@@ -375,12 +375,17 @@ void checkStandIn(ComputeType type) {
 }
 
 #ifdef ACL_DEVICE
-/// The program on the device of this build. `moved`: the table is bound to other values, and the
-/// calls name where theirs lie, and their points.
+/// Whether the table of a kernel is bound to other values, and its calls name where theirs lie --
+/// and either their points or that these stay.
+enum class Moved : std::uint8_t { No, Named, Fixed };
+
+/// The program on the device of this build.
 template <typename T>
-void checkOnDevice(ComputeType type, bool moved) {
+void checkOnDevice(ComputeType type, Moved how) {
+  const bool moved = how != Moved::No;
+  const bool named = how == Moved::Named;
   const auto backend = deviceBackendOfBuild();
-  const Program program = model(type, moved ? 0.25 : 0.75);
+  const Program program = model(type, named ? 0.25 : moved ? 0.5 : 0.75);
   const std::filesystem::path directory =
       std::filesystem::temp_directory_path() /
       ("seissol-test-device-check-" + std::to_string(std::random_device{}()));
@@ -415,7 +420,8 @@ void checkOnDevice(ComputeType type, bool moved) {
     }
     args.first = first;
     args.count = count;
-    if (moved) {
+    args.fixedPoints = how == Moved::Fixed;
+    if (named) {
       args.identity = [](const void* context, std::size_t point) {
         return *static_cast<const std::uint64_t*>(context) + point;
       };
@@ -441,7 +447,7 @@ void checkOnDevice(ComputeType type, bool moved) {
   // calls of other points in between, which are none of the ones that are counted
   for (int k = 0; k < 3; ++k) {
     call(Rows, Points - Rows, &names);
-    if (moved) {
+    if (named) {
       call(0, Points, &otherNames);
     }
   }
@@ -460,7 +466,7 @@ void checkOnDevice(ComputeType type, bool moved) {
   CHECK(record.backend == name(backend));
   CHECK(record.tolerances);
   CHECK(record.compared == Points);
-  CHECK(record.scope.globalIdentities == moved);
+  CHECK(record.scope.globalIdentities == named);
   auto head = headOf(record);
   CAPTURE(head["check"]);
   CAPTURE(head["last call"]);
@@ -481,7 +487,7 @@ void checkOnDevice(ComputeType type, bool moved) {
   for (const auto& point : record.lastCall) {
     const std::size_t p = point.point;
     CAPTURE(p);
-    CHECK(point.identity == (moved ? names + p : p));
+    CHECK(point.identity == (named ? names + p : p));
     REQUIRE(point.inputs.size() == 7);
     CHECK(point.inputs[0] == compared.x[p]);
     CHECK(point.inputs[1] == static_cast<double>(compared.j[compared.cells[p / Rows]]));
@@ -509,8 +515,8 @@ TEST_SUITE("expr device check") {
 
 #ifdef ACL_DEVICE
   TEST_CASE("a device kernel with states and coefficients is compared at its first calls") {
-    for (const bool moved : {false, true}) {
-      CAPTURE(moved);
+    for (const auto moved : {Moved::No, Moved::Named, Moved::Fixed}) {
+      CAPTURE(static_cast<int>(moved));
       checkOnDevice<double>(ComputeType::F64, moved);
       checkOnDevice<float>(ComputeType::F32, moved);
     }

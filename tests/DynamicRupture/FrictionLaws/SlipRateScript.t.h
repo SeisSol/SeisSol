@@ -13,6 +13,7 @@
 #include "DynamicRupture/FrictionLaws/SlipRateScript.h"
 #include "Expr/Backend.h"
 #include "Expr/Program.h"
+#include "Expr/Record.h"
 #include "Expr/SderivFrontend.h"
 #include "Numerical/GaussianNucleationFunction.h"
 #include "Reader/Datafield/Grid.h"
@@ -24,7 +25,9 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <memory>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <unistd.h>
@@ -257,6 +260,72 @@ TEST_CASE("The slip of a script adds up over the sub-steps, and agrees with FL 3
   // rates of up to some 3 m/s, from differences of the slip over sub-steps of a hundredth of the
   // rise time
   CHECK(maxDifference < 1e-11);
+}
+
+TEST_CASE("The slip rates of a layer of many points, and the record of the last sub-step") {
+  using namespace sliprate;
+  const std::filesystem::path directory =
+      std::filesystem::temp_directory_path() /
+      ("seissol-test-slip-rates-" + std::to_string(std::random_device{}()));
+  expr::setRecordDirectory(directory.string(), {"build = the test"});
+  const auto script = std::make_shared<const SlipRateScript>(
+      expr::compileSderivModule("in t, strike_slip\n"
+                                "out def slip_rate_strike = strike_slip * t\n"
+                                "out def slip_rate_dip = strike_slip - t\n"),
+      "test");
+  // more than a kernel of the host evaluates per call
+  constexpr std::size_t Points = 2500;
+  const auto value = [](Row kind, const std::string& /*name*/, std::size_t p) {
+    if (kind == Row::Sin) {
+      return 0.0;
+    }
+    return kind == Row::Cos ? 1.0 : 0.5 + static_cast<double>(p);
+  };
+  const std::vector<double> deltaT = {0.25, 0.5};
+  Layer layer(*script, Points, deltaT.size(), value);
+  SlipRateEvaluator evaluator(script, reader::scripting::DataType::F64, deltaT.size());
+  SlipRateEvaluator::LayerData data;
+  data.parameters = layer.rows.data();
+  data.slipRates = layer.slipRates.data();
+  evaluator.setLayer(Points, data, data);
+  double time = 0.0;
+  for (int step = 0; step < 3; ++step) {
+    CHECK(!evaluator.evaluate(time, deltaT, nullptr, false));
+    for (std::size_t subStep = 0; subStep < deltaT.size(); ++subStep) {
+      time += deltaT[subStep];
+      std::size_t wrong = 0;
+      for (std::size_t p = 0; p < Points; ++p) {
+        const double slip = 0.5 + static_cast<double>(p);
+        wrong += layer.rate(subStep, 0, p) == slip * time ? 0 : 1;
+        wrong += layer.rate(subStep, 1, p) == slip - time ? 0 : 1;
+      }
+      CHECK(wrong == 0);
+    }
+  }
+  expr::finishRecords();
+  expr::setRecordDirectory("");
+
+  std::vector<expr::Record> records;
+  for (const auto& entry : std::filesystem::directory_iterator(directory)) {
+    std::ifstream file(entry.path());
+    const std::string text((std::istreambuf_iterator<char>(file)),
+                           std::istreambuf_iterator<char>());
+    records.push_back(expr::parseRecord(text, entry.path().string()));
+  }
+  std::filesystem::remove_all(directory);
+  REQUIRE(records.size() == 1);
+  const auto& record = records[0];
+  const auto& inputs = script->program().inputs();
+  REQUIRE(record.lastCall.size() == record.sample.size());
+  for (const auto& point : record.lastCall) {
+    for (std::size_t i = 0; i < inputs.size(); ++i) {
+      if (inputs[i].name == SlipRateScript::Time) {
+        CHECK(point.inputs[i] == time);
+      } else if (inputs[i].name == "strike_slip") {
+        CHECK(point.inputs[i] == 0.5 + static_cast<double>(point.identity));
+      }
+    }
+  }
 }
 
 TEST_CASE("A slip rate script is checked at the times it is evaluated at") {

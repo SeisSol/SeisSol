@@ -222,9 +222,15 @@ struct SlipRateEvaluator::Impl {
   /// What an input of the program reads: a row, or a time of the sub-step.
   enum class Input : std::uint8_t { Row, End, Length, Start };
 
-  struct Kernel {
+  /// The arrays of the layer as the program reads and writes them, a point of the layer per point
+  /// of the table.
+  struct Columns {
     std::unique_ptr<DataTable> table;
     std::unique_ptr<expr::Binding> binding;
+  };
+
+  /// A kernel over the points of some Columns, with the bases of a call, which move to a sub-step.
+  struct Kernel {
     std::unique_ptr<expr::Kernel> kernel;
     std::vector<const void*> inputs;
     std::vector<void*> outputs;
@@ -247,7 +253,10 @@ struct SlipRateEvaluator::Impl {
   std::vector<double> lengths;
   std::vector<double> starts;
 
+  /// those of the kernels of all threads
+  Columns hostColumns;
   std::vector<Kernel> hostKernels;
+  Columns deviceColumns;
   Kernel deviceKernel;
   bool deviceTried{false};
 
@@ -255,12 +264,11 @@ struct SlipRateEvaluator::Impl {
   /// the device kernel reads (see evaluate()).
   memory::MemkindArray<double> deviceTimes{memory::Memkind::DeviceGlobalMemory};
 
-  /// A table of `numPoints` points over the arrays of `data`, through which a kernel is bound;
-  /// a call moves the bases. With `times`, the kernel reads the start and the end of a sub-step
-  /// from there, where it runs; otherwise, they are passed by value.
-  [[nodiscard]] std::unique_ptr<DataTable>
-      makeTable(std::size_t numPoints, const LayerData& data, const double* times = nullptr) const {
-    auto table = std::make_unique<DataTable>(numPoints);
+  /// The columns of the arrays of `data`; a call moves their bases. With `times`, a kernel reads
+  /// the start and the end of a sub-step from there, where it runs; otherwise, they are passed by
+  /// value.
+  [[nodiscard]] Columns makeColumns(const LayerData& data, const double* times = nullptr) const {
+    auto table = std::make_unique<DataTable>(points);
     for (std::size_t i = 0; i < program.inputs().size(); ++i) {
       const auto& name = program.inputs()[i].name;
       if (inputKinds[i] == Input::Row) {
@@ -283,20 +291,20 @@ struct SlipRateEvaluator::Impl {
             name, Direction::Out, static_cast<double*>(data.slipRates) + d * points);
       }
     }
-    return table;
+    auto binding = std::make_unique<expr::Binding>(expr::Binding::bind(program, *table));
+    return Columns{.table = std::move(table), .binding = std::move(binding)};
   }
 
-  /// The bases of the call for sub-step `step` over the points [first, first + count) of `data`;
-  /// with `times`, the start and the end of the sub-step are read from there (see makeTable()).
+  /// The bases of the calls for sub-step `step` over points of `data`; with `times`, the start and
+  /// the end of the sub-step are read from there (see makeColumns()).
   void setBases(Kernel& kernel,
                 const LayerData& data,
                 std::size_t step,
-                std::size_t first,
                 const double* times = nullptr) const {
     for (std::size_t i = 0; i < inputKinds.size(); ++i) {
       switch (inputKinds[i]) {
       case Input::Row:
-        kernel.inputs[i] = data.parameters + inputRows[i] * points + first;
+        kernel.inputs[i] = data.parameters + inputRows[i] * points;
         break;
       case Input::End:
         kernel.inputs[i] = times != nullptr ? times + timeSteps + step : &ends[step];
@@ -311,20 +319,21 @@ struct SlipRateEvaluator::Impl {
     }
     const std::size_t width = elementSize(slipRateType);
     for (std::size_t d = 0; d < 2; ++d) {
-      kernel.outputs[d] =
-          static_cast<char*>(data.slipRates) + ((2 * step + d) * points + first) * width;
+      kernel.outputs[d] = static_cast<char*>(data.slipRates) + (2 * step + d) * points * width;
     }
   }
 
-  void run(Kernel& kernel, std::size_t count, void* stream) const {
+  static void run(Kernel& kernel, std::size_t first, std::size_t count, void* stream) {
     expr::KernelArgs args;
     args.inputs = kernel.inputs.data();
     args.inputCount = kernel.inputs.size();
     args.outputs = kernel.outputs.data();
     args.outputCount = kernel.outputs.size();
-    args.first = 0;
+    args.first = first;
     args.count = count;
     args.stream = stream;
+    // to another sub-step, of the same points
+    args.fixedPoints = true;
     kernel.kernel->run(args);
   }
 
@@ -334,6 +343,9 @@ struct SlipRateEvaluator::Impl {
     if (hostKernels.size() >= threads) {
       return;
     }
+    if (hostColumns.binding == nullptr) {
+      hostColumns = makeColumns(host);
+    }
     expr::BackendOptions options;
     options.preferred =
         hostKernels.empty() ? expr::BackendKind::RtcCpu : hostKernels.front().kernel->kind();
@@ -342,11 +354,9 @@ struct SlipRateEvaluator::Impl {
     hostKernels.resize(threads);
     for (std::size_t i = made; i < threads; ++i) {
       auto& kernel = hostKernels[i];
-      kernel.table = makeTable(Capacity, host);
-      kernel.binding = std::make_unique<expr::Binding>(expr::Binding::bind(program, *kernel.table));
-      kernel.kernel =
-          expr::makeKernel(program, *kernel.binding, reader::datafield::sharedGridStore(), options);
-      kernel.kernel->precompute(*kernel.table);
+      kernel.kernel = expr::makeKernel(
+          program, *hostColumns.binding, reader::datafield::sharedGridStore(), options);
+      kernel.kernel->precompute(*hostColumns.table);
       kernel.inputs.resize(inputKinds.size());
       kernel.outputs.resize(2);
       // the first kernel says how it went; the others follow it quietly
@@ -364,8 +374,8 @@ struct SlipRateEvaluator::Impl {
       const std::size_t first = chunk * Capacity;
       const std::size_t count = std::min(Capacity, points - first);
       for (std::size_t step = 0; step < timeSteps; ++step) {
-        setBases(kernel, host, step, first);
-        run(kernel, count, nullptr);
+        setBases(kernel, host, step);
+        run(kernel, first, count, nullptr);
       }
     }
   }
@@ -381,21 +391,19 @@ struct SlipRateEvaluator::Impl {
       return false;
     }
     deviceTimes = memory::MemkindArray<double>(2 * timeSteps, memory::Memkind::DeviceGlobalMemory);
-    auto table = makeTable(points, device, deviceTimes.data());
-    auto binding = std::make_unique<expr::Binding>(expr::Binding::bind(program, *table));
+    auto columns = makeColumns(device, deviceTimes.data());
     expr::BackendOptions options;
     options.preferred = backend;
     options.deviceQueue = stream;
     auto kernel =
-        expr::makeKernel(program, *binding, reader::datafield::sharedGridStore(), options);
+        expr::makeKernel(program, *columns.binding, reader::datafield::sharedGridStore(), options);
     if (kernel->kind() != backend) {
       logWarning() << "imposed slip rates: the script" << script->path()
                    << "is evaluated on the host, and its slip rates are copied to the device.";
       return false;
     }
-    kernel->precompute(*table);
-    deviceKernel.table = std::move(table);
-    deviceKernel.binding = std::move(binding);
+    kernel->precompute(*columns.table);
+    deviceColumns = std::move(columns);
     deviceKernel.kernel = std::move(kernel);
     deviceKernel.inputs.resize(inputKinds.size());
     deviceKernel.outputs.resize(2);
@@ -448,7 +456,9 @@ void SlipRateEvaluator::setLayer(std::size_t points,
   impl_->host = host;
   impl_->device = device;
   impl_->hostKernels.clear();
+  impl_->hostColumns = Impl::Columns{};
   impl_->deviceKernel = Impl::Kernel{};
+  impl_->deviceColumns = Impl::Columns{};
   impl_->deviceTried = false;
 }
 
@@ -518,8 +528,8 @@ bool SlipRateEvaluator::evaluate(double startTime,
       impl.deviceTimes.copyFrom(hostTimes);
     }
     for (std::size_t step = 0; step < impl.timeSteps; ++step) {
-      impl.setBases(impl.deviceKernel, impl.device, step, 0, times);
-      impl.run(impl.deviceKernel, impl.points, stream);
+      impl.setBases(impl.deviceKernel, impl.device, step, times);
+      Impl::run(impl.deviceKernel, 0, impl.points, stream);
     }
     return true;
   }

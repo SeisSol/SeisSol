@@ -11,6 +11,7 @@
 #include "Config.h"
 #include "Equations/Datastructures.h"
 #include "Expr/Backend.h"
+#include "Expr/Record.h"
 #include "Expr/SderivFrontend.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/tensor.h"
@@ -21,9 +22,14 @@
 #include "Solver/MultipleSimulations.h"
 #include "TestConfigs.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -182,6 +188,67 @@ TEST_CASE("GhostStateBatch: the faces of a batch in one kernel, as the host does
                                " + z\n",
                            true);
   }
+}
+
+TEST_CASE("GhostStateBatch: the record ends with the last step") {
+  using Batch = kernels::GhostStateBatch<Cfg, false>;
+  constexpr std::size_t Nodes = Batch::NodeCount;
+  constexpr std::size_t TimePoints = Cfg::ConvergenceOrder;
+  const std::filesystem::path directory =
+      std::filesystem::temp_directory_path() /
+      ("seissol-test-ghost-batch-" + std::to_string(std::random_device{}()));
+  expr::setRecordDirectory(directory.string(), {"build = the test"});
+  const auto component = model::stateNames<model::MaterialOf<Cfg>>().front();
+  const physics::GhostStateIntegral integral(
+      expr::compileSderivModule("in " + component + ", t\nout " + component + " = 7.0 * t * " +
+                                component + "\n"),
+      "test",
+      {component},
+      {component},
+      model::scriptParameterNames<model::MaterialOf<Cfg>>(),
+      physics::GhostStateIntegral::Missing::Zero,
+      TimePoints);
+  const std::vector<std::uint32_t> cells = {0, 0};
+  std::vector<RealT> inner(2 * TimePoints * Batch::TargetSize);
+  std::vector<double> times(TimePoints);
+  std::vector<RealT> ghost(2 * Batch::TargetSize);
+  Batch::Data data;
+  data.faces = 2;
+  data.cells = cells.data();
+  data.inner = inner.data();
+  data.innerStride = TimePoints * Batch::TargetSize;
+  data.times = times.data();
+  data.ghost = ghost.data();
+  Batch batch(integral, data, {});
+  constexpr std::size_t Steps = 3;
+  for (std::size_t step = 0; step < Steps; ++step) {
+    std::ranges::fill(inner, static_cast<RealT>(step));
+    integral.timePoints(static_cast<double>(step), 1.0, times.data());
+    // the last simulation of the run, where it is a fused one
+    batch.evaluate(1.0, Cfg::NumSimulations - 1, 0.0, nullptr);
+  }
+  expr::finishRecords();
+  expr::setRecordDirectory("");
+
+  std::vector<expr::Record> records;
+  for (const auto& entry : std::filesystem::directory_iterator(directory)) {
+    std::ifstream file(entry.path());
+    const std::string text((std::istreambuf_iterator<char>(file)),
+                           std::istreambuf_iterator<char>());
+    records.push_back(expr::parseRecord(text, entry.path().string()));
+  }
+  std::filesystem::remove_all(directory);
+  REQUIRE(records.size() == 1);
+  const auto& record = records[0];
+  CHECK(record.compared == 2 * Nodes);
+  REQUIRE(record.lastCall.size() == record.sample.size());
+  for (std::size_t i = 0; i < integral.program().inputs().size(); ++i) {
+    if (integral.input(i) == physics::GhostStateIntegral::Input::Inner) {
+      CHECK(record.sample[0].inputs[i] == 0.0);
+      CHECK(record.lastCall[0].inputs[i] == static_cast<double>(Steps - 1));
+    }
+  }
+  CHECK(record.lastCall[0].interpreter[0] != 0.0);
 }
 
 TEST_CASE("GhostStateBatch: a node that does not meet a check of the script") {

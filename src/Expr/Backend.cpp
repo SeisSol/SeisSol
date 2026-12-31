@@ -2285,6 +2285,9 @@ bool samePoints(const Binding& binding,
   if (args->identity != nullptr) {
     return args->identity(args->identityContext, point) == identity;
   }
+  if (args->fixedPoints) {
+    return true;
+  }
   for (std::size_t i = 0; i < args->inputCount && i < binding.inputs().size(); ++i) {
     const auto& view = binding.inputs()[i].view;
     // one value for all points moves no point

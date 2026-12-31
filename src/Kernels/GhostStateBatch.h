@@ -240,6 +240,8 @@ class GhostStateBatch {
     args.first = 0;
     args.count = data_.faces * NodeCount;
     args.stream = stream;
+    // to the slice of another simulation, of the same faces
+    args.fixedPoints = true;
     kernel_->run(args);
   }
 

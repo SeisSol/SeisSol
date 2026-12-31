@@ -102,6 +102,12 @@ struct KernelArgs {
   std::uint64_t (*identity)(const void* context, std::size_t point){nullptr};
   const void* identityContext{nullptr};
 
+  /// Whether point p of the call is point p of the binding, although the call moves bases of values
+  /// per point: to another time, say, or to another simulation. A call that moves such a base and
+  /// neither says this nor gives an identity is taken to be one of other points than the calls
+  /// before it, and is not compared with the interpreter after the first one (samePoints()).
+  bool fixedPoints{false};
+
   /// Whether the backend may open a parallel region.
   ///
   /// Default OFF, and that is a correctness default rather than a conservative
@@ -369,8 +375,9 @@ struct PoolOperands {
 
 /// Whether the points of a call of a kernel of `binding` (with `args` null, of its table) are those
 /// of an earlier one, in which `point` had the identity `identity`: where the call names its
-/// points, by that name; else, where it moves no base of values per point (a per-call base of the
-/// coordinates of a face, say, makes the same index another point).
+/// points, by that name; else, where it says so (KernelArgs::fixedPoints) or moves no base of
+/// values per point (a per-call base of the coordinates of a face, say, makes the same index
+/// another point).
 [[nodiscard]] bool samePoints(const Binding& binding,
                               const KernelArgs* args,
                               std::uint64_t identity,

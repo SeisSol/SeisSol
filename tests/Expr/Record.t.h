@@ -17,6 +17,7 @@
 #include "Reader/Scripting/DataTable.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -317,6 +318,69 @@ TEST_SUITE("expr records") {
     const expr::Replay replay = expr::replayRecord(record, store);
     CHECK(replay.points == 2 * record.sample.size());
     CHECK(replay.differing == 0);
+  }
+
+  TEST_CASE("a call that moves the values of its points is followed where it says they stay") {
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() /
+        ("seissol-test-moved-call-" + std::to_string(std::random_device{}()));
+    expr::setRecordDirectory(directory.string(), {"build = the test"});
+    constexpr std::size_t Points = 40;
+    constexpr std::size_t Calls = 3;
+    // the values of each call, and those the table is bound to
+    std::vector<double> x((Calls + 1) * Points);
+    std::vector<double> u((Calls + 1) * Points);
+    for (std::size_t i = 0; i < x.size(); ++i) {
+      x[i] = 0.5 * static_cast<double>(i);
+    }
+    reader::scripting::DataTable table(Points);
+    table.bindViewConst<double>("x", reader::scripting::Direction::In, x.data() + Calls * Points);
+    table.bindView<double>("u", reader::scripting::Direction::Out, u.data() + Calls * Points);
+    reader::datafield::GridStore store;
+    for (const bool fixed : {false, true}) {
+      const expr::Program program = expr::loadCore(
+          std::string("#!sderiv 1\nin x\nout u = ") + (fixed ? "3" : "5") + " * x\n", "");
+      auto binding = expr::Binding::bind(program, table);
+      expr::BackendOptions options;
+      options.quiet = true;
+      const auto kernel = expr::makeKernel(program, binding, store, options);
+      kernel->precompute(table);
+      for (std::size_t call = 0; call < Calls; ++call) {
+        const std::array<const void*, 1> inputs = {x.data() + call * Points};
+        const std::array<void*, 1> outputs = {u.data() + call * Points};
+        expr::KernelArgs args;
+        args.inputs = inputs.data();
+        args.inputCount = inputs.size();
+        args.outputs = outputs.data();
+        args.outputCount = outputs.size();
+        args.count = Points;
+        args.fixedPoints = fixed;
+        kernel->run(args);
+      }
+    }
+    expr::finishRecords();
+    expr::setRecordDirectory("");
+
+    std::size_t followed = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(directory)) {
+      std::ifstream file(entry.path());
+      const expr::Record record = expr::parseRecord(
+          std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()),
+          entry.path().string());
+      REQUIRE_FALSE(record.sample.empty());
+      if (record.lastCall.empty()) {
+        CHECK(record.sample[0].interpreter[0] == 5.0 * record.sample[0].inputs[0]);
+        continue;
+      }
+      ++followed;
+      REQUIRE(record.lastCall.size() == record.sample.size());
+      for (const auto& point : record.lastCall) {
+        CHECK(point.inputs[0] == x[(Calls - 1) * Points + point.point]);
+        CHECK(point.interpreter[0] == 3.0 * point.inputs[0]);
+      }
+    }
+    std::filesystem::remove_all(directory);
+    CHECK(followed == 1);
   }
 
   TEST_CASE("values stored in another type are compared as stored, and recorded as computed") {
