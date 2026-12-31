@@ -13,6 +13,7 @@
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Numerical/VectorMath.h"
 #include "Features/DynamicRupture/Physics/Dual.h"
+#include "Features/DynamicRupture/Physics/RateAndStateCommon.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawContext.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawData.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
@@ -78,9 +79,10 @@ class SevereVelocityWeakeningLaw
     // point (see FastVelocityWeakeningLaw::stateVariableAt)
     return stateVarReference + (steadyStateStateVariable - stateVarReference) * exp1m;
   }
-  // --- the interface of the coupled solve of the time points of a step (see
-  // GpuImpl/CoupledTimeSolve.h; FastVelocityWeakeningLaw explains it). The state variable is formed
-  // in double precision, as stateVariableAt forms it.
+
+  // --- the interface of the coupled solve of the time points of a step (see CoupledTimeSolve.h;
+  // FastVelocityWeakeningLaw explains it). The state variable is formed in double precision, as
+  // stateVariableAt forms it.
 
   static constexpr bool SupportsCoupledTimeSolve = std::is_same_v<TPMethod, NoTP<Cfg>>;
   static constexpr bool ResamplesStateVariable = false;
@@ -105,8 +107,8 @@ class SevereVelocityWeakeningLaw
     return parameters;
   }
 
-  /// the steady state of the slip rate, and the relaxation over the interval, which does not depend
-  /// on the slip rate
+  /// the steady state that follows from the slip rate of a time point, and the relaxation over the
+  /// interval, which does not depend on it
   struct CoupledStateStep {
     double steadyState{};
     double relaxation{};
@@ -137,19 +139,22 @@ class SevereVelocityWeakeningLaw
     slope = static_cast<real>(step.steadyState * step.relaxation);
   }
 
-  /// the friction coefficient (updateMuFolded at the given state), V dmu / dV, and dmu / dPsi
-  SEISSOL_HOSTDEVICE static void coupledFriction(const CoupledParameters& p,
-                                                 real slipRate,
-                                                 real stateVariable,
-                                                 real& mu,
-                                                 real& slope,
-                                                 real& stateSlope) {
-    const real c = p.b * stateVariable / (stateVariable + p.sl0);
-    mu = p.f0 + p.a * slipRate / (slipRate + p.sr0) - c;
-    const real rateSum = slipRate + p.sr0;
-    const real stateSum = stateVariable + p.sl0;
-    slope = p.a * slipRate * p.sr0 / (rateSum * rateSum);
-    stateSlope = -p.b * p.sl0 / (stateSum * stateSum);
+  /// the friction coefficient at the state variable of a time point (updateMuFolded there)
+  SEISSOL_HOSTDEVICE static rs::FrictionAtPoint<real>
+      coupledFriction(const CoupledParameters& p,
+                      const CoupledStateStep& /*step*/,
+                      real slipRate,
+                      real stateVariable) {
+    const real invRateSum = static_cast<real>(1) / (slipRate + p.sr0);
+    const real invStateSum = static_cast<real>(1) / (stateVariable + p.sl0);
+    const real direct = p.a * (slipRate * invRateSum);
+    const real evolution = p.b * (stateVariable * invStateSum);
+    rs::FrictionAtPoint<real> friction{};
+    friction.mu = p.f0 + direct - evolution;
+    friction.slope = direct * (p.sr0 * invRateSum);
+    friction.stateSlope = -p.b * (p.sl0 * invStateSum) * invStateSum;
+    friction.terms = p.f0 + direct + std::abs(evolution);
+    return friction;
   }
 
   /// The friction coefficient at a slip rate, with the state variable evaluated at that very slip

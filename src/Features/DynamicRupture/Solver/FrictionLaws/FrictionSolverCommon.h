@@ -404,6 +404,22 @@ template <typename Cfg>
 struct ElasticPointQuantities {
   Real<Cfg> uPlus{}, vPlus{}, wPlus{}, nPlus{}, t1Plus{}, t2Plus{};
   Real<Cfg> uMinus{}, vMinus{}, wMinus{}, nMinus{}, t1Minus{}, t2Minus{};
+
+  /// adds those of a time point of the weight `weight`
+  SEISSOL_HOSTDEVICE void add(const ElasticPointQuantities& other, Real<Cfg> weight) {
+    uPlus += weight * other.uPlus;
+    vPlus += weight * other.vPlus;
+    wPlus += weight * other.wPlus;
+    nPlus += weight * other.nPlus;
+    t1Plus += weight * other.t1Plus;
+    t2Plus += weight * other.t2Plus;
+    uMinus += weight * other.uMinus;
+    vMinus += weight * other.vMinus;
+    wMinus += weight * other.wMinus;
+    nMinus += weight * other.nMinus;
+    t1Minus += weight * other.t1Minus;
+    t2Minus += weight * other.t2Minus;
+  }
 };
 
 /// the impedances of the point of a device thread, constant over a step (etaP damped)
@@ -468,8 +484,9 @@ SEISSOL_HOSTDEVICE inline void precomputeStressFromPointValues(
       z.etaS * (q.wMinus - q.wPlus + q.t2Plus * z.invZs + q.t2Minus * z.invZsNeig);
 }
 
-/// postcomputeImposedStateFromNewStress for an elastic or viscoelastic material, from loaded values
-/// (the same arithmetic, so the same results)
+/// postcomputeImposedStateFromNewStress for an elastic or viscoelastic material, from loaded
+/// values: those of a time point of the weight `weight`, or all of them integrated over the step
+/// (and the weight 1)
 template <typename Cfg, RangeType Type>
 SEISSOL_HOSTDEVICE inline void postcomputeImposedStateFromPointValues(
     ImposedState<Cfg, RangeExecutor<Type>::Exec>& __restrict state,
@@ -543,7 +560,8 @@ SEISSOL_HOSTDEVICE inline void subtractOwnTraces(
   }
 }
 
-/// subtractOwnTraces for one time point, of the weight `weight`, from loaded values
+/// subtractOwnTraces from loaded values: those of a time point of the weight `weight`, or all of
+/// them integrated over the step (and the weight 1)
 template <typename Cfg, RangeType Type>
 SEISSOL_HOSTDEVICE inline void
     subtractOwnTracesFromPointValues(ImposedState<Cfg, RangeExecutor<Type>::Exec>& __restrict state,
@@ -1042,6 +1060,142 @@ SEISSOL_HOSTDEVICE inline void computeFrictionEnergy(
       slip[d][i] = localSlip[d][index];
     }
   }
+}
+
+/// The columns of what a friction law reads of the waves at a point in time where the fault hands
+/// its cells the traction (tensor::faultLoad), in the coordinates of the fault: the traction there
+/// if the fault did not slip, and the velocity of the minus side less the one of the plus side.
+struct LoadColumns {
+  static constexpr std::size_t StickNormal = 0;
+  static constexpr std::size_t StickTraction1 = 1;
+  static constexpr std::size_t StickTraction2 = 2;
+  static constexpr std::size_t JumpNormal = 3;
+  static constexpr std::size_t Jump1 = 4;
+  static constexpr std::size_t Jump2 = 5;
+};
+
+/// These columns of a face, a block per time point.
+template <typename Cfg>
+using FaultLoadBlocks = misc::PointColumnBlocks<init::faultLoad<Cfg>, const Real<Cfg>>;
+
+/// What a friction law reads of the waves at a point in space and time (see LoadColumns).
+template <typename Cfg>
+struct PointLoad {
+  Real<Cfg> normalStress{};
+  Real<Cfg> traction1{};
+  Real<Cfg> traction2{};
+  Real<Cfg> jumpNormal{};
+  Real<Cfg> jump1{};
+  Real<Cfg> jump2{};
+};
+
+/// The values of the point `point` at the time point `step` of the step, from those of its face,
+/// `faultLoad`; the jump of the velocity only with `withJump`.
+template <typename Cfg>
+SEISSOL_HOSTDEVICE inline PointLoad<Cfg>
+    loadPointLoad(const Real<Cfg> (&faultLoad)[misc::TimeSteps<Cfg>][FaultLoadLayout<Cfg>::Load],
+                  std::uint32_t step,
+                  std::uint32_t point,
+                  bool withJump) {
+  const auto columns = FaultLoadBlocks<Cfg>(faultLoad[0])[step];
+  PointLoad<Cfg> load{};
+  load.normalStress = columns[LoadColumns::StickNormal][point];
+  load.traction1 = columns[LoadColumns::StickTraction1][point];
+  load.traction2 = columns[LoadColumns::StickTraction2][point];
+  if (withJump) {
+    load.jumpNormal = columns[LoadColumns::JumpNormal][point];
+    load.jump1 = columns[LoadColumns::Jump1][point];
+    load.jump2 = columns[LoadColumns::Jump2][point];
+  }
+  return load;
+}
+
+/// What a jump of the velocity takes off the two shear tractions of a face whose points all have
+/// the same impedances: the shear rows of eta times the jump.
+template <typename Cfg, bool Coupled = CoupledImpedance<Cfg>>
+struct ShearEta {
+  Real<Cfg> etaS{};
+
+  SEISSOL_HOSTDEVICE ShearEta(const ImpedancesAndEta<Cfg>& impAndEta,
+                              const ImpedanceMatrices<Cfg>& /*impedanceMatrices*/)
+      : etaS(impAndEta.etaS(0)) {}
+
+  SEISSOL_HOSTDEVICE std::pair<Real<Cfg>, Real<Cfg>>
+      operator()(Real<Cfg> /*jumpNormal*/, Real<Cfg> jump1, Real<Cfg> jump2) const {
+    return {etaS * jump1, etaS * jump2};
+  }
+};
+
+template <typename Cfg>
+struct ShearEta<Cfg, true> {
+  Real<Cfg> row1[3]{};
+  Real<Cfg> row2[3]{};
+
+  SEISSOL_HOSTDEVICE ShearEta(const ImpedancesAndEta<Cfg>& /*impAndEta*/,
+                              const ImpedanceMatrices<Cfg>& impedanceMatrices) {
+    // eta is a dense, column-major tensor: eta[col * Count + row]
+    constexpr std::uint32_t Count = TractionCount<Cfg>;
+    const auto* eta = impedanceMatrices.eta.at(0);
+#pragma unroll
+    for (std::uint32_t col = 0; col < 3; ++col) {
+      row1[col] = eta[Count * col + 1];
+      row2[col] = eta[Count * col + 2];
+    }
+  }
+
+  SEISSOL_HOSTDEVICE std::pair<Real<Cfg>, Real<Cfg>>
+      operator()(Real<Cfg> jumpNormal, Real<Cfg> jump1, Real<Cfg> jump2) const {
+    return {row1[0] * jumpNormal + row1[1] * jump1 + row1[2] * jump2,
+            row2[0] * jumpNormal + row2[1] * jump1 + row2[2] * jump2};
+  }
+};
+
+/// The power of the friction at a point in space and time, per area: that of the average of the
+/// tractions of both sides, tau* = b+ tau+ + b- tau- (see computeFrictionEnergy). It is what the
+/// traction of a fault that does not slip has besides the part of the jump of the velocity.
+template <typename Cfg>
+SEISSOL_HOSTDEVICE inline Real<Cfg> frictionPower(const ShearEta<Cfg>& eta,
+                                                  const PointLoad<Cfg>& load) {
+  const auto ofJump = eta(load.jumpNormal, load.jump1, load.jump2);
+  return (load.traction1 - ofJump.first) * load.jump1 +
+         (load.traction2 - ofJump.second) * load.jump2;
+}
+
+/// What a step adds to the energies of a point (see DREnergyOutput): its slip, the work of the
+/// friction per area, and, with energiesFromAcrossFaultVelocities, the accumulated slip.
+template <typename Cfg>
+struct FrictionEnergy {
+  Real<Cfg> slipNormal{};
+  Real<Cfg> slip1{};
+  Real<Cfg> slip2{};
+  Real<Cfg> work{};
+  Real<Cfg> accumulatedSlip{};
+};
+
+/// Adds the energies of a step, `ofStep`, to those of the point `point` of a face.
+template <typename Cfg>
+SEISSOL_HOSTDEVICE inline void
+    addFrictionEnergy(DREnergyOutput<Cfg>& __restrict energyData,
+                      const FrictionEnergy<Cfg>& ofStep,
+                      const Real<Cfg> spaceWeights[seissol::kernels::NumSpaceQuadraturePoints<Cfg>],
+                      const DRGodunovData<Cfg>& __restrict godunovData,
+                      bool energiesFromAcrossFaultVelocities,
+                      std::uint32_t point) {
+  const misc::PointColumns<init::slipInterpolated<Cfg>, Real<Cfg>> slip(energyData.slip);
+  const Real<Cfg> weight = -spaceWeights[point / Cfg::NumSimulations] *
+                           static_cast<Real<Cfg>>(godunovData.doubledSurfaceArea);
+  // (all loads before the stores, which the compiler cannot tell apart)
+  const Real<Cfg> slipNormal = slip[0][point] + ofStep.slipNormal;
+  const Real<Cfg> slip1 = slip[1][point] + ofStep.slip1;
+  const Real<Cfg> slip2 = slip[2][point] + ofStep.slip2;
+  const double frictionalEnergy = energyData.frictionalEnergy[point] + weight * ofStep.work;
+  if (energiesFromAcrossFaultVelocities) {
+    energyData.accumulatedSlip[point] += ofStep.accumulatedSlip;
+  }
+  slip[0][point] = slipNormal;
+  slip[1][point] = slip1;
+  slip[2][point] = slip2;
+  energyData.frictionalEnergy[point] = frictionalEnergy;
 }
 
 /**

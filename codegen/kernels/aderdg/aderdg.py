@@ -1999,6 +1999,17 @@ class ADERDGBase(ABC):
                 )
         return self._faceDerivatives
 
+    def faceDerivativeSpan(self, k):
+        """A matrix over the face modes whose columns span what the trace of time
+        derivative `k` can be (faceDerivativeTraces): the leading modes that it
+        reaches, or the functions of the degree of the derivative, stated in the
+        face basis of the cell."""
+        if self.derivativesByDegree() and k > 0:
+            trace = self.faceTraceOfDegree(0, self.order - 1 - k)
+            return dense(trace, self.transpose(trace.name()))
+        modes = self.num2DBasisFunctions()
+        return np.eye(modes)[:, : self._traceModesOf(self.dQs[k])]
+
     def _traceModesOf(self, field):
         """How many face modes the trace of a field with the pattern of `field`
         reaches: the face basis is ordered by degree, and the trace of the

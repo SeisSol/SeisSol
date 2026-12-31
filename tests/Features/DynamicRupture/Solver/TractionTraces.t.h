@@ -246,8 +246,18 @@ void handsTheImposedState() {
       evaluate.QInterpolated = atPoints.data();
       evaluate.execute(1 - side);
 
+      // of which the fault takes the traction: along its normal and its two tangents
+      alignas(Alignment) std::array<real, tensor::imposedTraction<Cfg>::size()> onFault{};
+      const dr::misc::PointColumns<init::QInterpolated<Cfg>, const real> ofState(atPoints.data());
+      const dr::misc::PointColumns<init::imposedTraction<Cfg>, real> ofTraction(onFault.data());
+      for (std::size_t point = 0; point < dr::misc::NumPaddedPoints<Cfg>; ++point) {
+        ofTraction[0][point] = ofState[0][point];
+        ofTraction[1][point] = ofState[3][point];
+        ofTraction[2][point] = ofState[5][point];
+      }
+
       alignas(Alignment) seissol::DynamicRupture::TractionTraceArray<Cfg> traction{};
-      kernels::writeTractionTraces<Cfg>(godunovData, atPoints.data(), traction);
+      kernels::writeTractionTraces<Cfg>(godunovData, onFault.data(), traction);
 
       const double fluxScale = -0.37 * positive(rng);
       const Frame ofCell = side == 0 ? fault : turnedAround(fault);

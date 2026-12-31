@@ -151,31 +151,57 @@ SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE constexpr T arsinhexp(T x, C cExpLog, C
   return xs * (Log2 + cExpLog + log(abs(x)));
 }
 
+/// 1 / sqrt(x) of a number x > 0
+template <typename T>
+SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE T inverseSqrt(T x) {
+#if defined(__CUDA_ARCH__) || defined(__AMDGCN__)
+  return ::rsqrt(x);
+#else
+  return static_cast<T>(1) / std::sqrt(x);
+#endif
+}
+
 /**
-  a * arsinhexp(cLin * slipRate, cExpLog, exp(cExpLog)) with the friction coefficient's slope q,
-  for a slip rate in a plain scalar: V times the derivative by V of the result is a * q, and its
-  derivative by cExpLog is a * q as well, since the argument of the inverse hyperbolic sine is
-  x * exp(c). The branch is taken as the inversion takes it, with the derivative cLin of the
-  argument in its bound (see arsinhexp), so that the value is the one of its residual. The
-  coupled solve of the time points of a step (GpuImpl/CoupledTimeSolve.h) takes its slopes from
-  here.
+  The number e from which on exp(-2 e) vanishes next to e in the precision of T. There,
+  asinh(exp(e) / 2) = e, as well as log(2 sinh(e)) = e: the friction coefficient of the laws with a
+  regularized logarithm is that logarithm itself.
  */
 template <typename T>
-SEISSOL_HOSTDEVICE void arsinhexpWithSlope(T a, T cLin, T slipRate, T cExpLog, T& value, T& slope) {
+SEISSOL_HOSTDEVICE constexpr T asymptoticExponent() {
+  return std::is_same_v<T, float> ? T(8) : T(18);
+}
+
+/**
+  What a friction law of rate and state gives at a slip rate V and a state variable Psi to the
+  coupled solve of the time points of a step (see CoupledTimeSolve.h).
+ */
+template <typename T>
+struct FrictionAtPoint {
+  T mu{};
+  /// V dmu / dV at the state variable, and dmu / dPsi
+  T slope{};
+  T stateSlope{};
+  /// The sum of the magnitudes of what mu is summed up from: where these terms cancel, they, and
+  /// not mu, set the rounding error of mu.
+  T terms{};
+};
+
+/**
+  a asinh(exp(e) / 2) with its derivative by e, a q: the friction coefficient
+  a asinh(V / (2 V_0) exp(c)) in the exponent e = c + log(V / V_0), in which neither the exponential
+  of c nor the product with V leaves the range of the numbers.
+ */
+template <typename T>
+SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE void
+    arsinhOfExponent(T a, T exponent, T& value, T& slope) {
   using std::asinh;
-  using std::hypot;
-  using std::log;
-  constexpr T Log2 = std::numbers::ln2_v<T>;
-  const T x = cLin * slipRate;
-  const T cExp = computeCExp(cExpLog);
-  if (productInRange(cExpLog, cExp, std::max(std::abs(x), std::abs(cLin)))) {
-    const T z = cExp * x;
+  using std::exp;
+  value = a * exponent;
+  slope = T(1);
+  if (exponent < asymptoticExponent<T>()) {
+    const T z = T(0.5) * exp(exponent);
     value = a * asinh(z);
-    slope = z / hypot(T(1), z);
-  } else {
-    // x > 0: the slip rates of the friction laws are clamped from below by almostZero()
-    value = a * (Log2 + cExpLog + log(x));
-    slope = T(1);
+    slope = z * inverseSqrt(T(1) + z * z);
   }
 }
 

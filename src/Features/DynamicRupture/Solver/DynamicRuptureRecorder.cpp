@@ -9,6 +9,7 @@
 
 #include "Config.h"
 #include "Core/Common/ConfigDispatch.h"
+#include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/Real.h"
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
@@ -20,6 +21,7 @@
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <vector>
 #include <yateto.h>
@@ -30,10 +32,49 @@ using namespace seissol::recording;
 template <typename Cfg>
 void DynamicRuptureRecorder<Cfg>::record(DynamicRupture::Layer& layer) {
   setUpContext(layer);
-  recordSpaceInterpolation();
   if (FaultHandsTraction<Cfg>) {
+    recordFaultLoad();
     recordTractionTraces();
+  } else {
+    recordSpaceInterpolation();
   }
+}
+
+template <typename Cfg>
+void DynamicRuptureRecorder<Cfg>::recordFaultLoad() {
+  auto* godunovData =
+      currentLayer_->var<DynamicRupture::GodunovData>(Cfg(), AllocationPlace::Device);
+  auto* faultLoad = currentLayer_->var<DynamicRupture::FaultLoad>(Cfg(), AllocationPlace::Device);
+  void* const* timeDerivativePlus = currentLayer_->var<DynamicRupture::TimeDerivativePlusDevice>();
+  void* const* timeDerivativeMinus =
+      currentLayer_->var<DynamicRupture::TimeDerivativeMinusDevice>();
+  const auto* faceInformation = currentLayer_->var<DynamicRupture::FaceInformation>();
+
+  // the faces between two cells of this configuration; those with a side in another one are in
+  // batches of their own (kernels::FaultConfigBoundary)
+  std::vector<real*> derivativesPlusPtrs;
+  std::vector<real*> derivativesMinusPtrs;
+  std::vector<real*> loadMatricesPtrs;
+  std::vector<real*> faultLoadPtrs;
+  for (std::size_t face = 0; face < currentLayer_->size(); ++face) {
+    if (std::ranges::any_of(faceInformation[face].sideConfigs,
+                            [](ConfigId config) { return config != configIdOf<Cfg>(); })) {
+      continue;
+    }
+    derivativesPlusPtrs.push_back(static_cast<real*>(timeDerivativePlus[face]));
+    derivativesMinusPtrs.push_back(static_cast<real*>(timeDerivativeMinus[face]));
+    loadMatricesPtrs.push_back(&godunovData[face].loadMatrices[0][0]);
+    faultLoadPtrs.push_back(&faultLoad[face][0][0]);
+  }
+  if (faultLoadPtrs.empty()) {
+    return;
+  }
+
+  auto& batch = (*currentTable_)[ConditionalKey(*KernelNames::DrSpaceMap)];
+  batch.set(inner_keys::Dr::Id::DerivativesPlus, derivativesPlusPtrs);
+  batch.set(inner_keys::Dr::Id::DerivativesMinus, derivativesMinusPtrs);
+  batch.set(inner_keys::Dr::Id::LoadMatrices, loadMatricesPtrs);
+  batch.set(inner_keys::Dr::Id::FaultLoad, faultLoadPtrs);
 }
 
 template <typename Cfg>
@@ -94,24 +135,24 @@ void DynamicRuptureRecorder<Cfg>::recordTractionTraces() {
   }
   auto* godunovData =
       currentLayer_->var<DynamicRupture::GodunovData>(Cfg(), AllocationPlace::Device);
-  auto* imposedStates =
-      currentLayer_->var<DynamicRupture::ImposedStatePlus>(Cfg(), AllocationPlace::Device);
+  auto* imposedTraction =
+      currentLayer_->var<DynamicRupture::ImposedTraction>(Cfg(), AllocationPlace::Device);
   auto* tractionTraces =
       currentLayer_->var<DynamicRupture::TractionTraces>(Cfg(), AllocationPlace::Device);
 
-  // all faces of the layer; the friction law imposes the same traction on both sides
+  // all faces of the layer
   std::vector<real*> tInvTPtrs(size);
-  std::vector<real*> imposedStatePtrs(size);
+  std::vector<real*> imposedTractionPtrs(size);
   std::vector<real*> tractionTracePtrs(size);
   for (std::size_t face = 0; face < size; ++face) {
     tInvTPtrs[face] = godunovData[face].dataTinvT;
-    imposedStatePtrs[face] = &imposedStates[face][0];
+    imposedTractionPtrs[face] = &imposedTraction[face][0];
     tractionTracePtrs[face] = &tractionTraces[face][0][0];
   }
 
   auto& batch = (*currentTable_)[ConditionalKey(*KernelNames::DrTraction)];
   batch.set(inner_keys::Dr::Id::TinvT, tInvTPtrs);
-  batch.set(inner_keys::Dr::Id::ImposedState, imposedStatePtrs);
+  batch.set(inner_keys::Dr::Id::ImposedTraction, imposedTractionPtrs);
   batch.set(inner_keys::Dr::Id::TractionTraces, tractionTracePtrs);
 }
 

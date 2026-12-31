@@ -29,6 +29,7 @@ void DynamicRupture::addTo(Storage& storage) {
   storage.add<OtherSides>(mask, Alignment, AllocationMode::HostOnly, true);
   storage.add<ImposedStatePlus>(mask, PagesizeHeap, allocationModeDR());
   storage.add<ImposedStateMinus>(mask, PagesizeHeap, allocationModeDR());
+  storage.add<ImposedTraction>(mask, Alignment, allocationModeDR());
   storage.add<TractionTraces>(mask, Alignment, allocationModeDR());
   storage.add<GodunovData>(mask, Alignment, allocationModeDR());
   storage.add<FluxSolverPlus>(mask, Alignment, allocationModeDR());
@@ -64,6 +65,7 @@ void DynamicRupture::addTo(Storage& storage) {
   storage.add<Traction2>(mask, Alignment, allocationModeDR());
   storage.add<QInterpolatedPlus>(mask, Alignment, allocationModeDR());
   storage.add<QInterpolatedMinus>(mask, Alignment, allocationModeDR());
+  storage.add<FaultLoad>(mask, Alignment, allocationModeDR());
 
   if constexpr (isDeviceOn()) {
     storage.add<TracesOnDevice>(LayerMask(), Alignment, AllocationMode::DeviceOnly);

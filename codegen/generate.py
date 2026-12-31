@@ -560,8 +560,11 @@ def main():
         "exteriorOffset",
         "faceFluxNumbers",
         "faceNormal",
+        "faultLoad",
+        "faultLoadMatrix",
         "faultState",
         "fluxBuffer",
+        "imposedTraction",
         "interfaceFlux",
         "interfaceSkin",
         "plMemoryRate",
@@ -917,6 +920,10 @@ def main():
                     f"dynamicRupture::{prefix}{kernel}"
                     for prefix in ("", "gpu_")
                     for kernel in (
+                        "faultLoadOfSide",
+                        "tractionTraceOfState",
+                        "outgoingTraction",
+                        "stateOfTractionTrace",
                         "toFaultState",
                         "toFaultChange",
                         "toFaultChangeTrace",
@@ -927,6 +934,13 @@ def main():
                     )
                 ),
                 "dynamicRupture::gpu_evaluateAndRotateTraceAtInterpolationPoints",
+                # what a friction law reads of the two sides of a face: their Riemann
+                # problem, or the state of either (see FaultHandsTraction in
+                # OperatorLayout.h)
+                "dynamicRupture::projectFaultLoad",
+                "dynamicRupture::gpu_projectFaultLoad",
+                "dynamicRupture::projectTracesToDR",
+                "dynamicRupture::gpu_projectTracesToDR",
                 # what a cell takes of a fault: the traction, or the state that the
                 # friction law imposes (see FaultHandsTraction in OperatorLayout.h)
                 "dynamicRupture::tractionTraces",

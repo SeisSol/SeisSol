@@ -269,7 +269,25 @@ def addKernels(
             ]
         return calc
 
-    for target in targets:
+    # what the cells of the two sides take of the state that the friction law
+    # imposes: the traction, as the trace of a neighbour (addTractionTraces, once
+    # that state has a tensor below), or the state itself, which each lifts
+    handsTraction = aderdg.faultHandsTraction()
+    faultLoad = None
+    if handsTraction:
+        # and what the law reads of the two cells is no more than their Riemann
+        # problem has, instead of either state
+        faultLoad = addFaultLoad(
+            generator,
+            aderdg,
+            traceToDR,
+            trans_inv_spp_T,
+            scalars,
+            targets,
+            isOldGpuInterface,
+            exchange,
+        )
+    for target in () if handsTraction else targets:
         name_prefix = generate_kernel_name_prefix(target)
         generator.addFamily(
             f"{name_prefix}projectTracesToDR",
@@ -278,10 +296,6 @@ def addKernels(
             target=target,
         )
 
-    # what the cells of the two sides take of the state that the friction law
-    # imposes: the traction, as the trace of a neighbour (addTractionTraces, once
-    # that state has a tensor below), or the state itself, which each lifts
-    handsTraction = aderdg.faultHandsTraction()
     faultFlux = faultFluxTensors(aderdg, numPoints)
     if faultFlux is None:
         nodalFluxGenerator = (
@@ -491,17 +505,28 @@ def addKernels(
     generator.add("computeImposedStateM", computeImposedStateM)
     generator.add("computeImposedStateP", computeImposedStateP)
 
+    handed = None
     if handsTraction:
-        addTractionTraces(
+        handed = addTractionTraces(
             generator,
             aderdg,
             db,
             traceToDR,
-            imposedState,
             targets,
             isOldGpuInterface,
         )
     if exchange is not None:
+        addTractionExchange(
+            generator,
+            aderdg,
+            db.quadweights,
+            traceToDR,
+            imposedState,
+            rotationIntoFault,
+            exchange,
+            handed,
+        )
+    if exchange is not None and not handsTraction:
         addFaultExchange(
             generator,
             aderdg,
@@ -523,6 +548,8 @@ def addKernels(
         TPoints,
         quadpointsF64,
         quadweightsF64,
+        # one point in time of it, as a friction law reads it
+        *([] if faultLoad is None else [faultLoad]),
     }
 
 
@@ -587,12 +614,168 @@ def _faceOperator(aderdg, name, values):
     )
 
 
+def _determiningRows(span):
+    """Rows of the matrix `span`, as many as its rank, that determine the others in
+    each of its columns: their numbers, and the matrix that gives all rows from
+    them. Chosen one after the other, each the one that those before determine the
+    least (the pivots of a QR factorisation), so that the others follow from them
+    without large factors."""
+    left, singular, _ = np.linalg.svd(span, full_matrices=False)
+    space = left[:, singular > 1e-10 * singular[0]]
+    rest = space.copy()
+    rows = []
+    for _ in range(space.shape[1]):
+        norms = np.linalg.norm(rest, axis=1)
+        # (the first of those that differ by rounding alone)
+        row = int(np.nonzero(norms >= (1.0 - 1e-6) * norms.max())[0][0])
+        rows.append(row)
+        direction = rest[row] / norms[row]
+        rest = rest - np.outer(rest @ direction, direction)
+    rows.sort()
+    return rows, space @ np.linalg.inv(space[rows])
+
+
+def addFaultLoad(
+    generator,
+    aderdg,
+    traceToDR,
+    rotationPattern,
+    coefficients,
+    targets,
+    isOldGpuInterface,
+    exchange,
+):
+    """Adds the kernel projectFaultLoad: what a friction law reads of the waves in the
+    cells of the two sides of a face, where the face hands them nothing but the
+    traction (see faultHandsTraction). Returns the tensor of one point in time of it,
+    faultLoad; the kernel writes the one of the point in time i to faultLoadDR(i).
+
+    That is the Riemann problem of the face at its points in space and time, in the
+    coordinates of the fault: the traction there if the fault did not slip, and the
+    jump of the velocity across it, from the plus to the minus side, FACE_VECTOR_ROWS
+    columns each. Both are linear in the states of the two sides, and the same at all
+    points of a face. So a face has a matrix per side that forms them from the
+    quantities of the side in global coordinates (faultLoadMatrix(side)), with the
+    impedances of both sides and the rotation in it, and the two sides are added up as
+    traces, before anything is evaluated at a point.
+
+    Of the traces of the time derivatives, those of a higher derivative have a lower
+    degree. The derivatives are thus evaluated at the points in space first, each from
+    as many rows of its trace as it has degrees of freedom (_determiningRows), and
+    then summed for the points in time.
+
+    The trace of a side in another configuration is converted at each point in time
+    (kernels::FaultConfigBoundary). With `exchange`, the family faultLoadOfSide takes
+    the traces of such a face, faceTraceNeighbor, one side after the other: the one of
+    the plus side (0) starts faultLoad, the one of the minus side (1) adds to it.
+    """
+
+    def matrix(tensor):
+        values = _plainValues(tensor)
+        return values.T if aderdg.transpose(tensor.name()) else values
+
+    # which quantities of a side, in the coordinates of the fault, are in a column
+    traction, velocity = (
+        (selector != 0).any(axis=0)
+        for selector in (aderdg.extractTractions(), aderdg.extractVelocities())
+    )
+    columns = 2 * FACE_VECTOR_ROWS
+    read = np.zeros((aderdg.numQuantities(), columns), dtype=bool)
+    read[:, :FACE_VECTOR_ROWS] = (traction | velocity)[:, None]
+    read[:, FACE_VECTOR_ROWS:] = aderdg.extractVelocities().T != 0
+    pattern = (rotationPattern != 0).astype(int) @ read.astype(int) != 0
+    # (the old GPU interface reads its operands as dense, see TinvT)
+    layout = () if isOldGpuInterface and "gpu" in targets else (CSCMemoryLayout,)
+    loadMatrices = [
+        Tensor(f"faultLoadMatrix({side})", pattern.shape, pattern, *layout)
+        for side in range(NumFaceRelations)
+    ]
+
+    derivatives = aderdg.faceDerivativeTraces()
+    sides = [
+        [
+            _likeState(
+                derivative,
+                f"faceDerivatives{name}({k})",
+                spp=derivative.spp().as_ndarray(),
+            )
+            for k, derivative in enumerate(derivatives)
+        ]
+        for name in ("Plus", "Minus")
+    ]
+    evaluation = matrix(traceToDR[0])
+    atDegree = []
+    for k in range(len(derivatives)):
+        rows, others = _determiningRows(aderdg.faceDerivativeSpan(k))
+        values = np.zeros_like(evaluation)
+        values[:, rows] = evaluation @ others
+        atDegree.append(_faceOperator(aderdg, f"faultEvaluation({k})", values))
+    numPoints = evaluation.shape[0]
+
+    def like(name, **kwargs):
+        return _likeState(derivatives[0], name, (numPoints, columns), **kwargs)
+
+    loads = [
+        like(f"faultLoadDR({point})", alignStride=True)
+        for point in range(len(coefficients))
+    ]
+    for target in targets:
+        prefix = generate_kernel_name_prefix(target)
+        atPoints = [
+            like(f"{prefix}faultLoadOfDerivative({k})", temporary=True)
+            for k in range(len(derivatives))
+        ]
+        statements = []
+        for k, ofDerivative in enumerate(atPoints):
+            plus, minus = (ofSide[k] for ofSide in sides)
+            statements.append(
+                ofDerivative["kc"]
+                <= atDegree[k][aderdg.t("km")]
+                * (
+                    plus["mq"] * loadMatrices[0]["qc"]
+                    + aderdg.traceReflection[aderdg.t("mn")]
+                    * minus["nq"]
+                    * loadMatrices[1]["qc"]
+                )
+            )
+        points = [*zip(loads, coefficients)]
+        if isOldGpuInterface and target == "gpu":
+            # The points in time lie one behind the other. gemmforge clears the start
+            # of what a sum goes to even if the sum goes to a place behind it, so the
+            # point at the start comes last.
+            points.reverse()
+        for load, ofPoint in points:
+            expansion = ofPoint[0] * atPoints[0]["kc"]
+            for coefficient, ofDerivative in zip(ofPoint[1:], atPoints[1:]):
+                expansion = expansion + coefficient * ofDerivative["kc"]
+            statements.append(load["kc"] <= expansion)
+        generator.add(f"{prefix}projectFaultLoad", statements, target=target)
+
+    faultLoad = like("faultLoad", alignStride=True)
+
+    def faultLoadOfSide(side):
+        ofSide = (
+            traceToDR[side][aderdg.t("km")]
+            * aderdg.faceTraceNeighbor["mq"]
+            * loadMatrices[side]["qc"]
+        )
+        return faultLoad["kc"] <= (ofSide if side == 0 else faultLoad["kc"] + ofSide)
+
+    for target in () if exchange is None else exchange.targets:
+        generator.addFamily(
+            f"{generate_kernel_name_prefix(target)}faultLoadOfSide",
+            simpleParameterSpace(NumFaceRelations),
+            faultLoadOfSide,
+            target=target,
+        )
+    return faultLoad
+
+
 def addTractionTraces(
     generator,
     aderdg,
     db,
     traceToDR,
-    imposedState,
     targets,
     isOldGpuInterface,
 ):
@@ -610,20 +793,22 @@ def addTractionTraces(
     is zero here, and so are the components of the stress that the face does not
     see.
 
-    From the state imposedState at the points of the face, in the coordinates of the
-    fault, come tractionTrace(0) for the cell of the plus side and tractionTrace(1)
-    for the one of the minus side, in global coordinates. Each cell reads the trace of
-    a neighbour in the parametrisation of the neighbour. The points are stated in the
-    one of the plus side, which is what the cell of the minus side takes; the cell of
-    the plus side takes the reflection of it. The stress with a given traction is that
-    traction times the columns of the tractions of the rotation out of the
-    coordinates of the fault, tractionRotation.
+    From the traction imposedTraction at the points of the face, in the coordinates of
+    the fault, come tractionTrace(0) for the cell of the plus side and
+    tractionTrace(1) for the one of the minus side, in global coordinates. Each cell
+    reads the trace of a neighbour in the parametrisation of the neighbour. The points
+    are stated in the one of the plus side, which is what the cell of the minus side
+    takes; the cell of the plus side takes the reflection of it. The stress with a
+    given traction is that traction times the columns of the tractions of the
+    rotation out of the coordinates of the fault, tractionRotation.
 
     The face modes of the values at the points are their moments with the rule of the
     face, M2^-1 E^T W for the face basis at the points E (traceToDR) and the weights
     W. The corrector lifts them with its own operator, traceLift, and the two together
     are the lift of the values at the points, V3mTo2nTWDivM, whatever the rule
     integrates exactly. Checked here for every face of either side.
+
+    Returns the tensors of the two traces and tractionRotation.
     """
 
     def matrix(tensor):
@@ -631,7 +816,7 @@ def addTractionTraces(
         return values.T if aderdg.transpose(tensor.name()) else values
 
     weights = _plainValues(db.quadweights).flatten()
-    toModes = matrix(aderdg.db.M2inv) @ (matrix(traceToDR[0]).T * weights)
+    toModes = _momentsAsModes(aderdg, traceToDR, weights)
     reflected = matrix(aderdg.traceReflection) @ toModes
     for face in range(4):
         lift = matrix(aderdg.traceLift[face])
@@ -650,14 +835,16 @@ def addTractionTraces(
         # ChainForge reads no packed operand (as with TinvT), and it leaves out the
         # columns of a trace without an entry, those of the velocity here, instead of
         # clearing them. A zero that is stored is an entry
-        toColumns = Tensor("tractionColumns", traction.T.shape, traction.T)
         rotation = Tensor("tractionRotation", pattern.shape, np.ones_like(pattern))
     else:
-        toColumns = Tensor(
-            "tractionColumns", traction.T.shape, traction.T, CSCMemoryLayout
-        )
         rotation = Tensor("tractionRotation", pattern.shape, pattern, CSCMemoryLayout)
     projection = _faceOperator(aderdg, "tractionProjection", toModes)
+    imposedTraction = _likeState(
+        aderdg.faceTrace,
+        "imposedTraction",
+        (len(weights), len(traction)),
+        alignStride=True,
+    )
     traces = [
         _likeState(aderdg.faceTrace, f"tractionTrace({side})")
         for side in range(NumFaceRelations)
@@ -683,8 +870,7 @@ def addTractionTraces(
         generator.add(
             f"{prefix}tractionTraces",
             [
-                modes["mc"]
-                <= projection[aderdg.t("mk")] * imposedState["kq"] * toColumns["qc"],
+                modes["mc"] <= projection[aderdg.t("mk")] * imposedTraction["kc"],
                 traces[1]["mp"] <= modes["mc"] * rotation["cp"],
                 reflectedModes["mc"]
                 <= aderdg.traceReflection[aderdg.t("mn")] * modes["nc"],
@@ -692,6 +878,260 @@ def addTractionTraces(
             ],
             target=target,
         )
+    return traces, rotation
+
+
+def _momentsAsModes(aderdg, traceToDR, weights):
+    """The matrix from the values at the points of a face to the trace with the same
+    moments, with the rule of the face, against the functions of the face basis:
+    M2^-1 E^T W (see addTractionTraces), in the parametrisation of the plus side."""
+
+    def matrix(tensor):
+        values = _plainValues(tensor)
+        return values.T if aderdg.transpose(tensor.name()) else values
+
+    return matrix(aderdg.db.M2inv) @ (matrix(traceToDR[0]).T * weights)
+
+
+def addTractionExchange(
+    generator,
+    aderdg,
+    quadweights,
+    traceToDR,
+    imposedState,
+    rotationIntoFault,
+    exchange,
+    handed,
+):
+    """Adds what hands the traction of a face of a fault to a side that computes in
+    another configuration (kernels::FaultConfigBoundary), where one of the two takes no
+    more of a fault than that (faultHandsTraction; `handed` has what addTractionTraces
+    returns, or is None for a configuration that imposes states).
+
+    The traction goes over as the trace that a cell reads at a fault in place of the one
+    of its neighbour (see addTractionTraces). It converts as any other trace
+    (kernels.configboundary), and stays in the parametrisation of that neighbour. A
+    face in a configuration that hands the traction has it already. Of one that
+    imposes states, it is
+
+    - tractionTraceOfState(side): the trace for the side `side`, faceTrace, of the
+      state that the face imposes on it, imposedState.
+
+    A side in a configuration that hands the traction reads the trace as it is, but for
+
+    - outgoingTraction(side): what a side of a higher order than the face adds to it,
+      tractionTrace(side). The face does not see the part of the trace of the side,
+      faceTrace, that is not in faceTraceSeen. So that it does not stay in the cell and
+      grow there, it leaves the cell as through an absorbing boundary: of a state (t, v),
+      the wave out of the cell has the traction (t - Z v) / 2 at the plus side and
+      (t + Z v) / 2 at the minus side, with the impedance Z of the medium of the side,
+      faultImpedance (see addFaultExchange).
+
+    One in a configuration that lifts states takes
+
+    - stateOfTractionTrace(side): its own state under the traction of the trace,
+      faceTraceNeighbor, with the one of outgoingTraction added. A wave into the cell
+      makes the difference, so that of the velocity follows from the one of the
+      traction, with the admittance of the medium, faultAdmittance. For a side of no
+      higher order than the face, faceTraceSeen is all of faceTrace.
+
+    The states and the traces of a side are the ones over the step, integrated as the
+    friction law integrates.
+    """
+    weights = _plainValues(quadweights).flatten()
+    numPoints = len(weights)
+    modes = aderdg.num2DBasisFunctions()
+    quantities = aderdg.numQuantities()
+    # of a porous medium, those of the solid
+    traction, velocity = (
+        selector[:FACE_VECTOR_ROWS]
+        for selector in (aderdg.extractTractions(), aderdg.extractVelocities())
+    )
+    parts = _solidParts(traction, velocity)
+
+    faceTraceSeen = _likeState(aderdg.faceTrace, "faceTraceSeen")
+    impedance, admittance = _surfaceImpedances()
+
+    def constant(name, values):
+        return Tensor(name, values.shape, values, CSCMemoryLayout)
+
+    if handed is None:
+        toModes = _momentsAsModes(aderdg, traceToDR, weights)
+        reflection = _plainValues(aderdg.traceReflection)
+        if aderdg.transpose(aderdg.traceReflection.name()):
+            reflection = reflection.T
+        # a side reads the trace in the parametrisation of the other one
+        projections = [
+            _faceOperator(aderdg, f"tractionStateProjection({side})", values)
+            for side, values in enumerate((reflection @ toModes, toModes))
+        ]
+        # out of the coordinates of the fault, as in addFaultExchange
+        shear = np.array(voigt_weights(aderdg.inverseRotationBlocks()))
+        unweighted = constant("faultTractionUnweighted", traction.T @ traction / shear)
+        weightShear = constant("faultStateWeight", np.diag(shear))
+        tractionColumns = constant("faultTractionColumns", traction.T)
+        toTraction = constant("faultTractionQuantities", traction)
+        # a wave into the cell of the plus side goes against the normal of the fault
+        intoVelocity = [
+            constant(f"faultWaveVelocity({side})", sign * velocity)
+            for side, sign in enumerate((1.0, -1.0))
+        ]
+        keepWhole = constant("faultStateKeepWhole", _wholeStates(aderdg))
+    else:
+        traces, rotationOutOfFault = handed
+
+    def unseenPart(side):
+        return aderdg.faceTrace["mq"] - faceTraceSeen["mq"]
+
+    for target in exchange.targets:
+        prefix = generate_kernel_name_prefix(target)
+
+        def temporary(name, rows, columns):
+            return _likeState(
+                aderdg.faceTrace, f"{prefix}{name}", (rows, columns), temporary=True
+            )
+
+        unseenTrace = temporary("faultTraceUnseen", modes, quantities)
+
+        def outgoing(side, unseen, row):
+            """The traction of the wave out of the cell, in the rows `row`."""
+            return (
+                unseen[row + "c"] * parts["halfTraction"]["ca"]
+                + unseen[row + "c"]
+                * parts["halfVelocity"][side]["cb"]
+                * impedance["ab"]
+            )
+
+        if handed is not None:
+            unseen = temporary("faultTraceUnseenSolid", modes, 2 * FACE_VECTOR_ROWS)
+            leaving = temporary("faultTraceOutgoing", modes, FACE_VECTOR_ROWS)
+
+            def outgoingTraction(side):
+                return [
+                    unseenTrace["mq"] <= unseenPart(side),
+                    unseen["mc"]
+                    <= unseenTrace["mq"]
+                    * rotationIntoFault("qr")
+                    * parts["columns"]["rc"],
+                    leaving["ma"] <= outgoing(side, unseen, "m"),
+                    traces[side]["mp"]
+                    <= traces[side]["mp"]
+                    + aderdg.traceReflection[aderdg.t("mn")]
+                    * leaving["na"]
+                    * rotationOutOfFault["ap"],
+                ]
+
+            families = [outgoingTraction]
+        else:
+
+            def tractionTraceOfState(side):
+                return [
+                    aderdg.faceTrace["mp"]
+                    <= projections[side][aderdg.t("mk")]
+                    * imposedState["kc"]
+                    * unweighted["cr"]
+                    * rotationIntoFault("qr")
+                    * weightShear["qp"]
+                ]
+
+            unseen = temporary("faultStateUnseen", numPoints, 2 * FACE_VECTOR_ROWS)
+            change = temporary("faultTractionChange", numPoints, FACE_VECTOR_ROWS)
+
+            def atPoints(side, trace, columns):
+                return (
+                    traceToDR[side][aderdg.t("km")]
+                    * trace["mq"]
+                    * rotationIntoFault("qr")
+                ) * columns
+
+            def stateOfTractionTrace(side):
+                return [
+                    unseenTrace["mq"] <= unseenPart(side),
+                    unseen["kc"] <= atPoints(side, unseenTrace, parts["columns"]["rc"]),
+                    # (the trace is in the parametrisation of the other side)
+                    change["ka"]
+                    <= atPoints(
+                        1 - side, aderdg.faceTraceNeighbor, tractionColumns["ra"]
+                    )
+                    - atPoints(side, aderdg.faceTrace, tractionColumns["ra"])
+                    + outgoing(side, unseen, "k"),
+                    imposedState["kp"]
+                    <= atPoints(side, aderdg.faceTrace, keepWhole["rp"])
+                    + change["ka"] * toTraction["ap"]
+                    + change["kb"] * admittance["ab"] * intoVelocity[side]["ap"],
+                ]
+
+            families = [tractionTraceOfState]
+            if len(aderdg.extractVelocities()) == FACE_VECTOR_ROWS:
+                families.append(stateOfTractionTrace)
+            # (a face of a porous medium is always in the configuration of one, see
+            # dr::faultConfig, and so imposes a state)
+
+        for family in families:
+            generator.addFamily(
+                f"{prefix}{family.__name__}",
+                simpleParameterSpace(NumFaceRelations),
+                family,
+                target=target,
+            )
+
+
+def _surfaceImpedances():
+    """The impedance and the admittance of the medium of a side of a fault, the matrices
+    between the traction and the velocity of a wave along the normal."""
+    return tuple(
+        Tensor(name, (FACE_VECTOR_ROWS, FACE_VECTOR_ROWS))
+        for name in ("faultImpedance", "faultAdmittance")
+    )
+
+
+def _solidParts(traction, velocity):
+    """The traction and the velocity of a solid as the columns of a state (`columns`,
+    from its quantities), and how the waves along the normal split it: the matrix that
+    halves the traction (`halfTraction`), and per side the one that halves the velocity
+    (`halfVelocity`), whose sign is that of the traction of the wave out of the cell."""
+
+    def constant(name, values):
+        return Tensor(name, values.shape, values, CSCMemoryLayout)
+
+    solid = np.vstack([traction, velocity])
+    both = np.eye(2 * FACE_VECTOR_ROWS)
+    return {
+        "columns": constant("faultSolidColumns", solid.T),
+        "halfTraction": constant(
+            "faultOutgoingTraction", 0.5 * both[:, :FACE_VECTOR_ROWS]
+        ),
+        "halfVelocity": [
+            constant(
+                f"faultIncomingVelocity({side})",
+                sign * 0.5 * both[:, FACE_VECTOR_ROWS:],
+            )
+            for side, sign in enumerate((-1.0, 1.0))
+        ],
+    }
+
+
+def _imposedQuantities(aderdg):
+    """The quantities that a friction law imposes, a row each: the traction and the
+    velocity of the solid, and behind them those of the fluid in it."""
+    traction, velocity = aderdg.extractTractions(), aderdg.extractVelocities()
+    return np.vstack(
+        [
+            traction[:FACE_VECTOR_ROWS],
+            velocity[:FACE_VECTOR_ROWS],
+            traction[FACE_VECTOR_ROWS:],
+            velocity[FACE_VECTOR_ROWS:],
+        ]
+    )
+
+
+def _wholeStates(aderdg):
+    """What of a state a face imposes as it is, and not as its change: a matrix that
+    drops the rest (the velocity at a curved face, see FaultSubtractsOwnTrace)."""
+    whole = _imposedQuantities(aderdg)
+    if getattr(aderdg, "curvilinear", False):
+        whole = whole * (1.0 - aderdg.extractVelocities().sum(axis=0))
+    return whole.T @ whole
 
 
 def addFaultExchange(
@@ -705,9 +1145,10 @@ def addFaultExchange(
     exchange,
 ):
     """Adds what hands a side that computes in another configuration than the
-    face the state that the friction law imposes on it
-    (kernels::FaultConfigBoundary): a kernel of the configuration of the face,
-    and one of that of the side. From the one to the other goes
+    face the state that the friction law imposes on it, where both impose states
+    (kernels::FaultConfigBoundary; see addTractionExchange for the others): a kernel
+    of the configuration of the face, and one of that of the side. From the one to the
+    other goes
 
     - faultState, the state at the points of the face, where the two have the
       same order and hence the same points: in the quantities that a friction law
@@ -761,24 +1202,22 @@ def addFaultExchange(
     real, wide = exchange.real, exchange.wide
 
     # the quantities that faultState holds, a row each
-    traction, velocity = aderdg.extractTractions(), aderdg.extractVelocities()
-    solid = np.vstack([traction[:FACE_VECTOR_ROWS], velocity[:FACE_VECTOR_ROWS]])
-    imposed = np.vstack(
-        [solid, traction[FACE_VECTOR_ROWS:], velocity[FACE_VECTOR_ROWS:]]
+    traction, velocity = (
+        selector[:FACE_VECTOR_ROWS]
+        for selector in (aderdg.extractTractions(), aderdg.extractVelocities())
     )
+    imposed = _imposedQuantities(aderdg)
     columns = len(imposed)
     # and among them, those of which a face imposes the state, and not its change
-    whole = imposed
-    if getattr(aderdg, "curvilinear", False):
-        whole = imposed * (1.0 - velocity.sum(axis=0))
+    whole = _wholeStates(aderdg)
 
     def constant(name, values):
         return Tensor(name, values.shape, values, CSCMemoryLayout)
 
     toColumns = constant("faultStateColumns", imposed.T)
     fromColumns = constant("faultStateQuantities", imposed)
-    wholeToColumns = constant("faultStateWholeColumns", whole.T)
-    keepWhole = constant("faultStateKeepWhole", whole.T @ whole)
+    wholeToColumns = constant("faultStateWholeColumns", whole @ imposed.T)
+    keepWhole = constant("faultStateKeepWhole", whole)
 
     # as the canonical forms of the traces: unpadded, so that both sides lay it
     # out alike
@@ -806,24 +1245,18 @@ def addFaultExchange(
     # side, whose normal points out of the cell of the plus side and into that of
     # the minus side
     faceTraceSeen = _likeState(aderdg.faceTrace, "faceTraceSeen")
-    impedance, admittance = (
-        Tensor(name, (FACE_VECTOR_ROWS, FACE_VECTOR_ROWS))
-        for name in ("faultImpedance", "faultAdmittance")
-    )
-    solidToColumns = constant("faultSolidColumns", solid.T)
-    takeHalf = constant("faultIncoming", -0.5 * solid)
-    halves = [
-        [
-            constant(f"faultIncoming{name}({side})", sign * 0.5 * part)
-            for side, sign in enumerate((-1.0, 1.0))
-        ]
-        for name, part in (
-            ("Traction", np.eye(2 * FACE_VECTOR_ROWS)[:, :FACE_VECTOR_ROWS]),
-            ("Velocity", np.eye(2 * FACE_VECTOR_ROWS)[:, FACE_VECTOR_ROWS:]),
+    impedance, admittance = _surfaceImpedances()
+    parts = _solidParts(traction, velocity)
+    takeHalf = constant("faultIncoming", -0.5 * np.vstack([traction, velocity]))
+    tractionOfSide = [
+        constant(
+            f"faultIncomingTraction({side})",
+            sign * 0.5 * np.eye(2 * FACE_VECTOR_ROWS)[:, :FACE_VECTOR_ROWS],
         )
+        for side, sign in enumerate((-1.0, 1.0))
     ]
-    toTraction = constant("faultTractionQuantities", traction[:FACE_VECTOR_ROWS])
-    toVelocity = constant("faultVelocityQuantities", velocity[:FACE_VECTOR_ROWS])
+    toTraction = constant("faultTractionQuantities", traction)
+    toVelocity = constant("faultVelocityQuantities", velocity)
 
     def atPoints(side, trace, columns):
         """The trace at the points, in the coordinates of the fault (index r)."""
@@ -839,9 +1272,9 @@ def addFaultExchange(
         return change + ownState(side)
 
     keepImposed = (
-        keepWhole
-        if whole is imposed
-        else constant("faultStateKeepImposed", imposed.T @ imposed)
+        constant("faultStateKeepImposed", imposed.T @ imposed)
+        if getattr(aderdg, "curvilinear", False)
+        else keepWhole
     )
 
     for target in exchange.targets:
@@ -858,7 +1291,7 @@ def addFaultExchange(
         unseenTrace = temporary(
             "faultTraceUnseen", quantities, rows=aderdg.num2DBasisFunctions()
         )
-        unseen = temporary("faultStateUnseen", len(solid))
+        unseen = temporary("faultStateUnseen", 2 * FACE_VECTOR_ROWS)
 
         # Both in the precision of the configuration that computes them:
         # TensorForge computes a kernel in the precision of its result.
@@ -928,10 +1361,10 @@ def addFaultExchange(
             return [imposedState["kp"] <= stateOfChangeTrace(side)]
 
         def fromFaultChangeTraceAbsorbing(side):
-            tractionOf, velocityOf = (ofSide[side] for ofSide in halves)
+            tractionOf, velocityOf = tractionOfSide[side], parts["halfVelocity"][side]
             return [
                 unseenTrace["mq"] <= aderdg.faceTrace["mq"] - faceTraceSeen["mq"],
-                unseen["kc"] <= atPoints(side, unseenTrace, solidToColumns["rc"]),
+                unseen["kc"] <= atPoints(side, unseenTrace, parts["columns"]["rc"]),
                 imposedState["kp"]
                 <= stateOfChangeTrace(side)
                 + unseen["kc"] * takeHalf["cp"]

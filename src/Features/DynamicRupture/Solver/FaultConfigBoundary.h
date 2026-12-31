@@ -160,13 +160,22 @@ void faultTraceAtTime(
  * Such a face computes in the configuration of one of its cells (dr::faultConfig()). To the
  * friction law it is a face as any other: the traces of a side in another configuration are
  * evaluated at the points in time of the face with the time basis of that side, converted into the
- * configuration of the face (faultTraceIn()), and read at the points of the face in space.
+ * configuration of the face (faultTraceIn()), and read at the points of the face in space: as
+ * states, or as the part of the side in the Riemann problem of the face
+ * (kernel::faultLoadOfSide), whichever the law reads in that configuration (FaultHandsTraction).
  *
- * The side takes the state the face imposes on it in its own configuration (FaultSides), and
- * applies it as at a face of its own. Where both compute at the same order, their points are the
- * same, and so is the state there (kernel::toFaultState, fromFaultState); if only one of them takes
- * a velocity less its own (FaultSubtractsOwnTrace), the change of the state goes over instead,
- * which is the same for both (toFaultChange, fromFaultChange). Otherwise, the change that the
+ * Wherever one of the two configurations takes no more of a fault than its traction, this is what
+ * the side gets: as the trace that a cell reads at a fault in place of the one of its neighbor
+ * (writeTractionTraces()), which converts as any other trace. A face that imposes states forms it
+ * of the one for the side (kernel::tractionTraceOfState). A side that lifts states changes its own
+ * one by the wave into its cell that makes the difference of the tractions (stateOfTractionTrace).
+ *
+ * Between two configurations that both lift states, the side takes the state the face imposes on it
+ * in its own configuration (FaultSides), and applies it as at a face of its own. Where both compute
+ * at the same order, their points are the same, and so is the state there (toFaultState,
+ * fromFaultState); if only one of them takes a velocity less its own (FaultSubtractsOwnTrace), the
+ * change of the state goes over instead, which is the same for both (toFaultChange,
+ * fromFaultChange). Otherwise, the change that the
  * friction law made to the state it read of the side goes the way back of the traces: the trace
  * that is the closest to it (toFaultChangeTrace), converted into the configuration of the side, at
  * the points of the side, where it adds to the state that the side has there itself
@@ -179,11 +188,13 @@ void faultTraceAtTime(
  * Where the face computes at a lower order than the side, it does not see the part of the trace of
  * the side that only the higher order has. Without a flux of its own, this part would stay in the
  * cell and grow, so the side imposes on itself the state in which it leaves the cell through the
- * face as through an absorbing boundary (fromFaultChangeTraceAbsorbing). It is orthogonal to what
- * the face sees.
+ * face as through an absorbing boundary (outgoingTraction, stateOfTractionTrace,
+ * fromFaultChangeTraceAbsorbing). It is orthogonal to what the face sees.
  *
  * On a device, all sides in another configuration take each of these steps together, in a batch per
- * configuration of the side, and per side of the face, plus or minus (record()).
+ * configuration of the side, and per side of the face, plus or minus (record()). Where the friction
+ * law reads the Riemann problem of a face, the sum of what the two sides add to it, the other sides
+ * of these faces are read in such batches, too.
  */
 template <typename Cfg>
 class FaultConfigBoundary {
@@ -206,27 +217,31 @@ class FaultConfigBoundary {
                const std::vector<double>& timeWeights,
                double timestep);
 
-  /// Writes the states of both sides of the face `face` at its points and at the points in time to
-  /// DynamicRupture::QInterpolatedPlus and QInterpolatedMinus.
+  /// Writes what the friction law reads of the face `face` at its points and at the points in time:
+  /// the states of both sides (DynamicRupture::QInterpolatedPlus and QInterpolatedMinus), or their
+  /// Riemann problem (DynamicRupture::FaultLoad).
   void interpolate(std::size_t face) const;
 
-  /// Hands the sides of the face `face` in another configuration the state that the friction law
-  /// imposed on them in the step, for which interpolate() wrote what it read of them.
+  /// Hands the sides of the face `face` in another configuration what the friction law imposed on
+  /// them in the step, for which interpolate() wrote what it read of them. Where that is the
+  /// traction of the face, its traces are written (DynamicRupture::TractionTraces).
   void impose(std::size_t face) const;
 
   /// Hands the kernels of the device their constants, those of every configuration.
   void setDeviceGlobalData(GlobalDataStore& globalData) { globalData_ = &globalData; }
 
-  /// The bytes of scratch memory on the device that the sides of the faces of the layer `faces` in
-  /// another configuration take (DynamicRupture::SidesOnDevice).
+  /// The bytes of scratch memory on the device that these batches take for the layer `faces`
+  /// (DynamicRupture::SidesOnDevice).
   static std::size_t scratchBytes(seissol::DynamicRupture::Layer& faces);
 
-  /// Records the batches of these sides, which are in `sides`, in the table of the layer.
+  /// Records the batches of the faces between two configurations, whose sides in another one than
+  /// the face are in `sides`, in the table of the layer.
   static void record(seissol::DynamicRupture::Layer& faces, FaultSides::Storage& sides);
 
-  /// interpolate() on the device for all faces, with the batches that `table` holds; but only for
-  /// the sides in another configuration, as those in the configuration of the faces are in the
-  /// batches of all faces (kernels::DynamicRupture::batchedSpaceTimeInterpolation).
+  /// interpolate() on the device for all faces, with the batches that `table` holds; but where the
+  /// law reads the states of the sides, only for those in another configuration, as those in the
+  /// configuration of the faces are in the batches of all faces
+  /// (kernels::DynamicRupture::batchedSpaceTimeInterpolation).
   void interpolateBatched(recording::ConditionalTable& table,
                           seissol::parallel::runtime::StreamRuntime& runtime) const;
 
@@ -255,8 +270,11 @@ class FaultConfigBoundary {
   template <typename SideCfg>
   void interpolateSide(std::size_t face, std::size_t side) const;
 
+  /// Hands a side the traction that the friction law imposed, or the state.
   template <typename SideCfg>
-  void imposeSide(std::size_t face, std::size_t side) const;
+  void handTraction(std::size_t face, std::size_t side) const;
+  template <typename SideCfg>
+  void handState(std::size_t face, std::size_t side) const;
 
   /// Records the batches of the sides `side` (0 plus, 1 minus) in the configuration `SideCfg`,
   /// which take the scratch memory from `scratch` on; returns where that of the next ones starts.
@@ -266,22 +284,28 @@ class FaultConfigBoundary {
                                    std::size_t side,
                                    std::uint8_t* scratch);
 
-  /// Calls `function` for every batch that `table` holds for `kernel`: with the configuration of
-  /// its sides, the batch, and which sides of the faces they are (0 plus, 1 minus).
+  /// Calls `function` for every batch that `table` holds for `kernel`, first those of the plus
+  /// sides: with the configuration of its sides, the batch, and which sides of the faces they are
+  /// (0 plus, 1 minus).
   template <typename KernelNameT, typename F>
   void
       forEachBatch(KernelNameT kernel, recording::ConditionalTable& table, const F& function) const;
 
-  /// interpolateSide() and imposeSide() for a batch, `batch`.
+  /// interpolateSide(), handTraction() and handState() for a batch, `batch`.
   template <typename SideCfg>
   void interpolateBatch(recording::BatchTable& batch,
                         std::size_t side,
                         seissol::parallel::runtime::StreamRuntime& runtime) const;
 
   template <typename SideCfg>
-  void imposeBatch(recording::BatchTable& batch,
-                   std::size_t side,
-                   seissol::parallel::runtime::StreamRuntime& runtime) const;
+  void handTractionBatch(recording::BatchTable& batch,
+                         std::size_t side,
+                         seissol::parallel::runtime::StreamRuntime& runtime) const;
+
+  template <typename SideCfg>
+  void handStateBatch(recording::BatchTable& batch,
+                      std::size_t side,
+                      seissol::parallel::runtime::StreamRuntime& runtime) const;
 
   FaultSides::Storage* sides_;
   GlobalDataStore* globalData_{nullptr};
@@ -299,7 +323,9 @@ class FaultConfigBoundary {
   const std::array<initializer::StoragePosition, 2>* otherSides_;
   std::array<void* const*, 2> timeDerivatives_;
   std::array<seissol::DynamicRupture::QInterpolatedTimeArray<Cfg>*, 2> qInterpolated_;
+  seissol::DynamicRupture::FaultLoadArray<Cfg>* faultLoad_;
   std::array<const seissol::DynamicRupture::QInterpolatedArray<Cfg>*, 2> imposedStates_;
+  const seissol::DynamicRupture::TractionTraceArray<Cfg>* tractionTraces_;
 };
 
 } // namespace seissol::kernels

@@ -117,7 +117,6 @@ def generated_kernels(
     arguments = {
         "configs": configs,
         "matricesDir": Path(generate.__file__).parent / "matrices",
-        "basis": basis,
         "outputDir": directory / "output",
         "host_arch": "hsw",
         "device_arch": "sm_80",
@@ -125,6 +124,7 @@ def generated_kernels(
         "device_backend": "cuda",
         "device_codegen": "tensorforge",
         "precision": "d",
+        "basis": basis,
         "memLayout": "auto",
         "PlasticityMethod": "ip",
         "gemm_tools": "none",

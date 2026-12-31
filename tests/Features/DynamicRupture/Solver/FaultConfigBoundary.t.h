@@ -13,15 +13,18 @@
 // (kernels::FaultConfigBoundary). Checked here, for every such pair of configurations of the build
 // and for either side of the face:
 // - the friction law reads the trace of the side as the face can represent it: its projection onto
-//   the functions of the face, at the points of the face, in the coordinates of the fault;
+//   the functions of the face, at the points of the face, in the coordinates of the fault; or the
+//   Riemann problem of these projections of both sides;
 // - the side applies the state the friction law imposed on it: the same one where the points are
 //   the same, and otherwise, on a plane face, one with the same integrals against the functions
 //   that both have;
+// - where one of the two takes only the traction of a fault, the side takes the one that is the
+//   closest in the functions of the face: as the trace of a neighbor, or by a wave into its cell;
 // - where the face has the lower order, the side applies the outgoing part of what the face does
-//   not see of its trace in addition, i.e. it leaves the cell through the face; and
+//   not see of its trace in addition, i.e. it leaves the cell through the face;
 // - a state that is the same everywhere, and that the friction law leaves alone, stays as it is,
-// also
-//   on a face along which the coordinates of the fault turn.
+//   also on a face along which the coordinates of the fault turn; and
+// - on GPUs, the batches of all sides read and hand over the same as the host does face by face.
 
 #include <doctest.h>
 
@@ -40,6 +43,8 @@
 #include "Core/Numerical/BasisFunction.h"
 #include "Core/Numerical/Quadrature.h"
 #include "Features/DynamicRupture/Misc.h"
+#include "Features/DynamicRupture/Setup/DynamicRuptureImpedance.h"
+#include "Features/DynamicRupture/Setup/FaultLoad.h"
 #include "Features/DynamicRupture/Solver/FaultConfigBoundary.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "Features/DynamicRupture/Solver/TractionTraces.h"
@@ -55,6 +60,15 @@
 #include "WavePropagation/Solver/Solver.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 
+#ifdef ACL_DEVICE
+#include "Core/Kernels/GlobalDataStore.h"
+#include "Core/Memory/GlobalData.h"
+#include "Core/Parallel/Runtime/Stream.h"
+#include "Features/DynamicRupture/Solver/DynamicRuptureRecorder.h"
+
+#include <Device/device.h>
+#endif
+
 #include <Eigen/Dense>
 #include <algorithm>
 #include <array>
@@ -62,6 +76,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <limits>
 #include <numeric>
 #include <random>
 #include <string>
@@ -303,6 +318,8 @@ struct ConfigProperties {
   bool mayBeCurved{};
   /// whether a fault imposes the velocity on the side as its change (see FaultSubtractsOwnTrace)
   bool velocityAsChange{};
+  /// whether a cell takes only the traction of a fault, as a trace (see FaultHandsTraction)
+  bool handsTraction{};
 };
 
 inline ConfigProperties propertiesOf(ConfigId config) {
@@ -316,8 +333,15 @@ inline ConfigProperties propertiesOf(ConfigId config) {
                             .rule = ruleOfFault<Cfg>(),
                             .isDouble = std::is_same_v<Real<Cfg>, double>,
                             .mayBeCurved = Curvilinear<Cfg>,
-                            .velocityAsChange = FaultSubtractsOwnTrace<Cfg>};
+                            .velocityAsChange = FaultSubtractsOwnTrace<Cfg>,
+                            .handsTraction = FaultHandsTraction<Cfg>};
   });
+}
+
+/// The states with the traction `traction` and nothing else: a column per quantity of
+/// `quantities`.
+inline Matrix ofTraction(const Matrix& traction, const std::vector<std::string>& quantities) {
+  return inQuantities(traction, {"s_xx", "s_xy", "s_xz"}, quantities);
 }
 
 /// The columns of `state`, with one per quantity of `quantities`, that a friction law imposes: the
@@ -386,7 +410,8 @@ void fillAbsorption(dr::FaultAbsorption<Cfg>& absorption, std::mt19937& generato
  * Three faces of a fault in the configuration `Cfg`, plane or bent ones. Next to the first one, the
  * cell of the plus side is in the configuration `other`, and next to the second one that of the
  * minus side; the third one lies between two cells in the configuration of the faces. The sides
- * wrote random traces over the step.
+ * wrote random traces over the step, and a friction law that reads the Riemann problem of the faces
+ * (FaultHandsTraction) gets a random one that couples all components.
  */
 template <typename Cfg>
 class FaultFaces {
@@ -399,6 +424,13 @@ class FaultFaces {
         faces_, configIdOf<Cfg>(), Count, [&](auto& storage) { variables.addTo(storage); });
     allocateLayer(sides_, other, 2, [](auto& storage) { FaultSides::addTo(storage); });
 
+    if constexpr (FaultHandsTraction<Cfg>) {
+      std::uniform_real_distribution<double> uniform(-1.0, 1.0);
+      for (auto* matrix : {&impedance_.eta, &impedance_.bPlus, &impedance_.bMinus}) {
+        *matrix = matrix->NullaryExpr([&] { return uniform(generator_); });
+      }
+    }
+
     auto* information = layer().template var<DynamicRupture::FaceInformation>();
     auto* otherSides = layer().template var<DynamicRupture::OtherSides>();
     auto* godunovData = layer().template var<DynamicRupture::GodunovData>(Cfg());
@@ -407,6 +439,13 @@ class FaultFaces {
         layer().template var<DynamicRupture::TimeDerivativeMinus>()};
     for (std::size_t face = 0; face < Count; ++face) {
       setRotation<Cfg>(godunovData[face], bent);
+      if constexpr (FaultHandsTraction<Cfg>) {
+        initializer::setLoadMatrices<Cfg>(godunovData[face],
+                                          PlaneFrame.normal,
+                                          PlaneFrame.tangent1,
+                                          PlaneFrame.tangent2,
+                                          impedance_);
+      }
       for (std::size_t side = 0; side < 2; ++side) {
         information[face].sideConfigs[side] = configOf(face, side);
         otherSides[face][side] = isOther(face, side) ? initializer::StoragePosition(0, face, face)
@@ -492,6 +531,63 @@ class FaultFaces {
         [&](std::size_t point) { return traceAt(face, side, timePoints<Cfg>()[point], sim); });
   }
 
+  /// What the face `face` sees of the trace `trace` of its side `side`: the closest one in its own
+  /// functions and quantities, at its points, in the coordinates of the fault.
+  Matrix seen(std::size_t face, std::size_t side, const Matrix& trace) const {
+    const auto ofFace = propertiesOf(configIdOf<Cfg>());
+    const auto ofSide = propertiesOf(configOf(face, side));
+    return functionsAt(ofFace.rule, ofFace.degree, side == 1) *
+           projection(ofSide.degree, ofFace.degree) *
+           inQuantities(trace, ofSide.quantities, ofFace.quantities) * ofFace.intoFault.transpose();
+  }
+
+  /// The Riemann problem of the states `plus` and `minus` of the two sides, in the coordinates of
+  /// the fault: the traction if the fault does not slip, and the jump of the velocity.
+  Matrix riemannProblem(const Matrix& plus, const Matrix& minus) const {
+    const auto names = quantitiesOf<Cfg>();
+    const Matrix ofPlus = imposedOf(plus, names);
+    const Matrix ofMinus = imposedOf(minus, names);
+    const Matrix jump = ofMinus.middleCols(3, 3) - ofPlus.middleCols(3, 3);
+    Matrix problem(plus.rows(), 6);
+    problem << ofPlus.leftCols(3) * impedance_.bPlus.transpose() +
+                   ofMinus.leftCols(3) * impedance_.bMinus.transpose() +
+                   jump * impedance_.eta.transpose(),
+        jump;
+    return problem;
+  }
+
+  /// The one that the friction law reads of the face `face` at the point `point` in time.
+  Matrix load(std::size_t face, std::size_t point, std::size_t sim) {
+    auto view = init::faultLoad<Cfg>::view::create(
+        layer().template var<DynamicRupture::FaultLoad>(Cfg())[face][point]);
+    return valuesOf<Cfg>(view, sim);
+  }
+
+  /// Overwrites all that the friction law reads, and all that the sides get.
+  void spoil() {
+    constexpr auto NaN = std::numeric_limits<Real<Cfg>>::quiet_NaN();
+    const auto spoilFaces = [&](auto* values) {
+      using ArrayT = std::remove_pointer_t<decltype(values)>;
+      std::fill_n(reinterpret_cast<Real<Cfg>*>(values), Count * sizeof(ArrayT) / sizeof(NaN), NaN);
+    };
+    spoilFaces(layer().template var<DynamicRupture::QInterpolatedPlus>(Cfg()));
+    spoilFaces(layer().template var<DynamicRupture::QInterpolatedMinus>(Cfg()));
+    spoilFaces(layer().template var<DynamicRupture::FaultLoad>(Cfg()));
+    spoilFaces(layer().template var<DynamicRupture::TractionTraces>(Cfg()));
+    dispatchConfig(other_, [&](auto sideCfg) {
+      using SideCfg = decltype(sideCfg);
+      constexpr auto SideNaN = std::numeric_limits<Real<SideCfg>>::quiet_NaN();
+      const auto spoilSides = [&](auto* values) {
+        using ArrayT = std::remove_pointer_t<decltype(values)>;
+        std::fill_n(reinterpret_cast<Real<SideCfg>*>(values),
+                    sides_.layer(0).size() * sizeof(ArrayT) / sizeof(SideNaN),
+                    SideNaN);
+      };
+      spoilSides(sides_.layer(0).template var<FaultSides::ImposedState>(SideCfg()));
+      spoilSides(sides_.layer(0).template var<FaultSides::TractionTraces>(SideCfg()));
+    });
+  }
+
   /// The state the friction law reads of the side `side` of the face `face` at the point `point` in
   /// time, and integrated over the step.
   Matrix interpolated(std::size_t face, std::size_t side, std::size_t point, std::size_t sim) {
@@ -503,15 +599,143 @@ class FaultFaces {
     return integrate([&](std::size_t point) { return interpolated(face, side, point, sim); });
   }
 
-  /// Imposes a random state on the side `side` of the face `face`.
+  /// Imposes a random state on the side `side` of the face `face`; or a random traction on the
+  /// face, as the traces for its cells as well.
   void imposeRandom(std::size_t face, std::size_t side) {
-    fill(imposedState(face, side), tensor::QInterpolated<Cfg>::size());
+    if constexpr (FaultHandsTraction<Cfg>) {
+      fill(imposedTraction(face), tensor::imposedTraction<Cfg>::size());
+      writeTractionTraces(face);
+    } else {
+      fill(imposedState(face, side), tensor::QInterpolated<Cfg>::size());
+    }
   }
 
   /// Imposes the state on the side `side` of the face `face` that was read of it, in the form in
   /// which the friction law imposes one: in the quantities of the traction and of the velocity, the
-  /// latter less the one that was read where it is the change that the side takes.
+  /// latter less the one that was read where it is the change that the side takes; or the traction
+  /// of that state on the face.
   void imposeRead(std::size_t face, std::size_t side) {
+    if constexpr (FaultHandsTraction<Cfg>) {
+      auto view = init::imposedTraction<Cfg>::view::create(imposedTraction(face));
+      for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
+        const Matrix traction =
+            imposedOf(seen(face, side, integrated(face, side, sim)), quantitiesOf<Cfg>());
+        for (Eigen::Index point = 0; point < traction.rows(); ++point) {
+          for (Eigen::Index component = 0; component < 3; ++component) {
+            multisim::multisimWrap<Cfg>(view, sim, point, component) =
+                static_cast<Real<Cfg>>(traction(point, component));
+          }
+        }
+      }
+      writeTractionTraces(face);
+    } else {
+      imposeState(face, side);
+    }
+  }
+
+  /// The state the friction law imposed on the side `side` of the face `face`.
+  Matrix imposed(std::size_t face, std::size_t side, std::size_t sim) {
+    return stateOf<Cfg>(imposedState(face, side), sim);
+  }
+
+  /// The traction of that state, or the one that the friction law imposed on the face.
+  Matrix tractionImposed(std::size_t face, std::size_t side, std::size_t sim) {
+    if constexpr (FaultHandsTraction<Cfg>) {
+      auto view = init::imposedTraction<Cfg>::view::create(imposedTraction(face));
+      return valuesOf<Cfg>(view, sim);
+    } else {
+      return imposedOf(imposed(face, side, sim), quantitiesOf<Cfg>()).leftCols(3);
+    }
+  }
+
+  /// The state that the side in the other configuration of the face `face` applies.
+  Matrix applied(std::size_t face, std::size_t sim) {
+    return dispatchConfig(other_, [&](auto sideCfg) {
+      using SideCfg = decltype(sideCfg);
+      return stateOf<SideCfg>(
+          sides_.layer(0).template var<FaultSides::ImposedState>(SideCfg())[face], sim);
+    });
+  }
+
+  /// The state of the trace that this side hands its cell in the place of one of the neighbor
+  /// (FaultHandsTraction), at the points of the side, in the coordinates of the fault.
+  Matrix handed(std::size_t face, std::size_t sim) {
+    return dispatchConfig(other_, [&](auto sideCfg) -> Matrix {
+      using SideCfg = decltype(sideCfg);
+      if constexpr (FaultHandsTraction<SideCfg>) {
+        const auto ofSide = propertiesOf(other_);
+        // (the side `face` of the face, see isOther(); the trace is in the parametrisation of the
+        // other side)
+        auto* traces = sides_.layer(0).template var<FaultSides::TractionTraces>(SideCfg())[face];
+        return functionsAt(ofSide.rule, ofSide.degree, face == 0) *
+               traceOf<SideCfg>(traces[face], sim) * ofSide.intoFault.transpose();
+      } else {
+        return {};
+      }
+    });
+  }
+
+  /// Writes the traces of the traction that the friction law imposed on the face `face`, which the
+  /// cluster does before it hands anything to the sides; nothing where it imposes states.
+  void writeTractionTraces(std::size_t face) {
+    if constexpr (FaultHandsTraction<Cfg>) {
+      kernels::writeTractionTraces<Cfg>(
+          layer().template var<DynamicRupture::GodunovData>(Cfg())[face],
+          imposedTraction(face),
+          layer().template var<DynamicRupture::TractionTraces>(Cfg())[face]);
+    }
+  }
+
+#ifdef ACL_DEVICE
+  /// Copies all that the faces and the sides have to the device, and records the batches.
+  void toDevice() {
+    const std::array<void**, 2> onDevice{
+        layer().template var<DynamicRupture::TimeDerivativePlusDevice>(),
+        layer().template var<DynamicRupture::TimeDerivativeMinusDevice>()};
+    for (std::size_t face = 0; face < Count; ++face) {
+      for (std::size_t side = 0; side < 2; ++side) {
+        onDevice[side][face] = dispatchConfig(configOf(face, side), [&](auto sideCfg) -> void* {
+          using SideReal = Real<decltype(sideCfg)>;
+          constexpr auto Size = kernels::SolverOf<decltype(sideCfg)>::FaceDerivativesSize;
+          auto* derivatives = static_cast<SideReal*>(allocator_.allocateMemory(
+              Size * sizeof(SideReal), Alignment, memory::Memkind::DeviceGlobalMemory));
+          memory::memcopyTyped(derivatives,
+                               static_cast<const SideReal*>(derivativesOf(face, side)),
+                               Size,
+                               memory::Memkind::DeviceGlobalMemory,
+                               memory::Memkind::Standard);
+          return derivatives;
+        });
+      }
+    }
+    synchronizeTo(initializer::AllocationPlace::Device);
+    dr::sizeFaceScratchpads(faces_);
+    faces_.allocateScratchPads();
+    dr::recordFaceBatches(faces_, sides_);
+  }
+
+  /// Copies all of it to the place `place`.
+  void synchronizeTo(initializer::AllocationPlace place) {
+    auto& api = ::device::DeviceInstance::instance().api();
+    faces_.synchronizeTo(place, api.getDefaultStream());
+    sides_.synchronizeTo(place, api.getDefaultStream());
+    api.syncDefaultStreamWithHost();
+  }
+#endif
+
+  /// The impedance of the medium of that side.
+  Eigen::Matrix3d impedance(std::size_t face) {
+    return dispatchConfig(other_, [&](auto sideCfg) -> Eigen::Matrix3d {
+      using SideCfg = decltype(sideCfg);
+      return Eigen::Map<const Eigen::Matrix3<Real<SideCfg>>>(
+                 sides_.layer(0).template var<FaultSides::Absorption>(SideCfg())[face].impedance)
+          .template cast<double>();
+    });
+  }
+
+  private:
+  /// The part of imposeRead() for a friction law that imposes states.
+  void imposeState(std::size_t face, std::size_t side) {
     auto view = init::QInterpolated<Cfg>::view::create(imposedState(face, side));
     view.setZero();
     const auto names = quantitiesOf<Cfg>();
@@ -531,46 +755,6 @@ class FaultFaces {
     }
   }
 
-  /// The state the friction law imposed on the side `side` of the face `face`.
-  Matrix imposed(std::size_t face, std::size_t side, std::size_t sim) {
-    return stateOf<Cfg>(imposedState(face, side), sim);
-  }
-
-  /// The one the side in the other configuration of the face `face` applies.
-  Matrix applied(std::size_t face, std::size_t sim) {
-    return dispatchConfig(other_, [&](auto sideCfg) {
-      using SideCfg = decltype(sideCfg);
-      return stateOf<SideCfg>(
-          sides_.layer(0).template var<FaultSides::ImposedState>(SideCfg())[face], sim);
-    });
-  }
-
-  /// The trace that this side hands its cell in the place of one of the neighbor, in the
-  /// parametrisation of that one; none where the cell lifts the state itself.
-  Matrix handed(std::size_t face, std::size_t sim) {
-    return dispatchConfig(other_, [&](auto sideCfg) -> Matrix {
-      using SideCfg = decltype(sideCfg);
-      if constexpr (FaultHandsTraction<SideCfg>) {
-        // (the side `face` of the face, see isOther())
-        auto* traces = sides_.layer(0).template var<FaultSides::TractionTraces>(SideCfg())[face];
-        return traceOf<SideCfg>(traces[face], sim);
-      } else {
-        return {};
-      }
-    });
-  }
-
-  /// The impedance of the medium of that side.
-  Eigen::Matrix3d impedance(std::size_t face) {
-    return dispatchConfig(other_, [&](auto sideCfg) -> Eigen::Matrix3d {
-      using SideCfg = decltype(sideCfg);
-      return Eigen::Map<const Eigen::Matrix3<Real<SideCfg>>>(
-                 sides_.layer(0).template var<FaultSides::Absorption>(SideCfg())[face].impedance)
-          .template cast<double>();
-    });
-  }
-
-  private:
   template <typename RealT>
   void fill(RealT* values, std::size_t count) {
     std::uniform_real_distribution<double> uniform(-1.0, 1.0);
@@ -597,6 +781,10 @@ class FaultFaces {
                      : layer().template var<DynamicRupture::ImposedStateMinus>(Cfg())[face];
   }
 
+  Real<Cfg>* imposedTraction(std::size_t face) {
+    return layer().template var<DynamicRupture::ImposedTraction>(Cfg())[face];
+  }
+
   void* randomDerivatives(ConfigId config) {
     return dispatchConfig(config, [&](auto sideCfg) -> void* {
       using SideCfg = decltype(sideCfg);
@@ -611,6 +799,7 @@ class FaultFaces {
   ConfigId other_;
   // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
   std::mt19937 generator_{20261224};
+  initializer::model::FaultImpedance<model::MaterialOf<Cfg>> impedance_;
   memory::ManagedAllocator allocator_;
   DynamicRupture::Storage faces_;
   FaultSides::Storage sides_;
@@ -620,6 +809,7 @@ class FaultFaces {
 inline void checkEqual(const Matrix& values, const Matrix& expected, double tolerance) {
   REQUIRE(values.rows() == expected.rows());
   REQUIRE(values.cols() == expected.cols());
+  REQUIRE(values.allFinite());
   const double scale = std::max(1.0, expected.cwiseAbs().maxCoeff());
   for (Eigen::Index quantity = 0; quantity < values.cols(); ++quantity) {
     CAPTURE(quantity);
@@ -674,27 +864,26 @@ TEST_CASE_TEMPLATE_DEFINE("The friction law reads a side in another configuratio
     CHECK(boundary.contains(1));
     CHECK_FALSE(boundary.contains(2));
 
+    const double tolerance = ofFace.isDouble && propertiesOf(other).isDouble ? 1e-11 : 1e-4;
     boundary.setStep(timePoints<Cfg>(), timeWeights<Cfg>(), Timestep);
+    faces.spoil();
     for (std::size_t face = 0; face < 2; ++face) {
       CAPTURE(face);
       boundary.interpolate(face);
-      for (std::size_t side = 0; side < 2; ++side) {
-        CAPTURE(side);
-        const auto ofSide = propertiesOf(faces.configOf(face, side));
-        const double tolerance = ofFace.isDouble && ofSide.isDouble ? 1e-11 : 1e-4;
-        // the trace in the functions and the quantities of the face, at its points
-        const Matrix evaluation = functionsAt(ofFace.rule, ofFace.degree, side == 1) *
-                                  projection(ofSide.degree, ofFace.degree);
-        for (std::size_t point = 0; point < timePoints<Cfg>().size(); ++point) {
-          CAPTURE(point);
-          for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
-            const Matrix expected =
-                evaluation *
-                inQuantities(faces.traceAt(face, side, timePoints<Cfg>()[point], sim),
-                             ofSide.quantities,
-                             ofFace.quantities) *
-                ofFace.intoFault.transpose();
-            checkEqual(faces.interpolated(face, side, point, sim), expected, tolerance);
+      for (std::size_t point = 0; point < timePoints<Cfg>().size(); ++point) {
+        CAPTURE(point);
+        for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
+          const auto seen = [&](std::size_t side) {
+            return faces.seen(face, side, faces.traceAt(face, side, timePoints<Cfg>()[point], sim));
+          };
+          if constexpr (FaultHandsTraction<Cfg>) {
+            checkEqual(
+                faces.load(face, point, sim), faces.riemannProblem(seen(0), seen(1)), tolerance);
+          } else {
+            for (std::size_t side = 0; side < 2; ++side) {
+              CAPTURE(side);
+              checkEqual(faces.interpolated(face, side, point, sim), seen(side), tolerance);
+            }
           }
         }
       }
@@ -712,17 +901,20 @@ TEST_CASE_TEMPLATE_DEFINE("A side in another configuration applies what the fric
   const auto ofFace = propertiesOf(configIdOf<Cfg>());
   forEachOther<Cfg>([&](ConfigId other) {
     const auto ofSide = propertiesOf(other);
+    if (ofFace.handsTraction || ofSide.handsTraction) {
+      return; // (see the next case)
+    }
     const double tolerance = ofFace.isDouble && ofSide.isDouble ? 1e-11 : 1e-4;
     FaultFaces<Cfg> faces(other);
     kernels::FaultConfigBoundary<Cfg> boundary(faces.layer(), faces.sides());
     boundary.setStep(timePoints<Cfg>(), timeWeights<Cfg>(), Timestep);
+    faces.spoil();
     for (std::size_t face = 0; face < 2; ++face) {
       // the side in the other configuration
       const std::size_t side = face;
       CAPTURE(side);
       boundary.interpolate(face);
-      faces.imposeRandom(face, 0);
-      faces.imposeRandom(face, 1);
+      faces.imposeRandom(face, side);
       boundary.impose(face);
       for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
         // the trace of the side in the quantities of a state, and what it is at the points
@@ -745,19 +937,6 @@ TEST_CASE_TEMPLATE_DEFINE("A side in another configuration applies what the fric
         const Matrix imposed = imposedOf(
             inQuantities(ofFriction, ofFace.quantities, ofSide.quantities), ofSide.quantities);
         const Matrix applied = imposedOf(ofLift, ofSide.quantities);
-
-        // the cell gets the traction of that state (the first three quantities that are imposed),
-        // the closest one in the functions of a trace, and nothing else
-        if (const Matrix handed = faces.handed(face, sim); handed.size() != 0) {
-          const Matrix toMoments = functionsAt(ofSide.rule, ofSide.degree).transpose() *
-                                   ofSide.rule.weights.asDiagonal();
-          const Matrix traction =
-              inQuantities(applied.leftCols(3), {"s_xx", "s_xy", "s_xz"}, ofSide.quantities);
-          checkEqual(toMoments * functionsAt(ofSide.rule, ofSide.degree, side == 0) * handed *
-                         ofSide.intoFault.transpose(),
-                     toMoments * traction,
-                     tolerance);
-        }
 
         if (ofFace.degree == ofSide.degree) {
           checkEqual(applied, imposed, tolerance);
@@ -812,6 +991,83 @@ TEST_CASE_TEMPLATE_DEFINE("A side in another configuration applies what the fric
 
 TEST_CASE_TEMPLATE_APPLY(FaultConfigBoundaryImposes, DynamicRuptureConfigs);
 
+TEST_CASE_TEMPLATE_DEFINE("A side in another configuration takes the traction of a fault" *
+                              doctest::test_suite("dr"),
+                          Cfg,
+                          FaultConfigBoundaryHandsTraction) {
+  using namespace faultconfigboundary;
+  const auto ofFace = propertiesOf(configIdOf<Cfg>());
+  forEachOther<Cfg>([&](ConfigId other) {
+    const auto ofSide = propertiesOf(other);
+    if (!ofFace.handsTraction && !ofSide.handsTraction) {
+      return; // (see the case before)
+    }
+    const double tolerance = ofFace.isDouble && ofSide.isDouble ? 1e-11 : 1e-4;
+    FaultFaces<Cfg> faces(other);
+    kernels::FaultConfigBoundary<Cfg> boundary(faces.layer(), faces.sides());
+    boundary.setStep(timePoints<Cfg>(), timeWeights<Cfg>(), Timestep);
+    faces.spoil();
+    for (std::size_t face = 0; face < 2; ++face) {
+      // the side in the other configuration
+      const std::size_t side = face;
+      CAPTURE(side);
+      boundary.interpolate(face);
+      faces.imposeRandom(face, side);
+      boundary.impose(face);
+      for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
+        // the traction in the functions of the face, the closest one at its points, and at those of
+        // the side
+        const Matrix functions = functionsAt(ofFace.rule, ofFace.degree);
+        const Matrix weighted = functions.transpose() * ofFace.rule.weights.asDiagonal();
+        Matrix traction =
+            functionsAt(ofSide.rule, ofSide.degree) * projection(ofFace.degree, ofSide.degree) *
+            (weighted * functions).ldlt().solve(weighted * faces.tractionImposed(face, side, sim));
+
+        // the trace of the side at its points: the first three columns are the traction, the next
+        // three the velocity
+        const Matrix trace =
+            inQuantities(faces.integrated(face, side, sim), ofSide.quantities, ofSide.quantities);
+        const auto atSide = [&](const Matrix& trace) -> Matrix {
+          return functionsAt(ofSide.rule, ofSide.degree, side == 1) * trace *
+                 ofSide.intoFault.transpose();
+        };
+        const auto solidAtSide = [&](const Matrix& trace) -> Matrix {
+          return imposedOf(atSide(trace), ofSide.quantities);
+        };
+        // a wave out of the cell has the traction Z v at the minus side, and -Z v at the plus side,
+        // with the impedance Z, which is symmetric; one into the cell has the other sign
+        const Matrix impedance = (side == 0 ? -1.0 : 1.0) * faces.impedance(face);
+
+        if (ofFace.degree < ofSide.degree) {
+          // the wave out of the cell of what the face does not see
+          const Matrix unseen =
+              solidAtSide(trace - projection(ofFace.degree, ofSide.degree) *
+                                      projection(ofSide.degree, ofFace.degree) * trace);
+          const Matrix outgoing = 0.5 * (unseen.leftCols(3) + unseen.middleCols(3, 3) * impedance);
+          CHECK(outgoing.cwiseAbs().maxCoeff() > 1e-3);
+          traction += outgoing;
+        }
+
+        if (ofSide.handsTraction) {
+          checkEqual(faces.handed(face, sim), ofTraction(traction, ofSide.quantities), tolerance);
+          continue;
+        }
+        // the state of the side, changed by a wave into its cell
+        Matrix expected = solidAtSide(trace);
+        expected.middleCols(3, 3) -= (traction - expected.leftCols(3)) * impedance.inverse();
+        expected.leftCols(3) = traction;
+        Matrix applied = faces.applied(face, sim);
+        if (ofSide.velocityAsChange) {
+          applied = withVelocityOf(applied, atSide(trace), ofSide.quantities);
+        }
+        checkEqual(imposedOf(applied, ofSide.quantities), expected, 10 * tolerance);
+      }
+    }
+  });
+}
+
+TEST_CASE_TEMPLATE_APPLY(FaultConfigBoundaryHandsTraction, DynamicRuptureConfigs);
+
 TEST_CASE_TEMPLATE_DEFINE(
     "A side in another configuration keeps a state that is the same everywhere" *
         doctest::test_suite("dr"),
@@ -837,8 +1093,7 @@ TEST_CASE_TEMPLATE_DEFINE(
       CAPTURE(side);
       const Matrix state = duration * faces.writeConstant(face, side);
       boundary.interpolate(face);
-      faces.imposeRead(face, 0);
-      faces.imposeRead(face, 1);
+      faces.imposeRead(face, side);
       boundary.impose(face);
 
       Matrix expected(rotations.size(), state.cols());
@@ -851,15 +1106,110 @@ TEST_CASE_TEMPLATE_DEFINE(
         expected = withVelocityOf(expected, -expected, ofSide.quantities);
       }
       for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
-        checkEqual(imposedOf(faces.applied(face, sim), ofSide.quantities),
-                   imposedOf(expected, ofSide.quantities),
-                   tolerance);
+        if (ofSide.handsTraction) {
+          // the traction, and nothing else
+          const Matrix traction = imposedOf(expected, ofSide.quantities).leftCols(3);
+          checkEqual(faces.handed(face, sim), ofTraction(traction, ofSide.quantities), tolerance);
+        } else {
+          checkEqual(imposedOf(faces.applied(face, sim), ofSide.quantities),
+                     imposedOf(expected, ofSide.quantities),
+                     tolerance);
+        }
       }
     }
   });
 }
 
 TEST_CASE_TEMPLATE_APPLY(FaultConfigBoundaryKeeps, DynamicRuptureConfigs);
+
+#ifdef ACL_DEVICE
+TEST_CASE_TEMPLATE_DEFINE(
+    "On GPUs a fault reads and moves a side in another configuration as on the host" *
+        doctest::test_suite("dr"),
+    Cfg,
+    FaultConfigBoundaryOnDevice) {
+  using namespace faultconfigboundary;
+  const auto& device = ::device::DeviceInstance::instance();
+  device.api().setDevice(0);
+  device.api().initialize();
+
+  const auto ofFace = propertiesOf(configIdOf<Cfg>());
+  forEachOther<Cfg>([&](ConfigId other) {
+    if (!dr::deviceFaultConvertible(configIdOf<Cfg>(), other)) {
+      return;
+    }
+    const auto ofSide = propertiesOf(other);
+    memory::ManagedAllocator allocator;
+    GlobalDataStore globalData;
+    for (const auto config : {configIdOf<Cfg>(), other}) {
+      dispatchConfig(config, [&](auto cfg) {
+        using OneCfg = decltype(cfg);
+        initializer::GlobalDataInitializerOnDevice::init<OneCfg>(
+            globalData.onDevice<OneCfg>(), allocator, memory::Memkind::DeviceGlobalMemory);
+      });
+    }
+
+    FaultFaces<Cfg> faces(other);
+    kernels::FaultConfigBoundary<Cfg> boundary(faces.layer(), faces.sides());
+    boundary.setDeviceGlobalData(globalData);
+    boundary.setStep(timePoints<Cfg>(), timeWeights<Cfg>(), Timestep);
+    faces.imposeRandom(0, 0);
+    faces.imposeRandom(1, 1);
+
+    // what the friction law reads of the faces, or of their sides in the other configuration, and
+    // what these sides get
+    const auto results = [&] {
+      std::vector<Matrix> values;
+      for (std::size_t face = 0; face < 2; ++face) {
+        for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
+          for (std::size_t point = 0; point < dr::misc::TimeSteps<Cfg>; ++point) {
+            if constexpr (FaultHandsTraction<Cfg>) {
+              values.push_back(faces.load(face, point, sim));
+            } else {
+              values.push_back(faces.interpolated(face, face, point, sim));
+            }
+          }
+          values.push_back(ofSide.handsTraction ? faces.handed(face, sim)
+                                                : faces.applied(face, sim));
+        }
+      }
+      return values;
+    };
+
+    faces.spoil();
+    faces.toDevice();
+    {
+      auto& table = faces.layer().getConditionalTable();
+      parallel::runtime::StreamRuntime runtime;
+      boundary.interpolateBatched(table, runtime);
+      kernels::writeTractionTraces<Cfg>(globalData.onDevice<Cfg>(), table, runtime);
+      boundary.imposeBatched(table, runtime);
+      runtime.wait();
+    }
+    faces.synchronizeTo(initializer::AllocationPlace::Host);
+    const auto onDevice = results();
+
+    faces.spoil();
+    for (std::size_t face = 0; face < 2; ++face) {
+      boundary.interpolate(face);
+      faces.writeTractionTraces(face);
+      boundary.impose(face);
+    }
+    const auto onHost = results();
+
+    REQUIRE(onDevice.size() == onHost.size());
+    for (std::size_t i = 0; i < onHost.size(); ++i) {
+      CAPTURE(i);
+      checkEqual(onDevice[i], onHost[i], ofFace.isDouble && ofSide.isDouble ? 1e-12 : 1e-4);
+    }
+  });
+
+  // as in main(); otherwise, the device is torn down only by static destructors at exit
+  device.api().finalize();
+}
+
+TEST_CASE_TEMPLATE_APPLY(FaultConfigBoundaryOnDevice, DynamicRuptureConfigs);
+#endif
 
 TEST_CASE_TEMPLATE_DEFINE("The outputs read a side of a fault in another configuration" *
                               doctest::test_suite("dr"),

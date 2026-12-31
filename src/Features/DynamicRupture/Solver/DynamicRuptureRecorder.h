@@ -31,6 +31,7 @@ class DynamicRuptureRecorder : public AbstractRecorder {
 
   private:
   void recordSpaceInterpolation();
+  void recordFaultLoad();
   void recordTractionTraces();
   std::unordered_map<real*, real*> idofsAddressRegistry_;
 };

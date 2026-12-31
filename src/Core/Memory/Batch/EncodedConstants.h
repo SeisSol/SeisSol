@@ -174,6 +174,7 @@ struct Wp {
 struct Dr {
   /// The names of the variables, for BatchTable::set() and BatchTable::get().
   struct Id {
+    // the traces of the time derivatives that the two sides write on the fault face
     struct DerivativesPlusTag {};
     static constexpr BatchVariable<DerivativesPlusTag> DerivativesPlus{};
     struct DerivativesMinusTag {};
@@ -197,10 +198,16 @@ struct Dr {
     // the state of a side at the points of the fault face
     struct QInterpolatedTag {};
     static constexpr BatchVariable<QInterpolatedTag> QInterpolated{};
-    // the state that the friction law imposes on a side, and the traction of it as traces for the
-    // cells of both sides
-    struct ImposedStateTag {};
-    static constexpr BatchVariable<ImposedStateTag> ImposedState{};
+    // what forms the Riemann problem of the face from these traces, and where it is at the points
+    // of the fault face
+    struct LoadMatricesTag {};
+    static constexpr BatchVariable<LoadMatricesTag> LoadMatrices{};
+    struct FaultLoadTag {};
+    static constexpr BatchVariable<FaultLoadTag> FaultLoad{};
+    // the traction that the friction law imposes, at the points and as traces for the cells of both
+    // sides
+    struct ImposedTractionTag {};
+    static constexpr BatchVariable<ImposedTractionTag> ImposedTraction{};
     struct TractionTracesTag {};
     static constexpr BatchVariable<TractionTracesTag> TractionTraces{};
   };

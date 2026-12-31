@@ -175,14 +175,19 @@ pressure. Both sides take the same time step.
 The other side enters by its trace on the face, in time and space: the face evaluates it at the
 points in time of the friction law and converts it as any face between two configurations does. A
 solid without pores is sealed to a poroelastic one: no fluid passes the fault, and the pore pressure
-acts on the poroelastic side alone. What the friction law imposes, the traction and the velocity of
-that side, returns point by point where both sides have the same order. Between two orders, what the
-friction law changed of the state of the side returns as a trace: the L2 projection onto the
-polynomials of the face, which the side adds to its own state and lifts with its own fault rule. So
-both sides take the same traction, and what the fault does to the waves next to it balances what it
-dissipates, as between two cells of one configuration. On a curved face between two orders, the
-projection leaves out how the normal and the area vary over the face, and the balance holds up to
-the error the projection makes of the change; what the friction law leaves alone stays as it is.
+acts on the poroelastic side alone. What the friction law imposes returns the same way: the traction
+on the face as a trace, i.e. its L2 projection onto the polynomials of the face, from which the flux
+into the cell of the side follows as at a fault of its own configuration. So both sides take the same
+traction, and what the fault does to the waves next to it balances what it dissipates, as between two
+cells of one configuration.
+
+Two configurations whose cells both take a whole state of a fault, in porous media, with a material
+that varies inside a cell, or with curved cells, exchange that one: the traction and the velocity of
+the side return point by point where both sides have the same order. Between two orders, what the
+friction law changed of the state of the side returns as a trace, which the side adds to its own
+state and lifts with its own fault rule. On a curved face between two orders, the projection leaves
+out how the normal and the area vary over the face, and the balance holds up to the error the
+projection makes of the change; what the friction law leaves alone stays as it is.
 
 Next to a poroelastic or an anisotropic solid of a lower order, the face does not hold all of the
 trace of the other side. The rest never meets the friction law; it leaves that side as through an
@@ -414,11 +419,11 @@ With
   &DynamicRupture
   rstimesolve = 'coupled'
 
-a GPU build solves the time points of a step together: every time point gets a lane of its point, and one Newton iteration updates all of them, keeping the bracket of the sequential solve on each time point.
+a GPU build solves the time points of a step together: a thread holds all of them for its point, and one Newton iteration updates them side by side, falling back to the bracket of the sequential solve where a step leaves it.
 The discretization stays the same, so the results agree with those of the sequential solve within its tolerance (:code:`rsslipratetolerance`).
-The friction kernel of a small layer gets several times faster; on layers that fill the GPU, the coupled solve can be faster or slower than the sequential one, depending on the order, the precision and the law.
+The friction kernel takes a half to a fifth of the time of the sequential solve, on small layers as well as on those that fill the GPU.
 The default is :code:`'sequential'`.
-The coupled solve covers the laws FL=3, 4, 7 and 103 without thermal pressurization, in elastic and viscoelastic materials, without fused simulations, up to order 8.
+The coupled solve covers the laws FL=3, 4, 7 and 103 without thermal pressurization, in elastic and viscoelastic materials.
 Other cases, and CPU builds, keep the sequential solve.
 
 .. _thermal-pressurization:

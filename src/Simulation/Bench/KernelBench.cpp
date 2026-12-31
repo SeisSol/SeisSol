@@ -382,7 +382,7 @@ template <typename Cfg>
 void KernelBench<Cfg>::runGodunovDR() {
   DynamicRupture::Layer& faces = data_.faces();
   const auto* godunovData = faces.var<DynamicRupture::GodunovData>(Cfg());
-  [[maybe_unused]] const auto* imposedState = faces.var<DynamicRupture::ImposedStatePlus>(Cfg());
+  [[maybe_unused]] const auto* imposedTraction = faces.var<DynamicRupture::ImposedTraction>(Cfg());
   // (written only where the fault hands its cells the traction)
   // NOLINTNEXTLINE(misc-const-correctness)
   [[maybe_unused]] auto* tractionTraces = faces.var<DynamicRupture::TractionTraces>(Cfg());
@@ -395,23 +395,23 @@ void KernelBench<Cfg>::runGodunovDR() {
 #pragma omp parallel
   {
     // the interpolation of a face, which nothing reads here: one copy per thread
-    alignas(Alignment)
-        real qInterpolatedPlus[Cfg::ConvergenceOrder][tensor::QInterpolated<Cfg>::size()];
-    alignas(Alignment)
-        real qInterpolatedMinus[Cfg::ConvergenceOrder][tensor::QInterpolated<Cfg>::size()];
+    alignas(Alignment) DynamicRupture::FaultLoadArray<Cfg> faultLoad;
+    alignas(Alignment) DynamicRupture::QInterpolatedTimeArray<Cfg> qInterpolatedPlus;
+    alignas(Alignment) DynamicRupture::QInterpolatedTimeArray<Cfg> qInterpolatedMinus;
 
 #pragma omp for schedule(static)
     for (std::size_t face = 0; face < faces.size(); ++face) {
       dynRupKernel_.spaceTimeInterpolation(&godunovData[face],
                                            static_cast<const real*>(timeDerivativePlus[face]),
                                            static_cast<const real*>(timeDerivativeMinus[face]),
+                                           faultLoad,
                                            qInterpolatedPlus,
                                            qInterpolatedMinus,
                                            coeffsCollocate);
-      // and what the cells take of the state that the friction law would impose
+      // and what the cells take of the traction that the friction law would impose
       if constexpr (FaultHandsTraction<Cfg>) {
         kernels::writeTractionTraces<Cfg>(
-            godunovData[face], imposedState[face], tractionTraces[face]);
+            godunovData[face], imposedTraction[face], tractionTraces[face]);
       }
     }
   }
