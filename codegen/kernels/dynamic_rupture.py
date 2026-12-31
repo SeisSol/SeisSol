@@ -716,7 +716,13 @@ def addFaultLoad(
                     * loadMatrices[1]["qc"]
                 )
             )
-        for load, ofPoint in zip(loads, coefficients):
+        points = [*zip(loads, coefficients)]
+        if isOldGpuInterface and target == "gpu":
+            # The points in time lie one behind the other. gemmforge clears the start
+            # of what a sum goes to even if the sum goes to a place behind it, so the
+            # point at the start comes last.
+            points.reverse()
+        for load, ofPoint in points:
             expansion = ofPoint[0] * atPoints[0]["kc"]
             for coefficient, ofDerivative in zip(ofPoint[1:], atPoints[1:]):
                 expansion = expansion + coefficient * ofDerivative["kc"]

@@ -147,6 +147,21 @@ def test_the_load_is_formed_of_the_states_of_both_sides(handing, name, prefix):
         np.testing.assert_allclose(found, expected, atol=1e-11 * np.abs(expected).max())
 
 
+def test_gemmforge_writes_the_start_of_the_load_last(tmp_path):
+    """The points in time of the load lie one behind the other, and gemmforge clears the start
+    of what a sum goes to even if the sum goes to a place behind it."""
+    of = generated_kernels(
+        tmp_path, names=("elastic",), flags=("--device_codegen=gemmforge",)
+    )["elastic"]
+    written = [
+        statement.leftTerm().name()
+        for statement in of["dynamicRupture::gpu_projectFaultLoad"]
+    ]
+    points = [name for name in written if name.startswith("faultLoadDR(")]
+    assert len(points) > 1
+    assert points == [f"faultLoadDR({k})" for k in reversed(range(len(points)))]
+
+
 @pytest.mark.parametrize("prefix", ["", "gpu_"])
 @pytest.mark.parametrize("name", HANDED)
 def test_the_fault_reads_the_traction_back_out_of_the_traces(kernels, name, prefix):
