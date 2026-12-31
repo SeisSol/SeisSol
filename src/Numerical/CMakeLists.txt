@@ -12,7 +12,6 @@ add_library(seissol-numerical OBJECT
     ODEVector.cpp
     Projection.cpp
     Statistics.cpp
-    SymmetricTetrahedronRule.cpp
     TraceConstant.cpp
     Transformation.cpp
 )

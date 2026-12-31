@@ -80,34 +80,41 @@ std::optional<io::instance::geometry::WriterGroup>
 
 namespace projection = seissol::numerical::projection;
 
-// The projection matrices are generated for every convergence order up to the one of the
-// configuration, so that a per-cell order (cf. #1421) only requires selecting a different entry at
-// run time.
-constexpr std::size_t MinProjectionOrder = 1;
-
-// Which nodal points the plastic strain lives on is a build option (PLASTICITY_METHOD): "nb"
-// uses a unisolvent warp&blend set, "ip" the conical-product quadrature points, "sq" the points of
-// a fully symmetric quadrature rule. Read that back off the generated matrices instead of
-// duplicating the CMake variable: it is the set whose points are the generated vNodes. (Their
-// number alone does not tell, e.g. "nb" and "sq" both have four points for order 2.)
+// Data at the nodes of a cell or a face (the plastic strain, whose points are a build option,
+// PLASTICITY_METHOD, and the displacement of a face) are given to the output through the matrices
+// that the kernels use as well: the generated ones from the values at the nodes to the coefficients
+// of the basis. So the output needs to know neither the nodes, nor how such a matrix is computed.
 template <typename Cfg>
-projection::NodalSet plasticityNodalSet() {
-  const auto nodes = init::vNodes<Cfg>::view::create(init::vNodes<Cfg>::Values);
-  std::vector<std::array<double, Cell::Dim>> points(
-      static_cast<std::size_t>(tensor::vNodes<Cfg>::Shape[0]));
-  for (std::size_t p = 0; p < points.size(); ++p) {
-    for (std::size_t d = 0; d < Cell::Dim; ++d) {
-      points[p][d] = nodes.isInRange(p, d) ? nodes(p, d) : 0.0;
+std::shared_ptr<const seissol::numerical::DenseMatrix> cellNodalToModal() {
+  const auto generated = init::vInv<Cfg>::view::create(init::vInv<Cfg>::Values);
+  auto matrix =
+      std::make_shared<seissol::numerical::DenseMatrix>(generated.shape(0), generated.shape(1));
+  for (std::size_t basis = 0; basis < matrix->rows(); ++basis) {
+    for (std::size_t node = 0; node < matrix->cols(); ++node) {
+      (*matrix)(basis, node) = generated.isInRange(basis, node) ? generated(basis, node) : 0.0;
     }
   }
-  // the generated values are stored in the precision of the configuration
-  constexpr double Tolerance = std::max(1e-10, 10.0 * std::numeric_limits<Real<Cfg>>::epsilon());
-  const auto set = projection::identifyNodalSet3D(Cfg::ConvergenceOrder, points, Tolerance);
-  if (!set.has_value()) {
-    logError() << "The generated plasticity points (vNodes) are none of the nodal point sets of "
-                  "the projection module.";
+  return matrix;
+}
+
+template <typename Cfg>
+std::shared_ptr<const seissol::numerical::DenseMatrix> faceNodalToModal() {
+  const auto generated =
+      nodal::init::MV2nTo2m<Cfg>::view::create(nodal::init::MV2nTo2m<Cfg>::Values);
+  // as many nodes as basis functions; for fused simulations, the matrix is transposed
+  auto matrix =
+      std::make_shared<seissol::numerical::DenseMatrix>(generated.shape(0), generated.shape(1));
+  for (std::size_t basis = 0; basis < matrix->rows(); ++basis) {
+    for (std::size_t node = 0; node < matrix->cols(); ++node) {
+      (*matrix)(basis, node) = multisim::multisimTranspose<Cfg>(
+          [&](std::size_t i, std::size_t j) {
+            return generated.isInRange(i, j) ? static_cast<double>(generated(i, j)) : 0.0;
+          },
+          basis,
+          node);
+    }
   }
-  return set.value_or(projection::NodalSet::WarpBlend);
+  return matrix;
 }
 
 /**
@@ -329,8 +336,6 @@ NamedOutputs waveFieldOutputsOf(seissol::SeisSol& seissolInstance,
   using real = Real<Cfg>;
   using MaterialT = model::MaterialOf<Cfg>;
   constexpr auto Variant = configIdOf<Cfg>();
-  // the projection matrices of the configuration
-  constexpr std::size_t MaxProjectionOrder = Cfg::ConvergenceOrder;
   const auto& seissolParams = seissolInstance.parameters();
   auto& memoryManager = seissolInstance.memoryManager();
   const auto* ltsStorage = &memoryManager.ltsStorage();
@@ -357,38 +362,32 @@ NamedOutputs waveFieldOutputsOf(seissol::SeisSol& seissolInstance,
   const auto& dataBase = setup.dataBase;
   const auto pointsPerSubcell = dataBase.size();
 
-  const auto makeVolumeTable = [&](projection::Source source,
-                                   std::optional<std::size_t> derivative) {
-    projection::Spec spec;
-    spec.source = source;
-    spec.target = setup.projectionTarget;
-    spec.nodalSet = plasticityNodalSet<Cfg>();
-    spec.derivative = derivative;
-    const auto stride = source == projection::Source::Nodal
-                            ? projectionStride<Cfg, tensor::collnv<Cfg>>(order)
-                            : projectionStride<Cfg, tensor::collvv<Cfg>>(order);
-    return std::make_shared<projection::Table<3, 3, real>>(setup.subcells,
-                                                           dataBase,
-                                                           setup.dataOrder,
-                                                           stride,
-                                                           spec,
-                                                           MinProjectionOrder,
-                                                           MaxProjectionOrder);
+  projection::Spec volumeSpec;
+  volumeSpec.order = Cfg::ConvergenceOrder;
+  volumeSpec.target = setup.projectionTarget;
+  const auto makeVolumeTable = [&](const projection::Spec& spec, std::size_t leadingDimension) {
+    return std::make_shared<projection::Table<3, 3, real>>(
+        setup.subcells, dataBase, setup.dataOrder, leadingDimension, spec);
   };
+  const auto stride = projectionStride<Cfg, tensor::collvv<Cfg>>(order);
 
-  const auto proj = makeVolumeTable(projection::Source::Modal, {});
+  const auto proj = makeVolumeTable(volumeSpec, stride);
 
   std::array<std::shared_ptr<projection::Table<3, 3, real>>, Cell::Dim> projD{};
   if (seissolParams.output.waveFieldParameters.computeStrain ||
       seissolParams.output.waveFieldParameters.computeRotation) {
     for (std::size_t direction = 0; direction < Cell::Dim; ++direction) {
-      projD[direction] = makeVolumeTable(projection::Source::Modal, direction);
+      auto derivativeSpec = volumeSpec;
+      derivativeSpec.derivative = direction;
+      projD[direction] = makeVolumeTable(derivativeSpec, stride);
     }
   }
 
   std::shared_ptr<projection::Table<3, 3, real>> projNodal;
   if (seissolParams.model.plasticity) {
-    projNodal = makeVolumeTable(projection::Source::Nodal, {});
+    auto nodalSpec = volumeSpec;
+    nodalSpec.nodalToModal = cellNodalToModal<Cfg>();
+    projNodal = makeVolumeTable(nodalSpec, projectionStride<Cfg, tensor::collnv<Cfg>>(order));
   }
 
   constexpr std::size_t MaxVtk3dPoints = tensor::vtk3d<Cfg>::Shape
@@ -425,9 +424,9 @@ NamedOutputs waveFieldOutputsOf(seissol::SeisSol& seissolInstance,
       std::array<double, MaxVtk3dPoints> dataY{};
       std::array<double, MaxVtk3dPoints> dataZ{};
 
-      projectVolume(dataX.data(), dofsSingleQuantity, (*projD[0])(subcell, Cfg::ConvergenceOrder));
-      projectVolume(dataY.data(), dofsSingleQuantity, (*projD[1])(subcell, Cfg::ConvergenceOrder));
-      projectVolume(dataZ.data(), dofsSingleQuantity, (*projD[2])(subcell, Cfg::ConvergenceOrder));
+      projectVolume(dataX.data(), dofsSingleQuantity, (*projD[0])(subcell));
+      projectVolume(dataY.data(), dofsSingleQuantity, (*projD[1])(subcell));
+      projectVolume(dataZ.data(), dofsSingleQuantity, (*projD[2])(subcell));
 
       const auto transform =
           seissol::geometry::AffineTransform::fromMeshCell(cells->at(index), *meshReader);
@@ -445,25 +444,27 @@ NamedOutputs waveFieldOutputsOf(seissol::SeisSol& seissolInstance,
     for (std::size_t quantity = 0; quantity < MaterialT::Quantities.size(); ++quantity) {
 
       if (seissolParams.output.waveFieldParameters.outputMask[Variant][quantity]) {
-        outputs.emplace_back(
-            namewrap(MaterialT::Quantities[quantity], sim),
-            [=](double* target, std::size_t index, std::size_t subcell) {
-              const auto position = backmap->get(cells->at(index), copy);
-              const auto* dofsAllQuantities = ltsStorage->lookup<LTS::Dofs>(Cfg(), position);
-              const auto* dofsSingleQuantity = dofsAllQuantities + QDofSizePadded * quantity;
-              projectVolume(target, dofsSingleQuantity, (*proj)(subcell, Cfg::ConvergenceOrder));
-            });
+        outputs.emplace_back(namewrap(MaterialT::Quantities[quantity], sim),
+                             [=](double* target, std::size_t index, std::size_t subcell) {
+                               const auto position = backmap->get(cells->at(index), copy);
+                               const auto* dofsAllQuantities =
+                                   ltsStorage->lookup<LTS::Dofs>(Cfg(), position);
+                               const auto* dofsSingleQuantity =
+                                   dofsAllQuantities + QDofSizePadded * quantity;
+                               projectVolume(target, dofsSingleQuantity, (*proj)(subcell));
+                             });
       }
 
       if (seissolParams.output.waveFieldParameters.integrationMask[Variant][quantity]) {
-        outputs.emplace_back(
-            namewrap("int-" + MaterialT::Quantities[quantity], sim),
-            [=](double* target, std::size_t index, std::size_t subcell) {
-              const auto position = backmap->get(cells->at(index), copy);
-              const auto* dofsAllQuantities = ltsStorage->lookup<LTS::Integrals>(Cfg(), position);
-              const auto* dofsSingleQuantity = dofsAllQuantities + QDofSizePadded * quantity;
-              projectVolume(target, dofsSingleQuantity, (*proj)(subcell, Cfg::ConvergenceOrder));
-            });
+        outputs.emplace_back(namewrap("int-" + MaterialT::Quantities[quantity], sim),
+                             [=](double* target, std::size_t index, std::size_t subcell) {
+                               const auto position = backmap->get(cells->at(index), copy);
+                               const auto* dofsAllQuantities =
+                                   ltsStorage->lookup<LTS::Integrals>(Cfg(), position);
+                               const auto* dofsSingleQuantity =
+                                   dofsAllQuantities + QDofSizePadded * quantity;
+                               projectVolume(target, dofsSingleQuantity, (*proj)(subcell));
+                             });
       }
     }
 
@@ -556,11 +557,8 @@ NamedOutputs waveFieldOutputsOf(seissol::SeisSol& seissolInstance,
                 vtkproj.simselect = runtime::init::simselect::view(Variant, simselect.data());
                 vtkproj.qn = runtime::init::qn::view(Variant, pointsSingleQuantity);
                 vtkproj.xv(order) = runtime::init::xv::view(Variant, order, alignedTarget.data());
-                vtkproj.collnv(Cfg::ConvergenceOrder, order) =
-                    runtime::init::collnv::view(Variant,
-                                                Cfg::ConvergenceOrder,
-                                                order,
-                                                (*projNodal)(subcell, Cfg::ConvergenceOrder));
+                vtkproj.collnv(Cfg::ConvergenceOrder, order) = runtime::init::collnv::view(
+                    Variant, Cfg::ConvergenceOrder, order, (*projNodal)(subcell));
                 vtkproj.execute(Variant, order);
                 std::copy_n(alignedTarget.data(), pointsPerSubcell, target);
               });
@@ -741,8 +739,6 @@ NamedOutputs surfaceOutputsOf(seissol::SeisSol& seissolInstance, const SurfaceOu
   using real = Real<Cfg>;
   using MaterialT = model::MaterialOf<Cfg>;
   constexpr auto Variant = configIdOf<Cfg>();
-  // the projection matrices of the configuration
-  constexpr std::size_t MaxProjectionOrder = Cfg::ConvergenceOrder;
   const auto& seissolParams = seissolInstance.parameters();
   auto& memoryManager = seissolInstance.memoryManager();
   const auto* ltsStorage = &memoryManager.ltsStorage();
@@ -780,31 +776,27 @@ NamedOutputs surfaceOutputsOf(seissol::SeisSol& seissolInstance, const SurfaceOu
     }
 
     projection::Spec spec;
+    spec.order = Cfg::ConvergenceOrder;
     spec.target = setup.projectionTarget;
     proj[f] = std::make_shared<projection::Table<2, 3, real>>(
         embedded,
         setup.dataBase,
         setup.dataOrder,
         projectionStride<Cfg, tensor::collvf<Cfg>>(order),
-        spec,
-        MinProjectionOrder,
-        MaxProjectionOrder);
+        spec);
   }
 
   // face nodes -> face points (the nodal-to-modal transform is folded in)
   projection::Spec faceSpec;
-  faceSpec.source = projection::Source::Nodal;
+  faceSpec.order = Cfg::ConvergenceOrder;
   faceSpec.target = setup.projectionTarget;
-  // the face displacement is stored at the nodes2D points, which are always warp&blend
-  faceSpec.nodalSet = projection::NodalSet::WarpBlend;
+  faceSpec.nodalToModal = faceNodalToModal<Cfg>();
   const auto projf = std::make_shared<projection::Table<2, 2, real>>(
       setup.subcells,
       setup.dataBase,
       setup.dataOrder,
       projectionStride<Cfg, tensor::collnf<Cfg>>(order),
-      faceSpec,
-      MinProjectionOrder,
-      MaxProjectionOrder);
+      faceSpec);
 
   constexpr std::size_t MaxVtk2dPoints = tensor::vtk2d<Cfg>::Shape
       [(sizeof(tensor::vtk2d<Cfg>::Shape) / sizeof(tensor::vtk2d<Cfg>::Shape[0])) - 1][1];
@@ -834,11 +826,8 @@ NamedOutputs surfaceOutputsOf(seissol::SeisSol& seissolInstance, const SurfaceOu
               vtkproj.simselect = runtime::init::simselect::view(Variant, simselect.data());
               vtkproj.qb = runtime::init::qb::view(Variant, dofsSingleQuantity);
               vtkproj.xf(order) = runtime::init::xf::view(Variant, order, alignedTarget.data());
-              vtkproj.collvf(Cfg::ConvergenceOrder, order) =
-                  runtime::init::collvf::view(Variant,
-                                              Cfg::ConvergenceOrder,
-                                              order,
-                                              (*proj[side])(subcell, Cfg::ConvergenceOrder));
+              vtkproj.collvf(Cfg::ConvergenceOrder, order) = runtime::init::collvf::view(
+                  Variant, Cfg::ConvergenceOrder, order, (*proj[side])(subcell));
               vtkproj.execute(Variant, order);
               std::copy_n(alignedTarget.data(), pointsPerSubcell, target);
             });
@@ -863,7 +852,7 @@ NamedOutputs surfaceOutputsOf(seissol::SeisSol& seissolInstance, const SurfaceOu
             vtkproj.pn = runtime::init::pn::view(Variant, faceDisplacementVariable);
             vtkproj.xf(order) = runtime::init::xf::view(Variant, order, alignedTarget.data());
             vtkproj.collnf(Cfg::ConvergenceOrder, order) = runtime::init::collnf::view(
-                Variant, Cfg::ConvergenceOrder, order, (*projf)(subcell, Cfg::ConvergenceOrder));
+                Variant, Cfg::ConvergenceOrder, order, (*projf)(subcell));
             vtkproj.execute(Variant, order);
             std::copy_n(alignedTarget.data(), pointsPerSubcell, target);
           });
