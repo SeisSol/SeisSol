@@ -45,6 +45,8 @@ void DynamicRupture::addTo(Storage& storage) {
   storage.add<StressSourcePressure>(mask, Alignment, allocationModeDR(), true, stressSourceCount);
   storage.add<StressSourceOnset>(mask, Alignment, allocationModeDR(), true, stressSourceCount);
   storage.add<StressSourceRiseTime>(mask, Alignment, allocationModeDR(), true, stressSourceCount);
+  storage.add<StressSourceIsTraction>(
+      mask, Alignment, AllocationMode::HostOnly, true, stressSourceCount);
 
   storage.add<RuptureTimePending>(mask, Alignment, allocationModeDR());
   storage.add<DynStressTime>(mask, Alignment, allocationModeDR());

@@ -331,6 +331,7 @@ def turn_case(work, parameters, rotation):
     before the turn. The material has to be isotropic and at rest; anything
     else that would have to turn as well is refused, rather than left as it
     is."""
+    import fault1d
     import numpy as np
 
     rotation = np.asarray(rotation, dtype=float)
@@ -338,10 +339,16 @@ def turn_case(work, parameters, rotation):
     if initial.lower() != "zero":
         raise SystemExit(f"a turned mesh takes a case at rest, not {initial}")
     material = parameters.get("equations", "MaterialFileName")
-    if material and re.search(
-        r"^\s*c\d\d\s*:", (work / material.strip("'\"")).read_text("utf-8"), re.M
-    ):
-        raise SystemExit("a turned mesh takes an isotropic material")
+    if material:
+        path = work / material.strip("'\"")
+        if re.search(r"^\s*c\d\d\s*:", path.read_text(encoding="utf-8"), re.M):
+            # the stiffness of an isotropic medium is the same in every direction
+            maps = fault1d.read_constant_maps(path)
+            if not all(
+                fault1d.medium_of(maps, group, equations="anisotropic").is_isotropic()
+                for group in set(maps) - ({None} if len(maps) > 1 else set())
+            ):
+                raise SystemExit("a turned mesh takes an isotropic material")
 
     for section, key in (("Output", "RFileName"), ("Pickpoint", "PPFileName")):
         name = parameters.get(section, key)
@@ -362,8 +369,6 @@ def turn_case(work, parameters, rotation):
         parameters.set("DynamicRupture", name, repr(float(value)))
     model = rupture.get("modelfilename")
     if model:
-        import fault1d
-
         path = work / model.strip("'\"")
         maps = fault1d.read_constant_maps(path)
         if set(maps) != {None}:
@@ -2511,8 +2516,14 @@ def _crossed(spec):
 def _fault1d_groups(manifest):
     """The material groups at x < 0 and those at x > 0 of a fault1d mesh, which
     may be periodic across the fault as well, and mirrored along y (see
-    _mirrored_along_y), or hold a second fault (see _crossed)."""
+    _mirrored_along_y), or hold a second fault (see _crossed); of a ring whose
+    layers meet at a fault, those of the inner and those of the outer one."""
     spec = manifest["spec"]
+    if spec["cylinder"]:
+        planes = [spec["faults"], spec["group_splits"]]
+        if [[list(plane) for plane in kind] for kind in planes] != [[["z", None]]] * 2:
+            raise SystemExit(f"{manifest['name']}: the layers do not meet at the fault")
+        return (spec["group_base"],), (spec["group_base"] + 1,)
     origin = spec["origin"] or [-0.5 * length for length in spec["size"]]
     if _crossed(spec) and spec["origin"] is None:
         return (spec["group_base"],), (spec["group_base"],)
@@ -2900,6 +2911,16 @@ def compare_fault1d_energies(
         )
         for axis, name in enumerate(("momentumX", "momentumY", "momentumZ")):
             exact[name] = (times, momentum[:, axis], float(np.max(magnitude)))
+    return _energy_deviations(exact, time, energies, simulations)
+
+
+def _energy_deviations(exact, time, energies, simulations):
+    """The deviations of the energies that the energy output reports from the
+    exact ones, the largest of all simulations: those are values at `time`, whose
+    largest one the deviation is relative to, or the times, the values and what
+    else it is relative to."""
+    import numpy as np
+
     deviations = {}
     for name, simulation in itertools.product(exact, range(simulations)):
         if (name, simulation) not in energies:
@@ -2921,6 +2942,56 @@ def compare_fault1d_energies(
             largest / scale if scale > 0.0 else largest,
         )
     return deviations
+
+
+def compare_sliding_ring(
+    problem, series, indices, fault_receivers, volume_receivers, rotation
+):
+    """The deviations of the receivers from the exact slip along a ring (see
+    ringfault.py), per quantity. The fault receivers are compared as those of a
+    plane fault (see compare_fault1d), since the strike and the dip go around the
+    ring with them. What the volume receivers record is relative to the largest
+    value that the exact solution takes at any of them: the stress on the
+    cylinders vanishes towards the surfaces of the ring, the errors do not."""
+    import numpy as np
+
+    deviations = compare_fault1d(problem, series, indices, fault_receivers, [])
+    step = series["time"][1] - series["time"][0]
+    # minimesh.py winds the ring around y, before it turns the mesh
+    axis = np.asarray(rotation)[:, 1]
+    found, largest = [], []
+    for position, (names, rows) in volume_receivers:
+        point = np.asarray(position, dtype=float)
+        outwards = point - (point @ axis) * axis
+        radius = np.linalg.norm(outwards)
+        outwards /= radius
+        fields = _turned_fields(
+            problem.radiated(series, radius - problem.relaxation.radius),
+            np.column_stack((outwards, np.cross(axis, outwards), axis)),
+        )
+        found.append(_volume_deviations(names, rows, step, fields))
+        largest.append([np.linalg.norm(field, axis=1).max() for field in fields[:2]])
+    for name, scales in zip(("velocity", "stress"), np.transpose(largest)):
+        for each, scale in zip(found, scales):
+            deviations[name] = _larger(
+                deviations.get(name, 0.0), float(each[name] * scale / max(scales))
+            )
+    return deviations
+
+
+def compare_sliding_ring_energies(problem, series, energies, simulations):
+    """The deviations of the energies that the energy output reports from those of
+    the exact slip along a ring (see ringfault.SlidingRing.energies), as
+    compare_fault1d_energies gives them. The slip pushes the two layers along the axis
+    with opposite forces, and turns them around it: the momentum of the ring stays zero.
+    """
+    import numpy as np
+
+    exact, magnitude = problem.energies(series)
+    time = series["time"]
+    for name in ("momentumX", "momentumY", "momentumZ"):
+        exact[name] = (time, np.zeros(time.size), float(np.max(magnitude)))
+    return _energy_deviations(exact, time, energies, simulations)
 
 
 def _relaxing_energies(problem, series, energies, area, extent, rotation):
@@ -3867,10 +3938,12 @@ def case_to_judge(args, result):
 def _command_exact(args):
     """Hold a rupture on a fault1d mesh against the exact solution of its 0D
     problem, a forced rupture front on fault2d against the one of the
-    problems along it, or a rupture on fault2d-periodic against the antiplane
-    rupture of the spectral boundary integral method."""
+    problems along it, a rupture on fault2d-periodic against the antiplane
+    rupture of the spectral boundary integral method, or the slip of a fault along
+    a ring against the exact one of the ring."""
     import easimodel
     import fault1d
+    import ringfault
 
     result = {"name": f"exact-{args.name}"}
     case, returncode = case_to_judge(args, result)
@@ -3908,7 +3981,11 @@ def _command_exact(args):
             rupture[name] = repr(float(value))
     sides = _fault1d_groups(manifest)
     groups = [_uniform_group(materials, side) for side in sides]
-    if manifest["spec"]["periodic"][0] and importlib.util.find_spec("scipy") is None:
+    in_a_ring = bool(manifest["spec"]["cylinder"])
+    # whatever the fault sends out returns to it; only the spectral method takes this
+    # into account, but in a ring, whose solution holds what the surfaces send back
+    returning = manifest["spec"]["periodic"][0] and not in_a_ring
+    if returning and importlib.util.find_spec("scipy") is None:
         result["status"] = "skipped"
         result["reason"] = ["the spectral method needs scipy, which is not installed"]
         record(args.result, result)
@@ -4000,9 +4077,7 @@ def _command_exact(args):
     # why the quantities of the Gauss points were not compared, if they were not
     unavailable = None
     try:
-        if manifest["spec"]["periodic"][0]:
-            # whatever the fault sends out returns to it; only the spectral
-            # method takes this into account
+        if returning:
             deviations, unavailable = _compare_antiplane_case(
                 args, rupture, model, manifest, left, right, interval, simulations
             )
@@ -4019,21 +4094,27 @@ def _command_exact(args):
                 ) from reason
             deviations = compare_front(front, step, *_of_all(simulations))
         else:
-            problem = fault1d.Problem(rupture, fault, left, right, rotation=rotation)
-            if problem.relaxation is not None:
+            if in_a_ring:
+                problem = ringfault.SlidingRing(rupture, fault, left, right)
+                resolved = interval * problem.relaxation.fastest
+            else:
+                problem = fault1d.Problem(
+                    rupture, fault, left, right, rotation=rotation
+                )
                 # a medium that relaxes faster than the steps resolve, as a porous
                 # one does at the frequency of Biot, takes steps that resolve it
-                fastest = float(problem.relaxation.rates.max())
-                step = interval / max(
-                    args.substeps, math.ceil(4.0 * interval * fastest)
-                )
+                resolved = 0.0
+                if problem.relaxation is not None:
+                    resolved = 4.0 * interval * float(problem.relaxation.rates.max())
+            step = interval / max(args.substeps, math.ceil(resolved))
             energies = None
             if energy_file(work, prefix).exists():
                 energies = read_energies(energy_file(work, prefix))
             end = max([times[-1]] + [max(t) for t, _ in (energies or {}).values()])
             series = problem.solve(math.ceil(end / step) * step, step)
             indices = [round(t / step) for t in times]
-            deviations = compare_fault1d(
+            compare = compare_sliding_ring if in_a_ring else compare_fault1d
+            deviations = compare(
                 problem, series, indices, *_of_all(simulations), rotation
             )
             elementwise = work / f"{prefix}-fault.xdmf"
@@ -4059,7 +4140,12 @@ def _command_exact(args):
                 deviations.update(
                     {f"elementwise-{name}": value for name, value in found.items()}
                 )
-            if energies is not None:
+            if energies is not None and in_a_ring:
+                found = compare_sliding_ring_energies(
+                    problem, series, energies, len(simulations)
+                )
+                deviations = _worst([deviations, found])
+            elif energies is not None:
                 spec = manifest["spec"]
                 origin = (spec["origin"] or [-0.5 * spec["size"][0]])[0]
                 extent = (origin, origin + spec["size"][0])

@@ -3486,6 +3486,37 @@ seissol_add_fault1d(NAME fault1d-lsw-bent FL 16 FAULT fault1d-lsw.yaml MESH faul
                     SET ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK}
                     LABELS "convergence;curved")
 
+# A closed fault along the face between the layers of ring432, which slips along itself (see
+# ringfault.py): around the ring and along its axis at once, as it is told to, as it weakens with
+# its slip, and under rate and state. Such a slip leaves the normal stress of the fault alone, for
+# which the points of a curved face have frames of their own: on plane faces, each slips into its
+# neighbor. The waves cross the layers seven times, and the reference point lies on the axis, on the
+# inner side of every face. The slip rate of the imposed slip is the one the law has: what comes out
+# of the tractions has their errors.
+foreach (law imposed:34 lsw:16 rs-fvw:103)
+  string(REPLACE ":" ";" law ${law})
+  list(GET law 0 name)
+  list(GET law 1 number)
+  if (number EQUAL 34)
+    set(parameters "DynamicRupture.SlipRateOutputType=0")
+  elseif (number EQUAL 16)
+    set(parameters "DynamicRupture.t_0=2.0e-02")
+  else()
+    set(parameters ${SEISSOL_RS_FVW} "DynamicRupture.t_0=2.4e-02")
+  endif()
+  seissol_add_fault1d(NAME ring-slip-${name} FL ${number} FAULT ring-slip-${name}.yaml
+                      MESH ring432-fault-upright MATERIAL material-ring-slip.yaml
+                      STEPS 768 TIMESTEP 6.103515625e-05
+                      REQUIRE variant=curved "order>=3"
+                              "equations=elastic|anisotropic|viscoelastic"
+                      FILES faultreceiver-ring.dat receiver-ring.dat
+                      SET ${parameters} "DynamicRupture.XRef=0.0"
+                          ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK}
+                          "Pickpoint.PPFileName='faultreceiver-ring.dat'"
+                          "Output.RFileName='receiver-ring.dat'"
+                      LABELS curved)
+endforeach()
+
 # Local time stepping, on fault1d with thin cells along the fault (see
 # minimesh.py, fault1d-lts): the rupture steps in their cluster, at its CFL
 # limit, and its waves cross into the next cluster, of the volume receivers.

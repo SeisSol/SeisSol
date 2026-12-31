@@ -57,7 +57,7 @@ TERMS = 12
 _chebyshev = np.polynomial.chebyshev
 
 
-class _Layer:
+class Layer:
     """Functions of the radius in a layer, by their values at its Chebyshev
     points, of which the first one is the outer end and the last one the
     inner end."""
@@ -134,7 +134,7 @@ class Ring:
 
     def __init__(self, materials, count=28):
         self.layers = [
-            _Layer(RADII[side], RADII[side + 1], materials[side], count)
+            Layer(RADII[side], RADII[side + 1], materials[side], count)
             for side in (0, 1)
         ]
         self._count = count

@@ -14,7 +14,10 @@
 #include "Core/Geometry/CellTransform.h"
 #include "Core/Geometry/FaceTransform.h"
 #include "Core/Geometry/IsoparametricTransform.h"
+#include "Core/Geometry/MeshTools.h"
 #include "Core/Numerical/BasisFunction.h"
+#include "Features/DynamicRupture/Misc.h"
+#include "Features/DynamicRupture/Output/DataTypes.h"
 #include "Features/DynamicRupture/Output/Geometry.h"
 #include "Features/DynamicRupture/Output/OutputAux.h"
 #include "GeneratedCode/init.h"
@@ -25,6 +28,7 @@
 #include "TestHelper.h"
 #include "WavePropagation/Physics/FaceTraces.h"
 
+#include <Eigen/Core>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -33,6 +37,7 @@
 #include <numeric>
 #include <random>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace seissol::unit_test {
@@ -342,6 +347,151 @@ TEST_CASE("closestPointOnFace" * doctest::test_suite("dynamicrupture")) {
       const auto onFace = closestPointOnFace(face, face.refToSpace(point), FaceVectorT(0.3, 0.3));
       CHECK((onFace - point).norm() == AbsApprox(0.0).epsilon(1e-12));
     }
+  }
+}
+
+/// the directions of a fault with the given normal, whose tangents lie at the given angle from its
+/// strike and its dip
+inline FaultDirections faultAcross(const CoordinateT& direction, double angle) {
+  const Eigen::Vector3d normal =
+      Eigen::Vector3d(direction[0], direction[1], direction[2]).normalized();
+  FaultDirections directions{};
+  directions.faceNormal = {normal(0), normal(1), normal(2)};
+  misc::computeStrikeAndDipVectors(directions.faceNormal, directions.strike, directions.dip);
+  for (std::size_t d = 0; d < Cell::Dim; ++d) {
+    directions.tangent1[d] =
+        std::cos(angle) * directions.strike[d] + std::sin(angle) * directions.dip[d];
+    directions.tangent2[d] =
+        std::cos(angle) * directions.dip[d] - std::sin(angle) * directions.strike[d];
+  }
+  return directions;
+}
+
+/// the components of a stress of the medium, given in the coordinates of the mesh, along the normal
+/// and the tangents of a fault
+inline std::array<double, 6> stressAlong(const FaultDirections& directions,
+                                         const Eigen::Matrix3d& stress) {
+  const auto component = [&](const CoordinateT& row, const CoordinateT& column) {
+    return Eigen::Vector3d(row.data()).dot(stress * Eigen::Vector3d(column.data()));
+  };
+  return {component(directions.faceNormal, directions.faceNormal),
+          component(directions.tangent1, directions.tangent1),
+          component(directions.tangent2, directions.tangent2),
+          component(directions.faceNormal, directions.tangent1),
+          component(directions.tangent1, directions.tangent2),
+          component(directions.faceNormal, directions.tangent2)};
+}
+
+/// the same for a traction, given along the normal, the strike and the dip of the fault
+inline std::array<double, 6> tractionAlong(const FaultDirections& directions,
+                                           const std::array<double, 3>& traction) {
+  const auto component = [&](const CoordinateT& tangent) {
+    return traction[1] * MeshTools::dot(directions.strike, tangent) +
+           traction[2] * MeshTools::dot(directions.dip, tangent);
+  };
+  return {
+      traction[0], 0.0, 0.0, component(directions.tangent1), 0.0, component(directions.tangent2)};
+}
+
+TEST_CASE("What a point on a curved fault reads off a quadrature point" *
+          doctest::test_suite("dynamicrupture")) {
+  Eigen::Matrix3d stress;
+  stress << -120.0, 11.0, -7.0, 11.0, -95.0, 23.0, -7.0, 23.0, -60.0;
+  const std::array<double, 3> traction{-120.0, -50.0, 35.0};
+
+  // a few degrees between the two, as within a face, and a lot
+  const std::vector<std::pair<FaultDirections, FaultDirections>> pairs{
+      {faultAcross({1.0, 0.2, 0.1}, 0.0), faultAcross({1.0, 0.24, 0.08}, 0.0)},
+      {faultAcross({0.3, 1.0, -0.4}, 0.7), faultAcross({0.35, 1.0, -0.45}, 0.65)},
+      {faultAcross({1.0, 0.0, 0.0}, -1.1), faultAcross({0.2, 0.7, 0.5}, 2.0)}};
+  for (const auto& [there, own] : pairs) {
+    const auto frame = quadraturePointFrame(there, own);
+    const auto turnedStress = frame.turnStress(stressAlong(there, stress));
+    const auto expectedStress = stressAlong(own, stress);
+    const auto turnedTraction = frame.turnTraction(tractionAlong(there, traction));
+    const auto expectedTraction = tractionAlong(own, traction);
+    for (std::size_t component = 0; component < 6; ++component) {
+      CAPTURE(component);
+      CHECK(turnedStress[component] == AbsApprox(expectedStress[component]).epsilon(1e-11));
+      CHECK(turnedTraction[component] == AbsApprox(expectedTraction[component]).epsilon(1e-11));
+    }
+    CHECK(frame.directions.tangent1 == there.tangent1);
+    CHECK(frame.directions.tangent2 == there.tangent2);
+  }
+
+  // a pressure on the fault stays one where the fault bends, although a stress of the medium with
+  // nothing but this component has a shear stress there
+  const auto& [there, own] = pairs.front();
+  const auto pressure = tractionAlong(there, {-120.0, 0.0, 0.0});
+  const auto frame = quadraturePointFrame(there, own);
+  const auto asTraction = frame.turnTraction(pressure);
+  const auto asStress = frame.turnStress(pressure);
+  CHECK(std::hypot(asTraction[3], asTraction[5]) == AbsApprox(0.0).epsilon(1e-11));
+  CHECK(std::hypot(asStress[3], asStress[5]) > 4.0);
+}
+
+TEST_CASE_TEMPLATE("The stress of a point of the fault output" *
+                       doctest::test_suite("dynamicrupture"),
+                   Cfg,
+                   SEISSOL_CONFIG_TYPES) {
+  using real = Real<Cfg>;
+  constexpr auto NumPaddedPoints = misc::NumPaddedPoints<Cfg>;
+  constexpr std::uint32_t SourceCount = 4;
+  constexpr std::uint32_t Point = 2;
+  constexpr double Tolerance = std::is_same_v<real, double> ? 1e-11 : 1e-4;
+
+  // two nucleations as a traction, and one, as well as the initial state, as a stress
+  const std::array<bool, SourceCount> isTraction{true, false, true, false};
+  const std::array<double, SourceCount> riseTime{2.0, 0.0, 1.0, 0.0};
+  const std::array<double, SourceCount> onset{0.0, 0.5, 5.0, 0.0};
+  constexpr double Time = 1.0;
+  const auto there = faultAcross({0.3, 1.0, -0.4}, 0.7);
+  const auto own = faultAcross({0.35, 1.0, -0.45}, 0.65);
+
+  alignas(Alignment) static real sources[SourceCount][6][NumPaddedPoints]{};
+  alignas(Alignment) static real riseTimes[SourceCount][NumPaddedPoints]{};
+  alignas(Alignment) static real onsets[SourceCount][NumPaddedPoints]{};
+  std::array<double, 6> expected{};
+  for (std::uint32_t source = 0; source < SourceCount; ++source) {
+    const double level = 1.0 + source;
+    Eigen::Matrix3d stress;
+    stress << -30.0, level, 4.0, level, -20.0, 7.0 * level, 4.0, 7.0 * level, -10.0;
+    const std::array<double, 3> traction{-10.0 * level, 3.0, 8.0 * level};
+    const auto along = [&](const FaultDirections& directions) {
+      return isTraction[source] ? tractionAlong(directions, traction)
+                                : stressAlong(directions, stress);
+    };
+    const auto atQuadraturePoint = along(there);
+    const auto atPoint = along(own);
+    const auto fraction = stressSourceFraction<double>(Time, riseTime[source], onset[source]);
+    for (std::size_t component = 0; component < 6; ++component) {
+      sources[source][component][Point] = static_cast<real>(atQuadraturePoint[component]);
+      expected[component] += fraction * atPoint[component];
+    }
+    riseTimes[source][Point] = static_cast<real>(riseTime[source]);
+    onsets[source][Point] = static_cast<real>(onset[source]);
+  }
+  const auto stressAt = [&](const OutputPoint& point) {
+    return stressAtOutputPoint<Cfg>(point,
+                                    isTraction.data(),
+                                    sources,
+                                    riseTimes,
+                                    onsets,
+                                    SourceCount,
+                                    Point,
+                                    static_cast<real>(Time));
+  };
+
+  OutputPoint point{};
+  const auto unturned = stressAt(point);
+  const auto summed =
+      stressAtTime<Cfg>(sources, riseTimes, onsets, SourceCount, Point, static_cast<real>(Time));
+  point.quadraturePointFrame = quadraturePointFrame(there, own);
+  const auto turned = stressAt(point);
+  for (std::size_t component = 0; component < 6; ++component) {
+    CAPTURE(component);
+    CHECK(unturned[component] == static_cast<double>(summed[component]));
+    CHECK(turned[component] == AbsApprox(expected[component]).epsilon(Tolerance));
   }
 }
 

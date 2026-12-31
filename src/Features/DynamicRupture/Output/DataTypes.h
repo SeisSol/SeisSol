@@ -209,22 +209,40 @@ struct OutputFrame {
 /**
   What a point on a curved face reads off the quadrature point it reads the fault at -- the stress
   the fault starts out under, and the slip -- is given in the frame of the fault there. This turns
-  it into the frame of the point.
+  it into the frame of the point (see quadraturePointFrame()).
+
+  A stress of the medium is the same at both of them, but acts on a plane of another direction at
+  either. The slip turns with the fault instead, i.e. it has the same components along the strike
+  and the dip at both of them, and so does a traction that the fault files give along the normal,
+  the strike and the dip.
  */
 struct QuadraturePointFrame {
-  /// turns the six components of a stress in the frame of the quadrature point into the ones in
-  /// the frame of the point; column-major
+  /// turns the six components of a stress of the medium in the frame of the quadrature point into
+  /// the ones in the frame of the point; column-major
   std::array<double, 36> stressToPoint{};
-  /// the tangents of the frame of the quadrature point, which the slip is given along
-  std::array<double, 3> tangent1{};
-  std::array<double, 3> tangent2{};
+  /// the same for a traction that the fault files give
+  std::array<double, 36> tractionToPoint{};
+  /// the directions of the fault at the quadrature point; its slip is given along the tangents
+  FaultDirections directions{};
 
-  /// a stress in the frame of the quadrature point, in the one of the point
-  [[nodiscard]] std::array<double, 6> turn(const std::array<double, 6>& stress) const {
+  /// a stress of the medium in the frame of the quadrature point, in the one of the point
+  [[nodiscard]] std::array<double, 6> turnStress(const std::array<double, 6>& stress) const {
+    return turn(stressToPoint, stress);
+  }
+
+  /// a traction that the fault files give in the frame of the quadrature point, in the one of the
+  /// point
+  [[nodiscard]] std::array<double, 6> turnTraction(const std::array<double, 6>& stress) const {
+    return turn(tractionToPoint, stress);
+  }
+
+  private:
+  static std::array<double, 6> turn(const std::array<double, 36>& toPoint,
+                                    const std::array<double, 6>& stress) {
     std::array<double, 6> turned{};
-    for (std::size_t column = 0; column < 6; ++column) {
-      for (std::size_t row = 0; row < 6; ++row) {
-        turned[row] += stressToPoint[row + 6 * column] * stress[column];
+    for (std::size_t column = 0; column < stress.size(); ++column) {
+      for (std::size_t row = 0; row < stress.size(); ++row) {
+        turned[row] += toPoint[row + 6 * column] * stress[column];
       }
     }
     return turned;

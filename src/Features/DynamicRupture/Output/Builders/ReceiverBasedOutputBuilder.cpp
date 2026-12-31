@@ -121,42 +121,6 @@ void setRotations(OutputFrame& frame) {
   }
 }
 
-/// turns the six components of a stress in the frame `from` into the ones in the frame `to`
-std::array<double, 36> stressBetweenFrames(const geometry::FaultFrame& from,
-                                           const geometry::FaultFrame& to) {
-  using RotationMatrixViewT = yateto::DenseTensorView<2, double, unsigned>;
-  const auto coordinate = [](const geometry::CellTransform::VectorEigenT& vector) {
-    return CoordinateT{vector(0), vector(1), vector(2)};
-  };
-  std::array<double, 36> toGlobal{};
-  std::array<double, 36> fromGlobal{};
-  RotationMatrixViewT toGlobalView(toGlobal.data(), {6, 6});
-  RotationMatrixViewT fromGlobalView(fromGlobal.data(), {6, 6});
-  seissol::transformations::symmetricTensor2RotationMatrix(coordinate(from.normal),
-                                                           coordinate(from.tangent1),
-                                                           coordinate(from.tangent2),
-                                                           toGlobalView,
-                                                           0,
-                                                           0);
-  seissol::transformations::inverseSymmetricTensor2RotationMatrix(coordinate(to.normal),
-                                                                  coordinate(to.tangent1),
-                                                                  coordinate(to.tangent2),
-                                                                  fromGlobalView,
-                                                                  0,
-                                                                  0);
-  std::array<double, 36> composed{};
-  for (std::size_t column = 0; column < 6; ++column) {
-    for (std::size_t row = 0; row < 6; ++row) {
-      double entry = 0;
-      for (std::size_t k = 0; k < 6; ++k) {
-        entry += fromGlobalView(row, k) * toGlobalView(k, column);
-      }
-      composed[row + 6 * column] = entry;
-    }
-  }
-  return composed;
-}
-
 /// the map from the coordinates of the reference face to the ones along the two tangents, inverted
 Eigen::Matrix2d jacobian2d(const geometry::FaceTransform::JacobianT& faceJacobian,
                            const double* tangent1,
@@ -473,12 +437,14 @@ void ReceiverBasedOutputBuilder::initFaultDirections() {
                         own.tangent1.data(),
                         own.tangent2.data());
 
-          const auto there =
+          const auto atQuadraturePoint =
               geometry::faultFrameAt(*transform, fault, quadraturePoint<Cfg>(point.nearestGpIndex));
-          auto& quadraturePointFrame = point.quadraturePointFrame.emplace();
-          std::copy_n(there.tangent1.data(), Cell::Dim, quadraturePointFrame.tangent1.begin());
-          std::copy_n(there.tangent2.data(), Cell::Dim, quadraturePointFrame.tangent2.begin());
-          quadraturePointFrame.stressToPoint = stressBetweenFrames(there, own);
+          FaultDirections there{};
+          setDirections(there,
+                        atQuadraturePoint.normal.data(),
+                        atQuadraturePoint.tangent1.data(),
+                        atQuadraturePoint.tangent2.data());
+          point.quadraturePointFrame = quadraturePointFrame(there, point.frame->faultDirections);
         }
       });
     }
