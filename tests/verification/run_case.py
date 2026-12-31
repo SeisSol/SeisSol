@@ -35,6 +35,7 @@ import json
 import math
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1636,18 +1637,62 @@ def record(path, payload):
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
+def started_processes(pid):
+    """The process, and all processes that it has started, directly or through others (on Linux)."""
+    children = {}
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            # behind the name of the program, which may hold anything: the state and the parent
+            parent = stat.read_text(errors="replace").rpartition(")")[2].split()[1]
+        except OSError:
+            continue  # over in the meantime
+        children.setdefault(int(parent), []).append(int(stat.parent.name))
+    processes, new = [], [pid]
+    while new:
+        processes.extend(new)
+        new = [child for process in new for child in children.get(process, [])]
+    return processes
+
+
+def write_stacks(pid, log):
+    """Writes the stacks of all threads of a run to its log, as far as the debugger gets at them."""
+    debugger = shlex.split(os.environ.get("SEISSOL_CASE_DEBUGGER", "gdb"))
+    for process in started_processes(pid):
+        log.write(f"\nThe stacks of process {process}:\n".encode())
+        log.flush()
+        command = [*debugger, "-batch", "-ex", "thread apply all backtrace"]
+        try:
+            subprocess.run(
+                [*command, "-p", str(process)],
+                check=False,
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                timeout=300,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            log.write(f"{error}\n".encode())
+            log.flush()
+
+
 def run_logged(command, path, **arguments):
     """
     Runs a command whose output (both streams) goes to a file, from its start on: CTest ends a run
-    that hangs, and then this is all that tells where it was.
+    that hangs, and then this is all that tells where it was. If it takes longer than
+    SEISSOL_CASE_STACKS_AFTER seconds (from the environment), the stacks of its threads go there too.
 
     Returns its exit code and the output.
     """
+    limit = float(os.environ.get("SEISSOL_CASE_STACKS_AFTER") or "inf")
     with open(path, "wb") as log:
-        completed = subprocess.run(
-            command, check=False, stdout=log, stderr=subprocess.STDOUT, **arguments
-        )
-    return completed.returncode, path.read_bytes()
+        with subprocess.Popen(
+            command, stdout=log, stderr=subprocess.STDOUT, **arguments
+        ) as run:
+            try:
+                run.wait(limit if limit < math.inf else None)
+            except subprocess.TimeoutExpired:
+                write_stacks(run.pid, log)
+    return run.returncode, path.read_bytes()
 
 
 def run_ranks(command, path, ranks, cwd, env):
