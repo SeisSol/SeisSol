@@ -16,6 +16,7 @@
 #include "Core/Geometry/MeshDefinition.h"
 #include "Core/Geometry/MeshParameters.h"
 #include "Core/Monitoring/RunSummary.h"
+#include "Core/Parallel/Helper.h"
 #include "Core/TimeStepping/Clustering/Clustering.h"
 #include "Core/TimeStepping/Clustering/MeshPartitioning.h"
 #include "Core/TimeStepping/Clustering/Placement/ClusterPlacement.h"
@@ -485,9 +486,8 @@ void initMesh(seissol::SeisSol& seissolInstance) {
   seissolInstance.modules().callHook<ModuleHook::PreMesh>();
 
   // before anything times the kernels, e.g. for the weights of the partition
-  seissol::solver::chooseDerivativeKeeping(
-      seissolParams.runConfigs.configsWithCompanions(),
-      seissolInstance.env().get<std::string>("KEEP_DERIVATIVES", "off"));
+  seissol::solver::chooseDerivativeKeeping(seissolParams.runConfigs.configsWithCompanions(),
+                                           cellsToKeepDerivatives(seissolInstance.env()));
 
   const auto meshFormat = seissolParams.mesh.meshFormat;
 

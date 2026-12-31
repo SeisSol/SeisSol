@@ -156,8 +156,11 @@ class FaceOutputBatches {
   }
 
   /// Puts the batches into `table`: one for the kernel of all outputs, if `merged`, and else one
-  /// for each of the kernels.
-  void record(recording::ConditionalTable& table, bool merged) const {
+  /// for each of the kernels. The traces of the time integrals are left out for the cells for which
+  /// `unread` says so, if there is anything in it.
+  void record(recording::ConditionalTable& table,
+              bool merged,
+              const std::vector<bool>& unread = {}) const {
     using namespace seissol::recording;
     assert(!merged || MergesFaceOutputs<Cfg>);
     if (merged) {
@@ -172,9 +175,25 @@ class FaceOutputBatches {
       return;
     }
 
-    auto& entry = add(table, ConditionalKey(*KernelNames::FaceTrace, *ComputationKind::None));
-    entry.set(Id::Idofs, integrals_);
-    entry.set(Id::FaceTrace, traces_);
+    std::vector<unsigned> cells;
+    for (std::size_t cell = 0; cell < writes_.size(); ++cell) {
+      if (unread.empty() || !unread[cell]) {
+        cells.push_back(static_cast<unsigned>(cell));
+      }
+    }
+    if (!cells.empty()) {
+      std::vector<real*> traces;
+      traces.reserve(Cell::NumFaces * cells.size());
+      for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+        for (const auto cell : cells) {
+          traces.push_back(traces_[face * writes_.size() + cell]);
+        }
+      }
+      auto& entry = add(table, ConditionalKey(*KernelNames::FaceTrace, *ComputationKind::None));
+      entry.set(Id::Idofs, integrals_);
+      entry.set(Id::FaceTrace, traces);
+      entry.set(inner_keys::Indices::Id::Cells, cells);
+    }
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
       recordFaces(table,
                   ConditionalKey(*KernelNames::FaceTrace, *ComputationKind::WithDerivatives, face),
@@ -255,7 +274,9 @@ class FaceOutputBatches {
 /// What the cells of a layer leave on their faces after their predictor, on the device: the traces
 /// of the time integral on all of them, for their own correctors and those of the neighbors at the
 /// same step (LTS::FaceTraces); what else a neighbor or a fault needs (LTS::FaceBuffers, see
-/// BufferType); and by how much the step moves the surface (LTS::FaceDisplacements).
+/// BufferType); and by how much the step moves the surface (LTS::FaceDisplacements). And where the
+/// correctors of a neighbor read integrals of the whole cell instead, those of them that the
+/// predictor does not write (recording::IntegralExchange).
 ///
 /// Each of these has a kernel of its own, which runs over the faces that need it. In a layer with
 /// few cells, though, the launch of a kernel takes longer than its work. Where the generator has
@@ -274,16 +295,21 @@ class FaceOutputs {
     if constexpr (MergesFaceOutputs<Cfg>) {
       all_.bindGlobals(global);
     }
+    if constexpr (ReadsNeighborIntegrals<Cfg>) {
+      substepIntegrals_.bindGlobals(global);
+    }
   }
 
-  /// Writes the outputs whose batches `table` has (FaceOutputBatches::record). `resetBuffers` says
-  /// whether the step is the first one of those that a neighbor with a larger time step takes at
-  /// once, and `substeps` are the steps of the neighbors with a smaller one within this one.
+  /// Writes the outputs whose batches `table` has (FaceOutputBatches::record, and
+  /// recording::LocalIntegrationRecorder for the integrals). `resetBuffers` says whether the step
+  /// is the first one of those that a neighbor with a larger time step takes at once, and
+  /// `substeps` are the steps of the neighbors with a smaller one within this one.
   void writeBatched(recording::ConditionalTable& table,
                     bool resetBuffers,
                     const Substeps<Cfg>& substeps,
                     parallel::runtime::StreamRuntime& runtime) const {
     using namespace seissol::recording;
+    writeIntegrals(table, resetBuffers, substeps, runtime);
     if constexpr (MergesFaceOutputs<Cfg>) {
       const ConditionalKey key(KernelNames::FaceTrace || KernelNames::FaceDisplacements);
       if (table.contains(key)) {
@@ -296,6 +322,17 @@ class FaceOutputs {
     writeSubsteps(table, substeps, runtime);
     writeDisplacements(table, runtime);
     writeBuffers(table, resetBuffers, runtime);
+  }
+
+  /// Hands a kernel that writes the time integrals of the cells of the batch `entry` over the steps
+  /// `substeps` of their neighbors what these take, and where they go.
+  template <typename KernelT, typename EntryT>
+  static void bindSubstepIntegrals(KernelT& krnl, EntryT& entry, const Substeps<Cfg>& substeps) {
+    auto** integrals = entry.template get<real*>(Id::IntegralsForNeighbors)->getDeviceDataPtr();
+    bindSubsteps(krnl, substeps, [&](std::size_t i, std::size_t substep) {
+      krnl.substepIntegrals(i) = integrals;
+      krnl.extraOffset_substepIntegrals(i) = substep * SolverOf<Cfg>::IntegralsSize;
+    });
   }
 
   private:
@@ -316,6 +353,62 @@ class FaceOutputs {
   }
 
   static_assert(yateto::numFamilyMembers<tensor::faceSubsteps<Cfg>>() == MaxSubsteps);
+
+  /// The time integrals of whole cells for the correctors of their neighbors: over each of the
+  /// steps `substeps`, for the cells whose predictor has written the derivatives; and summed up
+  /// over the steps that a neighbor takes at once.
+  void writeIntegrals(recording::ConditionalTable& table,
+                      bool resetBuffers,
+                      const Substeps<Cfg>& substeps,
+                      parallel::runtime::StreamRuntime& runtime) const {
+    using namespace seissol::recording;
+    if constexpr (ReadsNeighborIntegrals<Cfg>) {
+      const ConditionalKey substepsKey(*KernelNames::NeighborIntegrals,
+                                       *ComputationKind::WithSubsteps);
+      if (table.contains(substepsKey)) {
+        assert(substeps.count > 0);
+        auto& entry = table[substepsKey];
+        auto krnl = substepIntegrals_;
+        krnl.numElements = entry.template get<real*>(Id::Derivatives)->getSize();
+        bindDerivatives(krnl, entry.template get<real*>(Id::Derivatives)->getBatchData());
+        bindSubstepIntegrals(krnl, entry, substeps);
+        auto tmpMem = runtime.memoryHandle<real>(
+            (decltype(krnl)::TmpMaxMemRequiredInBytes * krnl.numElements) / sizeof(real));
+        krnl.linearAllocator.initialize(tmpMem.get());
+        krnl.streamPtr = runtime.stream();
+        krnl.execute(substepsMember(substeps.count));
+      }
+
+      const ConditionalKey sumsKey(*KernelNames::NeighborIntegrals,
+                                   *ComputationKind::WithLtsBuffers);
+      if (table.contains(sumsKey)) {
+        auto& entry = table[sumsKey];
+        addTo(entry.template get<real*>(Id::Idofs),
+              entry.template get<real*>(Id::IntegralsForNeighbors),
+              SolverOf<Cfg>::IntegralsSize,
+              !resetBuffers,
+              runtime);
+      }
+    }
+  }
+
+  /// Copies `size` reals from each place of the one table to that in the other one, or adds them to
+  /// what is there if it `accumulates`.
+  template <typename TableT>
+  static void addTo(TableT* from,
+                    TableT* to,
+                    std::size_t size,
+                    bool accumulates,
+                    parallel::runtime::StreamRuntime& runtime) {
+    auto& algorithms = ::device::DeviceInstance::instance().algorithms();
+    const auto** sources = const_cast<const real**>(from->getDeviceDataPtr());
+    auto** targets = to->getDeviceDataPtr();
+    if (accumulates) {
+      algorithms.accumulateBatchedData(sources, targets, size, to->getSize(), runtime.stream());
+    } else {
+      algorithms.streamBatchedData(sources, targets, size, to->getSize(), runtime.stream());
+    }
+  }
 
   /// All outputs in one kernel.
   template <typename EntryT>
@@ -432,22 +525,15 @@ class FaceOutputs {
                     bool resetBuffers,
                     parallel::runtime::StreamRuntime& runtime) const {
     using namespace seissol::recording;
-    auto& algorithms = ::device::DeviceInstance::instance().algorithms();
-    const auto write = [&](ComputationKind kind, bool accumulate) {
+    const auto write = [&](ComputationKind kind, bool accumulates) {
       const ConditionalKey key(*KernelNames::FaceTrace, *kind);
       if (table.contains(key)) {
         auto& entry = table[key];
-        const auto** traces =
-            const_cast<const real**>(entry.template get<real*>(Id::FaceTrace)->getDeviceDataPtr());
-        auto** buffers = entry.template get<real*>(Id::FaceBuffer)->getDeviceDataPtr();
-        const auto count = entry.template get<real*>(Id::FaceBuffer)->getSize();
-        if (accumulate) {
-          algorithms.accumulateBatchedData(
-              traces, buffers, SolverOf<Cfg>::FaceTraceSize, count, runtime.stream());
-        } else {
-          algorithms.streamBatchedData(
-              traces, buffers, SolverOf<Cfg>::FaceTraceSize, count, runtime.stream());
-        }
+        addTo(entry.template get<real*>(Id::FaceTrace),
+              entry.template get<real*>(Id::FaceBuffer),
+              SolverOf<Cfg>::FaceTraceSize,
+              accumulates,
+              runtime);
       }
     };
     write(ComputationKind::WithGtsBuffers, false);
@@ -460,6 +546,9 @@ class FaceOutputs {
   kernel::gpu_addVelocity<Cfg> displacements_;
   [[no_unique_address]] std::
       conditional_t<MergesFaceOutputs<Cfg>, kernel::gpu_faceOutputs<Cfg>, std::monostate> all_;
+  [[no_unique_address]] std::conditional_t<ReadsNeighborIntegrals<Cfg>,
+                                           kernel::gpu_substepIntegrals<Cfg>,
+                                           std::monostate> substepIntegrals_;
 };
 
 #endif // ACL_DEVICE

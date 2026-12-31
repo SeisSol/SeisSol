@@ -13,7 +13,7 @@
 #include "Simulation/Bench/Proxy.h"
 
 #include <cstddef>
-#include <string>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -115,13 +115,13 @@ auto keepingThreshold(double writing, double keeping, double launch) -> std::siz
 /**
  * Sets for each configuration in `configs` from how many cells of a layer on its predictor keeps
  * the time derivatives that nobody reads on the device (see
- * recording::derivativeKeepingThreshold()), if its kernel can. `setting` is a number of cells for
- * all of them, `off` for never, or `auto` for what pays off on this device: then the proxy times
- * the predictor of a large layer, with all cells writing their derivatives and with all keeping
- * them, and that of a few cells, which is what a launch costs; the median over the ranks counts.
- * Collective.
+ * recording::derivativeKeepingThreshold()), if its kernel can: `leastCells` for all of them, or
+ * without a value what pays off on this device: then the proxy times the predictor of a large
+ * layer, with all cells writing their derivatives and with all keeping them, and that of a few
+ * cells, which is what a launch costs; the median over the ranks counts. Collective.
  */
-void chooseDerivativeKeeping(const std::vector<ConfigId>& configs, const std::string& setting);
+void chooseDerivativeKeeping(const std::vector<ConfigId>& configs,
+                             std::optional<std::size_t> leastCells);
 
 } // namespace seissol::solver
 

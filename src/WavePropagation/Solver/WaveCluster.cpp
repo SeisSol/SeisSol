@@ -65,10 +65,7 @@
 
 #ifdef ACL_DEVICE
 #include "Core/Common/ConfigRegistry.h"
-#include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/DeviceGraph.h"
-#include "Core/Memory/Batch/EncodedConstants.h"
-#include "WavePropagation/Solver/FaceTraces.h"
 
 #include <Device/AbstractAPI.h>
 #endif
@@ -452,8 +449,14 @@ void WaveCluster<Cfg>::computeLocalIntegrationDevice(SEISSOL_GPU_PARAM const Ste
         kernels::LocalTmp<Cfg> tmp(gravitationalAcceleration_);
         // what the predictor of the step takes (StepCoefficients)
         const auto integrationCoeffs = seissol::kernels::timeBasis<Cfg>().step(timeStepWidth);
-        spacetimeKernel_.computeBatchedAder(
-            integrationCoeffs, timeStepWidth, *clusterData_, tmp, dataTable, true, streamRuntime);
+        spacetimeKernel_.computeBatchedAder(integrationCoeffs,
+                                            timeStepWidth,
+                                            *clusterData_,
+                                            tmp,
+                                            dataTable,
+                                            substeps,
+                                            true,
+                                            streamRuntime);
 
         localKernel_.computeBatchedIntegral(
             dataTable, timeStepWidth, resetBuffers, substeps, streamRuntime);

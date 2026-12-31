@@ -15,6 +15,7 @@
 #include "Core/Memory/Descriptor/LTS.h"
 #include "GeneratedCode/configboundary.h"
 #include "WavePropagation/Physics/Common.h"
+#include "WavePropagation/Solver/IntegralExchange.h"
 #include "WavePropagation/Solver/Solver.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 
@@ -25,17 +26,13 @@
 
 namespace seissol::recording {
 
-/// Where the traces start that the correction of a layer of `cells` cells evaluates from what the
-/// neighbors with a larger time step wrote, in the memory of the time integrals of the layer, in
-/// reals: in place of the integrals, which the prediction has made its traces of by then; but
-/// behind them if `joinsSteps`, as the correction may then leave the integrals of the next step
-/// there (see JoinedStep).
+/// Where the traces start that the correction of a layer evaluates from what the neighbors with a
+/// larger time step wrote, in the memory of the `integrals` time integrals of the layer
+/// (IntegralsOfLayer::count()), in reals: in place of these, which the prediction has made its
+/// traces of by then; but behind them if the correction may read the integrals, or leave those of
+/// the next step there.
 template <typename Cfg>
-constexpr std::size_t evaluatedTracesStart(std::size_t cells, bool joinsSteps) {
-  return kernels::Spacetime<Cfg>::JoinsStepsOnDevice && joinsSteps
-             ? cells * kernels::SolverOf<Cfg>::IntegralsSize
-             : 0;
-}
+std::size_t evaluatedTracesStart(std::size_t integrals, const CorrectionForm& form);
 
 /// Records the batches of the neighbor integration of a layer of the configuration `Cfg`.
 template <typename Cfg>
@@ -43,8 +40,9 @@ class NeighIntegrationRecorder : public AbstractRecorder {
   public:
   using real = Real<Cfg>;
 
-  /// `joinsSteps`: see evaluatedTracesStart()
-  explicit NeighIntegrationRecorder(bool joinsSteps) : joinsSteps_(joinsSteps) {}
+  /// For the correction of the form `form`, with `integrals`, which has to outlive the recorder.
+  NeighIntegrationRecorder(const CorrectionForm& form, const IntegralExchange& integrals)
+      : form_(form), integrals_(integrals) {}
 
   void record(LTS::Layer& layer) override;
 
@@ -69,6 +67,12 @@ class NeighIntegrationRecorder : public AbstractRecorder {
   /// evaluated over the interval of the cell, into the scratch memory of the layer.
   void recordNeighborTraces();
   void recordFaceCorrectors();
+  /// The correctors of the cells `cells`, which take the traces from the time integrals of the cell
+  /// and of its neighbors (see IntegralExchange); `fluxTargets` has what the faces of each cell of
+  /// the layer lift into, and `localIntegration` where it has the operators of its faces.
+  void recordIntegralCorrectors(const std::vector<unsigned>& cells,
+                                const std::vector<real*>& fluxTargets,
+                                const std::vector<real*>& localIntegration);
   /// The correctors of the faces of a companion towards a medium of another kind (see
   /// kernels::CoupledCorrector); `fluxTargets` has what the faces of each cell lift into.
   void recordCoupledCorrectors(const std::vector<real*>& fluxTargets);
@@ -89,7 +93,8 @@ class NeighIntegrationRecorder : public AbstractRecorder {
   /// The next `bytes` of the scratch of the faces between configurations.
   void* allocateConfigBoundaryScratch(std::size_t bytes);
 
-  bool joinsSteps_{false};
+  CorrectionForm form_;
+  const IntegralExchange& integrals_;
 
   // over how many steps of the cells a neighbor with a larger time step wrote integrals apart from
   // each other (LtsSetup::neighborSubsteps), at most

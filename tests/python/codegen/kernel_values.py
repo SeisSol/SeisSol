@@ -33,7 +33,7 @@ from yateto.ast.node import (
     SliceView,
 )
 from yateto.ast.transformer import DeduceIndices
-from yateto.type import DerivedScalar, ScalarExpression
+from yateto.type import ChosenTensor, DerivedScalar, ScalarExpression
 
 # All equations and solvers, of different orders: the configurations of a build convert the
 # unknowns at the faces between them, by kernels of their own (kernels.configboundary).
@@ -166,10 +166,12 @@ def named_kernels(generator: Generator):
 
 def tensors_of(node):
     """The tensors in an expression by their names; a derived scalar counts as those it
-    comes from."""
+    comes from, and a member that a number chooses as the family and the number."""
     if isinstance(node, IndexedTensor):
         if isinstance(node.tensor, DerivedScalar):
             return {scalar.name(): scalar for scalar in node.tensor.dependencies()}
+        if isinstance(node.tensor, ChosenTensor):
+            return {source.name(): source for source in node.tensor.sources()}
         return {node.name(): node.tensor}
     return functools.reduce(lambda x, y: x | y, map(tensors_of, node), {})
 
@@ -203,6 +205,9 @@ def evaluate(node, values):
     if isinstance(node, IndexedTensor):
         if isinstance(node.tensor, DerivedScalar):
             return np.asarray(scalar_value(node.tensor.expression, values))
+        if isinstance(node.tensor, ChosenTensor):
+            family, position = (values[x.name()] for x in node.tensor.sources())
+            return family[..., int(position)]
         return values[node.name()]
     if isinstance(node, SliceView):
         axis = list(node.term().indices).index(node.index)

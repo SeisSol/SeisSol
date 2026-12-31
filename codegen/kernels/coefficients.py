@@ -875,6 +875,7 @@ def generate_layout(
     fault_hands_traction: bool = False,
     pads_outputs: bool = False,
     flux_numbers=(0, 0),
+    prefers_integrals: bool = False,
     weight_adjustable: bool = False,
 ) -> None:
     """Write how the configuration `key` stores the operator of a cell and the
@@ -984,6 +985,10 @@ def generate_layout(
         "// kernels/waveflux.py). None, where there is no such kernel.\n",
         "inline constexpr std::size_t FluxNumbersPerFace = " f"{flux_numbers[0]};\n",
         "inline constexpr std::size_t FluxNumbersPerCell = " f"{flux_numbers[1]};\n",
+        "// whether the cells of a large layer are corrected faster on the device\n",
+        "// if they take the traces from the time integrals of their neighbors\n",
+        "inline constexpr bool PrefersIntegrals = "
+        f"{'true' if prefers_integrals else 'false'};\n",
         "\n",
     ]
 

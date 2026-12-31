@@ -11,6 +11,7 @@
 #include "Core/Memory/Descriptor/LTS.h"
 #include "WavePropagation/Output/SurfaceStorage.h"
 #include "WavePropagation/Solver/BoundaryStorage.h"
+#include "WavePropagation/Solver/IntegralExchange.h"
 
 namespace seissol::initializer {
 
@@ -18,10 +19,11 @@ namespace seissol::initializer {
  * Sets the sizes of the scratchpads that the wave propagation needs on a device in the copy and
  * interior layers of `cells` (mostly for the boundary conditions), once their buffers and
  * neighbors are set up; the features size theirs (solver::Feature::sizeScratchpads()) before the
- * storage allocates them. With `joinsSteps`, there is room for the integrals of two steps at once
- * where the correction may predict the next step (see recording::evaluatedTracesStart()).
+ * storage allocates them. What the correction needs of them depends on its form `correction` (see
+ * recording::evaluatedTracesStart() and recording::IntegralExchange).
  */
-void sizeWavePropagationScratchpads(LTS::Storage& cells, bool joinsSteps);
+void sizeWavePropagationScratchpads(LTS::Storage& cells,
+                                    const recording::CorrectionForm& correction);
 
 /**
  * Records the batches of the local and the neighbor integration of the copy and interior layers of
@@ -29,14 +31,21 @@ void sizeWavePropagationScratchpads(LTS::Storage& cells, bool joinsSteps);
  * `gravitationalAcceleration` (of the free surface with gravity), the data of the faces of the
  * boundary conditions in `boundaryStorages` (see Boundary) and the displacements of the faces of
  * the surface in `surfaceStorage` (see SurfaceLTS; cells without such faces may leave them out);
- * the features record theirs (solver::Feature::recordBatches()). `joinsSteps` as for the
+ * the features record theirs (solver::Feature::recordBatches()). `correction` as for the
  * scratchpads.
  */
 void recordWavePropagation(LTS::Storage& cells,
                            double gravitationalAcceleration,
                            Boundary::Storages* boundaryStorages,
                            SurfaceLTS::Storage* surfaceStorage,
-                           bool joinsSteps);
+                           const recording::CorrectionForm& correction);
+
+/**
+ * Logs how many cells of all ranks read the time integrals of their neighbors with a correction of
+ * the form `correction`, and how many leave more than these for that, if any may (see
+ * recording::IntegralExchange).
+ */
+void logIntegralReaders(LTS::Storage& cells, const recording::CorrectionForm& correction);
 
 } // namespace seissol::initializer
 

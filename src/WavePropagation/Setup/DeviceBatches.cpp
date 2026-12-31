@@ -14,11 +14,13 @@
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/LtsSetup.h"
 #include "Core/Memory/Tree/Layer.h"
+#include "Core/Parallel/MPI.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Output/SurfaceStorage.h"
 #include "WavePropagation/Solver/BoundaryStorage.h"
 #include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
+#include "WavePropagation/Solver/IntegralExchange.h"
 #include "WavePropagation/Solver/LocalIntegrationRecorder.h"
 #include "WavePropagation/Solver/NeighIntegrationRecorder.h"
 #include "WavePropagation/Solver/SolverSelector.h"
@@ -26,18 +28,24 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <mpi.h>
+#include <utils/logger.h>
+#include <vector>
 
 namespace seissol::initializer {
 
 namespace {
 
 /// Sets the sizes of the scratchpads of a layer of cells of the configuration `Cfg`: the time
-/// integral of every cell and the time derivatives of those that need them, from which they write
-/// their traces (see LocalIntegrationRecorder), and in the memory of the integrals, once the traces
-/// are written, or behind them, the traces of the neighbors that take a larger time step over the
-/// interval of each cell (see recording::evaluatedTracesStart).
+/// integral of every cell, with what `integrals` has beside these, and the time derivatives of the
+/// cells that need them, from which they write their traces (see LocalIntegrationRecorder); and in
+/// the memory of the integrals, once the traces are written, or behind them, the traces of the
+/// neighbors that take a larger time step over the interval of each cell (see
+/// recording::evaluatedTracesStart).
 template <typename Cfg>
-void sizeScratchpads(LTS::Layer& layer, bool joinsSteps) {
+void sizeScratchpads(LTS::Layer& layer,
+                     const recording::CorrectionForm& correction,
+                     const recording::IntegralExchange& integrals) {
   using real = Real<Cfg>;
   constexpr size_t NodalDisplacementsSize = tensor::averageNormalDisplacement<Cfg>::size();
 
@@ -75,15 +83,18 @@ void sizeScratchpads(LTS::Layer& layer, bool joinsSteps) {
     }
   }
 
+  const auto count = integrals.ofLayer(layer.id()).count(layer.size());
   const auto integratedDofsReals =
-      std::max(layer.size() * kernels::SolverOf<Cfg>::IntegralsSize,
-               recording::evaluatedTracesStart<Cfg>(layer.size(), joinsSteps) +
+      std::max(count * kernels::SolverOf<Cfg>::IntegralsSize,
+               recording::evaluatedTracesStart<Cfg>(count, correction) +
                    evaluatedNeighborTraces * kernels::SolverOf<Cfg>::FaceTraceSize);
 
   layer.setEntrySize<LTS::IntegratedDofsScratch>(integratedDofsReals * sizeof(real));
-  layer.setEntrySize<LTS::DerivativesScratch>(recording::predictorCells<Cfg>(layer).writing.size() *
-                                              kernels::SolverOf<Cfg>::DerivativesSize *
-                                              sizeof(real));
+  // (as if no neighbor read integrals: which of them do is not known yet, and then only fewer cells
+  // write their derivatives)
+  layer.setEntrySize<LTS::DerivativesScratch>(
+      recording::predictorCells<Cfg>(layer, {}).writing.size() *
+      kernels::SolverOf<Cfg>::DerivativesSize * sizeof(real));
   layer.setEntrySize<LTS::NodalAvgDisplacements>(nodalDisplacementsCounter *
                                                  NodalDisplacementsSize * sizeof(real));
 
@@ -96,10 +107,12 @@ void sizeScratchpads(LTS::Layer& layer, bool joinsSteps) {
 
 } // namespace
 
-void sizeWavePropagationScratchpads(LTS::Storage& cells, bool joinsSteps) {
+void sizeWavePropagationScratchpads(LTS::Storage& cells,
+                                    const recording::CorrectionForm& correction) {
+  const recording::IntegralExchange integrals(cells, correction, false);
   for (auto& layer : cells.leaves(Ghost)) {
     dispatchConfig(layer.getIdentifier().config,
-                   [&](auto cfg) { sizeScratchpads<decltype(cfg)>(layer, joinsSteps); });
+                   [&](auto cfg) { sizeScratchpads<decltype(cfg)>(layer, correction, integrals); });
   }
 }
 
@@ -107,7 +120,8 @@ void recordWavePropagation(LTS::Storage& cells,
                            double gravitationalAcceleration,
                            Boundary::Storages* boundaryStorages,
                            SurfaceLTS::Storage* surfaceStorage,
-                           bool joinsSteps) {
+                           const recording::CorrectionForm& correction) {
+  const recording::IntegralExchange integrals(cells, correction, true);
   // every layer is recorded in its configuration
   for (auto& layer : cells.leaves(Ghost)) {
     dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
@@ -127,10 +141,35 @@ void recordWavePropagation(LTS::Storage& cells,
         deviceFaces.displacements = SurfaceLTS::displacementsOfLayer<Cfg>(
             *surfaceStorage, layer.id(), AllocationPlace::Device);
       }
-      recording::LocalIntegrationRecorder<Cfg>(gravitationalAcceleration, hostFaces, deviceFaces)
+      recording::LocalIntegrationRecorder<Cfg>(
+          gravitationalAcceleration, hostFaces, deviceFaces, integrals)
           .record(layer);
-      recording::NeighIntegrationRecorder<Cfg>(joinsSteps).record(layer);
+      recording::NeighIntegrationRecorder<Cfg>(correction, integrals).record(layer);
     });
+  }
+}
+
+void logIntegralReaders(LTS::Storage& cells, const recording::CorrectionForm& correction) {
+  const recording::IntegralExchange integrals(cells, correction, true);
+  std::vector<std::size_t> counts(4);
+  for (auto& layer : cells.leaves(Ghost)) {
+    dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
+      using Cfg = decltype(cfg);
+      if (recording::leastIntegralReaders<Cfg>(correction) != recording::NeverReadIntegrals) {
+        const auto& ofLayer = integrals.ofLayer(layer.id());
+        counts[0] += layer.size();
+        counts[1] += std::count(ofLayer.readers.begin(), ofLayer.readers.end(), true);
+        counts[2] += ofLayer.summing.size();
+        counts[3] += ofLayer.dividing.size();
+      }
+    });
+  }
+  Mpi::mpi.allreduceContainer(counts, MPI_SUM);
+  if (counts[0] != 0) {
+    logInfo() << "Of" << counts[0] << "cells," << counts[1]
+              << "take the traces of their neighbors from the time integrals of these; for that,"
+              << counts[2] << "cells sum up their integrals over the steps of a neighbor, and"
+              << counts[3] << "leave some over parts of their step (SEISSOL_NEIGHBOR_INTEGRALS).";
   }
 }
 

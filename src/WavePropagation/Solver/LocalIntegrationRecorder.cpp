@@ -18,32 +18,61 @@
 #include "Core/Memory/Batch/EncodedConstants.h"
 #include "Core/Memory/CellLocalInformation.h"
 #include "Core/Memory/Descriptor/LTS.h"
+#include "Core/Memory/LtsSetup.h"
+#include "Core/Memory/Tree/Backmap.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "SolverRecording.h"
 #include "WavePropagation/Solver/FaceOutputs.h"
+#include "WavePropagation/Solver/IntegralExchange.h"
 #include "WavePropagation/Solver/LocalBoundary.h"
 #include "WavePropagation/Solver/Solver.h"
 #include "WavePropagation/Solver/SolverBatches.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/Storage.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cstddef>
+#include <iterator>
 #include <numeric>
+#include <optional>
 #include <vector>
 
 using namespace seissol::initializer;
 using namespace seissol::recording;
 
+namespace seissol::recording {
+
 namespace {
 
 /// see derivativeKeepingThreshold()
 std::vector<std::size_t>& keepingThresholds() {
-  static std::vector<std::size_t> thresholds(seissol::builtConfigCount(), NeverKeepDerivatives);
+  static std::vector<std::size_t> thresholds(builtConfigCount(), NeverKeepDerivatives);
   return thresholds;
 }
 
+/// Whether somebody reads the time derivatives of the cell `cell` of a layer (see
+/// needsDerivatives), other than for the integrals that its neighbors take from `integrals`.
+bool readsDerivatives(LTS::Layer& layer, std::size_t cell, const IntegralExchange& integrals) {
+  const auto& information = layer.var<LTS::CellInformation>()[cell];
+  if (!needsDerivatives(information)) {
+    return false;
+  }
+  const auto& neighbors = layer.var<LTS::SecondaryInformation>()[cell].faceNeighbors;
+  for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+    const auto type = information.ltsSetup.faceBuffer(face);
+    if (information.faceTypes[face] == FaceType::FreeSurfaceGravity ||
+        type == BufferType::Derivatives ||
+        (type == BufferType::SubstepIntegrals && !integrals.reads(neighbors[face]))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 } // namespace
+
+} // namespace seissol::recording
 
 std::size_t seissol::recording::derivativeKeepingThreshold(seissol::ConfigId config) {
   return keepingThresholds().at(config);
@@ -55,19 +84,29 @@ void seissol::recording::setDerivativeKeepingThreshold(seissol::ConfigId config,
 }
 
 template <typename Cfg>
-PredictorCells seissol::recording::predictorCells(LTS::Layer& layer) {
-  const auto* cellInformation = layer.var<LTS::CellInformation>();
+PredictorCells seissol::recording::predictorCells(LTS::Layer& layer,
+                                                  const IntegralExchange& integrals) {
   PredictorCells cells;
+  const auto& ofLayer = integrals.ofLayer(layer.id());
+  auto divides = ofLayer.dividing.begin();
   for (unsigned cell = 0; cell < layer.size(); ++cell) {
-    (needsDerivatives(cellInformation[cell]) ? cells.writing : cells.keeping).push_back(cell);
+    const bool divided = divides != ofLayer.dividing.end() && *divides == cell;
+    divides += divided ? 1 : 0;
+    if (readsDerivatives(layer, cell, integrals)) {
+      cells.writing.push_back(cell);
+    } else {
+      (divided ? cells.dividing : cells.keeping).push_back(cell);
+    }
   }
   const auto threshold = derivativeKeepingThreshold(seissol::configIdOf<Cfg>());
-  const bool worthIt = threshold != NeverKeepDerivatives &&
-                       (cells.writing.empty() || cells.keeping.size() >= threshold);
+  const bool worthIt =
+      threshold != NeverKeepDerivatives &&
+      (cells.writing.empty() || cells.keeping.size() + cells.dividing.size() >= threshold);
   if (!kernels::Spacetime<Cfg>::KeepsDerivativesOnDevice || !worthIt) {
     cells.writing.resize(layer.size());
     std::iota(cells.writing.begin(), cells.writing.end(), 0U);
     cells.keeping.clear();
+    cells.dividing.clear();
   }
   return cells;
 }
@@ -130,7 +169,7 @@ void LocalIntegrationRecorder<Cfg>::recordTimeAndVolumeIntegrals() {
     }
 
     // only the derivatives that the predictor writes out take memory
-    const auto cells = predictorCells<Cfg>(*currentLayer_);
+    const auto cells = predictorCells<Cfg>(*currentLayer_, integrals_);
     std::vector<real*> derivativesPtrs;
     derivativesPtrs.reserve(cells.writing.size());
     for (const auto cell : cells.writing) {
@@ -160,9 +199,20 @@ void LocalIntegrationRecorder<Cfg>::recordTimeAndVolumeIntegrals() {
       };
       recordCells(ComputationKind::WithDerivatives, cells.writing);
       recordCells(ComputationKind::WithoutDerivatives, cells.keeping);
+      recordCells(ComputationKind::WithSubsteps, cells.dividing);
       if (!derivativesPtrs.empty()) {
         const ConditionalKey writingKey(*KernelNames::Time, *ComputationKind::WithDerivatives);
         (*currentTable_)[writingKey].set(inner_keys::Wp::Id::Derivatives, derivativesPtrs);
+      }
+      if (!cells.dividing.empty()) {
+        std::vector<real*> targets;
+        targets.reserve(cells.dividing.size());
+        for (const auto cell : cells.dividing) {
+          targets.push_back(integrals_.integralOf<Cfg>(
+              StoragePosition(currentLayer_->id(), cell, 0), BufferType::SubstepIntegrals));
+        }
+        const ConditionalKey dividingKey(*KernelNames::Time, *ComputationKind::WithSubsteps);
+        (*currentTable_)[dividingKey].set(inner_keys::Wp::Id::IntegralsForNeighbors, targets);
       }
     } else {
       (*currentTable_)[key].set(inner_keys::Wp::Id::Derivatives, derivativesPtrs);
@@ -180,7 +230,48 @@ void LocalIntegrationRecorder<Cfg>::recordTimeAndVolumeIntegrals() {
       }
       (*currentTable_)[weightKey].set(inner_keys::Wp::Id::LocalIntegrationData, weightLocalPtrs);
     }
+    recordIntegralsForNeighbors(cells.writing);
   }
+}
+
+template <typename Cfg>
+void LocalIntegrationRecorder<Cfg>::recordIntegralsForNeighbors(
+    const std::vector<unsigned>& written) {
+  const auto& integrals = integrals_.ofLayer(currentLayer_->id());
+  const auto record = [&](ComputationKind kind,
+                          auto sourceId,
+                          const std::vector<real*>& sources,
+                          const std::vector<unsigned>& cells,
+                          BufferType type) {
+    if (cells.empty()) {
+      return;
+    }
+    std::vector<real*> from;
+    std::vector<real*> to;
+    from.reserve(cells.size());
+    to.reserve(cells.size());
+    for (const auto cell : cells) {
+      from.push_back(sources[cell]);
+      to.push_back(integrals_.integralOf<Cfg>(StoragePosition(currentLayer_->id(), cell, 0), type));
+    }
+    const ConditionalKey key(*KernelNames::NeighborIntegrals, *kind);
+    checkKey(key);
+    (*currentTable_)[key].set(sourceId, from);
+    (*currentTable_)[key].set(inner_keys::Wp::Id::IntegralsForNeighbors, to);
+  };
+
+  record(ComputationKind::WithLtsBuffers,
+         inner_keys::Wp::Id::Idofs,
+         idofsPtrs_,
+         integrals.summing,
+         BufferType::AccumulatedIntegrals);
+  std::vector<unsigned> dividing;
+  std::ranges::set_intersection(integrals.dividing, written, std::back_inserter(dividing));
+  record(ComputationKind::WithSubsteps,
+         inner_keys::Wp::Id::Derivatives,
+         dQPtrs_,
+         dividing,
+         BufferType::SubstepIntegrals);
 }
 
 template <typename Cfg>
@@ -192,9 +283,13 @@ void LocalIntegrationRecorder<Cfg>::recordFaceOutputs() {
   auto* faceTraces = currentLayer_->var<LTS::FaceTracesDevice>(Cfg());
   auto* faceBuffers = currentLayer_->var<LTS::FaceBuffersDevice>(Cfg());
   const auto* cellInformation = currentLayer_->var<LTS::CellInformation>();
+  const auto* secondaryInformation = currentLayer_->var<LTS::SecondaryInformation>();
   const auto* surfaceSlots = currentLayer_->var<LTS::SurfaceSlots>();
+  const auto& integrals = integrals_.ofLayer(currentLayer_->id());
 
   kernels::FaceOutputBatches<Cfg> batches(idofsPtrs_, dQPtrs_);
+  // the cells whose traces nobody reads: they and their neighbors read integrals instead
+  auto unread = integrals.readers;
   for (std::size_t cell = 0; cell < size; ++cell) {
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
       auto* trace = faceTraces[cell][face];
@@ -209,19 +304,29 @@ void LocalIntegrationRecorder<Cfg>::recordFaceOutputs() {
                          cellInformation[cell].faceTypes[face] != FaceType::FreeSurfaceGravity;
       // (the trace for a neighbor at the same step is copied only where it crosses to another rank,
       // see initializer::allocateTransferInfo)
+      auto buffer = cellInformation[cell].ltsSetup.faceBuffer(face);
+      if (cellInformation[cell].faceTypes[face] == FaceType::Regular &&
+          integrals_.reads(secondaryInformation[cell].faceNeighbors[face])) {
+        buffer = std::nullopt;
+      }
+      if (!unread.empty() && (moves || buffer == BufferType::StepIntegrals ||
+                              buffer == BufferType::AccumulatedIntegrals)) {
+        unread[cell] = false;
+      }
       batches.set(cell,
                   face,
                   trace,
-                  cellInformation[cell].ltsSetup.faceBuffer(face),
+                  buffer,
                   faceBuffers[cell][face],
                   moves ? deviceFaces_.displacements[surfaceSlots[cell][face]] : nullptr);
     }
   }
-  batches.record(*currentTable_, batches.merges());
+  batches.record(*currentTable_, batches.merges(), unread);
 }
 
 #define SEISSOL_INSTANTIATE(Cfg)                                                                   \
-  template PredictorCells seissol::recording::predictorCells<Cfg>(LTS::Layer&);                    \
+  template PredictorCells seissol::recording::predictorCells<Cfg>(LTS::Layer&,                     \
+                                                                  const IntegralExchange&);        \
   template class seissol::recording::LocalIntegrationRecorder<Cfg>;
 SEISSOL_FOR_EACH_CONFIG(SEISSOL_INSTANTIATE)
 #undef SEISSOL_INSTANTIATE

@@ -26,6 +26,7 @@
 #include "WavePropagation/Setup/CellLocalMatrices.h"
 #include "WavePropagation/Setup/DeviceBatches.h"
 #include "WavePropagation/Setup/FaceStorages.h"
+#include "WavePropagation/Solver/IntegralExchange.h"
 #include "WavePropagation/Solver/Storage.h"
 #include "WavePropagation/Solver/WaveClusterFactory.h"
 
@@ -65,6 +66,16 @@ initializer::ScratchpadSharing scratchpadSharing(utils::Env& env) {
   return useScratchpadPerLayer(env) || useConcurrentClusters(env)
              ? initializer::ScratchpadSharing::PerLayer
              : initializer::ScratchpadSharing::Shared;
+}
+
+/// How the correction of the cells runs on a device.
+recording::CorrectionForm correctionForm(utils::Env& env) {
+  recording::CorrectionForm form;
+  form.joinsSteps = cellsToJoin(env) > 0;
+  if (scratchpadSharing(env) == initializer::ScratchpadSharing::PerLayer) {
+    form.leastIntegralReaders = cellsToReadIntegrals(env);
+  }
+  return form;
 }
 
 } // namespace
@@ -179,9 +190,10 @@ void Engine::layOut(const EngineLayout& layout) {
 }
 
 void Engine::initModel(const EngineModel& model) {
+  [[maybe_unused]] const auto correction = correctionForm(run_.env());
   if constexpr (isDeviceOn()) {
     // the scratchpads of the cells, whose sizes depend on what the cells keep for their neighbors
-    initializer::sizeWavePropagationScratchpads(ltsStorage_, cellsToJoin(run_.env()) > 0);
+    initializer::sizeWavePropagationScratchpads(ltsStorage_, correction);
     for (const auto& feature : features_) {
       feature->sizeScratchpads(ltsStorage_);
     }
@@ -219,7 +231,8 @@ void Engine::initModel(const EngineModel& model) {
                                        wavePropagation_.gravitationalAcceleration,
                                        &boundaryStorages_,
                                        &surfaceStorage_,
-                                       cellsToJoin(run_.env()) > 0);
+                                       correction);
+    initializer::logIntegralReaders(ltsStorage_, correction);
     for (const auto& feature : features_) {
       feature->recordBatches(ltsStorage_);
     }

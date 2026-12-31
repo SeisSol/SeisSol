@@ -10,9 +10,13 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
+#include <cstddef>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utils/env.h>
 #include <utils/logger.h>
 
@@ -33,6 +37,25 @@ void printCommThreadInfo(const Mpi& mpi, utils::Env& env) {
 bool useCommThread(const Mpi& mpi, utils::Env& env) {
   const bool useThread = commThreadRequested(env);
   return useThread && !mpi.isSingleProcess();
+}
+
+std::optional<std::size_t>
+    cellThreshold(utils::Env& env, const std::string& name, const std::string& defaultValue) {
+  const auto setting = env.get(name, defaultValue);
+  if (setting == "auto") {
+    return std::nullopt;
+  }
+  auto threshold = std::numeric_limits<std::size_t>::max();
+  if (setting != "off") {
+    // the whole value as a number of cells: no sign, nothing after the digits
+    const auto* end = setting.data() + setting.size();
+    const auto [parsed, error] = std::from_chars(setting.data(), end, threshold);
+    if (error != std::errc{} || parsed != end) {
+      logError() << ("SEISSOL_" + name).c_str() << "has to be a number of cells, auto or off, not"
+                 << setting;
+    }
+  }
+  return threshold;
 }
 
 std::string_view dataTransferModeName(DataTransferMode mode) {

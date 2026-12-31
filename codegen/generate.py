@@ -460,6 +460,10 @@ def main():
     # Whether the kernels of the device that run over all cells of a layer find what a cell holds by
     # its number, rather than through a table of pointers per operand (see kernels.addressing).
     ownAddressing = False
+    # Whether every cell of a batch can choose a member of a family of constant matrices, such as the
+    # one for the trace of a neighbor at whichever of its faces lies at the cell (see
+    # readsIntegrals in aderdg.py).
+    chosenOperands = False
     # Whether the condition of a statement can be a bit of a number of the cell, so that one number
     # says which of its outputs a cell has (see kernels.faceoutputs).
     conditionBits = False
@@ -468,8 +472,8 @@ def main():
     # in aderdg.py).
     paddedOutputs = False
     # Whether TensorForge hands every thread a row of a trace with all of its quantities, in the
-    # kernels that are written for that, on the architecture of the build. Only there, the kernel
-    # that takes the flux of a face from numbers is faster than the one with the matrices.
+    # kernels that are written for that, on the architecture of the build. Only there, these are
+    # faster than the kernels they stand in for (see spreadsRows in aderdg.py).
     rowLanes = False
     # Whether TensorForge generates the plastic correction for the device as one kernel (see
     # kernels.plasticity.wholeCorrection): the kernel reads the stress of a cell first and writes it
@@ -504,6 +508,9 @@ def main():
             exporter = tensorforge.get_routine_generator(yateto)
             custom_routine_generators["gpu"] = exporter
             ownAddressing = kernels.addressing.supported(exporter)
+            chosenOperands = ownAddressing and bool(
+                supports("chosen_operands", cmdLineArgs.device_backend)
+            )
             conditionBits = bool(supports("condition_bits", cmdLineArgs.device_backend))
             paddedOutputs = bool(supports("padded", cmdLineArgs.device_backend))
             rowLanes = bool(
@@ -625,6 +632,8 @@ def main():
         cmdArgsDict["factored_flux"] = args.factored_flux == "on" or (
             args.factored_flux == "auto" and rowLanes
         )
+        cmdArgsDict["row_lanes"] = rowLanes
+        cmdArgsDict["chosen_operands"] = chosenOperands
         cmdArgsDict["condition_bits"] = conditionBits
         cmdArgsDict["padded_outputs"] = paddedOutputs
         cmdArgsDict["material_points"] = materialPoints
@@ -775,6 +784,7 @@ def main():
             fault_hands_traction=adg.faultHandsTraction(),
             pads_outputs=adg.padsOutputs(),
             flux_numbers=adg.fluxNumbers(),
+            prefers_integrals=adg.prefersIntegrals(),
             weight_adjustable=adg.weightAdjustable(),
         )
 
@@ -925,6 +935,9 @@ def main():
                 # the correctors of the faces from the numbers of their waves
                 # (see FactoredFlux in OperatorLayout.h)
                 "gpu_faceCorrectorsFactored",
+                # (see ReadsNeighborIntegrals in FaceTraces.h)
+                "gpu_integralCorrectors",
+                "gpu_substepIntegrals",
                 # the predictor on the device: the derivatives in time, or in
                 # space and time at once, by one kernel or a chain of them
                 "gpu_derivative",

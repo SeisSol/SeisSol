@@ -24,10 +24,12 @@
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/CellData.h"
+#include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/StarOperands.h"
 #include "WavePropagation/Solver/Storage.h"
 #include "WavePropagation/Solver/Substeps.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <type_traits>
@@ -191,6 +193,28 @@ void applyFaceCorrectors(
   }
 }
 
+/// Whether the device has a kernel for the correctors of the four faces of a cell that takes the
+/// traces from the time integrals of the cell and of its neighbors instead of from memory: in the
+/// Bernstein basis, a trace is a few of the modes of a cell, and which of those of a neighbor
+/// follows from the face that the neighbor has there (readsIntegrals in
+/// codegen/kernels/aderdg/aderdg.py). Which cells take it, and what their neighbors leave for them,
+/// is up to recording::IntegralExchange.
+#ifdef ACL_DEVICE
+template <typename Cfg>
+inline constexpr bool ReadsNeighborIntegrals = !std::is_void_v<kernel::gpu_integralCorrectors<Cfg>>;
+#else
+template <typename Cfg>
+inline constexpr bool ReadsNeighborIntegrals = false;
+#endif
+
+/// How many zeros a layer of the configuration `Cfg` has for the faces without a neighbor
+/// (LTS::ZeroFaceTrace): a trace, or a time integral where the correctors may read these.
+template <typename Cfg>
+inline constexpr std::size_t ZeroTraceSize =
+    ReadsNeighborIntegrals<Cfg>
+        ? std::max(SolverOf<Cfg>::FaceTraceSize, SolverOf<Cfg>::IntegralsSize)
+        : SolverOf<Cfg>::FaceTraceSize;
+
 #ifdef ACL_DEVICE
 namespace internal {
 /// The pointers of one face in an array the recorders fill face after face for the cells of a
@@ -249,8 +273,14 @@ void writeFaceTracesBatched(const KernelT& prototype,
   }
   auto& entry = table[key];
   KernelT krnl = prototype;
-  const auto cells = entry.template get<real*>(inner_keys::Wp::Id::Idofs)->getSize();
+  const auto cells =
+      entry.template get<real*>(inner_keys::Wp::Id::FaceTrace)->getSize() / Cell::NumFaces;
   krnl.numElements = cells;
+  // (some of the cells may write none, as nobody reads them, see recording::IntegralExchange)
+  if constexpr (requires { krnl.elementIndices; }) {
+    krnl.elementIndices =
+        entry.template get<unsigned>(inner_keys::Indices::Id::Cells)->getDeviceDataPtr();
+  }
   SEISSOL_BIND_BATCH(
       krnl, I, entry.template get<real*>(inner_keys::Wp::Id::Idofs)->getBatchData(), 0);
   auto** traces = entry.template get<real*>(inner_keys::Wp::Id::FaceTrace)->getDeviceDataPtr();
@@ -302,12 +332,21 @@ struct BatchedFaceCorrectors {
   // with the numbers of the waves at the faces, in a build that has it (FactoredFlux)
   std::conditional_t<FactoredFlux<Cfg>, kernel::gpu_faceCorrectorsFactored<Cfg>, std::monostate>
       numbers;
+  // the same from the time integrals (ReadsNeighborIntegrals), with the numbers if the build has
+  // them, and else with the matrices
+  std::conditional_t<ReadsNeighborIntegrals<Cfg>,
+                     kernel::gpu_integralCorrectors<Cfg>,
+                     std::monostate>
+      integrals;
 
   template <typename GlobalDataT>
   void bindGlobals(const GlobalDataT& global) {
     matrices.bindGlobals(global);
     if constexpr (FactoredFlux<Cfg>) {
       numbers.bindGlobals(global);
+    }
+    if constexpr (ReadsNeighborIntegrals<Cfg>) {
+      integrals.bindGlobals(global);
     }
   }
 };
@@ -321,9 +360,10 @@ struct BatchedFaceCorrectors {
 /// of configurations, which takes a corrector of its own (CoupledCorrector).
 ///
 /// The cells with the numbers of the waves at their faces (FactoredFlux) take the flux from these,
-/// in a kernel of their own, and the others from their flux matrices. The cells with a face whose
-/// flux has a part in their own trace alone run once more, with that trace there, zeros elsewhere,
-/// and the operator for it (NeighboringIntegrationData::nAmNm1).
+/// in a kernel of their own, and the others from their flux matrices. The cells that read the time
+/// integrals of their neighbors (ReadsNeighborIntegrals) have a kernel of their own as well. The
+/// cells with a face whose flux has a part in their own trace alone run once more, with that trace
+/// there, zeros elsewhere, and the operator for it (NeighboringIntegrationData::nAmNm1).
 template <typename Cfg, typename BindTargetT>
 void applyFaceCorrectorsBatched(const BatchedFaceCorrectors<Cfg>& prototypes,
                                 recording::ConditionalTable& table,
@@ -373,6 +413,45 @@ void applyFaceCorrectorsBatched(const BatchedFaceCorrectors<Cfg>& prototypes,
           [](auto& krnl, const auto& localIntegration) {
             bindFluxNumbersBatched<Cfg>(krnl, localIntegration);
           });
+    }
+  }
+
+  if constexpr (ReadsNeighborIntegrals<Cfg>) {
+    const ConditionalKey integralsKey(KernelNames::FaceCorrector || KernelNames::NeighborIntegrals);
+    if (table.contains(integralsKey)) {
+      auto& entry = table[integralsKey];
+      auto krnl = prototypes.integrals;
+      auto* numbers = entry.template get<unsigned>(inner_keys::Indices::Id::Cells);
+      const auto cells = numbers->getSize();
+      krnl.numElements = cells;
+      krnl.elementIndices = numbers->getDeviceDataPtr();
+      SEISSOL_BIND_BATCH(
+          krnl, I, entry.template get<real*>(inner_keys::Wp::Id::Idofs)->getBatchData(), 0);
+      auto* integrals = entry.template get<real*>(inner_keys::Wp::Id::NeighborIdofs);
+      const auto** neighbors =
+          const_cast<const real**>(integrals->getDeviceDataPtr()) +
+          startOfSubstep(integrals->getSize(), Cell::NumFaces * cells, substep);
+      const auto* sides =
+          entry.template get<int>(inner_keys::Indices::Id::NeighborSides)->getDeviceDataPtr();
+      for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+        krnl.INeighbor(face) = internal::ofFace(neighbors, face, cells);
+        // (for all cells of the layer, those of a cell one after the other)
+        krnl.neighborSide(face) = sides + face;
+        krnl.stride_neighborSide(face) = Cell::NumFaces;
+      }
+      const auto& localIntegration =
+          entry.template get<real*>(inner_keys::Wp::Id::LocalIntegrationData)->getBatchData();
+      if constexpr (FactoredFlux<Cfg>) {
+        bindFluxNumbersBatched<Cfg>(krnl, localIntegration);
+      } else {
+        bindFaceCorrectorOperandsBatched<Cfg>(krnl, localIntegration);
+      }
+      bindTarget(krnl, entry);
+      auto tmpMem = runtime.memoryHandle<real>((decltype(krnl)::TmpMaxMemRequiredInBytes * cells) /
+                                               sizeof(real));
+      krnl.linearAllocator.initialize(tmpMem.get());
+      krnl.streamPtr = runtime.stream();
+      krnl.execute();
     }
   }
 

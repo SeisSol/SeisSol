@@ -36,6 +36,7 @@ add_library(seissol-wavepropagation OBJECT
     Setup/Variants.cpp
     Solver/BoundaryStorage.cpp
     Solver/ConfigBoundary.cpp
+    Solver/IntegralExchange.cpp
     Solver/JoinedStep.cpp
     Solver/LocalIntegrationRecorder.cpp
     Solver/NeighIntegrationRecorder.cpp

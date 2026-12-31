@@ -136,7 +136,8 @@ struct FaceTracesDevice : public initializer::VariantVariable<FaceRealPtrs> {};
 /// As FaceBuffers, on the device; see FaceTracesDevice.
 struct FaceBuffersDevice : public initializer::VariantVariable<FaceRealPtrs> {};
 /// A trace of zeros, which the corrector of a face without a neighbor reads as the neighbor's (see
-/// kernels::applyFaceCorrectors). One per layer.
+/// kernels::applyFaceCorrectors), or a time integral of zeros where it reads those of the neighbors
+/// (kernels::ZeroTraceSize). One per layer.
 struct ZeroFaceTrace : public initializer::VariantBucket<Real> {};
 
 /// As FaceNeighbors, on the device; see FaceTracesDevice.
@@ -152,7 +153,8 @@ struct EnergyData : public initializer::VariantVariable<EnergyDataOf> {};
 
 /// Scratch memory of the device for the time integrals of the cells, from which they write their
 /// traces, and after that in the neighbor integration, for the traces over the step of a cell of
-/// the neighbors that take a larger one.
+/// the neighbors that take a larger one. Where the correctors read integrals instead of traces, it
+/// has these as well, and keeps them for that (recording::IntegralExchange).
 struct IntegratedDofsScratch : public initializer::VariantScratchpad<Real> {};
 /// Scratch memory of the device for the evolution of the cells, of which they keep traces only.
 struct DerivativesScratch : public initializer::VariantScratchpad<Real> {};

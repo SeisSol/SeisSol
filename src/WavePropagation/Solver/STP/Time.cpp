@@ -26,6 +26,7 @@
 #include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/StarOperands.h"
 #include "WavePropagation/Solver/Storage.h"
+#include "WavePropagation/Solver/Substeps.h"
 
 #include <Eigen/Dense>
 #include <cassert>
@@ -202,6 +203,7 @@ void Spacetime<Cfg>::computeBatchedAder(
     SEISSOL_GPU_PARAM LTS::Layer& layer,
     LocalTmp<Cfg>& /*tmp*/,
     SEISSOL_GPU_PARAM recording::ConditionalTable& dataTable,
+    const Substeps<Cfg>& /*substeps*/,
     bool /*updateDisplacement*/,
     SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
 #ifdef ACL_DEVICE

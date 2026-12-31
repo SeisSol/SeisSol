@@ -18,6 +18,7 @@
 #include "Core/Memory/Batch/EncodedConstants.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/LtsSetup.h"
+#include "Core/Memory/Tree/Backmap.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "GeneratedCode/configboundary.h"
 #include "GeneratedCode/tensor.h"
@@ -25,6 +26,8 @@
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
+#include "WavePropagation/Solver/FaceTraces.h"
+#include "WavePropagation/Solver/IntegralExchange.h"
 #include "WavePropagation/Solver/Solver.h"
 #include "WavePropagation/Solver/SolverBatches.h"
 #include "WavePropagation/Solver/SolverSelector.h"
@@ -44,6 +47,16 @@ using namespace seissol::initializer;
 using namespace seissol::recording;
 
 template <typename Cfg>
+std::size_t seissol::recording::evaluatedTracesStart(std::size_t integrals,
+                                                     const CorrectionForm& form) {
+  // Whatever the cells of the layer turn out to do: the scratch memory gets its size before their
+  // matrices are there.
+  const bool keepsIntegrals = (kernels::Spacetime<Cfg>::JoinsStepsOnDevice && form.joinsSteps) ||
+                              leastIntegralReaders<Cfg>(form) != NeverReadIntegrals;
+  return keepsIntegrals ? integrals * kernels::SolverOf<Cfg>::IntegralsSize : 0;
+}
+
+template <typename Cfg>
 void NeighIntegrationRecorder<Cfg>::record(LTS::Layer& layer) {
   setUpContext(layer);
 
@@ -60,9 +73,11 @@ void NeighIntegrationRecorder<Cfg>::recordNeighborTraces() {
   const auto* faceNeighborsDevice = currentLayer_->var<LTS::FaceNeighborsDevice>();
   const auto* cellInformation = currentLayer_->var<LTS::CellInformation>();
   const auto* drMappingDevice = currentLayer_->var<LTS::DRMappingDevice>(Cfg());
-  real* tracesScratch = static_cast<real*>(currentLayer_->var<LTS::IntegratedDofsScratch>(
-                            Cfg(), AllocationPlace::Device)) +
-                        evaluatedTracesStart<Cfg>(currentLayer_->size(), joinsSteps_);
+  real* tracesScratch =
+      static_cast<real*>(
+          currentLayer_->var<LTS::IntegratedDofsScratch>(Cfg(), AllocationPlace::Device)) +
+      evaluatedTracesStart<Cfg>(
+          integrals_.ofLayer(currentLayer_->id()).count(currentLayer_->size()), form_);
   real* zeroTrace = currentLayer_->var<LTS::ZeroFaceTrace>(Cfg(), AllocationPlace::Device);
 
   const auto size = currentLayer_->size();
@@ -279,14 +294,23 @@ void NeighIntegrationRecorder<Cfg>::recordFaceCorrectors() {
   // the layer have: so its result does not depend on the partition.
   std::vector<unsigned> cellsWithNumbers;
   std::vector<unsigned> cellsWithMatrices;
+  // and those that need no traces, as they read the time integrals of their neighbors
+  std::vector<unsigned> cellsWithIntegrals;
+  const auto& readers = integrals_.ofLayer(currentLayer_->id()).readers;
 
   for (std::size_t cell = 0; cell < size; ++cell) {
     fluxTargetPtrs[cell] = fluxTargetOf<Cfg>(*currentLayer_, cell);
     localPtrs[cell] =
         reinterpret_cast<real*>(&currentLayer_->cellRef<Cfg>(cell, AllocationPlace::Device)
                                      .template get<LTS::LocalIntegration>());
-    const bool numbers = FactoredFlux<Cfg> && cellInformation[cell].factoredFlux;
-    (numbers ? cellsWithNumbers : cellsWithMatrices).push_back(static_cast<unsigned>(cell));
+    const auto position = static_cast<unsigned>(cell);
+    if (!readers.empty() && readers[cell]) {
+      cellsWithIntegrals.push_back(position);
+    } else if (FactoredFlux<Cfg> && cellInformation[cell].factoredFlux) {
+      cellsWithNumbers.push_back(position);
+    } else {
+      cellsWithMatrices.push_back(position);
+    }
   }
 
   const auto recordCells = [&](const ConditionalKey& key, const std::vector<unsigned>& cells) {
@@ -320,7 +344,8 @@ void NeighIntegrationRecorder<Cfg>::recordFaceCorrectors() {
     auto& entry = (*currentTable_)[key];
     entry.set(inner_keys::Wp::Id::FaceTrace, tracePtrs);
     entry.set(inner_keys::Wp::Id::FaceTraceNeighbor, neighborTracePtrs);
-    if constexpr (FactoredFlux<Cfg> || kernels::Spacetime<Cfg>::JoinsStepsOnDevice) {
+    if constexpr (FactoredFlux<Cfg> || kernels::Spacetime<Cfg>::JoinsStepsOnDevice ||
+                  kernels::ReadsNeighborIntegrals<Cfg>) {
       // the kernel takes the numbers of its cells, as others of the layer may take another kernel
       // (see also JoinedStep), and finds what they hold themselves by these numbers
       entry.set(inner_keys::Indices::Id::Cells, cells);
@@ -333,6 +358,9 @@ void NeighIntegrationRecorder<Cfg>::recordFaceCorrectors() {
   if constexpr (FactoredFlux<Cfg>) {
     recordCells(ConditionalKey(KernelNames::FaceCorrector || KernelNames::FluxNumbers),
                 cellsWithNumbers);
+  }
+  if (!cellsWithIntegrals.empty()) {
+    recordIntegralCorrectors(cellsWithIntegrals, fluxTargetPtrs, localPtrs);
   }
 
   if constexpr (NodalMaterial<Cfg>) {
@@ -383,6 +411,56 @@ void NeighIntegrationRecorder<Cfg>::recordOwnTraceCorrectors(
   entry.set(inner_keys::Wp::Id::FaceTraceNeighbor, neighborTracePtrs);
   entry.set(inner_keys::Wp::Id::FluxTarget, targetPtrs);
   entry.set(inner_keys::Wp::Id::NeighborIntegrationData, neighborPtrs);
+}
+
+template <typename Cfg>
+void NeighIntegrationRecorder<Cfg>::recordIntegralCorrectors(
+    const std::vector<unsigned>& cells,
+    const std::vector<real*>& fluxTargets,
+    const std::vector<real*>& localIntegration) {
+  const auto* cellInformation = currentLayer_->var<LTS::CellInformation>();
+  const auto* secondaryInformation = currentLayer_->var<LTS::SecondaryInformation>();
+  // (a face without a neighbor reads zeros, on whichever side)
+  real* zeros = currentLayer_->var<LTS::ZeroFaceTrace>(Cfg(), AllocationPlace::Device);
+
+  // of every cell of the layer, as the kernel finds them by the number of the cell
+  const auto size = currentLayer_->size();
+  std::vector<real*> integralPtrs(size);
+  std::vector<int> sides(size * Cell::NumFaces);
+  for (std::size_t cell = 0; cell < size; ++cell) {
+    integralPtrs[cell] = integrals_.integralOf<Cfg>(StoragePosition(currentLayer_->id(), cell, 0),
+                                                    BufferType::StepIntegrals);
+  }
+  // for each of the steps `substeps_`, one after the other, as for the traces
+  const auto count = cells.size();
+  std::vector<real*> neighborPtrs(substeps_ * Cell::NumFaces * count, zeros);
+  for (std::size_t i = 0; i < count; ++i) {
+    const auto cell = cells[i];
+    const auto& information = cellInformation[cell];
+    for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+      if (information.faceTypes[face] != FaceType::Regular) {
+        continue;
+      }
+      sides[cell * Cell::NumFaces + face] = information.faceRelations[face][0];
+      auto* integral = integrals_.integralOf<Cfg>(secondaryInformation[cell].faceNeighbors[face],
+                                                  information.ltsSetup.neighborBuffer(face));
+      for (std::size_t substep = 0; substep < substeps_; ++substep) {
+        neighborPtrs[(substep * Cell::NumFaces + face) * count + i] =
+            integral + information.ltsSetup.neighborTraceIndex(face, substep) *
+                           kernels::SolverOf<Cfg>::IntegralsSize;
+      }
+    }
+  }
+
+  const ConditionalKey key(KernelNames::FaceCorrector || KernelNames::NeighborIntegrals);
+  checkKey(key);
+  auto& entry = (*currentTable_)[key];
+  entry.set(inner_keys::Indices::Id::Cells, cells);
+  entry.set(inner_keys::Indices::Id::NeighborSides, sides);
+  entry.set(inner_keys::Wp::Id::Idofs, integralPtrs);
+  entry.set(inner_keys::Wp::Id::NeighborIdofs, neighborPtrs);
+  entry.set(inner_keys::Wp::Id::FluxTarget, fluxTargets);
+  entry.set(inner_keys::Wp::Id::LocalIntegrationData, localIntegration);
 }
 
 template <typename Cfg>
@@ -489,6 +567,9 @@ void NeighIntegrationRecorder<Cfg>::recordDynamicRuptureFluxes() {
   }
 }
 
-#define SEISSOL_INSTANTIATE(Cfg) template class seissol::recording::NeighIntegrationRecorder<Cfg>;
+#define SEISSOL_INSTANTIATE(Cfg)                                                                   \
+  template std::size_t seissol::recording::evaluatedTracesStart<Cfg>(std::size_t,                  \
+                                                                     const CorrectionForm&);       \
+  template class seissol::recording::NeighIntegrationRecorder<Cfg>;
 SEISSOL_FOR_EACH_CONFIG(SEISSOL_INSTANTIATE)
 #undef SEISSOL_INSTANTIATE

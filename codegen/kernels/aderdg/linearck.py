@@ -18,7 +18,7 @@ from yateto import Scalar, ops, simpleParameterSpace
 from yateto.ast.node import Accumulate
 from yateto.ast.transformer import DeduceIndices, EquivalentSparsityPattern
 
-from .aderdg import ADERDGBase
+from .aderdg import SUBSTEPS_OF_KERNELS, ADERDGBase
 
 
 class LinearCK(ADERDGBase):
@@ -309,7 +309,7 @@ class LinearCK(ADERDGBase):
                         target="gpu",
                     )
 
-    def predictor(self, target, powers, written, field=None):
+    def predictor(self, target, powers, written, field=None, outputs=None):
         """The predictor of a target: the statements that form the time
         derivatives dQ of a cell and, interleaved with them or by Horner's scheme
         at the end (derivativesByDegree), their Taylor expansion, the time
@@ -320,7 +320,10 @@ class LinearCK(ADERDGBase):
         The first `written` derivatives leave the kernel, and the others are
         temporaries of it, for the cells whose derivatives nobody reads
         (needsDerivatives in the C++ code). `field` is a temporary that takes the
-        place of the field at the start of the step (joinedStep)."""
+        place of the field at the start of the step (joinedStep). `outputs` makes
+        the statements of what else the kernel writes from the derivatives: they
+        come once these and the time integral are there, and before the field
+        changes, which is the first derivative (predictorWithSubsteps)."""
         qShape = (
             self.num3DBasisFunctions(),
             self.numQuantities(),
@@ -435,6 +438,9 @@ class LinearCK(ADERDGBase):
                 "taylorSum",
             )
 
+        if outputs is not None:
+            statements += outputs(derivatives)
+
         if self.predictorAppliesVolume(target):
             # into the field, last: the chain reads the field as its
             # first derivative
@@ -506,20 +512,19 @@ class LinearCK(ADERDGBase):
             and self.multipleSimulations == 1
         )
 
-    def taylorExpansion(self, powers):
-        """The Taylor expansion of the derivatives a cell has written."""
-        if self.derivativesByDegree():
-            return self.hornerTaylor(
-                self.I,
-                powers[0] * self.dQs[0]["kp"],
-                self.dQs,
-                powers,
-                "taylorExpansion",
-            )
-        expansion = powers[0] * self.dQs[0]["kp"]
-        for power, dQ in zip(powers[1:], self.dQs[1:]):
-            expansion += power * dQ["kp"]
-        return self.I["kp"] <= expansion
+    def predictorWithSubsteps(self, powers, count):
+        """The predictor of a cell on the device that keeps the derivatives, along
+        with the time integrals over each of `count` steps of a neighbour
+        (substepIntegralsStatements), with these."""
+        statements, dQs = self.predictor(
+            "gpu",
+            powers,
+            0,
+            outputs=lambda derivatives: self.substepIntegralsStatements(
+                derivatives, count
+            ),
+        )
+        return statements, dQs + self.substepIntegrals[:count]
 
     def addTime(self, generator, targets):
         powers = [Scalar(f"power({i})") for i in range(self.order)]
@@ -533,11 +538,18 @@ class LinearCK(ADERDGBase):
                 self.factoredOperator(onDevice and self.curvilinear),
             ):
                 # member 0 writes the derivatives, for whoever reads them;
-                # member 1 leaves the time integral only
+                # member 1 leaves the time integral only; and where a neighbour
+                # may read those over each of its own steps, further members
+                # leave these along with it
                 members = [self.predictor(target, powers, self.order)]
                 self.dQs = members[0][1]
                 if self.predictorKeepsDerivatives(target):
                     members.append(self.predictor(target, powers, 0))
+                    if self.readsIntegrals():
+                        members += [
+                            self.predictorWithSubsteps(powers, count)
+                            for count in SUBSTEPS_OF_KERNELS
+                        ]
                 generator.addFamily(
                     f"{name_prefix}derivative",
                     simpleParameterSpace(len(members)),
@@ -560,7 +572,7 @@ class LinearCK(ADERDGBase):
                     )
                 generator.add(
                     f"{name_prefix}derivativeTaylorExpansion",
-                    self.taylorExpansion(powers),
+                    self.taylorSum(self.I, powers, self.dQs, "taylorExpansion"),
                     target=target,
                 )
 

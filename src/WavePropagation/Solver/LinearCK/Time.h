@@ -20,6 +20,7 @@
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/Spacetime.h"
+#include "WavePropagation/Solver/Substeps.h"
 #include "WavePropagation/Solver/Time.h"
 
 #ifdef ACL_DEVICE
@@ -61,6 +62,7 @@ class Spacetime : public SpacetimeKernel<Cfg> {
                           LTS::Layer& layer,
                           LocalTmp<Cfg>& tmp,
                           recording::ConditionalTable& dataTable,
+                          const Substeps<Cfg>& substeps,
                           bool updateDisplacement,
                           seissol::parallel::runtime::StreamRuntime& runtime) override;
 
@@ -97,13 +99,15 @@ class Spacetime : public SpacetimeKernel<Cfg> {
 #ifdef ACL_DEVICE
   /// Runs the members `member` of a kernel that predicts cells of a layer side by side, each over
   /// the cells of its batch in `table`, if there is one: the first member writes the derivatives
-  /// out, the second one keeps them. `bind(krnl, batch)` hands the kernel what it takes beyond
-  /// the operands of the predictor, which it finds in the batches of the layer, `dataTable`.
+  /// out, the second one keeps them, and further ones do so as well, but leave the integrals over
+  /// the steps `substeps` of the neighbors. `bind(krnl, batch)` hands the kernel what it takes
+  /// beyond the operands of the predictor, which it finds in the batches of the layer, `dataTable`.
   template <typename KernelT, typename BindT>
   void predictCells(const KernelT& prototype,
                     const StepCoefficients<Cfg>& coeffs,
                     recording::ConditionalTable& dataTable,
                     recording::ConditionalTable& table,
+                    const Substeps<Cfg>& substeps,
                     seissol::parallel::runtime::StreamRuntime& runtime,
                     const BindT& bind);
 

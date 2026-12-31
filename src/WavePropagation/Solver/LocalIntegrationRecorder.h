@@ -13,6 +13,7 @@
 #include "Core/Kernels/BatchRecorders/Recorders.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "WavePropagation/Solver/CellData.h"
+#include "WavePropagation/Solver/IntegralExchange.h"
 
 #include <cstddef>
 #include <limits>
@@ -27,6 +28,9 @@ struct PredictorCells {
   std::vector<unsigned> writing;
   /// keeps them in the kernel (see SpacetimeKernel::KeepsDerivativesOnDevice)
   std::vector<unsigned> keeping;
+  /// keeps them as well, and writes the integrals over the steps of a neighbor along (see
+  /// IntegralsOfLayer::dividing)
+  std::vector<unsigned> dividing;
 };
 
 /// The predictor writes the time derivatives of all cells out (see derivativeKeepingThreshold()).
@@ -46,10 +50,11 @@ std::size_t derivativeKeepingThreshold(ConfigId config);
 void setDerivativeKeepingThreshold(ConfigId config, std::size_t cells);
 
 /// Divides the cells of a layer of the configuration `Cfg`: the predictor writes the derivatives
-/// out that somebody reads (see needsDerivatives). It does so for all cells where the kernel cannot
-/// keep them, or where that does not pay off (see derivativeKeepingThreshold()).
+/// out that somebody reads (see needsDerivatives), other than for the integrals that neighbors take
+/// from `integrals`, which it writes itself then. It writes them out for all cells where the kernel
+/// cannot keep them, or where that does not pay off (see derivativeKeepingThreshold()).
 template <typename Cfg>
-PredictorCells predictorCells(LTS::Layer& layer);
+PredictorCells predictorCells(LTS::Layer& layer, const IntegralExchange& integrals);
 
 /// Records the batches of the local integration of a layer of the configuration `Cfg`.
 template <typename Cfg>
@@ -59,11 +64,12 @@ class LocalIntegrationRecorder : public AbstractRecorder {
 
   /// With the gravitational acceleration `g` of the free surface with gravity, and the data of the
   /// faces of the boundary conditions of the layer it records on the host and on the device (see
-  /// Boundary).
+  /// Boundary). `integrals` tells whose traces nobody reads, and has to outlive the recorder.
   LocalIntegrationRecorder(double g,
                            const BoundaryFacesOfLayer<Cfg>& hostFaces,
-                           const BoundaryFacesOfLayer<Cfg>& deviceFaces)
-      : g_(g), hostFaces_(hostFaces), deviceFaces_(deviceFaces) {}
+                           const BoundaryFacesOfLayer<Cfg>& deviceFaces,
+                           const IntegralExchange& integrals)
+      : g_(g), hostFaces_(hostFaces), deviceFaces_(deviceFaces), integrals_(integrals) {}
 
   void record(LTS::Layer& layer) override;
 
@@ -71,9 +77,14 @@ class LocalIntegrationRecorder : public AbstractRecorder {
   double g_{9.81};
   BoundaryFacesOfLayer<Cfg> hostFaces_;
   BoundaryFacesOfLayer<Cfg> deviceFaces_;
+  const IntegralExchange& integrals_;
 
   private:
   void recordTimeAndVolumeIntegrals();
+  /// The integrals of whole cells for the correctors of their neighbors, beside the time integrals
+  /// (see IntegralExchange): the sums, and what the predictor does not write itself of those over
+  /// the steps of a neighbor, as for the cells `written`, whose derivatives are in the memory.
+  void recordIntegralsForNeighbors(const std::vector<unsigned>& written);
   /// What the cells leave on their faces (kernels::FaceOutputs): the traces of their time integrals
   /// on all four, the traces of their time derivatives where a face takes them, the traces summed
   /// over the steps of a neighbor that takes fewer (see LtsSetup::faceBuffer), and by how much a

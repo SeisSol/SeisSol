@@ -11,6 +11,7 @@
 #include "Core/Common/Executor.h"
 #include "Core/Common/Instrumentation.h"
 #include "Core/Common/Logging.h"
+#include "Core/Parallel/Helper.h"
 #include "Core/Parallel/MPI.h"
 #include "Simulation/Bench/Proxy.h"
 #include "Simulation/Estimator.h"
@@ -29,7 +30,6 @@
 
 #ifdef ACL_DEVICE
 #include "Core/Common/Typedefs.h"
-#include "Core/Parallel/Helper.h"
 #include "Core/Parallel/Runtime/Stream.h"
 
 #include <Device/device.h>
@@ -195,8 +195,8 @@ int runMain(int argc, char* argv[]) {
 #endif
 
   // as in a run of SeisSol
-  seissol::solver::chooseDerivativeKeeping(
-      {config.config}, utils::Env("SEISSOL_").get<std::string>("KEEP_DERIVATIVES", "off"));
+  utils::Env env("SEISSOL_");
+  seissol::solver::chooseDerivativeKeeping({config.config}, seissol::cellsToKeepDerivatives(env));
 
   const auto output = runProxy(config);
 

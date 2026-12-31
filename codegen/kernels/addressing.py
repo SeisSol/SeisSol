@@ -30,7 +30,7 @@ hands it either form (see Core/Memory/Batch/BatchData.h).
 import copy
 
 from yateto.ast.node import IndexedTensor
-from yateto.type import RUNTIME, indexed, strided
+from yateto.type import RUNTIME, ChosenTensor, indexed, strided
 
 
 def supported(exporter):
@@ -70,17 +70,22 @@ def addressedBy(addressing, statements, tables=()):
             tensor.temporary or tensor.is_compute_constant() or tensor.isPassedByValue()
         )
 
+    def addressedTensor(tensor):
+        name = tensor.name()
+        if name not in addressed:
+            addressed[name] = copy.copy(tensor)
+            addressed[name].addressing = addressing
+        return addressed[name]
+
     def address(node):
-        if (
-            isinstance(node, IndexedTensor)
-            and ofCell(node.tensor)
-            and node.tensor.name() not in tables
-        ):
-            name = node.tensor.name()
-            if name not in addressed:
-                addressed[name] = copy.copy(node.tensor)
-                addressed[name].addressing = addressing
-            node.tensor = addressed[name]
+        if isinstance(node, IndexedTensor):
+            tensor = node.tensor
+            if isinstance(tensor, ChosenTensor):
+                # a member of a family of constants, which a number of the cell
+                # picks
+                tensor.position = addressedTensor(tensor.position)
+            elif ofCell(tensor) and tensor.name() not in tables:
+                node.tensor = addressedTensor(tensor)
         for child in node:
             address(child)
 

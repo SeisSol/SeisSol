@@ -45,6 +45,8 @@
 #include "Core/Memory/Batch/EncodedConstants.h"
 #include "Core/Memory/Batch/Table.h"
 #include "WavePropagation/Solver/CellData.h"
+#include "WavePropagation/Solver/FaceOutputs.h"
+#include "WavePropagation/Solver/Substeps.h"
 
 #include <array>
 #include <cstddef>
@@ -176,6 +178,7 @@ void Spacetime<Cfg>::predictCells(const KernelT& prototype,
                                   const StepCoefficients<Cfg>& coeffs,
                                   recording::ConditionalTable& dataTable,
                                   recording::ConditionalTable& table,
+                                  const Substeps<Cfg>& substeps,
                                   seissol::parallel::runtime::StreamRuntime& runtime,
                                   const BindT& bind) {
   using namespace seissol::recording;
@@ -185,6 +188,7 @@ void Spacetime<Cfg>::predictCells(const KernelT& prototype,
     return;
   }
 
+  constexpr std::size_t FirstWithSubsteps = 2;
   // the cells of `batch`, or without a list of them all of the layer
   const auto predict = [&](void* stream, std::size_t member, BatchTable& batch) {
     auto& layer = dataTable[timeVolumeKernelKey];
@@ -222,6 +226,12 @@ void Spacetime<Cfg>::predictCells(const KernelT& prototype,
             krnl, dQ, derivatives, yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i), i);
       }
     }
+    if constexpr (requires { krnl.substepIntegrals; }) {
+      if (member >= FirstWithSubsteps) {
+        assert(substeps.count > 0);
+        FaceOutputs<Cfg>::bindSubstepIntegrals(krnl, batch, substeps);
+      }
+    }
 
     // the field at the start of the step, to which the kernel adds the volume term of the corrector
     // once it has formed the time integral; the device has no volume kernel
@@ -241,14 +251,18 @@ void Spacetime<Cfg>::predictCells(const KernelT& prototype,
   };
 
   if constexpr (Spacetime<Cfg>::KeepsDerivativesOnDevice) {
-    // the cells of the two members are different ones, so the two run side by side
-    const std::array<ConditionalKey, 2> keys{
+    // the members have different cells each, so they run side by side
+    const std::array<ConditionalKey, FirstWithSubsteps + 1> keys{
         ConditionalKey(*KernelNames::Time, *ComputationKind::WithDerivatives),
-        ConditionalKey(*KernelNames::Time, *ComputationKind::WithoutDerivatives)};
+        ConditionalKey(*KernelNames::Time, *ComputationKind::WithoutDerivatives),
+        ConditionalKey(*KernelNames::Time, *ComputationKind::WithSubsteps)};
     runtime.envMany(
         keys.size(),
-        [&](void* stream, std::size_t member) { predict(stream, member, table[keys[member]]); },
-        [&](std::size_t member) { return table.contains(keys[member]); });
+        [&](void* stream, std::size_t i) {
+          const auto member = i < FirstWithSubsteps ? i : i + substepsMember(substeps.count);
+          predict(stream, member, table[keys[i]]);
+        },
+        [&](std::size_t i) { return table.contains(keys[i]); });
   } else {
     runtime.env([&](void* stream) { predict(stream, 0, table[timeVolumeKernelKey]); });
   }
@@ -268,6 +282,7 @@ void Spacetime<Cfg>::computeBatchedJoinedStep(const StepCoefficients<Cfg>& coeff
       coeffs,
       dataTable,
       joined,
+      Substeps<Cfg>{},
       runtime,
       [substep](auto& krnl, BatchTable& layer, BatchTable& batch) {
         kernels::bindTracesBatched<Cfg>(krnl, batch, substep);
@@ -289,6 +304,7 @@ void Spacetime<Cfg>::computeBatchedAder(
     LTS::Layer& /*layer*/,
     SEISSOL_GPU_PARAM LocalTmp<Cfg>& tmp,
     SEISSOL_GPU_PARAM recording::ConditionalTable& dataTable,
+    SEISSOL_GPU_PARAM const Substeps<Cfg>& substeps,
     SEISSOL_GPU_PARAM bool updateDisplacement,
     SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
 #ifdef ACL_DEVICE
@@ -296,6 +312,7 @@ void Spacetime<Cfg>::computeBatchedAder(
                coeffs,
                dataTable,
                dataTable,
+               substeps,
                runtime,
                [](auto& /*krnl*/, auto& /*layer*/, auto& /*batch*/) {});
 

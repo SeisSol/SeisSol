@@ -20,6 +20,7 @@ from kernels.common import cold_kernel_attrs, generate_kernel_name_prefix
 from kernels.multsim import OptionalDimTensor
 from kernels.quantities import (
     FaceRole,
+    QuantityKind,
     extra_face_blocks,
     layout,
     role_offset,
@@ -41,7 +42,7 @@ from yateto.input import (
     parseXMLMatrixFile,
 )
 from yateto.memory import CSCMemoryLayout, PatternMemoryLayout
-from yateto.type import AddressingMode
+from yateto.type import AddressingMode, Datatype
 from yateto.util import (
     tensor_collection_from_constant_expression,
     tensor_from_constant_expression,
@@ -1698,6 +1699,50 @@ class ADERDGBase(ABC):
                 },
                 alignStride=False,
             )
+        if self.readsIntegrals():
+            # by the face at which the neighbour has it: what its trace is in the
+            # parametrisation of the cell, from the modes of its time integral
+            reflection = dense(
+                self.traceReflection, self.transpose(self.traceReflection.name())
+            )
+            sides = np.stack(
+                [
+                    withoutRounding(
+                        reflection
+                        @ dense(
+                            self.traceMatrix[side],
+                            self.transpose(self.traceMatrix[side].name()),
+                        ),
+                        self.TraceZeroTolerance,
+                    )
+                    for side in range(4)
+                ],
+                axis=2,
+            )
+            self.neighborTraceMatrix = Tensor(
+                "neighborTraceMatrix",
+                sides.shape,
+                spp={
+                    index: repr(float(value))
+                    for index, value in np.ndenumerate(sides)
+                    if value != 0.0
+                },
+                alignStride=False,
+                addressing=AddressingMode.IMMEDIATE,
+            )
+            self.neighborSides = [
+                Tensor(f"neighborSide({face})", (), datatype=Datatype.I32)
+                for face in range(4)
+            ]
+            self.neighborIntegrals = [
+                cloneOperand(self.I, f"INeighbor({face})") for face in range(4)
+            ]
+            # what such a neighbour finds that takes several steps within one of
+            # the cell (substepIntegralsStatements)
+            self.substepIntegrals = [
+                cloneOperand(self.I, f"substepIntegrals({substep})")
+                for substep in range(MAX_SUBSTEPS)
+            ]
         if self.nodalFaceFlux:
             self._faceOperands = [
                 {
@@ -1721,14 +1766,72 @@ class ADERDGBase(ABC):
         """Whether the build has a second kernel for the correctors of the four
         faces of a cell, which takes the flux from the numbers of the waves at
         each face instead of from a matrix (FACTORED_FLUX, waveflux.WaveFlux):
-        where the kernels take the four at once, and the matrix is those numbers
-        in a cell whose neighbours are of its kind (WaveFlux.holds)."""
+        where the kernels take the four at once, and some of the cells of a
+        layer (overCells), and the matrix is those numbers in a cell whose
+        neighbours are of its kind (WaveFlux.holds)."""
         return (
             bool(self.kwargs.get("factored_flux", False))
+            and bool(self.kwargs.get("own_addressing", False))
             and any(
                 self.fusesFaces(target) for target in self.kwargs.get("targets") or []
             )
             and WaveFlux.holds(self)
+        )
+
+    def readsIntegrals(self):
+        """Whether the device has another kernel for the correctors of the four
+        faces of a cell, which takes the traces from the time integrals of the
+        cell and of its neighbours instead of from memory
+        (faceCorrectorsStatements): where a trace selects modes of a cell
+        (tracesSelectModes), so that this reads no more than the trace has, and
+        where the code generator lets every cell of a batch choose which modes
+        these are (chosen_operands).
+
+        From order 3 on, and where the flux of a face is all in the jump of the
+        two traces (ownTraceFluxes). Whether the kernel is the faster one, see
+        prefersIntegrals."""
+        return (
+            bool(self.kwargs.get("chosen_operands", False))
+            and bool(self.kwargs.get("own_addressing", False))
+            and any(
+                self.fusesFaces(target) for target in self.kwargs.get("targets") or []
+            )
+            and self.multipleSimulations == 1
+            and not self.nodalMaterial
+            and self.tracesSelectModes()
+            and self.order > 2
+            and not self.ownTraceFluxes()
+        )
+
+    def prefersIntegrals(self):
+        """Whether the cells of a large layer are corrected faster if they take
+        the traces from the time integrals (readsIntegrals) than with finished
+        ones (PrefersIntegrals in OperatorLayout.h): where every thread has a row
+        of a trace (spreadsRows), and on an Intel Max up to order 4 in single
+        precision. There (Max 1550), a step of elastic cells takes 10 % less at
+        order 3 and 16 % less at order 4, but 2 % more at order 5 and as much at
+        order 6, and 2 to 7 % more at order 4 in double precision: the integral
+        of a neighbour is more to read than its trace, the higher the order, the
+        more."""
+        return self.spreadsRows() or (
+            self.kwargs.get("device_backend") == "oneapi"
+            and self.kwargs.get("device_arch") == "pvc"
+            and self.kwargs["precision"] in ("s", "f32")
+            and self.order <= 4
+        )
+
+    def spreadsRows(self):
+        """Whether TensorForge hands every thread a row of a trace, with all of
+        its quantities, in the kernels for the faces that are written for that:
+        on some architectures (rowLanes in generate.py), and for a fluid or a
+        medium with memory variables in the versions that know conditions as
+        bits."""
+        return bool(self.kwargs.get("row_lanes", False)) and (
+            bool(self.kwargs.get("condition_bits", False))
+            or all(
+                block.group.kind is not QuantityKind.SCALAR and block.mechanism is None
+                for block in self.extendedBlocks()
+            )
         )
 
     def fluxNumbers(self):
@@ -1757,6 +1860,7 @@ class ADERDGBase(ABC):
         accumulate=True,
         factored=False,
         numbers=False,
+        difference=None,
     ):
         """What the corrector of one face adds to the field the faces lift into:
         the flux of the two traces of the face, lifted into the cell, less the
@@ -1789,7 +1893,9 @@ class ADERDGBase(ABC):
         the waves of the face (waveFlux) instead of a matrix. `target` takes the
         place of the field, and is written instead of added to without
         `accumulate`. Where the flux is one matrix per side, `factored` lifts it
-        through the factors of the lift (_configureLiftFactors).
+        through the factors of the lift (_configureLiftFactors), and
+        `difference` is the jump of the traces, for a kernel that does not read
+        the two.
         """
         own = self.faceTrace if ownTrace is None else ownTrace
         neighbor = self.faceTraceNeighbor if neighborTrace is None else neighborTrace
@@ -1817,7 +1923,9 @@ class ADERDGBase(ABC):
                 rotation=operands.get("rotation"),
                 accumulate=accumulate,
             )
-        statements = [jump["mq"] <= own["mq"] - self.reflectedTrace(neighbor)]
+        if difference is None:
+            difference = own["mq"] - self.reflectedTrace(neighbor)
+        statements = [jump["mq"] <= difference]
         product = self.definedOnce(self.traceProduct)
         if numbers:
             statements += self.waveFlux.flux(face, jump, product)
@@ -1957,11 +2065,16 @@ class ADERDGBase(ABC):
             for face in range(4)
         ]
 
-    def faceCorrectorsStatements(self, into=None, numbers=False):
+    def faceCorrectorsStatements(self, into=None, numbers=False, integrals=False):
         """The correctors of the four faces of a cell (traceCorrector), each
         with the operands of its face (_configureFusedFaces), or with the numbers
         of its waves (`numbers`, see factorsFlux). They change the field, or
         leave it as it is and write the corrected one into the temporary `into`.
+
+        With `integrals`, they take the traces from the time integrals of the
+        cell and of its neighbours (readsIntegrals). Which modes of a neighbour
+        the trace of a face has depends on the face that the neighbour has there
+        (neighborSide).
 
         Where the faces lift into the field itself, they are summed among
         themselves first and added to it once, as on the host. What a face adds
@@ -1980,6 +2093,10 @@ class ADERDGBase(ABC):
         # kernel would change the field where it is stored, and read it again)
         statements = [] if into is None else [into["kp"] <= target["kp"]]
         for face in range(4):
+            difference = None
+            if integrals:
+                first, difference = self._integralDifference(face)
+                statements.append(first)
             statements += self.traceCorrector(
                 face,
                 ownTrace=self.faceTraces[face],
@@ -1989,11 +2106,28 @@ class ADERDGBase(ABC):
                 accumulate=not summed or face > 0,
                 factored=self.factorsLift(),
                 numbers=numbers,
+                difference=difference,
             )
         if summed:
             result = target if into is None else into
             statements.append(result["kp"] <= result["kp"] + update["kp"])
         return statements
+
+    def _integralDifference(self, face):
+        """The jump of the traces of a face, in terms of the time integrals of the
+        cell and of its neighbour: a statement, and the jump after it. (The trace
+        of the neighbour goes into a temporary: the forms of TensorForge that
+        spread a cell over few threads add no product to what is there.)"""
+        trace = self.definedOnce(
+            self.nodalTemporary(
+                "traceOfNeighbor", (self.num2DBasisFunctions(), self.numQuantities())
+            )
+        )
+        ofNeighbor = self.neighborTraceMatrix.chosen(self.neighborSides[face])
+        return (
+            trace["mq"] <= ofNeighbor["ml"] * self.neighborIntegrals[face]["lq"],
+            self.traceMatrix[face][self.t("ml")] * self.I["lq"] - trace["mq"],
+        )
 
     def ownTraceFluxes(self):
         """Whether the flux of a face can have a part in the cell's own trace
@@ -2059,6 +2193,20 @@ class ADERDGBase(ABC):
             statements.append(buffer["mq"] <= self.faceTraceAtTime(powers, derivatives))
         return statements
 
+    def substepIntegralsStatements(self, derivatives, count):
+        """The time integral of a cell over each of `count` intervals, into the
+        first of substepIntegrals, from its time derivatives: what a neighbour
+        reads that takes so many steps within one of the cell, and its traces
+        from the time integrals (readsIntegrals). For the scalars, see
+        faceSubstepsStatements."""
+        statements = []
+        for substep, integral in enumerate(self.substepIntegrals[:count]):
+            powers = [Scalar(f"substepPower({substep},{k})") for k in range(self.order)]
+            statements += self.taylorSum(
+                integral, powers, derivatives, f"taylorSumOfSubstep{substep}"
+            )
+        return statements
+
     def substepBuffers(self, name, count):
         """The operands of faceSubstepsStatements for `count` intervals, the
         first members of the family `name` (which may have further indices, as
@@ -2084,15 +2232,21 @@ class ADERDGBase(ABC):
         The integrals over the steps of a neighbour that takes several within
         one of the cell (faceSubsteps) are one kernel on a device, with a second
         index for how many there are (SUBSTEPS_OF_KERNELS). The host evaluates
-        the traces of the time derivatives for each of them."""
+        the traces of the time derivatives for each of them. A device whose
+        correctors can take the traces from the time integrals of the neighbours
+        (readsIntegrals) has another one for these integrals of the whole cell
+        (substepIntegrals)."""
         substeps = self.substepBuffers("faceSubsteps({})", MAX_SUBSTEPS)
         for target in targets:
             prefix = generate_kernel_name_prefix(target)
             with self.singleDefinitions(target == "gpu"):
                 if self.fusesFaces(target):
+                    # (some of the cells of a layer, where the others leave their
+                    # time integrals for the correctors)
+                    over = self.overCells if self.readsIntegrals() else self.overLayer
                     generator.add(
                         f"{prefix}faceTraces",
-                        self.overLayer(
+                        over(
                             target,
                             self.faceTracesStatements(),
                             # among the buffers of the faces, of which not
@@ -2106,9 +2260,14 @@ class ADERDGBase(ABC):
                         target=target,
                     )
                     correctors = self.faceCorrectorsStatements()
-                    if self.joinsSteps(target) or self.waveFlux is not None:
+                    if (
+                        self.joinsSteps(target)
+                        or self.waveFlux is not None
+                        or self.readsIntegrals()
+                    ):
                         # some of the cells may take the joined kernel instead,
-                        # or the one that takes the flux from numbers
+                        # or one that takes the flux from numbers or the traces
+                        # from the time integrals
                         correctors = self.overCells(
                             target, correctors, tables=self.faceCorrectorTables()
                         )
@@ -2127,6 +2286,21 @@ class ADERDGBase(ABC):
                                 target,
                                 self.faceCorrectorsStatements(numbers=True),
                                 tables=self.faceCorrectorTables(),
+                            ),
+                            target=target,
+                        )
+                    if self.readsIntegrals():
+                        generator.add(
+                            f"{prefix}integralCorrectors",
+                            self.overCells(
+                                target,
+                                self.faceCorrectorsStatements(
+                                    numbers=self.waveFlux is not None, integrals=True
+                                ),
+                                tables=[
+                                    *self.neighborIntegrals,
+                                    *self.faceCorrectorTables(),
+                                ],
                             ),
                             target=target,
                         )
@@ -2155,6 +2329,15 @@ class ADERDGBase(ABC):
                     self.faceDerivativesAtTimeStatements(),
                     target=target,
                 )
+                if target == "gpu" and self.readsIntegrals():
+                    generator.addFamily(
+                        f"{prefix}substepIntegrals",
+                        simpleParameterSpace(len(SUBSTEPS_OF_KERNELS)),
+                        lambda member: self.substepIntegralsStatements(
+                            self.dQs, SUBSTEPS_OF_KERNELS[member]
+                        ),
+                        target=target,
+                    )
                 if target == "gpu":
                     generator.addFamily(
                         f"{prefix}faceSubsteps",
@@ -2879,6 +3062,19 @@ class ADERDGBase(ABC):
         pattern = np.zeros(shape, dtype=bool)
         pattern[index] = True
         return pattern
+
+    def taylorSum(self, target, powers, derivatives, name):
+        """target = sum over k of powers[k] times time derivative k, for the
+        derivatives of a cell as its predictor writes them (see dQs); `name` is
+        that of the temporaries it takes."""
+        if self.derivativesByDegree():
+            return self.hornerTaylor(
+                target, powers[0] * derivatives[0]["kp"], derivatives, powers, name
+            )
+        expansion = powers[0] * derivatives[0]["kp"]
+        for power, derivative in zip(powers[1:], derivatives[1:]):
+            expansion += power * derivative["kp"]
+        return [target["kp"] <= expansion]
 
     def hornerTaylor(self, target, first, derivatives, scalars, name):
         """target = first (where there is one) + sum over k >= 1 of scalars[k]

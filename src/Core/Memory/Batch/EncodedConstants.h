@@ -155,6 +155,13 @@ struct Wp {
     // from the neighbor
     struct FaceBufferTag {};
     static constexpr BatchVariable<FaceBufferTag> FaceBuffer{};
+    // the time integrals of the neighbors, face after face
+    struct NeighborIdofsTag {};
+    static constexpr BatchVariable<NeighborIdofsTag> NeighborIdofs{};
+    // the integrals that a cell leaves for the correctors of its neighbors, beside its time
+    // integral (recording::IntegralExchange)
+    struct IntegralsForNeighborsTag {};
+    static constexpr BatchVariable<IntegralsForNeighborsTag> IntegralsForNeighbors{};
     // what a cell writes on its faces beside its traces (kernels::FaceWrites)
     struct FaceWritesTag {};
     static constexpr BatchVariable<FaceWritesTag> FaceWrites{};
@@ -207,6 +214,9 @@ struct Indices {
   struct Id {
     struct CellsTag {};
     static constexpr BatchVariable<CellsTag> Cells{};
+    // for each cell of the layer and each of its faces: which of the faces of the neighbor it is
+    struct NeighborSidesTag {};
+    static constexpr BatchVariable<NeighborSidesTag> NeighborSides{};
   };
 };
 } // namespace seissol::recording::inner_keys
@@ -254,6 +264,10 @@ struct KernelNames {
   // the correctors of the faces of a cell from the numbers of their waves (see FactoredFlux)
   struct FluxNumbersTag {};
   static constexpr KernelName<FluxNumbersTag> FluxNumbers{};
+  // the correctors of the faces of a cell from the time integrals of its neighbors (see
+  // ReadsNeighborIntegrals)
+  struct NeighborIntegralsTag {};
+  static constexpr KernelName<NeighborIntegralsTag> NeighborIntegrals{};
   // the inverse weight of the medium of a weight-adjusted cell (see WeightAdjustable)
   struct WeightAdjustTag {};
   static constexpr KernelName<WeightAdjustTag> WeightAdjust{};

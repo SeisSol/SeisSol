@@ -46,6 +46,7 @@ class Spacetime : public SpacetimeKernel<Cfg> {
                           LTS::Layer& layer,
                           LocalTmp<Cfg>& tmp,
                           recording::ConditionalTable& dataTable,
+                          const Substeps<Cfg>& substeps,
                           bool updateDisplacement,
                           seissol::parallel::runtime::StreamRuntime& runtime) override;
 

@@ -472,7 +472,7 @@ def test_a_kernel_fills_only_the_blocks_of_a_cell(tmp_path, features):
     kernels = generated_kernels(
         tmp_path,
         names=names,
-        features=("condition_bits", *features),
+        features=("chosen_operands", "condition_bits", *features),
         flags=("--device_layout_rule",),
     )
     trace = tensors(kernels["poroelastic"]["::_gpu_faceOutputs_0"])["faceTraces(0)"]

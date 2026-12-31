@@ -39,6 +39,7 @@
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Setup/DeviceBatches.h"
+#include "WavePropagation/Solver/IntegralExchange.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/Storage.h"
 
@@ -627,7 +628,7 @@ void SyntheticData<Cfg>::initDevice() {
   }
   device.api().syncDefaultStreamWithHost();
 
-  initializer::sizeWavePropagationScratchpads(ltsStorage_, /*joinsSteps=*/false);
+  initializer::sizeWavePropagationScratchpads(ltsStorage_, recording::CorrectionForm{});
   if (plasticity) {
     kernels::sizePlasticityScratchpads(ltsStorage_);
   }
@@ -640,7 +641,7 @@ void SyntheticData<Cfg>::initDevice() {
   if constexpr (isDeviceOn()) {
     // (the synthetic cells have no faces of boundary conditions with data of their own)
     initializer::recordWavePropagation(
-        ltsStorage_, GravitationalAcceleration, nullptr, nullptr, /*joinsSteps=*/false);
+        ltsStorage_, GravitationalAcceleration, nullptr, nullptr, recording::CorrectionForm{});
     if (plasticity) {
       kernels::recordPlasticity(ltsStorage_);
     }

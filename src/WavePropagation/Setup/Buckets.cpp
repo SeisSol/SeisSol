@@ -21,6 +21,7 @@
 #include "Core/TimeStepping/Halo/HaloMessages.h"
 #include "Core/TimeStepping/Layout/Halo.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
+#include "WavePropagation/Solver/FaceTraces.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/Storage.h"
 
@@ -242,7 +243,7 @@ std::size_t layOutBuffers(const LTS::Storage& storage,
   localPass(counter, layer.size(), [](std::size_t, std::size_t) { return false; });
 
   if (!ghost) {
-    layer.setEntrySize<LTS::ZeroFaceTrace>(TraceSize * sizeof(Real<Cfg>));
+    layer.setEntrySize<LTS::ZeroFaceTrace>(kernels::ZeroTraceSize<Cfg> * sizeof(Real<Cfg>));
   }
 
   manager.align();
@@ -321,9 +322,8 @@ void setupBucketsOfCell(LTS::Layer& layer,
 
 template <typename Cfg>
 void setupBuckets(LTS::Layer& layer) {
-  constexpr auto TraceSize = kernels::SolverOf<Cfg>::FaceTraceSize;
   if (layer.getIdentifier().halo != HaloType::Ghost) {
-    std::fill_n(layer.var<LTS::ZeroFaceTrace>(Cfg()), TraceSize, Real<Cfg>{0});
+    std::fill_n(layer.var<LTS::ZeroFaceTrace>(Cfg()), kernels::ZeroTraceSize<Cfg>, Real<Cfg>{0});
   }
 
   Real<Cfg>* buffers = nullptr;
@@ -353,7 +353,8 @@ void setupBuckets(LTS::Layer& layer) {
   for (std::size_t cell = 0; cell < layer.size(); ++cell) {
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
       const auto size = bufferSize<Cfg>(cellInformation[cell].ltsSetup, face);
-      assert(inside(layer.var<LTS::FaceTraces>(Cfg())[cell][face], TraceSize));
+      assert(inside(layer.var<LTS::FaceTraces>(Cfg())[cell][face],
+                    kernels::SolverOf<Cfg>::FaceTraceSize));
       assert(size == 0 || inside(layer.var<LTS::FaceBuffers>(Cfg())[cell][face], size));
     }
   }

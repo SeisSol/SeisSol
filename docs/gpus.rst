@@ -117,6 +117,8 @@ The following device-specific environment variable is supported right now:
 
 - ``SEISSOL_KEEP_DERIVATIVES``
 
+- ``SEISSOL_NEIGHBOR_INTEGRALS``
+
 ``SEISSOL_USM`` specifies if the data buffers are allocated using unified/managed (i.e. CPU-accessible) memory,
 or GPU memory. It is off by default, also on systems whose GPU shares its memory with the CPU,
 like the Grace Hopper and Grace Blackwell Superchips, or APUs like the MI300A:
@@ -162,6 +164,21 @@ percent less on a B200 (and more at order 6). Next to other time clusters, the a
 kernels, which can cost more than it saves: a run of 89 million cells in several orders on 128 B200 took 7 to 13 percent
 longer. So we recommend trying it on GPUs with little bandwidth and with few time clusters per GPU. It needs TensorForge,
 and the elastic, the acoustic, or the anisotropic medium.
+
+``SEISSOL_NEIGHBOR_INTEGRALS`` decides which cells take the traces of their faces from the time integrals of the cell and of
+its neighbors, instead of from what the neighbors wrote for that (see :ref:`face-traces`). A cell can do so if each of its
+faces has a neighbor of the same configuration on the same process, which takes at most four steps of the cell at once, or is
+free or absorbs the waves; so not at a fault or at a surface with gravity. And a cell whose neighbors all do so need not write
+its traces. Where the time step changes, the cells keep their time integral summed over the steps of one neighbor, or over
+each of the steps of another one, as well, in the memory of the GPU. The setting is the number of such cells of a layer from
+which on they do: a number, ``off`` for never, or ``auto`` (the default) for more than 16384 of them on the GPUs where this
+kernel is known to be faster, and never on others. These are NVIDIA's Hopper and Blackwell server GPUs (``sm_90`` and
+``sm_100``), and Intel's Data Center GPU Max (``pvc``) for up to order 4 in single precision. A layer with fewer cells than
+that leaves nothing for neighbors with another time step, which then read traces. It needs TensorForge, the Bernstein basis
+(``BASIS=bernstein``), a medium other than the poroelastic one, with one material per cell, at least order 3, a single
+simulation (no fused ones), and scratch memory for each layer, as concurrent clusters have it (see
+:ref:`gpu-time-stepping`); and it excludes ``SEISSOL_JOIN_STEPS``.
+The log says how many cells take part. The results change by rounding, and then also with the number of processes.
 
 ``SEISSOL_TRANSFER_MODE`` (or its alias ``SEISSOL_PREFERRED_MPI_DATA_TRANSFER_MODE``)
 specifies how to exchange GPU buffers between processes.

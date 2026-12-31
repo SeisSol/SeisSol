@@ -28,15 +28,14 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <iterator>
 #include <limits>
 #include <mpi.h>
+#include <optional>
 #include <stdexcept>
 #include <string>
-#include <system_error>
 #include <utility>
 #include <utils/logger.h>
 #include <vector>
@@ -269,7 +268,8 @@ auto keepingThreshold(double writing, double keeping, double launch) -> std::siz
   return static_cast<std::size_t>(std::ceil(Margin * launch / saving));
 }
 
-void chooseDerivativeKeeping(const std::vector<ConfigId>& configs, const std::string& setting) {
+void chooseDerivativeKeeping(const std::vector<ConfigId>& configs,
+                             std::optional<std::size_t> leastCells) {
   std::vector<ConfigId> able;
   std::ranges::copy_if(configs, std::back_inserter(able), [](ConfigId config) {
     return dispatchConfig(config, [](auto cfg) {
@@ -278,19 +278,9 @@ void chooseDerivativeKeeping(const std::vector<ConfigId>& configs, const std::st
     });
   });
 
-  if (setting != "auto") {
-    auto threshold = recording::NeverKeepDerivatives;
-    if (setting != "off") {
-      // the whole value as a number of cells: no sign, nothing after the digits
-      const auto* end = setting.data() + setting.size();
-      const auto [parsed, error] = std::from_chars(setting.data(), end, threshold);
-      if (error != std::errc{} || parsed != end) {
-        logError() << "SEISSOL_KEEP_DERIVATIVES has to be a number of cells, auto or off, not"
-                   << setting;
-      }
-    }
+  if (leastCells.has_value()) {
     for (const auto config : able) {
-      recording::setDerivativeKeepingThreshold(config, threshold);
+      recording::setDerivativeKeepingThreshold(config, *leastCells);
     }
     return;
   }

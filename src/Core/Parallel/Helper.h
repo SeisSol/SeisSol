@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utils/env.h>
@@ -225,6 +226,30 @@ inline bool useScratchpadPerLayer(utils::Env& env) {
  * for both (experimental; see recording::joinedStep()). Zero for never.
  */
 inline std::size_t cellsToJoin(utils::Env& env) { return env.get<std::size_t>("JOIN_STEPS", 0); }
+
+/**
+ * From how many cells of a layer on these do something on a device, as SEISSOL_`name` says, or else
+ * `defaultValue`: a number; `off` for never, which is more cells than any layer has; or `auto`, for
+ * the caller to decide, which is no value here.
+ */
+std::optional<std::size_t>
+    cellThreshold(utils::Env& env, const std::string& name, const std::string& defaultValue);
+
+/**
+ * From how many cells of a layer on the predictor keeps the time derivatives that nobody reads (see
+ * solver::chooseDerivativeKeeping()).
+ */
+inline std::optional<std::size_t> cellsToKeepDerivatives(utils::Env& env) {
+  return cellThreshold(env, "KEEP_DERIVATIVES", "off");
+}
+
+/**
+ * From how many cells of a layer on the correctors take the traces of their neighbors from the time
+ * integrals of these (see recording::CorrectionForm::leastIntegralReaders).
+ */
+inline std::optional<std::size_t> cellsToReadIntegrals(utils::Env& env) {
+  return cellThreshold(env, "NEIGHBOR_INTEGRALS", "auto");
+}
 
 /**
  * Kill switch for explicit graph node construction. When off, graphs that would be built node

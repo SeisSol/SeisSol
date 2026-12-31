@@ -165,6 +165,12 @@ struct OperatorLayout {
   static constexpr std::size_t FluxNumbersPerCell = Tables::FluxNumbersPerCell;
   static constexpr bool FactoredFlux = FluxNumbersPerFace > 0;
 
+  /// Whether the cells of a large layer are corrected faster on the device if they take the traces
+  /// from the time integrals of their neighbors (kernels::ReadsNeighborIntegrals) than with
+  /// finished ones. That is up to the architecture of the device, the order, the precision, and the
+  /// medium (prefersIntegrals in codegen/kernels/aderdg/aderdg.py).
+  static constexpr bool PrefersIntegrals = Tables::PrefersIntegrals;
+
   static_assert(Cfg::Curvilinear == Tables::Curvilinear,
                 "The configuration and its generated code disagree about whether a cell may be "
                 "curved.");
@@ -240,6 +246,8 @@ template <typename Cfg>
 inline constexpr std::size_t FluxNumbersPerCell = OperatorLayout<Cfg>::FluxNumbersPerCell;
 template <typename Cfg>
 inline constexpr bool FactoredFlux = OperatorLayout<Cfg>::FactoredFlux;
+template <typename Cfg>
+inline constexpr bool PrefersIntegrals = OperatorLayout<Cfg>::PrefersIntegrals;
 
 /// In blocks of how many bytes a device moves its memory (OUTPUT_BLOCK in the generator).
 inline constexpr std::size_t OutputBlock = 32;

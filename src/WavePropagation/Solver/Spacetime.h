@@ -21,6 +21,7 @@
 #include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/Interface.h"
 #include "WavePropagation/Solver/SolverSelector.h"
+#include "WavePropagation/Solver/Substeps.h"
 
 #include <cassert>
 #include <limits>
@@ -87,13 +88,16 @@ class SpacetimeKernel : public Kernel<Cfg> {
    * @brief computeAder for the batch the recorder noted (see recording::LocalIntegrationRecorder),
    * which also applies the volume term of the corrector once it has formed the time integral: to
    * the field, or to the extended field where a solver keeps one. The device has no volume kernel,
-   * so LocalKernel::computeBatchedIntegral starts from there.
+   * so LocalKernel::computeBatchedIntegral starts from there. `substeps` are the steps of the
+   * neighbors with a smaller time step within this one, for the cells whose predictor writes the
+   * integrals over these along (see recording::PredictorCells).
    */
   virtual void computeBatchedAder(const Step& coeffs,
                                   double timeStepWidth,
                                   LTS::Layer& layer,
                                   LocalTmp<Cfg>& tmp,
                                   recording::ConditionalTable& dataTable,
+                                  const Substeps<Cfg>& substeps,
                                   bool updateDisplacement,
                                   seissol::parallel::runtime::StreamRuntime& runtime) = 0;
 

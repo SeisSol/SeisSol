@@ -99,6 +99,30 @@ same operators for every cell. The device can also apply the correctors in one
 kernel with the predictor of the next step, for the cells that nothing else works
 on in between (``SEISSOL_JOIN_STEPS``, see :ref:`gpu-time-stepping`).
 
+In the Bernstein basis, a trace holds the modes of the cell that do not vanish on the
+face, and no others. So the device does not need the traces in memory: the correctors
+of a cell can pick them out of the time integrals themselves, of the cell and of its
+neighbours (``integralCorrectors``). Which modes these are in a neighbour, and in which
+order, follows from the face that the neighbour has there: one of four selections, with
+the reflection :math:`R` in it, and every cell of a launch brings along the numbers of
+the ones it takes. The time integral of the neighbour has to be there for that, over the
+step of the cell, until the correction. With another time step, the neighbour leaves it
+as it would leave the trace (see below): summed over its own steps, or over each of the
+steps of the cell within its own (``substepIntegrals``), once for the whole cell instead
+of once per face. ``IntegralExchange`` says which cells read integrals, and which of these
+their neighbours leave for them. It takes a neighbour of the same configuration on the same
+rank on each face, or no neighbour where the corrector reads zeros in its place; the cells
+at a fault, at another rank or configuration, at a free surface with gravity, or at a
+neighbour that leaves its time derivatives take the correctors that read traces. And a cell
+that reads integrals, as all of its neighbours do, writes no traces at all, unless its layer
+writes them along with all other outputs in one kernel (see below). On an NVIDIA B200, a layer
+of 65536 elastic cells takes 0.7 to 0.9 ns per cell for these correctors at order 4, in
+the place of 0.45 ns for the traces and 0.9 ns for the correctors that read them; at order
+6, 1.8 to 2.4 ns in the place of 0.9 and 2.1 ns (the kernels alone, in single precision and
+with ``FACTORED_FLUX=ON``, see :doc:`build-parameters`; the less, the closer to each other
+the neighbours lie in memory). ``SEISSOL_NEIGHBOR_INTEGRALS`` says where they are taken
+(see :ref:`gpu-env`).
+
 Local time stepping
 -------------------
 
