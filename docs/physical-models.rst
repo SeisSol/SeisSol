@@ -21,6 +21,45 @@ Anisotropic and poroelastic materials are never averaged and always sampled at t
 With the build parameter ``MATERIAL_NODAL`` (see :ref:`build_parameters`), the material may vary inside a cell.
 Where the points of a cell do not all have the same material, SeisSol then takes the one at each point.
 
+With one material for each cell, a higher order helps little where the material changes from cell to cell.
+What the one material leaves out falls with the size of the cells only, and with the same rate in every order.
+With the material at the points, the error falls with the order.
+An example is a layer that swings between two free surfaces, while its moduli fall smoothly from its middle to 41 % of that at the surfaces (``graded-layer`` in the :doc:`verification-suite`).
+The table gives the error of the velocity along the layer over all cells (L2), relative to the velocity:
+
+.. list-table::
+  :header-rows: 1
+  :widths: 46 18 18 18
+
+  * - cells over the height
+    - 3
+    - 6
+    - 12
+  * - order 3, one material for each cell
+    - 9.1e-2
+    - 3.7e-2
+    - 7.5e-3
+  * - order 4, one material for each cell
+    - 6.3e-2
+    - 3.6e-2
+    - 7.4e-3
+  * - order 6, one material for each cell
+    - 6.7e-2
+    - 3.7e-2
+    - 7.7e-3
+  * - order 3, the material at the points
+    - 8.5e-2
+    - 1.4e-2
+    - 1.7e-3
+  * - order 4, the material at the points
+    - 1.8e-2
+    - 1.1e-3
+    - 6.5e-5
+  * - order 6, the material at the points
+    - 4.4e-5
+    - 5.1e-7
+    - 7.2e-9
+
 Elastic
 ^^^^^^^
 

@@ -547,6 +547,14 @@ Both converge at the rate of the order, and the curved cells are as accurate as
 the straight ones. The mesh, the parameters and the hook are with the
 measurement scripts that accompany the series.
 
+The full order is there against an exact solution as well, the layer of
+:doc:`physical-models` whose moduli fall towards its free surfaces, with curved cells
+between the two (``graded-layer-bent`` in the :doc:`verification-suite`): on 3, 6 and 12
+cells over its height, the relative L2 error of the velocity is 8.6e-2, 1.5e-2 and 1.8e-3 at
+order 3, 2.0e-2, 1.3e-3 and 7.2e-5 at order 4, and 2.2e-3, 6.0e-5 and 1.9e-6 at order 5.
+That is at most 1.8 times the error on straight cells; at order 6, it is up to five times
+as large, 1.3e-4 and 2.5e-6 on 3 and 6 cells.
+
 The same cubes written as PUMGen writes cells of a higher order and read by the
 PUML reader give the same differences to the reference (2.2e-2 for
 :math:`n = 4`, 1.5e-3 for :math:`n = 8`); with the time step the reader takes for
