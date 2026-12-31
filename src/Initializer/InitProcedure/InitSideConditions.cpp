@@ -179,7 +179,7 @@ void initInitialCondition(seissol::SeisSol& seissolInstance) {
             const auto& fileName = initConditionParams.filename;
             const bool log = sim == 0;
             return seissolInstance.scriptDomain().withoutProven(
-                scope.restrict(script, config, fileName, log), fileName, types, config, log);
+                scope.restrictProgram(script, config, fileName, log), fileName, types, config, log);
           };
           fields.push_back(std::make_unique<physics::ScriptField>(
               initConditionParams.filename,

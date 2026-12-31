@@ -439,7 +439,10 @@ void initializeNonlinearDirichlet(seissol::SeisSol& seissolInstance) {
               Cfg::ConvergenceOrder,
               [&](const expr::Program& script) {
                 return seissolInstance.scriptDomain().withoutProven(
-                    scope.restrict(script, config, fileName), fileName, {computeType}, config);
+                    scope.restrictProgram(script, config, fileName),
+                    fileName,
+                    {computeType},
+                    config);
               },
               computeType,
               onHost[config]));

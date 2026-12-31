@@ -62,21 +62,22 @@ TEST_CASE("ScriptScope: a script leaves out in a configuration what is of anothe
       "in mu, lambda, x, rho\n"
       "out def s_xx = mu * 2.0\nout def pprime = -lambda * x\nout def v1 = rho * x\n"
       "out def frame = 1.0\n");
-  CHECK(outputsOf(scope.restrict(program, 0, "test", false)) ==
+  CHECK(outputsOf(scope.restrictProgram(program, 0, "test", false)) ==
         std::vector<std::string>{"s_xx", "v1", "frame"});
-  CHECK(outputsOf(scope.restrict(program, 1, "test", false)) ==
+  CHECK(outputsOf(scope.restrictProgram(program, 1, "test", false)) ==
         std::vector<std::string>{"pprime", "v1", "frame"});
 
   // the velocity of the fluid would read the shear modulus, which it has not
   const auto shear = expr::compileSderivModule("in mu, rho\nout def v1 = mu + rho\n");
-  CHECK(outputsOf(scope.restrict(shear, 0, "test", false)) == std::vector<std::string>{"v1"});
-  CHECK(scope.restrict(shear, 1, "test", false).outputs().empty());
+  CHECK(outputsOf(scope.restrictProgram(shear, 0, "test", false)) ==
+        std::vector<std::string>{"v1"});
+  CHECK(scope.restrictProgram(shear, 1, "test", false).outputs().empty());
   // kept in the solid, so no error
   scope.checkKept(shear, "test");
 
   // the filter is the restriction
   const auto filter = scope.filter(1, "test", false);
-  CHECK(outputsOf(filter(program)) == outputsOf(scope.restrict(program, 1, "test", false)));
+  CHECK(outputsOf(filter(program)) == outputsOf(scope.restrictProgram(program, 1, "test", false)));
 }
 
 TEST_CASE("ScriptScope: a run of one configuration runs a script as it is" *
@@ -87,7 +88,7 @@ TEST_CASE("ScriptScope: a run of one configuration runs a script as it is" *
   CHECK(scope.keepsOutput(0, "s_xx"));
   const auto program =
       expr::compileSderivModule("in mu, rho\nout def s_xx = mu * 2.0\nout def v1 = rho\n");
-  CHECK(outputsOf(scope.restrict(program, 0, "test", false)) ==
+  CHECK(outputsOf(scope.restrictProgram(program, 0, "test", false)) ==
         std::vector<std::string>{"s_xx", "v1"});
 }
 

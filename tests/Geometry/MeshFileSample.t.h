@@ -88,12 +88,14 @@ class MeshFile {
 /// vertex more that no cell has, at x = -5.
 template <typename Group>
 void writeRow(MeshFile& file, std::size_t count, Group groupOf) {
+  constexpr std::array<std::array<double, 3>, 4> Corners{
+      {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, -2}}};
   std::vector<double> geometry{-5.0, 0.0, 0.0};
   std::vector<std::uint64_t> connect;
   std::vector<int> groups;
   for (std::size_t cell = 0; cell < count; ++cell) {
     const auto x = static_cast<double>(cell);
-    for (const auto& corner : {std::array<double, 3>{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, -2}}) {
+    for (const auto& corner : Corners) {
       connect.push_back(geometry.size() / 3);
       geometry.insert(geometry.end(), {x + corner[0], corner[1], corner[2]});
     }

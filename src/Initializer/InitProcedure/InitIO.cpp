@@ -528,7 +528,7 @@ NamedOutputs waveFieldOutputsOf(seissol::SeisSol& seissolInstance,
   std::optional<expr::Program> script;
   if (setup.script != nullptr) {
     script = derivedScope(seissolParams.model.configs(), false, seissolParams.model.plasticity)
-                 .restrict(*setup.script, configIdOf<Cfg>(), parameters.script);
+                 .restrictProgram(*setup.script, configIdOf<Cfg>(), parameters.script);
   }
   const auto programs = programsOf(initializer::waveFieldProgram(selection),
                                    script.has_value() ? &*script : nullptr,
@@ -780,7 +780,7 @@ NamedOutputs surfaceOutputsOf(seissol::SeisSol& seissolInstance,
   std::optional<expr::Program> script;
   if (setup.script != nullptr) {
     script = derivedScope(model.configs(), true, model.plasticity)
-                 .restrict(*setup.script, configIdOf<Cfg>(), parameters.script);
+                 .restrictProgram(*setup.script, configIdOf<Cfg>(), parameters.script);
   }
   const auto programs =
       programsOf(initializer::surfaceProgram(std::vector<std::string>(MaterialT::Quantities.begin(),

@@ -17,7 +17,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -992,7 +991,7 @@ std::string interpreterFault() {
        -0.0},
       {"0.3 / 0.1 is computed as 0.3 * (1 / 0.1)",
        arena.pw(Fn::Div, arena.konst(0.3), arena.konst(0.1)),
-       std::bit_cast<double>(std::uint64_t{0x4007FFFFFFFFFFFFULL})}, // 2.9999999999999996
+       0x1.7ffffffffffffp+1}, // 2.9999999999999996
       {"a product and a sum are contracted into a fused multiply-add",
        arena.pw(Fn::Add, arena.pw(Fn::Mul, above, below), arena.konst(-1.0)),
        0.0},

@@ -218,7 +218,7 @@ private:
   void ordered(const Node& node, bool holds, Part& part, int depth);
   void equal(const Node& node, bool holds, Part& part, int depth);
   void chosen(const Node& node, bool holds, Part& part, int depth);
-  void restrict(NodeId node, const Interval& values, Part& part, int depth);
+  void confine(NodeId node, const Interval& values, Part& part, int depth);
   void exclude(NodeId node, double value, Part& part, int depth);
   void propagate(NodeId id, const Interval& values, Part& part, int depth);
   void propagateArithmetic(

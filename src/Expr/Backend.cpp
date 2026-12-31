@@ -2430,17 +2430,16 @@ std::vector<GridClamps> clampsAt(const Program& program,
                                  std::size_t points) {
   // the lookups the program evaluates, and whether a coordinate reads a contraction
   const Arena& arena = program.arena();
-  std::vector<NodeId> roots = program.roots();
+  std::vector<NodeId> stack = program.roots();
   for (const auto& state : program.state()) {
-    roots.push_back(state.root);
+    stack.push_back(state.root);
   }
   for (const auto& check : program.checks()) {
-    roots.push_back(check.root);
+    stack.push_back(check.root);
   }
   std::vector<char> seen(arena.size(), 0);
   std::vector<NodeId> lookups;
   bool contracts = false;
-  std::vector<NodeId> stack(roots.begin(), roots.end());
   std::vector<NodeId> kids;
   while (!stack.empty()) {
     const NodeId id = stack.back();

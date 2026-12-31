@@ -13,7 +13,6 @@
 #include "Reader/Scripting/LuaSyntax.h"
 
 #include <algorithm>
-#include <bit>
 #include <cctype>
 #include <cfloat>
 #include <cmath>
@@ -21,6 +20,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <map>
 #include <memory>
@@ -58,6 +58,13 @@ constexpr const char* GravityInput = "g";
 
 // ================================================================= numbers ==
 
+/// The bits of a float (without std::bit_cast, which NVHPC 24 does not have).
+std::uint64_t bitsOf(double value) {
+  std::uint64_t bits = 0;
+  std::memcpy(&bits, &value, sizeof(bits));
+  return bits;
+}
+
 /// A number of Lua that the script fixes: an integer or a float, Lua 5.4's two subtypes.
 struct Constant {
   bool isInt{false};
@@ -78,9 +85,7 @@ struct Constant {
   /// The float of the number, as Lua converts an integer (cast_num).
   [[nodiscard]] double asFloat() const { return isInt ? static_cast<double>(i) : f; }
   [[nodiscard]] bool same(const Constant& other) const {
-    return isInt == other.isInt &&
-           (isInt ? i == other.i
-                  : std::bit_cast<std::uint64_t>(f) == std::bit_cast<std::uint64_t>(other.f));
+    return isInt == other.isInt && (isInt ? i == other.i : bitsOf(f) == bitsOf(other.f));
   }
 };
 

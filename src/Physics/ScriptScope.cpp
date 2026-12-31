@@ -102,10 +102,10 @@ bool ScriptScope::keepsOutput(ConfigId config, const std::string& name) const {
   return keeps(configs_, takes_, config, name);
 }
 
-expr::Program ScriptScope::restrict(const expr::Program& program,
-                                    ConfigId config,
-                                    const std::string& name,
-                                    bool log) const {
+expr::Program ScriptScope::restrictProgram(const expr::Program& program,
+                                           ConfigId config,
+                                           const std::string& name,
+                                           bool log) const {
   expr::Restriction restriction;
   auto restricted = expr::restrictProgram(
       program,
@@ -128,7 +128,7 @@ expr::Program ScriptScope::restrict(const expr::Program& program,
 
 ProgramFilter ScriptScope::filter(ConfigId config, std::string name, bool log) const {
   return [scope = *this, config, name = std::move(name), log](const expr::Program& program) {
-    return scope.restrict(program, config, name, log);
+    return scope.restrictProgram(program, config, name, log);
   };
 }
 
@@ -140,7 +140,7 @@ std::unique_ptr<reader::scripting::DataReader> ScriptScope::reader(
     return reader;
   }
   const auto& program = compiled->program();
-  auto restricted = restrict(program, config, path);
+  auto restricted = restrictProgram(program, config, path);
   // the script as it is, where the configuration has all it gives and declares
   if (restricted.outputs().size() == program.outputs().size() &&
       std::all_of(program.inputs().begin(), program.inputs().end(), [&](const auto& input) {

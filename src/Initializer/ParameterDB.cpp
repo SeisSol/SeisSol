@@ -1123,7 +1123,7 @@ std::unique_ptr<DirichletCondition::Query> DirichletCondition::makeQuery() const
                                    physics::knowsAmong(configs_, dirichletTermsOf));
   auto query = std::make_unique<Query>();
   if (const auto* compiled = dynamic_cast<const reader::scripting::CompiledReader*>(model_.get())) {
-    auto restricted = scope.restrict(compiled->program(), configIdOf<Cfg>(), fileName_);
+    auto restricted = scope.restrictProgram(compiled->program(), configIdOf<Cfg>(), fileName_);
     if (restricted.outputs().size() != compiled->program().outputs().size()) {
       query->model =
           std::make_unique<reader::scripting::CompiledReader>(std::move(restricted), nullptr);

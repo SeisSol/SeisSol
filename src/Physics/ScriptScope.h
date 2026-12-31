@@ -66,12 +66,13 @@ class ScriptScope {
 
   /// `program`, the script `name`, restricted to the configuration `config`; the log says what is
   /// left out, if anything and if `log`.
-  [[nodiscard]] expr::Program restrict(const expr::Program& program,
-                                       ConfigId config,
-                                       const std::string& name,
-                                       bool log = true) const;
+  [[nodiscard]] expr::Program restrictProgram(const expr::Program& program,
+                                              ConfigId config,
+                                              const std::string& name,
+                                              bool log = true) const;
 
-  /// restrict() for the configuration `config`, as the filter of the program of the script `name`.
+  /// restrictProgram() for the configuration `config`, as the filter of the program of the script
+  /// `name`.
   [[nodiscard]] ProgramFilter filter(ConfigId config, std::string name, bool log = true) const;
 
   /// The reader of the script at `path` (reader::scripting::buildReader with `defaultInArgs`) for

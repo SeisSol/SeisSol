@@ -615,7 +615,8 @@ TEST_CASE("A combination of conditions bounds what its operands do") {
   const NodeId guarded = arena.pw(Fn::And,
                                   arena.pw(Fn::Le, arena.konst(0), x),
                                   arena.pw(Fn::Le, arena.konst(0), arena.pw(Fn::Sqrt, x)));
-  for (const auto& [name, root] : {std::pair{"both", both}, {"either", either}, {"x", x}}) {
+  for (const auto& [name, root] :
+       {std::pair{"both", both}, std::pair{"either", either}, std::pair{"x", x}}) {
     program.addOutput(name, reader::scripting::DataType::F64, root);
   }
   program.addOutput("guarded", reader::scripting::DataType::F64, guarded);

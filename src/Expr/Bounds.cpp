@@ -489,7 +489,7 @@ std::unique_ptr<Bounds::Part> Bounds::within(const std::vector<std::pair<NodeId,
   open(*made, part);
   const std::size_t propagated = std::exchange(propagated_, 0);
   for (const auto& [node, interval] : values) {
-    restrict(node, interval, *made, 0);
+    confine(node, interval, *made, 0);
   }
   propagated_ = propagated;
   close(*made);
@@ -855,7 +855,7 @@ void Bounds::implyOperands(NodeId condition, bool holds, Part& part, int depth) 
   if (holds) {
     exclude(condition, 0.0, part, depth);
   } else {
-    restrict(condition, Interval::of(0.0), part, depth);
+    confine(condition, Interval::of(0.0), part, depth);
   }
 }
 
@@ -865,28 +865,28 @@ void Bounds::ordered(const Node& node, bool holds, Part& part, int depth) {
   const bool strict = node.fn == Fn::Lt;
   if (node.a == node.b) {
     if (!strict) {
-      restrict(node.a, holds ? Interval::number(-Inf, Inf) : Interval::undefined(), part, depth);
+      confine(node.a, holds ? Interval::number(-Inf, Inf) : Interval::undefined(), part, depth);
     }
     return;
   }
   const Interval a = look(node.a, part);
   const Interval b = look(node.b, part);
   if (holds) {
-    restrict(node.a, Interval::number(-Inf, strict ? before(b.hi, type) : b.hi), part, depth);
-    restrict(node.b, Interval::number(strict ? after(a.lo, type) : a.lo, Inf), part, depth);
+    confine(node.a, Interval::number(-Inf, strict ? before(b.hi, type) : b.hi), part, depth);
+    confine(node.b, Interval::number(strict ? after(a.lo, type) : a.lo, Inf), part, depth);
     return;
   }
   if (!b.nan) {
-    restrict(node.a, Interval{strict ? b.lo : after(b.lo, type), Inf, true}, part, depth);
+    confine(node.a, Interval{strict ? b.lo : after(b.lo, type), Inf, true}, part, depth);
   }
   if (!a.nan) {
-    restrict(node.b, Interval{-Inf, strict ? a.hi : before(a.hi, type), true}, part, depth);
+    confine(node.b, Interval{-Inf, strict ? a.hi : before(a.hi, type), true}, part, depth);
   }
 }
 
 void Bounds::equal(const Node& node, bool holds, Part& part, int depth) {
   if (node.a == node.b) {
-    restrict(node.a, holds ? Interval::number(-Inf, Inf) : Interval::undefined(), part, depth);
+    confine(node.a, holds ? Interval::number(-Inf, Inf) : Interval::undefined(), part, depth);
     return;
   }
   // `c == 0` is how a condition is negated
@@ -900,8 +900,8 @@ void Bounds::equal(const Node& node, bool holds, Part& part, int depth) {
   const Interval a = look(node.a, part);
   const Interval b = look(node.b, part);
   if (holds) {
-    restrict(node.a, Interval::number(b.lo, b.hi), part, depth);
-    restrict(node.b, Interval::number(a.lo, a.hi), part, depth);
+    confine(node.a, Interval::number(b.lo, b.hi), part, depth);
+    confine(node.b, Interval::number(a.lo, a.hi), part, depth);
     return;
   }
   if (b.isPoint()) {
@@ -933,16 +933,16 @@ void Bounds::chosen(const Node& node, bool holds, Part& part, int depth) {
 void Bounds::exclude(NodeId node, double value, Part& part, int depth) {
   const ComputeType type = typeOf(node);
   const Interval now = look(node, part);
-  restrict(node,
-           Interval{now.lo == value ? after(value, type) : now.lo,
-                    now.hi == value ? before(value, type) : now.hi,
-                    true},
-           part,
-           depth);
+  confine(node,
+          Interval{now.lo == value ? after(value, type) : now.lo,
+                   now.hi == value ? before(value, type) : now.hi,
+                   true},
+          part,
+          depth);
 }
 
 /// `node` has a value in `values`.
-void Bounds::restrict(NodeId node, const Interval& values, Part& part, int depth) {
+void Bounds::confine(NodeId node, const Interval& values, Part& part, int depth) {
   if (part.empty_) {
     return;
   }
@@ -978,7 +978,7 @@ void Bounds::propagate(NodeId id, const Interval& values, Part& part, int depth)
     for (const NodeId other : fields_[static_cast<std::size_t>(node.ch)]) {
       if (other != id) {
         const bool wider = type == ComputeType::F32 && typeOf(other) == ComputeType::F64;
-        restrict(
+        confine(
             other, wider ? unrounded(values, type) : convert(values, typeOf(other)), part, depth);
       }
     }
@@ -986,7 +986,7 @@ void Bounds::propagate(NodeId id, const Interval& values, Part& part, int depth)
   }
   if (node.kind == Kind::Cast) {
     const bool rounds = type == ComputeType::F32 && typeOf(node.a) == ComputeType::F64;
-    restrict(node.a, rounds ? unrounded(values, type) : values, part, depth);
+    confine(node.a, rounds ? unrounded(values, type) : values, part, depth);
     return;
   }
   if (node.kind != Kind::PW) {
@@ -994,16 +994,16 @@ void Bounds::propagate(NodeId id, const Interval& values, Part& part, int depth)
   }
   switch (node.fn) {
   case Fn::Neg:
-    restrict(node.a, negated(values), part, depth);
+    confine(node.a, negated(values), part, depth);
     return;
   case Fn::Abs: {
     const Interval x = look(node.a, part);
-    restrict(node.a,
-             Interval{x.lo > -values.lo ? values.lo : -values.hi,
-                      x.hi < values.lo ? -values.lo : values.hi,
-                      values.nan},
-             part,
-             depth);
+    confine(node.a,
+            Interval{x.lo > -values.lo ? values.lo : -values.hi,
+                     x.hi < values.lo ? -values.lo : values.hi,
+                     values.nan},
+            part,
+            depth);
     return;
   }
   case Fn::Min:
@@ -1012,8 +1012,8 @@ void Bounds::propagate(NodeId id, const Interval& values, Part& part, int depth)
     const bool least = node.fn == Fn::Min;
     const Interval beyond =
         least ? Interval{values.lo, Inf, true} : Interval{-Inf, values.hi, true};
-    restrict(node.a, beyond, part, depth);
-    restrict(node.b, beyond, part, depth);
+    confine(node.a, beyond, part, depth);
+    confine(node.b, beyond, part, depth);
     if (!values.nan) {
       const Interval a = look(node.a, part);
       const Interval b = look(node.b, part);
@@ -1022,24 +1022,24 @@ void Bounds::propagate(NodeId id, const Interval& values, Part& part, int depth)
       };
       const Interval extreme{values.lo, values.hi, false};
       if (cannot(b)) {
-        restrict(node.a, extreme, part, depth);
+        confine(node.a, extreme, part, depth);
       }
       if (cannot(a)) {
-        restrict(node.b, extreme, part, depth);
+        confine(node.b, extreme, part, depth);
       }
     }
     return;
   }
   case Fn::Select: {
     if (const auto taken = truthOf(look(node.a, part))) {
-      restrict(*taken ? node.b : node.c, values, part, depth);
+      confine(*taken ? node.b : node.c, values, part, depth);
       return;
     }
     for (const bool side : {true, false}) {
       const Interval there = value(side ? node.b : node.c, where(node.a, side, *current_));
       if (meet(there, values).isNone()) {
         imply(node.a, !side, part, depth);
-        restrict(side ? node.c : node.b, values, part, depth);
+        confine(side ? node.c : node.b, values, part, depth);
         return;
       }
     }
@@ -1081,7 +1081,7 @@ void Bounds::propagateArithmetic(
     }
     const bool contracts =
         arithmetic_.contracts && arena_[product].kind == Kind::PW && arena_[product].fn == Fn::Mul;
-    restrict(id, contracts ? unrounded(x, type) : x, part, depth);
+    confine(id, contracts ? unrounded(x, type) : x, part, depth);
   };
   const Interval wide = unrounded(values, type);
   switch (node.fn) {
@@ -1098,10 +1098,10 @@ void Bounds::propagateArithmetic(
       const Interval x = look(node.a, part);
       const double most = after(std::sqrt(std::max(wide.hi, 0.0)), ComputeType::F64);
       const double least = wide.lo > 0 ? before(std::sqrt(wide.lo), ComputeType::F64) : 0.0;
-      restrict(node.a,
-               Interval::number(x.lo > -least ? least : -most, x.hi < least ? -least : most),
-               part,
-               depth);
+      confine(node.a,
+              Interval::number(x.lo > -least ? least : -most, x.hi < least ? -least : most),
+              part,
+              depth);
       return;
     }
     for (const bool left : {true, false}) {
@@ -1113,7 +1113,7 @@ void Bounds::propagateArithmetic(
       }
       if (other.hasNumber() && !other.holds(0)) {
         other.nan = false;
-        restrict(left ? node.a : node.b, exact(Fn::Div, wide, other), part, depth);
+        confine(left ? node.a : node.b, exact(Fn::Div, wide, other), part, depth);
       }
     }
     return;
@@ -1126,12 +1126,12 @@ void Bounds::propagateArithmetic(
     if (!reciprocal) {
       const Interval by = look(divisor, part);
       if (by.isBounded() && (values.isBounded() || !by.holds(0))) {
-        restrict(node.a, exact(Fn::Mul, ratio, by), part, depth);
+        confine(node.a, exact(Fn::Mul, ratio, by), part, depth);
       }
     }
     const Interval dividend = reciprocal ? Interval::of(1.0) : look(node.a, part);
     if (dividend.isBounded() && !ratio.holds(0)) {
-      restrict(divisor, exact(Fn::Div, dividend, ratio), part, depth);
+      confine(divisor, exact(Fn::Div, dividend, ratio), part, depth);
     }
     return;
   }
@@ -1139,7 +1139,7 @@ void Bounds::propagateArithmetic(
     const Interval root = unrounded(values, type, ulps);
     const Interval positive = Interval::number(std::max(root.lo, 0.0), std::max(root.hi, 0.0));
     const Interval squared = exact(Fn::Mul, positive, positive);
-    restrict(node.a, Interval::number(std::max(squared.lo, 0.0), squared.hi), part, depth);
+    confine(node.a, Interval::number(std::max(squared.lo, 0.0), squared.hi), part, depth);
     return;
   }
   case Fn::Pow: {
@@ -1151,18 +1151,18 @@ void Bounds::propagateArithmetic(
     return;
   }
   case Fn::Floor:
-    restrict(node.a, exact(Fn::Add, values, Interval::number(0.0, 1.0)), part, depth);
+    confine(node.a, exact(Fn::Add, values, Interval::number(0.0, 1.0)), part, depth);
     return;
   case Fn::Ceil:
-    restrict(node.a, exact(Fn::Add, values, Interval::number(-1.0, 0.0)), part, depth);
+    confine(node.a, exact(Fn::Add, values, Interval::number(-1.0, 0.0)), part, depth);
     return;
   case Fn::Round:
-    restrict(node.a, exact(Fn::Add, values, Interval::number(-0.5, 0.5)), part, depth);
+    confine(node.a, exact(Fn::Add, values, Interval::number(-0.5, 0.5)), part, depth);
     return;
   case Fn::Log:
   case Fn::Log2:
   case Fn::Log10:
-    restrict(node.a, Interval::number(0.0, Inf), part, depth);
+    confine(node.a, Interval::number(0.0, Inf), part, depth);
     return;
   default:
     return;
@@ -1197,10 +1197,10 @@ void Bounds::propagatePower(
   const Interval x = look(base, part);
   const bool positive = !whole || x.lo > -smallest || (odd && power.lo > 0);
   const bool negative = x.hi < smallest || (odd && power.hi < 0);
-  restrict(base,
-           Interval::number(positive ? smallest : -largest, negative ? -smallest : largest),
-           part,
-           depth);
+  confine(base,
+          Interval::number(positive ? smallest : -largest, negative ? -smallest : largest),
+          part,
+          depth);
 }
 
 // ================================================================== states =====

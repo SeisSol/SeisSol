@@ -227,7 +227,8 @@ std::vector<double> projectScriptFields(const std::string& path,
     reader::scripting::CompiledReaderOptions options;
     options.backend.preferred = expr::BackendKind::RtcCpu;
     reader = std::make_unique<reader::scripting::CompiledReader>(
-        physics::fieldScope(storage.configs()).restrict(*program, configIdOf<Cfg>(), path, false),
+        physics::fieldScope(storage.configs())
+            .restrictProgram(*program, configIdOf<Cfg>(), path, false),
         nullptr,
         options);
   } else {
