@@ -336,7 +336,8 @@ seissol::expr::Domain domainOf(const Program& program,
       fail("the values of `" + name + "` are given twice");
     }
   }
-  // no backend divides less exactly
+  // no backend is less exact
+  domain.arithmetic.openCl = true;
   domain.arithmetic.quotientUlps = 3;
   if (domain.inputs.find("dt") == domain.inputs.end()) {
     // which a program knows that says when it is called

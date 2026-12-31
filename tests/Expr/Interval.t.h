@@ -153,6 +153,7 @@ std::string wrongInterval(Fn fn, std::uint64_t seed, int rounds) {
   const int count = arity(fn);
   Draws<T> draws(seed ^ (static_cast<std::uint64_t>(fn) << 32U));
   Arithmetic arithmetic;
+  arithmetic.openCl = seed % 2 == 0;
   arithmetic.quotientUlps = sizeof(T) == 4 ? 3 : 0;
   for (int round = 0; round < rounds; ++round) {
     std::array<Interval, 3> args{};
@@ -190,7 +191,7 @@ std::string wrongInterval(Fn fn, std::uint64_t seed, int rounds) {
       }
       T value = applyPw<T>(fn, values.data());
       const bool product = fn == Fn::Pow && values[1] == T(2);
-      const int ulps = isElementary(fn) && !product                       ? 4
+      const int ulps = isElementary(fn) && !product ? arithmetic.ulpsOf(fn, Type)
                        : fn == Fn::Div || fn == Fn::Rcp || fn == Fn::Sqrt ? arithmetic.quotientUlps
                                                                           : 0;
       if (ulps > 0) {
@@ -216,7 +217,9 @@ TEST_CASE_FIXTURE(SubnormalNumbers,
   for (const Fn fn : operations()) {
     CAPTURE(name(fn));
     CHECK(wrongInterval<double>(fn, 1, 20000) == "");
+    // with a maths library that OpenCL C allows, and with another one
     CHECK(wrongInterval<float>(fn, 2, 20000) == "");
+    CHECK(wrongInterval<float>(fn, 3, 20000) == "");
   }
 }
 

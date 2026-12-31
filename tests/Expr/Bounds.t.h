@@ -207,7 +207,8 @@ class RandomDomain {
         domain.inputs[name] = pieces;
       }
     }
-    domain.arithmetic.quotientUlps = type == ComputeType::F32 && random_() % 2 == 0 ? 3 : 0;
+    domain.arithmetic.openCl = type == ComputeType::F32 && random_() % 2 == 0;
+    domain.arithmetic.quotientUlps = domain.arithmetic.openCl && random_() % 2 == 0 ? 3 : 0;
     domain.arithmetic.contracts = random_() % 4 != 0;
   }
 

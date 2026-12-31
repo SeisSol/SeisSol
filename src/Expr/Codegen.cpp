@@ -57,7 +57,9 @@ std::string converted(const std::string& value, ComputeType from, ComputeType to
 /// and the minimum and maximum of whole numbers. A device has an instruction for the minimum and
 /// the maximum of its floating-point numbers, of which either zero may come out where both operands
 /// are zeros. The roundings to whole numbers give a zero without its sign in OpenCL C on a Data
-/// Center GPU Max, so they get it from the operand there.
+/// Center GPU Max, so they get it from the operand there. And in binary32, its sine, cosine and
+/// tanh exceed 1 by a unit in the last place at some numbers, of which sqrt(1 - cos(x)**2) would be
+/// NaN: functions with values from -1 to 1 are kept there (emitPrologue() in RtcGpu.cpp).
 std::string pwText(const Instruction& inst,
                    const std::string& a0,
                    const std::string& a1,
@@ -100,6 +102,11 @@ std::string pwText(const Instruction& inst,
   if (style == MathStyle::Unqualified && inst.type != ComputeType::I64 &&
       (inst.fn == Fn::Floor || inst.fn == Fn::Ceil || inst.fn == Fn::Round)) {
     return "copysign(" + substitute(expressionText(inst.fn), a0, a1, a2, type, style) + ", " + a0 +
+           ")";
+  }
+  if (style == MathStyle::Unqualified && inst.type == ComputeType::F32 &&
+      (inst.fn == Fn::Sin || inst.fn == Fn::Cos || inst.fn == Fn::Tanh || inst.fn == Fn::Erf)) {
+    return "seissol_expr_unit(" + substitute(expressionText(inst.fn), a0, a1, a2, type, style) +
            ")";
   }
   if (inst.strict && inst.type == ComputeType::F64) {

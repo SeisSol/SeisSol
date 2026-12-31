@@ -610,7 +610,8 @@ inline std::string wrongVerdict(std::uint64_t seed, ComputeType type, Verdicts& 
     domain.inputs[name] = {Interval::number(a, b)};
   }
   domain.inputs["group"] = {Interval::of(1.0), Interval::of(3.0)};
-  domain.arithmetic.quotientUlps = type == ComputeType::F32 && random() % 2 == 0 ? 3 : 0;
+  domain.arithmetic.openCl = type == ComputeType::F32 && random() % 2 == 0;
+  domain.arithmetic.quotientUlps = domain.arithmetic.openCl && random() % 2 == 0 ? 3 : 0;
   ProofOptions options;
   options.checkBudget = random() % 4 == 0 ? random() % 500 : 20000;
   options.outputCases = random() % 2 == 0 ? 20 : 0;

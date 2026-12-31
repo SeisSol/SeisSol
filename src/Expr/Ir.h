@@ -227,6 +227,27 @@ constexpr bool isElementary(Fn f) {
   }
 }
 
+/// By how many units in the last place OpenCL C lets the elementary function `f` be off in binary32
+/// (its specification, "Relative Error as ULPs"), but no less than the 4 that hold for the other
+/// maths libraries. On a Data Center GPU Max, pow is off by up to 7.2, tanh by 5.0 and tan by 4.6;
+/// in binary64, every function stays within 4 there as well.
+constexpr int openClUlps(Fn f) {
+  switch (f) {
+  case Fn::Erf:
+  case Fn::Pow:
+    return 16;
+  case Fn::Atan2:
+    return 6;
+  case Fn::Tan:
+  case Fn::Atan:
+  case Fn::Tanh:
+  case Fn::Atanh:
+    return 5;
+  default:
+    return 4;
+  }
+}
+
 struct Node {
   Kind kind{};
   // The type of the value (see ValueType): the target of a Cast. A frontend leaves it Real

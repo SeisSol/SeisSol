@@ -352,6 +352,47 @@ TEST_SUITE("ExprRtcCpu") {
     CHECK(deviating(BackendKind::RtcCuda, false) == 2 * Points);
   }
 
+  TEST_CASE("a function through OpenCL may be off in binary32 by what OpenCL C allows it") {
+    // pow by 16 ulp, sin by 4 as with any other library; each value is off by 12
+    constexpr std::size_t Points = 64;
+    const auto deviating = [&](ComputeType type, BackendKind kind, bool strict) {
+      Program program = loadCore("#!sderiv 1\nin x, y\nout u = pow(x, y)\nout v = sin(x)\n", "");
+      program.setComputeType(type);
+      CallPool pool;
+      std::vector<double> inputs(2 * Points);
+      std::vector<double> values(2 * Points);
+      const auto off = [&](double value) {
+        for (int step = 0; step < 12; ++step) {
+          value = type == ComputeType::F32
+                      ? static_cast<double>(std::nextafter(static_cast<float>(value), 100.0F))
+                      : std::nextafter(value, 100.0);
+        }
+        return value;
+      };
+      for (std::size_t k = 0; k < Points; ++k) {
+        pool.points.push_back(k);
+        pool.identities.push_back(k);
+        const double x = 0.25 + static_cast<double>(k) / 128.0;
+        const double y = 2.5 + static_cast<double>(k % 5);
+        inputs[k] = x;
+        inputs[Points + k] = y;
+        const auto x32 = static_cast<float>(x);
+        const auto y32 = static_cast<float>(y);
+        const bool single = type == ComputeType::F32;
+        values[k] = off(single ? std::pow(x32, y32) : std::pow(x, y));
+        values[Points + k] = off(single ? std::sin(x32) : std::sin(x));
+      }
+      df::GridStore store;
+      const auto found = compareValues(program, store, pool, inputs, values, kind, strict);
+      REQUIRE(found.has_value());
+      return found->deviating;
+    };
+    CHECK(deviating(ComputeType::F32, BackendKind::RtcOpenCl, false) == Points);
+    CHECK(deviating(ComputeType::F32, BackendKind::RtcOpenCl, true) == Points);
+    CHECK(deviating(ComputeType::F32, BackendKind::RtcCuda, false) == 2 * Points);
+    CHECK(deviating(ComputeType::F64, BackendKind::RtcOpenCl, false) == 2 * Points);
+  }
+
   TEST_CASE("a program with a grid lookup compiles and samples as the interpreter does") {
     // written out (expandLookups()): the compiled kernel reads the grid through its descriptor, in
     // both shapes, at points inside the grid and far beyond it

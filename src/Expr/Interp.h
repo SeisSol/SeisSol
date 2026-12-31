@@ -294,14 +294,16 @@ std::size_t chooseTileSize(std::int32_t peakSlots, ComputeType type, std::size_t
 
 /// A perturbed evaluation, the reference against which a backend on a GPU is checked (the
 /// specification's "Checking a GPU backend"): every operation of the maths library is off by up to
-/// `boundedUlps` ulp, the distance of another one, and every division and square root in binary32
-/// by up to `quotientUlps`, for a backend that does not round them correctly; by how many,
-/// SplitMix64 of `seed`, the point and the operation draws. The other operations, which a GPU
-/// computes as the interpreter does, stay as they are.
+/// `boundedUlps` ulp, the distance of another one, with `openCl` in binary32 by up to what OpenCL C
+/// allows (openClUlps()), and every division and square root in binary32 by up to `quotientUlps`,
+/// for a backend that does not round them correctly; by how many, SplitMix64 of `seed`, the point
+/// and the operation draws. The other operations, which a GPU computes as the interpreter does,
+/// stay as they are.
 struct Perturbation {
   bool on{false};
   std::uint64_t seed{0};
   int boundedUlps{4};
+  bool openCl{false};
   int quotientUlps{0};
 };
 

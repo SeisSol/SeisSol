@@ -1145,8 +1145,8 @@ void Bounds::propagateArithmetic(
   case Fn::Pow: {
     const Interval exponent = look(node.b, part);
     if (exponent.isPoint()) {
-      propagatePower(
-          node.a, exponent.lo, unrounded(values, type, arithmetic_.functionUlps), part, depth);
+      const Interval result = unrounded(values, type, arithmetic_.ulpsOf(Fn::Pow, type));
+      propagatePower(node.a, exponent.lo, result, part, depth);
     }
     return;
   }

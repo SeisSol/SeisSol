@@ -89,9 +89,16 @@ struct Arithmetic {
   /// How far the functions of a maths library may be off, in units in the last place, as the check
   /// of a compiled kernel assumes it (Perturbation::boundedUlps).
   int functionUlps{4};
+  /// Whether one of them is OpenCL C, which allows some functions more in binary32 (openClUlps()).
+  bool openCl{false};
   /// The same of the division and the square root in binary32, which OpenCL does not round
   /// correctly (Perturbation::quotientUlps).
   int quotientUlps{0};
+
+  /// How far the function `fn` of a maths library may be off in the type `type`.
+  [[nodiscard]] int ulpsOf(Fn fn, ComputeType type) const {
+    return openCl && type == ComputeType::F32 ? openClUlps(fn) : functionUlps;
+  }
 };
 
 /// The values of the operation `fn` on operands in the intervals `args` (arity(fn) of them), in the

@@ -154,7 +154,8 @@ class Machine {
     }
     const T value = applyPw<T>(node.fn, args.data());
     const bool quotient = node.fn == Fn::Div || node.fn == Fn::Rcp || node.fn == Fn::Sqrt;
-    const int ulps = isElementary(node.fn)        ? arithmetic_.functionUlps
+    constexpr ComputeType Type = sizeof(T) == 4 ? ComputeType::F32 : ComputeType::F64;
+    const int ulps = isElementary(node.fn)        ? arithmetic_.ulpsOf(node.fn, Type)
                      : quotient && sizeof(T) == 4 ? arithmetic_.quotientUlps
                                                   : 0;
     // (the power with the exponent 2 is a product)

@@ -214,6 +214,13 @@ void emitPrologue(std::ostringstream& out, GpuTarget target) {
       << " SeissolU64;\n\n";
   // and one for the whole numbers a program computes with (ComputeType::I64)
   codegen::emitIntegerType(out, target == GpuTarget::OpenCl);
+  if (target == GpuTarget::OpenCl) {
+    // the value of a function from -1 to 1 in binary32, of which the library may make a little more
+    // (pwText() in Codegen.cpp); a NaN stays one
+    out << deviceFunction(target) << " float seissol_expr_unit(float x) {\n"
+        << "  return x > 1.0f ? 1.0f : (x < -1.0f ? -1.0f : x);\n"
+        << "}\n\n";
+  }
 
   out << "// Lane indexing, factored out so the same source can be compiled and RUN on\n"
       << "// the host by a test that defines these differently. That is how the\n"

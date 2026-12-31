@@ -462,11 +462,12 @@ void TileInterpreter<T>::runStage(const StageCode& stage,
   // an operation that a backend may compute otherwise, off by up to its ulps per point
   const auto perturb = [&](const Instruction& inst, auto* dst) {
     using U = std::remove_pointer_t<decltype(dst)>;
+    constexpr bool Single = std::is_same_v<U, float>;
     int ulps = 0;
     if (isElementary(inst.fn)) {
-      ulps = perturbation_.boundedUlps;
+      ulps = Single && perturbation_.openCl ? openClUlps(inst.fn) : perturbation_.boundedUlps;
     } else if (inst.fn == Fn::Div || inst.fn == Fn::Rcp || inst.fn == Fn::Sqrt) {
-      ulps = std::is_same_v<U, float> ? perturbation_.quotientUlps : 0;
+      ulps = Single ? perturbation_.quotientUlps : 0;
     }
     if (ulps == 0) {
       return;

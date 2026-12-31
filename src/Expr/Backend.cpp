@@ -1233,6 +1233,8 @@ struct BackendArithmetic {
   bool perturbed{false};
   /// contracts products into sums (LowerOptions::contract)
   bool contracted{false};
+  /// with the functions of OpenCL C, which are off by more in binary32 (openClUlps())
+  bool openCl{false};
   /// by up to how many ulp a division or a square root in binary32 is off
   int quotientUlps{0};
 };
@@ -1356,6 +1358,7 @@ PoolReference interpret(const Program& program,
     perturbation.decisions = &moved;
     perturbation.perturbation.on = true;
     perturbation.perturbation.seed = splitMix64(static_cast<std::uint64_t>(run) + 1);
+    perturbation.perturbation.openCl = arithmetic.openCl;
     perturbation.perturbation.quotientUlps = arithmetic.quotientUlps;
     interpretAt<T>(
         program, lowered, quiet ? &*quiet : nullptr, points, perturbation, makeIo, values);
@@ -2270,6 +2273,7 @@ std::optional<BackendComparison> compareValues(const Program& program,
   arithmetic.stored = stored;
   arithmetic.perturbed = true;
   arithmetic.contracted = !strict;
+  arithmetic.openCl = kind == BackendKind::RtcOpenCl;
   // what OpenCL asks for in binary32, 2.5 and 3 ulp, unless its build asks for more
   arithmetic.quotientUlps = kind == BackendKind::RtcOpenCl && !strict ? 3 : 0;
   return compareAt(program, grids, pool, reads, backend, makeFloat, makeDouble, arithmetic);

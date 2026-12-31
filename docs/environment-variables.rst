@@ -806,16 +806,17 @@ compiler of the GPU, so that the interpreter can evaluate it the same way. And i
 another one (through OpenCL in binary32, so are its division and its square root). So each value has
 a tolerance: twice the largest deviation from the script as written of eight evaluations by the
 interpreter, with the fused multiply-adds of the kernel and with every function of the maths library
-off by up to four ulp; where the kernel lies beyond that, up to 504 more evaluations may widen it.
-It is at least the smallest normal number of the type, below which a GPU may give zero. A point
-where one of the evaluations decides a ``select`` otherwise counts as unstable. A kernel that still
-deviates stops the run with the point and both values (``SEISSOL_EXPR_CHECK=warn`` lets it go on
-with a warning, ``off`` skips the check). ``strict = 1`` in ``&scripts`` makes a GPU compute the
-scripts as written, at some cost of throughput: without fused multiply-adds, and with division and
-square root correctly rounded also through OpenCL, so that only its maths library makes its values
-differ from those of the CPU -- for a run compared with a CPU run, where a condition near its
-threshold or a state that accumulates would otherwise decide or sum otherwise. The scripts evaluated
-once, at setup, run on the host, with the bits of the interpreter, on every build.
+off by up to four ulp (through OpenCL in binary32 by as much as OpenCL C allows it, up to 16 for
+``pow``); where the kernel lies beyond that, up to 504 more evaluations may widen it. It is at least
+the smallest normal number of the type, below which a GPU may give zero. A point where one of the
+evaluations decides a ``select`` otherwise counts as unstable. A kernel that still deviates stops
+the run with the point and both values (``SEISSOL_EXPR_CHECK=warn`` lets it go on with a warning,
+``off`` skips the check). ``strict = 1`` in ``&scripts`` makes a GPU compute the scripts as written,
+at some cost of throughput: without fused multiply-adds, and with division and square root correctly
+rounded also through OpenCL, so that only its maths library makes its values differ from those of
+the CPU -- for a run compared with a CPU run, where a condition near its threshold or a state that
+accumulates would otherwise decide or sum otherwise. The scripts evaluated once, at setup, run on
+the host, with the bits of the interpreter, on every build.
 
 For the check of a kernel on a GPU, SeisSol copies back what the points of the pool read -- their
 inputs, the states before the call, and for a derived output the coefficients of their cells -- and

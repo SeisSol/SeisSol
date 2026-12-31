@@ -160,7 +160,8 @@ Interval quotient(const Interval& x, const Interval& y, int ulps) {
 }
 
 /// The values of a function that increases where it is defined, from `from` to `to`, off by `ulps`;
-/// they are no less than `least` and no greater than `greatest` in any library.
+/// they are no less than `least` and no greater than `greatest` in any library, or a kernel keeps
+/// them there (pwText() in Codegen.cpp).
 template <typename T>
 Interval increasing(Fn fn,
                     const Interval& x,
@@ -403,7 +404,7 @@ Interval signOf(const Interval& x) {
 template <typename T>
 Interval applyTyped(Fn fn, const Interval* args, const Arithmetic& arithmetic) {
   const Interval& x = args[0];
-  const int ulps = arithmetic.functionUlps;
+  const int ulps = arithmetic.ulpsOf(fn, sizeof(T) == 4 ? ComputeType::F32 : ComputeType::F64);
   const int quotientUlps = std::is_same_v<T, float> ? arithmetic.quotientUlps : 0;
   switch (fn) {
   case Fn::Neg:

@@ -1013,6 +1013,54 @@ TEST_SUITE("expr conformance") {
     }
   }
 
+  TEST_CASE("every backend keeps the functions within the range of their values") {
+    // Which the proofs of the checks build on (Interval.cpp), and a script as well: next to its
+    // extremes, a function that is off by a unit in the last place may leave it, and
+    // sqrt(1 - cos(x)**2) is NaN.
+    constexpr std::size_t Points = 1U << 16U;
+    Program program = loadCore("#!sderiv 1\n"
+                               "in x, y, z\n"
+                               "out sine = sin(x)\n"
+                               "out cosine = cos(x)\n"
+                               "out tanh_y = tanh(y)\n"
+                               "out erf_y = erf(y)\n"
+                               "out below_one = 2 - cosh(z)\n"
+                               "out below_zero = 0 - acosh(1 + abs(z))\n"
+                               "out below_too = 0 - acos(1 - abs(z))\n",
+                               "");
+    const std::vector<double> most = {1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0};
+    std::uint64_t state = 0x4a6eULL;
+    const auto signedly = [&](double value) { return uniform(state) < 0.5 ? -value : value; };
+    std::vector<std::vector<double>> points(Points);
+    for (auto& point : points) {
+      // near a multiple of pi / 2; where tanh and erf reach 1; and near 0
+      const double extreme = std::round(8000.0 * (uniform(state) - 0.5)) * std::acos(0.0);
+      point = {extreme + signedly(std::exp2(-30.0 * uniform(state))),
+               signedly(1.0 + 11.0 * uniform(state)),
+               signedly(std::exp2(-30.0 * uniform(state)))};
+    }
+    for (const auto type : {ComputeType::F64, ComputeType::F32}) {
+      program.setComputeType(type);
+      for (const auto backend : backends()) {
+        CAPTURE(name(backend));
+        CAPTURE(static_cast<int>(type));
+        const auto values = outputsAt(program, points, backend);
+        if (!values.has_value()) {
+          MESSAGE("this build has no backend " << name(backend) << " at hand");
+          continue;
+        }
+        for (std::size_t o = 0; o < most.size(); ++o) {
+          CAPTURE(program.outputs()[o].name);
+          std::size_t beyond = 0;
+          for (const auto& at : *values) {
+            beyond += at[o] <= most[o] && (o > 3 || at[o] >= -1.0) ? 0 : 1;
+          }
+          CHECK(beyond == 0);
+        }
+      }
+    }
+  }
+
   TEST_CASE("a device computes as written where the run asks for it (scripts.strict)") {
     const BackendKind device = deviceBackendOfBuild();
     if (device == BackendKind::RtcCpu) {

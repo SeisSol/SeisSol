@@ -81,9 +81,11 @@ expr::Domain ScriptDomain::domain(std::optional<ConfigId> material) const {
   add(points_);
   domain.statesFromElsewhere = restarted_;
   // a device contracts products into sums and divides less exactly in binary32, unless it is to
-  // compute as written; the host computes as written, and proves no more, so that both test alike
+  // compute as written, and its functions may be those of OpenCL C; the host computes as written,
+  // and proves no more, so that both test alike
   const bool strict = expr::scriptSettings().strict;
   domain.arithmetic.contracts = !strict;
+  domain.arithmetic.openCl = true;
   domain.arithmetic.quotientUlps = strict ? 0 : 3;
   return domain;
 }

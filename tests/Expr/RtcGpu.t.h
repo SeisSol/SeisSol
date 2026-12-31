@@ -1062,6 +1062,40 @@ TEST_SUITE("ExprRtcGpu") {
     }
   }
 
+  TEST_CASE("a function with values from -1 to 1 is kept there in binary32 in OpenCL C") {
+    for (const auto computeType : {ComputeType::F64, ComputeType::F32}) {
+      CAPTURE(static_cast<int>(computeType));
+      Program program = compileSderivModule("in x\nout def a = sin(x)\nout def b = cos(x)\nout def "
+                                            "c = tanh(x)\nout def d = erf(x)\n");
+      program.setComputeType(computeType);
+      std::vector<double> x(2);
+      std::vector<double> out(2);
+      DataTable table(2);
+      table.bindViewConst<double>("x", Direction::In, x.data());
+      for (const char* name : {"a", "b", "c", "d"}) {
+        table.bindView<double>(name, Direction::Out, out.data());
+      }
+      const Binding binding = Binding::bind(program, table);
+      const GpuLayout layout = gpuLayoutOf(binding);
+      const std::string opencl = emitGpuSource(program, lower(program), layout, GpuTarget::OpenCl);
+      for (const std::string function : {"sin", "cos", "tanh", "erf"}) {
+        CAPTURE(function);
+        CHECK((opencl.find("seissol_expr_unit((" + function + "(") != std::string::npos) ==
+              (computeType == ComputeType::F32));
+      }
+      bool ran = false;
+      std::string log;
+      const bool accepted = openclAccepts(opencl, ran, log);
+      if (ran) {
+        INFO(log);
+        CHECK(accepted);
+      }
+      // the others stay there by themselves
+      CHECK(emitGpuSource(program, lower(program), layout, GpuTarget::Cuda)
+                .find("seissol_expr_unit") == std::string::npos);
+    }
+  }
+
   TEST_CASE("the device source of a percentile is valid for every target, in either type") {
     for (const auto computeType : {ComputeType::F64, ComputeType::F32}) {
       CAPTURE(static_cast<int>(computeType));
