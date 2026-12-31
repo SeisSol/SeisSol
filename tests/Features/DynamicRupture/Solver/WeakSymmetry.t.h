@@ -891,7 +891,10 @@ TEST_CASE_TEMPLATE_DEFINE("The prediction of a cell with a weak symmetry" *
     typename At::Dofs change;
     time.evaluate(changePowers.data(), derivatives, change);
 
-    const auto [points, weights] = quadrature::simplexRule<Face::Dim>(Cfg::ConvergenceOrder + 1);
+    // (Clang 18 cannot capture a structured binding where OpenMP is on)
+    const auto rule = quadrature::simplexRule<Face::Dim>(Cfg::ConvergenceOrder + 1);
+    const auto& points = rule.first;
+    const auto& weights = rule.second;
     for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
       CAPTURE(sim);
       const typename At::Coefficients received = At::coefficients(integral, sim);
