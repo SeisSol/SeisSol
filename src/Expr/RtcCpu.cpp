@@ -36,6 +36,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <random>
 #include <sstream>
 #include <string>
 #include <sys/mman.h>
@@ -577,10 +578,11 @@ std::string readFile(const std::string& path) {
   return content;
 }
 
-/// Writes `content` to `path` through a temporary file and a rename.
+/// Writes `content` to `path` through a temporary file and a rename. The name of that file has a
+/// random number, as processes on different nodes that share the directory may have the same one.
 void writeFileAtomically(const std::string& path, const std::string& content) {
   const std::string temporary =
-      path + ".tmp." + std::to_string(getpid()) + "." + std::to_string(std::rand());
+      path + ".tmp." + std::to_string(getpid()) + "." + std::to_string(std::random_device{}());
   std::FILE* file = std::fopen(temporary.c_str(), "wb");
   if (file == nullptr) {
     return;
