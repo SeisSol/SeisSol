@@ -33,11 +33,13 @@ namespace seissol::physics {
 /// `t`, the simulation `sim`, and the parameters of the material of the cell by the names
 /// `parameters` (model::scriptParameterNames). A quantity it does not give is zero.
 ///
-/// A script that compiles to a program (an sderiv module, or a Lua model) is evaluated
-/// by one kernel per thread, made here, with the points and values of a call passed as bases --
-/// the boundary condition asks for a few points per face and time step, which is far too often to
-/// bind a table each time. Any other script (easi) is evaluated by one reader per thread, which is
-/// correct but slow.
+/// Its program (of an sderiv module, a Lua model, or an easi file through the easi walker) is
+/// evaluated by one kernel per thread, made here, with the points and values of a call passed as
+/// bases -- the boundary condition asks for a few points per face and time step, which is far too
+/// often to bind a table each time. Of an easi file, it is the program of the quantities the file
+/// supplies. easi evaluates a file the walker does not translate, and any with SEISSOL_EASI=easi,
+/// by one reader per thread, which is correct but slow; with SEISSOL_EASI=check, it evaluates some
+/// calls of every thread as well, and takes over where its values differ.
 class ScriptField : public InitialFieldOf<ScriptField> {
   public:
   /// A condition on the material of a cell, given the parameters of the material (in the order of
@@ -48,7 +50,7 @@ class ScriptField : public InitialFieldOf<ScriptField> {
   /// once the field is evaluated -- not before, since a script that serves as an initial condition
   /// only is fine with that (it may read the mesh group, for one).
   ///
-  /// `hasTime` says whether an easi script reads the time, as for the initial condition.
+  /// `hasTime` says whether an easi file reads the time, as for the initial condition.
   /// `filter`, if given, transforms the program of a script that compiles before it is used (in a
   /// run of several configurations, it restricts it to one of them; see ScriptScope).
   ScriptField(const std::string& path,
@@ -103,8 +105,12 @@ class ScriptField : public InitialFieldOf<ScriptField> {
   /// is an error. For a scenario that SeisSol writes for one kind of material.
   void checkMaterial(MaterialCheck check);
 
-  /// Whether the script compiled, and calls run a kernel rather than a reader.
+  /// Whether the script compiled, and calls run a kernel rather than easi.
   [[nodiscard]] bool compiled() const;
+
+  /// Whether the script compiled and easi compares its values with those of the program, at the
+  /// first, the second, the fourth, the eighth ... call of every thread (SEISSOL_EASI=check).
+  [[nodiscard]] bool comparedWithEasi() const;
 
   /// The program of a script that compiled, else null.
   [[nodiscard]] const expr::Program* program() const;

@@ -18,6 +18,7 @@
 #include "EasiWalker.t.h"
 #endif
 
+#include "CompiledReader.t.h"
 #include "Datafield/AsagiLite.t.h"
 #include "Datafield/CellData.t.h"
 #include "Datafield/GridStore.t.h"

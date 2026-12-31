@@ -1,0 +1,16 @@
+{
+  "comment": [
+    "Error thresholds for a state that the scheme represents exactly, by the",
+    "precision of the configuration alone: what is left is the rounding."
+  ],
+  "entries": {
+    "*/double": {
+      "L2_rel": 1e-11,
+      "LInf_rel": 1e-10
+    },
+    "*/single": {
+      "L2_rel": 1e-3,
+      "LInf_rel": 1e-2
+    }
+  }
+}

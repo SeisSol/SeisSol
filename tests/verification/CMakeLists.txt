@@ -125,7 +125,7 @@ foreach (preset box6 box48 skew48 fault48 faultskew48 mat48 periodicx72 periodic
   seissol_add_minimesh(NAME ${preset} PRESET ${preset})
 endforeach()
 
-# Dirichlet and Analytical are left out for now. Free surface with gravity is
+# Dirichlet is left out for now. Free surface with gravity is
 # meant for acoustic media only. fsg2 is there for cells with two such faces,
 # a case still to be looked at in the implementation. A Kuhn tetrahedron
 # touches exactly one lower and one upper cube plane, on different axes, so
@@ -140,6 +140,8 @@ seissol_add_minimesh(NAME box6-fsg2 PRESET box6
 # the one, and two of the other
 seissol_add_minimesh(NAME box48-sides PRESET box48
                      ARGS --bc all=outflow,ymax=free-surface,xmax=dirichlet)
+# the state behind every side known
+seissol_add_minimesh(NAME skew48-analytical PRESET skew48 ARGS --bc all=analytical)
 # two material groups, each of which takes two of four ranks: the first rank has no cell of the
 # second group, nor one next to it
 seissol_add_minimesh(NAME mat96 PRESET open96 ARGS --group-split x)

@@ -15,17 +15,23 @@
 #include "Parallel/OpenMP.h"
 #include "Physics/ScriptScope.h"
 #include "Reader/Datafield/Grid.h"
+#include "Reader/Scripting/CompiledReader.h"
 #include "Reader/Scripting/DataReader.h"
 #include "Reader/Scripting/DataTable.h"
 #include "Reader/Scripting/ReaderBuilder.h"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <optional>
+#include <set>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <utils/logger.h>
@@ -37,6 +43,7 @@ namespace {
 
 using reader::scripting::DataTable;
 using reader::scripting::Direction;
+using reader::scripting::EasiMode;
 
 /// Points a kernel is bound for; a call with more runs in pieces.
 constexpr std::size_t Capacity = 1024;
@@ -85,13 +92,19 @@ struct ScriptField::Impl {
     std::unique_ptr<DataTable> table;
     std::unique_ptr<expr::Binding> binding;
     std::unique_ptr<expr::Kernel> kernel;
-    std::unique_ptr<reader::scripting::DataReader> reader;
     std::vector<const void*> inputBases;
     std::vector<void*> outputBases;
     std::vector<double> scratch;
     std::vector<double> parameters;
+    // easi, where it evaluates the field or compares its values: with the calls so far then, and
+    // the values of the last one
+    std::unique_ptr<reader::scripting::DataReader> easi;
+    std::size_t calls{0};
+    std::vector<double> compared;
   };
   std::vector<Thread> threads;
+  // whether the values of easi differed from those of the program, which it then replaces
+  std::atomic<bool> distrusted{false};
 
   Thread& thread() {
     const auto id = seissol::OpenMP::threadId();
@@ -101,7 +114,77 @@ struct ScriptField::Impl {
     }
     return threads[id];
   }
+
+  /// The values of the quantities the easi file gives into `values`, as evaluateValues() has them;
+  /// those of the others stay.
+  void evaluateByEasi(Thread& thread,
+                      double time,
+                      const std::array<double, 3>* points,
+                      std::size_t count,
+                      double* values) const;
+
+  /// Compares `values`, those of the program, with the ones of easi. Where they differ, easi's take
+  /// their place, now and from the next call on.
+  void compareWithEasi(Thread& thread,
+                       double time,
+                       const std::array<double, 3>* points,
+                       std::size_t count,
+                       double* values);
 };
+
+void ScriptField::Impl::evaluateByEasi(Thread& thread,
+                                       double time,
+                                       const std::array<double, 3>* points,
+                                       std::size_t count,
+                                       double* values) const {
+  DataTable table(count);
+  table.bindViewConst<double>("x", Direction::In, points->data(), 3, 0);
+  table.bindViewConst<double>("y", Direction::In, points->data(), 3, 1);
+  table.bindViewConst<double>("z", Direction::In, points->data(), 3, 2);
+  table.bindConstant<double>("t", time);
+  for (const auto& name : thread.easi->outputVars()) {
+    const auto found = std::find(quantities.begin(), quantities.end(), name);
+    if (found != quantities.end()) {
+      table.bindView<double>(name,
+                             Direction::Out,
+                             values + static_cast<std::size_t>(found - quantities.begin()) * count);
+    }
+  }
+  thread.easi->call(table);
+}
+
+void ScriptField::Impl::compareWithEasi(Thread& thread,
+                                        double time,
+                                        const std::array<double, 3>* points,
+                                        std::size_t count,
+                                        double* values) {
+  auto& expected = thread.compared;
+  expected.assign(count * quantities.size(), 0.0);
+  evaluateByEasi(thread, time, points, count, expected.data());
+  double worst = 0;
+  std::size_t worstIndex = 0;
+  for (std::size_t i = 0; i < expected.size(); ++i) {
+    const double deviation = reader::scripting::relativeDeviation(values[i], expected[i]);
+    if (deviation > worst) {
+      worst = deviation;
+      worstIndex = i;
+    }
+  }
+  if (worst <= reader::scripting::CompiledReaderOptions{}.differentialTolerance) {
+    return;
+  }
+  if (!distrusted.exchange(true)) {
+    const auto& point = points[worstIndex % count];
+    std::ostringstream where;
+    where.precision(std::numeric_limits<double>::max_digits10);
+    where << quantities[worstIndex / count] << " at x = " << point[0] << ", y = " << point[1]
+          << ", z = " << point[2] << ", t = " << time << ": " << values[worstIndex]
+          << " rather than " << expected[worstIndex];
+    logWarning() << "The program of the scripted field" << path << "differs from easi by" << worst
+                 << "(relative) in" << where.str() << "-- easi evaluates the field from here on.";
+  }
+  std::copy(expected.begin(), expected.end(), values);
+}
 
 ScriptField::ScriptField(const std::string& path,
                          std::vector<std::string> quantities,
@@ -116,20 +199,36 @@ ScriptField::ScriptField(const std::string& path,
   impl_->simulation = static_cast<double>(simulation);
   impl_->threads.resize(std::max<std::size_t>(1, seissol::OpenMP::threadCount()));
 
-  std::string reason;
-  impl_->program = reader::scripting::buildProgram(path, &reason);
-  if (!impl_->program.has_value()) {
-    const auto dimensions = hasTime ? std::vector<std::string>{"t", "x", "y", "z"}
-                                    : std::vector<std::string>{"x", "y", "z"};
+  // an easi file is given the position, and the time if it reads it, and asked for the quantities
+  // it supplies: a script of another kind says itself what it reads and gives
+  const auto dimensions = hasTime ? std::vector<std::string>{"t", "x", "y", "z"}
+                                  : std::vector<std::string>{"x", "y", "z"};
+  const auto supplied = [this](const std::set<std::string>& names) {
+    std::vector<std::string> asked;
+    std::copy_if(impl_->quantities.begin(),
+                 impl_->quantities.end(),
+                 std::back_inserter(asked),
+                 [&](const auto& name) { return names.contains(name); });
+    return asked;
+  };
+  const bool easi = reader::scripting::isEasiFile(path);
+  const auto mode = easi ? reader::scripting::easiMode() : EasiMode::Walker;
+  std::string reason = "SEISSOL_EASI=easi";
+  if (mode != EasiMode::Easi) {
+    impl_->program = reader::scripting::buildProgram(path, dimensions, supplied, &reason);
+  }
+  if (!impl_->program.has_value() && !easi) {
+    // a Lua model the frontend does not translate: there is no interpreter of Lua
+    logError() << "The scripted field" << path << "is not translated:" << reason;
+  }
+  if (!impl_->program.has_value() || mode == EasiMode::Check) {
     for (auto& thread : impl_->threads) {
-      thread.reader = reader::scripting::buildInterpretedReader(path, dimensions);
-      if (thread.reader == nullptr) {
-        // a Lua model the frontend does not translate: there is no interpreter of Lua
-        logError() << "The scripted field" << path << "is not translated:" << reason;
-      }
+      thread.easi = reader::scripting::buildEasiReader(path, dimensions);
     }
-    logInfo() << "The scripted field" << path
-              << "is evaluated through its interpreted reader, which is slow --" << reason;
+  }
+  if (!impl_->program.has_value()) {
+    logInfo() << "easi evaluates the scripted field" << path
+              << "a few points at a time, which is slow:" << reason;
     return;
   }
   if (filter) {
@@ -240,6 +339,10 @@ void ScriptField::checkMaterial(MaterialCheck check) { impl_->check = std::move(
 
 bool ScriptField::compiled() const { return impl_->program.has_value(); }
 
+bool ScriptField::comparedWithEasi() const {
+  return impl_->program.has_value() && impl_->threads.front().easi != nullptr;
+}
+
 const expr::Program* ScriptField::program() const {
   return impl_->program.has_value() ? &*impl_->program : nullptr;
 }
@@ -276,27 +379,8 @@ void ScriptField::evaluateValues(double time,
   }
   std::fill_n(values, count * impl_->quantities.size(), 0.0);
 
-  if (!impl_->program.has_value()) {
-    DataTable table(count);
-    table.bindViewConst<double>("x", Direction::In, points->data(), 3, 0);
-    table.bindViewConst<double>("y", Direction::In, points->data(), 3, 1);
-    table.bindViewConst<double>("z", Direction::In, points->data(), 3, 2);
-    table.bindConstant<double>("t", time);
-    table.bindConstant<double>("sim", impl_->simulation);
-    for (std::size_t i = 0; i < impl_->parameters.size(); ++i) {
-      table.bindConstant<double>(impl_->parameters[i], parameters[i]);
-    }
-    // every output of the reader needs a column; those that are no quantity go to the scratch
-    std::vector<double> discard(count);
-    for (const auto& name : thread.reader->outputVars()) {
-      const auto found = std::find(impl_->quantities.begin(), impl_->quantities.end(), name);
-      table.bindView<double>(name,
-                             Direction::Out,
-                             found == impl_->quantities.end()
-                                 ? discard.data()
-                                 : values + (found - impl_->quantities.begin()) * count);
-    }
-    thread.reader->call(table);
+  if (!impl_->program.has_value() || impl_->distrusted) {
+    impl_->evaluateByEasi(thread, time, points, count, values);
     return;
   }
   if (impl_->outputQuantity.empty()) {
@@ -335,6 +419,9 @@ void ScriptField::evaluateValues(double time,
     args.first = 0;
     args.count = pieceCount;
     thread.kernel->run(args);
+  }
+  if (thread.easi != nullptr && std::has_single_bit(++thread.calls)) {
+    impl_->compareWithEasi(thread, time, points, count, values);
   }
 }
 

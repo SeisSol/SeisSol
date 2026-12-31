@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <memory>
 #include <set>
 #include <stdexcept>
@@ -38,18 +39,18 @@ std::vector<std::string> namesOf(const std::vector<expr::VarSpec>& specs) {
   return names;
 }
 
+} // namespace
+
 double relativeDeviation(double a, double b) {
-  if (std::isnan(a) && std::isnan(b)) {
+  if (a == b || (std::isnan(a) && std::isnan(b))) {
     return 0.0;
   }
-  if (a == b) {
-    return 0.0;
+  if (!std::isfinite(a) || !std::isfinite(b)) {
+    return std::numeric_limits<double>::infinity();
   }
   const double scale = std::max({std::fabs(a), std::fabs(b), 1.0});
   return std::fabs(a - b) / scale;
 }
-
-} // namespace
 
 CompiledReader::CompiledReader(expr::Program program,
                                std::unique_ptr<DataReader> reference,

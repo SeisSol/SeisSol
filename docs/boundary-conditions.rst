@@ -215,20 +215,20 @@ convergence against a known solution rather than to model a physical boundary.
 
 The scenario has to be one that can be evaluated at an arbitrary time, not only at
 :math:`t = 0`. Every analytically given scenario in :doc:`initial-condition` qualifies,
-and so does a script (``cICType = 'script'``), evaluated at the times of the quadrature;
-a script that does not read ``t`` gives the same state at every time. A script that
-compiles (an sderiv module, or a Lua model the Lua frontend translates) becomes one program that
-evaluates it at all times of the quadrature of a timestep and integrates it, so that
-what does not depend on the time is computed once per face. Fused simulations of the
-same script share that program, with ``sim`` as its input. The scenarios SeisSol has
-built in are such scripts as well; only an easi file is evaluated at one time after the
-other.
+and so does an easi file or a script (``cICType = 'easi'`` or ``'script'``), evaluated at the
+times of the quadrature; one that does not read ``t`` gives the same state at every time.
+It becomes one program that evaluates it at all times of the quadrature of a timestep and
+integrates it, so that what does not depend on the time is computed once per face. Fused
+simulations of the same script share that program, with ``sim`` as its input. The scenarios
+SeisSol has built in are such scripts as well. Only what easi evaluates itself (an easi file that
+is not translated into a program, or any with ``SEISSOL_EASI=easi`` or ``check``; see
+:ref:`scripts`) is evaluated at one time after the other, which is much slower.
 
 In a device build, the program runs on the device, as one kernel for all faces of a side of
 the cells of a layer, which reads the nodes of the faces and the parameters of the materials
-where they are. The initial condition then has to be a script that compiles: an easi file is
-rejected at startup, as is a build without the runtime
-compiler of its device (NVRTC, HIPRTC, or the kernel compiler of SYCL).
+where they are. An easi file that is not translated into a program is rejected at startup then, as
+is a build without the runtime compiler of its device (NVRTC, HIPRTC, or the kernel compiler of
+SYCL).
 
 .. _nonlinear_dirichlet:
 

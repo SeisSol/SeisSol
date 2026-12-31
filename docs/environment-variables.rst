@@ -146,9 +146,8 @@ filters, ``!Include``), ``!ConstantMap``, ``!AffineMap``, ``!PolynomialMap``, ``
 Impala of ``!FunctionMap`` and the Lua of ``!LuaMap`` (with the Lua frontend, below). A file with
 Lua outside the subset of the frontend, or with a grid that SeisSol cannot read, such as one in the
 classic format of NetCDF, which is not HDF5, is evaluated by easi; the log says so, and names the
-component and the line. An easi file that gives the state at an analytical boundary is always
-evaluated by easi. A build without easi (``EASI=OFF``) reads all other easi files, and stops with an
-error at these. In a grid of ``!ASAGI`` whose nodes are at different distances, the walker
+component and the line. A build without easi (``EASI=OFF``) reads all other easi files, and stops
+with an error at these. In a grid of ``!ASAGI`` whose nodes are at different distances, the walker
 interpolates between the nodes where they are, as easi and ASAGI do from the versions on that know
 such grids; earlier ones (without ``ASAGI_HAS_COORDINATES`` in ``asagi.h``) place the nodes at equal
 distances between the two ends, which gives other values. The Impala of a
@@ -161,7 +160,8 @@ the right, ``a - b + c`` as ``a - (b + c)`` and ``a / b * c`` as ``a / (b * c)``
 where a chain meant something else there. ``SEISSOL_EASI=easi`` evaluates every easi file by easi;
 ``SEISSOL_EASI=check`` compares the program with easi at its first call, and falls back to easi
 where they differ -- with easi 1.5 to 1.7, where such a chain or another of its differences
-changes a value.
+changes a value. At an analytical boundary, which calls it face by face, it compares some of the
+later calls as well; in a device build, that boundary runs on the device, and is not compared.
 
 Lua, the ``!LuaMap`` of an easi file and a Lua model (``lua:file`` or a ``.lua`` file), is
 translated into a program as well (the Lua frontend), without a Lua VM: the program computes what

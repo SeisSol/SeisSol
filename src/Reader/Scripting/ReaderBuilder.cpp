@@ -176,21 +176,12 @@ std::unique_ptr<DataReader> makeEasiReader(const std::string& path,
 
 /// An easi file: translated into a program by the easi walker where it translates the file, else
 /// evaluated by easi, with a note that names the component it does not translate -- an error in a
-/// build without easi. SEISSOL_EASI=easi evaluates every file by easi; SEISSOL_EASI=check compares
-/// the program with easi at its first call, and falls back to easi where they differ.
+/// build without easi. With EasiMode::Check, the program falls back to easi where they differ.
 std::unique_ptr<DataReader> buildEasi(const std::string& path,
                                       const std::vector<std::string>& dimensions) {
-  const char* given = std::getenv("SEISSOL_EASI");
-  const std::string mode = given == nullptr ? std::string("walker") : std::string(given);
-  if (mode == "easi") {
+  const auto mode = easiMode();
+  if (mode == EasiMode::Easi) {
     return makeEasiReader(path, dimensions);
-  }
-  if (mode != "walker" && mode != "check") {
-    logError() << "SEISSOL_EASI is easi, walker or check, not" << mode;
-  }
-  if (mode == "check" && !EasiReader::Available) {
-    logError() << "SEISSOL_EASI=check compares with easi, which this build does not have"
-               << "(EASI=OFF).";
   }
   std::string reason;
   try {
@@ -200,7 +191,7 @@ std::unique_ptr<DataReader> buildEasi(const std::string& path,
     query.parameters = easiParameters(path, dimensions);
     static_cast<void>(easiProgram(path, query));
     auto reader = std::make_unique<EasiProgramReader>(
-        path, dimensions, mode == "check" ? &makeEasiReader : nullptr);
+        path, dimensions, mode == EasiMode::Check ? &makeEasiReader : nullptr);
     logInfo() << "The easi file" << path << "is translated into a program (the easi walker).";
     return reader;
   } catch (const EasiUnsupported& error) {
@@ -254,13 +245,27 @@ std::string fileOf(const std::string& path) {
 
 } // namespace
 
-std::unique_ptr<DataReader> buildInterpretedReader(const std::string& path,
-                                                   const std::vector<std::string>& defaultInArgs) {
-  const auto kind = kindOf(path);
-  if (kind == "easi") {
-    return std::make_unique<EasiReader>(fileOf(path), defaultInArgs);
+EasiMode easiMode() {
+  const char* given = std::getenv("SEISSOL_EASI");
+  const std::string mode = given == nullptr ? std::string("walker") : std::string(given);
+  if (mode == "easi") {
+    return EasiMode::Easi;
   }
-  return nullptr;
+  if (mode != "walker" && mode != "check") {
+    logError() << "SEISSOL_EASI is easi, walker or check, not" << mode;
+  }
+  if (mode == "check" && !EasiReader::Available) {
+    logError() << "SEISSOL_EASI=check compares with easi, which this build does not have"
+               << "(EASI=OFF).";
+  }
+  return mode == "check" ? EasiMode::Check : EasiMode::Walker;
+}
+
+bool isEasiFile(const std::string& path) { return kindOf(path) == "easi"; }
+
+std::unique_ptr<DataReader> buildEasiReader(const std::string& path,
+                                            const std::vector<std::string>& dimensions) {
+  return makeEasiReader(fileOf(path), dimensions);
 }
 
 std::optional<expr::Program>

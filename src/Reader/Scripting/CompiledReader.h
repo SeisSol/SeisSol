@@ -42,6 +42,10 @@ struct CompiledReaderOptions {
   double differentialTolerance{1e-10};
 };
 
+/// How far two evaluations of a value are apart: relative to the larger one, or absolute below 1.
+/// Nothing for the same value, or two that are no number; infinitely far, if only one is finite.
+[[nodiscard]] double relativeDeviation(double a, double b);
+
 /// A DataReader that evaluates a compiled expr::Program.
 ///
 /// Frontend-agnostic on purpose: it takes a Program, not a script. Tracing or

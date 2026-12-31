@@ -42,8 +42,7 @@ For example, for elastic (and viscoelastic etc.), a (rather nonsensical) constan
 
 Of course, one may use Lua functions or ASAGI as input as well for several variables.
 The parameter ``hastime`` indicates that the easi file has ``t`` as a time input variable besides the spatial coordinates (``x,y,z``).
-This way, the easi boundary condition can be used for comparing against after time has passed (e.g. for convergence tests).
-However, it requires easi 1.5.0 or higher to function correctly.
+This way, the easi initial condition can be used for comparing against after time has passed (e.g. for convergence tests), and it can serve an analytical boundary (see :doc:`boundary-conditions`).
 
 The file can also be a program: ``filename = 'sderiv:$FILE'`` for an sderiv module, or
 ``filename = 'lua:$FILE'`` for a Lua model, which then give the quantities by name in the same way
@@ -57,14 +56,15 @@ which the scheme represents exactly:
   out v1 = 0.1 * t
 
 The script also serves the analytical boundary condition, which evaluates it at the nodes of a
-face and the times of a time step as the simulation runs. A program is compiled once and then
-called for every face; an easi file is evaluated through easi, which works but is much slower.
+face and the times of a time step as the simulation runs. Its program, and that of an easi file, is
+compiled once and then called for every face.
 
 A script reads ``x``, ``y``, ``z``, ``t``, the simulation index ``sim`` and the parameters of the
 material of the cell (see :ref:`script_material_parameters`); for the initial condition, but not at
 the boundary, also the mesh ``group``. A name that is none of these is an error at startup, which
-lists the names there are. An easi file reads the position, and the time with ``hastime``. For
-instance, a plane P wave along :math:`x` whose speed and amplitudes the material gives:
+lists the names there are. An easi file reads the position, the time with ``hastime``, and with a
+``!GroupFilter`` the ``group``, which the boundary does not have either. For instance, a plane P
+wave along :math:`x` whose speed and amplitudes the material gives:
 
 .. code-block:: text
 
@@ -80,9 +80,10 @@ instance, a plane P wave along :math:`x` whose speed and amplitudes the material
 Besides the quantities, a script may give the memory variables of a viscoelastic or viscoacoustic
 material, one group per relaxation mechanism: ``theta1_xx``, ``theta1_yy``, ..., ``theta1_xz``,
 ``theta2_xx``, ... (``theta1``, ``theta2``, ... for a viscoacoustic one). What it does not give is
-zero. With fused simulations, it is evaluated once for each simulation, which it can tell by
-``sim``. In a run of several materials, a script gives the quantities of each, and each configuration
-takes those of its material (see :ref:`several_configurations`).
+zero; an easi file has to give all quantities, but not the memory variables. With fused
+simulations, it is evaluated once for each simulation, which it can tell by ``sim``. In a run of
+several materials, a script gives the quantities of each, and each configuration takes those of its
+material (see :ref:`several_configurations`).
 
 .. _script_material_parameters:
 

@@ -412,6 +412,15 @@ def read_analysis(path):
     return norms
 
 
+def thresholds_of(entries, key):
+    """The thresholds of the configuration ``key``, else those of its precision alone.
+
+    ``*/double`` serves a state that the scheme represents exactly, whose error is that of the
+    rounding, whatever the equations and the order.
+    """
+    return entries.get(key, entries.get("*/" + key.split("/")[2]))
+
+
 def check_analysis(work, prefix, thresholds_file, key, record):
     """Judge the analytical error, or record it when no threshold is set."""
     path = work / f"{prefix}-analysis.csv"
@@ -423,7 +432,7 @@ def check_analysis(work, prefix, thresholds_file, key, record):
     observed = {norm: max(values.values()) for norm, values in norms.items() if values}
 
     table = json.loads(Path(thresholds_file).read_text(encoding="utf-8"))
-    wanted = table.get("entries", {}).get(key)
+    wanted = thresholds_of(table.get("entries", {}), key)
     if wanted is None:
         print(
             f"no thresholds for {key}; observed "

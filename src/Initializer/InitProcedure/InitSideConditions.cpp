@@ -257,7 +257,8 @@ void initInitialCondition(seissol::SeisSol& seissolInstance) {
 }
 
 /// The ghost state of the analytical boundary integrated over a step at once, for every
-/// configuration with such a face whose initial condition is a script that compiles.
+/// configuration with such a face whose initial condition is a script that compiles -- unless easi
+/// compares its values with those of the program, which it does point by point, on the host.
 void initAnalyticalBoundary(seissol::SeisSol& seissolInstance) {
   auto& memoryManager = seissolInstance.memoryManager();
 
@@ -296,6 +297,18 @@ void initAnalyticalBoundary(seissol::SeisSol& seissolInstance) {
     if (!present[config]) {
       continue;
     }
+    const auto& fields = memoryManager.initialConditions(config);
+    const bool compared = std::any_of(fields.begin(), fields.end(), [](const auto& field) {
+      const auto* script = dynamic_cast<const physics::ScriptField*>(field.get());
+      return script != nullptr && script->comparedWithEasi();
+    });
+    if (compared && !isDeviceOn()) {
+      continue;
+    }
+    if (compared) {
+      logWarning() << "SEISSOL_EASI=check does not compare the analytical boundary of a device "
+                      "build with easi: its program runs on the device.";
+    }
     dispatchConfig(config, [&](auto cfg) {
       using Cfg = decltype(cfg);
       // the components of the state at a face, which leaves out the memory variables that the
@@ -305,7 +318,7 @@ void initAnalyticalBoundary(seissol::SeisSol& seissolInstance) {
           components.size(), tensor::INodal<Cfg>::Shape[multisim::BasisDim<Cfg> + 1]));
       // per step, in the precision of the configuration
       auto state = physics::AnalyticalGhostState::fromFields(
-          memoryManager.initialConditions(config),
+          fields,
           components,
           model::scriptParameterNames<model::MaterialOf<Cfg>>(),
           Cfg::NumSimulations,
@@ -317,7 +330,8 @@ void initAnalyticalBoundary(seissol::SeisSol& seissolInstance) {
         if (state == nullptr) {
           logError() << "The analytical boundary of a device build evaluates the initial "
                         "condition on the device, as a script that compiles: an sderiv module, a "
-                        "Lua model, or a scenario of SeisSol. An easi file is none.";
+                        "Lua model, an easi file the easi walker translates, or a scenario of "
+                        "SeisSol. What easi evaluates (see above) is none.";
         }
         if (!expr::deviceRuntimeAvailable()) {
           logError() << "The analytical boundary of a device build needs the runtime compiler of "

@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The state of state-linear.yaml, with the density of the material.
+in t, x, y, rho
+out v1 = 0.3 + t
+out v2 = -0.1 - 2 * t
+out v3 = 0.2 + 0.5 * t
+out s_xx = rho * x
+out s_yy = 1e4
+out s_zz = -2e4
+out s_xy = -2 * rho * x
+out s_yz = 0.5 * rho * y
+out s_xz = 5e3

@@ -28,6 +28,7 @@
 #include "Initializer/Parameters/SeisSolParameters.h"
 #include "Model/CommonDatastructures.h"
 #include "Physics/ScriptDomain.h"
+#include "Physics/ScriptScope.h"
 #include "Reader/Datafield/Grid.h"
 #include "Reader/Scripting/ReaderBuilder.h"
 
@@ -69,6 +70,15 @@ constexpr std::size_t MostGridValues = 500000000;
 constexpr double SetupMargin = 1e-12;
 
 using PointValues = std::vector<std::pair<std::string, double>>;
+
+/// What a run asks of an easi file, at points of the dimensions `dimensions`: the parameters
+/// `required`, which it has to give, and those of `optional` it gives; all it gives, if neither
+/// names any.
+struct EasiRequest {
+  std::vector<std::string> dimensions{"x", "y", "z"};
+  std::vector<std::string> required;
+  std::vector<std::string> optional;
+};
 
 /// What the points of a material tell of the checks of its program.
 struct Evaluation {
@@ -117,6 +127,38 @@ std::vector<expr::Proof> proofsIn(expr::Program program,
     }
   }
   return worst;
+}
+
+/// The parameters `names` of an easi file, those it gives.
+EasiRequest whatItHasOf(const std::vector<std::string>& names) {
+  EasiRequest request;
+  request.optional = names;
+  return request;
+}
+
+/// What a run of the configurations `configs` asks of the easi file of the initial condition, which
+/// reads the time if `hasTime`: the quantities of each material, and its memory variables.
+EasiRequest stateRequest(const std::vector<ConfigId>& configs, bool hasTime) {
+  EasiRequest request;
+  if (hasTime) {
+    request.dimensions.emplace_back("t");
+  }
+  std::set<std::string> asked;
+  for (const auto config : configs) {
+    for (const auto& name : physics::quantityNamesOf(config)) {
+      if (asked.insert(name).second) {
+        request.required.push_back(name);
+      }
+    }
+  }
+  for (const auto config : configs) {
+    for (const auto& name : physics::stateNamesOf(config)) {
+      if (asked.insert(name).second) {
+        request.optional.push_back(name);
+      }
+    }
+  }
+  return request;
 }
 
 /// The part of a message that says where something is, ` (from file:3:1)`, without what surrounds
@@ -180,18 +222,17 @@ class ScriptCheck {
   }
 
   /// The script `path` that the parameter `parameter` names, on `domain`; `types` gives in which
-  /// types a run computes its program. An easi file is asked for the parameters `wanted` that it
-  /// supplies, or, if that is empty, for all of them.
+  /// types a run computes its program, `request` what it asks of an easi file.
   void script(const std::string& parameter,
               const std::string& path,
               const expr::Domain& domain,
               const std::function<std::vector<expr::ComputeType>(const expr::Program&)>& types,
-              const std::vector<std::string>& wanted = {}) {
+              const EasiRequest& request = {}) {
     if (!looksAt(path)) {
       return;
     }
     auto entry = entryOf(parameter, path);
-    if (const auto program = programOf(path, entry, wanted, ScriptCalls::ByConsumer)) {
+    if (const auto program = programOf(path, entry, request, ScriptCalls::ByConsumer)) {
       report(std::move(entry), path, *program, domain, types(*program));
     }
   }
@@ -315,24 +356,23 @@ class ScriptCheck {
            std::filesystem::is_regular_file(reader::scripting::scriptFileOf(path), error);
   }
 
-  /// The program of the script `path`, of the parameters `wanted` of an easi file, all if that is
-  /// empty; nothing, with a note in the findings, for one that is not looked at, whose `entry` it
-  /// is.
+  /// The program of the script `path`, of an easi file for `request`; nothing, with a note in the
+  /// findings, for one that is not looked at, whose `entry` it is.
   std::optional<expr::Program> programOf(const std::string& path,
                                          json::Value& entry,
-                                         const std::vector<std::string>& wanted,
+                                         const EasiRequest& request,
                                          ScriptCalls calls) {
     std::string reason;
     auto program = reader::scripting::buildProgram(
         path,
-        {"x", "y", "z"},
+        request.dimensions,
         [&](const std::set<std::string>& supplied) {
-          if (wanted.empty()) {
+          if (request.required.empty() && request.optional.empty()) {
             return std::vector<std::string>(supplied.begin(), supplied.end());
           }
-          std::vector<std::string> asked;
-          std::copy_if(wanted.begin(),
-                       wanted.end(),
+          auto asked = request.required;
+          std::copy_if(request.optional.begin(),
+                       request.optional.end(),
                        std::back_inserter(asked),
                        [&](const auto& name) { return supplied.contains(name); });
           return asked;
@@ -635,7 +675,7 @@ ScriptFindings checkScripts(const parameters::SeisSolParameters& parameters,
     std::set<std::string> seen;
     for (const auto& path : model.plasticityFileNames) {
       if (seen.insert(path).second) {
-        check.script("equations.plasticityfilename", path, domain, setup, names);
+        check.script("equations.plasticityfilename", path, domain, setup, whatItHasOf(names));
       }
     }
   }
@@ -667,15 +707,21 @@ ScriptFindings checkScripts(const parameters::SeisSolParameters& parameters,
     regions.emplace_back(OutputRegions::Surface);
   }
   if (!regions.empty()) {
-    check.script(
-        "output.outputregionfilename", output.regionFileName, check.onCells(), setup, regions);
+    check.script("output.outputregionfilename",
+                 output.regionFileName,
+                 check.onCells(),
+                 setup,
+                 whatItHasOf(regions));
   }
 
   // in the time loop, in the precision of the configurations
   const auto all = [&](const expr::Program& /*program*/) { return check.allTypes(); };
   if (parameters.initialization.type == parameters::InitializationType::Script) {
-    check.script(
-        "inicondition.filename", parameters.initialization.filename, check.inTimeLoop(true), all);
+    check.script("inicondition.filename",
+                 parameters.initialization.filename,
+                 check.inTimeLoop(true),
+                 all,
+                 stateRequest(model.configs(), parameters.initialization.hasTime));
   }
   check.script("equations.nonlineardirichletfilename",
                model.nonlinearDirichletFileName,

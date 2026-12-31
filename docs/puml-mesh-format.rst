@@ -125,7 +125,7 @@ SeisSol indexes the boundary conditions as follows. What each of them does is de
 
 - 6: regular. Like face type 0, a regular face between two cells. Formerly known as "periodic" or "identified".
 
-- 7: analytical. Boundary condition; no neighbor. The state behind the face is the analytical solution of the configured scenario (see :doc:`boundary-conditions`). Not supported with the easi initial condition.
+- 7: analytical. Boundary condition; no neighbor. The state behind the face is the analytical solution of the configured scenario (see :doc:`boundary-conditions`).
 
 - 8: nonlinear Dirichlet. Boundary condition; no neighbor. A script gives the state behind the face from the state inside (see :doc:`boundary-conditions`).
 

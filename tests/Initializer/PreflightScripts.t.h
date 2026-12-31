@@ -492,6 +492,53 @@ TEST_CASE("The check of a run: an easi file is asked for what the run reads of i
   CHECK(run.findings.problems.size() == 1);
 }
 
+TEST_CASE(
+    "The check of a run: an easi file of the initial condition gives the quantities, at times" *
+    doctest::test_suite("initializer")) {
+  Run run;
+  run.row({1, 1});
+  // maps of t, x, y and z, for all quantities but the first `without`
+  const auto initial = [&](std::size_t without) {
+    std::string matrix;
+    std::string translation;
+    const auto& quantities = Material::Quantities;
+    for (std::size_t i = without; i < quantities.size(); ++i) {
+      matrix += "  " + std::string(quantities[i]) + ": [1.0, 0.0, 0.0, 2.0]\n";
+      translation += "  " + std::string(quantities[i]) + ": 0.0\n";
+    }
+    return run.write("initial.yaml",
+                     "!AffineMap\nmatrix:\n" + matrix + "translation:\n" + translation);
+  };
+  auto& initialization = run.parameters.initialization;
+  initialization.type = initializer::parameters::InitializationType::Script;
+  initialization.hasTime = true;
+  const std::string parameter = "inicondition.filename";
+  const auto noteOf = [&] {
+    const auto script = run.script(parameter);
+    REQUIRE_FALSE(script.isNull());
+    const auto* note = script.find("note");
+    return note == nullptr ? std::string() : note->asString();
+  };
+
+  // the memory variables of a viscoelastic material may be left out
+  initialization.filename = initial(0);
+  run.check();
+  CHECK(noteOf().empty());
+  CHECK(run.findings.problems.empty());
+
+  initialization.filename = initial(1);
+  run.check();
+  REQUIRE(run.findings.problems.size() == 1);
+  CHECK(run.findings.problems.front().find(
+            "Missing: {" + std::string(Material::Quantities.front()) + "}") != std::string::npos);
+
+  // four columns are one too many without the time
+  initialization.filename = initial(0);
+  initialization.hasTime = false;
+  run.check();
+  CHECK(startsWith(noteOf(), "not looked at: "));
+}
+
 TEST_CASE("The check of a run: the plasticity is evaluated in the groups that have it" *
           doctest::test_suite("initializer")) {
   Run run;

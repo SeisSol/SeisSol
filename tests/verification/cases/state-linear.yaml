@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A state linear in space and time that solves the equations of a solid of the density 2700: each
+# velocity changes at a constant rate, which the divergence of the stress gives, and no point moves
+# against another. The columns are those of t, x, y and z.
+!AffineMap
+matrix:
+  v1:   [ 1.0,     0.0,    0.0, 0.0]
+  v2:   [-2.0,     0.0,    0.0, 0.0]
+  v3:   [ 0.5,     0.0,    0.0, 0.0]
+  s_xx: [ 0.0,  2700.0,    0.0, 0.0]
+  s_yy: [ 0.0,     0.0,    0.0, 0.0]
+  s_zz: [ 0.0,     0.0,    0.0, 0.0]
+  s_xy: [ 0.0, -5400.0,    0.0, 0.0]
+  s_yz: [ 0.0,     0.0, 1350.0, 0.0]
+  s_xz: [ 0.0,     0.0,    0.0, 0.0]
+translation:
+  v1:    0.3
+  v2:   -0.1
+  v3:    0.2
+  s_xx:  0.0
+  s_yy:  1.0e4
+  s_zz: -2.0e4
+  s_xy:  0.0
+  s_yz:  0.0
+  s_xz:  5.0e3

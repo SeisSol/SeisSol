@@ -37,11 +37,21 @@ enum class ScriptCalls : std::uint8_t {
 std::unique_ptr<DataReader> buildReader(const std::string& path,
                                         const std::vector<std::string>& defaultInArgs);
 
-/// A reader of the script `path` that evaluates it point by point rather than through a compiled
-/// program, and hence can be made once per thread and called with a new table every time: an
-/// easi file; null for an sderiv module or a Lua model, which have no such reader.
-std::unique_ptr<DataReader> buildInterpretedReader(const std::string& path,
-                                                   const std::vector<std::string>& defaultInArgs);
+/// How a run evaluates its easi files: by the programs the easi walker makes of them, by these once
+/// they are compared with easi at their first calls, or by easi.
+enum class EasiMode : std::uint8_t { Walker, Check, Easi };
+
+/// The mode SEISSOL_EASI asks for: walker, which is the default, check or easi. A configuration
+/// error for anything else, and for check in a build without easi.
+[[nodiscard]] EasiMode easiMode();
+
+/// Whether the script `path` is an easi file, as buildReader() tells it.
+[[nodiscard]] bool isEasiFile(const std::string& path);
+
+/// The easi file `path`, evaluated by easi: a reader that is called with a new table every time,
+/// by one thread at a time. A configuration error in a build without easi.
+std::unique_ptr<DataReader> buildEasiReader(const std::string& path,
+                                            const std::vector<std::string>& dimensions);
 
 /// The program of the script `path`, if it compiles to one: an sderiv module (`sderiv:` or a
 /// .sderiv file), a model in Python (`python:` or a .py file, through its core file), or a Lua

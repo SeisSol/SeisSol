@@ -200,6 +200,33 @@ seissol_add_minitest(
     EXPECT_ZERO
     LABELS "null;plasticity")
 
+# A state linear in space and time, which solves the equations and which the scheme represents
+# exactly, with the analytical boundary on all sides: the ghost cells hold the state at the times
+# of the step, and after 20 steps the error is that of the rounding. The state comes from an easi
+# file, which gives the quantities only, and from a script that reads the density of the material.
+foreach (state easi script)
+  if (state STREQUAL "easi")
+    set(SEISSOL_LINEAR_STATE state-linear.yaml)
+  else()
+    set(SEISSOL_LINEAR_STATE state-linear.sderiv)
+  endif()
+  seissol_add_minitest(
+      NAME linear-skew48-${state}
+      MESH skew48-analytical
+      PARAMETERS wave.par
+      MATERIAL material-interaction-solid-uniform.yaml
+      STEPS 20
+      SET "IniCondition.cICType='${state}'"
+          "IniCondition.filename='${SEISSOL_LINEAR_STATE}'"
+          "IniCondition.hastime=1"
+      FILES ${SEISSOL_LINEAR_STATE}
+      REQUIRE "equations=elastic|anisotropic|viscoelastic"
+      THRESHOLDS thresholds-linear.json
+      ACTIVITY "v1:1e-12"
+      NO_SNAPSHOT
+      LABELS analytical)
+endforeach()
+
 # ---------------------------------------------------------------------------
 # Stage 1: hold runs against each other. The receiver output carries about
 # sixteen digits, so it can support a claim of identity.

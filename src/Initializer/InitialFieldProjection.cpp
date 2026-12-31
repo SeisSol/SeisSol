@@ -220,8 +220,8 @@ std::vector<double> projectScriptFields(const std::string& path,
   const auto inVars = needsTime ? std::vector<std::string>{"t", "x", "y", "z"}
                                 : std::vector<std::string>{"x", "y", "z"};
 
-  // a script that compiles runs compiled, with what it computes in this configuration of the run;
-  // easi interpreted (a Lua model the frontend does not translate stops the run there)
+  // a script runs with what it computes in this configuration of the run (a Lua model the frontend
+  // does not translate stops the run there); an easi file is asked for the names below
   std::unique_ptr<reader::scripting::DataReader> reader;
   if (auto program = reader::scripting::buildProgram(path)) {
     reader::scripting::CompiledReaderOptions options;
@@ -285,6 +285,13 @@ std::vector<double> projectScriptFields(const std::string& path,
     }
   }
 
+  // the quantities of the material, each of which an easi file has to give, and of its memory
+  // variables those the script has; the others are zero
+  auto asked = reader->outputVars();
+  asked.insert(asked.end(),
+               model::MaterialOf<Cfg>::Quantities.begin(),
+               model::MaterialOf<Cfg>::Quantities.end());
+
   constexpr auto Simulations = Cfg::NumSimulations;
   std::vector<double> data(numPoints * Simulations * names.size());
   const auto pointStride = Simulations * names.size();
@@ -308,11 +315,13 @@ std::vector<double> projectScriptFields(const std::string& path,
                           parameterColumns[k].data());
     }
     for (std::size_t j = 0; j < names.size(); ++j) {
-      table.bindView(names[j],
-                     reader::scripting::Direction::Out,
-                     data.data(),
-                     pointStride,
-                     simulation * names.size() + j);
+      if (std::find(asked.begin(), asked.end(), names[j]) != asked.end()) {
+        table.bindView(names[j],
+                       reader::scripting::Direction::Out,
+                       data.data(),
+                       pointStride,
+                       simulation * names.size() + j);
+      }
     }
     reader->call(table);
   }
