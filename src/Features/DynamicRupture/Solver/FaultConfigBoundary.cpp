@@ -755,24 +755,18 @@ std::uint8_t* FaultConfigBoundary<Cfg>::recordSides(seissol::DynamicRupture::Lay
                 : faces.var<seissol::DynamicRupture::TimeDerivativeMinusDevice>();
   auto* godunovData =
       faces.var<seissol::DynamicRupture::GodunovData>(Cfg(), AllocationPlace::Device);
-  auto* statesRead =
-      side == 0
-          ? faces.var<seissol::DynamicRupture::QInterpolatedPlus>(Cfg(), AllocationPlace::Device)
-          : faces.var<seissol::DynamicRupture::QInterpolatedMinus>(Cfg(), AllocationPlace::Device);
-  auto* loads = faces.var<seissol::DynamicRupture::FaultLoad>(Cfg(), AllocationPlace::Device);
-  auto* tractionTraces =
-      faces.var<seissol::DynamicRupture::TractionTraces>(Cfg(), AllocationPlace::Device);
-  auto* statesImposed =
-      side == 0
-          ? faces.var<seissol::DynamicRupture::ImposedStatePlus>(Cfg(), AllocationPlace::Device)
-          : faces.var<seissol::DynamicRupture::ImposedStateMinus>(Cfg(), AllocationPlace::Device);
+  const auto statesRead = [&] {
+    return side == 0
+               ? faces.var<seissol::DynamicRupture::QInterpolatedPlus>(Cfg(),
+                                                                       AllocationPlace::Device)
+               : faces.var<seissol::DynamicRupture::QInterpolatedMinus>(Cfg(),
+                                                                        AllocationPlace::Device);
+  };
 
   {
     const auto count = facesOfBatch.size();
     std::vector<SideReal*> derivatives(count);
     std::vector<SideReal*> tracesOfSide(TimeSteps * count);
-    std::vector<Canonical*> canonicalOfSide(TimeSteps * count);
-    std::vector<real*> tracesOfFace(TimeSteps * count);
     std::vector<real*> read(TimeSteps * count);
     std::vector<real*> operators(TimeSteps * count);
     for (std::size_t i = 0; i < count; ++i) {
@@ -782,15 +776,12 @@ std::uint8_t* FaultConfigBoundary<Cfg>::recordSides(seissol::DynamicRupture::Lay
       for (std::size_t point = 0; point < TimeSteps; ++point) {
         const auto element = point * count + i;
         tracesOfSide[element] = ofSide.take<SideReal>(TraceBytes<SideCfg>);
-        if constexpr (!std::is_same_v<Cfg, SideCfg>) {
-          canonicalOfSide[element] = ofSide.take<Canonical>(CanonicalBytes<SideCfg>);
-          tracesOfFace[element] = ofSide.take<real>(TraceBytes<Cfg>);
-        }
         if constexpr (FaultHandsTraction<Cfg>) {
-          read[element] = loads[face][point];
+          read[element] = faces.var<seissol::DynamicRupture::FaultLoad>(
+              Cfg(), AllocationPlace::Device)[face][point];
           operators[element] = godunovData[face].loadMatrices[side];
         } else {
-          read[element] = statesRead[face][point];
+          read[element] = statesRead()[face][point];
           operators[element] = godunovData[face].dataTinvT;
         }
       }
@@ -800,6 +791,16 @@ std::uint8_t* FaultConfigBoundary<Cfg>::recordSides(seissol::DynamicRupture::Lay
     batch.set(SideBatches::Derivatives, derivatives);
     batch.set(SideBatches::TraceOfSide, tracesOfSide);
     if constexpr (!std::is_same_v<Cfg, SideCfg>) {
+      // the way of the traces into the configuration of the face, behind those of the side
+      std::vector<Canonical*> canonicalOfSide(TimeSteps * count);
+      std::vector<real*> tracesOfFace(TimeSteps * count);
+      for (std::size_t i = 0; i < count; ++i) {
+        SideScratch ofSide(scratch + i * SideBytes<Cfg, SideCfg> + TimeSteps * TraceBytes<SideCfg>);
+        for (std::size_t point = 0; point < TimeSteps; ++point) {
+          canonicalOfSide[point * count + i] = ofSide.take<Canonical>(CanonicalBytes<SideCfg>);
+          tracesOfFace[point * count + i] = ofSide.take<real>(TraceBytes<Cfg>);
+        }
+      }
       batch.set(SideBatches::CanonicalOfSide, canonicalOfSide);
       batch.set(SideBatches::TraceOfFace, tracesOfFace);
     }
@@ -857,8 +858,11 @@ std::uint8_t* FaultConfigBoundary<Cfg>::recordSides(seissol::DynamicRupture::Lay
         canonicalOfFace[element] = ofSide.take<Canonical>(CanonicalBytes<Cfg>);
         tracesOfSide[element] = ofSide.take<SideReal>(TraceBytes<SideCfg>);
       }
-      read[i] = statesRead[face][0];
-      imposed[i] = statesImposed[face];
+      read[i] = statesRead()[face][0];
+      imposed[i] = side == 0 ? faces.var<seissol::DynamicRupture::ImposedStatePlus>(
+                                   Cfg(), AllocationPlace::Device)[face]
+                             : faces.var<seissol::DynamicRupture::ImposedStateMinus>(
+                                   Cfg(), AllocationPlace::Device)[face];
       rotationsOfFace[i] = godunovData[face].dataTinvT;
 
       const auto& position = otherSides[face][side];
@@ -876,7 +880,8 @@ std::uint8_t* FaultConfigBoundary<Cfg>::recordSides(seissol::DynamicRupture::Lay
 
       // the traces of the traction that a cell reads next to a fault
       if constexpr (Kind == Handover::Traction && FaultHandsTraction<Cfg>) {
-        tracesOfFace[i] = tractionTraces[face][side];
+        tracesOfFace[i] = faces.var<seissol::DynamicRupture::TractionTraces>(
+            Cfg(), AllocationPlace::Device)[face][side];
       }
       if constexpr (Kind == Handover::Traction && FaultHandsTraction<SideCfg>) {
         tracesOfSide[i] = layer.template var<FaultSides::TractionTraces>(
