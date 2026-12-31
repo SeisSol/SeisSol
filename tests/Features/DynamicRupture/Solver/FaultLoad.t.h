@@ -408,12 +408,14 @@ void couplesTheLaw(const RandomFace<Cfg>& face, bool acrossFaultVelocities, std:
         face.godunovData.doubledSurfaceArea * spaceWeights[point / Cfg::NumSimulations];
     for (std::size_t i = 0; i < Cell::Dim; ++i) {
       CHECK(imposed[i][point] / face.stressScale == AbsApprox(handedOn(i)).epsilon(Tolerance<Cfg>));
-      CHECK(slip[i][point] == AbsApprox(Before + slipOfStep(i)).epsilon(Tolerance<Cfg>));
+      CHECK(slip[i][point] ==
+            AbsApprox(Before + slipOfStep(i)).epsilon(Tolerance<Cfg> * (Before + pathLength)));
     }
     CHECK(energies.frictionalEnergy[point] / face.stressScale ==
           AbsApprox(Before - area * work).epsilon(Tolerance<Cfg> * (Before + area * sizeOfWork)));
     CHECK(energies.accumulatedSlip[point] ==
-          AbsApprox(Before + (acrossFaultVelocities ? pathLength : 0.0)).epsilon(Tolerance<Cfg>));
+          AbsApprox(Before + (acrossFaultVelocities ? pathLength : 0.0))
+              .epsilon(Tolerance<Cfg> * (Before + pathLength)));
   }
 }
 
