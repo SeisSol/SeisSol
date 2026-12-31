@@ -13,6 +13,7 @@
 #include "Expr/Lower.h"
 #include "Expr/Rewrite.h"
 #include "Expr/RtcGpu.h"
+#include "Expr/ScratchFile.h"
 #include "Expr/SderivFrontend.h"
 #include "Reader/Datafield/Grid.h"
 #include "Reader/Datafield/Interpolation.h"
@@ -26,10 +27,13 @@
 #include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
+#include <fcntl.h>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <string>
-#include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
@@ -63,24 +67,20 @@ constexpr auto HostShim = R"(
 using namespace std;
 )";
 
-void* compileForHost(const std::string& source) {
-  const int object = memfd_create("seissol-expr-gputest", 0);
-  if (object < 0) {
-    return nullptr;
-  }
-  const std::string path = "/proc/self/fd/" + std::to_string(object);
+void* compileForHost(const std::string& source,
+                     ScratchFile::Place place = ScratchFile::Place::Memory) {
+  // for good, as the libraries are loaded until the end (see ScratchFile)
+  static std::vector<std::unique_ptr<ScratchFile>> objects;
+  objects.push_back(std::make_unique<ScratchFile>(place));
+  const std::string& path = objects.back()->path();
+  const ScratchFile input(place);
+  std::ofstream(input.path()) << source;
 
   const pid_t pid = fork();
   if (pid < 0) {
-    close(object);
     return nullptr;
   }
   if (pid == 0) {
-    const int input = memfd_create("src", 0);
-    const ssize_t written = write(input, source.data(), source.size());
-    static_cast<void>(written);
-    lseek(input, 0, SEEK_SET);
-    dup2(input, STDIN_FILENO);
     execlp("c++",
            "c++",
            "-O2",
@@ -89,7 +89,7 @@ void* compileForHost(const std::string& source) {
            "-fPIC",
            "-x",
            "c++",
-           "-",
+           input.path().c_str(),
            "-o",
            path.c_str(),
            static_cast<char*>(nullptr));
@@ -98,41 +98,23 @@ void* compileForHost(const std::string& source) {
   int status = 0;
   waitpid(pid, &status, 0);
   if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-    close(object);
     return nullptr;
   }
-  // The descriptor stays open: dlopen keys its cache on the path, and closing
-  // it frees the number for the next artifact, which would then be opened under
-  // the same name and hand back the first library.
   return dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
 }
 
-/// Whether clang, if this machine has it, takes `source` as OpenCL C (set `ran` accordingly; `log`
-/// gets its diagnostics): a check of the syntax and the types, with the declarations of the
-/// built-ins, in the OpenCL C 1.2 that ocloc compiles by default for the kernel_compiler of the
-/// driver. So the OpenCL C dialect of the emitted source is checked without a device of Intel's --
-/// such as `abs` of a double, which OpenCL C does not have.
-bool openclAccepts(const std::string& source, bool& ran, std::string& log) {
-  ran = false;
-  const int input = memfd_create("seissol-expr-opencl", 0);
-  const int errors = memfd_create("seissol-expr-opencl-log", 0);
-  if (input < 0 || errors < 0) {
-    close(input);
-    close(errors);
-    return true;
-  }
-  const ssize_t written = write(input, source.data(), source.size());
-  static_cast<void>(written);
-  lseek(input, 0, SEEK_SET);
+/// The status clang ends with for `source` as OpenCL C, 127 if there is none; `log` gets its
+/// diagnostics.
+int openclStatus(const std::string& source, std::string& log) {
+  const ScratchFile input;
+  const ScratchFile errors;
+  std::ofstream(input.path()) << source;
   const pid_t pid = fork();
   if (pid < 0) {
-    close(input);
-    close(errors);
-    return true;
+    return 127;
   }
   if (pid == 0) {
-    dup2(input, STDIN_FILENO);
-    dup2(errors, STDERR_FILENO);
+    dup2(open(errors.path().c_str(), O_WRONLY | O_CREAT, 0600), STDERR_FILENO);
     execlp("clang",
            "clang",
            "-x",
@@ -143,27 +125,28 @@ bool openclAccepts(const std::string& source, bool& ran, std::string& log) {
            "-Xclang",
            "-finclude-default-header",
            "-fsyntax-only",
-           "-",
+           input.path().c_str(),
            static_cast<char*>(nullptr));
     _exit(127);
   }
   int status = 0;
   waitpid(pid, &status, 0);
-  log.clear();
-  lseek(errors, 0, SEEK_SET);
-  char buffer[4096];
-  for (ssize_t got = read(errors, buffer, sizeof(buffer)); got > 0;
-       got = read(errors, buffer, sizeof(buffer))) {
-    log.append(buffer, static_cast<std::size_t>(got));
-  }
-  close(input);
-  close(errors);
-  if (!WIFEXITED(status) || WEXITSTATUS(status) == 127) {
-    // no clang here
-    return true;
-  }
-  ran = true;
-  return WEXITSTATUS(status) == 0;
+  std::ifstream diagnostics(errors.path());
+  log.assign(std::istreambuf_iterator<char>(diagnostics), {});
+  return WIFEXITED(status) ? WEXITSTATUS(status) : 127;
+}
+
+/// Whether clang, if this machine has one for OpenCL C, takes `source` (set `ran` accordingly;
+/// `log` gets its diagnostics): a check of the syntax and the types, with the declarations of the
+/// built-ins, in the OpenCL C 1.2 that ocloc compiles by default for the kernel_compiler of the
+/// driver. So the OpenCL C dialect of the emitted source is checked without a device of Intel's --
+/// such as `abs` of a double, which OpenCL C does not have.
+bool openclAccepts(const std::string& source, bool& ran, std::string& log) {
+  // not every clang comes with the header that declares the built-ins
+  static const bool Usable =
+      openclStatus("kernel void f(global float* x) { x[0] = sin(x[0]); }\n", log) == 0;
+  ran = Usable;
+  return !Usable || openclStatus(source, log) == 0;
 }
 
 /// Whether NVRTC, if this machine has it, compiles `source` as the driver does (set `ran`
@@ -661,6 +644,45 @@ bool deviceCodeAgrees(const std::string& source, bool& ran, bool indirect, bool 
 } // namespace
 
 TEST_SUITE("ExprRtcGpu") {
+
+  TEST_CASE("libraries load from files in memory and from files in the temporary directory") {
+    // several of them each: a path that comes back would give the library before
+    using Number = int (*)();
+    std::vector<Number> numbers;
+    for (int i = 0; i < 6; ++i) {
+      void* library = compileForHost(
+          "extern \"C\" int number() { return " + std::to_string(i) + "; }\n",
+          i % 2 == 0 ? ScratchFile::Place::Memory : ScratchFile::Place::TemporaryDirectory);
+      if (library == nullptr) {
+        MESSAGE("no usable C++ compiler; not exercised here");
+        return;
+      }
+      numbers.push_back(reinterpret_cast<Number>(dlsym(library, "number")));
+      REQUIRE(numbers.back() != nullptr);
+    }
+    for (int i = 0; i < 6; ++i) {
+      CHECK(numbers[i]() == i);
+    }
+  }
+
+  TEST_CASE("a scratch file goes with its object") {
+    for (const auto place : {ScratchFile::Place::Memory, ScratchFile::Place::TemporaryDirectory}) {
+      std::string path;
+      {
+        const ScratchFile file(place);
+        path = file.path();
+        REQUIRE(!path.empty());
+        std::ofstream(path) << "words";
+        std::string words;
+        std::ifstream(path) >> words;
+        CHECK(words == "words");
+      }
+      CHECK(!std::filesystem::exists(path));
+      if (place == ScratchFile::Place::TemporaryDirectory) {
+        CHECK(!std::filesystem::exists(std::filesystem::path(path).parent_path()));
+      }
+    }
+  }
 
   TEST_CASE("a written-out lookup samples as Interpolation.cpp does, bit for bit") {
     // the instructions of expandLookups() against datafield::sampleBatch(), the reference

@@ -27,6 +27,7 @@ add_library(seissol-expr OBJECT
     Proofs.cpp
     Record.cpp
     Rewrite.cpp
+    ScratchFile.cpp
     SderivFrontend.cpp
     SderivLibrary.cpp
     SderivSyntax.cpp

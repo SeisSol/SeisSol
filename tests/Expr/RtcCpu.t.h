@@ -216,8 +216,13 @@ TEST_SUITE("ExprRtcCpu") {
       CHECK(comparison->interpreter[1] == 7.0);
     }
 
-    // a kernel compiled with contraction deviates, and the check says where
+    // a kernel compiled with contraction deviates, and the check says where; compilers for x86 have
+    // to be told that the processor has the instruction
+#ifdef __x86_64__
     setenv("SEISSOL_EXPR_CXXFLAGS", "-O2 -ffp-contract=fast -march=native", 1);
+#else
+    setenv("SEISSOL_EXPR_CXXFLAGS", "-O2 -ffp-contract=fast", 1);
+#endif
     setenv("SEISSOL_EXPR_CHECK", "warn", 1);
     const auto contracted = makeKernel(program, binding, store, options);
     contracted->precompute(table);

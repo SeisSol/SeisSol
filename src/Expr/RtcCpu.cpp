@@ -16,6 +16,7 @@
 #include "Expr/Lower.h"
 #include "Expr/Maths.h"
 #include "Expr/Program.h"
+#include "Expr/ScratchFile.h"
 #include "Expr/SubnormalNumbers.h"
 #include "Reader/Datafield/Grid.h"
 #include "Reader/Datafield/Interpolation.h"
@@ -31,15 +32,16 @@
 #include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
-#include <fcntl.h>
 #include <filesystem>
+#include <fstream>
+#include <ios>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <random>
 #include <sstream>
 #include <string>
-#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <system_error>
@@ -47,6 +49,10 @@
 #include <unistd.h>
 #include <utility>
 #include <vector>
+
+#ifdef __APPLE__
+#include <sys/sysctl.h>
+#endif
 
 namespace seissol::expr {
 
@@ -261,16 +267,9 @@ struct Artifact {
   void* handle{nullptr};
   void* precompute{nullptr};
   void* run{nullptr};
-  /// Held open for the artifact's whole life, and NOT as a leak.
-  ///
-  /// dlopen keys its "already loaded" cache on the path it was given, and the
-  /// path here is /proc/self/fd/N. Closing the descriptor frees N for the next
-  /// memfd, so the second kernel would be opened under the same path as the
-  /// first -- and dlopen hands back the FIRST library. That is silent: the
-  /// second program then computes the first one's expression. Keeping the
-  /// descriptor keeps the path unique, which is the property dlopen is relying
-  /// on. Artifacts live in the cache for the process's lifetime anyway.
-  int fd{-1};
+  /// The shared object, which has to stay for the artifact's whole life (see ScratchFile).
+  /// Artifacts live in the cache for the process's lifetime.
+  std::shared_ptr<ScratchFile> object;
 };
 
 const char* compilerCommand() {
@@ -333,16 +332,12 @@ void bindMathsFunctions(void* handle) {
 #undef SEISSOL_EXPR_MATHS_BIND
 }
 
-/// Loads the shared object in the memfd `object` (see Artifact::fd); takes the descriptor.
-Artifact loadArtifact(int object) {
+/// Loads the shared object `object`.
+Artifact loadArtifact(const std::shared_ptr<ScratchFile>& object) {
   Artifact artifact;
-  const std::string objectPath = "/proc/self/fd/" + std::to_string(object);
-  artifact.handle = dlopen(objectPath.c_str(), RTLD_NOW | RTLD_LOCAL);
-  artifact.fd = object; // see the note on Artifact::fd -- must outlive the dlopen
+  artifact.handle = dlopen(object->path().c_str(), RTLD_NOW | RTLD_LOCAL);
   if (artifact.handle == nullptr) {
-    close(object);
-    artifact.fd = -1;
-    // Hardened kernels can make a memfd non-executable (vm.memfd_noexec), and
+    // Hardened kernels can make a file in memory non-executable (vm.memfd_noexec), and
     // /proc may not be mounted. Both are configuration, not programming errors,
     // so this is a warning and the interpreter takes over.
     logWarning() << "expr: could not load the compiled CPU kernel (" << dlerror()
@@ -354,39 +349,39 @@ Artifact loadArtifact(int object) {
   artifact.run = dlsym(artifact.handle, "seissol_expr_run");
   if (artifact.run == nullptr) {
     dlclose(artifact.handle);
-    close(artifact.fd);
     artifact.handle = nullptr;
-    artifact.fd = -1;
+    return artifact;
   }
+  artifact.object = object;
   return artifact;
 }
 
-// Compile `source` into a memfd and return its descriptor, or -1.
-//
-// The artifact lives in an anonymous memfd and is dlopen'd through
-// /proc/self/fd, so it never has a filesystem name. That removes three problems
-// at once: no collision between ranks on a node writing the same hashed path,
-// no O_EXCL-and-rename dance, and no shared filesystem being hammered by every
-// rank at once. The compiler's own intermediates still go to TMPDIR; they are
-// per-process unique and short-lived, and TMPDIR=/dev/shm keeps even those in
-// RAM. (The cache across runs below keeps a copy under a name, written once.)
-int compile(const std::string& source, const std::string& flags) {
-  const int object = memfd_create("seissol-expr-kernel", 0);
-  if (object < 0) {
-    logWarning() << "expr: memfd_create failed; not using the compiled CPU backend.";
-    return -1;
-  }
-  const std::string objectPath = "/proc/self/fd/" + std::to_string(object);
+/// The contents of `path`; empty if there is no such file.
+std::string readFile(const std::string& path) {
+  std::ifstream file(path, std::ios::binary);
+  return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
 
-  const int input = memfd_create("seissol-expr-source", 0);
-  if (input < 0) {
-    close(object);
-    return -1;
-  }
-  if (write(input, source.data(), source.size()) != static_cast<ssize_t>(source.size())) {
-    close(object);
-    close(input);
-    return -1;
+/// Whether `path` holds `content` now.
+bool writeFile(const std::string& path, const std::string& content) {
+  std::ofstream file(path, std::ios::binary);
+  file << content;
+  file.close();
+  return file.good();
+}
+
+// Compile `source` and return the shared object, or nullptr.
+//
+// The compiler's own intermediates go to TMPDIR; they are per-process unique and
+// short-lived, and TMPDIR=/dev/shm keeps even those in RAM. (The cache across runs
+// below keeps a copy under a name, written once.)
+std::shared_ptr<ScratchFile> compile(const std::string& source, const std::string& flags) {
+  auto object = std::make_shared<ScratchFile>();
+  const ScratchFile input;
+  if (object->path().empty() || input.path().empty() || !writeFile(input.path(), source)) {
+    logWarning() << "expr: no file to compile the CPU kernel in, neither in memory nor in the "
+                    "directory for temporary files (TMPDIR); falling back to the interpreter.";
+    return nullptr;
   }
 
   std::vector<std::string> argv{compilerCommand()};
@@ -394,10 +389,7 @@ int compile(const std::string& source, const std::string& flags) {
   for (std::string token; split >> token;) {
     argv.push_back(token);
   }
-  for (const char* fixed : {"-shared", "-fPIC", "-x", "c++", "-", "-o"}) {
-    argv.emplace_back(fixed);
-  }
-  argv.push_back(objectPath);
+  argv.insert(argv.end(), {"-shared", "-fPIC", "-x", "c++", input.path(), "-o", object->path()});
 
   std::vector<char*> raw;
   raw.reserve(argv.size() + 1);
@@ -408,26 +400,20 @@ int compile(const std::string& source, const std::string& flags) {
 
   const pid_t pid = fork();
   if (pid < 0) {
-    close(object);
-    close(input);
-    return -1;
+    return nullptr;
   }
   if (pid == 0) {
-    lseek(input, 0, SEEK_SET);
-    dup2(input, STDIN_FILENO);
     execvp(raw[0], raw.data());
     _exit(127);
   }
 
   int status = 0;
   waitpid(pid, &status, 0);
-  close(input);
 
   if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
     logWarning() << "expr: the CPU kernel did not compile (" << compilerCommand() << " exited with"
                  << WEXITSTATUS(status) << "); falling back to the interpreter.";
-    close(object);
-    return -1;
+    return nullptr;
   }
   return object;
 }
@@ -439,7 +425,8 @@ int compile(const std::string& source, const std::string& flags) {
 // SEISSOL_EXPR_CACHE names it ("off" for none), by default seissol/expr in $XDG_CACHE_HOME or
 // ~/.cache. An entry is the shared object (<name>.so) and the text it was compiled from, with
 // everything else that shapes it (<name>.key): the flags, the compiler (its path, size and time of
-// modification), and for -march=native the processor. The name is a hash of that text, and a hit
+// modification), and for code of this processor only (-march=native) the processor; nothing is kept
+// where the system does not tell which one that is. The name is a hash of that text, and a hit
 // compares the text in full, so a collision costs a compile and never a wrong kernel. Entries are
 // written to a temporary file and renamed, so that ranks that compile the same program at once
 // leave a whole entry behind; a reader that finds half of one compiles.
@@ -509,10 +496,18 @@ const std::string& compilerIdentity() {
   return Identity;
 }
 
-/// The processor, for code compiled with -march=native: vendor, model and flags.
+/// The processor, for code compiled for this one only: its model and what it can do. Empty if the
+/// system does not tell.
 const std::string& processorIdentity() {
   static const std::string Identity = [] {
     std::string identity;
+#ifdef __APPLE__
+    std::array<char, 256> brand{};
+    std::size_t size = brand.size() - 1;
+    if (sysctlbyname("machdep.cpu.brand_string", brand.data(), &size, nullptr, 0) == 0) {
+      identity = std::string(brand.data()) + "\n";
+    }
+#else
     std::FILE* cpuinfo = std::fopen("/proc/cpuinfo", "r");
     if (cpuinfo == nullptr) {
       return identity;
@@ -520,9 +515,17 @@ const std::string& processorIdentity() {
     std::array<char, 8192> line{};
     while (std::fgets(line.data(), static_cast<int>(line.size()), cpuinfo) != nullptr) {
       const std::string text(line.data());
-      if (text.starts_with("vendor_id") || text.starts_with("model name") ||
-          text.starts_with("flags")) {
-        identity += text;
+      // on x86, then on ARM
+      for (const char* name : {"vendor_id",
+                               "model name",
+                               "flags",
+                               "CPU implementer",
+                               "CPU variant",
+                               "CPU part",
+                               "Features"}) {
+        if (text.starts_with(name)) {
+          identity += text;
+        }
       }
       if (text == "\n" && !identity.empty()) {
         // the first processor is enough
@@ -530,16 +533,20 @@ const std::string& processorIdentity() {
       }
     }
     std::fclose(cpuinfo);
+#endif
     return identity;
   }();
   return Identity;
 }
 
-/// What a kernel is compiled from, with all that shapes it besides.
+/// What a kernel is compiled from, with all that shapes it besides; empty if that is not known.
 std::string cacheKey(const std::string& source, const std::string& flags) {
   std::string key =
       "seissol-expr-cache 1\ncompiler " + compilerIdentity() + "\nflags " + flags + "\n";
-  if (flags.find("-march=native") != std::string::npos) {
+  if (flags.find("=native") != std::string::npos) {
+    if (processorIdentity().empty()) {
+      return {};
+    }
     key += "processor\n" + processorIdentity();
   }
   key += "source\n" + source;
@@ -563,109 +570,65 @@ std::string cacheName(const std::string& key) {
   return name.data();
 }
 
-std::string readFile(const std::string& path) {
-  std::string content;
-  std::FILE* file = std::fopen(path.c_str(), "rb");
-  if (file == nullptr) {
-    return content;
-  }
-  std::array<char, 65536> buffer{};
-  std::size_t read = 0;
-  while ((read = std::fread(buffer.data(), 1, buffer.size(), file)) > 0) {
-    content.append(buffer.data(), read);
-  }
-  std::fclose(file);
-  return content;
-}
-
 /// Writes `content` to `path` through a temporary file and a rename. The name of that file has a
 /// random number, as processes on different nodes that share the directory may have the same one.
 void writeFileAtomically(const std::string& path, const std::string& content) {
   const std::string temporary =
       path + ".tmp." + std::to_string(getpid()) + "." + std::to_string(std::random_device{}());
-  std::FILE* file = std::fopen(temporary.c_str(), "wb");
-  if (file == nullptr) {
-    return;
-  }
-  const bool written = std::fwrite(content.data(), 1, content.size(), file) == content.size();
-  if (std::fclose(file) != 0 || !written) {
-    std::remove(temporary.c_str());
-    return;
-  }
-  if (std::rename(temporary.c_str(), path.c_str()) != 0) {
+  if (!writeFile(temporary, content) || std::rename(temporary.c_str(), path.c_str()) != 0) {
     std::remove(temporary.c_str());
   }
 }
 
-/// The contents of the memfd `object`.
-std::string contentsOf(int object) {
-  std::string content;
-  std::array<char, 65536> buffer{};
-  ssize_t read = 0;
-  off_t offset = 0;
-  while ((read = pread(object, buffer.data(), buffer.size(), offset)) > 0) {
-    content.append(buffer.data(), static_cast<std::size_t>(read));
-    offset += read;
-  }
-  return content;
-}
-
-/// The kernel of the entry of `key`, in a memfd; -1 if there is none.
-int fromCache(const std::string& key) {
+/// The kernel of the entry of `key`; nullptr if there is none.
+std::shared_ptr<ScratchFile> fromCache(const std::string& key) {
   const auto& directory = cacheDirectory();
-  if (directory.empty()) {
-    return -1;
+  if (directory.empty() || key.empty()) {
+    return nullptr;
   }
   const std::string base = directory + "/" + cacheName(key);
   if (readFile(base + ".key") != key) {
-    return -1;
+    return nullptr;
   }
-  const std::string object = readFile(base + ".so");
-  if (object.empty()) {
-    return -1;
+  const std::string content = readFile(base + ".so");
+  auto object = std::make_shared<ScratchFile>();
+  if (content.empty() || object->path().empty() || !writeFile(object->path(), content)) {
+    return nullptr;
   }
-  const int memfd = memfd_create("seissol-expr-kernel", 0);
-  if (memfd < 0) {
-    return -1;
-  }
-  if (write(memfd, object.data(), object.size()) != static_cast<ssize_t>(object.size())) {
-    close(memfd);
-    return -1;
-  }
-  return memfd;
+  return object;
 }
 
-void toCache(const std::string& key, int object) {
+void toCache(const std::string& key, const ScratchFile& object) {
   const auto& directory = cacheDirectory();
-  if (directory.empty()) {
+  if (directory.empty() || key.empty()) {
     return;
   }
   const std::string base = directory + "/" + cacheName(key);
   // the key first: an entry without its object is a miss, as is one with another key
   writeFileAtomically(base + ".key", key);
-  writeFileAtomically(base + ".so", contentsOf(object));
+  writeFileAtomically(base + ".so", readFile(object.path()));
 }
 
 // Compile `source` and return the loaded artifact, or an empty one; from the cache across runs if
 // it has the kernel, which `cached` tells.
 Artifact compileAndLoad(const std::string& source, const std::string& flags, bool& cached) {
   const std::string key = cacheKey(source, flags);
-  int object = fromCache(key);
-  cached = object >= 0;
-  if (object < 0) {
+  auto object = fromCache(key);
+  cached = object != nullptr;
+  if (object == nullptr) {
     object = compile(source, flags);
-    if (object < 0) {
+    if (object == nullptr) {
       return {};
     }
-    toCache(key, object);
+    toCache(key, *object);
   }
   auto artifact = loadArtifact(object);
   if (artifact.handle == nullptr && cached) {
     // a damaged entry: compile instead
     cached = false;
     object = compile(source, flags);
-    if (object >= 0) {
-      toCache(key, object);
+    if (object != nullptr) {
+      toCache(key, *object);
       artifact = loadArtifact(object);
     }
   }
@@ -1013,6 +976,15 @@ float* RtcCpuKernel<float>::persistent() {
   return binding_->persistentF32();
 }
 
+/// The option of GCC and Clang for the processor that they run on. (GCC has none for RISC-V.)
+#if defined(__aarch64__) || defined(__powerpc64__)
+constexpr const char* NativeFlag = " -mcpu=native";
+#elif defined(__riscv)
+constexpr const char* NativeFlag = "";
+#else
+constexpr const char* NativeFlag = " -march=native";
+#endif
+
 std::string defaultFlags(const BackendOptions& options) {
   if (const char* env = std::getenv("SEISSOL_EXPR_CXXFLAGS"); env != nullptr) {
     return env;
@@ -1025,8 +997,11 @@ std::string defaultFlags(const BackendOptions& options) {
   // and no sign of zero (cmake/ieee_math.cmake).
   // -fopenmp-simd for the loops of a kernel in the shape of a tile; it needs no OpenMP runtime
   std::string flags = "-O3 -fno-fast-math -ffp-contract=off -fno-math-errno -fopenmp-simd";
-  flags += options.arch.empty() || options.arch == "native" ? " -march=native"
-                                                            : " -march=" + options.arch;
+  if (options.arch.empty() || options.arch == "native") {
+    flags += NativeFlag;
+  } else {
+    flags += " -march=" + options.arch;
+  }
   return flags;
 }
 
