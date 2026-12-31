@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The Python packages that the code generation needs; yateto comes from its submodule.
+# CMake installs them into a virtual environment of the build where the found Python lacks them
+# (CODEGEN_PYTHON_ENV); pip install -r codegen/requirements.txt installs them by hand.
+numpy>=1.20
+# version 0.3.1, and after it the by-element operands for NEON as the assembler of Clang takes them
+pspamm @ git+https://github.com/SeisSol/PSpaMM.git@eefcc6a4d6d3c133860205ed5a4f65adf2b75edc

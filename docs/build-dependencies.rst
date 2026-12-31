@@ -21,10 +21,17 @@ For compiling SeisSol, you will need the following dependencies during build:
   - NVHPC (tested: 24.09; currently still slow!)
   - Cray CE (however: no commthread support; needs ``SEISSOL_COMMTHREAD=0``)
 - CMake (>= 3.20; with NVHPC: >= 3.21.2; with CUDA: >= 3.25.2)
-- Python (>= 3.9)
+- Python (>= 3.10)
 
-  - numpy (>= 1.12.0)
-  - setuptools (>= 0.61.0)
+  - numpy (>= 1.20)
+  - (optional, recommended) PSpaMM
+
+  If the Python that CMake finds lacks them, CMake installs these packages into a virtual environment
+  in the build directory, for which it needs network access (cf. ``CODEGEN_PYTHON_ENV`` in
+  :ref:`build_parameters`; for machines without, see :ref:`python_packages_offline`).
+  They are listed in ``codegen/requirements.txt``, the code generators for GPUs in
+  ``codegen/requirements-gpu.txt`` (TensorForge) and ``codegen/requirements-gemmforge.txt``
+  (gemmforge and chainforge), and what the tests need in ``tests/requirements.txt``.
 
 (the CI currently verifies the build against GCC 13.2, Clang 19, ICX 2024.2, and NVHPC 24.09)
 
@@ -249,7 +256,8 @@ Note that we recommend to use version 1.17; newer versions might not work with S
 Installing PSpaMM (CPU)
 """""""""""""""""""""""
 
-PSpaMM is a Python package, meaning that you can directly install it via pip:
+PSpaMM is a Python package. CMake installs it into the virtual environment of the build if the Python it finds lacks it;
+you may also install it yourself via pip:
 
 .. code-block:: bash
 
@@ -354,7 +362,8 @@ Installing TensorForge
 
 A new code generator is TensorForge which works on NVIDIA, AMD, and Intel GPUs.
 
-You may install it as a Python package; by running
+It is a Python package. CMake installs it into the virtual environment of a GPU build if the Python it finds lacks it;
+you may also install it yourself by running
 
 .. code-block:: bash
 
@@ -374,7 +383,8 @@ Installing GemmForge, ChainForge
 .. _gemmforge_installation:
 
 The GPU code generators are called GemmForge and ChainForge.
-Conveniently, they come as Python packages and can be installed with the following commands.
+They are Python packages. With ``DEVICE_CODEGEN=gemmforge-chainforge``, CMake installs them into the virtual environment of the build if the Python it finds lacks them;
+you may also install them yourself with the following commands.
 
 .. code-block:: bash
 

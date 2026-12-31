@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The solid of material-elastic.yaml with the same strong attenuation of P and S waves, as the
+# waves of faultmodes.py take it: one function of the time then relaxes both of the moduli, and
+# the waves keep the shape that they have without it. The faultskew meshes have group 1 only.
+!ConstantMap
+map:
+  rho:    2700.0
+  mu:     3.24e10
+  lambda: 3.24e10
+  Qp:     20.0
+  Qs:     20.0

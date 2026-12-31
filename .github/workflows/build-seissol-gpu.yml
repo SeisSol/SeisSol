@@ -167,6 +167,10 @@ jobs:
     # verified) holds back none of the others, and a leg whose own build failed finds no
     # executable to download.
     if: ${{ !cancelled() && github.repository == 'SeisSol/SeisSol' && (github.ref_name == 'master' || github.event_name == 'workflow_dispatch') }}
+    defaults:
+      run:
+        # the shell of a step in a container is sh otherwise, which has no source
+        shell: bash
     strategy:
       fail-fast: false
       matrix:

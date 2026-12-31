@@ -32,10 +32,11 @@ method combined with ADER time discretization.
 
 - C++ compiler (GCC ≥ 10, Clang ≥ 18, ICX, or NVHPC)
 - CMake ≥ 3.20 (≥ 3.21.2 with NVHPC, ≥ 3.25.2 with CUDA)
-- Python ≥ 3.9 with numpy and setuptools
+- Python ≥ 3.10; the build installs the packages it lacks (numpy, PSpaMM, and
+  TensorForge for GPUs) into an environment of its own
 - MPI (standard ≥ 2.2), HDF5 (parallel), Eigen ≥ 3.4, yaml-cpp, Lua
 - (recommended) ParMETIS or another supported graph partitioning library
-- (recommended) LIBXSMM, PSpaMM, (for GPUs) TensorForge
+- (recommended) LIBXSMM
 
 For a complete list of dependencies and installation
 methods (including Spack), see the

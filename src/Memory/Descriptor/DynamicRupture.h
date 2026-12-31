@@ -202,9 +202,10 @@ struct LTSThermalPressurization {
   struct Temperature : public initializer::VariantVariable<PointReals> {};
   struct Pressure : public initializer::VariantVariable<PointReals> {};
   /// one spectral coefficient of a face, per point; the grid points share one array, indexed by
-  /// ltsFace * tpGridPointCount + tpGridPoint
+  /// ltsFace * tpGridPointCount + tpGridPoint: the Fourier transforms of the temperature, and of
+  /// the pressure of the pore fluid (positive in compression)
   struct Theta : public initializer::VariantVariable<PointReals> {};
-  struct Sigma : public initializer::VariantVariable<PointReals> {};
+  struct PressureSpectrum : public initializer::VariantVariable<PointReals> {};
   struct HalfWidthShearZone : public initializer::VariantVariable<PointReals> {};
   struct HydraulicDiffusivity : public initializer::VariantVariable<PointReals> {};
 

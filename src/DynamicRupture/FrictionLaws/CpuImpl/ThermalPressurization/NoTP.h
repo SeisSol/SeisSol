@@ -27,15 +27,7 @@ class NoTP {
 
   void prepareFluidPressure(real deltaT, std::size_t ltsFace, StepCoefficients& step) const {}
 
-  void applyShearHeating(const std::array<real, misc::NumPaddedPoints<Cfg>>& normalStress,
-                         const real (*mu)[misc::NumPaddedPoints<Cfg>],
-                         const std::array<real, misc::NumPaddedPoints<Cfg>>& slipRateMagnitude,
-                         std::size_t ltsFace,
-                         const StepCoefficients& step) {}
-
-  void finalizeFluidPressure(const std::array<real, misc::NumPaddedPoints<Cfg>>& normalStress,
-                             const real (*mu)[misc::NumPaddedPoints<Cfg>],
-                             const std::array<real, misc::NumPaddedPoints<Cfg>>& slipRateMagnitude,
+  void finalizeFluidPressure(const std::array<real, misc::NumPaddedPoints<Cfg>>& shearHeating,
                              real deltaT,
                              std::size_t ltsFace,
                              const StepCoefficients& step) {}
