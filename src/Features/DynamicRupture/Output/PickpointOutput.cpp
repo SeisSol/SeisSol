@@ -166,7 +166,6 @@ std::array<double, 6> PickpointOutput::initialStress(const ReceiverOutputData& o
                                               receiverOffset.begin() - 1);
   // the frame of the point, which is the one of its face unless the face may be curved
   const auto& frame = outputData.topology.frameOf(point);
-  const auto& quadraturePointFrame = outputData.topology.points[point].quadraturePointFrame;
   const auto position = faceToLtsMap_->get(receiver.faultFaceIndex.value(), receiver.copy);
   const auto sourceCount = dr::stressSourceCount(drParameters_);
   auto& drLayer = drStorage_->layer(position.color);
@@ -177,17 +176,16 @@ std::array<double, 6> PickpointOutput::initialStress(const ReceiverOutputData& o
     const auto* stresses = drLayer.var<DynamicRupture::StressSourceInFaultCS>(cfg);
     const auto* onsets = drLayer.var<DynamicRupture::StressSourceOnset>(cfg);
     const auto* riseTimes = drLayer.var<DynamicRupture::StressSourceRiseTime>(cfg);
-    auto unrotatedInitialStress =
-        toDouble(dr::stressAtTime<Cfg>(&stresses[position.cell * sourceCount],
-                                       &riseTimes[position.cell * sourceCount],
-                                       &onsets[position.cell * sourceCount],
-                                       sourceCount,
-                                       static_cast<std::uint32_t>(receiver.gpIndex),
-                                       static_cast<Real<Cfg>>(0.0)));
-    // read off the quadrature point, in the frame there
-    if (quadraturePointFrame.has_value()) {
-      unrotatedInitialStress = quadraturePointFrame->turn(unrotatedInitialStress);
-    }
+    const auto* isTraction = drLayer.var<DynamicRupture::StressSourceIsTraction>();
+    const auto unrotatedInitialStress =
+        stressAtOutputPoint<Cfg>(outputData.topology.points[point],
+                                 &isTraction[position.cell * sourceCount],
+                                 &stresses[position.cell * sourceCount],
+                                 &riseTimes[position.cell * sourceCount],
+                                 &onsets[position.cell * sourceCount],
+                                 sourceCount,
+                                 static_cast<std::uint32_t>(receiver.gpIndex),
+                                 static_cast<Real<Cfg>>(0.0));
 
     const auto& transform = std::get<FaceTransform<Cfg>>(frame.transform);
     seissol::general::dynamicRupture::kernel::rotateInitStress alignAlongDipAndStrikeKernel;
