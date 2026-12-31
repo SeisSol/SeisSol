@@ -304,6 +304,14 @@ add_test(NAME verification.ring.self-test
 set_tests_properties(verification.ring.self-test PROPERTIES
                      LABELS "verification;smoke")
 
+# the exact relaxation of a solid that is sheared at a constant rate, against the inverse transform of
+# its modulus and the work of the walls
+add_test(NAME verification.sheared.self-test
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/sheared.py self-test)
+set_tests_properties(verification.sheared.self-test PROPERTIES
+                     LABELS "verification;smoke")
+
 # the exact slip of a fault along a ring on ring432-fault-upright, against the solution by Bessel
 # functions, that of a plane fault and the balance of its energies
 add_test(NAME verification.ringfault.self-test

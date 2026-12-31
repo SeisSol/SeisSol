@@ -5532,8 +5532,8 @@ def receiver_deviations(work, prefix, fields_at):
     return {kind: value / largest[kind] for kind, value in deviations.items()}
 
 
-def judge_oscillation(args, result, capabilities, deviations):
-    """Judge the deviations of a case from its exact oscillation by the table of
+def judge_solution(args, result, capabilities, deviations):
+    """Judge the deviations of a case from its exact solution by the table of
     thresholds, record them in `result`, and return the return code."""
     key = (
         f"{args.name}/{capabilities['equations']}/o{capabilities['order']}/"
@@ -5576,7 +5576,7 @@ def _command_ring(args):
 
     prefix = parameters.get("Output", "OutputFile")
     deviations = receiver_deviations(work, prefix, fields_at)
-    return judge_oscillation(args, result, capabilities, deviations)
+    return judge_solution(args, result, capabilities, deviations)
 
 
 def _command_ocean(args):
@@ -5640,7 +5640,62 @@ def _command_ocean(args):
     for norm in ("L2_rel", "LInf_rel"):
         deviations[norm] = max(norms[norm].values())
 
-    return judge_oscillation(args, result, capabilities, deviations)
+    return judge_solution(args, result, capabilities, deviations)
+
+
+def _command_sheared(args):
+    """Hold a solid that is sheared at a constant rate in planes across which it
+    varies against its exact relaxation (see sheared.py): the stress and the
+    velocity at the receivers, relative to the largest of either there, and the
+    energies and the momentum, which the energy output sums up over the cells."""
+    import easimodel
+    import fault1d
+    import numpy as np
+    import sheared
+
+    result = {"name": f"exact-{args.name}"}
+    case, returncode = case_to_judge(args, result)
+    if case is None:
+        return returncode
+
+    work = Path(args.work)
+    capabilities = json.loads(Path(args.capabilities).read_text(encoding="utf-8"))
+    parameters = ParameterFile((work / "parameters.par").read_text(encoding="utf-8"))
+    material = easimodel.load(work / parameters.get("equations", "MaterialFileName"))
+    initial = easimodel.load(work / parameters.get("IniCondition", "filename"))
+    rate = easimodel.evaluate_at(initial, (1.0, 0.0, 0.0))["v2"]
+    attenuation = attenuation_of(parameters, int(capabilities.get("mechanisms", 0)))
+    # an anisotropic solid takes the moduli of the isotropic one that the file has
+    porous = capabilities["equations"] == "poroelastic"
+    medium = "poroelastic" if porous else "elastic"
+
+    def medium_at(z):
+        values = easimodel.evaluate_at(material, (0.0, 0.0, z))
+        return fault1d.medium_of({None: values}, None, attenuation, medium)
+
+    solid = sheared.ShearedSolid(medium_at, rate)
+
+    def fields_at(point, times):
+        still = ("v1", "v3", "s_xx", "s_yy", "s_zz", "s_yz", "s_xz")
+        still += ("p", "v1_f", "v2_f", "v3_f")
+        fields = dict.fromkeys(still, np.zeros(times.shape))
+        fields["v2"] = np.full(times.shape, rate * point[0])
+        return fields | {"s_xy": solid.stress(point[2], times)}
+
+    prefix = parameters.get("Output", "OutputFile")
+    deviations = receiver_deviations(work, prefix, fields_at)
+
+    spec = json.loads(Path(args.mesh_manifest).read_text(encoding="utf-8"))["spec"]
+    origin = spec["origin"] or [-0.5 * length for length in spec["size"]]
+    extent = [(start, start + size) for start, size in zip(origin, spec["size"])]
+    energies = read_energies(energy_file(work, prefix))
+    times = np.asarray(energies[("momentumX", 0)][0])
+    simulations = sum(name == "momentumX" for name, _ in energies)
+    exact = {
+        name: (times, *found) for name, found in solid.energies(times, extent).items()
+    }
+    deviations |= _energy_deviations(exact, times, energies, simulations)
+    return judge_solution(args, result, capabilities, deviations)
 
 
 # --------------------------------------------------------------------------
@@ -7080,25 +7135,26 @@ def main(argv=None):
     steady.set_defaults(func=_command_steady)
 
     for name, body, command in (
-        ("ocean", "an ocean on a sphere", _command_ocean),
-        ("ring", "a ring of two media", _command_ring),
+        ("ocean", "the oscillation of an ocean on a sphere", _command_ocean),
+        ("ring", "the oscillation of a ring of two media", _command_ring),
+        ("sheared", "the relaxation of a sheared solid", _command_sheared),
     ):
-        oscillation = commands.add_parser(
-            name, help=f"hold {body} against its exact oscillation"
-        )
-        oscillation.add_argument("--name", required=True)
-        oscillation.add_argument("--case-result", required=True)
-        oscillation.add_argument("--work", required=True)
-        oscillation.add_argument("--capabilities", required=True)
-        oscillation.add_argument("--thresholds", required=True)
-        oscillation.add_argument(
+        solution = commands.add_parser(name, help=f"hold {body} against the exact one")
+        solution.add_argument("--name", required=True)
+        solution.add_argument("--case-result", required=True)
+        solution.add_argument("--work", required=True)
+        solution.add_argument("--capabilities", required=True)
+        solution.add_argument("--thresholds", required=True)
+        if name == "sheared":
+            solution.add_argument("--mesh-manifest", required=True)
+        solution.add_argument(
             "--record",
             action="store_true",
             default=bool(os.environ.get("SEISSOL_RECORD_THRESHOLDS")),
             help="print the deviations in a form that can be pasted into the table",
         )
-        oscillation.add_argument("--result")
-        oscillation.set_defaults(func=command)
+        solution.add_argument("--result")
+        solution.set_defaults(func=command)
 
     outputs = commands.add_parser(
         "outputs",

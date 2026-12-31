@@ -197,6 +197,55 @@ does not couple these functions, so ``gpu_predictorOperator`` applies it to one 
 at a time, and ``gpu_predictorSystem`` solves the time system. The chain fits up to
 order 7.
 
+.. _drag_in_a_porous_cell:
+
+The drag in a porous cell
+-------------------------
+
+The drag of the solid stops the fluid in its pores within microseconds, far faster than a
+time step. So the space-time predictor solves a system in time that contains it, for every
+function of the basis with the same drag, one for all of the cell. Where the permeability,
+the viscosity or a density varies inside the cell, the rate at every sample point takes what
+the drag deviates there from the one of the cell, and the predictor gets it by a fixed-point
+iteration, as it does the operator that varies: as many steps as the order, each of which
+takes the rate from the field of the step before.
+
+As stiff as the drag is, such a step multiplies an error by the ratio of the deviation to the
+drag of the cell. The cell therefore takes the middle between the smallest and the largest
+drag at its sample points (``splitSource``). The ratio is then
+
+.. math::
+
+  \frac{\kappa_{max} - \kappa_{min}}{\kappa_{max} + \kappa_{min}}
+
+for a permeability :math:`\kappa`, below one however much it varies. With the drag of the
+mean permeability, the iteration would diverge, and the fields with it, where the
+permeability changes by more than a factor of three.
+
+What the last step leaves is an error in the velocity of the fluid relative to the solid at
+an instant. In a steady flow, the integral of that velocity over the time step has none, since
+the corrector takes the drag at every point, and neither have the pressure and the stresses.
+Measured in a fluid that seeps at its steady rate (the case ``seepage-gradient`` of
+:doc:`verification-suite`, there with the first of these permeabilities), relative to the
+largest velocity:
+
+.. list-table::
+  :header-rows: 1
+  :widths: 40 20 20
+
+  * - the permeability changes in the cells by a factor of up to
+    - order 3
+    - order 5
+  * - 1.13
+    - 3e-3
+    - 3e-6
+  * - 1.33
+    - 1e-2
+    - 1e-4
+  * - 4.3
+    - 0.2
+    - 0.1
+
 Which cells, and their time step
 --------------------------------
 

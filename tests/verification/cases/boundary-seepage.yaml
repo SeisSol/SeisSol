@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# Walls x = const that the fluid passes at the pressure of inicondition-seepage.yaml, and that bear
+# no traction: outside, the pressure is twice that one less the one inside, and the stress on the
+# wall the one inside the other way round. The velocities are the ones inside.
+!Switch
+[map_p_p, map_s_xx_s_xx, map_s_xy_s_xy, map_s_xz_s_xz]: !ConstantMap
+  map:
+    map_p_p: -1.0
+    map_s_xx_s_xx: -1.0
+    map_s_xy_s_xy: -1.0
+    map_s_xz_s_xz: -1.0
+[const_p]: !AffineMap
+  matrix:
+    const_p: [-2.0e4, 0.0, 0.0]
+  translation:
+    const_p: 0.0
