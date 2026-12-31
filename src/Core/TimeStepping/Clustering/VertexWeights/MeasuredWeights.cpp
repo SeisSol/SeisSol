@@ -12,6 +12,7 @@
 #include "Core/Geometry/MeshReader.h"
 #include "Core/IO/Reader/Distribution.h"
 #include "Core/IO/Reader/File/Hdf5Reader.h"
+#include "Core/IO/Writer/File/SharedHdf5File.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Backmap.h"
 #include "Core/Memory/Tree/Colormap.h"
@@ -27,7 +28,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <hdf5.h>
 #include <limits>
 #include <mpi.h>
 #include <numeric>
@@ -42,58 +42,12 @@ namespace seissol::initializer {
 
 namespace {
 
-static_assert(sizeof(std::size_t) == sizeof(std::uint64_t), "the cell ids go to the file as such");
-
-//! stops with a message, if an HDF5 call failed
-template <typename T>
-T checked(T status, const char* what, const std::string& file) {
-  if (status < 0) {
-    logError() << "Writing the measured cell costs to" << file << "failed in" << what;
-  }
-  return status;
-}
-
 /**
  * Where the cells of this rank start in a sequence of the cells of all ranks, one after the other;
  * and how many there are in all. Collective.
  */
 std::pair<std::uint64_t, std::uint64_t> runOf(std::uint64_t count, MPI_Comm comm) {
   return {Mpi::mpi.scan(count, MPI_SUM, false, comm), Mpi::mpi.allreduce(count, MPI_SUM, comm)};
-}
-
-//! writes `data` of every rank to the dataset `name`, one rank after the other
-void writeRun(hid_t file,
-              const char* name,
-              hid_t type,
-              const void* data,
-              std::uint64_t first,
-              std::uint64_t count,
-              std::uint64_t total,
-              const std::string& fileName) {
-  const hsize_t globalSize = total;
-  const hid_t fileSpace = checked(H5Screate_simple(1, &globalSize, nullptr), name, fileName);
-  const hsize_t localSize = count;
-  const hid_t memorySpace = checked(H5Screate_simple(1, &localSize, nullptr), name, fileName);
-  if (count > 0) {
-    const hsize_t start = first;
-    checked(H5Sselect_hyperslab(fileSpace, H5S_SELECT_SET, &start, nullptr, &localSize, nullptr),
-            name,
-            fileName);
-  } else {
-    checked(H5Sselect_none(fileSpace), name, fileName);
-    checked(H5Sselect_none(memorySpace), name, fileName);
-  }
-  const hid_t dataset =
-      checked(H5Dcreate(file, name, type, fileSpace, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT),
-              name,
-              fileName);
-  const hid_t transfer = checked(H5Pcreate(H5P_DATASET_XFER), name, fileName);
-  checked(H5Pset_dxpl_mpio(transfer, H5FD_MPIO_COLLECTIVE), name, fileName);
-  checked(H5Dwrite(dataset, type, memorySpace, fileSpace, transfer, data), name, fileName);
-  checked(H5Pclose(transfer), name, fileName);
-  checked(H5Dclose(dataset), name, fileName);
-  checked(H5Sclose(memorySpace), name, fileName);
-  checked(H5Sclose(fileSpace), name, fileName);
 }
 
 } // namespace
@@ -206,35 +160,11 @@ void writeCellCosts(const std::string& file,
                     const MeasuredCellCosts& costs,
                     double simulatedTime,
                     MPI_Comm comm) {
-  const auto [first, total] = runOf(costs.ids.size(), comm);
-
-  const hid_t access = checked(H5Pcreate(H5P_FILE_ACCESS), "H5Pcreate", file);
-  checked(H5Pset_fapl_mpio(access, comm, MPI_INFO_NULL), "H5Pset_fapl_mpio", file);
-  const hid_t h5file =
-      checked(H5Fcreate(file.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT, access), "H5Fcreate", file);
-  checked(H5Pclose(access), "H5Pclose", file);
-
-  writeRun(
-      h5file, "ids", H5T_NATIVE_UINT64, costs.ids.data(), first, costs.ids.size(), total, file);
-  writeRun(h5file,
-           "costs",
-           H5T_NATIVE_DOUBLE,
-           costs.costs.data(),
-           first,
-           costs.costs.size(),
-           total,
-           file);
-
+  io::writer::file::SharedHdf5File written(file, "the measured cell costs", comm);
+  written.writeRows("ids", costs.ids);
+  written.writeRows("costs", costs.costs);
   // the simulated time the costs were measured over, for whoever looks at them
-  const hid_t scalar = checked(H5Screate(H5S_SCALAR), "H5Screate", file);
-  const hid_t attribute = checked(
-      H5Acreate(h5file, "simulatedTime", H5T_NATIVE_DOUBLE, scalar, H5P_DEFAULT, H5P_DEFAULT),
-      "H5Acreate",
-      file);
-  checked(H5Awrite(attribute, H5T_NATIVE_DOUBLE, &simulatedTime), "H5Awrite", file);
-  checked(H5Aclose(attribute), "H5Aclose", file);
-  checked(H5Sclose(scalar), "H5Sclose", file);
-  checked(H5Fclose(h5file), "H5Fclose", file);
+  written.writeAttribute("simulatedTime", simulatedTime);
 }
 
 std::vector<double> distributeCellCosts(const MeasuredCellCosts& costs,

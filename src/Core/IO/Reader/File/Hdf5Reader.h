@@ -18,12 +18,15 @@
 #include <vector>
 
 namespace seissol::io::reader::file {
-/// Reads an HDF5 file with all ranks of a communicator together. Names are looked up in the group
-/// opened last, or in the file; the rows of a dataset are split among the ranks, in their order
-/// (see dataCount()).
+/// Reads an HDF5 file with all ranks of a communicator together, or on a process alone. Names are
+/// looked up in the group opened last, or in the file; the rows of a dataset are split among the
+/// ranks, in their order (see dataCount()).
 class Hdf5Reader {
   public:
   explicit Hdf5Reader(MPI_Comm comm);
+  /// Reads on this process alone, which may be one without MPI: all rows are its own, and it reads
+  /// them with readRows().
+  Hdf5Reader();
   void openFile(const std::string& name);
   void openGroup(const std::string& name);
   template <typename T>
@@ -79,6 +82,20 @@ class Hdf5Reader {
                    const std::string& name,
                    std::size_t count,
                    const std::shared_ptr<datatype::Datatype>& targetType);
+  /// Reads the rows `rows` of a dataset, in this order; each rank on its own.
+  template <typename T>
+  std::vector<T> readRows(
+      const std::string& name,
+      const std::vector<std::size_t>& rows,
+      const std::shared_ptr<datatype::Datatype>& targetType = datatype::inferDatatype<T>()) {
+    std::vector<T> output(rows.size() * dataRowSize(name));
+    readRowsRaw(output.data(), name, rows, targetType);
+    return output;
+  }
+  void readRowsRaw(void* data,
+                   const std::string& name,
+                   const std::vector<std::size_t>& rows,
+                   const std::shared_ptr<datatype::Datatype>& targetType);
   void closeGroup();
   void closeFile();
 
@@ -86,6 +103,7 @@ class Hdf5Reader {
 
   private:
   std::stack<hid_t> handles_;
+  /// MPI_COMM_NULL without other processes
   MPI_Comm comm_;
 };
 } // namespace seissol::io::reader::file

@@ -38,6 +38,7 @@ hid_t _ehh(hid_t data, const char* file, int line) {
 namespace seissol::io::reader::file {
 
 Hdf5Reader::Hdf5Reader(MPI_Comm comm) : comm_(comm) {}
+Hdf5Reader::Hdf5Reader() : comm_(MPI_COMM_NULL) {}
 void Hdf5Reader::checkExistence(const std::string& name, const std::string& type) {
   if (handles_.empty()) {
     // we're opening a file, i.e. we'd need to check for the existence here
@@ -62,7 +63,9 @@ void Hdf5Reader::openFile(const std::string& name) {
 #else
   _eh(H5Pset_libver_bounds(h5falist, H5F_LIBVER_LATEST, H5F_LIBVER_LATEST));
 #endif
-  _eh(H5Pset_fapl_mpio(h5falist, comm_, MPI_INFO_NULL));
+  if (comm_ != MPI_COMM_NULL) {
+    _eh(H5Pset_fapl_mpio(h5falist, comm_, MPI_INFO_NULL));
+  }
   const hid_t file = _eh(H5Fopen(name.c_str(), H5F_ACC_RDONLY, h5falist));
   _eh(H5Pclose(h5falist));
 
@@ -121,6 +124,9 @@ std::size_t Hdf5Reader::dataCount(const std::string& name) {
   _eh(H5Sclose(dataspace));
   _eh(H5Dclose(dataset));
 
+  if (comm_ == MPI_COMM_NULL) {
+    return dims[0];
+  }
   const int mpisize = seissol::Mpi::sizeOf(comm_);
   const int mpirank = seissol::Mpi::rankOf(comm_);
 
@@ -220,6 +226,50 @@ void Hdf5Reader::readDataRaw(void* data,
 
   _eh(H5Pclose(h5alist));
   _eh(H5Sclose(memspace));
+  _eh(H5Sclose(dataspace));
+  _eh(H5Dclose(dataset));
+}
+void Hdf5Reader::readRowsRaw(void* data,
+                             const std::string& name,
+                             const std::vector<std::size_t>& rows,
+                             const std::shared_ptr<datatype::Datatype>& targetType) {
+  checkExistence(name, "dataset");
+  const hid_t dataset = _eh(H5Dopen(handles_.top(), name.c_str(), H5P_DEFAULT));
+  const hid_t dataspace = _eh(H5Dget_space(dataset));
+  const hid_t datatype = datatype::convertToHdf5(targetType);
+  const hid_t rank = _eh(H5Sget_simple_extent_ndims(dataspace));
+  std::vector<hsize_t> count(rank);
+  _eh(H5Sget_simple_extent_dims(dataspace, count.data(), nullptr));
+  const auto total = count[0];
+  std::size_t rowSize = targetType->size();
+  for (std::size_t i = 1; i < count.size(); ++i) {
+    rowSize *= count[i];
+  }
+  const std::size_t largestPart = std::max(1_UZ, 2'000'000'000_UZ / rowSize);
+
+  // rows that follow each other are read at once
+  std::vector<hsize_t> start(rank);
+  auto* target = reinterpret_cast<unsigned char*>(data);
+  for (std::size_t first = 0; first < rows.size();) {
+    std::size_t next = first + 1;
+    while (next < rows.size() && rows[next] == rows[next - 1] + 1 && next - first < largestPart) {
+      ++next;
+    }
+    if (rows[next - 1] >= total) {
+      logError() << "The dataset" << name << "has" << total << "rows, but not the row"
+                 << rows[next - 1];
+    }
+    start[0] = rows[first];
+    count[0] = next - first;
+    const hid_t memspace = _eh(H5Screate_simple(rank, count.data(), nullptr));
+    _eh(H5Sselect_hyperslab(
+        dataspace, H5S_SELECT_SET, start.data(), nullptr, count.data(), nullptr));
+    _eh(H5Dread(dataset, datatype, memspace, dataspace, H5P_DEFAULT, target));
+    _eh(H5Sclose(memspace));
+    target += (next - first) * rowSize;
+    first = next;
+  }
+
   _eh(H5Sclose(dataspace));
   _eh(H5Dclose(dataset));
 }
