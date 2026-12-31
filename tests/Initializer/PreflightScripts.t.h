@@ -84,7 +84,9 @@ class Run {
     for (std::size_t i = 0; i < groups.size(); ++i) {
       const auto x = static_cast<double>(i);
       if (groups[i] != 0) {
-        mesh->cells.push_back({i, groups[i], {{{x, 0, 0}, {x + 1, 0, 0}, {x, 0, -2}, {x, 1, 0}}}});
+        mesh->cells.push_back({.id = i,
+                               .group = groups[i],
+                               .vertices = {{{x, 0, 0}, {x + 1, 0, 0}, {x, 0, -2}, {x, 1, 0}}}});
         seen.insert(groups[i]);
       }
     }

@@ -116,7 +116,7 @@ class CanonicalWalk {
     };
     std::vector<Frame> stack;
     std::vector<NodeId> kids;
-    stack.push_back({root, 0});
+    stack.push_back({.node = root, .next = 0});
     while (!stack.empty()) {
       Frame& top = stack.back();
       if (index_[top.node] >= 0) {
@@ -128,7 +128,7 @@ class CanonicalWalk {
         const NodeId child = kids[top.next];
         ++top.next;
         if (index_[child] < 0) {
-          stack.push_back({child, 0});
+          stack.push_back({.node = child, .next = 0});
         }
         continue;
       }
@@ -411,16 +411,16 @@ ComputeType stepComputeType(reader::scripting::DataType real) {
 }
 
 void Program::addOutput(const std::string& name, reader::scripting::DataType type, NodeId root) {
-  outputs_.push_back(VarSpec{name, type});
+  outputs_.push_back(VarSpec{.name = name, .type = type});
   roots_.push_back(root);
 }
 
 void Program::addInput(const std::string& name, reader::scripting::DataType type) {
-  inputs_.push_back(VarSpec{name, type});
+  inputs_.push_back(VarSpec{.name = name, .type = type});
 }
 
 void Program::addState(const std::string& name, double initial, NodeId root, ValueType type) {
-  state_.push_back(StateSpec{name, initial, root, type});
+  state_.push_back(StateSpec{.name = name, .initial = initial, .root = root, .type = type});
 }
 
 MatrixId Program::internMatrix(const std::string& name, const MatrixShape& shape) {
@@ -443,7 +443,7 @@ MatrixId Program::internMatrix(const std::string& name, const MatrixShape& shape
                                 " rows, but the point set has " +
                                 std::to_string(matrices_.front().shape.rows) + " points per cell");
   }
-  matrices_.push_back(MatrixSpec{name, shape});
+  matrices_.push_back(MatrixSpec{.name = name, .shape = shape});
   return static_cast<MatrixId>(matrices_.size() - 1);
 }
 
@@ -459,7 +459,7 @@ BlockId Program::internBlock(const std::string& name, std::size_t length) {
       return static_cast<BlockId>(i);
     }
   }
-  blocks_.push_back(BlockSpec{name, length});
+  blocks_.push_back(BlockSpec{.name = name, .length = length});
   return static_cast<BlockId>(blocks_.size() - 1);
 }
 
@@ -478,7 +478,8 @@ GridId Program::internGrid(const reader::datafield::GridDesc& desc) {
 void Program::addCheckOf(const Program& other, const CheckSpec& check, NodeId root) {
   addCheck(root, check.message, check.names);
   for (const auto& position : other.sourcesOfNode(check.root)) {
-    addSource(SourceOf{SourceOf::What::Node, root, std::string(), position});
+    addSource(SourceOf{
+        .what = SourceOf::What::Node, .node = root, .name = std::string(), .position = position});
   }
 }
 
@@ -515,7 +516,7 @@ std::vector<GridNames> Program::gridNames() const {
   std::vector<GridNames> names;
   names.reserve(grids_.size());
   for (const auto& desc : grids_) {
-    names.push_back(GridNames{desc.name, desc.componentNames});
+    names.push_back(GridNames{.name = desc.name, .components = desc.componentNames});
   }
   return names;
 }

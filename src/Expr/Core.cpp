@@ -397,7 +397,7 @@ class Lexer {
   }
 
   [[noreturn]] void fail(int line, int column, const std::string& what) const {
-    throw CoreError(CorePosition{file_, line, column}, what);
+    throw CoreError(CorePosition{.file = file_, .line = line, .column = column}, what);
   }
 
   private:
@@ -587,7 +587,7 @@ class Loader {
         const std::string channel = grid.name + "." + component;
         for (const auto& input : program_.inputs()) {
           if (input.name == channel) {
-            throw CoreError(CorePosition{file_, 1, 1},
+            throw CoreError(CorePosition{.file = file_, .line = 1, .column = 1},
                             "the input `" + channel +
                                 "` has the name of a component of the "
                                 "data on the mesh `" +
@@ -610,7 +610,7 @@ class Loader {
     try {
       validate(program_);
     } catch (const std::invalid_argument& error) {
-      throw CoreError(CorePosition{file_, 1, 1}, error.what());
+      throw CoreError(CorePosition{.file = file_, .line = 1, .column = 1}, error.what());
     }
     return std::move(program_);
   }
@@ -656,7 +656,7 @@ class Loader {
   }
 
   [[noreturn]] void fail(const Token& at, const std::string& what) const {
-    throw CoreError(CorePosition{file_, at.line, at.column}, what);
+    throw CoreError(CorePosition{.file = file_, .line = at.line, .column = at.column}, what);
   }
 
   const Token& expect(Tok kind, const std::string& what) {
@@ -692,7 +692,7 @@ class Loader {
     std::vector<CorePosition> at;
     at.reserve(metaAt_.size());
     for (const Token& token : metaAt_) {
-      at.push_back(CorePosition{file_, token.line, token.column});
+      at.push_back(CorePosition{.file = file_, .line = token.line, .column = token.column});
     }
     checkProvenance(program_, at, text_, file_);
   }
@@ -705,9 +705,9 @@ class Loader {
     do {
       const Token& value = peek();
       if (value.kind == Tok::String) {
-        entry.values.push_back(MetaValue{next().text, true});
+        entry.values.push_back(MetaValue{.text = next().text, .quoted = true});
       } else if (value.kind == Tok::Number && value.whole) {
-        entry.values.push_back(MetaValue{next().text, false});
+        entry.values.push_back(MetaValue{.text = next().text, .quoted = false});
       } else {
         fail(value, "the value of a meta line is a string or a whole number");
       }
@@ -721,10 +721,12 @@ class Loader {
              "`meta line` names a definition, state or output, then the file, the line and the "
              "column it comes from: `meta line = \"t4\", \"model.sderiv\", 12, 9`");
       }
-      lines_.push_back(LineDeclaration{
-          at,
-          values[0].text,
-          SourcePosition{values[1].text, std::stoi(values[2].text), std::stoi(values[3].text)}});
+      lines_.push_back(
+          LineDeclaration{.at = at,
+                          .name = values[0].text,
+                          .position = SourcePosition{.file = values[1].text,
+                                                     .line = std::stoi(values[2].text),
+                                                     .column = std::stoi(values[3].text)}});
       return;
     }
     metaAt_.push_back(at);
@@ -777,7 +779,7 @@ class Loader {
       const Token at = peek();
       const std::string input = name("the name of an input");
       program_.addInput(input, reader::scripting::DataType::F64);
-      declare(at, input, Entry{What::Input, arena().field(input), 0});
+      declare(at, input, Entry{.what = What::Input, .node = arena().field(input), .index = 0});
     } while (accept(Tok::Comma));
   }
 
@@ -953,9 +955,10 @@ class Loader {
       desc.name = gridName;
     }
     const GridId id = program_.internGrid(desc);
-    program_.nameGrid(id, GridNames{gridName, spec.components});
-    declare(at, gridName, Entry{What::Grid, NoNode, grids_.size()});
-    grids_.push_back(GridDeclaration{id, spec.components, cells, gridName});
+    program_.nameGrid(id, GridNames{.name = gridName, .components = spec.components});
+    declare(at, gridName, Entry{.what = What::Grid, .node = NoNode, .index = grids_.size()});
+    grids_.push_back(
+        GridDeclaration{.id = id, .components = spec.components, .cells = cells, .name = gridName});
   }
 
   void definition() {
@@ -964,7 +967,7 @@ class Loader {
     const std::string definitionName = name("the name of the definition");
     expect(Tok::Equals, "`=` and the value of the definition");
     const NodeId value = expression(0);
-    declare(at, definitionName, Entry{What::Definition, value, 0});
+    declare(at, definitionName, Entry{.what = What::Definition, .node = value, .index = 0});
   }
 
   void state() {
@@ -988,9 +991,14 @@ class Loader {
     expect(Tok::Equals, "`=` and the initial value of the state, a number");
     const bool negative = accept(Tok::Minus);
     const Token& value = expect(Tok::Number, "the initial value of the state, a number");
-    declare(at, stateName, Entry{What::State, arena().field(stateName), states_.size()});
-    states_.push_back(
-        StateDeclaration{stateName, negative ? -value.number : value.number, type, NoNode, at});
+    declare(at,
+            stateName,
+            Entry{.what = What::State, .node = arena().field(stateName), .index = states_.size()});
+    states_.push_back(StateDeclaration{.name = stateName,
+                                       .initial = negative ? -value.number : value.number,
+                                       .type = type,
+                                       .next = NoNode,
+                                       .at = at});
   }
 
   void nextValue() {
@@ -1390,11 +1398,12 @@ class Printer {
       if (named.empty()) {
         continue;
       }
-      entries.push_back(MetaEntry{"line",
-                                  {MetaValue{named, true},
-                                   MetaValue{source.position.file, true},
-                                   MetaValue{std::to_string(source.position.line), false},
-                                   MetaValue{std::to_string(source.position.column), false}}});
+      entries.push_back(MetaEntry{
+          .key = "line",
+          .values = {MetaValue{.text = named, .quoted = true},
+                     MetaValue{.text = source.position.file, .quoted = true},
+                     MetaValue{.text = std::to_string(source.position.line), .quoted = false},
+                     MetaValue{.text = std::to_string(source.position.column), .quoted = false}}});
     }
     const auto rank = [&](const std::string& key) {
       const auto found = std::find(order.begin(), order.end(), key);
@@ -1432,7 +1441,7 @@ class Printer {
                   entries.end());
     for (auto& entry : entries) {
       if (entry.key == "body") {
-        entry.values = {MetaValue{body, true}};
+        entry.values = {MetaValue{.text = body, .quoted = true}};
       }
       out += "meta " + spellName(entry.key) + " = ";
       for (std::size_t i = 0; i < entry.values.size(); ++i) {
@@ -1823,7 +1832,8 @@ CorePosition LineTable::positionOf(std::size_t offset, const std::string& file) 
   offset = std::min(offset, text_->size());
   // the last line that starts at the byte or before it
   const auto line = std::upper_bound(starts_.begin(), starts_.end(), offset) - 1;
-  CorePosition position{file, static_cast<int>(line - starts_.begin()) + 1, 1};
+  CorePosition position{
+      .file = file, .line = static_cast<int>(line - starts_.begin()) + 1, .column = 1};
   for (std::size_t i = *line; i < offset; ++i) {
     if ((static_cast<unsigned char>((*text_)[i]) & 0xC0U) != 0x80U) {
       ++position.column;
@@ -1851,7 +1861,8 @@ void checkProvenance(const Program& program,
   const std::string where = file.empty() ? std::string("the core file") : file;
   for (std::size_t i = 0; i < program.meta().size(); ++i) {
     const MetaEntry& entry = program.meta()[i];
-    const CorePosition position = i < at.size() ? at[i] : CorePosition{file, 1, 1};
+    const CorePosition position =
+        i < at.size() ? at[i] : CorePosition{.file = file, .line = 1, .column = 1};
     if (entry.key == "body") {
       if (entry.values.size() != 1 || !isHash(entry.values[0].text)) {
         throw CoreError(

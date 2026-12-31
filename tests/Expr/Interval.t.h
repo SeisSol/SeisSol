@@ -107,9 +107,9 @@ class Draws {
     default:
       break;
     }
-    return {static_cast<double>(std::min(a, b)),
-            static_cast<double>(std::max(a, b)),
-            random_() % 8 == 0};
+    return {.lo = static_cast<double>(std::min(a, b)),
+            .hi = static_cast<double>(std::max(a, b)),
+            .nan = random_() % 8 == 0};
   }
 
   /// A value in `x`: an end, a number of number() that lies in it, one between the ends, or a NaN.
@@ -405,7 +405,7 @@ TEST_CASE_FIXTURE(SubnormalNumbers, "Conditions on intervals hold, fail or are o
   const auto truth = [](const Interval& condition) { return truthOf(condition); };
   const auto low = Interval::number(0.0, 1.0);
   const auto high = Interval::number(1.0, 2.0);
-  const Interval highOrNan{1.0, 2.0, true};
+  const Interval highOrNan{.lo = 1.0, .hi = 2.0, .nan = true};
   CHECK(truth(of(Fn::Le, low, high)) == true);
   CHECK(truth(of(Fn::Lt, low, high)) == std::nullopt);
   CHECK(truth(of(Fn::Lt, high, low)) == false);

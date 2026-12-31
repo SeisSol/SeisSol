@@ -140,7 +140,8 @@ std::int32_t Regions::branch(std::int32_t parent, NodeId condition, bool side) {
     return it->second;
   }
   const auto index = static_cast<std::int32_t>(regions_.size());
-  regions_.push_back(Region{parent, condition, side, (*this)[parent].depth + 1});
+  regions_.push_back(Region{
+      .parent = parent, .condition = condition, .side = side, .depth = (*this)[parent].depth + 1});
   branches_.emplace(key, index);
   return index;
 }
@@ -167,12 +168,12 @@ Reach::Reach(const Program& program,
     arena_.children(value, kids);
     for (std::size_t k = 0; k < kids.size(); ++k) {
       uses_[static_cast<std::size_t>(kids[k])].push_back(
-          Use{value, regions_.useOf(arena_, value, region, k)});
+          Use{.user = value, .region = regions_.useOf(arena_, value, region, k)});
     }
   }
   for (const NodeId root : roots_) {
     if (root != NoNode) {
-      uses_[static_cast<std::size_t>(root)].push_back(Use{NoNode, 0});
+      uses_[static_cast<std::size_t>(root)].push_back(Use{.user = NoNode, .region = 0});
     }
   }
   true_ = target_.konst(1.0, type_);
@@ -513,7 +514,7 @@ std::vector<Step> branchedOrder(const Arena& arena,
     std::vector<NodeId> ordered = values;
     std::sort(ordered.begin(), ordered.end(), before);
     for (const NodeId value : ordered) {
-      steps.push_back(Step{Step::Kind::Value, value, true});
+      steps.push_back(Step{.kind = Step::Kind::Value, .node = value, .side = true});
     }
     return steps;
   };
@@ -640,7 +641,8 @@ std::vector<Step> branchedOrder(const Arena& arena,
           std::make_tuple(outer[static_cast<std::size_t>(closed)], region.condition, !region.side));
       closed = -1;
       if (other != sides.end() && readyWithin[static_cast<std::size_t>(other->second)] > 0) {
-        steps.push_back(Step{Step::Kind::If, region.condition, !region.side});
+        steps.push_back(
+            Step{.kind = Step::Kind::If, .node = region.condition, .side = !region.side});
         current = other->second;
         continue;
       }
@@ -661,7 +663,8 @@ std::vector<Step> branchedOrder(const Arena& arena,
         }
       }
       if (into >= 0) {
-        steps.push_back(Step{Step::Kind::If, regions[into].condition, regions[into].side});
+        steps.push_back(Step{
+            .kind = Step::Kind::If, .node = regions[into].condition, .side = regions[into].side});
         current = into;
         continue;
       }
@@ -671,7 +674,7 @@ std::vector<Step> branchedOrder(const Arena& arena,
         // they give the same values
         return straight();
       }
-      steps.push_back(Step{Step::Kind::EndIf, NoNode, true});
+      steps.push_back(Step{.kind = Step::Kind::EndIf, .node = NoNode, .side = true});
       closed = current;
       current = outer[static_cast<std::size_t>(current)];
       continue;
@@ -679,7 +682,7 @@ std::vector<Step> branchedOrder(const Arena& arena,
     // the values of the current branch first, so that a branch it holds starts once, with what it
     // needs of this one computed
     const NodeId next = *here.begin();
-    steps.push_back(Step{Step::Kind::Value, next, true});
+    steps.push_back(Step{.kind = Step::Kind::Value, .node = next, .side = true});
     ready[static_cast<std::size_t>(current)].erase(next);
     mark(next, -1);
     computed[static_cast<std::size_t>(next)] = 1;
@@ -691,7 +694,7 @@ std::vector<Step> branchedOrder(const Arena& arena,
     }
   }
   while (current != 0) {
-    steps.push_back(Step{Step::Kind::EndIf, NoNode, true});
+    steps.push_back(Step{.kind = Step::Kind::EndIf, .node = NoNode, .side = true});
     current = outer[static_cast<std::size_t>(current)];
   }
   return steps;

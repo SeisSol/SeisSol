@@ -458,7 +458,7 @@ void Binding::buildGroupRanges(const Program& program, const DataTable& table) {
   std::size_t begin = 0;
   for (std::size_t k = 1; k <= numPoints_; ++k) {
     if (k == numPoints_ || groups[order[k]] != groups[order[begin]]) {
-      groupRanges_.push_back(GroupRange{groups[order[begin]], begin, k});
+      groupRanges_.push_back(GroupRange{.group = groups[order[begin]], .begin = begin, .end = k});
       begin = k;
     }
   }

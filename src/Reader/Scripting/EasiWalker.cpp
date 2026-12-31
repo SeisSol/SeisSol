@@ -90,12 +90,14 @@ class Walker {
   expr::Program translate(const std::string& path) {
     const std::string file = loadPath(path, "");
     const YAML::Node root = load(file);
-    program_.addMeta(expr::MetaEntry{"generator", {expr::MetaValue{"seissol easi walker", true}}});
+    program_.addMeta(expr::MetaEntry{
+        .key = "generator",
+        .values = {expr::MetaValue{.text = "seissol easi walker", .quoted = true}}});
     // the dimensions, in the order of easi's set, then the group where a filter reads it
     Values in;
     for (const auto& dimension : rootDimensions_) {
       program_.addInput(dimension, DataType::F64);
-      in[dimension] = Value{arena().field(dimension), {}};
+      in[dimension] = Value{.node = arena().field(dimension), .from = {}};
     }
     const std::set<std::string> wanted(query_.parameters.begin(), query_.parameters.end());
     files_.push_back(file);
@@ -109,8 +111,10 @@ class Walker {
       program_.addOutput(parameter, DataType::F64, node);
       if (found != values.end()) {
         for (const auto& position : found->second.from) {
-          program_.addSource(
-              expr::SourceOf{expr::SourceOf::What::Output, NoNode, parameter, position});
+          program_.addSource(expr::SourceOf{.what = expr::SourceOf::What::Output,
+                                            .node = NoNode,
+                                            .name = parameter,
+                                            .position = position});
         }
       }
     }
@@ -161,7 +165,8 @@ class Walker {
   }
 
   [[nodiscard]] expr::SourcePosition positionOf(const YAML::Node& node) const {
-    return expr::SourcePosition{file(), node.Mark().line + 1, node.Mark().column + 1};
+    return expr::SourcePosition{
+        .file = file(), .line = node.Mark().line + 1, .column = node.Mark().column + 1};
   }
 
   [[noreturn]] void fail(const YAML::Node& node, const std::string& what) const {
@@ -255,7 +260,7 @@ class Walker {
     Values out;
     if (tag == "!ConstantMap") {
       for (const auto& [name, value] : as<std::map<std::string, double>>(node, "map")) {
-        out[name] = Value{konst(value), {positionOf(node)}};
+        out[name] = Value{.node = konst(value), .from = {positionOf(node)}};
       }
       return out;
     }
@@ -277,7 +282,8 @@ class Walker {
         for (const auto& [dimension, coordinate] : in) {
           value = pw(Fn::Add, value, pw(Fn::Mul, coordinate.node, konst(row[k++])));
         }
-        out[name] = Value{pw(Fn::Add, value, konst((shift++)->second)), {positionOf(node)}};
+        out[name] =
+            Value{.node = pw(Fn::Add, value, konst((shift++)->second)), .from = {positionOf(node)}};
       }
       return out;
     }
@@ -304,7 +310,7 @@ class Walker {
         for (std::size_t k = 1; k < values.size(); ++k) {
           value = pw(Fn::Add, konst(values[k]), pw(Fn::Mul, value, x));
         }
-        out[name] = Value{value, {positionOf(node)}};
+        out[name] = Value{.node = value, .from = {positionOf(node)}};
       }
       return out;
     }
@@ -318,7 +324,7 @@ class Walker {
       // a parameter the model does not give fails a check there; NaN here
       for (const auto& name : wanted) {
         if (out.count(name) == 0) {
-          out[name] = Value{konst(std::numeric_limits<double>::quiet_NaN()), {}};
+          out[name] = Value{.node = konst(std::numeric_limits<double>::quiet_NaN()), .from = {}};
         }
       }
       return out;
@@ -373,7 +379,7 @@ class Walker {
     }
     Values out;
     for (const auto& [name, value] : easiSpecialValues(arena(), special, inputs)) {
-      out[name] = Value{value, {positionOf(node)}};
+      out[name] = Value{.node = value, .from = {positionOf(node)}};
     }
     return out;
   }
@@ -446,16 +452,18 @@ class Walker {
       fail(given, std::string("`returns` is not of the form easi reads: ") + error.what());
     }
     const auto code = as<std::string>(node, "function");
-    const lua::LuaOrigin origin{file(), firstLineOf(node["function"]), '@'};
+    const lua::LuaOrigin origin{
+        .file = file(), .firstLine = firstLineOf(node["function"]), .separator = '@'};
     const auto translation =
         translatedLua(code, origin, in, returns, reach, "the Lua of this !LuaMap");
     std::vector<expr::SourcePosition> from{positionOf(node)};
     for (const int line : translation.lines) {
-      from.push_back(expr::SourcePosition{file(), origin.firstLine + line - 1, 1});
+      from.push_back(
+          expr::SourcePosition{.file = file(), .line = origin.firstLine + line - 1, .column = 1});
     }
     Values out;
     for (const auto& [name, value] : translation.values) {
-      out[name] = Value{value, from};
+      out[name] = Value{.node = value, .from = from};
     }
     return out;
   }
@@ -499,15 +507,16 @@ class Walker {
     for (const auto& [name, position] : positions) {
       returns.insert(name);
     }
-    const auto translation = translatedLua(lua.code,
-                                           lua::LuaOrigin{file(), lua.firstLine, '@'},
-                                           in,
-                                           returns,
-                                           reach,
-                                           "the Lua easi makes of the Impala of this !FunctionMap");
+    const auto translation =
+        translatedLua(lua.code,
+                      lua::LuaOrigin{.file = file(), .firstLine = lua.firstLine, .separator = '@'},
+                      in,
+                      returns,
+                      reach,
+                      "the Lua easi makes of the Impala of this !FunctionMap");
     Values out;
     for (const auto& [name, value] : translation.values) {
-      out[name] = Value{value, {positionOf(node), positions.at(name)}};
+      out[name] = Value{.node = value, .from = {positionOf(node), positions.at(name)}};
     }
     return out;
   }
@@ -609,7 +618,8 @@ class Walker {
       fail(node, error.what());
     }
     const auto id = program_.internGrid(desc);
-    program_.nameGrid(id, expr::GridNames{"asagi" + std::to_string(id), parameters});
+    program_.nameGrid(
+        id, expr::GridNames{.name = "asagi" + std::to_string(id), .components = parameters});
     std::vector<NodeId> coordinates;
     for (const auto& [dimension, value] : in) {
       coordinates.push_back(value.node);
@@ -617,7 +627,8 @@ class Walker {
     Values out;
     for (std::size_t p = 0; p < parameters.size(); ++p) {
       out[parameters[p]] =
-          Value{arena().lookup(id, static_cast<std::int32_t>(p), coordinates), {positionOf(node)}};
+          Value{.node = arena().lookup(id, static_cast<std::int32_t>(p), coordinates),
+                .from = {positionOf(node)}};
     }
     return out;
   }
@@ -681,14 +692,16 @@ class Walker {
       fail(node, error.what());
     }
     const auto id = program_.internGrid(desc);
-    program_.nameGrid(id, expr::GridNames{"scec" + std::to_string(id), spec.components});
+    program_.nameGrid(
+        id, expr::GridNames{.name = "scec" + std::to_string(id), .components = spec.components});
     std::vector<NodeId> coordinates;
     for (const auto& [dimension, value] : in) {
       coordinates.push_back(value.node);
     }
     Values out;
     for (const auto& [name, column] : scecParameters()) {
-      out[name] = Value{arena().lookup(id, column, coordinates), {positionOf(node)}};
+      out[name] =
+          Value{.node = arena().lookup(id, column, coordinates), .from = {positionOf(node)}};
     }
     return out;
   }
@@ -778,7 +791,8 @@ class Walker {
       fail(node, error.what());
     }
     const auto id = program_.internGrid(desc);
-    program_.nameGrid(id, expr::GridNames{"layers" + std::to_string(id), parameters});
+    program_.nameGrid(
+        id, expr::GridNames{.name = "layers" + std::to_string(id), .components = parameters});
     Values out;
     std::set<std::string> missing;
     for (const auto& parameter : wanted) {
@@ -787,9 +801,10 @@ class Walker {
         missing.insert(parameter);
         continue;
       }
-      out[parameter] = Value{
-          arena().lookup(id, static_cast<std::int32_t>(found - parameters.begin()), {along.node}),
-          {positionOf(node)}};
+      out[parameter] =
+          Value{.node = arena().lookup(
+                    id, static_cast<std::int32_t>(found - parameters.begin()), {along.node}),
+                .from = {positionOf(node)}};
     }
     if (!missing.empty()) {
       require(reach,
@@ -853,7 +868,8 @@ class Walker {
         fail(node, error.what());
       }
       id = program_.internGrid(desc);
-      program_.nameGrid(id, expr::GridNames{"layers" + std::to_string(id), names});
+      program_.nameGrid(
+          id, expr::GridNames{.name = "layers" + std::to_string(id), .components = names});
     }
     const NodeId d = along.node;
     Values out;
@@ -867,18 +883,19 @@ class Walker {
       const auto p = static_cast<std::size_t>(found - parameters.begin());
       const NodeId first = konst(data[p]);
       if (nodes == 1) {
-        out[parameter] = Value{first, {positionOf(node)}};
+        out[parameter] = Value{.node = first, .from = {positionOf(node)}};
         continue;
       }
       const NodeId slope = arena().lookup(id, static_cast<std::int32_t>(2 * p), {d});
       const NodeId intercept = arena().lookup(id, static_cast<std::int32_t>(2 * p + 1), {d});
       const NodeId line = pw(Fn::Add, intercept, pw(Fn::Mul, slope, d));
       const NodeId last = konst(data[(nodes - 1) * count + p]);
-      out[parameter] = Value{pw(Fn::Select,
-                                pw(Fn::Le, d, konst(knots.front())),
-                                first,
-                                pw(Fn::Select, pw(Fn::Lt, konst(knots.back()), d), last, line)),
-                             {positionOf(node)}};
+      out[parameter] =
+          Value{.node = pw(Fn::Select,
+                           pw(Fn::Le, d, konst(knots.front())),
+                           first,
+                           pw(Fn::Select, pw(Fn::Lt, konst(knots.back()), d), last, line)),
+                .from = {positionOf(node)}};
     }
     if (!missing.empty()) {
       require(reach,
@@ -916,7 +933,7 @@ class Walker {
                                 : n == knots.size()        ? knots.size() - 1
                                 : interpolation == "lower" ? n - 1
                                                            : n;
-      layers.push_back(Layer{lower, upper, taken});
+      layers.push_back(Layer{.lower = lower, .upper = upper, .node = taken});
     }
     Values out;
     std::set<std::string> missing;
@@ -934,7 +951,7 @@ class Walker {
             Fn::And, pw(Fn::Le, konst(layers[l].lower), d), pw(Fn::Le, d, konst(layers[l].upper)));
         value = pw(Fn::Select, within, konst(data[layers[l].node * count + p]), value);
       }
-      out[parameter] = Value{value, {positionOf(node)}};
+      out[parameter] = Value{.node = value, .from = {positionOf(node)}};
     }
     if (!missing.empty()) {
       require(reach,
@@ -1218,7 +1235,7 @@ class Walker {
         node = accepted[c] == NoNode ? here : pw(Fn::Select, accepted[c], here, node);
       }
       if (given) {
-        out[parameter] = Value{node, std::move(from)};
+        out[parameter] = Value{.node = node, .from = std::move(from)};
       }
     }
     return out;

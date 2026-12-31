@@ -129,8 +129,8 @@ SampleBounds::Nodes SampleBounds::nodesAt(std::size_t axis, double x) const {
   const std::int64_t top = num - 1;
   const df::Interpolation scheme = interpolations_[axis];
   const auto from = [&](std::int64_t first, std::int64_t width) {
-    return Nodes{static_cast<std::size_t>(first),
-                 static_cast<std::size_t>(std::min(first + width - 1, top))};
+    return Nodes{.first = static_cast<std::size_t>(first),
+                 .last = static_cast<std::size_t>(std::min(first + width - 1, top))};
   };
   // the value of the last node below the coordinate, or of the first at or above it
   const auto step = [&](std::int64_t below) {
@@ -180,7 +180,8 @@ SampleBounds::Nodes
   if (!coordinate.hasNumber()) {
     return nodesAt(axis, Undefined);
   }
-  Nodes nodes{nodesAt(axis, coordinate.lo).first, nodesAt(axis, coordinate.hi).last};
+  Nodes nodes{.first = nodesAt(axis, coordinate.lo).first,
+              .last = nodesAt(axis, coordinate.hi).last};
   // a sample on a node gives the node after it the weight zero
   if (!idle && interpolations_[axis] == df::Interpolation::Linear && nodes.last > nodes.first) {
     const std::size_t node = nodes.last - 1;
@@ -310,7 +311,7 @@ Interval SampleBounds::sample(std::int32_t component,
   if (found == whole_.end()) {
     std::vector<Nodes> all;
     for (std::size_t d = 0; d < view_->dimensions; ++d) {
-      all.push_back(Nodes{0, static_cast<std::size_t>(view_->num[d]) - 1});
+      all.push_back(Nodes{.first = 0, .last = static_cast<std::size_t>(view_->num[d]) - 1});
     }
     found = whole_.emplace(component, valuesOf(component, all)).first;
     cost += count(all) / NodesPerOperation;
@@ -342,7 +343,9 @@ Interval SampleBounds::sample(std::int32_t component,
   if (!values.hasNumber()) {
     return values;
   }
-  const auto from = [&](double lo, double hi) { return Interval{lo, hi, values.nan}; };
+  const auto from = [&](double lo, double hi) {
+    return Interval{.lo = lo, .hi = hi, .nan = values.nan};
+  };
   if (cubic) {
     const double beyond = 0.5 * (weight - 1.0) * (values.hi - values.lo) +
                           1e-12 * weight * std::max(std::abs(values.lo), std::abs(values.hi));
@@ -798,7 +801,7 @@ void Bounds::narrow(NodeId node, const Interval& values, Part& part) {
       return;
     }
   }
-  part.narrowed_.push_back(Part::Narrowed{node, values, {}});
+  part.narrowed_.push_back(Part::Narrowed{.node = node, .values = values, .around = {}});
 }
 
 /// What it says of its operands that `condition` holds, or does not.
@@ -877,10 +880,16 @@ void Bounds::ordered(const Node& node, bool holds, Part& part, int depth) {
     return;
   }
   if (!b.nan) {
-    confine(node.a, Interval{strict ? b.lo : after(b.lo, type), Inf, true}, part, depth);
+    confine(node.a,
+            Interval{.lo = strict ? b.lo : after(b.lo, type), .hi = Inf, .nan = true},
+            part,
+            depth);
   }
   if (!a.nan) {
-    confine(node.b, Interval{-Inf, strict ? a.hi : before(a.hi, type), true}, part, depth);
+    confine(node.b,
+            Interval{.lo = -Inf, .hi = strict ? a.hi : before(a.hi, type), .nan = true},
+            part,
+            depth);
   }
 }
 
@@ -934,9 +943,9 @@ void Bounds::exclude(NodeId node, double value, Part& part, int depth) {
   const ComputeType type = typeOf(node);
   const Interval now = look(node, part);
   confine(node,
-          Interval{now.lo == value ? after(value, type) : now.lo,
-                   now.hi == value ? before(value, type) : now.hi,
-                   true},
+          Interval{.lo = now.lo == value ? after(value, type) : now.lo,
+                   .hi = now.hi == value ? before(value, type) : now.hi,
+                   .nan = true},
           part,
           depth);
 }
@@ -999,9 +1008,9 @@ void Bounds::propagate(NodeId id, const Interval& values, Part& part, int depth)
   case Fn::Abs: {
     const Interval x = look(node.a, part);
     confine(node.a,
-            Interval{x.lo > -values.lo ? values.lo : -values.hi,
-                     x.hi < values.lo ? -values.lo : values.hi,
-                     values.nan},
+            Interval{.lo = x.lo > -values.lo ? values.lo : -values.hi,
+                     .hi = x.hi < values.lo ? -values.lo : values.hi,
+                     .nan = values.nan},
             part,
             depth);
     return;
@@ -1010,8 +1019,8 @@ void Bounds::propagate(NodeId id, const Interval& values, Part& part, int depth)
   case Fn::Max: {
     // no operand is beyond the extreme one, but a NaN; and where one cannot be it, the other is
     const bool least = node.fn == Fn::Min;
-    const Interval beyond =
-        least ? Interval{values.lo, Inf, true} : Interval{-Inf, values.hi, true};
+    const Interval beyond = least ? Interval{.lo = values.lo, .hi = Inf, .nan = true}
+                                  : Interval{.lo = -Inf, .hi = values.hi, .nan = true};
     confine(node.a, beyond, part, depth);
     confine(node.b, beyond, part, depth);
     if (!values.nan) {
@@ -1020,7 +1029,7 @@ void Bounds::propagate(NodeId id, const Interval& values, Part& part, int depth)
       const auto cannot = [&](const Interval& x) {
         return least ? x.lo > values.hi : x.hi < values.lo;
       };
-      const Interval extreme{values.lo, values.hi, false};
+      const Interval extreme{.lo = values.lo, .hi = values.hi, .nan = false};
       if (cannot(b)) {
         confine(node.a, extreme, part, depth);
       }
@@ -1251,7 +1260,7 @@ void Bounds::rankStates() {
   const auto visit = [&](std::size_t s) {
     index[s] = low[s] = visited++;
     open.push_back(s);
-    visits.push_back(Visit{s, 0});
+    visits.push_back(Visit{.state = s, .next = 0});
   };
   for (std::size_t s = 0; s < states.size(); ++s) {
     if (index[s] != Unvisited) {

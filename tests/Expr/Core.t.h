@@ -83,7 +83,8 @@ Failure failureOf(const std::string& text) {
   try {
     static_cast<void>(loadCore(text, "model.sderiv"));
   } catch (const CoreError& error) {
-    return Failure{error.where().line, error.where().column, error.what()};
+    return Failure{
+        .line = error.where().line, .column = error.where().column, .message = error.what()};
   }
   FAIL("the core text loaded: " << text);
   return {};
@@ -397,134 +398,237 @@ out u = t2
       std::string fragment;
     };
     const std::vector<Case> cases = {
-        {"in x\n", 1, 1, "starts with the header"},
-        {"\xEF\xBB\xBF#!sderiv 1\n", 1, 1, "byte order mark"},
-        {"#!sderiv\n", 1, 9, "names the version"},
-        {"#!sderiv 2\n", 1, 10, "needs version 2"},
-        {"#!sderiv 1\nin x\nout u = x + y\n", 3, 13, "`y` is not declared"},
-        {"#!sderiv 1\nin x\nout u = x\nout v = u\n", 4, 9, "an output cannot be read"},
-        {"#!sderiv 1\nin x, x\n", 2, 7, "declared twice"},
-        {"#!sderiv 1\nin x\ndef x = 1\n", 3, 5, "declared twice"},
-        {"#!sderiv 1\nstate s = 0\n", 2, 7, "has no next value"},
-        {"#!sderiv 1\nin x\nnext x = 1\n", 3, 6, "is none"},
-        {"#!sderiv 1\nin x\nout u = foo(x)\n", 3, 9, "no operation `foo`"},
-        {"#!sderiv 1\nin x\nout u = max(x)\n", 3, 9, "takes 2 arguments, not 1"},
-        {"#!sderiv 1\nin x\nout u = percentile(50)\n", 3, 9, "the percentile and 1 to 1024 values"},
-        {"#!sderiv 1\nin x\nout u = x\nmeta a = \"b\"\n", 4, 1, "directly after the header"},
-        {"#!sderiv 1\nin x\nout u = x $ 1\n", 3, 11, "unexpected character `$`"},
-        {"#!sderiv 1\nin x\nout u = 2x\n", 3, 10, "followed by `x`"},
-        {"#!sderiv 1\nevery 1\nevery 1\n", 3, 1, "interval of the calls is declared twice"},
-        {"#!sderiv 1\nevery 0\n", 2, 7, "the interval of the calls is a positive number, not 0"},
-        {"#!sderiv 1\nin x\nevery x\n", 3, 7, "the interval of the calls, a positive number"},
-        {"#!sderiv 1\nin x\nout u = 0x1.8\n", 3, 9, "binary exponent"},
-        {"#!sderiv 1\nin x\nout u = \"x\n", 3, 9, "ends with \" on its line"},
-        {"#!sderiv 1\nin def\n", 2, 4, "reserved word"},
-        {"#!sderiv 1\ndataset m (kind = \"asagi\", path = \"a.nc\", variable = \"z\", "
-         "components = (\"rho\"), interpolation = \"linear\")\n",
-         2,
-         9,
-         "gives no boundary"},
-        {"#!sderiv 1\ndataset m (kind = \"asagi\", colour = \"red\")\n",
-         2,
-         28,
-         "no attribute `colour`"},
-        {"#!sderiv 1\ndataset m (kind = \"netcdf\", path = \"a.nc\", variable = \"z\", components "
-         "= "
-         "(\"rho\"), interpolation = \"linear\", boundary = \"clamp\")\n",
-         2,
-         12,
-         "\"asagi\", \"scec\", \"table\", \"inline\" or \"cells\""},
+        {.text = "in x\n", .line = 1, .column = 1, .fragment = "starts with the header"},
+        {.text = "\xEF\xBB\xBF#!sderiv 1\n", .line = 1, .column = 1, .fragment = "byte order mark"},
+        {.text = "#!sderiv\n", .line = 1, .column = 9, .fragment = "names the version"},
+        {.text = "#!sderiv 2\n", .line = 1, .column = 10, .fragment = "needs version 2"},
+        {.text = "#!sderiv 1\nin x\nout u = x + y\n",
+         .line = 3,
+         .column = 13,
+         .fragment = "`y` is not declared"},
+        {.text = "#!sderiv 1\nin x\nout u = x\nout v = u\n",
+         .line = 4,
+         .column = 9,
+         .fragment = "an output cannot be read"},
+        {.text = "#!sderiv 1\nin x, x\n", .line = 2, .column = 7, .fragment = "declared twice"},
+        {.text = "#!sderiv 1\nin x\ndef x = 1\n",
+         .line = 3,
+         .column = 5,
+         .fragment = "declared twice"},
+        {.text = "#!sderiv 1\nstate s = 0\n",
+         .line = 2,
+         .column = 7,
+         .fragment = "has no next value"},
+        {.text = "#!sderiv 1\nin x\nnext x = 1\n", .line = 3, .column = 6, .fragment = "is none"},
+        {.text = "#!sderiv 1\nin x\nout u = foo(x)\n",
+         .line = 3,
+         .column = 9,
+         .fragment = "no operation `foo`"},
+        {.text = "#!sderiv 1\nin x\nout u = max(x)\n",
+         .line = 3,
+         .column = 9,
+         .fragment = "takes 2 arguments, not 1"},
+        {.text = "#!sderiv 1\nin x\nout u = percentile(50)\n",
+         .line = 3,
+         .column = 9,
+         .fragment = "the percentile and 1 to 1024 values"},
+        {.text = "#!sderiv 1\nin x\nout u = x\nmeta a = \"b\"\n",
+         .line = 4,
+         .column = 1,
+         .fragment = "directly after the header"},
+        {.text = "#!sderiv 1\nin x\nout u = x $ 1\n",
+         .line = 3,
+         .column = 11,
+         .fragment = "unexpected character `$`"},
+        {.text = "#!sderiv 1\nin x\nout u = 2x\n",
+         .line = 3,
+         .column = 10,
+         .fragment = "followed by `x`"},
+        {.text = "#!sderiv 1\nevery 1\nevery 1\n",
+         .line = 3,
+         .column = 1,
+         .fragment = "interval of the calls is declared twice"},
+        {.text = "#!sderiv 1\nevery 0\n",
+         .line = 2,
+         .column = 7,
+         .fragment = "the interval of the calls is a positive number, not 0"},
+        {.text = "#!sderiv 1\nin x\nevery x\n",
+         .line = 3,
+         .column = 7,
+         .fragment = "the interval of the calls, a positive number"},
+        {.text = "#!sderiv 1\nin x\nout u = 0x1.8\n",
+         .line = 3,
+         .column = 9,
+         .fragment = "binary exponent"},
+        {.text = "#!sderiv 1\nin x\nout u = \"x\n",
+         .line = 3,
+         .column = 9,
+         .fragment = "ends with \" on its line"},
+        {.text = "#!sderiv 1\nin def\n", .line = 2, .column = 4, .fragment = "reserved word"},
+        {.text = "#!sderiv 1\ndataset m (kind = \"asagi\", path = \"a.nc\", variable = \"z\", "
+                 "components = (\"rho\"), interpolation = \"linear\")\n",
+         .line = 2,
+         .column = 9,
+         .fragment = "gives no boundary"},
+        {.text = "#!sderiv 1\ndataset m (kind = \"asagi\", colour = \"red\")\n",
+         .line = 2,
+         .column = 28,
+         .fragment = "no attribute `colour`"},
+        {.text = "#!sderiv 1\ndataset m (kind = \"netcdf\", path = \"a.nc\", variable = \"z\", "
+                 "components "
+                 "= "
+                 "(\"rho\"), interpolation = \"linear\", boundary = \"clamp\")\n",
+         .line = 2,
+         .column = 12,
+         .fragment = "\"asagi\", \"scec\", \"table\", \"inline\" or \"cells\""},
         // the attributes of the kind, and the values of an inline grid as its axes nest them
-        {"#!sderiv 1\ndataset f (kind = \"scec\", path = \"f.txt\", variable = \"z\", components = "
-         "(\"mu_s\"), interpolation = \"linear\", boundary = \"clamp\")\n",
-         2,
-         43,
-         "a dataset of the kind \"scec\" has no attribute `variable`"},
-        {"#!sderiv 1\ndataset t (kind = \"table\", path = \"t.csv\", components = (\"v\"), "
-         "interpolation = \"linear\", boundary = \"clamp\")\n",
-         2,
-         9,
-         "gives no coordinates"},
-        {"#!sderiv 1\ndataset m (kind = \"inline\", components = (\"a\", \"b\"), knots = ((1, 2)), "
-         "values = ((0, 1), (2)), interpolation = \"linear\", boundary = \"clamp\")\n",
-         2,
-         90,
-         "expected the 2 components of a node (a, b), not 1"},
-        {"#!sderiv 1\ndataset m (kind = \"inline\", components = (\"a\"), knots = ((1, 2)), "
-         "values = (0, 1), interpolation = \"linear\", boundary = \"clamp\")\n",
-         2,
-         77,
-         "expected a tuple of the 1 components of a node (a)"},
-        {"#!sderiv 1\nin x\ndataset m (kind = \"asagi\", path = \"a.nc\", variable = \"z\", "
-         "components "
-         "= (\"rho\"), interpolation = \"linear\", boundary = \"clamp\")\nout u = m.vp(x)\n",
-         4,
-         11,
-         "no component `vp`"},
-        {"#!sderiv 1\nin x\nout u = x\nout u = x\n", 4, 5, "given twice"},
-        {"#!sderiv 1\nin x\n# ä comment\nout u = ä\n", 4, 9, "unexpected character `ä`"},
+        {.text = "#!sderiv 1\ndataset f (kind = \"scec\", path = \"f.txt\", variable = \"z\", "
+                 "components = "
+                 "(\"mu_s\"), interpolation = \"linear\", boundary = \"clamp\")\n",
+         .line = 2,
+         .column = 43,
+         .fragment = "a dataset of the kind \"scec\" has no attribute `variable`"},
+        {.text = "#!sderiv 1\ndataset t (kind = \"table\", path = \"t.csv\", components = (\"v\"), "
+                 "interpolation = \"linear\", boundary = \"clamp\")\n",
+         .line = 2,
+         .column = 9,
+         .fragment = "gives no coordinates"},
+        {.text = "#!sderiv 1\ndataset m (kind = \"inline\", components = (\"a\", \"b\"), knots = "
+                 "((1, 2)), "
+                 "values = ((0, 1), (2)), interpolation = \"linear\", boundary = \"clamp\")\n",
+         .line = 2,
+         .column = 90,
+         .fragment = "expected the 2 components of a node (a, b), not 1"},
+        {.text =
+             "#!sderiv 1\ndataset m (kind = \"inline\", components = (\"a\"), knots = ((1, 2)), "
+             "values = (0, 1), interpolation = \"linear\", boundary = \"clamp\")\n",
+         .line = 2,
+         .column = 77,
+         .fragment = "expected a tuple of the 1 components of a node (a)"},
+        {.text =
+             "#!sderiv 1\nin x\ndataset m (kind = \"asagi\", path = \"a.nc\", variable = \"z\", "
+             "components "
+             "= (\"rho\"), interpolation = \"linear\", boundary = \"clamp\")\nout u = m.vp(x)\n",
+         .line = 4,
+         .column = 11,
+         .fragment = "no component `vp`"},
+        {.text = "#!sderiv 1\nin x\nout u = x\nout u = x\n",
+         .line = 4,
+         .column = 5,
+         .fragment = "given twice"},
+        {.text = "#!sderiv 1\nin x\n# ä comment\nout u = ä\n",
+         .line = 4,
+         .column = 9,
+         .fragment = "unexpected character `ä`"},
         // every other error of the loader
-        {"#!sderiv 1.5\n", 1, 10, "as a whole number"},
-        {"#!sderiv 0\n", 1, 10, "no version 0"},
-        {"#!sderiv 1\nin `x\n", 2, 4, "ends with ` on its line"},
-        {"#!sderiv 1\nin ``\n", 2, 4, "is not empty"},
-        {"#!sderiv 1\nin x\nout u = 1e\n", 3, 9, "the exponent of a number has digits"},
-        {"#!sderiv 1\nin x\nout u = 0x\n", 3, 9, "a hexadecimal number has digits"},
-        {"#!sderiv 1\nin x\nfoo x\n", 3, 1, "a declaration starts with"},
-        {"#!sderiv 1\nin\n", 3, 1, "expected"},
-        {"#!sderiv 1\nmeta body = \"x\"\nin x\nout u = x\n", 2, 1, "the hash of the body"},
-        {"#!sderiv 1\nmeta source = \"a.py\"\nin x\nout u = x\n", 2, 1, "a file and its hash"},
-        {"#!sderiv 1\nmeta a = b\n", 2, 10, "a string or a whole number"},
-        {"#!sderiv 1\ndataset m (kind = \"asagi\", kind = \"asagi\")\n", 2, 28, "given twice"},
-        {"#!sderiv 1\ndataset m (kind = \"asagi\", path = \"a.nc\", variable = \"z\", components = "
-         "(\"rho\"), interpolation = \"linear\", boundary = \"clamp\", time = 1.5)\n",
-         2,
-         134,
-         "a whole number"},
-        {"#!sderiv 1\ndataset m (kind = \"asagi\", path = \"a.nc\", variable = \"z\", components = "
-         "(\"rho\"), interpolation = \"linear\", boundary = \"clamp\", time = 9)\n",
-         2,
-         134,
-         "at most 6 axes"},
-        {"#!sderiv 1\ndataset m (kind = \"asagi\", path = \"a.nc\", variable = \"z\", components = "
-         "(\"rho\", \"rho\"), interpolation = \"linear\", boundary = \"clamp\")\n",
-         2,
-         9,
-         "names a component twice"},
-        {"#!sderiv 1\ndataset m (kind = \"inline\", components = (\"a\"), knots = ((2, 1)), values "
-         "= "
-         "((0), (1)), interpolation = \"linear\", boundary = \"clamp\")\n",
-         2,
-         9,
-         "do not increase strictly"},
-        {"#!sderiv 1\nstate f16 s = 0\n", 2, 7, "f64, f32 or real"},
-        {"#!sderiv 1\nin x\nstate s = 0\nnext s = x\nnext s = x\n",
-         5,
-         6,
-         "has its next value already"},
-        {"#!sderiv 1\nin x\nout u = `sin`(x)\n", 3, 9, "an escaped name is no operation"},
-        {"#!sderiv 1\nin x\nout u = )\n", 3, 9, "expected a value"},
-        {"#!sderiv 1\nin x\nout u = x.rho(x)\n", 3, 9, "is no dataset"},
-        {"#!sderiv 1\nin x\ndataset m (kind = \"asagi\", path = \"a.nc\", variable = \"z\", "
-         "components = (\"rho\"), interpolation = \"linear\", boundary = \"clamp\")\nout u = "
-         "m.rho()\n",
-         4,
-         9,
-         "a sample takes 1 to"},
-        {"#!sderiv 1\nin x\ndataset m (kind = \"asagi\", path = \"a.nc\", variable = \"z\", "
-         "components = (\"rho\"), interpolation = \"linear\", boundary = \"clamp\")\nout u = "
-         "m(x)\n",
-         4,
-         9,
-         "is sampled with a component"},
-        {"#!sderiv 1\nin x\ndataset m (kind = \"asagi\", path = \"a.nc\", variable = \"z\", "
-         "components = (\"rho\"), interpolation = \"linear\", boundary = \"clamp\")\nout u = m + "
-         "x\n",
-         4,
-         9,
-         "is sampled with a component"},
-        {"#!sderiv 2x\n", 1, 10, "as a whole number"},
-        {"#!sderiv 1\nin x\nout u = 0x1p\n", 3, 9, "the exponent of a number has digits"},
+        {.text = "#!sderiv 1.5\n", .line = 1, .column = 10, .fragment = "as a whole number"},
+        {.text = "#!sderiv 0\n", .line = 1, .column = 10, .fragment = "no version 0"},
+        {.text = "#!sderiv 1\nin `x\n",
+         .line = 2,
+         .column = 4,
+         .fragment = "ends with ` on its line"},
+        {.text = "#!sderiv 1\nin ``\n", .line = 2, .column = 4, .fragment = "is not empty"},
+        {.text = "#!sderiv 1\nin x\nout u = 1e\n",
+         .line = 3,
+         .column = 9,
+         .fragment = "the exponent of a number has digits"},
+        {.text = "#!sderiv 1\nin x\nout u = 0x\n",
+         .line = 3,
+         .column = 9,
+         .fragment = "a hexadecimal number has digits"},
+        {.text = "#!sderiv 1\nin x\nfoo x\n",
+         .line = 3,
+         .column = 1,
+         .fragment = "a declaration starts with"},
+        {.text = "#!sderiv 1\nin\n", .line = 3, .column = 1, .fragment = "expected"},
+        {.text = "#!sderiv 1\nmeta body = \"x\"\nin x\nout u = x\n",
+         .line = 2,
+         .column = 1,
+         .fragment = "the hash of the body"},
+        {.text = "#!sderiv 1\nmeta source = \"a.py\"\nin x\nout u = x\n",
+         .line = 2,
+         .column = 1,
+         .fragment = "a file and its hash"},
+        {.text = "#!sderiv 1\nmeta a = b\n",
+         .line = 2,
+         .column = 10,
+         .fragment = "a string or a whole number"},
+        {.text = "#!sderiv 1\ndataset m (kind = \"asagi\", kind = \"asagi\")\n",
+         .line = 2,
+         .column = 28,
+         .fragment = "given twice"},
+        {.text = "#!sderiv 1\ndataset m (kind = \"asagi\", path = \"a.nc\", variable = \"z\", "
+                 "components = "
+                 "(\"rho\"), interpolation = \"linear\", boundary = \"clamp\", time = 1.5)\n",
+         .line = 2,
+         .column = 134,
+         .fragment = "a whole number"},
+        {.text = "#!sderiv 1\ndataset m (kind = \"asagi\", path = \"a.nc\", variable = \"z\", "
+                 "components = "
+                 "(\"rho\"), interpolation = \"linear\", boundary = \"clamp\", time = 9)\n",
+         .line = 2,
+         .column = 134,
+         .fragment = "at most 6 axes"},
+        {.text = "#!sderiv 1\ndataset m (kind = \"asagi\", path = \"a.nc\", variable = \"z\", "
+                 "components = "
+                 "(\"rho\", \"rho\"), interpolation = \"linear\", boundary = \"clamp\")\n",
+         .line = 2,
+         .column = 9,
+         .fragment = "names a component twice"},
+        {.text = "#!sderiv 1\ndataset m (kind = \"inline\", components = (\"a\"), knots = ((2, "
+                 "1)), values "
+                 "= "
+                 "((0), (1)), interpolation = \"linear\", boundary = \"clamp\")\n",
+         .line = 2,
+         .column = 9,
+         .fragment = "do not increase strictly"},
+        {.text = "#!sderiv 1\nstate f16 s = 0\n",
+         .line = 2,
+         .column = 7,
+         .fragment = "f64, f32 or real"},
+        {.text = "#!sderiv 1\nin x\nstate s = 0\nnext s = x\nnext s = x\n",
+         .line = 5,
+         .column = 6,
+         .fragment = "has its next value already"},
+        {.text = "#!sderiv 1\nin x\nout u = `sin`(x)\n",
+         .line = 3,
+         .column = 9,
+         .fragment = "an escaped name is no operation"},
+        {.text = "#!sderiv 1\nin x\nout u = )\n",
+         .line = 3,
+         .column = 9,
+         .fragment = "expected a value"},
+        {.text = "#!sderiv 1\nin x\nout u = x.rho(x)\n",
+         .line = 3,
+         .column = 9,
+         .fragment = "is no dataset"},
+        {.text =
+             "#!sderiv 1\nin x\ndataset m (kind = \"asagi\", path = \"a.nc\", variable = \"z\", "
+             "components = (\"rho\"), interpolation = \"linear\", boundary = \"clamp\")\nout u = "
+             "m.rho()\n",
+         .line = 4,
+         .column = 9,
+         .fragment = "a sample takes 1 to"},
+        {.text =
+             "#!sderiv 1\nin x\ndataset m (kind = \"asagi\", path = \"a.nc\", variable = \"z\", "
+             "components = (\"rho\"), interpolation = \"linear\", boundary = \"clamp\")\nout u = "
+             "m(x)\n",
+         .line = 4,
+         .column = 9,
+         .fragment = "is sampled with a component"},
+        {.text =
+             "#!sderiv 1\nin x\ndataset m (kind = \"asagi\", path = \"a.nc\", variable = \"z\", "
+             "components = (\"rho\"), interpolation = \"linear\", boundary = \"clamp\")\nout u = m "
+             "+ "
+             "x\n",
+         .line = 4,
+         .column = 9,
+         .fragment = "is sampled with a component"},
+        {.text = "#!sderiv 2x\n", .line = 1, .column = 10, .fragment = "as a whole number"},
+        {.text = "#!sderiv 1\nin x\nout u = 0x1p\n",
+         .line = 3,
+         .column = 9,
+         .fragment = "the exponent of a number has digits"},
     };
     for (const auto& c : cases) {
       CAPTURE(c.text);
@@ -651,7 +755,8 @@ out u = t2
 
   TEST_CASE("the printer refuses what the format cannot express") {
     Program program;
-    const MatrixId matrix = program.internMatrix("basis", MatrixShape{1, 4, 1});
+    const MatrixId matrix =
+        program.internMatrix("basis", MatrixShape{.rows = 1, .cols = 4, .leadingDimension = 1});
     const BlockId block = program.internBlock("dofs", 4);
     program.addOutput(
         "u", reader::scripting::DataType::F64, program.arena().contract(matrix, block));
@@ -838,7 +943,9 @@ out w = t1
 
     // the printer records the hash of the body it writes, where the program records one
     Program program = loadCore("#!sderiv 1\nin x\nout u = x * x\n", "");
-    program.addMeta(MetaEntry{"body", {MetaValue{"sha256:" + std::string(64, '0'), true}}});
+    program.addMeta(
+        MetaEntry{.key = "body",
+                  .values = {MetaValue{.text = "sha256:" + std::string(64, '0'), .quoted = true}}});
     const std::string printed = printCore(program);
     const std::string body = "in x\ndef t0 = x * x\nout u = t0\n";
     CHECK(printed == "#!sderiv 1\nmeta body = \"sha256:" + sha256(body) + "\"\n" + body);

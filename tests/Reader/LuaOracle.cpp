@@ -340,15 +340,16 @@ void LuaOracle::readMetadata(const LuaStateState& state) {
                     "remove `input_parameters`.";
     }
     for (std::size_t i = 0; i < inputs_.size(); ++i) {
-      arguments_.push_back(Argument{false, i});
+      arguments_.push_back(Argument{.state = false, .index = i});
     }
   } else {
     for (std::size_t i = 1; i < parameters.size(); ++i) {
       const auto found = std::find(stateNames_.begin(), stateNames_.end(), parameters[i]);
       if (found != stateNames_.end()) {
-        arguments_.push_back(Argument{true, static_cast<std::size_t>(found - stateNames_.begin())});
+        arguments_.push_back(Argument{
+            .state = true, .index = static_cast<std::size_t>(found - stateNames_.begin())});
       } else {
-        arguments_.push_back(Argument{false, inputs_.size()});
+        arguments_.push_back(Argument{.state = false, .index = inputs_.size()});
         inputs_.push_back(parameters[i]);
       }
     }

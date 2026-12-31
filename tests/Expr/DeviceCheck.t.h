@@ -79,7 +79,8 @@ inline Program model(ComputeType type, double offset = 0.5) {
                                         "out def u = total * w + x * t\n"
                                         "out def r = most - w * j + " +
                                         std::to_string(offset) + "\n");
-  const auto matrix = program.internMatrix("proj", MatrixShape{Rows, Cols, Ld});
+  const auto matrix =
+      program.internMatrix("proj", MatrixShape{.rows = Rows, .cols = Cols, .leadingDimension = Ld});
   const auto v = program.internBlock("v", Cols);
   const auto w = program.internBlock("w", Cols);
   substituteByContraction(program, matrix, {{"v", v}, {"w", w}});
@@ -524,7 +525,7 @@ TEST_SUITE("expr device check") {
 
   TEST_CASE("a call that a graph records is not compared, neither the first nor a later one") {
     using parallel::runtime::GraphMode;
-    const checks::Target target{deviceBackendOfBuild(), KernelShape::Auto};
+    const checks::Target target{.kind = deviceBackendOfBuild(), .shape = KernelShape::Auto};
     df::GridStore store;
     for (const auto mode : {GraphMode::Capture, GraphMode::Nodes}) {
       // a program of its own per mode, for a record of its own

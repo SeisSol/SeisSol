@@ -200,38 +200,38 @@ std::optional<Channel> classify(const std::string& name,
                                 const std::vector<DerivedSource>& sources) {
   using Kind = Channel::Kind;
   if (const auto source = findSource(sources, name)) {
-    return Channel{Kind::Value, *source, 0};
+    return Channel{.kind = Kind::Value, .source = *source, .direction = 0};
   }
   if (name.size() == 1) {
     if (const auto axis = axisOf(name[0])) {
-      return Channel{Kind::Coordinate, 0, *axis};
+      return Channel{.kind = Kind::Coordinate, .source = 0, .direction = *axis};
     }
   }
   if (name == "t") {
-    return Channel{Kind::Time, 0, 0};
+    return Channel{.kind = Kind::Time, .source = 0, .direction = 0};
   }
   if (name == "dt") {
-    return Channel{Kind::TimeStep, 0, 0};
+    return Channel{.kind = Kind::TimeStep, .source = 0, .direction = 0};
   }
   if (name.size() == 6 && name.compare(0, 4, "jinv") == 0) {
     const auto row = directionOf(name[4]);
     const auto column = directionOf(name[5]);
     if (row.has_value() && column.has_value()) {
-      return Channel{Kind::Jacobian, 0, *row * 3 + *column};
+      return Channel{.kind = Kind::Jacobian, .source = 0, .direction = *row * 3 + *column};
     }
   }
   if (name.size() > 3 && name.compare(name.size() - 3, 2, "_r") == 0) {
     const auto direction = directionOf(name.back());
     const auto source = findSource(sources, name.substr(0, name.size() - 3));
     if (direction.has_value() && source.has_value()) {
-      return Channel{Kind::Reference, *source, *direction};
+      return Channel{.kind = Kind::Reference, .source = *source, .direction = *direction};
     }
   }
   if (name.size() > 3 && name[0] == 'd' && name[2] == '_') {
     const auto axis = axisOf(name[1]);
     const auto source = findSource(sources, name.substr(3));
     if (axis.has_value() && source.has_value()) {
-      return Channel{Kind::Physical, *source, *axis};
+      return Channel{.kind = Kind::Physical, .source = *source, .direction = *axis};
     }
   }
   return std::nullopt;
@@ -571,8 +571,10 @@ DerivedProgram::DerivedProgram(expr::Program program,
     }
     const std::size_t cols = points.columns(representationOf(key));
     matrixIds[key] = program_.internMatrix(
-        matrixName(key), expr::MatrixShape{pointsPerElement_, cols, pointsPerElement_});
-    Matrix matrix{matrixName(key), {}, cols};
+        matrixName(key),
+        expr::MatrixShape{
+            .rows = pointsPerElement_, .cols = cols, .leadingDimension = pointsPerElement_});
+    Matrix matrix{.name = matrixName(key), .values = {}, .cols = cols};
     for (std::size_t variant = 0; variant < variants_; ++variant) {
       matrix.values.push_back(points.matrix(variant, representationOf(key), derivativeOf(key)));
     }
@@ -591,8 +593,11 @@ DerivedProgram::DerivedProgram(expr::Program program,
   expr::MatrixId geometryMatrix = expr::NoMatrix;
   std::array<expr::BlockId, 3> geometryBlocks{expr::NoBlock, expr::NoBlock, expr::NoBlock};
   if (readsCoordinates_) {
-    geometryMatrix = program_.internMatrix(
-        GeometryMatrix, expr::MatrixShape{pointsPerElement_, GeometryColumns, pointsPerElement_});
+    geometryMatrix =
+        program_.internMatrix(GeometryMatrix,
+                              expr::MatrixShape{.rows = pointsPerElement_,
+                                                .cols = GeometryColumns,
+                                                .leadingDimension = pointsPerElement_});
     const auto reference = points.referencePoints();
     std::vector<double> values(pointsPerElement_ * GeometryColumns);
     for (std::size_t point = 0; point < pointsPerElement_; ++point) {
@@ -601,8 +606,9 @@ DerivedProgram::DerivedProgram(expr::Program program,
         values[point + (1 + direction) * pointsPerElement_] = reference[point][direction];
       }
     }
-    matrices_.push_back(Matrix{
-        GeometryMatrix, std::vector<std::vector<double>>(variants_, values), GeometryColumns});
+    matrices_.push_back(Matrix{.name = GeometryMatrix,
+                               .values = std::vector<std::vector<double>>(variants_, values),
+                               .cols = GeometryColumns});
     for (std::size_t axis = 0; axis < 3; ++axis) {
       geometryBlocks[axis] =
           program_.internBlock(GeometryPrefix + AxisNames[axis], GeometryColumns);
@@ -1083,7 +1089,9 @@ bool sampledAfter(double last, double next, double interval) {
 }
 
 ScriptCall scriptCall(std::size_t number, double interval) {
-  return {number, static_cast<double>(number) * interval, number > 0 ? interval : 0.0};
+  return {.number = number,
+          .time = static_cast<double>(number) * interval,
+          .timeStep = number > 0 ? interval : 0.0};
 }
 
 ScriptCall scriptCallAt(double time, double interval) {
@@ -1598,15 +1606,15 @@ std::vector<DerivedSource> DerivedElementOutput<Cfg>::sourcesOf(
   }
   if (faces) {
     for (std::size_t component = 0; component < 3; ++component) {
-      sources.push_back(
-          DerivedSource{"u" + std::to_string(component + 1), Representation::FaceNodal});
+      sources.push_back(DerivedSource{.name = "u" + std::to_string(component + 1),
+                                      .representation = Representation::FaceNodal});
       locations.push_back(SourceLocation{Storage::FaceDisplacement, component * FaceStride});
     }
   }
   const auto parameters = model::scriptParameterNames<MaterialT>();
   for (std::size_t k = 0; k < parameters.size(); ++k) {
     sources.push_back(DerivedSource{parameters[k], Representation::Constant});
-    locations.push_back(SourceLocation{Storage::MaterialParameters, k});
+    locations.push_back(SourceLocation{.storage = Storage::MaterialParameters, .offset = k});
   }
   return sources;
 }
@@ -2454,8 +2462,12 @@ std::shared_ptr<DerivedOutput>
   for (std::size_t index = 0; index < cells->size(); ++index) {
     const auto position = backmap.get(cells->at(index));
     if (storage.layer(position.color).getIdentifier().config == configIdOf<Cfg>()) {
-      written.push_back(
-          WrittenElement{position.color, 0, position.cell, 0, cells->at(index), index});
+      written.push_back(WrittenElement{.color = position.color,
+                                       .variant = 0,
+                                       .cell = position.cell,
+                                       .face = 0,
+                                       .meshId = cells->at(index),
+                                       .index = index});
     }
   }
   return makeDerivedOutput<Cfg>(
@@ -2497,12 +2509,12 @@ std::shared_ptr<DerivedOutput>
       logError() << "derived output: a face of the free surface does not lie in the layer of "
                     "its cell.";
     }
-    written.push_back(WrittenElement{position.color,
-                                     static_cast<std::size_t>(sides[face]),
-                                     position.cell,
-                                     local,
-                                     meshId,
-                                     index});
+    written.push_back(WrittenElement{.color = position.color,
+                                     .variant = static_cast<std::size_t>(sides[face]),
+                                     .cell = position.cell,
+                                     .face = local,
+                                     .meshId = meshId,
+                                     .index = index});
   }
   return makeDerivedOutput<Cfg>(
       seissolInstance, faces->size(), std::move(written), SurfacePoints(geometry), program, true);

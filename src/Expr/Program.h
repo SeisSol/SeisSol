@@ -295,7 +295,8 @@ class Program {
                 ValueType type = ValueType::Real);
   GridId internGrid(const reader::datafield::GridDesc& desc);
   void addCheck(NodeId root, std::string message, std::map<std::string, std::string> names = {}) {
-    checks_.push_back(CheckSpec{root, std::move(message), std::move(names)});
+    checks_.push_back(
+        CheckSpec{.root = root, .message = std::move(message), .names = std::move(names)});
   }
   // `check` of `other`, whose condition is `root` here, with where it stands in the source.
   void addCheckOf(const Program& other, const CheckSpec& check, NodeId root);

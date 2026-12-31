@@ -265,11 +265,11 @@ struct Mismatch {
 template <typename T>
 Mismatch firstDifference(const std::vector<T>& a, const std::vector<T>& b) {
   if (a.size() != b.size()) {
-    return {true, 0};
+    return {.any = true, .index = 0};
   }
   for (std::size_t i = 0; i < a.size(); ++i) {
     if (!sameBits(a[i], b[i])) {
-      return {true, i};
+      return {.any = true, .index = i};
     }
   }
   return {};
@@ -633,7 +633,8 @@ TEST_SUITE("Expr::Interp") {
         static_cast<std::size_t>(lowered.persistentSlotCount()) * numPoints, 0.0);
 
     // Ranges deliberately misaligned against the tile width.
-    const std::vector<PointRange> partitions{{0, 13}, {13, 50}, {50, 90}};
+    const std::vector<PointRange> partitions{
+        {.begin = 0, .end = 13}, {.begin = 13, .end = 50}, {.begin = 50, .end = 90}};
     interp.run(io, numPoints, persistent.data(), partitions);
     CHECK_FALSE(firstDifference(expected, outputs).any);
   }
@@ -812,7 +813,7 @@ TEST_SUITE("Expr::Interp") {
       void failed(std::int32_t check,
                   std::size_t point,
                   const std::vector<double>& inputs) const override {
-        failures.push_back({check, point, inputs});
+        failures.push_back({.check = check, .point = point, .inputs = inputs});
       }
       struct Failure {
         std::int32_t check;
@@ -898,7 +899,8 @@ TEST_SUITE("Expr::Interp") {
     std::set<double> sines;
     for (std::uint64_t seed = 1; seed <= 256; ++seed) {
       std::vector<std::uint64_t> decisions(2, 0);
-      const auto moved = evaluate(Perturbation{true, seed, 4}, decisions);
+      const auto moved =
+          evaluate(Perturbation{.on = true, .seed = seed, .boundedUlps = 4}, decisions);
       sines.insert(moved[2]);
       // the same way for the same seed
       std::vector<std::uint64_t> again(2, 0);
@@ -953,7 +955,8 @@ TEST_SUITE("Expr::Interp") {
     bool flipped = false;
     for (std::uint64_t run = 1; run <= 8; ++run) {
       std::vector<std::uint64_t> decisions(1, 0);
-      const auto moved = evaluate(Perturbation{true, splitMix64(run), 4}, decisions, nullptr);
+      const auto moved = evaluate(
+          Perturbation{.on = true, .seed = splitMix64(run), .boundedUlps = 4}, decisions, nullptr);
       const bool other = moved[2] != moved[0];
       CHECK(other == (decisions[0] != reference[0]));
       flipped = flipped || other;

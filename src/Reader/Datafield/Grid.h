@@ -102,16 +102,16 @@ struct StencilKernel {
 constexpr StencilKernel kernelOf(Interpolation interp) {
   switch (interp) {
   case Interpolation::Nearest:
-    return {1, 0, true};
+    return {.width = 1, .offset = 0, .roundToNearest = true};
   case Interpolation::Linear:
-    return {2, 0, false};
+    return {.width = 2, .offset = 0, .roundToNearest = false};
   case Interpolation::Cubic:
-    return {4, -1, false};
+    return {.width = 4, .offset = -1, .roundToNearest = false};
   case Interpolation::Previous:
   case Interpolation::Next:
-    return {1, 0, true};
+    return {.width = 1, .offset = 0, .roundToNearest = true};
   }
-  return {2, 0, false};
+  return {.width = 2, .offset = 0, .roundToNearest = false};
 }
 
 inline constexpr unsigned MaxStencilWidth = 4;

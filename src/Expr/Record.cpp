@@ -1037,7 +1037,7 @@ Record mergeRecords(const std::vector<Record>& records, reader::datafield::GridS
                                 merged.clamps.end(),
                                 [&](const ClampCount& kept) { return kept.grid == count.grid; });
       if (found == merged.clamps.end()) {
-        merged.clamps.push_back(ClampCount{count.grid, {}, 0});
+        merged.clamps.push_back(ClampCount{.grid = count.grid, .axes = {}, .of = 0});
         found = merged.clamps.end() - 1;
       }
       found->axes.resize(std::max(found->axes.size(), count.axes.size()), {0, 0, 0});
@@ -1272,7 +1272,8 @@ Record mergeRecords(const std::vector<Record>& records, reader::datafield::GridS
                        merged.consumers.end(),
                        [&](const Record::Layer& kept) { return kept.title == layer.title; });
       if (found == merged.consumers.end()) {
-        merged.consumers.push_back(Record::Layer{layer.title, layer.names, {}});
+        merged.consumers.push_back(
+            Record::Layer{.title = layer.title, .names = layer.names, .rows = {}});
         found = merged.consumers.end() - 1;
       }
       if (found->names != layer.names) {

@@ -76,7 +76,10 @@ DatafieldParameters readDatafieldParameters(ParameterReader* baseReader) {
                                                           {"fail", BoundaryMode::Fail},
                                                       });
 
-  return DatafieldParameters{
-      windowMemory, residentSlices, defaultTimeSpacing, interpolation, boundary};
+  return DatafieldParameters{.windowMemory = windowMemory,
+                             .residentSlices = residentSlices,
+                             .defaultTimeSpacing = defaultTimeSpacing,
+                             .interpolation = interpolation,
+                             .boundary = boundary};
 }
 } // namespace seissol::initializer::parameters

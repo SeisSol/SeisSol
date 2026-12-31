@@ -85,7 +85,7 @@ void refuseInterval(const std::string& path, const expr::Program& program) {
 /// frontend does not translate is a configuration error, which names the line and why.
 std::unique_ptr<DataReader> buildLua(const std::string& path) {
   const std::string code = readFile(path);
-  const lua::LuaOrigin origin{path, 1, ':'};
+  const lua::LuaOrigin origin{.file = path, .firstLine = 1, .separator = ':'};
   try {
     auto program = lua::translateLuaModule(code, origin);
     expr::supplyRunInputs(program);
@@ -304,7 +304,7 @@ std::optional<expr::Program>
   }
   if (kind == "lua") {
     const std::string file = fileOf(path);
-    const lua::LuaOrigin origin{file, 1, ':'};
+    const lua::LuaOrigin origin{.file = file, .firstLine = 1, .separator = ':'};
     try {
       auto program = lua::translateLuaModule(readFile(file), origin);
       expr::supplyRunInputs(program);

@@ -101,8 +101,9 @@ std::vector<Token> tokenize(const std::string& code, int firstLine, bool literal
       }
       const std::string word = code.substr(at, end - at);
       const auto keyword = Keywords.find(word);
-      tokens.push_back(
-          Token{keyword != Keywords.end() ? keyword->second : Tok::Variable, word, line});
+      tokens.push_back(Token{.kind = keyword != Keywords.end() ? keyword->second : Tok::Variable,
+                             .text = word,
+                             .line = line});
       at = end;
     } else if (isDigit(c)) {
       std::size_t end = at + 1;
@@ -115,13 +116,14 @@ std::vector<Token> tokenize(const std::string& code, int firstLine, bool literal
           ++end;
         }
       }
-      tokens.push_back(Token{Tok::Constant, code.substr(at, end - at), line});
+      tokens.push_back(
+          Token{.kind = Tok::Constant, .text = code.substr(at, end - at), .line = line});
       at = end;
     } else {
       bool found = false;
       for (const auto& [symbol, kind] : Symbols) {
         if (code.compare(at, symbol.size(), symbol) == 0) {
-          tokens.push_back(Token{kind, symbol, line});
+          tokens.push_back(Token{.kind = kind, .text = symbol, .line = line});
           at += symbol.size();
           found = true;
           break;
@@ -202,7 +204,7 @@ class Layout {
     std::size_t length;
     int line;
   };
-  [[nodiscard]] Mark mark() const { return Mark{text_.size(), line_}; }
+  [[nodiscard]] Mark mark() const { return Mark{.length = text_.size(), .line = line_}; }
   void restore(const Mark& mark) {
     text_.resize(mark.length);
     line_ = mark.line;
@@ -407,7 +409,8 @@ class Converter {
   /// A chain of `first` (such as -) and then `following` (such as + or -), which easi 1.5 to 1.7
   /// grouped to the right, at the line of `at`.
   void regrouped(const Token& at, const char* first, const char* following) {
-    chains_.push_back(ImpalaChain{entry_.name, lineOf(at), first, following});
+    chains_.push_back(
+        ImpalaChain{.name = entry_.name, .line = lineOf(at), .op = first, .following = following});
   }
 
   /// A product, grouped to the left.

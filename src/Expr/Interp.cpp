@@ -879,7 +879,7 @@ namespace {
 std::vector<PointRange> resolvePartitions(const std::vector<PointRange>& given,
                                           std::size_t numPoints) {
   if (given.empty()) {
-    return {PointRange{0, numPoints}};
+    return {PointRange{.begin = 0, .end = numPoints}};
   }
   return given;
 }
@@ -987,30 +987,36 @@ std::string interpreterFault() {
   const NodeId above = arena.konst(1.0 + std::ldexp(1.0, -27));
   const NodeId below = arena.konst(1.0 - std::ldexp(1.0, -27));
   const std::vector<Case> cases = {
-      {"a NaN equals itself", arena.pw(Fn::Eq, arena.konst(Nan), arena.konst(Nan)), 0.0},
-      {"a NaN is less than 1", arena.pw(Fn::Lt, arena.konst(Nan), arena.konst(1.0)), 0.0},
-      {"the maximum of NaN and 1 is not 1",
-       arena.pw(Fn::Max, arena.konst(Nan), arena.konst(1.0)),
-       1.0},
-      {"the maximum of 1 and NaN is not 1",
-       arena.pw(Fn::Max, arena.konst(1.0), arena.konst(Nan)),
-       1.0},
-      {"the maximum of -0 and 0 is not the first of them",
-       arena.pw(Fn::Max, arena.konst(-0.0), arena.konst(0.0)),
-       -0.0},
-      {"0.3 / 0.1 is computed as 0.3 * (1 / 0.1)",
-       arena.pw(Fn::Div, arena.konst(0.3), arena.konst(0.1)),
-       0x1.7ffffffffffffp+1}, // 2.9999999999999996
-      {"a product and a sum are contracted into a fused multiply-add",
-       arena.pw(Fn::Add, arena.pw(Fn::Mul, above, below), arena.konst(-1.0)),
-       0.0},
-      {"an infinity minus itself is not NaN",
-       arena.pw(Fn::Sub, arena.konst(Inf), arena.konst(Inf)),
-       Nan},
-      {"the sign of zero is lost", arena.pw(Fn::Mul, arena.konst(0.0), arena.konst(-1.0)), -0.0},
-      {"a number below the smallest normal one is taken for zero",
-       arena.pw(Fn::Mul, arena.konst(0x1p-600), arena.konst(0x1p-460)),
-       0x1p-1060}};
+      {.what = "a NaN equals itself",
+       .value = arena.pw(Fn::Eq, arena.konst(Nan), arena.konst(Nan)),
+       .expected = 0.0},
+      {.what = "a NaN is less than 1",
+       .value = arena.pw(Fn::Lt, arena.konst(Nan), arena.konst(1.0)),
+       .expected = 0.0},
+      {.what = "the maximum of NaN and 1 is not 1",
+       .value = arena.pw(Fn::Max, arena.konst(Nan), arena.konst(1.0)),
+       .expected = 1.0},
+      {.what = "the maximum of 1 and NaN is not 1",
+       .value = arena.pw(Fn::Max, arena.konst(1.0), arena.konst(Nan)),
+       .expected = 1.0},
+      {.what = "the maximum of -0 and 0 is not the first of them",
+       .value = arena.pw(Fn::Max, arena.konst(-0.0), arena.konst(0.0)),
+       .expected = -0.0},
+      {.what = "0.3 / 0.1 is computed as 0.3 * (1 / 0.1)",
+       .value = arena.pw(Fn::Div, arena.konst(0.3), arena.konst(0.1)),
+       .expected = 0x1.7ffffffffffffp+1}, // 2.9999999999999996
+      {.what = "a product and a sum are contracted into a fused multiply-add",
+       .value = arena.pw(Fn::Add, arena.pw(Fn::Mul, above, below), arena.konst(-1.0)),
+       .expected = 0.0},
+      {.what = "an infinity minus itself is not NaN",
+       .value = arena.pw(Fn::Sub, arena.konst(Inf), arena.konst(Inf)),
+       .expected = Nan},
+      {.what = "the sign of zero is lost",
+       .value = arena.pw(Fn::Mul, arena.konst(0.0), arena.konst(-1.0)),
+       .expected = -0.0},
+      {.what = "a number below the smallest normal one is taken for zero",
+       .value = arena.pw(Fn::Mul, arena.konst(0x1p-600), arena.konst(0x1p-460)),
+       .expected = 0x1p-1060}};
   for (std::size_t i = 0; i < cases.size(); ++i) {
     program.addOutput("u" + std::to_string(i), reader::scripting::DataType::F64, cases[i].value);
   }

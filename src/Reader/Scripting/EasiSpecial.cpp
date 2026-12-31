@@ -120,12 +120,12 @@ Stress choose(const E& condition, Then then, Otherwise otherwise) {
   }
   const Stress a = then();
   const Stress b = otherwise();
-  return Stress{select(condition, a.bXx, b.bXx),
-                select(condition, a.bYy, b.bYy),
-                select(condition, a.bZz, b.bZz),
-                select(condition, a.bXy, b.bXy),
-                select(condition, a.bYz, b.bYz),
-                select(condition, a.bXz, b.bXz)};
+  return Stress{.bXx = select(condition, a.bXx, b.bXx),
+                .bYy = select(condition, a.bYy, b.bYy),
+                .bZz = select(condition, a.bZz, b.bZz),
+                .bXy = select(condition, a.bXy, b.bXy),
+                .bYz = select(condition, a.bYz, b.bYz),
+                .bXz = select(condition, a.bXz, b.bXz)};
 }
 
 constexpr double Pi = 3.141592653589793;
@@ -193,7 +193,7 @@ Stress stressStrDipSlipAm(const StressStrDipSlipAmIn& i) {
     const E bYz = szzInv * (-cd * cd * ci * s33 * si * ss - ci * s11 * sd * sd * si * ss +
                             cd * ci * cs * s11 * sd - cd * ci * cs * s33 * sd + ss * ci * s22 * si);
     const E bZz = szzInv * (cd * cd * ci * ci * s33 + ci * ci * s11 * sd * sd + si * si * s22);
-    return Stress{bXx, bYy, bZz, bXy, bYz, bXz};
+    return Stress{.bXx = bXx, .bYy = bYy, .bZz = bZz, .bXy = bXy, .bYz = bYz, .bXz = bXz};
   };
 
   const auto dipSlip = [&]() {
@@ -219,7 +219,7 @@ Stress stressStrDipSlipAm(const StressStrDipSlipAmIn& i) {
     const E bXy = szzInv * (-cd * cd * cs * s11 * ss - cs * s33 * sd * sd * ss + ss * s22 * cs);
     const E bYz = szzInv * (-ss * cd * s11 * sd + ss * sd * s33 * cd);
     const E bXz = szzInv * (cs * cd * s11 * sd - cs * sd * s33 * cd);
-    return Stress{bXx, bYy, bZz, bXy, bYz, bXz};
+    return Stress{.bXx = bXx, .bYy = bYy, .bZz = bZz, .bXy = bXy, .bYz = bYz, .bXz = bXz};
   };
 
   return choose(
@@ -320,7 +320,7 @@ Stress optimalStress(const OptimalStressIn& i) {
   const E bZz = -(cd * cd * s11 * sr * sr + s33 * sd * sd * sr * sr + cr * cr * s22) * si * si -
                 2 * cd * ci * sd * sr * (s11 - s33) * si -
                 ci * ci * (cd * cd * s33 + s11 * sd * sd);
-  return Stress{bXx, bYy, bZz, bXy, bYz, bXz};
+  return Stress{.bXx = bXx, .bYy = bYy, .bZz = bZz, .bXy = bXy, .bYz = bYz, .bXz = bXz};
 }
 
 // ----------------------------------------------------------- AndersonianStress ---
@@ -374,7 +374,7 @@ Stress andersonianStress(const AndersonianStressIn& i) {
   const E bYy = -(ss * ss * sHMin + cs * cs * sHMax) * effectiveConfiningStress / sVert;
   const E bYz = s11.of(0);
   const E bZz = -effectiveConfiningStress;
-  return Stress{bXx, bYy, bZz, bXy, bYz, bXz};
+  return Stress{.bXx = bXx, .bYy = bYy, .bZz = bZz, .bXy = bXy, .bYz = bYz, .bXz = bXz};
 }
 
 const std::vector<std::string>& stressNames() {
@@ -386,23 +386,24 @@ const std::vector<std::string>& stressNames() {
 
 const EasiSpecial* easiSpecialOf(const std::string& tag) {
   static const std::vector<EasiSpecial> Specials = {
-      {"!STRESS_STR_DIP_SLIP_AM",
-       {"mu_d", "mu_s", "strike", "dip", "s_zz", "cohesion", "R", "DipSlipFaulting", "s2ratio"},
-       stressNames()},
-      {"!OptimalStress",
-       {"mu_d",
-        "mu_s",
-        "strike",
-        "dip",
-        "rake",
-        "effectiveConfiningStress",
-        "cohesion",
-        "R",
-        "s2ratio"},
-       stressNames()},
-      {"!AndersonianStress",
-       {"mu_d", "mu_s", "SH_max", "sig_zz", "cohesion", "S", "s2ratio", "S_v"},
-       stressNames()}};
+      {.tag = "!STRESS_STR_DIP_SLIP_AM",
+       .in =
+           {"mu_d", "mu_s", "strike", "dip", "s_zz", "cohesion", "R", "DipSlipFaulting", "s2ratio"},
+       .out = stressNames()},
+      {.tag = "!OptimalStress",
+       .in = {"mu_d",
+              "mu_s",
+              "strike",
+              "dip",
+              "rake",
+              "effectiveConfiningStress",
+              "cohesion",
+              "R",
+              "s2ratio"},
+       .out = stressNames()},
+      {.tag = "!AndersonianStress",
+       .in = {"mu_d", "mu_s", "SH_max", "sig_zz", "cohesion", "S", "s2ratio", "S_v"},
+       .out = stressNames()}};
   for (const auto& special : Specials) {
     if (special.tag == tag) {
       return &special;
@@ -417,35 +418,36 @@ std::map<std::string, NodeId> easiSpecialValues(expr::Arena& arena,
   const auto at = [&](const char* name) { return E(arena, in.at(name)); };
   const Stress stress = [&]() {
     if (special.tag == "!STRESS_STR_DIP_SLIP_AM") {
-      return stressStrDipSlipAm(StressStrDipSlipAmIn{at("mu_d"),
-                                                     at("mu_s"),
-                                                     at("strike"),
-                                                     at("dip"),
-                                                     at("s_zz"),
-                                                     at("cohesion"),
-                                                     at("R"),
-                                                     at("DipSlipFaulting"),
-                                                     at("s2ratio")});
+      return stressStrDipSlipAm(StressStrDipSlipAmIn{.muD = at("mu_d"),
+                                                     .muS = at("mu_s"),
+                                                     .strike = at("strike"),
+                                                     .dip = at("dip"),
+                                                     .sZz = at("s_zz"),
+                                                     .cohesion = at("cohesion"),
+                                                     .r = at("R"),
+                                                     .dipSlipFaulting = at("DipSlipFaulting"),
+                                                     .s2ratio = at("s2ratio")});
     }
     if (special.tag == "!OptimalStress") {
-      return optimalStress(OptimalStressIn{at("mu_d"),
-                                           at("mu_s"),
-                                           at("strike"),
-                                           at("dip"),
-                                           at("rake"),
-                                           at("effectiveConfiningStress"),
-                                           at("cohesion"),
-                                           at("R"),
-                                           at("s2ratio")});
+      return optimalStress(
+          OptimalStressIn{.muD = at("mu_d"),
+                          .muS = at("mu_s"),
+                          .strike = at("strike"),
+                          .dip = at("dip"),
+                          .rake = at("rake"),
+                          .effectiveConfiningStress = at("effectiveConfiningStress"),
+                          .cohesion = at("cohesion"),
+                          .r = at("R"),
+                          .s2ratio = at("s2ratio")});
     }
-    return andersonianStress(AndersonianStressIn{at("mu_d"),
-                                                 at("mu_s"),
-                                                 at("SH_max"),
-                                                 at("sig_zz"),
-                                                 at("cohesion"),
-                                                 at("S"),
-                                                 at("s2ratio"),
-                                                 at("S_v")});
+    return andersonianStress(AndersonianStressIn{.muD = at("mu_d"),
+                                                 .muS = at("mu_s"),
+                                                 .shMax = at("SH_max"),
+                                                 .sigZz = at("sig_zz"),
+                                                 .cohesion = at("cohesion"),
+                                                 .s = at("S"),
+                                                 .s2ratio = at("s2ratio"),
+                                                 .sV = at("S_v")});
   }();
   return {{"b_xx", stress.bXx.node()},
           {"b_yy", stress.bYy.node()},

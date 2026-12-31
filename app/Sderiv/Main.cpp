@@ -217,7 +217,9 @@ struct Points {
 Points readPoints(const std::string& path) {
   try {
     auto table = seissol::reader::datafield::readTextTable(path);
-    return Points{std::move(table.names), std::move(table.columns), table.rows()};
+    return Points{.names = std::move(table.names),
+                  .columns = std::move(table.columns),
+                  .count = table.rows()};
   } catch (const std::exception& error) {
     fail(error.what());
   }

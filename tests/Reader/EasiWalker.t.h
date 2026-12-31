@@ -289,7 +289,7 @@ inline void
   for (std::size_t j = 0; j < ys.size(); ++j) {
     for (std::size_t i = 0; i < xs.size(); ++i) {
       const auto [rho, mu] = valueAt(i, j);
-      values.push_back(Material{static_cast<float>(rho), static_cast<float>(mu)});
+      values.push_back(Material{.rho = static_cast<float>(rho), .mu = static_cast<float>(mu)});
     }
   }
   REQUIRE(nc_put_var_float(file, y, ys.data()) == NC_NOERR);
@@ -1075,7 +1075,7 @@ TEST_CASE("easi walker: Impala fails where easi's conversion fails, and computes
     const std::unordered_map<std::string, std::string> code(precode.begin(), precode.end());
     std::vector<sc::ImpalaEntry> entries;
     for (const auto& [name, text] : code) {
-      entries.push_back(sc::ImpalaEntry{name, text, 1, true});
+      entries.push_back(sc::ImpalaEntry{.name = name, .code = text, .line = 1, .literal = true});
     }
     bool theyFail = false;
     try {

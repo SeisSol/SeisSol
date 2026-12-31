@@ -264,14 +264,17 @@ class ImposedSlipRatesScriptFactory : public AbstractFactory {
         path, [&](const expr::Program& program) {
           return seissolInstance_.scriptDomain().withoutProven(program, path, types, std::nullopt);
         });
-    return {
-        std::make_unique<seissol::LTSImposedSlipRatesScript>(drParameters_.get(), script->rows()),
-        std::make_unique<seissol::dr::initializer::ImposedSlipRatesScriptInitializer>(
-            drParameters_, seissolInstance_, script),
-        scriptedSolverFactory<friction_law_cpu::ScriptedSlipRates>(*drParameters_, script),
-        scriptedSolverFactory<friction_law_gpu::ScriptedSlipRates>(*drParameters_, script),
-        std::make_unique<seissol::dr::output::OutputManager>(
-            std::make_unique<seissol::dr::output::ImposedSlipRates>(), seissolInstance_)};
+    return {.storage = std::make_unique<seissol::LTSImposedSlipRatesScript>(drParameters_.get(),
+                                                                            script->rows()),
+            .initializer =
+                std::make_unique<seissol::dr::initializer::ImposedSlipRatesScriptInitializer>(
+                    drParameters_, seissolInstance_, script),
+            .frictionLaw =
+                scriptedSolverFactory<friction_law_cpu::ScriptedSlipRates>(*drParameters_, script),
+            .frictionLawDevice =
+                scriptedSolverFactory<friction_law_gpu::ScriptedSlipRates>(*drParameters_, script),
+            .output = std::make_unique<seissol::dr::output::OutputManager>(
+                std::make_unique<seissol::dr::output::ImposedSlipRates>(), seissolInstance_)};
   }
 };
 

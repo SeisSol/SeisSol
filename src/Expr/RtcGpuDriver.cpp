@@ -2208,13 +2208,13 @@ std::unique_ptr<Kernel> makeRtcGpuKernel(const Program& program,
   layout.failure = !program.checks().empty();
   // arguments beyond what the target takes by value go through device memory
   layout.indirect = gpuArgumentBytes(layout) > gpuArgumentLimit(target);
-  const CacheKey key{program.fingerprint(),
-                     options.lowering.fingerprint(),
-                     layout.fingerprint(),
-                     target,
-                     program.computeType(),
-                     arch,
-                     strict};
+  const CacheKey key{.program = program.fingerprint(),
+                     .lowering = options.lowering.fingerprint(),
+                     .layout = layout.fingerprint(),
+                     .target = target,
+                     .type = program.computeType(),
+                     .arch = arch,
+                     .strict = strict};
 
   DeviceFunction function;
   {

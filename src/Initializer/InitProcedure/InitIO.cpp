@@ -366,13 +366,13 @@ void collectDerived(NamedOutputs& outputs,
     } catch (const std::invalid_argument& error) {
       definitions = "# not in the core format: " + std::string(error.what()) + "\n";
     }
-    outputs.push_back(
-        NamedOutput{output->names()[i],
-                    [output, i](double* target, std::size_t index, std::size_t subcell) {
-                      output->copy(i, target, index, subcell);
-                    },
-                    fingerprint,
-                    definitions});
+    outputs.push_back(NamedOutput{
+        .name = output->names()[i],
+        .output = [output, i](double* target,
+                              std::size_t index,
+                              std::size_t subcell) { output->copy(i, target, index, subcell); },
+        .fingerprint = fingerprint,
+        .definitions = definitions});
   }
   derived.push_back(std::move(output));
 }

@@ -403,7 +403,10 @@ class Emitter {
         if (slot == NoSlot) {
           fail("the condition " + std::to_string(step.node) + " of a branch has no live slot");
         }
-        open.push_back(Branch{slot, step.side, static_cast<std::int32_t>(stage.code.size()), 0});
+        open.push_back(Branch{.condition = slot,
+                              .side = step.side,
+                              .begin = static_cast<std::int32_t>(stage.code.size()),
+                              .end = 0});
         continue;
       }
       if (step.kind == Step::Kind::EndIf) {
@@ -514,10 +517,10 @@ class Emitter {
     stage.slotTypes = alloc.types();
     for (std::size_t w = 0; w < writes.size(); ++w) {
       const Write& write = writes[w];
-      const Store store{write.target,
-                        slotOf.at(write.value),
-                        analysis_.space[write.value],
-                        static_cast<std::int32_t>(writeAt[w])};
+      const Store store{.target = write.target,
+                        .source = slotOf.at(write.value),
+                        .space = analysis_.space[write.value],
+                        .position = static_cast<std::int32_t>(writeAt[w])};
       (write.persistent ? stage.persistent : stage.outputs).push_back(store);
     }
     slotOfLiveOut_.clear();
@@ -881,7 +884,8 @@ LoweredProgram lower(const Program& untyped, const LowerOptions& options) {
     const std::vector<char> none(arena.size(), 0);
     std::vector<Write> writes;
     for (const NodeId id : hoistedOrder) {
-      writes.push_back(Write{id, true, persistentSlot.at(id), NoNode});
+      writes.push_back(
+          Write{.value = id, .persistent = true, .target = persistentSlot.at(id), .after = NoNode});
     }
     emitter.setBoundary({});
     emitter.emit(
@@ -919,7 +923,8 @@ LoweredProgram lower(const Program& untyped, const LowerOptions& options) {
       const std::string& output = program.outputs()[i].name;
       const NodeId input =
           channels.input.count(arena.findChannel(output)) != 0 ? readOf(output) : NoNode;
-      writes.push_back(Write{r, false, static_cast<std::int32_t>(i), input});
+      writes.push_back(Write{
+          .value = r, .persistent = false, .target = static_cast<std::int32_t>(i), .after = input});
     }
     for (std::size_t i = 0; i < program.state().size(); ++i) {
       const NodeId r = program.state()[i].root;
@@ -927,7 +932,8 @@ LoweredProgram lower(const Program& untyped, const LowerOptions& options) {
       // a state whose next value is its value keeps it without a write
       const NodeId old = readOf(program.state()[i].name);
       if (r != old) {
-        writes.push_back(Write{r, true, static_cast<std::int32_t>(i), old});
+        writes.push_back(Write{
+            .value = r, .persistent = true, .target = static_cast<std::int32_t>(i), .after = old});
       }
     }
     std::vector<NodeId> checks;
@@ -943,8 +949,10 @@ LoweredProgram lower(const Program& untyped, const LowerOptions& options) {
         out.run_);
 
     for (const GridCheck& check : expanded.checks) {
-      out.run_.checks.push_back(
-          CheckStore{check.grid, check.kind, emitter.liveOutSlot(check.root), check.index});
+      out.run_.checks.push_back(CheckStore{.grid = check.grid,
+                                           .kind = check.kind,
+                                           .source = emitter.liveOutSlot(check.root),
+                                           .index = check.index});
     }
   }
 

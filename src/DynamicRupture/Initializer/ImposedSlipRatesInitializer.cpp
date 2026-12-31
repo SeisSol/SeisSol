@@ -69,7 +69,7 @@ std::optional<SideParameter> sideParameterOf(const std::string& name) {
        std::array<std::pair<std::string, bool>, 2>{{{"_plus", true}, {"_minus", false}}}) {
     if (name.size() > suffix.size() &&
         name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0) {
-      return SideParameter{name.substr(0, name.size() - suffix.size()), plus};
+      return SideParameter{.parameter = name.substr(0, name.size() - suffix.size()), .plus = plus};
     }
   }
   return std::nullopt;

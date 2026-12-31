@@ -201,7 +201,8 @@ class RandomDomain {
       } else if (random_() % 8 != 0) {
         const double a = number();
         const double b = random_() % 6 == 0 ? a : number();
-        pieces.push_back(Interval{std::min(a, b), std::max(a, b), random_() % 12 == 0});
+        pieces.push_back(
+            Interval{.lo = std::min(a, b), .hi = std::max(a, b), .nan = random_() % 12 == 0});
       }
       if (!pieces.empty()) {
         domain.inputs[name] = pieces;
@@ -309,10 +310,11 @@ inline std::string wrongValue(std::uint64_t seed, ComputeType type, Counts& coun
           [&](const std::vector<double>& sample) { return (valueOf(sample, node) != 0) == holds; });
     } else {
       const double size = std::isfinite(value) ? std::abs(value) * std::pow(0.1, random() % 4) : 0;
-      const Interval range = std::isnan(value) ? Interval{-1.0, 1.0, true}
-                                               : Interval{random() % 3 == 0 ? value : value - size,
-                                                          random() % 3 == 0 ? value : value + size,
-                                                          random() % 4 == 0};
+      const Interval range = std::isnan(value)
+                                 ? Interval{.lo = -1.0, .hi = 1.0, .nan = true}
+                                 : Interval{.lo = random() % 3 == 0 ? value : value - size,
+                                            .hi = random() % 3 == 0 ? value : value + size,
+                                            .nan = random() % 4 == 0};
       made.push_back(bounds.within({{node, range}}, *parts.back()));
       add(*made.back(),
           "node " + std::to_string(node) + " in " + range.text(),
@@ -994,7 +996,7 @@ inline std::string wrongSample(std::uint64_t seed, std::size_t& tight) {
       };
       const double a = end();
       const double b = random() % 4 == 0 ? a : end();
-      const Interval range{std::min(a, b), std::max(a, b), random() % 8 == 0};
+      const Interval range{.lo = std::min(a, b), .hi = std::max(a, b), .nan = random() % 8 == 0};
       ranges.push_back(random() % 32 == 0 ? Interval::any() : range);
       for (std::size_t p = 0; p < Points; ++p) {
         const double node = random() % 4 == 0 ? own.middleAt(d, random()) : own.nodeAt(d, random());

@@ -824,10 +824,10 @@ class RtcCpuKernel final : public Kernel {
     for (std::size_t i = 0; i < blocks.size(); ++i) {
       const bool moved = args != nullptr && i < args->blockCount && args->blocks != nullptr &&
                          args->blocks[i] != nullptr;
-      blockDescriptors_[i] = BlockDescriptor{moved ? args->blocks[i] : blocks[i].base,
-                                             blocks[i].cellStride,
-                                             blocks[i].modeStride,
-                                             blocks[i].cellIndex};
+      blockDescriptors_[i] = BlockDescriptor{.base = moved ? args->blocks[i] : blocks[i].base,
+                                             .cellStride = blocks[i].cellStride,
+                                             .modeStride = blocks[i].modeStride,
+                                             .cellIndex = blocks[i].cellIndex};
     }
     const auto& permutation = binding_->permutation();
     // only the run stage reads and writes the states
@@ -1174,13 +1174,13 @@ std::unique_ptr<Kernel> makeRtcCpuKernel(const Program& program,
 
   const std::string flags = defaultFlags(options);
   const ContractLayout layout = contractLayoutOf(binding);
-  const CacheKey key{program.fingerprint(),
-                     options.lowering.fingerprint(),
-                     layout.fingerprint(),
-                     gridFingerprint(elements),
-                     program.computeType(),
-                     flags,
-                     options.shape};
+  const CacheKey key{.program = program.fingerprint(),
+                     .lowering = options.lowering.fingerprint(),
+                     .contraction = layout.fingerprint(),
+                     .grids = gridFingerprint(elements),
+                     .type = program.computeType(),
+                     .flags = flags,
+                     .shape = options.shape};
 
   Artifact artifact;
   // how the kernel came about: compiled, from the cache across runs, or made before in this run

@@ -42,15 +42,23 @@ struct Interval {
   /// Any value.
   [[nodiscard]] static constexpr Interval any() { return {}; }
   /// A number from `lo` to `hi`.
-  [[nodiscard]] static constexpr Interval number(double lo, double hi) { return {lo, hi, false}; }
+  [[nodiscard]] static constexpr Interval number(double lo, double hi) {
+    return {.lo = lo, .hi = hi, .nan = false};
+  }
   /// The value `value`, a NaN too.
   [[nodiscard]] static Interval of(double value);
   /// Only a NaN.
-  [[nodiscard]] static constexpr Interval undefined() { return {Infinity, -Infinity, true}; }
+  [[nodiscard]] static constexpr Interval undefined() {
+    return {.lo = Infinity, .hi = -Infinity, .nan = true};
+  }
   /// No value: that of a point that does not exist.
-  [[nodiscard]] static constexpr Interval none() { return {Infinity, -Infinity, false}; }
+  [[nodiscard]] static constexpr Interval none() {
+    return {.lo = Infinity, .hi = -Infinity, .nan = false};
+  }
   /// 0 or 1.
-  [[nodiscard]] static constexpr Interval truthValue() { return {0.0, 1.0, false}; }
+  [[nodiscard]] static constexpr Interval truthValue() {
+    return {.lo = 0.0, .hi = 1.0, .nan = false};
+  }
 
   [[nodiscard]] constexpr bool hasNumber() const { return lo <= hi; }
   [[nodiscard]] constexpr bool isNone() const { return !hasNumber() && !nan; }

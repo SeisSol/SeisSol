@@ -887,46 +887,53 @@ TEST_SUITE("expr conformance") {
       };
     };
     const std::vector<Bounded> functions = {
-        {"exp", mpfr_exp, nullptr, between(-700.0, 700.0)},
-        {"log", mpfr_log, nullptr, magnitudes(-1000, 1000, false)},
-        {"log2", mpfr_log2, nullptr, magnitudes(-1000, 1000, false)},
-        {"log10", mpfr_log10, nullptr, magnitudes(-1000, 1000, false)},
-        {"sin", mpfr_sin, nullptr, between(-100.0, 100.0)},
-        {"cos", mpfr_cos, nullptr, between(-100.0, 100.0)},
-        {"tan", mpfr_tan, nullptr, between(-100.0, 100.0)},
-        {"asin", mpfr_asin, nullptr, between(-1.0, 1.0)},
-        {"acos", mpfr_acos, nullptr, between(-1.0, 1.0)},
-        {"atan", mpfr_atan, nullptr, magnitudes(-40, 40, true)},
-        {"sinh", mpfr_sinh, nullptr, between(-700.0, 700.0)},
-        {"cosh", mpfr_cosh, nullptr, between(-700.0, 700.0)},
-        {"tanh", mpfr_tanh, nullptr, between(-20.0, 20.0)},
-        {"asinh", mpfr_asinh, nullptr, magnitudes(-500, 500, true)},
-        {"acosh",
-         mpfr_acosh,
-         nullptr,
-         [](std::uint64_t& state) {
-           return std::pair<double, double>{1.0 + std::exp2(-50.0 + 550.0 * uniform(state)), 0.0};
-         }},
-        {"atanh", mpfr_atanh, nullptr, between(-0.999, 0.999)},
-        {"erf", mpfr_erf, nullptr, between(-6.0, 6.0)},
-        {"pow",
-         nullptr,
-         mpfr_pow,
-         [](std::uint64_t& state) {
-           return std::pair<double, double>{std::exp2(-20.0 + 40.0 * uniform(state)),
-                                            -30.0 + 60.0 * uniform(state)};
-         }},
-        {"atan2",
-         nullptr,
-         mpfr_atan2,
-         [](std::uint64_t& state) {
-           const auto value = [&state] {
-             const double magnitude = std::exp2(-50.0 + 100.0 * uniform(state));
-             return uniform(state) < 0.5 ? -magnitude : magnitude;
-           };
-           const double a = value();
-           return std::pair<double, double>{a, value()};
-         }},
+        {.name = "exp", .one = mpfr_exp, .two = nullptr, .draw = between(-700.0, 700.0)},
+        {.name = "log", .one = mpfr_log, .two = nullptr, .draw = magnitudes(-1000, 1000, false)},
+        {.name = "log2", .one = mpfr_log2, .two = nullptr, .draw = magnitudes(-1000, 1000, false)},
+        {.name = "log10",
+         .one = mpfr_log10,
+         .two = nullptr,
+         .draw = magnitudes(-1000, 1000, false)},
+        {.name = "sin", .one = mpfr_sin, .two = nullptr, .draw = between(-100.0, 100.0)},
+        {.name = "cos", .one = mpfr_cos, .two = nullptr, .draw = between(-100.0, 100.0)},
+        {.name = "tan", .one = mpfr_tan, .two = nullptr, .draw = between(-100.0, 100.0)},
+        {.name = "asin", .one = mpfr_asin, .two = nullptr, .draw = between(-1.0, 1.0)},
+        {.name = "acos", .one = mpfr_acos, .two = nullptr, .draw = between(-1.0, 1.0)},
+        {.name = "atan", .one = mpfr_atan, .two = nullptr, .draw = magnitudes(-40, 40, true)},
+        {.name = "sinh", .one = mpfr_sinh, .two = nullptr, .draw = between(-700.0, 700.0)},
+        {.name = "cosh", .one = mpfr_cosh, .two = nullptr, .draw = between(-700.0, 700.0)},
+        {.name = "tanh", .one = mpfr_tanh, .two = nullptr, .draw = between(-20.0, 20.0)},
+        {.name = "asinh", .one = mpfr_asinh, .two = nullptr, .draw = magnitudes(-500, 500, true)},
+        {.name = "acosh",
+         .one = mpfr_acosh,
+         .two = nullptr,
+         .draw =
+             [](std::uint64_t& state) {
+               return std::pair<double, double>{1.0 + std::exp2(-50.0 + 550.0 * uniform(state)),
+                                                0.0};
+             }},
+        {.name = "atanh", .one = mpfr_atanh, .two = nullptr, .draw = between(-0.999, 0.999)},
+        {.name = "erf", .one = mpfr_erf, .two = nullptr, .draw = between(-6.0, 6.0)},
+        {.name = "pow",
+         .one = nullptr,
+         .two = mpfr_pow,
+         .draw =
+             [](std::uint64_t& state) {
+               return std::pair<double, double>{std::exp2(-20.0 + 40.0 * uniform(state)),
+                                                -30.0 + 60.0 * uniform(state)};
+             }},
+        {.name = "atan2",
+         .one = nullptr,
+         .two = mpfr_atan2,
+         .draw =
+             [](std::uint64_t& state) {
+               const auto value = [&state] {
+                 const double magnitude = std::exp2(-50.0 + 100.0 * uniform(state));
+                 return uniform(state) < 0.5 ? -magnitude : magnitude;
+               };
+               const double a = value();
+               return std::pair<double, double>{a, value()};
+             }},
     };
     // one program of all of them, each with inputs of its own
     constexpr std::size_t Points = 4096;

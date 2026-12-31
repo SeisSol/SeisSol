@@ -53,16 +53,16 @@ struct Target {
 
 /// The backends of the host.
 inline std::vector<Target> hosts() {
-  return {{BackendKind::Interpreter, KernelShape::Auto},
-          {BackendKind::RtcCpu, KernelShape::Point},
-          {BackendKind::RtcCpu, KernelShape::Tile}};
+  return {{.kind = BackendKind::Interpreter, .shape = KernelShape::Auto},
+          {.kind = BackendKind::RtcCpu, .shape = KernelShape::Point},
+          {.kind = BackendKind::RtcCpu, .shape = KernelShape::Tile}};
 }
 
 /// And that of the device of this build.
 inline std::vector<Target> targets() {
   auto all = hosts();
   if (deviceBackendOfBuild() != BackendKind::RtcCpu) {
-    all.push_back({deviceBackendOfBuild(), KernelShape::Auto});
+    all.push_back({.kind = deviceBackendOfBuild(), .shape = KernelShape::Auto});
   }
   return all;
 }
@@ -518,7 +518,7 @@ TEST_SUITE("expr checks") {
   TEST_CASE("the host asks a device for what the calls on a stream found") {
     const Program program =
         typed("in x, t\ncheck x < 5, \"small\"\nout def u = 2.0 * x + t\n", ComputeType::F64);
-    const Target target{deviceBackendOfBuild(), KernelShape::Auto};
+    const Target target{.kind = deviceBackendOfBuild(), .shape = KernelShape::Auto};
     df::GridStore store;
     constexpr std::size_t Points = 100;
     std::vector<double> x(Points, 1.0);
@@ -557,7 +557,7 @@ TEST_SUITE("expr checks") {
   TEST_CASE(
       "a graph records a call before the kernel is compared, and its replays test the checks") {
     using parallel::runtime::GraphMode;
-    const Target target{deviceBackendOfBuild(), KernelShape::Auto};
+    const Target target{.kind = deviceBackendOfBuild(), .shape = KernelShape::Auto};
     df::GridStore store;
     constexpr std::size_t Points = 100;
     for (const auto mode : {GraphMode::Capture, GraphMode::Nodes}) {

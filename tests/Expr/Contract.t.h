@@ -111,7 +111,8 @@ const char* const Model = "in v, w, t\n"
 
 inline Program contracted() {
   Program program = compileSderivModule(Model);
-  const auto matrix = program.internMatrix("proj", MatrixShape{Rows, Cols, Ld});
+  const auto matrix =
+      program.internMatrix("proj", MatrixShape{.rows = Rows, .cols = Cols, .leadingDimension = Ld});
   const auto v = program.internBlock("v", Cols);
   const auto w = program.internBlock("w", Cols);
   substituteByContraction(program, matrix, {{"v", v}, {"w", w}});
@@ -151,7 +152,8 @@ TEST_SUITE("ExprContract") {
 
   TEST_CASE("a contraction is a leaf, interned by matrix and block") {
     Program program;
-    const auto matrix = program.internMatrix("proj", MatrixShape{Rows, Cols, Ld});
+    const auto matrix = program.internMatrix(
+        "proj", MatrixShape{.rows = Rows, .cols = Cols, .leadingDimension = Ld});
     const auto v = program.internBlock("v", Cols);
     const auto w = program.internBlock("w", Cols);
     Arena& arena = program.arena();
@@ -164,7 +166,8 @@ TEST_SUITE("ExprContract") {
 
   TEST_CASE("matrices and blocks are declared by name, with one form each") {
     Program program;
-    const auto matrix = program.internMatrix("proj", MatrixShape{Rows, Cols, Ld});
+    const auto matrix = program.internMatrix(
+        "proj", MatrixShape{.rows = Rows, .cols = Cols, .leadingDimension = Ld});
     CHECK(program.internMatrix("proj", MatrixShape{Rows, Cols, Ld}) == matrix);
     CHECK_THROWS_AS(program.internMatrix("proj", MatrixShape{Rows, Cols, Ld + 1}),
                     std::invalid_argument);
@@ -180,7 +183,8 @@ TEST_SUITE("ExprContract") {
 
   TEST_CASE("validation checks the block against the columns of the matrix") {
     Program program = compileSderivModule("in v\nout def u = v\n");
-    const auto matrix = program.internMatrix("proj", MatrixShape{Rows, Cols, Ld});
+    const auto matrix = program.internMatrix(
+        "proj", MatrixShape{.rows = Rows, .cols = Cols, .leadingDimension = Ld});
     const auto shortBlock = program.internBlock("v", Cols - 1);
     CHECK_THROWS_AS(substituteByContraction(program, matrix, {{"v", shortBlock}}),
                     std::invalid_argument);
@@ -206,7 +210,8 @@ TEST_SUITE("ExprContract") {
 
     // a name the program does not read is not an error
     Program again = program;
-    const auto matrix = again.internMatrix("proj", MatrixShape{Rows, Cols, Ld});
+    const auto matrix =
+        again.internMatrix("proj", MatrixShape{.rows = Rows, .cols = Cols, .leadingDimension = Ld});
     const auto unused = again.internBlock("unused", Cols);
     CHECK_NOTHROW(substituteByContraction(again, matrix, {{"nothere", unused}}));
     CHECK(again.fingerprint() != program.fingerprint()); // one more declared block
@@ -215,7 +220,8 @@ TEST_SUITE("ExprContract") {
   TEST_CASE("the interpreter contracts as the reference does, through a gathered cell index") {
     const Fixture fixture;
     Program program = compileSderivModule("in v, w\nout def u = v\nout def r = w\n");
-    const auto matrix = program.internMatrix("proj", MatrixShape{Rows, Cols, Ld});
+    const auto matrix = program.internMatrix(
+        "proj", MatrixShape{.rows = Rows, .cols = Cols, .leadingDimension = Ld});
     const auto v = program.internBlock("v", Cols);
     const auto w = program.internBlock("w", Cols);
     substituteByContraction(program, matrix, {{"v", v}, {"w", w}});
@@ -323,7 +329,7 @@ TEST_SUITE("ExprContract") {
     const Fixture fixture;
     const Program plain = compileSderivModule("in t\nout def u = 2.0 * t\n");
     Program program = plain;
-    program.internMatrix("proj", MatrixShape{Rows, Cols, Ld});
+    program.internMatrix("proj", MatrixShape{.rows = Rows, .cols = Cols, .leadingDimension = Ld});
     program.internBlock("v", Cols);
     REQUIRE(program.fingerprint() != plain.fingerprint());
     std::vector<double> out(NumPoints, -1.0);
@@ -399,7 +405,8 @@ TEST_SUITE("ExprContract") {
   TEST_CASE("a reordered point set contracts at the points it was given") {
     const Fixture fixture;
     Program program = compileSderivModule("in v, group\nout def u = v + group\n");
-    const auto matrix = program.internMatrix("proj", MatrixShape{Rows, Cols, Ld});
+    const auto matrix = program.internMatrix(
+        "proj", MatrixShape{.rows = Rows, .cols = Cols, .leadingDimension = Ld});
     const auto v = program.internBlock("v", Cols);
     substituteByContraction(program, matrix, {{"v", v}});
 
@@ -511,7 +518,8 @@ TEST_SUITE("ExprContract") {
 
   TEST_CASE("a contraction costs one multiply-add and two loads per coefficient") {
     Program program = compileSderivModule("in v\nout def u = v\n");
-    const auto matrix = program.internMatrix("proj", MatrixShape{Rows, Cols, Ld});
+    const auto matrix = program.internMatrix(
+        "proj", MatrixShape{.rows = Rows, .cols = Cols, .leadingDimension = Ld});
     const auto v = program.internBlock("v", Cols);
     substituteByContraction(program, matrix, {{"v", v}});
     const auto costs = cost(program, lower(program), program.computeType());

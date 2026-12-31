@@ -141,10 +141,10 @@ inline std::vector<DerivedSource> sources() {
   std::vector<DerivedSource> result;
   result.reserve(2 * MaterialT::Quantities.size());
   for (const auto& name : MaterialT::Quantities) {
-    result.push_back(DerivedSource{name, Representation::Modal});
+    result.push_back(DerivedSource{.name = name, .representation = Representation::Modal});
   }
   for (const auto& name : MaterialT::Quantities) {
-    result.push_back(DerivedSource{"int_" + name, Representation::Modal});
+    result.push_back(DerivedSource{.name = "int_" + name, .representation = Representation::Modal});
   }
   return result;
 }
@@ -152,7 +152,7 @@ inline std::vector<DerivedSource> sources() {
 /// `sources` and the parameters of the material, as a configuration offers them after the rest.
 inline std::vector<DerivedSource> withParameters(std::vector<DerivedSource> sources) {
   for (const auto& name : model::scriptParameterNames<MaterialT>()) {
-    sources.push_back(DerivedSource{name, Representation::Constant});
+    sources.push_back(DerivedSource{.name = name, .representation = Representation::Constant});
   }
   return sources;
 }
@@ -218,7 +218,7 @@ struct Faces {
 inline std::vector<DerivedSource> surfaceSources() {
   auto result = sources();
   for (const auto* name : {"u1", "u2", "u3"}) {
-    result.push_back(DerivedSource{name, Representation::FaceNodal});
+    result.push_back(DerivedSource{.name = name, .representation = Representation::FaceNodal});
   }
   return result;
 }
@@ -1054,7 +1054,8 @@ TEST_CASE("DerivedOutput: a Lua program computes what its sderiv counterpart doe
                              "out def divv = dx_" +
                              v1 + " + dy_" + v2 + " + dz_" + v3 + "\n";
 
-  auto translated = reader::scripting::lua::translateLuaModule(lua, {"derived.lua", 1, ':'});
+  auto translated = reader::scripting::lua::translateLuaModule(
+      lua, {.file = "derived.lua", .firstLine = 1, .separator = ':'});
   const DerivedProgram fromLua(std::move(translated), sources(), geometry);
   const DerivedProgram fromSderiv(expr::compileSderivModule(sderiv), sources(), geometry);
 

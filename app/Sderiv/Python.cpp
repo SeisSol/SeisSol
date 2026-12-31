@@ -132,7 +132,7 @@ Program compileText(const std::string& text, const std::string& file) {
 /// The program of the Lua model of the file `path` (the Lua frontend).
 Program translateLua(const std::string& path) {
   namespace lua = seissol::reader::scripting::lua;
-  const lua::LuaOrigin origin{path, 1, ':'};
+  const lua::LuaOrigin origin{.file = path, .firstLine = 1, .separator = ':'};
   try {
     return lua::translateLuaModule(readFile(path), origin);
   } catch (const lua::LuaError& error) {

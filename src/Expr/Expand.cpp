@@ -111,10 +111,10 @@ class Expander {
       const NodeId condition = mapped(in_.checks()[i].root);
       const ValueType type = arena()[condition].type;
       out.addCheck(condition, in_.checks()[i].message, in_.checks()[i].names);
-      result_.checks.push_back(GridCheck{NoGrid,
-                                         CheckKind::User,
-                                         eq(condition, arena().konst(0.0, type)),
-                                         static_cast<std::int32_t>(i)});
+      result_.checks.push_back(GridCheck{.grid = NoGrid,
+                                         .kind = CheckKind::User,
+                                         .root = eq(condition, arena().konst(0.0, type)),
+                                         .index = static_cast<std::int32_t>(i)});
     }
     return std::move(result_);
   }
@@ -284,7 +284,7 @@ class Expander {
     if (reach_->everywhere(lookup)) {
       addCheck(grid, kind, root);
     } else {
-      pending_.push_back(Pending{lookup, grid, kind, root});
+      pending_.push_back(Pending{.lookup = lookup, .grid = grid, .kind = kind, .root = root});
     }
   }
 
@@ -299,7 +299,7 @@ class Expander {
         return;
       }
     }
-    result_.checks.push_back(GridCheck{grid, kind, root});
+    result_.checks.push_back(GridCheck{.grid = grid, .kind = kind, .root = root});
   }
 
   /// The stencil of the scheme of axis `d` at the coordinate `x`: locateAxis in Interpolation.cpp

@@ -881,87 +881,87 @@ class Parser {
     switch (kind) {
     case Tok::Plus:
       op = Op::Add;
-      priority = {10, 10};
+      priority = {.left = 10, .right = 10};
       return true;
     case Tok::Minus:
       op = Op::Sub;
-      priority = {10, 10};
+      priority = {.left = 10, .right = 10};
       return true;
     case Tok::Star:
       op = Op::Mul;
-      priority = {11, 11};
+      priority = {.left = 11, .right = 11};
       return true;
     case Tok::Percent:
       op = Op::Mod;
-      priority = {11, 11};
+      priority = {.left = 11, .right = 11};
       return true;
     case Tok::Caret:
       op = Op::Pow;
-      priority = {14, 13};
+      priority = {.left = 14, .right = 13};
       return true;
     case Tok::Slash:
       op = Op::Div;
-      priority = {11, 11};
+      priority = {.left = 11, .right = 11};
       return true;
     case Tok::DoubleSlash:
       op = Op::IntDiv;
-      priority = {11, 11};
+      priority = {.left = 11, .right = 11};
       return true;
     case Tok::Ampersand:
       op = Op::BitAnd;
-      priority = {6, 6};
+      priority = {.left = 6, .right = 6};
       return true;
     case Tok::Bar:
       op = Op::BitOr;
-      priority = {4, 4};
+      priority = {.left = 4, .right = 4};
       return true;
     case Tok::Tilde:
       op = Op::BitXor;
-      priority = {5, 5};
+      priority = {.left = 5, .right = 5};
       return true;
     case Tok::ShiftLeft:
       op = Op::Shl;
-      priority = {7, 7};
+      priority = {.left = 7, .right = 7};
       return true;
     case Tok::ShiftRight:
       op = Op::Shr;
-      priority = {7, 7};
+      priority = {.left = 7, .right = 7};
       return true;
     case Tok::Concat:
       op = Op::Concat;
-      priority = {9, 8};
+      priority = {.left = 9, .right = 8};
       return true;
     case Tok::NotEqual:
       op = Op::Ne;
-      priority = {3, 3};
+      priority = {.left = 3, .right = 3};
       return true;
     case Tok::Equal:
       op = Op::Eq;
-      priority = {3, 3};
+      priority = {.left = 3, .right = 3};
       return true;
     case Tok::Less:
       op = Op::Lt;
-      priority = {3, 3};
+      priority = {.left = 3, .right = 3};
       return true;
     case Tok::LessEqual:
       op = Op::Le;
-      priority = {3, 3};
+      priority = {.left = 3, .right = 3};
       return true;
     case Tok::Greater:
       op = Op::Gt;
-      priority = {3, 3};
+      priority = {.left = 3, .right = 3};
       return true;
     case Tok::GreaterEqual:
       op = Op::Ge;
-      priority = {3, 3};
+      priority = {.left = 3, .right = 3};
       return true;
     case Tok::And:
       op = Op::And;
-      priority = {2, 2};
+      priority = {.left = 2, .right = 2};
       return true;
     case Tok::Or:
       op = Op::Or;
-      priority = {1, 1};
+      priority = {.left = 1, .right = 1};
       return true;
     default:
       return false;

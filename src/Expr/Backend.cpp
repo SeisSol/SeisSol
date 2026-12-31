@@ -215,7 +215,7 @@ std::vector<PointRange> toPointRanges(const Binding& binding) {
   std::vector<PointRange> ranges;
   ranges.reserve(binding.groupRanges().size());
   for (const auto& range : binding.groupRanges()) {
-    ranges.push_back(PointRange{range.begin, range.end});
+    ranges.push_back(PointRange{.begin = range.begin, .end = range.end});
   }
   return ranges;
 }
@@ -253,7 +253,8 @@ class InterpreterKernel final : public Kernel {
     // One range, exactly what was asked for. The group partitioning is NOT
     // applied here: the caller has already chosen the range, and re-imposing
     // partitions over it would evaluate points outside it.
-    const std::vector<PointRange> range{PointRange{args.first, args.first + args.count}};
+    const std::vector<PointRange> range{
+        PointRange{.begin = args.first, .end = args.first + args.count}};
     interpreter_.run(io, binding_->numPoints(), persistent(), range);
   }
 
@@ -263,8 +264,9 @@ class InterpreterKernel final : public Kernel {
     // the tiles of the partitions, spread over the threads where the call is not made by one
     std::vector<PointRange> tiles;
     const std::size_t numPoints = binding_->numPoints();
-    for (const auto& range :
-         partitions_.empty() ? std::vector<PointRange>{{0, numPoints}} : partitions_) {
+    for (const auto& range : partitions_.empty()
+                                 ? std::vector<PointRange>{{.begin = 0, .end = numPoints}}
+                                 : partitions_) {
       for (std::size_t first = range.begin; first < range.end; first += interpreter_.tileSize()) {
         tiles.push_back(PointRange{first, std::min(range.end, first + interpreter_.tileSize())});
       }
@@ -1893,7 +1895,7 @@ void recordConsumer(const Program& program,
   for (const auto& tracker : trackersOf(state, program)) {
     const std::lock_guard<std::mutex> trackerLock(tracker->mutex);
     Record& record = tracker->record;
-    Record::Layer layer{title, names, {}};
+    Record::Layer layer{.title = title, .names = names, .rows = {}};
     for (const auto& point : record.sample) {
       const auto found = rows.find(point.identity);
       if (found != rows.end() && found->second.size() == names.size()) {

@@ -638,7 +638,7 @@ class Prover {
                                                                       Bounds::Part& part) {
     const bool nan = bounds_.value(cut.node, part).nan;
     const double beyond = after(cut.at, bounds_.typeOf(cut.node));
-    return {bounds_.within({{cut.node, Interval{-Inf, cut.at, nan}}}, part),
+    return {bounds_.within({{cut.node, Interval{.lo = -Inf, .hi = cut.at, .nan = nan}}}, part),
             bounds_.within({{cut.node, Interval::number(beyond, Inf)}}, part)};
   }
 
@@ -765,7 +765,7 @@ class Prover {
     if (!constants.empty()) {
       std::sort(constants.begin(), constants.end());
       constants.erase(std::unique(constants.begin(), constants.end()), constants.end());
-      return Cut{compared, constants[constants.size() / 2]};
+      return Cut{.node = compared, .at = constants[constants.size() / 2]};
     }
     return atKnot;
   }
@@ -774,7 +774,7 @@ class Prover {
   [[nodiscard]] std::optional<Cut> cutAt(NodeId node, double at, const Interval& values) const {
     const Interval below = fitted(Interval::number(-Inf, at), bounds_.typeOf(node));
     if (values.lo <= below.hi && below.hi < values.hi) {
-      return Cut{node, below.hi};
+      return Cut{.node = node, .at = below.hi};
     }
     return std::nullopt;
   }
@@ -840,7 +840,7 @@ class Prover {
           }
         }
         if (!ends.empty()) {
-          return Cut{id, ends[ends.size() / 2]};
+          return Cut{.node = id, .at = ends[ends.size() / 2]};
         }
       }
       if (uses_[static_cast<std::size_t>(id)] < 2 || !values.isBounded()) {
@@ -881,7 +881,7 @@ class Prover {
     const auto partOf = [&](std::size_t k) -> Bounds::Part& {
       return cases[k].made == nullptr ? part : *cases[k].made;
     };
-    cases.push_back(Case{nullptr, bounds_.value(root, part)});
+    cases.push_back(Case{.made = nullptr, .values = bounds_.value(root, part)});
     Interval range = cases.front().values;
     start_ = &part;
     if (options_.outputCases > 0) {
@@ -911,7 +911,7 @@ class Prover {
       for (auto& half : halvesOf(*cut, partOf(from))) {
         const Interval values =
             barred(*half) ? Interval::none() : meet(cases[from].values, bounds_.value(root, *half));
-        cases.push_back(Case{std::move(half), values});
+        cases.push_back(Case{.made = std::move(half), .values = values});
       }
       cases[from].values = Interval::none();
       range = Interval::none();

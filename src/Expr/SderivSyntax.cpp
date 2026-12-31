@@ -179,7 +179,8 @@ std::vector<Token> tokenize(const std::string& source) {
       if (!closed) {
         throw SderivError("lex", "unterminated string", static_cast<int>(start));
       }
-      tokens.push_back({TokenKind::Str, std::move(value), static_cast<int>(start)});
+      tokens.push_back(
+          {.kind = TokenKind::Str, .value = std::move(value), .position = static_cast<int>(start)});
       continue;
     }
 
@@ -198,8 +199,10 @@ std::vector<Token> tokenize(const std::string& source) {
       if (i == begin) {
         throw SderivError("lex", "an escaped name is not empty", static_cast<int>(start));
       }
-      tokens.push_back(
-          {TokenKind::Name, source.substr(begin, i - begin), static_cast<int>(start), true});
+      tokens.push_back({.kind = TokenKind::Name,
+                        .value = source.substr(begin, i - begin),
+                        .position = static_cast<int>(start),
+                        .escaped = true});
       ++i;
       continue;
     }
@@ -223,7 +226,9 @@ std::vector<Token> tokenize(const std::string& source) {
           ++i;
         }
       }
-      tokens.push_back({TokenKind::Num, source.substr(start, i - start), static_cast<int>(start)});
+      tokens.push_back({.kind = TokenKind::Num,
+                        .value = source.substr(start, i - start),
+                        .position = static_cast<int>(start)});
       continue;
     }
     if (std::isdigit(c) != 0 || (c == '.' && digit(i + 1))) {
@@ -252,25 +257,29 @@ std::vector<Token> tokenize(const std::string& source) {
           }
         }
       }
-      tokens.push_back({TokenKind::Num, source.substr(start, i - start), static_cast<int>(start)});
+      tokens.push_back({.kind = TokenKind::Num,
+                        .value = source.substr(start, i - start),
+                        .position = static_cast<int>(start)});
       continue;
     }
     if (c == '*' && i + 1 < n && source[i + 1] == '*') {
-      tokens.push_back({TokenKind::Pow, "**", static_cast<int>(start)});
+      tokens.push_back(
+          {.kind = TokenKind::Pow, .value = "**", .position = static_cast<int>(start)});
       i += 2;
       continue;
     }
     // the arrow of a signature, `(number) -> number`
     if (c == '-' && i + 1 < n && source[i + 1] == '>') {
-      tokens.push_back({TokenKind::Op, "->", static_cast<int>(start)});
+      tokens.push_back({.kind = TokenKind::Op, .value = "->", .position = static_cast<int>(start)});
       i += 2;
       continue;
     }
     // the comparisons: `<`, `<=`, `>`, `>=`, `==`, `!=`
     if (c == '<' || c == '>' || ((c == '=' || c == '!') && i + 1 < n && source[i + 1] == '=')) {
       const bool equal = i + 1 < n && source[i + 1] == '=';
-      tokens.push_back(
-          {TokenKind::Op, source.substr(start, equal ? 2 : 1), static_cast<int>(start)});
+      tokens.push_back({.kind = TokenKind::Op,
+                        .value = source.substr(start, equal ? 2 : 1),
+                        .position = static_cast<int>(start)});
       i += equal ? 2 : 1;
       continue;
     }
@@ -281,8 +290,9 @@ std::vector<Token> tokenize(const std::string& source) {
     if (c == '+' || c == '-' || c == '*' || c == '/' || c == '(' || c == ')' || c == ',' ||
         c == '=' || c == '.' || c == '{' || c == '}' || c == '[' || c == ']' || c == ':' ||
         c == '@') {
-      tokens.push_back(
-          {TokenKind::Op, std::string(1, static_cast<char>(c)), static_cast<int>(start)});
+      tokens.push_back({.kind = TokenKind::Op,
+                        .value = std::string(1, static_cast<char>(c)),
+                        .position = static_cast<int>(start)});
       ++i;
       continue;
     }
@@ -294,13 +304,14 @@ std::vector<Token> tokenize(const std::string& source) {
       std::string value = source.substr(start, i - start);
       const auto keyword = Keywords.find(value);
       const TokenKind kind = keyword == Keywords.end() ? TokenKind::Name : keyword->second;
-      tokens.push_back({kind, std::move(value), static_cast<int>(start)});
+      tokens.push_back(
+          {.kind = kind, .value = std::move(value), .position = static_cast<int>(start)});
       continue;
     }
     throw SderivError(
         "lex", "unexpected character '" + characterAt(source, i) + "'", static_cast<int>(i));
   }
-  tokens.push_back({TokenKind::Eof, "", static_cast<int>(n)});
+  tokens.push_back({.kind = TokenKind::Eof, .value = "", .position = static_cast<int>(n)});
   return tokens;
 }
 
@@ -390,7 +401,8 @@ class Parser {
         }
         const std::string name = eat(TokenKind::Name).value;
         eat(TokenKind::Op, "=");
-        parsed.nexts.push_back(NamedValue{name, expression(), position});
+        parsed.nexts.push_back(
+            NamedValue{.name = name, .value = expression(), .position = position});
         continue;
       }
       if (peek().kind == TokenKind::Import) {
@@ -588,7 +600,8 @@ class Parser {
         throw SderivError(
             "parse", "the value of a meta line is a string or a whole number", value.position);
       }
-      declaration.entry.values.push_back(MetaValue{next().value, value.kind == TokenKind::Str});
+      declaration.entry.values.push_back(
+          MetaValue{.text = next().value, .quoted = value.kind == TokenKind::Str});
       if (!(peek().kind == TokenKind::Op && valueIs(","))) {
         break;
       }
@@ -906,7 +919,7 @@ class Parser {
   /// interval.
   NamedValue namedOutput() {
     const Token& name = eat(TokenKind::Name);
-    NamedValue output{name.value, -1, name.position, -1};
+    NamedValue output{.name = name.value, .value = -1, .position = name.position, .every = -1};
     if (atEvery()) {
       output.every = interval();
       if (peek().kind != TokenKind::Op || !valueIs("=")) {

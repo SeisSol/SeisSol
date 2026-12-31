@@ -623,7 +623,7 @@ AsagiLiteGrid::Error AsagiLiteGrid::resizeWindow(std::size_t residentSlices) {
     }
   }
 
-  window_ = TimeWindow{0, count};
+  window_ = TimeWindow{.start = 0, .count = count};
   if (auto e = readSlices(0, count, 0); e != Error::Success) {
     close();
     return e;
@@ -720,23 +720,23 @@ AsagiLiteGrid::Error
   std::vector<Turned> turned;
   for (std::size_t i = 0; i < ndims_; ++i) {
     if (descends_[i]) {
-      turned.push_back(Turned{size_[i], stride_[i]});
+      turned.push_back(Turned{.nodes = size_[i], .stride = stride_[i]});
     }
   }
   // a grid without a time axis is one slice, the whole variable
   const bool windowed = timeAxis_.has_value();
   const DistributeReadCtx ctx{
-      /*variable=*/*variable_,
-      /*first=*/windowed ? first : 0,
-      /*count=*/windowed ? count : size_[0],
-      /*data=*/dest,
-      /*bytes=*/count * sliceBytes_,
-      /*turned=*/turned,
-      /*type=*/elemType_,
-      /*owner=*/owner_,
-      /*comm=*/comm_,
-      /*nodeComm=*/nodeComm_,
-      /*leaderComm=*/leaderComm_,
+      /*variable=*/.variable = *variable_,
+      /*first=*/.first = windowed ? first : 0,
+      /*count=*/.count = windowed ? count : size_[0],
+      /*data=*/.data = dest,
+      /*bytes=*/.bytes = count * sliceBytes_,
+      /*turned=*/.turned = turned,
+      /*type=*/.type = elemType_,
+      /*owner=*/.owner = owner_,
+      /*comm=*/.comm = comm_,
+      /*nodeComm=*/.nodeComm = nodeComm_,
+      /*leaderComm=*/.leaderComm = leaderComm_,
   };
   return distributeRead(ctx) ? Error::Success : Error::IoError;
 }

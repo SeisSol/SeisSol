@@ -70,7 +70,7 @@ Interval made(T lo, T hi, bool nan) {
   if (hi < 0 && hi > -Least) {
     hi = 0;
   }
-  return {static_cast<double>(lo), static_cast<double>(hi), nan};
+  return {.lo = static_cast<double>(lo), .hi = static_cast<double>(hi), .nan = nan};
 }
 
 /// Nothing to compute with: no value, or only NaN, of which every operation here gives NaN.
@@ -84,7 +84,9 @@ std::optional<Interval> undefinedOf(const Interval& x, const Interval& y) {
   return std::nullopt;
 }
 
-Interval negated(const Interval& x) { return x.hasNumber() ? Interval{-x.hi, -x.lo, x.nan} : x; }
+Interval negated(const Interval& x) {
+  return x.hasNumber() ? Interval{.lo = -x.hi, .hi = -x.lo, .nan = x.nan} : x;
+}
 
 template <typename T>
 Interval sum(const Interval& x, const Interval& y) {
@@ -138,7 +140,7 @@ Interval quotient(const Interval& x, const Interval& y, int ulps) {
   const bool nan = x.nan || y.nan || (!x.isBounded() && !y.isBounded());
   if (y.holds(0)) {
     // the sign of zero is not known
-    return {-Inf, Inf, nan || x.holds(0)};
+    return {.lo = -Inf, .hi = Inf, .nan = nan || x.holds(0)};
   }
   T lo = std::numeric_limits<T>::infinity();
   T hi = -std::numeric_limits<T>::infinity();
@@ -194,7 +196,7 @@ Interval magnitude(const Interval& x) {
   }
   const double lo = std::abs(x.lo);
   const double hi = std::abs(x.hi);
-  return {x.holds(0) ? 0.0 : std::min(lo, hi), std::max(lo, hi), x.nan};
+  return {.lo = x.holds(0) ? 0.0 : std::min(lo, hi), .hi = std::max(lo, hi), .nan = x.nan};
 }
 
 /// Beyond this, sine and cosine are not followed from period to period.
@@ -216,7 +218,7 @@ Interval wave(Fn fn, const Interval& x, double peak, int ulps) {
   const bool nan = x.nan || !x.isBounded();
   if (!x.isBounded() || x.hi - x.lo >= 2 * Pi ||
       std::max(std::abs(x.lo), std::abs(x.hi)) > FarthestWave) {
-    return {-1.0, 1.0, nan};
+    return {.lo = -1.0, .hi = 1.0, .nan = nan};
   }
   const T from = static_cast<T>(x.lo);
   const T to = static_cast<T>(x.hi);
@@ -235,7 +237,7 @@ Interval tangent(const Interval& x, int ulps) {
   }
   if (!x.isBounded() || x.hi - x.lo >= Pi ||
       std::max(std::abs(x.lo), std::abs(x.hi)) > FarthestWave || passes(x, Pi / 2, Pi)) {
-    return {-Inf, Inf, x.nan || !x.isBounded()};
+    return {.lo = -Inf, .hi = Inf, .nan = x.nan || !x.isBounded()};
   }
   return increasing<T>(Fn::Tan, x, ulps);
 }
@@ -282,7 +284,7 @@ Interval power(const Interval& x, const Interval& y, int ulps) {
         result = hull(result, x.lo == -Inf ? ofInfinite : Interval::none());
         result.nan = true;
       } else {
-        result = hull(result, Interval{-size.hi, size.hi, true});
+        result = hull(result, Interval{.lo = -size.hi, .hi = size.hi, .nan = true});
       }
     }
     if (y.lo < 0 && x.holds(0) && !even && (whole || !y.isPoint())) {
@@ -333,10 +335,10 @@ Interval extreme(const Interval& x, const Interval& y, bool least) {
                    : Interval::number(std::max(x.lo, y.lo), std::max(x.hi, y.hi));
   }
   if (x.nan) {
-    result = hull(result, Interval{y.lo, y.hi, false});
+    result = hull(result, Interval{.lo = y.lo, .hi = y.hi, .nan = false});
   }
   if (y.nan) {
-    result = hull(result, Interval{x.lo, x.hi, false});
+    result = hull(result, Interval{.lo = x.lo, .hi = x.hi, .nan = false});
   }
   result.nan = x.nan && y.nan;
   return result;
@@ -352,17 +354,18 @@ Interval remainder(const Interval& x, const Interval& y) {
   }
   const bool nan = x.nan || y.nan || !x.isBounded();
   if (y.lo <= 0) {
-    return {std::min(y.lo, 0.0), std::max(y.hi, 0.0), true};
+    return {.lo = std::min(y.lo, 0.0), .hi = std::max(y.hi, 0.0), .nan = true};
   }
   if (x.lo >= 0) {
-    return x.hi < y.lo ? Interval{x.lo, x.hi, nan} : Interval{0.0, std::min(x.hi, y.hi), nan};
+    return x.hi < y.lo ? Interval{.lo = x.lo, .hi = x.hi, .nan = nan}
+                       : Interval{.lo = 0.0, .hi = std::min(x.hi, y.hi), .nan = nan};
   }
-  return {0.0, y.hi, nan};
+  return {.lo = 0.0, .hi = y.hi, .nan = nan};
 }
 
 /// 0, 1 or either.
 Interval truthValueOf(bool canHold, bool canFail) {
-  return Interval{canFail ? 0.0 : 1.0, canHold ? 1.0 : 0.0, false};
+  return Interval{.lo = canFail ? 0.0 : 1.0, .hi = canHold ? 1.0 : 0.0, .nan = false};
 }
 
 Interval comparison(Fn fn, const Interval& x, const Interval& y) {
@@ -438,7 +441,7 @@ Interval applyTyped(Fn fn, const Interval* args, const Arithmetic& arithmetic) {
   case Fn::Acos: {
     // decreasing: pi less the increasing one of the negated argument
     const bool nan = x.nan || x.lo < -1 || x.hi > 1;
-    const Interval inside{std::max(x.lo, -1.0), std::min(x.hi, 1.0), false};
+    const Interval inside{.lo = std::max(x.lo, -1.0), .hi = std::min(x.hi, 1.0), .nan = false};
     if (x.isNone() || !inside.hasNumber()) {
       return x.isNone() ? x : Interval::undefined();
     }
@@ -523,7 +526,7 @@ Interval applyToSameTyped(Fn fn, const Interval& x, const Arithmetic& arithmetic
   case Fn::Mul:
     return square<T>(x);
   case Fn::Sub:
-    return x.hasNumber() ? Interval{0.0, 0.0, x.nan || !x.isBounded()} : x;
+    return x.hasNumber() ? Interval{.lo = 0.0, .hi = 0.0, .nan = x.nan || !x.isBounded()} : x;
   case Fn::Div:
     if (x.hasNumber()) {
       return made<T>(lowered(T(1), quotientUlps),
@@ -635,16 +638,17 @@ std::string Interval::text() const {
 Interval hull(const Interval& a, const Interval& b) {
   const bool nan = a.nan || b.nan;
   if (!a.hasNumber()) {
-    return {b.lo, b.hi, nan};
+    return {.lo = b.lo, .hi = b.hi, .nan = nan};
   }
   if (!b.hasNumber()) {
-    return {a.lo, a.hi, nan};
+    return {.lo = a.lo, .hi = a.hi, .nan = nan};
   }
-  return {std::min(a.lo, b.lo), std::max(a.hi, b.hi), nan};
+  return {.lo = std::min(a.lo, b.lo), .hi = std::max(a.hi, b.hi), .nan = nan};
 }
 
 Interval meet(const Interval& a, const Interval& b) {
-  const Interval both{std::max(a.lo, b.lo), std::min(a.hi, b.hi), a.nan && b.nan};
+  const Interval both{
+      .lo = std::max(a.lo, b.lo), .hi = std::min(a.hi, b.hi), .nan = a.nan && b.nan};
   if (both.hasNumber()) {
     return both;
   }
@@ -744,7 +748,7 @@ Interval unrounded(const Interval& x, ComputeType type, int ulps) {
 }
 
 Interval outward(const Interval& x) {
-  return x.hasNumber() ? Interval{below(x.lo), above(x.hi), x.nan} : x;
+  return x.hasNumber() ? Interval{.lo = below(x.lo), .hi = above(x.hi), .nan = x.nan} : x;
 }
 
 Interval fitted(const Interval& x, ComputeType type) {
@@ -759,7 +763,8 @@ Interval fitted(const Interval& x, ComputeType type) {
   if (static_cast<double>(hi) > x.hi) {
     hi = below(hi);
   }
-  const Interval numbers{static_cast<double>(lo), static_cast<double>(hi), x.nan};
+  const Interval numbers{
+      .lo = static_cast<double>(lo), .hi = static_cast<double>(hi), .nan = x.nan};
   if (numbers.hasNumber()) {
     return numbers;
   }

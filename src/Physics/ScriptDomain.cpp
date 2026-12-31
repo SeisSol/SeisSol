@@ -43,7 +43,7 @@ void ScriptDomain::setBox(const Point& lower, const Point& upper) {
   for (std::size_t axis = 0; axis < Cell::Dim; ++axis) {
     const double margin = CoordinateMargin * std::max(std::abs(lower[axis]), std::abs(upper[axis]));
     if (lower[axis] <= upper[axis]) {
-      points_[names[axis]] = Range{lower[axis] - margin, upper[axis] + margin};
+      points_[names[axis]] = Range{.least = lower[axis] - margin, .greatest = upper[axis] + margin};
     }
   }
 }
@@ -52,7 +52,7 @@ void ScriptDomain::setEndTime(double endTime) {
   // the time since the last evaluation, too, is a part of the run
   for (const char* name : {"t", "dt"}) {
     if (endTime >= 0) {
-      points_[name] = Range{0.0, endTime * (1 + TimeMargin)};
+      points_[name] = Range{.least = 0.0, .greatest = endTime * (1 + TimeMargin)};
     }
   }
 }
@@ -62,7 +62,7 @@ void ScriptDomain::setParameter(ConfigId config,
                                 double least,
                                 double greatest) {
   if (least <= greatest) {
-    parameters_[config][name] = Range{least, greatest};
+    parameters_[config][name] = Range{.least = least, .greatest = greatest};
   }
 }
 

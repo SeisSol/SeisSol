@@ -533,11 +533,11 @@ class DataTable {
     input.cellIndex = cellIndex;
     input.type = DataTypeTraits<T>::Type;
     input.length = length;
-    blockEntries_.push_back(BlockEntry{std::move(name), input});
+    blockEntries_.push_back(BlockEntry{.name = std::move(name), .input = input});
   }
 
   void bindBlock(std::string name, const BlockInput& input) {
-    blockEntries_.push_back(BlockEntry{std::move(name), input});
+    blockEntries_.push_back(BlockEntry{.name = std::move(name), .input = input});
   }
 
   /// A matrix with `rows` points per cell and `cols` coefficients (cf. MatrixInput).
@@ -553,7 +553,7 @@ class DataTable {
     input.rows = rows;
     input.cols = cols;
     input.leadingDimension = leadingDimension;
-    matrixEntries_.push_back(MatrixEntry{std::move(name), input});
+    matrixEntries_.push_back(MatrixEntry{.name = std::move(name), .input = input});
   }
 
   [[nodiscard]] std::size_t numPoints() const { return numPoints_; }
@@ -585,11 +585,11 @@ class DataTable {
     input.pointStride = pointStride * sizeof(T);
     input.cellIndex = cellIndex;
     input.type = DataTypeTraits<T>::Type;
-    stateEntries_.push_back(StateEntry{std::move(name), input});
+    stateEntries_.push_back(StateEntry{.name = std::move(name), .input = input});
   }
 
   void bindState(std::string name, const StateInput& input) {
-    stateEntries_.push_back(StateEntry{std::move(name), input});
+    stateEntries_.push_back(StateEntry{.name = std::move(name), .input = input});
   }
 
   [[nodiscard]] const std::vector<BlockEntry>& blockEntries() const { return blockEntries_; }

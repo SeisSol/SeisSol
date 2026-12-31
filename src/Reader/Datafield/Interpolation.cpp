@@ -479,7 +479,7 @@ TimeWindow placeTimeWindow(std::int64_t base,
   }
   const std::size_t count = (resident < numSlices) ? resident : numSlices;
   if (count >= numSlices) {
-    return {0, numSlices};
+    return {.start = 0, .count = numSlices};
   }
   const std::int64_t maxStart = static_cast<std::int64_t>(numSlices - count);
   std::int64_t start = base + kernel.offset - static_cast<std::int64_t>(TimeWindowSlack);
@@ -488,7 +488,7 @@ TimeWindow placeTimeWindow(std::int64_t base,
   } else if (start > maxStart) {
     start = maxStart;
   }
-  return {static_cast<std::size_t>(start), count};
+  return {.start = static_cast<std::size_t>(start), .count = count};
 }
 
 } // namespace seissol::reader::datafield

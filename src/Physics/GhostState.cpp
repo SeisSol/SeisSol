@@ -424,7 +424,7 @@ void GhostStateIntegral::evaluate(double start,
     std::size_t count{0};
     std::size_t first{0};
   };
-  FaceIdentity identity{face.value_or(0), count, 0};
+  FaceIdentity identity{.face = face.value_or(0), .count = count, .first = 0};
   // what the integral does not give is zero
   std::fill_n(ghost, impl.components.size() * count, 0.0);
   if (impl.outputComponent.empty() && impl.program.checks().empty()) {

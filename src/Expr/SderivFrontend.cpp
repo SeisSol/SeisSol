@@ -135,13 +135,14 @@ struct Value {
   static Value record(std::vector<std::string> names, std::vector<Value> items) {
     Value value;
     value.shape = Shape::Record;
-    value.parts_ = std::make_shared<const Parts>(Parts{std::move(names), std::move(items)});
+    value.parts_ =
+        std::make_shared<const Parts>(Parts{.names = std::move(names), .items = std::move(items)});
     return value;
   }
   static Value array(std::vector<Value> items) {
     Value value;
     value.shape = Shape::Array;
-    value.parts_ = std::make_shared<const Parts>(Parts{{}, std::move(items)});
+    value.parts_ = std::make_shared<const Parts>(Parts{.names = {}, .items = std::move(items)});
     return value;
   }
   /// A value of the shape of `form`, a record or an array, of the parts `items`.
@@ -912,7 +913,8 @@ class Lowering {
       const auto& components = parsed_.grids[dataset].components;
       const auto component = std::find(components.begin(), components.end(), text.substr(dot + 1));
       if (component != components.end()) {
-        return {dataset, static_cast<std::int32_t>(component - components.begin())};
+        return {.dataset = dataset,
+                .component = static_cast<std::int32_t>(component - components.begin())};
       }
       if (dot == last) {
         without.dataset = dataset;
@@ -952,16 +954,20 @@ class Lowering {
   /// as in the core format, where a program may have a definition `max` and call `max(a, b)`.
   [[nodiscard]] Callee calleeOf(const SurfaceNode& node) const {
     if (const auto component = componentNamed(node.module, node.text); component.component >= 0) {
-      return {Callee::Kind::Component, -1, component};
+      return {.kind = Callee::Kind::Component, .definition = -1, .component = component};
     }
     const SurfaceId definition = definitionNamed(node.module, node.text);
     if (definition >= 0 && (!surface_[definition].params.empty() || !isCalledFunction(node.text))) {
-      return {Callee::Kind::Definition, definition, {}};
+      return {.kind = Callee::Kind::Definition, .definition = definition, .component = {}};
     }
     if (const auto dataset = datasetNamed(node.module, node.text); dataset != NoDataset) {
-      return {Callee::Kind::Dataset, -1, {dataset, -1}};
+      return {.kind = Callee::Kind::Dataset,
+              .definition = -1,
+              .component = {.dataset = dataset, .component = -1}};
     }
-    return {isCalledFunction(node.text) ? Callee::Kind::Language : Callee::Kind::Nothing, -1, {}};
+    return {.kind = isCalledFunction(node.text) ? Callee::Kind::Language : Callee::Kind::Nothing,
+            .definition = -1,
+            .component = {}};
   }
 
   /// What binds names where an expression stands, from the innermost on: the parameters of a
@@ -1003,12 +1009,12 @@ class Lowering {
       if (scope->block >= 0) {
         const auto& definitions = blocks_.at(scope->block).definitions;
         if (const auto found = definitions.find(name); found != definitions.end()) {
-          return {scope, found->second, NoType};
+          return {.scope = scope, .definition = found->second, .signature = NoType};
         }
       } else if (const auto found = std::find(scope->values.begin(), scope->values.end(), name);
                  found != scope->values.end()) {
         const auto i = static_cast<std::size_t>(found - scope->values.begin());
-        return {scope, -1, signatureOf(scope->function, i)};
+        return {.scope = scope, .definition = -1, .signature = signatureOf(scope->function, i)};
       }
     }
     return {};
@@ -1057,7 +1063,7 @@ class Lowering {
     std::vector<SurfaceId> blocks;
     std::vector<Frame> frames;
     const auto newFrame = [&](SurfaceId function) {
-      frames.push_back(Frame{function, {}, -1});
+      frames.push_back(Frame{.function = function, .items = {}, .state = -1});
       return static_cast<int>(frames.size()) - 1;
     };
     // the expressions to walk, with the names they read, the frame they are in, and whether they
@@ -1077,7 +1083,10 @@ class Lowering {
       }
       const auto lengths = partsOf(type).lengths;
       for (auto length = lengths.rbegin(); length != lengths.rend(); ++length) {
-        stack.push_back({length->first, length->second ? names : nullptr, frame, true});
+        stack.push_back({.id = length->first,
+                         .names = length->second ? names : nullptr,
+                         .frame = frame,
+                         .length = true});
       }
     };
     // the types and the value of a definition, where its parameters are bound, and the lengths the
@@ -1087,16 +1096,17 @@ class Lowering {
       // the interval of its calls, which has no state that counts
       const auto pushInterval = [&](const NamesPointer& read) {
         if (definition.every >= 0) {
-          stack.push_back({definition.every, read, newFrame(-1)});
+          stack.push_back({.id = definition.every, .names = read, .frame = newFrame(-1)});
         }
       };
       if (definition.params.empty()) {
-        stack.push_back({definition.a, names, frame});
+        stack.push_back({.id = definition.a, .names = names, .frame = frame});
         pushInterval(names);
         pushType(definition.type, names, frame);
         return;
       }
-      Names own{names, definition.params, -1, -1, id};
+      Names own{
+          .outer = names, .values = definition.params, .block = -1, .within = -1, .function = id};
       const auto params = std::make_shared<const Names>(own);
       for (std::size_t i = 0; i < definition.params.size(); ++i) {
         if (definition.paramTypes[i] != NoType && signatureOf(id, i) == NoType) {
@@ -1107,7 +1117,7 @@ class Lowering {
       }
       const NamesPointer inner = std::make_shared<const Names>(std::move(own));
       const int ownFrame = newFrame(id);
-      stack.push_back({definition.a, inner, ownFrame});
+      stack.push_back({.id = definition.a, .names = inner, .frame = ownFrame});
       pushInterval(inner);
       pushType(definition.type, inner, ownFrame);
       for (std::size_t i = definition.params.size(); i-- > 0;) {
@@ -1116,14 +1126,15 @@ class Lowering {
         pushType(type,
                  signatureOf(id, i) == NoType
                      ? inner
-                     : std::make_shared<const Names>(Names{inner, lengthsBound(type, inner)}),
+                     : std::make_shared<const Names>(
+                           Names{.outer = inner, .values = lengthsBound(type, inner)}),
                  ownFrame);
       }
     };
     if (surface_[root].kind == SurfaceKind::Def) {
       pushDefinition(root, nullptr, surface_[root].params.empty() ? newFrame(-1) : -1);
     } else {
-      stack.push_back({root, nullptr, newFrame(-1), length});
+      stack.push_back({.id = root, .names = nullptr, .frame = newFrame(-1), .length = length});
     }
     while (!stack.empty()) {
       const Part part = stack.back();
@@ -1133,7 +1144,7 @@ class Lowering {
       const int frame = part.frame;
       const SurfaceNode& node = surface_[id];
       const auto push = [&](SurfaceId each, const NamesPointer& read) {
-        stack.push_back({each, read, frame, part.length});
+        stack.push_back({.id = each, .names = read, .frame = frame, .length = part.length});
       };
       // the parts of a node are walked in the order of the source, so the last is pushed first
       const auto pushAll = [&](const std::vector<SurfaceId>& parts) {
@@ -1145,7 +1156,7 @@ class Lowering {
       const auto noteCall = [&](SurfaceId definition) {
         if (surface_[definition].stateful) {
           frames[static_cast<std::size_t>(frame)].items.push_back(
-              {unqualified(surface_[definition]), id});
+              {.name = unqualified(surface_[definition]), .node = id});
         }
       };
       switch (node.kind) {
@@ -1165,19 +1176,22 @@ class Lowering {
         break;
       case SurfaceKind::State:
         // the name of the state is one of its next value alone
-        frames[static_cast<std::size_t>(frame)].items.push_back({node.text, id});
-        push(node.args.front(), std::make_shared<const Names>(Names{names, {node.text}}));
+        frames[static_cast<std::size_t>(frame)].items.push_back({.name = node.text, .node = id});
+        push(node.args.front(),
+             std::make_shared<const Names>(Names{.outer = names, .values = {node.text}}));
         push(node.a, names);
         break;
       case SurfaceKind::Record: {
         std::vector<int> fields;
         for (std::size_t i = 0; i < node.args.size(); ++i) {
           fields.push_back(newFrame(-1));
-          frames[static_cast<std::size_t>(frame)].items.push_back(
-              {node.params[i], node.args[i], fields.back(), true});
+          frames[static_cast<std::size_t>(frame)].items.push_back({.name = node.params[i],
+                                                                   .node = node.args[i],
+                                                                   .frame = fields.back(),
+                                                                   .field = true});
         }
         for (std::size_t i = node.args.size(); i-- > 0;) {
-          stack.push_back({node.args[i], names, fields[i]});
+          stack.push_back({.id = node.args[i], .names = names, .frame = fields[i]});
         }
         break;
       }
@@ -1200,11 +1214,12 @@ class Lowering {
           if (surface_[definition].params.empty()) {
             own.back() = newFrame(-1);
             frames[static_cast<std::size_t>(frame)].items.push_back(
-                {surface_[definition].text, definition, own.back()});
+                {.name = surface_[definition].text, .node = definition, .frame = own.back()});
           }
         }
         // the value stands last, and is pushed first; before it the conditions of the checks
-        const auto inside = std::make_shared<const Names>(Names{names, {}, id, id});
+        const auto inside = std::make_shared<const Names>(
+            Names{.outer = names, .values = {}, .block = id, .within = id});
         push(node.a, inside);
         block.conditions.assign(node.args.begin() + static_cast<std::ptrdiff_t>(own.size()),
                                 node.args.end());
@@ -1213,24 +1228,27 @@ class Lowering {
           checks_.emplace(condition, node.params[i]);
           const int frameOfCheck = newFrame(-1);
           frames[static_cast<std::size_t>(frame)].items.push_back(
-              {"check", condition, frameOfCheck, true});
-          stack.push_back({condition, inside, frameOfCheck, part.length});
+              {.name = "check", .node = condition, .frame = frameOfCheck, .field = true});
+          stack.push_back(
+              {.id = condition, .names = inside, .frame = frameOfCheck, .length = part.length});
         }
         for (std::size_t i = definitions.size(); i-- > 0;) {
           pushDefinition(definitions[i],
-                         std::make_shared<const Names>(Names{names, {}, id, definitions[i]}),
+                         std::make_shared<const Names>(Names{
+                             .outer = names, .values = {}, .block = id, .within = definitions[i]}),
                          own[i]);
         }
         break;
       }
       case SurfaceKind::Comprehension:
         push(node.b, names);
-        push(node.a, std::make_shared<const Names>(Names{names, {node.text}}));
+        push(node.a, std::make_shared<const Names>(Names{.outer = names, .values = {node.text}}));
         break;
       case SurfaceKind::Fold:
         // the value and the index are names of the next value alone
         push(node.args.front(),
-             std::make_shared<const Names>(Names{names, {node.text, node.params.front()}}));
+             std::make_shared<const Names>(
+                 Names{.outer = names, .values = {node.text, node.params.front()}}));
         pushAll({node.a, node.b});
         break;
       case SurfaceKind::Name:
@@ -1720,7 +1738,7 @@ class Lowering {
     switch (callee.kind) {
     case Callee::Kind::Definition:
       fitsDefinition(callee.definition);
-      return {nullptr, callee.definition, NoType};
+      return {.scope = nullptr, .definition = callee.definition, .signature = NoType};
     case Callee::Kind::Component:
     case Callee::Kind::Dataset:
       if (parsed_.grids[callee.component.dataset].kind == "cells") {
@@ -2021,7 +2039,7 @@ class Lowering {
       if (grid.module == 0) {
         taken.insert(grid.name);
       }
-      datasets_.push_back({grid.name, NoGrid});
+      datasets_.push_back({.name = grid.name, .grid = NoGrid});
     }
     for (std::size_t g = 0; g < parsed_.grids.size(); ++g) {
       const GridDeclaration& grid = parsed_.grids[g];
@@ -2074,7 +2092,7 @@ class Lowering {
     const std::size_t before = program_.grids().size();
     id = program_.internGrid(desc);
     if (grid.module == 0 || program_.grids().size() != before) {
-      program_.nameGrid(id, GridNames{name, grid.components});
+      program_.nameGrid(id, GridNames{.name = name, .components = grid.components});
     }
     return id;
   }
@@ -2619,7 +2637,7 @@ class Lowering {
     for (auto site = sites_.rbegin(); site != sites_.rend(); ++site) {
       if (site->function != nullptr && site->node->module == 0 &&
           site->node->position != position) {
-        return {*site->function, site->node->position};
+        return {.function = *site->function, .position = site->node->position};
       }
     }
     return {};
@@ -3001,7 +3019,7 @@ private:
 public:
     Site(Lowering& lowering, const SurfaceNode& node, const std::string* function)
         : lowering_(lowering), begin_(static_cast<NodeId>(lowering.program_.arena().size())) {
-      lowering_.sites_.push_back({&node, function});
+      lowering_.sites_.push_back({.node = &node, .function = function});
     }
     ~Site() {
       const auto end = static_cast<NodeId>(lowering_.program_.arena().size());
@@ -3031,7 +3049,11 @@ private:
     } else if (node->kind == SurfaceKind::Binary) {
       what = "the product";
     }
-    shares_.push_back({std::move(what), node->position, callAround(node->position), begin, end});
+    shares_.push_back({.what = std::move(what),
+                       .position = node->position,
+                       .call = callAround(node->position),
+                       .begin = begin,
+                       .end = end});
   }
 
   /// While it lives, what is evaluated is in a branch that the point chooses (failInBranch()).
@@ -3426,7 +3448,11 @@ private:
     const auto numbers = fixedNumbersOf(first);
     for (std::size_t i = 0; i < names.size(); ++i) {
       names_.insert(names[i]);
-      kept_.push_back(StateLeaf{names[i], numbers[i], NoNode, node.precision, node.position});
+      kept_.push_back(StateLeaf{.name = names[i],
+                                .initial = numbers[i],
+                                .next = NoNode,
+                                .type = node.precision,
+                                .position = node.position});
     }
     return stateValue(first, name);
   }
@@ -3542,7 +3568,7 @@ private:
         return known->second;
       }
       if (const SurfaceId local = functionOfBlock(*binding, name.text); local >= 0) {
-        given.callee = {Callee::Kind::Definition, local, {}};
+        given.callee = {.kind = Callee::Kind::Definition, .definition = local, .component = {}};
         given.block = binding;
         given.key = "#" + std::to_string(local) + "@" + std::to_string(binding->serial);
       }
@@ -3654,11 +3680,11 @@ private:
     const std::size_t first = kept_.size();
     Value value = definitionValue(definition, &inner);
     if (definition.every >= 0) {
-      rated_.push_back({call,
-                        intervalOf(definition.every, &inner),
-                        first,
-                        kept_.size(),
-                        callAround(node.position)});
+      rated_.push_back({.node = call,
+                        .interval = intervalOf(definition.every, &inner),
+                        .first = first,
+                        .last = kept_.size(),
+                        .around = callAround(node.position)});
     }
     return value;
   }
@@ -3675,10 +3701,10 @@ private:
         SurfaceNode function = dotted(node.args[i]).value();
         Given given = functionOf(function, scope);
         given.steps.push_back(
-            {signature,
-             &inner,
-             std::move(function),
-             "given for the parameter `" + name + "` of `" + definition.text + "`"});
+            {.signature = signature,
+             .scope = &inner,
+             .at = std::move(function),
+             .use = "given for the parameter `" + name + "` of `" + definition.text + "`"});
         inner.functions.emplace(name, std::move(given));
       } else {
         inner.values.emplace(name, lower(node.args[i], scope));
@@ -4083,10 +4109,10 @@ void loadImports(ParsedProgram& parsed,
         const std::string own =
             declaration.file ? std::filesystem::path(file).parent_path().string() : std::string();
         const int index = static_cast<int>(modules.size());
-        modules.push_back(ModuleInfo{qualifier, {}, own});
+        modules.push_back(ModuleInfo{.qualifier = qualifier, .imports = {}, .directory = own});
         loaded.emplace(key, index);
         const int base = sources.back().base + static_cast<int>(sources.back().text.size()) + 1;
-        sources.push_back(ModuleSource{file, text, base});
+        sources.push_back(ModuleSource{.file = file, .text = text, .base = base});
         loading.push_back(key);
         surface.setModule(index);
         ParsedProgram module = parseModule(text, base, surface, qualifier);
@@ -4167,7 +4193,10 @@ Program checkedProgram(const Program& program,
     if (source.what != SourceOf::What::Node) {
       result.addSource(source);
     } else if (const auto node = built.find(source.node); node != built.end()) {
-      result.addSource(SourceOf{source.what, node->second, source.name, source.position});
+      result.addSource(SourceOf{.what = source.what,
+                                .node = node->second,
+                                .name = source.name,
+                                .position = source.position});
     }
   }
 
@@ -4197,7 +4226,10 @@ Program checkedProgram(const Program& program,
     if (known.emplace(root, check).second) {
       result.addCheck(root, lowering.messageOf(check));
       for (const int position : lowering.positionsOf(node.b, check)) {
-        result.addSource(SourceOf{SourceOf::What::Node, root, std::string(), at(position)});
+        result.addSource(SourceOf{.what = SourceOf::What::Node,
+                                  .node = root,
+                                  .name = std::string(),
+                                  .position = at(position)});
       }
     }
   }
@@ -4514,7 +4546,11 @@ void compileModules(const std::string& source,
     const auto nexts = lowering.leavesOfShape(
         nextValues.at(state.name), initial, "the next value of the state `" + state.name + "`");
     for (std::size_t i = 0; i < names.size(); ++i) {
-      stateLeaves.push_back(StateLeaf{names[i], numbers[i], nexts[i], state.type, state.position});
+      stateLeaves.push_back(StateLeaf{.name = names[i],
+                                      .initial = numbers[i],
+                                      .next = nexts[i],
+                                      .type = state.type,
+                                      .position = state.position});
     }
   }
   // and those of the checks
@@ -4558,7 +4594,7 @@ void compileModules(const std::string& source,
         lineTables[static_cast<std::size_t>(&module - sources.data())].positionOf(
             static_cast<std::size_t>(std::max(offset, 0) - module.base),
             module.base == 0 ? options.file : module.file);
-    return SourcePosition{position.file, position.line, position.column};
+    return SourcePosition{.file = position.file, .line = position.line, .column = position.column};
   };
   // a `meta line` gives where a definition, a state or an output comes from in place of its
   // position in this file, which a generated file is not the source of: a definition of the name,
@@ -4579,23 +4615,29 @@ void compileModules(const std::string& source,
           declaration.position);
     }
     const std::string& name = values[0].text;
-    const SourcePosition position{
-        values[1].text, std::stoi(values[2].text), std::stoi(values[3].text)};
+    const SourcePosition position{.file = values[1].text,
+                                  .line = std::stoi(values[2].text),
+                                  .column = std::stoi(values[3].text)};
     if (defNames.count(name) != 0) {
       // of a definition the program does not read, nothing
       if (const auto node = lowering.definition(name); node.has_value()) {
-        lines.push_back(SourceOf{SourceOf::What::Node, *node, std::string(), position});
+        lines.push_back(SourceOf{.what = SourceOf::What::Node,
+                                 .node = *node,
+                                 .name = std::string(),
+                                 .position = position});
       }
       lined.emplace(SourceOf::What::Node, name);
     } else if (std::any_of(stateLeaves.begin(), stateLeaves.end(), [&](const auto& leaf) {
                  return leaf.name == name;
                })) {
-      lines.push_back(SourceOf{SourceOf::What::State, NoNode, name, position});
+      lines.push_back(SourceOf{
+          .what = SourceOf::What::State, .node = NoNode, .name = name, .position = position});
       lined.emplace(SourceOf::What::State, name);
     } else if (std::any_of(roots.begin(), roots.end(), [&](const auto& root) {
                  return root.first == name;
                })) {
-      lines.push_back(SourceOf{SourceOf::What::Output, NoNode, name, position});
+      lines.push_back(SourceOf{
+          .what = SourceOf::What::Output, .node = NoNode, .name = name, .position = position});
       lined.emplace(SourceOf::What::Output, name);
     } else {
       throw SderivError("parse",
@@ -4609,29 +4651,36 @@ void compileModules(const std::string& source,
       continue;
     }
     if (const auto node = lowering.definition(surface[id].text); node.has_value()) {
-      program.addSource(
-          SourceOf{SourceOf::What::Node, *node, std::string(), at(surface[id].position)});
+      program.addSource(SourceOf{.what = SourceOf::What::Node,
+                                 .node = *node,
+                                 .name = std::string(),
+                                 .position = at(surface[id].position)});
     }
   }
   for (std::size_t i = 0; i < roots.size(); ++i) {
     if (lined.count({SourceOf::What::Output, roots[i].first}) == 0) {
-      program.addSource(
-          SourceOf{SourceOf::What::Output, NoNode, roots[i].first, at(rootPositions[i])});
+      program.addSource(SourceOf{.what = SourceOf::What::Output,
+                                 .node = NoNode,
+                                 .name = roots[i].first,
+                                 .position = at(rootPositions[i])});
     }
   }
   for (const auto& leaf : stateLeaves) {
     if (lined.count({SourceOf::What::State, leaf.name}) == 0) {
-      program.addSource(SourceOf{SourceOf::What::State, NoNode, leaf.name, at(leaf.position)});
+      program.addSource(SourceOf{.what = SourceOf::What::State,
+                                 .node = NoNode,
+                                 .name = leaf.name,
+                                 .position = at(leaf.position)});
     }
   }
   for (auto& line : lines) {
     program.addSource(std::move(line));
   }
   for (std::size_t i = 0; i < parsed.checks.size(); ++i) {
-    program.addSource(SourceOf{SourceOf::What::Node,
-                               checkRoots[i],
-                               std::string(),
-                               at(surface[parsed.checks[i].first].position)});
+    program.addSource(SourceOf{.what = SourceOf::What::Node,
+                               .node = checkRoots[i],
+                               .name = std::string(),
+                               .position = at(surface[parsed.checks[i].first].position)});
   }
   // a program that is unusually large, and what most of it is of, whose nodes are those before the
   // checks of the blocks join it
@@ -4661,7 +4710,7 @@ namespace {
 /// Compiles the module `source` into `program`. An error is at its line and column, in `source` or
 /// in a module it imports, and says in which call of `source`.
 void compileSource(const std::string& source, const SderivOptions& options, Program& program) {
-  std::vector<ModuleSource> sources{ModuleSource{options.file, source, 0}};
+  std::vector<ModuleSource> sources{ModuleSource{.file = options.file, .text = source, .base = 0}};
   try {
     compileModules(source, options, program, sources);
   } catch (const CoreError&) {
@@ -4678,7 +4727,7 @@ void compileSource(const std::string& source, const SderivOptions& options, Prog
     if (error.call().position >= 0) {
       const CorePosition at = located(error.call().position);
       what += " (in the call of `" + error.call().function + "` at " +
-              SourcePosition{at.file, at.line, at.column}.text() + ")";
+              SourcePosition{.file = at.file, .line = at.line, .column = at.column}.text() + ")";
     }
     throw CoreError(located(error.position()), what);
   }

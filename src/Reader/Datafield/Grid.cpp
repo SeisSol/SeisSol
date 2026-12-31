@@ -382,11 +382,11 @@ bool GridAttributes::has(const std::string& name) const {
 }
 
 const GridAttributes& gridAttributesOf(GridKind kind) {
-  static const GridAttributes Asagi{{"path", "variable"}, {"axes", "time"}};
-  static const GridAttributes Scec{{"path"}, {}};
-  static const GridAttributes Table{{"path", "coordinates"}, {}};
-  static const GridAttributes Inline{{"knots", "values"}, {}};
-  static const GridAttributes Cells{{"path", "variable"}, {}};
+  static const GridAttributes Asagi{.required = {"path", "variable"}, .optional = {"axes", "time"}};
+  static const GridAttributes Scec{.required = {"path"}, .optional = {}};
+  static const GridAttributes Table{.required = {"path", "coordinates"}, .optional = {}};
+  static const GridAttributes Inline{.required = {"knots", "values"}, .optional = {}};
+  static const GridAttributes Cells{.required = {"path", "variable"}, .optional = {}};
   switch (kind) {
   case GridKind::Scec:
     return Scec;
@@ -422,17 +422,20 @@ std::optional<SpelledProblem> flattenLevel(const SpelledValue& value,
                                            std::vector<double>& flat) {
   if (level == shape.size()) {
     if (value.tuple) {
-      return SpelledProblem{value.mark, "a value of a node is a number, not a tuple"};
+      return SpelledProblem{.mark = value.mark,
+                            .what = "a value of a node is a number, not a tuple"};
     }
     flat.push_back(value.number);
     return std::nullopt;
   }
   if (!value.tuple) {
-    return SpelledProblem{value.mark, "expected a tuple of " + what[level] + ", as `(...)`"};
+    return SpelledProblem{.mark = value.mark,
+                          .what = "expected a tuple of " + what[level] + ", as `(...)`"};
   }
   if (value.items.size() != shape[level]) {
-    return SpelledProblem{
-        value.mark, "expected " + what[level] + ", not " + std::to_string(value.items.size())};
+    return SpelledProblem{.mark = value.mark,
+                          .what = "expected " + what[level] + ", not " +
+                                  std::to_string(value.items.size())};
   }
   for (const auto& item : value.items) {
     if (auto problem = flattenLevel(item, shape, what, level + 1, flat)) {

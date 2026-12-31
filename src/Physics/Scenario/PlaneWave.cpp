@@ -161,7 +161,7 @@ std::vector<PlaneWaveMode> planeWaveModes(const CellMaterialData& materialData,
   std::vector<PlaneWaveMode> result;
   for (std::size_t v = 0; v < modes.size(); ++v) {
     const auto mode = static_cast<std::size_t>(modes[v]);
-    PlaneWaveMode planeWaveMode{k, values.at(mode), {}};
+    PlaneWaveMode planeWaveMode{.k = k, .omega = values.at(mode), .coefficients = {}};
     for (std::size_t j = 0; j < numQuantities; ++j) {
       // the eigenvectors are the columns of the matrix, which is column-major
       planeWaveMode.coefficients.push_back(vectors.at(j + numQuantities * mode) * amplitudes[v]);

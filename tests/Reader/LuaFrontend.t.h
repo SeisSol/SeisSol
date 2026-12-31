@@ -49,7 +49,8 @@ namespace sc = reader::scripting;
 namespace lua = reader::scripting::lua;
 
 inline expr::Program translated(const std::string& code, const lua::LuaOptions& options = {}) {
-  return lua::translateLuaModule(code, lua::LuaOrigin{"model.lua", 1, ':'}, options);
+  return lua::translateLuaModule(
+      code, lua::LuaOrigin{.file = "model.lua", .firstLine = 1, .separator = ':'}, options);
 }
 
 /// The program at the points of `columns` (its inputs, by name), with the interpreter: the
@@ -310,15 +311,15 @@ class RandomModule {
     std::ostringstream out;
     out << "local M = {}\nM.output_parameters = {'a', 'b', 'c'}\n";
     out << "local k = {" << literal() << ", " << literal() << ", " << literal() << "}\n";
-    scopes_ = {Scope{{"k[1]", "k[2]", "k[3]"}, {"k"}, {}}};
+    scopes_ = {Scope{.numbers = {"k[1]", "k[2]", "k[3]"}, .tables = {"k"}, .functions = {}}};
     out << "local function h(p, q)\n";
-    scopes_.push_back(Scope{{"p", "q"}, {}, {}});
+    scopes_.push_back(Scope{.numbers = {"p", "q"}, .tables = {}, .functions = {}});
     arity_ = 1;
     block(out, 2, 2, false);
     out << "  return " << expression(2) << "\nend\n";
     scopes_.pop_back();
     out << "function M.evaluate(fields, x, y, z)\n";
-    scopes_.push_back(Scope{{"x", "y", "z"}, {}, {}});
+    scopes_.push_back(Scope{.numbers = {"x", "y", "z"}, .tables = {}, .functions = {}});
     canCall_ = true;
     arity_ = 3;
     block(out, 2, 3, false);
@@ -527,7 +528,11 @@ class RandomModule {
       return;
     case 4:
       out << "for i" << n << " = " << (pick(2) == 0 ? "1, 3" : "4, 1, -1.5") << " do\n";
-      inner(out, level + 1, depth - 1, true, Scope{{"i" + n}, {}, {}});
+      inner(out,
+            level + 1,
+            depth - 1,
+            true,
+            Scope{.numbers = {"i" + n}, .tables = {}, .functions = {}});
       indent(out, level);
       out << "end\n";
       return;
@@ -555,7 +560,11 @@ class RandomModule {
     case 8: {
       const auto tables = visible(&Scope::tables);
       out << "for _, e" << n << " in ipairs(" << among(tables) << ") do\n";
-      inner(out, level + 1, depth - 1, true, Scope{{"e" + n}, {}, {}});
+      inner(out,
+            level + 1,
+            depth - 1,
+            true,
+            Scope{.numbers = {"e" + n}, .tables = {}, .functions = {}});
       indent(out, level);
       out << "end\n";
       return;
@@ -592,10 +601,14 @@ class RandomModule {
       out << "local function f" << n << "(a" << n << ")\n";
       const int arity = arity_;
       arity_ = 1;
-      inner(out, level + 1, depth - 1, false, Scope{{"a" + n}, {}, {}});
+      inner(out,
+            level + 1,
+            depth - 1,
+            false,
+            Scope{.numbers = {"a" + n}, .tables = {}, .functions = {}});
       arity_ = arity;
       indent(out, level + 1);
-      scopes_.push_back(Scope{{"a" + n}, {}, {}});
+      scopes_.push_back(Scope{.numbers = {"a" + n}, .tables = {}, .functions = {}});
       out << "return " << expression(2) << "\n";
       scopes_.pop_back();
       indent(out, level);
@@ -1333,19 +1346,21 @@ TEST_CASE("lua frontend: what is outside the subset is refused with its line" *
     std::string says;
   };
   const std::vector<Case> cases = {
-      {"local v = 0\nwhile v < x do v = v + 1 end\nreturn v", 5, "loop"},
-      {"for i = 1, x do end\nreturn 1", 4, "bounds"},
-      {"local t = {1, 2}\nreturn t[x]", 5, "index"},
-      {"return tostring(x)", 4, "tostring"},
-      {"return setmetatable({}, {}).v", 4, "setmetatable"},
-      {"return math.random()", 4, "random"},
-      {"local function f(n) if n > 0 then return f(n - 1) end return 0 end\nreturn f(2)",
-       4,
-       "recursion"},
-      {"return math.cbrt(x)", 4, "cbrt"},
-      {"return x .. 'm'", 4, "string"},
-      {"local f = x > 0 and math.sin or math.cos\nreturn f(x)", 5, "function"},
-      {"goto done\n::done::\nreturn 1", 4, "goto"},
+      {.body = "local v = 0\nwhile v < x do v = v + 1 end\nreturn v", .line = 5, .says = "loop"},
+      {.body = "for i = 1, x do end\nreturn 1", .line = 4, .says = "bounds"},
+      {.body = "local t = {1, 2}\nreturn t[x]", .line = 5, .says = "index"},
+      {.body = "return tostring(x)", .line = 4, .says = "tostring"},
+      {.body = "return setmetatable({}, {}).v", .line = 4, .says = "setmetatable"},
+      {.body = "return math.random()", .line = 4, .says = "random"},
+      {.body = "local function f(n) if n > 0 then return f(n - 1) end return 0 end\nreturn f(2)",
+       .line = 4,
+       .says = "recursion"},
+      {.body = "return math.cbrt(x)", .line = 4, .says = "cbrt"},
+      {.body = "return x .. 'm'", .line = 4, .says = "string"},
+      {.body = "local f = x > 0 and math.sin or math.cos\nreturn f(x)",
+       .line = 5,
+       .says = "function"},
+      {.body = "goto done\n::done::\nreturn 1", .line = 4, .says = "goto"},
   };
   for (const auto& c : cases) {
     CAPTURE(c.body);

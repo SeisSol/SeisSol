@@ -844,14 +844,15 @@ TEST_SUITE("ExprRtcGpu") {
       const ArrayGrid grid({7, 5}, df::ElementType::Double, df::Interpolation::Linear);
       const df::ArrayView* view = grid.arrayView();
       const std::uint64_t fails = boundary == df::BoundaryMode::Fail ? 1 : 0;
-      const std::vector<Case> cases = {{0.4, 2, 2, 0, 0},
-                                       {2.2, 2, 2, 0, 0},
-                                       {2.3 + 1e-9, 2, 2, 1, 0},
-                                       {2.5, 2, 2, 1, 0},
-                                       {-1.0, 2, 2, 1, 0},
-                                       {-1.0, 2, 0, 1, 0},
-                                       {2.5, 2, 0, 0, fails},
-                                       {-1.0, 0, 2, 0, fails}};
+      const std::vector<Case> cases = {
+          {.time = 0.4, .before = 2, .after = 2, .stale = 0, .outside = 0},
+          {.time = 2.2, .before = 2, .after = 2, .stale = 0, .outside = 0},
+          {.time = 2.3 + 1e-9, .before = 2, .after = 2, .stale = 1, .outside = 0},
+          {.time = 2.5, .before = 2, .after = 2, .stale = 1, .outside = 0},
+          {.time = -1.0, .before = 2, .after = 2, .stale = 1, .outside = 0},
+          {.time = -1.0, .before = 2, .after = 0, .stale = 1, .outside = 0},
+          {.time = 2.5, .before = 2, .after = 0, .stale = 0, .outside = fails},
+          {.time = -1.0, .before = 0, .after = 2, .stale = 0, .outside = fails}};
       for (const Case& c : cases) {
         CAPTURE(c.time);
         CAPTURE(c.before);
@@ -926,12 +927,12 @@ TEST_SUITE("ExprRtcGpu") {
       std::vector<double> y;
       std::uint64_t outside;
     };
-    const std::vector<Case> cases = {{{0.0}, {0.0}, 0},
-                                     {{4.0}, {0.0}, 0},
-                                     {{0.2}, {10.0}, 1},
-                                     {{Nan}, {10.0}, 0},
-                                     {{4.0, 0.0}, {10.0, 0.0}, 0},
-                                     {{4.0, 0.2}, {0.0, -3.0}, 1}};
+    const std::vector<Case> cases = {{.x = {0.0}, .y = {0.0}, .outside = 0},
+                                     {.x = {4.0}, .y = {0.0}, .outside = 0},
+                                     {.x = {0.2}, .y = {10.0}, .outside = 1},
+                                     {.x = {Nan}, .y = {10.0}, .outside = 0},
+                                     {.x = {4.0, 0.0}, .y = {10.0, 0.0}, .outside = 0},
+                                     {.x = {4.0, 0.2}, .y = {0.0, -3.0}, .outside = 1}};
     for (const Case& c : cases) {
       CAPTURE(c.x[0]);
       CAPTURE(c.y[0]);
@@ -1611,7 +1612,8 @@ TEST_SUITE("ExprRtcGpu") {
     constexpr std::size_t Ld = 4;
     constexpr std::size_t NumCells = 3;
     constexpr std::size_t NumPoints = Rows * NumCells;
-    const auto matrix = program.internMatrix("proj", MatrixShape{Rows, Cols, Ld});
+    const auto matrix = program.internMatrix(
+        "proj", MatrixShape{.rows = Rows, .cols = Cols, .leadingDimension = Ld});
     const auto v = program.internBlock("v", Cols);
     const auto w = program.internBlock("w", Cols);
     substituteByContraction(program, matrix, {{"v", v}, {"w", w}});
@@ -1887,7 +1889,8 @@ TEST_SUITE("ExprRtcGpu") {
                               "next s = now\nout s = now\nout def u = 2.0 * v - j * x\n"
                               "out def w = y * t\n");
       program.setComputeType(computeType);
-      const auto matrix = program.internMatrix("proj", MatrixShape{2, 3, 4});
+      const auto matrix =
+          program.internMatrix("proj", MatrixShape{.rows = 2, .cols = 3, .leadingDimension = 4});
       const auto v = program.internBlock("v", 3);
       substituteByContraction(program, matrix, {{"v", v}});
 

@@ -346,7 +346,8 @@ TEST_CASE("Datafield interpolation matches the easi reference") {
       Interpolation type;
       unsigned maxDegree;
     };
-    for (const Case& c : {Case{Interpolation::Linear, 1}, Case{Interpolation::Cubic, 2}}) {
+    for (const Case& c : {Case{.type = Interpolation::Linear, .maxDegree = 1},
+                          Case{.type = Interpolation::Cubic, .maxDegree = 2}}) {
       for (unsigned degree = 0; degree <= 3; ++degree) {
         auto store = makeStore({-2.0}, {0.5}, {16}, 1, [degree](const double* p, unsigned) {
           return std::pow(p[0], degree);
@@ -372,7 +373,8 @@ TEST_CASE("Datafield interpolation matches the easi reference") {
       Interpolation type;
       double order;
     };
-    for (const Case& c : {Case{Interpolation::Linear, 2.0}, Case{Interpolation::Cubic, 3.0}}) {
+    for (const Case& c : {Case{.type = Interpolation::Linear, .order = 2.0},
+                          Case{.type = Interpolation::Cubic, .order = 3.0}}) {
       std::vector<double> errors;
       for (unsigned n : {33u, 65u, 129u}) {
         const double h = 1.0 / (n - 1);

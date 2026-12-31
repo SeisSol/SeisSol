@@ -1335,7 +1335,7 @@ std::vector<unsigned char> GpuArguments::dynamicImage() const {
 
 void GpuArguments::append(const void* value, std::size_t bytes) {
   const auto* source = static_cast<const unsigned char*>(value);
-  fields_.push_back(Field{image_.size(), bytes});
+  fields_.push_back(Field{.offset = image_.size(), .size = bytes});
   image_.insert(image_.end(), source, source + bytes);
 }
 
