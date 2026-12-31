@@ -34,7 +34,6 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -151,7 +150,6 @@ void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
       ImpedanceSpread spread;
       ImpedanceJump<Cfg> jump(faceBasis);
       // whether the material varies inside the cell: whether a sample differs from the first one
-      // in a parameter by more than rounding
       bool materialVaries = false;
       for (std::size_t set = 0; set < queryGens.size(); ++set) {
         const auto perCell = queryGens[set]->outputPerCell();
@@ -165,14 +163,7 @@ void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
             spread.add(material);
           }
           if (set == sampleSet && point > 0 && !materialVaries) {
-            const auto& first = materials[set][i * perCell];
-            for (const auto& [name, member] : Material::ParameterMap) {
-              const double reference = first.*member;
-              if (std::abs(material.*member - reference) >
-                  1.0e-12 * std::max(1.0, std::abs(reference))) {
-                materialVaries = true;
-              }
-            }
+            materialVaries = differingParameter(materials[set][i * perCell], material).has_value();
           }
           if (fitsJumps && set == sampleSet) {
             jump.add(point, material);
