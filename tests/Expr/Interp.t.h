@@ -962,7 +962,7 @@ TEST_SUITE("Expr::Interp") {
   }
 
   TEST_CASE("the interpreter computes as IEEE 754 says") {
-    // no -ffast-math: NaN, fmax, division, contraction, infinities, signed zero
+    // no -ffast-math: NaN, maximum, division, contraction, infinities, signed zero
     CHECK(interpreterFault().empty());
   }
 

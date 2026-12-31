@@ -10,9 +10,9 @@ values of the point that build it, which NumPy computes with as with numbers.
 
 A function of NumPy maps to the operations of the core format that give its bits: np.minimum
 returns the second argument where both are equal and a NaN where either is one, so it is a
-select of comparisons rather than the operation min, which is std::fmin. What the core format
-cannot give to the bit (np.fmod, np.round, np.hypot, ...) is refused with the line of the
-model.
+select of comparisons rather than the operation min, which returns the first and the number.
+What the core format cannot give to the bit (np.fmod, np.round, np.hypot, ...) is refused with
+the line of the model.
 """
 
 from __future__ import annotations

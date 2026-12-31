@@ -52,7 +52,11 @@ namespace seissol::expr {
 //     values, not a branch. That is why layered models are handled by
 //     partitioning the point set (Binding::groupRanges) instead of by a select
 //     chain — the chain would read every grid at every point.
-//   * Min/Max are fmin/fmax, so a NaN operand loses against a number.
+//   * Min/Max are fmin/fmax: a NaN operand loses against a number. Where both are equal they give
+//     the first, which matters for zeros of different sign: C leaves open which one fmax(0, -0)
+//     is, and the compilers of SeisSol and of the kernels may choose differently. Hence they are
+//     written out -- as a loop also many times faster with GCC, which calls the maths library for
+//     every value. A device computes its own fmin and fmax (pwText() in Codegen.cpp).
 //   * Sign is (x>0)-(x<0): zero for both signed zeros and for NaN.
 //   * Rcp is an exact 1/x, not a hardware reciprocal estimate. A backend that
 //     substitutes an approximation is no longer bit-comparable against this
@@ -94,8 +98,8 @@ namespace seissol::expr {
   BINARY(Mul, (x * y))                                                                             \
   BINARY(Div, (x / y))                                                                             \
   BINARY(Pow, (std::pow(x, y)))                                                                    \
-  BINARY(Min, (std::fmin(x, y)))                                                                   \
-  BINARY(Max, (std::fmax(x, y)))                                                                   \
+  BINARY(Min, ((y < x || x != x) ? y : x))                                                         \
+  BINARY(Max, ((x < y || x != x) ? y : x))                                                         \
   BINARY(Atan2, (std::atan2(x, y)))                                                                \
   BINARY(Mod,                                                                                      \
          ((std::fmod(x, y) != T(0) && ((std::fmod(x, y) < T(0)) != (y < T(0))))                    \
@@ -256,9 +260,9 @@ extern template class TileIo<float>;
 /// What is wrong with the arithmetic of this build of the interpreter, or nothing: whether it is
 /// built without value-changing optimizations, some of which a compiler may apply by default (icpx
 /// from -O2 on). It evaluates operations whose result such an optimization changes --
-/// a NaN compared with itself, fmax with a NaN, a division against the multiplication by the
-/// reciprocal, a product and a sum against their contraction, an infinity minus itself, the sign
-/// of zero -- and compares the bits.
+/// a NaN compared with itself, the maximum with a NaN and of two zeros, a division against the
+/// multiplication by the reciprocal, a product and a sum against their contraction, an infinity
+/// minus itself, the sign of zero -- and compares the bits.
 [[nodiscard]] std::string interpreterFault();
 
 // A contiguous run of points the tiling must not cross, from

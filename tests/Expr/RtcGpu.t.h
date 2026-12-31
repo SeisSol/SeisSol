@@ -1447,6 +1447,9 @@ TEST_SUITE("ExprRtcGpu") {
       }
       const std::string cuda = emitGpuSource(program, lower(program), variant, GpuTarget::Cuda);
       CHECK_MESSAGE(nvrtcAccepts(cuda, ran, log), log);
+      // the instruction of the device for the maximum
+      CHECK(opencl.find("fmax(") != std::string::npos);
+      CHECK(cuda.find("fmax(") != std::string::npos);
     }
     const std::string generated = std::string(HostShim) +
                                   emitGpuSource(program, lower(program), layout, GpuTarget::Cuda) +
@@ -1463,7 +1466,8 @@ TEST_SUITE("ExprRtcGpu") {
     for (std::size_t call = 0; call < 3; ++call) {
       CAPTURE(call);
       for (std::size_t p = 0; p < NumPoints; ++p) {
-        x[p] = std::cos(0.9 * static_cast<double>(call + p)) * static_cast<double>(p);
+        // never a zero: of 0 and -0, the fmax of a device, here that of c++, may give either
+        x[p] = std::cos(0.9 * static_cast<double>(call + p)) * static_cast<double>(p + 1);
         y[p] = 0.3 * static_cast<double>(call) - 0.1 * static_cast<double>(p);
       }
       kernel->run(table);

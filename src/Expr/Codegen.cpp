@@ -53,8 +53,9 @@ std::string converted(const std::string& value, ComputeType from, ComputeType to
 /// (Instruction::strict), the macro of its operation (emitStrictMacros()); with the operand `a0`
 /// of type `first`. The operations of the lowering's types are spelled out: a comparison of type
 /// Bool as the predicate of its operands, `and` and `or` of Bools, a select with a Bool condition,
-/// and the minimum and maximum of whole numbers, which the table spells as fmin and fmax -- in
-/// binary64.
+/// and the minimum and maximum of whole numbers. A device has an instruction for the minimum and
+/// the maximum of its floating-point numbers, of which either zero may come out where both operands
+/// are zeros.
 std::string pwText(const Instruction& inst,
                    const std::string& a0,
                    const std::string& a1,
@@ -89,6 +90,10 @@ std::string pwText(const Instruction& inst,
   if (inst.type == ComputeType::I64 && (inst.fn == Fn::Min || inst.fn == Fn::Max)) {
     const char* compare = inst.fn == Fn::Min ? " < " : " > ";
     return "(" + a0 + compare + a1 + " ? " + a0 + " : " + a1 + ")";
+  }
+  if (style != MathStyle::Namespaced && (inst.fn == Fn::Min || inst.fn == Fn::Max)) {
+    return substitute(
+        inst.fn == Fn::Min ? "(std::fmin(x, y))" : "(std::fmax(x, y))", a0, a1, a2, type, style);
   }
   if (inst.strict && inst.type == ComputeType::F64) {
     const char* macro = inst.fn == Fn::Add   ? "SEISSOL_EXPR_DADD"

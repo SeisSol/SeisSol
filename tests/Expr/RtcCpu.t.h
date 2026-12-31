@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -401,6 +402,66 @@ TEST_SUITE("ExprRtcCpu") {
         break;
       }
       CHECK(same);
+    }
+  }
+
+  TEST_CASE("min and max give the number, and of two equal values the first") {
+    // C leaves open which zero fmax(0, -0) is, and compilers differ there: the values here do not
+    // depend on the one that compiled the interpreter or the kernel
+    constexpr double Inf = std::numeric_limits<double>::infinity();
+    constexpr double Nan = std::numeric_limits<double>::quiet_NaN();
+    const std::vector<double> values = {0.0, -0.0, 1.5, -2.5, Inf, -Inf, Nan};
+    const std::size_t numPoints = values.size() * values.size();
+    std::vector<double> x;
+    std::vector<double> y;
+    std::vector<double> expected(2 * numPoints);
+    for (const double first : values) {
+      for (const double second : values) {
+        const std::size_t p = x.size();
+        const bool onlyFirst = std::isnan(second);
+        expected[p] = std::isnan(first) || (!onlyFirst && second < first) ? second : first;
+        expected[numPoints + p] =
+            std::isnan(first) || (!onlyFirst && first < second) ? second : first;
+        x.push_back(first);
+        y.push_back(second);
+      }
+    }
+    for (const auto computeType : {ComputeType::F64, ComputeType::F32}) {
+      Program program =
+          loadCore("#!sderiv 1\nin x, y\nout least = min(x, y)\nout most = max(x, y)\n", "");
+      program.setComputeType(computeType);
+      for (const auto shape : {KernelShape::Auto, KernelShape::Point, KernelShape::Tile}) {
+        CAPTURE(static_cast<int>(computeType));
+        CAPTURE(static_cast<int>(shape));
+        std::vector<double> given(2 * numPoints, 7.0);
+        DataTable table(numPoints);
+        table.bindViewConst<double>("x", Direction::In, x.data());
+        table.bindViewConst<double>("y", Direction::In, y.data());
+        table.bindView<double>("least", Direction::Out, given.data());
+        table.bindView<double>("most", Direction::Out, given.data() + numPoints);
+        Binding binding = Binding::bind(program, table);
+        df::GridStore store;
+        BackendOptions options;
+        // the interpreter, then the kernel in both shapes
+        options.preferred =
+            shape == KernelShape::Auto ? BackendKind::Interpreter : BackendKind::RtcCpu;
+        options.shape = shape;
+        options.quiet = true;
+        const auto kernel = makeKernel(program, binding, store, options);
+        if (kernel->kind() != options.preferred) {
+          WARN_MESSAGE(false, "no usable C++ compiler; the compiled CPU backend was not run");
+          return;
+        }
+        kernel->precompute(table);
+        kernel->run(table);
+        for (std::size_t k = 0; k < given.size(); ++k) {
+          CAPTURE(x[k % numPoints]);
+          CAPTURE(y[k % numPoints]);
+          CAPTURE(given[k]);
+          CHECK((unit_test::bitwiseEqual(given[k], expected[k]) ||
+                 (std::isnan(given[k]) && std::isnan(expected[k]))));
+        }
+      }
     }
   }
 

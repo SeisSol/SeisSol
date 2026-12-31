@@ -421,8 +421,9 @@ class RandomModule {
       return std::string(pick(2) == 0 ? "math.max(" : "math.min(") + expression(depth - 1) + ", " +
              expression(depth - 1) + (pick(2) == 0 ? ", " + literal() : std::string()) + ")";
     case 11:
-      return std::string(pick(2) == 0 ? "math.fmax(" : "math.fmin(") + expression(depth - 1) +
-             ", " + expression(depth - 1) + ")";
+      // (of 0.0 and -0.0, C's fmax and fmin may give either: + 0.0 makes them one)
+      return std::string(pick(2) == 0 ? "(math.fmax(" : "(math.fmin(") + expression(depth - 1) +
+             ", " + expression(depth - 1) + ") + 0.0)";
     case 12:
       if (canCall_) {
         return "h(" + expression(depth - 1) + ", " + expression(depth - 1) + ")";

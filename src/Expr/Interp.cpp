@@ -232,8 +232,7 @@ void pwLanes(Fn fn,
   }
 }
 
-/// The lanes of a pointwise operation on whole numbers: those the written-out lookups compute (the
-/// minimum compares whole numbers, where the table's fmin would compute in binary64).
+/// The lanes of a pointwise operation on whole numbers: those the written-out lookups compute.
 void wholeLanes(Fn fn,
                 const std::int64_t* __restrict a0,
                 const std::int64_t* __restrict a1,
@@ -982,7 +981,15 @@ std::string interpreterFault() {
   const std::vector<Case> cases = {
       {"a NaN equals itself", arena.pw(Fn::Eq, arena.konst(Nan), arena.konst(Nan)), 0.0},
       {"a NaN is less than 1", arena.pw(Fn::Lt, arena.konst(Nan), arena.konst(1.0)), 0.0},
-      {"fmax(NaN, 1) is not 1", arena.pw(Fn::Max, arena.konst(Nan), arena.konst(1.0)), 1.0},
+      {"the maximum of NaN and 1 is not 1",
+       arena.pw(Fn::Max, arena.konst(Nan), arena.konst(1.0)),
+       1.0},
+      {"the maximum of 1 and NaN is not 1",
+       arena.pw(Fn::Max, arena.konst(1.0), arena.konst(Nan)),
+       1.0},
+      {"the maximum of -0 and 0 is not the first of them",
+       arena.pw(Fn::Max, arena.konst(-0.0), arena.konst(0.0)),
+       -0.0},
       {"0.3 / 0.1 is computed as 0.3 * (1 / 0.1)",
        arena.pw(Fn::Div, arena.konst(0.3), arena.konst(0.1)),
        std::bit_cast<double>(std::uint64_t{0x4007FFFFFFFFFFFFULL})}, // 2.9999999999999996
