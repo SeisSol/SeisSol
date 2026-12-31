@@ -9,7 +9,7 @@
 
 namespace seissol {
 
-enum class DRQuadRuleType { Stroud, Dunavant, WitherdenVincent };
+enum class DRQuadRuleType { Stroud, Dunavant, Symmetric };
 
 /// The scheme that advances a cell in time. Which one a material may use is
 /// decided at configure time, not here.

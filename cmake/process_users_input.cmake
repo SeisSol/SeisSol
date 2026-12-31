@@ -132,7 +132,7 @@ set_property(CACHE PLASTICITY_METHOD PROPERTY STRINGS ${PLASTICITY_OPTIONS})
 # The quadrature rule of the dynamic rupture faces, for all configurations of the executable alike,
 # so a configuration name does not carry it.
 set(DR_QUAD_RULE "dunavant" CACHE STRING "Dynamic Rupture quadrature rule")
-set(DR_QUAD_RULE_OPTIONS dunavant stroud)
+set(DR_QUAD_RULE_OPTIONS dunavant stroud symmetric)
 set_property(CACHE DR_QUAD_RULE PROPERTY STRINGS ${DR_QUAD_RULE_OPTIONS})
 
 
@@ -237,6 +237,7 @@ check_parameter("SOLVER" ${SOLVER} "${SOLVER_OPTIONS}")
 
 check_parameter("PRECISION" ${PRECISION} "${PRECISION_OPTIONS}")
 check_parameter("PLASTICITY_METHOD" ${PLASTICITY_METHOD} "${PLASTICITY_OPTIONS}")
+check_parameter("DR_QUAD_RULE" ${DR_QUAD_RULE} "${DR_QUAD_RULE_OPTIONS}")
 check_parameter("LOG_LEVEL_MASTER" ${LOG_LEVEL_MASTER} "${LOG_LEVEL_MASTER_OPTIONS}")
 
 string(REPLACE "," ";" GEMM_TOOLS_LIST ${GEMM_TOOLS_LIST})

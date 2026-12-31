@@ -17,7 +17,7 @@
 #   SANITIZERS          the sanitizers, e.g. "address;undefined"
 #   CXX_FLAGS           further flags for C++, e.g. -D_GLIBCXX_ASSERTIONS
 #   CONFIGS             the configurations, e.g. ci-sanitize
-#   DR_QUAD_RULE        the quadrature rule of the faults (dunavant, stroud)
+#   DR_QUAD_RULE        the quadrature rule of the faults (dunavant, stroud, symmetric)
 #   TESTING_GENERATED   whether to test the generated kernels as well (ON, OFF)
 #   THREADS             true to test with a communication thread and asynchronous output (thread)
 #   CMAKE_PREFIX_PATH   where the dependencies are (default: /opt/dependencies)
