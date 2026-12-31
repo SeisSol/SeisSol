@@ -204,8 +204,8 @@ void checkNumbers() {
   using Numbers = initializer::FluxNumbers<Cfg>;
   // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
   std::mt19937 rng(20261230);
-  // (without shear waves, what tells two of the numbers apart is the rounding, which is another one
-  // on every face)
+  // (without shear waves, nothing but the rounding, which is another one on every face, tells two
+  // of the numbers)
   constexpr std::size_t WithShear = 24;
   constexpr std::size_t WithoutShear = 200;
   for (std::size_t sample = 0; sample < WithShear + WithoutShear; ++sample) {
@@ -234,13 +234,13 @@ void checkNumbers() {
       const auto check = [&](double value, double expected, double size) {
         CHECK(value == doctest::Approx(expected).epsilon(Tolerance).scale(std::abs(size)));
       };
-      // the waves along the normal, which take the sums of the numbers
-      check(numbers[3] + numbers[5], alongTraction, alongTraction);
-      check(numbers[4] + numbers[6], alongVelocity, scale);
+      // the waves along the normal
+      check(numbers[5], alongTraction, alongTraction);
+      check(numbers[6], alongVelocity, scale);
       if (withoutShear) {
-        // which must not be large ones that cancel
-        CHECK(std::abs(numbers[3]) <= (1 + Tolerance) * std::abs(alongTraction));
-        CHECK(std::abs(numbers[4]) <= (1 + Tolerance) * std::abs(scale));
+        // the others do nothing, and must not be large
+        CHECK(std::abs(numbers[3]) <= std::abs(alongTraction));
+        CHECK(std::abs(numbers[4]) <= std::abs(scale));
       } else {
         // (the surface with gravity leaves the shear stresses as they are)
         const auto acrossTraction = scale / (shear + shearOutside);

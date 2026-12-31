@@ -14,21 +14,27 @@ the unit normal n of the face, the jumps t = sigma n of the traction and v of th
 velocity, the impedances Zp, Zs of the cell and Zp', Zs' of what is behind the
 face, the scale c of the flux, and
 
-    a  = c / (Zs + Zs') ,         b  = Zs' a ,
-    da = c / (Zp + Zp') - a ,     db = Zp' c / (Zp + Zp') - b ,
+    a = c / (Zs + Zs') ,     b = Zs' a      for the shear waves,
+    A = c / (Zp + Zp') ,     B = Zp' A      for the pressure waves,
 
-the velocity at the face differs from the one of the cell by
+the velocity at the face differs from the one of the cell (times the scale) by the
+vector g, whose part along the normal comes with the pressure waves, and whose part
+across it with the shear waves:
 
-    g = a t + b v + (da n.t + db n.v) n
+    n.g = A n.t + B n.v ,
+    g   = a t + b v + (n.g - a n.t - b n.v) n .
 
-(times the scale), and the flux of the waves that run from there into the cell is
+The flux of the waves that run from the face into the cell is
 
     lambda (n.g) 1 + mu (n g^T + g n^T)    in the stress ,
     (n g^T + g n^T) / 2                    in what follows the strain (memory) ,
     cs g + (cp - cs) (n.g) n               in the velocity .
 
-So a face has seven numbers, n, a, b, da and db, and a cell four for all of its
+So a face has seven numbers, n, a, b, A and B, and a cell four for all of its
 faces, lambda, mu, cs and cp - cs, where the matrices of the four faces have 324.
+(A and B are kept as they are, not as what they add to a and b: in a soft solid, a
+is much larger than A, and n.g, which lambda multiplies, would come out as a small
+difference of large numbers.)
 A free surface has Z' = 0, and so has the face of a fault that hands its cells the
 traction it imposes; an absorbing boundary has the impedances of the cell itself.
 
@@ -49,7 +55,7 @@ from kernels.quantities import FaceRole, QuantityKind, extra_face_blocks, face_b
 from yateto import Tensor
 from yateto.type import AddressingMode
 
-#: The numbers of a face: the components of the normal, a, b, da and db;
+#: The numbers of a face: the components of the normal, a, b, A and B;
 #: and an unused one, which makes them two vectors of four.
 SHEAR_TRACTION, SHEAR_VELOCITY, NORMAL_TRACTION, NORMAL_VELOCITY = range(3, 7)
 FACE_NUMBERS = 8
@@ -211,16 +217,16 @@ class WaveFlux:
             velocity["mi"] <= jump["mq"] * self.velocityOf["qi"],
             pressure["m"] <= traction["mi"] * normal["i"],
             speed["m"] <= velocity["mi"] * normal["i"],
-            # what the pressure wave brings on top of the shear wave, along the normal
-            extra["m"] <= pressure["m"] * ofFace(NORMAL_TRACTION),
-            extra["m"] <= extra["m"] + speed["m"] * ofFace(NORMAL_VELOCITY),
-            # g, and its component along the normal
+            # the component of g along the normal
+            along["m"] <= pressure["m"] * ofFace(NORMAL_TRACTION),
+            along["m"] <= along["m"] + speed["m"] * ofFace(NORMAL_VELOCITY),
+            # and g: the shear waves act on all of the traction and the velocity, which
+            # is taken back along the normal
+            extra["m"] <= along["m"] - pressure["m"] * ofFace(SHEAR_TRACTION),
+            extra["m"] <= extra["m"] - speed["m"] * ofFace(SHEAR_VELOCITY),
             change["mi"] <= traction["mi"] * ofFace(SHEAR_TRACTION),
             change["mi"] <= change["mi"] + velocity["mi"] * ofFace(SHEAR_VELOCITY),
             change["mi"] <= change["mi"] + extra["m"] * normal["i"],
-            along["m"] <= pressure["m"] * ofFace(SHEAR_TRACTION),
-            along["m"] <= along["m"] + speed["m"] * ofFace(SHEAR_VELOCITY),
-            along["m"] <= along["m"] + extra["m"],
             # the flux of it
             spread["m"] <= along["m"] * ofCell(LAMBDA),
             pushed["m"] <= along["m"] * ofCell(SPEED_DIFFERENCE),

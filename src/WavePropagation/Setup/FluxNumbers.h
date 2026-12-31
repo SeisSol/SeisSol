@@ -57,7 +57,7 @@ class FluxNumbers {
   /// shear waves, and by how much its pressure waves are faster.
   using Medium = std::array<double, 4>;
 
-  /// The numbers a, b, da and db of a face, see kernels/waveflux.py.
+  /// The numbers a, b, A and B of a face, see kernels/waveflux.py.
   using Waves = std::array<double, 4>;
 
   static Medium mediumOf(const model::MaterialOf<Cfg>& material) {
@@ -84,11 +84,12 @@ class FluxNumbers {
         velocity(q - VelocityOffset) = 1;
       }
       const Eigen::Vector3d traction = stress * normal;
-      const double extra =
-          normalTraction * normal.dot(traction) + normalVelocity * normal.dot(velocity);
+      const double pressure = normal.dot(traction);
+      const double speed = normal.dot(velocity);
+      const double along = normalTraction * pressure + normalVelocity * speed;
+      const double extra = along - shearTraction * pressure - shearVelocity * speed;
       const Eigen::Vector3d change =
           shearTraction * traction + shearVelocity * velocity + extra * normal;
-      const double along = normal.dot(change);
       const Eigen::Matrix3d strain =
           (normal * change.transpose() + change * normal.transpose()) / 2;
       const Eigen::Matrix3d rate = lambda * along * Eigen::Matrix3d::Identity() + 2 * mu * strain;
@@ -186,17 +187,15 @@ class FluxNumbers {
   }
 
   /// The numbers of a face that come closest to an operator, with its entries in
-  /// relation to their sizes (sizesOf). In an elastic medium without shear waves, only the sums
-  /// a + da and b + db count, and they are shared out evenly: but for the rounding, either number
-  /// does the same. (Told apart by that, they would come out as two large ones that cancel, of
-  /// which a kernel in single precision keeps nothing.)
+  /// relation to their sizes (sizesOf). In an elastic medium without shear waves, a and b do
+  /// nothing, and come out as zero.
   static Waves wavesOf(const Operator& matrix,
                        const Operator& sizes,
                        const Eigen::Vector3d& normal,
                        const Medium& medium) {
     const Operator scale =
         sizes.unaryExpr([](double size) -> double { return size > 0 ? 1 / size : 0; });
-    // a and da take the stresses, b and db the velocities: two systems of two unknowns
+    // a and A take the stresses, b and B the velocities: two systems of two unknowns
     Waves result{};
     for (std::size_t input = 0; input < 2; ++input) {
       Eigen::Matrix<double, Quantities * Lifted, 2> columns;

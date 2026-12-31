@@ -95,7 +95,7 @@ def numbers_of_solid(normal, medium, impedances, scale):
     a = scale / (density * shear + shear_outside)
     b = shear_outside * a
     along = scale / (density * pressure + pressure_outside)
-    face = [*normal, a, b, along - a, pressure_outside * along - b, 0.0]
+    face = [*normal, a, b, along, pressure_outside * along, 0.0]
     return np.array(face), np.array([lame, mu, shear, pressure - shear])
 
 
@@ -121,21 +121,18 @@ def test_where_the_build_has_the_kernel(tmp_path, arch, features, option):
     }[option]
 
 
-@pytest.mark.parametrize("name", FACTORED)
-def test_the_numbers_make_the_flux_of_the_matrices(kernels, name):
-    with_matrices, with_numbers = (kernels[name][k] for k in (MATRICES, NUMBERS))
+def operands_of(kernels, medium, impedances_outside):
+    """Operands of the two kernels for a cell of the given medium with four faces that lie
+    askew, the first of them a free surface, which has nothing behind it."""
     operands = {
-        key: random_value(key, tensor)
-        for key, tensor in tensors([*with_matrices, *with_numbers]).items()
+        key: random_value(key, tensor) for key, tensor in tensors(kernels).items()
     }
     lifted = operands["faceAplusT(0)"].shape[1]
     seed = np.random.default_rng(5)
-    medium = np.array([2.0, 1.5, 0.7])
     for face in range(4):
         normal = seed.normal(size=3)
         normal /= np.linalg.norm(normal)
-        # a free surface has nothing behind it, and another medium anything
-        impedances = np.zeros(2) if face == 0 else seed.uniform(0.0, 3.0, 2)
+        impedances = np.zeros(2) if face == 0 else impedances_outside(seed)
         scale = -seed.uniform(0.5, 1.5)
         operands[f"faceAplusT({face})"] = flux_of_solid(
             normal, medium, impedances, scale, lifted
@@ -143,11 +140,46 @@ def test_the_numbers_make_the_flux_of_the_matrices(kernels, name):
         operands[f"faceFluxNumbers({face})"], operands["cellFluxNumbers"] = (
             numbers_of_solid(normal, medium, impedances, scale)
         )
+    return operands
 
+
+def check(kernels, operands, given, tolerance):
+    """The kernel with the numbers makes of the operands `given` what the one with the
+    matrices makes of `operands`, in relation to the largest change of the cell."""
+    with_matrices, with_numbers = kernels
     expected = run(with_matrices, operands)
-    result = run(with_numbers, operands)
+    result = run(with_numbers, given)
     target = "Q" if "Q" in expected else "Qext"
-    before = operands[target]
-    change = np.abs(expected[target] - before).max()
+    change = np.abs(expected[target] - operands[target]).max()
     assert change > 0.0
-    np.testing.assert_allclose(result[target], expected[target], atol=1e-12 * change)
+    assert result[target].dtype == given[target].dtype
+    np.testing.assert_allclose(
+        result[target], expected[target], rtol=0.0, atol=tolerance * change
+    )
+
+
+@pytest.mark.parametrize("name", FACTORED)
+def test_the_numbers_make_the_flux_of_the_matrices(kernels, name):
+    both = [kernels[name][kernel] for kernel in (MATRICES, NUMBERS)]
+    # (another medium behind a face can have any impedances)
+    operands = operands_of(
+        sum(both, []), np.array([2.0, 1.5, 0.7]), lambda seed: seed.uniform(0.0, 3.0, 2)
+    )
+    check(both, operands, operands, 1e-12)
+
+
+@pytest.mark.parametrize("name", FACTORED)
+def test_a_soft_solid_loses_no_digits(kernels, name):
+    """In single precision, with shear waves that are 300 times slower than the pressure waves
+    (a water-saturated mud): the numbers of the two differ as much."""
+    both = [kernels[name][kernel] for kernel in (MATRICES, NUMBERS)]
+    medium = np.array([2.0, 2.2e-5, 0.7])
+    own = np.sqrt(medium[2] * np.array([medium[1], medium[0] + 2.0 * medium[1]]))
+    operands = operands_of(
+        sum(both, []), medium, lambda seed: seed.uniform(0.5, 2.0) * own
+    )
+    single = {
+        key: value.astype(np.float32) if value.dtype == np.float64 else value
+        for key, value in operands.items()
+    }
+    check(both, operands, single, 3e-6)
