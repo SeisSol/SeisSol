@@ -205,14 +205,48 @@ TEST_CASE_TEMPLATE("DR SteadyStateFriction in a warm shear zone" *
 
   SUBCASE("fully weakened where no heat is missing") {
     for (const double exponent : {1.0, 0.5}) {
-      for (const double slipRate : {1e-9, 1e-3, 1.0, 100.0}) {
+      // (down to a fault that is locked again, and still hot)
+      for (const double slipRate : {1e-20, 1e-16, 1e-13, 1e-9, 1e-3, 1.0, 100.0}) {
         CAPTURE(exponent);
         CAPTURE(slipRate);
         const auto friction =
             tpv104<T>(exponent).at(Dual<T>{static_cast<T>(slipRate), T(1)}, Dual<T>(T(0)));
-        CHECK(friction.value == doctest::Approx(reference.muW).epsilon(5e-4));
+        CHECK(friction.value == doctest::Approx(reference.muW).epsilon(Epsilon + 1e-6));
         CHECK(friction.derivative * static_cast<T>(slipRate) ==
-              doctest::Approx(0.0).epsilon(1e-5).scale(1.0));
+              doctest::Approx(0.0).epsilon(1e-6).scale(1.0));
+      }
+    }
+  }
+
+  SUBCASE(
+      "nearly fully weakened, the power of the ratio of the slip rates gives way to its limit") {
+    for (const double exponent : {1.0, 0.5}) {
+      // (around the place where one formula follows the other, for either exponent)
+      for (const double ratio : {10.0, 99.0, 101.0, 9.9e3, 1.01e4, 1e6}) {
+        for (const double slipRate : {1e-16, 1e-9, 1e-3, 1.0}) {
+          // the slip rate of the weakening falls as this power of the slip rate, which heats
+          for (const double heating : {0.0, 0.2}) {
+            CAPTURE(exponent);
+            CAPTURE(ratio);
+            CAPTURE(slipRate);
+            CAPTURE(heating);
+            const double weakeningSlipRate = slipRate / ratio;
+            const double power = std::pow(ratio, 8 * exponent);
+            const double root = std::pow(1 + power, 0.125);
+            const double excess = lowVelocityFriction(reference, slipRate) - reference.muW;
+            const double expected = (-(reference.b - reference.a) -
+                                     exponent * excess * power / (1 + power) * (1 + heating)) /
+                                    root;
+
+            const auto friction = tpv104<T>(exponent).at(
+                Dual<T>{static_cast<T>(slipRate), T(1)},
+                Dual<T>{static_cast<T>(weakeningSlipRate), static_cast<T>(-heating / ratio)});
+            CHECK(friction.value ==
+                  doctest::Approx(reference.muW + excess / root).epsilon(Epsilon));
+            CHECK(friction.derivative * static_cast<T>(slipRate) ==
+                  doctest::Approx(expected).epsilon(Epsilon).scale(1.0));
+          }
+        }
       }
     }
   }
