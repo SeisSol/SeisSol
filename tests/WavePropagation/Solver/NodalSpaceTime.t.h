@@ -121,7 +121,7 @@ void predict(const LocalIntegrationData<Cfg>& cell,
   for (std::size_t i = 0; i < model::PoroElasticMaterial::StiffSourceRows.size(); ++i) {
     krnl.G(i) = cell.specific.G[i] * dt;
   }
-  krnl.Q = const_cast<Real<Cfg>*>(dofs);
+  krnl.Q = dofs;
   krnl.I = integrated;
   krnl.timestep = dt;
   krnl.spaceTimePredictor = spaceTime;
