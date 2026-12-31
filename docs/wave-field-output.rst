@@ -156,4 +156,4 @@ merging happens within a rank, and can be switched off with
 High-Order VTKHDF Output
 ------------------------
 
-The high-order wavefield output can be enabled by setting ``wavefieldvtkorder`` in the ``output`` section to a positive value, corresponding to the order of the output polynomial per cell.
+The high-order wavefield output can be enabled by setting ``wavefieldvtkorder`` in the ``output`` section to a positive value, corresponding to the order of the output polynomial per cell. It can be up to 8, or up to ``ORDER`` in a build of a higher order.

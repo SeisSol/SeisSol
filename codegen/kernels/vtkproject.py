@@ -40,8 +40,9 @@ def addKernels(generator, aderdg, PlasticityMethod, matricesDir, targets=["cpu"]
     # node count coincides with the number of 2D basis functions
     faceNodeCount = faceBasisCount
 
-    maxOrder = 8
-    rangeLimit = maxOrder + 1
+    # nodal values are offered up to the degree 8, and up to the order above that
+    maxDegree = max(8, order)
+    rangeLimit = maxDegree + 1
 
     def collection(name, points, columns):
         return [

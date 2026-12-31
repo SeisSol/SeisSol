@@ -254,7 +254,9 @@ Runs that end early
 in the log: a side without a boundary condition, or with one that SeisSol does not
 know, a period between sides that have a boundary condition, and boundary
 conditions of another length than the one SeisSol takes them for.
-``refused-fsg-solid`` has the free surface with gravity on a solid. On
+``refused-fsg-solid`` has the free surface with gravity on a solid.
+``refused-output-degree-*`` asks for nodal values of a degree that the outputs have
+no kernels for. On
 ``rupture-abort-*``, the slip of the fault ends, and with it the run, by the
 criteria of ``&AbortCriteria`` for the slip rate or for the rate of the seismic
 moment, at the time they say; up to then, it writes what it writes without them.

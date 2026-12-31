@@ -129,6 +129,26 @@ std::size_t projectionStride(std::size_t degree) {
   return TensorT::Size[index] / TensorT::Shape[index][1];
 }
 
+/**
+ * The largest degree of the nodal values that the kernels of a configuration can write, by the
+ * tensor of these values, which has one entry for each degree from zero on.
+ */
+template <typename TensorT>
+constexpr std::size_t MaxDegree = std::size(TensorT::Shape) - 1;
+
+//! The number of points of the nodal values of that degree.
+template <typename TensorT>
+constexpr std::size_t MaxPoints = TensorT::Shape[MaxDegree<TensorT>][0];
+
+//! Ends the run if the output is to write nodal values of a degree that there are no kernels for.
+template <typename TensorT>
+void checkDegree(const char* parameter, std::size_t degree) {
+  if (degree > MaxDegree<TensorT>) {
+    logError() << parameter << "=" << degree << "is not supported. The largest degree is"
+               << MaxDegree<TensorT>;
+  }
+}
+
 //! The affine embedding of the reference triangle into the given side of the reference tetrahedron.
 seissol::numerical::AffineMap<2, 3> faceEmbedding(std::size_t side) {
   const std::array<std::array<double, 2>, 3> corners = {
@@ -362,6 +382,8 @@ NamedOutputs waveFieldOutputsOf(seissol::SeisSol& seissolInstance,
   const auto& dataBase = setup.dataBase;
   const auto pointsPerSubcell = dataBase.size();
 
+  checkDegree<tensor::xv<Cfg>>("WaveFieldVtkOrder", order);
+
   projection::Spec volumeSpec;
   volumeSpec.order = Cfg::ConvergenceOrder;
   volumeSpec.target = setup.projectionTarget;
@@ -390,8 +412,7 @@ NamedOutputs waveFieldOutputsOf(seissol::SeisSol& seissolInstance,
     projNodal = makeVolumeTable(nodalSpec, projectionStride<Cfg, tensor::collnv<Cfg>>(order));
   }
 
-  constexpr std::size_t MaxVtk3dPoints = tensor::vtk3d<Cfg>::Shape
-      [(sizeof(tensor::vtk3d<Cfg>::Shape) / sizeof(tensor::vtk3d<Cfg>::Shape[0])) - 1][1];
+  constexpr std::size_t MaxVtk3dPoints = MaxPoints<tensor::xv<Cfg>>;
 
   NamedOutputs outputs;
 
@@ -532,7 +553,7 @@ NamedOutputs waveFieldOutputsOf(seissol::SeisSol& seissolInstance,
               std::array<double, MaxVtk3dPoints> itarget{};
               projectVolumeDeriv(itarget.data(), dofsSingleQuantity2, idx1, index, subcell);
 
-              for (std::size_t i = 0; i < tensor::vtk3d<Cfg>::Shape[order][1]; ++i) {
+              for (std::size_t i = 0; i < pointsPerSubcell; ++i) {
                 target[i] -= itarget[i];
               }
             });
@@ -764,6 +785,7 @@ NamedOutputs surfaceOutputsOf(seissol::SeisSol& seissolInstance, const SurfaceOu
 
   const auto order = setup.order;
   const auto pointsPerSubcell = setup.dataBase.size();
+  checkDegree<tensor::xf<Cfg>>("SurfaceVtkOrder", order);
 
   // volume basis -> face points, one table per side of the reference tetrahedron
   std::array<std::shared_ptr<projection::Table<2, 3, real>>, Cell::NumFaces> proj{};
@@ -798,8 +820,7 @@ NamedOutputs surfaceOutputsOf(seissol::SeisSol& seissolInstance, const SurfaceOu
       projectionStride<Cfg, tensor::collnf<Cfg>>(order),
       faceSpec);
 
-  constexpr std::size_t MaxVtk2dPoints = tensor::vtk2d<Cfg>::Shape
-      [(sizeof(tensor::vtk2d<Cfg>::Shape) / sizeof(tensor::vtk2d<Cfg>::Shape[0])) - 1][1];
+  constexpr std::size_t MaxVtk2dPoints = MaxPoints<tensor::xf<Cfg>>;
 
   const std::vector<std::string> quantityLabelsDisplacement = {"u1", "u2", "u3"};
 

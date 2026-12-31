@@ -64,7 +64,7 @@ This value can be used to filter the output (which contains all these surfaces),
 High-Order VTKHDF Output
 ------------------------
 
-The high-order free surface output can be enabled by setting ``surfacevtkorder`` in the ``output`` section to a positive value, corresponding to the order of the output polynomial per cell.
+The high-order free surface output can be enabled by setting ``surfacevtkorder`` in the ``output`` section to a positive value, corresponding to the order of the output polynomial per cell. It can be up to 8, or up to ``ORDER`` in a build of a higher order.
 
 Output times
 ------------
