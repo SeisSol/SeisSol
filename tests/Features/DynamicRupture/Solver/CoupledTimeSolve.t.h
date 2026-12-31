@@ -581,7 +581,10 @@ void checkStep(std::mt19937& rng, const std::array<double, 2>& states, bool acro
         compare("imposed traction", imposed, tractionError * stepLength);
       }
     } else {
-      for (std::uint32_t q = 0; q < misc::NumQuantities<Cfg>; ++q) {
+      // (behind these come the memory variables, where the solver of an attenuating medium counts
+      // them among its quantities: no flux reads them, and the two solves leave other values there)
+      constexpr std::size_t Quantities = model::MaterialOf<Cfg>::NumElasticQuantities;
+      for (std::uint32_t q = 0; q < Quantities; ++q) {
         const double error =
             (misc::isVelocity(q) ? Rounding * 100 + rateError : 10 * tractionError) * stepLength;
         const auto imposedPlus = [&](Face& face) {
