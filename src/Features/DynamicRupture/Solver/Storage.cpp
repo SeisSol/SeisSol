@@ -140,7 +140,7 @@ void LTSThermalPressurization::addTo(DynamicRupture::Storage& storage) const {
   storage.add<Temperature>(mask, Alignment, allocationModeDR());
   storage.add<Pressure>(mask, Alignment, allocationModeDR());
   storage.add<Theta>(mask, Alignment, allocationModeDR(), false, tpGridPointCount);
-  storage.add<Sigma>(mask, Alignment, allocationModeDR(), false, tpGridPointCount);
+  storage.add<PressureSpectrum>(mask, Alignment, allocationModeDR(), false, tpGridPointCount);
   storage.add<HalfWidthShearZone>(mask, Alignment, allocationModeDR(), true);
   storage.add<HydraulicDiffusivity>(mask, Alignment, allocationModeDR(), true);
 }
@@ -150,7 +150,7 @@ void LTSThermalPressurization::registerCheckpointVariables(
   manager.registerData<Temperature>("temperature", storage);
   manager.registerData<Pressure>("pressure", storage);
   manager.registerData<Theta>("theta", storage);
-  manager.registerData<Sigma>("sigma", storage);
+  manager.registerData<PressureSpectrum>("pressureSpectrum", storage);
 }
 
 void LTSRateAndStateThermalPressurization::addTo(Storage& storage) {
