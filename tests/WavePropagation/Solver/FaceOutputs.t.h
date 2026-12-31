@@ -246,7 +246,11 @@ Layer<Cfg>
   const auto upload = [&](const auto& fields) {
     using FieldT = std::decay_t<decltype(fields)>::value_type;
     auto* target = static_cast<FieldT*>(device.api().allocGlobMem(bytesOf(fields)));
-    device.api().copyTo(target, fields.data(), bytesOf(fields));
+    memory::memcopyTyped(target,
+                         fields.data(),
+                         fields.size(),
+                         memory::Memkind::DeviceGlobalMemory,
+                         memory::Memkind::Standard);
     return target;
   };
   auto* integrals = upload(layer.integrals);
