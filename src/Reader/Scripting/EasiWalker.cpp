@@ -533,13 +533,10 @@ class Walker {
   std::vector<datafield::AsagiAxis> asagiAxes(const YAML::Node& node, const Values& in) {
     const std::string path = dataPath(as<std::string>(node, "file"));
     const std::string variable = node["var"] ? as<std::string>(node, "var") : std::string("data");
-    const auto axes = datafield::asagiAxesOf(path, variable);
+    std::string problem;
+    const auto axes = datafield::asagiAxesOf(path, variable, &problem);
     if (!axes.has_value()) {
-      fail(node,
-           std::filesystem::exists(path)
-               ? "there is no grid `" + variable + "` to read in " + path +
-                     ", which has to be HDF5: NetCDF-4 is, the classic format of NetCDF is not"
-               : "there is no file " + path);
+      fail(node, "there is no grid `" + variable + "` to read in " + path + ": " + problem);
     }
     if (axes->size() != in.size()) {
       fail(node,

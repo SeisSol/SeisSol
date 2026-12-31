@@ -35,7 +35,7 @@ const char* describe(AsagiLiteGrid::Error error) {
   case AsagiLiteGrid::Error::Success:
     return "success";
   case AsagiLiteGrid::Error::IoError:
-    return "the file or variable could not be read";
+    return "the file or variable could not be read (see the warning before)";
   case AsagiLiteGrid::Error::BadRank:
     return "the variable has an unsupported shape";
   case AsagiLiteGrid::Error::BadElementType:

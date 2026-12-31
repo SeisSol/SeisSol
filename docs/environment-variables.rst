@@ -143,11 +143,11 @@ every component of easi 1.7: the structural ones (``!Switch``, ``!Any``, ``!Iden
 filters, ``!Include``), ``!ConstantMap``, ``!AffineMap``, ``!PolynomialMap``, ``!EvalModel``,
 ``!LayeredModel``, the grids (``!ASAGI``, ``!SCECFile``), the special components
 (``!STRESS_STR_DIP_SLIP_AM``, ``!OptimalStress``, ``!AndersonianStress``, by easi's formulas), the
-Impala of ``!FunctionMap`` and the Lua of ``!LuaMap`` (with the Lua frontend, below). A file with
-Lua outside the subset of the frontend, or with a grid that SeisSol cannot read, such as one in the
-classic format of NetCDF, which is not HDF5, is evaluated by easi; the log says so, and names the
-component and the line. A build without easi (``EASI=OFF``) reads all other easi files, and stops
-with an error at these. In a grid of ``!ASAGI`` whose nodes are at different distances, the walker
+Impala of ``!FunctionMap`` and the Lua of ``!LuaMap`` (with the Lua frontend, below). SeisSol reads
+the NetCDF files of the grids itself, in the classic format as well as NetCDF-4. A file with Lua
+outside the subset of the frontend is evaluated by easi; the log says so, and names the component
+and the line. A build without easi (``EASI=OFF``) reads all other easi files, and stops with an
+error at this one. In a grid of ``!ASAGI`` whose nodes are at different distances, the walker
 interpolates between the nodes where they are, as easi and ASAGI do from the versions on that know
 such grids; earlier ones (without ``ASAGI_HAS_COORDINATES`` in ``asagi.h``) place the nodes at equal
 distances between the two ends, which gives other values. The Impala of a

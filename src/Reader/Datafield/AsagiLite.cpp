@@ -7,6 +7,7 @@
 #include "AsagiLite.h"
 
 #include "Grid.h"
+#include "GridFile.h"
 #include "Interpolation.h"
 #include "utils/logger.h"
 
@@ -16,16 +17,14 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
-#include <hdf5.h>
-#include <hdf5_hl.h>
 #include <limits>
+#include <memory>
 #include <mpi.h>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <sys/types.h>
 #include <unistd.h> // sysconf
 #include <utility>
 #include <vector>
@@ -105,160 +104,6 @@ void bcastLarge(void* buf, std::size_t bytes, int root, MPI_Comm comm) noexcept 
   }
 }
 
-// ---------- HDF5 RAII ----------
-
-template <herr_t (*Closer)(hid_t)>
-class HidGuard {
-  public:
-  explicit HidGuard(hid_t id) noexcept : id_(id) {}
-  ~HidGuard() noexcept {
-    if (id_ >= 0) {
-      Closer(id_);
-    }
-  }
-  HidGuard(const HidGuard&) = delete;
-  HidGuard& operator=(const HidGuard&) = delete;
-
-  HidGuard(HidGuard&& other) noexcept : id_(other.id_) { other.id_ = -1; }
-  HidGuard& operator=(HidGuard&& other) noexcept {
-    id_ = other.id_;
-    other.id_ = -1;
-    return *this;
-  }
-
-  [[nodiscard]] hid_t id() const noexcept { return id_; }
-  [[nodiscard]] bool ok() const noexcept { return id_ >= 0; }
-
-  private:
-  hid_t id_;
-};
-
-using FileGuard = HidGuard<H5Fclose>;
-using DsetGuard = HidGuard<H5Dclose>;
-using SpaceGuard = HidGuard<H5Sclose>;
-using TypeGuard = HidGuard<H5Tclose>;
-
-/// The string attribute `name` of `object`, of fixed or variable length; empty where it has none.
-std::string stringAttribute(hid_t object, const char* name) {
-  if (H5Aexists(object, name) <= 0) {
-    return {};
-  }
-  const hid_t attribute = H5Aopen(object, name, H5P_DEFAULT);
-  if (attribute < 0) {
-    return {};
-  }
-  std::string value;
-  const TypeGuard type{H5Aget_type(attribute)};
-  if (type.ok() && H5Tget_class(type.id()) == H5T_STRING) {
-    // in the character set of the file, since HDF5 converts between none
-    const TypeGuard memory{H5Tcopy(H5T_C_S1)};
-    H5Tset_cset(memory.id(), H5Tget_cset(type.id()));
-    if (H5Tis_variable_str(type.id()) > 0) {
-      char* data = nullptr;
-      H5Tset_size(memory.id(), H5T_VARIABLE);
-      if (H5Aread(attribute, memory.id(), static_cast<void*>(&data)) >= 0 && data != nullptr) {
-        value = data;
-        H5free_memory(data);
-      }
-    } else {
-      const std::size_t size = H5Tget_size(type.id());
-      std::string buffer(size + 1, '\0');
-      H5Tset_size(memory.id(), size + 1);
-      if (H5Aread(attribute, memory.id(), buffer.data()) >= 0) {
-        value = buffer.c_str();
-      }
-    }
-  }
-  H5Aclose(attribute);
-  return value;
-}
-
-// ---------- The dimensions of a variable ----------
-
-/// What a file says of a dimension of a variable.
-struct FileDimension {
-  /// whether a dimension scale is attached to it
-  bool scaled = false;
-  /// its name, and the attributes of its coordinate variable
-  GridAxisInfo info;
-  /// the coordinates of its nodes, in the order of the file; empty where the file has none
-  std::vector<double> coordinates;
-  /// whether there is a coordinate variable that does not give a number per node
-  bool unreadable = false;
-};
-
-/// The name of the first dimension scale into the string `op`.
-herr_t collectFirstScale(hid_t /*did*/, unsigned /*dim*/, hid_t scaleId, void* op) noexcept {
-  char buf[1024]{};
-  const ssize_t n = H5Iget_name(scaleId, buf, sizeof(buf));
-  if (n > 0) {
-    *static_cast<std::string*>(op) = buf;
-    return 1; // stop iteration
-  }
-  return 0;
-}
-
-/// The first `count` values of the coordinate variable `cdset`; nothing where it has fewer, or
-/// cannot be read as numbers.
-std::optional<std::vector<double>> readCoordinates(hid_t cdset, std::size_t count) {
-  const SpaceGuard fspace{H5Dget_space(cdset)};
-  if (!fspace.ok() || H5Sget_simple_extent_ndims(fspace.id()) != 1) {
-    return std::nullopt;
-  }
-  hsize_t extent = 0;
-  H5Sget_simple_extent_dims(fspace.id(), &extent, nullptr);
-  const hsize_t start = 0;
-  const auto wanted = static_cast<hsize_t>(count);
-  if (extent < wanted) {
-    return std::nullopt;
-  }
-  const SpaceGuard mspace{H5Screate_simple(1, &wanted, nullptr)};
-  std::vector<double> values(count);
-  if (!mspace.ok() ||
-      H5Sselect_hyperslab(fspace.id(), H5S_SELECT_SET, &start, nullptr, &wanted, nullptr) < 0 ||
-      H5Dread(cdset, H5T_NATIVE_DOUBLE, mspace.id(), fspace.id(), H5P_DEFAULT, values.data()) < 0) {
-    return std::nullopt;
-  }
-  return values;
-}
-
-/// Dimension `dimension` of `dataset`, of `nodes` nodes, as `file` describes it.
-FileDimension dimensionOf(hid_t file, hid_t dataset, unsigned dimension, std::size_t nodes) {
-  FileDimension found;
-  std::string scale;
-  H5DSiterate_scales(dataset, dimension, nullptr, collectFirstScale, &scale);
-  if (scale.empty()) {
-    return found;
-  }
-  found.scaled = true;
-  found.info.dimension = scale.size() > 1 && scale[0] == '/' ? scale.substr(1) : scale;
-  const DsetGuard variable{H5Dopen2(file, scale.c_str(), H5P_DEFAULT)};
-  if (!variable.ok()) {
-    found.unreadable = true;
-    return found;
-  }
-  // netCDF-4 gives a dimension without a coordinate variable a scale as well, whose values are
-  // zeros and mean nothing; only its name tells it apart
-  constexpr std::string_view Placeholder = "This is a netCDF dimension but not a netCDF variable.";
-  if (stringAttribute(variable.id(), "NAME").compare(0, Placeholder.size(), Placeholder) == 0) {
-    return found;
-  }
-  found.info.units = stringAttribute(variable.id(), "units");
-  found.info.positive = stringAttribute(variable.id(), "positive");
-  found.info.standardName = stringAttribute(variable.id(), "standard_name");
-  if (auto coordinates = readCoordinates(variable.id(), nodes)) {
-    found.coordinates = std::move(*coordinates);
-  } else {
-    found.unreadable = true;
-  }
-  return found;
-}
-
-/// Whether `dataset` is a dimension scale itself, as netCDF-4 makes a variable that has the name of
-/// its first dimension. HDF5 attaches no scales to a scale, so that nothing says where the nodes of
-/// such a variable are.
-bool isScale(hid_t dataset) { return H5DSis_scale(dataset) > 0; }
-
 /// The nodes of an axis: `origin` the lowest coordinate, `delta` the mean distance, and whether the
 /// file has them from the highest coordinate to the lowest.
 struct AxisNodes {
@@ -297,34 +142,6 @@ AxisNodes nodesOf(const std::vector<double>& coordinates, std::size_t nodes) {
   return axis;
 }
 
-/// The file `path`, to look at: negative for one that is not there or no HDF5 file, about which
-/// HDF5 prints nothing here.
-hid_t openQuietly(const std::string& path) {
-  H5E_auto2_t report = nullptr;
-  void* data = nullptr;
-  const bool known = H5Eget_auto2(H5E_DEFAULT, &report, &data) >= 0;
-  if (known) {
-    H5Eset_auto2(H5E_DEFAULT, nullptr, nullptr);
-  }
-  const hid_t file = H5Fopen(path.c_str(), H5F_ACC_RDONLY, H5P_DEFAULT);
-  if (known) {
-    H5Eset_auto2(H5E_DEFAULT, report, data);
-  }
-  return file;
-}
-
-/// The data set of the variable `name` of `file`. netCDF-4 stores one that has the name of a
-/// dimension, but not its coordinates, under another name: under its own lies the scale of the
-/// dimension then.
-hid_t openVariable(hid_t file, const std::string& name) {
-  const auto group = name.rfind('/') + 1; // 0 without a group
-  const std::string apart = name.substr(0, group) + "_nc4_non_coord_" + name.substr(group);
-  if (H5Lexists(file, apart.c_str(), H5P_DEFAULT) > 0) {
-    return H5Dopen2(file, apart.c_str(), H5P_DEFAULT);
-  }
-  return H5Dopen2(file, name.c_str(), H5P_DEFAULT);
-}
-
 /// A dimension of `nodes` nodes whose coordinates decrease in the file, `stride` values apart.
 struct Turned {
   std::size_t nodes;
@@ -350,15 +167,14 @@ void turnRound(T* values, std::size_t count, const std::vector<Turned>& turned) 
 // ---------- Read distribution ----------
 
 struct DistributeReadCtx {
-  hid_t dset;
+  const GridVariable& variable;
+  /// the nodes of the slowest dimension to read: all of them, or a slice of the window. `data` and
+  /// `bytes` describe only the region being read, so the broadcast moves the slice and not the
+  /// whole buffer.
+  std::size_t first;
+  std::size_t count;
   void* data;
   std::size_t bytes;
-  hid_t memType;
-  /// H5S_ALL for a whole-dataset read, or a selected file/memory space pair for
-  /// a window slice. `data` and `bytes` describe only the region being read, so
-  /// the broadcast moves the slice and not the whole buffer.
-  hid_t fileSpace;
-  hid_t memSpace;
   /// the dimensions to turn round, once the values are read
   const std::vector<Turned>& turned;
   ElementType type;
@@ -368,8 +184,8 @@ struct DistributeReadCtx {
   MPI_Comm leaderComm;
 };
 
-/// Performs the H5Dread on whichever rank is supposed to read and, if the
-/// broadcast option is active, propagates the result via MPI_Bcast.
+/// Reads the file on whichever rank is supposed to read and, if the broadcast
+/// option is active, propagates the result via MPI_Bcast.
 bool distributeRead(const DistributeReadCtx& c) noexcept {
   const bool bcast = c.comm != MPI_COMM_NULL && envOn("ASAGI_LITE_BCAST");
 
@@ -408,7 +224,7 @@ bool distributeRead(const DistributeReadCtx& c) noexcept {
 
   int readOk = 1;
   if (readsItself) {
-    if (H5Dread(c.dset, c.memType, c.memSpace, c.fileSpace, H5P_DEFAULT, c.data) < 0) {
+    if (!c.variable.read(c.first, c.count, c.data)) {
       readOk = 0;
     } else if (c.type == ElementType::Float) {
       turnRound(static_cast<float*>(c.data), c.bytes / sizeof(float), c.turned);
@@ -436,31 +252,34 @@ bool distributeRead(const DistributeReadCtx& c) noexcept {
 
 } // anonymous namespace
 
-std::optional<std::vector<AsagiAxis>> asagiAxesOf(const std::string& file,
-                                                  const std::string& variable) {
-  const FileGuard handle{openQuietly(file)};
-  if (!handle.ok()) {
+std::optional<std::vector<AsagiAxis>>
+    asagiAxesOf(const std::string& file, const std::string& variable, std::string* problem) {
+  const auto opened = openGridVariable(file, variable, problem);
+  if (opened == nullptr) {
     return std::nullopt;
   }
-  const DsetGuard dataset{openVariable(handle.id(), variable)};
-  if (!dataset.ok() || isScale(dataset.id())) {
+  const auto refuse = [&](const std::string& reason) {
+    if (problem != nullptr) {
+      *problem = reason;
+    }
     return std::nullopt;
+  };
+  if (opened->isScale()) {
+    return refuse("the variable has the name of its first dimension, so that the file gives no "
+                  "coordinates for its values");
   }
-  const SpaceGuard space{H5Dget_space(dataset.id())};
-  const int ndims = H5Sget_simple_extent_ndims(space.id());
-  if (ndims < 1 || static_cast<std::size_t>(ndims) > AsagiLiteGrid::MaxFileDimensions) {
-    return std::nullopt;
+  const auto& shape = opened->shape();
+  if (shape.empty() || shape.size() > AsagiLiteGrid::MaxFileDimensions) {
+    return refuse("the variable has " + std::to_string(shape.size()) + " dimensions, not 1 to " +
+                  std::to_string(AsagiLiteGrid::MaxFileDimensions));
   }
-  hsize_t dims[AsagiLiteGrid::MaxFileDimensions]{};
-  H5Sget_simple_extent_dims(space.id(), dims, nullptr);
-  const TypeGuard type{H5Dget_type(dataset.id())};
-  const bool compound = H5Tget_class(type.id()) == H5T_COMPOUND;
   std::vector<AsagiAxis> axes;
-  for (int i = 0; i < ndims; ++i) {
-    const auto nodes = static_cast<std::size_t>(dims[i]);
-    const auto dimension = dimensionOf(handle.id(), dataset.id(), static_cast<unsigned>(i), nodes);
+  for (std::size_t i = 0; i < shape.size(); ++i) {
+    const std::size_t nodes = shape[i];
+    const auto dimension = opened->dimension(i);
     // the component axis of a vector grid, as open() tells it
-    if (!dimension.scaled && i + 1 == ndims && ndims > 1 && !compound) {
+    if (!dimension.scaled && i + 1 == shape.size() && shape.size() > 1 &&
+        opened->members().empty()) {
       continue;
     }
     const auto found = nodesOf(dimension.coordinates, nodes);
@@ -485,23 +304,15 @@ std::optional<std::vector<AsagiAxis>> asagiAxesOf(const std::string& file,
 }
 
 std::optional<std::size_t> asagiValuesOf(const std::string& file, const std::string& variable) {
-  const FileGuard handle{openQuietly(file)};
-  if (!handle.ok()) {
+  const auto opened = openGridVariable(file, variable);
+  if (opened == nullptr) {
     return std::nullopt;
   }
-  const DsetGuard dataset{openVariable(handle.id(), variable)};
-  if (!dataset.ok()) {
-    return std::nullopt;
+  std::size_t values = std::max<std::size_t>(opened->members().size(), 1);
+  for (const std::size_t nodes : opened->shape()) {
+    values *= nodes;
   }
-  const SpaceGuard space{H5Dget_space(dataset.id())};
-  const auto elements = H5Sget_simple_extent_npoints(space.id());
-  if (elements < 0) {
-    return std::nullopt;
-  }
-  const TypeGuard type{H5Dget_type(dataset.id())};
-  const int members =
-      H5Tget_class(type.id()) == H5T_COMPOUND ? std::max(H5Tget_nmembers(type.id()), 1) : 1;
-  return static_cast<std::size_t>(elements) * static_cast<std::size_t>(members);
+  return values;
 }
 
 // ============================ Lifecycle ============================
@@ -543,19 +354,7 @@ void AsagiLiteGrid::close() noexcept {
   resetMetadata();
 }
 
-void AsagiLiteGrid::closeFile() noexcept {
-  // a grid of a store that lives until the process ends outlives HDF5, which closes every handle
-  // when it terminates: then there is nothing left to close
-  const auto close = [](hid_t& handle, herr_t (*closer)(hid_t)) {
-    if (handle >= 0 && H5Iis_valid(handle) > 0) {
-      closer(handle);
-    }
-    handle = -1;
-  };
-  close(memType_, H5Tclose);
-  close(dsetId_, H5Dclose);
-  close(fileId_, H5Fclose);
-}
+void AsagiLiteGrid::closeFile() noexcept { variable_.reset(); }
 
 void AsagiLiteGrid::freeBuffer() noexcept {
   int finalized = 0;
@@ -609,83 +408,33 @@ AsagiLiteGrid::Error AsagiLiteGrid::open(const std::string& filename,
   close();
   axes_ = axes;
 
-  // The handles stay open: a sliding window reads again on every advance.
-  fileId_ = H5Fopen(filename.c_str(), H5F_ACC_RDONLY, H5P_DEFAULT);
-  if (fileId_ < 0) {
+  // The file stays open: a sliding window reads again on every advance.
+  std::string reason;
+  variable_ = openGridVariable(filename, varname, &reason);
+  if (variable_ == nullptr) {
+    logWarning() << "AsagiLite:" << filename << ":" << (reason + ".").c_str();
     return Error::IoError;
   }
-  dsetId_ = openVariable(fileId_, varname);
-  if (dsetId_ < 0) {
-    close();
-    return Error::IoError;
-  }
-  const hid_t fidRaw = fileId_;
-  const hid_t dsetRaw = dsetId_;
 
   // -------- Shape --------
-  {
-    const SpaceGuard space{H5Dget_space(dsetRaw)};
-    const int ndims = H5Sget_simple_extent_ndims(space.id());
-    if (ndims < 1 || static_cast<std::size_t>(ndims) > MaxFileDimensions) {
-      return Error::BadRank;
-    }
-    hsize_t dims[MaxFileDimensions]{};
-    H5Sget_simple_extent_dims(space.id(), dims, nullptr);
-    ndims_ = static_cast<std::size_t>(ndims);
-    for (std::size_t i = 0; i < ndims_; ++i) {
-      size_[i] = static_cast<std::size_t>(dims[i]);
-    }
+  const auto& shape = variable_->shape();
+  if (shape.empty() || shape.size() > MaxFileDimensions) {
+    return Error::BadRank;
   }
+  ndims_ = shape.size();
+  std::ranges::copy(shape, size_.begin());
 
   // -------- Element type --------
   //
   // Floating point of 32 or 64 bits; or a compound of such members, all of one size -- the form
   // of ASAGI's files (`compound material { float rho; float mu; } data(y, x)`) -- whose members
   // are the components, in their order, read side by side as a trailing component axis would be.
-  {
-    const TypeGuard dtype{H5Dget_type(dsetRaw)};
-    std::size_t tsize = 0;
-    if (H5Tget_class(dtype.id()) == H5T_COMPOUND) {
-      const int members = H5Tget_nmembers(dtype.id());
-      if (members < 1) {
-        return Error::BadElementType;
-      }
-      for (int m = 0; m < members; ++m) {
-        const TypeGuard member{H5Tget_member_type(dtype.id(), static_cast<unsigned>(m))};
-        const std::size_t size = H5Tget_size(member.id());
-        if (H5Tget_class(member.id()) != H5T_FLOAT || (tsize != 0 && size != tsize)) {
-          return Error::BadElementType;
-        }
-        tsize = size;
-      }
-      members_ = static_cast<std::size_t>(members);
-    } else if (H5Tget_class(dtype.id()) == H5T_FLOAT) {
-      tsize = H5Tget_size(dtype.id());
-    } else {
-      return Error::BadElementType;
-    }
-    if (tsize == 4) {
-      elemType_ = ElementType::Float;
-    } else if (tsize == 8) {
-      elemType_ = ElementType::Double;
-    } else {
-      return Error::BadElementType;
-    }
-    if (members_ > 0) {
-      // the members side by side, of the native type, matched by name
-      memType_ = H5Tcreate(H5T_COMPOUND, members_ * tsize);
-      memberNames_.clear();
-      for (std::size_t m = 0; m < members_; ++m) {
-        char* member = H5Tget_member_name(dtype.id(), static_cast<unsigned>(m));
-        H5Tinsert(memType_,
-                  member,
-                  m * tsize,
-                  elemType_ == ElementType::Float ? H5T_NATIVE_FLOAT : H5T_NATIVE_DOUBLE);
-        memberNames_.emplace_back(member);
-        H5free_memory(member);
-      }
-    }
+  if (!variable_->elementType().has_value()) {
+    return Error::BadElementType;
   }
+  elemType_ = *variable_->elementType();
+  memberNames_ = variable_->members();
+  members_ = memberNames_.size();
 
   // -------- Strides (row-major), in values: the members of a compound side by side --------
   stride_[ndims_ - 1] = std::max<std::size_t>(members_, 1);
@@ -697,7 +446,7 @@ AsagiLiteGrid::Error AsagiLiteGrid::open(const std::string& filename,
   //
   // The geometry of an axis from its coordinate variable (nodesOf()), and whether the declaration
   // is that of the file: the lookups are written for the axes it declares, uniform or of knots.
-  if (isScale(dsetRaw)) {
+  if (variable_->isScale()) {
     logWarning() << "AsagiLite:" << filename << ":" << varname.c_str()
                  << "has the name of its first dimension, so that the file gives no coordinates "
                     "for its values; rename the variable or the dimension.";
@@ -707,7 +456,7 @@ AsagiLiteGrid::Error AsagiLiteGrid::open(const std::string& filename,
   std::vector<FileDimension> dimensions;
   fileAxes_.clear();
   for (std::size_t i = 0; i < ndims_; ++i) {
-    dimensions.push_back(dimensionOf(fidRaw, dsetRaw, static_cast<unsigned>(i), size_[i]));
+    dimensions.push_back(variable_->dimension(i));
     fileAxes_.push_back(dimensions.back().info);
   }
   // A trailing dimension with no dimension scale is the component axis of a vector grid -- there is
@@ -968,50 +717,20 @@ AsagiLiteGrid::Error
   }
   const std::size_t elemSize = (elemType_ == ElementType::Float) ? 4 : 8;
   void* dest = static_cast<char*>(data_) + sliceOffset(destSlot) * elemSize;
-  const hid_t memType = members_ > 0                        ? memType_
-                        : (elemType_ == ElementType::Float) ? H5T_NATIVE_FLOAT
-                                                            : H5T_NATIVE_DOUBLE;
-
-  hid_t fileSpace = H5S_ALL;
-  hid_t memSpace = H5S_ALL;
-  SpaceGuard fspace{-1};
-  SpaceGuard mspace{-1};
-  const bool partial = timeAxis_.has_value() && count < numTimeSlices_;
-  if (partial) {
-    hsize_t start[MaxFileDimensions]{};
-    hsize_t block[MaxFileDimensions]{};
-    start[0] = first;
-    block[0] = count;
-    for (std::size_t i = 1; i < ndims_; ++i) {
-      start[i] = 0;
-      block[i] = size_[i];
-    }
-    fspace = SpaceGuard{H5Dget_space(dsetId_)};
-    if (!fspace.ok() ||
-        H5Sselect_hyperslab(fspace.id(), H5S_SELECT_SET, start, nullptr, block, nullptr) < 0) {
-      return Error::IoError;
-    }
-    mspace = SpaceGuard{H5Screate_simple(static_cast<int>(ndims_), block, nullptr)};
-    if (!mspace.ok()) {
-      return Error::IoError;
-    }
-    fileSpace = fspace.id();
-    memSpace = mspace.id();
-  }
-
   std::vector<Turned> turned;
   for (std::size_t i = 0; i < ndims_; ++i) {
     if (descends_[i]) {
       turned.push_back(Turned{size_[i], stride_[i]});
     }
   }
+  // a grid without a time axis is one slice, the whole variable
+  const bool windowed = timeAxis_.has_value();
   const DistributeReadCtx ctx{
-      /*dset=*/dsetId_,
+      /*variable=*/*variable_,
+      /*first=*/windowed ? first : 0,
+      /*count=*/windowed ? count : size_[0],
       /*data=*/dest,
       /*bytes=*/count * sliceBytes_,
-      /*memType=*/memType,
-      /*fileSpace=*/fileSpace,
-      /*memSpace=*/memSpace,
       /*turned=*/turned,
       /*type=*/elemType_,
       /*owner=*/owner_,

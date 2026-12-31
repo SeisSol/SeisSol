@@ -14,6 +14,7 @@
 #include "Reader/Datafield/AsagiLite.h"
 #include "Reader/Datafield/Grid.h"
 #include "Reader/Datafield/GridFactory.h"
+#include "Reader/Datafield/GridFile.h"
 #include "TestHelper.h"
 
 #include <algorithm>
@@ -21,6 +22,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <fstream>
+#include <ios>
+#include <iterator>
 #include <limits>
 #include <mpi.h>
 #include <netcdf.h>
@@ -866,6 +870,362 @@ TEST_CASE("Datafield AsagiLite: the declaration of an axis has to be that of the
     REQUIRE(described->size() == 1);
     CHECK((*described)[0].kind == kind);
   }
+}
+
+namespace {
+
+/// The formats of a file that netCDF writes, by the mode of nc_create: NetCDF-4, and the three
+/// versions of the classic format, 1, 2 and 5.
+const std::vector<int>& fileFormats() {
+  static const std::vector<int> Formats = {NC_NETCDF4, 0, NC_64BIT_OFFSET, NC_64BIT_DATA};
+  return Formats;
+}
+
+/// Whether the netCDF of this build writes the format `mode` (version 5 is optional).
+bool writesFormat(int mode) {
+  const std::string path = "seissol-test-asagilite-format-" + std::to_string(::getpid()) + ".nc";
+  int file = 0;
+  const bool writes = nc_create(path.c_str(), mode | NC_CLOBBER, &file) == NC_NOERR;
+  if (writes) {
+    nc_close(file);
+  }
+  std::remove(path.c_str());
+  return writes;
+}
+
+/// The bytes of a file, and a file of bytes.
+std::string bytesOf(const std::string& path) {
+  std::ifstream stream(path, std::ios::binary);
+  return {std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
+}
+void writeBytes(const std::string& path, const std::string& bytes) {
+  std::ofstream(path, std::ios::binary)
+      .write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+}
+
+/// A file in the format `mode` with what the header of the classic format may have: the variables
+/// rho, of floats, mu, of doubles, and count, of integers, over t, z, y and x, with the value
+/// 1000 t + 100 z + 10 y + x at a node; coordinates of three types for t (2, 4, ...), z (30, 20 and
+/// 10) and y (0.5, 1, ...), and for x none, but another variable of this name; variables that do
+/// not fill four bytes; a single value; and attributes. Its times are its records if `unlimited`.
+/// Removed at the end of the scope.
+class MixedFile {
+  public:
+  static constexpr std::array<std::size_t, 4> Nodes = {5, 3, 4, 2};
+
+  MixedFile(int mode, bool unlimited)
+      : path_("seissol-test-asagilite-mixed-" + std::to_string(::getpid()) + ".nc") {
+    const auto ok = [](int status) { REQUIRE(status == NC_NOERR); };
+    int file = 0;
+    ok(nc_create(path_.c_str(), mode | NC_CLOBBER, &file));
+    std::array<int, 4> dims{};
+    ok(nc_def_dim(file, "t", unlimited ? NC_UNLIMITED : Nodes[0], &dims[0]));
+    ok(nc_def_dim(file, "z", Nodes[1], &dims[1]));
+    ok(nc_def_dim(file, "y", Nodes[2], &dims[2]));
+    ok(nc_def_dim(file, "x", Nodes[3], &dims[3]));
+    const std::array<double, 3> range = {-1.0, 0.0, 1.0};
+    ok(nc_put_att_text(file, NC_GLOBAL, "title", 5, "mixed"));
+    ok(nc_put_att_double(file, NC_GLOBAL, "range", NC_SHORT, range.size(), range.data()));
+    std::array<int, 9> variables{};
+    auto& [flag, t, z, y, x, rho, mu, count, single] = variables;
+    ok(nc_def_var(file, "flag", NC_BYTE, 1, dims.data(), &flag));
+    ok(nc_def_var(file, "t", NC_SHORT, 1, dims.data(), &t));
+    ok(nc_def_var(file, "z", NC_INT, 1, &dims[1], &z));
+    ok(nc_def_var(file, "y", NC_FLOAT, 1, &dims[2], &y));
+    ok(nc_def_var(file, "x", NC_DOUBLE, 2, &dims[2], &x));
+    ok(nc_def_var(file, "rho", NC_FLOAT, 4, dims.data(), &rho));
+    ok(nc_def_var(file, "mu", NC_DOUBLE, 4, dims.data(), &mu));
+    ok(nc_def_var(file, "count", NC_INT, 4, dims.data(), &count));
+    ok(nc_def_var(file, "single", NC_DOUBLE, 0, nullptr, &single));
+    ok(nc_put_att_text(file, t, "units", 1, "s"));
+    ok(nc_put_att_double(file, t, "valid_range", NC_DOUBLE, range.size(), range.data()));
+    ok(nc_put_att_text(file, z, "positive", 2, "up"));
+    ok(nc_put_att_text(file, z, "standard_name", 6, "height"));
+    // with the zero at its end
+    ok(nc_put_att_text(file, y, "units", 3, "km"));
+    ok(nc_enddef(file));
+    const std::array<std::size_t, 4> start{};
+    const std::array<double, 5> times = {2.0, 4.0, 6.0, 8.0, 10.0};
+    const std::array<double, 3> heights = {30.0, 20.0, 10.0};
+    const std::array<double, 4> places = {0.5, 1.0, 1.5, 2.0};
+    const std::array<double, 8> others = {9.0, 9.0, 9.0, 9.0, 9.0, 9.0, 9.0, 9.0};
+    ok(nc_put_vara_double(file, flag, start.data(), Nodes.data(), times.data()));
+    ok(nc_put_vara_double(file, t, start.data(), Nodes.data(), times.data()));
+    ok(nc_put_var_double(file, z, heights.data()));
+    ok(nc_put_var_double(file, y, places.data()));
+    ok(nc_put_var_double(file, x, others.data()));
+    ok(nc_put_var_double(file, single, others.data()));
+    std::vector<double> values;
+    for (std::size_t k = 0; k < Nodes[0] * Nodes[1] * Nodes[2] * Nodes[3]; ++k) {
+      values.push_back(valueAt(k / 24, k / 8 % 3, k / 2 % 4, k % 2));
+    }
+    for (const int variable : {rho, mu, count}) {
+      ok(nc_put_vara_double(file, variable, start.data(), Nodes.data(), values.data()));
+    }
+    ok(nc_close(file));
+  }
+  ~MixedFile() { std::remove(path_.c_str()); }
+  MixedFile(const MixedFile&) = delete;
+  MixedFile& operator=(const MixedFile&) = delete;
+  MixedFile(MixedFile&&) = delete;
+  MixedFile& operator=(MixedFile&&) = delete;
+
+  static double valueAt(std::size_t t, std::size_t z, std::size_t y, std::size_t x) {
+    return static_cast<double>(1000 * t + 100 * z + 10 * y + x);
+  }
+
+  [[nodiscard]] const std::string& path() const { return path_; }
+
+  private:
+  std::string path_;
+};
+
+} // namespace
+
+TEST_CASE("Datafield AsagiLite: a grid in the classic format of NetCDF") {
+  for (const int format : fileFormats()) {
+    if (!writesFormat(format)) {
+      MESSAGE("this netCDF does not write the format ", format);
+      continue;
+    }
+    for (const bool unlimited : {true, false}) {
+      CAPTURE(format);
+      CAPTURE(unlimited);
+      const MixedFile file(format, unlimited);
+      for (const std::string variable : {"rho", "mu"}) {
+        CAPTURE(variable);
+        df::AsagiLiteGrid grid;
+        REQUIRE(grid.open(file.path(), variable) == df::AsagiLiteGrid::Error::Success);
+        const df::ArrayView* view = grid.arrayView();
+        REQUIRE(view != nullptr);
+        REQUIRE(view->dimensions == 4);
+        CHECK(view->components == 1);
+        CHECK(view->type == (variable == "rho" ? df::ElementType::Float : df::ElementType::Double));
+        // x, y, z and t: x has no coordinates, and those of z decrease in the file
+        CHECK(std::vector<unsigned>(view->num, view->num + 4) == std::vector<unsigned>{2, 4, 3, 5});
+        CHECK(std::vector<double>(view->min, view->min + 4) ==
+              std::vector<double>{0.0, 0.5, 10.0, 2.0});
+        CHECK(std::vector<double>(view->deltaInv, view->deltaInv + 4) ==
+              std::vector<double>{1.0, 2.0, 0.1, 0.5});
+        std::vector<double> expected;
+        for (std::size_t k = 0; k < 120; ++k) {
+          expected.push_back(MixedFile::valueAt(k / 24, 2 - k / 8 % 3, k / 2 % 4, k % 2));
+        }
+        CHECK(valuesOf(*view) == expected);
+        const auto axes = grid.axisInfo();
+        REQUIRE(axes.size() == 4);
+        CHECK(axes[0].dimension == "x");
+        CHECK(axes[0].units.empty());
+        CHECK(axes[1].dimension == "y");
+        CHECK(axes[1].units == "km");
+        CHECK(axes[2].dimension == "z");
+        CHECK(axes[2].positive == "up");
+        CHECK(axes[2].standardName == "height");
+        CHECK(axes[3].dimension == "t");
+        CHECK(axes[3].units == "s");
+        CHECK(df::asagiValuesOf(file.path(), variable) == std::optional<std::size_t>(120));
+        const auto described = df::asagiAxesOf(file.path(), variable);
+        REQUIRE(described.has_value());
+        REQUIRE(described->size() == 4);
+        CHECK((*described)[2].lower == 10.0);
+        CHECK((*described)[2].upper == 30.0);
+        CHECK((*described)[3].nodes == 5);
+
+        // a window of the times, which reads the slices as it moves
+        df::AsagiLiteGrid sliding;
+        REQUIRE(
+            sliding.open(
+                file.path(), variable, df::Interpolation::Nearest, df::BoundaryMode::Clamp, 3) ==
+            df::AsagiLiteGrid::Error::Success);
+        REQUIRE(sliding.resizeWindow(4) == df::AsagiLiteGrid::Error::Success);
+        for (const double time : {2.0, 6.0, 10.0, 4.0}) {
+          CAPTURE(time);
+          REQUIRE(sliding.advanceTo(time) == df::AsagiLiteGrid::Error::Success);
+          const std::array<double, 4> point = {1.0, 1.5, 20.0, time};
+          double value = 0.0;
+          sliding.sample(point.data(), &value);
+          CHECK(value == MixedFile::valueAt(static_cast<std::size_t>(time / 2.0) - 1, 1, 2, 1));
+        }
+      }
+      const auto errorOf = [&](const std::string& variable) {
+        df::AsagiLiteGrid grid;
+        return grid.open(file.path(), variable);
+      };
+      CHECK(errorOf("count") == df::AsagiLiteGrid::Error::BadElementType);
+      CHECK(errorOf("single") == df::AsagiLiteGrid::Error::BadRank);
+      CHECK(errorOf("nothing") == df::AsagiLiteGrid::Error::IoError);
+      std::string problem;
+      CHECK_FALSE(df::asagiAxesOf(file.path(), "nothing", &problem).has_value());
+      CHECK(problem == "the file has no variable nothing");
+      CHECK_FALSE(df::asagiAxesOf(file.path(), "single", &problem).has_value());
+      CHECK(problem == "the variable has 0 dimensions, not 1 to 4");
+    }
+  }
+}
+
+TEST_CASE("Datafield AsagiLite: coordinates of every type of NetCDF") {
+  struct Case {
+    nc_type type;
+    /// whether version 5 of the classic format and NetCDF-4 only have it
+    bool late;
+    double first;
+  };
+  const double large = 0x1.0p+40;
+  const std::vector<Case> cases = {{NC_BYTE, false, -3.0},
+                                   {NC_SHORT, false, -300.0},
+                                   {NC_INT, false, -70000.0},
+                                   {NC_FLOAT, false, -0.5},
+                                   {NC_DOUBLE, false, 0.1},
+                                   {NC_UBYTE, true, 200.0},
+                                   {NC_USHORT, true, 60000.0},
+                                   {NC_UINT, true, 4e9},
+                                   {NC_INT64, true, -large},
+                                   {NC_UINT64, true, large}};
+  const std::string path = "seissol-test-asagilite-types-" + std::to_string(::getpid()) + ".nc";
+  const auto ok = [](int status) { REQUIRE(status == NC_NOERR); };
+  for (const int format : fileFormats()) {
+    if (!writesFormat(format)) {
+      continue;
+    }
+    CAPTURE(format);
+    for (const auto& [type, late, first] : cases) {
+      if (late && (format == 0 || format == NC_64BIT_OFFSET)) {
+        continue;
+      }
+      CAPTURE(type);
+      int file = 0;
+      int dim = 0;
+      int coordinates = 0;
+      int data = 0;
+      ok(nc_create(path.c_str(), format | NC_CLOBBER, &file));
+      ok(nc_def_dim(file, "a", 3, &dim));
+      ok(nc_def_var(file, "a", type, 1, &dim, &coordinates));
+      ok(nc_def_var(file, "v", NC_FLOAT, 1, &dim, &data));
+      ok(nc_enddef(file));
+      const std::array<double, 3> nodes = {first, first + 2.0, first + 4.0};
+      ok(nc_put_var_double(file, coordinates, nodes.data()));
+      ok(nc_put_var_double(file, data, nodes.data()));
+      ok(nc_close(file));
+      const auto axes = df::asagiAxesOf(path, "v");
+      REQUIRE(axes.has_value());
+      REQUIRE(axes->size() == 1);
+      CHECK((*axes)[0].kind == df::AxisKind::Uniform);
+      CHECK((*axes)[0].lower == first);
+      CHECK((*axes)[0].upper == first + 4.0);
+
+      if (format == NC_NETCDF4) {
+        continue;
+      }
+      // alone in the records of a file, a variable does not fill up to four bytes in each
+      ok(nc_create(path.c_str(), format | NC_CLOBBER, &file));
+      ok(nc_def_dim(file, "a", NC_UNLIMITED, &dim));
+      ok(nc_def_var(file, "a", type, 1, &dim, &coordinates));
+      ok(nc_enddef(file));
+      const std::size_t start = 0;
+      const std::size_t count = nodes.size();
+      ok(nc_put_vara_double(file, coordinates, &start, &count, nodes.data()));
+      ok(nc_close(file));
+      const auto alone = df::openGridVariable(path, "a");
+      REQUIRE(alone != nullptr);
+      CHECK(alone->shape() == std::vector<std::size_t>{3});
+      CHECK(alone->dimension(0).coordinates == std::vector<double>(nodes.begin(), nodes.end()));
+    }
+  }
+  // a text is no coordinates: the nodes count from zero
+  int file = 0;
+  int dim = 0;
+  int text = 0;
+  int data = 0;
+  ok(nc_create(path.c_str(), NC_CLOBBER, &file));
+  ok(nc_def_dim(file, "a", 3, &dim));
+  ok(nc_def_var(file, "a", NC_CHAR, 1, &dim, &text));
+  ok(nc_def_var(file, "v", NC_FLOAT, 1, &dim, &data));
+  ok(nc_enddef(file));
+  ok(nc_put_var_text(file, text, "abc"));
+  ok(nc_close(file));
+  const auto axes = df::asagiAxesOf(path, "v");
+  REQUIRE(axes.has_value());
+  CHECK((*axes)[0].lower == 0.0);
+  CHECK((*axes)[0].upper == 2.0);
+  std::remove(path.c_str());
+}
+
+TEST_CASE("Datafield AsagiLite: a file in the classic format that is not whole") {
+  const std::string path = "seissol-test-asagilite-broken-" + std::to_string(::getpid()) + ".nc";
+  const auto problemOf = [&](const std::string& bytes, const std::string& variable) {
+    writeBytes(path, bytes);
+    std::string problem;
+    const auto opened = df::openGridVariable(path, variable, &problem);
+    CHECK((opened == nullptr) == !problem.empty());
+    return problem;
+  };
+  const std::string records = bytesOf(MixedFile(0, true).path());
+  const std::string fixed = bytesOf(MixedFile(0, false).path());
+
+  // as a program writes it into a stream, without the number of records
+  std::string streamed = records;
+  streamed.replace(4, 4, "\xff\xff\xff\xff");
+  REQUIRE(problemOf(streamed, "mu").empty());
+  const auto variable = df::openGridVariable(path, "mu");
+  REQUIRE(variable != nullptr);
+  CHECK(variable->shape() == std::vector<std::size_t>{5, 3, 4, 2});
+  std::vector<double> values(24);
+  REQUIRE(variable->read(4, 1, values.data()));
+  CHECK(values.back() == MixedFile::valueAt(4, 2, 3, 1));
+  CHECK_FALSE(variable->read(5, 1, values.data()));
+
+  // more records than there are, and a file that ends too soon: in the values, in the header,
+  // and in the magic
+  std::string more = records;
+  more[7] = 6;
+  CHECK(problemOf(more, "rho") == "the file ends before the values of the variable rho do");
+  CHECK(problemOf(fixed.substr(0, fixed.size() - 500), "count") ==
+        "the file ends before the values of the variable count do");
+  CHECK(problemOf(fixed.substr(0, 100), "rho") == "the file ends in the middle of its header");
+  CHECK(problemOf(fixed.substr(0, 3), "rho") ==
+        "the file is neither HDF5, as NetCDF-4 is, nor in the classic format of NetCDF");
+  std::string tag = fixed;
+  tag[11] = 9;
+  CHECK(problemOf(tag, "rho") == "the file has a header that is not of the format");
+  std::remove(path.c_str());
+  std::string problem;
+  CHECK(df::openGridVariable(path, "rho", &problem) == nullptr);
+  CHECK(problem == "there is no such file, or it cannot be read");
+
+  // whatever the header says, a variable that opens has all its values in the file
+  std::uint64_t state = 0x9e3779b97f4a7c15ULL;
+  const auto next = [&state](std::uint64_t below) {
+    state ^= state << 13U;
+    state ^= state >> 7U;
+    state ^= state << 17U;
+    return static_cast<std::size_t>(state % below);
+  };
+  std::size_t opens = 0;
+  for (std::size_t k = 0; k < 1000; ++k) {
+    CAPTURE(k);
+    std::string bytes = k % 2 == 0 ? records : fixed;
+    for (std::size_t changes = 1 + next(3); changes > 0; --changes) {
+      bytes[next(800)] = static_cast<char>(next(3) == 0 ? next(256) : next(16));
+    }
+    writeBytes(path, bytes);
+    const auto opened = df::openGridVariable(path, k % 3 == 0 ? "rho" : "mu");
+    if (opened == nullptr || !opened->elementType().has_value() || opened->shape().empty()) {
+      continue;
+    }
+    ++opens;
+    std::size_t size = opened->elementType() == df::ElementType::Float ? 4 : 8;
+    for (const std::size_t nodes : opened->shape()) {
+      size *= nodes;
+    }
+    REQUIRE(size <= bytes.size());
+    std::vector<char> read(size);
+    CHECK(opened->read(0, opened->shape().front(), read.data()));
+    for (std::size_t d = 0; d < opened->shape().size(); ++d) {
+      CHECK(opened->dimension(d).coordinates.size() <= bytes.size());
+    }
+  }
+  CHECK(opens > 100);
+  std::remove(path.c_str());
 }
 
 } // namespace seissol::unit_test

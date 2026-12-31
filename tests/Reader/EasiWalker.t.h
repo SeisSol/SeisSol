@@ -755,6 +755,57 @@ TEST_CASE("easi walker: a grid of ASAGI samples as easi's" * doctest::test_suite
   }
 }
 
+TEST_CASE("easi walker: a grid of ASAGI in the classic format of NetCDF" *
+          doctest::test_suite("reader")) {
+  asagiModule();
+  const Files files;
+  const std::vector<float> xs = {0.0F, 0.1F, 0.2F, 0.3F, 0.4F};
+  const std::vector<float> ys = {3.0F, 2.0F, 1.0F, 0.0F};
+  // its versions 1, 2 and 5, the last of which netCDF may lack
+  for (const int format : {0, NC_64BIT_OFFSET, NC_64BIT_DATA}) {
+    CAPTURE(format);
+    const std::string grid = "classic" + std::to_string(format) + ".nc";
+    int file = 0;
+    if (nc_create(files.path(grid).c_str(), format | NC_CLOBBER, &file) != NC_NOERR) {
+      MESSAGE("this netCDF does not write the format ", format);
+      continue;
+    }
+    std::array<int, 2> dims{};
+    int y = 0;
+    int x = 0;
+    int data = 0;
+    REQUIRE(nc_def_dim(file, "y", ys.size(), &dims[0]) == NC_NOERR);
+    REQUIRE(nc_def_dim(file, "x", xs.size(), &dims[1]) == NC_NOERR);
+    REQUIRE(nc_def_var(file, "y", NC_FLOAT, 1, &dims[0], &y) == NC_NOERR);
+    REQUIRE(nc_def_var(file, "x", NC_FLOAT, 1, &dims[1], &x) == NC_NOERR);
+    REQUIRE(nc_def_var(file, "data", NC_FLOAT, 2, dims.data(), &data) == NC_NOERR);
+    REQUIRE(nc_enddef(file) == NC_NOERR);
+    std::vector<float> values;
+    for (std::size_t j = 0; j < ys.size(); ++j) {
+      for (std::size_t i = 0; i < xs.size(); ++i) {
+        values.push_back(static_cast<float>(roughMaterial(i, j)[0]));
+      }
+    }
+    REQUIRE(nc_put_var_float(file, y, ys.data()) == NC_NOERR);
+    REQUIRE(nc_put_var_float(file, x, xs.data()) == NC_NOERR);
+    REQUIRE(nc_put_var_float(file, data, values.data()) == NC_NOERR);
+    REQUIRE(nc_close(file) == NC_NOERR);
+    for (const std::string interpolation : {"nearest", "linear", "cubic"}) {
+      if (interpolation == "cubic" && !EasiKernel) {
+        continue;
+      }
+      CAPTURE(interpolation);
+      // one parameter: the format has no compounds
+      std::string model = asagiModel(grid, interpolation);
+      model.replace(model.find("[rho, mu]"), 9, "[rho]");
+      sameAsEasi(files.write("classic.yaml", model),
+                 {"rho"},
+                 pointsIn(-0.5, 3.5, {0.0, 0.1, 0.3, 1.0, 3.0}, 1000),
+                 interpolation == "nearest" ? 0.0 : GridUlps);
+    }
+  }
+}
+
 TEST_CASE("easi walker: a grid of ASAGI whose nodes lie at different distances" *
           doctest::test_suite("reader")) {
   asagiModule();
@@ -1414,15 +1465,7 @@ TEST_CASE("easi walker: the special components give easi's bits" * doctest::test
 TEST_CASE("easi walker: a grid that cannot be read says why" * doctest::test_suite("reader")) {
   const Files files;
   writeAsagi(files.path("grid.nc"), {0.0F, 1.0F, 2.0F}, {0.0F, 1.0F}, roughMaterial);
-  // the same axes in the classic format, which is not HDF5
-  int file = 0;
-  REQUIRE(nc_create(files.path("classic.nc").c_str(), NC_CLOBBER, &file) == NC_NOERR);
-  int dims[2] = {};
-  int data = 0;
-  REQUIRE(nc_def_dim(file, "y", 2, &dims[0]) == NC_NOERR);
-  REQUIRE(nc_def_dim(file, "x", 3, &dims[1]) == NC_NOERR);
-  REQUIRE(nc_def_var(file, "data", NC_FLOAT, 2, dims, &data) == NC_NOERR);
-  REQUIRE(nc_close(file) == NC_NOERR);
+  files.write("text.nc", "x y data\n0 0 1\n");
 
   const auto problem = [&](const std::string& grid, const std::string& variable) -> std::string {
     std::string model = asagiModel(grid, "linear");
@@ -1438,15 +1481,17 @@ TEST_CASE("easi walker: a grid that cannot be read says why" * doctest::test_sui
     return {};
   };
   CHECK(problem("grid.nc", "data").empty());
-  CHECK(problem("nogrid.nc", "data").find("there is no file ") != std::string::npos);
-  CHECK(problem("nogrid.nc", "data").find("nogrid.nc") != std::string::npos);
-  for (const auto& [grid, variable] : std::vector<std::pair<std::string, std::string>>{
-           {"classic.nc", "data"}, {"grid.nc", "density"}}) {
-    CAPTURE(grid);
+  const std::vector<std::array<std::string, 3>> cases = {
+      {"nogrid.nc", "data", "there is no such file, or it cannot be read"},
+      {"grid.nc", "density", "the file has no variable density"},
+      {"text.nc",
+       "data",
+       "the file is neither HDF5, as NetCDF-4 is, nor in the classic format of NetCDF"}};
+  for (const auto& [grid, variable, reason] : cases) {
     const std::string said = problem(grid, variable);
     CAPTURE(said);
     CHECK(said.find("there is no grid `" + variable + "` to read in ") != std::string::npos);
-    CHECK(said.find(grid + ", which has to be HDF5: NetCDF-4 is") != std::string::npos);
+    CHECK(said.find(grid + ": " + reason) != std::string::npos);
   }
 }
 

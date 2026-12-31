@@ -12,8 +12,10 @@ add_library(seissol-reader OBJECT
     Datafield/CellData.cpp
     Datafield/Grid.cpp
     Datafield/GridFactory.cpp
+    Datafield/GridFile.cpp
     Datafield/GridUpdateModule.cpp
     Datafield/InlineGrid.cpp
+    Datafield/NetcdfClassic.cpp
     Datafield/ScecGrid.cpp
     Datafield/TableGrid.cpp
     Datafield/Interpolation.cpp

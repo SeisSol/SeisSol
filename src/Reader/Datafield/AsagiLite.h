@@ -7,16 +7,15 @@
 #ifndef SEISSOL_SRC_READER_DATAFIELD_ASAGILITE_H_
 #define SEISSOL_SRC_READER_DATAFIELD_ASAGILITE_H_
 
+#include "Grid.h"
+#include "GridFile.h"
+#include "Interpolation.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
-// This header owns raw HDF5 handles, so it needs hdf5.h. That is acceptable
-// because nothing outside the factory includes it: consumers go through Grid.
-#include "Grid.h"
-#include "Interpolation.h"
-
-#include <hdf5.h>
 #include <limits>
+#include <memory>
 #include <mpi.h>
 #include <optional>
 #include <string>
@@ -38,17 +37,19 @@ struct AsagiAxis {
 
 /// The axes of the grid of `variable` in `file`, in grid order (the fastest dimension of the file
 /// first, without a component axis), as ASAGI reads them; nothing where the file or the variable
-/// cannot be read.
+/// cannot be read, and then `problem`, if given, says why.
 [[nodiscard]] std::optional<std::vector<AsagiAxis>> asagiAxesOf(const std::string& file,
-                                                                const std::string& variable);
+                                                                const std::string& variable,
+                                                                std::string* problem = nullptr);
 
 /// How many values `variable` has in `file`, every component of every node; nothing where the file
 /// or the variable cannot be read.
 [[nodiscard]] std::optional<std::size_t> asagiValuesOf(const std::string& file,
                                                        const std::string& variable);
 
-/// Replacement for an ASAGI grid that loads a NetCDF-4/HDF5 file once into
-/// memory and serves local lookups afterwards.
+/// Replacement for an ASAGI grid that loads a file once into memory and serves
+/// local lookups afterwards: a NetCDF-4 or another HDF5 file, or one in the
+/// classic format of NetCDF (GridFile.h).
 ///
 /// MPI is a hard requirement; consumers must link against MPI (and typically
 /// against parallel HDF5).
@@ -77,7 +78,8 @@ struct AsagiAxis {
 ///     one size, ASAGI's form; the members are the components, in their order
 /// The last dimension is that of the components where it has no dimension scale at all. netCDF-4
 /// gives every dimension one, a placeholder where the file has no coordinate variable: such a
-/// dimension is an axis whose nodes count from zero, as for ASAGI.
+/// dimension is an axis whose nodes count from zero, as for ASAGI. In the classic format of NetCDF,
+/// which has no compounds either, every dimension is an axis.
 ///
 /// COORDINATES: those of an axis increase or decrease in the file; the nodes of an axis whose
 /// coordinates decrease are turned round as they are read, so that every axis of the grid
@@ -249,8 +251,6 @@ class AsagiLiteGrid final : public Grid {
   std::size_t members_ = 0;
   /// their names, in their order
   std::vector<std::string> memberNames_;
-  /// The type a compound element is read as: its members side by side, native.
-  hid_t memType_ = -1;
 
   std::size_t ndims_ = 0;
   /// what the file says about its dimensions, in its order
@@ -262,8 +262,7 @@ class AsagiLiteGrid final : public Grid {
   std::array<std::vector<double>, MaxGridDimensions> knots_{};
   std::array<std::vector<double>, MaxGridDimensions> inverseSpacings_{};
   /// Kept open for the lifetime of the grid: a sliding window has to read again.
-  hid_t fileId_ = -1;
-  hid_t dsetId_ = -1;
+  std::unique_ptr<GridVariable> variable_;
   /// Resident portion of the time axis. count == numTimeSlices_ for a static
   /// grid or one that fits entirely, in which case advanceTo() never reads.
   TimeWindow window_;
