@@ -30,6 +30,7 @@ add_library(seissol-expr OBJECT
     SderivLibrary.cpp
     SderivSyntax.cpp
     Sha256.cpp
+    SubnormalNumbers.cpp
     Types.cpp
 )
 

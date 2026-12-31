@@ -12,6 +12,7 @@
 #include "Expr/Interval.h"
 #include "Expr/Ir.h"
 #include "Expr/Program.h"
+#include "Expr/SubnormalNumbers.h"
 #include "Expr/Types.h"
 
 #include <algorithm>
@@ -1111,6 +1112,7 @@ std::size_t Proofs::count(Verdict verdict) const {
 }
 
 Proofs prove(const Program& program, const Domain& domain, const ProofOptions& options) {
+  const SubnormalNumbers subnormal;
   return Prover(program, domain, options).run();
 }
 

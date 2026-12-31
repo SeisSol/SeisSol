@@ -11,6 +11,7 @@
 #include "Expr/Ir.h"
 #include "Expr/Lower.h"
 #include "Expr/Program.h"
+#include "Expr/SubnormalNumbers.h"
 #include "Reader/Datafield/Interpolation.h"
 #include "Reader/Scripting/DataTable.h"
 #include "utils/logger.h"
@@ -887,6 +888,7 @@ void TileInterpreter<T>::precompute(const TileIo<T>& io,
   if (!lowered_->hasPrecompute()) {
     return;
   }
+  const SubnormalNumbers subnormal;
   for (const PointRange& range : resolvePartitions(partitions, numPoints)) {
     for (std::size_t first = range.begin; first < range.end; first += tileSize_) {
       const std::size_t count = std::min(tileSize_, range.end - first);
@@ -910,6 +912,7 @@ void TileInterpreter<T>::run(TileIo<T>& io,
                              std::size_t numPoints,
                              T* persistent,
                              const std::vector<PointRange>& partitions) {
+  const SubnormalNumbers subnormal;
   for (const PointRange& range : resolvePartitions(partitions, numPoints)) {
     for (std::size_t first = range.begin; first < range.end; first += tileSize_) {
       const std::size_t count = std::min(tileSize_, range.end - first);
@@ -998,7 +1001,10 @@ std::string interpreterFault() {
       {"an infinity minus itself is not NaN",
        arena.pw(Fn::Sub, arena.konst(Inf), arena.konst(Inf)),
        Nan},
-      {"the sign of zero is lost", arena.pw(Fn::Mul, arena.konst(0.0), arena.konst(-1.0)), -0.0}};
+      {"the sign of zero is lost", arena.pw(Fn::Mul, arena.konst(0.0), arena.konst(-1.0)), -0.0},
+      {"a number below the smallest normal one is taken for zero",
+       arena.pw(Fn::Mul, arena.konst(0x1p-600), arena.konst(0x1p-460)),
+       0x1p-1060}};
   for (std::size_t i = 0; i < cases.size(); ++i) {
     program.addOutput("u" + std::to_string(i), reader::scripting::DataType::F64, cases[i].value);
   }

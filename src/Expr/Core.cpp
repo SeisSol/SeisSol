@@ -12,6 +12,7 @@
 #include "Expr/Program.h"
 #include "Expr/SderivFrontend.h"
 #include "Expr/Sha256.h"
+#include "Expr/SubnormalNumbers.h"
 #include "Reader/Datafield/Grid.h"
 #include "Reader/Scripting/DataTable.h"
 #include "utils/logger.h"
@@ -1897,12 +1898,17 @@ void checkProvenance(const Program& program,
 }
 
 Program loadCore(const std::string& text, const std::string& file) {
+  const SubnormalNumbers subnormal;
   Lexer lexer(text, file);
   static_cast<void>(lexer.header());
   Loader loader(lexer.tokens(), file, text);
   return loader.run();
 }
 
-std::string printCore(const Program& program) { return Printer(program).run(); }
+std::string printCore(const Program& program) {
+  // std::to_chars() writes 0 for one where the thread takes them for zero
+  const SubnormalNumbers subnormal;
+  return Printer(program).run();
+}
 
 } // namespace seissol::expr

@@ -15,6 +15,7 @@
 #include "Expr/Rewrite.h"
 #include "Expr/SderivLibrary.h"
 #include "Expr/SderivSyntax.h"
+#include "Expr/SubnormalNumbers.h"
 #include "Reader/Datafield/Grid.h"
 
 #include <algorithm>
@@ -4739,6 +4740,8 @@ std::map<std::string, std::vector<std::string>> recordTypes() {
 }
 
 Program compileSderivModule(const std::string& source, const SderivOptions& options) {
+  // for what the program fixes, which is the same in every build
+  const SubnormalNumbers subnormal;
   if (isCoreText(source)) {
     auto core = loadCore(source, options.file);
     if (const auto warning = options.warn ? sizeWarning(operationsOf(core)) : std::string();

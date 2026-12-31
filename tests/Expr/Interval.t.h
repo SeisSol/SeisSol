@@ -15,6 +15,7 @@
 #include "Expr/Interval.h"
 #include "Expr/Ir.h"
 #include "Expr/Program.h"
+#include "Expr/SubnormalNumbers.h"
 #include "Machine.h"
 
 #include <algorithm>
@@ -209,7 +210,8 @@ std::string wrongInterval(Fn fn, std::uint64_t seed, int rounds) {
   return {};
 }
 
-TEST_CASE("The interval of an operation holds what a backend may compute") {
+TEST_CASE_FIXTURE(SubnormalNumbers,
+                  "The interval of an operation holds what a backend may compute") {
   for (const Fn fn : operations()) {
     CAPTURE(name(fn));
     CHECK(wrongInterval<double>(fn, 1, 20000) == "");
@@ -242,12 +244,14 @@ std::string wrongContraction(std::uint64_t seed, int rounds) {
   return {};
 }
 
-TEST_CASE("The interval of a product contracted into a sum holds the values rounded once") {
+TEST_CASE_FIXTURE(SubnormalNumbers,
+                  "The interval of a product contracted into a sum holds the values rounded once") {
   CHECK(wrongContraction<double>(3, 100000) == "");
   CHECK(wrongContraction<float>(4, 100000) == "");
 }
 
-TEST_CASE("The interval of a conversion to binary32 holds the rounded values") {
+TEST_CASE_FIXTURE(SubnormalNumbers,
+                  "The interval of a conversion to binary32 holds the rounded values") {
   Draws<double> draws(5);
   std::string wrong;
   for (int round = 0; round < 100000 && wrong.empty(); ++round) {
@@ -269,7 +273,8 @@ TEST_CASE("The interval of a conversion to binary32 holds the rounded values") {
         Interval::of(std::numeric_limits<float>::max()));
 }
 
-TEST_CASE("The values an operation may have rounded lie in the unrounded interval") {
+TEST_CASE_FIXTURE(SubnormalNumbers,
+                  "The values an operation may have rounded lie in the unrounded interval") {
   // every number that rounds, or is flushed, into the interval
   Draws<float> draws(6);
   for (int round = 0; round < 20000; ++round) {
@@ -292,7 +297,8 @@ TEST_CASE("The values an operation may have rounded lie in the unrounded interva
   }
 }
 
-TEST_CASE("The numbers of a type in an interval, and the numbers around it") {
+TEST_CASE_FIXTURE(SubnormalNumbers,
+                  "The numbers of a type in an interval, and the numbers around it") {
   constexpr double Third = 1.0 / 3.0;
   const auto below = static_cast<double>(std::nextafter(static_cast<float>(Third), 0.0F));
   const auto above = static_cast<double>(static_cast<float>(Third));
@@ -322,7 +328,7 @@ inline Interval of(Fn fn, const Interval& x, const Interval& y = Interval::any()
   return apply(fn, args.data(), ComputeType::F64, Arithmetic{});
 }
 
-TEST_CASE("Intervals are as tight as the arithmetic") {
+TEST_CASE_FIXTURE(SubnormalNumbers, "Intervals are as tight as the arithmetic") {
   const auto unit = Interval::number(-1.0, 1.0);
   const auto one = Interval::of(1.0);
 
@@ -389,7 +395,7 @@ TEST_CASE("Intervals are as tight as the arithmetic") {
   CHECK(applyToSame(Fn::Div, Interval::number(1.0, 9.0), ComputeType::F64, {}) == one);
 }
 
-TEST_CASE("Conditions on intervals hold, fail or are open") {
+TEST_CASE_FIXTURE(SubnormalNumbers, "Conditions on intervals hold, fail or are open") {
   const auto truth = [](const Interval& condition) { return truthOf(condition); };
   const auto low = Interval::number(0.0, 1.0);
   const auto high = Interval::number(1.0, 2.0);
@@ -414,7 +420,7 @@ TEST_CASE("Conditions on intervals hold, fail or are open") {
   CHECK(truth(of(Fn::And, high, Interval::undefined())) == true);
 }
 
-TEST_CASE("Intervals as text") {
+TEST_CASE_FIXTURE(SubnormalNumbers, "Intervals as text") {
   CHECK(Interval::number(2600.0, 3300.5).text() == "2600 to 3300.5");
   CHECK(Interval::of(2670.0).text() == "2670");
   CHECK(Interval{0.0, Inf, true}.text() == "0 to inf, or NaN");

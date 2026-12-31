@@ -18,6 +18,7 @@
 #include "Expr/Core.h"
 #include "Expr/Ir.h"
 #include "Expr/Program.h"
+#include "Expr/SubnormalNumbers.h"
 #include "Reader/Datafield/Grid.h"
 #include "Reader/Scripting/DataTable.h"
 #include "Setup.h"
@@ -1047,7 +1048,10 @@ TEST_SUITE("expr conformance") {
     }
   }
 
-  TEST_CASE("the IEEE operations are correctly rounded, on every backend and in both types") {
+  // (the fixture: the expected values are subnormal numbers, too, in a process that has none)
+  TEST_CASE_FIXTURE(
+      SubnormalNumbers,
+      "the IEEE operations are correctly rounded, on every backend and in both types") {
     // in binary64 against MPFR with the exponent range and the subnormals of binary64; in binary32
     // against the correctly rounded binary64 result rounded once more, which for these operations
     // is the correctly rounded binary32 one (53 >= 2 * 24 + 2)

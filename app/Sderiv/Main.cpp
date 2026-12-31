@@ -18,6 +18,7 @@
 #include "Expr/Proofs.h"
 #include "Expr/Record.h"
 #include "Expr/SderivFrontend.h"
+#include "Expr/SubnormalNumbers.h"
 #include "Model/ScriptTypes.h"
 #include "Physics/ScriptDomain.h"
 #include "Reader/Datafield/Grid.h"
@@ -971,6 +972,7 @@ int diff(const std::vector<std::string>& args) {
 } // namespace
 
 int main(int argc, char* argv[]) {
+  const seissol::expr::SubnormalNumbers subnormal;
   // the materials as types of the full language, as a run of SeisSol has them
   seissol::model::registerScriptTypes();
   const std::vector<std::string> all(argv + 1, argv + argc);

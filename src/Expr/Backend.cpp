@@ -18,6 +18,7 @@
 #include "Expr/Rewrite.h"
 #include "Expr/RtcCpu.h"
 #include "Expr/RtcGpuDriver.h"
+#include "Expr/SubnormalNumbers.h"
 #include "Reader/Datafield/Grid.h"
 #include "Reader/Datafield/GridFactory.h"
 #include "Reader/Scripting/DataTable.h"
@@ -722,6 +723,7 @@ class CheckedKernel final : public Kernel {
   void precompute(const DataTable& table) override { inner_->precompute(table); }
 
   void run(const DataTable& table) override {
+    const SubnormalNumbers subnormal;
     if (checked_) {
       runTracked(&table, nullptr);
       return;
@@ -733,6 +735,7 @@ class CheckedKernel final : public Kernel {
   }
 
   void run(const KernelArgs& args) override {
+    const SubnormalNumbers subnormal;
     if (checked_) {
       runTracked(nullptr, &args);
       return;
@@ -1324,7 +1327,16 @@ PoolReference interpret(const Program& program,
       rounding[v] = spacingIn(type, reference.outputs[v]);
     }
   }
+  // of a number below the smallest normal one, a device may make zero
   reference.tolerance = rounding;
+  for (std::size_t v = 0; v < reference.tolerance.size(); ++v) {
+    const bool narrow = std::is_same_v<T, float> ||
+                        (v < storedValues && arithmetic.stored[v / points] == DataType::F32);
+    reference.tolerance[v] =
+        std::max(reference.tolerance[v],
+                 narrow ? static_cast<double>(std::numeric_limits<float>::min())
+                        : std::numeric_limits<double>::min());
+  }
   const auto beyond = [&] {
     for (std::size_t v = 0; v < backend.size(); ++v) {
       if (std::fabs(backend[v] - reference.stored[v]) > reference.tolerance[v]) {
@@ -1904,6 +1916,7 @@ void recordConsumer(const Program& program,
 }
 
 void finishRecords() {
+  const SubnormalNumbers subnormal;
   auto& state = records();
   const std::lock_guard<std::mutex> lock(state.mutex);
   for (auto& [key, tracker] : state.trackers) {
@@ -2213,6 +2226,7 @@ std::optional<BackendComparison> compareValues(const Program& program,
                                                bool strict,
                                                const std::vector<DataType>& stored,
                                                const PoolOperands& operands) {
+  const SubnormalNumbers subnormal;
   const auto& points = pool.points;
   const std::size_t stateCount = program.state().size();
   const Contractions contractions = contractionsOf(program);
@@ -2296,6 +2310,7 @@ std::vector<double> interpretValues(const Program& program,
                                     std::map<std::size_t, std::vector<std::uint8_t>>* branches,
                                     const std::vector<double>* states,
                                     bool raise) {
+  const SubnormalNumbers subnormal;
   const std::size_t outputs = program.outputs().size();
   const auto ids = internGrids(program, grids);
   const StoreArrays arrays(program, ids, grids, raise);
@@ -2683,6 +2698,8 @@ std::unique_ptr<Kernel> makeKernel(const Program& program,
                                    Binding& binding,
                                    GridStore& grids,
                                    const BackendOptions& options) {
+  // for the constants in the text of a kernel
+  const SubnormalNumbers subnormal;
   // A kernel is called whenever its consumer runs it. One that keeps to an interval of the program
   // makes it of the parts it calls (stepsOf(), outputsOfStates()), which have none.
   if (program.callInterval().has_value()) {

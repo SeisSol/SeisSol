@@ -9,6 +9,7 @@
 #include "Expr/Interp.h"
 #include "Expr/Ir.h"
 #include "Expr/Program.h"
+#include "Expr/SubnormalNumbers.h"
 #include "Reader/Datafield/Grid.h"
 #include "Reader/Scripting/LuaSyntax.h"
 
@@ -3931,6 +3932,8 @@ LuaMapTranslation translateLuaMap(expr::Program& program,
                                   expr::NodeId reach,
                                   const LuaOrigin& origin,
                                   const LuaOptions& options) {
+  // for the constants, which are the same in every build
+  const expr::SubnormalNumbers subnormal;
   const auto chunk = parse(code);
   // a value f keeps from one point to the next: easi runs the chunk once per thread, and f at
   // every point; a second run marks what f writes of that as stale, which f may not read first
@@ -3949,6 +3952,8 @@ LuaMapTranslation translateLuaMap(expr::Program& program,
 expr::Program translateLuaModule(const std::string& code,
                                  const LuaOrigin& origin,
                                  const LuaOptions& options) {
+  // for the constants, which are the same in every build
+  const expr::SubnormalNumbers subnormal;
   const auto chunk = parse(code);
   std::set<Location> stale;
   for (int run = 0;; ++run) {

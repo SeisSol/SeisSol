@@ -15,6 +15,7 @@
 #include "Expr/Program.h"
 #include "Expr/Record.h"
 #include "Expr/RtcGpu.h"
+#include "Expr/SubnormalNumbers.h"
 #include "Reader/Datafield/Grid.h"
 #include "Reader/Datafield/Interpolation.h"
 #include "Reader/Scripting/DataTable.h"
@@ -1662,6 +1663,7 @@ class RtcGpuKernel final : public Kernel {
                              std::min(DevicePoolSize, most));
     }
     if (!program_.state().empty()) {
+      const SubnormalNumbers subnormal;
       synchronize(args);
       call.states.resize(program_.state().size() * call.pool.points.size());
       PointReader reader(target_, queue_, accessible_, call.pool.points);
@@ -1676,6 +1678,7 @@ class RtcGpuKernel final : public Kernel {
   /// compareValues()), from what it read and wrote at the points of `call`, read back from the
   /// device. Nothing where that cannot be read.
   void compare(const KernelArgs& args, const Compared& call) {
+    const SubnormalNumbers subnormal;
     synchronize(args);
     // what a check found, before the interpreter finds it at the points it compares
     reportFailures();

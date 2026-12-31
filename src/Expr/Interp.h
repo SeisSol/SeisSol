@@ -262,7 +262,8 @@ extern template class TileIo<float>;
 /// from -O2 on). It evaluates operations whose result such an optimization changes --
 /// a NaN compared with itself, the maximum with a NaN and of two zeros, a division against the
 /// multiplication by the reciprocal, a product and a sum against their contraction, an infinity
-/// minus itself, the sign of zero -- and compares the bits.
+/// minus itself, the sign of zero, a product below the smallest normal number -- and compares the
+/// bits.
 [[nodiscard]] std::string interpreterFault();
 
 // A contiguous run of points the tiling must not cross, from

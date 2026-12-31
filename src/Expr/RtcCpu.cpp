@@ -15,6 +15,7 @@
 #include "Expr/Ir.h"
 #include "Expr/Lower.h"
 #include "Expr/Program.h"
+#include "Expr/SubnormalNumbers.h"
 #include "Reader/Datafield/Grid.h"
 #include "Reader/Datafield/Interpolation.h"
 #include "Reader/Scripting/DataTable.h"
@@ -857,6 +858,7 @@ class RtcCpuKernel final : public Kernel {
       }
       return true;
     };
+    const SubnormalNumbers subnormal;
     // the first tile with such a point
     std::size_t failedTile = end;
     const std::size_t tiles = end > begin ? (end - begin + tileSize_ - 1) / tileSize_ : 0;
@@ -874,6 +876,7 @@ class RtcCpuKernel final : public Kernel {
       std::vector<codegen::GridDescriptor> flagged = descriptors_;
 #pragma omp parallel
       {
+        const SubnormalNumbers subnormalHere;
         std::vector<T> input(inputTile_.size());
         std::vector<T> output(outputTile_.size());
         std::vector<T> state(stateTile_.size());

@@ -17,6 +17,7 @@
 #include "Expr/Ir.h"
 #include "Expr/Program.h"
 #include "Expr/SderivFrontend.h"
+#include "Expr/SubnormalNumbers.h"
 #include "Expr/Types.h"
 #include "Machine.h"
 #include "Reader/Datafield/Grid.h"
@@ -350,7 +351,9 @@ inline std::string wrongValue(std::uint64_t seed, ComputeType type, Counts& coun
   return wrong;
 }
 
-TEST_CASE("The interval of a node holds what a backend may compute at the points of a part") {
+TEST_CASE_FIXTURE(
+    SubnormalNumbers,
+    "The interval of a node holds what a backend may compute at the points of a part") {
   for (const ComputeType type : {ComputeType::F64, ComputeType::F32}) {
     CAPTURE(type == ComputeType::F64);
     Counts counts;
@@ -406,7 +409,7 @@ inline std::string wrongState(std::uint64_t seed, ComputeType type, Counts& coun
   return {};
 }
 
-TEST_CASE("The interval of a state holds its values at every call") {
+TEST_CASE_FIXTURE(SubnormalNumbers, "The interval of a state holds its values at every call") {
   for (const ComputeType type : {ComputeType::F64, ComputeType::F32}) {
     CAPTURE(type == ComputeType::F64);
     Counts counts;
@@ -489,7 +492,8 @@ inline bool about(const Interval& values, double lo, double hi) {
   return !values.nan && near(values.lo, lo) && near(values.hi, hi);
 }
 
-TEST_CASE("A condition bounds the values it compares, and those they are computed of") {
+TEST_CASE_FIXTURE(SubnormalNumbers,
+                  "A condition bounds the values it compares, and those they are computed of") {
   const double below = std::nextafter(2.0, 0.0);
   const double beyond = std::nextafter(2.0, 3.0);
   // the ends that a comparison leaves out are not among the values
@@ -585,7 +589,7 @@ TEST_CASE("A condition bounds the values it compares, and those they are compute
   CHECK(given("x > 2 and x < 1", "x").isNone());
 }
 
-TEST_CASE("A combination of conditions bounds what its operands do") {
+TEST_CASE_FIXTURE(SubnormalNumbers, "A combination of conditions bounds what its operands do") {
   CHECK(given("x > 1 and x < 2", "x") ==
         Interval::number(std::nextafter(1.0, 2.0), std::nextafter(2.0, 1.0)));
   CHECK(given("x < 1 or x > 2", "x", Interval::number(-100.0, 100.0), false) ==
@@ -633,7 +637,9 @@ TEST_CASE("A combination of conditions bounds what its operands do") {
   CHECK(bounds.value(own.roots()[3], all) == Interval::truthValue());
 }
 
-TEST_CASE("Of the operations And and Or, an operand that is known leaves it to the other one") {
+TEST_CASE_FIXTURE(
+    SubnormalNumbers,
+    "Of the operations And and Or, an operand that is known leaves it to the other one") {
   Program program;
   Arena& arena = program.arena();
   const NodeId x = arena.field("x");
@@ -674,7 +680,7 @@ TEST_CASE("Of the operations And and Or, an operand that is known leaves it to t
   CHECK(bounds.value(own.roots()[5], all) == Interval::of(1.0));
 }
 
-TEST_CASE("A product may come into a sum before it is rounded") {
+TEST_CASE_FIXTURE(SubnormalNumbers, "A product may come into a sum before it is rounded") {
   // of a difference and of a sum, whatever is contracted: no more than what the terms can give
   Ranges ranges("out a = 3 * x - 10\nout b = 10 - 3 * x\nout c = 3 * x + 10\n"
                 "out d = -(3 * x) - 10\nout less = x * y < 2\nout e = x * y + 1\n",
@@ -700,7 +706,8 @@ TEST_CASE("A product may come into a sum before it is rounded") {
   CHECK(Ranges(between, domain, ComputeType::F32).where("some", "x").isNone());
 }
 
-TEST_CASE("An operand of a select has the values it has where it is taken") {
+TEST_CASE_FIXTURE(SubnormalNumbers,
+                  "An operand of a select has the values it has where it is taken") {
   Ranges ranges("out a = if x > 0 then log(x) else -1000\n"
                 "out b = if x > 1 then 1 / x else 1\n"
                 "out c = if abs(x) < 10 then x * x else 100\n"
@@ -718,7 +725,7 @@ TEST_CASE("An operand of a select has the values it has where it is taken") {
   CHECK(about(ranges.of("f"), -200.0, 10.0));
 }
 
-TEST_CASE("An input of several values has these in a part") {
+TEST_CASE_FIXTURE(SubnormalNumbers, "An input of several values has these in a part") {
   Domain domain = box(Interval::number(0.0, 1.0));
   domain.inputs["group"] = {Interval::of(1.0), Interval::of(3.0), Interval::number(7.0, 8.0)};
   Ranges ranges(
@@ -738,7 +745,7 @@ TEST_CASE("An input of several values has these in a part") {
   CHECK(ranges.bounds().piecesOf(ranges.rootOf("rho")).empty());
 }
 
-TEST_CASE("A condition on an input in one type bounds it in the other") {
+TEST_CASE_FIXTURE(SubnormalNumbers, "A condition on an input in one type bounds it in the other") {
   const double third = 1.0 / 3.0;
   const auto single = static_cast<double>(static_cast<float>(third));
   Ranges ranges("out wide = f64(x) < 1 / 3\nout narrow = x < 0.5\nout sum = f64(x + 1) < 1.5\n"
@@ -756,7 +763,7 @@ TEST_CASE("A condition on an input in one type bounds it in the other") {
   CHECK(ranges.where("sum", "x").hi == doctest::Approx(0.5));
 }
 
-TEST_CASE("The values are those of one pass where the budget is spent") {
+TEST_CASE_FIXTURE(SubnormalNumbers, "The values are those of one pass where the budget is spent") {
   const std::string body = "out a = if x > 0 then sqrt(x) else 0\nout b = x + 1\n";
   Ranges ranges(body, box(Interval::number(-4.0, 4.0)));
   Bounds& bounds = ranges.bounds();
@@ -776,7 +783,8 @@ TEST_CASE("The values are those of one pass where the budget is spent") {
   CHECK(bounds.spent() == spent);
 }
 
-TEST_CASE("The values of a state are those of a run, found without running it") {
+TEST_CASE_FIXTURE(SubnormalNumbers,
+                  "The values of a state are those of a run, found without running it") {
   Domain domain = box(Interval::number(-2.0, 3.0));
   domain.inputs["dt"] = {Interval::number(0.0, 0.25)};
   // the last values of x: each entry of a window that of the one before it
@@ -831,7 +839,8 @@ TEST_CASE("The values of a state are those of a run, found without running it") 
   CHECK(foreign.of("a") == Interval::number(0.0, Inf));
 }
 
-TEST_CASE("The states of a call are those that passed the checks of the one before") {
+TEST_CASE_FIXTURE(SubnormalNumbers,
+                  "The states of a call are those that passed the checks of the one before") {
   const std::string sum = "state total = 0\nnext total = total + x\nout a = total\n";
   const Domain domain = box(Interval::number(0.0, 1.0));
   Ranges unchecked(sum, domain);
@@ -1017,7 +1026,8 @@ inline std::string wrongSample(std::uint64_t seed, std::size_t& tight) {
   return {};
 }
 
-TEST_CASE("The samples of a grid lie in the interval of its nodes around the coordinates") {
+TEST_CASE_FIXTURE(SubnormalNumbers,
+                  "The samples of a grid lie in the interval of its nodes around the coordinates") {
   std::size_t tight = 0;
   constexpr std::uint64_t Grids = 400;
   for (std::uint64_t seed = 1; seed <= Grids; ++seed) {
@@ -1028,7 +1038,7 @@ TEST_CASE("The samples of a grid lie in the interval of its nodes around the coo
   CHECK(tight > Grids * 12);
 }
 
-TEST_CASE("A sample between equal values may be a rounding off") {
+TEST_CASE_FIXTURE(SubnormalNumbers, "A sample between equal values may be a rounding off") {
   df::GridSpec spec;
   spec.kind = "inline";
   spec.components = {"rho"};
@@ -1068,7 +1078,8 @@ TEST_CASE("A sample between equal values may be a rounding off") {
   CHECK(off > 0);
 }
 
-TEST_CASE("A cubic sample between knots leaves the values of its nodes as far as it can") {
+TEST_CASE_FIXTURE(SubnormalNumbers,
+                  "A cubic sample between knots leaves the values of its nodes as far as it can") {
   // the values jump in a cell of 1, and the cells around it have the length `length`: with s the
   // place in the cell after the jump, a sample is length^2 / (1 + length) s (1 - s)^2 above it
   for (const double length : {1.0, 0.25, 10.0}) {
@@ -1114,7 +1125,7 @@ TEST_CASE("A cubic sample between knots leaves the values of its nodes as far as
   }
 }
 
-TEST_CASE("The samples of a table are those of its nodes, no more") {
+TEST_CASE_FIXTURE(SubnormalNumbers, "The samples of a table are those of its nodes, no more") {
   df::GridSpec spec;
   spec.kind = "inline";
   spec.components = {"rho", "mu"};

@@ -798,14 +798,17 @@ At its first call, a compiled kernel is compared with the interpreter, which eva
 written at some of the points of the call (the pool, see below); the log says whether the two agree.
 What is compared are the values as stored: the slip rates of a script that gives the slip are
 computed in binary64, but stored in binary32 in a configuration of ``f32``. On the CPU both give the
-same bits. A GPU deviates in two ways. It computes a product and the sum it goes into as one fused
-multiply-add, wherever nothing else reads the product: the script decides where, not the compiler of
-the GPU, so that the interpreter can evaluate it the same way. And its maths library is another one
-(through OpenCL in binary32, so are its division and its square root). So each value has a
-tolerance: twice the largest deviation from the script as written of eight evaluations by the
+same bits, and both keep the subnormal numbers, also in a build that takes them for zero elsewhere
+(one with icpx, nvc++ or ``-ffast-math``). A GPU deviates in two ways. It computes a product and the
+sum it goes into as one fused multiply-add, wherever nothing else reads the product: the script
+decides where, not the compiler of the GPU, so that the interpreter can evaluate it the same way.
+And its maths library is another one (through OpenCL in binary32, so are its division and its square
+root). So each value has a tolerance: twice the largest deviation from the script as written of
+eight evaluations by the
 interpreter, with the fused multiply-adds of the kernel and with every function of the maths library
-off by up to four ulp; where the kernel lies beyond that, up to 504 more evaluations may widen it. A
-point where one of them decides a ``select`` otherwise counts as unstable. A kernel that still
+off by up to four ulp; where the kernel lies beyond that, up to 504 more evaluations may widen it.
+It is at least the smallest normal number of the type, below which a GPU may give zero. A point
+where one of the evaluations decides a ``select`` otherwise counts as unstable. A kernel that still
 deviates stops the run with the point and both values (``SEISSOL_EXPR_CHECK=warn`` lets it go on
 with a warning, ``off`` skips the check). ``strict = 1`` in ``&scripts`` makes a GPU compute the
 scripts as written, at some cost of throughput: without fused multiply-adds, and with division and

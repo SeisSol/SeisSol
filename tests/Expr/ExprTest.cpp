@@ -28,4 +28,5 @@
 #include "RtcGpu.t.h"
 #include "SderivFrontend.t.h"
 #include "State.t.h"
+#include "SubnormalNumbers.t.h"
 #include "Types.t.h"
