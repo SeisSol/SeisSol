@@ -13,6 +13,8 @@
 #include "Expr/Interp.h"
 #include "Expr/Program.h"
 #include "Expr/Record.h"
+#include "Expr/Rewrite.h"
+#include "Expr/SderivFrontend.h"
 #include "Reader/Datafield/Grid.h"
 #include "Reader/Scripting/DataTable.h"
 
@@ -260,6 +262,46 @@ TEST_SUITE("expr records") {
     const expr::Replay again = expr::replayRecord(changed, store);
     REQUIRE(again.differing == 1);
     CHECK(again.differences[0].find("`next(s)`") == 0);
+  }
+
+  TEST_CASE("the record of a program of which only the checks are left replays") {
+    // such as a boundary script for a configuration that has none of the components it gives
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() /
+        ("seissol-test-only-checks-" + std::to_string(std::random_device{}()));
+    expr::setRecordDirectory(directory.string(), {"build = the test"});
+    const expr::Program program = expr::restrictProgram(
+        expr::compileSderivModule("in x, y\ncheck x < 10, \"near\"\nout u = x + y\n"),
+        [](const std::string& input) { return input == "x"; },
+        [](const std::string& /*output*/) { return true; });
+    REQUIRE(program.outputs().empty());
+    REQUIRE(program.checks().size() == 1);
+    const std::vector<double> x = {1.0, 2.0, 3.0};
+    reader::scripting::DataTable table(x.size());
+    table.bindViewConst<double>("x", reader::scripting::Direction::In, x.data());
+    auto binding = expr::Binding::bind(program, table);
+    reader::datafield::GridStore store;
+    expr::BackendOptions options;
+    options.quiet = true;
+    const auto kernel = expr::makeKernel(program, binding, store, options);
+    kernel->precompute(table);
+    kernel->run(table);
+    expr::finishRecords();
+    expr::setRecordDirectory("");
+
+    std::vector<expr::Record> records;
+    for (const auto& entry : std::filesystem::directory_iterator(directory)) {
+      std::ifstream file(entry.path());
+      records.push_back(expr::parseRecord(
+          std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()),
+          entry.path().string()));
+    }
+    std::filesystem::remove_all(directory);
+    REQUIRE(records.size() == 1);
+    CHECK(records[0].notCore.empty());
+    const expr::Replay replay = expr::replayRecord(records[0], store);
+    CHECK(replay.points == x.size());
+    CHECK(replay.differing == 0);
   }
 
   TEST_CASE("the record of a program called repeatedly ends with its last call") {

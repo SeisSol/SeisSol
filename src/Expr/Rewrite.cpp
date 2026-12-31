@@ -808,7 +808,8 @@ Program restrictProgram(const Program& program,
   }
   carrySources(program, restricted, imports);
   // nothing left is a program that computes nothing, which its consumer skips
-  if (!restricted.outputs().empty() || !restricted.state().empty()) {
+  if (!restricted.outputs().empty() || !restricted.state().empty() ||
+      !restricted.checks().empty()) {
     validate(restricted);
   }
   return restricted;

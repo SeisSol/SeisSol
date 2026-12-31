@@ -207,8 +207,9 @@ void validate(const Program& program) {
   // Grids that nothing reads are not an error — a frontend may intern a grid and
   // then constant-fold the only reference away — but they are worth a note,
   // because the usual cause is a Lookup that silently lost its consumer.
-  if (program.roots().empty() && program.state().empty()) {
-    fail("program has neither an output nor a state slot");
+  // (Checks alone are what restrictProgram() leaves of a program whose outputs nobody asks for.)
+  if (program.roots().empty() && program.state().empty() && program.checks().empty()) {
+    fail("program has no output, no state slot and no check");
   }
 
   // the operands of every operation of one type, and the states of theirs
