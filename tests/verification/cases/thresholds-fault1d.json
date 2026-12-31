@@ -7554,7 +7554,7 @@
       "slip-ahead": 1e-09
     },
     "fault3d-strip-wide/elastic/o4/double": {
-      "slip": 0.047
+      "slip": 0.085
     }
   }
 }

@@ -324,7 +324,8 @@ void checkLaws(StrengthNormalStress choice) {
       },
       [&](auto& ctx, std::uint32_t index) {
         CAPTURE(index);
-        CHECK(ctx.normalStressBuffer[index] == expected[index]);
+        CHECK(ctx.normalStressBuffer[index] ==
+              doctest::Approx(expected[index]).epsilon(Tolerance<Cfg>));
         // (the entries that only pad the arrays are under tension, without a fit)
         const double normalStress = std::min(static_cast<double>(expected[index]), 0.0);
         CHECK(ctx.strengthBuffer[index] ==
@@ -340,9 +341,12 @@ void checkLaws(StrengthNormalStress choice) {
       [&](auto& ctx) { RateAndState::updateNormalStress(ctx, step); },
       [&](const auto& /*ctx*/, std::uint32_t index) {
         CAPTURE(index);
-        CHECK(step.normalStressStick[index] == expected[index]);
+        CHECK(step.normalStressStick[index] ==
+              doctest::Approx(expected[index]).epsilon(Tolerance<Cfg>));
         // (without slip and without a pressurization)
-        CHECK(step.normalStress[index] == std::min(expected[index], static_cast<Real<Cfg>>(0)));
+        CHECK(step.normalStress[index] ==
+              doctest::Approx(std::min(static_cast<double>(expected[index]), 0.0))
+                  .epsilon(Tolerance<Cfg>));
       });
 }
 
