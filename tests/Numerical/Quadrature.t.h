@@ -34,6 +34,30 @@ TEST_CASE("Test generation of Gauss Jacobi quadrature points" * doctest::test_su
   CHECK(weights[4] == AbsApprox(0.024566464443197594119).epsilon(Epsilon));
 }
 
+TEST_CASE("Gauss Jacobi quadrature rules up to the highest order" *
+          doctest::test_suite("numerical")) {
+  // the volume of a cell of the order 20 is integrated with 21 points per direction
+  for (unsigned n = 1; n <= 24; ++n) {
+    for (unsigned a = 0; a <= 2; ++a) {
+      std::vector<double> points(n);
+      std::vector<double> weights(n);
+      seissol::quadrature::gaussJacobi(points.data(), weights.data(), n, a, 0);
+
+      // exact for (1 + x)^k up to k = 2 n - 1: the integral times (1 - x)^a over [-1, 1] is
+      // 2^(a + k + 1) a! k! / (a + k + 1)!
+      double exact = std::pow(2, a + 1) / (a + 1);
+      for (unsigned k = 0; k < 2 * n; ++k) {
+        double value = 0;
+        for (unsigned i = 0; i < n; ++i) {
+          value += weights[i] * std::pow(1 + points[i], k);
+        }
+        CHECK(value == doctest::Approx(exact).epsilon(1e-12));
+        exact *= 2.0 * (k + 1) / (a + k + 2);
+      }
+    }
+  }
+}
+
 TEST_CASE("test triangle quadrature" * doctest::test_suite("numerical")) {
   constexpr auto Epsilon = std::numeric_limits<double>::epsilon() * 10;
 

@@ -99,10 +99,18 @@ inline std::pair<std::vector<double>, std::vector<double>>
  *  Note: Initial guess ported from Fortran gauss_jacobi routine.
  */
 inline void gaussJacobi(double* points, double* weights, unsigned n, unsigned a, unsigned b) {
-  const double weightFactor =
-      -(2.0 * n + a + b + 2) * functions::factorial(n + a) * functions::factorial(n + b) *
-      (1 << (a + b)) /
-      ((n + a + b + 1.0) * functions::factorial(n + a + b) * functions::factorial(n + 1));
+  // in floating point numbers, as an integer of 64 bits holds no factorial beyond the one of 20;
+  // they hold those up to 22 exactly
+  const auto factorial = [](unsigned number) {
+    double product = 1;
+    for (unsigned factor = 2; factor <= number; ++factor) {
+      product *= factor;
+    }
+    return product;
+  };
+  const double weightFactor = -(2.0 * n + a + b + 2) * factorial(n + a) * factorial(n + b) *
+                              (1 << (a + b)) /
+                              ((n + a + b + 1.0) * factorial(n + a + b) * factorial(n + 1));
   for (unsigned i = 1; i <= n; ++i) {
     // x = Initial guess for polynomial root
     double x = cos(M_PI * (0.5 * a + i - 0.25) / (0.5 * (1.0 + a + b) + n));
