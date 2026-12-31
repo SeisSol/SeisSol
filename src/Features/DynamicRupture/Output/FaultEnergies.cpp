@@ -239,10 +239,17 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
 #endif
   for (std::size_t i = 0; i < layerSize; ++i) {
     if (faceInformation[i].plusSideOnThisRank) {
+      // The data of the face that the lambdas below capture. (They must not capture the pointers
+      // from outside of the loop: if a lambda in the body of a `parallel for` captures a pointer by
+      // reference, NVHPC 24.9 takes the address of the pointer for its value, from -O2 on.)
+      const auto& geometry = godunovData[i];
+      const auto& speedsPlus = waveSpeedsPlus[i];
+      const auto& speedsMinus = waveSpeedsMinus[i];
+
       const auto staticFrictionalWorkIncrease = computeStaticWork<Cfg>(timeDofsPlus[i],
                                                                        timeDofsMinus[i],
                                                                        faceInformation[i],
-                                                                       godunovData[i],
+                                                                       geometry,
                                                                        impedanceMatrices[i],
                                                                        drEnergyOutput[i].slip,
                                                                        global);
@@ -258,11 +265,10 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
         // the weight of a point in an integral over the face: the quadrature weight, times the
         // surface Jacobian there where the face may be curved, and times the one of the whole face
         // below where it is plane
-        const double areaWeight = Curvilinear<Cfg> ? 1.0 : godunovData[i].doubledSurfaceArea;
+        const double areaWeight = Curvilinear<Cfg> ? 1.0 : geometry.doubledSurfaceArea;
         const auto pointWeight = [&](std::size_t point) -> double {
           if constexpr (Curvilinear<Cfg>) {
-            return init::quadweightsF64<Cfg>::Values[point] *
-                   godunovData[i].surfaceJacobians[point];
+            return init::quadweightsF64<Cfg>::Values[point] * geometry.surfaceJacobians[point];
           } else {
             return init::quadweightsF64<Cfg>::Values[point];
           }
@@ -317,10 +323,10 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
 
             // the admittance and the density are read at this point of the face, since a material
             // varying along the fault gives a different Christoffel matrix there
-            const double muPlus = modulusAlong(
-                impedanceMatrices[i].impedance.at(index), waveSpeedsPlus[i], index, d1, d2);
+            const double muPlus =
+                modulusAlong(impedanceMatrices[i].impedance.at(index), speedsPlus, index, d1, d2);
             const double muMinus = modulusAlong(
-                impedanceMatrices[i].impedanceNeig.at(index), waveSpeedsMinus[i], index, d1, d2);
+                impedanceMatrices[i].impedanceNeig.at(index), speedsMinus, index, d1, d2);
 
             const double slipIncrease = drEnergyOutput[i].accumulatedSlip[index] * pointWeight(k);
             potencyIncrease += slipIncrease;
@@ -331,12 +337,10 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
         } else {
           // rho * cs^2 is the shear modulus of an isotropic solid
           const auto shearModulus = [&](std::size_t index) {
-            const double muPlus = waveSpeedsPlus[i].density(index) *
-                                  waveSpeedsPlus[i].sWaveVelocity(index) *
-                                  waveSpeedsPlus[i].sWaveVelocity(index);
-            const double muMinus = waveSpeedsMinus[i].density(index) *
-                                   waveSpeedsMinus[i].sWaveVelocity(index) *
-                                   waveSpeedsMinus[i].sWaveVelocity(index);
+            const double muPlus = speedsPlus.density(index) * speedsPlus.sWaveVelocity(index) *
+                                  speedsPlus.sWaveVelocity(index);
+            const double muMinus = speedsMinus.density(index) * speedsMinus.sWaveVelocity(index) *
+                                   speedsMinus.sWaveVelocity(index);
             return 2.0 * muPlus * muMinus / (muPlus + muMinus);
           };
           if constexpr (seissol::dr::PointwiseImpedances<Cfg>) {
