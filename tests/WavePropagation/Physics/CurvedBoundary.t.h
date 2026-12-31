@@ -43,7 +43,7 @@
 #include "GeneratedCode/pool.h"
 #include "GeneratedCode/tensor.h"
 #include "InterfaceFaces.h"
-#include "InterfaceFlux.t.h"
+#include "InterfaceVariables.h"
 #include "MaterialBuilders.h"
 #include "TestConfigs.h"
 #include "TestHelper.h"
