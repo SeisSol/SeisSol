@@ -1649,6 +1649,58 @@ seissol_add_case_check(
          --thresholds ${CMAKE_CURRENT_SOURCE_DIR}/cases/thresholds-sheared.json
     LABELS "exact;interaction")
 
+# A layer between two free surfaces whose moduli fall to 41 % towards them, inside its cells and with
+# the square of the height, and that swings along and across itself in one of the modes it has for
+# that (see graded.py); the same with every cell weight-adjusted, and with curved cells between the
+# two surfaces.
+foreach (cells plain weighted curved)
+  set(name graded-layer)
+  set(mesh plate162)
+  set(entry graded-layer)
+  set(requirements ${SEISSOL_WAVE_MATERIALS} material-nodal=true)
+  set(weights "")
+  if (cells STREQUAL "weighted")
+    set(name graded-layer-weighted)
+    set(weights "equations.WeightAdjustedRatio=0.5" "equations.WeightAdjustedJumpRatio=1")
+  elseif (cells STREQUAL "curved")
+    if (NOT CURVILINEAR)
+      continue()
+    endif()
+    set(name graded-layer-bent)
+    set(mesh plate162-bent)
+    set(entry graded-layer-bent)
+    set(requirements ${SEISSOL_WAVE_MATERIALS} variant=curved)
+  endif()
+  seissol_add_minitest(
+      NAME ${name}
+      MESH ${mesh}
+      PARAMETERS wave.par
+      MATERIAL material-graded.yaml
+      # a third of the period of the motion along the layer, and two thirds of that across it
+      STEPS 256
+      # below the CFL limit of the curved cells of a porous solid in every order
+      TIMESTEP 3.0517578125e-05
+      REQUIRE ${requirements}
+      SET "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+          "IniCondition.filename='inicondition-graded.yaml'"
+          "Output.EnergyOutput=1" "Output.EnergyOutputInterval=9.765625e-04"
+          ${weights}
+      FILES inicondition-graded.yaml
+      ACTIVITY "v1:1e-2"
+      NO_SNAPSHOT
+      LABELS "exact;interaction")
+  seissol_add_case_check(
+      NAME ${name}
+      MESH ${mesh}
+      KIND exact
+      CHECK graded
+      ARGS --capabilities ${SEISSOL_VERIFICATION_DIR}/capabilities.json
+           --mesh-manifest ${SEISSOL_MINIMESH_DIR}/${mesh}.json
+           --thresholds ${CMAKE_CURRENT_SOURCE_DIR}/cases/thresholds-graded.json
+           --entry ${entry}
+      LABELS "exact;interaction")
+endforeach()
+
 # A fluid that seeps from one of these walls to the other, through a solid of which nothing but the
 # permeability changes inside the cells. The pressure falls at the same rate everywhere, and the
 # fluid is as fast at a point as the permeability there lets it be: a steady state that is linear in

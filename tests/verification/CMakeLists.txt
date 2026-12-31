@@ -214,6 +214,13 @@ seissol_add_minimesh(NAME walls162-layers PRESET box48
                      ARGS --cells 3,3,3 --periodic y --periodic z
                           --size 100,100,96 --origin=-50,-48,-26 --group-split z=1
                           --bc xmin=dirichlet,xmax=dirichlet)
+# two free surfaces, without an end along them; and with curved cells between the two planes
+seissol_add_minimesh(NAME plate162 PRESET box48
+                     ARGS --cells 3,3,3 --periodic x --periodic y
+                          --bc zmin=free-surface,zmax=free-surface)
+seissol_add_minimesh(NAME plate162-bent PRESET box48
+                     ARGS --cells 3,3,3 --periodic x --periodic y
+                          --bc zmin=free-surface,zmax=free-surface --bend 0.03 --flat z)
 # the exact solution of the scenario behind every outer face
 seissol_add_minimesh(NAME skew48-analytical PRESET skew48 ARGS --bc all=analytical)
 
@@ -310,6 +317,14 @@ add_test(NAME verification.sheared.self-test
          COMMAND ${Python3_EXECUTABLE}
                  ${CMAKE_CURRENT_SOURCE_DIR}/sheared.py self-test)
 set_tests_properties(verification.sheared.self-test PROPERTIES
+                     LABELS "verification;smoke")
+
+# the exact swing of a layer that softens towards its surfaces, against the equations of motion and
+# the balance of its energies
+add_test(NAME verification.graded.self-test
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/graded.py self-test)
+set_tests_properties(verification.graded.self-test PROPERTIES
                      LABELS "verification;smoke")
 
 # the exact slip of a fault along a ring on ring432-fault-upright, against the solution by Bessel
