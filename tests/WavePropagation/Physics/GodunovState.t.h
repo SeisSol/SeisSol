@@ -140,11 +140,102 @@ void testProjector(ViewT& qgodNeighbor, std::size_t quantities, double epsilon) 
   checkRelative(frobDiffSquared, frobASquared, epsilon);
 }
 
-template <typename ViewT>
-void testNAN(ViewT& qgodNeighbor, std::size_t quantities) {
-  for (std::size_t i = 0; i < quantities; i++) {
-    for (std::size_t j = 0; j < quantities; j++) {
-      CHECK(std::isnan(qgodNeighbor(i, j)));
+/// A pair of quantities of the Riemann problem at a face.
+struct FacePair {
+  /// the index of the traction
+  std::size_t traction{};
+  /// the index of the velocity that does work with it
+  std::size_t velocity{};
+  /// whether the two are along the face, not across it
+  bool alongFace{};
+};
+
+/// The pairs of the waves in the material of the type `MaterialT`, as a solid or as a `fluid`.
+template <typename MaterialT>
+std::vector<FacePair> facePairs(bool fluid) {
+  if constexpr (MaterialT::NumElasticQuantities == model::AcousticMaterial::NumElasticQuantities) {
+    return {{0, 1, false}};
+  } else {
+    std::vector<FacePair> pairs{{0, 6, false}};
+    if (!fluid) {
+      pairs.push_back({3, 7, true});
+      pairs.push_back({5, 8, true});
+    }
+    if (MaterialT::Type == model::MaterialType::Poroelastic) {
+      pairs.push_back({9, 10, false});
+    }
+    return pairs;
+  }
+}
+
+/**
+ * Checks the state of a face at a boundary of each type that holds quantities, for a cell of the
+ * material `material`: the state takes the values that the boundary holds, and differs from the one
+ * of the cell only by waves into the cell. The Riemann problem with the same material and the state
+ * of the face on the other side tells the latter: it gives the state of the face once more.
+ */
+template <typename Cfg, typename MaterialT>
+void testBoundaries(const MaterialT& material, bool fluid, double epsilon) {
+  using real = Real<Cfg>;
+  constexpr std::size_t Quantities = MaterialT::NumElasticQuantities;
+
+  real boundaryLocalData[tensor::QgodLocal<Cfg>::size()]{};
+  real boundaryOuterData[tensor::QgodNeighbor<Cfg>::size()]{};
+  real insideLocalData[tensor::QgodLocal<Cfg>::size()]{};
+  real insideNeighborData[tensor::QgodNeighbor<Cfg>::size()]{};
+  auto boundaryLocal = init::QgodLocal<Cfg>::view::create(boundaryLocalData);
+  auto boundaryOuter = init::QgodNeighbor<Cfg>::view::create(boundaryOuterData);
+  auto insideLocal = init::QgodLocal<Cfg>::view::create(insideLocalData);
+  auto insideNeighbor = init::QgodNeighbor<Cfg>::view::create(insideNeighborData);
+  model::getTransposedGodunovState(
+      material, material, FaceType::Regular, insideLocal, insideNeighbor);
+
+  // the state of a face between the states `local` and `other`, of which the matrices take their
+  // shares
+  using State = std::array<double, Quantities>;
+  const auto stateOf = [](auto& localShare, const State& local, auto& otherShare, State other) {
+    State state{};
+    for (std::size_t i = 0; i < Quantities; ++i) {
+      for (std::size_t j = 0; j < Quantities; ++j) {
+        state[j] += castReal(localShare(i, j)) * local[i] + castReal(otherShare(i, j)) * other[i];
+      }
+    }
+    return state;
+  };
+
+  // two states without any relation, with velocities and tractions that matter alike
+  const double impedance = material.getDensity() * material.getMaxWaveSpeed();
+  const auto pairs = facePairs<MaterialT>(fluid);
+  State cell{};
+  State outer{};
+  for (std::size_t i = 0; i < Quantities; ++i) {
+    cell[i] = impedance * std::sin(1.0 + 3.0 * static_cast<double>(i));
+    outer[i] = impedance * std::cos(2.0 + 5.0 * static_cast<double>(i));
+  }
+  for (const auto& pair : facePairs<MaterialT>(false)) {
+    cell[pair.velocity] /= impedance;
+    outer[pair.velocity] /= impedance;
+  }
+
+  for (const auto faceType : {FaceType::FreeSurface, FaceType::Roller, FaceType::Fixed}) {
+    CAPTURE(faceTypeName(faceType));
+    model::getTransposedGodunovState(material, material, faceType, boundaryLocal, boundaryOuter);
+    testConsistency(boundaryLocal, boundaryOuter, Quantities, epsilon);
+
+    const auto face = stateOf(boundaryLocal, cell, boundaryOuter, outer);
+    const auto again = stateOf(insideLocal, cell, insideNeighbor, face);
+    for (const auto& pair : pairs) {
+      CAPTURE(pair.traction);
+      const bool holdsTraction =
+          faceType == FaceType::FreeSurface || (faceType == FaceType::Roller && pair.alongFace);
+      const auto held = holdsTraction ? pair.traction : pair.velocity;
+      CHECK(face[held] == doctest::Approx(outer[held]).epsilon(epsilon));
+      CHECK(std::abs(again[pair.traction] - face[pair.traction]) <= epsilon * impedance);
+      CHECK(std::abs(again[pair.velocity] - face[pair.velocity]) <= epsilon);
+      // (the boundary does something: the other quantity is not the one of the cell)
+      const auto free = holdsTraction ? pair.velocity : pair.traction;
+      CHECK(std::abs(face[free] - cell[free]) >
+            1e-3 * (holdsTraction ? 1.0 : impedance) * (1.0 - epsilon));
     }
   }
 }
@@ -197,7 +288,7 @@ TEST_CASE_TEMPLATE("Godunov state is correct" * doctest::test_suite("model"),
     model::getTransposedGodunovState(
         local, neighbor, FaceType::FreeSurface, qgodLocal, qgodNeighbor);
     testMatrix(qgodLocal, SolutionData<MaterialT>::SolutionBoundary, MatrixEpsilon);
-    testNAN(qgodNeighbor, Quantities);
+    testConsistency(qgodLocal, qgodNeighbor, Quantities, StructuralEpsilon);
   }
 
   SUBCASE("Heterogenous material") {
@@ -210,6 +301,44 @@ TEST_CASE_TEMPLATE("Godunov state is correct" * doctest::test_suite("model"),
     testMatrix(qgodNeighbor, SolutionData<MaterialT>::SolutionHeterogeneousNeighbor, MatrixEpsilon);
     testConsistency(qgodLocal, qgodNeighbor, Quantities, StructuralEpsilon);
     testProjector(qgodNeighbor, Quantities, StructuralEpsilon);
+  }
+}
+
+TEST_CASE_TEMPLATE("A boundary holds its quantities, and sends only waves into the cell" *
+                       doctest::test_suite("model"),
+                   Cfg,
+                   SEISSOL_CONFIG_TYPES) {
+  using MaterialT = model::MaterialOf<Cfg>;
+  using real = Real<Cfg>;
+  // (the poroelastic waves come from an eigenvalue solver)
+  const double epsilon =
+      1e2 * std::max<double>(SolutionData<MaterialT>::template MatrixEpsilon<real>,
+                             std::numeric_limits<real>::epsilon());
+  const MaterialT material(SolutionData<MaterialT>::MaterialVal1);
+  testBoundaries<Cfg>(material, false, epsilon);
+
+  if constexpr (MaterialT::Type == model::MaterialType::Elastic) {
+    // a fluid in a run with a solid
+    MaterialT fluid(SolutionData<MaterialT>::MaterialVal1);
+    fluid.mu = 0;
+    testBoundaries<Cfg>(fluid, true, epsilon);
+
+    // what a wall takes from a wave that arrives, and what the ground does along a wall without
+    // friction: by the impedances of the two waves
+    real localData[tensor::QgodLocal<Cfg>::size()]{};
+    real neighborData[tensor::QgodNeighbor<Cfg>::size()]{};
+    auto qgodLocal = init::QgodLocal<Cfg>::view::create(localData);
+    auto qgodNeighbor = init::QgodNeighbor<Cfg>::view::create(neighborData);
+    const double impedanceP = material.rho * material.getPWaveSpeed();
+    const double impedanceS = material.rho * material.getSWaveSpeed();
+    model::getTransposedGodunovState(material, material, FaceType::Fixed, qgodLocal, qgodNeighbor);
+    CHECK(castReal(qgodLocal(6, 0)) == doctest::Approx(-impedanceP).epsilon(epsilon));
+    CHECK(castReal(qgodLocal(7, 3)) == doctest::Approx(-impedanceS).epsilon(epsilon));
+    CHECK(castReal(qgodLocal(8, 5)) == doctest::Approx(-impedanceS).epsilon(epsilon));
+    model::getTransposedGodunovState(material, material, FaceType::Roller, qgodLocal, qgodNeighbor);
+    CHECK(castReal(qgodLocal(6, 0)) == doctest::Approx(-impedanceP).epsilon(epsilon));
+    CHECK(castReal(qgodLocal(3, 7)) == doctest::Approx(-1 / impedanceS).epsilon(epsilon));
+    CHECK(castReal(qgodLocal(5, 8)) == doctest::Approx(-1 / impedanceS).epsilon(epsilon));
   }
 }
 

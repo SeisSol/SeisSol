@@ -111,6 +111,23 @@ struct BoundarySetup<FaceType::Analytical> : BoundarySetup<FaceType::Regular> {
   static constexpr bool passesEnergy() { return true; }
 };
 
+template <>
+struct BoundarySetup<FaceType::Roller> : BoundarySetup<FaceType::Regular> {
+  static constexpr std::string_view name() { return faceTypeName(FaceType::Roller); }
+  static constexpr BCType bcType() { return getBCType(FaceType::Roller); }
+  // what the wall holds is built into the Godunov state itself, as at a free surface; across the
+  // wall, the velocity is zero, and along it the traction, so that nothing passes
+  static constexpr bool enforcesGodunovFlux() { return true; }
+};
+
+template <>
+struct BoundarySetup<FaceType::Fixed> : BoundarySetup<FaceType::Regular> {
+  static constexpr std::string_view name() { return faceTypeName(FaceType::Fixed); }
+  static constexpr BCType bcType() { return getBCType(FaceType::Fixed); }
+  // likewise, with a velocity of zero in all directions
+  static constexpr bool enforcesGodunovFlux() { return true; }
+};
+
 /// The answers of BoundarySetup for a face type that is only known at run time.
 struct BoundaryProperties {
   std::string_view name;
@@ -155,6 +172,10 @@ constexpr BoundaryProperties boundaryProperties(FaceType faceType) {
     return boundary_setup_detail::properties<FaceType::Outflow>();
   case FaceType::Analytical:
     return boundary_setup_detail::properties<FaceType::Analytical>();
+  case FaceType::Roller:
+    return boundary_setup_detail::properties<FaceType::Roller>();
+  case FaceType::Fixed:
+    return boundary_setup_detail::properties<FaceType::Fixed>();
   }
   return BoundaryProperties{};
 }

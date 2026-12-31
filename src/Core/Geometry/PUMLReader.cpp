@@ -92,6 +92,10 @@ inline std::string bcToString(uint32_t id, const FaceMap& faceMap) {
     return std::string("outflow");
   } else if (type == FaceType::Analytical) {
     return std::string("analytical");
+  } else if (type == FaceType::Roller) {
+    return std::string("roller");
+  } else if (type == FaceType::Fixed) {
+    return std::string("fixed");
   } else if (type == FaceType::DynamicRupture) {
     std::stringstream s;
     s << "dynamic rupture (face tag " << id << ")";

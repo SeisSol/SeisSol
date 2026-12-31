@@ -52,7 +52,8 @@ struct Material {
   static constexpr std::size_t VelocityOffset = 0;
   static constexpr std::size_t TractionComponents = 0;
   /// the quantities of the tractions and the velocities of the Riemann problem at a free surface
-  /// of a solid (see getTransposedFreeSurfaceGodunovState()), one wave per traction
+  /// of a solid (see boundaryQuantities()), one wave per traction: the pair across the face, the
+  /// two along it, and any others across it; velocities without a traction come last
   static constexpr std::array<int, 3> FreeSurfaceTractions{0, 3, 5};
   static constexpr std::array<int, 3> FreeSurfaceVelocities{6, 7, 8};
   static constexpr std::size_t Mechanisms = 0;              // ?

@@ -40,6 +40,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <mpi.h>
 #include <type_traits>
@@ -177,23 +178,36 @@ std::vector<Real<Cfg>> constantState(const std::vector<double>& state) {
   return dofs;
 }
 
+/// The face map of a box, whose tags are the numbers of the face types.
+FaceMap faceTypesAsTags() {
+  FaceMap map;
+  for (const auto type : FaceTypes) {
+    map.addEntry(static_cast<std::uint32_t>(type), type);
+  }
+  return map;
+}
+
 } // namespace
 
 BoxSimulation::BoxSimulation(RunContext& run, ConfigId config, const BoxSimulationSpec& spec)
-    : config_(config), faceMap_(defaultFaceMap()), engine_(run) {
+    : config_(config), faceMap_(faceTypesAsTags()), engine_(run) {
   using namespace seissol::initializer;
   const auto wavePropagation = wavePropagationParameters();
 
   // the mesh, its rows of cubes along y the mesh groups 1, 2, ...
-  const geometry::BoxMeshSpec meshSpec{
+  geometry::BoxMeshSpec meshSpec{
       .cubes = spec.cubes,
       .origin = {0, 0, 0},
       .extent = {static_cast<double>(spec.cubes[0]),
                  static_cast<double>(spec.cubes[1]),
                  static_cast<double>(spec.cubes[2])},
-      .periodic = {true, true, true},
+      .periodic = {},
       .boundaryTags = {},
       .group = [](const CoordinateT& center) { return 1 + static_cast<int>(center[1]); }};
+  for (std::size_t axis = 0; axis < Cell::Dim; ++axis) {
+    meshSpec.periodic[axis] = spec.ends[axis] == FaceType::Regular;
+    meshSpec.boundaryTags[axis].fill(static_cast<std::uint32_t>(spec.ends[axis]));
+  }
   auto reader = geometry::readBoxMesh(meshSpec, faceMap_);
 
   // the time clusters of the time steps of the cells, by which the mesh is partitioned; without a
@@ -256,7 +270,7 @@ BoxSimulation::BoxSimulation(RunContext& run, ConfigId config, const BoxSimulati
                               .simulations = settings,
                               .wavePropagation = wavePropagation});
 
-  // the materials and the matrices of the cells; the box has no boundary, and nothing else to set
+  // the materials and the matrices of the cells; nothing else to set
   dispatchConfig(config, [&](auto cfg) {
     setMaterials<decltype(cfg)>(engine_.ltsStorage(), spec, wavePropagation);
   });

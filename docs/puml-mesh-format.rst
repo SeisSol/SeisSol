@@ -137,6 +137,8 @@ The following convention for defining a face ID is used:
 
 .. _face-map:
 
+.. _face_map:
+
 The face map
 ^^^^^^^^^^^^
 
@@ -151,8 +153,8 @@ parameter file:
 
 The file consists of a sole YAML dictionary
 with the tags ``regular``, ``freeSurface``, ``freeSurfaceGravity``, ``dynamicRupture``, ``dirichlet``,
-``outflow``, or ``analytical``. It takes the place of the default completely: SeisSol stops at a face
-with a tag that the file does not have.
+``outflow``, ``analytical``, ``roller``, or ``fixed`` (see :doc:`boundary-conditions`). It takes the
+place of the default completely: SeisSol stops at a face with a tag that the file does not have.
 
 Each entry has a list with the boundary condition IDs / face tags that are associated to it.
 You may also add a range of the format e.g. ``10-23`` or ``10-`` if you want all larger tags

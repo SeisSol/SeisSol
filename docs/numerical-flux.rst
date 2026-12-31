@@ -131,7 +131,7 @@ Faces with the Godunov flux
 Some faces keep the Godunov flux whatever the parameters say, since their Riemann state
 imposes a condition there:
 
-* all boundary faces (free surface, free surface with gravity, Dirichlet, outflow, analytical;
+* all boundary faces (free surface, free surface with gravity, Dirichlet, outflow, analytical, walls;
   see :doc:`boundary-conditions`), where the state is that of the boundary condition: a smaller
   damping would, for instance, let an outflow boundary reflect;
 * faces between an elastic and an acoustic cell, where the state keeps the shear traction

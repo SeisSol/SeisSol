@@ -30,6 +30,7 @@
 #include <cstdint>
 #include <limits>
 #include <type_traits>
+#include <utility>
 #include <utils/logger.h>
 
 namespace seissol::model {
@@ -268,13 +269,57 @@ MaterialT neighborAs(const NeighborT& neighbor) {
   }
 }
 
-/// The transposed Godunov state at a free surface, from the eigenvectors `matR` of the Riemann
-/// problem. Tmaterial is the material the state is set up for, whose quantities of the tractions
-/// and the velocities at a free surface (FreeSurfaceTractions, FreeSurfaceVelocities) pose the
-/// Riemann problem there; `fluid` treats it as a fluid instead (e.g. an elastic material without
-/// shear modulus), with a pressure and a normal velocity.
+/// The quantities of the Riemann problem of the material `Tmaterial` at a boundary that holds some
+/// of them (see holdsQuantities()).
+template <typename Tmaterial>
+struct BoundaryQuantities {
+  /// those that the boundary holds, one per wave that it sends back into the cell
+  std::array<int, Tmaterial::FreeSurfaceTractions.size()> held;
+  /// those that the state of the cell and these waves give
+  std::array<int, Tmaterial::FreeSurfaceVelocities.size()> free;
+};
+
+/// The quantities at a boundary of the type `faceType`: a free surface holds the tractions, a rigid
+/// wall the velocities that belong to them, and one on rollers the velocities across the face and
+/// the tractions along it.
+template <typename Tmaterial>
+constexpr BoundaryQuantities<Tmaterial> boundaryQuantities(FaceType faceType) {
+  BoundaryQuantities<Tmaterial> quantities{.held = Tmaterial::FreeSurfaceTractions,
+                                           .free = Tmaterial::FreeSurfaceVelocities};
+  for (std::size_t i = 0; i < quantities.held.size(); ++i) {
+    const bool alongFace = i == 1 || i == 2;
+    if (faceType == FaceType::Fixed || (faceType == FaceType::Roller && !alongFace)) {
+      std::swap(quantities.held[i], quantities.free[i]);
+    }
+  }
+  return quantities;
+}
+
+/**
+ * The transposed Godunov state at a boundary of the type `faceType` that holds some of the
+ * quantities (see holdsQuantities()), from the eigenvectors `matR` of the Riemann problem, those of
+ * the waves into the cell first. `qGodLocal` gives what the state of the cell contributes, and
+ * `qGodNeighbor` what a state with the values contributes that the boundary holds. If it holds
+ * zeros, as in a run, `qGodLocal` is all there is.
+ *
+ * Tmaterial is the material the state is set up for, whose tractions and velocities pose the
+ * Riemann problem (see boundaryQuantities()); `fluid` treats it as a fluid instead (e.g. an elastic
+ * material without shear modulus), with a pressure and a normal velocity.
+ */
 template <typename Tmaterial, typename T, typename Tmatrix>
-void getTransposedFreeSurfaceGodunovState(bool fluid, T& qGodLocal, T& qGodNeighbor, Tmatrix& matR);
+void getTransposedBoundaryGodunovState(
+    FaceType faceType, bool fluid, T& qGodLocal, T& qGodNeighbor, Tmatrix& matR);
+
+/// The transposed share `qGodNeighbor` of the outer state in the state of a face, from the one of
+/// the cell, `qGodLocal`, for the first `quantities` of them: the two add up to the identity.
+template <typename T>
+void setComplement(std::size_t quantities, const T& qGodLocal, T& qGodNeighbor) {
+  for (std::size_t i = 0; i < quantities; ++i) {
+    for (std::size_t j = 0; j < quantities; ++j) {
+      qGodNeighbor(i, j) = (i == j ? 1.0 : 0.0) - qGodLocal(i, j);
+    }
+  }
+}
 
 /**
  * Calculates the so called Bond matrix. Anisotropic materials are characterized by
@@ -485,21 +530,21 @@ void getElasticPlaneWaveOperator(
 } // namespace seissol::model
 
 template <typename T, typename Tmatrix, typename Tarray1, typename Tarray2>
-void setBlocks(T qGodLocal, Tmatrix mS, Tarray1 tractionIndices, Tarray2 velocityIndices) {
+void setBlocks(T qGodLocal, Tmatrix mS, Tarray1 heldIndices, Tarray2 freeIndices) {
   // set lower left block
   int col = 0;
-  for (const auto& t : tractionIndices) {
+  for (const auto& h : heldIndices) {
     int row = 0;
-    for (const auto& v : velocityIndices) {
-      qGodLocal(t, v) = mS(row, col);
+    for (const auto& f : freeIndices) {
+      qGodLocal(h, f) = mS(row, col);
       row++;
     }
     col++;
   }
 
   // set lower right block
-  for (const auto& v : velocityIndices) {
-    qGodLocal(v, v) = 1.0;
+  for (const auto& f : freeIndices) {
+    qGodLocal(f, f) = 1.0;
   }
 }
 
@@ -571,38 +616,32 @@ seissol::eigenvalues::Eigenpair<std::complex<double>, Tmaterial::NumQuantities>
 };
 
 template <typename Tmaterial, typename T, typename Tmatrix>
-void seissol::model::getTransposedFreeSurfaceGodunovState(bool fluid,
-                                                          T& qGodLocal,
-                                                          T& qGodNeighbor,
-                                                          Tmatrix& matR) {
-  for (size_t i = 0; i < Tmaterial::NumElasticQuantities; i++) {
-    for (size_t j = 0; j < Tmaterial::NumElasticQuantities; j++) {
-      qGodNeighbor(i, j) = std::numeric_limits<double>::signaling_NaN();
-    }
-  }
-
+void seissol::model::getTransposedBoundaryGodunovState(
+    FaceType faceType, bool fluid, T& qGodLocal, T& qGodNeighbor, Tmatrix& matR) {
   // matR == eigenvector matrix
 
+  const auto quantities = boundaryQuantities<Tmaterial>(faceType);
   qGodLocal.setZero();
   if (fluid) {
     // a fluid only has one traction (=pressure) and one velocity component relevant to the Riemann
-    // problem
-    qGodLocal(0, 6) = -1 * matR(6, 0) * 1 / matR(0, 0); // mS
-    qGodLocal(6, 6) = 1.0;
+    // problem, the pair across the face
+    const auto held = quantities.held[0];
+    const auto free = quantities.free[0];
+    qGodLocal(held, free) = -matR(free, 0) / matR(held, 0); // mS
+    qGodLocal(free, free) = 1.0;
   } else {
-    constexpr auto Tractions = Tmaterial::FreeSurfaceTractions.size();
-    constexpr auto Velocities = Tmaterial::FreeSurfaceVelocities.size();
-    std::array<int, Tractions> columnIndices{};
-    for (std::size_t i = 0; i < Tractions; ++i) {
+    constexpr auto Held = Tmaterial::FreeSurfaceTractions.size();
+    constexpr auto Free = Tmaterial::FreeSurfaceVelocities.size();
+    std::array<int, Held> columnIndices{};
+    for (std::size_t i = 0; i < Held; ++i) {
       columnIndices[i] = static_cast<int>(i);
     }
-    const Eigen::Matrix<double, Tractions, Tractions> matR11 =
-        matR(Tmaterial::FreeSurfaceTractions, columnIndices);
-    const Eigen::Matrix<double, Velocities, Tractions> matR21 =
-        matR(Tmaterial::FreeSurfaceVelocities, columnIndices);
-    const Eigen::Matrix<double, Velocities, Tractions> matS = (-(matR21 * matR11.inverse())).eval();
-    setBlocks(qGodLocal, matS, Tmaterial::FreeSurfaceTractions, Tmaterial::FreeSurfaceVelocities);
+    const Eigen::Matrix<double, Held, Held> matR11 = matR(quantities.held, columnIndices);
+    const Eigen::Matrix<double, Free, Held> matR21 = matR(quantities.free, columnIndices);
+    const Eigen::Matrix<double, Free, Held> matS = (-(matR21 * matR11.inverse())).eval();
+    setBlocks(qGodLocal, matS, quantities.held, quantities.free);
   }
+  setComplement(Tmaterial::NumElasticQuantities, qGodLocal, qGodNeighbor);
 }
 
 #endif // SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_COMMON_H_

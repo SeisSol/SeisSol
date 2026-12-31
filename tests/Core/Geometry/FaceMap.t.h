@@ -92,6 +92,8 @@ TEST_CASE("Custom face map input" * doctest::test_suite("initializer")) {
         freeSurface: 40-41, 44
         freeSurfaceGravity: [50-51, 54]
         analytical: []
+        roller: 60-62
+        fixed: 63
     )");
   const auto map = parseFaceMap(node);
 
@@ -124,6 +126,10 @@ TEST_CASE("Custom face map input" * doctest::test_suite("initializer")) {
   CHECK(map.at(50) == FaceType::FreeSurfaceGravity);
   CHECK(map.at(51) == FaceType::FreeSurfaceGravity);
   CHECK(map.at(54) == FaceType::FreeSurfaceGravity);
+
+  CHECK(map.at(60) == FaceType::Roller);
+  CHECK(map.at(62) == FaceType::Roller);
+  CHECK(map.at(63) == FaceType::Fixed);
 }
 
 TEST_CASE("Face map from a file" * doctest::test_suite("initializer")) {

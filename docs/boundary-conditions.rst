@@ -49,6 +49,12 @@ Overview
    * - ``analytical``
      - 7
      - The exterior state is the analytical solution of the scenario.
+   * - ``roller``
+     - none
+     - A wall without friction, or a plane of symmetry: nothing moves across the face.
+   * - ``fixed``
+     - none
+     - A rigid wall: nothing moves at the face.
 
 Not every boundary condition is available in every build. A material model states
 which face types are defined for it, and a solver states which ones its kernels
@@ -93,6 +99,18 @@ for a wave arriving perpendicular to the face and increasingly approximate the m
 oblique the incidence, so place absorbing boundaries far enough from the region of
 interest, or put a :doc:`sponge` in front of them, for which SeisSol can add the cells itself
 (see :ref:`absorbing-layer`).
+
+Walls
+-----
+
+A wall sends all waves back into the domain. On a ``roller`` face, the velocity across the face is
+zero, and so is the traction along it: the medium slides along the wall, but does not leave it. That
+is also the plane of symmetry of a model of which only one half is in the mesh. On a ``fixed`` face,
+the whole velocity is zero, and the wall takes any traction. A fluid slides along both. In a
+poroelastic solid, both walls are tight as well: no fluid flows through them.
+
+No tag of a mesh stands for a wall by default, so that a :ref:`face map <face_map>` has to name the
+tags of the walls. Besides that, they have nothing to configure.
 
 Dirichlet
 ---------

@@ -9,3 +9,4 @@
 
 #include "Engine.t.h"     // IWYU pragma: keep
 #include "StateCheck.t.h" // IWYU pragma: keep
+#include "Walls.t.h"      // IWYU pragma: keep

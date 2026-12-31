@@ -242,9 +242,9 @@ struct MaterialSetup<AnisotropicMaterial> : public MaterialSetupDefaults<Anisotr
     Matrix99 matR = Matrix99::Zero();
     getEigenBasisForAnisotropicMaterial(local, neighbor, matR);
 
-    if (faceType == FaceType::FreeSurface) {
-      getTransposedFreeSurfaceGodunovState<AnisotropicMaterial>(
-          false, qGodLocal, qGodNeighbor, matR);
+    if (holdsQuantities(faceType)) {
+      getTransposedBoundaryGodunovState<AnisotropicMaterial>(
+          faceType, false, qGodLocal, qGodNeighbor, matR);
 
     } else {
       // The three outgoing quasi-P/quasi-S waves go to the neighbor subsystem; the incoming waves

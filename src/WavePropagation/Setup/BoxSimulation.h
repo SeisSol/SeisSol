@@ -8,6 +8,7 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_SETUP_BOXSIMULATION_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_SETUP_BOXSIMULATION_H_
 
+#include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/Constants.h"
 #include "Core/Geometry/FaceMap.h"
@@ -26,8 +27,11 @@ namespace seissol::solver {
 /// What box BoxSimulation simulates.
 struct BoxSimulationSpec {
   //! the unit cubes of the box along x, y and z, each cut into six cells (see
-  //! geometry::BoxMeshSpec); the box is periodic, so at least three along each axis
+  //! geometry::BoxMeshSpec); at least three along an axis that the box is periodic along
   std::array<std::size_t, Cell::Dim> cubes{6, 4, 3};
+  //! what closes the box at both ends of each axis, e.g. FaceType::Fixed; if FaceType::Regular, it
+  //! is periodic along the axis
+  std::array<FaceType, Cell::Dim> ends{FaceType::Regular, FaceType::Regular, FaceType::Regular};
   //! the wave speeds of the rows of cubes along y, one after the other, repeated as often as there
   //! are rows: the time steps of their cells, and with them the time clusters
   std::vector<double> waveSpeeds{1.0};
@@ -39,7 +43,7 @@ struct BoxSimulationSpec {
 
 /**
  * A simulation of the wave propagation alone, on all ranks, without a parameter file or a mesh
- * file: a periodic box of unit cubes (see geometry::readBoxMesh()) in the configuration `config`,
+ * file: a box of unit cubes (see geometry::readBoxMesh()) in the configuration `config`,
  * every row of cubes along y of an isotropic material of unit density (in a porous solid, of the
  * grains) and a wave speed of its own. It composes an Engine as a run of SeisSol does: the time
  * clusters from the time steps of the cells, the partition (a slab of the box along x on every

@@ -74,34 +74,25 @@ struct MaterialSetup<AcousticMaterial> : public MaterialSetupDefaults<AcousticMa
     matR(0, 0) = local.lambda;                        // pressure component
     matR(1, 0) = std::sqrt(local.lambda / local.rho); // normal velocity component
 
-    if (faceType != FaceType::FreeSurface) {
-      // For internal faces: Column 1 is incoming wave from neighbor
-      matR(0, 1) = neighbor.lambda;                            // pressure component
-      matR(1, 1) = -std::sqrt(neighbor.lambda / neighbor.rho); // normal velocity (opposite sign)
-    } else {
-      // For free surface: Column 1 should also use local material (no neighbor)
-      matR(0, 1) = local.lambda;                         // pressure component
-      matR(1, 1) = -std::sqrt(local.lambda / local.rho); // normal velocity (opposite sign)
-    }
+    // Column 1: incoming wave from the neighbor
+    matR(0, 1) = neighbor.lambda;                            // pressure component
+    matR(1, 1) = -std::sqrt(neighbor.lambda / neighbor.rho); // normal velocity (opposite sign)
 
     // Columns 2-3: transverse modes (eigenvalue 0, non-propagating)
     // These modes are needed for matrix invertibility but don't propagate
     matR(2, 2) = local.lambda;
     matR(3, 3) = local.lambda;
 
-    if (faceType == FaceType::FreeSurface) {
-      for (size_t i = 0; i < 4; i++) {
-        for (size_t j = 0; j < 4; j++) {
-          qGodNeighbor(i, j) = std::numeric_limits<double>::signaling_NaN();
-        }
-      }
+    if (holdsQuantities(faceType)) {
+      // a free surface holds the pressure, and a wall, which a fluid slides along in any case, the
+      // normal velocity; the state of the cell and the wave of column 0 give the other one (see
+      // getTransposedBoundaryGodunovState())
+      const int held = faceType == FaceType::FreeSurface ? 0 : 1;
+      const int free = 1 - held;
       qGodLocal.setZero();
-
-      // Free surface boundary condition for acoustic materials
-      // - Couple normal traction (pressure) to normal velocity: qGodLocal(0, 1) =
-      // -matR(1,0)/matR(0,0)
-      qGodLocal(0, 1) = -matR(1, 0) / matR(0, 0);
-      qGodLocal(1, 1) = 1.0; // normal velocity
+      qGodLocal(held, free) = -matR(free, 0) / matR(held, 0);
+      qGodLocal(free, free) = 1.0;
+      setComplement(AcousticMaterial::NumElasticQuantities, qGodLocal, qGodNeighbor);
     } else {
       // Godunov flux: select outgoing characteristics (positive eigenvalue).
       // The complementary selector (incoming wave + transverse null-space modes) is not formed

@@ -51,18 +51,27 @@ enum class FaceType : uint8_t {
   // Periodic = 6,
 
   /// the state outside is the analytical solution of the initial condition
-  Analytical = 7
+  Analytical = 7,
+
+  /// wall without friction, and plane of symmetry: nothing moves across it, and it takes no
+  /// traction along it
+  Roller = 8,
+
+  /// rigid wall: nothing moves at it
+  Fixed = 9
 };
 
 /// All face types. The enum values are not contiguous, so iterate this array instead of a
 /// numeric range.
-constexpr std::array<FaceType, 7> FaceTypes = {FaceType::Regular,
+constexpr std::array<FaceType, 9> FaceTypes = {FaceType::Regular,
                                                FaceType::FreeSurface,
                                                FaceType::FreeSurfaceGravity,
                                                FaceType::DynamicRupture,
                                                FaceType::Dirichlet,
                                                FaceType::Outflow,
-                                               FaceType::Analytical};
+                                               FaceType::Analytical,
+                                               FaceType::Roller,
+                                               FaceType::Fixed};
 
 /// The name a face type is referred to by in the mesh face map and in diagnostics.
 constexpr std::string_view faceTypeName(FaceType faceType) {
@@ -81,6 +90,10 @@ constexpr std::string_view faceTypeName(FaceType faceType) {
     return "outflow";
   case FaceType::Analytical:
     return "analytical";
+  case FaceType::Roller:
+    return "roller";
+  case FaceType::Fixed:
+    return "fixed";
   }
   return "unknown";
 }
@@ -124,7 +137,8 @@ constexpr BCType getBCType(FaceType faceType) {
   }
   if (faceType == FaceType::FreeSurface || faceType == FaceType::FreeSurfaceGravity ||
       faceType == FaceType::Dirichlet || faceType == FaceType::Analytical ||
-      faceType == FaceType::Outflow) {
+      faceType == FaceType::Outflow || faceType == FaceType::Roller ||
+      faceType == FaceType::Fixed) {
     return BCType::External;
   }
 
@@ -136,6 +150,14 @@ constexpr BCType getBCType(FaceType faceType) {
 /// That includes all interior and dynamic rupture faces, but also periodic faces.
 constexpr bool isInternalFaceType(FaceType faceType) {
   return getBCType(faceType) == BCType::Internal;
+}
+
+/// Whether the domain ends at the face with something that holds some of the quantities at values
+/// of its own: a free surface the tractions, a wall velocities. The waves that it sends back into
+/// the cell give the others.
+constexpr bool holdsQuantities(FaceType faceType) {
+  return faceType == FaceType::FreeSurface || faceType == FaceType::Roller ||
+         faceType == FaceType::Fixed;
 }
 
 /// The work of a layer on the device that it keeps as a compute graph to launch it again; a part of

@@ -333,6 +333,10 @@ void NeighIntegrationRecorder<Cfg>::recordNeighborFluxIntegrals() {
       }
       case FaceType::FreeSurface:
         [[fallthrough]];
+      case FaceType::Roller:
+        [[fallthrough]];
+      case FaceType::Fixed:
+        [[fallthrough]];
       case FaceType::Outflow:
         [[fallthrough]];
       case FaceType::Analytical:
