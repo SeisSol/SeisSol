@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-"""Subtracts the first of two outputs from the second one, writes the difference as an
+"""Subtracts the second of two outputs from the first one, writes the difference as an
 output of its own, and prints how large it is."""
 
 import h5py
@@ -9,6 +9,7 @@ import argparse
 import os
 import seissolxdmf as sx
 import seissolxdmfwriter as sw
+
 
 # These 2 latter modules are on pypi (e.g. pip install seissolxdmf)
 class seissolxdmfExtended(sx.seissolxdmf):
@@ -20,6 +21,16 @@ class seissolxdmfExtended(sx.seissolxdmf):
             return super().ReadTimeStep()
         except NameError:
             return 0.0
+
+    def FieldsWithTimeSteps(self):
+        """The quantities that the output has for every time step, and not only once, as
+        the partition."""
+        fields = self.tree.getroot().findall("Domain/Grid/Grid[1]/Attribute")
+        return {
+            field.get("Name")
+            for field in fields
+            if field.find("DataItem").get("ItemType") == "HyperSlab"
+        }
 
 
 def read_reshape2d(sx, dataname):
@@ -144,13 +155,12 @@ def l1_norm(areas, q):
 
 
 def l2_norm(areas, q):
-    """The root of the integral of q^2 over the faces, q being constant on each of them.
-    """
-    return np.dot(areas, np.power(q, 2))
+    """The root of the integral of q^2 over the faces, q being constant on each of them."""
+    return np.sqrt(np.dot(areas, np.power(q, 2)))
 
 
 parser = argparse.ArgumentParser(
-    description="make difference between 2 (paraview) output files: f2-f1. \
+    description="make difference between 2 (paraview) output files: f1-f2. \
 The output must be from the same mesh, but the partionning may differ."
 )
 parser.add_argument("xdmf_filename1", help="filename1")
@@ -216,24 +226,19 @@ else:
 
 areas = compute_areas(geom1, connect1)
 
+# the number of time steps that both outputs have (the first one is in any of them)
+ndt = min((sx1.ndt - 1) // step1, (sx2.ndt - 1) // step2) + 1
 if args.idt[0] == -1:
-    args.idt = list(range(0, min(sx1.ndt // step1, sx2.ndt // step2)))
+    args.idt = list(range(ndt))
+for idt in args.idt:
+    if idt >= ndt:
+        print(f"leaving out the time step {idt}: only {ndt} are in both files")
+args.idt = [idt for idt in args.idt if idt < ndt]
 
 aData = []
 if args.Data == ["all"]:
-    variable_names = set()
-    for elem in sx1.tree.iter():
-        if elem.tag == "Attribute":
-            variable_names.add(elem.get("Name"))
-    variable_names2 = set()
-    for elem in sx2.tree.iter():
-        if elem.tag == "Attribute":
-            variable_names2.add(elem.get("Name"))
     # return only variables in common
-    variable_names = variable_names.intersection(variable_names2)
-    for to_remove in ["partition", "locationFlag"]:
-        if to_remove in variable_names:
-            variable_names.remove(to_remove)
+    variable_names = sorted(sx1.FieldsWithTimeSteps() & sx2.FieldsWithTimeSteps())
 else:
     variable_names = args.Data
 
@@ -242,27 +247,20 @@ for dataname in variable_names:
     print(dataname)
     myData1 = read_reshape2d(sx1, dataname)
     myData2 = read_reshape2d(sx2, dataname)
-    ndt = min(myData1.shape[0] // step1, myData2.shape[0] // step2)
     myData = (
         myData1[0 : ndt * step1 : step1, ind1] - myData2[0 : ndt * step2 : step2, ind2]
     )
     for idt in args.idt:
-        if idt < ndt:
-            ref_norm1 = l1_norm(areas, myData1[idt * step1, ind1])
-            ref_norm2 = l2_norm(areas, myData1[idt * step1, ind1])
-            relative_error_l1 = (
-                l1_norm(areas, myData[idt, :]) / ref_norm1 if ref_norm1 else np.nan
-            )
-            relative_error_l2 = (
-                l2_norm(areas, myData[idt, :]) / ref_norm2 if ref_norm2 else np.nan
-            )
-            min_error, max_error = np.amin(myData[idt, :]), np.amax(myData[idt, :])
-            print(
-                f"{idt} {relative_error_l2} {relative_error_l1} {min_error} {max_error}"
-            )
-        else:
-            print(f"removing idt={idt}>{ndt} from args.idt")
-            args.idt.pop(idt)
+        ref_norm1 = l1_norm(areas, myData1[idt * step1, ind1])
+        ref_norm2 = l2_norm(areas, myData1[idt * step1, ind1])
+        relative_error_l1 = (
+            l1_norm(areas, myData[idt, :]) / ref_norm1 if ref_norm1 else np.nan
+        )
+        relative_error_l2 = (
+            l2_norm(areas, myData[idt, :]) / ref_norm2 if ref_norm2 else np.nan
+        )
+        min_error, max_error = np.amin(myData[idt, :]), np.amax(myData[idt, :])
+        print(f"{idt} {relative_error_l2} {relative_error_l1} {min_error} {max_error}")
 
     aData.append(myData)
 prefix, ext = os.path.splitext(args.xdmf_filename1)
