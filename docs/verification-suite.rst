@@ -364,7 +364,9 @@ Waves that cross such a face have an exact solution in a ring:
    computes it from the eigenfunctions of the equations along the radius, apart from
    SeisSol, and ``run_case.py ring`` holds the receivers against it over an eighth to a
    third of a period, to the thresholds of ``thresholds-ring.json``. In ``ring-fault-*``,
-   the face between two solids is a fault without a friction law.
+   the face between two solids is a fault without a friction law. With one, the layers of
+   the ring slide past each other in ``ring-slip-*``, which have an exact solution as well
+   (:doc:`verification-exact-solutions`).
 
 With cells of half the width, the errors of these cases fall to between a seventh and a
 thirtieth. That is the order of the scheme, 8 times for order 3 and 16 times for order 4; at

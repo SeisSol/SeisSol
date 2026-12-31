@@ -498,8 +498,9 @@ rigid rotation without stress inside free surfaces, stay as they are, in every
 medium and across the curved face between any two of them; a planar wave converges;
 a run on four ranks is the one on one rank; a rupture on a plane fault between
 curved cells is held against its exact solution; and so are the ocean on a sphere that
-oscillates between rigid walls under its surface with gravity, and a ring of two media
-whose waves cross the curved face between them all the time.
+oscillates between rigid walls under its surface with gravity, a ring of two media
+whose waves cross the curved face between them all the time, and the two layers of a ring
+that slide past each other along a closed fault.
 
 The runs of the cubes and of the curved fault below were made with the curved
 cells tested with the basis divided by :math:`\det J` and in the strong form
@@ -648,6 +649,37 @@ takes the slip rate of the quadrature point nearest to it. Where the slip is
 done within the run, the potency of the fault is the integral of the slip over
 the bent plane to :math:`2.6 \cdot 10^{-6}`, on every mesh alike -- what is
 left is the time integration of the slip rate.
+
+**A fault that slips along itself.** Two layers of a ring slide past each other along
+the cylinder between them, without a gap, so that the normal stress of this fault
+stays what it was. Plane faces cannot do that: each slips into its neighbor, by the
+slip times the angle between the two, which leaves the stress of a dislocation at the
+edge between them. On a finer mesh, the angle is smaller, but the edge is closer by as
+much, and the stress at the same place of a face stays as large: with linear slip
+weakening, the normal stress is off by more than half of the largest stress, and the
+slip by a quarter, however fine the mesh. On curved faces, both converge. These are the
+largest deviations from the exact solution at the receivers on the fault, relative to
+the largest exact value, at order 4 (``ring-slip-lsw``, see
+:doc:`verification-exact-solutions`):
+
+.. list-table::
+  :header-rows: 1
+
+  * - Faces around the ring
+    - Normal stress, plane faces
+    - Normal stress, curved faces
+    - Slip, plane faces
+    - Slip, curved faces
+  * - 12
+    - 6.2e-1
+    - 6.2e-3
+    - 2.3e-1
+    - 2.8e-3
+  * - 24
+    - 1.3
+    - 1.5e-3
+    - 2.7e-1
+    - 4.0e-4
 
 **The split on curved cells.** The curved box -- the periodic box of
 :math:`3 \times 4 \times 4` cubes of edge 1/3 cut into six tetrahedra each (288

@@ -529,6 +529,12 @@ PRESETS["ring432"] = Spec(
 PRESETS["ring432-fault"] = replace(
     PRESETS["ring432"], name="ring432-fault", faults=(("z", None),)
 )
+# and this one upright, around the axis z: with normals that are all horizontal, the
+# strike of its fault goes around the ring and the dip along the axis everywhere (see
+# ringfault.py)
+PRESETS["ring432-fault-upright"] = replace(
+    PRESETS["ring432-fault"], name="ring432-fault-upright", rotation=(("x", 90.0),)
+)
 
 PRESETS["fault1d-lts"] = replace(
     PRESETS["fault1d"],
