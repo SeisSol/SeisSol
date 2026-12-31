@@ -1530,7 +1530,8 @@ void checkLayerOnDevice() {
 
   // cells from far below their yield margin to far beyond it, where nodes open as well, and every
   // seventh without plasticity; of the others, every fifth with hysteresis, where the device
-  // computes such cells
+  // computes such cells, and every second one of these so strong that no element yields before the
+  // solid does
   const std::vector<double> loads{0.1, 0.9, 1.1, 4.0, 100.0, 1e4};
   const std::size_t cellCount = 8 * loads.size();
   const auto isPlastic = [](std::size_t cell) { return cell % 7 != 3; };
@@ -1546,10 +1547,11 @@ void checkLayerOnDevice() {
   for (std::size_t cell = 0; cell < cellCount; ++cell) {
     cells.push_back(Cell::random(generator).scaledTo(loads[cell % loads.size()]));
     if (isSoil(cell)) {
+      const double smallest = soils.size() % 2 == 1 ? 1e12 : 1e6;
       std::vector<double> referenceStress(Cell::NumNodes * Cfg::NumSimulations);
       for (std::size_t point = 0; point < referenceStress.size(); ++point) {
         referenceStress[point] = point % 4 == 1 ? std::numeric_limits<double>::infinity()
-                                                : 1e6 * static_cast<double>(1 + point % 50);
+                                                : smallest * static_cast<double>(1 + point % 50);
       }
       cells.back().addHysteresis(backbone, referenceStress);
       soils.push_back(static_cast<std::uint32_t>(cell));
