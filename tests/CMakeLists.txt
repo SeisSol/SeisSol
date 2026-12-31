@@ -219,6 +219,7 @@ seissol_add_test_module(wavepropagation
 seissol_add_test_module(features
     Features/DynamicRupture/TestDynamicRupture.cpp
     Features/DynamicRupture/TestImpedance.cpp
+    Features/DynamicRupture/TestWeakSymmetry.cpp
     Features/InitialConditions/TestInitialConditions.cpp
     Features/Plasticity/TestPlasticity.cpp
     Features/SourceTerm/TestSourceTerm.cpp

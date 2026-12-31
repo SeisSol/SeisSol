@@ -33,6 +33,7 @@ class OptionalDimTensor(Tensor):
         alignStride=False,
         temporary=False,
         datatype=None,
+        namespace=None,
     ):
         self._optName = optName
         self._optSize = optSize
@@ -46,6 +47,7 @@ class OptionalDimTensor(Tensor):
             alignStride,
             datatype=datatype,
             temporary=temporary,
+            namespace=namespace,
         )
 
     def hasOptDim(self):

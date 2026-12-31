@@ -63,7 +63,7 @@ class PickPointBuilder : public ReceiverBasedOutputBuilder {
       // fixes the receiver numbering; everything below has to run after it
       initTopology();
       initOutputVariables(pickpointParams_.outputMask);
-      initBasisFunctions();
+      initBasisFunctions(false);
       initDeviceCollectors(false);
       initFaultDirections();
       initRotationMatrices();

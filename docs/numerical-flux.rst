@@ -165,4 +165,6 @@ in a seismic moment that changes with them more than the resolution would explai
 
 ``numfluxnearfault = 'godunov-shearcentered'`` reduces the drift, but it does not remove the cause either: the drift
 returns where the normal stress matters more (twice the sensitivity of the benchmark already
-lets it grow again). A mesh whose first layer of cells is symmetric about the fault removes it.
+lets it grow again). A mesh whose first layer of cells is symmetric about the fault removes it;
+on any other mesh, ``faultStressSymmetry = 'weak'`` removes most of it (see
+:ref:`fault-stress-symmetry`).

@@ -27,6 +27,7 @@
 #include "Core/Parallel/Runtime/HostActor.h"
 #include "Core/Parallel/Runtime/Stream.h"
 #include "Core/Run/Context.h"
+#include "Core/TimeStepping/Compute/PredictionShift.h"
 #include "GeneratedCode/init.h"
 #include "WavePropagation/Solver/Interface.h"
 #include "WavePropagation/Solver/Solver.h"
@@ -43,13 +44,14 @@
 namespace seissol::kernels {
 
 /// The cells the receivers of a run lie in, and how they compute: their storage and the global
-/// data of their configurations, the simulations, and the gravitational acceleration at the free
-/// surface.
+/// data of their configurations, the simulations, the gravitational acceleration at the free
+/// surface, and what a feature shifts their predictions by, if any does.
 struct ReceiverCells {
   LTS::Storage& storage;
   GlobalDataStore& globalData;
   SimulationSettings settings;
   double gravitationalAcceleration{};
+  seissol::solver::PredictionShift* predictionShift{nullptr};
 };
 
 /// What a receiver records, whatever the configuration of the cell it sits in.
@@ -84,6 +86,18 @@ struct ReceiverCell {
   // the data of the copies of the cell, which hold the simulations of the run
   std::vector<LTS::Ref<Cfg>> dataHost;
   std::vector<LTS::Ref<Cfg>> dataDevice;
+
+  /// What the shift of the prediction of a copy follows from (see solver::PredictionShift): its
+  /// position and its unknowns, and their index among those gathered from a device.
+  struct ShiftSource {
+    initializer::StoragePosition position;
+    Real<Cfg>* unknownsHost{nullptr};
+    Real<Cfg>* unknownsDevice{nullptr};
+    std::size_t gatherIndex{0};
+  };
+  // one per copy; none for a cell whose prediction is not shifted
+  std::vector<ShiftSource> shiftSources;
+
   std::vector<std::size_t> receiverIds;
 };
 
@@ -271,6 +285,8 @@ class ReceiverClusterImpl : public ReceiverCluster {
   // anelastic DOFs (LinearCKAnelastic only); their host copy is stale between sync points or,
   // with USM, written by the device concurrently
   std::unique_ptr<seissol::parallel::DataCollector<real>> deviceCollectorAne_{nullptr};
+  // what the shifts of the predictions follow from; only if some are shifted
+  std::unique_ptr<seissol::parallel::DataCollector<real>> deviceCollectorShift_{nullptr};
   std::vector<ReceiverBasis<Cfg>> receiverBases_;
   std::vector<ReceiverCell<Cfg>> receiverCells_;
   std::unordered_map<std::size_t, std::size_t> meshToReceiverCell_;
@@ -321,6 +337,7 @@ class ReceiverClusterImpl : public ReceiverCluster {
   // beginning, then the DOFs at these offsets
   std::size_t dofsOffset_{0};
   std::size_t dofsAneOffset_{0};
+  std::size_t shiftOffset_{0};
 
   // for sampleAtRunTime(): the start of the step the samples are taken in, and its address on the
   // device, which writes it
@@ -335,6 +352,7 @@ class ReceiverClusterImpl : public ReceiverCluster {
   RunContext& run_;
   LTS::Storage& storage_;
   double gravitationalAcceleration_;
+  seissol::solver::PredictionShift* predictionShift_;
 };
 } // namespace seissol::kernels
 

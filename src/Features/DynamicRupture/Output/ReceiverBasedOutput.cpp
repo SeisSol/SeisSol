@@ -36,6 +36,7 @@
 #include "Features/DynamicRupture/Physics/NonlinearDamping.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
+#include "Features/DynamicRupture/Solver/WeakSymmetryStorage.h"
 #include "GeneratedCode/general/kernel.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/runtime.h"
@@ -68,6 +69,29 @@
 using namespace seissol::dr::misc::quantity_indices;
 
 namespace seissol::dr::output {
+
+namespace {
+
+/// Adds the tractions `tractions` of further stress fields (see PlusMinusBasisFunctions) with the
+/// amplitudes `amplitudes` to the values `faceAligned` of all quantities.
+template <typename Cfg>
+void addTractions(const std::vector<double>& tractions,
+                  const Real<Cfg>* amplitudes,
+                  double* faceAligned) {
+  constexpr std::array<std::size_t, 3> Quantities{
+      QuantityIndices::XX, QuantityIndices::XY, QuantityIndices::XZ};
+  for (std::size_t i = 0; i < tractions.size(); ++i) {
+    const auto field = i / Quantities.size();
+    const auto quantity = Quantities[i % Quantities.size()];
+    for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
+      faceAligned[quantity * Cfg::NumSimulations + sim] +=
+          tractions[i] * amplitudes[field * Cfg::NumSimulations + sim];
+    }
+  }
+}
+
+} // namespace
+
 void ReceiverOutput::setLtsData(LTS::Storage& userWpStorage,
                                 LTS::Backmap& userWpBackmap,
                                 DynamicRupture::Storage& userDrStorage) {
@@ -351,7 +375,18 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
         &local.layer->template var<DynamicRupture::WaveSpeedsMinus>()[local.ltsId];
     const auto& faultInfo = faultInfos[faceIndex];
 
+    // the amplitudes of the further stress fields that the cells may have at the face; only read if
+    // the functions at the points have their tractions
+    const real* amplitudesPlus = nullptr;
+    const real* amplitudesMinus = nullptr;
+
     if (outputType == initializer::parameters::OutputType::Elementwise) {
+      if (const auto* plus = local.layer->template var<DynamicRupture::AmplitudesPlus>(Cfg());
+          plus != nullptr) {
+        amplitudesPlus = plus[local.ltsId];
+        amplitudesMinus =
+            local.layer->template var<DynamicRupture::AmplitudesMinus>(Cfg())[local.ltsId];
+      }
       std::memcpy(dofsPlus,
                   local.layer->template var<DynamicRupture::TimeDofsPlus>(Cfg())[local.ltsId],
                   sizeof(dofsPlus));
@@ -378,6 +413,8 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
       kernels::Time<Cfg> timeKernel;
       timeKernel.evaluate(timeCoeffs.data(), stePlus, dofsPlus);
       timeKernel.evaluate(timeCoeffs.data(), steMinus, dofsMinus);
+      amplitudesPlus = LTSWeakSymmetry::amplitudesBehind<Cfg>(stePlus);
+      amplitudesMinus = LTSWeakSymmetry::amplitudesBehind<Cfg>(steMinus);
     }
 
     // the rotations and the interpolation frame are properties of the face, so both kernels are
@@ -415,12 +452,14 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
           runtime::init::basisFunctionsAtPoint::view(Variant, basisFunctions.plusSide.data());
       kernel.QAtPoint = runtime::init::QAtPoint::view(Variant, faceAlignedValuesPlus);
       kernel.execute(Variant);
+      addTractions<Cfg>(basisFunctions.plusTractions, amplitudesPlus, faceAlignedValuesPlus);
 
       kernel.Q = runtime::init::Q::view(Variant, dofsMinus);
       kernel.basisFunctionsAtPoint =
           runtime::init::basisFunctionsAtPoint::view(Variant, basisFunctions.minusSide.data());
       kernel.QAtPoint = runtime::init::QAtPoint::view(Variant, faceAlignedValuesMinus);
       kernel.execute(Variant);
+      addTractions<Cfg>(basisFunctions.minusTractions, amplitudesMinus, faceAlignedValuesMinus);
     };
     // the values of the simulation `local` stands for
     const auto takeSimulation = [&] {

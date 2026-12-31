@@ -175,7 +175,7 @@ This change varies within the faces and from one to the next.
 Above a critical friction coefficient, a pattern on the scale of the faces grows out of this loop with the slip.
 It shows up as spikes or as a checkerboard in the final slip, and it lowers the mean strength, so that a crack-like rupture keeps sliding.
 The critical friction coefficient depends on the shape of the cells at the fault and hardly on their size: a finer mesh does not cure the pattern.
-A mesh whose cells mirror each other at the fault has none.
+A mesh whose cells mirror each other at the fault has none, and :ref:`a stress whose symmetry holds only weakly<fault-stress-symmetry>` there takes away most of it.
 
 The parameter :code:`strengthNormalStress` in the :code:`DynamicRupture` namelist chooses which normal stress of the waves the strength is computed from:
 
@@ -247,6 +247,69 @@ The slip is compared with a run with a tenth of the friction and ten times the n
 The shape of the cells at the fault helps every choice.
 The pattern starts most easily at an edge between two faces of the fault where only two cells meet on one side, each of them with a face on the fault.
 With at least three cells on each side of every such edge, it needs far higher friction coefficients.
+
+
+.. _fault-stress-symmetry:
+
+The symmetry of the stress at the fault (faultStressSymmetry)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The false normal stress of :ref:`the last section<strength-normal-stress>` has its origin in the symmetry of the stress.
+Where two faces of a cell meet, the symmetry ties their tractions together: the shear traction on the one across the common edge is the shear traction on the other.
+At a fault, the friction gives the shear traction of each face on its own, so that it jumps from face to face where the fault slips.
+The cells behind the fault pass such a jump on through the faces between them, and some of it comes back as a normal stress on the fault.
+
+:code:`faultStressSymmetry` in the :code:`DynamicRupture` namelist says how the cells at the faults take the symmetry:
+
+* :code:`'strong'` (the default): as all other cells do, at every point.
+* :code:`'weak'`: only against the polynomials of the cell.
+  Each cell with a face on a fault gets a few further stress fields, which are not symmetric, and which take up the jumps along the three edges of that face.
+  They cost energy like any other stress, so they stay as small as the jumps are, and vanish together with the error of the scheme.
+  The other cells do not notice them.
+
+This takes most of the false normal stress away instead of keeping it from the strength.
+The normal stress stays that of each point, so that a real change of it is followed with the full order of the scheme, at the front of a rupture as well.
+The errors at order 4, in the tests of :ref:`the last section<strength-normal-stress>`:
+
+.. list-table::
+   :header-rows: 1
+
+   * -
+     - :code:`'strong'`
+     - :code:`'weak'`
+   * - Final slip in TPV5 (dynamic friction coefficient 0.525)
+     - 12 %
+     - 0.7 %
+   * - The same with twice the friction and half the normal stress
+     - 52 %
+     - 0.8 %
+   * - Slip rate in a smooth wave that changes the normal stress
+     - 0.006 %
+     - 0.006 %
+   * - Part of the fault in TPV5 that still slides faster than 1 mm/s from 12 s to 14 s, when it should come to rest (28 % with ten times the normal stress and a tenth of the friction)
+     - 75 %
+     - 29 %
+
+:code:`'weak'` works with every friction law and with every choice of :code:`strengthNormalStress`.
+A pattern can still grow for high friction coefficients: in the mesh of TPV5, from about 1.1 on, and with :code:`strengthNormalStress = 'linear'` from about 1.6 on.
+So take both where the friction coefficient reaches 1, or where a fault slides for long on a fine mesh.
+On a mesh whose cells mirror each other at the fault, there is little left to gain.
+
+What it costs, and what it does not do:
+
+* A cell at a fault takes 30 to 40 % more work than without the fields (at orders 6 and 4), which is less than the friction on its face takes.
+  The time step stays as it is.
+* There is one set of fields for each cell. In a cell with two faces on a fault, it belongs to the first of them, and a cell with a face on a free surface with gravity has none.
+  SeisSol says in its log how many cells this concerns.
+* At order 2, the polynomials leave room for half of the jumps only, so that the gain is small.
+* It does not help against the bends of a curved fault.
+  The faces are plane, so that two neighbours which slide by the slip :math:`s` move into each other, or apart, at the bend between them.
+  This takes a normal stress of the order of :math:`G s / R`, with the shear modulus :math:`G` and the radius of curvature :math:`R`, however fine the mesh is: smaller faces bend less, but the bends lie closer together.
+* The cells at the faults need a solid without pores: an elastic, an anisotropic or a viscoelastic one.
+  On a GPU, TensorForge has to generate the kernels.
+  SeisSol refuses :code:`'weak'` otherwise.
+* The output on the fault and the seismograms contain what the fields do.
+  The volume output shows the stress projected onto the polynomials of the cell, and the :ref:`energy output<energy_output>` leaves the energy of the fields out.
 
 
 .. _prakash-clifton:

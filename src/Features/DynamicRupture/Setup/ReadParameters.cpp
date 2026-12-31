@@ -115,6 +115,10 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
     logError() << utils::nospace << "strengthNormalStressWeightExponent has to be 0, 1 or 2, not "
                << strengthNormalStressWeightExponent << ".";
   }
+  const auto faultStressSymmetry = reader->readWithDefaultStringEnum<FaultStressSymmetry>(
+      "faultstresssymmetry",
+      defaults.faultStressSymmetry,
+      {{"strong", FaultStressSymmetry::Strong}, {"weak", FaultStressSymmetry::Weak}});
   const auto nucleationCount = reader->readWithDefault("nucleationcount", defaults.nucleationCount);
   if (nucleationCount > MaxNucleations) {
     logError() << "You requested more nucleations than supported by this build of SeisSol. Either "
@@ -383,6 +387,7 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
                       .healingThreshold = healingThreshold,
                       .strengthNormalStress = strengthNormalStress,
                       .strengthNormalStressWeightExponent = strengthNormalStressWeightExponent,
+                      .faultStressSymmetry = faultStressSymmetry,
                       .t0 = t0,
                       .s0 = s0,
                       .stateResampling = stateResampling,

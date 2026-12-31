@@ -27,6 +27,10 @@ class IntegrationStage : public seissol::solver::CellStage<Cfg> {
   public:
   explicit IntegrationStage(LTS::Layer& layer) : layer_(layer) {}
 
+  [[nodiscard]] seissol::solver::CorrectionOrder order() const override {
+    return seissol::solver::CorrectionOrder::Output;
+  }
+
   void beginCorrection(const seissol::solver::StepParams& params) override;
   std::size_t correctCell(std::size_t cell, LTS::Ref<Cfg>& data) override;
   void correctDevice(const seissol::solver::StepParams& params,

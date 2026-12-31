@@ -10,7 +10,9 @@
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SOLVER_STORAGE_H_
 
 #include "Alignment.h"
+#include "Core/Common/Constants.h"
 #include "Core/Common/Real.h"
+#include "Core/Common/TensorTraits.h"
 #include "Core/IO/Instance/Checkpoint/CheckpointManager.h"
 #include "Core/Memory/Descriptor/Faces.h"
 #include "Core/Memory/Tree/Backmap.h"
@@ -53,8 +55,12 @@ struct DynamicRupture {
   DynamicRupture() = default;
   /// the stress sources of a face: every configured nucleation, then the initial state
   std::size_t stressSourceCount{1};
+  /// whether the cells next to the faces have further stress fields; see LTSWeakSymmetry
+  bool weakSymmetry{false};
   explicit DynamicRupture(const initializer::parameters::DRParameters* parameters)
-      : stressSourceCount(dr::stressSourceCount(*parameters)) {}
+      : stressSourceCount(dr::stressSourceCount(*parameters)),
+        weakSymmetry(parameters->faultStressSymmetry ==
+                     initializer::parameters::FaultStressSymmetry::Weak) {}
 
   virtual ~DynamicRupture() = default;
 
@@ -77,6 +83,10 @@ struct DynamicRupture {
       Real<Cfg>[Cfg::ConvergenceOrder][tensor::QInterpolated<Cfg>::size()];
   template <typename Cfg>
   using FluxSolverArray = Real<Cfg>[tensor::fluxSolver<Cfg>::size()];
+  // (a configuration without the fields of LTSWeakSymmetry has no such matrix)
+  template <typename Cfg>
+  using TractionOfFieldsArray =
+      Real<Cfg>[zeroGuard(kernels::size<weakSymmetryFields::tensor::tractionOfFields<Cfg>>())];
 
   /// pointer to the degrees of freedom of the cell on the plus side, on the host
   struct TimeDofsPlus : public initializer::VariantVariable<RealPtr> {};
@@ -158,6 +168,17 @@ struct DynamicRupture {
   struct QInterpolatedPlus : public initializer::VariantVariable<QInterpolatedTimeArray> {};
   /// as QInterpolatedPlus, of the cell on the minus side
   struct QInterpolatedMinus : public initializer::VariantVariable<QInterpolatedTimeArray> {};
+  /// the matrix that turns the tractions of the further stress fields of the cell on the plus side
+  /// (see LTSWeakSymmetry), as the reference cell has them, into those that QInterpolatedPlus
+  /// takes; zero if the fields of the cell belong to another face. Only for runs with such fields
+  struct TractionOfFieldsPlus : public initializer::VariantVariable<TractionOfFieldsArray> {};
+  /// as TractionOfFieldsPlus, for the cell on the minus side
+  struct TractionOfFieldsMinus : public initializer::VariantVariable<TractionOfFieldsArray> {};
+  /// pointer to the amplitudes of these fields of the cell on the plus side, on the host, as
+  /// TimeDofsPlus; null if the cell has none that belong to this face
+  struct AmplitudesPlus : public initializer::VariantVariable<RealPtr> {};
+  /// as AmplitudesPlus, for the cell on the minus side
+  struct AmplitudesMinus : public initializer::VariantVariable<RealPtr> {};
 
   /// scratch memory of the device for the degrees of freedom of the cells on the plus side at a
   /// time point; only the kernels of some code generators need it

@@ -39,7 +39,7 @@ class ElementWiseBuilder : public ReceiverBasedOutputBuilder {
     // the receiver numbering; everything below has to run after it
     initTopology();
     initOutputVariables(elementwiseParams_.outputMask);
-    initBasisFunctions();
+    initBasisFunctions(true);
     initDeviceCollectors(true);
     initFaultDirections();
     initRotationMatrices();

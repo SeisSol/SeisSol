@@ -18,14 +18,17 @@
 #include "Core/Monitoring/Metric.h"
 #include "Core/Parallel/Runtime/Stream.h"
 #include "Features/DynamicRupture/Misc.h"
+#include "Features/DynamicRupture/Solver/WeakSymmetryStorage.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/tensor.h"
 
 #include <cassert>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <iterator>
+#include <utils/logger.h>
 #include <yateto.h>
 #include <yateto/InitTools.h>
 
@@ -34,12 +37,7 @@
 #include "Core/Memory/Batch/EncodedConstants.h"
 
 #include <Device/device.h>
-#include <cstddef>
 #include <vector>
-#endif
-
-#ifndef ACL_DEVICE
-#include <utils/logger.h>
 #endif
 
 GENERATE_HAS_MEMBER(I)
@@ -54,10 +52,16 @@ static_assert(*seissol::recording::DrFaceRelations::Count ==
 template <typename Cfg>
 void DynamicRupture<Cfg>::setGlobalData(const CompoundGlobalData<Cfg>& global) {
   krnlPrototype_.bindGlobals(*global.onHost);
+  if constexpr (LTSWeakSymmetry::Available<Cfg>) {
+    tractionKrnlPrototype_.bindGlobals(*global.onHost);
+  }
 #ifdef ACL_DEVICE
   assert(global.onDevice != nullptr);
   gpuKrnlPrototype_.bindGlobals(*global.onDevice);
   gpuCombinedKrnlPrototype_.bindGlobals(*global.onDevice);
+  if constexpr (LTSWeakSymmetry::Available<Cfg>) {
+    gpuTractionKrnlPrototype_.bindGlobals(*global.onDevice);
+  }
 #endif
 
   timeKernel_.setGlobalData(global);
@@ -130,6 +134,37 @@ void DynamicRupture<Cfg>::spaceTimeInterpolation(
 }
 
 template <typename Cfg>
+void DynamicRupture<Cfg>::addTractionOfFields(
+    const DRFaceInformation& faceInfo,
+    const real* timeDerivativePlus,
+    const real* timeDerivativeMinus,
+    const real* tractionOfFieldsPlus,
+    const real* tractionOfFieldsMinus,
+    real qInterpolatedPlus[dr::misc::TimeSteps<Cfg>][seissol::tensor::QInterpolated<Cfg>::size()],
+    real qInterpolatedMinus[dr::misc::TimeSteps<Cfg>][seissol::tensor::QInterpolated<Cfg>::size()])
+    const {
+  if constexpr (LTSWeakSymmetry::Available<Cfg>) {
+    // the amplitudes of the fields stand still during the step
+    auto krnl = tractionKrnlPrototype_;
+    krnl.amplitude = LTSWeakSymmetry::amplitudesBehind<Cfg>(timeDerivativePlus);
+    krnl.tractionOfFields = tractionOfFieldsPlus;
+    for (std::size_t step = 0; step < dr::misc::TimeSteps<Cfg>; ++step) {
+      krnl.ofFault(step) = &qInterpolatedPlus[step][0];
+    }
+    krnl.execute(faceInfo.plusSide, 0);
+
+    krnl.amplitude = LTSWeakSymmetry::amplitudesBehind<Cfg>(timeDerivativeMinus);
+    krnl.tractionOfFields = tractionOfFieldsMinus;
+    for (std::size_t step = 0; step < dr::misc::TimeSteps<Cfg>; ++step) {
+      krnl.ofFault(step) = &qInterpolatedMinus[step][0];
+    }
+    krnl.execute(faceInfo.minusSide, faceInfo.faceRelation);
+  } else {
+    logError() << "The cells of this configuration have no further stress fields.";
+  }
+}
+
+template <typename Cfg>
 void DynamicRupture<Cfg>::batchedSpaceTimeInterpolation(
     SEISSOL_GPU_PARAM recording::ConditionalTable& table,
     SEISSOL_GPU_PARAM const real* coeffs,
@@ -194,6 +229,32 @@ void DynamicRupture<Cfg>::batchedSpaceTimeInterpolation(
       krnl.execute(side, faceRelation);
 
       device_.api().freeMemAsync(reinterpret_cast<void*>(tmpMem), stream);
+
+      if constexpr (LTSWeakSymmetry::Available<Cfg>) {
+        auto* tractionOfFields = entry.get<real*>(inner_keys::Dr::Id::TractionOfFields);
+        if (tractionOfFields != nullptr) {
+          auto tractionKrnl = gpuTractionKrnlPrototype_;
+          auto* tractionMem = reinterpret_cast<real*>(device_.api().allocMemAsync(
+              tractionKrnl.TmpMaxMemRequiredInBytes * numElements, stream));
+          tractionKrnl.linearAllocator.initialize(tractionMem);
+          tractionKrnl.streamPtr = stream;
+          tractionKrnl.numElements = numElements;
+          tractionKrnl.amplitude = const_cast<const real**>(
+              entry.get<real*>(inner_keys::Dr::Id::DerivativesMinus)->getDeviceDataPtr());
+          tractionKrnl.extraOffset_amplitude = SolverOf<Cfg>::DerivativesSize;
+          tractionKrnl.tractionOfFields =
+              const_cast<const real**>(tractionOfFields->getDeviceDataPtr());
+          std::size_t offset = 0;
+          for (std::size_t s = 0; s < dr::misc::TimeSteps<Cfg>; ++s) {
+            tractionKrnl.ofFault(s) =
+                entry.get<real*>(inner_keys::Dr::Id::QInterpolatedMinus)->getDeviceDataPtr();
+            tractionKrnl.extraOffset_ofFault(s) = offset;
+            offset += tensor::QDR<Cfg>::size(s);
+          }
+          tractionKrnl.execute(side, faceRelation);
+          device_.api().freeMemAsync(reinterpret_cast<void*>(tractionMem), stream);
+        }
+      }
     }
   });
 #else
@@ -202,9 +263,22 @@ void DynamicRupture<Cfg>::batchedSpaceTimeInterpolation(
 }
 
 template <typename Cfg>
-PerformanceEstimate DynamicRupture<Cfg>::metrics(const DRFaceInformation& faceInfo) const {
+PerformanceEstimate DynamicRupture<Cfg>::metrics(const DRFaceInformation& faceInfo,
+                                                 bool withFields) const {
+  PerformanceEstimate ofFields{}; // NOLINT(misc-const-correctness)
+  if constexpr (LTSWeakSymmetry::Available<Cfg>) {
+    if (withFields) {
+      ofFields +=
+          SEISSOL_KERNEL_ESTIMATE(weakSymmetry::kernel::addTraction<Cfg>,
+                                  weakSymmetry::kernel::gpu_addTraction<Cfg>)(faceInfo.plusSide, 0);
+      ofFields += SEISSOL_KERNEL_ESTIMATE(weakSymmetry::kernel::addTraction<Cfg>,
+                                          weakSymmetry::kernel::gpu_addTraction<Cfg>)(
+          faceInfo.minusSide, faceInfo.faceRelation);
+    }
+  }
   if (isDeviceOn()) {
-    return SEISSOL_KERNEL_ESTIMATE(dynamicRupture::kernel::projectToDR<Cfg>,
+    return ofFields +
+           SEISSOL_KERNEL_ESTIMATE(dynamicRupture::kernel::projectToDR<Cfg>,
                                    dynamicRupture::kernel::gpu_projectToDR<Cfg>)(faceInfo.plusSide,
                                                                                  0) +
            SEISSOL_KERNEL_ESTIMATE(dynamicRupture::kernel::projectToDR<Cfg>,
@@ -231,7 +305,7 @@ PerformanceEstimate DynamicRupture<Cfg>::metrics(const DRFaceInformation& faceIn
                       yateto::computeFamilySize<tensor::dQ<Cfg>>() * 2) *
                      sizeof(real);
 
-    return estimate;
+    return estimate + ofFields;
   }
 }
 

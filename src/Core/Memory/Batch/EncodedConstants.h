@@ -155,6 +155,9 @@ struct Dr {
     static constexpr BatchVariable<QInterpolatedMinusTag> QInterpolatedMinus{};
     struct TinvTTag {};
     static constexpr BatchVariable<TinvTTag> TinvT{};
+    // the matrices for the tractions of the further stress fields of the cells, if they have any
+    struct TractionOfFieldsTag {};
+    static constexpr BatchVariable<TractionOfFieldsTag> TractionOfFields{};
   };
 };
 

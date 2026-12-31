@@ -14,13 +14,16 @@
 #include "Core/Geometry/MeshReader.h"
 #include "DataTypes.h"
 #include "Features/DynamicRupture/Misc.h"
+#include "Features/DynamicRupture/Solver/WeakSymmetryFields.h"
 #include "GeneratedCode/tensor.h"
 
+#include <Eigen/Core>
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -111,6 +114,25 @@ PlusMinusBasisFunctions getPlusMinusBasisFunctions(const CoordinateT& pointCoord
                                                    const geometry::CellTransform& plusTransform,
                                                    const geometry::CellTransform& minusTransform);
 
+/// The further stress fields that the cells next to a face of a fault have there (see
+/// LTSWeakSymmetry).
+struct FieldsAtFace {
+  /// the matrices for their tractions (see dr::tractionOfFields()); none for a cell without fields
+  std::optional<Eigen::Matrix3d> plus;
+  std::optional<Eigen::Matrix3d> minus;
+  std::size_t plusSide{};
+  std::size_t minusSide{};
+  /// what the values that they add to lack of them
+  FieldPart part{FieldPart::Whole};
+};
+
+/// Adds the tractions of the fields `fields` to the functions `functions` of a point, which is at
+/// `onFace` on the reference face of the plus side.
+template <typename Cfg>
+void addTractionsOfFields(const FieldsAtFace& fields,
+                          const Eigen::Vector2d& onFace,
+                          PlusMinusBasisFunctions& functions);
+
 /**
  * @brief The values that the fit of the normal stress has at the corners of a face, as functions of
  * the degrees of freedom of the two cells: one entry per corner of the face @p side of the plus
@@ -118,7 +140,8 @@ PlusMinusBasisFunctions getPlusMinusBasisFunctions(const CoordinateT& pointCoord
  *
  * The strength takes the normal stress from this fit (see friction_law::StrengthFit), with
  * @p weightExponent for the weight of the points. There are no entries if it takes the one at the
- * point, with @p choice or in the configuration `Cfg`.
+ * point, with @p choice or in the configuration `Cfg`. The fit includes the tractions of the
+ * further stress fields @p fields of the cells.
  */
 template <typename Cfg>
 std::vector<PlusMinusBasisFunctions>
@@ -126,7 +149,8 @@ std::vector<PlusMinusBasisFunctions>
                             std::uint32_t weightExponent,
                             std::size_t side,
                             const geometry::CellTransform& plusTransform,
-                            const geometry::CellTransform& minusTransform);
+                            const geometry::CellTransform& minusTransform,
+                            const FieldsAtFace& fields = {});
 
 double computeTriangleArea(ExtTriangle& triangle);
 

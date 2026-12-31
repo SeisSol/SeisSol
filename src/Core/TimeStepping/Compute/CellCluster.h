@@ -59,7 +59,7 @@ class CellCluster : public ComputeCluster {
   void addStage(std::unique_ptr<ClusterStage> stage);
 
   /// Adds work over the cells of the cluster to its corrections, such as the plasticity; the
-  /// stages run in the order they were added.
+  /// stages run in their order (see CorrectionOrder).
   virtual void addCellStage(std::unique_ptr<CellStageBase> stage) = 0;
 
   /// Adds receivers the cluster samples; every output of receivers adds those of the cluster.

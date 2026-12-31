@@ -31,12 +31,18 @@ add_library(seissol-dynamicrupture OBJECT
     Setup/RateAndStateFactory.cpp
     Setup/ReadParameters.cpp
     Setup/SlipWeakeningFactory.cpp
+    Setup/WeakSymmetryFeature.cpp
+    Setup/WeakSymmetryMatrices.cpp
     Solver/DynamicRupture.cpp
     Solver/DynamicRuptureCluster.cpp
     Solver/DynamicRuptureClusterFactory.cpp
     Solver/DynamicRuptureRecorder.cpp
     Solver/FrictionLaws/FrictionSolver.cpp
     Solver/Storage.cpp
+    Solver/WeakSymmetryFields.cpp
+    Solver/WeakSymmetryRecorder.cpp
+    Solver/WeakSymmetryStage.cpp
+    Solver/WeakSymmetryStorage.cpp
 )
 
 target_link_libraries(seissol-dynamicrupture PUBLIC seissol-common-properties)

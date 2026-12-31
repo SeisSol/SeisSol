@@ -511,4 +511,35 @@ TEST_CASE("readDRParameters needs no normal stress of the strength without a fau
   CHECK(params.strengthNormalStress == dr::misc::StrengthNormalStress::Point);
 }
 
+// ---------------------------------------------------------------------------
+// readDRParameters: the symmetry of the stress in the cells at the faults
+// ---------------------------------------------------------------------------
+
+TEST_CASE("readDRParameters takes the symmetry of the stress at the faults" *
+          doctest::test_suite("initializer")) {
+  const std::vector<std::pair<std::string, FaultStressSymmetry>> choices{
+      {"", FaultStressSymmetry::Strong},
+      {"strong", FaultStressSymmetry::Strong},
+      {"weak", FaultStressSymmetry::Weak},
+  };
+  for (const auto& choice : choices) {
+    const std::string& text = choice.first;
+    CAPTURE(text);
+    YAML::Node node = YAML::Load(R"(
+      dynamicrupture:
+        fl: 16
+        modelfilename: fault.yaml
+    )");
+    if (!text.empty()) {
+      node["dynamicrupture"]["faultstresssymmetry"] = text;
+    }
+    ParameterReader reader(node, "", false);
+    const auto params = readDRParameters(
+        &reader, RunConfigs{.config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1});
+
+    CHECK(params.isDynamicRuptureEnabled);
+    CHECK(params.faultStressSymmetry == choice.second);
+  }
+}
+
 } // namespace seissol::unit_test

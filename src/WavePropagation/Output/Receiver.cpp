@@ -102,7 +102,8 @@ ReceiverClusterImpl<Cfg>::ReceiverClusterImpl(
       samplingInterval_(samplingInterval), syncPointInterval_(syncPointInterval),
       simulationCount_(cells.settings.simulationCount), copyCount_(cells.settings.copyCount()),
       derivedQuantities_(derivedQuantities), run_(run), storage_(cells.storage),
-      gravitationalAcceleration_(cells.gravitationalAcceleration) {
+      gravitationalAcceleration_(cells.gravitationalAcceleration),
+      predictionShift_(cells.predictionShift) {
   timeKernel_.setGlobalData(global);
   spacetimeKernel_.setGlobalData(global);
 
@@ -130,19 +131,31 @@ void ReceiverClusterImpl<Cfg>::addReceiver(std::size_t meshId,
 
     meshToReceiverCell_[meshId] = receiverCells_.size();
 
+    constexpr auto DevicePlace =
+        isDeviceOn() ? initializer::AllocationPlace::Device : initializer::AllocationPlace::Host;
     std::vector<LTS::Ref<Cfg>> dataHost;
     std::vector<LTS::Ref<Cfg>> dataDevice;
+    std::vector<typename ReceiverCell<Cfg>::ShiftSource> shiftSources;
     for (std::size_t copy = 0; copy < copyCount_; ++copy) {
       const auto position = backmap.get(meshId, copy);
       dataHost.emplace_back(ltsStorage.template lookupRef<Cfg>(position));
-      dataDevice.emplace_back(
-          ltsStorage.template lookupRef<Cfg>(position,
-                                             isDeviceOn() ? initializer::AllocationPlace::Device
-                                                          : initializer::AllocationPlace::Host));
+      dataDevice.emplace_back(ltsStorage.template lookupRef<Cfg>(position, DevicePlace));
+      if (predictionShift_ == nullptr) {
+        continue;
+      }
+      const auto unknownsAt = [&](initializer::AllocationPlace place) {
+        return static_cast<real*>(predictionShift_->unknownsOf(ltsStorage, position, place));
+      };
+      if (auto* unknowns = unknownsAt(initializer::AllocationPlace::Host); unknowns != nullptr) {
+        shiftSources.push_back({.position = position,
+                                .unknownsHost = unknowns,
+                                .unknownsDevice = unknownsAt(DevicePlace)});
+      }
     }
 
     auto& cell = receiverCells_.emplace_back(meshId, std::move(dataHost), std::move(dataDevice));
     cell.ltsPosition = backmap.get(meshId, 0).global;
+    cell.shiftSources = std::move(shiftSources);
   }
 
   receiverCells_[meshToReceiverCell_.at(meshId)].receiverIds.emplace_back(receivers_.size());
@@ -182,6 +195,9 @@ void ReceiverClusterImpl<Cfg>::sampleReceiver(std::size_t cell,
   alignas(
       Alignment) double timeEvaluatedDerivativesAtPoint[tensor::QDerivativeAtPoint<Cfg>::size()]{};
   alignas(PagesizeStack) real timeDerivatives[SolverOf<Cfg>::DerivativesSize]{};
+  // for a cell whose prediction is shifted
+  alignas(Alignment) real shift[tensor::Q<Cfg>::size()]{};
+  alignas(Alignment) real shiftedDofs[tensor::Q<Cfg>::size()]{};
 
   kernels::LocalTmp<Cfg> tmp(gravitationalAcceleration_);
 
@@ -219,6 +235,9 @@ void ReceiverClusterImpl<Cfg>::sampleReceiver(std::size_t cell,
 
   // the variables of the cell, with the unknowns gathered from the device (when it computes them)
   initializer::LayerView gatheredView;
+  // and with shifted DOFs, if its prediction starts from such
+  initializer::LayerView shiftedView;
+  const auto* bytes = static_cast<const std::byte*>(gathered);
 
   for (std::size_t copy = 0; copy < copies; ++copy) {
     auto tmpReceiverData{receiverCell.dataHost[copy]};
@@ -226,7 +245,6 @@ void ReceiverClusterImpl<Cfg>::sampleReceiver(std::size_t cell,
     if (executor == Executor::Device) {
       // the collectors hold the copies of a cell one after the other
       const auto gatherIndex = cell * copies + copy;
-      const auto* bytes = static_cast<const std::byte*>(gathered);
       const real* dofs = gathered == nullptr
                              ? deviceCollector_->get(gatherIndex)
                              : deviceCollector_->get(gatherIndex, bytes + dofsOffset_);
@@ -244,6 +262,25 @@ void ReceiverClusterImpl<Cfg>::sampleReceiver(std::size_t cell,
       tmpReceiverData = LTS::Ref<Cfg>(gatheredView, tmpReceiverData.cell());
     }
 
+    const bool isShifted = !receiverCell.shiftSources.empty();
+    if (isShifted) {
+      const auto& source = receiverCell.shiftSources[copy];
+      const real* unknowns = source.unknownsHost;
+      if (executor == Executor::Device) {
+        unknowns = gathered == nullptr
+                       ? deviceCollectorShift_->get(source.gatherIndex)
+                       : deviceCollectorShift_->get(source.gatherIndex, bytes + shiftOffset_);
+      }
+      predictionShift_->shiftOf(storage_, source.position, unknowns, shift);
+      const real* dofs = tmpReceiverData.template get<LTS::Dofs>();
+      for (std::size_t i = 0; i < tensor::Q<Cfg>::size(); ++i) {
+        shiftedDofs[i] = dofs[i] + shift[i];
+      }
+      shiftedView = tmpReceiverData.view();
+      shiftedView.relocate<LTS::Dofs>(shiftedDofs);
+      tmpReceiverData = LTS::Ref<Cfg>(shiftedView, tmpReceiverData.cell());
+    }
+
     const auto integrationCoeffs = timeBasis.integrate(0, timeStepWidth, timeStepWidth);
     spacetimeKernel_.computeAder(integrationCoeffs.data(),
                                  timeStepWidth,
@@ -258,6 +295,11 @@ void ReceiverClusterImpl<Cfg>::sampleReceiver(std::size_t cell,
       const auto coeffs = timeBasis.point(receiverTime - expansionPoint, timeStepWidth);
 
       timeKernel_.evaluate(coeffs.data(), timeDerivatives, timeEvaluated);
+      if (isShifted) {
+        for (std::size_t i = 0; i < tensor::Q<Cfg>::size(); ++i) {
+          timeEvaluated[i] -= shift[i];
+        }
+      }
 
       for (std::size_t j = 0; j < receiverCell.receiverIds.size(); ++j) {
         const auto receiverId = receiverCell.receiverIds[j];
@@ -348,6 +390,9 @@ parallel::runtime::HostActor::Staging
   deviceCollector_->gatherTo(bytes + dofsOffset_, runtime.stream());
   if constexpr (kernels::size<tensor::Qane<Cfg>>() > 0) {
     deviceCollectorAne_->gatherTo(bytes + dofsAneOffset_, runtime.stream());
+  }
+  if (deviceCollectorShift_ != nullptr) {
+    deviceCollectorShift_->gatherTo(bytes + shiftOffset_, runtime.stream());
   }
   return staging;
 }
@@ -470,6 +515,9 @@ void ReceiverClusterImpl<Cfg>::gatherDofs(parallel::runtime::StreamRuntime& runt
   if constexpr (kernels::size<tensor::Qane<Cfg>>() > 0) {
     deviceCollectorAne_->gatherToHost(runtime.stream());
   }
+  if (deviceCollectorShift_ != nullptr) {
+    deviceCollectorShift_->gatherToHost(runtime.stream());
+  }
   if (extraRuntime_.has_value()) {
     extraRuntime_->eventSync(runtime.eventRecord());
   }
@@ -504,7 +552,7 @@ void ReceiverClusterImpl<Cfg>::allocateData() {
 
   if constexpr (isDeviceOn()) {
     // one entry per cell and copy; the gather index is the cell index times the copy count plus
-    // the copy
+    // the copy (for the shifts of the predictions, see ShiftSource)
     std::vector<real*> dofs;
     dofs.reserve(receiverCells_.size() * copyCount_);
     for (auto& receiverCell : receiverCells_) {
@@ -529,6 +577,18 @@ void ReceiverClusterImpl<Cfg>::allocateData() {
           dofsAne, kernels::size<tensor::Qane<Cfg>>(), hostAccessible);
     }
 
+    std::vector<real*> shiftUnknowns;
+    for (auto& receiverCell : receiverCells_) {
+      for (auto& source : receiverCell.shiftSources) {
+        source.gatherIndex = shiftUnknowns.size();
+        shiftUnknowns.push_back(source.unknownsDevice);
+      }
+    }
+    if (!shiftUnknowns.empty()) {
+      deviceCollectorShift_ = std::make_unique<seissol::parallel::DataCollector<real>>(
+          shiftUnknowns, predictionShift_->unknownCount(configIdOf<Cfg>()), hostAccessible);
+    }
+
     if (useHostActor(run_.env()) && !receiverCells_.empty()) {
       // the start of the step, then the DOFs, aligned for the kernels that read them
       const auto aligned = [](std::size_t bytes) {
@@ -536,12 +596,13 @@ void ReceiverClusterImpl<Cfg>::allocateData() {
       };
       dofsOffset_ = aligned(sizeof(double));
       dofsAneOffset_ = aligned(dofsOffset_ + deviceCollector_->gatheredBytes());
-      // grows only where the configuration has anelastic DOFs
-      // NOLINTNEXTLINE(misc-const-correctness)
-      std::size_t bytes = dofsAneOffset_;
+      shiftOffset_ = dofsAneOffset_;
       if constexpr (kernels::size<tensor::Qane<Cfg>>() > 0) {
-        bytes += deviceCollectorAne_->gatheredBytes();
+        shiftOffset_ = aligned(dofsAneOffset_ + deviceCollectorAne_->gatheredBytes());
       }
+      const auto shiftBytes =
+          deviceCollectorShift_ == nullptr ? 0 : deviceCollectorShift_->gatheredBytes();
+      const auto bytes = shiftOffset_ + shiftBytes;
       hostQueue_ = std::make_unique<parallel::runtime::HostActor::Queue>(run_.hostActor(), bytes);
       // nothing runs on it then
       extraRuntime_.reset();
@@ -557,6 +618,7 @@ void ReceiverClusterImpl<Cfg>::freeData() {
   hostQueue_.reset();
   deviceCollector_.reset(nullptr);
   deviceCollectorAne_.reset(nullptr);
+  deviceCollectorShift_.reset(nullptr);
   extraRuntime_.reset();
 #ifdef ACL_DEVICE
   if (stepStart_ != &stepStartHost_) {

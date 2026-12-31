@@ -1284,6 +1284,7 @@ set(SEISSOL_TP
 set(SEISSOL_DAMPING "DynamicRupture.nonlinearRadiationDamping=1")
 set(SEISSOL_NORMAL_AVERAGE "DynamicRupture.strengthNormalStress='average'")
 set(SEISSOL_NORMAL_LINEAR "DynamicRupture.strengthNormalStress='linear'")
+set(SEISSOL_WEAK_SYMMETRY "DynamicRupture.faultStressSymmetry='weak'")
 set(SEISSOL_COLLOCATION "DynamicRupture.frictionTimeRule='collocation'")
 # delays the nucleation stress past the end of the run
 set(SEISSOL_NO_NUCLEATION "DynamicRupture.s_0=1.0")
@@ -1646,6 +1647,23 @@ seissol_add_comparison(
     NAME bitwise-rupture-lsw-energy-mpi4
     REFERENCE rupture-lsw-energy
     CANDIDATE rupture-lsw-energy-mpi4
+    TOLERANCE 0
+    ENERGIES 0
+    LABELS "bitwise;mpi;dr;energy")
+# The stress of the cells at the fault symmetric only weakly (faultStressSymmetry): they take a few
+# more stress fields along, whose amplitudes are unknowns of their own, for the faces of the fault
+# and the outputs on other ranks as well. The unit tests hold the fields, and the cases with an
+# exact solution below what comes of them.
+seissol_add_rupture(NAME rupture-lsw-weak-symmetry FL 16 FAULT fault-lsw.yaml NO_SNAPSHOT
+                    SET ${SEISSOL_WEAK_SYMMETRY} ${SEISSOL_ENERGY_OUTPUT} LABELS energy
+                    EXPECT_LOG "symmetric only weakly at one of their faces")
+seissol_add_rupture(NAME rupture-lsw-weak-symmetry-mpi4 FL 16 FAULT fault-lsw.yaml RANKS 4
+                    NO_SNAPSHOT SET ${SEISSOL_WEAK_SYMMETRY} ${SEISSOL_ENERGY_OUTPUT}
+                    LABELS "energy;mpi")
+seissol_add_comparison(
+    NAME bitwise-rupture-lsw-weak-symmetry-mpi4
+    REFERENCE rupture-lsw-weak-symmetry
+    CANDIDATE rupture-lsw-weak-symmetry-mpi4
     TOLERANCE 0
     ENERGIES 0
     LABELS "bitwise;mpi;dr;energy")
@@ -2095,6 +2113,17 @@ seissol_add_comparison(
     NAME bitwise-rupture-lsw-restart
     REFERENCE rupture-lsw
     CANDIDATE rupture-lsw-restart
+    TOLERANCE 0
+    RESTARTED 0.5
+    LABELS "bitwise;restart;dr")
+# the amplitudes of the additional stress fields of the cells at the fault are unknowns as well
+seissol_add_rupture(NAME rupture-lsw-weak-symmetry-restart FL 16 FAULT fault-lsw.yaml RESTART 32
+                    NO_SNAPSHOT SET ${SEISSOL_WEAK_SYMMETRY} ${SEISSOL_ENERGY_OUTPUT}
+                    LABELS "energy;restart")
+seissol_add_comparison(
+    NAME bitwise-rupture-lsw-weak-symmetry-restart
+    REFERENCE rupture-lsw-weak-symmetry
+    CANDIDATE rupture-lsw-weak-symmetry-restart
     TOLERANCE 0
     RESTARTED 0.5
     LABELS "bitwise;restart;dr")
@@ -2728,6 +2757,59 @@ seissol_add_fault1d(NAME fault1d-rs-fvw-tp-lts FL 103 FAULT fault1d-rs-fvw-tp.ya
                         ${SEISSOL_ENERGY_AT_END}
                     LABELS "convergence;lts")
 
+# The stress of the cells at the fault symmetric only weakly (faultStressSymmetry, see
+# docs/dynamic-rupture.rst). A uniform wave leaves the additional stress fields of these cells
+# alone, on whichever mesh and in whichever material: what the strain of the cell and what the
+# velocity at the fault would change of them cancel. Each of these cases sets the fields up from
+# something else: from the vectors of the face, two materials, a tilted medium, the unrelaxed
+# moduli, the steps of several clusters, or stresses that relax. What the fields do where the slip
+# varies is up to fault2d-inplane-weak-symmetry.
+seissol_add_fault1d(NAME fault1d-lsw-weak-symmetry FL 16 FAULT fault1d-lsw.yaml
+                    SET ${SEISSOL_WEAK_SYMMETRY}
+                        ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK}
+                    LABELS convergence)
+seissol_add_fault1d(NAME fault1d-lsw-oblique-dip30-weak-symmetry FL 16
+                    FAULT fault1d-lsw-oblique.yaml MESH fault1d-dip30 REQUIRE equations=elastic
+                    SET ${SEISSOL_WEAK_SYMMETRY}
+                        ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK}
+                    LABELS "convergence;turned")
+seissol_add_fault1d(NAME fault1d-lsw-bimaterial-weak-symmetry FL 6 FAULT fault1d-lsw.yaml
+                    MESH fault1d-bimaterial
+                    SET ${SEISSOL_WEAK_SYMMETRY}
+                        "DynamicRupture.pc_vstar=0.1" "DynamicRupture.pc_prakashLength=0.1"
+                    LABELS convergence)
+seissol_add_fault1d(NAME fault1d-anisotropic-lsw-bimaterial-weak-symmetry FL 16
+                    FAULT fault1d-lsw-oblique.yaml MESH fault1d-bimaterial
+                    MATERIAL material-fault1d-anisotropic.yaml REQUIRE equations=anisotropic
+                    SET ${SEISSOL_WEAK_SYMMETRY}
+                    LABELS convergence)
+seissol_add_fault1d(NAME fault1d-viscoelastic-lsw-weak-symmetry FL 16 FAULT fault1d-lsw.yaml
+                    MESH fault1d-long REQUIRE equations=viscoelastic
+                    SET ${SEISSOL_WEAK_SYMMETRY}
+                        ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK}
+                    LABELS convergence)
+seissol_add_fault1d(NAME fault1d-plastic-lsw-weak-symmetry FL 16 FAULT fault1d-lsw.yaml
+                    MESH fault1d-long REQUIRE equations=elastic FILES plasticity-maxwell.yaml
+                    SET ${SEISSOL_WEAK_SYMMETRY} ${SEISSOL_FAULT1D_YIELDLESS}
+                    LABELS "convergence;plasticity")
+seissol_add_fault1d(NAME fault1d-lsw-weak-symmetry-lts FL 16 FAULT fault1d-lsw.yaml
+                    MESH fault1d-lts LTS SET ${SEISSOL_WEAK_SYMMETRY} ${SEISSOL_ENERGY_AT_END}
+                    LABELS "convergence;lts")
+# and a material whose cells cannot have them
+seissol_add_minitest(
+    NAME reject-fault1d-poroelastic-weak-symmetry
+    MESH fault1d
+    PARAMETERS rupture1d.par
+    MATERIAL material-fault1d-poroelastic.yaml
+    FILES fault1d-lsw-porous.yaml faultreceiver.dat
+    STEPS 1
+    REQUIRE equations=poroelastic
+    SET "DynamicRupture.FL=16"
+        "DynamicRupture.ModelFileName='fault1d-lsw-porous.yaml'"
+        ${SEISSOL_WEAK_SYMMETRY}
+    EXPECT_FAILURE "only in a solid without pores"
+    LABELS "dr;refused")
+
 # A fault that crosses from one configuration to another: on both sides of it, two
 # thirds of the cells compute in order 4 (see minimesh.py, fault1d-across). All of
 # the fault slips alike, so the exact solution holds for the faces of either, and
@@ -2981,7 +3063,7 @@ foreach (name inplane inplane-supershear)
 endforeach()
 # The first one once more, with the strength from the normal stress of the face as a whole
 # (strengthNormalStress): the slip leaves the normal stress on the fault as it is, so that the
-# solution is the same, and the first of the three that is judged computes it for the others. What
+# solution is the same, and the first of these that is judged computes it for the others. What
 # the discretization makes of the normal stress reaches the strength in another way. An anisotropic
 # build takes the normal stress at the points in either case. The fault receivers report the slip
 # rate of the friction law, for which they compute the same strength.
@@ -2997,11 +3079,19 @@ seissol_add_fault1d(NAME fault2d-inplane-normal-linear FL 16 FAULT fault2d-inpla
                     SET ${SEISSOL_ANTIPLANE} ${SEISSOL_NORMAL_LINEAR}
                         "DynamicRupture.SlipRateOutputType=1"
                     LABELS convergence)
-foreach (choice average linear)
-  set_tests_properties(verification.exact.fault2d-inplane-normal-${choice}${SEISSOL_VERIFICATION_SUFFIX}
+# And with the stress of the cells at the fault symmetric only weakly (faultStressSymmetry): the
+# slip varies along the fault, and moves their additional stress fields.
+seissol_add_fault1d(NAME fault2d-inplane-weak-symmetry FL 16 FAULT fault2d-inplane.yaml
+                    MESH fault2d-periodic STEPS 2560 REQUIRE "equations=elastic"
+                    FILES faultreceiver2d-periodic.dat receiver2d-periodic.dat
+                    SET ${SEISSOL_ANTIPLANE} ${SEISSOL_WEAK_SYMMETRY}
+                    LABELS convergence)
+foreach (choice normal-average normal-linear weak-symmetry)
+  set_tests_properties(verification.exact.fault2d-inplane-${choice}${SEISSOL_VERIFICATION_SUFFIX}
                        PROPERTIES RESOURCE_LOCK verification.spectral.fault2d-inplane)
 endforeach()
-foreach (name inplane inplane-supershear inplane-normal-average inplane-normal-linear)
+foreach (name inplane inplane-supershear inplane-normal-average inplane-normal-linear
+              inplane-weak-symmetry)
   set_tests_properties(verification.fault2d-${name}${SEISSOL_VERIFICATION_SUFFIX}
                        verification.exact.fault2d-${name}${SEISSOL_VERIFICATION_SUFFIX}
                        PROPERTIES TIMEOUT ${SEISSOL_FAULT2D_TIMEOUT})

@@ -112,11 +112,12 @@ If the cells of the run compute in several configurations, ``__config`` holds th
 
 Checkpoints of earlier versions of SeisSol have no ``__version``. SeisSol still reads them, but it prints a warning.
 
-For each storage data structure within SeisSol, the group has one subgroup: ``lts`` for the cells, ``dynrup`` for the faces with dynamic rupture, and ``surface`` for the faces with a displacement of their own, e.g. those of the free surface. Each dataset in a subgroup holds one value per cell or face, and the dataset ``__ids`` the ID of that cell or face. The order of the cells and faces is arbitrary, but it has to be the same in all datasets of the subgroup. The IDs are computed as follows:
+For each storage data structure within SeisSol, the group has one subgroup: ``lts`` for the cells, ``dynrup`` for the faces with dynamic rupture, ``surface`` for the faces with a displacement of their own, e.g. those of the free surface, and ``weaksymmetry`` for the cells at the faults whose stress is :ref:`symmetric only weakly<fault-stress-symmetry>` (only with ``faultStressSymmetry = 'weak'``). Each dataset in a subgroup holds one value per cell or face, and the dataset ``__ids`` the ID of that cell or face. The order of the cells and faces is arbitrary, but it has to be the same in all datasets of the subgroup. The IDs are computed as follows:
 
 * ``lts``: the ID equals the global cell ID, i.e. the index of the cell in the mesh file (starting from zero).
 * ``dynrup``: the ID is ``globalCellID * 4 + faceSide``. (here, the cell and face side are from the *positive* direction)
 * ``surface``: the ID is ``globalCellID * 4 + faceSide``. (here, we explicitly want a cell face — in fact we may need to store data for both sides of a face here)
+* ``weaksymmetry``: the ID equals the global cell ID, as for ``lts``.
 
 A run of more simulations than a cell fuses holds ``copies = ceil(__simulations / fused)`` copies of each cell and face, with ``fused`` as the number of simulations that a cell fuses according to ``__config``. There, the ID is the one above times ``copies``, plus the index of the copy; the copy ``i`` holds the simulations from ``i * fused`` on.
 
@@ -124,6 +125,7 @@ All data fields are "dumped" into the file, meaning that no post processing w.r.
 
 * ``dofs`` in ``lts`` holds the basis functions plus padding for each quantity: the fastest-running index runs over the basis functions; the other index runs over the quantities in their usual SeisSol order.
 * almost all ``dynrup`` fields are defined per quadrature point, i.e. the array holds one entry per quadrature point plus padding. The exact number of data fields varies between the friction laws. Look into https://github.com/SeisSol/SeisSol/blob/master/src/Features/DynamicRupture/Solver/DynamicRupture.h and for the ``registerCheckpointVariables`` functions for more details.
+* ``amplitudes`` in ``weaksymmetry`` holds the amplitudes of the additional stress fields of the cell, plus padding: 3 for the order 2, and three times the order for the others.
 * ``displacementDofs`` in ``surface`` holds the displacements at the nodes of the face plus padding for each of the three directions; they should be mostly relevant for output and/or elastic-acoustic simulations
 * if a cell fuses several simulations, the index over them runs fastest, ahead of the one over the basis functions or points; it is then the one that gets padded.
 

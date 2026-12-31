@@ -49,6 +49,10 @@ class SpongeStage : public seissol::solver::CellStage<Cfg> {
               CompoundGlobalData<Cfg> globalData,
               LTS::Layer& layer);
 
+  [[nodiscard]] seissol::solver::CorrectionOrder order() const override {
+    return seissol::solver::CorrectionOrder::Damping;
+  }
+
   void beginCorrection(const seissol::solver::StepParams& params) override;
   std::size_t correctCell(std::size_t cell, LTS::Ref<Cfg>& data) override;
   void correctDevice(const seissol::solver::StepParams& params,

@@ -29,6 +29,7 @@
 #include "WavePropagation/Solver/Storage.h"
 #include "WavePropagation/Solver/WaveClusterFactory.h"
 
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <utility>
@@ -144,7 +145,14 @@ void Engine::layOut(const EngineLayout& layout) {
   }
 
   logInfo() << "Setting up data exchange and face displacements (buckets)...";
-  const auto halo = initializer::bucketsAndCommunication(ltsStorage_, cellLayout);
+  const auto halo =
+      initializer::bucketsAndCommunication(ltsStorage_, cellLayout, [this](ConfigId config) {
+        std::size_t values = 0;
+        for (const auto& feature : features_) {
+          values += feature->valuesBehindDerivatives(config);
+        }
+        return values;
+      });
 
   logInfo() << "Setting up kernel clusters...";
   // the clusters of the faces of the features, e.g. of the dynamic rupture
