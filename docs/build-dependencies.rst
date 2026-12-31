@@ -66,13 +66,32 @@ For the GPU version, the following packages need to be installed as well:
 Installation with Spack
 -----------------------
 
-The `Spack <https://github.com/spack/spack/wiki>`_ repository contains ``seissol`` as a package which automatically installs all necessary dependencies.
-All relevant :ref:`build parameters <build_parameters>` are mapped to Spack variants; and architecture information is mostly inferred automatically—as known by Spack.
+`Spack <https://spack.readthedocs.io>`_ knows SeisSol as the package ``seissol``, and builds it together with all its dependencies.
+The :ref:`build parameters <build_parameters>` of SeisSol are options of the package, in lower case; Spack itself finds out for which CPU to build.
 
-In case you work on a cluster with an older Spack version which does not have SeisSol as a package yet,
-we also provide an out-of-tree dependency setup environment under https://github.com/SeisSol/seissol-spack-aid/tree/main/spack as ``seissol-env``.
-See for reference our documentation on how to compile seissol-env on :ref:`SuperMUC-NG <compile_run_supermuc>`, :ref:`Shaheen <compile_run_shaheen>` (Cray system).
-However, ``seissol-env`` is deprecated; we strongly advise switching to the upstream Spack package instead.
+The recipes in https://github.com/SeisSol/seissol-spack-aid are newer than the ones that come with Spack: they know SeisSol 1.3.2, version 2 and ``master``, and what these need.
+With Spack 1.0 or newer, add them by
+
+.. code-block:: bash
+
+  spack repo add https://github.com/SeisSol/seissol-spack-aid.git
+
+From then on, they take precedence over the recipes of the same name in Spack. For example,
+
+.. code-block:: bash
+
+  spack install seissol@master convergence_order=4 equations=elastic precision=single
+  spack load seissol
+
+installs ``master`` and puts it into your path. If you want to compile SeisSol yourself, let Spack install only its dependencies:
+
+.. code-block:: bash
+
+  spack install seissol-env
+  spack load seissol-env
+
+The `README of the recipes <https://github.com/SeisSol/seissol-spack-aid/tree/main/spack>`_ goes on with GPUs, several configurations in one executable, libraries that a cluster already has, and what to do if something goes wrong.
+Our pages on :ref:`SuperMUC-NG <compile_run_supermuc>`, :ref:`CoolMUC4 <compile_run_coolmuc4>` and :ref:`Shaheen <compile_run_shaheen>` show how Spack was used there.
 
 Manual installation
 -------------------
