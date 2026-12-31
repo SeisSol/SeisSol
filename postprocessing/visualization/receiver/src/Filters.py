@@ -208,16 +208,18 @@ class Rotate(Filter):
     if 'v1' in wf.waveforms and 'v2' in wf.waveforms and 'v3' in wf.waveforms:
       epicenter = numpy.array([self.epicenterX.value(), self.epicenterY.value(), 0.0])
       radial = wf.coordinates - epicenter
-      phi = math.acos(radial[0] / numpy.linalg.norm(radial))
 
       u = wf.waveforms.pop('v1')
       v = wf.waveforms.pop('v2')
       w = wf.waveforms.pop('v3')
 
       if self.coordsys.currentText() == 'seu':
+        radial[0] = -radial[0]
         u = -u
         w = -w
 
+      # the direction from the epicenter to the receiver, clockwise from north
+      phi = math.atan2(radial[1], radial[0])
       wf.waveforms['radial'] = math.cos(phi) * u + math.sin(phi) * v
       wf.waveforms['transverse'] = -math.sin(phi) * u + math.cos(phi) * v
       wf.waveforms['vertical'] = w
