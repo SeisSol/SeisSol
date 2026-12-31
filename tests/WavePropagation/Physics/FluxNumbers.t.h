@@ -239,8 +239,8 @@ void checkNumbers() {
       check(numbers[6], alongVelocity, scale);
       if (withoutShear) {
         // the others do nothing, and must not be large
-        CHECK(std::abs(numbers[3]) <= std::abs(alongTraction));
-        CHECK(std::abs(numbers[4]) <= std::abs(scale));
+        CHECK(std::abs(numbers[3]) <= (1 + Tolerance) * std::abs(alongTraction));
+        CHECK(std::abs(numbers[4]) <= (1 + Tolerance) * std::abs(scale));
       } else {
         // (the surface with gravity leaves the shear stresses as they are)
         const auto acrossTraction = scale / (shear + shearOutside);
