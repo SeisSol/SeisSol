@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 
+"""Compares two mesh outputs with the function of meshcompare.py, or lists the
+quantities of one."""
+
 # SPDX-FileCopyrightText: 2025 SeisSol Group
 #
 # SPDX-License-Identifier: BSD-3-Clause

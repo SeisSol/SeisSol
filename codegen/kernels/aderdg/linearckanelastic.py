@@ -6,6 +6,9 @@
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 # SPDX-FileContributor: Carsten Uphoff
 
+"""The solver for attenuating media that keeps the relaxation mechanisms in a tensor of
+their own."""
+
 import numpy as np
 from kernels.common import cold_kernel_attrs, generate_kernel_name_prefix
 from kernels.multsim import OptionalDimTensor
@@ -20,6 +23,13 @@ from .aderdg import ADERDGBase
 
 
 class LinearCKAnelastic(ADERDGBase):
+    """As LinearCK, but the anelastic quantities have a dimension for the mechanisms.
+
+    The waves only see one set of anelastic quantities. The volume integral and the
+    fluxes compute its change once (Qext), and every mechanism then takes it with its
+    own relaxation frequency. So a mechanism costs little.
+    """
+
     def __init__(
         self,
         order,
@@ -107,6 +117,7 @@ class LinearCKAnelastic(ADERDGBase):
         return layout(self.primaryGroups())
 
     def numAnelasticQuantities(self):
+        """The number of anelastic quantities of one mechanism."""
         return total_extent(layout(self.mechanismGroups()))
 
     def numExtendedQuantities(self):

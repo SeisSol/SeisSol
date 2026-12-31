@@ -6,6 +6,11 @@
 #
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
+"""Brings the start of the files into the form of the project: the license header with
+the holders of the copyright, the include guard named after the path, and the shebang of
+scripts that can be executed. Without `--fix`, it only reports the files it would
+change."""
+
 import argparse
 import datetime
 import os
@@ -18,6 +23,9 @@ from typing import List
 
 
 class Settings:
+    """What the headers of the project say, and which files are taken for which
+    language."""
+
     MAIN_DEVELOPER = "SeisSol Group"
     PROJECT_NAME = "SeisSol"
     PROJECT_WEBPAGE = "www.seissol.org"
@@ -32,6 +40,8 @@ class Settings:
 
 
 class Span:
+    """The years from `start` to `end`, both included; a single year without `end`."""
+
     def __init__(self, start, end=None):
         self.start = start
         if end is None:
@@ -40,9 +50,11 @@ class Span:
             self.end = end
 
     def unite(self, other):
+        """The shortest span with both in it."""
         return Span(min(self.start, other.start), max(self.end, other.end))
 
     def extend(self, year):
+        """The shortest span with `year` in it as well."""
         return Span(min(self.start, year), max(self.end, year))
 
     def __str__(self):
@@ -53,11 +65,14 @@ class Span:
 
 
 def rootpath():
+    """The top directory of the git repository."""
     path = subprocess.getoutput("git rev-parse --show-toplevel")
     return pathlib.Path(path)
 
 
 def textCopyrights(copyrights, authorspans):
+    """Reads the lines `copyrights` that name a holder and the years, and adds them to
+    `authorspans`, which maps a holder to a Span."""
     crregex = re.compile(
         r"(?:(?:[Cc][Oo][Pp][Yy][Rr][Ii][Gg][Hh][Tt]\s+)|(?:SPDX\-FileCopyrightText\:\s*)|[\(\[]\s*[Cc]\s*[\)\]])+\s*(?:(\d+)(?:\s*-\s*(\d+))?)?[\s,;]*([\w\d\s\-_]*)"
     )
@@ -78,6 +93,8 @@ def textCopyrights(copyrights, authorspans):
 
 
 def textAuthors(authors):
+    """The names in the lines `authors`, without the reference to the lists of the
+    project."""
     aregex = re.compile(
         r"(?:(?:[Aa][Uu][Tt][Hh][Oo][Rr]\s+)|(?:SPDX\-FileContributor\:\s*))(.*)"
     )
@@ -91,6 +108,8 @@ def textAuthors(authors):
 
 
 def licenseHeader(authorspans, authors, commentstyle="//"):
+    """The lines of the license header: a line per holder in `authorspans` with the
+    years, the project first, then the license, and the names in `authors`."""
     # the main developer always comes first
     if Settings.MAIN_DEVELOPER is not None:
         authorlist = [Settings.MAIN_DEVELOPER] + [
@@ -131,6 +150,9 @@ def licenseHeader(authorspans, authors, commentstyle="//"):
 
 
 def makeLicense(path, copyrights, authors, commentstyle="//"):
+    """The license header of the file `path` with the holders and names that its old one
+    gave, `copyrights` and `authors`; the project holds the copyright up to the current
+    year."""
     authorspans = {}
     textCopyrights(copyrights, authorspans)
     authors = textAuthors(authors)
@@ -155,6 +177,8 @@ def makeLicense(path, copyrights, authors, commentstyle="//"):
 
 
 def licenseCleaner(path, lines, commentstyle="//"):
+    """Replaces the comments at the start of the file by the license header and keeps
+    the lines from the first one on that is code."""
     inComment = False
     copyrights = []
     authors = []
@@ -200,6 +224,8 @@ def licenseCleaner(path, lines, commentstyle="//"):
 
 
 def cppCanonicalHeaders(path: pathlib.Path, lines: List[str]):
+    """Replaces `#pragma once` or the old include guard by one that is named after the
+    path."""
     # remove pragma once
     for i, line in enumerate(lines):
         if line.strip() == "#pragma once":
@@ -246,6 +272,7 @@ def cppCanonicalHeaders(path: pathlib.Path, lines: List[str]):
 
 
 def addShebang(path, lines, program):
+    """Puts the shebang for `program` in front if the file can be executed."""
     # only add shebang for files that are executable
 
     stats = path.stat().st_mode
@@ -264,10 +291,13 @@ def addShebang(path, lines, program):
 
 
 def sanitizeLineEndings(lines):
+    """Ends every line with a line break, the last one as well."""
     return [line if line.endswith("\n") else line + "\n" for line in lines]
 
 
 def processFile(path, dryrun):
+    """Brings the file `path` into the form for its language, unless `dryrun`; returns
+    whether it differed."""
     pathobj = pathlib.Path(path).resolve()
     with open(path) as file:
         lines = file.readlines()
@@ -302,6 +332,7 @@ def processFile(path, dryrun):
 
 
 def main():
+    """Processes every file below the paths given; exits with 1 if one differed."""
     print("SeisSol File Sanitizer")
 
     argParser = argparse.ArgumentParser()

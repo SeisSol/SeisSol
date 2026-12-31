@@ -45,6 +45,8 @@ class SchedulerError(Exception):
 
 @dataclass
 class JobSpec:
+    """What a job script tells the scheduler."""
+
     name: str
     nodes: int
     #: seconds
@@ -60,9 +62,12 @@ class JobSpec:
 
 
 class Scheduler:
+    """The commands of a scheduler; its subclasses call them."""
+
     name = ""
 
     def header(self, job: JobSpec) -> list[str]:
+        """The lines of the job script that the scheduler reads."""
         raise NotImplementedError
 
     def submit(self, script: Path, after: list[str], kind: str = "afterok") -> str:
@@ -77,6 +82,7 @@ class Scheduler:
         raise NotImplementedError
 
     def cancel(self, job_ids: list[str]) -> None:
+        """Cancels the jobs."""
         raise NotImplementedError
 
     def missing_tools(self) -> list[str]:
@@ -113,6 +119,8 @@ def slurm_state(text: str) -> str:
 
 
 class SlurmScheduler(Scheduler):
+    """Slurm, by way of sbatch, squeue, sacct and scancel."""
+
     name = "slurm"
 
     def __init__(self, machine: Machine):
@@ -276,6 +284,7 @@ class LocalScheduler(Scheduler):
 
 
 def scheduler_for(machine: Machine) -> Scheduler:
+    """The scheduler that the profile of the machine names."""
     if machine.scheduler == "slurm":
         return SlurmScheduler(machine)
     return LocalScheduler(machine)

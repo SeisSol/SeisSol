@@ -1,3 +1,6 @@
+"""Refines a kinematic model of one segment in the standard rupture format (SRF) in
+space and time, and writes it in the same format."""
+
 import os
 import argparse
 from FaultPlane import FaultPlane

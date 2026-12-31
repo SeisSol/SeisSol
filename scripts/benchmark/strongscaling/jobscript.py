@@ -69,12 +69,14 @@ def run_overrides(campaign: Campaign, variant: Variant, prefix: str) -> dict[str
 
 
 def seissol_arguments(campaign: Campaign, overrides: dict[str, str]) -> list[str]:
+    """The arguments of SeisSol: the parameter file, and the parameters to override."""
     return [str(campaign.case.parameter_file)] + [
         f"--set={name}={value}" for name, value in overrides.items()
     ]
 
 
 def export_lines(env: dict[str, str]) -> list[str]:
+    """The lines of the shell that set the environment variables."""
     return [f"export {name}={shlex.quote(value)}" for name, value in env.items()]
 
 
@@ -96,6 +98,8 @@ def run_block(
     index: int,
     count: int,
 ) -> list[str]:
+    """The lines of the job script for one run: they start SeisSol in its environment,
+    and note when the attempt started and how it ended."""
     variant = next(v for v in campaign.variants if v.name == run.variant)
     attempt_dir = directory.attempt(run.name, attempt["attempt"])
     overrides = run_overrides(campaign, variant, str(attempt_dir / "output" / "data"))
@@ -158,6 +162,7 @@ def run_block(
 def job_spec(
     campaign: Campaign, directory: Directory, name: str, runs: list[Run]
 ) -> JobSpec:
+    """What the scheduler has to know of a job with these runs."""
     # the layout of one of the runs, which fits a node, where the largest of each would not;
     # every run states its own to the launcher
     widest = max(

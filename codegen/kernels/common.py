@@ -5,12 +5,16 @@
 #
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
+"""Small helpers for the files that describe kernels."""
+
 import numpy as np
 from yateto import Tensor
 from yateto.memory import DenseMemoryLayout
 
 
 def generate_kernel_name_prefix(target):
+    """What the names of the kernels for ``target`` begin with: ``gpu_`` on a device,
+    nothing on the host."""
     return f"{target}_" if target == "gpu" else ""
 
 
@@ -26,6 +30,7 @@ def cold_kernel_attrs(target="cpu"):
 
 
 def tensor_to_numpy(tensor):
+    """The values of a constant tensor as a dense array."""
     np_tensor = np.zeros(tensor.shape())
     # a tensor without a single nonzero carries no values at all
     for indices in tensor.values() or {}:
@@ -40,6 +45,7 @@ def numpy_to_tensor(
     alignStride=False,
     namespace=None,
 ):
+    """A constant tensor with the nonzero values of an array."""
 
     spp = {}
     nnz_count = np.count_nonzero(np_array)

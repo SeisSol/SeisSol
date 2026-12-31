@@ -63,6 +63,8 @@ GENERIC_LINE = re.compile(
 
 
 class GitHubError(Exception):
+    """A request to GitHub that failed; the text says why."""
+
     pass
 
 
@@ -100,6 +102,7 @@ class GitHub:
         return response
 
     def get(self, path):
+        """The answer to the request `path` of the repository, read from JSON."""
         with self._open(f"{API}/repos/{self.repo}/{path}") as response:
             return json.load(response)
 
@@ -127,6 +130,7 @@ class GitHub:
             return response.read()
 
     def job_log(self, job_id):
+        """The log of a job as text; GitHub gives it only with a token."""
         with self._open(
             f"{API}/repos/{self.repo}/actions/jobs/{job_id}/logs", accept="*/*"
         ) as response:
@@ -294,6 +298,7 @@ def run_of(check_run):
 
 
 def failed_steps(job):
+    """The names of the steps of the job that failed."""
     return [
         step["name"]
         for step in job.get("steps", [])
@@ -311,6 +316,9 @@ def log_excerpt(log, lines):
 
 
 def main(argv=None):
+    """Prints the state of the checks of a branch, a commit or a pull request, and what
+    the failed ones say. Returns 0 if none failed, 1 if one did, and 2 if GitHub does
+    not answer the requests."""
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )

@@ -5,6 +5,8 @@
 #
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
+"""Runs one kernel of the proxy by way of its Python bindings, and prints what it took."""
+
 import argparse
 import os
 import sys
@@ -13,6 +15,7 @@ import seissol_proxy_bindings as pb
 
 
 def main():
+    """Reads the command line and runs the kernel."""
     currentdir = os.path.dirname(os.path.abspath(__file__))
     parentdir = os.path.dirname(currentdir)
     sys.path.insert(0, parentdir)

@@ -182,6 +182,8 @@ class Axes:
 
     @classmethod
     def from_spec(cls, spec: dict | None) -> "Axes":
+        """The axes as the manifest names them, such as "+x"; without an entry, the
+        strike is +x, the normal +y and the way down -z."""
         spec = spec or {}
         return cls(
             parse_axis(spec.get("strike", "+x")),
@@ -290,6 +292,7 @@ class Solution:
 
     @property
     def has_data(self) -> bool:
+        """Whether there is something to compare."""
         return (
             self.rupture is not None
             or self.maps is not None
@@ -374,6 +377,8 @@ def _unique_name(name: str, taken: dict) -> str:
 
 
 def read_fault_receivers(directory: str, prefix: str, axes: Axes) -> dict:
+    """The time series of the fault receivers by their place on the fault, turned into
+    the `axes`."""
     receivers = compare_receivers.load_receivers(directory, prefix, "faultreceiver")
     coordinates = receiver_coordinates(directory, prefix, "faultreceiver")
     stations = {}
@@ -397,6 +402,7 @@ def read_fault_receivers(directory: str, prefix: str, axes: Axes) -> dict:
 
 
 def read_receivers(directory: str, prefix: str, axes: Axes) -> dict:
+    """The time series of the receivers by their place, turned into the `axes`."""
     from scipy.integrate import cumulative_trapezoid
 
     receivers = compare_receivers.load_receivers(directory, prefix, "receiver")
@@ -523,6 +529,8 @@ def split_output(output: str, prefix: str | None, base: str) -> tuple[str, str]:
 
 
 def load_run(entry: dict, axes: Axes, base: str) -> Solution:
+    """Reads the output of a run, as an entry of the manifest describes it; relative
+    paths start at `base`."""
     run_id = str(entry["id"])
     compare_with = entry.get("compare_with") or []
     solution = Solution(
@@ -825,6 +833,8 @@ class Grid:
 
     @classmethod
     def over(cls, region, spacing: float) -> "Grid":
+        """The points of the region (from, to along strike; from, to down dip) with this
+        spacing."""
         along = np.arange(region[0], region[1] + 0.5 * spacing, spacing)
         down = np.arange(region[2], region[3] + 0.5 * spacing, spacing)
         mesh_along, mesh_down = np.meshgrid(along, down)
@@ -832,6 +842,7 @@ class Grid:
 
     @property
     def shape(self):
+        """The number of points down dip and along strike."""
         return (len(np.unique(self.down)), len(np.unique(self.along)))
 
 
@@ -865,6 +876,8 @@ def _coverage(along, down, grid: Grid) -> tuple[np.ndarray, np.ndarray]:
 
 @dataclass
 class GriddedFault:
+    """The fault output of a run at the points of a grid."""
+
     rupture: np.ndarray | None = None  # rupture time, nan where none or unknown
     known: np.ndarray | None = None  # whether the rupture data covers the point
     maps: dict = field(default_factory=dict)  # slip and peak slip rate
@@ -872,6 +885,8 @@ class GriddedFault:
 
 
 def grid_fault(solution: Solution, grid: Grid) -> GriddedFault:
+    """Interpolates the fault output of a run to the points of the grid; what it does
+    not cover stays unknown."""
     gridded = GriddedFault()
     if solution.rupture is not None:
         along, down, time = (np.asarray(x, dtype=float) for x in solution.rupture)
@@ -926,6 +941,8 @@ def compare_rupture(
 
 
 def compare_maps(a: GriddedFault, b: GriddedFault) -> list[tuple[str, str, float]]:
+    """How far the slip and the peak slip rate of two runs lie apart, where both know
+    them."""
     if a.maps_known is None or b.maps_known is None:
         return []
     results = []
@@ -1065,6 +1082,8 @@ def compare_maps_cells(
 def compare_moment(
     a: Station, b: Station, end_time: float, max_shift: float
 ) -> list[tuple[str, str, float]]:
+    """How far the seismic moments of two runs lie apart at the end, and their moment
+    rates over time."""
     until = min(a.time[-1], b.time[-1], end_time)
     moment_a = float(np.interp(until, a.time, a.fields["moment"]))
     moment_b = float(np.interp(until, b.time, b.fields["moment"]))
@@ -1082,6 +1101,9 @@ def compare_moment(
 
 @dataclass
 class Settings:
+    """What a comparison needs besides the two runs: until when, how far a trace may be
+    shifted in time to fit, the signs of the components, and the region of the fault."""
+
     end_time: float
     max_shift: float
     signs: dict
@@ -1314,6 +1336,7 @@ def write_report(
     plots: list[str],
     skipped: list[str],
 ) -> None:
+    """Writes the report in Markdown."""
     lines = [f"# {title}", ""]
     lines += [
         f"Reference: `{reference}`. Region of the rupture time comparison: "
@@ -1763,6 +1786,7 @@ def plot_stations(
 
 
 def make_plots(out, grid, gridded, runs, codes, reference, comparisons, settings):
+    """Draws the plots there is data for; returns their paths."""
     import matplotlib
 
     matplotlib.use("Agg")
@@ -1805,6 +1829,7 @@ def make_plots(out, grid, gridded, runs, codes, reference, comparisons, settings
 
 
 def load_manifest(path: str) -> dict:
+    """Reads the manifest, JSON or YAML by its suffix."""
     with open(path) as handle:
         text = handle.read()
     if path.endswith(".json"):
@@ -1821,6 +1846,7 @@ def _resolve(path: str | None, base: str) -> str | None:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """The parser of the command line."""
     parser = argparse.ArgumentParser(
         description=__doc__.split("\n\n")[0],
         epilog="The manifest format is described at the top of this script.",
@@ -1860,6 +1886,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Compares the runs of a manifest, and writes the tables, plots and the report."""
     args = build_parser().parse_args(argv)
     manifest = load_manifest(args.manifest)
     base = os.path.dirname(os.path.abspath(args.manifest))
