@@ -233,7 +233,37 @@ DeviceFunction
   return loaded;
 }
 
+/// While this lives, the thread may allocate memory and wait although it records a stream into a
+/// graph. The driver refuses that otherwise, and the recording is lost, since a replay of the graph
+/// would not do it again; but what a kernel keeps is made once, for all replays.
+class CaptureExemptionCuda {
+  public:
+  CaptureExemptionCuda() : exchanged_(cuThreadExchangeStreamCaptureMode(&mode_) == CUDA_SUCCESS) {}
+  ~CaptureExemptionCuda() {
+    if (exchanged_) {
+      cuThreadExchangeStreamCaptureMode(&mode_);
+    }
+  }
+  CaptureExemptionCuda(const CaptureExemptionCuda&) = delete;
+  CaptureExemptionCuda& operator=(const CaptureExemptionCuda&) = delete;
+  CaptureExemptionCuda(CaptureExemptionCuda&&) = delete;
+  CaptureExemptionCuda& operator=(CaptureExemptionCuda&&) = delete;
+
+  private:
+  /// the mode to set: that of the thread before, while this lives
+  CUstreamCaptureMode mode_{CU_STREAM_CAPTURE_MODE_RELAXED};
+  bool exchanged_;
+};
+
+/// The work of the default stream, done. cuMemsetD8 and cuMemcpyHtoD give theirs to it and may
+/// return before, and the streams of SeisSol do not wait for it (CU_STREAM_NON_BLOCKING).
+bool synchronizeDefaultCuda() {
+  const CaptureExemptionCuda exemption;
+  return cuStreamSynchronize(nullptr) == CUDA_SUCCESS;
+}
+
 void* allocCuda(std::size_t bytes) {
+  const CaptureExemptionCuda exemption;
   CUdeviceptr pointer = 0;
   if (bytes == 0 || cuMemAlloc(&pointer, bytes) != CUDA_SUCCESS) {
     return nullptr;
@@ -241,7 +271,7 @@ void* allocCuda(std::size_t bytes) {
   // Zeroed, which is what makes hoisting work with no further ceremony: the
   // precompute stage writes every hoisted slot before anything reads one, and
   // zero-initialised declared state needs nothing more.
-  if (cuMemsetD8(pointer, 0, bytes) != CUDA_SUCCESS) {
+  if (cuMemsetD8(pointer, 0, bytes) != CUDA_SUCCESS || !synchronizeDefaultCuda()) {
     cuMemFree(pointer);
     return nullptr;
   }
@@ -283,7 +313,8 @@ bool launchCuda(void* entry, GpuArguments& args, std::size_t count, void* stream
 
 bool copyToCuda(void* target, const void* source, std::size_t bytes) {
   return ensureContext() &&
-         cuMemcpyHtoD(reinterpret_cast<CUdeviceptr>(target), source, bytes) == CUDA_SUCCESS;
+         cuMemcpyHtoD(reinterpret_cast<CUdeviceptr>(target), source, bytes) == CUDA_SUCCESS &&
+         synchronizeDefaultCuda();
 }
 
 bool copyFromCuda(void* target, const void* source, std::size_t bytes) {
@@ -376,12 +407,38 @@ DeviceFunction compileHip(const std::string& source, const std::string& arch) {
   return loaded;
 }
 
+/// As CaptureExemptionCuda.
+class CaptureExemptionHip {
+  public:
+  CaptureExemptionHip() : exchanged_(hipThreadExchangeStreamCaptureMode(&mode_) == hipSuccess) {}
+  ~CaptureExemptionHip() {
+    if (exchanged_) {
+      static_cast<void>(hipThreadExchangeStreamCaptureMode(&mode_));
+    }
+  }
+  CaptureExemptionHip(const CaptureExemptionHip&) = delete;
+  CaptureExemptionHip& operator=(const CaptureExemptionHip&) = delete;
+  CaptureExemptionHip(CaptureExemptionHip&&) = delete;
+  CaptureExemptionHip& operator=(CaptureExemptionHip&&) = delete;
+
+  private:
+  hipStreamCaptureMode mode_{hipStreamCaptureModeRelaxed};
+  bool exchanged_;
+};
+
+/// The work of the default stream, done, as with CUDA.
+bool synchronizeDefaultHip() {
+  const CaptureExemptionHip exemption;
+  return hipStreamSynchronize(nullptr) == hipSuccess;
+}
+
 void* allocHip(std::size_t bytes) {
+  const CaptureExemptionHip exemption;
   void* pointer = nullptr;
   if (bytes == 0 || hipMalloc(&pointer, bytes) != hipSuccess) {
     return nullptr;
   }
-  if (hipMemset(pointer, 0, bytes) != hipSuccess) {
+  if (hipMemset(pointer, 0, bytes) != hipSuccess || !synchronizeDefaultHip()) {
     static_cast<void>(hipFree(pointer));
     return nullptr;
   }
@@ -420,7 +477,9 @@ bool launchHip(void* entry, GpuArguments& args, std::size_t count, void* stream)
 }
 
 bool copyToHip(void* target, const void* source, std::size_t bytes) {
-  return hipMemcpy(target, source, bytes, hipMemcpyHostToDevice) == hipSuccess;
+  const CaptureExemptionHip exemption;
+  return hipMemcpy(target, source, bytes, hipMemcpyHostToDevice) == hipSuccess &&
+         synchronizeDefaultHip();
 }
 
 bool copyFromHip(void* target, const void* source, std::size_t bytes) {
@@ -605,14 +664,32 @@ bool launchOpenCl(void* entry, GpuArguments& args, std::size_t count, void* queu
   return true;
 }
 
+bool recordedOpenCl([[maybe_unused]] void* queuePointer) {
+#ifdef SYCL_EXT_ONEAPI_GRAPH
+  return queuePointer != nullptr &&
+         static_cast<sycl::queue*>(queuePointer)->ext_oneapi_get_state() ==
+             syclex::queue_state::recording;
+#else
+  return false;
+#endif
+}
+
+/// The queue for what has to be done when a call returns: the given one, or while that is recorded
+/// into a graph, so that nothing can wait for it, another one of its context and device.
+sycl::queue queueToWaitFor(void* queuePointer) {
+  const auto& queue = *static_cast<sycl::queue*>(queuePointer);
+  return recordedOpenCl(queuePointer) ? sycl::queue(queue.get_context(), queue.get_device())
+                                      : queue;
+}
+
 void* allocOpenCl(std::size_t bytes, void* queuePointer) {
   if (bytes == 0 || queuePointer == nullptr) {
     return nullptr;
   }
-  auto* queue = static_cast<sycl::queue*>(queuePointer);
-  void* pointer = sycl::malloc_device(bytes, *queue);
+  auto queue = queueToWaitFor(queuePointer);
+  void* pointer = sycl::malloc_device(bytes, queue);
   if (pointer != nullptr) {
-    queue->memset(pointer, 0, bytes).wait();
+    queue.memset(pointer, 0, bytes).wait();
   }
   return pointer;
 }
@@ -628,7 +705,7 @@ bool copyOpenCl(void* target, const void* source, std::size_t bytes, void* queue
     return false;
   }
   try {
-    static_cast<sycl::queue*>(queuePointer)->memcpy(target, source, bytes).wait();
+    queueToWaitFor(queuePointer).memcpy(target, source, bytes).wait();
   } catch (const sycl::exception& error) {
     logWarning() << "expr: a copy to or from the device failed:" << error.what();
     return false;
@@ -653,16 +730,6 @@ bool synchronizeOpenCl(void* queuePointer) {
     return false;
   }
   return true;
-}
-
-bool recordedOpenCl([[maybe_unused]] void* queuePointer) {
-#ifdef SYCL_EXT_ONEAPI_GRAPH
-  return queuePointer != nullptr &&
-         static_cast<sycl::queue*>(queuePointer)->ext_oneapi_get_state() ==
-             syclex::queue_state::recording;
-#else
-  return false;
-#endif
 }
 
 #endif // SEISSOL_EXPR_HAVE_SYCL
@@ -1526,6 +1593,8 @@ class RtcGpuKernel final : public Kernel {
     if (!launch(function_.precompute, args)) {
       logError() << "expr: launching the device precompute stage failed.";
     }
+    // the calls that read the values run on streams that do not wait for this one
+    synchronize(args);
     precomputed_ = true;
   }
 
@@ -1987,9 +2056,9 @@ class RtcGpuKernel final : public Kernel {
     return launchFor(target_, entry, indirect, args.count, streamFor(args));
   }
 
-  /// The device copy of a static argument image, made the first time the image is seen. The copy
-  /// waits for it, so the image is complete before any launch reads it; and the image is never
-  /// rewritten, so no launch in flight sees it change.
+  /// The device copy of a static argument image, made the first time the image is seen, also by a
+  /// call that a graph records. The copy waits for it, so the image is complete before any launch
+  /// reads it; and the image is never rewritten, so no launch in flight sees it change.
   const void* deviceImage(const std::vector<unsigned char>& image) {
     const std::lock_guard<std::mutex> lock(imagesMutex_);
     const auto found = images_.find(image);

@@ -17,6 +17,7 @@
 #include "Core.t.h"
 #include "Cost.t.h"
 #include "DeviceCheck.t.h"
+#include "DeviceMemory.t.h"
 #include "Expr.t.h"
 #include "Interp.t.h"
 #include "Interval.t.h"
