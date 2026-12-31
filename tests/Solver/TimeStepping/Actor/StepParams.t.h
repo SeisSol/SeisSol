@@ -143,6 +143,8 @@ TEST_CASE("computeStepParams" * doctest::test_suite("solver")) {
       CHECK(params.time == times.correctionTime);
       CHECK(params.timeStepSize == 0.5);
       CHECK(params.neighborTimeStepSize == 0.5);
+      CHECK(params.fullTimeStepSize == 0.5);
+      CHECK(params.neighborFullTimeStepSize == 0.5);
     }
   }
 
@@ -172,6 +174,12 @@ TEST_CASE("computeStepParams" * doctest::test_suite("solver")) {
     CHECK_FALSE(params.resetBuffers);
     // so is the step of the neighbor, which began at 5.5
     CHECK(params.neighborTimeStepSize == doctest::Approx(1.5));
+
+    // the time bases get to know both, and the full lengths
+    CHECK(params.step().length == params.timeStepSize);
+    CHECK(params.step().fullLength == 1.0);
+    CHECK(params.neighborStep().length == params.neighborTimeStepSize);
+    CHECK(params.neighborStep().fullLength == 2.0);
   }
 
   SUBCASE("The neighbor's step may be cut off inside its first part") {
@@ -220,8 +228,12 @@ TEST_CASE("Step parameters follow the progress of the neighbors" * doctest::test
             doctest::Approx(record.subTimeStartFromProgress).epsilon(1e-12));
       CHECK(record.params.neighborTimeStepSize ==
             doctest::Approx(record.neighborSizeFromProgress).epsilon(1e-12));
+      // not a bit may differ here: the unit of time of the derivatives depends on it
+      CHECK(record.params.neighborStep().fullLength ==
+            large.records().front().params.step().fullLength);
     }
     for (const auto& record : large.records()) {
+      CHECK(record.params.step().fullLength == large.records().front().params.step().fullLength);
       CHECK_FALSE(record.hasLargerNeighbor);
       CHECK(record.params.resetBuffers);
       CHECK(record.params.subTimeStart == 0.0);

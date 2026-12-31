@@ -201,6 +201,9 @@ seissol_add_minimesh(NAME periodicx72-cells PRESET periodicx72 ARGS --topology-f
 seissol_add_minimesh(NAME periodicx72-plain PRESET periodicx72 ARGS --no-format-attributes)
 seissol_add_minimesh(NAME periodicx72-cells-plain PRESET periodicx72
                      ARGS --topology-format identify-face --no-format-attributes)
+# periodic162 divided by 2^20, with cells of 32 micrometres
+seissol_add_minimesh(NAME periodic162-small PRESET periodic162
+                     ARGS --size 9.5367431640625e-05,9.5367431640625e-05,9.5367431640625e-05)
 seissol_add_minimesh(NAME box72 PRESET box48 ARGS --cells 3,2,2)
 seissol_add_minimesh(NAME box72-identify PRESET box48 ARGS --cells 3,2,2 --identify x --no-check)
 # no boundary condition on one side, and one that no version of SeisSol knows
@@ -231,10 +234,11 @@ set_tests_properties(verification.antiplane.self-test PROPERTIES
 
 # every receiver strictly inside a cell of every mesh, but of fault2d-surface, whose cases take
 # receivers of their own (below), as it is the half y > 0 of fault2d-periodic, of box48-lts,
-# whose case puts them at points of its outputs, of the meshes of the waves (below), and of the
-# ones that the run moves to where another one is; see minimesh.py locate
+# whose case puts them at points of its outputs, of periodic162-small (below), of the meshes of the
+# waves (below), and of the ones that the run moves to where another one is; see minimesh.py locate
 get_property(meshes GLOBAL PROPERTY SEISSOL_MINIMESHES)
-list(REMOVE_ITEM meshes fault2d-surface box48-lts ${SEISSOL_WAVE_MESHES} ${SEISSOL_PLACED_MESHES})
+list(REMOVE_ITEM meshes fault2d-surface box48-lts periodic162-small ${SEISSOL_WAVE_MESHES}
+     ${SEISSOL_PLACED_MESHES})
 set(mesh_files "")
 set(mesh_fixtures "")
 foreach (mesh ${meshes})
@@ -264,6 +268,16 @@ set_tests_properties(verification.faultreceivers PROPERTIES
                      FIXTURES_REQUIRED
                      "minimesh.fault48;minimesh.faultskew48;minimesh.fault1d;minimesh.fault1d-bimaterial;minimesh.fault1d-long;minimesh.fault1d-long-bimaterial;minimesh.fault1d-across"
                      LABELS "verification;smoke;dr")
+
+# the same receivers, for the box that is 2^20 times smaller
+add_test(NAME verification.receivers-small
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/minimesh.py locate
+                 ${CMAKE_CURRENT_SOURCE_DIR}/cases/receiver-small.dat
+                 ${SEISSOL_MINIMESH_DIR}/periodic162-small.puml.h5)
+set_tests_properties(verification.receivers-small PROPERTIES
+                     FIXTURES_REQUIRED minimesh.periodic162-small
+                     LABELS "verification;smoke")
 
 # the receivers of the rupture front along y, spread out along it
 add_test(NAME verification.receivers2d

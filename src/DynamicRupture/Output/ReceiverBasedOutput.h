@@ -18,6 +18,7 @@
 #include "Memory/Descriptor/DynamicRupture.h"
 #include "Memory/Descriptor/LTS.h"
 #include "Memory/Tree/Backmap.h"
+#include "Numerical/TimeBasis.h"
 #include "Parallel/Runtime/Stream.h"
 
 #include <cstddef>
@@ -56,7 +57,7 @@ class ReceiverOutput {
    * happened by `time`. The stress sources are evaluated at `time`.
    *
    * @param time the time the output belongs to, and is recorded under
-   * @param dt the size of the time step the time derivatives belong to
+   * @param step the time step the time derivatives belong to
    * @param indt the time from the start of that step to `time`
    */
   virtual void
@@ -65,7 +66,7 @@ class ReceiverOutput {
                       const std::shared_ptr<ReceiverOutputData>& outputData,
                       parallel::runtime::StreamRuntime& runtime,
                       double time,
-                      double dt,
+                      const numerical::TimeStep& step,
                       double indt) = 0;
 
   /**
@@ -108,7 +109,7 @@ class ReceiverOutput {
                           seissol::initializer::parameters::SlipRateOutputType slipRateOutputType,
                           const std::shared_ptr<ReceiverOutputData>& outputData,
                           double time,
-                          double dt,
+                          const numerical::TimeStep& step,
                           double indt) = 0;
 
   [[nodiscard]] virtual std::vector<std::size_t> getOutputVariables() const;
@@ -140,14 +141,14 @@ class ReceiverOutputImpl : public ReceiverOutput {
                        const std::shared_ptr<ReceiverOutputData>& outputData,
                        parallel::runtime::StreamRuntime& runtime,
                        double time,
-                       double dt,
+                       const numerical::TimeStep& step,
                        double indt) override;
 
   void evaluateFaultOutput(seissol::initializer::parameters::OutputType outputType,
                            seissol::initializer::parameters::SlipRateOutputType slipRateOutputType,
                            const std::shared_ptr<ReceiverOutputData>& outputData,
                            double time,
-                           double dt,
+                           const numerical::TimeStep& step,
                            double indt) override;
 
   template <typename Cfg>
@@ -380,7 +381,7 @@ class ReceiverOutputImpl : public ReceiverOutput {
                          const std::shared_ptr<ReceiverOutputData>& outputData,
                          std::size_t level,
                          double time,
-                         double dt,
+                         const numerical::TimeStep& step,
                          double indt);
 
   Derived& derived() { return static_cast<Derived&>(*this); }

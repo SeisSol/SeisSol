@@ -278,6 +278,18 @@ class ADERDGBase(ABC):
     def starMatrix(self, dim):
         return self.db.star[dim]
 
+    @staticmethod
+    def inTimeUnit(target):
+        """Takes a matrix of the time derivatives to the unit of time that they are
+        stored in (see MonomialBasis::unit in Numerical/TimeBasis.h).
+
+        The kernels of the host get the matrices in this unit already, since LIBXSMM
+        and PSpaMM have no GEMMs with alpha != 1."""
+        if target == "cpu":
+            return lambda matrix: matrix
+        unit = Scalar("timeUnit")
+        return lambda matrix: matrix * unit
+
     def stiffSourceRows(self):
         """Source rows a space-time predictor has to factorise separately, as
         (quantity, target, scalar name). Empty unless the source term is

@@ -254,8 +254,14 @@ def addKernels(generator, aderdg, include_tensors, targets):
         temporary=True,
     )
 
+    # The terms of the Taylor series at the end of the timestep and their integrals: the
+    # ones for the part driven by eta at the beginning, and the ones for the part driven
+    # by the derivatives, which come in the unit of time of MonomialBasis.
+    etaCoeffs = [Scalar(f"etacoeff({i})") for i in range(aderdg.order + 1)]
+    etaPowers = [Scalar(f"etapower({i})") for i in range(aderdg.order + 1)]
     coeffs = [Scalar(f"coeff({i})") for i in range(aderdg.order + 1)]
     powers = [Scalar(f"fsgpower({i})") for i in range(aderdg.order + 1)]
+    timeUnit = Scalar("timeUnit")
     invImp = Tensor("invImp", ())
     rhoG = Tensor("rhoG", ())
 
@@ -290,7 +296,7 @@ def addKernels(generator, aderdg, include_tensors, targets):
                 .subslice("n", vidx, vidx + 3),
                 Iprev["mp"] <= faceDisplacementTmp["mp"].subslice("p", 0, 1),
                 averageNormalDisplacement["mp"]
-                <= powers[0] * faceDisplacementTmp["mp"].subslice("p", 0, 1),
+                <= etaPowers[0] * faceDisplacementTmp["mp"].subslice("p", 0, 1),
             ]
 
             for i in range(1, aderdg.order + 1):
@@ -307,7 +313,7 @@ def addKernels(generator, aderdg, include_tensors, targets):
                     kernel += [
                         MPrev["lp"]
                         <= velocitiesU
-                        - invImp[""] * (rhoG[""] * MPrev["lp"] + pressure)
+                        - invImp[""] * (timeUnit * (rhoG[""] * MPrev["lp"]) + pressure)
                     ]
 
                 kernel += [
@@ -329,9 +335,9 @@ def addKernels(generator, aderdg, include_tensors, targets):
                 kernel += [
                     faceDisplacementTmp["nq"].subslice("q", 0, 1)
                     <= faceDisplacementTmp["nq"].subslice("q", 0, 1)
-                    + coeffs[i] * Iprev["nq"],
+                    + etaCoeffs[i] * Iprev["nq"],
                     averageNormalDisplacement["nq"]
-                    <= averageNormalDisplacement["nq"] + powers[i] * Iprev["nq"],
+                    <= averageNormalDisplacement["nq"] + etaPowers[i] * Iprev["nq"],
                 ]
 
                 if aderdg.velocityOffset() > 1:

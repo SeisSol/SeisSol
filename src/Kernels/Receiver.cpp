@@ -32,6 +32,7 @@
 #include "Monitoring/Metric.h"
 #include "Monitoring/Trace.h"
 #include "Numerical/BasisFunction.h"
+#include "Numerical/TimeBasis.h"
 #include "Parallel/DataCollector.h"
 #include "Parallel/Helper.h"
 #include "Parallel/Runtime/HostActor.h"
@@ -183,6 +184,8 @@ void ReceiverClusterImpl<Cfg>::sampleReceiver(std::size_t cell,
   using Multisim = seissol::multisim::MultisimHelperWrapper<Cfg>;
 
   const auto timeBasis = seissol::kernels::timeBasis<Cfg>();
+  // the derivatives are computed here, and nobody else reads them: a step of its own
+  const numerical::TimeStep timeStep{.length = timeStepWidth, .fullLength = timeStepWidth};
   alignas(Alignment) real timeEvaluated[tensor::Q<Cfg>::size()]{};
   alignas(Alignment) real timeEvaluatedAtPoint[tensor::QAtPoint<Cfg>::size()]{};
   alignas(Alignment)
@@ -250,9 +253,9 @@ void ReceiverClusterImpl<Cfg>::sampleReceiver(std::size_t cell,
       }
     }
 
-    const auto integrationCoeffs = timeBasis.integrate(0, timeStepWidth, timeStepWidth);
+    const auto integrationCoeffs = timeBasis.integrate(0, timeStepWidth, timeStep);
     spacetimeKernel_.computeAder(integrationCoeffs.data(),
-                                 timeStepWidth,
+                                 timeStep,
                                  tmpReceiverData,
                                  tmp,
                                  timeEvaluated, // useless but the interface requires it
@@ -261,7 +264,7 @@ void ReceiverClusterImpl<Cfg>::sampleReceiver(std::size_t cell,
 
     double receiverTime = time;
     for (std::size_t step = 0; step < samplingSteps; ++step) {
-      const auto coeffs = timeBasis.point(receiverTime - expansionPoint, timeStepWidth);
+      const auto coeffs = timeBasis.point(receiverTime - expansionPoint, timeStep);
 
       timeKernel_.evaluate(coeffs.data(), timeDerivatives, timeEvaluated);
 

@@ -237,7 +237,7 @@ void CellCluster<Cfg>::computeLocalIntegration(const StepParams& params) {
   const auto startTime = params.time;
   const auto resetBuffers = params.resetBuffers;
   const auto timeBasis = seissol::kernels::timeBasis<Cfg>();
-  const auto integrationCoeffs = timeBasis.integrate(0, timeStepWidth, timeStepWidth);
+  const auto integrationCoeffs = timeBasis.integrate(0, timeStepWidth, params.step());
 
   const parallel::runtime::HostRuntime::LoopName loopName(traceLocalIntegration_);
   parallel::runtime::HostRuntime::forRange(
@@ -264,7 +264,7 @@ void CellCluster<Cfg>::computeLocalIntegration(const StepParams& params) {
           }
 
           spacetimeKernel_.computeAder(integrationCoeffs.data(),
-                                       timeStepWidth,
+                                       params.step(),
                                        data,
                                        rangeTmp,
                                        bufferPointer,
@@ -331,7 +331,7 @@ void CellCluster<Cfg>::computeLocalIntegrationDevice(SEISSOL_GPU_PARAM const Ste
   const double timeStepWidth = params.timeStepSize;
   const bool resetBuffers = params.resetBuffers;
   const auto timeBasis = seissol::kernels::timeBasis<Cfg>();
-  const auto integrationCoeffs = timeBasis.integrate(0, timeStepWidth, timeStepWidth);
+  const auto integrationCoeffs = timeBasis.integrate(0, timeStepWidth, params.step());
 
   const ComputeGraphType graphType =
       resetBuffers ? ComputeGraphType::AccumulatedVelocities : ComputeGraphType::StreamedVelocities;
@@ -341,7 +341,7 @@ void CellCluster<Cfg>::computeLocalIntegrationDevice(SEISSOL_GPU_PARAM const Ste
       *clusterData_,
       [&](seissol::parallel::runtime::StreamRuntime& streamRuntime) {
         spacetimeKernel_.computeBatchedAder(integrationCoeffs.data(),
-                                            timeStepWidth,
+                                            params.step(),
                                             *clusterData_,
                                             tmp,
                                             dataTable,
@@ -447,14 +447,14 @@ void CellCluster<Cfg>::computeNeighboringIntegrationDevice(
   auto& table = clusterData_->getConditionalTable<inner_keys::Wp>();
 
   const auto timeBasis = seissol::kernels::timeBasis<Cfg>();
-  const auto timeCoeffs = timeBasis.integrate(0, timeStepWidth, timeStepWidth);
+  const auto timeCoeffs = timeBasis.integrate(0, timeStepWidth, params.step());
   const auto subtimeCoeffs = timeBasis.integrate(
-      params.subTimeStart, timeStepWidth + params.subTimeStart, params.neighborTimeStepSize);
+      params.subTimeStart, timeStepWidth + params.subTimeStart, params.neighborStep());
 
   seissol::kernels::TimeCommon<Cfg>::computeBatchedIntegrals(
       timeKernel_, timeCoeffs.data(), subtimeCoeffs.data(), table, streamRuntime_);
   if (!configBoundary_.empty()) {
-    configBoundary_.setIntervals(timeStepWidth, params.subTimeStart, params.neighborTimeStepSize);
+    configBoundary_.setIntervals(params.step(), params.subTimeStart, params.neighborStep());
     configBoundary_.computeBatchedIntegrals(table, streamRuntime_);
   }
 
@@ -818,13 +818,13 @@ void CellCluster<Cfg>::computeNeighboringIntegrationImplementation(const StepPar
       seissol::kernels::Plasticity<Cfg>::computeRelaxTime(tV, timestep);
 
   const auto timeBasis = seissol::kernels::timeBasis<Cfg>();
-  const auto timeCoeffs = timeBasis.integrate(0, timestep, timestep);
+  const auto timeCoeffs = timeBasis.integrate(0, timestep, params.step());
   const auto subtimeCoeffs = timeBasis.integrate(
-      params.subTimeStart, timestep + params.subTimeStart, params.neighborTimeStepSize);
+      params.subTimeStart, timestep + params.subTimeStart, params.neighborStep());
 
   const bool configBoundary = !configBoundary_.empty();
   if (configBoundary) {
-    configBoundary_.setIntervals(timestep, params.subTimeStart, params.neighborTimeStepSize);
+    configBoundary_.setIntervals(params.step(), params.subTimeStart, params.neighborStep());
   }
 
   const parallel::runtime::HostRuntime::LoopName loopName(traceNeighboringIntegration_);

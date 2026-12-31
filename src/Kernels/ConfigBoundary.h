@@ -20,6 +20,7 @@
 #include "Initializer/CellLocalInformation.h"
 #include "Initializer/Typedefs.h"
 #include "Model/Common.h"
+#include "Numerical/TimeBasis.h"
 #include "Parallel/Runtime/Stream.h"
 
 #include <array>
@@ -168,11 +169,13 @@ class ConfigBoundary {
   [[nodiscard]] bool empty() const { return empty_; }
 
   /**
-   * Sets the time intervals of the next neighbor integration: the time step `timestep` of the
-   * cluster, and for a neighbor with a larger time step, the part of its time step from
-   * `subTimeStart` on, with `neighborTimestep` being its whole time step.
+   * Sets the time intervals of the next neighbor integration: the time step `step` of the
+   * cluster, and for a neighbor with a larger time step, the part of its time step `neighborStep`
+   * from `subTimeStart` on.
    */
-  void setIntervals(double timestep, double subTimeStart, double neighborTimestep);
+  void setIntervals(const numerical::TimeStep& step,
+                    double subTimeStart,
+                    const numerical::TimeStep& neighborStep);
 
   /**
    * For the faces of a cell with `cellInformation` whose neighbor computes in another

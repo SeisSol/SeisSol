@@ -21,6 +21,7 @@
 #include "Kernels/STP/Setup.h"
 #include "Memory/Descriptor/LTS.h"
 #include "Monitoring/Metric.h"
+#include "Numerical/TimeBasis.h"
 #include "Parallel/Runtime/Stream.h"
 
 #include <Eigen/Dense>
@@ -131,7 +132,7 @@ void Spacetime<Cfg>::executeSTP(double timeStepWidth,
 
 template <typename Cfg>
 void Spacetime<Cfg>::computeAder(const real* /*coeffs*/,
-                                 double timeStepWidth,
+                                 const numerical::TimeStep& step,
                                  LTS::Ref<Cfg>& data,
                                  LocalTmp<Cfg>& /*tmp*/,
                                  real* timeIntegrated,
@@ -147,7 +148,7 @@ void Spacetime<Cfg>::computeAder(const real* /*coeffs*/,
 
   alignas(Alignment) real temporaryBuffer[tensor::spaceTimePredictor<Cfg>::size()];
   real* stpBuffer = (timeDerivatives != nullptr) ? timeDerivatives : temporaryBuffer;
-  executeSTP(timeStepWidth, data, timeIntegrated, stpBuffer);
+  executeSTP(step.length, data, timeIntegrated, stpBuffer);
 }
 
 template <typename Cfg>
@@ -180,7 +181,7 @@ PerformanceEstimate Spacetime<Cfg>::metrics() const {
 template <typename Cfg>
 void Spacetime<Cfg>::computeBatchedAder(
     const real* /*coeffs*/,
-    SEISSOL_GPU_PARAM double timeStepWidth,
+    SEISSOL_GPU_PARAM const numerical::TimeStep& step,
     SEISSOL_GPU_PARAM LTS::Layer& layer,
     LocalTmp<Cfg>& /*tmp*/,
     SEISSOL_GPU_PARAM recording::ConditionalPointersToRealsTable& dataTable,
@@ -189,6 +190,7 @@ void Spacetime<Cfg>::computeBatchedAder(
 #ifdef ACL_DEVICE
 
   using namespace seissol::recording;
+  const double timeStepWidth = step.length;
   kernel::gpu_spaceTimePredictor<Cfg> krnl = deviceKrnlPrototype_;
 
   const ConditionalKey timeVolumeKernelKey(KernelNames::Time || KernelNames::Volume);

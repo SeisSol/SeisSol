@@ -18,6 +18,7 @@
 #include "Kernels/Kernel.h"
 #include "Monitoring/Metric.h"
 #include "Numerical/BasisFunction.h"
+#include "Numerical/TimeBasis.h"
 #include "Parallel/Runtime/Stream.h"
 
 #include <cassert>
@@ -43,7 +44,7 @@ class SpacetimeKernel : public Kernel<Cfg> {
    * names for more infos.
    *
    * @param coeffs The time basis coefficients used for the integrated integration.
-   * @param timeStepWidth The size of the current timestep
+   * @param step The current time step
    * @param data Cell data reference object (contains references to all stored data arrays for that
    * cell)
    * @param tmp Local integration temporary data object (contains thread-local data for a cell; to
@@ -53,7 +54,7 @@ class SpacetimeKernel : public Kernel<Cfg> {
    * @param updateDisplacement Update the face displacement (needed for elastic-acoustic)
    */
   virtual void computeAder(const real* coeffs,
-                           double timeStepWidth,
+                           const numerical::TimeStep& step,
                            LTS::Ref<Cfg>& data,
                            LocalTmp<Cfg>& tmp,
                            real* timeIntegrated,
@@ -61,7 +62,7 @@ class SpacetimeKernel : public Kernel<Cfg> {
                            bool updateDisplacement) = 0;
 
   virtual void computeBatchedAder(const real* coeffs,
-                                  double timeStepWidth,
+                                  const numerical::TimeStep& step,
                                   LTS::Layer& layer,
                                   LocalTmp<Cfg>& tmp,
                                   recording::ConditionalPointersToRealsTable& dataTable,

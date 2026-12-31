@@ -36,6 +36,7 @@
 #include "Model/CommonDatastructures.h"
 #include "Monitoring/Trace.h"
 #include "Numerical/BasisFunction.h"
+#include "Numerical/TimeBasis.h"
 #include "Parallel/Runtime/HostActor.h"
 #include "Parallel/Runtime/HostRuntime.h"
 #include "Parallel/Runtime/Stream.h"
@@ -182,7 +183,7 @@ void ReceiverOutputImpl<Derived>::calcFaultOutput(
     const std::shared_ptr<ReceiverOutputData>& outputData,
     parallel::runtime::StreamRuntime& runtime,
     double time,
-    double dt,
+    const numerical::TimeStep& step,
     double indt) {
 
   const size_t level = (outputType == seissol::initializer::parameters::OutputType::AtPickpoint)
@@ -200,7 +201,7 @@ void ReceiverOutputImpl<Derived>::calcFaultOutput(
       using Cfg = decltype(cfg);
       if constexpr (model::MaterialOf<Cfg>::SupportsDR) {
         handlers.push_back(this->template faultOutputHandler<Cfg>(
-            outputType, slipRateOutputType, outputData, level, time, dt, indt));
+            outputType, slipRateOutputType, outputData, level, time, step, indt));
       }
     });
     outputData->hostQueue->post(runtime, staging, [outputData, handlers](const void* data) {
@@ -239,7 +240,7 @@ void ReceiverOutputImpl<Derived>::calcFaultOutput(
       callRuntime.enqueueLoop(
           outputData->topology.faceCount(),
           this->template faultOutputHandler<Cfg>(
-              outputType, slipRateOutputType, outputData, level, time, dt, indt));
+              outputType, slipRateOutputType, outputData, level, time, step, indt));
     }
   });
 
@@ -255,7 +256,7 @@ void ReceiverOutputImpl<Derived>::evaluateFaultOutput(
     seissol::initializer::parameters::SlipRateOutputType slipRateOutputType,
     const std::shared_ptr<ReceiverOutputData>& outputData,
     double time,
-    double dt,
+    const numerical::TimeStep& step,
     double indt) {
   const size_t level = (outputType == seissol::initializer::parameters::OutputType::AtPickpoint)
                            ? outputData->currentCacheLevel
@@ -266,7 +267,7 @@ void ReceiverOutputImpl<Derived>::evaluateFaultOutput(
     using Cfg = decltype(cfg);
     if constexpr (model::MaterialOf<Cfg>::SupportsDR) {
       const auto handler = this->template faultOutputHandler<Cfg>(
-          outputType, slipRateOutputType, outputData, level, time, dt, indt);
+          outputType, slipRateOutputType, outputData, level, time, step, indt);
       static const auto TraceName = monitoring::Trace::name("fault receivers");
       const parallel::runtime::HostRuntime::LoopName loopName(TraceName);
       parallel::runtime::HostRuntime::forEach(faces, handler);
@@ -287,14 +288,14 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
     const std::shared_ptr<ReceiverOutputData>& outputData,
     std::size_t level,
     double time,
-    double dt,
+    const numerical::TimeStep& step,
     double indt) {
   using real = Real<Cfg>;
 
   const auto& faultInfos = meshReader_->getFault();
 
-  const auto timeCoeffs = kernels::timeBasis<Cfg>().point(indt, dt);
-  const double positionInStep = dt > 0 ? std::clamp(indt / dt, 0.0, 1.0) : 1.0;
+  const auto timeCoeffs = kernels::timeBasis<Cfg>().point(indt, step);
+  const double positionInStep = step.length > 0 ? std::clamp(indt / step.length, 0.0, 1.0) : 1.0;
 
   return [this,
           outputData,

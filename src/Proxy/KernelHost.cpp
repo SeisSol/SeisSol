@@ -49,7 +49,7 @@ void runAder(ProxyDataImpl<Cfg>& data) {
   real* const* stepIntegrals = layer.var<LTS::StepIntegrals>(Cfg());
   real* const* derivatives = layer.var<LTS::Derivatives>(Cfg());
 
-  const auto integrationCoeffs = data.timeBasis.integrate(0, Timestep, Timestep);
+  const auto integrationCoeffs = data.timeBasis.integrate(0, Timestep, Step);
 
 #pragma omp parallel
   {
@@ -60,7 +60,7 @@ void runAder(ProxyDataImpl<Cfg>& data) {
     for (std::size_t cell = 0; cell < nrOfCells; cell++) {
       auto local = layer.cellRef<Cfg>(cell);
       data.spacetimeKernel.computeAder(integrationCoeffs.data(),
-                                       Timestep,
+                                       Step,
                                        local,
                                        tmp,
                                        stepIntegrals[cell],
@@ -129,7 +129,7 @@ void runLocal(ProxyDataImpl<Cfg>& data) {
   real* const* stepIntegrals = layer.var<LTS::StepIntegrals>(Cfg());
   real* const* derivatives = layer.var<LTS::Derivatives>(Cfg());
 
-  const auto integrationCoeffs = data.timeBasis.integrate(0, Timestep, Timestep);
+  const auto integrationCoeffs = data.timeBasis.integrate(0, Timestep, Step);
 
 #pragma omp parallel
   {
@@ -140,7 +140,7 @@ void runLocal(ProxyDataImpl<Cfg>& data) {
     for (std::size_t cell = 0; cell < nrOfCells; cell++) {
       auto local = layer.cellRef<Cfg>(cell);
       data.spacetimeKernel.computeAder(integrationCoeffs.data(),
-                                       Timestep,
+                                       Step,
                                        local,
                                        tmp,
                                        stepIntegrals[cell],
@@ -166,7 +166,7 @@ void runNeighbor(ProxyDataImpl<Cfg>& data) {
   std::array<real*, Cell::NumFaces> faceNeighborsPrefetch{};
 
   const auto timeBasis = seissol::kernels::timeBasis<Cfg>();
-  const auto timeCoeffs = timeBasis.integrate(0, Timestep, Timestep);
+  const auto timeCoeffs = timeBasis.integrate(0, Timestep, Step);
 
   // note: we use GTS here, in all cases
 
@@ -255,7 +255,7 @@ void runGodunovDR(ProxyDataImpl<Cfg>& data) {
       real qInterpolatedMinus[Cfg::ConvergenceOrder][tensor::QInterpolated<Cfg>::size()];
   const auto [timePoints, timeWeights] =
       seissol::quadrature::shiftedGaussLegendre(Cfg::ConvergenceOrder, 0, Timestep);
-  const auto coeffsCollocate = seissol::kernels::timeBasis<Cfg>().collocate(timePoints, Timestep);
+  const auto coeffsCollocate = seissol::kernels::timeBasis<Cfg>().collocate(timePoints, Step);
 
 #pragma omp parallel for schedule(static) private(qInterpolatedPlus, qInterpolatedMinus)
   for (std::size_t face = 0; face < layerData.size(); ++face) {

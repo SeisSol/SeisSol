@@ -19,13 +19,16 @@
 #include "Initializer/BatchRecorders/DataTypes/ConditionalTable.h"
 #include "Initializer/Typedefs.h"
 #include "Kernels/Interface.h"
+#include "Kernels/LinearCK/TimeUnit.h"
 #include "Kernels/LinearCKAnelastic/Solver.h"
 #include "Kernels/MemoryOps.h"
 #include "Memory/Descriptor/LTS.h"
 #include "Monitoring/Metric.h"
+#include "Numerical/TimeBasis.h"
 #include "Parallel/Runtime/Stream.h"
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -60,7 +63,7 @@ void Spacetime<Cfg>::setGlobalData(const CompoundGlobalData<Cfg>& global) {
 
 template <typename Cfg>
 void Spacetime<Cfg>::computeAder(const real* coeffs,
-                                 double timeStepWidth,
+                                 const numerical::TimeStep& step,
                                  LTS::Ref<Cfg>& data,
                                  LocalTmp<Cfg>& tmp,
                                  real* timeIntegrated,
@@ -122,12 +125,24 @@ void Spacetime<Cfg>::computeAder(const real* coeffs,
   krnl.I = timeIntegrated;
   krnl.Iane = tmp.timeIntegratedAne;
 
-  for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::star<Cfg>>(); ++i) {
-    krnl.star(i) = data.template get<LTS::LocalIntegration>().starMatrices[i];
+  // The matrices bring the unit of time into the derivatives. (not w: it takes the derivatives of
+  // the strain to the ones of the memory variables of the same degree)
+  const auto unit = numerical::MonomialBasis<real>::unit(step);
+  const auto& matrices = data.template get<LTS::LocalIntegration>();
+  // (filled right below)
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
+  std::array<std::array<real, tensor::star<Cfg>::size(0)>,
+             yateto::numFamilyMembers<tensor::star<Cfg>>()>
+      star;
+  for (std::size_t i = 0; i < star.size(); ++i) {
+    star[i] = inTimeUnit(matrices.starMatrices[i], unit);
+    krnl.star(i) = star[i].data();
   }
-  krnl.w = data.template get<LTS::LocalIntegration>().specific.w;
-  krnl.W = data.template get<LTS::LocalIntegration>().specific.W;
-  krnl.E = data.template get<LTS::LocalIntegration>().specific.E;
+  const auto relaxation = inTimeUnit(matrices.specific.W, unit);
+  const auto source = inTimeUnit(matrices.specific.E, unit);
+  krnl.w = matrices.specific.w;
+  krnl.W = relaxation.data();
+  krnl.E = source.data();
 
   // powers in the taylor-series expansion
   for (std::size_t der = 0; der < Cfg::ConvergenceOrder; ++der) {
@@ -150,7 +165,7 @@ void Spacetime<Cfg>::computeAder(const real* coeffs,
                     tmp.nodalAvgDisplacements[face].data(),
                     derivativesBuffer,
                     coeffs,
-                    timeStepWidth,
+                    step,
                     data.template get<LTS::Material>());
       }
     }
@@ -243,7 +258,7 @@ void Time<Cfg>::evaluateBatched(
 template <typename Cfg>
 void Spacetime<Cfg>::computeBatchedAder(
     SEISSOL_GPU_PARAM const real* coeffs,
-    SEISSOL_GPU_PARAM double timeStepWidth,
+    SEISSOL_GPU_PARAM const numerical::TimeStep& step,
     LTS::Layer& /*layer*/,
     SEISSOL_GPU_PARAM LocalTmp<Cfg>& tmp,
     SEISSOL_GPU_PARAM recording::ConditionalPointersToRealsTable& dataTable,
@@ -303,6 +318,7 @@ void Spacetime<Cfg>::computeBatchedAder(
       // update scalar for this derivative
       krnl.power(der) = coeffs[der];
     }
+    krnl.timeUnit = numerical::MonomialBasis<real>::unit(step);
 
     krnl.streamPtr = runtime.stream();
     krnl.execute();
@@ -312,8 +328,7 @@ void Spacetime<Cfg>::computeBatchedAder(
   if (updateDisplacement) {
     auto& bc = tmp.gravitationalFreeSurfaceBc;
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-      bc.evaluateOnDevice(
-          face, deviceFsgKernelPrototype_, dataTable, timeStepWidth, device_, runtime);
+      bc.evaluateOnDevice(face, deviceFsgKernelPrototype_, dataTable, step, device_, runtime);
     }
   }
 #else

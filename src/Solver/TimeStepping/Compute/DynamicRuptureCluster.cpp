@@ -146,7 +146,8 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRupture(const StepParams& params)
   const auto [timePoints, timeWeights] =
       seissol::quadrature::shiftedGaussLegendre(Cfg::ConvergenceOrder, 0, timestep);
 
-  const auto pointsCollocate = seissol::kernels::timeBasis<Cfg>().collocate(timePoints, timestep);
+  const auto pointsCollocate =
+      seissol::kernels::timeBasis<Cfg>().collocate(timePoints, params.step());
   const auto frictionTime =
       seissol::dr::friction_law::FrictionSolver::computeDeltaT<Cfg>(timePoints);
 
@@ -224,7 +225,8 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRuptureDevice(
     const auto [timePoints, timeWeights] =
         seissol::quadrature::shiftedGaussLegendre(Cfg::ConvergenceOrder, 0, timestep);
 
-    const auto pointsCollocate = seissol::kernels::timeBasis<Cfg>().collocate(timePoints, timestep);
+    const auto pointsCollocate =
+        seissol::kernels::timeBasis<Cfg>().collocate(timePoints, params.step());
     const auto frictionTime =
         seissol::dr::friction_law::FrictionSolver::computeDeltaT<Cfg>(timePoints);
 
@@ -315,7 +317,10 @@ void DynamicRuptureCluster<Cfg>::recordPickpointsNow(double stepTime, bool lastS
   const auto layerId = layerData_->id();
   for (const auto time : pickpointSampling_.times(stepTime, stepSize)) {
     faultOutputManager_->evaluatePickpointOutput(
-        layerId, time, stepSize, timeInStep(time, stepTime, stepSize));
+        layerId,
+        time,
+        {.length = stepSize, .fullLength = ct_.maxTimeStepSize},
+        timeInStep(time, stepTime, stepSize));
   }
   faultOutputManager_->finishPickpointStepNow(layerId);
 }
@@ -351,7 +356,7 @@ void DynamicRuptureCluster<Cfg>::writePickpointOutput(const StepParams& params,
   for (const auto time : times) {
     faultOutputManager_->recordPickpointOutput(layerData_->id(),
                                                time,
-                                               params.timeStepSize,
+                                               params.step(),
                                                timeInStep(time, params.time, params.timeStepSize),
                                                streamRuntime_);
   }

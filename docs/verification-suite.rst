@@ -224,6 +224,12 @@ velocity and the quality factor of the P and the S waves of a viscoelastic
 material, and the roots of Biot's dispersion relation for the fast and the slow
 P wave and the S wave of a poroelastic one, below and above Biot's frequency.
 
+``convergence-periodic162-small`` is the same wave with all lengths and times
+divided by :math:`2^{20}`, in cells of 32 micrometres. The errors are the
+same there; but in seconds, the time derivatives of the wave would leave the
+range of single precision from order 6 on, so SeisSol keeps them in units of
+the time step.
+
 ``plasticity-relaxation`` starts from a uniform stress beyond the yield of a
 Drucker-Prager material (``plasticity-overstress.yaml``) on a periodic mesh,
 where nothing sends out a wave: the stress relaxes towards the yield, by

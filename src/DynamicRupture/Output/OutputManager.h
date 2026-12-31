@@ -17,6 +17,7 @@
 #include "IO/Writer/Writer.h"
 #include "Initializer/Parameters/SeisSolParameters.h"
 #include "Memory/Tree/Backmap.h"
+#include "Numerical/TimeBasis.h"
 #include "Parallel/Runtime/Stream.h"
 
 #include <array>
@@ -100,15 +101,18 @@ class OutputManager {
    * Records the fault receivers of the layer at `time` right away, from data gathered before; the
    * times are those of recordPickpointOutput().
    */
-  void evaluatePickpointOutput(std::size_t layerId, double time, double stepSize, double inStep);
+  void evaluatePickpointOutput(std::size_t layerId,
+                               double time,
+                               const numerical::TimeStep& step,
+                               double inStep);
 
   /**
-   * Records the fault receivers of the layer at `time`, in the time step of size `stepSize` that
-   * contains it, `inStep` after the start of that step.
+   * Records the fault receivers of the layer at `time`, in the time step `step` that contains it,
+   * `inStep` after the start of that step.
    */
   void recordPickpointOutput(std::size_t layerId,
                              double time,
-                             double stepSize,
+                             const numerical::TimeStep& step,
                              double inStep,
                              parallel::runtime::StreamRuntime& runtime);
 

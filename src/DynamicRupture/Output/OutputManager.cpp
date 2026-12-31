@@ -38,6 +38,7 @@
 #include "Memory/Descriptor/LTS.h"
 #include "Memory/Tree/Backmap.h"
 #include "Memory/Tree/Layer.h"
+#include "Numerical/TimeBasis.h"
 #include "Parallel/Helper.h"
 #include "Parallel/MPI.h"
 #include "Parallel/Runtime/HostActor.h"
@@ -648,7 +649,7 @@ bool OutputManager::postPickpointsAtRunTime(std::size_t layerId,
 
 void OutputManager::evaluatePickpointOutput(std::size_t layerId,
                                             double time,
-                                            double stepSize,
+                                            const numerical::TimeStep& step,
                                             double inStep) {
   const auto& seissolParameters = seissolInstance_.parameters();
   const auto& outputData = ppOutputData_.at(layerId);
@@ -657,13 +658,13 @@ void OutputManager::evaluatePickpointOutput(std::size_t layerId,
                              seissolParameters.drParameters.slipRateOutputType,
                              outputData,
                              time,
-                             stepSize,
+                             step,
                              inStep);
 }
 
 void OutputManager::recordPickpointOutput(std::size_t layerId,
                                           double time,
-                                          double stepSize,
+                                          const numerical::TimeStep& step,
                                           double inStep,
                                           parallel::runtime::StreamRuntime& runtime) {
   if (!hasPickpoints(layerId)) {
@@ -692,7 +693,7 @@ void OutputManager::recordPickpointOutput(std::size_t layerId,
                          outputData,
                          runtime,
                          time,
-                         stepSize,
+                         step,
                          inStep);
 }
 
@@ -966,7 +967,7 @@ void OutputManager::evaluateElementwiseOutput(double time) {
                                seissolParameters.drParameters.slipRateOutputType,
                                ewOutputData_,
                                time,
-                               1.0,
+                               {.length = 1.0, .fullLength = 1.0},
                                1.0);
   }
 }

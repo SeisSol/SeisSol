@@ -19,6 +19,7 @@
 #include "Kernels/Spacetime.h"
 #include "Kernels/Time.h"
 #include "Monitoring/Metric.h"
+#include "Numerical/TimeBasis.h"
 
 #ifdef ACL_DEVICE
 #include <Device/device.h>
@@ -33,14 +34,14 @@ class Spacetime : public SpacetimeKernel<Cfg> {
 
   void setGlobalData(const CompoundGlobalData<Cfg>& global) override;
   void computeAder(const real* coeffs,
-                   double timeStepWidth,
+                   const numerical::TimeStep& step,
                    LTS::Ref<Cfg>& data,
                    LocalTmp<Cfg>& tmp,
                    real* timeIntegrated,
                    real* timeDerivativesOrSTP,
                    bool updateDisplacement) override;
   void computeBatchedAder(const real* coeffs,
-                          double timeStepWidth,
+                          const numerical::TimeStep& step,
                           LTS::Layer& layer,
                           LocalTmp<Cfg>& tmp,
                           recording::ConditionalPointersToRealsTable& dataTable,

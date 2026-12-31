@@ -21,6 +21,7 @@
 #include "Initializer/CellLocalInformation.h"
 #include "Initializer/LtsSetup.h"
 #include "Kernels/ConfigBoundary.h"
+#include "Numerical/TimeBasis.h"
 #include "Solver/MultipleSimulations.h"
 
 #ifdef ACL_DEVICE
@@ -49,6 +50,9 @@
 namespace seissol::unit_test {
 
 namespace configboundarytest {
+
+/// the time step of the cells and of their neighbors
+constexpr numerical::TimeStep Step{.length = 1.0, .fullLength = 1.0};
 
 template <typename Cfg>
 constexpr std::size_t Bases = tensor::I<Cfg>::Shape[multisim::BasisDim<Cfg>];
@@ -196,7 +200,7 @@ void checkConversion() {
       std::is_same_v<RealT, float> || std::is_same_v<NeighborReal, float> ? 1e-4 : 1e-10;
 
   kernels::ConfigBoundary<Cfg> boundary({configIdOf<Cfg>(), configIdOf<NeighborCfg>()});
-  boundary.setIntervals(1.0, 0.0, 1.0);
+  boundary.setIntervals(Step, 0.0, Step);
 
   alignas(Alignment) std::array<NeighborReal, tensor::I<NeighborCfg>::size()> integral{};
   fillIntegral<NeighborCfg>(integral.data());
@@ -266,7 +270,7 @@ void checkBatchedConversion() {
       std::is_same_v<RealT, float> || std::is_same_v<NeighborReal, float> ? 1e-5 : 1e-12;
 
   kernels::ConfigBoundary<Cfg> boundary({configIdOf<Cfg>(), configIdOf<NeighborCfg>()});
-  boundary.setIntervals(1.0, 0.0, 1.0);
+  boundary.setIntervals(Step, 0.0, Step);
 
   alignas(Alignment) std::array<NeighborReal, NeighborSize> integral{};
   fillIntegral<NeighborCfg>(integral.data());

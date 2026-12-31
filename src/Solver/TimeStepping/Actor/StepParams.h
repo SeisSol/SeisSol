@@ -8,6 +8,7 @@
 #ifndef SEISSOL_SRC_SOLVER_TIMESTEPPING_ACTOR_STEPPARAMS_H_
 #define SEISSOL_SRC_SOLVER_TIMESTEPPING_ACTOR_STEPPARAMS_H_
 
+#include "Numerical/TimeBasis.h"
 #include "Solver/TimeStepping/Actor/ActorState.h"
 
 #include <vector>
@@ -64,10 +65,25 @@ struct StepParams {
   /// time. The size of the step itself if there is no such neighbor.
   double neighborTimeStepSize{0};
 
+  /// The sizes that these two steps have when the synchronization time does not cut them off: the
+  /// maximum time step sizes of the cluster and of the neighbor.
+  double fullTimeStepSize{0};
+  double neighborFullTimeStepSize{0};
+
   /// Whether the integrals accumulated for the next-larger neighbor start anew with this step.
   /// That is the case for the first step inside each step of the neighbor, and always if there is
   /// no such neighbor.
   bool resetBuffers{true};
+
+  /// The step, as the time bases take it.
+  [[nodiscard]] numerical::TimeStep step() const {
+    return {.length = timeStepSize, .fullLength = fullTimeStepSize};
+  }
+
+  /// The enclosing step of the next-larger neighbor, as the time bases take it.
+  [[nodiscard]] numerical::TimeStep neighborStep() const {
+    return {.length = neighborTimeStepSize, .fullLength = neighborFullTimeStepSize};
+  }
 };
 
 /**

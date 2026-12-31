@@ -23,13 +23,17 @@
 #include "Kernels/Common.h"
 #include "Kernels/Interface.h"
 #include "Kernels/LinearCK/Solver.h"
+#include "Kernels/LinearCK/TimeUnit.h"
 #include "Kernels/MemoryOps.h"
 #include "Memory/Descriptor/LTS.h"
 #include "Monitoring/Metric.h"
+#include "Numerical/TimeBasis.h"
 #include "Parallel/Runtime/Stream.h"
 
 #include <algorithm>
+#include <array>
 #include <cassert>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <yateto.h>
@@ -39,8 +43,6 @@
 #include "Common/Offset.h"
 #include "Initializer/BatchRecorders/DataTypes/ConditionalKey.h"
 #include "Initializer/BatchRecorders/DataTypes/EncodedConstants.h"
-
-#include <cstddef>
 #endif
 
 #ifndef ACL_DEVICE
@@ -67,7 +69,7 @@ void Spacetime<Cfg>::setGlobalData(const CompoundGlobalData<Cfg>& global) {
 
 template <typename Cfg>
 void Spacetime<Cfg>::computeAder(const real* coeffs,
-                                 double timeStepWidth,
+                                 const numerical::TimeStep& step,
                                  LTS::Ref<Cfg>& data,
                                  LocalTmp<Cfg>& tmp,
                                  real* timeIntegrated,
@@ -93,12 +95,29 @@ void Spacetime<Cfg>::computeAder(const real* coeffs,
   auto* derivativesBuffer = (timeDerivatives != nullptr) ? timeDerivatives : temporaryBuffer;
 
   kernel::derivative<Cfg> krnl = krnlPrototype_;
-  for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::star<Cfg>>(); ++i) {
-    krnl.star(i) = data.template get<LTS::LocalIntegration>().starMatrices[i];
+
+  // the matrices bring the unit of time into the derivatives
+  const auto unit = numerical::MonomialBasis<real>::unit(step);
+  const auto& matrices = data.template get<LTS::LocalIntegration>();
+  // (filled right below)
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
+  std::array<std::array<real, tensor::star<Cfg>::size(0)>,
+             yateto::numFamilyMembers<tensor::star<Cfg>>()>
+      star;
+  for (std::size_t i = 0; i < star.size(); ++i) {
+    star[i] = inTimeUnit(matrices.starMatrices[i], unit);
+    krnl.star(i) = star[i].data();
   }
 
-  // Optional source term
-  set_ET(krnl, get_ptr_sourceMatrix(data.template get<LTS::LocalIntegration>().specific));
+  // Optional source term (the other materials store one as well, which is not worth reading)
+  const auto source = [&] {
+    if constexpr (has_ET<kernel::derivative<Cfg>>::value) {
+      return inTimeUnit(matrices.specific.sourceMatrix, unit);
+    } else {
+      return std::array<real, 0>{};
+    }
+  }();
+  set_ET(krnl, source.data());
 
   krnl.dQ(0) = const_cast<real*>(data.template get<LTS::Dofs>());
   for (std::size_t i = 1; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
@@ -137,7 +156,7 @@ void Spacetime<Cfg>::computeAder(const real* coeffs,
                     tmp.nodalAvgDisplacements[face].data(),
                     derivativesBuffer,
                     coeffs,
-                    timeStepWidth,
+                    step,
                     data.template get<LTS::Material>());
       }
     }
@@ -147,7 +166,7 @@ void Spacetime<Cfg>::computeAder(const real* coeffs,
 template <typename Cfg>
 void Spacetime<Cfg>::computeBatchedAder(
     SEISSOL_GPU_PARAM const real* coeffs,
-    SEISSOL_GPU_PARAM double timeStepWidth,
+    SEISSOL_GPU_PARAM const numerical::TimeStep& step,
     LTS::Layer& /*layer*/,
     SEISSOL_GPU_PARAM LocalTmp<Cfg>& tmp,
     SEISSOL_GPU_PARAM recording::ConditionalPointersToRealsTable& dataTable,
@@ -198,6 +217,7 @@ void Spacetime<Cfg>::computeBatchedAder(
     for (std::size_t der = 0; der < Cfg::ConvergenceOrder; ++der) {
       derivativesKrnl.power(der) = coeffs[der];
     }
+    derivativesKrnl.timeUnit = numerical::MonomialBasis<real>::unit(step);
     derivativesKrnl.linearAllocator.initialize(tmpMem.get());
     derivativesKrnl.streamPtr = runtime.stream();
     derivativesKrnl.execute();
@@ -206,8 +226,7 @@ void Spacetime<Cfg>::computeBatchedAder(
   if (updateDisplacement) {
     auto& bc = tmp.gravitationalFreeSurfaceBc;
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-      bc.evaluateOnDevice(
-          face, deviceFsgKernelPrototype_, dataTable, timeStepWidth, device_, runtime);
+      bc.evaluateOnDevice(face, deviceFsgKernelPrototype_, dataTable, step, device_, runtime);
     }
   }
 #else
