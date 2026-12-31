@@ -63,10 +63,11 @@ struct CellLocalInformation {
 };
 
 /// Whether somebody reads the time derivatives of the cell: a neighbor or dynamic rupture their
-/// traces, which the cell writes on a face; or the condition of the free surface with gravity the
-/// derivatives themselves, in the same step.
+/// traces, or integrals of these over the steps of the neighbor, which the cell writes on a face;
+/// or the condition of the free surface with gravity the derivatives themselves, in the same step.
 [[nodiscard]] inline bool needsDerivatives(const CellLocalInformation& cellInformation) {
   return cellInformation.ltsSetup.hasBuffer(BufferType::Derivatives) ||
+         cellInformation.ltsSetup.hasBuffer(BufferType::SubstepIntegrals) ||
          std::ranges::find(cellInformation.faceTypes, FaceType::FreeSurfaceGravity) !=
              cellInformation.faceTypes.end();
 }

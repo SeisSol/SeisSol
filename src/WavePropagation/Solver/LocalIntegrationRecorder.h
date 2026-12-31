@@ -74,11 +74,11 @@ class LocalIntegrationRecorder : public AbstractRecorder {
 
   private:
   void recordTimeAndVolumeIntegrals();
-  /// What the cells write on their faces: the traces of their time integrals on all four, the
-  /// traces of their time derivatives where a face takes them, and the traces summed over the steps
-  /// of a neighbor that takes fewer (see LtsSetup::faceBuffer).
-  void recordFaceTraces();
-  void recordDisplacements();
+  /// What the cells leave on their faces (kernels::FaceOutputs): the traces of their time integrals
+  /// on all four, the traces of their time derivatives where a face takes them, the traces summed
+  /// over the steps of a neighbor that takes fewer (see LtsSetup::faceBuffer), and by how much a
+  /// step moves the faces of the surface.
+  void recordFaceOutputs();
 
   // per cell: its time integral and its time derivatives (null where the predictor does not write
   // them out), in the scratch memory of the layer, and what its faces lift into (fluxTargetOf)

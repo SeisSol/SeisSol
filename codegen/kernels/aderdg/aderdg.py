@@ -47,13 +47,33 @@ from yateto.util import (
     tensor_from_constant_expression,
 )
 
+# up to how many steps of a neighbour a cell writes the integrals over each of
+# them for (MaxSubsteps in Core/Memory/LtsSetup.h)
+MAX_SUBSTEPS = 4
+
 
 def cloneOperand(tensor, name):
     """A tensor of its own with the shape, the pattern and the memory layout of
     `tensor`, for a kernel that reads several of it at once: the copies are
     laid out as the one a cell stores, so each can be bound to where the cell
     stores one of them."""
-    clone = Tensor(name, tensor.shape(), spp=tensor.spp().as_ndarray())
+    pattern = tensor.spp().as_ndarray()
+    if isinstance(tensor, OptionalDimTensor):
+        shape = tensor.shape()
+        if tensor.hasOptDim():
+            position = tensor.optPos()
+            shape = shape[:position] + shape[position + 1 :]
+        clone = OptionalDimTensor(
+            name,
+            tensor.optName(),
+            tensor.optSize(),
+            tensor.optPos(),
+            shape,
+            spp=pattern,
+            datatype=tensor.datatype,
+        )
+    else:
+        clone = Tensor(name, tensor.shape(), spp=pattern, datatype=tensor.datatype)
     layout = tensor.memoryLayout()
     # columns that fit the alignment were not necessarily padded to it: those of
     # a tensor that does not align may do so as well, and a layout rule then
@@ -1834,12 +1854,13 @@ class ADERDGBase(ABC):
                 reached = max(reached, int(rows.max()) + 1)
         return reached
 
-    def faceDerivativeStatements(self, face):
-        """The traces of the time derivatives on one face, see
-        faceDerivativeTraces, in the cell's own parametrisation of the face."""
+    def faceDerivativeStatements(self, face, traces=None):
+        """The traces of the time derivatives on one face, in the cell's own
+        parametrisation of the face, written into `traces` (the ones of
+        faceDerivativeTraces, unless a kernel writes several faces)."""
         statements = []
         for k, (trace, derivative) in enumerate(
-            zip(self.faceDerivativeTraces(), self.dQs)
+            zip(traces or self.faceDerivativeTraces(), self.dQs)
         ):
             matrix = (
                 self.faceTraceOfDegree(face, self.order - 1 - k)
@@ -1941,13 +1962,16 @@ class ADERDGBase(ABC):
             tables.append(self.extendedQTensor())
         return tables
 
-    def faceTraceAtTime(self, coefficients):
+    def faceTraceAtTime(self, coefficients, traces=None):
         """The trace of the field over an interval, or at an instant, from the
-        traces of its time derivatives: the Taylor expansion the predictor
-        evaluates in the volume, one scalar of `coefficients` per derivative,
-        the same the volume is evaluated with."""
+        traces of its time derivatives, `traces` (the ones of
+        faceDerivativeTraces, unless a kernel has others): the Taylor expansion
+        the predictor evaluates in the volume, one scalar of `coefficients` per
+        derivative, the same the volume is evaluated with."""
         expansion = None
-        for coefficient, trace in zip(coefficients, self.faceDerivativeTraces()):
+        for coefficient, trace in zip(
+            coefficients, traces or self.faceDerivativeTraces()
+        ):
             term = coefficient * trace["mq"]
             expansion = term if expansion is None else expansion + term
         return expansion
@@ -1958,6 +1982,36 @@ class ADERDGBase(ABC):
         power(k)."""
         powers = [Scalar(f"power({k})") for k in range(self.order)]
         return [self.faceTraceNeighbor["mq"] <= self.faceTraceAtTime(powers)]
+
+    def faceSubstepsStatements(self, face, buffers):
+        """The traces of the field on one face over each of up to MAX_SUBSTEPS
+        intervals, into `buffers`: what a neighbour reads there that takes
+        several steps within one of the cell. The scalars substepPower(s, k)
+        are what power(k) is to the interval s in faceDerivativesAtTime; the
+        traces of the time derivatives stay in the kernel."""
+        with self.singleDefinitions():
+            derivatives = [
+                self.definedOnce(trace) for trace in self.faceDerivativeTraces()
+            ]
+        statements = self.faceDerivativeStatements(face, derivatives)
+        substeps = [*enumerate(buffers)]
+        if self.kwargs.get("old_gpu_interface", True):
+            # The buffers lie one behind the other. gemmforge clears the start of
+            # what a sum goes to even if the sum goes to a place behind it, so
+            # the interval at the start comes last.
+            substeps.reverse()
+        for substep, buffer in substeps:
+            powers = [Scalar(f"substepPower({substep},{k})") for k in range(self.order)]
+            statements.append(buffer["mq"] <= self.faceTraceAtTime(powers, derivatives))
+        return statements
+
+    def substepBuffers(self, name):
+        """The operands of faceSubstepsStatements, the members of the family
+        `name` (which may have further indices, as in "name(2,{})")."""
+        return [
+            cloneOperand(self.faceTrace, name.format(substep))
+            for substep in range(MAX_SUBSTEPS)
+        ]
 
     def addTraces(self, generator, targets):
         """The kernels of the face traces (see _configureTraces): the trace of
@@ -1970,7 +2024,12 @@ class ADERDGBase(ABC):
         (faceTraces) and one for the correctors of the four (faceCorrectors)
         in place of the families of one face, and where it can take the flux of
         a face from numbers, another one for that (faceCorrectorsFactored, see
-        factorsFlux)."""
+        factorsFlux).
+
+        The integrals over the steps of a neighbour that takes several within
+        one of the cell (faceSubsteps) are one kernel on a device. The host
+        evaluates the traces of the time derivatives for each of them."""
+        substeps = self.substepBuffers("faceSubsteps({})")
         for target in targets:
             prefix = generate_kernel_name_prefix(target)
             with self.singleDefinitions(target == "gpu"):
@@ -2040,6 +2099,13 @@ class ADERDGBase(ABC):
                     self.faceDerivativesAtTimeStatements(),
                     target=target,
                 )
+                if target == "gpu":
+                    generator.addFamily(
+                        f"{prefix}faceSubsteps",
+                        simpleParameterSpace(4),
+                        lambda i: self.faceSubstepsStatements(i, substeps),
+                        target=target,
+                    )
 
     def isIsotropic(self):
         """Whether the material answers alike in every direction, so that a

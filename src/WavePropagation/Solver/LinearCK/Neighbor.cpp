@@ -107,13 +107,14 @@ void Neighbor<Cfg>::computeNeighborsIntegral(
 template <typename Cfg>
 void Neighbor<Cfg>::computeBatchedFaceCorrectors(
     SEISSOL_GPU_PARAM recording::ConditionalTable& table,
+    SEISSOL_GPU_PARAM std::size_t substep,
     SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
 #ifdef ACL_DEVICE
   using namespace seissol::recording;
 
   // the corrector of every face, into what the faces of the cells lift into (FluxTarget)
   kernels::applyFaceCorrectorsBatched<Cfg>(
-      deviceCorrectorsKrnlPrototype_, table, runtime, [](auto& krnl, auto& entry) {
+      deviceCorrectorsKrnlPrototype_, table, substep, runtime, [](auto& krnl, auto& entry) {
         SEISSOL_BIND_BATCH(
             krnl, Q, entry.template get<real*>(inner_keys::Wp::Id::FluxTarget)->getBatchData(), 0);
       });

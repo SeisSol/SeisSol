@@ -365,6 +365,7 @@ void KernelBench<Cfg>::runNeighbor() {
       kernels::TimeCommon<Cfg>::computeNeighborTraces(timeKernel_,
                                                       cellInformation[cell],
                                                       timeCoeffs,
+                                                      0,
                                                       faceNeighbors[cell],
                                                       local.template get<LTS::DRMapping>(),
                                                       zeroTrace,
@@ -479,7 +480,7 @@ void KernelBench<Cfg>::runLocalWOAderDevice() {
 
   const auto key = initializer::GraphKey(ComputeGraphType::StreamedVelocities, Timestep, false);
   runtime_.runGraph(key, layer, [&](auto& runtime) {
-    localKernel_.computeBatchedIntegral(dataTable, Timestep, runtime);
+    localKernel_.computeBatchedIntegral(dataTable, Timestep, true, {}, runtime);
   });
 #endif
 }
@@ -496,7 +497,7 @@ void KernelBench<Cfg>::runLocalDevice() {
   runtime_.runGraph(key, layer, [&](auto& runtime) {
     spacetimeKernel_.computeBatchedAder(
         integrationCoeffs, Timestep, layer, tmp, dataTable, false, runtime);
-    localKernel_.computeBatchedIntegral(dataTable, Timestep, runtime);
+    localKernel_.computeBatchedIntegral(dataTable, Timestep, true, {}, runtime);
   });
 #endif
 }
@@ -513,7 +514,7 @@ void KernelBench<Cfg>::runNeighborDevice() {
 
   const auto key = initializer::GraphKey(ComputeGraphType::NeighborIntegral);
   runtime_.runGraph(key, layer, [&](auto& runtime) {
-    neighborKernel_.computeBatchedNeighborsIntegral(dataTable, runtime);
+    neighborKernel_.computeBatchedNeighborsIntegral(dataTable, 0, runtime);
   });
 #endif
 }

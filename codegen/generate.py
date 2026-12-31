@@ -26,6 +26,7 @@ import kernels.coefficients
 import kernels.configboundary
 import kernels.depfile
 import kernels.dynamic_rupture
+import kernels.faceoutputs
 import kernels.general
 import kernels.material
 import kernels.memlayout
@@ -702,6 +703,8 @@ def main():
         faceDisplacement = kernels.surface_displacement.addKernels(
             generator, adg, include_tensors, targets
         )
+        if ownAddressing:
+            kernels.faceoutputs.addKernels(generator, adg, faceDisplacement)
         kernels.vtkproject.addKernels(
             generator,
             adg,
@@ -927,6 +930,9 @@ def main():
                 "gpu_plasticity",
                 "gpu_plConvertToNodal",
                 "gpu_plConvertToModal",
+                # what the cells of a layer leave on their faces at once, where a
+                # kernel finds the data of a cell by its number
+                "gpu_faceOutputs",
                 # (only TensorForge generates it)
                 "gpu_sponge",
             ],

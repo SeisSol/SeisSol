@@ -57,6 +57,7 @@ void TimeCommon<Cfg>::computeNeighborTraces(
     Time<Cfg>& time,
     const CellLocalInformation& cellInformation,
     const TimeCoefficients<Cfg>& subtimeCoeffs,
+    std::size_t substep,
     const std::array<void*, Cell::NumFaces>& faceNeighbors,
     const std::array<CellDRMapping<Cfg>, Cell::NumFaces>& drMapping,
     const real* zeroTrace,
@@ -74,7 +75,9 @@ void TimeCommon<Cfg>::computeNeighborTraces(
       continue;
     } else if (ltsSetup.neighborBuffer(face) != BufferType::Derivatives) {
       // the neighbor wrote the trace over the time step of the cell
-      neighborTraces[face] = static_cast<const real*>(faceNeighbors[face]);
+      neighborTraces[face] =
+          static_cast<const real*>(faceNeighbors[face]) +
+          ltsSetup.neighborTraceIndex(face, substep) * SolverOf<Cfg>::FaceTraceSize;
     } else {
       // the neighbor takes a larger time step (see LtsSetup), and the traces of its time
       // derivatives are evaluated over the part of it the cell takes

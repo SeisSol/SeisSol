@@ -22,6 +22,7 @@
 #include "Core/Memory/CellLocalInformation.h"
 #include "Core/Memory/LtsSetup.h"
 #include "Core/Parallel/Runtime/Stream.h"
+#include "Core/TimeStepping/Actor/StepParams.h"
 #include "GeneratedCode/configboundary.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Datastructures.h"
@@ -43,6 +44,7 @@
 #include "Core/Memory/Typedefs.h"
 #include "GeneratedCode/kernel.h"
 #include "WavePropagation/Physics/Common.h"
+#include "WavePropagation/Solver/Substeps.h"
 #endif
 
 namespace seissol::kernels {
@@ -177,16 +179,17 @@ ConfigBoundary<Cfg>::ConfigBoundary(const std::vector<ConfigId>& configs)
 }
 
 template <typename Cfg>
-void ConfigBoundary<Cfg>::setIntervals(double timestep,
-                                       double subTimeStart,
-                                       double neighborTimestep) {
+void ConfigBoundary<Cfg>::setIntervals(const seissol::solver::StepParams& params) {
+  substep_ = params.substep;
   for (ConfigId config = 0; config < neighbors_.size(); ++config) {
     if (neighbors_[config].has_value()) {
       dispatchConfig(config, [&](auto neighborCfg) {
         using NeighborCfg = decltype(neighborCfg);
         // in the time basis of the solver of the neighbor, as what its time kernel takes
-        neighbors_[config]->subtimeCoeffs = timeBasis<NeighborCfg>().integrate(
-            subTimeStart, timestep + subTimeStart, neighborTimestep);
+        neighbors_[config]->subtimeCoeffs =
+            timeBasis<NeighborCfg>().integrate(params.subTimeStart,
+                                               params.timeStepSize + params.subTimeStart,
+                                               params.neighborTimeStepSize);
       });
     }
   }
@@ -216,6 +219,7 @@ void ConfigBoundary<Cfg>::computeNeighborTraces(
       if constexpr (!std::is_same_v<NeighborCfg, Cfg>) {
         computeNeighborTrace<NeighborCfg>(cellInformation,
                                           face,
+                                          substep_,
                                           neighbor,
                                           coupling[face],
                                           faceNeighbors[face],
@@ -236,6 +240,7 @@ template <typename Cfg>
 template <typename NeighborCfg>
 void ConfigBoundary<Cfg>::computeNeighborTrace(const CellLocalInformation& cellInformation,
                                                std::size_t face,
+                                               std::size_t substep,
                                                const Neighbor& neighbor,
                                                const real* coupling,
                                                const void* faceNeighbor,
@@ -252,7 +257,9 @@ void ConfigBoundary<Cfg>::computeNeighborTrace(const CellLocalInformation& cellI
     const NeighborReal* trace = nullptr;
     if (cellInformation.ltsSetup.neighborBuffer(face) != BufferType::Derivatives) {
       // the neighbor wrote the trace over the time step of the cell
-      trace = static_cast<const NeighborReal*>(faceNeighbor);
+      trace = static_cast<const NeighborReal*>(faceNeighbor) +
+              cellInformation.ltsSetup.neighborTraceIndex(face, substep) *
+                  SolverOf<NeighborCfg>::FaceTraceSize;
     } else {
       // the neighbor takes a larger time step: the traces of its time derivatives, evaluated over
       // the part of it the cell takes, as in TimeCommon, in the time basis of the neighbor
@@ -398,15 +405,18 @@ void ConfigBoundary<Cfg>::computeBatchedCanonicalOf(
   const ConditionalKey key = configboundary::toCanonicalKey(configIdOf<NeighborCfg>());
   if (table.contains(key)) {
     auto& entry = table.at(key);
+    // (the traces for each of the steps of the cells within one of a neighbor, see startOfSubstep)
     auto* traces = entry.get<NeighborReal*>(inner_keys::Wp::Id::FaceTrace);
     auto* canonical = entry.get<CanonicalReal<NeighborCfg>*>(inner_keys::Wp::Id::CanonicalTrace);
+    const auto count = canonical->getSize();
     const auto* pool =
         static_cast<const GlobalData<NeighborCfg>*>(devicePools_.at(configIdOf<NeighborCfg>()));
     assert(pool != nullptr);
     toCanonicalTraces<NeighborCfg>(*pool,
-                                   const_cast<const NeighborReal**>(traces->getDeviceDataPtr()),
+                                   const_cast<const NeighborReal**>(traces->getDeviceDataPtr()) +
+                                       startOfSubstep(traces->getSize(), count, substep_),
                                    canonical->getDeviceDataPtr(),
-                                   traces->getSize(),
+                                   count,
                                    stream);
   }
 #endif

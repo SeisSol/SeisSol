@@ -58,20 +58,23 @@ class NeighborKernel : public Kernel<Cfg> {
 
   /**
    * @brief As computeNeighborsIntegral(), on the device, for the cells of the batches in `table`
-   * (see recording::NeighIntegrationRecorder): both of the parts below.
+   * (see recording::NeighIntegrationRecorder): both of the parts below. `substep` is which of the
+   * steps of the cells within one of a neighbor with a larger time step this is (StepParams).
    *
    * The traces of the neighbors have to be there before (see
    * TimeCommon::computeBatchedNeighborTraces() and ConfigBoundary::computeBatchedFromCanonical()).
    */
   void computeBatchedNeighborsIntegral(recording::ConditionalTable& table,
+                                       std::size_t substep,
                                        seissol::parallel::runtime::StreamRuntime& runtime) {
-    computeBatchedFaceCorrectors(table, runtime);
+    computeBatchedFaceCorrectors(table, substep, runtime);
     computeBatchedFaultFluxes(table, runtime);
   }
 
   /// The first part: the correctors of the faces. They do not need the flux the fault supplies, but
   /// the traction where it hands the cells that (FaultHandsTraction).
   virtual void computeBatchedFaceCorrectors(recording::ConditionalTable& table,
+                                            std::size_t substep,
                                             seissol::parallel::runtime::StreamRuntime& runtime) = 0;
 
   /// The second part: the flux the fault supplies on its faces, and what is left to do for a cell

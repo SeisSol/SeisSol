@@ -13,6 +13,7 @@
 #include "Core/Geometry/MeshReader.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Colormap.h"
+#include "Core/TimeStepping/Layout/ClusterLayout.h"
 #include "Core/TimeStepping/Layout/Halo.h"
 
 #include <cstddef>
@@ -50,13 +51,14 @@ CellColors colorCells(const geometry::MeshReader& meshReader,
  * cells of the mesh and of the ghost layer to their places in `backmap`, sets their cell
  * information (the neighbors of their faces, the types and relations of the faces, ...), checks
  * with the other ranks that the halo matches, and derives what every cell keeps for its neighbors
- * (see deriveLtsSetups()). Collective.
+ * from the time steps of the clusters in `clusters` (see deriveLtsSetups()). Collective.
  *
  * Returns the cells of the layers with the regions of the halo, those of the copies included (see
  * bucketsAndCommunication()).
  */
 MeshLayout setupCells(const geometry::MeshReader& meshReader,
                       const MeshLayout& meshLayout,
+                      const ClusterLayout& clusters,
                       std::size_t copyCount,
                       LTS::Storage& storage,
                       LTS::Backmap& backmap);

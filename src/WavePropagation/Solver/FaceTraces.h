@@ -26,6 +26,7 @@
 #include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/StarOperands.h"
 #include "WavePropagation/Solver/Storage.h"
+#include "WavePropagation/Solver/Substeps.h"
 
 #include <array>
 #include <cstddef>
@@ -192,39 +193,37 @@ T** ofFace(T** pointers, std::size_t face, std::size_t cells) {
   return pointers + face * cells;
 }
 
-/// Runs the member `face` of the kernel family of `prototype` on the batch the recorders noted
-/// under `key` for that face, if they did, once `bind(krnl, entry)` has handed it the batch;
-/// `counted` is a pointer array of the batch.
+/// Runs the member `face` of the kernel family of `prototype` on every batch the recorders noted
+/// under `kernelName` and `kind` for that face, once `bind(krnl, entry, face)` has handed it the
+/// batch; `counted` is a pointer array of the batch. The batches run one after the other on the
+/// stream of `runtime`.
 template <typename Cfg, typename KernelT, typename CountedT, typename BindT>
-void runFaceBatch(const KernelT& prototype,
-                  const recording::ConditionalKey& key,
-                  std::size_t face,
-                  CountedT counted,
-                  recording::ConditionalTable& table,
-                  parallel::runtime::StreamRuntime& runtime,
-                  const BindT& bind) {
+void runFaceBatches(const KernelT& prototype,
+                    std::size_t kernelName,
+                    std::size_t kind,
+                    CountedT counted,
+                    recording::ConditionalTable& table,
+                    parallel::runtime::StreamRuntime& runtime,
+                    const BindT& bind) {
+  using namespace seissol::recording;
   using real = Real<Cfg>;
-  if (!table.contains(key)) {
-    return;
+  for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+    const ConditionalKey key(kernelName, kind, face);
+    if (!table.contains(key)) {
+      continue;
+    }
+    auto& entry = table[key];
+    KernelT krnl = prototype;
+    krnl.numElements = entry.template get<real*>(counted)->getSize();
+    auto tmpMem = runtime.memoryHandle<real>(
+        (KernelT::TmpMaxMemRequiredInBytes * krnl.numElements) / sizeof(real));
+    krnl.linearAllocator.initialize(tmpMem.get());
+    bind(krnl, entry, face);
+    krnl.streamPtr = runtime.stream();
+    krnl.execute(face);
   }
-  auto& entry = table[key];
-  KernelT krnl = prototype;
-  krnl.numElements = entry.template get<real*>(counted)->getSize();
-  auto tmpMem = runtime.memoryHandle<real>((KernelT::TmpMaxMemRequiredInBytes * krnl.numElements) /
-                                           sizeof(real));
-  krnl.linearAllocator.initialize(tmpMem.get());
-  bind(krnl, entry);
-  krnl.streamPtr = runtime.stream();
-  krnl.execute(face);
 }
 } // namespace internal
-
-/// the batch of the cells that leave the traces of their time derivatives on the face `face` (see
-/// recording::LocalIntegrationRecorder and SpacetimeKernel::computeBatchedFaceDerivatives)
-inline recording::ConditionalKey faceDerivativesKey(std::size_t face) {
-  using namespace seissol::recording;
-  return ConditionalKey(*KernelNames::FaceTrace, *ComputationKind::WithDerivatives, face);
-}
 
 /// writeFaceTraces on the device: one kernel writes the traces of the four faces of every cell of
 /// the batch the recorder noted (see recording::LocalIntegrationRecorder), as four outputs or,
@@ -263,19 +262,22 @@ void writeFaceTracesBatched(const KernelT& prototype,
 
 /// Hands a device kernel with the correctors of the four faces of its cells the traces on both
 /// sides of these faces, as the batch `entry` of the cells has them (see
-/// recording::NeighIntegrationRecorder). Returns the number of the cells.
+/// recording::NeighIntegrationRecorder); `substep` is which of the steps of the cells within one of
+/// a neighbor with a larger time step this is. Returns the number of the cells.
 template <typename Cfg, typename KernelT>
-std::size_t bindTracesBatched(KernelT& krnl, recording::BatchTable& entry) {
+std::size_t bindTracesBatched(KernelT& krnl, recording::BatchTable& entry, std::size_t substep) {
   using namespace seissol::recording;
   using real = Real<Cfg>;
   auto* traces = entry.template get<real*>(inner_keys::Wp::Id::FaceTrace);
   auto* neighborTraces = entry.template get<real*>(inner_keys::Wp::Id::FaceTraceNeighbor);
   const auto cells = traces->getSize() / Cell::NumFaces;
+  const auto** ofNeighbors =
+      const_cast<const real**>(neighborTraces->getDeviceDataPtr()) +
+      startOfSubstep(neighborTraces->getSize(), Cell::NumFaces * cells, substep);
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
     krnl.faceTraces(face) =
         internal::ofFace(const_cast<const real**>(traces->getDeviceDataPtr()), face, cells);
-    krnl.faceTracesNeighbor(face) =
-        internal::ofFace(const_cast<const real**>(neighborTraces->getDeviceDataPtr()), face, cells);
+    krnl.faceTracesNeighbor(face) = internal::ofFace(ofNeighbors, face, cells);
   }
   return cells;
 }
@@ -301,10 +303,11 @@ struct BatchedFaceCorrectors {
 
 /// applyFaceCorrectors on the device: one kernel applies the correctors of the four faces of every
 /// cell of the batch the recorder noted (see recording::NeighIntegrationRecorder);
-/// `bindTarget(krnl, entry)` hands the kernel what the cells lift into. A face that takes no
-/// corrector (appliesFaceCorrector) reads a trace of zeros on both sides, which its corrector turns
-/// into nothing; so does a face of a companion towards a neighbor of another family of
-/// configurations, which takes a corrector of its own (CoupledCorrector).
+/// `bindTarget(krnl, entry)` hands the kernel what the cells lift into, and `substep` is which of
+/// the steps of the cells within one of a neighbor with a larger time step this is. A face that
+/// takes no corrector (appliesFaceCorrector) reads a trace of zeros on both sides, which its
+/// corrector turns into nothing; so does a face of a companion towards a neighbor of another family
+/// of configurations, which takes a corrector of its own (CoupledCorrector).
 ///
 /// The cells with the numbers of the waves at their faces (FactoredFlux) take the flux from these,
 /// in a kernel of their own, and the others from their flux matrices. The cells with a face whose
@@ -313,6 +316,7 @@ struct BatchedFaceCorrectors {
 template <typename Cfg, typename BindTargetT>
 void applyFaceCorrectorsBatched(const BatchedFaceCorrectors<Cfg>& prototypes,
                                 recording::ConditionalTable& table,
+                                std::size_t substep,
                                 parallel::runtime::StreamRuntime& runtime,
                                 const BindTargetT& bindTarget) {
   using namespace seissol::recording;
@@ -323,7 +327,7 @@ void applyFaceCorrectorsBatched(const BatchedFaceCorrectors<Cfg>& prototypes,
                        const auto& bindOperator) {
     using KernelT = std::decay_t<decltype(prototype)>;
     KernelT krnl = prototype;
-    const auto cells = bindTracesBatched<Cfg>(krnl, entry);
+    const auto cells = bindTracesBatched<Cfg>(krnl, entry, substep);
     krnl.numElements = cells;
     // (where some of the cells of a layer may take another kernel, see recording::JoinedStep)
     if constexpr (requires { krnl.elementIndices; }) {

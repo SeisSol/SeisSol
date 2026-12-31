@@ -72,7 +72,6 @@ void Spacetime<Cfg>::setGlobalData(const CompoundGlobalData<Cfg>& global) {
   if constexpr (JoinsStepsOnDevice) {
     deviceJoinedStepKrnlPrototype_.bindGlobals(*global.onDevice);
   }
-  deviceFaceDerivativesKrnlPrototype_.bindGlobals(*global.onDevice);
   deviceFsgKernelPrototype_.bindGlobals(*global.onDevice);
 #endif
 }
@@ -259,6 +258,7 @@ template <typename Cfg>
 void Spacetime<Cfg>::computeBatchedJoinedStep(const StepCoefficients<Cfg>& coeffs,
                                               recording::ConditionalTable& dataTable,
                                               recording::ConditionalTable& joined,
+                                              std::size_t substep,
                                               seissol::parallel::runtime::StreamRuntime& runtime)
   requires JoinsStepsOnDevice
 {
@@ -269,8 +269,8 @@ void Spacetime<Cfg>::computeBatchedJoinedStep(const StepCoefficients<Cfg>& coeff
       dataTable,
       joined,
       runtime,
-      [](auto& krnl, BatchTable& layer, BatchTable& batch) {
-        kernels::bindTracesBatched<Cfg>(krnl, batch);
+      [substep](auto& krnl, BatchTable& layer, BatchTable& batch) {
+        kernels::bindTracesBatched<Cfg>(krnl, batch, substep);
         const auto localIntegration =
             layer.template get<real*>(inner_keys::Wp::Id::LocalIntegrationData)->getBatchData();
         if constexpr (FactoredFlux<Cfg>) {
@@ -321,35 +321,6 @@ void Spacetime<Cfg>::computeFaceDerivatives(const real* timeDerivativesOrSTP,
   }
   kernels::bindFaceDerivatives<Cfg>(krnl, faceDerivatives);
   krnl.execute(face);
-}
-
-template <typename Cfg>
-void Spacetime<Cfg>::computeBatchedFaceDerivatives(
-    SEISSOL_GPU_PARAM recording::ConditionalTable& dataTable,
-    SEISSOL_GPU_PARAM std::size_t face,
-    SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
-#ifdef ACL_DEVICE
-  using namespace seissol::recording;
-  kernels::internal::runFaceBatch<Cfg>(
-      deviceFaceDerivativesKrnlPrototype_,
-      kernels::faceDerivativesKey(face),
-      face,
-      inner_keys::Wp::Id::FaceBuffer,
-      dataTable,
-      runtime,
-      [](auto& krnl, auto& entry) {
-        auto** derivatives = const_cast<const real**>(
-            entry.template get<real*>(inner_keys::Wp::Id::Derivatives)->getDeviceDataPtr());
-        for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
-          krnl.dQ(i) = derivatives;
-          krnl.extraOffset_dQ(i) = yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
-        }
-        kernels::bindFaceDerivativesBatched<Cfg>(
-            krnl, entry.template get<real*>(inner_keys::Wp::Id::FaceBuffer)->getDeviceDataPtr());
-      });
-#else
-  logError() << "No GPU implementation provided";
-#endif
 }
 
 template <typename Cfg>

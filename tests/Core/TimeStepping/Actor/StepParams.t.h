@@ -7,6 +7,7 @@
 
 #include <doctest.h>
 
+#include "Core/Memory/LtsSetup.h"
 #include "Core/TimeStepping/Actor/AbstractTimeCluster.h"
 #include "Core/TimeStepping/Actor/ActorState.h"
 #include "Core/TimeStepping/Actor/StepParams.h"
@@ -108,6 +109,8 @@ TEST_CASE("computeStepContext" * doctest::test_suite("solver")) {
     const auto context = computeStepContext(times, {});
     CHECK(context.largerNeighborRate == 0);
     CHECK(context.largestTimeStepSize == 2.0);
+    CHECK(context.smallerNeighborRate == 0);
+    CHECK(context.smallestTimeStepSize == 2.0);
   }
 
   SUBCASE("Smaller, equal and larger neighbors") {
@@ -118,6 +121,8 @@ TEST_CASE("computeStepContext" * doctest::test_suite("solver")) {
     const auto context = computeStepContext(times, neighbors);
     CHECK(context.largerNeighborRate == 4);
     CHECK(context.largestTimeStepSize == 4.0);
+    CHECK(context.smallerNeighborRate == 1);
+    CHECK(context.smallestTimeStepSize == 1.0);
   }
 
   SUBCASE("Only smaller neighbors") {
@@ -126,6 +131,8 @@ TEST_CASE("computeStepContext" * doctest::test_suite("solver")) {
     const auto context = computeStepContext(times, neighbors);
     CHECK(context.largerNeighborRate == 0);
     CHECK(context.largestTimeStepSize == 2.0);
+    CHECK(context.smallerNeighborRate == 1);
+    CHECK(context.smallestTimeStepSize == 1.0);
   }
 }
 
@@ -144,6 +151,8 @@ TEST_CASE("computeStepParams" * doctest::test_suite("solver")) {
       CHECK(params.timeStepSize == 0.5);
       CHECK(params.neighborTimeStepSize == 0.5);
       CHECK(params.recurring);
+      CHECK(params.substep == 0);
+      CHECK(params.neighborSubstepCount == 0);
     }
   }
 
@@ -156,10 +165,60 @@ TEST_CASE("computeStepParams" * doctest::test_suite("solver")) {
       const auto params = computeStepParams(times, 10.0, context);
       const auto substep = step % 3;
       CHECK(params.resetBuffers == (substep == 0));
+      CHECK(params.substep == static_cast<std::size_t>(substep));
       CHECK(params.subTimeStart == 0.25 * static_cast<double>(substep));
       CHECK(params.neighborTimeStepSize == 0.75);
       CHECK(params.recurring);
     }
+  }
+
+  SUBCASE("The steps of a smaller neighbor") {
+    auto times = clusterTimes(0.75, 6);
+    times.stepsSinceLastSync = 6;
+    times.stepsUntilSync = 12;
+    times.correctionTime = 0.75;
+    const StepContext context{
+        .largestTimeStepSize = 0.75, .smallerNeighborRate = 2, .smallestTimeStepSize = 0.25};
+
+    // all of them in a whole step
+    const auto whole = computeStepParams(times, 1.5, context);
+    REQUIRE(whole.neighborSubstepCount == 3);
+    for (std::size_t substep = 0; substep < 3; ++substep) {
+      CHECK(whole.neighborSubsteps[substep].start == 0.25 * static_cast<double>(substep));
+      CHECK(whole.neighborSubsteps[substep].end == 0.25 * static_cast<double>(substep + 1));
+    }
+
+    // the last one of a step that a synchronization point cuts off ends there, with none after it
+    times.stepsUntilSync = 10;
+    const auto cut = computeStepParams(times, 1.125, context);
+    CHECK(cut.timeStepSize == doctest::Approx(0.375));
+    REQUIRE(cut.neighborSubstepCount == 3);
+    CHECK(cut.neighborSubsteps[0].start == 0.0);
+    CHECK(cut.neighborSubsteps[0].end == 0.25);
+    CHECK(cut.neighborSubsteps[1].start == 0.25);
+    CHECK(cut.neighborSubsteps[1].end == doctest::Approx(0.375));
+    CHECK(cut.neighborSubsteps[2].start == 0.0);
+    CHECK(cut.neighborSubsteps[2].end == 0.0);
+  }
+
+  SUBCASE("More steps than a neighbor writes integrals for") {
+    constexpr long Rate = MaxSubsteps + 1;
+    auto times = clusterTimes(1.0, 1);
+    times.stepsUntilSync = 2 * Rate;
+    times.stepsSinceLastSync = 2;
+    const auto small = computeStepParams(
+        times, 2.0 * Rate, StepContext{.largerNeighborRate = Rate, .largestTimeStepSize = Rate});
+    CHECK(small.substep == 0);
+    CHECK(small.subTimeStart == 2.0);
+
+    auto largeTimes = clusterTimes(Rate, Rate);
+    largeTimes.stepsUntilSync = 2 * Rate;
+    const auto large = computeStepParams(largeTimes,
+                                         2.0 * Rate,
+                                         StepContext{.largestTimeStepSize = Rate,
+                                                     .smallerNeighborRate = 1,
+                                                     .smallestTimeStepSize = 1.0});
+    CHECK(large.neighborSubstepCount == 0);
   }
 
   SUBCASE("The step before the synchronization time is cut off") {
@@ -238,16 +297,37 @@ TEST_CASE("Step parameters follow the progress of the neighbors" * doctest::test
       CHECK(record.params.neighborTimeStepSize ==
             doctest::Approx(record.neighborSizeFromProgress).epsilon(1e-12));
     }
+    std::size_t smallSteps = 0;
     for (const auto& record : large.records()) {
       CHECK_FALSE(record.hasLargerNeighbor);
       CHECK(record.params.resetBuffers);
       CHECK(record.params.subTimeStart == 0.0);
       CHECK(record.params.neighborTimeStepSize == record.params.timeStepSize);
+
+      // the steps of the small cluster, as it makes them
+      REQUIRE(record.params.neighborSubstepCount == static_cast<std::size_t>(ratio));
+      for (std::size_t substep = 0; substep < record.params.neighborSubstepCount; ++substep) {
+        const auto& [start, end] = record.params.neighborSubsteps[substep];
+        if (start == end) {
+          // cut off
+          REQUIRE(substep > 0);
+          continue;
+        }
+        REQUIRE(smallSteps < small.records().size());
+        const auto& step = small.records()[smallSteps].params;
+        CHECK(step.substep == substep);
+        CHECK(record.params.time + start == doctest::Approx(step.time).epsilon(1e-12));
+        CHECK(end - start == doctest::Approx(step.timeStepSize).epsilon(1e-12));
+        CHECK(start == doctest::Approx(step.subTimeStart).epsilon(1e-12));
+        ++smallSteps;
+      }
     }
+    CHECK(smallSteps == small.records().size());
   };
 
   SUBCASE("Ratio 2") { check(1.0, 2, {3.0, 7.0, 7.5}); }
   SUBCASE("Ratio 3") { check(1.0, 3, {4.0, 10.0}); }
+  SUBCASE("Ratio 4") { check(1.0, 4, {5.0, 7.5, 17.0}); }
   SUBCASE("Ratio 2, inexact time step") { check(0.1, 2, {0.3, 0.7, 1.35}); }
 }
 

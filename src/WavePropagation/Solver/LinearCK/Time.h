@@ -71,10 +71,13 @@ class Spacetime : public SpacetimeKernel<Cfg> {
    *
    * @param coeffs What the predictor of the next step takes.
    * @param dataTable The batches of the layer.
+   * @param substep Which of the steps of the cells within one of a neighbor with a larger time step
+   * the correctors belong to.
    */
   void computeBatchedJoinedStep(const StepCoefficients<Cfg>& coeffs,
                                 recording::ConditionalTable& dataTable,
                                 recording::ConditionalTable& joined,
+                                std::size_t substep,
                                 seissol::parallel::runtime::StreamRuntime& runtime)
     requires JoinsStepsOnDevice;
 #endif
@@ -82,10 +85,6 @@ class Spacetime : public SpacetimeKernel<Cfg> {
   void computeFaceDerivatives(const real* timeDerivativesOrSTP,
                               std::size_t face,
                               real* faceDerivatives) override;
-  void computeBatchedFaceDerivatives(recording::ConditionalTable& dataTable,
-                                     std::size_t face,
-                                     seissol::parallel::runtime::StreamRuntime& runtime) override;
-
   [[nodiscard]] PerformanceEstimate metrics() const override;
   [[nodiscard]] PerformanceEstimate faceDerivativesMetrics() const override;
 
@@ -111,7 +110,6 @@ class Spacetime : public SpacetimeKernel<Cfg> {
   kernel::gpu_derivative<Cfg> deviceKrnlPrototype_;
   std::conditional_t<JoinsStepsOnDevice, kernel::gpu_joinedStep<Cfg>, std::monostate>
       deviceJoinedStepKrnlPrototype_;
-  kernel::gpu_faceDerivatives<Cfg> deviceFaceDerivativesKrnlPrototype_;
   kernel::gpu_fsgKernel<Cfg> deviceFsgKernelPrototype_;
   device::DeviceInstance& device_ = device::DeviceInstance::instance();
 #endif

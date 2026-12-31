@@ -46,6 +46,7 @@ class Neighbor : public NeighborKernel<Cfg> {
       const std::array<const real*, Cell::NumFaces>* coupledTraces) override;
 
   void computeBatchedFaceCorrectors(recording::ConditionalTable& table,
+                                    std::size_t substep,
                                     seissol::parallel::runtime::StreamRuntime& runtime) override;
 
   void computeBatchedFaultFluxes(recording::ConditionalTable& table,

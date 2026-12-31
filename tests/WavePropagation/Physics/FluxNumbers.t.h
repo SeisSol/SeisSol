@@ -59,6 +59,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <numeric>
 #include <random>
 #include <type_traits>
 #include <vector>
@@ -354,17 +355,20 @@ void compareOnDevice() {
     ConditionalTable table;
     auto& entry = table[key];
     constexpr auto Traces = Cell::NumFaces * Cells;
-    auto own = addresses(deviceTraces, Traces, TraceSize);
-    auto across = addresses(deviceTraces + Traces * TraceSize, Traces, TraceSize);
-    auto targets = addresses(target, Cells, TargetSize);
-    auto operators = addresses(deviceData, Cells, 1);
+    const auto own = addresses(deviceTraces, Traces, TraceSize);
+    const auto across = addresses(deviceTraces + Traces * TraceSize, Traces, TraceSize);
+    const auto targets = addresses(target, Cells, TargetSize);
+    const auto operators = addresses(deviceData, Cells, 1);
     entry.set(Id::FaceTrace, own);
     entry.set(Id::FaceTraceNeighbor, across);
     entry.set(Id::FluxTarget, targets);
     entry.set(Id::LocalIntegrationData, operators);
+    std::vector<unsigned> cells(Cells);
+    std::iota(cells.begin(), cells.end(), 0);
+    entry.set(inner_keys::Indices::Id::Cells, cells);
     parallel::runtime::StreamRuntime runtime;
     kernels::applyFaceCorrectorsBatched<Cfg>(
-        prototypes, table, runtime, [](auto& krnl, auto& batch) {
+        prototypes, table, 0, runtime, [](auto& krnl, auto& batch) {
           const auto fields = batch.template get<real*>(Id::FluxTarget)->getBatchData();
           if constexpr (requires { krnl.Qext; }) {
             SEISSOL_BIND_BATCH(krnl, Qext, fields, 0);

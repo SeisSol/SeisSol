@@ -20,6 +20,8 @@
 #include <memory>
 
 #ifdef ACL_DEVICE
+#include "WavePropagation/Solver/FaceOutputs.h"
+
 #include <Device/device.h>
 #endif
 
@@ -41,6 +43,8 @@ class Local : public LocalKernel<Cfg> {
 
   void computeBatchedIntegral(recording::ConditionalTable& dataTable,
                               double timeStepWidth,
+                              bool resetBuffers,
+                              const Substeps<Cfg>& substeps,
                               seissol::parallel::runtime::StreamRuntime& runtime) override;
 
   void evaluateBatchedTimeDependentBc(recording::ConditionalTable& dataTable,
@@ -63,7 +67,7 @@ class Local : public LocalKernel<Cfg> {
 
 #ifdef ACL_DEVICE
   // the traces of the four faces of a cell at once, with the side of each face as data
-  kernel::gpu_faceTraces<Cfg> deviceFaceTracesKernelPrototype_;
+  kernels::FaceOutputs<Cfg> faceOutputs_;
   device::DeviceInstance& device_ = device::DeviceInstance::instance();
 #endif
 };

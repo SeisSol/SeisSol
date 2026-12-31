@@ -46,6 +46,7 @@
 #include "WavePropagation/Solver/Solver.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/Storage.h"
+#include "WavePropagation/Solver/Substeps.h"
 #include "WavePropagation/Solver/TimeCommon.h"
 
 #include <algorithm>
@@ -53,6 +54,7 @@
 #include <atomic>
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <functional>
 #include <memory>
@@ -252,6 +254,11 @@ void WaveCluster<Cfg>::start() {
         });
       });
     }
+    const auto* cellInformation = clusterData_->var<LTS::CellInformation>();
+    readsSubsteps_ = std::any_of(
+        cellInformation, cellInformation + clusterData_->size(), [](const auto& information) {
+          return information.ltsSetup.neighborSubsteps() > 1;
+        });
     started_ = true;
   }
 }
@@ -321,6 +328,8 @@ void WaveCluster<Cfg>::computeLocalIntegration(const StepParams& params) {
   const auto timeBasis = seissol::kernels::timeBasis<Cfg>();
   // what the predictor of the step takes (StepCoefficients)
   const auto integrationCoeffs = timeBasis.step(timeStepWidth);
+  // the steps of the neighbors with a smaller time step
+  const kernels::Substeps<Cfg> substeps(params);
 
   constexpr auto TraceSize = kernels::SolverOf<Cfg>::FaceTraceSize;
 
@@ -330,6 +339,8 @@ void WaveCluster<Cfg>::computeLocalIntegration(const StepParams& params) {
         // the time integral and the time derivatives of a cell, which it leaves on its faces
         alignas(Alignment) real integrationBuffer[kernels::SolverOf<Cfg>::IntegralsSize];
         alignas(PagesizeStack) real derivativesBuffer[kernels::SolverOf<Cfg>::DerivativesSize];
+        // the traces of the time derivatives on a face, for the integrals over the substeps
+        alignas(Alignment) real faceDerivativesBuffer[kernels::SolverOf<Cfg>::FaceDerivativesSize];
 
         auto rangeTmp = tmp;
 
@@ -338,8 +349,9 @@ void WaveCluster<Cfg>::computeLocalIntegration(const StepParams& params) {
           const auto& cellInformation = data.template get<LTS::CellInformation>();
           const auto& ltsSetup = cellInformation.ltsSetup;
 
-          // the time derivatives are kept where a face takes their traces
-          const bool writesDerivatives = ltsSetup.hasBuffer(BufferType::Derivatives);
+          // the time derivatives are kept where a face takes their traces, or integrals of them
+          const bool writesDerivatives = ltsSetup.hasBuffer(BufferType::Derivatives) ||
+                                         ltsSetup.hasBuffer(BufferType::SubstepIntegrals);
 
           spacetimeKernel_.computeAder(integrationCoeffs,
                                        timeStepWidth,
@@ -377,6 +389,15 @@ void WaveCluster<Cfg>::computeLocalIntegration(const StepParams& params) {
             const auto type = ltsSetup.faceBuffer(face);
             if (type == BufferType::Derivatives) {
               spacetimeKernel_.computeFaceDerivatives(derivativesBuffer, face, buffer);
+            } else if (type == BufferType::SubstepIntegrals) {
+              // the traces of the integrals over each step of the neighbor, one after the other
+              assert(substeps.count == ltsSetup.substeps());
+              spacetimeKernel_.computeFaceDerivatives(
+                  derivativesBuffer, face, faceDerivativesBuffer);
+              for (std::size_t substep = 0; substep < substeps.count; ++substep) {
+                timeKernel_.evaluateTrace(
+                    substeps.coeffs[substep], faceDerivativesBuffer, buffer + substep * TraceSize);
+              }
             } else if (type == BufferType::StepIntegrals && buffer != trace) {
               // the trace of this step, for a neighbor on another rank: into the buffer of the face
               // that crosses there (see initializer::allocateTransferInfo)
@@ -416,6 +437,9 @@ void WaveCluster<Cfg>::computeLocalIntegrationDevice(SEISSOL_GPU_PARAM const Ste
 
   const double timeStepWidth = params.timeStepSize;
   const bool resetBuffers = params.resetBuffers;
+  // the steps of the neighbors with a smaller time step: always the same ones within a whole step,
+  // as the graph below has them
+  const kernels::Substeps<Cfg> substeps(params);
 
   const ComputeGraphType graphType =
       resetBuffers ? ComputeGraphType::AccumulatedVelocities : ComputeGraphType::StreamedVelocities;
@@ -431,66 +455,8 @@ void WaveCluster<Cfg>::computeLocalIntegrationDevice(SEISSOL_GPU_PARAM const Ste
         spacetimeKernel_.computeBatchedAder(
             integrationCoeffs, timeStepWidth, *clusterData_, tmp, dataTable, true, streamRuntime);
 
-        // What the prediction alone goes into: the local integral, with the traces of this step;
-        // and per face, the traces of the time derivatives for a neighbor that evaluates them
-        // itself.
-        constexpr std::size_t LocalIntegral = Cell::NumFaces;
-        streamRuntime.envShort(
-            LocalIntegral + 1,
-            [&](void* /*stream*/, std::size_t part) {
-              if (part == LocalIntegral) {
-                localKernel_.computeBatchedIntegral(dataTable, timeStepWidth, streamRuntime);
-              } else {
-                spacetimeKernel_.computeBatchedFaceDerivatives(dataTable, part, streamRuntime);
-              }
-            },
-            [&](std::size_t part) {
-              return part == LocalIntegral || dataTable.contains(kernels::faceDerivativesKey(part));
-            });
-
-        // What reads the traces of this step: the displacements, which add up the velocities; and
-        // the buffers for a neighbor that does not read the traces where the cell wrote them,
-        // accumulated over the steps the neighbor takes at once, or, for a neighbor at the same
-        // step on another rank, in the buffer of the face that crosses there.
-        const std::array<ConditionalKey, 3> readerKeys{
-            ConditionalKey(*KernelNames::FaceTrace, *ComputationKind::WithLtsBuffers),
-            ConditionalKey(*KernelNames::FaceTrace, *ComputationKind::WithGtsBuffers),
-            ConditionalKey(*KernelNames::FaceDisplacements)};
-        constexpr std::size_t LtsBuffers = 0;
-        constexpr std::size_t Displacements = 2;
-        streamRuntime.envShort(
-            readerKeys.size(),
-            [&](void* stream, std::size_t part) {
-              auto& entry = dataTable[readerKeys[part]];
-              const auto** traces = const_cast<const real**>(
-                  entry.get<real*>(inner_keys::Wp::Id::FaceTrace)->getDeviceDataPtr());
-              const auto count = entry.get<real*>(inner_keys::Wp::Id::FaceTrace)->getSize();
-              if (part == Displacements) {
-                // the kernel reads the integrated velocities as a slice of the traces, whose start
-                // the recorded pointers are
-                kernel::gpu_addVelocity<Cfg> displacementKrnl;
-                displacementKrnl.faceDisplacement =
-                    entry.get<real*>(inner_keys::Wp::Id::FaceDisplacement)->getDeviceDataPtr();
-                displacementKrnl.faceTrace = traces;
-                displacementKrnl.bindGlobals(*globalData_.onDevice);
-
-                // Note: this kernel doesn't require tmp. memory
-                displacementKrnl.numElements = count;
-                displacementKrnl.streamPtr = stream;
-                displacementKrnl.execute();
-                return;
-              }
-              auto** buffers = entry.get<real*>(inner_keys::Wp::Id::FaceBuffer)->getDeviceDataPtr();
-              const bool accumulates = part == LtsBuffers && !resetBuffers;
-              if (accumulates) {
-                device_.algorithms().accumulateBatchedData(
-                    traces, buffers, kernels::SolverOf<Cfg>::FaceTraceSize, count, stream);
-              } else {
-                device_.algorithms().streamBatchedData(
-                    traces, buffers, kernels::SolverOf<Cfg>::FaceTraceSize, count, stream);
-              }
-            },
-            [&](std::size_t part) { return dataTable.contains(readerKeys[part]); });
+        localKernel_.computeBatchedIntegral(
+            dataTable, timeStepWidth, resetBuffers, substeps, streamRuntime);
       },
       isRecurringTimestep(timeStepWidth));
 
@@ -522,8 +488,7 @@ void WaveCluster<Cfg>::computeNeighborTracesDevice(
   const auto subtimeCoeffs = seissol::kernels::timeBasis<Cfg>().integrate(
       params.subTimeStart, params.timeStepSize + params.subTimeStart, params.neighborTimeStepSize);
   if (!configBoundary_.empty()) {
-    configBoundary_.setIntervals(
-        params.timeStepSize, params.subTimeStart, params.neighborTimeStepSize);
+    configBoundary_.setIntervals(params);
   }
 
   // Only work after the prediction reads the clock, so it may advance to the next step already; the
@@ -572,13 +537,15 @@ void WaveCluster<Cfg>::computeNeighboringIntegrationDevice(
   // A step that comes again runs as one graph, from the traces of the neighbors to the stages of
   // the cells: each launch takes the host a while, and so do the gaps between them on the device.
   const bool recurring = isRecurringTimestep(timeStepWidth);
-  // (the traces depend on where the step lies within that of a neighbor with a larger one)
+  // (the traces depend on where the step lies within that of a neighbor with a larger one; and
+  // where the neighbor wrote integrals over each of the steps, which one is read)
   const auto runFromTraces = [&](ComputeGraphType type, const auto& handler) {
     const auto key =
         evaluatesTraces_
             ? initializer::GraphKey(
                   type, timeStepWidth, params.subTimeStart, params.neighborTimeStepSize)
-            : initializer::GraphKey(type, timeStepWidth);
+            : initializer::GraphKey(
+                  type, timeStepWidth, false, readsSubsteps_ ? params.substep : 0);
     streamRuntime_.runGraph(
         key.withJoinedStep(predictsNext_),
         *clusterData_,
@@ -597,6 +564,7 @@ void WaveCluster<Cfg>::computeNeighboringIntegrationDevice(
             seissol::kernels::timeBasis<Cfg>().step(ct_.maxTimeStepSize),
             clusterData_->getConditionalTable(),
             joinedStep_->joined,
+            params.substep,
             streamRuntime);
       }
     }
@@ -612,7 +580,7 @@ void WaveCluster<Cfg>::computeNeighboringIntegrationDevice(
     // small time cluster, both take the time a kernel needs at least, no matter how few cells and
     // faces they work on.
     runFromTraces(ComputeGraphType::FaceCorrectors, [&](StreamRuntime& streamRuntime) {
-      neighborKernel_.computeBatchedFaceCorrectors(table, streamRuntime);
+      neighborKernel_.computeBatchedFaceCorrectors(table, params.substep, streamRuntime);
       joinSteps(streamRuntime);
     });
     waitForFaces();
@@ -626,7 +594,7 @@ void WaveCluster<Cfg>::computeNeighboringIntegrationDevice(
         recurring);
   } else {
     runFromTraces(ComputeGraphType::NeighborIntegral, [&](StreamRuntime& streamRuntime) {
-      neighborKernel_.computeBatchedNeighborsIntegral(table, streamRuntime);
+      neighborKernel_.computeBatchedNeighborsIntegral(table, params.substep, streamRuntime);
       joinSteps(streamRuntime);
       correctStages(streamRuntime);
     });
@@ -653,10 +621,17 @@ void WaveCluster<Cfg>::computeLocalIntegrationFlops() {
     estimate += spacetimeKernel_.metrics();
     estimate += localKernel_.metrics(cellInformation[cell].faceTypes);
 
-    // the traces of the time derivatives on the faces that take them
+    // the traces of the time derivatives on the faces that take them, or integrals of them
+    const auto& ltsSetup = cellInformation[cell].ltsSetup;
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-      if (cellInformation[cell].ltsSetup.faceBuffer(face) == BufferType::Derivatives) {
+      const auto type = ltsSetup.faceBuffer(face);
+      if (type == BufferType::Derivatives || type == BufferType::SubstepIntegrals) {
         estimate += spacetimeKernel_.faceDerivativesMetrics();
+      }
+      if (type == BufferType::SubstepIntegrals) {
+        for (std::uint32_t substep = 0; substep < ltsSetup.substeps(); ++substep) {
+          estimate += PerformanceEstimate::fromKernel<kernel::faceDerivativesAtTime<Cfg>>();
+        }
       }
     }
 
@@ -815,7 +790,7 @@ void WaveCluster<Cfg>::computeNeighboringIntegration(const StepParams& params) {
 
   const bool configBoundary = !configBoundary_.empty();
   if (configBoundary) {
-    configBoundary_.setIntervals(timestep, params.subTimeStart, params.neighborTimeStepSize);
+    configBoundary_.setIntervals(params);
   }
 
   const parallel::runtime::HostRuntime::LoopName loopName(traceNeighboringIntegration_);
@@ -843,6 +818,7 @@ void WaveCluster<Cfg>::computeNeighboringIntegration(const StepParams& params) {
           timeKernel_,
           data.template get<LTS::CellInformation>(),
           subtimeCoeffs,
+          params.substep,
           faceNeighbors[cell],
           data.template get<LTS::DRMapping>(),
           zeroTrace,

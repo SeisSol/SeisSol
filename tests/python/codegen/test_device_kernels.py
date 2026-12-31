@@ -26,6 +26,8 @@ from kernel_values import (
     tensors_of,
 )
 from kernels import plasticity
+from kernels.aderdg.aderdg import MAX_SUBSTEPS
+from kernels.faceoutputs import KINDS
 
 # how the kernel of the four faces of a cell names the operands of one of them
 OF_FACE = {
@@ -142,6 +144,7 @@ def test_every_kernel_has_a_test(kernels, configuration):
     inSteps = configuration.startswith("poroelastic-")
     # (the integral of the output adds what it reads, and the host does so without a kernel)
     alone -= {"gpu_faceTraces", "gpu_faceCorrectors", "gpu_integrateDofs"}
+    alone -= {f"_gpu_faceSubsteps_{face}" for face in range(4)} | {"gpu_faceOutputs"}
     joined = {f"_gpu_joinedStep_{member}" for member in range(2)}
     assert (joined <= alone) == (configuration in JOINING)
     assert alone - joined == set(CHAIN if inSteps else [])
@@ -167,16 +170,19 @@ def test_a_kernel_computes_what_that_of_the_host_does(kernels, configuration):
 
 
 @pytest.fixture(scope="module")
-def kernels_with_plasticity(tmp_path_factory):
-    """The kernels of the solids where TensorForge generates the plasticity as one."""
+def kernels_of_tensorforge(tmp_path_factory):
+    """The kernels of the solids with TensorForge, which generates the plasticity as one,
+    and so what a cell writes on its faces."""
     return generated_kernels(
-        tmp_path_factory.mktemp("plasticity"), names=SOLIDS, features=("staged_writes",)
+        tmp_path_factory.mktemp("tensorforge"),
+        names=SOLIDS,
+        features=("staged_writes",),
     )
 
 
 @pytest.mark.parametrize("configuration", SOLIDS)
-def test_the_plasticity_in_one_kernel(kernels_with_plasticity, configuration):
-    of = kernels_with_plasticity[configuration]
+def test_the_plasticity_in_one_kernel(kernels_of_tensorforge, configuration):
+    of = kernels_of_tensorforge[configuration]
     device, host = of["::gpu_plasticity"], of["::plasticity"]
     huge = 1e10
     for given, checked, yielded in (
@@ -313,6 +319,99 @@ def test_a_joined_step_is_a_correction_and_a_prediction(kernels, configuration, 
     assert corrected.keys() == {"Q"}
     assert np.abs(corrected["Q"] - values["Q"]).max() > 0
     assert_same(results(joined, values), results(predictor, values | corrected))
+
+
+def substeps_of(of, derivatives):
+    """The traces over the intervals of the scalars substepPower, from the traces of the time
+    derivatives, as the host evaluates them one interval after the other."""
+    integrate = of["::faceDerivativesAtTime"]
+    found = []
+    for substep in range(MAX_SUBSTEPS):
+        values = values_of(integrate, **derivatives)
+        for name in values:
+            if name.startswith("power("):
+                scalar = name.replace("power(", f"substepPower({substep},")
+                values[name] = random_value(scalar, tensors(integrate)[name])
+        found.append(results(integrate, values)["faceTraceNeighbor"])
+    return found
+
+
+@pytest.mark.parametrize("configuration", CONFIGURATIONS)
+def test_the_integrals_over_the_steps_of_a_neighbour(kernels, configuration):
+    """What a neighbour with a smaller time step reads: the traces of the time integral over
+    each of its steps, for which a device has one kernel."""
+    of = kernels[configuration]
+    for face in range(4):
+        device = of[f"::_gpu_faceSubsteps_{face}"]
+        derivatives = of[f"::_faceDerivatives_{face}"]
+        found = results(device, values_of(device))
+        derivatives = results(derivatives, values_of(derivatives))
+        for substep, expected in enumerate(substeps_of(of, derivatives)):
+            assert_same(
+                {"trace": found[f"faceSubsteps({substep})"]}, {"trace": expected}
+            )
+
+
+def test_gemmforge_writes_the_start_of_the_buffer_last(tmp_path):
+    """The integrals over the steps of a neighbour lie one behind the other, and gemmforge
+    clears the start of what a sum goes to even if the sum goes to a place behind it."""
+    of = generated_kernels(
+        tmp_path, names=("elastic",), flags=("--device_codegen=gemmforge",)
+    )["elastic"]
+    for face in range(4):
+        written = [
+            statement.leftTerm().name()
+            for statement in of[f"::_gpu_faceSubsteps_{face}"]
+        ]
+        expected = [f"faceSubsteps({k})" for k in reversed(range(MAX_SUBSTEPS))]
+        assert written[-MAX_SUBSTEPS:] == expected
+
+
+@pytest.mark.parametrize("configuration", CONFIGURATIONS)
+def test_the_outputs_on_the_faces_in_one_kernel(kernels, configuration):
+    """What a cell writes on its faces: with flags for each face, that has to be what the
+    kernels of the host for each of the outputs write, and nothing without the flag."""
+    of = kernels[configuration]
+    device = of["::gpu_faceOutputs"]
+    values = values_of(device, of["::addVelocity"])
+    host = []
+    for face in range(4):
+        trace, derivatives = (
+            results(kernel, values_of(kernel))
+            for kernel in (of[f"::_faceTrace_{face}"], of[f"::_faceDerivatives_{face}"])
+        )
+        host.append((trace["faceTrace"], derivatives, substeps_of(of, derivatives)))
+    # (every selection of the kinds comes to every face)
+    assert KINDS == ("derivatives", "substeps", "copy", "sum", "displacement")
+    for selection in range(2 ** len(KINDS)):
+        expected = {}
+        for face, (trace, derivatives, substeps) in enumerate(host):
+            written = [bool((selection + face) >> kind & 1) for kind in range(5)]
+            values |= {
+                f"faceWrites({face},{kind})": np.asarray(flag)
+                for kind, flag in enumerate(written)
+            }
+            ofDerivatives, ofSubsteps, copied, added, moved = written
+
+            expected[f"faceTraces({face})"] = trace
+
+            buffer = trace if copied else values[f"faceBuffers({face})"]
+            expected[f"faceBuffers({face})"] = buffer + trace if added else buffer
+
+            for name, value in derivatives.items():
+                target = name.replace(
+                    "faceDerivatives(", f"faceBufferDerivatives({face},"
+                )
+                expected[target] = value if ofDerivatives else values[target]
+            for substep, value in enumerate(substeps):
+                target = f"faceBufferSubsteps({face},{substep})"
+                expected[target] = value if ofSubsteps else values[target]
+
+            target = f"faceDisplacements({face})"
+            before = {"faceTrace": trace, "faceDisplacement": values[target]}
+            after = results(of["::addVelocity"], values | before)["faceDisplacement"]
+            expected[target] = after if moved else values[target]
+        assert_same(results(device, values), expected)
 
 
 @pytest.mark.parametrize("configuration", CONFIGURATIONS)

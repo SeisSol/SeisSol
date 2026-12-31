@@ -8,6 +8,7 @@
 #include <doctest.h>
 
 #include "ConfigBoundary.t.h"
+#include "FaceOutputs.t.h" // IWYU pragma: keep
 #include "FlopCounting.t.h"
 #include "JoinedStep.t.h"
 
