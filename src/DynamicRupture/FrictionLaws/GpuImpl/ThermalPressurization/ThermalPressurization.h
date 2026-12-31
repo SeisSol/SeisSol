@@ -10,6 +10,7 @@
 
 #include "Common/Real.h"
 #include "DynamicRupture/FrictionLaws/GpuImpl/BaseFrictionSolver.h"
+#include "DynamicRupture/FrictionLaws/TPCommon.h"
 #include "DynamicRupture/Misc.h"
 #include "Initializer/Parameters/DRParameters.h"
 #include "Memory/Descriptor/DynamicRupture.h"
@@ -20,31 +21,26 @@
 namespace seissol::dr::friction_law::gpu {
 
 /**
- * We follow Noda&Lapusta (2010) doi:10.1029/2010JB007780.
- * Define: \f$p, T\f$ pressure and temperature, \f$\Pi, \Theta\f$ fourier transform of pressure and
- * temperature respectively, \f$\Sigma = \Pi + \Lambda^\prime \Theta\f$. We solve equations (6) and
- * (7) with the method from equation(10).
- * \f[\begin{aligned}\text{Equation 6:} && \frac{\partial \Theta}{\partial t} =& -l^2 \alpha_{th}
- * \Theta + \frac{\Omega}{\rho c}\\ \text{Equation 7:} && \frac{\partial \Sigma}{\partial t} =& -l^2
- * \alpha_{hy} \Theta + (\Lambda + \Lambda^\prime) \frac{\Omega}{\rho c}\\\end{aligned}\f] with \f$
- * \Omega = \tau V \frac{\exp(-l^2 w^2 / 2) }{\sqrt{2\pi}}\f$. We define \f$\hat{l} = lw \in
- * [0,10]\f$ (see comment in [15]). Now, we can apply the solution procedure from equation (10) to
- * get:
- * \f[ \begin{aligned}\Theta(t+\Delta t) &= \frac{\Omega}{\rho c l^2 \alpha_{th}} \left[1 -
- * \exp\left(-l^2 \alpha_{th} \Delta t\right)\right] + \Theta(t)\exp(-l^2\alpha_{th} \Delta t)\\
- * &= \frac{\tau V}{\sqrt{2\pi}\rho c \left(\hat{l}/w\right)^2 \alpha_{th}} \exp(-\hat{l}^2/2)
- * \left[1 - \exp\left(-\left(\hat{l}/w\right)^2 \alpha_{th} \Delta t\right)\right]
- * + \Theta(t)\exp\left(-\left(\hat{l}/w\right)^2\alpha_{hy} \Delta t\right)\\\end{aligned}\f]
- * and
- * \f[ \begin{aligned}\Sigma(t+\Delta t) &= \frac{(\Lambda + \Lambda^\prime)\Omega}{\rho c l^2
- * \alpha_{hy}} \left[1 - \exp\left(-l^2 \alpha_{hy} \Delta t\right)\right] +
- * \Theta(t)\exp(-l^2\alpha_{hy} \Delta t)\\
- * &= \frac{(\Lambda + \Lambda^\prime)\tau V}{\sqrt{2\pi}\rho c \left(\hat{l}/w\right)^2
- * \alpha_{hy}} \exp(-\hat{l}^2/2) \left[1 - \exp\left(-\left(\hat{l}/w\right)^2 \alpha_{hy} \Delta
- * t\right)\right]
- * + \Sigma(t)\exp\left(-\left(\hat{l}/w\right)^2\alpha_{th} \Delta t\right)\\\end{aligned}\f]
- * We then compute the pressure and temperature update with an inverse Fourier transform from
- * \f$\Pi, \Theta\f$.
+ * The shear heating of the fault raises the temperature and the pressure of the pore fluid; we
+ * follow Noda & Lapusta (2010), doi:10.1029/2010JB007780. With the distance \f$y\f$ from the fault,
+ * the changes of the temperature \f$T\f$ and of the pressure \f$p\f$ obey
+ * \f[ \begin{aligned}
+ * \frac{\partial T}{\partial t} &= \alpha_{th} \frac{\partial^2 T}{\partial y^2}
+ *   + \frac{\tau V}{\rho c} \frac{\exp(-y^2 / (2 w^2))}{\sqrt{2 \pi} w},\\
+ * \frac{\partial p}{\partial t} &= \alpha_{hy} \frac{\partial^2 p}{\partial y^2}
+ *   + \Lambda \frac{\partial T}{\partial t}.
+ * \end{aligned} \f]
+ * Their Fourier transforms \f$\Theta, \Pi\f$ are kept on a grid of wavenumbers
+ * \f$l = \hat{l} / w\f$ with \f$\hat{l} \in [0, 10]\f$ (see their paragraph [15]). There, the
+ * diffusion decays with the rates \f$l^2 \alpha_{th}\f$ and \f$l^2 \alpha_{hy}\f$, the heating is
+ * \f$\tau V \exp(-\hat{l}^2 / 2) / (\sqrt{2 \pi} \rho c)\f$, and a step is exact
+ * (tp::SpectralStep). The temperature and the pressure on the fault are the inverse transform at
+ * \f$y = 0\f$.
+ *
+ * Noda & Lapusta decouple the two equations by \f$\Sigma = \Pi + \Lambda^\prime \Theta\f$ with
+ * \f$\Lambda^\prime = \Lambda \alpha_{th} / (\alpha_{hy} - \alpha_{th})\f$. That is not a number
+ * for equal diffusivities, and the pressure \f$\Pi = \Sigma - \Lambda^\prime \Theta\f$ loses digits
+ * for similar ones, more with each step; hence, the state here is \f$\Pi\f$ itself.
  */
 template <typename Cfg>
 class ThermalPressurization {
@@ -59,7 +55,8 @@ class ThermalPressurization {
     data->temperature = layerData.var<LTSThermalPressurization::Temperature>(Cfg(), place);
     data->pressure = layerData.var<LTSThermalPressurization::Pressure>(Cfg(), place);
     data->theta = layerData.var<LTSThermalPressurization::Theta>(Cfg(), place);
-    data->sigma = layerData.var<LTSThermalPressurization::Sigma>(Cfg(), place);
+    data->pressureSpectrum =
+        layerData.var<LTSThermalPressurization::PressureSpectrum>(Cfg(), place);
     data->halfWidthShearZone =
         layerData.var<LTSThermalPressurization::HalfWidthShearZone>(Cfg(), place);
     data->hydraulicDiffusivity =
@@ -87,10 +84,8 @@ class ThermalPressurization {
     real pressureDiffusion = 0.0;
     real pressureSlope = 0.0;
 
-    const real lambdaPrime = ctx.data->drParameters.undrainedTPResponse *
-                             ctx.data->drParameters.thermalDiffusivity /
-                             (ctx.data->hydraulicDiffusivity[ctx.ltsFace][ctx.pointIndex] -
-                              ctx.data->drParameters.thermalDiffusivity);
+    const real deltaT = ctx.args->deltaT[timeIndex];
+    const real undrainedTPResponse = ctx.data->drParameters.undrainedTPResponse;
 
     for (uint32_t tpGridPointIndex = 0; tpGridPointIndex < ctx.data->drParameters.tpGridPoints;
          tpGridPointIndex++) {
@@ -98,11 +93,10 @@ class ThermalPressurization {
           misc::power<2>(ctx.args->tpGridPoints[tpGridPointIndex] /
                          ctx.data->halfWidthShearZone[ctx.ltsFace][ctx.pointIndex]);
 
-      const real thetaTpGrid = ctx.data->drParameters.thermalDiffusivity * squaredNormalizedTpGrid;
-      const real sigmaTpGrid =
+      const real thermalRate = ctx.data->drParameters.thermalDiffusivity * squaredNormalizedTpGrid;
+      const real hydraulicRate =
           ctx.data->hydraulicDiffusivity[ctx.ltsFace][ctx.pointIndex] * squaredNormalizedTpGrid;
-      const real preExpTheta = -thetaTpGrid * ctx.args->deltaT[timeIndex];
-      const real preExpSigma = -sigmaTpGrid * ctx.args->deltaT[timeIndex];
+      const auto spectralStep = tp::spectralStep(thermalRate, hydraulicRate, deltaT);
 
       const std::size_t gridIndex =
           ctx.ltsFace * ctx.data->drParameters.tpGridPoints + tpGridPointIndex;
@@ -110,32 +104,32 @@ class ThermalPressurization {
           ctx.args->tpInverseFourierCoefficients[tpGridPointIndex] /
           ctx.data->halfWidthShearZone[ctx.ltsFace][ctx.pointIndex];
 
-      // + F(t) exp(-A dt) in equation (10): what the spectral state carries over, which knows
-      // nothing of this step's shear heating
-      temperatureDiffusion += scaledInverseFourierCoefficient *
-                              ctx.data->theta[gridIndex][ctx.pointIndex] * std::exp(preExpTheta);
-      pressureDiffusion += scaledInverseFourierCoefficient *
-                           ctx.data->sigma[gridIndex][ctx.pointIndex] * std::exp(preExpSigma);
+      // What the spectral state leaves without this step's shear heating: the temperature sets out
+      // at the rate -a Theta.
+      const real theta = ctx.data->theta[gridIndex][ctx.pointIndex];
+      const real pressure = ctx.data->pressureSpectrum[gridIndex][ctx.pointIndex];
+      temperatureDiffusion +=
+          scaledInverseFourierCoefficient * (theta + theta * spectralStep.thermalDecay);
+      pressureDiffusion +=
+          scaledInverseFourierCoefficient *
+          (pressure + pressure * spectralStep.hydraulicDecay -
+           undrainedTPResponse * thermalRate * theta * spectralStep.hydraulicResponse);
 
-      // B/A * (1 - exp(-A dt)) in equation (10), linear in tau * V
+      // The heating adds to that rate, linear in tau * V.
       // heatSource stores \exp(-\hat{l}^2 / 2) / \sqrt{2 \pi}
-      const real omegaSlope = ctx.args->heatSource[tpGridPointIndex];
-      temperatureSlope += scaledInverseFourierCoefficient * omegaSlope /
-                          (ctx.data->drParameters.heatCapacity * thetaTpGrid) *
-                          -std::expm1(preExpTheta);
-      pressureSlope += scaledInverseFourierCoefficient * omegaSlope *
-                       (ctx.data->drParameters.undrainedTPResponse + lambdaPrime) /
-                       (ctx.data->drParameters.heatCapacity * sigmaTpGrid) *
-                       -std::expm1(preExpSigma);
+      const real heating = scaledInverseFourierCoefficient * ctx.args->heatSource[tpGridPointIndex];
+      temperatureSlope += heating * spectralStep.thermalResponse;
+      pressureSlope += heating * spectralStep.hydraulicResponse;
     }
 
-    // Update pore pressure change: sigma = pore pressure + lambda' * temperature
+    // The state holds the pressure of the fluid, positive in compression; the fluid pressure of the
+    // solver has the sign of the stresses.
     ctx.fluidPressure.temperatureOffset =
         temperatureDiffusion + ctx.data->drParameters.initialTemperature;
-    ctx.fluidPressure.temperatureSlope = temperatureSlope;
-    ctx.fluidPressure.pressureOffset = -(pressureDiffusion - lambdaPrime * temperatureDiffusion) +
-                                       ctx.data->drParameters.initialPressure;
-    ctx.fluidPressure.pressureSlope = -(pressureSlope - lambdaPrime * temperatureSlope);
+    ctx.fluidPressure.temperatureSlope = temperatureSlope / ctx.data->drParameters.heatCapacity;
+    ctx.fluidPressure.pressureOffset = -pressureDiffusion + ctx.data->drParameters.initialPressure;
+    ctx.fluidPressure.pressureSlope =
+        -(undrainedTPResponse * pressureSlope / ctx.data->drParameters.heatCapacity);
   }
 
   /// the affine law of this step: p(tau V) = offset + slope * tau V; see prepareFluidPressure
@@ -146,63 +140,47 @@ class ThermalPressurization {
     return ctx.fluidPressure.pressureSlope;
   }
 
-  /// tau * V, the shear heating this point produces at its current state
-  SEISSOL_DEVICE static real shearHeating(FrictionLawContext<Cfg>& __restrict ctx) {
-    const real faultStrength =
-        -ctx.data->mu[ctx.ltsFace][ctx.pointIndex] * ctx.initialVariables.normalStress;
-    return faultStrength * ctx.initialVariables.localSlipRate;
-  }
-
-  /// Evaluate the affine law of the preceding pass at the shear heating of the current state.
-  SEISSOL_DEVICE static void applyShearHeating(FrictionLawContext<Cfg>& __restrict ctx) {
-    const real tauV = shearHeating(ctx);
-    ctx.data->temperature[ctx.ltsFace][ctx.pointIndex] =
-        ctx.fluidPressure.temperatureOffset + ctx.fluidPressure.temperatureSlope * tauV;
-    ctx.data->pressure[ctx.ltsFace][ctx.pointIndex] =
-        ctx.fluidPressure.pressureOffset + ctx.fluidPressure.pressureSlope * tauV;
-  }
-
-  /// Advance the spectral state by the shear heating the solve settled on, and store it.
+  /// Advance the spectral state by the shear heating tau * V that the solve settled on, and store
+  /// it, the temperature and the pressure.
   SEISSOL_DEVICE static void finalizeFluidPressure(FrictionLawContext<Cfg>& __restrict ctx,
+                                                   real tauV,
                                                    uint32_t timeIndex) {
-    const real tauV = shearHeating(ctx);
-    const real lambdaPrime = ctx.data->drParameters.undrainedTPResponse *
-                             ctx.data->drParameters.thermalDiffusivity /
-                             (ctx.data->hydraulicDiffusivity[ctx.ltsFace][ctx.pointIndex] -
-                              ctx.data->drParameters.thermalDiffusivity);
+    const real heating = tauV / ctx.data->drParameters.heatCapacity;
+    const real deltaT = ctx.args->deltaT[timeIndex];
 
     for (uint32_t tpGridPointIndex = 0; tpGridPointIndex < ctx.data->drParameters.tpGridPoints;
          tpGridPointIndex++) {
       const real squaredNormalizedTpGrid =
           misc::power<2>(ctx.args->tpGridPoints[tpGridPointIndex] /
                          ctx.data->halfWidthShearZone[ctx.ltsFace][ctx.pointIndex]);
-      const real thetaTpGrid = ctx.data->drParameters.thermalDiffusivity * squaredNormalizedTpGrid;
-      const real sigmaTpGrid =
+      const real thermalRate = ctx.data->drParameters.thermalDiffusivity * squaredNormalizedTpGrid;
+      const real hydraulicRate =
           ctx.data->hydraulicDiffusivity[ctx.ltsFace][ctx.pointIndex] * squaredNormalizedTpGrid;
-      const real preExpTheta = -thetaTpGrid * ctx.args->deltaT[timeIndex];
-      const real preExpSigma = -sigmaTpGrid * ctx.args->deltaT[timeIndex];
+      const auto spectralStep = tp::spectralStep(thermalRate, hydraulicRate, deltaT);
 
-      // Noda & Lapusta (2010) equation (10), F(t) exp(-A dt) + B/A (1 - exp(-A dt)), written as
-      // F(t) + (B/A - F(t)) (1 - exp(-A dt)) with expm1 alone: a mode at its steady state B/A stays
-      // there in any precision, rather than drifting by the mismatch of exp and expm1 in every
-      // step.
-      const real omega = tauV * ctx.args->heatSource[tpGridPointIndex];
-      const real thetaSteady = omega / (ctx.data->drParameters.heatCapacity * thetaTpGrid);
-      const real sigmaSteady = omega * (ctx.data->drParameters.undrainedTPResponse + lambdaPrime) /
-                               (ctx.data->drParameters.heatCapacity * sigmaTpGrid);
+      // Both transforms advance by increments that vanish at the steady state, in which the
+      // temperature loses what the heating brings: a mode that has got there stays there in any
+      // precision, rather than drifting by the mismatch of exp and expm1 in every step.
       const std::size_t gridIndex =
           ctx.ltsFace * ctx.data->drParameters.tpGridPoints + tpGridPointIndex;
-      const real thetaOld = ctx.data->theta[gridIndex][ctx.pointIndex];
-      const real sigmaOld = ctx.data->sigma[gridIndex][ctx.pointIndex];
+      const real theta = ctx.data->theta[gridIndex][ctx.pointIndex];
+      const real pressure = ctx.data->pressureSpectrum[gridIndex][ctx.pointIndex];
+      const real temperatureRate =
+          heating * ctx.args->heatSource[tpGridPointIndex] - thermalRate * theta;
       ctx.data->theta[gridIndex][ctx.pointIndex] =
-          thetaOld + (thetaSteady - thetaOld) * -std::expm1(preExpTheta);
-      ctx.data->sigma[gridIndex][ctx.pointIndex] =
-          sigmaOld + (sigmaSteady - sigmaOld) * -std::expm1(preExpSigma);
+          theta + temperatureRate * spectralStep.thermalResponse;
+      ctx.data->pressureSpectrum[gridIndex][ctx.pointIndex] =
+          pressure + (pressure * spectralStep.hydraulicDecay +
+                      ctx.data->drParameters.undrainedTPResponse * temperatureRate *
+                          spectralStep.hydraulicResponse);
     }
 
     // the coefficients of the preceding pass describe this very state, so the output follows from
     // them rather than from a second sum over the grid
-    applyShearHeating(ctx);
+    ctx.data->temperature[ctx.ltsFace][ctx.pointIndex] =
+        ctx.fluidPressure.temperatureOffset + ctx.fluidPressure.temperatureSlope * tauV;
+    ctx.data->pressure[ctx.ltsFace][ctx.pointIndex] =
+        ctx.fluidPressure.pressureOffset + ctx.fluidPressure.pressureSlope * tauV;
   }
 };
 } // namespace seissol::dr::friction_law::gpu

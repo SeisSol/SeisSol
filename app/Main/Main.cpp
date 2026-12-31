@@ -20,6 +20,7 @@
 #include "Initializer/Parameters/ParameterReader.h"
 #include "Initializer/Parameters/SeisSolParameters.h"
 #include "Initializer/Preflight.h"
+#include "Monitoring/CrashHint.h"
 #include "Monitoring/FailureReport.h"
 #include "Monitoring/Instrumentation.h"
 #include "Parallel/MPI.h"
@@ -80,6 +81,7 @@ using namespace seissol;
  * the report of the check), and ends all ranks of the run. Runs in the signal handler.
  */
 void endOnCrash(const utils::LogSignal& signal) {
+  seissol::monitoring::writeCrashHint();
   seissol::monitoring::writeFailureReport(signal.json);
 #ifndef _WIN32
   // MPI_Abort() is not async-signal-safe; should it hang, the alarm ends the process
