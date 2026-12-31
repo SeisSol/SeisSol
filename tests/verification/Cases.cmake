@@ -2367,6 +2367,11 @@ seissol_add_rupture(NAME reject-rupture-receivers-file FL 16 FAULT fault-lsw.yam
                     SET "Pickpoint.PPFileName=''"
                     EXPECT_FAILURE "no file of its receivers was given")
 
+# thermal pressurization has no effect on slip weakening, which may not pass unnoticed
+seissol_add_rupture(NAME rupture-lsw-tp FL 16 FAULT fault-lsw.yaml
+                    SET ${SEISSOL_TP}
+                    EXPECT_FAILURE "needs a rate-and-state friction law")
+
 # a prestressed fault below its strength is locked and must not radiate: the
 # initial stress is background, and nothing of it may leak into the wavefield
 seissol_add_rupture(NAME null-faultskew48-lsw FL 16 FAULT fault-lsw.yaml
@@ -3355,6 +3360,14 @@ seissol_add_fault1d(NAME fault1d-rs-fvw-tp-pressurized FL 103
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} "DynamicRupture.tp_iniPressure=-80.0e6"
                         ${SEISSOL_FAULT1D_TP_OUTPUT}
                     LABELS convergence)
+# heat and fluid diffuse alike, where the decoupling of the two after Noda & Lapusta (2010) divides
+# by zero
+seissol_add_fault1d(NAME fault1d-rs-fvw-tp-equal-diffusivities FL 103
+                    FAULT fault1d-rs-fvw-tp.yaml STEPS 2048
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_TP}
+                        "DynamicRupture.tp_thermalDiffusivity=4.0e-4"
+                        ${SEISSOL_FAULT1D_TP_OUTPUT}
+                    LABELS convergence)
 foreach (law yoffe:33 gaussian:34)
   string(REPLACE ":" ";" law ${law})
   list(GET law 0 name)
@@ -3541,6 +3554,37 @@ seissol_add_fault1d(NAME fault1d-lsw-bent FL 16 FAULT fault1d-lsw.yaml MESH faul
                     REQUIRE variant=curved "equations=elastic|anisotropic"
                     SET ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK}
                     LABELS "convergence;curved")
+
+# A closed fault along the face between the layers of ring432, which slips along itself (see
+# ringfault.py): around the ring and along its axis at once, as it is told to, as it weakens with
+# its slip, and under rate and state. Such a slip leaves the normal stress of the fault alone, for
+# which the points of a curved face have frames of their own: on plane faces, each slips into its
+# neighbor. The waves cross the layers seven times, and the reference point lies on the axis, on the
+# inner side of every face. The slip rate of the imposed slip is the one the law has: what comes out
+# of the tractions has their errors.
+foreach (law imposed:34 lsw:16 rs-fvw:103)
+  string(REPLACE ":" ";" law ${law})
+  list(GET law 0 name)
+  list(GET law 1 number)
+  if (number EQUAL 34)
+    set(parameters "DynamicRupture.SlipRateOutputType=0")
+  elseif (number EQUAL 16)
+    set(parameters "DynamicRupture.t_0=2.0e-02")
+  else()
+    set(parameters ${SEISSOL_RS_FVW} "DynamicRupture.t_0=2.4e-02")
+  endif()
+  seissol_add_fault1d(NAME ring-slip-${name} FL ${number} FAULT ring-slip-${name}.yaml
+                      MESH ring432-fault-upright MATERIAL material-ring-slip.yaml
+                      STEPS 768 TIMESTEP 6.103515625e-05
+                      REQUIRE variant=curved "order>=3"
+                              "equations=elastic|anisotropic|viscoelastic"
+                      FILES faultreceiver-ring.dat receiver-ring.dat
+                      SET ${parameters} "DynamicRupture.XRef=0.0"
+                          ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK}
+                          "Pickpoint.PPFileName='faultreceiver-ring.dat'"
+                          "Output.RFileName='receiver-ring.dat'"
+                      LABELS curved)
+endforeach()
 
 # Local time stepping, on fault1d with thin cells along the fault (see
 # minimesh.py, fault1d-lts): the rupture steps in their cluster, at its CFL
@@ -3872,6 +3916,30 @@ seissol_add_fault1d(NAME fault2d-antiplane-surface FL 16 FAULT fault2d-antiplane
 set_tests_properties(verification.fault2d-antiplane-surface${SEISSOL_VERIFICATION_SUFFIX}
                      verification.exact.fault2d-antiplane-surface${SEISSOL_VERIFICATION_SUFFIX}
                      PROPERTIES TIMEOUT ${SEISSOL_FAULT2D_TIMEOUT})
+# Two faults that cross, on each of which the same rupture runs out from the
+# line they share (see minimesh.py, fault2d-cross, and fault2d-cross.yaml): the
+# slip of either is even about the other, on which it leaves no traction, so
+# that each ruptures as if it were alone, and the spectral method of one fault
+# holds for both. What the two send out adds up in the volume. The reference
+# point has to lie off both planes. The run ends at 110 ms, 10 ms after the
+# fronts met their periodic images at 267 m, and before anything a fault sends
+# out returns to it across the period, at 154 ms.
+seissol_add_fault1d(NAME fault2d-antiplane-cross FL 16 FAULT fault2d-cross.yaml
+                    MESH fault2d-cross STEPS 1792 REQUIRE "equations=elastic"
+                    FILES faultreceiver2d-cross.dat receiver2d-cross.dat
+                    SET ${SEISSOL_ANTIPLANE} ${SEISSOL_RUPTURE_VELOCITY_OUTPUT}
+                        "DynamicRupture.YRef=-1.0e5"
+                        "Pickpoint.PPFileName='faultreceiver2d-cross.dat'"
+                        "Output.RFileName='receiver2d-cross.dat'"
+                    LABELS convergence)
+set_tests_properties(verification.fault2d-antiplane-cross${SEISSOL_VERIFICATION_SUFFIX}
+                     verification.exact.fault2d-antiplane-cross${SEISSOL_VERIFICATION_SUFFIX}
+                     PROPERTIES TIMEOUT ${SEISSOL_FAULT2D_TIMEOUT})
+# A rupture in three dimensions, along a strip of a fault that is locked beside
+# it (see run_case.Strip): the wider the strip, the more it releases per area. The
+# rupture has to run on in the one, and to stop in the other.
+seissol_add_strip(NAME fault3d-strip-wide FAULT fault3d-strip-wide.yaml)
+seissol_add_strip(NAME fault3d-strip-narrow FAULT fault3d-strip-narrow.yaml)
 # Fast velocity weakening with thermal pressurization, whose pore pressure
 # rises by up to a fifth of the normal stress (see
 # fault2d-antiplane-rs-fvw-tp.yaml); the fault receivers report it and the

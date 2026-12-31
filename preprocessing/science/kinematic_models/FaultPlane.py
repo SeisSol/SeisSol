@@ -1,3 +1,6 @@
+"""Reads, refines and writes kinematic models of an earthquake, given on a grid over a
+fault plane in the standard rupture format (SRF)."""
+
 import numpy as np
 import pyproj
 import scipy.ndimage
@@ -170,6 +173,7 @@ def interpolate_nan_from_neighbors(array):
 
 
 def compute_block_mean(ar, fact):
+    """The means over blocks of `fact` by `fact` entries."""
     a = xr.DataArray(ar, dims=["x", "y"])
     return a.coarsen(x=fact, y=fact).mean().to_numpy()
 
@@ -232,6 +236,10 @@ def upsample_quantities(allarr, spatial_order, spatial_zoom, padding="constant",
 
 
 class FaultPlane:
+    """A segment of a kinematic model: position, slip, onset and slip rate of its
+    subfaults, ny along dip by nx along strike. The units are those of SRF files (cm,
+    cm^2, km for the depth, s)."""
+
     def __init__(self):
         self.nx = 0
         self.ny = 0
@@ -253,6 +261,8 @@ class FaultPlane:
         self.myt = 0
 
     def init_spatial_arrays(self, nx, ny):
+        """Sets the size of the grid and creates the arrays with one value per subfault.
+        """
         self.nx = nx
         self.ny = ny
         self.lon = np.zeros((ny, nx))
@@ -267,6 +277,7 @@ class FaultPlane:
         self.rake = np.zeros((ny, nx))
 
     def init_aSR(self):
+        """Creates the slip rates, with `ndt` samples per subfault."""
         self.aSR = np.zeros((self.ny, self.nx, self.ndt))
 
     def extend_aSR(self, ndt_old, ndt_new):
@@ -277,6 +288,8 @@ class FaultPlane:
         self.aSR[:, :, 0:ndt_old] = tmpSR[:, :, :]
 
     def compute_xy_from_latlon(self, proj):
+        """Projects the longitudes and latitudes to x and y. Without a projection, it
+        takes them as they are."""
         if proj:
             from pyproj import Transformer
 
@@ -287,6 +300,7 @@ class FaultPlane:
             self.x, self.y = self.lon, self.lat
 
     def compute_latlon_from_xy(self, proj):
+        """The way back from x and y to longitude and latitude."""
         if proj:
             from pyproj import Transformer
 
@@ -296,6 +310,7 @@ class FaultPlane:
             self.lon, self.lat = self.x, self.y
 
     def compute_time_array(self):
+        """The times of the samples of the slip rates."""
         self.myt = np.linspace(0, (self.ndt - 1) * self.dt, self.ndt)
 
     def write_srf(self, fname):
@@ -534,6 +549,8 @@ The correcting factor ranges between {np.amin(factor_area)} and {np.amax(factor_
         return slip1
 
     def compute_1d_dimension_arrays(self, spatial_zoom):
+        """The coordinates of the subfaults in the plane, along strike and along dip,
+        and of the finer grid with `spatial_zoom` points per subfault and direction."""
         self.spatial_zoom = spatial_zoom
         # Compute dimension arrays
         km2m = 1e3
@@ -563,6 +580,8 @@ The correcting factor ranges between {np.amin(factor_area)} and {np.amax(factor_
         self.yx = np.array([yg.ravel(), xg.ravel()]).T
 
     def upsample_quantity_RGInterpolator_core(self, arr, method, is_slip=False):
+        """Interpolates a quantity to the finer grid. Beyond the outer subfaults, it is
+        constant; slip goes to zero there, except at the top."""
         if is_slip:
             # tapper to 0 slip except at the top
             print("tapper slip to 0, except at the top (hardcoded)")
@@ -574,6 +593,9 @@ The correcting factor ranges between {np.amin(factor_area)} and {np.amax(factor_
         return interp(self.yx, method=method).reshape(self.x_up.shape[0], self.y_up.shape[0]).T
 
     def upsample_quantity_RGInterpolator(self, arr, method, is_slip=False):
+        """Interpolates a quantity to the finer grid. Slip is corrected a few times, so
+        that the mean over each subfault, and with it the seismic moment, comes close to
+        the one it had."""
         my_array = self.upsample_quantity_RGInterpolator_core(arr, method, is_slip)
         minimize_block_average_variations = is_slip
         if minimize_block_average_variations:

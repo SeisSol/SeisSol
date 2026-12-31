@@ -81,6 +81,20 @@ repos:
     -   id: flake8
         files: ^(?!preprocessing|postprocessing)
         name: '[PYTHON] Flake8'
+-   repo: https://github.com/pylint-dev/pylint
+    rev: 'v4.2.1'
+    hooks:
+    # only whether every module, class and public function has a docstring; a method that overrides
+    # another one needs none (the source roots are for finding the classes that it comes from), and in
+    # tests/python, the names of the tests say what they are for
+    -   id: pylint
+        files: ^(?!preprocessing|postprocessing|tests/python)
+        args:
+        - "--disable=all"
+        - "--enable=missing-module-docstring,missing-class-docstring,missing-function-docstring"
+        - "--source-roots=codegen,scripts,tests/verification"
+        - "--score=no"
+        name: '[PYTHON] docstrings'
 
 -   repo: https://github.com/sphinx-contrib/sphinx-lint
     rev: 'v1.0.0'

@@ -132,9 +132,13 @@ class ParameterFile:
 
     @property
     def sections(self):
+        """The sections as pairs of a name and its lines; other text between them is
+        left out."""
         return [item for item in self.items if not isinstance(item, str)]
 
     def set(self, section, key, value):
+        """Sets a parameter: in its line if there is one, which keeps its comment, else
+        in a new line, or in a new section."""
         for name, lines in self.sections:
             if name.lower() != section.lower():
                 continue
@@ -159,6 +163,8 @@ class ParameterFile:
         self.items.append([section, [f"{key} = {value}"]])
 
     def get(self, section, key):
+        """The value of a parameter as text, without quotes and comments; None if the
+        file does not give it."""
         for name, lines in self.sections:
             if name.lower() != section.lower():
                 continue
@@ -190,6 +196,7 @@ class ParameterFile:
         return found
 
     def render(self):
+        """The text of the parameter file."""
         parts = []
         for item in self.items:
             if isinstance(item, str):
@@ -208,6 +215,7 @@ def simulation_count(parameters, capabilities):
 
 
 def apply_overrides(parameters, overrides):
+    """Sets the parameters of the overrides, each as `Section.Key=Value`."""
     for override in overrides:
         target, _, value = override.partition("=")
         if not value:
@@ -323,6 +331,7 @@ def turn_case(work, parameters, rotation):
     before the turn. The material has to be isotropic and at rest; anything
     else that would have to turn as well is refused, rather than left as it
     is."""
+    import fault1d
     import numpy as np
 
     rotation = np.asarray(rotation, dtype=float)
@@ -330,10 +339,16 @@ def turn_case(work, parameters, rotation):
     if initial.lower() != "zero":
         raise SystemExit(f"a turned mesh takes a case at rest, not {initial}")
     material = parameters.get("equations", "MaterialFileName")
-    if material and re.search(
-        r"^\s*c\d\d\s*:", (work / material.strip("'\"")).read_text("utf-8"), re.M
-    ):
-        raise SystemExit("a turned mesh takes an isotropic material")
+    if material:
+        path = work / material.strip("'\"")
+        if re.search(r"^\s*c\d\d\s*:", path.read_text(encoding="utf-8"), re.M):
+            # the stiffness of an isotropic medium is the same in every direction
+            maps = fault1d.read_constant_maps(path)
+            if not all(
+                fault1d.medium_of(maps, group, equations="anisotropic").is_isotropic()
+                for group in set(maps) - ({None} if len(maps) > 1 else set())
+            ):
+                raise SystemExit("a turned mesh takes an isotropic material")
 
     for section, key in (("Output", "RFileName"), ("Pickpoint", "PPFileName")):
         name = parameters.get(section, key)
@@ -354,8 +369,6 @@ def turn_case(work, parameters, rotation):
         parameters.set("DynamicRupture", name, repr(float(value)))
     model = rupture.get("modelfilename")
     if model:
-        import fault1d
-
         path = work / model.strip("'\"")
         maps = fault1d.read_constant_maps(path)
         if set(maps) != {None}:
@@ -1617,6 +1630,7 @@ def available_cores():
 
 
 def record(path, payload):
+    """Writes what a check measured as JSON to `path`, if there is one."""
     if path is None:
         return
     path = Path(path)
@@ -2152,6 +2166,8 @@ def _fingerprint_analysis(path):
 
 
 def fingerprint(work, prefix):
+    """Numbers that stand for the outputs of a run, per file of receivers and of the
+    analysis, to compare with a snapshot."""
     directory = work / Path(prefix).parent
     name = Path(prefix).name
     outputs = {}
@@ -2485,12 +2501,32 @@ def _mirrored_along_y(spec):
     )
 
 
+def _crossed(spec):
+    """Whether the mesh of the spec `spec` holds the faults x = 0 and y = 0, which
+    cross in the middle of a square that is periodic along all axes (see
+    minimesh.py, fault2d-cross)."""
+    return (
+        [list(plane) for plane in spec["faults"]] == [["x", None], ["y", None]]
+        and all(spec["periodic"])
+        and spec["size"][0] == spec["size"][1]
+        and not spec["group_splits"]
+    )
+
+
 def _fault1d_groups(manifest):
     """The material groups at x < 0 and those at x > 0 of a fault1d mesh, which
     may be periodic across the fault as well, and mirrored along y (see
-    _mirrored_along_y)."""
+    _mirrored_along_y), or hold a second fault (see _crossed); of a ring whose
+    layers meet at a fault, those of the inner and those of the outer one."""
     spec = manifest["spec"]
+    if spec["cylinder"]:
+        planes = [spec["faults"], spec["group_splits"]]
+        if [[list(plane) for plane in kind] for kind in planes] != [[["z", None]]] * 2:
+            raise SystemExit(f"{manifest['name']}: the layers do not meet at the fault")
+        return (spec["group_base"],), (spec["group_base"] + 1,)
     origin = spec["origin"] or [-0.5 * length for length in spec["size"]]
+    if _crossed(spec) and spec["origin"] is None:
+        return (spec["group_base"],), (spec["group_base"],)
     if (
         [list(plane) for plane in spec["faults"]] != [["x", None]]
         or not (spec["periodic"][1] or _mirrored_along_y(spec))
@@ -2875,6 +2911,16 @@ def compare_fault1d_energies(
         )
         for axis, name in enumerate(("momentumX", "momentumY", "momentumZ")):
             exact[name] = (times, momentum[:, axis], float(np.max(magnitude)))
+    return _energy_deviations(exact, time, energies, simulations)
+
+
+def _energy_deviations(exact, time, energies, simulations):
+    """The deviations of the energies that the energy output reports from the
+    exact ones, the largest of all simulations: those are values at `time`, whose
+    largest one the deviation is relative to, or the times, the values and what
+    else it is relative to."""
+    import numpy as np
+
     deviations = {}
     for name, simulation in itertools.product(exact, range(simulations)):
         if (name, simulation) not in energies:
@@ -2896,6 +2942,56 @@ def compare_fault1d_energies(
             largest / scale if scale > 0.0 else largest,
         )
     return deviations
+
+
+def compare_sliding_ring(
+    problem, series, indices, fault_receivers, volume_receivers, rotation
+):
+    """The deviations of the receivers from the exact slip along a ring (see
+    ringfault.py), per quantity. The fault receivers are compared as those of a
+    plane fault (see compare_fault1d), since the strike and the dip go around the
+    ring with them. What the volume receivers record is relative to the largest
+    value that the exact solution takes at any of them: the stress on the
+    cylinders vanishes towards the surfaces of the ring, the errors do not."""
+    import numpy as np
+
+    deviations = compare_fault1d(problem, series, indices, fault_receivers, [])
+    step = series["time"][1] - series["time"][0]
+    # minimesh.py winds the ring around y, before it turns the mesh
+    axis = np.asarray(rotation)[:, 1]
+    found, largest = [], []
+    for position, (names, rows) in volume_receivers:
+        point = np.asarray(position, dtype=float)
+        outwards = point - (point @ axis) * axis
+        radius = np.linalg.norm(outwards)
+        outwards /= radius
+        fields = _turned_fields(
+            problem.radiated(series, radius - problem.relaxation.radius),
+            np.column_stack((outwards, np.cross(axis, outwards), axis)),
+        )
+        found.append(_volume_deviations(names, rows, step, fields))
+        largest.append([np.linalg.norm(field, axis=1).max() for field in fields[:2]])
+    for name, scales in zip(("velocity", "stress"), np.transpose(largest)):
+        for each, scale in zip(found, scales):
+            deviations[name] = _larger(
+                deviations.get(name, 0.0), float(each[name] * scale / max(scales))
+            )
+    return deviations
+
+
+def compare_sliding_ring_energies(problem, series, energies, simulations):
+    """The deviations of the energies that the energy output reports from those of
+    the exact slip along a ring (see ringfault.SlidingRing.energies), as
+    compare_fault1d_energies gives them. The slip pushes the two layers along the axis
+    with opposite forces, and turns them around it: the momentum of the ring stays zero.
+    """
+    import numpy as np
+
+    exact, magnitude = problem.energies(series)
+    time = series["time"]
+    for name in ("momentumX", "momentumY", "momentumZ"):
+        exact[name] = (time, np.zeros(time.size), float(np.max(magnitude)))
+    return _energy_deviations(exact, time, energies, simulations)
 
 
 def _relaxing_energies(problem, series, energies, area, extent, rotation):
@@ -3280,8 +3376,22 @@ def _event_time(value):
     return None if math.isnan(value) else float(value)
 
 
+def _swapped(receiver):
+    """The fault receiver `receiver` on the fault y = 0 as one on the fault x = 0,
+    the mirror image of the other in the plane x = y."""
+    names, rows, header = receiver
+    return names, rows, {**header, "x1": header["x2"], "x2": header["x1"]}
+
+
 def compare_antiplane(
-    solver, reference, frame, fault_receivers, volume_receivers, law, gauss
+    solver,
+    reference,
+    frame,
+    fault_receivers,
+    volume_receivers,
+    law,
+    gauss,
+    crossed=False,
 ):
     """The deviations of the receivers from the antiplane rupture that
     antiplane.Antiplane computes, or from the in-plane rupture of
@@ -3305,6 +3415,9 @@ def compare_antiplane(
     time takes; the direction is judged where the slip rate exceeds a tenth
     of its largest value. The fault receivers have to lie on points of the
     method along y (see _antiplane_point).
+
+    With `crossed`, the volume receivers record the waves of two faults, x = 0
+    and y = 0, which rupture alike (see _reference_field).
     """
     import numpy as np
 
@@ -3432,7 +3545,7 @@ def compare_antiplane(
     healed = float(reference["healed"])
     end = None if math.isnan(healed) else healed
     for position, (names, rows) in volume_receivers:
-        radiated = _reference_field(reference, position)
+        radiated = _reference_field(reference, position, crossed)
         found = _volume_deviations(names, rows, step, radiated, end)
         for name, value in found.items():
             worst(name, value)
@@ -3488,11 +3601,22 @@ def _antiplane_reference(solver, solution, points, positions, law):
     return reference
 
 
-def _reference_field(reference, position):
+def _reference_field(reference, position, crossed=False):
     """The velocity and the stress that `reference` holds for the volume
-    receiver at `position`."""
+    receiver at `position`. With `crossed`, they are the sum of what the fault
+    x = 0 sends there, and of what its mirror image in the plane x = y does,
+    the fault y = 0: that is the former at the mirror image of the receiver,
+    with x and y swapped in the names of the stress components as well."""
+    import fault1d
     import numpy as np
 
+    if crossed:
+        velocity, stress = _reference_field(reference, position)
+        mirror = _reference_field(reference, [position[1], position[0]])
+        swapped = [
+            fault1d.VOIGT.index(name) for name in ("yy", "xx", "zz", "xz", "yz", "xy")
+        ]
+        return velocity + mirror[0], stress + mirror[1][:, swapped]
     found = np.nonzero(
         np.all(reference["field-positions"] == np.array(position[:2]), axis=1)
     )[0]
@@ -3633,8 +3757,22 @@ def _compare_antiplane_case(
                 "a free surface across in-plane slip is no mirror"
             )
         solver = antiplane.Inplane(left, length, width, args.points, offset)
+    # On two faults that cross, the rupture of each is the one of a single fault,
+    # if both rupture alike and from the line they share: on the fault y = 0, a
+    # slip along z of the fault x = 0 that is even in y leaves no traction. So,
+    # the receivers on the fault y = 0 take the solution of the other one.
+    crossed = _crossed(spec)
+    if crossed and isinstance(solver, antiplane.Inplane):
+        raise fault1d.Unsupported("faults that cross take slip along z only")
+    first = [
+        not crossed or abs(float(header["x1"][0])) <= 1e-6 * width
+        for _, _, header in fault_receivers
+    ]
     points = sorted(
-        {_antiplane_point(solver, header) for _, _, header in fault_receivers}
+        {
+            _antiplane_point(solver, (receiver if on_first else _swapped(receiver))[2])
+            for receiver, on_first in zip(fault_receivers, first)
+        }
     )
     capabilities = json.loads(Path(args.capabilities).read_text(encoding="utf-8"))
     positions = [
@@ -3653,6 +3791,8 @@ def _compare_antiplane_case(
     step = interval / 2
     law = int(fault[None].get("fl", 16))
     volume = [position for position, _ in simulations[0][1]]
+    if crossed:
+        volume = volume + [[y, x, *rest] for x, y, *rest in volume]
 
     path = None
     reference = None
@@ -3689,11 +3829,38 @@ def _compare_antiplane_case(
         if path is not None:
             _save_reference(path, reference)
             print(f"the spectral solution is kept in {path}")
-    frame = fault1d.fault_frame(fault1d.Inputs(rupture, {}))
-    deviations = _worst(
-        compare_antiplane(solver, reference, frame, faults, volumes, law, gauss)
+    inputs = fault1d.Inputs(rupture, {})
+
+    def on(faults, plane):
+        """What there is of the list `faults` per fault receiver for those on the
+        fault x = 0, with `plane` = 0, or y = 0, with `plane` = 1."""
+        return [
+            each for each, on_first in zip(faults, first) if on_first != bool(plane)
+        ]
+
+    found = [
+        compare_antiplane(
+            solver,
+            reference,
+            fault1d.fault_frame(inputs),
+            on(faults, 0),
+            volumes,
+            law,
+            on(gauss, 0),
+            crossed,
+        )
         for faults, volumes in simulations
-    )
+    ]
+    if crossed:
+        frame = fault1d.fault_frame(inputs, axis=1)
+        for faults, _ in simulations:
+            swapped = [_swapped(receiver) for receiver in on(faults, 1)]
+            found.append(
+                compare_antiplane(
+                    solver, reference, frame, swapped, [], law, on(gauss, 1)
+                )
+            )
+    deviations = _worst(found)
     unavailable = None
     if not any(gauss):
         unavailable = (
@@ -3771,10 +3938,12 @@ def case_to_judge(args, result):
 def _command_exact(args):
     """Hold a rupture on a fault1d mesh against the exact solution of its 0D
     problem, a forced rupture front on fault2d against the one of the
-    problems along it, or a rupture on fault2d-periodic against the antiplane
-    rupture of the spectral boundary integral method."""
+    problems along it, a rupture on fault2d-periodic against the antiplane
+    rupture of the spectral boundary integral method, or the slip of a fault along
+    a ring against the exact one of the ring."""
     import easimodel
     import fault1d
+    import ringfault
 
     result = {"name": f"exact-{args.name}"}
     case, returncode = case_to_judge(args, result)
@@ -3812,7 +3981,11 @@ def _command_exact(args):
             rupture[name] = repr(float(value))
     sides = _fault1d_groups(manifest)
     groups = [_uniform_group(materials, side) for side in sides]
-    if manifest["spec"]["periodic"][0] and importlib.util.find_spec("scipy") is None:
+    in_a_ring = bool(manifest["spec"]["cylinder"])
+    # whatever the fault sends out returns to it; only the spectral method takes this
+    # into account, but in a ring, whose solution holds what the surfaces send back
+    returning = manifest["spec"]["periodic"][0] and not in_a_ring
+    if returning and importlib.util.find_spec("scipy") is None:
         result["status"] = "skipped"
         result["reason"] = ["the spectral method needs scipy, which is not installed"]
         record(args.result, result)
@@ -3904,9 +4077,7 @@ def _command_exact(args):
     # why the quantities of the Gauss points were not compared, if they were not
     unavailable = None
     try:
-        if manifest["spec"]["periodic"][0]:
-            # whatever the fault sends out returns to it; only the spectral
-            # method takes this into account
+        if returning:
             deviations, unavailable = _compare_antiplane_case(
                 args, rupture, model, manifest, left, right, interval, simulations
             )
@@ -3923,21 +4094,27 @@ def _command_exact(args):
                 ) from reason
             deviations = compare_front(front, step, *_of_all(simulations))
         else:
-            problem = fault1d.Problem(rupture, fault, left, right, rotation=rotation)
-            if problem.relaxation is not None:
+            if in_a_ring:
+                problem = ringfault.SlidingRing(rupture, fault, left, right)
+                resolved = interval * problem.relaxation.fastest
+            else:
+                problem = fault1d.Problem(
+                    rupture, fault, left, right, rotation=rotation
+                )
                 # a medium that relaxes faster than the steps resolve, as a porous
                 # one does at the frequency of Biot, takes steps that resolve it
-                fastest = float(problem.relaxation.rates.max())
-                step = interval / max(
-                    args.substeps, math.ceil(4.0 * interval * fastest)
-                )
+                resolved = 0.0
+                if problem.relaxation is not None:
+                    resolved = 4.0 * interval * float(problem.relaxation.rates.max())
+            step = interval / max(args.substeps, math.ceil(resolved))
             energies = None
             if energy_file(work, prefix).exists():
                 energies = read_energies(energy_file(work, prefix))
             end = max([times[-1]] + [max(t) for t, _ in (energies or {}).values()])
             series = problem.solve(math.ceil(end / step) * step, step)
             indices = [round(t / step) for t in times]
-            deviations = compare_fault1d(
+            compare = compare_sliding_ring if in_a_ring else compare_fault1d
+            deviations = compare(
                 problem, series, indices, *_of_all(simulations), rotation
             )
             elementwise = work / f"{prefix}-fault.xdmf"
@@ -3963,7 +4140,12 @@ def _command_exact(args):
                 deviations.update(
                     {f"elementwise-{name}": value for name, value in found.items()}
                 )
-            if energies is not None:
+            if energies is not None and in_a_ring:
+                found = compare_sliding_ring_energies(
+                    problem, series, energies, len(simulations)
+                )
+                deviations = _worst([deviations, found])
+            elif energies is not None:
                 spec = manifest["spec"]
                 origin = (spec["origin"] or [-0.5 * spec["size"][0]])[0]
                 extent = (origin, origin + spec["size"][0])
@@ -4000,6 +4182,183 @@ def _command_exact(args):
     record(args.result, result)
     for problem_text in problems:
         print(f"error: {problem_text}", file=sys.stderr)
+    return 1 if problems else 0
+
+
+class Strip:
+    """A rupture that runs along y in a strip of the fault x = 0, of the fault
+    model `model` (see easimodel.load) on a mesh with the spec `spec`, which is
+    periodic along z, in a solid with the shear modulus `mu`. Beside the strip,
+    friction holds the traction, and the fault is locked.
+
+    Where the rupture has passed and come to rest, the slip along y does not
+    change along y, and is that of a row of antiplane cracks of the width W at the
+    distance P of the period (Tada, Paris and Irwin, 2000), whose traction has
+    dropped by D:
+        u(z) = 2 D P / (pi mu) arccosh(cos(pi z / P) / cos(pi W / (2 P))),
+    with z from the middle of the strip. A rupture that runs on turns locked fault
+    into this, which releases D u / 2 per area, or, on the mean over the strip,
+        D^2 P^2 / (pi mu W) log(1 / cos(pi W / (2 P))).
+    Of that, linear slip weakening takes (tau_s - tau_d) d_c / 2, and the waves
+    take the rest. A strip that releases less cannot carry a rupture on, however
+    far it has come: a rupture stops soon after it has left what started it."""
+
+    def __init__(self, model, spec, mu):
+        import easimodel
+
+        origin = spec["origin"] or [-0.5 * length for length in spec["size"]]
+        self.period = spec["size"][2]
+        self.end = origin[1] + spec["size"][1]
+        self.mu = mu
+        count = 1024
+
+        def along(axis, point):
+            """Points along the axis, and the friction there."""
+            step = spec["size"][axis] / count
+            for i in range(count):
+                point[axis] = origin[axis] + (i + 0.5) * step
+                yield point[axis], easimodel.evaluate_at(model, point)
+
+        # the strip is where the friction lets go of a part of the traction
+        strip = [
+            (z, friction)
+            for z, friction in along(2, [0.0, self.end, 0.0])
+            if friction["mu_d"] * abs(friction["T_n"]) < abs(friction["T_s"])
+        ]
+        self.width = len(strip) * self.period / count
+        self.middle = 0.5 * (strip[0][0] + strip[-1][0])
+        friction = strip[0][1]
+        if any(other != friction for _, other in strip):
+            raise SystemExit("the fault varies across the strip")
+        if strip[-1][0] - strip[0][0] > self.width:
+            raise SystemExit("the fault has more than one strip")
+        strength = friction["mu_s"] * abs(friction["T_n"]) + friction["cohesion"]
+        sliding = friction["mu_d"] * abs(friction["T_n"]) + friction["cohesion"]
+        self.critical_slip = friction["d_c"]
+        self.drop = abs(friction["T_s"]) - sliding
+        self.fracture = 0.5 * (strength - sliding) * self.critical_slip
+        # the part that fails at the start
+        self.start = max(
+            y
+            for y, friction in along(1, [0.0, 0.0, self.middle])
+            if abs(friction["T_s"])
+            > friction["mu_s"] * abs(friction["T_n"]) + friction["cohesion"]
+        )
+        self.release = (
+            (self.drop * self.period) ** 2
+            / (math.pi * mu * self.width)
+            * -math.log(math.cos(0.5 * math.pi * self.width / self.period))
+        )
+
+    def slip(self, z):
+        """The slip that a rupture leaves behind."""
+        ratio = math.cos(math.pi * (z - self.middle) / self.period) / math.cos(
+            0.5 * math.pi * self.width / self.period
+        )
+        scale = 2.0 * self.drop * self.period / (math.pi * self.mu)
+        return scale * math.acosh(max(ratio, 1.0))
+
+
+def _command_strip(args):
+    """Hold a rupture along a strip of a fault against the energy it has: it runs
+    on and leaves the static slip behind, or it stops (see Strip)."""
+    import easimodel
+    import fault1d
+
+    result = {"name": f"exact-{args.name}"}
+    case, returncode = case_to_judge(args, result)
+    if case is None:
+        return returncode
+
+    work = Path(args.work)
+    parameters = ParameterFile((work / "parameters.par").read_text(encoding="utf-8"))
+    materials = fault1d.read_constant_maps(
+        work / parameters.get("equations", "MaterialFileName")
+    )
+    medium = {**materials.get(None, {}), **materials.get(1, {})}
+    spec = json.loads(Path(args.mesh_manifest).read_text(encoding="utf-8"))["spec"]
+    model = easimodel.load(work / parameters.get("DynamicRupture", "ModelFileName"))
+    strip = Strip(model, spec, float(medium["mu"]))
+    ratio = strip.release / strip.fracture
+    print(
+        f"a strip of {strip.width:g} m every {strip.period:g} m, in which a rupture that "
+        f"runs on releases {ratio:.3g} times the energy it takes to weaken the fault"
+    )
+    if 0.8 < ratio < 1.25:
+        raise SystemExit(
+            "the strip is too close to the critical width for a run of this length"
+        )
+
+    prefix = Path(parameters.get("Output", "OutputFile") or "output/out")
+    receivers = []
+    for path in sorted(
+        (work / prefix.parent).glob(f"{prefix.name}-faultreceiver-*.dat")
+    ):
+        names, rows = read_receiver(path)
+        header = read_receiver_header(path)
+        y, z = (float(header[name][0]) for name in ("x2", "x3"))
+        slip, time = (rows[-1][names.index(name)] for name in ("ASl", "RT"))
+        receivers.append((y, z, slip, time))
+        print(
+            f"y = {y:g}, z = {z:g}: slip {slip:.4g} m, static {strip.slip(z):.4g} m, "
+            f"ruptured at {time:.4g} s"
+        )
+    # along the middle of the strip, from the part that fails at the start on
+    middle = sorted(entry for entry in receivers if entry[1] == strip.middle)
+    ahead = [entry for entry in middle if entry[0] > strip.start]
+    problems = []
+    if not any(slip > strip.critical_slip for _, _, slip, _ in middle):
+        problems.append("nothing ruptured")
+    deviations = {}
+    if ratio > 1.0:
+        times = [time for _, _, _, time in ahead]
+        if not all(time > 0.0 for time in times):
+            reached = max(
+                (y for y, _, _, time in ahead if time > 0.0), default=strip.start
+            )
+            problems.append(
+                f"the rupture stopped at y = {reached:g}, but has to run on"
+            )
+        elif times != sorted(times):
+            problems.append("the rupture does not run along the strip")
+        # what the start and the end of the fault change fades over the width of the
+        # strip
+        steady = [
+            (z, slip)
+            for y, z, slip, _ in receivers
+            if strip.start + strip.width < y < strip.end - strip.width
+        ]
+        deviations["slip"] = _largest(
+            abs(slip - strip.slip(z)) / strip.slip(strip.middle) for z, slip in steady
+        )
+    else:
+        # what the start sends out carries the rupture a little further, by less than
+        # twice the width of the strip
+        beyond = [
+            (y, slip) for y, _, slip, _ in ahead if y > strip.start + 2.0 * strip.width
+        ]
+        if any(slip > strip.critical_slip for _, slip in beyond):
+            problems.append("the rupture ran on, but has to stop")
+        deviations["slip-ahead"] = _largest(
+            slip / strip.slip(strip.middle) for _, slip in beyond
+        )
+
+    capabilities = case["capabilities"]
+    key = "{}/{}/o{}/{}".format(
+        args.name,
+        capabilities["equations"],
+        capabilities["order"],
+        capabilities["precision"],
+    )
+    problems += judge_deviations(args.thresholds, key, deviations, args.record)
+
+    result["status"] = "run"
+    result["configuration"] = key
+    result["deviations"] = deviations
+    result["problems"] = problems
+    record(args.result, result)
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
     return 1 if problems else 0
 
 
@@ -5865,6 +6224,8 @@ def _command_coverage(args):
 
 
 def main(argv=None):
+    """Reads the command line; runs a case, or holds the outputs of runs against each
+    other, against a snapshot or against an exact solution."""
     parser = argparse.ArgumentParser(description="run a SeisSol verification case")
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -6179,6 +6540,25 @@ def main(argv=None):
     )
     exact.add_argument("--result")
     exact.set_defaults(func=_command_exact)
+
+    strip = commands.add_parser(
+        "strip",
+        help="hold a rupture along a strip of a fault against the energy it has: whether it "
+        "runs on, and the slip it leaves behind",
+    )
+    strip.add_argument("--name", required=True)
+    strip.add_argument("--case-result", required=True)
+    strip.add_argument("--work", required=True)
+    strip.add_argument("--mesh-manifest", required=True)
+    strip.add_argument("--thresholds", required=True)
+    strip.add_argument(
+        "--record",
+        action="store_true",
+        default=bool(os.environ.get("SEISSOL_RECORD_THRESHOLDS")),
+        help="print the deviations in a form that can be pasted into the table",
+    )
+    strip.add_argument("--result")
+    strip.set_defaults(func=_command_strip)
 
     plastic = commands.add_parser(
         "plastic",

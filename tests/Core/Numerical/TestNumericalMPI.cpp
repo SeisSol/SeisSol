@@ -7,4 +7,4 @@
 
 #include <doctest.h>
 
-#include "MPI/ExactSum.t.h"
+#include "MPI/ExactSum.t.h" // IWYU pragma: keep

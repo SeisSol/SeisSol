@@ -6,6 +6,9 @@
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 # SPDX-FileContributor: Carsten Uphoff
 
+"""The kernels for the displacement of a face: the output of a free surface, and gravity
+acting on it."""
+
 import numpy as np
 from kernels.common import cold_kernel_attrs, generate_kernel_name_prefix
 from kernels.multsim import OptionalDimTensor
@@ -13,6 +16,7 @@ from yateto import Scalar, Tensor, simpleParameterSpace
 
 
 def addKernels(generator, aderdg, include_tensors, targets):
+    """Adds the kernels of a configuration."""
     maxDepth = 3
 
     num3DBasisFunctions = aderdg.num3DBasisFunctions()

@@ -171,6 +171,8 @@ class Spec:
     holes: tuple = ()
 
     def resolved_origin(self):
+        """The lowest corner of the box; without an entry, the box lies around the point
+        zero."""
         if self.origin is not None:
             return tuple(self.origin)
         return tuple(-0.5 * length for length in self.size)
@@ -195,6 +197,7 @@ class Spec:
         return tags
 
     def cell_count(self):
+        """The number of tetrahedra, six per cube that is no hole."""
         nx, ny, nz = self.cells
         return 6 * (nx * ny * nz - len(self.holes))
 
@@ -216,6 +219,8 @@ class Spec:
         return bool(self.scaling) or any(self.displacement)
 
     def scaling_matrix(self):
+        """The matrix that the vertices are multiplied with; the unit matrix without an
+        entry."""
         return np.reshape(self.scaling or np.eye(3), (3, 3)).astype(np.float64)
 
     def stored(self, coords):
@@ -391,6 +396,31 @@ PRESETS = {
         faults=(("x", None),),
         periodic=(True, False, True),
     ),
+    # two faults that cross at right angles, in a square that is periodic along
+    # all axes. An antiplane rupture on x = 0 that is even in y leaves no shear
+    # traction sigma_yz on y = 0, and the other way round: if both faults rupture
+    # alike, and from the line they share, each of them does so as if the other
+    # one were not there.
+    "fault2d-cross": Spec(
+        name="fault2d-cross",
+        cells=(16, 16, 3),
+        size=(1600.0 / 3.0, 1600.0 / 3.0, 100.0),
+        faults=(("x", None), ("y", None)),
+        periodic=(True, True, True),
+    ),
+    # a fault across a box that is periodic along z and open elsewhere, for a
+    # rupture that runs along y in a strip of the fault, which is locked beside it
+    # (see run_case.Strip): cells of 50 m along the fault, eight of them to the
+    # next strip, and coarser ones away from it
+    "fault3d-strip": Spec(
+        name="fault3d-strip",
+        cells=(4, 16, 8),
+        size=(300.0, 800.0, 400.0),
+        boundary=(("xmin", 5), ("xmax", 5), ("ymin", 5), ("ymax", 5)),
+        faults=(("x", None),),
+        periodic=(False, False, True),
+        planes=(("x", (-150.0, -50.0, 0.0, 50.0, 150.0)),),
+    ),
     # elongated and open on every side: energy has to decay monotonically.
     "open96": Spec(
         name="open96",
@@ -498,6 +528,12 @@ PRESETS["ring432"] = Spec(
 )
 PRESETS["ring432-fault"] = replace(
     PRESETS["ring432"], name="ring432-fault", faults=(("z", None),)
+)
+# and this one upright, around the axis z: with normals that are all horizontal, the
+# strike of its fault goes around the ring and the dip along the axis everywhere (see
+# ringfault.py)
+PRESETS["ring432-fault-upright"] = replace(
+    PRESETS["ring432-fault"], name="ring432-fault-upright", rotation=(("x", 90.0),)
 )
 
 PRESETS["fault1d-lts"] = replace(
@@ -657,6 +693,8 @@ PRESETS["box324-lts-bent"] = replace(
 
 @dataclass
 class Mesh:
+    """A generated mesh: its vertices, and the cells with their tags and groups."""
+
     spec: Spec
     coords: np.ndarray  # (nv, 3) float64
     lattice: np.ndarray  # (nv, 3) int, the structured index of each vertex
@@ -1208,6 +1246,8 @@ def conditions(raw, numbers=()):
 
 
 def encode_boundary(tags, boundary_format):
+    """Packs the four tags of each cell into the format of a PUML file; raises if one
+    does not fit."""
     dtype, bits = BOUNDARY_FORMATS[boundary_format]
     if bits is None:
         return tags.astype(dtype)
@@ -1388,23 +1428,30 @@ def rupture_sides_of(mesh):
 
 
 class Report:
+    """The outcome of checking a mesh: what is wrong, and remarks."""
+
     def __init__(self, label):
         self.label = label
         self.failures = []
         self.notes = []
 
     def require(self, condition, message):
+        """Notes the message as a failure unless the condition holds, and returns the
+        condition."""
         if not condition:
             self.failures.append(message)
         return condition
 
     def note(self, message):
+        """Adds a remark."""
         self.notes.append(message)
 
     def ok(self):
+        """Whether nothing is wrong."""
         return not self.failures
 
     def show(self, stream=sys.stdout):
+        """Prints the outcome with the remarks and failures."""
         status = "ok" if self.ok() else "FAILED"
         print(f"[{status}] {self.label}", file=stream)
         for note in self.notes:
@@ -2216,6 +2263,8 @@ def _command_locate(args):
 
 
 def main(argv=None):
+    """Reads the command line; writes, checks or lists the meshes, or checks where
+    receivers lie."""
     parser = argparse.ArgumentParser(
         description="generate the small PUML meshes used for verification"
     )

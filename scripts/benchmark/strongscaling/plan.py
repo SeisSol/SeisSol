@@ -30,6 +30,9 @@ PLAN_SCHEMA = "seissol-scaling-plan/1"
 
 @dataclass
 class Run:
+    """A run of the plan: a build and a variant on a number of nodes, and which
+    repetition it is."""
+
     name: str
     nodes: int
     build: str
@@ -43,9 +46,11 @@ class Run:
 
     @property
     def ranks(self) -> int:
+        """The number of MPI ranks."""
         return self.nodes * self.layout.ranks_per_node
 
     def to_dict(self) -> dict[str, Any]:
+        """The run for the JSON file of the plan."""
         return {
             "name": self.name,
             "nodes": self.nodes,
@@ -61,6 +66,8 @@ class Run:
 
 @dataclass
 class JobPlan:
+    """A job and the names of the runs it does one after the other."""
+
     name: str
     nodes: int
     runs: list[str]
@@ -68,6 +75,8 @@ class JobPlan:
 
 @dataclass
 class Plan:
+    """The runs and jobs of a campaign, and notes on what was left out."""
+
     campaign: str
     cells: int | None
     node_counts: list[int]
@@ -76,12 +85,14 @@ class Plan:
     notes: list[str] = field(default_factory=list)
 
     def run(self, name: str) -> Run:
+        """The run of this name; raises a KeyError if there is none."""
         for run in self.runs:
             if run.name == name:
                 return run
         raise KeyError(name)
 
     def to_dict(self) -> dict[str, Any]:
+        """The plan for its JSON file."""
         return {
             "schema": PLAN_SCHEMA,
             "campaign": self.campaign,
@@ -203,10 +214,12 @@ def definition_hash(
 
 
 def job_name(nodes: int) -> str:
+    """The name of the job for a number of nodes."""
     return f"n{nodes:04d}"
 
 
 def run_name(nodes: int, build: str, variant: str, repetition: int) -> str:
+    """The name of a run, which its directory carries as well."""
     return f"{job_name(nodes)}-{build}-{variant}-r{repetition}"
 
 

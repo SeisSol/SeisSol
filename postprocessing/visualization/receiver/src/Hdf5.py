@@ -5,6 +5,8 @@
 #
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
+"""Reads the HDF5 files of the receivers."""
+
 import numpy
 import os
 import re
@@ -12,6 +14,7 @@ import re
 import Waveform
 
 def isReceiverFile(fileName):
+  """Whether a file has the name of an HDF5 file with receivers."""
   return re.fullmatch(r'.+-(fault)?receivers\.h5', os.path.basename(fileName)) is not None
 
 def read(fileName):

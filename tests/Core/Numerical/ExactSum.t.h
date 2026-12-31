@@ -70,7 +70,8 @@ TEST_CASE("ExactSum loses nothing") {
 
 TEST_CASE("ExactSum rounds to the nearest number") {
   using exactsum::sumOf;
-  constexpr double Smallest = std::numeric_limits<double>::denorm_min();
+  // (the smallest number that no compiler takes for zero)
+  constexpr double Smallest = std::numeric_limits<double>::min();
 
   // halfway between two numbers: to the even one; and to the nearer one if anything is added
   for (const double sign : {1.0, -1.0}) {

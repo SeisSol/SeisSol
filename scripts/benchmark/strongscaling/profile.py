@@ -255,6 +255,8 @@ def draft_profile(script: Path, name: str | None = None) -> dict[str, Any]:
 
 
 def render(profile: dict[str, Any], source: Path) -> str:
+    """The text of the profile: YAML with a remark on what to correct, or JSON without
+    PyYAML."""
     header = (
         f"# A machine profile drafted from {source}.\n"
         "# node.cores is the CPUs the job script gives a node; correct it to the cores of\n"

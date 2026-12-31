@@ -359,6 +359,8 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
         local.layer->template var<DynamicRupture::StressSourceOnset>(Cfg());
     const auto* stressSourceRiseTime =
         local.layer->template var<DynamicRupture::StressSourceRiseTime>(Cfg());
+    const auto* stressSourceIsTraction =
+        local.layer->template var<DynamicRupture::StressSourceIsTraction>();
 
     runtime::dynamicRupture::kernel::evaluateFaceAlignedDOFSAtPoint kernel;
     // each trace is in its side's own parametrisation of the face, which the face basis of that
@@ -432,16 +434,15 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
         // the whole tensor, since the total traction output rotates it; as the friction law sums
         // it up at the quadrature point, and turned out of the frame there where the point has a
         // frame of its own
-        auto initialStress =
-            toDouble(stressAtTime<Cfg>(&stressSources[local.ltsId * sourceCount],
-                                       &stressSourceRiseTime[local.ltsId * sourceCount],
-                                       &stressSourceOnset[local.ltsId * sourceCount],
-                                       sourceCount,
-                                       static_cast<std::uint32_t>(local.gpIndex),
-                                       static_cast<real>(local.time)));
-        if (outPoint.quadraturePointFrame.has_value()) {
-          initialStress = outPoint.quadraturePointFrame->turn(initialStress);
-        }
+        const auto initialStress =
+            stressAtOutputPoint<Cfg>(outPoint,
+                                     &stressSourceIsTraction[local.ltsId * sourceCount],
+                                     &stressSources[local.ltsId * sourceCount],
+                                     &stressSourceRiseTime[local.ltsId * sourceCount],
+                                     &stressSourceOnset[local.ltsId * sourceCount],
+                                     sourceCount,
+                                     static_cast<std::uint32_t>(local.gpIndex),
+                                     static_cast<real>(local.time));
 
         local.iniTraction1 = initialStress[QuantityIndices::XY];
         local.iniTraction2 = initialStress[QuantityIndices::XZ];
@@ -581,15 +582,17 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
 
         auto& slipVectors = std::get<VariableID::Slip>(outputData->vars);
         if (slipVectors.isActive && outPoint.quadraturePointFrame.has_value()) {
-          // the slip is along the tangents of the quadrature point it is read off
-          const auto& there = outPoint.quadraturePointFrame.value();
+          // its components along the strike and the dip of the quadrature point it is read off,
+          // which are the ones here as well
+          const auto& there = outPoint.quadraturePointFrame->directions;
           const auto slip1 = stateAt<DynamicRupture::Slip1>(local, local.gpIndex);
           const auto slip2 = stateAt<DynamicRupture::Slip2>(local, local.gpIndex);
           slipVectors(DirectionID::Strike, level, i) =
-              MeshTools::dot(there.tangent1, strike) * slip1 +
-              MeshTools::dot(there.tangent2, strike) * slip2;
-          slipVectors(DirectionID::Dip, level, i) = MeshTools::dot(there.tangent1, dip) * slip1 +
-                                                    MeshTools::dot(there.tangent2, dip) * slip2;
+              MeshTools::dot(there.tangent1, there.strike) * slip1 +
+              MeshTools::dot(there.tangent2, there.strike) * slip2;
+          slipVectors(DirectionID::Dip, level, i) =
+              MeshTools::dot(there.tangent1, there.dip) * slip1 +
+              MeshTools::dot(there.tangent2, there.dip) * slip2;
         } else if (slipVectors.isActive) {
           CoordinateT crossProduct = {0.0, 0.0, 0.0};
           MeshTools::cross(strike, tangent1, crossProduct);

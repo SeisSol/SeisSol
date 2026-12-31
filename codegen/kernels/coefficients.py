@@ -91,6 +91,9 @@ class WeightEntry:
 
 @dataclass(frozen=True)
 class Decomposition:
+    """How the operator of a material depends on its coefficients: entries of matrices
+    that are the same for all cells, each with the coefficient that multiplies it."""
+
     name: str
     coefficients: List[str]
     entries: List[Entry] = field(default_factory=list)

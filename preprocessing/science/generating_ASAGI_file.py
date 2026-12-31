@@ -1,3 +1,6 @@
+"""An example of how to write a NetCDF file for ASAGI: a slip distribution on a regular
+grid, once for SeisSol and once for ParaView. Copy it and replace the data."""
+
 import numpy as np
 from netCDF4 import Dataset
 

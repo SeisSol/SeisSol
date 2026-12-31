@@ -40,10 +40,15 @@
 # usage:
 # sismowine2receiver <directory-containing-x.dat-y.dat-and-z.dat> <output-file>
 
+"""Converts the reference solutions of SISMOWINE (x.dat, y.dat and z.dat in a folder) to
+text receivers for the viewer."""
+
 import sys
 import numpy
 
 class SismowineFile:
+  """One component of the solution at all receivers."""
+
   def __init__(self, filename):
     f = open(filename, 'r')
     header = f.readline()

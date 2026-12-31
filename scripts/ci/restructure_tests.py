@@ -340,6 +340,8 @@ AGGREGATORS = {
 
 # the test executables: (name, ranks or None, gathering files)
 def gathering_files(prefix, mpi=False):
+    """The files that gather tests for the prefix `prefix`; with `mpi` the ones that run
+    on several ranks, else the others."""
     return [
         path
         for path in AGGREGATORS
@@ -387,6 +389,7 @@ def target(path):
 
 
 def git(root, *args):
+    """Runs git in the repository `root`; raises if it fails."""
     subprocess.run(["git", "-C", root, *args], check=True)
 
 
@@ -425,6 +428,7 @@ class Tests:
         }
 
     def new_path(self, path):
+        """Where the file lies after the moves."""
         return self.moves.get(path, path)
 
     def resolve(self, includer, spelled):
@@ -503,6 +507,7 @@ class Tests:
 
 
 def plan(root):
+    """Prints the moves, the files that go, and what stands in the way of the moves."""
     tests = Tests(root)
     for old, new in sorted(tests.moves.items()):
         print(f"{old} -> {new}")
@@ -516,6 +521,8 @@ def plan(root):
 
 
 def rewrite_includes(tests):
+    """Rewrites the includes among the tests for the moved files, and returns how many
+    it changed."""
     count = 0
     for path in tests.files:
         if path in tests.removed or not is_cpp(path):
@@ -550,6 +557,8 @@ def rewrite_includes(tests):
 
 
 def write_aggregators(tests, comments, years):
+    """Writes the files that gather the tests, with the comments and the years of the
+    old ones."""
     for aggregator, entries in AGGREGATORS.items():
         directory = os.path.dirname(aggregator)
         found = [
@@ -605,6 +614,7 @@ def write_aggregators(tests, comments, years):
 
 
 def module_block():
+    """The lines of CMake that add the modules of the tests."""
     lines = []
     for name, ranks, sources in MODULES:
         if ranks is None:
@@ -618,6 +628,8 @@ def module_block():
 
 
 def update_cmake(tests):
+    """Rewrites tests/CMakeLists.txt: the paths of the data files, and the new modules
+    in place of the old ones."""
     path = os.path.join(tests.root, "tests", "CMakeLists.txt")
     with open(path, encoding="utf-8") as file:
         text = file.read()
@@ -651,6 +663,8 @@ def update_cmake(tests):
 
 
 def report_mentions(tests):
+    """Prints where the repository still names the old directories of the tests, outside
+    of tests/verification."""
     old_dirs = sorted(
         {path.split("/")[0] for path in tests.moves if "/" in path}
         | {path.split("/")[0] for path in tests.removed if "/" in path}
@@ -677,6 +691,9 @@ def report_mentions(tests):
 
 
 def apply(root, keep_ungathered=False):
+    """Moves the tests, rewrites what names them, and writes the files that gather them;
+    ends the script if two files clash, or if no file gathers a test, unless
+    `keep_ungathered`."""
     tests = Tests(root)
     if tests.clashes:
         for new, olds in sorted(tests.clashes.items()):
@@ -716,6 +733,7 @@ def apply(root, keep_ungathered=False):
 
 
 def main():
+    """Reads the command line and runs `plan` or `apply`."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("command", choices=("plan", "apply"))
     parser.add_argument(

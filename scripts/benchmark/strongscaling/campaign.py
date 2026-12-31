@@ -68,6 +68,7 @@ def locked(root: Path):
 
 
 def utc_now() -> str:
+    """The time in UTC, as it stands in the files of a campaign."""
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
@@ -85,54 +86,68 @@ def write_text_atomically(path: Path, text: str) -> None:
 
 
 def write_json(path: Path, data: Any) -> None:
+    """Writes the data as indented JSON, all or nothing (see write_text_atomically)."""
     write_text_atomically(path, json.dumps(data, indent=2, sort_keys=False) + "\n")
 
 
 def read_json(path: Path) -> Any:
+    """The data of a JSON file."""
     return json.loads(path.read_text(encoding="utf-8"))
 
 
 @dataclass
 class Layout:
+    """The paths of the files and directories of a campaign, below its directory `root`."""
+
     root: Path
 
     @property
     def config_copy(self) -> Path:
+        """The campaign file as it was read, for the commands that run in jobs."""
         return self.root / "campaign.json"
 
     @property
     def plan(self) -> Path:
+        """The runs and jobs of the campaign."""
         return self.root / "plan.json"
 
     @property
     def state(self) -> Path:
+        """The builds, checks, jobs and attempts so far."""
         return self.root / "state.json"
 
     @property
     def builds(self) -> Path:
+        """The build directories of compile_variants.py, one per build of the campaign."""
         return self.root / "build"
 
     @property
     def installs(self) -> Path:
+        """The directories where the builds are installed."""
         return self.root / "install"
 
     @property
     def checks(self) -> Path:
+        """The checks of the runs, per build and variant."""
         return self.root / "checks"
 
     @property
     def jobs(self) -> Path:
+        """The job scripts and their logs."""
         return self.root / "jobs"
 
     @property
     def runs(self) -> Path:
+        """The attempts at the runs, a directory per run."""
         return self.root / "runs"
 
     @property
     def results(self) -> Path:
+        """The tables and plots of the campaign."""
         return self.root / "results"
 
     def attempt(self, run: str, attempt: int) -> Path:
+        """The directory of an attempt at a run; attempts count from 1."""
         return self.runs / run / f"attempt-{attempt}"
 
 
@@ -155,25 +170,32 @@ class State:
             }
 
     def save(self) -> None:
+        """Writes the state to its file, with the time."""
         self.data["updated"] = utc_now()
         write_json(self.path, self.data)
 
     @property
     def builds(self) -> dict[str, Any]:
+        """What is recorded of each build, by its name."""
         return self.data["builds"]
 
     @property
     def checks(self) -> dict[str, Any]:
+        """What is recorded of each check, by its build and variant."""
         return self.data["checks"]
 
     @property
     def jobs(self) -> dict[str, Any]:
+        """What is recorded of each job, by its id."""
         return self.data["jobs"]
 
     def attempts(self, run: str) -> list[dict[str, Any]]:
+        """The attempts at a run so far, the oldest first."""
         return self.data["attempts"].get(run, [])
 
     def add_attempt(self, run: str, definition: str) -> dict[str, Any]:
+        """Records a new attempt at a run with this definition, and returns it; it gets
+        an id, and its job later."""
         attempts = self.data["attempts"].setdefault(run, [])
         attempt = {
             "attempt": len(attempts) + 1,
@@ -186,6 +208,7 @@ class State:
         return attempt
 
     def record_job(self, job_id: str, info: dict[str, Any]) -> None:
+        """Records a job that was submitted, with the time."""
         self.jobs[job_id] = dict(info, submitted=utc_now())
 
 

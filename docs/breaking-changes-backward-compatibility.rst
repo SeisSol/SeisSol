@@ -93,6 +93,29 @@ default where the GPU shares its memory with the CPU (e.g. Grace Hopper, Grace B
 APUs). The host then keeps a copy of the data; on an APU, it takes memory from the same pool as the
 GPU. ``SEISSOL_USM=1`` brings back the former behavior.
 
+Thermal pressurization
+~~~~~~~~~~~~~~~~~~~~~~
+(since SeisSol refuses thermal pressurization where it has no effect)
+
+SeisSol stops with an error if ``thermalPress = 1`` is set with a friction law other than the
+rate-and-state ones (FL=3, 4, 7 and 103). It used to ignore the parameter, although the log said
+``Thermal pressurization: on``; ``thermalPress = 0`` gives the results of before.
+
+The pore pressure is accurate for any hydraulic and thermal diffusivity now. It used to lose digits
+where the two are close to each other, above all in single precision and in long runs, and was not a
+number where they are equal.
+
+The pore fluid takes the heat of the slip rate that the friction solver finds for the same moment now.
+It used to take the heat of an iteration before, so that the strength of the fault did not quite match
+the traction on it. The thinner the shear zone is, and the longer the time step, the more the results
+change: in TPV105, the pore pressure changes by 0.0002 %, and by 0.1 % if ``tp_halfWidthShearZone`` is
+0.5 mm in place of 20 mm.
+
+For that, a checkpoint of a run with thermal pressurization holds the spectrum of the pore pressure as
+``pressureSpectrum``, where it used to hold a combination of it with the one of the temperature as
+``sigma``. A checkpoint written before does not have it: SeisSol warns, and the pore pressure would set
+out without its history, so please start such a run anew.
+
 The files of a mesh output in VTKHDF
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 (since a single time series is the default of VTKHDF)

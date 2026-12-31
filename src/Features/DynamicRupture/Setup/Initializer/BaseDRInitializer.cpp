@@ -358,6 +358,7 @@ void BaseDRInitializer::readFault(DynamicRupture::Storage& drStorage) {
         auto* pressure = layer.var<DynamicRupture::StressSourcePressure>(Cfg());
         auto* stressSourceOnset = layer.var<DynamicRupture::StressSourceOnset>(Cfg());
         auto* stressSourceRiseTime = layer.var<DynamicRupture::StressSourceRiseTime>(Cfg());
+        auto* stressSourceIsTraction = layer.var<DynamicRupture::StressSourceIsTraction>();
         for (std::size_t ltsFace = 0; ltsFace < layer.size(); ++ltsFace) {
           for (std::uint32_t source = 0; source < sourceCount; ++source) {
             const auto& ofSource = values->at(source);
@@ -368,6 +369,7 @@ void BaseDRInitializer::readFault(DynamicRupture::Storage& drStorage) {
             const auto commonRiseTime =
                 static_cast<real>(isNucleation ? drParameters_->t0[source] : 0.0);
             const auto index = ltsFace * sourceCount + source;
+            stressSourceIsTraction[index] = parameterizedByTraction[source];
             for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>;
                  ++pointIndex) {
               stressSourceOnset[index][pointIndex] =

@@ -381,14 +381,16 @@ epoch that is long enough for it. The energy counters sum them per part of a nod
 * ``cpuEnergy`` and ``memoryEnergy``: its CPUs and their memory, from the same counters, else from RAPL, else, for the
   CPUs of NVIDIA Grace, from the power meters of their sockets (see below);
 * ``acceleratorEnergy``: its accelerators, as the HPE Cray power management counters count them;
-* ``deviceEnergy``: its GPUs, as the management library of their vendor counts them (NVML, AMD SMI or ROCm SMI, Level
-  Zero, else the counters of the i915 and xe drivers), all GPUs of the node, whether the run uses them or not.
+* ``deviceEnergy``: its GPUs, as the management library of their vendor counts them (NVML, AMD SMI or ROCm SMI), or,
+  for those of Intel, the files of their kernel driver (i915, xe), else Level Zero; all GPUs of the node, whether the
+  run uses them or not.
 
 The accelerators and the devices are two measurements of the same GPUs, and the parts are contained in the node: the
 node is not to be added to its parts, nor the accelerators to the devices. The libraries of the vendors are loaded
 when the run starts, if they are installed; a node without them, or whose sensors its users cannot read (RAPL on most
 kernels), measures what it can, and a run whose nodes measure nothing runs as before. ``SEISSOL_ENERGY=0`` turns the
-measurement off.
+measurement off, and loads none of these libraries. A crash in one of them ends the run, as any crash does; the report
+of the crash then ends with a hint that names the library.
 
 The work of a run is put against the energy of its nodes where all of them count it (``nodeEnergy``); else against
 the sum of what all of them count of their CPUs, their memory and their GPUs (as the devices, else as the
@@ -426,10 +428,10 @@ in AMD SMI the energy of its whole APU, its CPU cores and its memory with its GP
 ROCm SMI counts none for it, nor does the AMD SMI of ROCm 7.0.3 (both find the data unexpected), while that of ROCm 7.13
 does. For the GPUs of other AMD APUs, such as the gfx1150 of a Ryzen AI 9 HX 370, neither AMD SMI nor ROCm SMI counts
 any energy, although the power of the GPU in its hwmon files is also that of the whole APU. Intel GPUs count theirs in
-Level Zero, but the SYCL runtime of oneAPI turns on the Sysman of the core API of Level Zero (``ZES_ENABLE_SYSMAN=1``)
-as it starts, after which ``zesInit`` fails; as SeisSol starts its device before MPI, it then counts the GPUs through
-the hwmon files of their driver (``i915``, ``xe``), which give the same energy as the cards in Level Zero (on
-SuperMUC-NG Phase 2).
+the hwmon files of their kernel driver (``i915``, ``xe``), which give the same energy as the cards in Level Zero (on
+SuperMUC-NG Phase 2). SeisSol asks Level Zero only where the driver has no such files, as for GPUs that are part of the
+CPU. In a run on the GPUs with oneAPI, that finds nothing: the SYCL runtime turns on the Sysman of the core API of Level
+Zero (``ZES_ENABLE_SYSMAN=1``) as it starts, after which ``zesInit`` fails.
 
 The proxy measures the energy of the node during its timed run the same way, and prints it per part, with the power
 and the GFLOP per joule of the same basis: the node, else the sum of its CPUs, memory and GPUs that it measures

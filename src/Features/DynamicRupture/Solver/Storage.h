@@ -144,6 +144,9 @@ struct DynamicRupture {
   struct StressSourceOnset : public initializer::VariantVariable<PointReals> {};
   /// the rise time (s) of every source of this face, per point; see dr::stressSourceCount
   struct StressSourceRiseTime : public initializer::VariantVariable<PointReals> {};
+  /// whether the fault files give this source as a traction along the normal, the strike and the
+  /// dip, or as a stress of the medium: only the former turns with a curved face
+  struct StressSourceIsTraction : public initializer::Variable<bool> {};
   /// the friction coefficient, per point
   struct Mu : public initializer::VariantVariable<PointReals> {};
   /// the magnitude of the slip rate, integrated over time (m), per point; the slip that linear slip
@@ -331,9 +334,8 @@ struct LTSThermalPressurization {
   /// the Fourier coefficient of the change of temperature at one wavenumber, per point; the
   /// wavenumbers of a face follow each other: the index is ltsFace * tpGridPointCount + tpGridPoint
   struct Theta : public initializer::VariantVariable<PointReals> {};
-  /// as Theta, of the combination of pore pressure and temperature that
-  /// dr::friction_law::ThermalPressurization explains
-  struct Sigma : public initializer::VariantVariable<PointReals> {};
+  /// as Theta, for the pore pressure
+  struct PressureSpectrum : public initializer::VariantVariable<PointReals> {};
   /// the half width of the shear zone (m), per point
   struct HalfWidthShearZone : public initializer::VariantVariable<PointReals> {};
   /// the hydraulic diffusivity (m^2/s), per point

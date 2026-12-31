@@ -259,10 +259,12 @@ def plans(config_args):
 
 
 def num_bases(order):
+    """The number of basis functions of a cell."""
     return order * (order + 1) * (order + 2) // 6
 
 
 def num_face_bases(order):
+    """The number of basis functions of a face."""
     return order * (order + 1) // 2
 
 

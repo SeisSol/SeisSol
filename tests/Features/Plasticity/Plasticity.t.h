@@ -1131,13 +1131,13 @@ void checkLayerOnDevice() {
   storage.allocateBuckets();
   auto* cellInformation = layer.template var<LTS::CellInformation>();
   auto* dofs = layer.template var<LTS::Dofs>(Cfg());
-  auto* memory = layer.template var<LTS::DofsAne>(Cfg());
   auto* pstrain = layer.template var<LTSPlasticity::PStrain>(Cfg());
   auto* plasticity = layer.template var<LTSPlasticity::Plasticity>(Cfg());
   for (std::size_t cell = 0; cell < cellCount; ++cell) {
     cellInformation[cell].plasticityEnabled = isPlastic(cell);
     std::copy(cells[cell].dofs.begin(), cells[cell].dofs.end(), dofs[cell]);
     if constexpr (Cell::MemorySize > 0) {
+      auto* memory = layer.template var<LTS::DofsAne>(Cfg());
       std::copy(cells[cell].memory.begin(), cells[cell].memory.end(), memory[cell]);
     }
     std::copy(cells[cell].pstrain.begin(), cells[cell].pstrain.end(), pstrain[cell]);
@@ -1187,6 +1187,7 @@ void checkLayerOnDevice() {
     auto actual = expected;
     std::copy_n(dofs[cell], actual.dofs.size(), actual.dofs.begin());
     if constexpr (Cell::MemorySize > 0) {
+      const auto* memory = layer.template var<LTS::DofsAne>(Cfg());
       std::copy_n(memory[cell], actual.memory.size(), actual.memory.begin());
     }
     std::copy_n(pstrain[cell], actual.pstrain.size(), actual.pstrain.begin());
