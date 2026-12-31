@@ -12,6 +12,7 @@
 #include "FrictionLaws/FrictionSolverCommon.t.h"
 #include "FrictionLaws/RateAndState.t.h"       // IWYU pragma: keep
 #include "FrictionLaws/RateAndStateCommon.t.h" // IWYU pragma: keep
+#include "FrictionLaws/RateAndStateLaws.t.h"   // IWYU pragma: keep
 #include "FrictionLaws/TPCommon.t.h"           // IWYU pragma: keep
 #include "Misc.t.h"
 #include "Output/DataTypes.t.h"
