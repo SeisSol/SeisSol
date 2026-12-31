@@ -11,4 +11,5 @@
 #include "Solver/CoupledTimeSolve.t.h"    // IWYU pragma: keep
 #include "Solver/FaultConfigBoundary.t.h" // IWYU pragma: keep
 #include "Solver/FrictionSolverCommon.t.h"
-#include "Solver/RateAndState.t.h" // IWYU pragma: keep
+#include "Solver/RateAndState.t.h"     // IWYU pragma: keep
+#include "Solver/RateAndStateLaws.t.h" // IWYU pragma: keep
