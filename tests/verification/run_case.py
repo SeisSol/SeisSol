@@ -1746,31 +1746,23 @@ def run_logged(command, path, **arguments):
 
 def run_ranks(command, path, ranks, cwd, env):
     """
-    Runs a command that starts `ranks` ranks, as run_logged does. Several ranks run with these
-    settings of Open MPI, unless the environment has its own:
+    Runs a command that starts `ranks` ranks, as run_logged does; several ranks get a directory of
+    their own for the memory that they share.
 
-    - A directory of their own for the memory that they share. Open MPI names the files of this
-      memory after the node, the user and a number of 16 bits for the run, a hash of the process id
-      of mpiexec. Two runs at the same time that get the same number write into each other's
-      memory: where CTest had started dozens of them side by side, one crashed in an
-      MPI_Allreduce, and another one waited in MPI_Init until its time was up.
-    - No UCX for their shared windows. Open MPI 5 offers each window to UCX, which sets itself up
-      for it, and gives up again where it finds no network card. Meanwhile, it follows the memory
-      of the whole process, and can clear the error number of a thread that opens a file. If two
-      ranks create the semaphore of this file at the same moment, sem_open of glibc then fails
-      instead of trying again, and the ranks wait for each other for good. Without UCX, runs with
-      output through such windows are also several times faster.
+    Open MPI names the files of this memory after the node, the user and a number of 16 bits for the
+    run, a hash of the process id of mpiexec. Two runs at the same time that get the same number
+    write into each other's memory: where CTest had started dozens of them side by side, one crashed
+    in an MPI_Allreduce, and another one waited in MPI_Init until its time was up.
     """
-    if ranks == 1:
+    if ranks == 1 or not os.access(SHARED_MEMORY, os.W_OK):
         return run_logged(command, path, cwd=cwd, env=env)
-    settings = {"OMPI_MCA_osc": "^ucx", **env}
-    if not os.access(SHARED_MEMORY, os.W_OK):
-        return run_logged(command, path, cwd=cwd, env=settings)
     with tempfile.TemporaryDirectory(prefix="seissol-", dir=SHARED_MEMORY) as directory:
         # for the messages of Open MPI 5, for those of Open MPI 4, and for the windows of both
-        for part in ("btl_sm", "btl_vader", "osc_sm"):
-            settings.setdefault(f"OMPI_MCA_{part}_backing_directory", directory)
-        return run_logged(command, path, cwd=cwd, env=settings)
+        own = {
+            f"OMPI_MCA_{part}_backing_directory": directory
+            for part in ("btl_sm", "btl_vader", "osc_sm")
+        }
+        return run_logged(command, path, cwd=cwd, env={**own, **env})
 
 
 def _command_run(args):
