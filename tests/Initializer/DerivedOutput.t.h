@@ -1335,7 +1335,7 @@ TEST_CASE("DerivedOutput: the displacement is read on faces, and without derivat
 
 TEST_CASE("DerivedOutput: a program has the variants of its points, whatever it reads") {
   // the elements of every side ask for the matrices of theirs, also where there are none
-  const std::string quantity = MaterialT::Quantities[0];
+  const std::string& quantity = MaterialT::Quantities[0];
   for (const std::string& input : {std::string("dt"), quantity}) {
     CAPTURE(input);
     const auto program = expr::compileSderivModule(

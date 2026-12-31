@@ -116,6 +116,7 @@ class Run {
     const auto x =
         std::ranges::find_if(entries, [](const auto& entry) { return entry.name == "x"; });
     std::vector<double> points;
+    points.reserve(table.numPoints());
     for (std::size_t p = 0; p < table.numPoints(); ++p) {
       points.push_back(x->template getValueAs<double>(p));
     }

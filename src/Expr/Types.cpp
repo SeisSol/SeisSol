@@ -279,6 +279,7 @@ class Typer {
     case Kind::Lookup: {
       std::vector<NodeId> coordinates;
       const NodeId* args = arena_.args(node);
+      coordinates.reserve(node.argCount);
       for (std::int32_t i = 0; i < node.argCount; ++i) {
         coordinates.push_back(operand(args[i], type));
       }
@@ -293,6 +294,7 @@ class Typer {
     case Kind::Percentile: {
       std::vector<NodeId> values;
       const NodeId* args = arena_.args(node);
+      values.reserve(node.argCount);
       for (std::int32_t i = 0; i < node.argCount; ++i) {
         values.push_back(operand(args[i], type));
       }

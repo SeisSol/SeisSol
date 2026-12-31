@@ -31,6 +31,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -1399,6 +1400,7 @@ class Printer {
     };
     const auto values = [](const MetaEntry& entry) {
       std::vector<std::string> texts;
+      texts.reserve(entry.values.size());
       for (const auto& value : entry.values) {
         texts.push_back(value.text);
       }
@@ -1525,6 +1527,7 @@ class Printer {
     };
     const auto numbers = [&](const std::vector<double>& values) {
       std::vector<std::string> spelled;
+      spelled.reserve(values.size());
       for (const double value : values) {
         spelled.push_back(spellNumber(value));
       }
@@ -1532,6 +1535,7 @@ class Printer {
     };
     const auto strings = [&](const std::vector<std::string>& values) {
       std::vector<std::string> spelled;
+      spelled.reserve(values.size());
       for (const auto& value : values) {
         spelled.push_back(spellString(value));
       }
@@ -1554,8 +1558,9 @@ class Printer {
     }
     if (!desc.axes.empty()) {
       std::vector<std::string> axes;
+      axes.reserve(desc.axes.size());
       for (const auto axis : desc.axes) {
-        axes.push_back(df::spelling(axis));
+        axes.emplace_back(df::spelling(axis));
       }
       out += ",\n" + indent + "axes = " + strings(axes);
     }
@@ -1585,6 +1590,7 @@ class Printer {
     }
     // one for all axes, or one per axis
     std::vector<std::string> interpolations;
+    interpolations.reserve(desc.interpolations.size());
     for (const auto each : desc.interpolations) {
       interpolations.push_back(spellString(df::spelling(each)));
     }
@@ -1592,6 +1598,7 @@ class Printer {
            (interpolations.empty() ? spellString(df::spelling(desc.interpolation))
                                    : tuple(interpolations));
     std::vector<std::string> boundaries;
+    boundaries.reserve(desc.boundaries.size());
     for (const auto each : desc.boundaries) {
       boundaries.push_back(spellString(df::spelling(each)));
     }
@@ -1675,9 +1682,9 @@ class Printer {
       }
       stack.emplace_back(id, true);
       arena_.children(id, children);
-      for (auto child = children.rbegin(); child != children.rend(); ++child) {
-        if (!leaf(*child) && names_[static_cast<std::size_t>(*child)].empty()) {
-          stack.emplace_back(*child, false);
+      for (const NodeId child : std::views::reverse(children)) {
+        if (!leaf(child) && names_[static_cast<std::size_t>(child)].empty()) {
+          stack.emplace_back(child, false);
         }
       }
     }

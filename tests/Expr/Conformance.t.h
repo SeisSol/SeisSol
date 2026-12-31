@@ -345,6 +345,7 @@ inline std::optional<std::vector<std::vector<double>>> outputsAt(
   // where the backend reads and writes them: on the device for a device backend
   const bool device = isDevice(backend);
   std::vector<void*> bases;
+  bases.reserve(columns.size());
   for (auto& column : columns) {
     bases.push_back(column.data());
   }

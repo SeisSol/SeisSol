@@ -253,7 +253,7 @@ std::vector<T> referenceEvaluate(const Program& program,
     }
   }
   if (state != nullptr) {
-    *state = nextState; // parallel assignment: every root saw the old values
+    *state = std::move(nextState); // parallel assignment: every root saw the old values
   }
   return outputs;
 }
@@ -739,7 +739,9 @@ TEST_SUITE("Expr::Interp") {
     using reader::datafield::BoundaryMode;
     std::vector<CheckKind> reports;
     // whether the checks reported just `kinds`
-    const auto reported = [&reports](std::vector<CheckKind> kinds) { return reports == kinds; };
+    const auto reported = [&reports](const std::vector<CheckKind>& kinds) {
+      return reports == kinds;
+    };
     for (const auto boundary : {BoundaryMode::Clamp, BoundaryMode::Fail}) {
       CAPTURE(static_cast<int>(boundary));
       const bool fails = boundary == BoundaryMode::Fail;

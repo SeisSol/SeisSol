@@ -390,6 +390,7 @@ TEST_CASE("AnalyticalGhostState: the fields of one script share one program" *
           doctest::test_suite("physics")) {
   const auto program = expr::compileSderivModule("in sim, t\nout def v1 = sim + t\n");
   std::vector<std::unique_ptr<physics::InitialField>> fields;
+  fields.reserve(2);
   for (std::size_t sim = 0; sim < 2; ++sim) {
     fields.push_back(
         std::make_unique<physics::ScriptField>(program, "test", Quantities, Parameters, sim));

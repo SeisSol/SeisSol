@@ -448,9 +448,11 @@ TEST_CASE("Datafield interpolation matches the easi reference") {
     const auto store = makeStore({0.0, 0.0}, {0.25, 0.25}, {20, 20}, 1, f);
     std::vector<std::vector<double>> clustered;
     std::vector<std::vector<double>> scrambled;
+    clustered.reserve(64);
     for (int i = 0; i < 64; ++i) {
       clustered.push_back({1.05 + 0.001 * (i % 8), 2.05 + 0.001 * (i / 8)});
     }
+    scrambled.reserve(64);
     for (int i = 0; i < 64; ++i) {
       scrambled.push_back(clustered[(i * 37) % 64]);
     }
@@ -576,6 +578,7 @@ TEST_CASE("Datafield interpolation matches the easi reference") {
     std::mt19937_64 rng(7);
     std::uniform_real_distribution<double> uniform(0.0, 4.0);
     std::vector<std::vector<double>> points;
+    points.reserve(64);
     for (int i = 0; i < 64; ++i) {
       points.push_back({uniform(rng), uniform(rng)});
     }

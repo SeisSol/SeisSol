@@ -252,7 +252,7 @@ LuaOracle::~LuaOracle() {
   }
 }
 
-LuaOracle::LuaOracle(const std::string& code) : code_(code) {
+LuaOracle::LuaOracle(std::string code) : code_(std::move(code)) {
 
   const auto luaState = loadScript(code_);
 

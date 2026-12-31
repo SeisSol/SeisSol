@@ -161,7 +161,7 @@ class Lexer {
         return token;
       }
     }
-    const std::array<std::pair<const char*, Tok>, 33> Operators{
+    const std::array<std::pair<const char*, Tok>, 33> operators{
         {{"...", Tok::Dots},       {"..", Tok::Concat},      {"//", Tok::DoubleSlash},
          {"<<", Tok::ShiftLeft},   {">>", Tok::ShiftRight},  {"==", Tok::Equal},
          {"~=", Tok::NotEqual},    {"<=", Tok::LessEqual},   {">=", Tok::GreaterEqual},
@@ -173,7 +173,7 @@ class Lexer {
          {")", Tok::CloseParen},   {"{", Tok::OpenBrace},    {"}", Tok::CloseBrace},
          {"[", Tok::OpenBracket},  {"]", Tok::CloseBracket}, {";", Tok::Semicolon},
          {":", Tok::Colon},        {",", Tok::Comma},        {".", Tok::Dot}}};
-    for (const auto& [spelling, kind] : Operators) {
+    for (const auto& [spelling, kind] : operators) {
       const std::string text(spelling);
       if (source_.compare(position_, text.size(), text) == 0) {
         position_ += text.size();

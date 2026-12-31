@@ -24,6 +24,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -310,6 +311,7 @@ Interval SampleBounds::sample(std::int32_t component,
   auto found = whole_.find(component);
   if (found == whole_.end()) {
     std::vector<Nodes> all;
+    all.reserve(view_->dimensions);
     for (std::size_t d = 0; d < view_->dimensions; ++d) {
       all.push_back(Nodes{.first = 0, .last = static_cast<std::size_t>(view_->num[d]) - 1});
     }
@@ -424,9 +426,9 @@ void Bounds::moveTo(Part& part) {
       to = to->outer_;
     }
   }
-  for (auto inner = way.rbegin(); inner != way.rend(); ++inner) {
-    enter(**inner);
-    current_ = *inner;
+  for (auto* inner : std::views::reverse(way)) {
+    enter(*inner);
+    current_ = inner;
   }
 }
 

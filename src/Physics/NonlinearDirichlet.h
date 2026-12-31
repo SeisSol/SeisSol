@@ -60,7 +60,7 @@ class NonlinearDirichlet {
   /// The condition of a program, which `name` names in messages. Throws std::invalid_argument for a
   /// program that cannot be used.
   NonlinearDirichlet(const expr::Program& program,
-                     const std::string& name,
+                     std::string name,
                      std::vector<std::string> quantities,
                      std::vector<std::string> parameters,
                      std::size_t timePoints,

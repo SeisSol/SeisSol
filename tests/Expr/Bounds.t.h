@@ -279,6 +279,7 @@ inline std::string wrongValue(std::uint64_t seed, ComputeType type, Counts& coun
 
   Machine machine(program, domain.arithmetic, random());
   std::vector<std::vector<double>> samples;
+  samples.reserve(60);
   for (int k = 0; k < 60; ++k) {
     samples.push_back(machine.at(points.point()));
   }
@@ -1064,6 +1065,7 @@ TEST_CASE_FIXTURE(SubnormalNumbers, "A sample between equal values may be a roun
   std::mt19937_64 random(1);
   std::uniform_real_distribution<double> uniform(0.0, 1.0);
   std::vector<double> coordinates;
+  coordinates.reserve(2 * Points);
   for (std::size_t k = 0; k < 2 * Points; ++k) {
     coordinates.push_back(uniform(random));
   }
@@ -1110,6 +1112,7 @@ TEST_CASE_FIXTURE(SubnormalNumbers,
     static_cast<void>(store.intern(desc));
     constexpr std::size_t Points = 301;
     std::vector<double> x;
+    x.reserve(Points);
     for (std::size_t k = 0; k < Points; ++k) {
       x.push_back(1 + length * static_cast<double>(k) / static_cast<double>(Points - 1));
     }

@@ -22,6 +22,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -1139,12 +1140,12 @@ class Parser {
       eat(TokenKind::Op, "]");
       lengths.push_back(length);
     }
-    for (auto length = lengths.rbegin(); length != lengths.rend(); ++length) {
+    for (const SurfaceId length : std::views::reverse(lengths)) {
       TypeExpression array;
       array.kind = TypeExpression::Kind::Array;
-      array.length = *length;
+      array.length = length;
       array.items = {id};
-      array.position = arena_[*length].position;
+      array.position = arena_[length].position;
       id = arena_.addType(std::move(array));
     }
     return id;

@@ -188,6 +188,7 @@ class Expander {
     case Kind::Percentile: {
       std::vector<NodeId> values;
       const NodeId* args = from_.args(node);
+      values.reserve(node.argCount);
       for (std::int32_t i = 0; i < node.argCount; ++i) {
         values.push_back(mapped(args[i]));
       }

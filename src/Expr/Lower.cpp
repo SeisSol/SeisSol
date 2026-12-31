@@ -883,6 +883,7 @@ LoweredProgram lower(const Program& untyped, const LowerOptions& options) {
     }
     const std::vector<char> none(arena.size(), 0);
     std::vector<Write> writes;
+    writes.reserve(hoistedOrder.size());
     for (const NodeId id : hoistedOrder) {
       writes.push_back(
           Write{.value = id, .persistent = true, .target = persistentSlot.at(id), .after = NoNode});

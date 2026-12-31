@@ -16,6 +16,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <ranges>
 #include <set>
 #include <tuple>
 #include <utility>
@@ -83,8 +84,7 @@ Regions::Regions(const Arena& arena,
   }
   // the users of a value before it: its uses are known when it is reached
   std::vector<NodeId> kids;
-  for (auto it = values.rbegin(); it != values.rend(); ++it) {
-    const NodeId value = *it;
+  for (const NodeId value : std::views::reverse(values)) {
     const std::int32_t region = regionOf_[static_cast<std::size_t>(value)];
     if (region < 0 || (leaves != nullptr && (*leaves)[static_cast<std::size_t>(value)] != 0)) {
       continue;

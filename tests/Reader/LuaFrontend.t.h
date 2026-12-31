@@ -130,6 +130,7 @@ private:
 
 inline std::vector<std::string> names(const std::vector<expr::VarSpec>& specs) {
   std::vector<std::string> out;
+  out.reserve(specs.size());
   for (const auto& spec : specs) {
     out.push_back(spec.name);
   }

@@ -665,6 +665,7 @@ ScriptFindings checkScripts(const parameters::SeisSolParameters& parameters,
   };
   if (model.plasticity) {
     std::vector<std::string> names;
+    names.reserve(model::Plasticity::ParameterList.size());
     for (const auto& parameter : model::Plasticity::ParameterList) {
       names.push_back(parameter.first);
     }

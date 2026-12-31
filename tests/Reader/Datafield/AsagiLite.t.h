@@ -734,6 +734,7 @@ TEST_CASE("Datafield AsagiLite: the nodes of a dimension without coordinates cou
   const std::vector<double> y = {5.0, 7.0, 9.0};
   const std::vector<double> x = {2.0, 4.0, 6.0, 8.0};
   std::vector<double> values;
+  values.reserve(12);
   for (std::size_t k = 0; k < 12; ++k) {
     values.push_back(static_cast<double>(k));
   }
@@ -790,6 +791,7 @@ TEST_CASE("Datafield AsagiLite: the nodes of a dimension without coordinates cou
 
 TEST_CASE("Datafield AsagiLite: a variable that has the name of a dimension") {
   std::vector<double> values;
+  values.reserve(12);
   for (std::size_t k = 0; k < 12; ++k) {
     values.push_back(static_cast<double>(k));
   }
@@ -1056,6 +1058,7 @@ class MixedFile {
     ok(nc_put_var_double(file, x, others.data()));
     ok(nc_put_var_double(file, single, others.data()));
     std::vector<double> values;
+    values.reserve(Nodes[0] * Nodes[1] * Nodes[2] * Nodes[3]);
     for (std::size_t k = 0; k < Nodes[0] * Nodes[1] * Nodes[2] * Nodes[3]; ++k) {
       values.push_back(valueAt(k / 24, k / 8 % 3, k / 2 % 4, k % 2));
     }
@@ -1108,6 +1111,7 @@ TEST_CASE("Datafield AsagiLite: a grid in the classic format of NetCDF") {
         CHECK(std::vector<double>(view->deltaInv, view->deltaInv + 4) ==
               std::vector<double>{1.0, 2.0, 0.1, 0.5});
         std::vector<double> expected;
+        expected.reserve(120);
         for (std::size_t k = 0; k < 120; ++k) {
           expected.push_back(MixedFile::valueAt(k / 24, 2 - k / 8 % 3, k / 2 % 4, k % 2));
         }

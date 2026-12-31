@@ -98,13 +98,14 @@ NonlinearDirichlet::NonlinearDirichlet(const std::string& path,
 }
 
 NonlinearDirichlet::NonlinearDirichlet(const expr::Program& program,
-                                       const std::string& name,
+                                       std::string name,
                                        std::vector<std::string> quantities,
                                        std::vector<std::string> parameters,
                                        std::size_t timePoints,
                                        expr::ComputeType computeType,
                                        bool onHost)
-    : name_(name), quantities_(std::move(quantities)), parameters_(std::move(parameters)) {
+    : name_(std::move(name)), quantities_(std::move(quantities)),
+      parameters_(std::move(parameters)) {
   setUp(program, timePoints, computeType, onHost);
 }
 

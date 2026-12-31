@@ -27,6 +27,7 @@
 #include <memory>
 #include <numbers>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -964,12 +965,12 @@ class Evaluator {
       return t;
     }
     const auto inner = negated(t);
-    for (auto it = state_.facts.rbegin(); it != state_.facts.rend(); ++it) {
-      if (it->first == t.node) {
-        return known(it->second);
+    for (const auto& fact : std::views::reverse(state_.facts)) {
+      if (fact.first == t.node) {
+        return known(fact.second);
       }
-      if (inner.has_value() && it->first == *inner) {
-        return known(!it->second);
+      if (inner.has_value() && fact.first == *inner) {
+        return known(!fact.second);
       }
     }
     return t;
@@ -1202,6 +1203,7 @@ class Evaluator {
   std::vector<Value> mergeLists(Truth c, const std::vector<Value>& a, const std::vector<Value>& b) {
     std::vector<Value> out;
     const std::size_t count = std::max(a.size(), b.size());
+    out.reserve(count);
     for (std::size_t i = 0; i < count; ++i) {
       out.push_back(merge(c, i < a.size() ? a[i] : nil(), i < b.size() ? b[i] : nil()));
     }
@@ -3436,6 +3438,7 @@ class Evaluator {
       nodes.push_back(nodeOf(argument(args, i, "sample", line)));
     }
     std::vector<Value> out;
+    out.reserve(grid.components);
     for (int component = 0; component < grid.components; ++component) {
       out.push_back(number(Number::at(arena_.lookup(grid.id, component, nodes))));
     }

@@ -40,7 +40,7 @@ class LuaOracle : public reader::scripting::DataReader {
   LuaOracle(LuaOracle&& other) noexcept = delete;
   LuaOracle& operator=(LuaOracle&& other) noexcept = delete;
 
-  explicit LuaOracle(const std::string& code);
+  explicit LuaOracle(std::string code);
 
   const std::vector<std::string>& inputVars() override { return inputs_; }
 

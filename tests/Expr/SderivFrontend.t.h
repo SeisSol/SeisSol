@@ -1845,6 +1845,7 @@ TEST_SUITE("SderivFrontend") {
     // the grids of a program: their names, and their files relative to the directory
     const auto grids = [&](const Program& program) {
       std::vector<std::string> list;
+      list.reserve(program.grids().size());
       for (std::size_t g = 0; g < program.grids().size(); ++g) {
         list.push_back(
             program.gridNames()[g].name + ": " +

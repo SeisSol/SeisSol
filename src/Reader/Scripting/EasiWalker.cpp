@@ -256,7 +256,7 @@ class Walker {
   /// The values a map gives at `in`, its own outputs, before its components: those of a
   /// ConstantMap, an AffineMap, a PolynomialMap, an EvalModel and an ASAGI grid.
   Values mapped(const YAML::Node& node, const Values& in, NodeId reach) {
-    const std::string tag = node.Tag();
+    const std::string& tag = node.Tag();
     Values out;
     if (tag == "!ConstantMap") {
       for (const auto& [name, value] : as<std::map<std::string, double>>(node, "map")) {
@@ -763,7 +763,7 @@ class Walker {
       along = evaluate(map, in, supplied, reach).begin()->second;
     }
     // easi's layers accept every depth but NaN
-    const YAML::Node at = map;
+    const YAML::Node& at = map;
     require(reach,
             pw(Fn::Eq, along.node, along.node),
             "Could not find model for point (" + where(at) + ").");
@@ -962,7 +962,7 @@ class Walker {
   /// Whether a component, as a component of a composite, accepts a point at `in`: NoNode where it
   /// accepts every point.
   NodeId accepts(const YAML::Node& node, const Values& in) {
-    const std::string tag = node.Tag();
+    const std::string& tag = node.Tag();
     if (tag == "!Include") {
       const auto [root, path] = included(node);
       files_.push_back(path);
@@ -1065,7 +1065,7 @@ class Walker {
                   const Values& in,
                   const std::set<std::string>& wanted,
                   NodeId reach) {
-    const std::string tag = node.Tag();
+    const std::string& tag = node.Tag();
     if (tag == "!Include") {
       // easi reads an included file with the dimensions of the root
       const auto [root, path] = included(node);
@@ -1233,7 +1233,7 @@ class Walker {
   /// The parameters a component supplies at `in` (easi's suppliedParameters()): those of its
   /// components, or its own.
   std::set<std::string> suppliedBy(const YAML::Node& node, const std::set<std::string>& in) {
-    const std::string tag = node.Tag();
+    const std::string& tag = node.Tag();
     if (tag == "!Include") {
       const auto [root, path] = included(node);
       files_.push_back(path);

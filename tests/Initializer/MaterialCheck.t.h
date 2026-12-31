@@ -99,6 +99,7 @@ TEST_CASE("Material check: the message names the parameters a file may leave out
 template <typename MaterialT>
 std::vector<std::pair<std::string, double MaterialT::*>> parametersOf() {
   std::vector<std::pair<std::string, double MaterialT::*>> parameters;
+  parameters.reserve(MaterialT::ParameterList.size());
   for (const auto& parameter : MaterialT::ParameterList) {
     parameters.emplace_back(parameter.first, parameter.second);
   }

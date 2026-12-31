@@ -150,10 +150,12 @@ GridData tableGridData(const TextTable& table,
                              " coordinates, not " + std::to_string(coordinates.size()));
   }
   std::vector<const std::vector<double>*> axes;
+  axes.reserve(coordinates.size());
   for (const auto& name : coordinates) {
     axes.push_back(columnOf(name));
   }
   std::vector<const std::vector<double>*> values;
+  values.reserve(components.size());
   for (const auto& name : components) {
     values.push_back(columnOf(name));
   }

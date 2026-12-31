@@ -24,13 +24,13 @@ inline bool isDevice(BackendKind kind) {
 #ifdef ACL_DEVICE
 /// The device of the tests, set up at the first call.
 inline ::device::AbstractAPI& deviceApi() {
-  static const bool initialized = [] {
+  static const bool Initialized = [] {
     const auto& device = ::device::DeviceInstance::instance();
     device.api().setDevice(0);
     device.api().initialize();
     return true;
   }();
-  static_cast<void>(initialized);
+  static_cast<void>(Initialized);
   return ::device::DeviceInstance::instance().api();
 }
 #endif

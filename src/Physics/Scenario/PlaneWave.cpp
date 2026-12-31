@@ -26,7 +26,6 @@
 #include <complex>
 #include <cstddef>
 #include <initializer_list>
-#include <math.h>
 #include <memory>
 #include <optional>
 #include <string>

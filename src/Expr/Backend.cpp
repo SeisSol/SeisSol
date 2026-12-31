@@ -223,12 +223,12 @@ std::vector<PointRange> toPointRanges(const Binding& binding) {
 template <typename T>
 class InterpreterKernel final : public Kernel {
   public:
-  InterpreterKernel(const Program& program,
+  InterpreterKernel(Program program,
                     Binding& binding,
                     LoweredProgram lowered,
                     std::unique_ptr<StoreArrays> grids,
                     const InterpreterOptions& options)
-      : program_(program), binding_(&binding), lowered_(std::move(lowered)),
+      : program_(std::move(program)), binding_(&binding), lowered_(std::move(lowered)),
         grids_(std::move(grids)), options_(options),
         interpreter_(program_, lowered_, grids_.get(), options),
         partitions_(toPointRanges(binding)), needsPrecompute_(lowered_.hasPrecompute()) {}
@@ -716,11 +716,9 @@ std::shared_ptr<Tracker>
 /// Not checked: a call whose outputs cannot be read back (a computed column).
 class CheckedKernel final : public Kernel {
   public:
-  CheckedKernel(std::unique_ptr<Kernel> inner,
-                const Program& program,
-                Binding& binding,
-                GridStore& grids)
-      : inner_(std::move(inner)), program_(program), binding_(&binding), grids_(&grids) {}
+  CheckedKernel(std::unique_ptr<Kernel> inner, Program program, Binding& binding, GridStore& grids)
+      : inner_(std::move(inner)), program_(std::move(program)), binding_(&binding), grids_(&grids) {
+  }
 
   void precompute(const DataTable& table) override { inner_->precompute(table); }
 
@@ -1763,8 +1761,8 @@ struct Records {
 };
 
 Records& records() {
-  static Records Instance;
-  return Instance;
+  static Records instance;
+  return instance;
 }
 
 bool recording() {
@@ -1826,6 +1824,7 @@ void writeRecord(const Program& program,
   tracker->grids = grids;
   tracker->path = path;
   std::vector<std::pair<std::size_t, std::size_t>> points;
+  points.reserve(record.sample.size());
   for (std::size_t k = 0; k < record.sample.size(); ++k) {
     points.emplace_back(record.sample[k].point, k);
   }

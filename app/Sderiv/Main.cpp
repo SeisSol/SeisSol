@@ -975,7 +975,7 @@ int main(int argc, char* argv[]) {
     std::cout << Usage;
     return all.empty() ? 1 : 0;
   }
-  const std::string command = all[0];
+  const std::string& command = all[0];
   const std::vector<std::string> args(all.begin() + 1, all.end());
   int status = 1;
   if (command == "check") {

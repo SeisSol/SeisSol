@@ -1076,6 +1076,7 @@ TEST_CASE("easi walker: Impala fails where easi's conversion fails, and computes
     const auto& precode = maps[m];
     const std::unordered_map<std::string, std::string> code(precode.begin(), precode.end());
     std::vector<sc::ImpalaEntry> entries;
+    entries.reserve(code.size());
     for (const auto& [name, text] : code) {
       entries.push_back(sc::ImpalaEntry{.name = name, .code = text, .line = 1, .literal = true});
     }
@@ -1534,6 +1535,7 @@ TEST_CASE("easi walker: a point no component accepts fails a check, as easi fail
   points.group = {1.0, 1.0, 2.0, 1.0, 3.0};
   const auto failures = failuresOf(program, points);
   std::vector<std::size_t> failing;
+  failing.reserve(failures.size());
   for (const auto& [check, point] : failures) {
     failing.push_back(point);
   }

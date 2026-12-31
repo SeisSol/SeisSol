@@ -241,7 +241,7 @@ void dispatchPoints(std::vector<double>& inputs, std::size_t& points) {
     z.push_back(i % 3 == 0 ? 12.5 + 0.1 * i : 17.5 - 0.05 * i);
   }
   points = x.size();
-  inputs = x;
+  inputs = std::move(x);
   inputs.insert(inputs.end(), z.begin(), z.end());
 }
 

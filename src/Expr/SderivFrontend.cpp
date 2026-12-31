@@ -1083,11 +1083,8 @@ class Lowering {
         return;
       }
       const auto lengths = partsOf(type).lengths;
-      for (auto length = lengths.rbegin(); length != lengths.rend(); ++length) {
-        stack.push_back({.id = length->first,
-                         .names = length->second ? names : nullptr,
-                         .frame = frame,
-                         .length = true});
+      for (const auto& [id, own] : std::views::reverse(lengths)) {
+        stack.push_back({.id = id, .names = own ? names : nullptr, .frame = frame, .length = true});
       }
     };
     // the types and the value of a definition, where its parameters are bound, and the lengths the
@@ -1149,8 +1146,8 @@ class Lowering {
       };
       // the parts of a node are walked in the order of the source, so the last is pushed first
       const auto pushAll = [&](const std::vector<SurfaceId>& parts) {
-        for (auto each = parts.rbegin(); each != parts.rend(); ++each) {
-          push(*each, names);
+        for (const SurfaceId part : std::views::reverse(parts)) {
+          push(part, names);
         }
       };
       // a call of the definition `definition` keeps a state of its own where that keeps one
@@ -1471,8 +1468,8 @@ class Lowering {
       if (expression.kind == TypeExpression::Kind::Array) {
         parts.lengths.emplace_back(expression.length, own);
       }
-      for (auto item = expression.items.rbegin(); item != expression.items.rend(); ++item) {
-        stack.emplace_back(*item, own);
+      for (const SurfaceId item : std::views::reverse(expression.items)) {
+        stack.emplace_back(item, own);
       }
     }
     return parts;
@@ -1958,7 +1955,7 @@ class Lowering {
   /// `a and b` and `a or b` are what land and lor give, where `b` decides only: `b` as a truth
   /// value where `a` is true, else 0; 1 where `a` is true, else `b` as a truth value -- a select,
   /// so that a value `b` alone reads is used only where it decides.
-  Value comparisonOrLogic(const SurfaceNode& at, Value a, Value b) {
+  Value comparisonOrLogic(const SurfaceNode& at, const Value& a, const Value& b) {
     auto& arena = program_.arena();
     const std::string what = "`" + at.text + "`";
     const auto& op = at.text;
@@ -2187,7 +2184,10 @@ class Lowering {
   }
 
   /// The operation `fn` of `args`, leaf by leaf.
-  Value pointwise(const SurfaceNode& at, const std::string& what, Fn fn, std::vector<Value> args) {
+  Value pointwise(const SurfaceNode& at,
+                  const std::string& what,
+                  Fn fn,
+                  const std::vector<Value>& args) {
     return leafwise(at, what, args, [&](const std::vector<NodeId>& n) {
       auto& arena = program_.arena();
       return n.size() == 1   ? arena.pw(fn, n[0])
@@ -2416,6 +2416,7 @@ class Lowering {
     for (std::size_t i = 0; i < left.size(); ++i) {
       for (std::size_t j = 0; j < right.front().size(); ++j) {
         std::vector<NodeId> column;
+        column.reserve(right.size());
         for (const auto& row : right) {
           column.push_back(row[j]);
         }
@@ -2424,6 +2425,7 @@ class Lowering {
     }
     if (!rightMatrix) {
       std::vector<NodeId> vector;
+      vector.reserve(product.size());
       for (const auto& row : product) {
         vector.push_back(row.front());
       }
@@ -2486,6 +2488,7 @@ class Lowering {
           node, args[0], 1, (name == "range" ? MostRange : MostEye) + 1, "the argument of " + what);
       if (name == "range") {
         std::vector<Value> items;
+        items.reserve(n);
         for (std::size_t i = 0; i < n; ++i) {
           items.push_back(Value::number(arena.konst(static_cast<double>(i))));
         }
@@ -2631,10 +2634,9 @@ class Lowering {
   /// itself: so what a message says of a function names where it is called, and of one of a module
   /// that is imported what leads there.
   [[nodiscard]] SderivError::Call callAround(int position) const {
-    for (auto site = sites_.rbegin(); site != sites_.rend(); ++site) {
-      if (site->function != nullptr && site->node->module == 0 &&
-          site->node->position != position) {
-        return {.function = *site->function, .position = site->node->position};
+    for (const auto& site : std::views::reverse(sites_)) {
+      if (site.function != nullptr && site.node->module == 0 && site.node->position != position) {
+        return {.function = *site.function, .position = site.node->position};
       }
     }
     return {};
@@ -2644,9 +2646,9 @@ class Lowering {
   /// first.
   [[nodiscard]] std::vector<int> callsAround() const {
     std::vector<int> positions;
-    for (auto site = sites_.rbegin(); site != sites_.rend(); ++site) {
-      if (site->function != nullptr && site->node->module == 0) {
-        positions.push_back(site->node->position);
+    for (const auto& site : std::views::reverse(sites_)) {
+      if (site.function != nullptr && site.node->module == 0) {
+        positions.push_back(site.node->position);
       }
     }
     return positions;
@@ -2825,6 +2827,7 @@ class Lowering {
       return Value::number(program_.arena().field(name));
     }
     std::vector<Value> items;
+    items.reserve(type.names.size());
     for (const auto& field : type.names) {
       items.push_back(Value::number(program_.arena().field(field)));
     }
@@ -2834,7 +2837,7 @@ class Lowering {
   /// `value`, of `at`, as a value of `type` in `scope` where that is one; `what` and `name` say
   /// what it is.
   [[gnu::noinline]] Value conformed(const SurfaceNode& at,
-                                    Value value,
+                                    const Value& value,
                                     TypeId type,
                                     Scope* scope,
                                     const char* what,
@@ -3193,8 +3196,8 @@ private:
       spine.push_back(surface_[spine.back()].a);
     }
     Value value = lower(surface_[spine.back()].a, scope);
-    for (auto link = spine.rbegin(); link != spine.rend(); ++link) {
-      const SurfaceNode& binary = surface_[*link];
+    for (const SurfaceId link : std::views::reverse(spine)) {
+      const SurfaceNode& binary = surface_[link];
       if (auto known = decided(binary, value); known.has_value()) {
         value = std::move(*known);
         continue;
@@ -3764,6 +3767,7 @@ private:
     const auto coords = coordinatesOf(node, dataset, args);
     const GridId grid = gridOf(dataset);
     std::vector<Value> items;
+    items.reserve(components.size());
     for (std::size_t c = 0; c < components.size(); ++c) {
       items.push_back(
           Value::number(program_.arena().lookup(grid, static_cast<std::int32_t>(c), coords)));
@@ -3994,9 +3998,9 @@ struct ModuleSource {
 
 /// The module of the position `position`.
 const ModuleSource& moduleAt(const std::vector<ModuleSource>& sources, int position) {
-  for (auto source = sources.rbegin(); source != sources.rend(); ++source) {
-    if (position >= source->base) {
-      return *source;
+  for (const auto& source : std::views::reverse(sources)) {
+    if (position >= source.base) {
+      return source;
     }
   }
   return sources.front();
@@ -4546,6 +4550,7 @@ void compileModules(const std::string& source,
   }
   // and those of the checks
   std::vector<NodeId> checkRoots;
+  checkRoots.reserve(parsed.checks.size());
   for (const auto& check : parsed.checks) {
     checkRoots.push_back(lowering.lower(check.first, "the condition of a check"));
   }

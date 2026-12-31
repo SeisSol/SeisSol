@@ -365,6 +365,8 @@ PYBIND11_MODULE(sderiv, module) {
   });
   py::register_exception<seissol::expr::EvaluationError>(
       module, "EvaluationError", PyExc_RuntimeError);
+  // (pybind11 calls a function that takes the pointer by value)
+  // NOLINTNEXTLINE(performance-unnecessary-value-param)
   py::register_exception_translator([](std::exception_ptr pointer) {
     try {
       if (pointer) {

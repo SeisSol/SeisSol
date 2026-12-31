@@ -401,6 +401,7 @@ class Prover {
       tryPointsOf(Bounds::Part& from, NodeId root, Bounds::Part& part) {
     const std::size_t count = inputs_.size();
     std::vector<std::array<double, 3>> values;
+    values.reserve(inputs_.size());
     for (const NodeId input : inputs_) {
       values.push_back(triedValues(input, from));
     }
@@ -495,6 +496,7 @@ class Prover {
   [[nodiscard]] std::optional<bool>
       tryPoint(const std::vector<double>& values, NodeId root, Bounds::Part& part, bool explain) {
     std::vector<std::pair<NodeId, Interval>> at;
+    at.reserve(values.size());
     for (std::size_t k = 0; k < values.size(); ++k) {
       at.emplace_back(inputs_[k], Interval::of(values[k]));
     }
@@ -554,6 +556,7 @@ class Prover {
     constexpr std::size_t Points = 64;
     static constexpr std::array<double, 8> Primes{2, 3, 5, 7, 11, 13, 17, 19};
     std::vector<Interval> ranges;
+    ranges.reserve(inputs_.size());
     for (const NodeId input : inputs_) {
       ranges.push_back(bounds_.value(input, part));
     }
@@ -1118,6 +1121,7 @@ Proofs prove(const Program& program, const Domain& domain, const ProofOptions& o
 
 Program withoutProven(const Program& program, const Proofs& proofs) {
   std::vector<bool> keep;
+  keep.reserve(proofs.checks.size());
   for (const Proof& proof : proofs.checks) {
     keep.push_back(proof.verdict != Verdict::Proven);
   }

@@ -977,8 +977,8 @@ class DeviceReports {
   /// Never destroyed: the store of the grids may live until the process ends, and its copies with
   /// it, which take themselves out.
   static DeviceReports& instance() {
-    static auto* const reports = new DeviceReports;
-    return *reports;
+    static auto* const Reports = new DeviceReports;
+    return *Reports;
   }
 
   void add(const void* who, std::function<void()> report) {
@@ -1536,7 +1536,7 @@ struct HostOperands {
 
 class RtcGpuKernel final : public Kernel {
   public:
-  RtcGpuKernel(const Program& program,
+  RtcGpuKernel(Program program,
                Binding& binding,
                LoweredProgram lowered,
                DeviceFunction function,
@@ -1546,8 +1546,8 @@ class RtcGpuKernel final : public Kernel {
                df::GridStore& store,
                GpuLayout layout,
                const BackendOptions& options)
-      : program_(program), binding_(&binding), lowered_(std::move(lowered)), function_(function),
-        target_(target), queue_(options.deviceQueue),
+      : program_(std::move(program)), binding_(&binding), lowered_(std::move(lowered)),
+        function_(function), target_(target), queue_(options.deviceQueue),
         accessible_(accessibilityCheck(target, options.deviceQueue)), grids_(std::move(grids)),
         store_(&store), layout_(std::move(layout)), raise_(options.raise),
         pointValues_(options.pointValues) {
@@ -1893,6 +1893,7 @@ class RtcGpuKernel final : public Kernel {
     // the cells of the points, each once
     const std::size_t pointsPerCell = program_.pointsPerCell();
     std::vector<std::size_t> cells;
+    cells.reserve(points.size());
     for (const std::size_t point : points) {
       cells.push_back(point / pointsPerCell);
     }

@@ -690,7 +690,7 @@ using StageFn = void (*)(const T*,
 template <typename T>
 class RtcCpuKernel final : public Kernel {
   public:
-  RtcCpuKernel(const Program& program,
+  RtcCpuKernel(Program program,
                Binding& binding,
                LoweredProgram lowered,
                const Artifact& artifact,
@@ -699,9 +699,9 @@ class RtcCpuKernel final : public Kernel {
                std::vector<const reader::datafield::Grid*> grids,
                std::vector<std::string> gridPaths,
                const BackendOptions& options)
-      : program_(program), binding_(&binding), lowered_(std::move(lowered)), store_(&store),
-        grids_(std::move(grids)), gridPaths_(std::move(gridPaths)), raise_(options.raise),
-        pointValues_(options.pointValues), descriptors_(grids_.size()),
+      : program_(std::move(program)), binding_(&binding), lowered_(std::move(lowered)),
+        store_(&store), grids_(std::move(grids)), gridPaths_(std::move(gridPaths)),
+        raise_(options.raise), pointValues_(options.pointValues), descriptors_(grids_.size()),
         precompute_(reinterpret_cast<StageFn<T>>(artifact.precompute)),
         run_(reinterpret_cast<StageFn<T>>(artifact.run)), tileSize_(tileSize),
         inputTile_(static_cast<std::size_t>(std::max<std::size_t>(1, binding.inputs().size())) *

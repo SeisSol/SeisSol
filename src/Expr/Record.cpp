@@ -1293,10 +1293,10 @@ Record mergeRecords(const std::vector<Record>& records, reader::datafield::GridS
         std::ranges::all_of(checks, [&](const std::string& check) { return check == checks[0]; });
     merged.head.emplace_back("check", same ? checks[0] : "differs between the ranks");
     if (!same) {
-      for (std::size_t r = 0; r < records.size(); ++r) {
-        for (const auto& [key, value] : records[r].head) {
+      for (const auto& record : records) {
+        for (const auto& [key, value] : record.head) {
           if (key == "check") {
-            merged.head.emplace_back("check of " + rankName(records[r]), value);
+            merged.head.emplace_back("check of " + rankName(record), value);
           }
         }
       }
