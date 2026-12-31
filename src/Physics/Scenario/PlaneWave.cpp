@@ -7,6 +7,7 @@
 
 #include "Physics/Scenario/PlaneWave.h"
 
+#include "Common/Concat.h"
 #include "Common/ConfigDispatch.h"
 #include "Common/ConfigRegistry.h"
 #include "Common/ConfigValue.h"
@@ -41,7 +42,6 @@ namespace seissol::physics {
 
 namespace {
 
-using scenario::concat;
 using scenario::literal;
 
 /// theta of a mode: Re(omega) t - k.(x - o) + phi, in the order in which a complex argument of

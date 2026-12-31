@@ -7,6 +7,7 @@
 
 #include "Expr/Core.h"
 
+#include "Common/Concat.h"
 #include "Common/FromChars.h"
 #include "Common/NumberText.h"
 #include "Common/Utf8.h"
@@ -918,8 +919,11 @@ class Loader {
     for (const auto& each : required) {
       if (!given.contains(each)) {
         fail(at,
-             "the dataset `" + gridName + "` gives no " + each +
-                 "; the core format has no defaults");
+             concat({"the dataset `",
+                     gridName,
+                     "` gives no ",
+                     each,
+                     "; the core format has no defaults"}));
       }
     }
     const std::set<std::string> distinct(spec.components.begin(), spec.components.end());
@@ -1678,7 +1682,7 @@ class Printer {
         const std::string defined = freshName();
         const std::string value = operation(id);
         names_[static_cast<std::size_t>(id)] = defined;
-        out += "def " + defined + " = " + value + "\n";
+        out += concat({"def ", defined, " = ", value, "\n"});
         continue;
       }
       stack.emplace_back(id, true);

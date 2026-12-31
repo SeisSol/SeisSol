@@ -11,6 +11,7 @@
 
 #include <doctest.h>
 
+#include "Common/Concat.h"
 #include "Expr/Bounds.h"
 #include "Expr/Interval.h"
 #include "Expr/Ir.h"
@@ -277,8 +278,10 @@ TEST_SUITE("expr proofs") {
         "def rho = if group == 1 then 2600 else if group == 2 then 2700 else 0\n";
     const std::string known = "check group == 1 or group == 2, \"a group with a density\"\n";
     const std::string dense = "check rho > 0, \"dense\"\n";
-    CHECK(verdicts(density + known + dense + "out a = rho\n") == "fails at group = 3\nproven");
-    CHECK(verdicts(density + dense + known + "out a = rho\n") == "fails at group = 3\nproven");
+    CHECK(verdicts(concat({density, known, dense, "out a = rho\n"})) ==
+          "fails at group = 3\nproven");
+    CHECK(verdicts(concat({density, dense, known, "out a = rho\n"})) ==
+          "fails at group = 3\nproven");
     ProofOptions options;
     options.outputCases = 20;
     const Proofs proofs = prove(translated(density + known + "out a = rho\n"), mesh(), options);

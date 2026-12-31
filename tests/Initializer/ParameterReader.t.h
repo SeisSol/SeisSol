@@ -7,6 +7,7 @@
 
 #include <doctest.h>
 
+#include "Common/Concat.h"
 #include "Common/Filesystem.h"
 #include "Initializer/Parameters/ParameterReader.h"
 
@@ -262,7 +263,7 @@ TEST_CASE("ParameterReader readPath" * doctest::test_suite("initializer")) {
     const auto file = std::filesystem::canonical(directory + "/material.yaml").string();
     for (const std::string kind : {"easi", "lua", "sderiv", "python"}) {
       CAPTURE(kind);
-      CHECK(reader.readPath(kind) == std::optional<std::string>(kind + ":" + file));
+      CHECK(reader.readPath(kind) == std::optional<std::string>(concat({kind, ":", file})));
     }
     CHECK(reader.readPath("nowhere") == std::optional<std::string>("python:absent.py"));
   }

@@ -6,6 +6,7 @@
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 #include "Expr/Codegen.h"
 
+#include "Common/Concat.h"
 #include "Common/NumberText.h"
 #include "Expr/Interp.h"
 #include "Expr/Ir.h"
@@ -271,8 +272,23 @@ void emitPercentileFunctions(std::ostringstream& out,
     const std::string t = typeName(type);
     // a negative zero before a positive one, which compare equal: by their reciprocals
     const auto before = [&](const std::string& x, const std::string& y) {
-      return "(" + x + " < " + y + " || (" + x + " == " + y + " && (" + t + ")1 / " + x + " < (" +
-             t + ")1 / " + y + "))";
+      return concat({"(",
+                     x,
+                     " < ",
+                     y,
+                     " || (",
+                     x,
+                     " == ",
+                     y,
+                     " && (",
+                     t,
+                     ")1 / ",
+                     x,
+                     " < (",
+                     t,
+                     ")1 / ",
+                     y,
+                     "))"});
     };
     const std::string infinite = " > 1.7976931348623157e308";
     out << "/* the percentile p of the n values at v, which it reorders (Kind::Percentile) */\n"

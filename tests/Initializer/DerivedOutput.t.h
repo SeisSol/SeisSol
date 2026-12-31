@@ -8,6 +8,7 @@
 #include "doctest.h"
 
 #include "Alignment.h"
+#include "Common/Concat.h"
 #include "Common/ConfigDispatch.h"
 #include "Common/Constants.h"
 #include "Common/Real.h"
@@ -1172,8 +1173,8 @@ TEST_CASE("DerivedOutput: a parameter of the material is one value per cell") {
   // without derivatives
   for (const auto& spelling : {"dx_" + first, first + "_r1"}) {
     CAPTURE(spelling);
-    CHECK_THROWS_AS(DerivedProgram(expr::compileSderivModule("in " + spelling +
-                                                             "\nout def a = " + spelling + "\n"),
+    CHECK_THROWS_AS(DerivedProgram(expr::compileSderivModule(
+                                       concat({"in ", spelling, "\nout def a = ", spelling, "\n"})),
                                    withParameters(sources()),
                                    refinedGeometry(1)),
                     std::invalid_argument);
@@ -1341,7 +1342,7 @@ TEST_CASE("DerivedOutput: a program has the variants of its points, whatever it 
   for (const std::string& input : {std::string("dt"), quantity}) {
     CAPTURE(input);
     const auto program = expr::compileSderivModule(
-        "in " + input + "\nout def a = state s = 0 next s + " + input + "\n");
+        concat({"in ", input, "\nout def a = state s = 0 next s + ", input, "\n"}));
     const DerivedProgram onFaces(program, surfaceSources(), SurfacePoints(surfaceGeometry(1, 0)));
     REQUIRE(onFaces.variantCount() == Cell::NumFaces);
     for (std::size_t side = 0; side < Cell::NumFaces; ++side) {

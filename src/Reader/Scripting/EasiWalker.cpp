@@ -6,6 +6,7 @@
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 #include "EasiWalker.h"
 
+#include "Common/Concat.h"
 #include "Expr/Backend.h"
 #include "Expr/Core.h"
 #include "Expr/Ir.h"
@@ -555,8 +556,13 @@ class Walker {
     for (std::size_t d = 0; d < axes->size(); ++d) {
       if (!(*axes)[d].kind.has_value()) {
         fail(node,
-             "the coordinates of axis " + std::to_string(d) + " of " + variable + " in " + path +
-                 " neither increase nor decrease");
+             concat({"the coordinates of axis ",
+                     std::to_string(d),
+                     " of ",
+                     variable,
+                     " in ",
+                     path,
+                     " neither increase nor decrease"}));
       }
     }
     return *axes;

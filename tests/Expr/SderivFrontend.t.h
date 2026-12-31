@@ -14,6 +14,7 @@
 
 #include <doctest.h>
 
+#include "Common/Concat.h"
 #include "Expr/Backend.h"
 #include "Expr/Binding.h"
 #include "Expr/Program.h"
@@ -1232,9 +1233,14 @@ TEST_SUITE("SderivFrontend") {
     for (int i = 1; i < 60; ++i) {
       const std::string before = std::to_string(i - 1) + "(f, x)";
       for (const char* name : {"a", "b"}) {
-        chain += std::string("def ") + name + std::to_string(i) +
-                 "(f : (number) -> number, x) = a" + before + (name[0] == 'a' ? " + b" : " * b") +
-                 before + "\n";
+        chain += concat({"def ",
+                         name,
+                         std::to_string(i),
+                         "(f : (number) -> number, x) = a",
+                         before,
+                         (name[0] == 'a' ? " + b" : " * b"),
+                         before,
+                         "\n"});
       }
     }
     CHECK(compileSderivModule(chain + "out u = a59(g, x)\n").outputs().size() == 1);
@@ -2557,7 +2563,7 @@ out def b = y
                           1) == std::vector<double>{3.0});
     // one with parameters may not: a call would no longer reach the function
     for (const std::string name : {"exp", "pi", "f32", "select", "lt", "gt", "ge", "lnot"}) {
-      mustReject("def " + name + "(v) = v\nout def u = " + name + "(1)\n",
+      mustReject(concat({"def ", name, "(v) = v\nout def u = ", name, "(1)\n"}),
                  "the definition `" + name + "` takes parameters and has the name");
     }
   }
@@ -2623,8 +2629,8 @@ out def b = y
     std::string source = "in x\ndef v0 = x\n";
     for (int i = 1; i <= 60; ++i) {
       const auto previous = "v" + std::to_string(i - 1);
-      source += "def v" + std::to_string(i) + " = " + previous + " * " + previous + " - " +
-                previous + "\n";
+      source += concat(
+          {"def v", std::to_string(i), " = ", previous, " * ", previous, " - ", previous, "\n"});
     }
     source += "out def u = v60\n";
     const auto program = compileSderivModule(source);
@@ -2636,7 +2642,7 @@ out def b = y
     std::string calls = "in x\ndef f(p) = p * p + 1.0\ndef w0 = x\n";
     for (int i = 1; i <= 40; ++i) {
       const auto previous = "w" + std::to_string(i - 1);
-      calls += "def w" + std::to_string(i) + " = f(" + previous + ") + f(" + previous + ")\n";
+      calls += concat({"def w", std::to_string(i), " = f(", previous, ") + f(", previous, ")\n"});
     }
     calls += "out def u = w40\n";
     CHECK_NOTHROW(static_cast<void>(compileSderivModule(calls)));
@@ -2705,9 +2711,18 @@ out def b = y
     for (int i = 1; i <= 60; ++i) {
       const std::string last = std::to_string(i - 1);
       const std::string next = std::to_string(i);
-      doubled += "def a" + next + " = a" + last + " + a" + last + "\n";
-      chosen += "def t" + next + " = if x > " + next + " then t" + last + " else (if x < " + next +
-                " then t" + last + " else 0)\n";
+      doubled += concat({"def a", next, " = a", last, " + a", last, "\n"});
+      chosen += concat({"def t",
+                        next,
+                        " = if x > ",
+                        next,
+                        " then t",
+                        last,
+                        " else (if x < ",
+                        next,
+                        " then t",
+                        last,
+                        " else 0)\n"});
     }
     const auto state = compileSderivModule(doubled + "state s = a60\nnext s = s + x\nout u = s\n");
     REQUIRE(state.state().size() == 1);

@@ -7,6 +7,7 @@
 #include "Grid.h"
 
 #include "Common/Bits.h"
+#include "Common/Concat.h"
 #include "GridFactory.h"
 #include "InlineGrid.h"
 #include "ScecGrid.h"
@@ -191,12 +192,12 @@ GridDesc gridDescOf(const GridSpec& spec) {
                                              {"time", spec.timeAxis.has_value()}};
   for (const auto& [name, present] : given) {
     if (present && !attributes.has(name)) {
-      fail("a dataset of the kind " + kindName + " has no " + name);
+      fail(concat({"a dataset of the kind ", kindName, " has no ", name}));
     }
   }
   for (const auto& name : attributes.required) {
     if (!given.at(name)) {
-      fail("a dataset of the kind " + kindName + " gives its " + name);
+      fail(concat({"a dataset of the kind ", kindName, " gives its ", name}));
     }
   }
   if (spec.components.empty()) {
@@ -248,7 +249,7 @@ GridDesc gridDescOf(const GridSpec& spec) {
         for (const auto& name : names) {
           list += (list.empty() ? "" : ", ") + name;
         }
-        fail("a SCEC file has no component \"" + component + "\"; it has " + list);
+        fail(concat({"a SCEC file has no component \"", component, "\"; it has ", list}));
       }
     }
     desc.columns = spec.components;

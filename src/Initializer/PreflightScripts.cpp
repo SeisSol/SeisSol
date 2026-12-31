@@ -7,6 +7,7 @@
 
 #include "PreflightScripts.h"
 
+#include "Common/Concat.h"
 #include "Common/ConfigDispatch.h"
 #include "Common/ConfigRegistry.h"
 #include "Common/ConfigValue.h"
@@ -610,11 +611,20 @@ class ScriptCheck {
                 ? " at " + at + " (and at " + std::to_string(failing - 1) + " more of the " +
                       std::to_string(evaluation.value().points) + " points looked at)"
                 : " anywhere" + (at.empty() ? std::string() : ", as at " + at);
-        findings_.problems.push_back(
-            condition ? "The material file " + path + " gives no valid material" + where + ": " +
-                            spec.message + " does not hold."
-                      : "The script " + path + " does not meet its check \"" + spec.message + "\"" +
-                            where + ".");
+        findings_.problems.push_back(condition ? concat({"The material file ",
+                                                         path,
+                                                         " gives no valid material",
+                                                         where,
+                                                         ": ",
+                                                         spec.message,
+                                                         " does not hold."})
+                                               : concat({"The script ",
+                                                         path,
+                                                         " does not meet its check \"",
+                                                         spec.message,
+                                                         "\"",
+                                                         where,
+                                                         "."}));
         continue;
       }
       known["verdict"] = "open";

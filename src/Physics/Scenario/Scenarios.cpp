@@ -7,6 +7,7 @@
 
 #include "Physics/Scenario/Scenarios.h"
 
+#include "Common/Concat.h"
 #include "Common/ConfigLayout.h"
 #include "Common/ConfigRegistry.h"
 #include "Common/ConfigValue.h"
@@ -32,7 +33,6 @@ namespace seissol::physics {
 
 namespace {
 
-using scenario::concat;
 using scenario::literal;
 
 /// The expression of a field that is the same in the stresses s_xx, s_yy and s_zz.

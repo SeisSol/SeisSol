@@ -6,6 +6,7 @@
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 #include "AsagiLite.h"
 
+#include "Common/Concat.h"
 #include "Grid.h"
 #include "GridFile.h"
 #include "Interpolation.h"
@@ -485,7 +486,7 @@ AsagiLiteGrid::Error AsagiLiteGrid::open(const std::string& filename,
         (fileAxes_[f].dimension.empty() ? std::string() : " (" + fileAxes_[f].dimension + ")") +
         " of " + varname;
     const auto problem = [&](const std::string& what) {
-      logWarning() << "AsagiLite:" << filename << ":" << (name + " " + what + ".").c_str();
+      logWarning() << "AsagiLite:" << filename << ":" << concat({name, " ", what, "."}).c_str();
       close();
       return Error::BadAxes;
     };

@@ -13,10 +13,8 @@
 #include "Physics/ScriptField.h"
 #include "Physics/ScriptScope.h"
 
-#include <initializer_list>
 #include <memory>
 #include <string>
-#include <string_view>
 #include <vector>
 
 // What the scenarios have in common that SeisSol writes as sderiv modules at setup: the constants
@@ -28,9 +26,6 @@ namespace seissol::physics::scenario {
 /// `value` as an sderiv literal that reads back as the same double, the shortest one; in
 /// parentheses if negative. A value that is not finite is a division that gives it.
 std::string literal(double value);
-
-/// `parts` one after the other.
-std::string concat(std::initializer_list<std::string_view> parts);
 
 using physics::parameterNamesOf;
 using physics::stateNamesOf;

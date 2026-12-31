@@ -18,11 +18,9 @@
 
 #include <cmath>
 #include <cstddef>
-#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <utils/logger.h>
 #include <vector>
@@ -39,14 +37,6 @@ std::string literal(double value) {
   }
   const std::string digits = shortestText(value);
   return std::signbit(value) ? "(" + digits + ")" : digits;
-}
-
-std::string concat(std::initializer_list<std::string_view> parts) {
-  std::string result;
-  for (const auto& part : parts) {
-    result.append(part);
-  }
-  return result;
 }
 
 std::vector<std::unique_ptr<InitialField>> scriptedFields(const std::string& source,

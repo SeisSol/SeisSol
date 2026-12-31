@@ -11,6 +11,7 @@
 // of this build, merges those of the ranks into the sample of all points, and compares two runs.
 
 #include "Common/Bits.h"
+#include "Common/Concat.h"
 #include "Common/NumberText.h"
 #include "Expr/Backend.h"
 #include "Expr/Bounds.h"
@@ -311,8 +312,8 @@ seissol::expr::Domain domainOf(const Program& program,
       inputs += (inputs.empty() ? "" : ", ") + input.name;
     }
     if (!known) {
-      fail(file + " has no input `" + name + "`" +
-           (inputs.empty() ? ", nor any other" : ", only " + inputs));
+      const std::string others = inputs.empty() ? ", nor any other" : ", only " + inputs;
+      fail(seissol::concat({file, " has no input `", name, "`", others}));
     }
     if (!domain.inputs.emplace(name, valuesOf(argument.substr(equals + 1))).second) {
       fail("the values of `" + name + "` are given twice");

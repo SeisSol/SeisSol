@@ -7,6 +7,7 @@
 
 #include <doctest.h>
 
+#include "Common/Concat.h"
 #include "Expr/Backend.h"
 #include "Expr/Binding.h"
 #include "Expr/Branches.h"
@@ -345,8 +346,13 @@ TEST_SUITE("expr branches") {
               "boundary = \"clamp\")\n";
     }
     for (int l = Layers - 1; l >= 0; --l) {
-      value = "select(lt(z, " + std::to_string(12 + 3 * l) + "), g" + std::to_string(l) +
-              ".v(x, z) * exp(x) + sin(z), " + value + ")";
+      value = concat({"select(lt(z, ",
+                      std::to_string(12 + 3 * l),
+                      "), g",
+                      std::to_string(l),
+                      ".v(x, z) * exp(x) + sin(z), ",
+                      value,
+                      ")"});
     }
     text += "out u = " + value + "\n";
     const Program program = loadCore(text, "");

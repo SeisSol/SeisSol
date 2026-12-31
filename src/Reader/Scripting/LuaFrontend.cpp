@@ -7,6 +7,7 @@
 #include "LuaFrontend.h"
 
 #include "Common/Bits.h"
+#include "Common/Concat.h"
 #include "Common/NumberText.h"
 #include "Expr/Interp.h"
 #include "Expr/Ir.h"
@@ -1312,8 +1313,8 @@ class Evaluator {
         } else {
           const std::string tx = typeName(x.type);
           const std::string ty = typeName(y.type);
-          luaError(tx == ty ? "attempt to compare two " + tx + " values"
-                            : "attempt to compare " + tx + " with " + ty,
+          luaError(tx == ty ? concat({"attempt to compare two ", tx, " values"})
+                            : concat({"attempt to compare ", tx, " with ", ty}),
                    guard,
                    line);
           continue;
@@ -2779,7 +2780,7 @@ class Evaluator {
     const auto library = [&](const std::string& name, const std::vector<std::string>& functions) {
       const int id = newTable();
       for (const auto& function : functions) {
-        set(id, function, builtin(name + "." + function));
+        set(id, function, builtin(concat({name, ".", function})));
       }
       set(globals_, name, table(id));
       return id;
@@ -3008,7 +3009,9 @@ class Evaluator {
     for (const auto& interpolation : declared.interpolation) {
       if (!datafield::parseInterpolation(interpolation).has_value()) {
         throw LuaError(
-            0, "field `" + name + "` declares the unknown interpolation \"" + interpolation + "\"");
+            0,
+            concat(
+                {"field `", name, "` declares the unknown interpolation \"", interpolation, "\""}));
       }
     }
     declared.boundary = stringsOf(attribute("boundary"), name, "boundary");

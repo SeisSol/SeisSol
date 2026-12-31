@@ -7,6 +7,7 @@
 
 #include <doctest.h>
 
+#include "Common/Concat.h"
 #include "Expr/Backend.h"
 #include "Expr/Binding.h"
 #include "Expr/Core.h"
@@ -314,10 +315,12 @@ TEST_SUITE("expr layers") {
     for (const std::string knots : {"(1, 4)", "(1, 2, 4)"}) {
       const std::string values = knots == "(1, 4)" ? "((10), (40))" : "((10), (20), (40))";
       const Program program = loadCore(
-          "#!sderiv 1\nin z\ndataset m (kind = \"inline\", components = (\"a\"), knots = (" +
-              knots + "), values = " + values +
-              ", interpolation = \"cubic\", boundary = \"clamp\")\n"
-              "def t0 = m.a(z)\nout a = t0\n",
+          concat({"#!sderiv 1\nin z\ndataset m (kind = \"inline\", components = (\"a\"), knots = (",
+                  knots,
+                  "), values = ",
+                  values,
+                  ", interpolation = \"cubic\", boundary = \"clamp\")\n",
+                  "def t0 = m.a(z)\nout a = t0\n"}),
           "");
       CHECK(evaluate(program, {0, 1, 1.5, 2, 3, 4, 5}) ==
             std::vector<double>{10, 10, 15, 20, 30, 40, 40});
@@ -511,11 +514,14 @@ TEST_SUITE("expr layers") {
       CAPTURE(along);
       const std::string schemes =
           R"(interpolation = ("linear", ")" + along + "\"), boundary = \"clamp\")\n";
-      const Program inlined =
-          loadCore("#!sderiv 1\nin x, z\ndataset m (kind = \"inline\", components = (\"rho\"), "
-                   "knots = ((0, 1, 2), (0, 100, 1000, 1300, 5000)), values = (" +
-                       values + "), " + schemes + "def t0 = m.rho(x, z)\nout rho = t0\n",
-                   "");
+      const Program inlined = loadCore(
+          concat({"#!sderiv 1\nin x, z\ndataset m (kind = \"inline\", components = (\"rho\"), ",
+                  "knots = ((0, 1, 2), (0, 100, 1000, 1300, 5000)), values = (",
+                  values,
+                  "), ",
+                  schemes,
+                  "def t0 = m.rho(x, z)\nout rho = t0\n"}),
+          "");
       const auto expected = evaluateAt(inlined, {x, z});
       if (along == "previous") {
         // the layer above, a point on a knot in the layer above it
@@ -525,10 +531,12 @@ TEST_SUITE("expr layers") {
         CHECK(expected[3] == rhoAt(1, 1));
       }
       const Program fromFile =
-          loadCore("#!sderiv 1\nin x, z\ndataset m (kind = \"asagi\", path = \"" + path +
-                       "\", variable = \"rho\", components = (\"rho\"), axes = "
-                       "(\"uniform\", \"knots\"), " +
-                       schemes + "def t0 = m.rho(x, z)\nout rho = t0\n",
+          loadCore(concat({"#!sderiv 1\nin x, z\ndataset m (kind = \"asagi\", path = \"",
+                           path,
+                           "\", variable = \"rho\", components = (\"rho\"), axes = ",
+                           "(\"uniform\", \"knots\"), ",
+                           schemes,
+                           "def t0 = m.rho(x, z)\nout rho = t0\n"}),
                    "");
       for (const bool down : {false, true}) {
         CAPTURE(down);

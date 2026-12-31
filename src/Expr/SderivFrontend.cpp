@@ -7,6 +7,7 @@
 
 #include "Expr/SderivFrontend.h"
 
+#include "Common/Concat.h"
 #include "Common/NumberText.h"
 #include "Expr/Branches.h"
 #include "Expr/Core.h"
@@ -501,7 +502,8 @@ class Lowering {
         types.push_back(typeOfInput(function.paramTypes[i], function.position, what));
         for (const auto& name : namesOfInput(function.params[i], types.back())) {
           if (!names.insert(name).second) {
-            failAt(function.position, what + " is the input `" + name + "`, and so is another one");
+            failAt(function.position,
+                   concat({what, " is the input `", name, "`, and so is another one"}));
           }
         }
       }
@@ -635,9 +637,14 @@ class Lowering {
         by = output;
       } else if (*interval != own) {
         fail(surface_[every],
-             output + " is called every " + shortestText(own) + ", and " + by + " every " +
-                 shortestText(*interval) +
-                 "; the outputs of a module are one program, which has one interval");
+             concat({output,
+                     " is called every ",
+                     shortestText(own),
+                     ", and ",
+                     by,
+                     " every ",
+                     shortestText(*interval),
+                     "; the outputs of a module are one program, which has one interval"}));
       }
     }
     if (interval.has_value() && parsed_.every < 0 && without.has_value()) {
@@ -660,15 +667,18 @@ class Lowering {
         continue;
       }
       const std::string every = shortestText(call.interval);
+      const std::string known =
+          interval.has_value() ? concat({by, " is called every ", shortestText(*interval)})
+                               : concat({"the module gives no interval: `every ",
+                                         every,
+                                         "`, a declaration of it, or in the heads of its outputs, ",
+                                         "`out state def f(...) every ",
+                                         every,
+                                         " = ...`"});
+      const std::string& function = surface_[call.node].text;
       throw SderivError(
           "resolve",
-          "`" + surface_[call.node].text + "` is made for calls every " + every +
-              (interval.has_value()
-                   ? ", and " + by + " is called every " + shortestText(*interval)
-                   : ", and the module gives no interval: `every " + every +
-                         "`, a declaration of it, or in the heads of its outputs, `out state def "
-                         "f(...) every " +
-                         every + " = ...`"),
+          concat({"`", function, "` is made for calls every ", every, ", and ", known}),
           surface_[call.node].position,
           call.around);
     }
@@ -4333,11 +4343,16 @@ void compileModules(const std::string& source,
   }
   for (const SurfaceId id : parsed.defs) {
     if (const auto& name = surface[id].text; stateNames.contains(name)) {
-      throw SderivError("state",
-                        "`" + name +
-                            "` is a state and a definition; the next value of a state is `next " +
-                            name + " = ...`, and an output of its name `out " + name + " = ...`",
-                        surface[id].position);
+      throw SderivError(
+          "state",
+          concat({"`",
+                  name,
+                  "` is a state and a definition; the next value of a state is `next ",
+                  name,
+                  " = ...`, and an output of its name `out ",
+                  name,
+                  " = ...`"}),
+          surface[id].position);
     }
   }
   std::map<std::string, SurfaceId> nextValues;

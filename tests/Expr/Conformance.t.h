@@ -12,6 +12,7 @@
 
 #include <doctest.h>
 
+#include "Common/Concat.h"
 #include "DeviceSetup.h"
 #include "Expr/Backend.h"
 #include "Expr/Binding.h"
@@ -766,7 +767,7 @@ TEST_SUITE("expr conformance") {
         }
         // what the check allows a deviation for: a function, or a division through OpenCL
         calls = calls || kind < 2 || (kind == 19 && device == BackendKind::RtcOpenCl);
-        text += "def " + name + " = " + e + "\n";
+        text += concat({"def ", name, " = ", e, "\n"});
         values.push_back(name);
         unread.push_back(name);
       }

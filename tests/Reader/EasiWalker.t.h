@@ -7,6 +7,7 @@
 
 #include <doctest.h>
 
+#include "Common/Concat.h"
 #include "Expr/Backend.h"
 #include "Expr/Interp.h"
 #include "Expr/Lower.h"
@@ -1284,12 +1285,13 @@ TEST_CASE("easi walker: a SCEC file samples as easi's" * doctest::test_suite("re
   };
   const std::string head = "1 2\n1 1 10.0 10.0\n0 0 0.0 0.0 0.0 0.0\n";
   const std::string values = " 0 0 1 2 3 4 5 6 7 8 9 10\n";
-  CHECK(problem(head + "0 0" + values + "1 0" + values + "0 1" + values + "0 1" + values)
+  CHECK(problem(concat({head, "0 0", values, "1 0", values, "0 1", values, "0 1", values}))
             .find("bad.txt:7: the node (0, 1) is given twice") != std::string::npos);
-  CHECK(problem(head + "0 0" + values + "2 0" + values).find("bad.txt:5: the index along strike") !=
-        std::string::npos);
-  CHECK(problem(head + "0 0" + values + "1 0" + values + "0 1" + values).find("the file ends") !=
-        std::string::npos);
+  CHECK(problem(concat({head, "0 0", values, "2 0", values}))
+            .find("bad.txt:5: the index along strike") != std::string::npos);
+  CHECK(
+      problem(concat({head, "0 0", values, "1 0", values, "0 1", values})).find("the file ends") !=
+      std::string::npos);
   CHECK(problem("1 2\n1 1 -10.0 10.0\n0 0 0.0 0.0 0.0 0.0\n")
             .find("Degenerate grid in dimension 0") != std::string::npos);
 }
@@ -1355,9 +1357,11 @@ TEST_CASE("easi walker: the module stress of the library gives the bits of the s
     for (const auto& name : special->in) {
       inputs += (inputs.empty() ? "" : ", ") + name;
     }
-    const auto library =
-        expr::compileSderivModule("in p : {" + inputs + "}\nimport stress\nout stress." + function +
-                                  "(p) : stress.normalized\n");
+    const auto library = expr::compileSderivModule(concat({"in p : {",
+                                                           inputs,
+                                                           "}\nimport stress\nout stress.",
+                                                           function,
+                                                           "(p) : stress.normalized\n"}));
     REQUIRE(library.outputs().size() == special->out.size());
     const auto expected = valuesOf(walker);
     const auto actual = valuesOf(library);
@@ -1498,7 +1502,7 @@ TEST_CASE("easi walker: a grid that cannot be read says why" * doctest::test_sui
     const std::string said = problem(grid, variable);
     CAPTURE(said);
     CHECK(said.find("there is no grid `" + variable + "` to read in ") != std::string::npos);
-    CHECK(said.find(grid + ": " + reason) != std::string::npos);
+    CHECK(said.find(concat({grid, ": ", reason})) != std::string::npos);
   }
 }
 

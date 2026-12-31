@@ -7,6 +7,7 @@
 
 #include <doctest.h>
 
+#include "Common/Concat.h"
 #include "Expr/Backend.h"
 #include "Expr/Binding.h"
 #include "Expr/Codegen.h"
@@ -649,11 +650,32 @@ TEST_SUITE("ExprRtcCpu") {
     for (int i = 1; i <= Steps; ++i) {
       const auto previous = std::to_string(i - 1);
       const auto current = std::to_string(i);
-      source += "def v" + current + " = v" + previous + " - (v" + previous + " * v" + previous +
-                " * v" + previous + " - 2.0 - y) / (3.0 * v" + previous + " * v" + previous +
-                " + 1.0)\n";
-      source += "def w" + current + " = w" + previous + " - (w" + previous + " + sinh(w" +
-                previous + ") - x) / (1.0 + cosh(w" + previous + "))\n";
+      source += concat({"def v",
+                        current,
+                        " = v",
+                        previous,
+                        " - (v",
+                        previous,
+                        " * v",
+                        previous,
+                        " * v",
+                        previous,
+                        " - 2.0 - y) / (3.0 * v",
+                        previous,
+                        " * v",
+                        previous,
+                        " + 1.0)\n"});
+      source += concat({"def w",
+                        current,
+                        " = w",
+                        previous,
+                        " - (w",
+                        previous,
+                        " + sinh(w",
+                        previous,
+                        ") - x) / (1.0 + cosh(w",
+                        previous,
+                        "))\n"});
     }
     source +=
         "out def u = v" + std::to_string(Steps) + "\nout def w = w" + std::to_string(Steps) + "\n";
