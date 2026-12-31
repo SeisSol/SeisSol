@@ -26,6 +26,7 @@
 
 #include "Expr/Ir.h"
 #include "Expr/Lower.h"
+#include "Expr/Maths.h"
 #include "Expr/Program.h"
 #include "Reader/Datafield/Interpolation.h"
 
@@ -57,6 +58,10 @@ namespace seissol::expr {
 //     is, and the compilers of SeisSol and of the kernels may choose differently. Hence they are
 //     written out -- as a loop also many times faster with GCC, which calls the maths library for
 //     every value. A device computes its own fmin and fmax (pwText() in Codegen.cpp).
+//   * The functions that every maths library rounds in its own way come from `maths` (Maths.h): a
+//     kernel compiled for the processor calls them at the same addresses.
+//   * Pow with the exponent 2 is the product, as in Lua 5.4: it is rounded right, which pow(x, 2)
+//     of the maths library is not at one value in a thousand, and many times faster.
 //   * Sign is (x>0)-(x<0): zero for both signed zeros and for NaN.
 //   * Rcp is an exact 1/x, not a hardware reciprocal estimate. A backend that
 //     substitutes an approximation is no longer bit-comparable against this
@@ -71,36 +76,36 @@ namespace seissol::expr {
   UNARY(Neg, (-x))                                                                                 \
   UNARY(Sqrt, (std::sqrt(x)))                                                                      \
   UNARY(Abs, (std::abs(x)))                                                                        \
-  UNARY(Exp, (std::exp(x)))                                                                        \
-  UNARY(Log, (std::log(x)))                                                                        \
-  UNARY(Log2, (std::log2(x)))                                                                      \
-  UNARY(Log10, (std::log10(x)))                                                                    \
+  UNARY(Exp, (maths::exp(x)))                                                                      \
+  UNARY(Log, (maths::log(x)))                                                                      \
+  UNARY(Log2, (maths::log2(x)))                                                                    \
+  UNARY(Log10, (maths::log10(x)))                                                                  \
   UNARY(Sign, (T((x > T(0)) - (x < T(0)))))                                                        \
   UNARY(Floor, (std::floor(x)))                                                                    \
   UNARY(Ceil, (std::ceil(x)))                                                                      \
   UNARY(Round, (std::round(x)))                                                                    \
   UNARY(Rcp, (T(1) / x))                                                                           \
-  UNARY(Sin, (std::sin(x)))                                                                        \
-  UNARY(Cos, (std::cos(x)))                                                                        \
-  UNARY(Tan, (std::tan(x)))                                                                        \
-  UNARY(Asin, (std::asin(x)))                                                                      \
-  UNARY(Acos, (std::acos(x)))                                                                      \
-  UNARY(Atan, (std::atan(x)))                                                                      \
-  UNARY(Sinh, (std::sinh(x)))                                                                      \
-  UNARY(Cosh, (std::cosh(x)))                                                                      \
-  UNARY(Tanh, (std::tanh(x)))                                                                      \
-  UNARY(Asinh, (std::asinh(x)))                                                                    \
-  UNARY(Acosh, (std::acosh(x)))                                                                    \
-  UNARY(Atanh, (std::atanh(x)))                                                                    \
-  UNARY(Erf, (std::erf(x)))                                                                        \
+  UNARY(Sin, (maths::sin(x)))                                                                      \
+  UNARY(Cos, (maths::cos(x)))                                                                      \
+  UNARY(Tan, (maths::tan(x)))                                                                      \
+  UNARY(Asin, (maths::asin(x)))                                                                    \
+  UNARY(Acos, (maths::acos(x)))                                                                    \
+  UNARY(Atan, (maths::atan(x)))                                                                    \
+  UNARY(Sinh, (maths::sinh(x)))                                                                    \
+  UNARY(Cosh, (maths::cosh(x)))                                                                    \
+  UNARY(Tanh, (maths::tanh(x)))                                                                    \
+  UNARY(Asinh, (maths::asinh(x)))                                                                  \
+  UNARY(Acosh, (maths::acosh(x)))                                                                  \
+  UNARY(Atanh, (maths::atanh(x)))                                                                  \
+  UNARY(Erf, (maths::erf(x)))                                                                      \
   BINARY(Add, (x + y))                                                                             \
   BINARY(Sub, (x - y))                                                                             \
   BINARY(Mul, (x * y))                                                                             \
   BINARY(Div, (x / y))                                                                             \
-  BINARY(Pow, (std::pow(x, y)))                                                                    \
+  BINARY(Pow, (y == T(2) ? x * x : maths::pow(x, y)))                                              \
   BINARY(Min, ((y < x || x != x) ? y : x))                                                         \
   BINARY(Max, ((x < y || x != x) ? y : x))                                                         \
-  BINARY(Atan2, (std::atan2(x, y)))                                                                \
+  BINARY(Atan2, (maths::atan2(x, y)))                                                              \
   BINARY(Mod,                                                                                      \
          ((std::fmod(x, y) != T(0) && ((std::fmod(x, y) < T(0)) != (y < T(0))))                    \
               ? std::fmod(x, y) + y                                                                \

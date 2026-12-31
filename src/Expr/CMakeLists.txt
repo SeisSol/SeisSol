@@ -22,6 +22,7 @@ add_library(seissol-expr OBJECT
     Expand.cpp
     Interp.cpp
     Interval.cpp
+    Maths.cpp
     Bounds.cpp
     Proofs.cpp
     Record.cpp
@@ -41,6 +42,13 @@ target_link_libraries(seissol-expr PUBLIC seissol-common-properties)
 # into a fused multiply-add, which may happen here and not there. It checks this at its first use
 # (interpreterFault()).
 target_compile_options(seissol-expr PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${IEEE_MATH_OPTIONS}>")
+
+# nvc++ puts functions of its own in place of those of the maths library, also where a program takes
+# their address. Its cosine exceeds 1 at some numbers close to 0, which none may do for the proofs
+# of the checks (Interval.cpp).
+if (CMAKE_CXX_COMPILER_ID MATCHES "NVHPC|PGI")
+    set_source_files_properties(Maths.cpp PROPERTIES COMPILE_OPTIONS -Mnobuiltin)
+endif()
 
 # The compiled CPU backend loads its artifact with dlopen. It degrades to the
 # interpreter at run time when the toolchain is unusable, so this is the only

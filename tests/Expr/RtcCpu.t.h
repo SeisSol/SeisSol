@@ -16,6 +16,7 @@
 #include "Reader/Datafield/Grid.h"
 #include "Reader/Scripting/DataTable.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
@@ -23,6 +24,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace seissol::expr::test {
@@ -109,12 +111,64 @@ TEST_SUITE("ExprRtcCpu") {
   }
 
   TEST_CASE("substitution is token aware") {
-    // std::exp contains an `x`. A plain string replace of the operand
+    // maths::exp contains an `x`. A plain string replace of the operand
     // placeholder would corrupt the function name into something that still
     // compiles for some operand names and computes nonsense.
     const Program program = compileSderivModule("in x\nout def u = exp(x)\n");
     const std::string source = emitCpuSource(program, lower(program));
-    CHECK(source.find("std::exp(s") != std::string::npos);
+    CHECK(source.find("maths::exp(s") != std::string::npos);
+  }
+
+  TEST_CASE("a kernel calls the maths functions of the interpreter, by the pointers it declares") {
+    const Program program = compileSderivModule("in x, y\nout def u = exp(x) + atan2(x, y)\n");
+    const std::string source = emitCpuSource(program, lower(program));
+    // for both types of each it calls, and for no other
+    for (const char* pointer : {"double (*seissol_expr_exp)(double)",
+                                "float (*seissol_expr_expf)(float)",
+                                "double (*seissol_expr_atan2)(double, double)",
+                                "float (*seissol_expr_atan2f)(float, float)"}) {
+      CAPTURE(pointer);
+      CHECK(source.find(pointer) != std::string::npos);
+    }
+    CHECK(source.find("(*seissol_expr_log)") == std::string::npos);
+    CHECK(source.find("std::exp") == std::string::npos);
+  }
+
+  TEST_CASE("a power gives the same bits on every host backend, and a square is the product") {
+    // GCC and Clang compute pow(x, 2) as x * x and pow(x, -1) as 1 / x, which are not the bits of
+    // the maths library at one value in a thousand
+    constexpr std::size_t Points = 20000;
+    std::vector<double> x(Points);
+    for (std::size_t i = 0; i < Points; ++i) {
+      x[i] = 0.1 + 8.9 * std::fmod(0.6180339887498949 * static_cast<double>(i), 1.0);
+    }
+    for (const ComputeType type : {ComputeType::F64, ComputeType::F32}) {
+      CAPTURE(type == ComputeType::F64);
+      Program program = compileSderivModule("in x\nout square = x ** 2\nout inverse = x ** -1\n"
+                                            "out cube = x ** 3\nout product = x * x\n");
+      program.setComputeType(type);
+      const std::size_t outputs = program.outputs().size();
+      std::vector<std::vector<double>> given;
+      for (const checks::Target& target : checks::hosts()) {
+        CAPTURE(static_cast<int>(target.kind));
+        CAPTURE(static_cast<int>(target.shape));
+        df::GridStore store;
+        checks::Evaluation evaluation(program, {x}, target, store);
+        if (!evaluation.available()) {
+          continue;
+        }
+        CHECK(evaluation.run().empty());
+        std::vector<double> values;
+        for (std::size_t o = 0; o < outputs; ++o) {
+          const auto& column = evaluation.output(o);
+          values.insert(values.end(), column.begin(), column.end());
+        }
+        CHECK(std::equal(
+            values.begin(), values.begin() + Points, values.begin() + (outputs - 1) * Points));
+        given.push_back(std::move(values));
+        CHECK(given.back() == given.front());
+      }
+    }
   }
 
   TEST_CASE("constants keep every bit") {

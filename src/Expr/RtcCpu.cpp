@@ -14,6 +14,7 @@
 #include "Expr/Interp.h"
 #include "Expr/Ir.h"
 #include "Expr/Lower.h"
+#include "Expr/Maths.h"
 #include "Expr/Program.h"
 #include "Expr/SubnormalNumbers.h"
 #include "Reader/Datafield/Grid.h"
@@ -278,6 +279,59 @@ const char* compilerCommand() {
   return "c++";
 }
 
+/// The start of the names of the pointers to the maths functions a kernel calls (Maths.h), which
+/// its text declares (emitMathsFunctions()) and bindMathsFunctions() sets.
+constexpr const char* MathsPointer = "seissol_expr_";
+
+/// Declares the maths functions the program calls, for float and for double, as functions of the
+/// namespace `maths` that call the function at a pointer.
+void emitMathsFunctions(std::ostringstream& out, const LoweredProgram& lowered) {
+  const auto calls = [&](Fn fn) {
+    const auto callsIn = [&](const StageCode& stage) {
+      return std::ranges::any_of(stage.code, [&](const Instruction& inst) {
+        return inst.op == Opcode::Pw && inst.fn == fn;
+      });
+    };
+    return callsIn(lowered.precompute()) || callsIn(lowered.run());
+  };
+  const auto declare = [&](const std::string& name, const char* type, bool binary) {
+    const std::string function = name + (std::string(type) == "float" ? "f" : "");
+    const std::string second = binary ? std::string(", ") + type : "";
+    out << "extern \"C\" { " << type << " (*" << MathsPointer << function << ")(" << type << second
+        << ") = 0; }\n"
+        << "namespace maths { static inline " << type << " " << name << "(" << type << " x"
+        << (binary ? second + " y" : "") << ") { return " << MathsPointer << function << "(x"
+        << (binary ? ", y" : "") << "); } }\n";
+  };
+#define SEISSOL_EXPR_MATHS_DECLARE(FN, NAME, BINARY)                                               \
+  if (calls(Fn::FN)) {                                                                             \
+    declare(#NAME, "double", BINARY);                                                              \
+    declare(#NAME, "float", BINARY);                                                               \
+  }
+#define SEISSOL_EXPR_MATHS_UNARY(FN, NAME) SEISSOL_EXPR_MATHS_DECLARE(FN, NAME, false)
+#define SEISSOL_EXPR_MATHS_BINARY(FN, NAME) SEISSOL_EXPR_MATHS_DECLARE(FN, NAME, true)
+  SEISSOL_EXPR_MATHS_LIST(SEISSOL_EXPR_MATHS_UNARY, SEISSOL_EXPR_MATHS_BINARY)
+#undef SEISSOL_EXPR_MATHS_UNARY
+#undef SEISSOL_EXPR_MATHS_BINARY
+#undef SEISSOL_EXPR_MATHS_DECLARE
+  out << "\n";
+}
+
+/// Sets the pointers to the maths functions a kernel calls to the functions of the interpreter.
+void bindMathsFunctions(void* handle) {
+  const auto bind = [&](const char* name, auto function) {
+    void* pointer = dlsym(handle, (std::string(MathsPointer) + name).c_str());
+    if (pointer != nullptr) {
+      *static_cast<decltype(function)*>(pointer) = function;
+    }
+  };
+#define SEISSOL_EXPR_MATHS_BIND(FN, NAME)                                                          \
+  bind(#NAME, maths::functions.NAME);                                                              \
+  bind(#NAME "f", maths::functions.NAME##f);
+  SEISSOL_EXPR_MATHS_LIST(SEISSOL_EXPR_MATHS_BIND, SEISSOL_EXPR_MATHS_BIND)
+#undef SEISSOL_EXPR_MATHS_BIND
+}
+
 /// Loads the shared object in the memfd `object` (see Artifact::fd); takes the descriptor.
 Artifact loadArtifact(int object) {
   Artifact artifact;
@@ -294,6 +348,7 @@ Artifact loadArtifact(int object) {
                  << "); falling back to the interpreter.";
     return artifact;
   }
+  bindMathsFunctions(artifact.handle);
   artifact.precompute = dlsym(artifact.handle, "seissol_expr_precompute");
   artifact.run = dlsym(artifact.handle, "seissol_expr_run");
   if (artifact.run == nullptr) {
@@ -1024,6 +1079,7 @@ std::string emitCpuSourceFor(const Program& program,
       << "  unsigned long modeStride;\n"
       << "  const unsigned int* cellIndex;\n"
       << "};\n\n";
+  emitMathsFunctions(out, lowered);
   // the grids, read through their descriptors; the arithmetic of their samples is compiled without
   // contraction of floating-point expressions anyway (-ffp-contract=off)
   std::vector<reader::datafield::ElementType> elements = gridElements;

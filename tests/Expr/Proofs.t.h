@@ -140,9 +140,11 @@ TEST_SUITE("expr proofs") {
     for (const ComputeType type : {ComputeType::F64, ComputeType::F32}) {
       CHECK(verdicts(rim, mesh(), {}, type) == "proven\nfails at x = -12000, z = -10000");
     }
-    // a power is computed by a library, and may be one of less than one
-    CHECK(verdict("(if x < 1 then 1 / (1 - x**2) else 0) < inf", domain).substr(0, 40) ==
-          "open: `1 - x**2` may be 0 in `1 / (1 - x");
+    // a square is a product; any other power is computed by a library, and may be one of less than
+    // one
+    CHECK(verdict("(if x < 1 then 1 / (1 - x**2) else 0) < inf", domain) == "proven");
+    CHECK(verdict("(if x < 1 then 1 / (1 - x**4) else 0) < inf", domain).substr(0, 40) ==
+          "open: `1 - x**4` may be 0 in `1 / (1 - x");
   }
 
   TEST_CASE("what is open for the whole domain is proven in cases") {

@@ -166,19 +166,19 @@ changes a value.
 Lua, the ``!LuaMap`` of an easi file and a Lua model (``lua:file`` or a ``.lua`` file), is
 translated into a program as well (the Lua frontend), without a Lua VM: the program computes what
 Lua 5.4 computes with lmathx, as easi and SeisSol run it, to the bit. Two things may differ: which
-zero ``math.fmin`` and ``math.fmax`` give for ``0.0`` and ``-0.0``, and the last bit of ``x ^ 2``
-with Lua 5.3 and earlier, which compute ``pow(x, 2)`` where Lua 5.4 and the program compute
-``x * x``. An ``if`` on a value of the point becomes a select of what its branches assign, an early
-``return`` or ``break`` a chain of selects, ``c and x or y`` a select; a loop whose bounds the
-script fixes is unrolled, a function is inlined; integers and floats are Lua's (``7 // 2`` is 3, the
-zero of an integer has no sign). Refused, with the line: a loop whose end depends on the point,
-``goto``, recursion, a table index or a string that depends on the point, metatables, the libraries
-other than ``math`` (``print`` and ``io.write`` do nothing), and a function that keeps a value from
-one point to the next in a global or an upvalue, which easi and SeisSol leave to the order of the
-points. Where Lua fails at some points (``error``, ``assert``, arithmetic on ``nil``), a check of
-the program fails there; where it fails at every point, the translation does. A Lua model the
-frontend does not translate stops the run with the line and why; an ``!LuaMap`` it does not
-translate easi evaluates.
+zero ``math.fmin`` and ``math.fmax`` give for ``0.0`` and ``-0.0``, and the last bit of a square,
+which the program computes as ``x * x``: Lua 5.4 does so for ``x ^ 2``, but calls the C library for
+``math.pow(x, 2)``, and Lua 5.3 and earlier for both. An ``if`` on a value of the point becomes a
+select of what its branches assign, an early ``return`` or ``break`` a chain of selects,
+``c and x or y`` a select; a loop whose bounds the script fixes is unrolled, a function is inlined;
+integers and floats are Lua's (``7 // 2`` is 3, the zero of an integer has no sign). Refused, with
+the line: a loop whose end depends on the point, ``goto``, recursion, a table index or a string that
+depends on the point, metatables, the libraries other than ``math`` (``print`` and ``io.write`` do
+nothing), and a function that keeps a value from one point to the next in a global or an upvalue,
+which easi and SeisSol leave to the order of the points. Where Lua fails at some points (``error``,
+``assert``, arithmetic on ``nil``), a check of the program fails there; where it fails at every
+point, the translation does. A Lua model the frontend does not translate stops the run with the line
+and why; an ``!LuaMap`` it does not translate easi evaluates.
 
 The scripts that a run evaluates per time step or per output (the analytical and the nonlinear
 Dirichlet boundary, the slip rates of ``FL = 36``, the derived outputs) compute in the precision of
@@ -764,9 +764,9 @@ A check that holds for all these values is left out, and the log says how many a
 before it are taken to hold there, since a point that fails one gets no further. All others are
 tested at every point, so that a run accepts the same points as it would without this. What stays
 open is, for example, a check of a velocity, one that depends on a division whose divisor may be
-zero, and one that only just holds: a power comes from the maths library, which may be off in the
-last digits, so ``1 - (r / R)**2 >= 0`` is open at ``r = R``, while ``1 - (r / R) * (r / R) >= 0``
-is proven.
+zero, and one that only just holds: a function of the maths library may be off in the last digits,
+so ``1 - (r / R)**3 >= 0`` is open at ``r = R``, while ``1 - (r / R)**2 >= 0`` is proven, since a
+square is a product.
 
 ``sderiv check``, a command of the tool described below, shows that for a single script, given the
 values of its inputs: numbers and ranges ``from:to``, separated by commas. An input that is not given
@@ -798,13 +798,13 @@ At its first call, a compiled kernel is compared with the interpreter, which eva
 written at some of the points of the call (the pool, see below); the log says whether the two agree.
 What is compared are the values as stored: the slip rates of a script that gives the slip are
 computed in binary64, but stored in binary32 in a configuration of ``f32``. On the CPU both give the
-same bits, and both keep the subnormal numbers, also in a build that takes them for zero elsewhere
-(one with icpx, nvc++ or ``-ffast-math``). A GPU deviates in two ways. It computes a product and the
-sum it goes into as one fused multiply-add, wherever nothing else reads the product: the script
-decides where, not the compiler of the GPU, so that the interpreter can evaluate it the same way.
-And its maths library is another one (through OpenCL in binary32, so are its division and its square
-root). So each value has a tolerance: twice the largest deviation from the script as written of
-eight evaluations by the
+same bits: they call the same maths functions, whatever compiler builds the kernel, and both keep
+the subnormal numbers, also in a build that takes them for zero elsewhere (one with icpx, nvc++ or
+``-ffast-math``). A GPU deviates in two ways. It computes a product and the sum it goes into as one
+fused multiply-add, wherever nothing else reads the product: the script decides where, not the
+compiler of the GPU, so that the interpreter can evaluate it the same way. And its maths library is
+another one (through OpenCL in binary32, so are its division and its square root). So each value has
+a tolerance: twice the largest deviation from the script as written of eight evaluations by the
 interpreter, with the fused multiply-adds of the kernel and with every function of the maths library
 off by up to four ulp; where the kernel lies beyond that, up to 504 more evaluations may widen it.
 It is at least the smallest normal number of the type, below which a GPU may give zero. A point

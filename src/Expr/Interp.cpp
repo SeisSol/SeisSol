@@ -592,8 +592,13 @@ void TileInterpreter<T>::runStage(const StageCode& stage,
           }
           break;
         }
+        // the power with the exponent 2 is a product, which every backend computes alike; asked
+        // before the values, too: the result may take the slot of the exponent
+        const bool product = inst.fn == Fn::Pow && std::all_of(a1, a1 + count, [](U exponent) {
+                               return exponent == U(2);
+                             });
         pwLanes<U>(inst.fn, a0, a1, a2, dst, count);
-        if (perturbation_.on) {
+        if (perturbation_.on && !product) {
           perturb(inst, dst);
         }
       }

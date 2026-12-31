@@ -157,7 +157,8 @@ class Machine {
     const int ulps = isElementary(node.fn)        ? arithmetic_.functionUlps
                      : quotient && sizeof(T) == 4 ? arithmetic_.quotientUlps
                                                   : 0;
-    if (ulps == 0 || exact_) {
+    // (the power with the exponent 2 is a product)
+    if (ulps == 0 || exact_ || (node.fn == Fn::Pow && args[1] == T(2))) {
       return value;
     }
     return moved(

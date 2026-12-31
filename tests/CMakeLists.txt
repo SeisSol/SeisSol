@@ -191,6 +191,7 @@ if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
     add_executable(seissol-test-expr-fastmath
         Expr/FastMath.cpp
         ${PROJECT_SOURCE_DIR}/src/Expr/Interp.cpp
+        ${PROJECT_SOURCE_DIR}/src/Expr/Maths.cpp
         ${PROJECT_SOURCE_DIR}/src/Expr/SubnormalNumbers.cpp)
     target_link_libraries(seissol-test-expr-fastmath PRIVATE seissol-test-base)
     # (clang warns that an infinity and a NaN are undefined then)

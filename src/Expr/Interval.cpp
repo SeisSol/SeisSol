@@ -467,7 +467,8 @@ Interval applyTyped(Fn fn, const Interval* args, const Arithmetic& arithmetic) {
   case Fn::Div:
     return quotient<T>(x, args[1], quotientUlps);
   case Fn::Pow:
-    return power<T>(x, args[1], ulps);
+    // with the exponent 2, the product (SEISSOL_EXPR_PW_LIST in Interp.h)
+    return args[1].isPoint() && args[1].lo == 2.0 ? square<T>(x) : power<T>(x, args[1], ulps);
   case Fn::Min:
   case Fn::Max:
     return extreme(x, args[1], fn == Fn::Min);

@@ -9,6 +9,7 @@
 #include "Expr/Interp.h"
 #include "Expr/Ir.h"
 #include "Expr/Lower.h"
+#include "Expr/Maths.h"
 #include "Reader/Datafield/Grid.h"
 #include "Reader/Datafield/Interpolation.h"
 #include "Reader/Scripting/DataTable.h"
@@ -371,7 +372,8 @@ std::string substitute(const std::string& text,
     }
     const std::string token = text.substr(begin, i - begin);
 
-    if (token == "std" && style != MathStyle::Namespaced && text.compare(i, 2, "::") == 0) {
+    if ((token == "std" || token == "maths") && style != MathStyle::Namespaced &&
+        text.compare(i, 2, "::") == 0) {
       // Device code has the maths built-ins unqualified, and NVRTC has no
       // <cmath> to bring `std` into scope. Dropping the qualifier here rather
       // than keeping a second expression table is the entire point of routing
@@ -795,25 +797,9 @@ bool failsPoints(const StageCode& stage) {
 
 bool callsLibrary(Fn fn) {
   switch (fn) {
-  case Fn::Exp:
-  case Fn::Log:
-  case Fn::Log2:
-  case Fn::Log10:
-  case Fn::Sin:
-  case Fn::Cos:
-  case Fn::Tan:
-  case Fn::Asin:
-  case Fn::Acos:
-  case Fn::Atan:
-  case Fn::Sinh:
-  case Fn::Cosh:
-  case Fn::Tanh:
-  case Fn::Asinh:
-  case Fn::Acosh:
-  case Fn::Atanh:
-  case Fn::Erf:
-  case Fn::Pow:
-  case Fn::Atan2:
+#define SEISSOL_EXPR_MATHS_CASE(FN, NAME) case Fn::FN:
+    SEISSOL_EXPR_MATHS_LIST(SEISSOL_EXPR_MATHS_CASE, SEISSOL_EXPR_MATHS_CASE)
+#undef SEISSOL_EXPR_MATHS_CASE
   case Fn::Mod:
     return true;
   default:

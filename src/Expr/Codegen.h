@@ -203,12 +203,13 @@ void emitPercentileFunctions(std::ostringstream& out,
 /// `x`, `y`, `z` still as placeholders.
 [[nodiscard]] const char* expressionText(Fn fn);
 
-/// Substitute `x`, `y`, `z` and `T` as whole IDENTIFIERS, and optionally strip
-/// the `std::` qualification.
+/// Substitute `x`, `y`, `z` and `T` as whole IDENTIFIERS, and strip the
+/// qualification of the maths functions (`std::`, `maths::`) but for
+/// MathStyle::Namespaced.
 ///
-/// Not a plain string replace, and the reason is worth stating: `std::exp(x)`
+/// Not a plain string replace, and the reason is worth stating: `maths::exp(x)`
 /// contains an `x` inside `exp`. A naive replace turns that into
-/// `std::e<operand>p(<operand>)`, which still compiles for some operand names
+/// `maths::e<operand>p(<operand>)`, which still compiles for some operand names
 /// and computes nonsense.
 [[nodiscard]] std::string substitute(const std::string& text,
                                      const std::string& x,

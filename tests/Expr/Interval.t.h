@@ -189,7 +189,8 @@ std::string wrongInterval(Fn fn, std::uint64_t seed, int rounds) {
         }
       }
       T value = applyPw<T>(fn, values.data());
-      const int ulps = isElementary(fn)                                   ? 4
+      const bool product = fn == Fn::Pow && values[1] == T(2);
+      const int ulps = isElementary(fn) && !product                       ? 4
                        : fn == Fn::Div || fn == Fn::Rcp || fn == Fn::Sqrt ? arithmetic.quotientUlps
                                                                           : 0;
       if (ulps > 0) {
@@ -371,13 +372,15 @@ TEST_CASE_FIXTURE(SubnormalNumbers, "Intervals are as tight as the arithmetic") 
   CHECK(of(Fn::Min, Interval::of(5.0), Interval::number(7.0, 8.0)) == Interval::of(5.0));
 
   // the powers of a whole number of a negative base
-  CHECK(of(Fn::Pow, Interval::number(-3.0, 2.0), Interval::of(2.0)).lo == 0.0);
-  CHECK(of(Fn::Pow, Interval::number(-3.0, 2.0), Interval::of(2.0)).hi == doctest::Approx(9.0));
+  CHECK(of(Fn::Pow, Interval::number(-3.0, 2.0), Interval::of(4.0)).lo == 0.0);
+  CHECK(of(Fn::Pow, Interval::number(-3.0, 2.0), Interval::of(4.0)).hi == doctest::Approx(81.0));
   CHECK(of(Fn::Pow, Interval::number(-3.0, 2.0), Interval::of(3.0)).lo == doctest::Approx(-27.0));
   CHECK_FALSE(of(Fn::Pow, Interval::number(-3.0, 2.0), Interval::of(3.0)).nan);
   CHECK(of(Fn::Pow, Interval::number(-3.0, 4.0), Interval::of(0.5)).nan);
   CHECK(of(Fn::Pow, Interval::number(-3.0, 4.0), Interval::of(0.5)).lo == 0.0);
   CHECK(of(Fn::Pow, Interval::number(-3.0, 4.0), Interval::of(0.5)).hi == doctest::Approx(2.0));
+  // a square is a product, which no maths library computes
+  CHECK(of(Fn::Pow, Interval::number(-3.0, 2.0), Interval::of(2.0)) == Interval::number(0.0, 9.0));
 
   // the remainder has the sign of the divisor
   CHECK(of(Fn::Mod, Interval::number(-10.0, 10.0), Interval::of(3.0)) ==
