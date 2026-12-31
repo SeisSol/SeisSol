@@ -1029,6 +1029,39 @@ TEST_SUITE("ExprRtcGpu") {
     CHECK_MESSAGE(nvrtcAccepts(cuda, ran, log), log);
   }
 
+  TEST_CASE("a rounding to a whole number has the sign of its operand, a zero too, in OpenCL C") {
+    for (const auto computeType : {ComputeType::F64, ComputeType::F32}) {
+      CAPTURE(static_cast<int>(computeType));
+      Program program = compileSderivModule(
+          "in x\nout def u = floor(x)\nout def v = ceil(x)\nout def w = round(x)\n");
+      program.setComputeType(computeType);
+      std::vector<double> x(2);
+      std::vector<double> out(2);
+      DataTable table(2);
+      table.bindViewConst<double>("x", Direction::In, x.data());
+      for (const char* name : {"u", "v", "w"}) {
+        table.bindView<double>(name, Direction::Out, out.data());
+      }
+      const Binding binding = Binding::bind(program, table);
+      const GpuLayout layout = gpuLayoutOf(binding);
+      const std::string opencl = emitGpuSource(program, lower(program), layout, GpuTarget::OpenCl);
+      for (const std::string function : {"floor", "ceil", "round"}) {
+        CAPTURE(function);
+        CHECK(opencl.find("copysign((" + function + "(") != std::string::npos);
+      }
+      bool ran = false;
+      std::string log;
+      const bool accepted = openclAccepts(opencl, ran, log);
+      if (ran) {
+        INFO(log);
+        CHECK(accepted);
+      }
+      // the others keep the sign by themselves
+      CHECK(emitGpuSource(program, lower(program), layout, GpuTarget::Cuda).find("copysign") ==
+            std::string::npos);
+    }
+  }
+
   TEST_CASE("the device source of a percentile is valid for every target, in either type") {
     for (const auto computeType : {ComputeType::F64, ComputeType::F32}) {
       CAPTURE(static_cast<int>(computeType));

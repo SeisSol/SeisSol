@@ -55,7 +55,8 @@ std::string converted(const std::string& value, ComputeType from, ComputeType to
 /// Bool as the predicate of its operands, `and` and `or` of Bools, a select with a Bool condition,
 /// and the minimum and maximum of whole numbers. A device has an instruction for the minimum and
 /// the maximum of its floating-point numbers, of which either zero may come out where both operands
-/// are zeros.
+/// are zeros. The roundings to whole numbers give a zero without its sign in OpenCL C on a Data
+/// Center GPU Max, so they get it from the operand there.
 std::string pwText(const Instruction& inst,
                    const std::string& a0,
                    const std::string& a1,
@@ -94,6 +95,11 @@ std::string pwText(const Instruction& inst,
   if (style != MathStyle::Namespaced && (inst.fn == Fn::Min || inst.fn == Fn::Max)) {
     return substitute(
         inst.fn == Fn::Min ? "(std::fmin(x, y))" : "(std::fmax(x, y))", a0, a1, a2, type, style);
+  }
+  if (style == MathStyle::Unqualified && inst.type != ComputeType::I64 &&
+      (inst.fn == Fn::Floor || inst.fn == Fn::Ceil || inst.fn == Fn::Round)) {
+    return "copysign(" + substitute(expressionText(inst.fn), a0, a1, a2, type, style) + ", " + a0 +
+           ")";
   }
   if (inst.strict && inst.type == ComputeType::F64) {
     const char* macro = inst.fn == Fn::Add   ? "SEISSOL_EXPR_DADD"
