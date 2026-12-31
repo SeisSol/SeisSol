@@ -171,6 +171,8 @@ seissol_add_test_module(common          Common/TestCommon.cpp)
 seissol_add_test_module(dynamicrupture  DynamicRupture/TestDynamicRupture.cpp)
 seissol_add_test_module(equations       Equations/TestEquations.cpp)
 seissol_add_test_module(expr            Expr/ExprTest.cpp)
+# The references of the tests compute as the interpreter does (src/Expr/CMakeLists.txt).
+set_source_files_properties(Expr/ExprTest.cpp PROPERTIES COMPILE_OPTIONS "${IEEE_MATH_OPTIONS}")
 # The accuracy of the bounded operations against a reference of high precision (the specification
 # of sderiv, "Conformance"), where MPFR is there; without it, those cases are left out.
 find_path(MPFR_INCLUDE_DIR mpfr.h)
@@ -216,10 +218,8 @@ if (NETCDF)
     seissol_add_test_module(reader      Reader/ReaderTest.cpp Reader/LuaOracle.cpp)
     # Without contraction of floating-point expressions, as the interpolation it compares bit for
     # bit with a transcription of easi's (src/Reader/CMakeLists.txt): the same operations.
-    if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
-        set_source_files_properties(Reader/ReaderTest.cpp PROPERTIES COMPILE_OPTIONS
-            "-ffp-contract=off")
-    endif()
+    set_source_files_properties(Reader/ReaderTest.cpp PROPERTIES COMPILE_OPTIONS
+        "${IEEE_MATH_OPTIONS}")
 endif()
 
 # =============================================================================

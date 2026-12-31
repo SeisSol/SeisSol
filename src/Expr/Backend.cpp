@@ -390,7 +390,7 @@ std::unique_ptr<Kernel> makeInterpreter(const Program& program,
       logError() << "expr: the interpreter of the scripts is built with optimizations that change "
                     "values ("
                  << fault.c_str()
-                 << "); build src/Expr without -ffast-math, with -fp-model=precise for icpx.";
+                 << "); cmake/ieee_math.cmake has the options that keep a compiler from them.";
     }
     return true;
   }();

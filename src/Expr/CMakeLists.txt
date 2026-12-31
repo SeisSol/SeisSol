@@ -35,19 +35,11 @@ add_library(seissol-expr OBJECT
 
 target_link_libraries(seissol-expr PUBLIC seissol-common-properties)
 
-# The interpreter is the reference the compiled backends are checked against bit for bit, and they
-# are compiled without contraction of floating-point expressions; so is it. Otherwise a contraction
-# a*b + c may become a fused multiply-add here and not there.
-if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
-    target_compile_options(seissol-expr PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-ffp-contract=off>)
-endif()
-# icpx compiles with -fp-model=fast from -O2 on, which allows reassociation, reciprocals,
-# contraction and approximate functions and ignores the sign of zero (NaN and infinities it keeps,
-# unlike -ffast-math): the reference would not be IEEE. The interpreter checks this at its first use
-# (checkInterpreter()).
-if (CMAKE_CXX_COMPILER_ID STREQUAL "IntelLLVM")
-    target_compile_options(seissol-expr PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fp-model=precise>)
-endif()
+# The interpreter is the reference the compiled backends are checked against bit for bit, so it is
+# compiled as they are (defaultFlags() in RtcCpu.cpp): IEEE 754, and no product and sum contracted
+# into a fused multiply-add, which may happen here and not there. It checks this at its first use
+# (interpreterFault()).
+target_compile_options(seissol-expr PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${IEEE_MATH_OPTIONS}>")
 
 # The compiled CPU backend loads its artifact with dlopen. It degrades to the
 # interpreter at run time when the toolchain is unusable, so this is the only

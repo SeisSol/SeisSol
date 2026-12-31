@@ -961,14 +961,10 @@ std::string defaultFlags(const BackendOptions& options) {
   // fuses a*b+c into an FMA, which rounds once where the interpreter rounds
   // twice; measured, that alone moves ordinary arithmetic by ~1e-6 and breaks
   // the acceptance criterion. It costs nothing measurable.
+  // -fno-fast-math for icpx, whose default from -O2 on is reassociation, reciprocals for divisions
+  // and no sign of zero (cmake/ieee_math.cmake).
   // -fopenmp-simd for the loops of a kernel in the shape of a tile; it needs no OpenMP runtime
-  std::string flags = "-O3 -ffp-contract=off -fno-math-errno -fopenmp-simd";
-  // icpx compiles with -fp-model=fast from -O2 on: no signed zero, reciprocals for divisions,
-  // reassociation; precise keeps the arithmetic of the interpreter
-  const std::string compiler = compilerCommand();
-  if (compiler.find("icpx") != std::string::npos || compiler.find("icx") != std::string::npos) {
-    flags += " -fp-model=precise";
-  }
+  std::string flags = "-O3 -fno-fast-math -ffp-contract=off -fno-math-errno -fopenmp-simd";
   flags += options.arch.empty() || options.arch == "native" ? " -march=native"
                                                             : " -march=" + options.arch;
   return flags;

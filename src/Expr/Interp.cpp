@@ -1003,20 +1003,28 @@ std::string interpreterFault() {
   for (std::size_t i = 0; i < cases.size(); ++i) {
     program.addOutput("u" + std::to_string(i), reader::scripting::DataType::F64, cases[i].value);
   }
-  const LoweredProgram lowered = lower(program);
-  std::vector<double> outputs(cases.size(), 0.5);
-  OutputsOnly io(outputs);
-  TileInterpreter<double> interpreter(program, lowered, nullptr, InterpreterOptions{});
-  std::vector<double> persistent(1, 0.0);
-  interpreter.run(io, 1, persistent.data());
-  for (std::size_t i = 0; i < cases.size(); ++i) {
-    std::uint64_t got = 0;
-    std::uint64_t expected = 0;
-    std::memcpy(&got, &outputs[i], sizeof(got));
-    std::memcpy(&expected, &cases[i].expected, sizeof(expected));
-    const bool nan = std::isnan(cases[i].expected);
-    if (nan ? !std::isnan(outputs[i]) : got != expected) {
-      return cases[i].what;
+  // the product and the sum as two operations, and as the one a lowering contracts them into,
+  // computed as written: a compiler may contract within a statement alone
+  for (const bool contract : {false, true}) {
+    LowerOptions lowering;
+    lowering.contract = contract;
+    const LoweredProgram lowered = lower(program, lowering);
+    InterpreterOptions options;
+    options.asWritten = contract;
+    std::vector<double> outputs(cases.size(), 0.5);
+    OutputsOnly io(outputs);
+    TileInterpreter<double> interpreter(program, lowered, nullptr, options);
+    std::vector<double> persistent(1, 0.0);
+    interpreter.run(io, 1, persistent.data());
+    for (std::size_t i = 0; i < cases.size(); ++i) {
+      std::uint64_t got = 0;
+      std::uint64_t expected = 0;
+      std::memcpy(&got, &outputs[i], sizeof(got));
+      std::memcpy(&expected, &cases[i].expected, sizeof(expected));
+      const bool nan = std::isnan(cases[i].expected);
+      if (nan ? !std::isnan(outputs[i]) : got != expected) {
+        return cases[i].what;
+      }
     }
   }
   return {};

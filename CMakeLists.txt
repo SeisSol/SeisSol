@@ -61,6 +61,7 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 include(cmake/confignames.cmake)
 include(cmake/process_users_input.cmake)
 include(cmake/configs.cmake)
+include(cmake/ieee_math.cmake)
 
 if (TESTING AND COVERAGE AND CMAKE_COMPILER_IS_GNUCXX)
   message(STATUS "Enable coverage computation.")

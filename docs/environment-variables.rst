@@ -898,8 +898,9 @@ states. An error of a source raises ``sderiv.Error``, a ``ValueError`` with the 
 ``mpi4py``, say), every process reads the datasets by itself.
 
 The compiled CPU kernels are built at run time by ``SEISSOL_EXPR_CXX`` (by default ``c++``) with
-``SEISSOL_EXPR_CXXFLAGS`` (by default ``-O3 -ffp-contract=off -fno-math-errno -march=native``). They
-are kept across runs in the directory ``SEISSOL_EXPR_CACHE`` names, by default ``seissol/expr`` in
+``SEISSOL_EXPR_CXXFLAGS`` (by default
+``-O3 -fno-fast-math -ffp-contract=off -fno-math-errno -fopenmp-simd -march=native``). They are kept
+across runs in the directory ``SEISSOL_EXPR_CACHE`` names, by default ``seissol/expr`` in
 ``$XDG_CACHE_HOME`` or ``~/.cache``; ``SEISSOL_EXPR_CACHE=off`` compiles them in every run. An entry
 is the kernel and all it was compiled from: the source, the flags, the compiler, and with
 ``-march=native`` the processor, so that nodes of another kind compile their own. With

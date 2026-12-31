@@ -36,13 +36,7 @@ add_library(seissol-reader OBJECT
 # Lua frontend computes what the program does not as Lua does, and the easi walker what it computes
 # itself (the coefficients of a layered model, the constants of a special component) as easi does.
 # A contraction a*b + c would be a fused multiply-add here and not there.
-if (CMAKE_CXX_COMPILER_ID STREQUAL "IntelLLVM")
-    # -fp-model=fast, icpx's default from -O2 on, allows reassociation, reciprocals and contraction
-    target_compile_options(seissol-reader PRIVATE
-        $<$<COMPILE_LANGUAGE:CXX>:-ffp-contract=off> $<$<COMPILE_LANGUAGE:CXX>:-fp-model=precise>)
-elseif (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(seissol-reader PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-ffp-contract=off>)
-endif()
+target_compile_options(seissol-reader PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${IEEE_MATH_OPTIONS}>")
 
 target_link_libraries(seissol-reader PUBLIC seissol-common-properties)
 target_link_libraries(seissol-lib PUBLIC seissol-reader)
