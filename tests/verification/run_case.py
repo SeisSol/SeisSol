@@ -5205,10 +5205,11 @@ def receiver_deviations(work, prefix, fields_at):
 
 def judge_solution(args, result, capabilities, deviations):
     """Judge the deviations of a case from its exact solution by the table of
-    thresholds, record them in `result`, and return the return code."""
+    thresholds, by those of `args.entry` if that names another case, record them
+    in `result`, and return the return code."""
     key = (
-        f"{args.name}/{capabilities['equations']}/o{capabilities['order']}/"
-        f"{capabilities['precision']}"
+        f"{getattr(args, 'entry', None) or args.name}/{capabilities['equations']}/"
+        f"o{capabilities['order']}/{capabilities['precision']}"
     )
     problems = judge_deviations(args.thresholds, key, deviations, args.record)
     result["status"] = "run"
@@ -5364,6 +5365,90 @@ def _command_sheared(args):
     simulations = sum(name == "momentumX" for name, _ in energies)
     exact = {
         name: (times, *found) for name, found in solid.energies(times, extent).items()
+    }
+    deviations |= _energy_deviations(exact, times, energies, simulations)
+    return judge_solution(args, result, capabilities, deviations)
+
+
+def _command_graded(args):
+    """Hold a layer that softens towards its surfaces, and that starts to move in
+    one of its modes, against its exact swing (see graded.py): the stress and the
+    velocity at the receivers, relative to the largest of either there, the
+    energies, and the momentum, which stays zero. Refuses files that are not
+    those of the solution."""
+    import easimodel
+    import fault1d
+    import graded
+    import numpy as np
+
+    result = {"name": f"exact-{args.name}"}
+    case, returncode = case_to_judge(args, result)
+    if case is None:
+        return returncode
+
+    work = Path(args.work)
+    capabilities = json.loads(Path(args.capabilities).read_text(encoding="utf-8"))
+    equations = capabilities["equations"]
+    parameters = ParameterFile((work / "parameters.par").read_text(encoding="utf-8"))
+    material = easimodel.load(work / parameters.get("equations", "MaterialFileName"))
+    initial = easimodel.load(work / parameters.get("IniCondition", "filename"))
+    spec = json.loads(Path(args.mesh_manifest).read_text(encoding="utf-8"))["spec"]
+    height = 0.5 * spec["size"][2]
+    length = height / graded.surface_of(args.order)
+
+    values = easimodel.evaluate_at(material, (0.0, 0.0, 0.0))
+    attenuation = attenuation_of(parameters, int(capabilities.get("mechanisms", 0)))
+    if equations in ("acoustic", "viscoacoustic"):
+        # a fluid has the modulus lambda alone, and Qp
+        shear, modulus, dispersion = 0.0, values["lambda"], None
+        if attenuation is not None:
+            dispersion = fault1d.Anelasticity(values["Qp"], values["Qp"], *attenuation)
+            modulus *= dispersion.p_factor
+    else:
+        # an anisotropic solid takes the moduli of the isotropic one that the file has
+        porous = equations == "poroelastic"
+        medium = fault1d.medium_of(
+            {None: values}, None, attenuation, "poroelastic" if porous else "elastic"
+        )
+        shear, modulus = medium.stiffness[3, 3], medium.stiffness[0, 1]
+        dispersion = medium.dispersion
+
+    surface = easimodel.evaluate_at(initial, (0.0, 0.0, height))
+    top = np.polynomial.Legendre.basis(args.order)(height / length)
+    layer = graded.GradedLayer(
+        values["rho"],
+        shear,
+        modulus,
+        dispersion,
+        length,
+        args.order,
+        surface["v1"] / top,
+        surface["v3"] / top,
+    )
+    for z in np.linspace(-height, height, 9):
+        softened = easimodel.evaluate_at(material, (0.0, 0.0, z))
+        for name, value in softened.items():
+            falls = name in ("mu", "lambda", "bulk_solid", "bulk_fluid")
+            wanted = values[name] * (layer.modulus(z) if falls else 1.0)
+            if abs(value - wanted) > 1e-10 * abs(values[name]):
+                raise SystemExit(f"{name} is not the one of a graded layer at z = {z}")
+        begun = easimodel.evaluate_at(initial, (0.0, 0.0, z))
+        moving = layer.fields(z, np.zeros(1))
+        for name in ("v1", "v3"):
+            if abs(begun[name] - moving[name][0]) > 1e-10 * abs(surface[name]):
+                raise SystemExit(f"{name} does not start in the mode at z = {z}")
+
+    prefix = parameters.get("Output", "OutputFile")
+    deviations = receiver_deviations(
+        work, prefix, lambda point, times: layer.fields(point[2], times)
+    )
+    energies = read_energies(energy_file(work, prefix))
+    times = np.asarray(energies[("momentumX", 0)][0])
+    simulations = sum(name == "momentumX" for name, _ in energies)
+    area = spec["size"][0] * spec["size"][1]
+    exact = {
+        name: (times, *found)
+        for name, found in layer.energies(times, height, area).items()
     }
     deviations |= _energy_deviations(exact, times, energies, simulations)
     return judge_solution(args, result, capabilities, deviations)
@@ -6784,6 +6869,11 @@ def main(argv=None):
         ("ocean", "the oscillation of an ocean on a sphere", _command_ocean),
         ("ring", "the oscillation of a ring of two media", _command_ring),
         ("sheared", "the relaxation of a sheared solid", _command_sheared),
+        (
+            "graded",
+            "the swing of a layer that softens towards its ends",
+            _command_graded,
+        ),
     ):
         solution = commands.add_parser(name, help=f"hold {body} against the exact one")
         solution.add_argument("--name", required=True)
@@ -6791,8 +6881,15 @@ def main(argv=None):
         solution.add_argument("--work", required=True)
         solution.add_argument("--capabilities", required=True)
         solution.add_argument("--thresholds", required=True)
-        if name == "sheared":
+        if name in ("sheared", "graded"):
             solution.add_argument("--mesh-manifest", required=True)
+        if name == "graded":
+            solution.add_argument(
+                "--order", type=int, default=5, help="of the Legendre polynomial"
+            )
+            solution.add_argument(
+                "--entry", help="the case whose thresholds hold, if it is another one"
+            )
         solution.add_argument(
             "--record",
             action="store_true",
