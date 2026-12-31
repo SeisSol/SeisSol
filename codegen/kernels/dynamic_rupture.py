@@ -640,12 +640,19 @@ def addTractionTraces(
                     f"the fault (face {face}, relation {relation}: {deviation})"
                 )
 
-    # packed to their patterns, where the device can take them so (as TinvT)
-    layout = [] if isOldGpuInterface and "gpu" in targets else [CSCMemoryLayout]
     traction = aderdg.extractTractions()
-    toColumns = Tensor("tractionColumns", traction.T.shape, traction.T, *layout)
     pattern = (traction != 0) @ rotation_spp(aderdg.inverseRotationBlocks())
-    rotation = Tensor("tractionRotation", pattern.shape, pattern, *layout)
+    if isOldGpuInterface and "gpu" in targets:
+        # ChainForge reads no packed operand (as with TinvT), and it leaves out the
+        # columns of a trace without an entry, those of the velocity here, instead of
+        # clearing them. A zero that is stored is an entry
+        toColumns = Tensor("tractionColumns", traction.T.shape, traction.T)
+        rotation = Tensor("tractionRotation", pattern.shape, np.ones_like(pattern))
+    else:
+        toColumns = Tensor(
+            "tractionColumns", traction.T.shape, traction.T, CSCMemoryLayout
+        )
+        rotation = Tensor("tractionRotation", pattern.shape, pattern, CSCMemoryLayout)
     projection = _faceOperator(aderdg, "tractionProjection", toModes)
     traces = [
         _likeState(aderdg.faceTrace, f"tractionTrace({side})")
@@ -654,11 +661,19 @@ def addTractionTraces(
 
     for target in targets:
         prefix = generate_kernel_name_prefix(target)
-        modes = _likeState(
-            imposedState,
-            f"{prefix}tractionModes",
-            (aderdg.num2DBasisFunctions(), len(traction)),
-            temporary=True,
+        # For ChainForge, which takes a product only if its result has as many rows as
+        # its first factor, the padding of the two included, the modes are laid out as
+        # the traces. It has room for two operands and intermediate results at a time
+        # (the places of more overlap), so the modes are done with before those of the
+        # other side are formed
+        modes, reflectedModes = (
+            _likeState(
+                aderdg.faceTrace,
+                f"{prefix}{name}",
+                (aderdg.num2DBasisFunctions(), len(traction)),
+                temporary=True,
+            )
+            for name in ("tractionModes", "tractionModesReflected")
         )
 
         generator.add(
@@ -666,11 +681,10 @@ def addTractionTraces(
             [
                 modes["mc"]
                 <= projection[aderdg.t("mk")] * imposedState["kq"] * toColumns["qc"],
-                traces[0]["mp"]
-                <= aderdg.traceReflection[aderdg.t("mn")]
-                * modes["nc"]
-                * rotation["cp"],
                 traces[1]["mp"] <= modes["mc"] * rotation["cp"],
+                reflectedModes["mc"]
+                <= aderdg.traceReflection[aderdg.t("mn")] * modes["nc"],
+                traces[0]["mp"] <= reflectedModes["mc"] * rotation["cp"],
             ],
             target=target,
         )
