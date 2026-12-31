@@ -137,7 +137,7 @@ inline void
         interpolationWeights(type, s, wd);
       } else {
         const long maxStart = num - static_cast<long>(width);
-        long ws = (std::cmp_greater_equal(num, width)) ? index + k.offset : 0;
+        long ws = std::cmp_greater_equal(num, width) ? index + k.offset : 0;
         if (ws < 0) {
           ws = 0;
         } else if (ws > maxStart) {

@@ -34,7 +34,6 @@ namespace seissol::expr {
 
 namespace {
 
-namespace df = reader::datafield;
 using reader::scripting::DataType;
 
 std::size_t elementSize(DataType type) {
@@ -1185,7 +1184,9 @@ GpuArguments::GpuArguments(const Binding& binding,
       5 * stateDescriptors + grids.size() + (failure != nullptr ? 1 : 0) + 4;
   image_.reserve(fields * sizeof(std::uint64_t));
 
-  const auto appendPointer = [this](const void* value) { append(&value, sizeof(value)); };
+  const auto appendPointer = [this](const void* value) {
+    append(static_cast<const void*>(&value), sizeof(value));
+  };
   const auto appendScalar = [this](std::uint64_t value) { append(&value, sizeof(value)); };
 
   for (std::size_t i = 0; i < binding.inputs().size(); ++i) {
@@ -1306,7 +1307,7 @@ GpuArguments::GpuArguments(Indirect /*tag*/,
                            const std::vector<unsigned char>& dynamic) {
   // two parameters: the address of the image where the kernel runs, and the dynamic fields
   image_.reserve(sizeof(staticImage) + dynamic.size());
-  append(&staticImage, sizeof(staticImage));
+  append(static_cast<const void*>(&staticImage), sizeof(staticImage));
   append(dynamic.data(), dynamic.size());
   pointers_.push_back(image_.data() + fields_[0].offset);
   pointers_.push_back(image_.data() + fields_[1].offset);

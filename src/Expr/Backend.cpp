@@ -1618,6 +1618,14 @@ BackendComparison compareAt(const Program& program,
   return comparison;
 }
 
+/// The target of a backend that compiles for a GPU.
+GpuTarget targetOf(BackendKind kind) {
+  if (kind == BackendKind::RtcCuda) {
+    return GpuTarget::Cuda;
+  }
+  return kind == BackendKind::RtcHip ? GpuTarget::Hip : GpuTarget::OpenCl;
+}
+
 } // namespace
 
 void reportFailure(const std::string& message, bool raise) {
@@ -2661,14 +2669,6 @@ KnownGrids loadKnownGrids(const Program& program, GridStore& grids, std::size_t 
     known.arrays.push_back(id == NoStoreGrid ? nullptr : grids.get(id).arrayView());
   }
   return known;
-}
-
-/// The target of a backend that compiles for a GPU.
-static GpuTarget targetOf(BackendKind kind) {
-  if (kind == BackendKind::RtcCuda) {
-    return GpuTarget::Cuda;
-  }
-  return kind == BackendKind::RtcHip ? GpuTarget::Hip : GpuTarget::OpenCl;
 }
 
 const char* name(BackendKind kind) {

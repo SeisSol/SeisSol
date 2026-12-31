@@ -197,7 +197,7 @@ inline bool locateAxis(
       interpolationWeights(Type, s, weights);
     } else {
       const std::int64_t maxStart = num - static_cast<std::int64_t>(Width);
-      windowStart = (std::cmp_greater_equal(num, Width)) ? index + Kernel.offset : 0;
+      windowStart = std::cmp_greater_equal(num, Width) ? index + Kernel.offset : 0;
       if (windowStart < 0) {
         windowStart = 0;
       } else if (windowStart > maxStart) {
@@ -246,7 +246,7 @@ std::size_t sampleBatchTyped(const ArrayView& view,
   for (std::size_t lane = 0; lane < count; ++lane) {
     bool any = false;
     for (unsigned d = 0; d < dim; ++d) {
-      double axisWeights[MaxStencilWidth];
+      double axisWeights[MaxStencilWidth] = {};
       std::int64_t windowStart = 0;
       // Every read of x happens here, before anything writes out -- which is
       // what makes an out[c] that aliases x[d] safe. See Interpolation.h.
@@ -303,7 +303,7 @@ std::size_t sampleBatchTyped(const ArrayView& view,
   // to convert, so the pass lands in scratch and the conversion is the only
   // thing that touches out.
   constexpr bool DirectStore = std::is_same_v<Out, double>;
-  const double* source = gather;
+  double* source = gather;
   double* target = scratch.work.data();
   std::size_t cnt = stencilSize;
   for (int d = static_cast<int>(dim) - 1; d >= 0; --d) {
@@ -332,9 +332,7 @@ std::size_t sampleBatchTyped(const ArrayView& view,
         }
       }
     }
-    auto* next = const_cast<double*>(source);
-    source = target;
-    target = next;
+    std::swap(source, target);
   }
 
   if constexpr (!DirectStore) {

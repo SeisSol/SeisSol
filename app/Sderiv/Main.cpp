@@ -88,6 +88,7 @@ The exit status is 0 where everything agrees, 1 where something differs or fails
 )";
 
 /// The grids of the programs, closed before the process ends, for HDF5 ends with it.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 std::unique_ptr<seissol::reader::datafield::GridStore> grids;
 
 int finish(int status) {
@@ -837,6 +838,7 @@ int diff(const std::vector<std::string>& args) {
       }
     } catch (const std::exception& /*error*/) {
       // the program is not read here; the records say so elsewhere
+      rowFrom.assign(rowNames.size(), std::string());
     }
   }
 

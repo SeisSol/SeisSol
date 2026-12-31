@@ -40,6 +40,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace seissol::unit_test {
@@ -60,12 +61,8 @@ struct Evaluation {
   std::vector<std::vector<double>> outputs;
   std::vector<std::pair<std::int32_t, std::size_t>> failures;
   [[nodiscard]] bool fails(std::size_t point) const {
-    for (const auto& [check, at] : failures) {
-      if (at == point) {
-        return true;
-      }
-    }
-    return false;
+    return std::ranges::any_of(failures,
+                               [&](const auto& failure) { return failure.second == point; });
   }
 };
 
@@ -1610,12 +1607,12 @@ return M
   CHECK(program.inputs()[0].name == "x");
   CHECK(program.inputs()[1].name == "y");
   CHECK(program.inputs()[2].name == "g");
-  const expr::ScriptSettings before = expr::scriptSettings();
+  expr::ScriptSettings before = expr::scriptSettings();
   expr::ScriptSettings run;
   run.runInputs = {{"g", 9.81e-3}};
   expr::setScriptSettings(run);
   expr::supplyRunInputs(program);
-  expr::setScriptSettings(before);
+  expr::setScriptSettings(std::move(before));
   // the others keep their places, y too, which nothing reads
   REQUIRE(program.inputs().size() == 2);
   CHECK(program.inputs()[1].name == "y");

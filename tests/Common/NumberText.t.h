@@ -15,6 +15,7 @@
 #include <charconv>
 #include <cstdint>
 #include <limits>
+#include <numbers>
 #include <string>
 #include <vector>
 
@@ -63,7 +64,7 @@ TEST_SUITE("common") {
     };
     const std::vector<double> values{1.0,
                                      0.1,
-                                     3.141592653589793,
+                                     std::numbers::pi,
                                      6.02214076e23,
                                      std::numeric_limits<double>::max(),
                                      std::numeric_limits<double>::min(),

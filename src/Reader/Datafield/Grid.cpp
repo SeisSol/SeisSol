@@ -80,7 +80,7 @@ const char* token(BoundaryMode boundary) { return spelling(boundary); }
 void hashInto(std::uint64_t& hash, const std::vector<double>& values) {
   for (const double value : values) {
     const std::uint64_t bits = bitsOf(value);
-    for (int byte = 0; byte < 8; ++byte) {
+    for (std::uint32_t byte = 0; byte < 8; ++byte) {
       hash ^= (bits >> (8 * byte)) & 0xffU;
       hash *= 0x100000001b3ULL;
     }

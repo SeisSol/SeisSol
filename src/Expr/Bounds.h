@@ -90,7 +90,7 @@ class SampleBounds {
     std::size_t last{0};
   };
   [[nodiscard]] Nodes nodesOf(std::size_t axis, const Interval& coordinate, bool idle) const;
-  [[nodiscard]] Nodes nodesAt(std::size_t axis, double coordinate) const;
+  [[nodiscard]] Nodes nodesAt(std::size_t axis, double x) const;
   [[nodiscard]] Interval valuesOf(std::int32_t component, const std::vector<Nodes>& nodes) const;
   [[nodiscard]] double weightOf(std::size_t axis, const Interval& coordinate, std::size_t& cost);
 

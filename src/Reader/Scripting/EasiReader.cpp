@@ -222,18 +222,24 @@ void EasiReader::call(const scripting::DataTable& table) {
     for (std::size_t chunk = 0; chunk < chunks; ++chunk) {
       const std::size_t first = chunk * QueryChunkSize;
       const std::size_t count = std::min(QueryChunkSize, size - first);
-      std::vector<double> values(count);
-      for (std::size_t i = 0; i < inVars_.size(); ++i) {
-        readRange(entries[inVarToEntry[i]], base + first, count, values.data());
-        for (std::size_t point = 0; point < count; ++point) {
-          query.x(first + point, i) = values[point];
+      // (no exception may leave the loop)
+      try {
+        std::vector<double> values(count);
+        for (std::size_t i = 0; i < inVars_.size(); ++i) {
+          readRange(entries[inVarToEntry[i]], base + first, count, values.data());
+          for (std::size_t point = 0; point < count; ++point) {
+            query.x(first + point, i) = values[point];
+          }
         }
-      }
-      if (groupEntry.has_value()) {
-        readRange(entries[groupEntry.value()], base + first, count, values.data());
-        for (std::size_t point = 0; point < count; ++point) {
-          query.group(first + point) = static_cast<int>(values[point]);
+        if (groupEntry.has_value()) {
+          readRange(entries[groupEntry.value()], base + first, count, values.data());
+          for (std::size_t point = 0; point < count; ++point) {
+            query.group(first + point) = static_cast<int>(values[point]);
+          }
         }
+      } catch (const std::exception& error) {
+        logError() << "Error while reading the input of easi file" << script_ << ":"
+                   << std::string(error.what());
       }
     }
 

@@ -249,12 +249,11 @@ inline const std::array<std::pair<std::string, double ViscoElasticMaterial<N>::*
 
 template <std::size_t N>
 void ViscoElasticMaterial<N>::scriptParameters(double* values) const {
-  fillScriptParameters(*this, values);
   // the moduli the material file gave, not the unrelaxed ones of the fit
-  static const auto MuIndex = scriptParameterIndex<ViscoElasticMaterial<N>>("mu").value();
-  static const auto LambdaIndex = scriptParameterIndex<ViscoElasticMaterial<N>>("lambda").value();
-  values[MuIndex] = givenMu;
-  values[LambdaIndex] = givenLambda;
+  auto given = *this;
+  given.mu = givenMu;
+  given.lambda = givenLambda;
+  fillScriptParameters(given, values);
 }
 
 } // namespace seissol::model

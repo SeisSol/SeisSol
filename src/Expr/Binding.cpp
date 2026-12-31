@@ -782,7 +782,8 @@ void Binding::scatterToImpl(void* const* outputs,
     if (!column.view.has_value()) {
       logError() << "expr: this binding has a computed output column; use run(table).";
     }
-    void* base = (i < outputCount && outputs[i] != nullptr) ? outputs[i] : column.view.value().base;
+    void* base =
+        (i < outputCount && outputs[i] != nullptr) ? outputs[i] : column.view.value().target;
     scatterViewDispatch<Tile>(column, base, permutation_, first, count, src + i * count);
   }
 }

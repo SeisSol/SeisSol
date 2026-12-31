@@ -481,7 +481,7 @@ bool SlipRateEvaluator::evaluate(double startTime,
                                  const std::vector<double>& deltaT,
                                  void* stream,
                                  bool onDevice,
-                                 const double* clock) {
+                                 [[maybe_unused]] const double* clock) {
   auto& impl = *impl_;
   if (impl.points == 0) {
     return true;
@@ -504,7 +504,6 @@ bool SlipRateEvaluator::evaluate(double startTime,
     // the starts and the ends of the sub-steps, where the kernels read them: from the clock on the
     // device if there is one, so that a replay of the work of a step evaluates the script at the
     // time of the step it runs in; the offsets into the step depend on its width alone
-    double* times = impl.deviceTimes.data();
 #ifdef ACL_DEVICE
     if (clock != nullptr) {
       if (2 * impl.timeSteps > kernels::timepoints::MaxTimeOffsets) {
@@ -519,7 +518,7 @@ bool SlipRateEvaluator::evaluate(double startTime,
         offset += deltaT[step];
         offsets.values[impl.timeSteps + step] = offset;
       }
-      kernels::timepoints::timePoints(clock, offsets, times, stream);
+      kernels::timepoints::timePoints(clock, offsets, impl.deviceTimes.data(), stream);
     } else
 #endif
     {
@@ -528,6 +527,7 @@ bool SlipRateEvaluator::evaluate(double startTime,
       hostTimes.insert(hostTimes.end(), impl.ends.begin(), impl.ends.end());
       impl.deviceTimes.copyFrom(hostTimes);
     }
+    const double* times = impl.deviceTimes.data();
     for (std::size_t step = 0; step < impl.timeSteps; ++step) {
       impl.setBases(impl.deviceKernel, impl.device, step, times);
       Impl::run(impl.deviceKernel, 0, impl.points, stream);

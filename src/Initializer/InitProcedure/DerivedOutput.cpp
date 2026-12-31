@@ -997,8 +997,8 @@ std::string stateCadence(seissol::SeisSol& seissolInstance,
     }
   }
   MPI_Allreduce(MPI_IN_PLACE, places.data(), 2, MPI_INT, MPI_MAX, seissol::Mpi::mpi.comm());
-  const std::string writes = "device=write interval=" + shortestText(interval);
-  const std::string steps = sampling > 0 ? "step interval<=" + shortestText(sampling) : "step";
+  std::string writes = "device=write interval=" + shortestText(interval);
+  std::string steps = sampling > 0 ? "step interval<=" + shortestText(sampling) : "step";
   if (places[1] == 0 || derivedStateOnDevice()) {
     return steps;
   }

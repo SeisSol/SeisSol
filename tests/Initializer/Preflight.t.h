@@ -15,6 +15,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace seissol::unit_test {
@@ -65,10 +66,10 @@ TEST_CASE("The check of a run finds the files it misses" * doctest::test_suite("
     file << "!ConstantMap\nmap:\n  rho: [1\n";
   }
   const auto reportPath = directory + "/report.json";
-  const auto before = expr::scriptSettings();
+  auto before = expr::scriptSettings();
   const int code = initializer::preflight(
       directory + "/parameters.par", {"abortcriteria.endtime=2.0"}, std::nullopt, reportPath);
-  expr::setScriptSettings(before);
+  expr::setScriptSettings(std::move(before));
   CHECK(code == 1);
 
   const std::ifstream stream(reportPath);

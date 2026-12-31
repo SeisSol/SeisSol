@@ -61,12 +61,8 @@ class Typer {
         return true;
       }
     }
-    for (const StateSpec& state : in_.state()) {
-      if (state.type == ValueType::F64) {
-        return true;
-      }
-    }
-    return false;
+    return std::ranges::any_of(in_.state(),
+                               [](const StateSpec& state) { return state.type == ValueType::F64; });
   }
 
   [[nodiscard]] Program typedProgram() {

@@ -63,7 +63,7 @@ class LinearRampGrid final : public df::Grid {
       for (unsigned j = 0; j < Num; ++j) {
         for (unsigned i = 0; i < Num; ++i) {
           const std::size_t base = ((static_cast<std::size_t>(k) * Num + j) * Num + i) * Comps;
-          const double value = value_(i, j, k);
+          const double value = valueAt(i, j, k);
           data_[base + 0] = value;
           data_[base + 1] = -value;
         }
@@ -73,7 +73,7 @@ class LinearRampGrid final : public df::Grid {
 
   // Trilinear in the coordinates, so linear interpolation reproduces it
   // exactly and the expected value is a closed form rather than a golden file.
-  static double value_(double i, double j, double k) { return i + 10.0 * j + 100.0 * k; }
+  static double valueAt(double i, double j, double k) { return i + 10.0 * j + 100.0 * k; }
 
   [[nodiscard]] std::size_t dimensions() const override { return 3; }
   [[nodiscard]] std::size_t components() const override { return Comps; }
@@ -176,7 +176,7 @@ TEST_SUITE("ExprBackend") {
     // Component 1 is the negated ramp; getting component 0's sign would mean
     // the null-skip pointed the destination at the wrong entry.
     for (std::size_t i = 0; i < NumPoints; ++i) {
-      CHECK(out[i] == doctest::Approx(-LinearRampGrid::value_(x[i], y[i], z[i])));
+      CHECK(out[i] == doctest::Approx(-LinearRampGrid::valueAt(x[i], y[i], z[i])));
     }
   }
 
@@ -212,7 +212,7 @@ TEST_SUITE("ExprBackend") {
     // Coordinates are converted to f64 for the lookup (Grid.h fixes them there),
     // so the tolerance is the f32 store at the end and nothing else.
     for (std::size_t i = 0; i < NumPoints; ++i) {
-      CHECK(out[i] == doctest::Approx(LinearRampGrid::value_(x[i], y[i], z[i])).epsilon(1e-6));
+      CHECK(out[i] == doctest::Approx(LinearRampGrid::valueAt(x[i], y[i], z[i])).epsilon(1e-6));
     }
   }
 

@@ -68,6 +68,31 @@ constexpr auto HostShim = R"(
 using namespace std;
 )";
 
+/// The status `command` ends with, 127 where there is no such program; its diagnostics go into the
+/// file `errors`, if one is given.
+inline int statusOf(std::vector<std::string> command, const std::string& errors = "") {
+  std::vector<char*> arguments;
+  arguments.reserve(command.size() + 1);
+  for (auto& word : command) {
+    arguments.push_back(word.data());
+  }
+  arguments.push_back(nullptr);
+  const pid_t pid = fork();
+  if (pid < 0) {
+    return 127;
+  }
+  if (pid == 0) {
+    if (!errors.empty()) {
+      dup2(creat(errors.c_str(), 0600), STDERR_FILENO);
+    }
+    execvp(arguments[0], arguments.data());
+    _exit(127);
+  }
+  int status = 0;
+  waitpid(pid, &status, 0);
+  return WIFEXITED(status) ? WEXITSTATUS(status) : 127;
+}
+
 inline void* compileForHost(const std::string& source,
                             ScratchFile::Place place = ScratchFile::Place::Memory) {
   // for good, as the libraries are loaded until the end (see ScratchFile)
@@ -77,28 +102,16 @@ inline void* compileForHost(const std::string& source,
   const ScratchFile input(place);
   std::ofstream(input.path()) << source;
 
-  const pid_t pid = fork();
-  if (pid < 0) {
-    return nullptr;
-  }
-  if (pid == 0) {
-    execlp("c++",
-           "c++",
-           "-O2",
-           "-ffp-contract=off",
-           "-shared",
-           "-fPIC",
-           "-x",
-           "c++",
-           input.path().c_str(),
-           "-o",
-           path.c_str(),
-           static_cast<char*>(nullptr));
-    _exit(127);
-  }
-  int status = 0;
-  waitpid(pid, &status, 0);
-  if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+  if (statusOf({"c++",
+                "-O2",
+                "-ffp-contract=off",
+                "-shared",
+                "-fPIC",
+                "-x",
+                "c++",
+                input.path(),
+                "-o",
+                path}) != 0) {
     return nullptr;
   }
   return dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
@@ -110,31 +123,20 @@ inline int openclStatus(const std::string& source, std::string& log) {
   const ScratchFile input;
   const ScratchFile errors;
   std::ofstream(input.path()) << source;
-  const pid_t pid = fork();
-  if (pid < 0) {
-    return 127;
-  }
-  if (pid == 0) {
-    dup2(open(errors.path().c_str(), O_WRONLY | O_CREAT, 0600), STDERR_FILENO);
-    execlp("clang",
-           "clang",
-           "-x",
-           "cl",
-           "-cl-std=CL1.2",
-           "-target",
-           "spir64",
-           "-Xclang",
-           "-finclude-default-header",
-           "-fsyntax-only",
-           input.path().c_str(),
-           static_cast<char*>(nullptr));
-    _exit(127);
-  }
-  int status = 0;
-  waitpid(pid, &status, 0);
+  const int status = statusOf({"clang",
+                               "-x",
+                               "cl",
+                               "-cl-std=CL1.2",
+                               "-target",
+                               "spir64",
+                               "-Xclang",
+                               "-finclude-default-header",
+                               "-fsyntax-only",
+                               input.path()},
+                              errors.path());
   std::ifstream diagnostics(errors.path());
   log.assign(std::istreambuf_iterator<char>(diagnostics), {});
-  return WIFEXITED(status) ? WEXITSTATUS(status) : 127;
+  return status;
 }
 
 /// Whether clang, if this machine has one for OpenCL C, takes `source` (set `ran` accordingly;

@@ -140,8 +140,9 @@ TEST_CASE("ScriptParameters: the parameters of a material in order, as the mater
   }
 
   SUBCASE("a name, by its position") {
-    CHECK(model::scriptParameterIndex<model::ElasticMaterial>("lambda") == 2);
-    CHECK(!model::scriptParameterIndex<model::ElasticMaterial>("porosity").has_value());
+    const auto names = scriptParameterNames<model::ElasticMaterial>();
+    CHECK(model::parameterIndexOf(names, "lambda") == 2);
+    CHECK(!model::parameterIndexOf(names, "porosity").has_value());
   }
 }
 

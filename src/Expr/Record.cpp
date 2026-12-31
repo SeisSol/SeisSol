@@ -205,7 +205,7 @@ double doubleOf(const Reader& reader, const std::string& text) {
 }
 
 /// `grid m = path "…", sha256 "…", variable "data", components "rho" "mu"`, the grid `name`.
-GridRecord readGrid(Reader& reader, const std::string& name, const std::string& value) {
+GridRecord readGrid(const Reader& reader, const std::string& name, const std::string& value) {
   GridRecord grid;
   grid.grid = name;
   for (const auto& item : itemsOf(reader, value)) {
@@ -233,7 +233,7 @@ GridRecord readGrid(Reader& reader, const std::string& name, const std::string& 
 
 /// `grid m axis 0 = dimension "x", units "m", min -1000, spacing 100, nodes 21`, or of an axis
 /// of knots `grid m axis 0 = knots, min 1000, max 3000, nodes 3`, into `grid`.
-void readAxis(Reader& reader, GridRecord& grid, std::size_t d, const std::string& value) {
+void readAxis(const Reader& reader, GridRecord& grid, std::size_t d, const std::string& value) {
   if (grid.axes.size() <= d) {
     grid.axes.resize(d + 1);
   }
@@ -272,7 +272,7 @@ void readAxis(Reader& reader, GridRecord& grid, std::size_t d, const std::string
 }
 
 /// `0 12 0, 0 0 0, 31 0 0 of 4096 points`, the clamps of the grid `grid`.
-ClampCount readClamps(Reader& reader, const std::string& grid, const std::string& value) {
+ClampCount readClamps(const Reader& reader, const std::string& grid, const std::string& value) {
   ClampCount count;
   count.grid = grid;
   const auto of = value.rfind(" of ");

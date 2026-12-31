@@ -158,7 +158,8 @@ Reach::Reach(const Program& program,
     : arena_(program.arena()), target_(target), condition_(std::move(condition)), type_(type),
       roots_(rootsOf(program)), values_(reachableFrom(arena_, roots_)),
       regions_(arena_, values_, roots_), uses_(arena_.size()), done_(arena_.size(), 0),
-      within_(arena_.size(), NoNode), plain_(arena_.size(), -1) {
+      within_(arena_.size(), NoNode), plain_(arena_.size(), -1), true_(target_.konst(1.0, type_)),
+      false_(target_.konst(0.0, type_)) {
   std::vector<NodeId> kids;
   for (const NodeId value : values_) {
     const std::int32_t region = regions_.of(value);
@@ -176,8 +177,6 @@ Reach::Reach(const Program& program,
       uses_[static_cast<std::size_t>(root)].push_back(Use{.user = NoNode, .region = 0});
     }
   }
-  true_ = target_.konst(1.0, type_);
-  false_ = target_.konst(0.0, type_);
 }
 
 NodeId Reach::choose(NodeId condition, bool side, NodeId x, NodeId y) {

@@ -16,6 +16,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 namespace seissol::reader::scripting {
@@ -61,10 +62,11 @@ enum class Direction : std::uint8_t { In, Out, InOut };
 /// which is exactly what makes it the form that disqualifies a program from the
 /// device path -- see makeKernel.
 struct StridedView {
-  void* base{nullptr}; // const-ness is carried by DataEntry::direction
+  const void* base{nullptr};
+  /// The same address, where a program may write the column; null for one that it only reads.
+  void* target{nullptr};
   std::size_t byteStride{0};
   std::size_t byteOffset{0};
-  bool writable{false};
   /// Points per element: point p reads element p / divisor -- 1 for a column per point, the
   /// points per cell for a column per cell (bindCellView).
   std::size_t divisor{1};
@@ -311,7 +313,7 @@ class DataTable {
                                         DataTypeTraits<T>::Type,
                                         accessor,
                                         setter,
-                                        makeView(base, stride, offset, true),
+                                        makeView(base, stride, offset),
                                         nullptr});
   }
 
@@ -325,7 +327,7 @@ class DataTable {
                     std::size_t stride = 1,
                     std::size_t offset = 0,
                     const std::uint32_t* cellIndex = nullptr) {
-    auto view = makeView(base, stride, offset, false);
+    auto view = makeView(base, stride, offset);
     view.divisor = pointsPerCell;
     view.index = cellIndex;
     const auto accessor = [=](std::size_t idx, void* out) {
@@ -350,14 +352,16 @@ class DataTable {
                          std::size_t offset = 0,
                          const std::uint32_t* cellIndex = nullptr) {
     auto view = makeCellPointView(base, pointsPerCell, cellStride, pointStride, offset, cellIndex);
-    view.writable = dir != Direction::In;
+    if (dir == Direction::In) {
+      view.target = nullptr;
+    }
     const auto accessor = [=](std::size_t idx, void* out) {
       std::memcpy(out,
                   reinterpret_cast<const char*>(base) + view.byteOffset + view.displacement(idx),
                   sizeof(T));
     };
     std::function<void(std::size_t, const void*)> setter;
-    if (view.writable) {
+    if (dir != Direction::In) {
       setter = [=](std::size_t idx, const void* in) {
         std::memcpy(reinterpret_cast<char*>(base) + view.byteOffset + view.displacement(idx),
                     in,
@@ -399,10 +403,9 @@ class DataTable {
     auto held = std::make_shared<T>(value);
     const auto accessor = [held](std::size_t, void* out) { *reinterpret_cast<T*>(out) = *held; };
     StridedView view;
-    view.base = const_cast<void*>(static_cast<const void*>(held.get()));
+    view.base = held.get();
     view.byteStride = 0;
     view.byteOffset = 0;
-    view.writable = false;
     view.uniform = true;
     dataEntries_.emplace_back(DataEntry{
         std::move(name), Direction::In, DataTypeTraits<T>::Type, accessor, nullptr, view, nullptr});
@@ -426,7 +429,7 @@ class DataTable {
                                         DataTypeTraits<T>::Type,
                                         accessor,
                                         nullptr,
-                                        makeView(base, stride, offset, false),
+                                        makeView(base, stride, offset),
                                         nullptr});
   }
 
@@ -447,7 +450,7 @@ class DataTable {
                                         DataTypeTraits<T>::Type,
                                         accessor,
                                         setter,
-                                        makeMemberView(base, member, true),
+                                        makeMemberView(base, member),
                                         nullptr});
   }
 
@@ -464,7 +467,7 @@ class DataTable {
                                         DataTypeTraits<T>::Type,
                                         accessor,
                                         nullptr,
-                                        makeMemberView(base, member, false),
+                                        makeMemberView(base, member),
                                         nullptr});
   }
 
@@ -597,15 +600,24 @@ class DataTable {
   [[nodiscard]] const std::vector<MatrixEntry>& matrixEntries() const { return matrixEntries_; }
 
   private:
+  /// The bases of a view: a program may write what is not const.
+  template <typename T>
+  static StridedView viewOf(T* base) {
+    StridedView view;
+    view.base = base;
+    if constexpr (!std::is_const_v<T>) {
+      view.target = base;
+    }
+    return view;
+  }
+
   /// Element-typed stride/offset erased to bytes, which is what both consumers
   /// of StridedView actually need and the only form a device kernel can use.
   template <typename T>
-  static StridedView makeView(T* base, std::size_t stride, std::size_t offset, bool writable) {
-    StridedView view;
-    view.base = const_cast<void*>(static_cast<const void*>(base));
+  static StridedView makeView(T* base, std::size_t stride, std::size_t offset) {
+    auto view = viewOf(base);
     view.byteStride = stride * sizeof(T);
     view.byteOffset = offset * sizeof(T);
-    view.writable = writable;
     return view;
   }
 
@@ -616,7 +628,7 @@ class DataTable {
                                        std::size_t pointStride,
                                        std::size_t offset,
                                        const std::uint32_t* cellIndex) {
-    auto view = makeView(base, cellStride, offset, false);
+    auto view = makeView(base, cellStride, offset);
     view.divisor = pointsPerCell;
     view.index = cellIndex;
     view.pointStride = pointStride * sizeof(T);
@@ -628,14 +640,12 @@ class DataTable {
   /// rather than offsetof because the member is a pointer-to-member, and this
   /// is well defined for the standard-layout structs the ABI is used with.
   template <typename S, typename T>
-  static StridedView makeMemberView(S* base, T S::* member, bool writable) {
+  static StridedView makeMemberView(S* base, T S::* member) {
     const auto* null = static_cast<const S*>(nullptr);
-    StridedView view;
-    view.base = const_cast<void*>(static_cast<const void*>(base));
+    auto view = viewOf(base);
     view.byteStride = sizeof(S);
     view.byteOffset = static_cast<std::size_t>(reinterpret_cast<const char*>(&(null->*member)) -
                                                reinterpret_cast<const char*>(null));
-    view.writable = writable;
     return view;
   }
 

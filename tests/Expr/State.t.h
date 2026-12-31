@@ -487,7 +487,7 @@ TEST_SUITE("ExprState") {
         }
         plain->run(plainTable);
         // a step computes no output
-        const std::vector<double> before = twice;
+        const std::vector<double> before(twice.begin(), twice.end());
         step->run(splitTable);
         CHECK(unit_test::bitwiseEqual(before.data(), twice.data(), twice.size()));
         if (call % 3 == 2 || call + 1 == Calls) {

@@ -67,7 +67,7 @@ std::optional<ScecData> scecDataOf(const std::string& path) {
     }
   }
   if (together) {
-    const MPI_Comm comm = seissol::Mpi::mpi.comm();
+    MPI_Comm comm = seissol::Mpi::mpi.comm();
     int length = static_cast<int>(problem.size());
     MPI_Bcast(&length, 1, MPI_INT, 0, comm);
     problem.resize(static_cast<std::size_t>(length));
@@ -118,7 +118,7 @@ std::optional<GridData> tableDataOf(const GridDesc& desc) {
     }
   }
   if (together) {
-    const MPI_Comm comm = seissol::Mpi::mpi.comm();
+    MPI_Comm comm = seissol::Mpi::mpi.comm();
     int length = static_cast<int>(problem.size());
     MPI_Bcast(&length, 1, MPI_INT, 0, comm);
     problem.resize(static_cast<std::size_t>(length));

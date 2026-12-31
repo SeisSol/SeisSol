@@ -52,7 +52,7 @@ std::vector<std::string> scriptParameterNames() {
 
 /// The parameters of `material` as scripts read them, in the order of scriptParameterNames, into
 /// `values`: what its members hold. A material whose members do not hold what the material file
-/// gave (the moduli of one with relaxation, after the fit) corrects that afterwards.
+/// gave (the moduli of one with relaxation, after the fit) passes a copy that does.
 template <typename MaterialT>
 void fillScriptParameters(const MaterialT& material, double* values) {
   std::size_t i = 0;
@@ -60,19 +60,6 @@ void fillScriptParameters(const MaterialT& material, double* values) {
     values[i++] = material.*parameter.second;
   }
   DerivedScriptParameters<MaterialT>::values(material, values + i);
-}
-
-/// The position of the parameter `name` among the parameters of the material `MaterialT` as
-/// scripts read them, or nothing if it has none of that name.
-template <typename MaterialT>
-std::optional<std::size_t> scriptParameterIndex(std::string_view name) {
-  const auto names = scriptParameterNames<MaterialT>();
-  for (std::size_t i = 0; i < names.size(); ++i) {
-    if (names[i] == name) {
-      return i;
-    }
-  }
-  return std::nullopt;
 }
 
 /// The position of `name` among `names`, or nothing.

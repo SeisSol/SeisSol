@@ -17,6 +17,7 @@
 #include "Reader/Scripting/LuaSyntax.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cfloat>
 #include <cmath>
@@ -152,7 +153,7 @@ std::optional<std::int64_t> floorDivide(std::int64_t m, std::int64_t n) {
     return wrapped(0U - static_cast<std::uint64_t>(m));
   }
   std::int64_t q = m / n;
-  if ((m ^ n) < 0 && m % n != 0) {
+  if ((m < 0) != (n < 0) && m % n != 0) {
     q -= 1;
   }
   return q;
@@ -166,7 +167,7 @@ std::optional<std::int64_t> floorModulo(std::int64_t m, std::int64_t n) {
     return 0;
   }
   std::int64_t r = m % n;
-  if (r != 0 && (r ^ n) < 0) {
+  if (r != 0 && (r < 0) != (n < 0)) {
     r += n;
   }
   return r;
@@ -187,8 +188,9 @@ std::int64_t shiftLeft(std::int64_t x, std::int64_t y) {
 
 /// An operation of the program on numbers the script fixes, as the program computes it.
 double apply(Fn fn, double x, double y = 0.0) {
-  const double args[2] = {x, y};
-  return expr::applyPw<double>(fn, args);
+  // as many as an operation takes at most
+  const std::array<double, 3> args{x, y, 0.0};
+  return expr::applyPw<double>(fn, args.data());
 }
 
 /// A number as Lua writes it (tostring, `..`).
@@ -1006,6 +1008,7 @@ class Evaluator {
       }
       return *value;
     };
+    const auto bits = [&](const Constant& c) { return static_cast<std::uint64_t>(toInteger(c)); };
     switch (op) {
     case Op::Add:
       return ints ? Constant::integer(
@@ -1044,16 +1047,15 @@ class Evaluator {
       }
       return Constant::real(apply(Fn::Mod, a, b));
     case Op::BitAnd:
-      return Constant::integer(toInteger(x) & toInteger(y));
+      return Constant::integer(wrapped(bits(x) & bits(y)));
     case Op::BitOr:
-      return Constant::integer(toInteger(x) | toInteger(y));
+      return Constant::integer(wrapped(bits(x) | bits(y)));
     case Op::BitXor:
-      return Constant::integer(toInteger(x) ^ toInteger(y));
+      return Constant::integer(wrapped(bits(x) ^ bits(y)));
     case Op::Shl:
       return Constant::integer(shiftLeft(toInteger(x), toInteger(y)));
     case Op::Shr:
-      return Constant::integer(
-          shiftLeft(toInteger(x), wrapped(0U - static_cast<std::uint64_t>(toInteger(y)))));
+      return Constant::integer(shiftLeft(toInteger(x), wrapped(0U - bits(y))));
     default:
       throw std::logic_error("not an arithmetic operator");
     }
@@ -1705,7 +1707,7 @@ class Evaluator {
   /// the evaluation goes on with the other; else the two are merged. What stops within a side
   /// that goes on waits as well, so that the state is of the points that run.
   template <typename OnTrue, typename OnFalse>
-  void branch(Truth c, OnTrue&& onTrue, OnFalse&& onFalse) {
+  void branch(Truth c, const OnTrue& onTrue, const OnFalse& onFalse) {
     const std::size_t depth = state_.pendings.size();
     const std::size_t facts = state_.facts.size();
     const Truth domain = state_.domain;
@@ -1857,7 +1859,10 @@ class Evaluator {
                                : Constant::real(-a->f));
       }
       const auto whole = exactInteger(*a);
-      return whole.has_value() ? std::optional<Constant>(Constant::integer(~*whole)) : std::nullopt;
+      if (!whole.has_value()) {
+        return std::nullopt;
+      }
+      return Constant::integer(wrapped(~static_cast<std::uint64_t>(*whole)));
     }
     case ExprKind::Binary: {
       const bool bitwise = e.op == Op::BitAnd || e.op == Op::BitOr || e.op == Op::BitXor ||
@@ -2119,7 +2124,7 @@ class Evaluator {
   /// A loop: `iteration` runs one, and says whether there is one more. Breaks are Lua's; the
   /// points that break wait until the end of the loop.
   template <typename Iteration>
-  void loop(int line, Iteration&& iteration) {
+  void loop(int line, const Iteration& iteration) {
     const std::size_t depth = state_.pendings.size();
     const Truth outerBroken = state_.flow.broken;
     const Truth liveBefore = state_.flow.live;
@@ -2568,7 +2573,7 @@ class Evaluator {
         luaError("number has no integer representation", True, e.line);
         return number(Constant::integer(0));
       }
-      return number(Constant::integer(~*whole));
+      return number(Constant::integer(wrapped(~static_cast<std::uint64_t>(*whole))));
     }
     case Op::Length:
       return length(a, e.line);
@@ -3118,8 +3123,11 @@ class Evaluator {
   /// A function of the C library the program has no operation for: computed where the script fixes
   /// its arguments, else refused.
   template <typename F>
-  Value constantOnly(
-      const std::vector<Value>& args, std::size_t count, const std::string& name, int line, F&& f) {
+  Value constantOnly(const std::vector<Value>& args,
+                     std::size_t count,
+                     const std::string& name,
+                     int line,
+                     const F& f) {
     std::vector<double> values;
     for (std::size_t i = 0; i < count; ++i) {
       const Number n = argument(args, i, name, line);
@@ -3420,7 +3428,7 @@ class Evaluator {
 
   std::vector<Value> sample(int slot, const std::vector<Value>& args, int line) {
     const auto& grid = grids_[static_cast<std::size_t>(slot)];
-    const auto coordinates = args.size() > 0 ? args.size() - 1 : 0;
+    const auto coordinates = args.empty() ? 0 : args.size() - 1;
     if (coordinates < 1 || coordinates > static_cast<std::size_t>(expr::MaxLookupDimension)) {
       throw LuaUnsupported(line,
                            "field `" + grid.name + "` sampled with " + std::to_string(coordinates) +
@@ -3833,6 +3841,7 @@ class Evaluator {
       return one([](double v) { return std::tgamma(v); });
     }
     if (name == "lgamma") {
+      // NOLINTNEXTLINE(concurrency-mt-unsafe): writes the sign into signgam, which nobody reads
       return one([](double v) { return std::lgamma(v); });
     }
     if (name == "nearbyint") {

@@ -224,10 +224,10 @@ struct DerivedScriptParameters<ViscoAcousticMaterial<N>> {
 
 template <std::size_t N>
 void ViscoAcousticMaterial<N>::scriptParameters(double* values) const {
-  fillScriptParameters(*this, values);
   // the modulus the material file gave, not the unrelaxed one of the fit
-  static const auto LambdaIndex = scriptParameterIndex<ViscoAcousticMaterial<N>>("lambda").value();
-  values[LambdaIndex] = givenLambda;
+  auto given = *this;
+  given.lambda = givenLambda;
+  fillScriptParameters(given, values);
 }
 
 } // namespace seissol::model

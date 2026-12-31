@@ -263,7 +263,8 @@ struct Evaluation {
     for (std::size_t b = 0; b < program.usedSources().size(); ++b) {
       const std::size_t source = program.usedSources()[b];
       const auto& block = program.program().blocks()[b];
-      if (const auto parameter = model::scriptParameterIndex<MaterialT>(block.name)) {
+      const auto names = model::scriptParameterNames<MaterialT>();
+      if (const auto parameter = model::parameterIndexOf(names, block.name)) {
         // the parameters of the cell (also of the cell of a face)
         table.bindBlock<RealT>(
             block.name, cells.parameters.data() + *parameter, block.length, ParameterCount, 1);

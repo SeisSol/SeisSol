@@ -22,8 +22,8 @@ void launch(const T* const* source,
   if (count == 0 || size == 0) {
     return;
   }
-  auto* queue = reinterpret_cast<sycl::queue*>(stream);
-  queue->parallel_for(sycl::range<2>(count, size), [=](sycl::item<2> item) {
+  auto& queue = *reinterpret_cast<sycl::queue*>(stream);
+  queue.parallel_for(sycl::range<2>(count, size), [=](sycl::item<2> item) {
     const auto block = item.get_id(0);
     const auto i = item.get_id(1);
     target[block][i] += static_cast<double>(source[block][i]);

@@ -152,7 +152,7 @@ void walk(const Program& program,
           const char* what,
           std::size_t which) {
   const Arena& arena = program.arena();
-  if (root == NoNode || root < 0 || static_cast<std::size_t>(root) >= arena.size()) {
+  if (root < 0 || static_cast<std::size_t>(root) >= arena.size()) {
     fail(std::string(what) + " " + std::to_string(which) + " has an out-of-range root id " +
          std::to_string(root));
   }
@@ -172,7 +172,7 @@ void walk(const Program& program,
     checkNode(program, id, bound);
     arena.children(id, kids);
     for (const NodeId k : kids) {
-      if (k == NoNode || k < 0 || static_cast<std::size_t>(k) >= arena.size()) {
+      if (k < 0 || static_cast<std::size_t>(k) >= arena.size()) {
         fail("node " + std::to_string(id) + " has an out-of-range operand id " + std::to_string(k));
       }
       if (!seen[k]) {

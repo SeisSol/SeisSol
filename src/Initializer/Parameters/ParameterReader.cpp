@@ -34,7 +34,7 @@ std::optional<std::string> ParameterReader::readPath(const std::string& field) {
   const auto resolved = [&]() -> std::string {
     if (fileName.empty()) {
       // no file; relative to the directory of the parameter file, it would name that directory
-      return fileName;
+      return {};
     }
     const auto lastPath = std::filesystem::path(rootPath_);
     auto nextPath = std::filesystem::path(fileName);

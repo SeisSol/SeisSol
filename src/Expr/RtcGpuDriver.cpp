@@ -512,8 +512,10 @@ using OpenClExecutable = sycl::kernel_bundle<sycl::bundle_state::executable>;
 
 /// `source` built on the context of `queue`; none, with the diagnostics of the compiler in
 /// `failure`, where it does not build.
-std::optional<OpenClExecutable>
-    buildOpenCl(sycl::queue& queue, const std::string& source, bool strict, std::string& failure) {
+std::optional<OpenClExecutable> buildOpenCl(const sycl::queue& queue,
+                                            const std::string& source,
+                                            bool strict,
+                                            std::string& failure) {
   // the log of the compiler, which the exception of a failed build does not carry
   std::string log;
   try {
@@ -551,14 +553,14 @@ std::optional<OpenClExecutable>
 /// it even where the extension is present. So it is asked at run time and a
 /// refusal falls back like any other, rather than being assumed at configure
 /// time and failing on the machine that matters.
-DeviceFunction compileOpenCl(const std::string& source, void* queuePointer, bool strict) {
+DeviceFunction compileOpenCl(const std::string& source, const void* queuePointer, bool strict) {
   DeviceFunction loaded;
   if (queuePointer == nullptr) {
     logWarning() << "expr: the OpenCL backend needs a sycl::queue in "
                     "BackendOptions::deviceQueue; using another backend.";
     return loaded;
   }
-  auto* queue = static_cast<sycl::queue*>(queuePointer);
+  const auto* queue = static_cast<const sycl::queue*>(queuePointer);
 
   try {
     if (!queue->get_device().ext_oneapi_can_compile(syclex::source_language::opencl)) {
@@ -573,7 +575,7 @@ DeviceFunction compileOpenCl(const std::string& source, void* queuePointer, bool
       // chose (OpenClSubGroupSize): once more, at the smallest width of the device
       const auto widths = queue->get_device().get_info<sycl::info::device::sub_group_sizes>();
       if (!widths.empty()) {
-        const auto width = *std::min_element(widths.begin(), widths.end());
+        const auto width = *std::ranges::min_element(widths);
         std::string again;
         executable = buildOpenCl(*queue,
                                  "#define " + std::string(OpenClSubGroupSize) + " " +
@@ -1888,7 +1890,7 @@ class RtcGpuKernel final : public Kernel {
                                   const std::vector<std::size_t>& points,
                                   HostOperands& operands) const {
     // the cells of the points, each once
-    const std::size_t pointsPerCell = program_.pointsPerCell();
+    const std::size_t pointsPerCell = std::max<std::size_t>(program_.pointsPerCell(), 1);
     std::vector<std::size_t> cells;
     cells.reserve(points.size());
     for (const std::size_t point : points) {

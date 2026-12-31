@@ -2525,14 +2525,14 @@ out def b = y
     Program program = compileSderivModule("in x, g, y\nout u = g * x\n");
     REQUIRE(program.inputs().size() == 3);
     // a run gives its value, from the parameter file; the other inputs keep their places
-    const ScriptSettings before = scriptSettings();
+    ScriptSettings before = scriptSettings();
     ScriptSettings run;
     run.runInputs = {{"g", 9.81e-3}};
     setScriptSettings(run);
     supplyRunInputs(program);
     Program called = compileSderivModule("in g, x\nevery 0.5\nout u = g * x\n");
     supplyRunInputs(called);
-    setScriptSettings(before);
+    setScriptSettings(std::move(before));
     CHECK(called.callInterval() == 0.5);
     REQUIRE(program.inputs().size() == 2);
     CHECK(program.inputs()[0].name == "x");

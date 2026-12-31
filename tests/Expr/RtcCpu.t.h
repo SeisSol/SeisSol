@@ -451,7 +451,7 @@ TEST_SUITE("ExprRtcCpu") {
       const auto inside = [](double c) { return c >= 0.0 && c <= 7.0; };
       if (inside(x[p]) && inside(y[p]) && inside(z[p])) {
         CHECK(interpreted[numPoints + p] ==
-              doctest::Approx(LinearRampGrid::value_(x[p], y[p], z[p])).epsilon(1e-12));
+              doctest::Approx(LinearRampGrid::valueAt(x[p], y[p], z[p])).epsilon(1e-12));
       }
     }
     for (const auto shape : {KernelShape::Point, KernelShape::Tile}) {

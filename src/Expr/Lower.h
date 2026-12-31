@@ -262,7 +262,7 @@ class LoweredProgram {
 // an operand space mismatch. Call validate() first; this does not repeat it. The program is lowered
 // with the type of every value resolved (typed()) and its lookups written out (expandLookups());
 // its inputs, outputs and states stay in order.
-LoweredProgram lower(const Program& program, const LowerOptions& options = {});
+LoweredProgram lower(const Program& untyped, const LowerOptions& options = {});
 
 } // namespace seissol::expr
 

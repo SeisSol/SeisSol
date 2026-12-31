@@ -3225,7 +3225,7 @@ private:
       return matmulOf(node, "`@`", a, b);
     }
     if (isComparisonOrLogic(node.text)) {
-      return comparisonOrLogic(node, std::move(a), std::move(b));
+      return comparisonOrLogic(node, a, b);
     }
     return pointwise(node,
                      "`" + std::string(node.text == "pow" ? "**" : node.text) + "`",

@@ -66,7 +66,18 @@ class ExpressionPrinter {
 
   private:
   /// How tightly an expression binds.
-  enum Binding : std::uint8_t { Choice, Or, And, Not, Compare, Sum, Product, Sign, Power, Atom };
+  enum class Binding : std::uint8_t {
+    Choice,
+    Or,
+    And,
+    Not,
+    Compare,
+    Sum,
+    Product,
+    Sign,
+    Power,
+    Atom
+  };
   using Printed = std::pair<std::string, Binding>;
 
   [[nodiscard]] std::string
@@ -106,14 +117,14 @@ class ExpressionPrinter {
     for (std::size_t k = 0; k < args.size(); ++k) {
       text += (k == 0 ? "" : ", ") + print(args[k], depth).first;
     }
-    return {text + ")", Atom};
+    return {text + ")", Binding::Atom};
   }
 
   [[nodiscard]] Printed
       infix(const Node& node, const std::string& sign, Binding binding, int depth) const {
     // what follows a minus or a slash binds more tightly
-    const bool associates = node.fn == Fn::Add || node.fn == Fn::Mul || binding < Compare;
-    return {operand(node.a, depth, binding, binding != Compare) + " " + sign + " " +
+    const bool associates = node.fn == Fn::Add || node.fn == Fn::Mul || binding < Binding::Compare;
+    return {operand(node.a, depth, binding, binding != Binding::Compare) + " " + sign + " " +
                 operand(node.b, depth, binding, associates),
             binding};
   }
@@ -121,13 +132,13 @@ class ExpressionPrinter {
   [[nodiscard]] Printed print(NodeId id, int depth) const {
     const Node& node = arena_[id];
     if (node.kind == Kind::Const) {
-      return {numberText(node.value), node.value < 0 ? Sign : Atom};
+      return {numberText(node.value), node.value < 0 ? Binding::Sign : Binding::Atom};
     }
     if (node.kind == Kind::Field) {
-      return {arena_.channelName(node.ch), Atom};
+      return {arena_.channelName(node.ch), Binding::Atom};
     }
     if (depth <= 0) {
-      return {"...", Atom};
+      return {"...", Binding::Atom};
     }
     const int below = depth - 1;
     switch (node.kind) {
@@ -150,48 +161,54 @@ class ExpressionPrinter {
                   below);
     }
     case Kind::Contract:
-      return {program_.blocks()[static_cast<std::size_t>(node.block)].name, Atom};
+      return {program_.blocks()[static_cast<std::size_t>(node.block)].name, Binding::Atom};
     case Kind::PW:
       break;
     default:
-      return {"...", Atom};
+      return {"...", Binding::Atom};
     }
     switch (node.fn) {
     case Fn::Neg:
-      return {"-" + operand(node.a, below, Sign, false), Sign};
+      return {"-" + operand(node.a, below, Binding::Sign, false), Binding::Sign};
     case Fn::Add:
-      return infix(node, "+", Sum, below);
+      return infix(node, "+", Binding::Sum, below);
     case Fn::Sub:
-      return infix(node, "-", Sum, below);
+      return infix(node, "-", Binding::Sum, below);
     case Fn::Mul:
-      return infix(node, "*", Product, below);
+      return infix(node, "*", Binding::Product, below);
     case Fn::Div:
-      return infix(node, "/", Product, below);
+      return infix(node, "/", Binding::Product, below);
     case Fn::Pow:
-      return {operand(node.a, below, Power, false) + "**" + operand(node.b, below, Power), Power};
+      return {operand(node.a, below, Binding::Power, false) + "**" +
+                  operand(node.b, below, Binding::Power),
+              Binding::Power};
     case Fn::Lt:
-      return infix(node, "<", Compare, below);
+      return infix(node, "<", Binding::Compare, below);
     case Fn::Le:
-      return infix(node, "<=", Compare, below);
+      return infix(node, "<=", Binding::Compare, below);
     case Fn::Eq:
       if (isNumber(node.b, 0) && isCondition(node.a, below)) {
-        return {"not " + operand(node.a, below, Not), Not};
+        return {"not " + operand(node.a, below, Binding::Not), Binding::Not};
       }
-      return infix(node, "==", Compare, below);
+      return infix(node, "==", Binding::Compare, below);
     case Fn::And:
-      return infix(node, "and", And, below);
+      return infix(node, "and", Binding::And, below);
     case Fn::Or:
-      return infix(node, "or", Or, below);
+      return infix(node, "or", Binding::Or, below);
     case Fn::Select:
       if (isNumber(node.c, 0) && isCondition(node.b, below)) {
-        return {operand(node.a, below, And) + " and " + operand(node.b, below, And), And};
+        return {operand(node.a, below, Binding::And) + " and " +
+                    operand(node.b, below, Binding::And),
+                Binding::And};
       }
       if (isNumber(node.b, 1) && isCondition(node.c, below)) {
-        return {operand(node.a, below, Or) + " or " + operand(node.c, below, Or), Or};
+        return {operand(node.a, below, Binding::Or) + " or " + operand(node.c, below, Binding::Or),
+                Binding::Or};
       }
-      return {"if " + operand(node.a, below, Choice, false) + " then " +
-                  operand(node.b, below, Choice, false) + " else " + operand(node.c, below, Choice),
-              Choice};
+      return {"if " + operand(node.a, below, Binding::Choice, false) + " then " +
+                  operand(node.b, below, Binding::Choice, false) + " else " +
+                  operand(node.c, below, Binding::Choice),
+              Binding::Choice};
     default: {
       std::vector<NodeId> args;
       arena_.children(id, args);
@@ -560,8 +577,9 @@ class Prover {
     for (std::size_t p = 1; p <= Points && !point.empty() && !bounds_.exhausted(); ++p) {
       for (std::size_t k = 0; k < point.size(); ++k) {
         // the multiples of an irrational number, without their whole parts, fill the unit interval
-        const double step = std::sqrt(Primes[k % Primes.size()]) *
-                            (1.0 + 0.1 * static_cast<double>(k / Primes.size()));
+        const std::size_t turn = k / Primes.size();
+        const double step =
+            std::sqrt(Primes[k % Primes.size()]) * (1.0 + 0.1 * static_cast<double>(turn));
         const double fraction = std::fmod(static_cast<double>(p) * step, 1.0);
         point[k] = valueAt(inputs_[k], ranges[k], fraction, 3);
       }
@@ -1081,7 +1099,7 @@ class Prover {
 
   const Program& program_;
   std::vector<NodeId> origins_;
-  const Program typed_;
+  Program typed_;
   const Arena& arena_;
   const Domain& domain_;
   Bounds bounds_;

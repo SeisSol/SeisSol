@@ -1077,12 +1077,12 @@ TEST_SUITE("expr conformance") {
       const auto reference = outputsAt(program, points, BackendKind::Interpreter);
       REQUIRE(reference.has_value());
       CHECK(reference.value()[0][0] == 0.0);
-      const ScriptSettings before = scriptSettings();
+      ScriptSettings before = scriptSettings();
       ScriptSettings strict = before;
       strict.strict = true;
       setScriptSettings(strict);
       const auto asWritten = outputsAt(program, points, device);
-      setScriptSettings(before);
+      setScriptSettings(std::move(before));
       const auto contracted = outputsAt(program, points, device);
       if (!asWritten.has_value()) {
         WARN_MESSAGE(false, "no device at hand; the strict arithmetic was not run");
