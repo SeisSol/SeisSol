@@ -38,6 +38,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 # The comparisons compute with numpy in one thread each. CTest runs them side by side, with each
@@ -58,6 +59,9 @@ for _variable in (
 
 # the return code CTest is told to read as "skipped"
 SKIP_RETURN_CODE = 77
+
+# where Open MPI has the files through which the ranks of a node share memory, on Linux
+SHARED_MEMORY = Path("/dev/shm")
 
 SECTION = re.compile(r"^\s*&(\w+)")
 ASSIGNMENT = re.compile(r"^(\s*)([A-Za-z_]\w*)(\s*=\s*)(.*)$")
@@ -1652,6 +1656,27 @@ def run_logged(command, path, **arguments):
     return completed.returncode, path.read_bytes()
 
 
+def run_ranks(command, path, ranks, cwd, env):
+    """
+    Runs a command that starts `ranks` ranks, as run_logged does; several ranks get a directory of
+    their own for the memory that they share.
+
+    Open MPI names the files of this memory after the node, the user and a number of 16 bits for the
+    run, a hash of the process id of mpiexec. Two runs at the same time that get the same number
+    write into each other's memory: where CTest had started dozens of them side by side, one crashed
+    in an MPI_Allreduce, and another one waited in MPI_Init until its time was up.
+    """
+    if ranks == 1 or not os.access(SHARED_MEMORY, os.W_OK):
+        return run_logged(command, path, cwd=cwd, env=env)
+    with tempfile.TemporaryDirectory(prefix="seissol-", dir=SHARED_MEMORY) as directory:
+        # for the messages of Open MPI 5, for those of Open MPI 4, and for the windows of both
+        own = {
+            f"OMPI_MCA_{part}_backing_directory": directory
+            for part in ("btl_sm", "btl_vader", "osc_sm")
+        }
+        return run_logged(command, path, cwd=cwd, env={**own, **env})
+
+
 def _command_run(args):
     if args.expect_zero and args.activity:
         raise SystemExit("--expect-zero and --activity contradict each other")
@@ -1891,9 +1916,10 @@ def _command_run(args):
     if args.restart is not None:
         before_command = launch + [args.binary, "parameters-before-restart.par"]
         print("running up to the restart:", " ".join(before_command), flush=True)
-        before_returncode, _ = run_logged(
+        before_returncode, _ = run_ranks(
             before_command,
             work / "seissol-before-restart.log",
+            args.ranks,
             cwd=work,
             env=environment,
         )
@@ -1947,8 +1973,8 @@ def _command_run(args):
 
     files_before = files_below(work / Path(prefix).parent)
     print("running:", " ".join(command), flush=True)
-    returncode, output = run_logged(
-        command, work / "seissol.log", cwd=work, env=environment
+    returncode, output = run_ranks(
+        command, work / "seissol.log", args.ranks, cwd=work, env=environment
     )
     # the lines as Python reads text: on Windows, they end in \r\n, which the
     # patterns below, anchored at the end of a line, would not match
