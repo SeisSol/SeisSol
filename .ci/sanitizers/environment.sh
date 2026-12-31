@@ -33,6 +33,10 @@ export PMIX_MCA_gds="${PMIX_MCA_gds:-hash}"
 # go back to the system (its component memory/patcher); with the sanitizers, which intercept
 # these functions themselves, MPI_Init crashes.
 export OMPI_MCA_memory="${OMPI_MCA_memory:-^patcher}"
+# The address sanitizer makes the frames of the functions about four times as large, and the deepest
+# nesting that a script may have (MostDepth in src/Expr/SderivFrontend.cpp) needs 5 MB of stack
+# without it: more than the usual 8 MB with it.
+ulimit -Ss 65536 2>/dev/null || true
 
 if [ -z "${OMP_TOOL_LIBRARIES:-}" ]; then
   seissol_sanitizer_cxx="$(command -v "${CXX:-clang++}" 2>/dev/null || true)"
