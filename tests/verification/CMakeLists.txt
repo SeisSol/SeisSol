@@ -1678,7 +1678,8 @@ endfunction()
 # soil with hysteresis, and go back from its free surface (soil324, inicondition-soil.yaml,
 # plasticity-soil-column.yaml). run_case.py soil holds the volume receivers and the
 # plastic moment against finite differences on a fine grid (soil.py), to the
-# thresholds of cases/thresholds-plasticity.json.
+# thresholds of cases/thresholds-plasticity.json. The CI leaves them out where it
+# emulates a CPU (label `long`).
 # ---------------------------------------------------------------------------
 
 function(seissol_add_soil_column)
@@ -1713,7 +1714,7 @@ function(seissol_add_soil_column)
       FILES inicondition-soil.yaml plasticity-soil-column.yaml receiver-soil.dat
       ACTIVITY "s_xy:1e5"
       NO_SNAPSHOT
-      LABELS "plasticity;soil;exact;${SC_LABELS}")
+      LABELS "plasticity;soil;exact;long;${SC_LABELS}")
   add_test(NAME verification.exact.${SC_NAME}${SEISSOL_VERIFICATION_SUFFIX}
            COMMAND ${Python3_EXECUTABLE}
                    ${CMAKE_CURRENT_SOURCE_DIR}/run_case.py soil
@@ -1727,7 +1728,7 @@ function(seissol_add_soil_column)
       SKIP_RETURN_CODE 77
       FIXTURES_REQUIRED "case.${SEISSOL_VERIFICATION_CONFIG}.${SC_NAME};verification"
       TIMEOUT ${SEISSOL_MINITEST_TIMEOUT}
-      LABELS "verification;plasticity;soil;exact;${SC_LABELS}")
+      LABELS "verification;plasticity;soil;exact;long;${SC_LABELS}")
   set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
       "    {\"name\": \"exact-${SC_NAME}\", \"mesh\": \"soil324\", \"requires\": []},\n")
 endfunction()

@@ -240,7 +240,7 @@ set(SEISSOL_SOIL
     STEPS 128
     REQUIRE hysteresis=true
     SET "equations.Tv=4.8828125e-04"
-    LABELS "soil")
+    LABELS "soil;long")
 seissol_add_plastic_relaxation(NAME soil-strain ${SEISSOL_SOIL}
                                REQUIRE equations=elastic|anisotropic|viscoelastic|poroelastic)
 seissol_add_plastic_relaxation(NAME soil-strain-anisotropic ${SEISSOL_SOIL}
@@ -261,7 +261,7 @@ set(SEISSOL_SOIL_LAYERS
     STEPS 128
     REQUIRE hysteresis=true equations=elastic|anisotropic|viscoelastic|poroelastic
     SET "equations.Tv=4.8828125e-04" "equations.BackboneExponent=0.919"
-    LABELS "soil")
+    LABELS "soil;long")
 seissol_add_plastic_relaxation(NAME soil-layers ${SEISSOL_SOIL_LAYERS})
 seissol_add_plastic_relaxation(NAME soil-layers-mpi4 ${SEISSOL_SOIL_LAYERS} RANKS 4 LABELS "mpi")
 seissol_add_plastic_relaxation(NAME soil-layers-restart ${SEISSOL_SOIL_LAYERS} RESTART 40
