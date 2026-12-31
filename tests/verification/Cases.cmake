@@ -2468,10 +2468,13 @@ seissol_add_fault1d(NAME fault1d-rs-fvw-tp-pressurized FL 103
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} "DynamicRupture.tp_iniPressure=-80.0e6"
                         ${SEISSOL_FAULT1D_TP_OUTPUT}
                     LABELS convergence)
-# heat and fluid that diffuse alike
-seissol_add_fault1d(NAME fault1d-rs-fvw-tp-equal FL 103 FAULT fault1d-rs-fvw-tp.yaml
-                    STEPS 2048 SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_FAULT1D_TP_OUTPUT}
+# heat and fluid diffuse alike, where the decoupling of the two after Noda & Lapusta (2010) divides
+# by zero
+seissol_add_fault1d(NAME fault1d-rs-fvw-tp-equal-diffusivities FL 103
+                    FAULT fault1d-rs-fvw-tp.yaml STEPS 2048
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_TP}
                         "DynamicRupture.tp_thermalDiffusivity=4.0e-4"
+                        ${SEISSOL_FAULT1D_TP_OUTPUT}
                     LABELS convergence)
 # The friction coefficient of rate and state acts on the regularized normal stress. With the aging
 # and the slip law, the nucleation takes a part of the compression, and at rest the fault follows it

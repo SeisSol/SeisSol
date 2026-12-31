@@ -3494,7 +3494,7 @@
       "traction": 0.00063,
       "velocity": 0.00092
     },
-    "fault1d-rs-fvw-tp-equal/anisotropic/o6/double": {
+    "fault1d-rs-fvw-tp-equal-diffusivities/anisotropic/o6/double": {
       "accumulated-slip": 0.0014,
       "direction": 1e-06,
       "dynamic-stress-time": 1e-09,
@@ -3518,7 +3518,7 @@
       "traction": 0.00062,
       "velocity": 0.00096
     },
-    "fault1d-rs-fvw-tp-equal/anisotropic/o6/single": {
+    "fault1d-rs-fvw-tp-equal-diffusivities/anisotropic/o6/single": {
       "accumulated-slip": 0.0012,
       "direction": 1e-06,
       "dynamic-stress-time": 1e-09,
@@ -3542,7 +3542,7 @@
       "traction": 0.00055,
       "velocity": 0.00085
     },
-    "fault1d-rs-fvw-tp-equal/elastic/o6/double": {
+    "fault1d-rs-fvw-tp-equal-diffusivities/elastic/o6/double": {
       "accumulated-slip": 0.0014,
       "direction": 1e-06,
       "dynamic-stress-time": 1e-09,
@@ -3566,7 +3566,7 @@
       "traction": 0.00062,
       "velocity": 0.00096
     },
-    "fault1d-rs-fvw-tp-equal/elastic/o6/single": {
+    "fault1d-rs-fvw-tp-equal-diffusivities/elastic/o6/single": {
       "accumulated-slip": 0.0012,
       "direction": 1e-06,
       "dynamic-stress-time": 1e-09,
