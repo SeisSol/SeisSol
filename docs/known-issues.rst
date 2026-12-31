@@ -26,6 +26,13 @@ including the binary payload of that backend, is written through MPI-IO. With
 OpenMPI, selecting ROMIO instead of OMPIO (``OMPI_MCA_io=romio341`` or the ROMIO
 version your installation provides) may also avoid the problem.
 
+With ``SEISSOL_ASYNC_MODE=node``, the processes hand their data over in shared
+memory. OpenMPI 5 with UCX, on a computer without a network card that UCX knows
+(e.g. a workstation), may then print ``OSC UCX component priority set inside
+component query failed`` many times. The first output takes seconds longer, and
+in rare cases, the run hangs while it opens a file (so far seen only in builds
+with the sanitizers). ``OMPI_MCA_osc=^ucx`` avoids all of this.
+
 .. _"holes"-in-the-fault-output:
 
 "Holes" in the fault output
