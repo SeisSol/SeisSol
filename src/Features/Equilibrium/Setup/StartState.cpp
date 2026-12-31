@@ -231,7 +231,8 @@ void startFluid(const std::vector<std::size_t>& cells, const Source& source, LTS
   const auto* materials = layer.var<LTS::Material>();
   auto* dofs = layer.var<LTS::Dofs>(Cfg());
 #pragma omp parallel for schedule(static)
-  for (const auto cell : cells) {
+  for (std::size_t i = 0; i < cells.size(); ++i) {
+    const auto cell = cells[i];
     const auto placed =
         geometry::AffineTransform::fromMeshCell(information[cell].meshId, source.mesh);
     const double weight = materials[cell].local->getDensity() * source.gravitationalAcceleration;

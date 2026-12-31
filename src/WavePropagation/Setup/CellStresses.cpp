@@ -69,7 +69,7 @@ std::vector<double> distributeRows(io::reader::Distributor& distributor,
                                    std::size_t rowSize,
                                    std::size_t count) {
   std::vector<double> received(count * rowSize);
-  auto* const row = io::datatype::convertToMPI(std::make_shared<io::datatype::ArrayDatatype>(
+  MPI_Datatype row = io::datatype::convertToMPI(std::make_shared<io::datatype::ArrayDatatype>(
       io::datatype::inferDatatype<double>(), std::vector<std::size_t>{rowSize}));
   distributor.distribute(received.data(), rows.data(), row).complete();
   return received;
