@@ -215,12 +215,10 @@ void DynamicRupture<Cfg>::batchedSpaceTimeInterpolation(
           krnl.streamPtr = stream;
           krnl.numElements = numElements;
 
-          std::size_t offsetQDR = 0;
           for (std::size_t s = 0; s < dr::misc::TimeSteps<Cfg>; ++s) {
             krnl.QDR(s) =
                 entry.template get<real*>(inner_keys::Dr::Id::QInterpolated)->getDeviceDataPtr();
-            krnl.extraOffset_QDR(s) = offsetQDR;
-            offsetQDR += tensor::QDR<Cfg>::size(s);
+            krnl.extraOffset_QDR(s) = s * dr::FaultLoadLayout<Cfg>::State;
           }
 
           kernels::bindFaceDerivativesBatched<Cfg>(
