@@ -1,3 +1,6 @@
+"""The regularized Yoffe function, the slip rate function of friction law 33 (Tinti et
+al., 2005)."""
+
 from math import sqrt, asin, atan, pi
 
 
@@ -13,10 +16,12 @@ def C1(t, ts, tr):
 
 
 def C2(t, ts, tr):
+    """See C1."""
     return 0.375 * pi * tr * tr
 
 
 def C3(t, ts, tr):
+    """See C1."""
     return (
         (ts - t - 0.5 * tr) * sqrt((t - ts) * (tr - t + ts))
         + tr * (2 * tr - 2 * t + 2 * ts) * asin(sqrt((t - ts) / tr))
@@ -25,6 +30,7 @@ def C3(t, ts, tr):
 
 
 def C4(t, ts, tr):
+    """See C1."""
     # fixed 2 typos in the second term
     return (
         (-ts + 0.5 * t + 0.25 * tr) * sqrt((t - 2.0 * ts) * (tr - t + 2.0 * ts))
@@ -34,10 +40,12 @@ def C4(t, ts, tr):
 
 
 def C5(t, ts, tr):
+    """See C1."""
     return 0.5 * pi * tr * (t - tr)
 
 
 def C6(t, ts, tr):
+    """See C1."""
     return 0.5 * pi * tr * (2.0 * ts - t + tr)
 
 

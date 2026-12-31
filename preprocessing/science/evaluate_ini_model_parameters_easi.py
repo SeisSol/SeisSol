@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+"""Evaluates the parameters of an easi model at the cells of a SeisSol output, and
+writes them as an output of their own, for example the stress or the friction that a run
+started with."""
+
 import argparse
 import warnings
 
@@ -10,6 +15,9 @@ import seissolxdmfwriter as sxw
 
 
 class SeissolxdmfExtended(seissolxdmf.seissolxdmf):
+    """An output of SeisSol whose cells can be split into smaller ones, for models that
+    vary within a cell."""
+
     def __init__(self, xdmfFilename, subdivide_level=0):
         super().__init__(xdmfFilename)
 
@@ -78,6 +86,8 @@ class SeissolxdmfExtended(seissolxdmf.seissolxdmf):
         return self.xyz[self.connect].mean(axis=1)
 
     def ComputeCellNormals(self, ref_vector):
+        """The unit normals of the triangles, turned to the side that `ref_vector`
+        points to."""
         v0 = self.xyz[self.connect[:, 0]]
         v1 = self.xyz[self.connect[:, 1]]
         v2 = self.xyz[self.connect[:, 2]]
@@ -92,6 +102,8 @@ class SeissolxdmfExtended(seissolxdmf.seissolxdmf):
 
 
 def compute_tractions(dicStress, un):
+    """The tractions on faces with the unit normals `un` from the components of the
+    stress: normal (T_n), along strike (T_s) and along dip (T_d)."""
     # compute Strike and dip direction
     us = np.stack([-un[:, 1], un[:, 0], np.zeros_like(un[:, 0])], axis=1)
     us /= np.linalg.norm(us, axis=1, keepdims=True)
