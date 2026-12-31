@@ -216,9 +216,12 @@ foreach (state easi script)
       PARAMETERS wave.par
       MATERIAL material-interaction-solid-uniform.yaml
       STEPS 20
+      # (an anelastic configuration reads the relaxation frequencies)
       SET "IniCondition.cICType='${state}'"
           "IniCondition.filename='${SEISSOL_LINEAR_STATE}'"
           "IniCondition.hastime=1"
+          "equations.FreqCentral=60.0"
+          "equations.FreqRatio=100.0"
       FILES ${SEISSOL_LINEAR_STATE}
       REQUIRE "equations=elastic|anisotropic|viscoelastic"
       THRESHOLDS thresholds-linear.json
