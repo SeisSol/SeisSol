@@ -177,6 +177,17 @@ _NODES = 0.5 * (_NODES + 1.0)
 _WEIGHTS = 0.5 * _WEIGHTS
 
 
+def scipy_loads():
+    """Whether the modules of scipy that the method takes are there and load.
+    Beside a numpy that it was not built for, scipy is installed and can be
+    imported, but its modules cannot."""
+    try:
+        from scipy import fft, integrate, sparse, special  # noqa: F401
+    except (ImportError, AttributeError, ValueError):
+        return False
+    return True
+
+
 def _transfer_kernel(argument):
     """C(T) = int_T^inf J1(u) / u du = 1 - int_0^T J0(u) du + J1(T)."""
     from scipy import special
@@ -2590,7 +2601,6 @@ def self_test():
 def main(argv=None):
     """Runs the comparison with closed forms (`self-test`)."""
     import argparse
-    import importlib.util
     import sys
 
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -2600,8 +2610,10 @@ def main(argv=None):
     )
     args = parser.parse_args(argv)
     if args.command == "self-test":
-        if importlib.util.find_spec("scipy") is None:
-            print("skipped: the method needs scipy, which is not installed")
+        if not scipy_loads():
+            print(
+                "skipped: the method needs scipy, which is not there or does not load"
+            )
             return 77
         failures = self_test()
         if failures:
