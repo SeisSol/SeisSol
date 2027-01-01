@@ -14,6 +14,12 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref_name == 'master' && github.run_id || github.ref }}
   cancel-in-progress: true
 
+env:
+  # the TensorForge that generates the kernels for clang-tidy-gpu: a state of its branch dev3, since
+  # its master refuses poroelastic-o6-f64 here, whose products need more shared memory than AdaptiveCpp
+  # has on sm_75
+  tensorforge-hash: 3ef884130cd76fd6f589379e3acc7e43e447ca45
+
 jobs:
   clang-tidy:
     name: clang-tidy (${{ matrix.shard }}/4)
@@ -95,7 +101,7 @@ jobs:
           apt-get -y install clang-tidy-23 libomp-23-dev
           ln -sf "$(which run-clang-tidy-23)" /usr/local/bin/run-clang-tidy
 
-          pip3 install --break-system-packages git+https://github.com/seissol/tensorforge.git
+          pip3 install --break-system-packages git+https://github.com/seissol/tensorforge.git@${{ env.tensorforge-hash }}
 
       - name: checkout-seissol
         uses: actions/checkout@v6
