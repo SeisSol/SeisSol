@@ -29,7 +29,6 @@ into the answer to "was every declared case executed by some build".
 import argparse
 import csv
 import hashlib
-import importlib.util
 import itertools
 import json
 import math
@@ -4041,6 +4040,7 @@ def _command_exact(args):
     problems along it, a rupture on fault2d-periodic against the antiplane
     rupture of the spectral boundary integral method, or the slip of a fault along
     a ring against the exact one of the ring."""
+    import antiplane
     import easimodel
     import fault1d
     import ringfault
@@ -4085,9 +4085,9 @@ def _command_exact(args):
     # whatever the fault sends out returns to it; only the spectral method takes this
     # into account, but in a ring, whose solution holds what the surfaces send back
     returning = manifest["spec"]["periodic"][0] and not in_a_ring
-    if returning and importlib.util.find_spec("scipy") is None:
+    if returning and not antiplane.scipy_loads():
         result["status"] = "skipped"
-        result["reason"] = ["the spectral method needs scipy, which is not installed"]
+        result["reason"] = ["the spectral method needs scipy, which does not load here"]
         record(args.result, result)
         print(result["reason"][0])
         return SKIP_RETURN_CODE
