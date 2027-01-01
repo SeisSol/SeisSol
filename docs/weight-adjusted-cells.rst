@@ -569,41 +569,108 @@ the plain run's to 3e-16, with a free surface as well, on one rank and on two.
 Cost
 ----
 
-The kernel that applies the weight, per weight-adjusted cell and step, against
-the predictor, the volume term and the eight fluxes of the cell (elastic, double
-precision, ``hsw``, thousands of nonzero / hardware operations):
+A cell that forms its operator at its sample points pays for that in every step.
+Timed with the proxy on one core (an EPYC 7702, double precision, 2000 cells):
+the microseconds of a cell and step in the configuration itself, and how many
+times as long its companions take, ``-nodal`` and ``-curved`` (the cells of
+:doc:`curvilinear-elements`).
 
 .. list-table::
   :header-rows: 1
-  :widths: 20 26 26 28
+  :widths: 36 12 20 16 16
+
+  * - material
+    - order
+    - configuration
+    - ``-nodal``
+    - ``-curved``
+  * - acoustic
+    - 4
+    - 1.2 µs
+    - 1.9
+    - 4.0
+  * -
+    - 6
+    - 5.4 µs
+    - 3.2
+    - 6.8
+  * - elastic
+    - 4
+    - 2.9 µs
+    - 2.1
+    - 4.1
+  * -
+    - 6
+    - 10.8 µs
+    - 3.5
+    - 6.8
+  * - anisotropic
+    - 4
+    - 3.0 µs
+    - 3.0
+    - 4.9
+  * -
+    - 6
+    - 10.8 µs
+    - 5.0
+    - 7.8
+  * - viscoelastic, three mechanisms
+    - 4
+    - 6.3 µs
+    - 2.7
+    - 3.4
+  * -
+    - 6
+    - 26.2 µs
+    - 6.6
+    - 8.0
+  * - poroelastic
+    - 4
+    - 8.9 µs
+    - 5.4
+    - 6.5
+  * -
+    - 6
+    - 38.5 µs
+    - 22.5
+    - 29.3
+
+At high orders, most of it is the predictor, which goes to the points and back for
+every time derivative: 25.7 of the 38.2 µs of the elastic cell at order 6, against
+2.9 µs in the configuration itself. The space-time predictor of a poroelastic cell does so
+for all of its functions of time, in as many sweeps as there are orders but one:
+794 of the 868 µs at order 6. Only the cells whose material varies inside them and
+their neighbors pay this, and the load balance counts it (see
+:ref:`several_configurations`).
+
+The kernel that applies the weight of a weight-adjusted cell comes on top, here
+for the elastic cell of the ``-nodal`` companion in double precision (thousands of
+nonzero / hardware operations with the kernels for ``hsw``, and the time on the
+core above over 2000 cells with operands of their own):
+
+.. list-table::
+  :header-rows: 1
+  :widths: 12 26 22 20 20
 
   * - order
-    - cell and step
-    - weight
-    - share
+    - operations of a step
+    - of the weight
+    - time of a step
+    - of the weight
   * - 4
-    - 118.1 / 136.7
+    - 74.2 / 96.5
     - 15.7 / 17.9
-    - 13 %
+    - 6.2 µs
+    - 0.5 µs
   * - 6
-    - 792.0 / 909.0
-    - 145.8 / 161.2
-    - 18 %
-  * - 8
-    - 3666.1 / 4017.2
-    - 726.1 / 786.3
-    - 20 %
+    - 552.2 / 679.0
+    - 145.8 / 161.4
+    - 38.2 µs
+    - 6.2 µs
 
-An acoustic cell at order 4: 6.8 / 7.8 on 46.3 / 51.8. A viscoelastic one with
-three mechanisms: 16.1 / 18.2 on 323.9 / 393.3 with the memory variables kept
-apart (5 %), 16.6 / 18.5 on 593.7 / 680.7 with them in the field (3 %). A
-poroelastic one: 23.3 / 26.5 on 690.1 / 1011.5 (3 %), most of which is its
-space-time predictor.
-
-Timed on one core (a Xeon at 2.1 GHz, the kernels for ``hsw``) over 4096 cells
-with operands of their own, the weight takes 0.9 µs against 11.5 µs for the rest
-of an elastic cell's step at order 4 (8 %), and 9.4 µs against 79 µs at order 6
-(12 %): it is a product with dense matrices, which runs faster than the
+An acoustic cell at order 4: 6.8 / 7.8 on 29.1 / 36.3. A viscoelastic one with
+three mechanisms, the memory variables kept apart: 16.1 / 18.2 on 260.2 / 326.9. A
+poroelastic one: 23.3 / 26.5 on 728.9 / 980.1, most of which is its space-time
 predictor.
 
 What a run pays is mostly the time step. In the first slab above, where a third of
