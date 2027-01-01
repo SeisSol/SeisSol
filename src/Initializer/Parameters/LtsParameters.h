@@ -8,7 +8,6 @@
 #ifndef SEISSOL_SRC_INITIALIZER_PARAMETERS_LTSPARAMETERS_H_
 #define SEISSOL_SRC_INITIALIZER_PARAMETERS_LTSPARAMETERS_H_
 
-#include "Common/ConfigRegistry.h"
 #include "Initializer/Clustering/ClusterCostModel.h"
 #include "ParameterReader.h"
 
@@ -110,9 +109,20 @@ class LtsParameters {
                 std::uint64_t maxRate = 0);
 };
 
+/// How the largest time step of a cell follows from its shape, its order and its wave speed (see
+/// CellTimestep).
+enum class CflRule {
+  /// by the radius of the insphere and the order
+  Insphere,
+  /// by the trace constant of the cell, as a share of the largest step that is known to be stable
+  TraceConstant
+};
+
 struct TimeSteppingParameters {
   VertexWeightParameters vertexWeight{};
+  /// the CFL number of the rule `cflRule`
   double cfl{};
+  CflRule cflRule{CflRule::Insphere};
   double maxTimestepWidth{};
   double endTime{};
   LtsParameters lts;
@@ -121,15 +131,14 @@ struct TimeSteppingParameters {
 
   TimeSteppingParameters(VertexWeightParameters vertexWeight,
                          double cfl,
+                         CflRule cflRule,
                          double maxTimestepWidth,
                          double endTime,
                          LtsParameters lts);
 };
 
 LtsParameters readLtsParameters(ParameterReader* baseReader);
-/// The time stepping of a run whose cells compute in the configurations `configs`.
-TimeSteppingParameters readTimeSteppingParameters(ParameterReader* baseReader,
-                                                  const std::vector<ConfigId>& configs);
+TimeSteppingParameters readTimeSteppingParameters(ParameterReader* baseReader);
 
 } // namespace seissol::initializer::parameters
 

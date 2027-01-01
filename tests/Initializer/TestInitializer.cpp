@@ -8,12 +8,14 @@
 #include <doctest.h>
 
 #include "BoundaryMappings.t.h"
+#include "CellTimestep.t.h"
 #include "Clustering/ClusterHistogram.t.h"
 #include "Clustering/ClusterLadder.t.h"
 #include "Clustering/LTSWeights.t.h"
 #include "Clustering/LadderOptimizer.t.h"
 #include "DeviceGraph.t.h"
 #include "FaceMap.t.h"
+#include "GlobalTimestep.t.h"
 #include "LtsSetup.t.h"
 #include "MeshLayout.t.h"
 #include "ParameterReader.t.h"

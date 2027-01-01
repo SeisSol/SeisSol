@@ -45,8 +45,7 @@ SeisSolParameters readSeisSolParameters(ParameterReader* parameterReader) {
   const OutputParameters outputParameters =
       readOutputParameters(parameterReader, modelParameters.configs());
   const SourceParameters sourceParameters = readSourceParameters(parameterReader);
-  const TimeSteppingParameters timeSteppingParameters =
-      readTimeSteppingParameters(parameterReader, modelParameters.configs());
+  const TimeSteppingParameters timeSteppingParameters = readTimeSteppingParameters(parameterReader);
 
   // (see physics::Ocean)
   const bool ocean = initializationParameters.type == InitializationType::Ocean0 ||

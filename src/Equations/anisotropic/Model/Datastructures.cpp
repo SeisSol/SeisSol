@@ -10,7 +10,6 @@
 
 #include "Equations/elastic/Model/Datastructures.h"
 #include "GeneratedCode/general/init.h"
-#include "GeneratedCode/general/kernel.h"
 #include "Model/CommonDatastructures.h"
 
 #include <Eigen/Core>
@@ -19,6 +18,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <numbers>
 #include <utils/logger.h>
 #include <vector>
 
@@ -137,42 +138,80 @@ void AnisotropicMaterial::getFullStiffnessTensor(std::array<double, 81>& fullTen
 
 // calculate maximal wave speed
 double AnisotropicMaterial::getMaxWaveSpeed() const {
-  // Wavespeeds for anisotropic materials depend on the direction of propagation.
-  // An analytic solution for the maximal wave speed is hard to obtain.
-  // Instead of solving an optimization problem we sample the velocitiy for
-  // different directions and take the maximum.
-  const auto samplingDirections = seissol::general::init::samplingDirections::view::create(
-      seissol::general::init::samplingDirections::Values);
+  // The plane wave of the direction n and the polarization p has the speed v with
+  //   rho v^2 = (n p) : C : (n p).
+  // For a stiffness C that is positive semi-definite, this is largest for a longitudinal wave: let
+  // a and b be the unit vectors along n + p and n - p, and s = (1 + n . p) / 2. Then, the symmetric
+  // part of n p is s a a - (1 - s) b b. The energy of this strain is convex in s, and thus largest
+  // at one of the ends of [0, 1], where p = n or p = -n.
+  //
+  // So, we look for the largest value of the polynomial E(n) = (n n) : C : (n n) on the unit
+  // sphere. From several directions, which cover half of the sphere (E(-n) = E(n)), Newton's method
+  // climbs up to the next peak. There are no narrow ones for a polynomial of the fourth degree
+  // without negative values. For 280000 media, among them ones with several peaks of almost the
+  // same height, the speed was at most 4e-7 of its value too low.
+  constexpr std::size_t Directions = 25;
+  constexpr std::size_t Steps = 5;
 
-  Eigen::SelfAdjointEigenSolver<Eigen::Matrix<double, 3, 3>> saes;
+  Eigen::Matrix<double, 6, 6> stiffness;
+  stiffness << c11, c12, c13, c14, c15, c16, //
+      c12, c22, c23, c24, c25, c26,          //
+      c13, c23, c33, c34, c35, c36,          //
+      c14, c24, c34, c44, c45, c46,          //
+      c15, c25, c35, c45, c55, c56,          //
+      c16, c26, c36, c46, c56, c66;
 
-  double maxEv = 0;
+  double largest = 0;
+  for (std::size_t i = 0; i < Directions; ++i) {
+    // a spiral that proceeds by the golden angle
+    const double height = (static_cast<double>(i) + 0.5) / static_cast<double>(Directions);
+    const double radius = std::sqrt(1 - height * height);
+    const double angle = 2 * std::numbers::pi / std::numbers::phi * static_cast<double>(i);
+    Eigen::Vector3d n(radius * std::cos(angle), radius * std::sin(angle), height);
 
-  std::array<double, 81> fullTensor{};
-  getFullStiffnessTensor(fullTensor);
-  seissol::general::kernel::computeChristoffel computeChristoffel;
-  computeChristoffel.stiffnessTensor = fullTensor.data();
+    for (std::size_t step = 0;; ++step) {
+      // the traction on a plane with the normal n; its transpose maps n to the strain n n
+      Eigen::Matrix<double, 3, 6> project;
+      project << n(0), 0, 0, 0, n(2), n(1), //
+          0, n(1), 0, n(2), 0, n(0),        //
+          0, 0, n(2), n(1), n(0), 0;
+      const Eigen::Matrix<double, 3, 6> projectedStiffness = project * stiffness;
+      const Eigen::Matrix<double, 6, 1> stress = projectedStiffness.transpose() * n;
+      const Eigen::Vector3d traction = project * stress;
+      const double modulus = n.dot(traction);
+      largest = std::max(largest, modulus);
+      if (step == Steps) {
+        break;
+      }
 
-  for (unsigned j = 0; j < 200; ++j) {
-    double n[3] = {samplingDirections(j, 0), samplingDirections(j, 1), samplingDirections(j, 2)};
-    // the directions are stored with six digits and are unit vectors to about 1e-6 only; the
-    // Christoffel matrix scales with the square of their length, the wave speed with the length
-    const double length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-    for (auto& component : n) {
-      component /= length;
-    }
-    double m[9];
-    computeChristoffel.direction = n;
-    computeChristoffel.christoffel = m;
-    computeChristoffel.execute();
+      // the slope and the curvature of E / 4 along the sphere, in the plane that touches it at n
+      Eigen::Matrix3d stressMatrix;
+      stressMatrix << stress(0), stress(5), stress(4), //
+          stress(5), stress(1), stress(3),             //
+          stress(4), stress(3), stress(2);
+      const Eigen::Matrix3d christoffel = projectedStiffness * project.transpose();
+      Eigen::Matrix<double, 3, 2> tangents;
+      tangents.col(0) = n.unitOrthogonal();
+      tangents.col(1) = n.cross(tangents.col(0));
+      const Eigen::Vector2d slope = tangents.transpose() * traction;
+      // (two statements, as icpx 2024.2 with -fiopenmp gets the values of a single one wrong)
+      Eigen::Matrix2d curvature =
+          tangents.transpose() * (stressMatrix + 2 * christoffel) * tangents;
+      curvature.diagonal().array() -= modulus;
 
-    saes.compute(Eigen::Matrix<double, 3, 3>(m).cast<double>());
-    auto eigenvalues = saes.eigenvalues();
-    for (unsigned i = 0; i < 3; ++i) {
-      maxEv = std::max(eigenvalues(i), maxEv);
+      // Newton's step, but uphill along both of the main axes of the curvature, whatever its sign
+      // is. Where E is flat, there is nowhere to go.
+      Eigen::SelfAdjointEigenSolver<Eigen::Matrix2d> axes;
+      axes.computeDirect(curvature);
+      const Eigen::Vector2d steepness = axes.eigenvalues().cwiseAbs().cwiseMax(1e-8 * modulus);
+      const Eigen::Vector2d newton =
+          axes.eigenvectors() * (axes.eigenvectors().transpose() * slope).cwiseQuotient(steepness);
+      constexpr double LargestMove = 0.5;
+      n += tangents * newton * std::min(1.0, LargestMove / newton.norm());
+      n.normalize();
     }
   }
-  return std::sqrt(maxEv / rho);
+  return std::sqrt(largest / rho);
 }
 
 // calculate P-wave speed based on averaged material parameters
