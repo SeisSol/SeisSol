@@ -34,3 +34,13 @@ version your installation provides) may also avoid the problem.
 "Holes" in the fault output may appear if the reference point or
 reference vector, defined by (Xref, Yref, and Zref) is wrongly located
 (point exactly on the fault, or null vector).
+
+Wrong results on POWER10
+------------------------
+
+The C library glibc 2.39 to 2.41 has functions for POWER10 that overwrite vector registers whose values their callers rely on:
+``memchr`` (`bug 33059 <https://sourceware.org/bugzilla/show_bug.cgi?id=33059>`__), ``strcmp`` (CVE-2025-5702), and ``strncmp`` from 2.40 on (CVE-2025-5745).
+Programs of all kinds call them, SeisSol e.g. for each number that it writes into its log.
+If the compiler has kept a constant in such a register, the constant is wrong from then on, and with it any result.
+Version 2.42 is without these functions; distributions have repaired their older versions in updates.
+With a glibc that is not repaired, ``GLIBC_TUNABLES=glibc.cpu.hwcaps=-arch_3_1`` in the environment of the run makes it take the functions for older CPUs.
