@@ -28,8 +28,16 @@ what they hold: ``ctest -L verification`` runs all of them, ``ctest -L dr``,
 ``-L exact``, ``-L identity``, ``-L output``, ``-L plasticity`` or ``-L waves`` a
 part of them, and ``ctest -LE spectral`` leaves out the cases that take minutes
 each. Others run for hundreds of steps, which is only long on a slow machine:
-``-LE "convergence|waves|long"`` leaves them out, as the CI does for the CPUs
-that it emulates.
+``-LE "convergence|waves|long"`` leaves them out. So does the CI for the CPUs
+that it emulates, together with the cases about files, restarts and the numbering
+of the cells.
+
+A run on several ranks leaves its threads unbound, and its ranks poll for the
+messages. Bound, the runs that CTest starts at the same time would share the
+first cores, and take ten times as long. An environment that sets
+``OMP_PROC_BIND`` or ``SEISSOL_COMMTHREAD``, as job scripts do, decides itself: it
+is best left without them here. The communication thread has cases of its own
+(``ctest -L commthread``).
 
 ``SEISSOL_MINITEST_TIMEOUT`` (an option of the build) is the time that CTest gives
 a case. If a run hangs, set ``SEISSOL_CASE_STACKS_AFTER`` in the environment of
