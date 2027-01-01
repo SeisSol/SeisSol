@@ -23,8 +23,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <limits>
+#include <memory>
 #include <vector>
 
 namespace seissol::unit_test {
@@ -33,28 +35,12 @@ using namespace seissol::numerical;
 namespace projection = seissol::numerical::projection;
 
 constexpr double Tolerance = 1e-10;
-// What the code generator ships for a configuration is stored in its precision, so a comparison
-// against it cannot be tighter than that.
+// The nodes of the plastic correction (which the build option PLASTICITY_METHOD chooses) and those
+// of the faces, as the code generator ships them.
 template <typename Cfg>
-constexpr double GeneratedTolerance =
-    std::max(Tolerance, 10.0 * std::numeric_limits<Real<Cfg>>::epsilon());
-
-// For fused simulations the code generator transposes everything in the `nodal` namespace
-// (cf. kernels/aderdg.py); detect that from a matrix whose shape is not square.
-template <typename Cfg>
-bool nodalTransposed() {
-  return static_cast<std::size_t>(nodal::tensor::nodes2D<Cfg>::Shape[0]) !=
-         projection::modalSize(2, Cfg::ConvergenceOrder);
-}
-
-// The nodal point set of the volume follows the PLASTICITY_METHOD build option: "nb" ships a
-// unisolvent warp&blend set, "ip" the conical-product quadrature points, "sq" the points of a
-// fully symmetric quadrature rule. The generated vNodes have to be one of them.
-template <typename Cfg>
-std::vector<std::array<double, 3>> generatedVolumeNodes() {
+std::vector<std::array<double, 3>> cellNodes() {
   const auto nodes = init::vNodes<Cfg>::view::create(init::vNodes<Cfg>::Values);
-  std::vector<std::array<double, 3>> points(
-      static_cast<std::size_t>(tensor::vNodes<Cfg>::Shape[0]));
+  std::vector<std::array<double, 3>> points(nodes.shape(0));
   for (std::size_t p = 0; p < points.size(); ++p) {
     for (std::size_t d = 0; d < 3; ++d) {
       points[p][d] = nodes.isInRange(p, d) ? nodes(p, d) : 0.0;
@@ -63,16 +49,54 @@ std::vector<std::array<double, 3>> generatedVolumeNodes() {
   return points;
 }
 
-template <typename Cfg>
-projection::NodalSet volumeNodalSet() {
-  const auto set = projection::identifyNodalSet3D(
-      Cfg::ConvergenceOrder, generatedVolumeNodes<Cfg>(), GeneratedTolerance<Cfg>);
-  REQUIRE(set.has_value());
-  return set.value_or(projection::NodalSet::WarpBlend);
+// For fused simulations, the code generator transposes everything in the `nodal` namespace.
+template <typename Cfg, typename ViewT>
+double faceEntry(const ViewT& view, std::size_t row, std::size_t column) {
+  return multisim::multisimTranspose<Cfg>(
+      [&](std::size_t i, std::size_t j) {
+        return view.isInRange(i, j) ? static_cast<double>(view(i, j)) : 0.0;
+      },
+      row,
+      column);
 }
 
-constexpr std::array<projection::NodalSet, 3> VolumeNodalSets{
-    projection::NodalSet::WarpBlend, projection::NodalSet::Stroud, projection::NodalSet::Symmetric};
+template <typename Cfg>
+std::vector<std::array<double, 2>> faceNodes() {
+  const auto nodes = nodal::init::nodes2D<Cfg>::view::create(nodal::init::nodes2D<Cfg>::Values);
+  std::vector<std::array<double, 2>> points(nodes.shape(multisim::BasisDim<Cfg>));
+  for (std::size_t p = 0; p < points.size(); ++p) {
+    for (std::size_t d = 0; d < 2; ++d) {
+      points[p][d] = faceEntry<Cfg>(nodes, p, d);
+    }
+  }
+  return points;
+}
+
+// The matrices from the values at these nodes to the coefficients of the basis.
+template <typename Cfg>
+DenseMatrix cellNodalToModal() {
+  const auto generated = init::vInv<Cfg>::view::create(init::vInv<Cfg>::Values);
+  DenseMatrix matrix(generated.shape(0), generated.shape(1));
+  for (std::size_t b = 0; b < matrix.rows(); ++b) {
+    for (std::size_t n = 0; n < matrix.cols(); ++n) {
+      matrix(b, n) = generated.isInRange(b, n) ? generated(b, n) : 0.0;
+    }
+  }
+  return matrix;
+}
+
+template <typename Cfg>
+DenseMatrix faceNodalToModal() {
+  const auto generated =
+      nodal::init::MV2nTo2m<Cfg>::view::create(nodal::init::MV2nTo2m<Cfg>::Values);
+  DenseMatrix matrix(generated.shape(0), generated.shape(1));
+  for (std::size_t b = 0; b < matrix.rows(); ++b) {
+    for (std::size_t n = 0; n < matrix.cols(); ++n) {
+      matrix(b, n) = faceEntry<Cfg>(generated, b, n);
+    }
+  }
+  return matrix;
+}
 
 using Tet = std::array<std::array<double, 3>, 4>;
 
@@ -169,135 +193,53 @@ inline seissol::numerical::AffineMap<2, 3> faceEmbedding(std::size_t side) {
   return seissol::numerical::AffineMap<2, 3>::fromVertices(vertices);
 }
 
-// The projection module re-derives, at run time, what the code generator ships as constants. These
-// tests pin that agreement down; if they fail, the run-time output matrices and the generated
-// kernels disagree about the basis or nodal conventions.
-TEST_CASE_TEMPLATE("Numerical/Projection: nodal point sets match the generated ones",
-                   Cfg,
-                   SEISSOL_CONFIG_TYPES) {
-  SUBCASE("2D face nodes vs. nodes2D") {
-    const auto points = projection::nodalPoints2D(Cfg::ConvergenceOrder);
-    const auto nodes = nodal::init::nodes2D<Cfg>::view::create(nodal::init::nodes2D<Cfg>::Values);
-    const auto transposed = nodalTransposed<Cfg>();
+// Data at the nodes of a cell or a face are output through the generated matrix from their values
+// to the coefficients of the basis, and through what this module computes from the basis. So both
+// have to agree about the basis, the order of its functions and the nodes.
+template <typename Cfg, std::size_t Dim>
+void checkOutputFromNodes(const std::vector<std::array<double, Dim>>& nodes,
+                          const DenseMatrix& nodalToModal,
+                          const std::vector<std::array<double, Dim>>& points,
+                          std::size_t degree) {
+  const auto indices = projection::modalIndices<Dim>(Cfg::ConvergenceOrder);
+  REQUIRE(nodalToModal.rows() == indices.size());
+  REQUIRE(nodalToModal.cols() == nodes.size());
+
+  projection::Spec spec;
+  spec.order = Cfg::ConvergenceOrder;
+  spec.nodalToModal = std::make_shared<const DenseMatrix>(nodalToModal);
+  const auto matrix = projection::build<Dim, Dim>(points, degree, AffineMap<Dim>::identity(), spec);
+  REQUIRE(matrix.rows() == points.size());
+  REQUIRE(matrix.cols() == nodes.size());
+
+  // the entries come in the precision of the configuration, and there are hundreds of them in a sum
+  const double tolerance = std::max(Tolerance, 1e3 * std::numeric_limits<Real<Cfg>>::epsilon());
+  for (const auto& index : indices) {
     for (std::size_t p = 0; p < points.size(); ++p) {
-      for (std::size_t d = 0; d < 2; ++d) {
-        const auto i = transposed ? d : p;
-        const auto j = transposed ? p : d;
-        const auto reference = nodes.isInRange(i, j) ? nodes(i, j) : 0.0;
-        REQUIRE(
-            points[p][d] ==
-            AbsApprox(reference).epsilon(GeneratedTolerance<Cfg>).delta(GeneratedTolerance<Cfg>));
+      double value = 0;
+      for (std::size_t n = 0; n < nodes.size(); ++n) {
+        value += matrix(p, n) * functions::dubinerP<Dim>(index, nodes[n]);
       }
-    }
-  }
-
-  SUBCASE("3D volume nodes vs. vNodes") {
-    const auto points = projection::nodalPoints3D(Cfg::ConvergenceOrder, volumeNodalSet<Cfg>());
-    const auto nodes = init::vNodes<Cfg>::view::create(init::vNodes<Cfg>::Values);
-    REQUIRE(points.size() == static_cast<std::size_t>(tensor::vNodes<Cfg>::Shape[0]));
-    for (std::size_t p = 0; p < points.size(); ++p) {
-      for (std::size_t d = 0; d < 3; ++d) {
-        const auto reference = nodes.isInRange(p, d) ? nodes(p, d) : 0.0;
-        REQUIRE(
-            points[p][d] ==
-            AbsApprox(reference).epsilon(GeneratedTolerance<Cfg>).delta(GeneratedTolerance<Cfg>));
-      }
+      REQUIRE(value == AbsApprox(functions::dubinerP<Dim>(index, points[p])).epsilon(tolerance));
     }
   }
 }
 
-TEST_CASE_TEMPLATE("Numerical/Projection: nodal-to-modal transforms match the generated ones",
+TEST_CASE_TEMPLATE("Numerical/Projection: values at the generated nodes give the function",
                    Cfg,
                    SEISSOL_CONFIG_TYPES) {
-  SUBCASE("2D vs. MV2nTo2m") {
-    // MV2nTo2m is stored as [modalBasis][node]
-    const auto matrix =
-        projection::nodalToModal<2>(Cfg::ConvergenceOrder, projection::NodalSet::WarpBlend);
-    const auto reference =
-        nodal::init::MV2nTo2m<Cfg>::view::create(nodal::init::MV2nTo2m<Cfg>::Values);
-    const auto transposed = nodalTransposed<Cfg>();
-    for (std::size_t b = 0; b < matrix.rows(); ++b) {
-      for (std::size_t n = 0; n < matrix.cols(); ++n) {
-        const auto i = transposed ? n : b;
-        const auto j = transposed ? b : n;
-        const auto expected = reference.isInRange(i, j) ? reference(i, j) : 0.0;
-        REQUIRE(
-            matrix(b, n) ==
-            AbsApprox(expected).epsilon(GeneratedTolerance<Cfg>).delta(GeneratedTolerance<Cfg>));
-      }
-    }
+  constexpr int Degree = 3;
+  SUBCASE("in a cell") {
+    checkOutputFromNodes<Cfg, 3>(cellNodes<Cfg>(),
+                                 cellNodalToModal<Cfg>(),
+                                 io::instance::geometry::pointsTetrahedron(Degree),
+                                 Degree);
   }
-
-  SUBCASE("3D vs. vInv") {
-    const auto matrix = projection::nodalToModal<3>(Cfg::ConvergenceOrder, volumeNodalSet<Cfg>());
-    const auto reference = init::vInv<Cfg>::view::create(init::vInv<Cfg>::Values);
-    for (std::size_t b = 0; b < matrix.rows(); ++b) {
-      for (std::size_t n = 0; n < matrix.cols(); ++n) {
-        const auto expected = reference.isInRange(b, n) ? reference(b, n) : 0.0;
-        REQUIRE(
-            matrix(b, n) ==
-            AbsApprox(expected).epsilon(GeneratedTolerance<Cfg>).delta(GeneratedTolerance<Cfg>));
-      }
-    }
-  }
-}
-
-TEST_CASE_TEMPLATE("Numerical/Projection: all volume nodal sets round-trip",
-                   Cfg,
-                   SEISSOL_CONFIG_TYPES) {
-  // Only one of them is shipped by the code generator in a given build, so exercise all against
-  // the definition instead: sampling a modal function at the nodes and transforming back has to
-  // reproduce the coefficients.
-  const auto indices = projection::modalIndices<3>(Cfg::ConvergenceOrder);
-
-  for (const auto set : VolumeNodalSets) {
-    const auto points = projection::nodalPoints3D(Cfg::ConvergenceOrder, set);
-    const auto matrix = projection::nodalToModal<3>(Cfg::ConvergenceOrder, set);
-
-    REQUIRE(points.size() == projection::nodalSize(3, Cfg::ConvergenceOrder, set));
-    REQUIRE(matrix.rows() == indices.size());
-    REQUIRE(matrix.cols() == points.size());
-
-    for (const auto& point : points) {
-      const auto sum = point[0] + point[1] + point[2];
-      REQUIRE(point[0] >= -Tolerance);
-      REQUIRE(point[1] >= -Tolerance);
-      REQUIRE(point[2] >= -Tolerance);
-      REQUIRE(sum <= 1 + Tolerance);
-    }
-
-    for (std::size_t coefficient = 0; coefficient < indices.size(); ++coefficient) {
-      std::vector<double> nodalValues(points.size());
-      for (std::size_t n = 0; n < points.size(); ++n) {
-        nodalValues[n] = functions::dubinerP<3>(indices[coefficient], points[n]);
-      }
-      for (std::size_t b = 0; b < indices.size(); ++b) {
-        double value = 0;
-        for (std::size_t n = 0; n < points.size(); ++n) {
-          value += matrix(b, n) * nodalValues[n];
-        }
-        const auto expected = b == coefficient ? 1.0 : 0.0;
-        REQUIRE(value == AbsApprox(expected).epsilon(Tolerance).delta(Tolerance));
-      }
-    }
-  }
-}
-
-TEST_CASE("Numerical/Projection: the volume nodal sets are told apart by their points") {
-  for (std::size_t order = 1; order <= 8; ++order) {
-    for (const auto set : VolumeNodalSets) {
-      const auto points = projection::nodalPoints3D(order, set);
-      const auto identified = projection::identifyNodalSet3D(order, points, Tolerance);
-      REQUIRE(identified.has_value());
-      if (order > 1) {
-        // for order 1, WarpBlend and Symmetric are both the centroid
-        REQUIRE(identified.value() == set);
-      }
-    }
-    // a perturbed set is none of them
-    auto points = projection::nodalPoints3D(order, projection::NodalSet::Symmetric);
-    points.back()[0] += 1e-6;
-    REQUIRE_FALSE(projection::identifyNodalSet3D(order, points, Tolerance).has_value());
+  SUBCASE("on a face") {
+    checkOutputFromNodes<Cfg, 2>(faceNodes<Cfg>(),
+                                 faceNodalToModal<Cfg>(),
+                                 io::instance::geometry::pointsTriangle(Degree),
+                                 Degree);
   }
 }
 
@@ -324,9 +266,18 @@ TEST_CASE_TEMPLATE("Numerical/Projection: L2 projection reproduces interpolation
 
   REQUIRE(a.rows() == b.rows());
   REQUIRE(a.cols() == b.cols());
+
+  // the values of the basis functions grow with the order: at 16, they reach a million
+  double largest = 0;
   for (std::size_t r = 0; r < a.rows(); ++r) {
     for (std::size_t c = 0; c < a.cols(); ++c) {
-      REQUIRE(b(r, c) == AbsApprox(a(r, c)).epsilon(1e-9).delta(1e-9));
+      largest = std::max(largest, std::abs(a(r, c)));
+    }
+  }
+  const double tolerance = std::max(1e-9, 1e-12 * largest);
+  for (std::size_t r = 0; r < a.rows(); ++r) {
+    for (std::size_t c = 0; c < a.cols(); ++c) {
+      REQUIRE(b(r, c) == AbsApprox(a(r, c)).epsilon(tolerance).delta(1e-9));
     }
   }
 }
@@ -381,23 +332,20 @@ TEST_CASE_TEMPLATE("Numerical/Projection: the table matches build() in the gener
       tensor::collvv<Cfg>::Size[index] / tensor::collvv<Cfg>::Shape[index][1];
   REQUIRE(stride >= points.size());
 
-  const projection::Spec spec;
-  const projection::Table<3, 3, Real<Cfg>> table(
-      subcells, points, Degree, stride, spec, 1, Cfg::ConvergenceOrder);
+  projection::Spec spec;
+  spec.order = Cfg::ConvergenceOrder;
+  const projection::Table<3, 3, Real<Cfg>> table(subcells, points, Degree, stride, spec);
   REQUIRE(table.subcellCount() == subcells.size());
 
   for (std::size_t subcell = 0; subcell < subcells.size(); ++subcell) {
-    for (std::size_t order = 1; order <= Cfg::ConvergenceOrder; ++order) {
-      auto local = spec;
-      local.order = order;
-      const auto reference = projection::build<3, 3>(points, Degree, subcells[subcell], local);
-      const auto* stored = table(subcell, order);
-      for (std::size_t p = 0; p < reference.rows(); ++p) {
-        for (std::size_t b = 0; b < reference.cols(); ++b) {
-          REQUIRE(stored[p + b * stride] == AbsApprox(static_cast<Real<Cfg>>(reference(p, b)))
-                                                .epsilon(Tolerance)
-                                                .delta(Tolerance));
-        }
+    const auto reference = projection::build<3, 3>(points, Degree, subcells[subcell], spec);
+    REQUIRE(table.size() == subcells.size() * stride * reference.cols());
+    const auto* stored = table(subcell);
+    for (std::size_t p = 0; p < reference.rows(); ++p) {
+      for (std::size_t b = 0; b < reference.cols(); ++b) {
+        REQUIRE(
+            stored[p + b * stride] ==
+            AbsApprox(static_cast<Real<Cfg>>(reference(p, b))).epsilon(Tolerance).delta(Tolerance));
       }
     }
   }

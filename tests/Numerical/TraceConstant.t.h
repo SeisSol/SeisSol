@@ -19,7 +19,7 @@ namespace seissol::unit_test {
 
 TEST_CASE("Trace constant of a single face" * doctest::test_suite("numerical")) {
   // (N + 1) (N + 3) / 3 times the area of the face over the volume, which is 3 / height
-  for (std::size_t order = 1; order <= 8; ++order) {
+  for (std::size_t order = 1; order <= 12; ++order) {
     const auto expected = static_cast<double>(order * (order + 2));
     CHECK(numerical::TraceConstant::exact(order, {1, 0, 0, 0}) ==
           doctest::Approx(expected).epsilon(1e-10));
@@ -84,7 +84,7 @@ TEST_CASE("Interpolated trace constant" * doctest::test_suite("numerical")) {
 
 TEST_CASE("Trace constant at the corners of its table" * doctest::test_suite("numerical")) {
   // no interpolation there
-  for (std::size_t order = 1; order <= 8; ++order) {
+  for (std::size_t order = 1; order <= 12; ++order) {
     const auto& constant = numerical::TraceConstant::ofOrder(order);
     CHECK(&constant == &numerical::TraceConstant::ofOrder(order));
     for (const auto& inverseHeights : {std::array<double, 4>{1, 0, 0, 0},

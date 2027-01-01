@@ -25,15 +25,16 @@
 #include <cstddef>
 #include <limits>
 #include <mpi.h>
+#include <numbers>
 #include <vector>
 
 namespace seissol::initializer {
 
 double CellTimestep::traceLimit(std::size_t convergenceOrder) {
   // from the order 0 on
-  constexpr std::array<double, 10> Limits{
-      1.99, 1.99, 1.99, 1.99, 1.987, 1.979, 1.971, 1.954, 1.93, 1.90};
-  return Limits.at(convergenceOrder);
+  constexpr std::array<double, 13> Limits{
+      1.99, 1.99, 1.99, 1.99, 1.987, 1.979, 1.971, 1.954, 1.93, 1.90, 1.85, 1.82, 1.76};
+  return convergenceOrder < Limits.size() ? Limits.at(convergenceOrder) : 2 * std::numbers::ln2;
 }
 
 CellTimestep::CellTimestep(const parameters::TimeSteppingParameters& timeStepping,
@@ -69,6 +70,18 @@ double CellTimestep::operator()(const std::array<Eigen::Vector3d, 4>& vertices,
   const double insphere = std::fabs(alpha) / (nabc + nabd + nacd + nbcd);
   return std::fmin(maximumAllowedTimeStep,
                    cfl_ * 2.0 * insphere / (pWaveVel * (2 * convergenceOrder_ - 1)));
+}
+
+double CellTimestep::leastRelativeStep() const {
+  if (traceConstant_ != nullptr) {
+    return cfl_;
+  }
+  // The inverse heights add up to the inverse radius of the insphere, and the trace constant is a
+  // convex and symmetric function of them. So for a given insphere, it is smallest if all heights
+  // are equal, four times the radius (1 here), as those of a regular tetrahedron.
+  const double constant =
+      numerical::TraceConstant::exact(convergenceOrder_, {0.25, 0.25, 0.25, 0.25});
+  return cfl_ * 2.0 / (2 * convergenceOrder_ - 1) * constant / traceLimit(convergenceOrder_);
 }
 
 GlobalTimestep

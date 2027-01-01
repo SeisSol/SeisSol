@@ -71,6 +71,36 @@ string(APPEND SEISSOL_CONFIGS_JSON "\n]\n")
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/configs.json"
      CONTENT "${SEISSOL_CONFIGS_JSON}" @ONLY)
 
+# The matrices of every order come in files of their own, which may be compressed with xz. Without the
+# ones of an order, say which are missing and how to get them, before the code generator stops at the
+# first of them.
+set(MISSING_MATRICES)
+foreach(CONFIG_ORDER IN LISTS SEISSOL_CONFIG_ORDERS)
+  foreach(MATRIX_FILE IN ITEMS
+      "aderdg-${CONFIG_ORDER}.xml"
+      "dr_${DR_QUAD_RULE}_matrices_${CONFIG_ORDER}.json"
+      "plasticity-${PLASTICITY_METHOD}-matrices-${CONFIG_ORDER}.json")
+    if (NOT EXISTS "${MATRICES_DIR}/${MATRIX_FILE}" AND NOT EXISTS "${MATRICES_DIR}/${MATRIX_FILE}.xz")
+      list(APPEND MISSING_MATRICES "${MATRIX_FILE}")
+    endif()
+  endforeach()
+endforeach()
+if (MISSING_MATRICES)
+  list(REMOVE_DUPLICATES MISSING_MATRICES)
+  list(JOIN MISSING_MATRICES ", " MISSING_MATRICES)
+  set(MATRIX_ORDERS ${SEISSOL_CONFIG_ORDERS})
+  list(REMOVE_DUPLICATES MATRIX_ORDERS)
+  list(SORT MATRIX_ORDERS COMPARE NATURAL)
+  list(JOIN MATRIX_ORDERS "," MATRIX_ORDERS)
+  message(FATAL_ERROR
+    "MATRICES_DIR=${MATRICES_DIR} lacks ${MISSING_MATRICES}.\n"
+    "The generator of https://github.com/SeisSol/matrices writes all matrices of this build with\n"
+    "  python3 -m seissol_matrices.generate seissol --orders ${MATRIX_ORDERS} "
+    "--output-dir <directory> --reference-dir ${CMAKE_CURRENT_SOURCE_DIR}/matrices\n"
+    "to be given as -DMATRICES_DIR=<directory>. It has no DR_QUAD_RULE=dunavant above order 9 "
+    "(take symmetric), and no PLASTICITY_METHOD=ip above order 8.")
+endif()
+
 # The code generators import yateto from its submodule, which PYTHONPATH gives them. They keep the
 # Python path of the environment that CMake configures in, behind it.
 set(CODEGEN_PYTHONPATH "${PROJECT_SOURCE_DIR}/submodules/yateto")
@@ -89,7 +119,7 @@ list(GET SEISSOL_CONFIG_SOLVERS 0 FIRST_CONFIG_SOLVER)
 set(GENERATE_ARGS "${CMAKE_COMMAND}" -E env "PYTHONPATH=${CODEGEN_PYTHONPATH}"
      "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/generate.py"
      "--equations" ${EQUATIONS}
-     "--matricesDir" ${CMAKE_CURRENT_SOURCE_DIR}/matrices
+     "--matricesDir" ${MATRICES_DIR}
      "--outputDir" ${CMAKE_CURRENT_BINARY_DIR}/GeneratedCode
      "--host_arch" ${HOST_ARCH}
      "--device_codegen" ${DEVICE_CODEGEN}

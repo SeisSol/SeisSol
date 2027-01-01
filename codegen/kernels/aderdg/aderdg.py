@@ -78,16 +78,18 @@ class ADERDGBase(ABC):
         # tensors are in the database at the time.
         negateFamily(self.db, "kDivMT", self.alignStride)
 
-        clonesQP = {"v": ["evalAtQP"], "vInv": ["projectQP"]}
-        self.db.update(
-            parseJSONMatrixFile(
-                f"{matricesDir}/plasticity-ip-matrices-{order}.json",
-                clonesQP,
-                transpose=self.transpose,
-                alignStride=self.alignStride,
-            )
-        )
         self.db.update(parseJSONMatrixFile(f"{matricesDir}/mass-{order}.json"))
+
+        # Between the basis and the points of the volume quadrature. Only setup
+        # and output need them, so the code computes the numbers itself
+        # (src/Kernels/VolumeQuadrature.h) and passes them as operands: as
+        # constants they would grow with the sixth power of the order.
+        self.V3QuadTo3m = self.operandMatrix(
+            "V3QuadTo3m", self.num3DBasisFunctions(), self.num3DQuadraturePoints()
+        )
+        self.V3mTo3Quad = self.operandMatrix(
+            "V3mTo3Quad", self.num3DQuadraturePoints(), self.num3DBasisFunctions()
+        )
 
         # mass matrices are diagonal; treat them as sparse for now
         self.db.M2.setMemoryLayout(CSCMemoryLayout)
@@ -218,6 +220,12 @@ class ADERDGBase(ABC):
             )
         )
 
+    def operandMatrix(self, name, rows, columns):
+        """A dense matrix in the shape that the matrix files are read with, but
+        without values."""
+        shape = (columns, rows) if self.transpose(name) else (rows, columns)
+        return Tensor(name, shape, alignStride=self.alignStride(name))
+
     def name(self):
         return ""
 
@@ -269,6 +277,18 @@ class ADERDGBase(ABC):
 
     def starMatrix(self, dim):
         return self.db.star[dim]
+
+    @staticmethod
+    def inTimeUnit(target):
+        """Takes a matrix of the time derivatives to the unit of time that they are
+        stored in (see MonomialBasis::unit in Numerical/TimeBasis.h).
+
+        The kernels of the host get the matrices in this unit already, since LIBXSMM
+        and PSpaMM have no GEMMs with alpha != 1."""
+        if target == "cpu":
+            return lambda matrix: matrix
+        unit = Scalar("timeUnit")
+        return lambda matrix: matrix * unit
 
     def stiffSourceRows(self):
         """Source rows a space-time predictor has to factorise separately, as

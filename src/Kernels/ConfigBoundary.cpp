@@ -28,6 +28,7 @@
 #include "Initializer/LtsSetup.h"
 #include "Kernels/Solver.h"
 #include "Kernels/SolverSelector.h"
+#include "Numerical/TimeBasis.h"
 #include "Parallel/Runtime/Stream.h"
 
 #include <algorithm>
@@ -209,18 +210,18 @@ ConfigBoundary<Cfg>::ConfigBoundary(const std::vector<ConfigId>& configs)
 }
 
 template <typename Cfg>
-void ConfigBoundary<Cfg>::setIntervals(double timestep,
+void ConfigBoundary<Cfg>::setIntervals(const numerical::TimeStep& step,
                                        double subTimeStart,
-                                       double neighborTimestep) {
+                                       const numerical::TimeStep& neighborStep) {
   for (ConfigId config = 0; config < neighbors_.size(); ++config) {
     if (neighbors_[config].has_value()) {
       dispatchConfig(config, [&](auto neighborCfg) {
         using NeighborCfg = decltype(neighborCfg);
         const auto timeBasis = typename SolverOf<NeighborCfg>::template TimeBasis<double>(
             NeighborCfg::ConvergenceOrder);
-        neighbors_[config]->timeCoeffs = timeBasis.integrate(0, timestep, timestep);
+        neighbors_[config]->timeCoeffs = timeBasis.integrate(0, step.length, step);
         neighbors_[config]->subtimeCoeffs =
-            timeBasis.integrate(subTimeStart, timestep + subTimeStart, neighborTimestep);
+            timeBasis.integrate(subTimeStart, step.length + subTimeStart, neighborStep);
       });
     }
   }

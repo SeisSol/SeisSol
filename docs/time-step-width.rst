@@ -39,11 +39,13 @@ The trace constant :math:`G` of the cell :math:`K` is the largest value that thi
 polynomial :math:`w` of the degree :math:`O - 1`. No more than :math:`v G` times the energy in the cell
 can pass its boundary per unit of time. The number :math:`\kappa` depends on the order alone:
 
-================ ==== ==== ===== ===== ===== ===== ====
-order            2    3    4     5     6     7     8
-================ ==== ==== ===== ===== ===== ===== ====
-:math:`\kappa`   1.99 1.99 1.987 1.979 1.971 1.954 1.93
-================ ==== ==== ===== ===== ===== ===== ====
+================ ==== ==== ===== ===== ===== ===== ==== ==== ==== ==== ====
+order            2    3    4     5     6     7     8    9    10   11   12
+================ ==== ==== ===== ===== ===== ===== ==== ==== ==== ==== ====
+:math:`\kappa`   1.99 1.99 1.987 1.979 1.971 1.954 1.93 1.90 1.85 1.82 1.76
+================ ==== ==== ===== ===== ===== ===== ==== ==== ==== ==== ====
+
+Above the order 12, :math:`\kappa = 2 \ln 2 \approx 1.386`, which is proven for every order.
 
 With this measure, the CFL number means the same for each order and for each shape of a cell:
 
@@ -58,7 +60,7 @@ With this measure, the CFL number means the same for each order and for each sha
 * Cells of a better shape allow more, above all in an elastic medium, where only a part of the waves has the
   speed :math:`v`.
 
-For the orders from 4 on, :math:`\kappa` is as large as the proof allows. For the orders 2 and 3, it would allow 2 and
+For the orders from 4 on, :math:`\kappa` is as large as the proofs allow. For the orders 2 and 3, it would allow 2 and
 1.993. There, we have chosen 1.99, to keep a distance to 2: right above it, waves grow at once, at 2.002 already by a
 thousandth per step (order 2, acoustic medium).
 
@@ -83,8 +85,9 @@ The rule takes the largest wave speed of a cell as it is, also in an anisotropic
 direction. :math:`G` depends on the four heights of the cell alone. SeisSol interpolates it in a table over all shapes,
 which makes it up to 1 % too large, but never too small. For a regular tetrahedron, it is
 :math:`5 / r`, :math:`8.4 / r`, :math:`11.8 / r`, :math:`16.9 / r`, :math:`21.7 / r`, :math:`28.5 / r` and
-:math:`34.8 / r` for the orders 2 to 8, with the radius :math:`r` of the insphere; for the flat cells
-above, it is the largest one, namely up to 1.6 times as large.
+:math:`34.8 / r` for the orders 2 to 8, and :math:`43.3 / r`, :math:`51.3 / r`, :math:`61.3 / r` and
+:math:`71.0 / r` for the orders 9 to 12, with the radius :math:`r` of the insphere; for the flat cells
+above, it is the largest one, namely up to 1.7 times as large.
 
 The rule by the insphere
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -98,15 +101,19 @@ means depends on both the shape and the order. In an acoustic medium, the condit
 for a regular tetrahedron and up to 0.40 for the flat cells at order 4, but up to 0.54 and 0.32 at order 6.
 The following table lists the time step with ``TraceCFL = 1``, relative to the one with ``CFL = 0.5``:
 
-===================================================== ==== ==== ==== ==== ==== ==== ====
-order                                                 2    3    4    5    6    7    8
-===================================================== ==== ==== ==== ==== ==== ==== ====
-regular tetrahedron                                   1.19 1.18 1.18 1.05 1.00 0.89 0.83
-a sixth of a cube, around its diagonal                1.18 1.17 1.14 1.03 0.96 0.86 0.79
-flat: one vertex above the middle of the others       1.06 1.05 0.98 0.89 0.81 0.73 0.66
-thin: one vertex far away from the others             1.06 1.05 0.97 0.87 0.79 0.71 0.64
-flat: two vertices almost coincide                    0.93 0.88 0.79 0.71 0.63 0.57 0.51
-===================================================== ==== ==== ==== ==== ==== ==== ====
+================================================ ==== ==== ==== ==== ==== ==== ==== ==== ==== ==== ====
+order                                            2    3    4    5    6    7    8    9    10   11   12
+================================================ ==== ==== ==== ==== ==== ==== ==== ==== ==== ==== ====
+regular tetrahedron                              1.19 1.18 1.18 1.05 1.00 0.89 0.83 0.75 0.69 0.62 0.57
+a sixth of a cube, around its diagonal           1.18 1.17 1.14 1.03 0.96 0.86 0.79 0.71 0.65 0.59 0.54
+flat: one vertex above the middle of the others  1.06 1.05 0.98 0.89 0.81 0.73 0.66 0.60 0.54 0.50 0.45
+thin: one vertex far away from the others        1.06 1.05 0.97 0.87 0.79 0.71 0.64 0.58 0.52 0.48 0.43
+flat: two vertices almost coincide               0.93 0.88 0.79 0.71 0.63 0.57 0.51 0.46 0.42 0.38 0.35
+================================================ ==== ==== ==== ==== ==== ==== ==== ==== ==== ==== ====
+
+At higher orders, the insphere rule thus takes steps that are far too long: with ``CFL = 0.5``, the step at order 10
+is 1.5 to 2.4 times the one with ``TraceCFL = 1``. We have seen runs with ``CFL = 0.5`` become unstable at the orders 8, 10,
+and 12. SeisSol warns if ``CFL`` is too large even for a regular tetrahedron: for 0.5, that is from order 7 on.
 
 Other limits
 ~~~~~~~~~~~~

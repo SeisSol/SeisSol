@@ -109,6 +109,20 @@ seissol_add_output_check(
     SINGLE_TOLERANCE 0.1
     REQUIRE ${SEISSOL_WAVE_MATERIALS}
     LABELS "smoke;lts")
+# nodal values of a degree that the outputs have no kernels for (see vtkproject.py in the code
+# generator)
+foreach (output WaveField Surface)
+  string(TOLOWER ${output} name)
+  seissol_add_minitest(
+      NAME refused-output-degree-${name}
+      MESH box48-relabel
+      PARAMETERS wave.par
+      STEPS 20
+      REQUIRE ${SEISSOL_WAVE_MATERIALS}
+      SET "Output.${output}Output=1" "Output.${output}VtkOrder=99"
+      EXPECT_FAILURE "${output}VtkOrder = 99 is not supported"
+      LABELS "smoke;output;refused")
+endforeach()
 
 # plasticity is a runtime switch, so it needs no separate build. Under the
 # parameters of material-plastic.yaml, the wave of the case stays elastic: it
@@ -2146,6 +2160,24 @@ seissol_add_minitest(
     STEPS 256
     THRESHOLDS thresholds.json
     REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    ACTIVITY "v1:1e-12"
+    LABELS convergence)
+
+# The same with all lengths and times divided by 2^20, so that the errors are
+# the same: a wave of 63 MHz in a grain of rock. In seconds, its derivatives would
+# leave the range of single precision from order 6 on (see MonomialBasis::unit).
+# The materials with a time scale of their own are left out.
+seissol_add_minitest(
+    NAME convergence-periodic162-small
+    MESH periodic162-small
+    PARAMETERS wave.par
+    STEPS 256
+    TIMESTEP 5.820766091346741e-11
+    THRESHOLDS thresholds.json
+    REQUIRE equations=elastic|anisotropic|acoustic
+    NO_SNAPSHOT
+    SET "IniCondition.kVec=65883.97316661142 0.0 0.0" "Output.RFileName='receiver-small.dat'"
+    FILES receiver-small.dat
     ACTIVITY "v1:1e-12"
     LABELS convergence)
 

@@ -41,6 +41,10 @@ from yateto.type import DerivedScalar, ScalarExpression
 
 SIMULATIONS = 2
 
+# The matrices that SeisSol computes itself and hands to the kernels, which are transposed
+# for fused simulations like the global ones (ADERDGBase.operandMatrix).
+OPERAND_MATRICES = ("V3QuadTo3m", "V3mTo3Quad")
+
 # All equations and solvers, of different orders: the configurations of a build convert the
 # unknowns at the faces between them, by kernels of their own (kernels.configboundary).
 CONFIGURATIONS = {
@@ -249,6 +253,9 @@ def deviation(single, fused):
         assert (alone.values() is None) == (tensor.values() is None), name
         if alone.values() is not None:
             parts = [alone.values_as_ndarray()] * SIMULATIONS
+        elif name in OPERAND_MATRICES:
+            assert tensor.shape() == alone.shape()[::-1], name
+            parts = [value.T] * SIMULATIONS
         elif tensor.shape() == alone.shape():
             parts = [value] * SIMULATIONS
         else:

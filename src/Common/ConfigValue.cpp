@@ -46,7 +46,7 @@ constexpr std::array<NameEntry<SolverType>, 3> SolverNames{{
 constexpr std::array<NameEntry<DRQuadRuleType>, 3> DRQuadRuleNames{{
     {DRQuadRuleType::Stroud, "stroud"},
     {DRQuadRuleType::Dunavant, "dunavant"},
-    {DRQuadRuleType::WitherdenVincent, "witherdenvincent"},
+    {DRQuadRuleType::Symmetric, "symmetric"},
 }};
 
 constexpr std::array<RealType, 2> Precisions{RealType::F32, RealType::F64};

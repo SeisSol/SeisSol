@@ -17,6 +17,7 @@
 #include "Monitoring/Metric.h"
 #include "Numerical/ODEInt.h"
 #include "Numerical/Quadrature.h"
+#include "Numerical/TimeBasis.h"
 #include "Parallel/Runtime/Stream.h"
 
 #include <utility>
@@ -41,6 +42,36 @@ class GravitationalFreeSurfaceBc {
   private:
   double gravitationalAcceleration_;
 
+  /**
+   * Sets the terms of the Taylor series of the displacement at the end of the time step, dt^i / i!,
+   * and their integrals over it, dt^(i+1) / (i+1)!. The ones for the derivatives of the wave field
+   * are in the unit of time that these are stored in; the i-th derivative of the displacement goes
+   * with the derivative i-1 of the wave field.
+   */
+  template <typename Krnl>
+  static void setTaylorTerms(Krnl& kernel, const numerical::TimeStep& step) {
+    const double timeStepWidth = step.length;
+    const double unit = numerical::MonomialBasis<real>::unit(step);
+    double term = 1;
+    double integral = timeStepWidth;
+    double termInUnit = unit;
+    double integralInUnit = timeStepWidth * unit;
+
+    kernel.timeUnit = unit;
+    kernel.etapower(0) = integral;
+    for (std::size_t i = 1; i <= Cfg::ConvergenceOrder; ++i) {
+      term *= timeStepWidth / static_cast<double>(i);
+      integral *= timeStepWidth / static_cast<double>(i + 1);
+      termInUnit *= (timeStepWidth / unit) / static_cast<double>(i);
+      integralInUnit *= (timeStepWidth / unit) / static_cast<double>(i + 1);
+
+      kernel.etacoeff(i) = term;
+      kernel.etapower(i) = integral;
+      kernel.coeff(i) = termInUnit;
+      kernel.fsgpower(i) = integralInUnit;
+    }
+  }
+
   public:
   explicit GravitationalFreeSurfaceBc(double gravitationalAcceleration)
       : gravitationalAcceleration_(gravitationalAcceleration) {};
@@ -57,7 +88,7 @@ class GravitationalFreeSurfaceBc {
                 real* integratedDisplacementNodalData,
                 const real* derivatives,
                 const real* /*power*/,
-                double timeStepWidth,
+                const numerical::TimeStep& step,
                 CellMaterialData& materialData) {
     // The material constants are shared by every fused simulation, since those
     // share the cell they run in.
@@ -71,20 +102,10 @@ class GravitationalFreeSurfaceBc {
     kernel.faceDisplacement = displacementNodalData;
     kernel.Iint = integratedDisplacementNodalData;
 
-    double coeffTmp = 1;
-    double powerTmp = timeStepWidth;
-
-    kernel.fsgpower(0) = timeStepWidth;
-
     for (std::size_t i = 0; i < Cfg::ConvergenceOrder; ++i) {
       kernel.dQ(i) = derivatives + yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
-
-      coeffTmp *= timeStepWidth / static_cast<double>(i + 1);
-      powerTmp *= timeStepWidth / static_cast<double>(i + 2);
-
-      kernel.coeff(i + 1) = coeffTmp;
-      kernel.fsgpower(i + 1) = powerTmp;
     }
+    setTaylorTerms(kernel, step);
 
     const double rho = materialData.local->getDensity();
     const double g = gravitationalAcceleration_; // [m/s^2]
@@ -103,7 +124,7 @@ class GravitationalFreeSurfaceBc {
   void evaluateOnDevice(unsigned faceIdx,
                         MappingKrnl&& fsgKernelBase,
                         recording::ConditionalPointersToRealsTable& dataTable,
-                        double timeStepWidth,
+                        const numerical::TimeStep& step,
                         device::DeviceInstance& /*device*/,
                         seissol::parallel::runtime::StreamRuntime& runtime) {
 
@@ -144,18 +165,7 @@ class GravitationalFreeSurfaceBc {
       kernel.faceDisplacement = displacementsPtrs;
       kernel.Iint = integratedDisplacementNodalPtrs;
 
-      double coeffTmp = 1;
-      double powerTmp = timeStepWidth;
-
-      kernel.fsgpower(0) = timeStepWidth;
-
-      for (std::size_t i = 0; i < Cfg::ConvergenceOrder; ++i) {
-        coeffTmp *= timeStepWidth / static_cast<double>(i + 1);
-        powerTmp *= timeStepWidth / static_cast<double>(i + 2);
-
-        kernel.coeff(i + 1) = coeffTmp;
-        kernel.fsgpower(i + 1) = powerTmp;
-      }
+      setTaylorTerms(kernel, step);
 
       const auto maxTmpMem = yateto::getMaxTmpMemRequired(kernel);
       auto tmpMem = runtime.memoryHandle<real>((maxTmpMem * numElements) / sizeof(real));

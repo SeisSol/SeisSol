@@ -38,7 +38,9 @@ StepParams
   StepParams params{};
   params.time = times.correctionTime;
   params.timeStepSize = times.timeStepSize(syncTime);
+  params.fullTimeStepSize = times.maxTimeStepSize;
   params.neighborTimeStepSize = params.timeStepSize;
+  params.neighborFullTimeStepSize = params.fullTimeStepSize;
 
   if (context.largerNeighborRate > 0) {
     assert(times.timeStepRate > 0);
@@ -57,6 +59,7 @@ StepParams
     neighbor.timeStepRate = context.largerNeighborRate;
     params.neighborTimeStepSize = neighbor.timeStepSize(
         params.time - params.subTimeStart, times.stepsSinceLastSync - ticksIntoStep, syncTime);
+    params.neighborFullTimeStepSize = neighbor.maxTimeStepSize;
   }
 
   return params;

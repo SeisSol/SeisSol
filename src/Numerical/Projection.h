@@ -9,11 +9,11 @@
 #define SEISSOL_SRC_NUMERICAL_PROJECTION_H_
 
 #include "Memory/MemoryAllocator.h"
-#include "Numerical/SymmetricTetrahedronRule.h"
 
 #include <array>
 #include <cassert>
 #include <cstddef>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -115,9 +115,6 @@ class DenseMatrix {
   //! @brief Returns this * other.
   [[nodiscard]] DenseMatrix multiply(const DenseMatrix& other) const;
 
-  //! @brief Returns the inverse; the matrix needs to be square and regular.
-  [[nodiscard]] DenseMatrix inverse() const;
-
   private:
   std::size_t rows_{};
   std::size_t cols_{};
@@ -126,41 +123,12 @@ class DenseMatrix {
 
 namespace projection {
 
-//! @brief How the source data is represented.
-enum class Source {
-  //! Dubiner (modal) coefficients.
-  Modal,
-  //! Point values at the canonical nodal points of the respective dimension.
-  Nodal
-};
-
 //! @brief How the source function is transferred onto the target points.
 enum class Target {
   //! Evaluate the source function at the target points.
   Interpolate,
   //! L2-project the source function onto the Lagrange space spanned by the target points.
   Project
-};
-
-/**
- * @brief Which nodal point set a Source::Nodal representation lives on.
- *
- * All are in use in the volume: the generated plasticity matrices (@c vNodes , @c v , @c vInv )
- * are built for exactly one of them, selected at configure time by @c PLASTICITY_METHOD . The 2D
- * face nodes (@c nodes2D ) are always WarpBlend.
- */
-enum class NodalSet {
-  //! Hesthaven/Warburton warp&blend points: unisolvent, one point per basis function
-  //! (@c PLASTICITY_METHOD=nb ).
-  WarpBlend,
-  //! Conical-product (Stroud) quadrature points: over-determined, the nodal-to-modal transform is
-  //! the corresponding L2 projection (@c PLASTICITY_METHOD=ip ). 3D only.
-  Stroud,
-  //! The points of the fully symmetric quadrature rule that is exact for the product of two basis
-  //! functions, quadrature::symmetricTetrahedronRule(2 * (order - 1)): the nodal-to-modal
-  //! transform is the corresponding L2 projection (@c PLASTICITY_METHOD=sq , the default). 3D
-  //! only.
-  Symmetric
 };
 
 //! @brief Number of Dubiner basis functions of convergence order @p order .
@@ -171,19 +139,6 @@ constexpr std::size_t modalSize(std::size_t dim, std::size_t order) {
     count /= i + 1;
   }
   return count;
-}
-
-//! @brief Number of points of the nodal point set @p set of convergence order @p order .
-constexpr std::size_t nodalSize(std::size_t dim, std::size_t order, NodalSet set) {
-  if (set == NodalSet::Stroud) {
-    // cf. quadrature::tetrahedronQuadrature(order + 1); defined for dim == 3 only
-    return (order + 1) * (order + 1) * (order + 1);
-  }
-  if (set == NodalSet::Symmetric) {
-    // defined for dim == 3 only
-    return quadrature::symmetricTetrahedronRuleSize(2 * (order - 1));
-  }
-  return modalSize(dim, order);
 }
 
 /**
@@ -197,57 +152,14 @@ constexpr std::size_t nodalSize(std::size_t dim, std::size_t order, NodalSet set
 template <std::size_t Dim>
 std::vector<std::array<unsigned, Dim>> modalIndices(std::size_t order);
 
-/**
- * @brief The nodal points of the 2D face basis (the generated @c nodes2D ).
- *
- * Hesthaven/Warburton warp&blend nodes; the enumeration runs over the equidistant lattice with
- * eta slowest.
- */
-std::vector<std::array<double, 2>> nodalPoints2D(std::size_t order);
-
-/**
- * @brief The nodal points of the 3D volume basis (the generated @c vNodes ).
- *
- * NodalSet::Stroud gives the conical-product points, identical to
- * quadrature::tetrahedronQuadrature(order + 1); NodalSet::Symmetric the points of
- * quadrature::symmetricTetrahedronRule(2 * (order - 1)) in the order given there;
- * NodalSet::WarpBlend gives the Hesthaven/Warburton warp&blend points, enumerated over the
- * equidistant lattice with zeta slowest and xi fastest.
- */
-std::vector<std::array<double, 3>> nodalPoints3D(std::size_t order, NodalSet set);
-
-//! @brief The quadrature weights belonging to nodalPoints3D(order, set) for the sets of
-//! quadrature points, NodalSet::Stroud and NodalSet::Symmetric.
-std::vector<double> nodalWeights3D(std::size_t order, NodalSet set);
-
-/**
- * @brief The 3D nodal set whose points agree with @p points up to @p tolerance , if any.
- *
- * Tells which set the generated plasticity matrices were built for, from their @c vNodes . Where
- * two sets coincide (order 1: both WarpBlend and Symmetric are the centroid), the first in the
- * order of NodalSet is returned.
- */
-std::optional<NodalSet> identifyNodalSet3D(std::size_t order,
-                                           const std::vector<std::array<double, 3>>& points,
-                                           double tolerance);
-
-/**
- * @brief The nodal-to-modal transform of a nodal set, i.e. the generated @c MV2nTo2m (Dim == 2)
- * resp. @c vInv (Dim == 3). Shape: [modalSize][nodalSize].
- *
- * For the WarpBlend set this is the inverse Vandermonde matrix; for the sets of quadrature points
- * (Stroud, Symmetric) it is the L2 projection using the quadrature the points stem from.
- */
-template <std::size_t Dim>
-DenseMatrix nodalToModal(std::size_t order, NodalSet set);
-
 struct Spec {
   //! Convergence order of the source representation.
   std::size_t order{1};
-  Source source{Source::Modal};
   Target target{Target::Interpolate};
-  //! The point set a Source::Nodal representation lives on; ignored for Source::Modal.
-  NodalSet nodalSet{NodalSet::WarpBlend};
+  //! If set, the source is not given by its Dubiner (modal) coefficients, but by its values at
+  //! nodes, and this is the matrix from them to the coefficients, i.e. the generated vInv resp.
+  //! MV2nTo2m; shape: [modalSize][nodes].
+  std::shared_ptr<const DenseMatrix> nodalToModal;
   //! If set, the derivative direction (in the coordinates of the source reference cell).
   std::optional<std::size_t> derivative;
 };
@@ -263,9 +175,8 @@ struct Spec {
  *        output this is the subcell map; for face output the subcell map composed with the
  *        face embedding.
  *
- * The number of columns is projection::modalSize(To, order) for Source::Modal and
- * projection::nodalSize(To, order, spec.nodalSet) for Source::Nodal, i.e. the nodal-to-modal
- * transform is folded into the matrix.
+ * The number of columns is projection::modalSize(To, order), or the number of nodes if the source
+ * is given by its values there, i.e. the nodal-to-modal transform is folded into the matrix.
  */
 template <std::size_t From, std::size_t To>
 DenseMatrix build(const std::vector<std::array<double, From>>& referenceTargetPoints,
@@ -274,8 +185,8 @@ DenseMatrix build(const std::vector<std::array<double, From>>& referenceTargetPo
                   const Spec& spec);
 
 /**
- * @brief A set of projection matrices for all convergence orders and all subcells, stored in the
- * memory layout expected by the generated (Yateto) kernels, in reals of type `RealT`.
+ * @brief The projection matrices for all subcells, stored in the memory layout expected by the
+ * generated (Yateto) kernels, in reals of type `RealT`.
  *
  * The generated tensors are declared as [points][coefficients] with an aligned stride on the point
  * dimension; i.e. the address of entry (p, c) is p + c * leadingDimension .
@@ -289,19 +200,17 @@ class Table {
    * @param subcells One map per subcell (cf. io::instance::geometry::subdivideMaps).
    * @param leadingDimension The padded point count of the target tensor; obtain it from the
    *        generated metadata as tensor::X::size(...) / tensor::X::Shape[...][1] .
-   * @param minOrder, maxOrder Inclusive range of convergence orders to generate.
    */
   Table(const std::vector<AffineMap<From, To>>& subcells,
         const std::vector<std::array<double, From>>& referenceTargetPoints,
         std::size_t targetDegree,
         std::size_t leadingDimension,
-        const Spec& spec,
-        std::size_t minOrder,
-        std::size_t maxOrder);
+        const Spec& spec);
 
-  //! @brief The matrix for the given subcell and convergence order.
-  [[nodiscard]] const RealT* operator()(std::size_t subcell, std::size_t order) const {
-    return storage_.data() + offset(subcell, order);
+  //! @brief The matrix for the given subcell.
+  [[nodiscard]] const RealT* operator()(std::size_t subcell) const {
+    assert(subcell < subcellCount_);
+    return storage_.data() + subcell * subcellStride_;
   }
 
   [[nodiscard]] std::size_t subcellCount() const { return subcellCount_; }
@@ -310,18 +219,8 @@ class Table {
   [[nodiscard]] std::size_t size() const { return storage_.size(); }
 
   private:
-  [[nodiscard]] std::size_t offset(std::size_t subcell, std::size_t order) const {
-    assert(subcell < subcellCount_);
-    assert(order >= minOrder_ && order <= maxOrder_);
-    return subcell * subcellStride_ + orderOffsets_[order - minOrder_];
-  }
-
   std::size_t subcellCount_{};
-  std::size_t minOrder_{};
-  std::size_t maxOrder_{};
   std::size_t leadingDimension_{};
-  //! Offset of a given order inside one subcell block.
-  std::vector<std::size_t> orderOffsets_;
   std::size_t subcellStride_{};
   memory::MemkindArray<RealT> storage_{memory::Memkind::Standard};
 };

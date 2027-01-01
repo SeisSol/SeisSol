@@ -45,11 +45,11 @@ void runAder(ProxyDataImpl<Cfg>& data, seissol::parallel::runtime::StreamRuntime
   const ComputeGraphType graphType{ComputeGraphType::AccumulatedVelocities};
   const auto computeGraphKey = initializer::GraphKey(graphType, Timestep, false);
 
-  const auto integrationCoeffs = data.timeBasis.integrate(0, Timestep, Timestep);
+  const auto integrationCoeffs = data.timeBasis.integrate(0, Timestep, Step);
 
   runtime.runGraph(computeGraphKey, layer, [&](auto& runtime) {
     data.spacetimeKernel.computeBatchedAder(
-        integrationCoeffs.data(), Timestep, layer, tmp, dataTable, false, runtime);
+        integrationCoeffs.data(), Step, layer, tmp, dataTable, false, runtime);
   });
 }
 
@@ -77,13 +77,13 @@ void runLocal(ProxyDataImpl<Cfg>& data, seissol::parallel::runtime::StreamRuntim
   auto& dataTable = layer.getConditionalTable<inner_keys::Wp>();
   auto& indicesTable = layer.getConditionalTable<inner_keys::Indices>();
 
-  const auto integrationCoeffs = data.timeBasis.integrate(0, Timestep, Timestep);
+  const auto integrationCoeffs = data.timeBasis.integrate(0, Timestep, Step);
 
   const ComputeGraphType graphType{ComputeGraphType::AccumulatedVelocities};
   const auto computeGraphKey = initializer::GraphKey(graphType, Timestep, false);
   runtime.runGraph(computeGraphKey, layer, [&](auto& runtime) {
     data.spacetimeKernel.computeBatchedAder(
-        integrationCoeffs.data(), Timestep, layer, tmp, dataTable, false, runtime);
+        integrationCoeffs.data(), Step, layer, tmp, dataTable, false, runtime);
     data.localKernel.computeBatchedIntegral(dataTable, indicesTable, 0.0, runtime);
   });
 }
@@ -95,7 +95,7 @@ void runNeighbor(ProxyDataImpl<Cfg>& data, seissol::parallel::runtime::StreamRun
   auto& dataTable = layer.getConditionalTable<inner_keys::Wp>();
 
   const auto timeBasis = seissol::kernels::timeBasis<Cfg>();
-  const auto timeCoeffs = timeBasis.integrate(0, Timestep, Timestep);
+  const auto timeCoeffs = timeBasis.integrate(0, Timestep, Step);
 
   seissol::kernels::TimeCommon<Cfg>::computeBatchedIntegrals(
       data.timeKernel, timeCoeffs.data(), timeCoeffs.data(), dataTable, runtime);
@@ -115,7 +115,7 @@ void runGodunovDR(ProxyDataImpl<Cfg>& data, seissol::parallel::runtime::StreamRu
 
   const auto [timePoints, timeWeights] =
       seissol::quadrature::shiftedGaussLegendre(Cfg::ConvergenceOrder, 0, Timestep);
-  const auto coeffsCollocate = seissol::kernels::timeBasis<Cfg>().collocate(timePoints, Timestep);
+  const auto coeffsCollocate = seissol::kernels::timeBasis<Cfg>().collocate(timePoints, Step);
 
   const ComputeGraphType graphType = ComputeGraphType::DynamicRuptureInterface;
   const auto computeGraphKey = initializer::GraphKey(graphType, 0.0);

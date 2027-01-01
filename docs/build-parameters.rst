@@ -44,7 +44,7 @@ You may explicitly compile and install multiple of these configurations at the s
     * ``stp``: the space-time predictor, which treats stiff source terms implicitly. The only choice for ``poroelastic``. It does not support free surfaces with gravity; SeisSol stops during the initialization if the mesh has any.
 
 - ``NUMBER_OF_MECHANISMS``: the number of mechanisms for viscoelastic and viscoacoustic simulations. For all other equations, this parameter is required to be 0.
-- ``ORDER``: the expected convergence order. It corresponds to the polynomial degree plus 1. The order is used for both space and time integration. For example, if you specify order 4, you will be using polynomials of degree 3 in space and time. Note that a higher order can impact the performance greatly.
+- ``ORDER``: the expected convergence order. It corresponds to the polynomial degree plus 1. The order is used for both space and time integration. For example, if you specify order 4, you will be using polynomials of degree 3 in space and time. Note that a higher order can impact the performance greatly. The orders 2 to 8 are in the repository; the matrices of the orders 9 to 20 come from a directory of their own (``MATRICES_DIR``, see :ref:`high_orders`).
 - ``PRECISION``:
 
     * ``single``: use single precision. Recommended in general for faster simulations. But especially for consumer GPUs (i.e. Nvidia GeForce, AMD Radeon, Intel ARC etc.), since these have usually a high performance difference between single and double precision.
@@ -82,16 +82,60 @@ computes the groups 2 and 3 viscoelastically, the group 4 with order 5, and all 
 - The initial condition is set up for each configuration. Configurations with the same material set it up alike, from the material of the same cell. A planar wave is therefore an exact solution across configurations of the same material only.
 - The wave field and the free surface are written into one output for all configurations. A quantity is written once for the cells of all configurations that have it, and as NaN for the others; the cell data ``config`` gives the position of the configuration of a cell in the list of the run: 0 for ``Configuration``, then the ones of ``ConfigMap`` in the order of the build. The masks over the quantities (``iOutputMask``, ``IntegrationMask``, ``SurfaceOutputMask``) apply to each configuration by position: it takes their first entries, as many as its material has quantities, so a mask written for the material with the most quantities serves all; without ``SurfaceOutputMask``, the free surface writes the velocities of every configuration. The log lists the configurations of the run. The analysis output writes one file per configuration.
 
+.. _high_orders:
+
+Orders above 8
+~~~~~~~~~~~~~~
+
+(NOTE: these orders are experimental)
+
+The code generator reads the matrices of an order from files. The repository has them for the orders 2 to 8; the ones of the
+orders above are too large for it (a build reads 25 MB at order 9, 42 MB at order 10, 108 MB at order 12, and 1.8 GB at
+order 20). The generator of https://github.com/SeisSol/matrices writes them, into a directory that has to hold the files of all
+orders in the build:
+
+.. code-block:: bash
+
+  pip install git+https://github.com/SeisSol/matrices
+  python3 -m seissol_matrices.generate seissol --orders 6,10 \
+      --output-dir $HOME/matrices --reference-dir codegen/matrices
+  cmake .. -DCONFIGS="elastic-o6-f64;elastic-o10-f64" -DMATRICES_DIR=$HOME/matrices -DDR_QUAD_RULE=symmetric
+
+``--reference-dir`` takes from the directory of the repository what does not depend on the order, and the points of the
+rules that the repository has. CMake names the files that are missing. The files may be compressed with ``xz``, which makes
+them about seven times smaller.
+
+- For the faults, choose ``DR_QUAD_RULE=symmetric``: Dunavant's rules end at order 9, and ``stroud`` has about half as many
+  points again. For the plasticity, there are ``sq`` and ``nb``; ``ip`` ends at order 8.
+- The number of values in a cell grows with the third power of the order: per quantity, there are 56 at order 6, 120 at
+  order 8, 220 at order 10 and 364 at order 12. The time for one step of a cell grows faster still: on one core of a laptop,
+  by a factor of 3.5, 13 and 90 from order 6 to the orders 8, 10 and 12, since the matrices outgrow the caches. At the same
+  time, the time step shrinks.
+- Let the time step follow from ``TraceCFL``, i.e. take ``CFL`` out of older parameter files (see :ref:`time_step_width`).
+  With ``CFL = 0.5``, a test case with a rupture ended in NaN at the orders 8, 10 and 12; SeisSol warns if ``CFL`` is too
+  large for the order.
+- Building takes more memory, too: at order 20, 16 GB for the code generator, and 9 GB to compile the matrices.
+- Higher orders pay off for smooth solutions which are needed to many digits. For a plane wave, order 10 took less time than
+  order 8 for relative errors below about 1e-5, and order 12 less than order 10 only below about 1e-10. At material
+  interfaces that the mesh does not resolve, around point sources and at the tip of a rupture, the error does not fall with
+  the order as fast. The orders above 12 are there for tests; we have tried 16 and 20.
+- Use double precision: the rounding errors of single precision (about 1e-6 of the largest value) are larger than the errors
+  that such an order is chosen for.
+
 Generic parameters
 ------------------
 
 - ``LOG_LEVEL_MASTER``: determines the minimum relevance level of log messages that are printed. Possible values are ``error``, ``warning``, ``info``, and ``debug``.
 - ``ASAGI``: enable or disable ASAGI as input for fault and material information. Note that easi will need to be built with ASAGI support if you select this option.
 - ``COVERAGE``: determine the code coverage (currently only relevant for the CI).
-- ``DR_QUAD_RULE``: the quadrature rule used for the Dynamic Rupture, the same for all configurations of the executable; the help of the executable states it (``seissol --help``). Currently permits either ``dunavant`` (the default) or ``stroud``, referring to the respective quadrature scheme names. ``dunavant`` uses Dunavant's symmetric rules exact up to degree 2 · order, with 6, 12, 16, 25, 33, 42 and 61 points for the orders 2 to 8 (degree 17 for order 8, since the rule of degree 16 has points outside the triangle); ``stroud`` is the conical product rule with (order + 1)² points, exact up to degree 2 · order + 1, whose points crowd towards one corner of the face. Both integrate the product of two basis functions of a face exactly; with its fewer points, ``dunavant`` takes about 30 % less work per fault face at order 6.
+- ``DR_QUAD_RULE``: the quadrature rule used for the Dynamic Rupture, the same for all configurations of the executable; the help of the executable states it (``seissol --help``). All of them integrate the product of two basis functions of a face exactly. Options are
+
+    * ``dunavant`` (the default): Dunavant's symmetric rules exact up to degree 2 · order, with 6, 12, 16, 25, 33, 42 and 61 points for the orders 2 to 8 (degree 17 for order 8, since the rule of degree 16 has points outside the triangle). They end at order 9, with 73 points.
+    * ``symmetric``: the symmetric rules exact up to degree 2 · order with the fewest points among those with positive weights and all points inside the face, for the orders from 8 on: 55, 67, 79, 96 and 111 points for the orders 8 to 12. (Up to order 7, they have as many points as Dunavant's.)
+    * ``stroud``: the conical product rule with (order + 1)² points, exact up to degree 2 · order + 1, whose points crowd towards one corner of the face. ``dunavant`` takes about 30 % less work per fault face at order 6.
 - ``PLASTICITY_METHOD``: the points at which the plastic correction is computed, and with them the plasticity matrices to be used. Options are
 
-    * ``sq``: symmetric quadrature (the default), the points of a quadrature rule that integrates the product of two basis functions exactly, is invariant under all permutations of the vertices and has all points inside the cell (4, 14, 24, 46, 79, 128 and 188 points for the orders 2 to 8). Converting back to the basis is the L2 projection with that rule.
+    * ``sq``: symmetric quadrature (the default), the points of a quadrature rule that integrates the product of two basis functions exactly, is invariant under all permutations of the vertices and has all points inside the cell (4, 14, 24, 46, 79, 124 and 181 points for the orders 2 to 8). Converting back to the basis is the L2 projection with that rule.
     * ``nb``: nodal basis, the warp & blend nodes of the basis: one point per basis function, some of them on the boundary of the cell. Converting back to the basis interpolates.
     * ``ip``: interpolation points, the conical-product (Stroud) quadrature rule with (order + 1)^3 points. Converting back to the basis is the L2 projection with that rule.
 - ``PROXY_PYBINDING``: compile Python bindings for the SeisSol proxy

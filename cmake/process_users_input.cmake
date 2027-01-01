@@ -65,8 +65,13 @@ option(TESTING_PYTHON "Also run the Python codegen tests via ctest" ${TESTING})
 
 #Seissol specific
 set(ORDER 6 CACHE STRING "Convergence order")  # must be INT type, by cmake-3.16 accepts only STRING
-set(ORDER_OPTIONS 2 3 4 5 6 7 8)
+set(ORDER_OPTIONS 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20)
 set_property(CACHE ORDER PROPERTY STRINGS ${ORDER_OPTIONS})
+
+# The repository keeps the matrices of the orders 2 to 8; those of the orders above are too large for
+# it (at order 12, more than 100 MB). codegen/CMakeLists.txt checks that the files are there.
+set(MATRICES_DIR "${PROJECT_SOURCE_DIR}/codegen/matrices" CACHE PATH
+  "Directory of the matrices that the code generator reads, as the generator of SeisSol/matrices writes it")
 
 set(NUMBER_OF_MECHANISMS 0 CACHE STRING "Number of mechanisms")
 
@@ -132,7 +137,7 @@ set_property(CACHE PLASTICITY_METHOD PROPERTY STRINGS ${PLASTICITY_OPTIONS})
 # The quadrature rule of the dynamic rupture faces, for all configurations of the executable alike,
 # so a configuration name does not carry it.
 set(DR_QUAD_RULE "dunavant" CACHE STRING "Dynamic Rupture quadrature rule")
-set(DR_QUAD_RULE_OPTIONS dunavant stroud)
+set(DR_QUAD_RULE_OPTIONS dunavant stroud symmetric)
 set_property(CACHE DR_QUAD_RULE PROPERTY STRINGS ${DR_QUAD_RULE_OPTIONS})
 
 
@@ -237,6 +242,7 @@ check_parameter("SOLVER" ${SOLVER} "${SOLVER_OPTIONS}")
 
 check_parameter("PRECISION" ${PRECISION} "${PRECISION_OPTIONS}")
 check_parameter("PLASTICITY_METHOD" ${PLASTICITY_METHOD} "${PLASTICITY_OPTIONS}")
+check_parameter("DR_QUAD_RULE" ${DR_QUAD_RULE} "${DR_QUAD_RULE_OPTIONS}")
 check_parameter("LOG_LEVEL_MASTER" ${LOG_LEVEL_MASTER} "${LOG_LEVEL_MASTER_OPTIONS}")
 
 string(REPLACE "," ";" GEMM_TOOLS_LIST ${GEMM_TOOLS_LIST})

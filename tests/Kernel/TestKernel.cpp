@@ -13,6 +13,7 @@
 #include "Plasticity.t.h"
 #include "PointSourceCluster.t.h"
 #include "Receiver.t.h"
+#include "VolumeQuadrature.t.h"
 
 #ifdef SEISSOL_KERNELS_LINEARCKANELASTIC
 #include "AnelasticFold.t.h"

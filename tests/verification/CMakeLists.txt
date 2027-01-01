@@ -71,7 +71,8 @@ set(SEISSOL_SNAPSHOT_TOLERANCE_SINGLE 0 CACHE STRING
 # 2^-14 s. It lies below the CFL limit of every mini mesh up to order 8 for
 # the materials in cases/, with a margin of at least 1.26, so the cap in
 # FixTimeStep is what sets the step. Being a power of two, it also keeps
-# N * dt and the accumulated time exact; the runner insists on both.
+# N * dt and the accumulated time exact; the runner insists on both. The
+# orders above 6 subdivide it (SEISSOL_MINITEST_SUBDIVIDE below).
 set(SEISSOL_MINITEST_TIMESTEP 6.103515625e-05)
 
 # The band of frequencies over which an anelastic build fits the quality
@@ -202,6 +203,9 @@ seissol_add_minimesh(NAME periodicx72-cells PRESET periodicx72 ARGS --topology-f
 seissol_add_minimesh(NAME periodicx72-plain PRESET periodicx72 ARGS --no-format-attributes)
 seissol_add_minimesh(NAME periodicx72-cells-plain PRESET periodicx72
                      ARGS --topology-format identify-face --no-format-attributes)
+# periodic162 divided by 2^20, with cells of 32 micrometres
+seissol_add_minimesh(NAME periodic162-small PRESET periodic162
+                     ARGS --size 9.5367431640625e-05,9.5367431640625e-05,9.5367431640625e-05)
 seissol_add_minimesh(NAME box72 PRESET box48 ARGS --cells 3,2,2)
 seissol_add_minimesh(NAME box72-identify PRESET box48 ARGS --cells 3,2,2 --identify x --no-check)
 # no boundary condition on one side, and one that no version of SeisSol knows
@@ -232,10 +236,11 @@ set_tests_properties(verification.antiplane.self-test PROPERTIES
 
 # every receiver strictly inside a cell of every mesh, but of fault2d-surface, whose cases take
 # receivers of their own (below), as it is the half y > 0 of fault2d-periodic, of box48-lts,
-# whose case puts them at points of its outputs, of the meshes of the waves (below), and of the
-# ones that the run moves to where another one is; see minimesh.py locate
+# whose case puts them at points of its outputs, of periodic162-small (below), of the meshes of the
+# waves (below), and of the ones that the run moves to where another one is; see minimesh.py locate
 get_property(meshes GLOBAL PROPERTY SEISSOL_MINIMESHES)
-list(REMOVE_ITEM meshes fault2d-surface box48-lts ${SEISSOL_WAVE_MESHES} ${SEISSOL_PLACED_MESHES})
+list(REMOVE_ITEM meshes fault2d-surface box48-lts periodic162-small ${SEISSOL_WAVE_MESHES}
+     ${SEISSOL_PLACED_MESHES})
 set(mesh_files "")
 set(mesh_fixtures "")
 foreach (mesh ${meshes})
@@ -265,6 +270,16 @@ set_tests_properties(verification.faultreceivers PROPERTIES
                      FIXTURES_REQUIRED
                      "minimesh.fault48;minimesh.faultskew48;minimesh.fault1d;minimesh.fault1d-bimaterial;minimesh.fault1d-long;minimesh.fault1d-long-bimaterial;minimesh.fault1d-across"
                      LABELS "verification;smoke;dr")
+
+# the same receivers, for the box that is 2^20 times smaller
+add_test(NAME verification.receivers-small
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/minimesh.py locate
+                 ${CMAKE_CURRENT_SOURCE_DIR}/cases/receiver-small.dat
+                 ${SEISSOL_MINIMESH_DIR}/periodic162-small.puml.h5)
+set_tests_properties(verification.receivers-small PROPERTIES
+                     FIXTURES_REQUIRED minimesh.periodic162-small
+                     LABELS "verification;smoke")
 
 # the receivers of the rupture front along y, spread out along it
 add_test(NAME verification.receivers2d
@@ -390,7 +405,7 @@ endif()
 #                      [ACTIVITY column:threshold ...]
 #                      [EXPECT_SUMMARY path=value ...] [EXPECT_LOG regex ...]
 #                      [RESTART step [RESTART_SET Section.Key=Value ...]]
-#                      [OUTPUT_POINTS degree] [LABELS label ...])
+#                      [OUTPUT_POINTS degree] [SAMPLES n] [LABELS label ...])
 #
 # EXPECT_SUMMARY requires values of the run summary, the path through its keys
 # separated by dots: e.g. simulation.cellUpdates, which counts the time steps.
@@ -425,13 +440,14 @@ endif()
 #
 # A case with OUTPUT_POINTS takes volume receivers at points of the outputs of
 # the wave field and of the free surface instead of those of receiver.dat (see
-# seissol_add_output_check, which sets up such cases).
+# seissol_add_output_check, which sets up such cases). They sample each time
+# step SAMPLES times, or else once.
 # ---------------------------------------------------------------------------
 
 function(seissol_add_minitest)
   cmake_parse_arguments(MT
       "EXPECT_ZERO;NO_SNAPSHOT;SNAPSHOT_EVERYWHERE;LTS"
-      "NAME;MESH;PARAMETERS;MATERIAL;RANKS;THREADS;STEPS;TIMESTEP;THRESHOLDS;THRESHOLDS_BY;EXPECT_FAILURE;SNAPSHOT_KEY;RESTART;OUTPUT_POINTS;SPEEDUP"
+      "NAME;MESH;PARAMETERS;MATERIAL;RANKS;THREADS;STEPS;TIMESTEP;THRESHOLDS;THRESHOLDS_BY;EXPECT_FAILURE;SNAPSHOT_KEY;RESTART;OUTPUT_POINTS;SAMPLES;SPEEDUP"
       "REQUIRE;SET;ENV;FILES;ACTIVITY;EXPECT_SUMMARY;EXPECT_LOG;RESTART_SET;LABELS"
       ${ARGN})
   if (NOT MT_NAME OR NOT MT_MESH OR NOT MT_PARAMETERS)
@@ -486,6 +502,9 @@ function(seissol_add_minitest)
   if (MT_STEPS)
     list(APPEND arguments --steps ${MT_STEPS})
   endif()
+  if (SEISSOL_MINITEST_SUBDIVIDE)
+    list(APPEND arguments --subdivide ${SEISSOL_MINITEST_SUBDIVIDE})
+  endif()
   if (MT_THRESHOLDS)
     list(APPEND arguments --thresholds ${CMAKE_CURRENT_SOURCE_DIR}/cases/${MT_THRESHOLDS})
   endif()
@@ -503,6 +522,9 @@ function(seissol_add_minitest)
   endif()
   if (MT_OUTPUT_POINTS)
     list(APPEND arguments --output-points ${MT_OUTPUT_POINTS})
+  endif()
+  if (MT_SAMPLES)
+    list(APPEND arguments --samples ${MT_SAMPLES})
   endif()
   # the band of frequencies an anelastic build fits its mechanisms to
   list(APPEND arguments --set-anelastic "equations.FreqCentral=${SEISSOL_ANELASTIC_CENTRAL}"
@@ -728,14 +750,15 @@ endfunction()
 # unknowns, their time integrals, the rotation, the integrated strain rate and
 # the displacements. It runs twice, as a run writes one output of each: with
 # values per cell, evaluated at the centers of four subcells, and, as
-# NAME-vtkhdf, with nodal values of the degree 8, projected onto the output
-# points in L2, which is exact for an order of convergence up to 9. The
-# receivers sample every time step eight times, from which run_case.py outputs
-# integrates exactly what the outputs integrate, for time steps that are the
-# same everywhere. With LTS, the time integrals only agree to the first order
-# in the time step of a cell, in which the outputs add them up. The case then
-# runs longer, sampled once per TIMESTEP, with time steps a quarter of what
-# they would be, and the tolerances have to leave room for the rest.
+# NAME-vtkhdf, with nodal values of the degree 8, or of that of the cells if it
+# is higher, projected onto the output points in L2, which is exact then. The
+# receivers sample every time step eight times, or more often if the order is
+# above that, from which run_case.py outputs integrates exactly what the outputs
+# integrate, for time steps that are the same everywhere. With LTS, the time
+# integrals only agree to the first order in the time step of a cell, in which
+# the outputs add them up. The case then runs longer, sampled once per TIMESTEP,
+# with time steps a quarter of what they would be, and the tolerances have to
+# leave room for the rest.
 # ---------------------------------------------------------------------------
 
 function(seissol_add_output_check)
@@ -752,15 +775,27 @@ function(seissol_add_output_check)
     list(APPEND OC_SET "Discretization.CFL=0.125")
     set(steps 128)
     set(interval 3.90625e-03)
-    set(sampling 6.103515625e-05)
+    set(samples 1)
   else()
     set(steps 24)
     set(interval 4.8828125e-04)
-    set(sampling 7.62939453125e-06)
+    # at least as many as the expansion of a time step has coefficients
+    set(samples 8)
+    while (samples LESS SEISSOL_CAP_ORDERS)
+      math(EXPR samples "2 * ${samples}")
+    endwhile()
+  endif()
+  set(subdivide "")
+  if (SEISSOL_MINITEST_SUBDIVIDE AND NOT OC_LTS)
+    set(subdivide --subdivide ${SEISSOL_MINITEST_SUBDIVIDE})
   endif()
   # as many as the material with the most quantities has
   set(all "'1 1 1 1 1 1 1 1 1 1 1 1 1'")
-  set(degree 8)
+  # that of the cells, if it is higher
+  math(EXPR degree "${SEISSOL_CAP_ORDERS} - 1")
+  if (degree LESS 8)
+    set(degree 8)
+  endif()
   foreach (form cells vtkhdf)
     if (form STREQUAL "cells")
       set(name ${OC_NAME})
@@ -779,9 +814,9 @@ function(seissol_add_output_check)
         PARAMETERS wave.par
         STEPS ${steps}
         OUTPUT_POINTS ${degree}
+        SAMPLES ${samples}
         REQUIRE ${OC_REQUIRE}
         SET "IniCondition.kVec=0.04 0.05 -0.03"
-            "Output.pickdt=${sampling}"
             "Output.ReceiverComputeRotation=1"
             "Output.ReceiverComputeStrainRate=1"
             "Output.WaveFieldOutput=1"
@@ -805,7 +840,7 @@ function(seissol_add_output_check)
                      --name ${name}
                      --case-result ${SEISSOL_VERIFICATION_DIR}/results/${name}.json
                      --work ${SEISSOL_VERIFICATION_DIR}/work/${name}
-                     --timestep ${SEISSOL_MINITEST_TIMESTEP}
+                     --timestep ${SEISSOL_MINITEST_TIMESTEP} ${subdivide}
                      --tolerance-double ${OC_TOLERANCE}
                      --tolerance-single ${OC_SINGLE_TOLERANCE}
                      --result ${SEISSOL_VERIFICATION_DIR}/results/outputs-${name}.json)
@@ -1245,6 +1280,17 @@ foreach (SEISSOL_VERIFICATION_CONFIG IN LISTS verification_configs)
     list(GET SEISSOL_CONFIG_${property} ${index} SEISSOL_CAP_${property})
   endforeach()
   set(SEISSOL_CAP_DRQUADRULE ${DR_QUAD_RULE})
+  # The largest stable step falls faster with the order than the CFL limit of the cases, 0.5. From
+  # order 7 on, the cases take two steps for one, up to the same times, from order 12 on, they take
+  # four, and from order 15 on eight.
+  set(SEISSOL_MINITEST_SUBDIVIDE "")
+  if (SEISSOL_CAP_ORDERS GREATER 14)
+    set(SEISSOL_MINITEST_SUBDIVIDE 8)
+  elseif (SEISSOL_CAP_ORDERS GREATER 11)
+    set(SEISSOL_MINITEST_SUBDIVIDE 4)
+  elseif (SEISSOL_CAP_ORDERS GREATER 6)
+    set(SEISSOL_MINITEST_SUBDIVIDE 2)
+  endif()
   set(SEISSOL_BUILD_CONFIGURATION ${SEISSOL_VERIFICATION_CONFIG})
   set(SEISSOL_VERIFICATION_SUFFIX "<${SEISSOL_VERIFICATION_CONFIG}>")
   set(SEISSOL_VERIFICATION_DIR ${CMAKE_CURRENT_BINARY_DIR}/${SEISSOL_VERIFICATION_CONFIG})

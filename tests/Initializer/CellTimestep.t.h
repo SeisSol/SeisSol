@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstddef>
 #include <numbers>
+#include <random>
 #include <string>
 #include <vector>
 #include <yaml-cpp/yaml.h>
@@ -71,21 +72,28 @@ TEST_CASE("The upper limit of the time step" * doctest::test_suite("initializer"
 }
 
 TEST_CASE("The limit of the time step by the trace constant" * doctest::test_suite("initializer")) {
-  for (std::size_t order = 2; order <= 9; ++order) {
+  for (std::size_t order = 2; order <= 12; ++order) {
     CAPTURE(order);
     // In a flat cell of which two vertices coincide, a polynomial can lose more energy through the
     // boundary within a step than there is in the cell as soon as v dt is larger than twice the
     // first point of the Gauss-Jacobi rule on [0, 1] with the weight 1 - s, for an insphere with
-    // the radius 1. That is at v dt G = 2 to 2.0035, the lowest value for all shapes.
+    // the radius 1. That is at v dt G = 2 to 2.0036, the lowest value for all shapes.
     std::vector<double> points(order);
     std::vector<double> weights(order);
     quadrature::gaussJacobi(points.data(), weights.data(), static_cast<unsigned>(order), 1, 0);
     const double flat =
         (1 + std::ranges::min(points)) * numerical::TraceConstant::exact(order, {0.5, 0.5, 0, 0});
     CHECK(flat >= 2 * (1 - 1e-10));
-    CHECK(flat <= 2.0035);
+    CHECK(flat <= 2.0036);
     CHECK(initializer::CellTimestep::traceLimit(order) <= 0.995 * 2);
+    // it does not grow with the order, and is never below what holds for every order
+    CHECK(initializer::CellTimestep::traceLimit(order) <=
+          initializer::CellTimestep::traceLimit(order - 1));
+    CHECK(initializer::CellTimestep::traceLimit(order) >=
+          initializer::CellTimestep::traceLimit(20));
   }
+  CHECK(initializer::CellTimestep::traceLimit(13) == 2 * std::numbers::ln2);
+  CHECK(initializer::CellTimestep::traceLimit(20) == 2 * std::numbers::ln2);
 }
 
 TEST_CASE("The time step of a cell" * doctest::test_suite("initializer")) {
@@ -139,6 +147,39 @@ TEST_CASE("The time step of a cell" * doctest::test_suite("initializer")) {
                                               Eigen::Vector3d(1, 0, 0),
                                               Eigen::Vector3d(0, 1, 0)};
     CHECK(cellTimestep(flat, 3, Infinite) == 0);
+  }
+
+  SUBCASE("relative to the largest stable one") {
+    // NOLINTNEXTLINE(bugprone-random-generator-seed)
+    std::mt19937 generator(20);
+    std::uniform_real_distribution<double> distribution(-1, 1);
+    for (std::size_t order = 2; order <= 8; ++order) {
+      CAPTURE(order);
+      parameters.cflRule = CflRule::Insphere;
+      parameters.cfl = 0.5;
+      const initializer::CellTimestep byInsphere(parameters, order);
+      parameters.cflRule = CflRule::TraceConstant;
+      parameters.cfl = 1;
+      const initializer::CellTimestep stable(parameters, order);
+      CHECK(stable.leastRelativeStep() == 1);
+
+      const auto relativeStep = [&](const auto& vertices) {
+        return byInsphere(vertices, 3, Infinite) / stable(vertices, 3, Infinite);
+      };
+      const double least = byInsphere.leastRelativeStep();
+      CHECK(relativeStep(regular) == doctest::Approx(least));
+      for (int i = 0; i < 100; ++i) {
+        std::array<Eigen::Vector3d, 4> vertices{};
+        for (auto& vertex : vertices) {
+          vertex = Eigen::Vector3d::NullaryExpr([&] { return distribution(generator); });
+        }
+        CHECK(relativeStep(vertices) > least * (1 - 1e-10));
+      }
+
+      // the number that has served up to order 6
+      CHECK(least > (order > 6 ? 1.1 : 0.8));
+      CHECK(least < (order > 6 ? 1.3 : 1.01));
+    }
   }
 }
 

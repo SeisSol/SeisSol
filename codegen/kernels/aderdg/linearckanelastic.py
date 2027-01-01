@@ -188,11 +188,11 @@ class LinearCKAnelastic(ADERDGBase):
 
         projectIniCondEla = (
             self.Q["kp"]
-            <= self.db.projectQP[self.t("kl")] * iniCond["lq"] * selectElaFull["qp"]
+            <= self.V3QuadTo3m[self.t("kl")] * iniCond["lq"] * selectElaFull["qp"]
         )
         projectIniCondAne = (
             self.Qane["kpm"]
-            <= self.db.projectQP[self.t("kl")] * iniCond["lq"] * selectAneFull["qpm"]
+            <= self.V3QuadTo3m[self.t("kl")] * iniCond["lq"] * selectAneFull["qpm"]
         )
         generator.add(
             "projectIniCond",
@@ -201,7 +201,7 @@ class LinearCKAnelastic(ADERDGBase):
         )
         generator.add(
             "evalAtQP",
-            dofsQP["kp"] <= self.db.evalAtQP[self.t("kl")] * self.Q["lp"],
+            dofsQP["kp"] <= self.V3mTo3Quad[self.t("kl")] * self.Q["lp"],
             attrs=cold_kernel_attrs(),
         )
 
@@ -455,6 +455,7 @@ class LinearCKAnelastic(ADERDGBase):
 
         for target in targets:
             name_prefix = generate_kernel_name_prefix(target)
+            inTimeUnit = self.inTimeUnit(target)
 
             derivativeTaylorExpansionEla = Accumulate(ops.Add())
             # derivativeTaylorExpansionAne = Accumulate(ops.Add())
@@ -472,7 +473,7 @@ class LinearCKAnelastic(ADERDGBase):
                     derivativeSum += (
                         self.db.kDivMT[j][self.t("kl")]
                         * dQ[kthDer - 1]["lq"]
-                        * self.db.star[j]["qp"]
+                        * inTimeUnit(self.db.star[j]["qp"])
                     )
                 return derivativeSum
 
@@ -503,7 +504,7 @@ class LinearCKAnelastic(ADERDGBase):
                     dQext[d]["kp"] <= derivative(d),
                     dQ[d]["kp"]
                     <= dQext[d]["kp"].subslice("p", 0, self.numQuantities())
-                    + dQane[d - 1]["kqm"] * self.E["qmp"],
+                    + dQane[d - 1]["kqm"] * inTimeUnit(self.E["qmp"]),
                     dQane[d]["kpm"]
                     <= self.w["m"]
                     * dQext[d]["kp"].subslice(
@@ -511,7 +512,7 @@ class LinearCKAnelastic(ADERDGBase):
                         self.numQuantities(),
                         self.numExtendedQuantities(),
                     )
-                    + dQane[d - 1]["kpl"] * self.W["lm"],
+                    + dQane[d - 1]["kpl"] * inTimeUnit(self.W["lm"]),
                     self.I["kp"] <= self.I["kp"] + powers[d] * dQ[d]["kp"],
                     self.Iane["kpm"] <= self.Iane["kpm"] + powers[d] * dQane[d]["kpm"],
                 ]

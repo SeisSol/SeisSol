@@ -102,7 +102,7 @@ A checkpoint is an Hdf5 file with one group, ``checkpoint``. The group has the f
 * ``__simulations``, the number of simulations of the run (``SimCount``)
 * ``__padding``, the size (in bytes) that the arrays are padded to; see below
 * ``__friction_law``, the number of the friction law (``FL``)
-* ``__quadrature_rule``, the quadrature rule on the fault (``DR_QUAD_RULE``): ``dunavant`` or ``stroud``
+* ``__quadrature_rule``, the quadrature rule on the fault (``DR_QUAD_RULE``): ``dunavant``, ``stroud`` or ``symmetric``
 
 Checkpoints of earlier versions of SeisSol have no ``__version``. SeisSol still reads them, but it prints a warning.
 

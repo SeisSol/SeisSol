@@ -14,7 +14,7 @@ assembles at build time.
 Unlike test_aderdg_math.py (which bypasses __init__ to test pure logic),
 these exercise the full constructor path, including:
  - XML matrix file parsing (aderdg-{N}.xml, equation-elastic.xml, ...)
- - JSON matrix file parsing (plasticity-ip-matrices-{order}.json, ...)
+ - JSON matrix file parsing (mass-{order}.json, equation-elastic.json, ...)
  - memoryLayoutFromFile + CSC memory layouts
  - The full nodal/gravitational matrix suite
 

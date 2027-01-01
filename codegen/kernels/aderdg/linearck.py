@@ -57,12 +57,12 @@ class LinearCK(ADERDGBase):
 
         generator.add(
             "projectIniCond",
-            self.Q["kp"] <= self.db.projectQP[self.t("kl")] * iniCond["lp"],
+            self.Q["kp"] <= self.V3QuadTo3m[self.t("kl")] * iniCond["lp"],
             attrs=cold_kernel_attrs(),
         )
         generator.add(
             "evalAtQP",
-            dofsQP["kp"] <= self.db.evalAtQP[self.t("kl")] * self.Q["lp"],
+            dofsQP["kp"] <= self.V3mTo3Quad[self.t("kl")] * self.Q["lp"],
             attrs=cold_kernel_attrs(),
         )
 
@@ -210,6 +210,7 @@ class LinearCK(ADERDGBase):
         powers = [Scalar(f"power({i})") for i in range(self.order)]
         for target in targets:
             name_prefix = generate_kernel_name_prefix(target)
+            inTimeUnit = self.inTimeUnit(target)
 
             qShape = (
                 self.num3DBasisFunctions(),
@@ -242,12 +243,14 @@ class LinearCK(ADERDGBase):
                 power = powers[i]
                 derivativeSum = Accumulate(ops.Add())
                 if self.sourceMatrix():
-                    derivativeSum += derivatives[-1]["kq"] * self.sourceMatrix()["qp"]
+                    derivativeSum += derivatives[-1]["kq"] * inTimeUnit(
+                        self.sourceMatrix()["qp"]
+                    )
                 for j in range(3):
                     derivativeSum += (
                         self.db.kDivMT[j][self.t("kl")]
                         * derivatives[-1]["lq"]
-                        * self.starMatrix(j)["qp"]
+                        * inTimeUnit(self.starMatrix(j)["qp"])
                     )
 
                 derivativeSum = DeduceIndices(self.Q["kp"].indices).visit(derivativeSum)

@@ -36,7 +36,6 @@
 #include "Model/CommonDatastructures.h"
 #include "Modules/Modules.h"
 #include "Monitoring/Unit.h"
-#include "Numerical/Quadrature.h"
 #include "Parallel/MPI.h"
 #include "SeisSol.h"
 #include "Solver/MultipleSimulations.h"
@@ -380,12 +379,6 @@ void addVolumeEnergies(const LTS::Layer& layer,
   constexpr auto Variant = configIdOf<Cfg>();
   constexpr auto SimCount = Cfg::NumSimulations;
 
-  constexpr auto QuadPolyDegree = Cfg::ConvergenceOrder + 1;
-  constexpr auto NumQuadraturePointsTet = QuadPolyDegree * QuadPolyDegree * QuadPolyDegree;
-
-  const auto quadratureTet = seissol::quadrature::simplexRule<3>(QuadPolyDegree);
-  const auto& quadratureWeightsTet = quadratureTet.second;
-
   // Note: Default(none) is not possible, clang requires data sharing attribute for g, gcc forbids
   // it
   const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
@@ -417,8 +410,7 @@ void addVolumeEnergies(const LTS::Layer& layer,
 #pragma omp parallel for schedule(static)                                                          \
     reduction(+ : localGravitationalPotentialEnergy[ : allCount],                                  \
                   energyValues[ : energyCount],                                                    \
-                  localPlasticMoment[ : allCount])                                                 \
-    shared(elements, vertices, quadratureWeightsTet)
+                  localPlasticMoment[ : allCount]) shared(elements, vertices)
 #endif
   for (std::size_t cell = 0; cell < layer.size(); ++cell) {
     if (secondaryInformation[cell].duplicate > 0) {
@@ -537,28 +529,18 @@ void addVolumeEnergies(const LTS::Layer& layer,
       const real* pstrainCell = pstrainData[cell];
       const double mu = material.getMuBar();
 
-      // integrating over all collocation points suffices
-      const real* __restrict qEta = &pstrainCell[tensor::QStressNodal<Cfg>::size()];
-
-      alignas(Alignment) real qEtaQuad[tensor::QEtaNodalProject<Cfg>::size()]{};
-
-      runtime::kernel::plProject krnl;
-      krnl.QEtaNodal = runtime::init::QEtaNodal::view(Variant, qEta);
-      krnl.QEtaNodalProject = runtime::init::QEtaNodalProject::view(Variant, qEtaQuad);
-      krnl.execute(Variant);
-
-      // go through the view: QEtaNodalProject is padded (at order 6, its 343 points take up 344
-      // entries), and for fused simulations the simulation index leads and may be padded as well
-      static_assert(tensor::QEtaNodalProject<Cfg>::Shape[multisim::BasisDim<Cfg>] ==
-                    NumQuadraturePointsTet);
-      auto qEtaQuadView = init::QEtaNodalProject<Cfg>::view::create(qEtaQuad);
+      // The mean of qEta over the cell is the coefficient of the first basis function, which is 1,
+      // and the first row of vInv gives that from the values at the points.
+      const auto nodalToModal = init::vInv<Cfg>::view::create(init::vInv<Cfg>::Values);
+      const auto qEta =
+          init::QEtaNodal<Cfg>::view::create(&pstrainCell[tensor::QStressNodal<Cfg>::size()]);
       for (size_t sim = 0; sim < SimCount; ++sim) {
-        const auto qEtaQuadSim = multisim::simtensor<Cfg>(qEtaQuadView, sim);
-        double pMoment = 0;
-        for (size_t qp = 0; qp < NumQuadraturePointsTet; ++qp) {
-          pMoment += quadratureWeightsTet[qp] * qEtaQuadSim(qp);
+        const auto qEtaSim = multisim::simtensor<Cfg>(qEta, sim);
+        double mean = 0;
+        for (size_t node = 0; node < tensor::vInv<Cfg>::Shape[1]; ++node) {
+          mean += static_cast<double>(nodalToModal(0, node)) * qEtaSim(node);
         }
-        localPlasticMoment[offset + sim] += mu * jacobiDet * pMoment;
+        localPlasticMoment[offset + sim] += mu * volume * mean;
       }
     }
   }
