@@ -8,6 +8,7 @@
 
 import numpy as np
 from kernels.common import cold_kernel_attrs, generate_kernel_name_prefix
+from kernels.configboundary import num_bases
 from kernels.multsim import OptionalDimTensor
 from kernels.quantities import layout, total_extent
 from yateto import Scalar, Tensor, ops, simpleParameterSpace
@@ -467,11 +468,19 @@ class LinearCKAnelastic(ADERDGBase):
             # derivativeTaylorExpansionAneExpr = self.Iane['kpm'] <= derivativeTaylorExpansionAne
 
             def derivative(kthDer):
+                # Each derivative in space takes a degree: without attenuation,
+                # dQ(kthDer - 1) has only these basis functions left. The source
+                # terms fill the others as well, but what their derivatives add
+                # is below the error of the scheme. Neither its order nor the
+                # largest stable time step needs it. The source terms themselves
+                # stay whole: without their upper basis functions, a fast
+                # relaxation would be unstable at smaller time steps.
+                bases = num_bases(self.order - kthDer + 1)
                 derivativeSum = Accumulate(ops.Add())
                 for j in range(3):
                     derivativeSum += (
-                        self.db.kDivMT[j][self.t("kl")]
-                        * dQ[kthDer - 1]["lq"]
+                        self.db.kDivMT[j][self.t("kl")].subslice("l", 0, bases)
+                        * dQ[kthDer - 1]["lq"].subslice("l", 0, bases)
                         * self.db.star[j]["qp"]
                     )
                 return derivativeSum
