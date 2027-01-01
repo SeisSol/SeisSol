@@ -31,6 +31,13 @@ each. Others run for hundreds of steps, which is only long on a slow machine:
 ``-LE "convergence|waves|long"`` leaves them out, as the CI does for the CPUs
 that it emulates.
 
+A run on several ranks leaves its threads unbound, and its ranks poll for the
+messages. Bound, the runs that CTest starts at the same time would share the
+first cores, and take ten times as long. An environment that sets
+``OMP_PROC_BIND`` or ``SEISSOL_COMMTHREAD``, as job scripts do, decides itself: it
+is best left without them here. The communication thread has cases of its own
+(``ctest -L commthread``).
+
 ``SEISSOL_MINITEST_TIMEOUT`` (an option of the build) is the time that CTest gives
 a case. If a run hangs, set ``SEISSOL_CASE_STACKS_AFTER`` in the environment of
 CTest to a number of seconds: a run that takes longer writes the stacks of all
