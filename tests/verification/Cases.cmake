@@ -2413,9 +2413,9 @@ endif()
 
 # ---------------------------------------------------------------------------
 # The communication thread, which advances the exchange between the ranks while
-# their threads compute; elsewhere, they poll where the machine has no CPU to
-# spare. Here, the thread shares the first two CPUs with them, so that there is
-# one on every machine. The results are the same bits.
+# their threads compute; in the other cases, they poll (see SEVERAL_RANKS in
+# run_case.py). Here, the thread shares the first two CPUs with them, so that
+# there is one on every machine. The results are the same bits.
 # ---------------------------------------------------------------------------
 
 set(SEISSOL_COMMTHREAD_CASE
@@ -2451,6 +2451,19 @@ seissol_add_comparison(
     CANDIDATE lts-rate2-commthread-mpi2
     TOLERANCE 0
     LABELS "bitwise;mpi;lts;waves;commthread")
+seissol_add_rupture(
+    NAME rupture-lsw-commthread-mpi2
+    FL 16
+    FAULT fault-lsw.yaml
+    NO_SNAPSHOT
+    LABELS "mpi;commthread"
+    ${SEISSOL_COMMTHREAD_CASE})
+seissol_add_comparison(
+    NAME bitwise-rupture-lsw-commthread-mpi2
+    REFERENCE rupture-lsw
+    CANDIDATE rupture-lsw-commthread-mpi2
+    TOLERANCE 0
+    LABELS "bitwise;mpi;dr;commthread")
 
 # ---------------------------------------------------------------------------
 # The receivers in HDF5 files instead of a text file each. A table there holds

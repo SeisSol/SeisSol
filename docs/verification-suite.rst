@@ -54,6 +54,16 @@ runs the suites of its builds this way, on the device, without the spectral
 comparisons, which take minutes of the host and no device, and without the
 snapshots, whose references hold the rounding of a CPU build.
 
+Runs on several ranks
+---------------------
+
+A run on several ranks leaves its threads unbound, and its ranks poll for the
+messages. Bound, the runs that CTest starts at the same time would share the
+first cores, and take ten times as long. An environment that sets
+``OMP_PROC_BIND`` or ``SEISSOL_COMMTHREAD``, as job scripts do, decides itself: it
+is best left without them here. The communication thread has cases of its own
+(``ctest -L commthread``).
+
 Identities
 ----------
 
