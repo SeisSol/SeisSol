@@ -86,9 +86,9 @@ void startOutputThread(SeisSol& seissolInstance) {
                  << "(SEISSOL_OUTPUT_SNAPSHOT=1); the outputs are processed on the main thread.";
     return;
   }
-  // the CPUs the OpenMP threads of the main thread do not use, or else theirs, which are idle while
-  // the device computes
-  auto cpus = seissolInstance.pinning().getFreeCPUsMask();
+  // the CPUs the OpenMP threads of the main thread do not use; if they are too few, also those of
+  // its workers, which are idle while the device computes
+  auto cpus = seissolInstance.pinning().getTeamCPUMask();
   if (parallel::Pinning::freeCPUsMaskEmpty(cpus)) {
     cpus = parallel::Pinning::getWorkerUnionMask();
   }

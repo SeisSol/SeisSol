@@ -155,6 +155,21 @@ TEST_CASE("CPUs for the threads that work now and then" * doctest::test_suite("p
   CHECK(Pinning::backgroundCpus({0, 1, 2}, {}, false, {0, 1, 2}).empty());
 }
 
+TEST_CASE("CPUs for a team besides that of the main thread" * doctest::test_suite("parallel")) {
+  using seissol::parallel::Pinning;
+  using Cpus = std::vector<int>;
+  // as many free CPUs as workers: these alone, without the one of the communication thread
+  CHECK(Pinning::teamCpus({0, 1, 2}, {3, 4, 5, 6}, true, {0}) == Cpus{4, 5, 6});
+  CHECK(Pinning::teamCpus({0, 1, 2}, {3, 4, 5}, false, {0}) == Cpus{3, 4, 5});
+  // fewer: also those of the workers, but not that of the main thread
+  CHECK(Pinning::teamCpus({0, 1, 2}, {3, 4}, true, {0}) == Cpus{4, 1, 2});
+  CHECK(Pinning::teamCpus({0, 1, 2}, {3}, true, {0}) == Cpus{1, 2});
+  CHECK(Pinning::teamCpus({0, 1, 2}, {}, false, {0}) == Cpus{1, 2});
+  CHECK(Pinning::teamCpus({0}, {1}, true, {0}).empty());
+  // no thread bound: the workers may run on all CPUs, and the main thread as well
+  CHECK(Pinning::teamCpus({0, 1, 2}, {}, false, {0, 1, 2}).empty());
+}
+
 TEST_CASE("CPUs for the thread that collects the output of a node" *
           doctest::test_suite("parallel")) {
   using seissol::parallel::Pinning;
