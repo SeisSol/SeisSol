@@ -155,7 +155,7 @@ void reportClusterDependencies(initializer::MemoryManager& memoryManager,
 
 /// sets up the priorities of the streams of the clusters (SEISSOL_STREAM_PRIORITIES)
 void setUpStreamPriorities(utils::Env& env, std::size_t clusterCount) {
-  const auto value = env.get<std::string>("STREAM_PRIORITIES", "none");
+  const auto value = streamPrioritiesOption(env);
   auto priorities = parallel::runtime::streamPrioritiesFromString(value, clusterCount);
   if (!priorities.has_value()) {
     logWarning() << "Ignoring SEISSOL_STREAM_PRIORITIES=" << value

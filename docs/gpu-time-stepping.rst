@@ -105,6 +105,7 @@ In a build without a GPU, the log warns about the GPU-only options that are set.
        default) to 1 (the highest the GPU offers); the GPU rounds them to the levels it has. ``none`` by default. The
        GPU starts the blocks of kernels of a higher priority first: with ``rate``, the small kernels of the clusters
        with short time steps no longer wait behind the blocks of the large kernels of the other clusters.
+       With CUDA, SeisSol then also asks for more hardware queues, without which priorities change little (see below).
    * - ``SEISSOL_HSA_QUEUES``
      - Experimental, HIP only. The clusters run their GPU work on this many HSA queues, hardware queues outside of HIP
        (0 by default: none), and all other stream runtimes share one more (see below). Only on GPUs where programs
@@ -242,6 +243,22 @@ Where the thread that enqueues the work of the GPU is what limits a run, the wor
 tasks (``SEISSOL_HOST_TASK_GRAPH=1``) tend to help there.
 The outputs came out bitwise the same with the host actor as without it, also with tasks, on the thread
 of the outputs and in recorded super-timesteps.
+
+Hardware queues (CUDA)
+~~~~~~~~~~~~~~~~~~~~~~
+
+CUDA puts all streams onto a few hardware queues that they share (``CUDA_DEVICE_MAX_CONNECTIONS``, 8 by default, 32 at
+the most), and SeisSol has about a hundred streams per process. The kernels of a queue start in turn. So a short kernel
+of a cluster with a short time step may wait for a long one of another cluster that it does not depend on, only because
+their streams share a queue, whatever their priorities; and all the work that depends on the short one waits along.
+If the streams of the clusters have priorities (``SEISSOL_STREAM_PRIORITIES``), SeisSol thus asks CUDA for 32 hardware
+queues, unless ``CUDA_DEVICE_MAX_CONNECTIONS`` is set. The log says how many there are.
+
+Priorities and queues only help together, and only if the steps of the small clusters hold up the others. A run with
+eight time clusters and a smallest one of a few cells per rank (elastic and acoustic, order 6, 89 million cells) on 64
+GPUs (GB200) took 14.9 s with neither, 14.8 s with 32 queues alone, 14.5 s with ``SEISSOL_STREAM_PRIORITIES=rate``
+alone, and 12.1 s with both. The results were bitwise the same. The same model with slower kernels, whose time is
+mostly that of the large clusters, took 64 s with neither and 66 s with both.
 
 HSA queues (HIP)
 ~~~~~~~~~~~~~~~~
