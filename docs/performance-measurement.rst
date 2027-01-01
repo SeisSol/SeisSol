@@ -20,7 +20,8 @@ the time the output took on the main thread.
 
 The "total time spent in compute kernels" denotes the time in which all CPUs execute some function to advance the computation of the solution.
 In particular, it excludes the time spent with MPI communication.
-On GPUs, it is the time in which the GPU executes the loops of the clusters, timed by events on their streams
+On GPUs, it is the time in which the GPU executes the loops of the clusters, timed by events on their streams; by default, only
+a sample of the short loops gets timed, and the others count with the mean time of these
 (see ``SEISSOL_DEVICE_LOOP_STATISTICS`` in :ref:`gpu-env`). The loops of clusters that run concurrently overlap in it,
 as do those of a task graph on the CPU; the steps replayed from a recording of super-timesteps do not count.
 Where the device does not time its work (HSA queues without ``DEVICE_HSA_QUEUE_TIMING=1``, see
@@ -150,7 +151,7 @@ members of the summary are:
        face updates of the whole run
    * - ``kernels``
      - the time in the compute kernels per rank (``total``), the load imbalance (one minus mean over maximum), per
-       region its time per rank, iterations, samples, the ``regression`` of the time of its loops over their
+       region its time per rank, iterations, loops, the loops that got timed (``samples``), the ``regression`` of the time of these over their
        iterations (what a loop takes at all (``constant``) and what per iteration (``perElement``), each with its
        standard error (``constantError``, ``perElementError``); only where the loops differ in their size) and its
        throughput while it runs (``throughput``: hardware FLOP/s and kernel bytes/s per rank), and how busy the
@@ -237,7 +238,9 @@ the slowest thread, or for the halo exchange. A task graph on the host (``SEISSO
 
 On GPUs, the loops of the clusters and the replays of recorded super-timesteps get timed by events, from where each
 can start to where it has run. So the device time of the epoch splits into the time the device computed (in loops or
-replays) and was idle, e.g. waiting for the host to enqueue its work, or for other processes. See ``SEISSOL_DEVICE_LOOP_STATISTICS`` in :ref:`gpu-env` for the timing on the device.
+replays) and was idle, e.g. waiting for the host to enqueue its work, or for other processes. By default, the short loops
+only get timed in windows of the epoch, and the time they take outside of these is an estimate; see
+``SEISSOL_DEVICE_LOOP_STATISTICS`` in :ref:`gpu-env` for the timing on the device.
 
 The log at the end of the run also gives the device time of the replays, and the throughput of each
 loop while it runs: its hardware FLOP/s and kernel bytes/s, from the counted FLOP over its time. The throughput is not

@@ -100,6 +100,24 @@ void LoopStatistics::addTime(unsigned region,
   }
 }
 
+void LoopStatistics::addUntimed(
+    unsigned region, unsigned numIterations, unsigned subRegion, std::size_t loops, double time) {
+  if (numIterations == 0) {
+    return;
+  }
+  const std::scoped_lock lock(samplesMutex_);
+  const auto count = static_cast<double>(loops);
+  auto& untimed = regions_[region].untimed;
+  untimed.loops += count;
+  untimed.iterations += count * static_cast<double>(numIterations);
+  untimed.time += count * time;
+
+  // the loops of a layer that were timed tell what these take
+  if (region < layers_.size() && subRegion < layers_[region].size()) {
+    layers_[region][subRegion].loops += loops;
+  }
+}
+
 LoopStatistics::LayerLoops LoopStatistics::layerLoops(unsigned region, unsigned subRegion) const {
   if (region >= layers_.size() || subRegion >= layers_[region].size()) {
     return {};
@@ -122,6 +140,7 @@ double LoopStatistics::layerTime(unsigned region, unsigned subRegion) const {
 void LoopStatistics::reset() {
   for (auto& region : regions_) {
     region.variables = StatisticVariables();
+    region.untimed = Untimed();
   }
   layers_.clear();
 }
@@ -131,7 +150,7 @@ double LoopStatistics::kernelTime() const {
   for (const auto& region : regions_) {
     // the regions that are not, such as the actor states, overlap with the kernels
     if (region.includeInSummary) {
-      time += region.variables.y;
+      time += region.time();
     }
   }
   return time;
@@ -139,7 +158,7 @@ double LoopStatistics::kernelTime() const {
 
 json::Value LoopStatistics::printSummary(MPI_Comm comm) {
   const auto nRegions = regions_.size();
-  constexpr int NumSumComponents = 6;
+  constexpr int NumSumComponents = 9;
   auto sums = std::vector<double>(NumSumComponents * nRegions);
   const double totalTimePerRank = kernelTime();
 
@@ -162,6 +181,15 @@ json::Value LoopStatistics::printSummary(MPI_Comm comm) {
   const auto getNumberOfSamples = [&sums](std::size_t region) -> double& {
     return sums[NumSumComponents * region + 5];
   };
+  const auto getUntimed = [&sums](std::size_t region) -> double& {
+    return sums[NumSumComponents * region + 6];
+  };
+  const auto getUntimedIters = [&sums](std::size_t region) -> double& {
+    return sums[NumSumComponents * region + 7];
+  };
+  const auto getUntimedTime = [&sums](std::size_t region) -> double& {
+    return sums[NumSumComponents * region + 8];
+  };
 
   for (unsigned region = 0; region < nRegions; ++region) {
     getNumIters(region) = regions_[region].variables.x;
@@ -170,6 +198,9 @@ json::Value LoopStatistics::printSummary(MPI_Comm comm) {
     getTime(region) = regions_[region].variables.y;
     getTimeSquared(region) = regions_[region].variables.y2;
     getNumberOfSamples(region) = regions_[region].variables.n;
+    getUntimed(region) = regions_[region].untimed.loops;
+    getUntimedIters(region) = regions_[region].untimed.iterations;
+    getUntimedTime(region) = regions_[region].untimed.time;
   }
 
   const int rank = seissol::Mpi::rankOf(comm);
@@ -185,7 +216,7 @@ json::Value LoopStatistics::printSummary(MPI_Comm comm) {
   std::vector<seissol::statistics::Summary> regionTimes;
   regionTimes.reserve(nRegions);
   for (unsigned region = 0; region < nRegions; ++region) {
-    regionTimes.push_back(seissol::statistics::parallelSummary(regions_[region].variables.y));
+    regionTimes.push_back(seissol::statistics::parallelSummary(regions_[region].time()));
   }
 
   seissol::Mpi::mpi.allreduceContainer(sums, MPI_SUM, comm);
@@ -204,6 +235,8 @@ json::Value LoopStatistics::printSummary(MPI_Comm comm) {
 
   if (rank == 0) {
     double totalTime = 0.0;
+    double timedLoops = 0.0;
+    double untimedLoops = 0.0;
     logInfo() << "Regression analysis of compute kernels:";
     for (unsigned region = 0; region < nRegions; ++region) {
       if (!regions_[region].includeInSummary) {
@@ -211,9 +244,10 @@ json::Value LoopStatistics::printSummary(MPI_Comm comm) {
       }
       const double y = getTime(region);
       const double n = getNumberOfSamples(region);
+      const double time = y + getUntimedTime(region);
 
-      logInfo() << regions_[region].name << "(total time):" << y
-                << "s ( =" << UnitTime.formatTime(y).c_str() << ")";
+      logInfo() << regions_[region].name << "(total time):" << time
+                << "s ( =" << UnitTime.formatTime(time).c_str() << ")";
 
       const std::string constant = "constant";
       const std::string perElement = "per element";
@@ -229,11 +263,18 @@ json::Value LoopStatistics::printSummary(MPI_Comm comm) {
                   << "(sample size:" << n
                   << ", no regression: the loops do not differ in their size)";
       }
-      totalTime += y;
+      totalTime += time;
+      timedLoops += n;
+      untimedLoops += getUntimed(region);
     }
 
     logInfo() << "Total time spent in compute kernels:" << totalTime
               << "s ( =" << UnitTime.formatTime(totalTime).c_str() << ")";
+    if (untimedLoops > 0) {
+      logInfo() << "Of the loops of the compute kernels,"
+                << 100.0 * timedLoops / (timedLoops + untimedLoops)
+                << "% were timed, and the others count with the mean time of these.";
+    }
   }
 
   json::Value result;
@@ -244,7 +285,8 @@ json::Value LoopStatistics::printSummary(MPI_Comm comm) {
     auto& entry = regions[regions_[region].name];
     entry["includedInTotal"] = regions_[region].includeInSummary;
     entry["time"] = monitoring::toJson(regionTimes[region]);
-    entry["iterations"] = getNumIters(region);
+    entry["iterations"] = getNumIters(region) + getUntimedIters(region);
+    entry["loops"] = getNumberOfSamples(region) + getUntimed(region);
     entry["samples"] = getNumberOfSamples(region);
     // the regions outside of the total time count no elements, but states
     const auto& regression = regressions[region];

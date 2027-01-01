@@ -41,8 +41,10 @@ ComputeCluster::ComputeCluster(double maxTimeStepSize,
                                                          faces),
                      parallel::runtime::hsaQueueOf(
                          layer->getIdentifier().halo, layer->getIdentifier().lts, faces)),
-      loopStatistics_(context.loopStatistics),
-      deviceLoops_(context.loopStatistics, context.deviceTimeline, DeviceTimeline::Kind::Loops),
+      loopStatistics_(context.loopStatistics), deviceLoops_(context.loopStatistics,
+                                                            context.deviceTimeline,
+                                                            DeviceTimeline::Kind::Loops,
+                                                            timeStepRate),
       actorStateStatistics_(context.actorStateStatistics), profilingId_(profilingId),
       kind_(std::move(kind)) {
   // (named once the trace records, after the cluster is complete)

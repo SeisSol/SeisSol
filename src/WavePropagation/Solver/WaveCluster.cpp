@@ -427,7 +427,8 @@ void WaveCluster<Cfg>::computeLocalIntegrationDevice(SEISSOL_GPU_PARAM const Ste
   SCOREP_USER_REGION("computeLocalIntegration", SCOREP_USER_REGION_TYPE_FUNCTION)
   device_.api().putProfilingMark("computeLocalIntegration", device::ProfilingColors::Yellow);
 
-  const auto loop = deviceLoops_.begin(streamRuntime_.stream());
+  const auto loop = deviceLoops_.beginLoop(
+      streamRuntime_.stream(), regionComputeLocalIntegration_, ct_.stepsSinceLastSync);
 
   // (without the predictor of the cells that the last correction has predicted along)
   ConditionalTable& dataTable = batches(predictedAhead_);
@@ -530,7 +531,8 @@ void WaveCluster<Cfg>::computeNeighboringIntegrationDevice(
 
   device_.api().putProfilingMark("computeNeighboring", device::ProfilingColors::Red);
   SCOREP_USER_REGION("computeNeighboringIntegration", SCOREP_USER_REGION_TYPE_FUNCTION)
-  const auto loop = deviceLoops_.begin(streamRuntime_.stream());
+  const auto loop = deviceLoops_.beginLoop(
+      streamRuntime_.stream(), regionComputeNeighboringIntegration_, ct_.nextCorrectionSteps());
 
   const double timeStepWidth = params.timeStepSize;
   // (without the correctors of the cells that go on to the next step along)

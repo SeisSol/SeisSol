@@ -70,7 +70,8 @@ void CellCluster::runStages(StagePhase phase, const StepParams& params) {
     device_.api().putProfilingMark(stage.name(), device::ProfilingColors::Blue);
 #endif
     if constexpr (isDeviceOn()) {
-      const auto loop = deviceLoops_.begin(streamRuntime_.stream());
+      const auto loop =
+          deviceLoops_.beginLoop(streamRuntime_.stream(), stageRegions_[i], ct_.stepsSinceLastSync);
       stage.run(params, streamRuntime_);
       deviceLoops_.end(loop, streamRuntime_.stream(), stageRegions_[i], stage.size(), profilingId_);
     } else {

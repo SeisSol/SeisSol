@@ -142,9 +142,15 @@ void reportClusterConnections(const LTS::Storage& ltsStorage,
   }
 }
 
-/// the priorities of the streams of the clusters (SEISSOL_STREAM_PRIORITIES)
+/// the priorities of the streams of the clusters (SEISSOL_STREAM_PRIORITIES); by default, the
+/// clusters with short time steps come first with CUDA, where that is known to save time
 parallel::runtime::StreamPriorities streamPriorities(utils::Env& env, std::size_t clusterCount) {
-  const auto value = env.get<std::string>("STREAM_PRIORITIES", "none");
+#ifdef SEISSOL_KERNELS_CUDA
+  constexpr const char* Default = "rate";
+#else
+  constexpr const char* Default = "none";
+#endif
+  const auto value = env.get<std::string>("STREAM_PRIORITIES", Default);
   auto priorities = parallel::runtime::streamPrioritiesFromString(value, clusterCount);
   if (!priorities.has_value()) {
     logWarning() << "Ignoring SEISSOL_STREAM_PRIORITIES=" << value
@@ -169,6 +175,18 @@ parallel::runtime::StreamPriorities streamPriorities(utils::Env& env, std::size_
   return priorities.value();
 }
 
+/// which of the loops that the clusters enqueue on the device get timed
+/// (SEISSOL_DEVICE_LOOP_STATISTICS)
+DeviceTimeline::Timing loopTiming(utils::Env& env) {
+  const auto value = env.get<std::string>("DEVICE_LOOP_STATISTICS", "sample");
+  const auto timing = DeviceTimeline::timingOf(value);
+  if (!timing.has_value()) {
+    logWarning() << "Ignoring SEISSOL_DEVICE_LOOP_STATISTICS=" << value
+                 << "; expected sample, all, or 0.";
+  }
+  return timing.value_or(DeviceTimeline::Timing::Sample);
+}
+
 } // namespace
 
 void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
@@ -181,7 +199,7 @@ void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
 
   setUpHostScheduling();
   const auto priorities = streamPriorities(run_.env(), clusterLayout.globalClusterCount);
-  deviceTimeline_.setUp(DeviceTimer::canTimeEvents(), useDeviceLoopStatistics(run_.env()));
+  deviceTimeline_.setUp(DeviceTimer::canTimeEvents(), loopTiming(run_.env()));
   const auto clusterContext = [&](std::size_t profilingId) {
     return ClusterContext{.loopStatistics = &loopStatistics_,
                           .deviceTimeline = &deviceTimeline_,
@@ -680,7 +698,7 @@ void TimeManager::advanceInTime(const double& synchronizationTime) {
   device.api().putProfilingMark("advanceInTime", device::ProfilingColors::Blue);
 #endif
   // what the device and the threads do in this epoch
-  deviceTimeline_.beginEpoch();
+  deviceTimeline_.beginEpoch(ticks);
   parallel::runtime::HostRuntime::resetLoopTime();
   const auto epochBegin = std::chrono::steady_clock::now();
 

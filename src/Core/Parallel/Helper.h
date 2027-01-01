@@ -198,13 +198,6 @@ inline std::size_t hostActionLimit(utils::Env& env) {
 inline bool useHaloCheck(utils::Env& env) { return env.get<bool>("HALO_CHECK", true); }
 
 /**
- * Whether the loops that the clusters enqueue on the device get timed for the loop statistics.
- */
-inline bool useDeviceLoopStatistics(utils::Env& env) {
-  return env.get<bool>("DEVICE_LOOP_STATISTICS", true);
-}
-
-/**
  * Whether the clusters take their steps strictly along the time stepping plan, instead of whenever
  * they are ready.
  */
@@ -237,10 +230,11 @@ std::optional<std::size_t>
 
 /**
  * From how many cells of a layer on the predictor keeps the time derivatives that nobody reads (see
- * solver::chooseDerivativeKeeping()).
+ * solver::chooseDerivativeKeeping()). In all layers by default: then, a cell takes the same kernel
+ * on any number of ranks.
  */
 inline std::optional<std::size_t> cellsToKeepDerivatives(utils::Env& env) {
-  return cellThreshold(env, "KEEP_DERIVATIVES", "off");
+  return cellThreshold(env, "KEEP_DERIVATIVES", "0");
 }
 
 /**

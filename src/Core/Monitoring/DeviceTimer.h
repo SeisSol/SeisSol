@@ -11,16 +11,58 @@
 #include "Core/Monitoring/DeviceTimeline.h"
 #include "Core/Monitoring/LoopStatistics.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <time.h>
 #include <utility>
 #include <vector>
 
 namespace seissol {
+
+/**
+ * The loops of a region in an epoch, which all take about the same, and of which only a part gets
+ * timed if they are short (see DeviceTimeline::Timing).
+ */
+class SampledLoops {
+  public:
+  /// how many timed loops of an epoch tell whether the loops are short; until then, they are as
+  /// long as in the epoch before, and long in the first one
+  static constexpr std::size_t FirstLoops = 16;
+
+  /// adds a loop that got timed; in a window, it stands for those outside of the windows
+  void addTimed(double time, bool inWindow);
+
+  /// adds a loop that did not get timed
+  void addSkipped(unsigned numIterations, unsigned subRegion);
+
+  /// whether the loops take less than DeviceTimeline::LongLoop on average, as far as known
+  [[nodiscard]] bool areShort() const { return short_; }
+
+  /// Ends the epoch: the loops that did not get timed count for the loop statistics with the mean
+  /// time of those in the windows, or else of all others; or in the next epoch, if there were none.
+  void finish(LoopStatistics& statistics, unsigned region);
+
+  private:
+  struct Timed {
+    std::size_t count{0};
+    double time{0};
+
+    void add(double loop);
+    [[nodiscard]] double mean() const { return time / static_cast<double>(count); }
+  };
+
+  bool short_{false};
+  Timed all_;
+  Timed inWindows_;
+  std::size_t skipped_{0};
+  unsigned numIterations_{0};
+  unsigned subRegion_{0};
+};
 
 /**
  * Times the work enqueued on a device stream: the loops of a cluster for the loop statistics, or
@@ -39,8 +81,13 @@ namespace seissol {
  */
 class DeviceTimer {
   public:
-  DeviceTimer(LoopStatistics* statistics, DeviceTimeline* timeline, DeviceTimeline::Kind kind)
-      : statistics_(statistics), timeline_(timeline), kind_(kind) {}
+  /// (`stepTicks`: how many steps of the smallest time cluster the step takes that the loops belong
+  /// to, if they do)
+  DeviceTimer(LoopStatistics* statistics,
+              DeviceTimeline* timeline,
+              DeviceTimeline::Kind kind,
+              long stepTicks = 0)
+      : statistics_(statistics), timeline_(timeline), kind_(kind), stepTicks_(stepTicks) {}
   ~DeviceTimer();
 
   DeviceTimer(const DeviceTimer&) = delete;
@@ -59,12 +106,25 @@ class DeviceTimer {
     std::pair<void*, void*> events{nullptr, nullptr};
     timespec hostBegin{};
     bool timed{true};
+    /// whether it is a short loop outside of the windows of a sample
+    bool skipped{false};
+    /// the window of a short loop in a sample
+    std::optional<std::size_t> window{std::nullopt};
   };
 
   /**
    * Starts timing work that gets enqueued on `stream` from now on.
    */
   [[nodiscard]] Interval begin(void* stream);
+
+  /**
+   * Starts timing a loop of a region, that gets enqueued on `stream` from now on. In a sample, the
+   * device only times a part of the short loops in short steps: those in the windows of the epoch,
+   * and the first and the last ones (see DeviceTimeline::Timing). `tick` is where the loop belongs
+   * in the epoch, in steps of the smallest time cluster: a prediction at the start of its step, a
+   * correction at the end.
+   */
+  [[nodiscard]] Interval beginLoop(void* stream, unsigned region, long tick);
 
   /**
    * Ends timing a loop, enqueued on `stream` up to now; its time counts for the loop statistics
@@ -119,6 +179,7 @@ class DeviceTimer {
     unsigned subRegion{0};
     // where the time goes instead of the loop statistics
     double* total{nullptr};
+    std::optional<std::size_t> window{std::nullopt};
   };
 
   /// whether the device times the work (see DeviceTimeline::available()); without a timeline, the
@@ -131,6 +192,9 @@ class DeviceTimer {
   /// adds the time of the oldest work
   void add(const Pending& pending);
 
+  /// (with the mutex held)
+  [[nodiscard]] SampledLoops& loopsOf(unsigned region);
+
   /// the name of the work in a trace, and the track of its stream
   [[nodiscard]] std::uint32_t traceName(const Pending& pending);
   [[nodiscard]] std::uint32_t traceTrack(const Pending& pending);
@@ -141,8 +205,11 @@ class DeviceTimer {
   // (only with a device)
   [[maybe_unused]] DeviceTimeline* timeline_;
   [[maybe_unused]] DeviceTimeline::Kind kind_;
+  [[maybe_unused]] long stepTicks_;
   std::deque<Pending> pending_;
   std::vector<std::pair<void*, void*>> free_;
+  // by region
+  std::vector<SampledLoops> loops_;
 
   // (only with a device)
   [[maybe_unused]] std::function<std::string()> traceTrack_;

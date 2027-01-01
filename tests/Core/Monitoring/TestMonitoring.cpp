@@ -9,6 +9,7 @@
 
 #include "Counters.t.h"
 #include "DeviceTimeline.t.h"
+#include "DeviceTimer.t.h"
 #include "Energy.t.h"
 #include "FailureReport.t.h"
 #include "FlopCounter.t.h"

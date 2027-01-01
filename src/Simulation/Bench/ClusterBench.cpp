@@ -102,7 +102,7 @@ ClusterBench<Cfg>::ClusterBench(const BenchSetup& setup) : data_(setup) {
   loopStatistics_.addRegion("computeLocalIntegration");
   loopStatistics_.addRegion("computeNeighboringIntegration");
   loopStatistics_.addRegion("computeDynamicRupture");
-  deviceTimeline_.setUp(DeviceTimer::canTimeEvents(), /*enabled=*/true);
+  deviceTimeline_.setUp(DeviceTimer::canTimeEvents(), DeviceTimeline::Timing::All);
   const solver::ClusterContext context{.loopStatistics = &loopStatistics_,
                                        .deviceTimeline = &deviceTimeline_,
                                        .actorStateStatistics = nullptr,
