@@ -4906,18 +4906,32 @@ endforeach()
 # the one after step 32 on; the run counts 8 steps for that one, and ends with the
 # next. Without a threshold for the slip rate, it does not count. Up to its end, a
 # run writes what it writes without the criteria.
+#
+# With its outputs on a thread of their own (SEISSOL_OUTPUT_THREAD), a run on a GPU
+# computes the next 8 steps while the energy output looks at the last ones, and ends
+# with them.
 # ---------------------------------------------------------------------------
 
+set(SEISSOL_OUTPUTTHREAD_CASE
+    REQUIRE device-backend!=none
+    ENV "SEISSOL_OUTPUT_THREAD=1"
+    EXPECT_LOG "The outputs are processed on a thread of their own")
 foreach (criterion
          "sliprate|1|terminatorSlipRateThreshold=1.0|1.953125e-03"
-         "momentrate-mpi4|4|terminatorMomentRateThreshold=1e10|2.44140625e-03")
+         "sliprate-outputthread|1|terminatorSlipRateThreshold=1.0|2.44140625e-03"
+         "momentrate-mpi4|4|terminatorMomentRateThreshold=1e10|2.44140625e-03"
+         "momentrate-outputthread-mpi4|4|terminatorMomentRateThreshold=1e10|2.9296875e-03")
   string(REPLACE "|" ";" criterion "${criterion}")
   list(GET criterion 0 name)
   list(GET criterion 1 ranks)
   list(GET criterion 2 threshold)
   list(GET criterion 3 end)
+  set(outputs ENV "SEISSOL_OUTPUT_THREAD=0")
+  if (name MATCHES "outputthread")
+    set(outputs ${SEISSOL_OUTPUTTHREAD_CASE})
+  endif()
   seissol_add_rupture(NAME rupture-abort-${name} FL 34 FAULT fault-imposed.yaml
-                      RANKS ${ranks} NO_SNAPSHOT
+                      RANKS ${ranks} NO_SNAPSHOT ${outputs}
                       SET "DynamicRupture.SlipRateOutputType=0"
                           "Output.EnergyOutput=1"
                           "Output.EnergyOutputInterval=4.8828125e-04"

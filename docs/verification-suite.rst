@@ -586,3 +586,5 @@ conditions of another length than the one SeisSol takes them for.
 ``rupture-abort-*``, the slip of the fault ends, and with it the run, by the
 criteria of ``&AbortCriteria`` for the slip rate or for the rate of the seismic
 moment, at the time they say; up to then, it writes what it writes without them.
+With ``outputthread`` in its name, a case processes its outputs on a thread of their
+own (see ``SEISSOL_OUTPUT_THREAD``), and ends an epoch later.
