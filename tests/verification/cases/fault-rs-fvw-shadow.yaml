@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# fault-rs-fvw.yaml, but the nucleation stress takes the shear traction away
+# from one side of the fault, as the shadow of a rupture does, while it breaks
+# the other one. On the side without traction, the friction strengthens so much
+# with the slip rate that the one of the steady state is zero below 1e-16 m/s.
+!Switch
+[s_xx, s_yy, s_zz, s_xy, s_yz, s_xz, nuc_xx, nuc_yy, nuc_zz, nuc_yz, nuc_xz, rs_sl0, rs_srW]: !ConstantMap
+  map:
+    s_xx:   -120.0e6
+    s_yy:   0.0
+    s_zz:   0.0
+    s_xy:   40.0e6
+    s_yz:   0.0
+    s_xz:   0.0
+    nuc_xx: 0.0
+    nuc_yy: 0.0
+    nuc_zz: 0.0
+    nuc_yz: 0.0
+    nuc_xz: 0.0
+    rs_sl0: 0.4
+    rs_srW: 0.1
+[nuc_xy, rs_a]: !AffineMap
+  matrix:
+    nuc_xy: [0.0, 1.5e6, 0.0]
+    rs_a:   [0.0, -3.0e-4, 0.0]
+  translation:
+    nuc_xy: 0.0
+    rs_a:   0.025

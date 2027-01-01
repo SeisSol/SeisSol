@@ -743,6 +743,19 @@ TEST_CASE("DR RateAndState logsinhOver" * doctest::test_suite("dynamicrupture"))
                           -1.0 / static_cast<double>(slipRate)) < 1e-5);
     }
   }
+
+  SUBCASE("Finite where nothing is left of the friction") {
+    // (half the smallest normal number may count as zero, e.g. with the Intel compiler)
+    CHECK(rs::logsinhOver(2.0, 0.0) ==
+          doctest::Approx(std::log(std::numeric_limits<double>::min()) - std::log(2.0)));
+    CHECK(rs::logsinhOver(2.0F, 0.0F) ==
+          doctest::Approx(std::log(std::numeric_limits<float>::min()) - std::log(2.0F)));
+    const auto result = rs::logsinhOver(Dual<double>(2.0, 3.0), Dual<double>(0.0));
+    CHECK(std::isfinite(result.value));
+    CHECK(result.derivative == doctest::Approx(-1.5));
+    // but there is none for a negative friction
+    CHECK(std::isnan(rs::logsinhOver(1.0, -1.0)));
+  }
 }
 
 TEST_CASE("DR RateAndState relaxationWeight" * doctest::test_suite("dynamicrupture")) {
@@ -808,6 +821,24 @@ TEST_CASE("DR RateAndState relaxationWeight" * doctest::test_suite("dynamicruptu
       const auto result = rs::relaxationWeight(Dual<double>(z, 1.0));
       const double target = (std::exp(-z) * (1.0 + z) - 1.0) / (z * z);
       CHECK(relativeError(result.derivative, target) < 1e-9);
+    }
+  }
+
+  SUBCASE("And also where the quotient cancels, or its reciprocal overflows") {
+    // the derivative is -1 / 2 + z / 3 - ...
+    for (const double z : {0.0, 1e-300, 1e-20, 1e-14, 1e-12, 1e-10, 1e-8, 1e-6}) {
+      CAPTURE(z);
+      const auto result = rs::relaxationWeight(Dual<double>(z, 1.0));
+      CHECK(result.value == doctest::Approx(1.0 - z / 2.0));
+      CHECK(result.derivative == doctest::Approx(-0.5).epsilon(2e-3));
+    }
+    // the last ones are subnormal; read through volatile as above
+    for (const float z : {0.0F, 1e-6F, 1e-4F, 2e-4F, 1e-3F, 1e-30F, 2.5e-39F, 2.5e-40F, 1e-44F}) {
+      CAPTURE(z);
+      const volatile float input = z;
+      const auto result = rs::relaxationWeight(Dual<float>(input, 1.0F));
+      CHECK(result.value == doctest::Approx(1.0F - z / 2.0F));
+      CHECK(result.derivative == doctest::Approx(-0.5F).epsilon(2e-3));
     }
   }
 }

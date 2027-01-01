@@ -1170,6 +1170,14 @@ seissol_add_rupture(NAME rupture-rs-fvw FL 103 FAULT fault-rs-fvw.yaml
                     SET ${SEISSOL_RS_FVW})
 seissol_add_rupture(NAME rupture-rs-fvw-tp FL 103 FAULT fault-rs-fvw-tp.yaml
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_TP})
+# one side of the fault loses its shear traction, which has to leave the laws finite: nothing but
+# that is asked of these cases
+seissol_add_rupture(NAME rupture-rs-aging-shadow FL 3 FAULT fault-rs-shadow.yaml
+                    SET ${SEISSOL_RS} NO_SNAPSHOT)
+seissol_add_rupture(NAME rupture-rs-slip-shadow FL 4 FAULT fault-rs-shadow.yaml
+                    SET ${SEISSOL_RS} NO_SNAPSHOT)
+seissol_add_rupture(NAME rupture-rs-fvw-shadow FL 103 FAULT fault-rs-fvw-shadow.yaml
+                    SET ${SEISSOL_RS_FVW} NO_SNAPSHOT)
 
 foreach (law yoffe:33 gaussian:34)
   string(REPLACE ":" ";" law ${law})
