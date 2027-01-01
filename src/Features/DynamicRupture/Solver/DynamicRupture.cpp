@@ -35,6 +35,7 @@
 #ifdef ACL_DEVICE
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
+#include "WavePropagation/Solver/SolverSelector.h"
 
 #include <Device/device.h>
 #include <vector>
