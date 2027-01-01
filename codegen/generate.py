@@ -621,7 +621,6 @@ def main():
 
         generator = Generator(arch)
 
-        kernels.general.addStiffnessTensor(generator)
         kernels.dynamic_rupture.addKernelsGeneral(
             NamespacedGenerator(generator, namespace="dynamicRupture")
         )
@@ -633,7 +632,7 @@ def main():
             namespace="seissol::general",
             gemm_cfg=gemmTools[0],
             cost_estimator=cost_estimators,
-            include_tensors=kernels.general.includeMatrices(cmdLineArgs.matricesDir),
+            include_tensors=kernels.general.includeTensors(),
             routine_exporters=custom_routine_generators,
             routine_cache=cache,
             unit_tests=unitTests,

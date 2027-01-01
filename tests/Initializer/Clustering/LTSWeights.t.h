@@ -67,6 +67,9 @@ TEST_CASE("LTS Weights" * doctest::test_suite("initializer")) {
   seissolParameters.timeStepping.lts = ltsParameters;
   seissolParameters.timeStepping.cfl = 1;
   seissolParameters.timeStepping.maxTimestepWidth = 5000.0;
+  // the band of the mechanisms, which a build with an anelastic configuration requires
+  seissolParameters.model.freqCentral = 0.5;
+  seissolParameters.model.freqRatio = 100;
   seissolParameters.model.materialFileNames = {tpath("Testing/material.yaml")};
   seissolParameters.model.useCellHomogenizedMaterial = false;
   seissolParameters.model.plasticity = false;
@@ -124,6 +127,9 @@ TEST_CASE("The cost of a cell follows its configuration" * doctest::test_suite("
         seissol::initializer::parameters::LtsWeightsTypes::ExponentialWeights);
     seissolParameters.timeStepping.cfl = 1;
     seissolParameters.timeStepping.maxTimestepWidth = 5000.0;
+    // the band of the mechanisms, which a build with an anelastic configuration requires
+    seissolParameters.model.freqCentral = 0.5;
+    seissolParameters.model.freqRatio = 100;
     seissolParameters.model.materialFileNames = {tpath("Testing/material.yaml")};
     seissolParameters.model.useCellHomogenizedMaterial = false;
     seissolParameters.model.plasticity = false;
@@ -205,6 +211,9 @@ TEST_CASE("The LTS clustering sees the vertex order of the simulation" *
         seissol::initializer::parameters::LtsWeightsTypes::ExponentialWeights);
     seissolParameters.timeStepping.cfl = 1;
     seissolParameters.timeStepping.maxTimestepWidth = 5000.0;
+    // the band of the mechanisms, which a build with an anelastic configuration requires
+    seissolParameters.model.freqCentral = 0.5;
+    seissolParameters.model.freqRatio = 100;
     seissolParameters.model.materialFileNames = {tpath("Testing/material-graded.yaml")};
     seissolParameters.model.useCellHomogenizedMaterial = homogenized;
     seissolParameters.model.plasticity = false;
@@ -264,6 +273,9 @@ TEST_CASE("A cell takes the smallest time step of the materials of the simulatio
         seissol::initializer::parameters::LtsWeightsTypes::ExponentialWeights);
     seissolParameters.timeStepping.cfl = 1;
     seissolParameters.timeStepping.maxTimestepWidth = 5000.0;
+    // the band of the mechanisms, which a build with an anelastic configuration requires
+    seissolParameters.model.freqCentral = 0.5;
+    seissolParameters.model.freqRatio = 100;
     seissolParameters.model.materialFileNames = materialFileNames;
     seissolParameters.model.simulationCount = materialFileNames.size();
     seissolParameters.model.plasticity = false;
@@ -531,6 +543,9 @@ TEST_CASE("LTS clustering invariants on a mesh" * doctest::test_suite("initializ
   seissolParameters.timeStepping.lts = ltsParameters;
   seissolParameters.timeStepping.cfl = 1;
   seissolParameters.timeStepping.maxTimestepWidth = 5000.0;
+  // the band of the mechanisms, which a build with an anelastic configuration requires
+  seissolParameters.model.freqCentral = 0.5;
+  seissolParameters.model.freqRatio = 100;
   seissolParameters.model.materialFileNames = {tpath("Testing/material.yaml")};
   seissolParameters.model.useCellHomogenizedMaterial = false;
   seissolParameters.model.plasticity = false;

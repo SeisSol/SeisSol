@@ -87,7 +87,6 @@ class ADERDGBase(ABC):
                 alignStride=self.alignStride,
             )
         )
-        self.db.update(parseJSONMatrixFile(f"{matricesDir}/sampling_directions.json"))
         self.db.update(parseJSONMatrixFile(f"{matricesDir}/mass-{order}.json"))
 
         # mass matrices are diagonal; treat them as sparse for now
@@ -384,16 +383,6 @@ class ADERDGBase(ABC):
             attrs=cold_kernel_attrs(),
         )
 
-        stiffnessTensor = Tensor("stiffnessTensor", (3, 3, 3, 3))
-        direction = Tensor("direction", (3,))
-        christoffel = Tensor("christoffel", (3, 3))
-
-        computeChristoffel = (
-            christoffel["ik"]
-            <= stiffnessTensor["ijkl"] * direction["j"] * direction["l"]
-        )
-        generator.add("computeChristoffel", computeChristoffel)
-
         self.addEnergyProducts(generator)
 
     def addEnergyProducts(self, generator):
@@ -455,6 +444,5 @@ class ADERDGBase(ABC):
         pass
 
     def add_include_tensors(self, include_tensors):
-        include_tensors.add(self.db.samplingDirections)
         include_tensors.add(self.db.M2inv)
         include_tensors.add(self.db.ET)

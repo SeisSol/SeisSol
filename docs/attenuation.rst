@@ -38,13 +38,25 @@ Implementation
    number of anelastic functions and relaxation frequencies to cover the frequency range under interest.
    Usually, 3 Maxwell bodies are enough for 5% error.
 
-Stability with Local time stepping
-----------------------------------
+Time step
+---------
 
-The maximum timestep may need to be decreased in SeisSol to avoid stability issues when using attenuation and local time stepping.
-Practically, we found that if the maximum timestep is below :math:`0.25 T_3` with :math:`T_3 = 1/ f_3 = 1/(\mathrm{FreqCentral} \sqrt{ \mathrm{FreqRatio}})`, stability should be ensured.
-This is done by default by SeisSol when attenuation is turned on, and the parameter ``FixTimeStep`` of the the ``&Discretization`` namelist (main parameter file) is not set.
-If SeisSol is yet unstable, further decrease of the maximum timestep can be tried by manually setting the value of ``FixTimeStep``.
+The mechanisms relax explicitly in time, and so the time step of a cell with attenuation has to resolve the
+fastest one. SeisSol limits it to
+
+.. math::
+
+    \Delta t \leq T_3 / 6, \qquad T_3 = \frac{1}{f_3} = \frac{1}{\mathrm{FreqCentral} \sqrt{\mathrm{FreqRatio}}}
+
+or to :math:`1 / (6 \, \mathrm{FreqCentral})` with a single mechanism. The limit holds for the cells with
+attenuation only, and in addition to the ones for all cells: by the waves, and by the parameter ``FixTimeStep``
+of the ``&Discretization`` namelist (see :ref:`time_step_width`). It becomes the lowest of them in large cells,
+which local time stepping would otherwise let take longer time steps.
+
+Without waves, the relaxation is stable up to :math:`0.32 \, T_3` at order 2, :math:`0.40 \, T_3` at order 3,
+:math:`0.44 \, T_3` at order 4 and :math:`0.68 \, T_3` at order 8. In a cell in which the waves are at their
+limit as well, the odd orders bear less: with a quality factor of 5 at order 3, up to :math:`0.175 \, T_3` is stable
+in a fluid, and :math:`0.2 \, T_3` is not. A sixth of the period stays below that.
 
 Compiling
 ---------
