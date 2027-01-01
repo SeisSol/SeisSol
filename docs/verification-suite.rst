@@ -129,6 +129,11 @@ same problem in another form:
    prediction of the step before: these two agree up to the error of the method,
    and all later samples are the same.
 
+``bitwise-rupture-lsw-gradient-mpi4``
+   Two ranks that share a face of the fault take its parameters at the same
+   points, to the last bit, so that a fault whose parameters vary in space gives
+   the same result on four ranks as on one.
+
 ``bitwise-rupture-lsw-edges-mpi4``, ``bitwise-rupture-lsw-parallel-mpi4``
    A receiver on the fault belongs to one face, the closest one, on four ranks as
    on one: at the vertices and on the edges of the faces, and with two parallel

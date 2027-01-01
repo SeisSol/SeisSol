@@ -139,7 +139,13 @@ class AffineFaceTransform : public FaceTransform {
                            FaceOrientation orientation = FaceOrientation::Local)
       -> AffineFaceTransform;
 
-  /// the face carrying a fault, as seen from whichever adjacent cell is on this rank
+  /**
+   * The face carrying a fault, as seen from the cell on its plus side.
+   *
+   * A rank that has only the cell on the minus side takes the corners of the other one from its
+   * ghost layer. If both ranks of such a face started from their own cells instead, their points
+   * would differ by rounding.
+   */
   static auto fromMeshFault(std::size_t faultId, const MeshReader& mesh) -> AffineFaceTransform;
 
   [[nodiscard]] auto refToSpace(const FaceVectorT& input) const -> VectorT override;

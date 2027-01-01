@@ -171,10 +171,11 @@ auto AffineFaceTransform::fromMeshFault(std::size_t faultId, const MeshReader& m
   if (!fault.neighborElement.hasValue()) {
     logError() << "Fault face" << faultId << "has no adjacent cell on this rank.";
   }
-  const auto neighbor = fault.neighborElement.value();
-  const auto orientation = static_cast<FaceOrientation>(
-      mesh.getElements()[neighbor].sideOrientations[fault.neighborSide]);
-  return fromMeshCell(neighbor, fault.neighborSide, mesh, orientation);
+  // the cell on the plus side is on another rank, across the face of the one on the minus side
+  const auto& neighbor = mesh.getElements()[fault.neighborElement.value()];
+  const auto& ghosts = mesh.getGhostlayerMetadata().at(neighbor.neighborRanks[fault.neighborSide]);
+  const auto& cell = ghosts.at(neighbor.mpiIndices[fault.neighborSide]);
+  return {AffineTransform(cell.vertices), ReferenceFaceMap(fault.side)};
 }
 
 auto AffineFaceTransform::refToSpace(const FaceVectorT& input) const -> VectorT {
