@@ -147,23 +147,26 @@ profiling tags, as Intel GPUs with oneAPI; otherwise, the time of the kernels is
 On by default; each timed loop costs two records of events.
 ``SEISSOL_DEVICE_LOOP_STATISTICS=0`` leaves the work on the GPU out of the statistics.
 
-``SEISSOL_KEEP_DERIVATIVES`` decides which cells write out the time derivatives that the predictor computes. By default
-(``off``), all of them do. Few of these derivatives are read afterwards: those of the cells with a neighbor of a smaller
-time step, at a fault, or at a free surface with gravity (see :ref:`face-traces`). The kernel can keep those of the other
-cells for itself, which spares the memory their traffic; but where a layer has cells of both kinds, that takes a launch of
-its own. The setting is the number of cells of a layer from which on they get it: ``<n>`` for all configurations, or
-``auto`` for a measurement before the mesh is read. There, the proxy times the local kernels (the predictor, the volume and
-the local flux) of 32768 cells for each configuration, once with all of them writing their derivatives and once with all of
-them keeping them, and those of 64 cells for the time of a launch; the median over the ranks counts. The cells get a launch
-if they save four times what it takes; and no layer keeps derivatives if the kernel that does is not the faster one. The log
-reports the outcome, and the results of a run are the same either way.
+``SEISSOL_KEEP_DERIVATIVES`` decides which cells write out the time derivatives that the predictor computes. Few of these
+derivatives are read afterwards: those of the cells with a neighbor of a smaller time step, at a fault, or at a free surface
+with gravity (see :ref:`face-traces`). The kernel can keep those of the other cells for itself, which spares the memory
+their traffic; where a layer has cells of both kinds, that takes a launch of its own. The setting is the number of such cells
+of a layer from which on they get it: a number for all configurations, by default ``0``, i.e. in all layers; ``off`` for never,
+so that all cells write their derivatives; or ``auto`` for a measurement before the mesh is read. There, the proxy times the
+local kernels (the predictor, the volume and the local flux) of 32768 cells for each configuration, once with all of them
+writing their derivatives and once with all of them keeping them, and those of 64 cells for the time of a launch; the median
+over the ranks counts. The cells get a launch if they save four times what it takes; and no layer keeps derivatives if the
+kernel that does is not the faster one. The log reports the outcome. The two kernels may round differently. With ``0`` and with
+``off``, a cell takes the same kernel on any number of processes; with other numbers, that depends on the size of its layer,
+so the results may change by rounding with the number of processes.
 
-What there is to gain depends on the bandwidth of the memory, and on what else runs on the device: with the derivatives
-kept, the local kernels of some ten thousand cells take 20 to 35 percent less time on an RTX 5070 Laptop GPU, but at most 15
-percent less on a B200 (and more at order 6). Next to other time clusters, the additional launch also waits for their
-kernels, which can cost more than it saves: a run of 89 million cells in several orders on 128 B200 took 7 to 13 percent
-longer. So we recommend trying it on GPUs with little bandwidth and with few time clusters per GPU. It needs TensorForge,
-and the elastic, the acoustic, or the anisotropic medium.
+What there is to gain depends on the bandwidth of the memory. In single precision, an earthquake on a vertical fault (TPV104,
+in eight time clusters) took 5 percent less time than with ``off`` on an RTX A5000, 5 percent (order 6) and 8 percent
+(order 4) less on a Data Center GPU Max 1550 of Intel, 11 and 8 percent less on an RTX 5070 Laptop GPU, and 14 and 24 percent
+less on a GH200. A part of the bay of Palu with its ocean (5.6 million cells in several orders) took 11 percent less on a
+GH200, and about as much less on four B200. Without the launches for less than 4096 cells, the four B200 took another 0.5 to
+0.8 percent less time; in the earthquake, that made no difference. Nobody has measured it on GPUs of AMD yet. It needs
+TensorForge, and the elastic, the acoustic, or the anisotropic medium.
 
 ``SEISSOL_NEIGHBOR_INTEGRALS`` decides which cells take the traces of their faces from the time integrals of the cell and of
 its neighbors, instead of from what the neighbors wrote for that (see :ref:`face-traces`). A cell can do so if each of its

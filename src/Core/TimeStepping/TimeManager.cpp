@@ -142,9 +142,15 @@ void reportClusterConnections(const LTS::Storage& ltsStorage,
   }
 }
 
-/// the priorities of the streams of the clusters (SEISSOL_STREAM_PRIORITIES)
+/// the priorities of the streams of the clusters (SEISSOL_STREAM_PRIORITIES); by default, the
+/// clusters with short time steps come first with CUDA, where that is known to save time
 parallel::runtime::StreamPriorities streamPriorities(utils::Env& env, std::size_t clusterCount) {
-  const auto value = env.get<std::string>("STREAM_PRIORITIES", "none");
+#ifdef SEISSOL_KERNELS_CUDA
+  constexpr const char* Default = "rate";
+#else
+  constexpr const char* Default = "none";
+#endif
+  const auto value = env.get<std::string>("STREAM_PRIORITIES", Default);
   auto priorities = parallel::runtime::streamPrioritiesFromString(value, clusterCount);
   if (!priorities.has_value()) {
     logWarning() << "Ignoring SEISSOL_STREAM_PRIORITIES=" << value

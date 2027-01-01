@@ -32,7 +32,7 @@ For example, the following command runs the ``all`` kernels over 100000 cells 10
 
   ./proxyseissol 100000 10 all
 
-On a GPU, the predictor writes out the time derivatives of all cells; with ``SEISSOL_KEEP_DERIVATIVES=0``, it keeps them, as a simulation can for the cells whose derivatives nobody reads (see :ref:`gpu-env`).
+On a GPU, the predictor keeps the time derivatives, as a simulation does for the cells whose derivatives nobody reads; with ``SEISSOL_KEEP_DERIVATIVES=off``, it writes them out (see :ref:`gpu-env`).
 
 Options
 ~~~~~~~
