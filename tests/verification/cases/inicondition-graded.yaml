@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A layer without a stress that moves along x and along z, by the Legendre polynomial P_5(z / L) with
+# L = 65.35 m, whose slope vanishes at the surfaces of the layer (see graded.py).
+!Switch
+[v1, v3]: !AffineMap
+  matrix:
+    height: [0.0, 0.0, 1.0]
+  translation:
+    height: 0.0
+  components: !PolynomialMap
+    map:
+      v1: [6.604877227406968e-10, 0.0, -3.1345598400509685e-06, 0.0, 0.002868957464735493, 0.0]
+      v3: [-4.6234140591848774e-10, 0.0, 2.194191888035678e-06, 0.0, -0.002008270225314845, 0.0]
+[v2, s_xx, s_yy, s_zz, s_xy, s_yz, s_xz, pprime, p, v1_f, v2_f, v3_f]: !ConstantMap
+  map:
+    v2: 0.0
+    s_xx: 0.0
+    s_yy: 0.0
+    s_zz: 0.0
+    s_xy: 0.0
+    s_yz: 0.0
+    s_xz: 0.0
+    pprime: 0.0
+    p: 0.0
+    v1_f: 0.0
+    v2_f: 0.0
+    v3_f: 0.0

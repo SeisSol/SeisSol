@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A fluid that seeps along x through the pores of the solid of material-seepage.yaml. The pressure
+# in the pores falls by 10 kPa / m, and by Darcy's law, the velocity relative to the solid is that
+# gradient times the permeability, over the viscosity: it changes along z as the permeability does.
+# The solid is at rest and without a stress. Nothing of this changes as long as the pressure at the
+# two walls stays (boundary-seepage.yaml).
+!Switch
+[p, v1_f]: !AffineMap
+  matrix:
+    p: [-1.0e4, 0.0, 0.0]
+    v1_f: [0.0, 0.0, -2.0e-8]
+  translation:
+    p: 0.0
+    v1_f: 6.0e-6
+[v1, v2, v3, s_xx, s_yy, s_zz, s_xy, s_yz, s_xz, v2_f, v3_f]: !ConstantMap
+  map:
+    v1: 0.0
+    v2: 0.0
+    v3: 0.0
+    s_xx: 0.0
+    s_yy: 0.0
+    s_zz: 0.0
+    s_xy: 0.0
+    s_yz: 0.0
+    s_xz: 0.0
+    v2_f: 0.0
+    v3_f: 0.0

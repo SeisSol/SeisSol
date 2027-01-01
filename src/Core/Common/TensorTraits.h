@@ -11,6 +11,7 @@
 #include "Alignment.h"
 
 #include <cstddef>
+#include <iterator>
 #include <utility>
 #include <yateto.h>
 
@@ -74,6 +75,12 @@ constexpr auto familySize(std::size_t alignedReals = 1) -> std::size_t {
     return static_cast<std::size_t>(0);
   }
 }
+
+/// How many reals apart two neighbors of the last index of a tensor lie, e.g. two quantities of a
+/// cell; `InitT` is the struct of the tensor in init::. It is not the size of the tensor divided by
+/// the extent of that index: the size may be padded as a whole as well (DEVICE_LAYOUT_RULE).
+template <typename InitT>
+inline constexpr std::size_t LastStride = InitT::Stride[std::size(InitT::Stride) - 1];
 
 /// What an array starts on that the data of a cell keeps for the `size` reals of a tensor, or of a
 /// family: the generated kernels take one that is a whole number of vectors to start aligned (those

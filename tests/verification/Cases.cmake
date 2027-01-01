@@ -1597,6 +1597,120 @@ foreach (variant nodal curved)
   endforeach()
 endforeach()
 
+# A solid whose moduli and quality factors change inside its cells, across the planes in which two
+# walls shear it at a constant rate (see sheared.py): in each of these planes, the stress relaxes by
+# the material there, and by none of the others.
+seissol_add_minitest(
+    NAME sheared-gradient
+    MESH walls162
+    PARAMETERS wave.par
+    MATERIAL material-sheared.yaml
+    # over the relaxation times of all three mechanisms, of which the longest one is 32 ms
+    STEPS 512
+    REQUIRE material-nodal=true "equations=elastic|anisotropic|viscoelastic|poroelastic"
+    SET "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+        "IniCondition.filename='inicondition-sheared.yaml'"
+        "equations.BoundaryFileName='boundary-sheared.yaml'"
+        "Output.EnergyOutput=1" "Output.EnergyOutputInterval=1.953125e-03"
+    FILES inicondition-sheared.yaml boundary-sheared.yaml
+    ACTIVITY "s_xy:1e5"
+    NO_SNAPSHOT
+    LABELS "exact;interaction")
+seissol_add_case_check(
+    NAME sheared-gradient
+    MESH walls162
+    KIND exact
+    CHECK sheared
+    ARGS --capabilities ${SEISSOL_VERIFICATION_DIR}/capabilities.json
+         --mesh-manifest ${SEISSOL_MINIMESH_DIR}/walls162.json
+         --thresholds ${CMAKE_CURRENT_SOURCE_DIR}/cases/thresholds-sheared.json
+    LABELS "exact;interaction")
+
+# A layer between two free surfaces whose moduli fall to 41 % towards them, inside its cells and with
+# the square of the height, and that swings along and across itself in one of the modes it has for
+# that (see graded.py); the same with every cell weight-adjusted, and with curved cells between the
+# two surfaces.
+foreach (cells plain weighted curved)
+  set(name graded-layer)
+  set(mesh plate162)
+  set(entry graded-layer)
+  set(requirements ${SEISSOL_WAVE_MATERIALS} material-nodal=true)
+  set(weights "")
+  if (cells STREQUAL "weighted")
+    set(name graded-layer-weighted)
+    set(weights "equations.WeightAdjustedRatio=0.5" "equations.WeightAdjustedJumpRatio=1")
+  elseif (cells STREQUAL "curved")
+    if (NOT CURVILINEAR)
+      continue()
+    endif()
+    set(name graded-layer-bent)
+    set(mesh plate162-bent)
+    set(entry graded-layer-bent)
+    set(requirements ${SEISSOL_WAVE_MATERIALS} variant=curved)
+  endif()
+  seissol_add_minitest(
+      NAME ${name}
+      MESH ${mesh}
+      PARAMETERS wave.par
+      MATERIAL material-graded.yaml
+      # a third of the period of the motion along the layer, and two thirds of that across it
+      STEPS 256
+      # below the CFL limit of the curved cells of a porous solid in every order
+      TIMESTEP 3.0517578125e-05
+      REQUIRE ${requirements}
+      SET "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+          "IniCondition.filename='inicondition-graded.yaml'"
+          "Output.EnergyOutput=1" "Output.EnergyOutputInterval=9.765625e-04"
+          ${weights}
+      FILES inicondition-graded.yaml
+      ACTIVITY "v1:1e-2"
+      NO_SNAPSHOT
+      LABELS "exact;interaction")
+  seissol_add_case_check(
+      NAME ${name}
+      MESH ${mesh}
+      KIND exact
+      CHECK graded
+      ARGS --capabilities ${SEISSOL_VERIFICATION_DIR}/capabilities.json
+           --mesh-manifest ${SEISSOL_MINIMESH_DIR}/${mesh}.json
+           --thresholds ${CMAKE_CURRENT_SOURCE_DIR}/cases/thresholds-graded.json
+           --entry ${entry}
+      LABELS "exact;interaction")
+endforeach()
+
+# A fluid that seeps from one of these walls to the other, through a solid of which nothing but the
+# permeability changes inside the cells. The pressure falls at the same rate everywhere, and the
+# fluid is as fast at a point as the permeability there lets it be: a steady state that is linear in
+# space, where the drag of every point holds the gradient of the pressure. The predictor solves its
+# system in time with one drag per cell and gets what the points deviate from that in the steps of
+# its fixed point, of which it does as many as the order: the velocity changes by what they leave,
+# less with every order. With one permeability per cell, it would change by almost 2 %.
+set(seepage_tolerance 4e-3)
+if (SEISSOL_VERIFICATION_CONFIG MATCHES "-o[4-8]-")
+  set(seepage_tolerance 3e-4)
+endif()
+seissol_add_minitest(
+    NAME seepage-gradient
+    MESH walls162
+    PARAMETERS wave.par
+    MATERIAL material-seepage.yaml
+    STEPS 128
+    REQUIRE material-nodal=true equations=poroelastic
+    SET "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+        "IniCondition.filename='inicondition-seepage.yaml'"
+        "equations.BoundaryFileName='boundary-seepage.yaml'"
+    FILES inicondition-seepage.yaml boundary-seepage.yaml
+    ACTIVITY "v1_f:1e-6"
+    NO_SNAPSHOT
+    LABELS "exact;interaction")
+seissol_add_case_check(
+    NAME seepage-gradient
+    MESH walls162
+    KIND exact
+    CHECK steady
+    ARGS --impedance 1e7 --tolerance ${seepage_tolerance}
+    LABELS "exact;interaction")
+
 # ---------------------------------------------------------------------------
 # Curved cells (CURVILINEAR), on meshes that minimesh.py bends (see Spec.bend). The two steady
 # states of a body in one configuration, whose two media meet along a curved surface, and the
@@ -1699,11 +1813,7 @@ foreach (members all double)
   list(FILTER solids EXCLUDE REGEX "acoustic|-o[23]-")
   set(fluids ${configs})
   list(FILTER fluids INCLUDE REGEX "acoustic.*-o[4-8]-")
-  # no friction law holds for a fault between an anisotropic and a poroelastic solid
   set(fault ${solids})
-  if (fault MATCHES "anisotropic")
-    list(FILTER fault EXCLUDE REGEX "^poroelastic")
-  endif()
   foreach (media solids fluids fault)
     list(LENGTH ${media} length)
     if (length LESS 2)
@@ -1755,9 +1865,6 @@ foreach (members all double)
   list(FILTER turning EXCLUDE REGEX "-o2-")
   set(fault ${configs})
   list(FILTER fault EXCLUDE REGEX "acoustic")
-  if (fault MATCHES "anisotropic")
-    list(FILTER fault EXCLUDE REGEX "^poroelastic")
-  endif()
   foreach (case moving-gts moving-lts moving-fault turning)
     set(state moving)
     set(preset periodic324-lts${bent})
@@ -2688,7 +2795,7 @@ set(SEISSOL_SPONGE_LTS
     NO_SNAPSHOT
     ACTIVITY "v1:1e-12"
     FILES sponge-thin.yaml
-    LABELS "identity;sponge;lts")
+    LABELS "identity;sponge;lts;long")
 seissol_add_minitest(
     NAME sponge-thin-gts
     ${SEISSOL_SPONGE_LTS}
@@ -2707,13 +2814,13 @@ seissol_add_comparison(
     CANDIDATE sponge-thin-lts-mpi1
     TOLERANCE 4e-2
     SCALE vector
-    LABELS "identity;sponge;lts")
+    LABELS "identity;sponge;lts;long")
 seissol_add_comparison(
     NAME bitwise-sponge-thin-lts
     REFERENCE sponge-thin-lts-mpi1
     CANDIDATE sponge-thin-lts-mpi3
     TOLERANCE 0
-    LABELS "bitwise;sponge;lts;mpi")
+    LABELS "bitwise;sponge;lts;mpi;long")
 # where the waves would grow, or the file says nothing of a sponge
 seissol_add_minitest(
     NAME reject-sponge-negative

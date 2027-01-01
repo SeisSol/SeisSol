@@ -25,12 +25,14 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <type_traits>
@@ -189,6 +191,19 @@ std::vector<std::string> missingMaterialParameters(const std::set<std::string>& 
 }
 
 template <class T>
+std::optional<std::string> differingParameter(const T& first, const T& second) {
+  for (const auto& [name, member] : T::ParameterMap) {
+    const double one = first.*member;
+    const double other = second.*member;
+    // relative to the values alone, since a parameter can be as small as a permeability in m^2
+    if (std::abs(one - other) > 1.0e-12 * std::max(std::abs(one), std::abs(other))) {
+      return name;
+    }
+  }
+  return std::nullopt;
+}
+
+template <class T>
 void MaterialParameterDB<T>::evaluate(data::DataReader& model, const QueryGenerator& queryGen) {
   const auto supplied = data::suppliedParameters(model);
 
@@ -293,7 +308,9 @@ std::shared_ptr<QueryGenerator> getBestQueryGenerator(bool useCellHomogenizedMat
       bool, const CellToVertexArray&, std::size_t);                                                \
   template class MaterialParameterDB<seissol::model::MaterialOf<Cfg>>;                             \
   template std::vector<std::string> missingMaterialParameters<seissol::model::MaterialOf<Cfg>>(    \
-      const std::set<std::string>&);
+      const std::set<std::string>&);                                                               \
+  template std::optional<std::string> differingParameter<seissol::model::MaterialOf<Cfg>>(         \
+      const seissol::model::MaterialOf<Cfg>&, const seissol::model::MaterialOf<Cfg>&);
 // NOLINTEND(bugprone-macro-parentheses)
 SEISSOL_FOR_EACH_MATERIAL(SEISSOL_MATERIAL_INSTANTIATE)
 #undef SEISSOL_MATERIAL_INSTANTIATE

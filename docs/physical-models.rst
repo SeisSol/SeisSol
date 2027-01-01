@@ -21,6 +21,45 @@ Anisotropic and poroelastic materials are never averaged and always sampled at t
 With the build parameter ``MATERIAL_NODAL`` (see :ref:`build_parameters`), the material may vary inside a cell.
 Where the points of a cell do not all have the same material, SeisSol then takes the one at each point.
 
+With one material for each cell, a higher order helps little where the material changes from cell to cell.
+What the one material leaves out falls with the size of the cells only, and with the same rate in every order.
+With the material at the points, the error falls with the order.
+An example is a layer that swings between two free surfaces, while its moduli fall smoothly from its middle to 41 % of that at the surfaces (``graded-layer`` in the :doc:`verification-suite`).
+The table gives the error of the velocity along the layer over all cells (L2), relative to the velocity:
+
+.. list-table::
+  :header-rows: 1
+  :widths: 46 18 18 18
+
+  * - cells over the height
+    - 3
+    - 6
+    - 12
+  * - order 3, one material for each cell
+    - 9.1e-2
+    - 3.7e-2
+    - 7.5e-3
+  * - order 4, one material for each cell
+    - 6.3e-2
+    - 3.6e-2
+    - 7.4e-3
+  * - order 6, one material for each cell
+    - 6.7e-2
+    - 3.7e-2
+    - 7.7e-3
+  * - order 3, the material at the points
+    - 8.5e-2
+    - 1.4e-2
+    - 1.7e-3
+  * - order 4, the material at the points
+    - 1.8e-2
+    - 1.1e-3
+    - 6.5e-5
+  * - order 6, the material at the points
+    - 4.4e-5
+    - 5.1e-7
+    - 7.2e-9
+
 Elastic
 ^^^^^^^
 
@@ -115,6 +154,9 @@ Without the parameter, or with ``.inf``, the pore pressure is continuous across 
 A material without pores (elastic, viscoelastic, anisotropic) seals a face to a poroelastic one in any case.
 Towards a fluid (acoustic, viscoacoustic), the skin of the poroelastic side alone decides: without one, the fluid takes the pore pressure as its pressure and moves with the solid plus the relative fluid velocity normal to the face.
 Cells of different materials are face neighbors through several configurations in one run (see :ref:`several_configurations`).
+
+With the build parameter ``MATERIAL_NODAL``, the permeability may vary inside a cell like the other parameters, by any factor.
+At a boundary between rocks whose permeabilities differ by more than a few times, the faces of the mesh should follow the boundary all the same: in a cell that contains both rocks, the velocity of the fluid relative to the solid is inaccurate at an instant (see :ref:`drag_in_a_porous_cell`).
 
 The implementation of poroelasticity is tested for point sources, material interfaces and free-surfaces.
 Dynamic rupture is tested on planar faults that slip uniformly (see :doc:`verification-exact-solutions`); its friction acts on the effective normal stress, and the fault file has to give the pore pressure on the fault (see :ref:`faults-in-porous-media`).

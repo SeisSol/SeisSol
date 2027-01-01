@@ -9,6 +9,7 @@
 #ifndef SEISSOL_SRC_CORE_MEMORY_TREE_LAYER_H_
 #define SEISSOL_SRC_CORE_MEMORY_TREE_LAYER_H_
 
+#include "Alignment.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/TypeId.h"
 #include "Core/Memory/Batch/ConditionalTable.h"
@@ -97,6 +98,10 @@ struct DualMemoryContainer {
     // host part has room for that, lest the reads leave the memory that is mapped (an empty
     // variable stays without memory)
     const auto hostSize = size > 0 ? size + seissol::memory::KernelReadSlack : 0;
+    // the kernels on a device read all that the size of an operand counts, the padding behind its
+    // last column included: where the operand is the last part of what the last cell has, that lies
+    // behind the variable (DEVICE_LAYOUT_RULE, e.g. the last level of a predictor in time)
+    const auto deviceSize = size > 0 ? size + Vectorsize : 0;
     if (mode == AllocationMode::HostOnly) {
       host = allocator.allocateMemory(hostSize, alignment, seissol::memory::Memkind::Standard);
       device = nullptr;
@@ -107,8 +112,8 @@ struct DualMemoryContainer {
     }
     if (mode == AllocationMode::DeviceOnly) {
       host = nullptr;
-      device =
-          allocator.allocateMemory(size, alignment, seissol::memory::Memkind::DeviceGlobalMemory);
+      device = allocator.allocateMemory(
+          deviceSize, alignment, seissol::memory::Memkind::DeviceGlobalMemory);
     }
     if (mode == AllocationMode::HostDeviceUnified) {
       host = allocator.allocateMemory(
@@ -121,28 +126,28 @@ struct DualMemoryContainer {
     }
     if (mode == AllocationMode::HostDeviceSplit) {
       host = allocator.allocateMemory(hostSize, alignment, seissol::memory::Memkind::Standard);
-      device =
-          allocator.allocateMemory(size, alignment, seissol::memory::Memkind::DeviceGlobalMemory);
+      device = allocator.allocateMemory(
+          deviceSize, alignment, seissol::memory::Memkind::DeviceGlobalMemory);
     }
     if (mode == AllocationMode::HostDeviceSplitPinned) {
       host = allocator.allocateMemory(hostSize, alignment, seissol::memory::Memkind::PinnedMemory);
-      device =
-          allocator.allocateMemory(size, alignment, seissol::memory::Memkind::DeviceGlobalMemory);
+      device = allocator.allocateMemory(
+          deviceSize, alignment, seissol::memory::Memkind::DeviceGlobalMemory);
     }
     if (mode == AllocationMode::HostDeviceCompress) {
       host = allocator.allocateMemory(hostSize, alignment, seissol::memory::Memkind::Standard);
       device = allocator.allocateMemory(
-          size, alignment, seissol::memory::Memkind::DeviceGlobalCompressed);
+          deviceSize, alignment, seissol::memory::Memkind::DeviceGlobalCompressed);
     }
     if (mode == AllocationMode::HostDeviceCompressPinned) {
       host = allocator.allocateMemory(hostSize, alignment, seissol::memory::Memkind::PinnedMemory);
       device = allocator.allocateMemory(
-          size, alignment, seissol::memory::Memkind::DeviceGlobalCompressed);
+          deviceSize, alignment, seissol::memory::Memkind::DeviceGlobalCompressed);
     }
     if (mode == AllocationMode::DeviceOnlyCompress) {
       host = nullptr;
       device = allocator.allocateMemory(
-          size, alignment, seissol::memory::Memkind::DeviceGlobalCompressed);
+          deviceSize, alignment, seissol::memory::Memkind::DeviceGlobalCompressed);
     }
     allocationMode = mode;
     allocationSize = size;
