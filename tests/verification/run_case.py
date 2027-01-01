@@ -64,6 +64,21 @@ SKIP_RETURN_CODE = 77
 # where Open MPI has the files through which the ranks of a node share memory, on Linux
 SHARED_MEMORY = Path("/dev/shm")
 
+# What a run on several ranks gets, unless the environment says otherwise: its ranks and their
+# threads go where the operating system finds a CPU that idles. Bound, by an MPI library (Open MPI 4
+# and 5, Intel MPI) or by OpenMP, each run would take the first cores of the node, and its ranks even
+# the same one where all of them may run on every core: each message then waits until the operating
+# system turns from one rank to the next, and the run takes ten to twenty times as long.
+# SeisSol starts a communication thread only on a CPU that it knows to be free of OpenMP threads,
+# which takes bound ones; the ranks poll instead, and the cases of this thread name its CPUs.
+SEVERAL_RANKS = {
+    "OMPI_MCA_hwloc_base_binding_policy": "none",
+    "PRTE_MCA_hwloc_default_binding_policy": "none",
+    "I_MPI_PIN": "off",
+    "OMP_PROC_BIND": "false",
+    "SEISSOL_COMMTHREAD": "0",
+}
+
 SECTION = re.compile(r"^\s*&(\w+)")
 ASSIGNMENT = re.compile(r"^(\s*)([A-Za-z_]\w*)(\s*=\s*)(.*)$")
 COMPARISON = re.compile(r"^([\w.-]+)\s*(>=|<=|!=|=)\s*(.*)$")
@@ -1600,34 +1615,6 @@ def check_files(work, prefix, before):
     return problems
 
 
-def available_cpus():
-    """The number of CPUs this process may run on, or of all of them where that is unknown."""
-    try:
-        return len(os.sched_getaffinity(0))
-    except AttributeError:
-        return os.cpu_count() or 1
-
-
-def available_cores():
-    """The number of cores this process may run on: an OpenMP thread at the place of a core takes
-    all of its CPUs (its hardware threads). Where the topology is unknown, the number of CPUs.
-    """
-    try:
-        cpus = os.sched_getaffinity(0)
-    except AttributeError:
-        return available_cpus()
-    cores = set()
-    for cpu in cpus:
-        topology = Path(f"/sys/devices/system/cpu/cpu{cpu}/topology")
-        try:
-            package = (topology / "physical_package_id").read_text(encoding="utf-8")
-            core = (topology / "core_id").read_text(encoding="utf-8")
-        except OSError:
-            return len(cpus)
-        cores.add((package.strip(), core.strip()))
-    return len(cores)
-
-
 def record(path, payload):
     """Writes what a check measured as JSON to `path`, if there is one."""
     if path is None:
@@ -1897,33 +1884,8 @@ def _command_run(args):
     else:
         environment.pop("SEISSOL_CONFIGURATION", None)
     environment["OMP_NUM_THREADS"] = str(args.threads)
-    # A run of several ranks advances its communication in a thread of its own, on a CPU that no
-    # OpenMP worker of the node holds, and SeisSol does not start without one: its OpenMP threads are
-    # bound for that. Whether one is left where the ranks and their threads take every CPU there is
-    # depends on how the MPI library and the OpenMP runtime bind them (on the CI's runners of four,
-    # only the build with GCC found one), so there the run polls instead, as the CI's runs of
-    # verify.py do; the environment can say otherwise. With the places of cores, a thread holds all
-    # CPUs of its core: the CI's runners have two cores of two CPUs each, which two ranks of one
-    # thread take completely.
-    # A run of one rank has no communication thread, and its threads stay unbound: bound, every such
-    # run would take the first core, to whose place the OpenMP runtimes bind the initial thread, and
-    # the runs that CTest starts side by side would all share that core, while the others idle.
     if args.ranks > 1:
-        environment.setdefault("OMP_PLACES", "cores")
-        environment.setdefault("OMP_PROC_BIND", "close")
-        if environment["OMP_PLACES"] == "cores":
-            units, unit = available_cores(), "cores"
-        else:
-            units, unit = available_cpus(), "CPUs"
-        if (
-            units <= args.ranks * args.threads
-            and "SEISSOL_COMMTHREAD" not in environment
-        ):
-            environment["SEISSOL_COMMTHREAD"] = "0"
-            print(
-                f"communication by polling: {args.ranks} ranks of {args.threads} threads on "
-                f"{units} {unit} leave none for a communication thread"
-            )
+        environment = {**SEVERAL_RANKS, **environment}
     # Mini SeisSol times the ranks of a run on several, for node weights of the partitioning, which
     # the mini meshes do without (PartitioningLib 'none' keeps the cells where they were read); in
     # a build without optimization, as the one measuring the coverage, it takes minutes
