@@ -15,9 +15,9 @@ that ``SEISSOL_VERIFICATION_CONFIGS`` names (see :doc:`build-parameters`), and
 holds the runs against exact solutions, against each other and against stored
 references. This page describes how to run the suite, with the build and
 without it, which runs it holds against each other, how it checks the outputs
-of the wave field and of the free surface, and its cases of waves, of materials
-and plasticity, and of runs that end early; :doc:`verification-exact-solutions`
-describes those of dynamic rupture.
+of the wave field and of the free surface, and its cases of waves, of orders of
+convergence, of materials and plasticity, and of runs that end early;
+:doc:`verification-exact-solutions` describes those of dynamic rupture.
 
 Running the suite
 -----------------
@@ -206,6 +206,50 @@ The thresholds, in ``tests/verification/cases/thresholds-waves.json``, are 1.5
 times the largest error measured, rounded up to two digits, and wider in single
 precision, where rounding sets the error.
 
+Orders of convergence
+---------------------
+
+A threshold lets an error of a low order pass that is still small on the mesh of its
+case. The order at which the errors fall as the cells shrink does not, so that some
+waves run on two meshes: as ``*-coarse``, and as ``*-fine`` in cells half as long,
+with half the time step. ``verification.order.*`` (``run_case.py order``) holds each
+error of the one against that of the other. It has to fall with the order of the
+configuration, less 0.75, as a wavelength is only three to eight cells long, or less 1
+in order 2. It may not fall much faster either, by more than 1.5 above the order: then
+the run on the coarse mesh has gone wrong, for example with waves that grow from step to
+step. The runs take double precision, as rounding sets the errors of the high orders in
+single precision.
+
+``wave-periodic``, ``wave-periodic-lts``
+   A planar wave oblique to a periodic mesh whose vertices are moved out of their
+   lattice, so that no cell is like another one: with the same time step for all cells,
+   and on layers of thin and of thick cells, in clusters of different time steps. All
+   materials run it, the anisotropic one with axes tilted against those of the mesh. The
+   errors are those that SeisSol reports at the end of the run, of each quantity by
+   itself, as a norm over all of them would hide the one that lags behind.
+
+``fault-modes-*``
+   Waves with a fault that slips, in elastic, in attenuating and in porous rock, see
+   :doc:`verification-exact-solutions`.
+
+In a porous material, the pore fluid follows the rock within the time
+:math:`\rho_f T \kappa / (\phi \nu)` of its density, the tortuosity, the permeability,
+the porosity and the viscosity. In the sandstone of ``material-poroelastic.yaml``, these
+are 9 microseconds, less than a time step; the error of the velocity of the fluid
+relative to the rock then grows with the time step, is the largest of all, and falls more
+slowly than the order says. So the porous case takes the permeability of gravel
+(``material-poroelastic-permeable.yaml``), where all of its quantities converge with the
+order.
+
+From one order to the next one, the errors have to fall on the same mesh, too. Where a
+build holds configurations that differ in their order alone, e.g.
+``-DCONFIGS="elastic-o3-f64;elastic-o4-f64;elastic-o5-f64"``, ``verification.orders.*``
+(``run_case.py orders``) holds the errors of their fine runs against each other: from
+each order to the next one, all of them have to fall by a factor of four at least; most
+fall by about ten. For the materials that a build holds in one order only,
+``verification.orders.thresholds`` does so with the tables of the thresholds, as the
+errors of every build stay below these.
+
 Materials and plasticity
 ------------------------
 
@@ -215,8 +259,11 @@ thresholds of ``tests/verification/cases/thresholds.json``. A viscoelastic
 build takes ``material-viscoelastic.yaml``, with strong attenuation
 (:math:`Q_p = 40`, :math:`Q_s = 20`) and the band of frequencies of its
 mechanisms about those of the waves (``SEISSOL_ANELASTIC_CENTRAL`` and
-``SEISSOL_ANELASTIC_RATIO``); a poroelastic build takes
-``material-poroelastic.yaml``. The exact solution is made of the eigenmodes of
+``SEISSOL_ANELASTIC_RATIO``). A viscoacoustic one takes
+``material-viscoacoustic.yaml``, water with :math:`Q_p = 40`, and a band at a
+quarter of these frequencies (``SEISSOL_ANELASTIC_CENTRAL_WATER``), as its waves
+are about four times slower. A poroelastic build takes ``material-poroelastic.yaml``.
+The exact solution is made of the eigenmodes of
 the plane-wave operator of the material, which the planar wave takes as well;
 so the unit tests of ``tests/Model/PlaneWaveDispersion.t.h`` hold the
 frequencies of that operator against the theory of the material: the phase

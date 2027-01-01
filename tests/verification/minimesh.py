@@ -359,6 +359,84 @@ PRESETS = {
         periodic=(False, False, True),
         planes=(("x", (-150.0, -50.0, 0.0, 50.0, 150.0)),),
     ),
+    # the box of the exact waves of faultmodes.py, a wavelength of 1200 m long across
+    # the fault and along y, in two sizes of cells of any shape, for the order at which
+    # the errors fall from one to the other
+    "faultskew288": Spec(
+        name="faultskew288",
+        cells=(4, 4, 3),
+        size=(1200.0, 1200.0, 900.0),
+        faults=(("x", None),),
+        periodic=(True, True, True),
+        skew=0.15,
+    ),
+    "faultskew1152": Spec(
+        name="faultskew1152",
+        cells=(8, 8, 3),
+        size=(1200.0, 1200.0, 450.0),
+        faults=(("x", None),),
+        periodic=(True, True, True),
+        skew=0.15,
+    ),
+    # the same with narrow cells at the ends of the fault along y and wide ones in
+    # between, for clusters of different time steps on the fault
+    "faultskew288-lts": Spec(
+        name="faultskew288-lts",
+        cells=(4, 4, 3),
+        size=(1200.0, 1200.0, 900.0),
+        faults=(("x", None),),
+        periodic=(True, True, True),
+        skew=0.15,
+        planes=(("y", (-600.0, -450.0, 0.0, 450.0, 600.0)),),
+    ),
+    "faultskew1152-lts": Spec(
+        name="faultskew1152-lts",
+        cells=(8, 8, 3),
+        size=(1200.0, 1200.0, 450.0),
+        faults=(("x", None),),
+        periodic=(True, True, True),
+        skew=0.15,
+        planes=(
+            (
+                "y",
+                (-600.0, -525.0, -450.0, -225.0, 0.0, 225.0, 450.0, 525.0, 600.0),
+            ),
+        ),
+    ),
+    # periodic162 with vertices off the lattice, for a wave oblique to the mesh, in two
+    # sizes of cells, for the order at which its errors fall from one to the other
+    "periodicskew288": Spec(
+        name="periodicskew288",
+        cells=(4, 4, 3),
+        size=(100.0, 100.0, 75.0),
+        periodic=(True, True, True),
+        skew=0.15,
+    ),
+    "periodicskew1152": Spec(
+        name="periodicskew1152",
+        cells=(8, 8, 3),
+        size=(100.0, 100.0, 37.5),
+        periodic=(True, True, True),
+        skew=0.15,
+    ),
+    # the same with thin cells at the ends along y and wide ones in between, for
+    # clusters of different time steps
+    "periodicskew288-lts": Spec(
+        name="periodicskew288-lts",
+        cells=(4, 4, 3),
+        size=(100.0, 100.0, 75.0),
+        periodic=(True, True, True),
+        skew=0.15,
+        planes=(("y", (-50.0, -37.5, 0.0, 37.5, 50.0)),),
+    ),
+    "periodicskew1152-lts": Spec(
+        name="periodicskew1152-lts",
+        cells=(8, 8, 3),
+        size=(100.0, 100.0, 37.5),
+        periodic=(True, True, True),
+        skew=0.15,
+        planes=(("y", (-50.0, -43.75, -37.5, -18.75, 0.0, 18.75, 37.5, 43.75, 50.0)),),
+    ),
     # elongated and open on every side: energy has to decay monotonically.
     "open96": Spec(
         name="open96",

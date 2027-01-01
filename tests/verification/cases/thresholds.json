@@ -6,11 +6,14 @@
     "others are 1.5 times the largest error measured with GCC 16 and Clang 22",
     "for hsw and GCC 16 for skx, rounded up; the spread between these is below",
     "1e-3 of the error, which the discretization, not the rounding, dominates.",
-    "Those of the poroelastic and the viscoelastic solid are 1.5 times the",
-    "error measured with GCC 13 for hsw, rounded up, as is LInf_rel of",
-    "elastic in orders 4 and 5, which no CI job ran until ci-cpu took them,",
-    "and of anisotropic in order 4, which none runs: their errors had grown",
-    "by about half. To measure again, run ctest -L convergence with",
+    "Those of the porous and the attenuating materials and of all but the",
+    "elastic one in order 3 are 1.5 times the error measured with GCC 13 or",
+    "GCC 16 for hsw, rounded up, as is LInf_rel of elastic in orders 4 and 5,",
+    "which no CI job ran until ci-cpu took them, and of anisotropic in order",
+    "4, which none runs: their errors had grown by about half. The one of the",
+    "porous material is large, as the pore fluid relaxes within less than a",
+    "time step (see wave-periodic in thresholds-waves.json for one that does",
+    "not). To measure again, run ctest -L convergence with",
     "SEISSOL_RECORD_THRESHOLDS=1, which writes the observed values next to",
     "each case.",
     "Use the relative norms: the absolute ones scale with the amplitude of",
@@ -53,6 +56,10 @@
       "L2_rel": 0.00023,
       "LInf_rel": 0.0025
     },
+    "acoustic/o3/double": {
+      "L2_rel": 0.043,
+      "LInf_rel": 0.21
+    },
     "acoustic/o4/double": {
       "L2_rel": 0.0056,
       "LInf_rel": 0.038
@@ -64,6 +71,10 @@
     "acoustic/o6/single": {
       "L2_rel": 5.3e-05,
       "LInf_rel": 0.00069
+    },
+    "anisotropic/o3/double": {
+      "L2_rel": 0.098,
+      "LInf_rel": 0.46
     },
     "anisotropic/o4/double": {
       "L2_rel": 0.018,
@@ -78,28 +89,48 @@
       "LInf_rel": 0.0025
     },
     "poroelastic/o4/double": {
-      "L2_rel": null,
-      "LInf_rel": null
-    },
-    "viscoelastic/o4/double": {
-      "L2_rel": null,
-      "LInf_rel": null
-    },
-    "viscoelastic/o6/double": {
-      "L2_rel": 0.00021,
-      "LInf_rel": 0.0028
+      "L2_rel": 0.26,
+      "LInf_rel": 2.4
     },
     "poroelastic/o6/double": {
       "L2_rel": 0.0042,
       "LInf_rel": 0.086
     },
-    "viscoelastic/o6/single": {
-      "L2_rel": null,
-      "LInf_rel": null
-    },
     "poroelastic/o6/single": {
-      "L2_rel": null,
-      "LInf_rel": null
+      "L2_rel": 0.0042,
+      "LInf_rel": 0.086
+    },
+    "viscoelastic/o3/double": {
+      "L2_rel": 0.099,
+      "LInf_rel": 0.47
+    },
+    "viscoelastic/o4/double": {
+      "L2_rel": 0.019,
+      "LInf_rel": 0.16
+    },
+    "viscoelastic/o6/double": {
+      "L2_rel": 0.00021,
+      "LInf_rel": 0.0028
+    },
+    "viscoelastic/o6/single": {
+      "L2_rel": 0.00021,
+      "LInf_rel": 0.0028
+    },
+    "viscoacoustic/o3/double": {
+      "L2_rel": 0.042,
+      "LInf_rel": 0.21
+    },
+    "viscoacoustic/o4/double": {
+      "L2_rel": 0.0055,
+      "LInf_rel": 0.049
+    },
+    "viscoacoustic/o6/double": {
+      "L2_rel": 5.1e-05,
+      "LInf_rel": 0.00079
+    },
+    "viscoacoustic/o6/single": {
+      "L2_rel": 5.1e-05,
+      "LInf_rel": 0.00079
     }
   }
 }
