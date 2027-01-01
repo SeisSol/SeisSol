@@ -101,6 +101,8 @@ class WriterModule : public seissol::Module, private AsyncWriterModule, private 
   int rank_;
   std::string prefix_;
   unsigned planId_{std::numeric_limits<unsigned>::max()};
+  //! The size of the buffer of the plan.
+  std::size_t planSize_{1};
   AsyncWriter executor_;
   BufferRegistry registry_{*this};
   ScheduledWriter settings_;
