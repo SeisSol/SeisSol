@@ -29,7 +29,6 @@ into the answer to "was every declared case executed by some build".
 import argparse
 import csv
 import hashlib
-import importlib.util
 import itertools
 import json
 import math
@@ -3950,6 +3949,7 @@ def _command_exact(args):
     problem, a forced rupture front on fault2d against the one of the
     problems along it, or a rupture on fault2d-periodic against the antiplane
     rupture of the spectral boundary integral method."""
+    import antiplane
     import easimodel
     import fault1d
 
@@ -3990,9 +3990,9 @@ def _command_exact(args):
     left, right = (
         _uniform_group(materials, groups) for groups in _fault1d_groups(manifest)
     )
-    if manifest["spec"]["periodic"][0] and importlib.util.find_spec("scipy") is None:
+    if manifest["spec"]["periodic"][0] and not antiplane.scipy_loads():
         result["status"] = "skipped"
-        result["reason"] = ["the spectral method needs scipy, which is not installed"]
+        result["reason"] = ["the spectral method needs scipy, which does not load here"]
         record(args.result, result)
         print(result["reason"][0])
         return SKIP_RETURN_CODE
