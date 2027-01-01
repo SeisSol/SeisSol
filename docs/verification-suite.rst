@@ -259,8 +259,10 @@ thresholds of ``tests/verification/cases/thresholds.json``. A viscoelastic
 build takes ``material-viscoelastic.yaml``, with strong attenuation
 (:math:`Q_p = 40`, :math:`Q_s = 20`) and the band of frequencies of its
 mechanisms about those of the waves (``SEISSOL_ANELASTIC_CENTRAL`` and
-``SEISSOL_ANELASTIC_RATIO``), a viscoacoustic one ``material-viscoacoustic.yaml``,
-water with :math:`Q_p = 40`; a poroelastic build takes ``material-poroelastic.yaml``.
+``SEISSOL_ANELASTIC_RATIO``). A viscoacoustic one takes
+``material-viscoacoustic.yaml``, water with :math:`Q_p = 40`, and a band at a
+quarter of these frequencies (``SEISSOL_ANELASTIC_CENTRAL_WATER``), as its waves
+are about four times slower. A poroelastic build takes ``material-poroelastic.yaml``.
 The exact solution is made of the eigenmodes of
 the plane-wave operator of the material, which the planar wave takes as well;
 so the unit tests of ``tests/Model/PlaneWaveDispersion.t.h`` hold the

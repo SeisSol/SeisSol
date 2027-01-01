@@ -130,6 +130,11 @@ set(SEISSOL_MINITEST_TIMESTEP 6.103515625e-05)
 # sqrt(FreqRatio)) = 0.5 ms, lies far above the step.
 set(SEISSOL_ANELASTIC_CENTRAL 50.0)
 set(SEISSOL_ANELASTIC_RATIO 100.0)
+# Water carries waves of the same length about four times slower than rock, so a
+# viscoacoustic build takes a band at a quarter of these frequencies. With the one
+# of rock, the attenuation would bound the steps of the larger cells in low orders,
+# and local time stepping would find fewer clusters than its cases expect.
+set(SEISSOL_ANELASTIC_CENTRAL_WATER 12.5)
 
 # ---------------------------------------------------------------------------
 # What this build can do.
@@ -568,7 +573,11 @@ function(seissol_add_minitest)
     list(APPEND arguments --output-points ${MT_OUTPUT_POINTS})
   endif()
   # the band of frequencies an anelastic build fits its mechanisms to
-  list(APPEND arguments --set-anelastic "equations.FreqCentral=${SEISSOL_ANELASTIC_CENTRAL}"
+  set(central ${SEISSOL_ANELASTIC_CENTRAL})
+  if (SEISSOL_CAP_MATERIALS STREQUAL "viscoacoustic")
+    set(central ${SEISSOL_ANELASTIC_CENTRAL_WATER})
+  endif()
+  list(APPEND arguments --set-anelastic "equations.FreqCentral=${central}"
                         --set-anelastic "equations.FreqRatio=${SEISSOL_ANELASTIC_RATIO}")
   if (MT_EXPECT_FAILURE)
     list(APPEND arguments "--expect-failure=${MT_EXPECT_FAILURE}")
