@@ -291,8 +291,28 @@ The errors at order 4, in the tests of :ref:`the last section<strength-normal-st
      - 29 %
 
 :code:`'weak'` works with every friction law and with every choice of :code:`strengthNormalStress`.
-A pattern can still grow for high friction coefficients: in the mesh of TPV5, from about 1.1 on, and with :code:`strengthNormalStress = 'linear'` from about 1.6 on.
-So take both where the friction coefficient reaches 1, or where a fault slides for long on a fine mesh.
+A pattern can still grow where the fault slides with a high friction coefficient.
+From which coefficient on depends on the cells at the fault and on the direction of the slip:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Faces of the fault
+     - A pattern can grow from about
+   * - Irregular triangles, as in TPV5
+     - 1.0
+   * - Squares, all cut along the same diagonal; the slip runs along these diagonals
+     - 1.5
+   * - The same; the slip runs along the edges of the squares
+     - 0.75
+   * - The same; the slip runs across the diagonals
+     - 0.55
+   * - Meshes of Sulawesi and Kaikoura, the worst direction
+     - 0.65
+
+With :code:`strengthNormalStress = 'linear'`, these values are about 1.7 times as high for irregular triangles, and about 1.2 times for the squares.
+What counts is the friction coefficient during the slip, not the static one.
+So take both where it comes near these values, or where a fault slides for long on a fine mesh, and cut squares along the slip if you can.
 On a mesh whose cells mirror each other at the fault, there is little left to gain.
 
 What it costs, and what it does not do:
