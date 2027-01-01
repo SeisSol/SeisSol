@@ -67,6 +67,33 @@ In addition, you might need to add the ``--no-build-isolation`` flag to the pip 
 
 For more information, see also this `link <https://doku.lrz.de/faq-installing-your-own-applications-on-supermug-ng-internet-access-from-supermuc-ng-10746066.html>_`.
 
+.. _python_packages_offline:
+
+Python packages without network access
+--------------------------------------
+
+The code generation of SeisSol runs Python packages, which CMake installs over the network if the Python that it finds lacks them (cf. ``CODEGEN_PYTHON_ENV`` in :ref:`build_parameters`).
+Where that is not possible, you can bring them along as wheels.
+On a machine with internet access, collect them in the directory of SeisSol (without the second file if you do not build for GPUs):
+
+.. code-block:: bash
+
+    python3 -m pip wheel -w wheels -r codegen/requirements.txt -r codegen/requirements-gpu.txt
+
+Copy the directory ``wheels`` to the machine that you build on. There, install them into a virtual environment, and let CMake use its Python:
+
+.. code-block:: bash
+
+    python3 -m venv ~/seissol-python
+    ~/seissol-python/bin/pip install --no-index wheels/*.whl
+    cmake -DPython3_EXECUTABLE=$HOME/seissol-python/bin/python ...
+
+The wheels of numpy, and of scipy and PyYAML for GPUs, only fit the version of Python and the architecture that they were collected with. For another machine, remove them, and get the ones for that machine instead, e.g. with
+
+.. code-block:: bash
+
+    python3 -m pip download -d wheels --only-binary=:all: --python-version 3.11 --platform manylinux2014_x86_64 numpy scipy pyyaml
+
 .. _git_behind_firewall:
 
 Accessing github behind a firewall (outdated)

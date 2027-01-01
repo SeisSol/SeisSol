@@ -24,7 +24,9 @@ execute_process(COMMAND ${Python3_EXECUTABLE} -c "import numpy, h5py"
                 OUTPUT_QUIET ERROR_QUIET)
 if (NOT SEISSOL_MINIMESH_MODULES EQUAL 0)
   message(WARNING "The verification tests need numpy and h5py for ${Python3_EXECUTABLE}. "
-                  "Without them, no mini mesh can be generated and none of the cases runs.")
+                  "Without them, no mini mesh can be generated and none of the cases runs. "
+                  "tests/requirements.txt lists the packages of the tests; CODEGEN_PYTHON_ENV=venv "
+                  "installs them into a virtual environment of the build.")
 endif()
 
 # The spectral method that the cases on fault2d-periodic are held against needs scipy as well.
