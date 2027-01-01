@@ -114,6 +114,11 @@ std::size_t ClusteringEvaluator::smoothCurrent() {
   return smoother_.relax(clusterIds_, smoothingRule_, seissol::Mpi::mpi.comm());
 }
 
+std::vector<double> ClusteringEvaluator::borderFaces(const std::vector<std::size_t>& clusterIds,
+                                                     std::size_t clusterCount) {
+  return smoother_.borderFaces(clusterIds, clusterCount, seissol::Mpi::mpi.comm());
+}
+
 std::size_t ClusteringEvaluator::globalMaxClusterId() const {
   return Mpi::mpi.allreduce(clusterIds_.empty() ? 0 : *std::ranges::max_element(clusterIds_),
                             MPI_MAX);

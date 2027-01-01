@@ -73,7 +73,8 @@ const ClusteringResult&
   auto details =
       computeTimesteps(CellToVertexArray::fromPUML(meshGeometry, geometryArrays, vertexOrders),
                        seissolInstance_.parameters());
-  auto cellCosts = computeCostsPerTimestep(meshTopology, topologyArrays);
+  std::vector<std::uint8_t> ruptureFaces;
+  auto cellCosts = computeCostsPerTimestep(meshTopology, topologyArrays, ruptureFaces);
 
   const auto& ltsParameters = seissolInstance_.parameters().timeStepping.lts;
   // getMaxNumberOfClusters() is validated to be positive, so the decrement cannot wrap
@@ -162,18 +163,23 @@ const ClusteringResult&
   logInfo() << "Computing LTS weights. Done. " << utils::nospace << '(' << finalNumberOfReductions
             << " reductions)";
   logInfo() << "Cluster rates:" << effectiveRates;
+  auto borderFaces = evaluator.borderFaces(clusterIds, effectiveRates.size() + 1);
+  logInfo() << "Faces between neighboring clusters:" << borderFaces;
 
   result_ = ClusteringResult{.clusterIds = std::move(clusterIds),
                              .ratios = std::move(effectiveRates),
                              .wiggleFactor = wiggleFactor,
                              .cellCosts = std::move(cellCosts),
-                             .timesteps = std::move(details)};
+                             .timesteps = std::move(details),
+                             .ruptureFaces = std::move(ruptureFaces),
+                             .borderFaces = std::move(borderFaces)};
   return result_;
 }
 
 std::vector<std::uint64_t>
     Clustering::computeCostsPerTimestep(const seissol::geometry::PumlMesh& mesh,
-                                        const seissol::geometry::PumlCellArrays& arrays) const {
+                                        const seissol::geometry::PumlCellArrays& arrays,
+                                        std::vector<std::uint8_t>& ruptureFaces) const {
   const auto& cells = mesh.cells();
 
   // the weight of a cell of each configuration
@@ -186,6 +192,7 @@ std::vector<std::uint64_t>
 
   const auto& modelParameters = seissolInstance_.parameters().model;
   std::vector<std::uint64_t> cellCosts(cells.size());
+  ruptureFaces.assign(cells.size(), 0);
   const auto groups = mesh.data(arrays.group);
   const auto boundaryTags = seissol::geometry::boundaryTagsOf(mesh, arrays);
   for (std::size_t cell = 0; cell < cells.size(); ++cell) {
@@ -205,6 +212,7 @@ std::vector<std::uint64_t>
     const auto costDisplacement = vertexWeightFreeSurfaceWithGravity_ * freeSurfaceWithGravity;
     const auto costElement = elementWeights[modelParameters.configOfGroup(groups[cell])];
     cellCosts[cell] = costElement + costDynamicRupture + costDisplacement;
+    ruptureFaces[cell] = static_cast<std::uint8_t>(dynamicRupture);
   }
   return cellCosts;
 }

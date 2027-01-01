@@ -1871,6 +1871,35 @@ seissol_add_fault1d(NAME fault1d-rs-fvw-tp-lts FL 103 FAULT fault1d-rs-fvw-tp.ya
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_FAULT1D_TP_OUTPUT}
                         ${SEISSOL_ENERGY_AT_END}
                     LABELS "convergence;lts")
+# fault1d-lsw-lts on four ranks, with the time clusters in groups on ranks of their own
+# (SEISSOL_GROUP_PARTITION, see partitionGroups): the cluster of the fault on one rank, the cluster
+# beyond on the other three, each group partitioned by itself. The partition differs; the run does
+# not, bit for bit. Both carry the label convergence, as fault1d-lsw-lts does: they run as long as
+# it, which the jobs that leave out that label take too long for (the sanitizers, the emulated
+# architectures, coverage); without it, the comparison would pull fault1d-lsw-lts into these jobs
+# as its fixture.
+seissol_add_minitest(
+    NAME fault1d-lsw-lts-groups-mpi4
+    MESH fault1d-lts
+    PARAMETERS rupture1d.par
+    LTS
+    FILES fault1d-lsw.yaml faultreceiver.dat
+    STEPS 1536
+    RANKS 4
+    ENV "SEISSOL_GROUP_PARTITION=0:1,1:*"
+    REQUIRE "equations=elastic|anisotropic"
+    SET "DynamicRupture.FL=16"
+        "DynamicRupture.ModelFileName='fault1d-lsw.yaml'"
+        ${SEISSOL_ENERGY_AT_END}
+    NO_SNAPSHOT
+    ACTIVITY "SRs|SRd:1e-3"
+    LABELS "dr;mpi;lts;convergence")
+seissol_add_comparison(
+    NAME bitwise-fault1d-lsw-lts-groups-mpi4
+    REFERENCE fault1d-lsw-lts
+    CANDIDATE fault1d-lsw-lts-groups-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi;dr;lts;convergence")
 
 # A fault that crosses from one configuration to another: on both sides of it, two
 # thirds of the cells compute in order 4 (see minimesh.py, fault1d-across). All of
