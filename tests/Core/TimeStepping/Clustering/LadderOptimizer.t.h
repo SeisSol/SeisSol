@@ -53,6 +53,15 @@ TEST_CASE("ClusterCostModel: the default is the legacy objective" *
     CHECK(model.launchCost == 120000.0);
     CHECK(model.fillThreshold == 200000.0);
     CHECK(ClusterCostModel{}.forRanks(4, 100.0).isUpdateCount());
+
+    // 600 cells on each rank cost more than a launch does and fill a device, 400 do not
+    CHECK_FALSE(model.outweighs(600.0 * 4 * 100.0));
+    CHECK(model.outweighs(400.0 * 4 * 100.0));
+    // a value for the whole mesh, in units of the vertex weights, taken as one for each rank
+    const ClusterCostModel wholeMesh{.updateCost = 1.0, .launchCost = 2.3e7, .fillThreshold = 0.0};
+    CHECK(wholeMesh.forRanks(64, 100.0).outweighs(8.9e9));
+    CHECK_FALSE(wholeMesh.outweighs(8.9e9));
+    CHECK_FALSE(ClusterCostModel{}.outweighs(0.0));
   }
 }
 

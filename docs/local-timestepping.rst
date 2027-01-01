@@ -200,6 +200,11 @@ Both terms therefore count for one rank, and in cells: *LtsCostLaunch* is the nu
 rank could update in the time that an update of a cluster takes in addition to its cells.
 The same values hold for any number of ranks and any *VertexWeightElement*; on more ranks, the
 search takes fewer time clusters.
+Earlier versions took both for the whole mesh, in units of the vertex weights: divide such a value by
+the number of ranks and by *VertexWeightElement*.
+Without that, a launch seems to cost more than all the cells of a rank do, and hardly any time
+cluster pays off: the cells take far smaller time steps than they could.
+SeisSol prints a warning in that case.
 
 Both make a cluster that holds almost nothing expensive, which is what allows the search to decide
 that a coarser ladder is worth it.

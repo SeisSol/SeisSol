@@ -52,6 +52,13 @@ struct ClusterCostModel {
            static_cast<double>(updateFactor);
   }
 
+  /// True if an update costs more beside its cells than `weight`, the cells of the whole mesh, do.
+  /// Then hardly any further cluster pays off, and the cells take far smaller time steps than they
+  /// could.
+  [[nodiscard]] bool outweighs(double weight) const {
+    return launchCost > updateCost * weight || fillThreshold > weight;
+  }
+
   /// True if this is the pure update-count objective.
   [[nodiscard]] bool isUpdateCount() const {
     return launchCost == 0.0 && fillThreshold == 0.0 && updateCost == 1.0;

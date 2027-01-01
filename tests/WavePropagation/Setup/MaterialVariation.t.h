@@ -145,6 +145,9 @@ TEST_CASE_TEMPLATE("A cell takes the operators for a material in it if one param
     runConfigs.config = configIdOf<Cfg>();
     initializer::parameters::WavePropagationParameters wavePropagation{};
     wavePropagation.materialNodal = true;
+    // (without frequencies the moduli of an anelastic material are not numbers after the fit)
+    wavePropagation.freqCentral = 0.5;
+    wavePropagation.freqRatio = 100;
     const std::vector<std::array<std::array<double, Cell::Dim>, Cell::NumVertices>> vertices{
         {{{0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}}}};
 

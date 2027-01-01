@@ -93,7 +93,8 @@ SearchResult LatticeDpSearch::run(ClusteringEvaluator& evaluator,
   // side -- a large gap is the signal that a shortlist would be worth re-ranking.
   reductions_ = evaluator.realize(bestRatios, bestWiggleFactor);
   const auto maxClusterId = evaluator.globalMaxClusterId();
-  const auto realizedCost = evaluator.globalHistogram().cost(
+  const auto realized = evaluator.globalHistogram();
+  const auto realizedCost = realized.cost(
       ClusterLadder::exact(bestRatios, minimumTimestep, bestWiggleFactor), constraints.costModel);
 
   logInfo() << "The best wiggle factor is" << bestWiggleFactor << "with rates" << bestRatios
@@ -102,6 +103,12 @@ SearchResult LatticeDpSearch::run(ClusteringEvaluator& evaluator,
             << "difference" << realizedCost;
   logInfo() << "Enforcing maximum difference for the chosen ladder took" << reductions_
             << "reductions.";
+  if (constraints.costModel.outweighs(realized.totalWeight())) {
+    logWarning() << "With LtsCostLaunch and LtsCostFill as given, an update of a time cluster costs"
+                 << "more beside its cells than all the cells of a rank do, and hardly any time"
+                 << "cluster pays off. Both count for one rank, and in cells: divide values for the"
+                 << "whole mesh by the number of ranks and by VertexWeightElement.";
+  }
 
   return SearchResult{.wiggleFactor = bestWiggleFactor,
                       .maxClusterId = maxClusterId,
