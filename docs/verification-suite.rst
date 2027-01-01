@@ -28,8 +28,9 @@ what they hold: ``ctest -L verification`` runs all of them, ``ctest -L dr``,
 ``-L exact``, ``-L identity``, ``-L output``, ``-L plasticity`` or ``-L waves`` a
 part of them, and ``ctest -LE spectral`` leaves out the cases that take minutes
 each. Others run for hundreds of steps, which is only long on a slow machine:
-``-LE "convergence|waves|long"`` leaves them out, as the CI does for the CPUs
-that it emulates.
+``-LE "convergence|waves|long"`` leaves them out. So does the CI for the CPUs
+that it emulates, together with the cases about files, restarts and the numbering
+of the cells.
 
 A run on several ranks leaves its threads unbound, and its ranks poll for the
 messages. Bound, the runs that CTest starts at the same time would share the
