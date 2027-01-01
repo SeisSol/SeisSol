@@ -221,8 +221,10 @@ With ``SEISSOL_OUTPUT_THREAD=1``, the outputs then take what changes in the next
 (e.g. the samples of the receivers, and the data of the elementwise fault output on the GPU), and
 process the rest on a thread of their own, while the GPU goes on: the projections, the energies
 with their halo exchange and reductions, and the handover to ASYNC.
-The thread runs on the CPUs that the OpenMP threads leave free, or else on theirs, which are idle while
-the GPU computes, with OpenMP teams of its own, and communicates over a duplicate of the communicator of the run.
+The thread runs on the CPUs that the OpenMP threads leave free, except the one of the communication thread.
+If these are fewer than the OpenMP threads, it also uses the CPUs of the OpenMP threads, which are idle while
+the GPU computes, except the one of the main thread. Its OpenMP teams run there as well, also with ``OMP_PLACES`` or
+``OMP_PROC_BIND`` set. It communicates over a duplicate of the communicator of the run.
 The next synchronization point waits for it before it copies to the host again.
 An abort the energy output asks for (see the terminator) takes effect once all ranks have processed the same
 synchronization points, i.e. an epoch later.

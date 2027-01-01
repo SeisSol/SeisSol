@@ -510,6 +510,30 @@ CpuMask Pinning::getBackgroundCPUMask() const {
 #endif // __linux__
 }
 
+std::vector<int> Pinning::teamCpus(const std::vector<int>& workers,
+                                   const std::vector<int>& freeCpus,
+                                   bool communicationThread,
+                                   const std::vector<int>& mainThread) {
+  auto cpus = backgroundCpus(workers, freeCpus, communicationThread, mainThread);
+  if (cpus.size() < workers.size()) {
+    for (const auto cpu : backgroundCpus(workers, {}, false, mainThread)) {
+      if (std::ranges::find(cpus, cpu) == cpus.end()) {
+        cpus.push_back(cpu);
+      }
+    }
+  }
+  return cpus;
+}
+
+CpuMask Pinning::getTeamCPUMask() const {
+#ifdef __linux__
+  return maskOf(
+      teamCpus(cpusOf(openmpMask_.set), ownFreeCpus(), communicationThread_, cpusOfThisThread()));
+#else
+  return {};
+#endif // __linux__
+}
+
 bool Pinning::mayRunOn([[maybe_unused]] const CpuMask& mask) {
 #ifdef __linux__
   bool success = false;

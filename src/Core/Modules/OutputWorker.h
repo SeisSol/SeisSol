@@ -26,7 +26,8 @@ namespace seissol {
  */
 class OutputWorker {
   public:
-  /// The thread runs on `cpus`, with up to `ompThreads` threads in its OpenMP regions.
+  /// The thread and the up to `ompThreads` threads of its OpenMP regions run on `cpus`, also if
+  /// OpenMP binds its threads (OMP_PLACES, OMP_PROC_BIND).
   OutputWorker(const async::as::CpuMask& cpus, int ompThreads);
   ~OutputWorker();
 
