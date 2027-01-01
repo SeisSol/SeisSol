@@ -95,6 +95,15 @@ cpu_set_t allowedCpus(const cpu_set_t& online) {
 }
 
 /**
+ * Those of the CPUs that the operating system lets this process run on.
+ */
+std::vector<int> allowedOf(std::vector<int> cpus, const cpu_set_t& online) {
+  const auto allowedMask = allowedCpus(online);
+  std::erase_if(cpus, [&](int cpu) { return CPU_ISSET(cpu, &allowedMask) == 0; });
+  return cpus;
+}
+
+/**
  * Per CPU: the first hardware thread of its core.
  */
 std::vector<int> firstThreadsOfCores() {
@@ -474,9 +483,7 @@ CpuMask Pinning::getCollectorCPUMask() const {
 #ifdef __linux__
   const auto shares = freeCpusOfNode();
   const std::size_t process = Mpi::mpi.sharedMemMpiRank();
-  const auto allowedMask = allowedCpus(onlineMask_.set);
-  auto cpus = collectorCpus(shares, process, communicationThread_);
-  std::erase_if(cpus, [&](int cpu) { return CPU_ISSET(cpu, &allowedMask) == 0; });
+  auto cpus = allowedOf(collectorCpus(shares, process, communicationThread_), onlineMask_.set);
   if (cpus.empty() && DeviceBuild) {
     // the workers have next to nothing to do
     cpus = backgroundCpus(cpusOf(openmpMask_.set), {}, false, cpusOfThisThread());
@@ -503,8 +510,11 @@ std::vector<int> Pinning::backgroundCpus(const std::vector<int>& workers,
 
 CpuMask Pinning::getBackgroundCPUMask() const {
 #ifdef __linux__
-  return maskOf(backgroundCpus(
-      cpusOf(openmpMask_.set), ownFreeCpus(), communicationThread_, cpusOfThisThread()));
+  // (if no other CPU is free, ownFreeCpus() has those that this process may not run on)
+  return maskOf(backgroundCpus(cpusOf(openmpMask_.set),
+                               allowedOf(ownFreeCpus(), onlineMask_.set),
+                               communicationThread_,
+                               cpusOfThisThread()));
 #else
   return {};
 #endif // __linux__
@@ -527,8 +537,11 @@ std::vector<int> Pinning::teamCpus(const std::vector<int>& workers,
 
 CpuMask Pinning::getTeamCPUMask() const {
 #ifdef __linux__
-  return maskOf(
-      teamCpus(cpusOf(openmpMask_.set), ownFreeCpus(), communicationThread_, cpusOfThisThread()));
+  // (as above)
+  return maskOf(teamCpus(cpusOf(openmpMask_.set),
+                         allowedOf(ownFreeCpus(), onlineMask_.set),
+                         communicationThread_,
+                         cpusOfThisThread()));
 #else
   return {};
 #endif // __linux__

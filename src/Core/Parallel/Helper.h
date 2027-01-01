@@ -230,8 +230,8 @@ std::optional<std::size_t>
 
 /**
  * From how many cells of a layer on the predictor keeps the time derivatives that nobody reads (see
- * solver::chooseDerivativeKeeping()). In all layers by default: then, a cell takes the same kernel
- * on any number of ranks.
+ * solver::chooseDerivativeKeeping()). In all layers by default: then, whether it does so for a cell
+ * does not depend on the number of ranks.
  */
 inline std::optional<std::size_t> cellsToKeepDerivatives(utils::Env& env) {
   return cellThreshold(env, "KEEP_DERIVATIVES", "0");

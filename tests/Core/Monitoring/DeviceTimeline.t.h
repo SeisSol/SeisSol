@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <optional>
 #include <random>
@@ -114,6 +115,19 @@ TEST_CASE("A sample takes the first and the last loops of an epoch" *
   CHECK_FALSE(timeline.isFirstOrLast(1));
   CHECK_FALSE(timeline.isFirstOrLast(999));
   CHECK(timeline.isFirstOrLast(1000));
+
+  // the last ones are in no window, in an epoch whose end is in one
+  constexpr auto Ticks = DeviceTimeline::WindowTicks;
+  long ticks = 1000;
+  const auto isInWindow = [&] {
+    return DeviceTimeline::windowAt(ticks, DeviceTimeline::windowDistance(ticks)).has_value();
+  };
+  while (!isInWindow() || ticks % Ticks == 0) {
+    ++ticks;
+  }
+  timeline.beginEpoch(ticks);
+  CHECK(timeline.window(ticks - 1).has_value());
+  CHECK_FALSE(timeline.window(ticks).has_value());
 }
 
 TEST_CASE("The busy time of the device from a sample of its work" *
@@ -138,68 +152,127 @@ TEST_CASE("The busy time of the device from a sample of its work" *
       intervals.push_back({.from = 20.0 + i, .to = 20.5 + i, .source = &clusters[1], .window = 2});
       intervals.push_back({.from = 50.0 + i, .to = 50.5 + i, .source = &clusters[1], .window = 5});
     }
-    // (the window ends with the last work in it, at 59.5)
+    // (a window that nothing tells the end of, as the last one of an epoch, ends with its last
+    // work)
     CHECK(DeviceTimeline::busyTime(intervals) == doctest::Approx(31.0 + 49.0 * 5.0 / 9.5));
+    intervals.push_back({.from = 30.0, .to = 30.0, .source = &clusters[1], .window = 2});
+    intervals.push_back({.from = 60.0, .to = 60.0, .source = &clusters[1], .window = 5});
+    CHECK(DeviceTimeline::busyTime(intervals) == doctest::Approx(31.0 + 49.0 / 2.0));
   }
 
-  SUBCASE("Only the time in which all clusters are in their window tells") {
-    // the second cluster is 5 behind the first one; each of them runs half of the time
-    std::vector<Interval> intervals{{.from = 999.0, .to = 1000.0, .source = &clusters[1]}};
+  SUBCASE("The pause after the last step in a window counts as well") {
+    // one of two steps
+    const std::vector<Interval> intervals{
+        {.from = 0.0, .to = 2.0, .source = clusters.data(), .window = 0},
+        {.from = 8.0, .to = 10.0, .source = clusters.data(), .window = 0},
+        {.from = 16.0, .to = 16.0, .source = clusters.data(), .window = 0},
+        {.from = 158.0, .to = 160.0, .source = clusters.data()}};
+    CHECK(DeviceTimeline::busyTime(intervals) == doctest::Approx(2.0 + 158.0 / 4.0));
+  }
+
+  SUBCASE("A cluster that is late counts as if its work came at the beginning of the window") {
+    // the second cluster is 5 behind the first one; each of them runs a quarter of the time, and
+    // never both
+    std::vector<Interval> intervals{{.from = 998.0, .to = 1000.0, .source = &clusters[1]}};
     for (int i = 0; i < 20; ++i) {
-      intervals.push_back({.from = 0.0 + i, .to = 0.5 + i, .source = clusters.data(), .window = 0});
-      intervals.push_back({.from = 5.5 + i, .to = 6.0 + i, .source = &clusters[1], .window = 0});
+      intervals.push_back(
+          {.from = 0.0 + i, .to = 0.25 + i, .source = clusters.data(), .window = 0});
+      intervals.push_back({.from = 5.5 + i, .to = 5.75 + i, .source = &clusters[1], .window = 0});
     }
-    CHECK(DeviceTimeline::busyTime(intervals) == doctest::Approx(1000.0));
+    intervals.push_back({.from = 20.0, .to = 20.0, .source = clusters.data(), .window = 0});
+    CHECK(DeviceTimeline::busyTime(intervals) == doctest::Approx(2.0 + 998.0 / 2.0));
   }
 
-  SUBCASE("The estimate comes close to the time of all work") {
-    // clusters that take one short loop after another, with pauses in between, each with longer
-    // steps than the one before, and one with long loops; none of them at the start of the epoch or
-    // at its end
-    // NOLINTNEXTLINE(bugprone-random-generator-seed)
-    std::mt19937 rng(7);
-    std::uniform_real_distribution<double> uniform(0.5, 1.5);
-    constexpr double Begin = 0.05;
-    constexpr double End = 0.9;
-    constexpr double Long = 3e-3;
-    constexpr double LongPause = 9e-3;
-    struct Cluster {
-      double loop;
-      double pause;
-    };
-    for (const auto& [loop, pause] : {Cluster{.loop = 20e-6, .pause = 10e-6},
-                                      Cluster{.loop = 20e-6, .pause = 60e-6},
-                                      Cluster{.loop = 5e-6, .pause = 40e-6}}) {
-      const double tick = loop + pause;
-      const auto distance = DeviceTimeline::windowDistance(static_cast<long>((End - Begin) / tick));
-      std::vector<std::pair<double, double>> all;
-      std::vector<Interval> sample;
-      for (std::size_t cluster = 0; cluster < clusters.size(); ++cluster) {
-        const bool isLong = cluster == 3;
-        const auto rate = static_cast<double>(1 + cluster);
-        std::vector<std::pair<double, double>> loops;
-        double time = Begin;
-        while (time < End) {
-          loops.emplace_back(time, time + (isLong ? Long : loop * rate) * uniform(rng));
-          time = loops.back().second + (isLong ? LongPause : pause * rate) * uniform(rng);
-        }
-        for (const auto& [from, to] : loops) {
-          const auto window =
-              isLong ? std::nullopt
-                     : DeviceTimeline::windowAt(static_cast<long>((from - Begin) / tick), distance);
-          const bool isFirstOrLast = from == loops.front().first || from == loops.back().first;
-          if (isLong || isFirstOrLast || window.has_value()) {
-            sample.push_back(
-                {.from = from, .to = to, .source = &clusters[cluster], .window = window});
-          }
-        }
-        all.insert(all.end(), loops.begin(), loops.end());
+  SUBCASE("Work longer than a window") {
+    const std::vector<Interval> intervals{
+        {.from = 0.0, .to = 1.0, .source = clusters.data(), .window = 0},
+        {.from = 2.0, .to = 2.0, .source = clusters.data(), .window = 0},
+        {.from = 0.5, .to = 9.0, .source = &clusters[1], .window = 0},
+        {.from = 99.0, .to = 100.0, .source = clusters.data()}};
+    CHECK(DeviceTimeline::busyTime(intervals) == doctest::Approx(100.0));
+  }
+}
+
+/// The loops of a process on its device in an epoch: all of them, and what a sample takes.
+struct SimulatedEpoch {
+  std::vector<std::pair<double, double>> all;
+  std::vector<DeviceTimeline::Interval> sample;
+  double span{0};
+};
+
+/// The steps of the clusters take `rates` ticks each, with one loop at their start and one at their
+/// end. They keep the device busy for about `load` of the time: in turns, or next to each other,
+/// each later than the one before.
+inline SimulatedEpoch
+    simulateEpoch(const std::vector<long>& rates, double load, bool concurrent, std::mt19937& rng) {
+  constexpr double Loop = 30e-6;
+  constexpr long Ticks = 9000;
+  const auto distance = DeviceTimeline::windowDistance(Ticks);
+  std::uniform_real_distribution<double> uniform(0.8, 1.2);
+  double perTick = 0;
+  for (const auto rate : rates) {
+    perTick += 2 * Loop / static_cast<double>(rate);
+  }
+  const double tickTime = perTick / load;
+
+  SimulatedEpoch epoch;
+  epoch.span = static_cast<double>(Ticks) * tickTime;
+  std::vector<std::optional<std::size_t>> windows(rates.size());
+  // until when the device is busy
+  std::vector<double> queues(concurrent ? rates.size() : 1, 0.0);
+  const auto run = [&](std::size_t cluster, long tick) {
+    auto& time = queues[concurrent ? cluster : 0];
+    const auto late = concurrent ? 0.7 * static_cast<double>(cluster) : 0.0;
+    time = std::max(time, (static_cast<double>(tick) + late) * tickTime);
+    const auto* source = &rates[cluster];
+    const bool isLongStep = rates[cluster] >= DeviceTimeline::WindowTicks;
+    const auto window =
+        isLongStep || tick == Ticks ? std::nullopt : DeviceTimeline::windowAt(tick, distance);
+    if (windows[cluster].has_value() && window != windows[cluster]) {
+      epoch.sample.push_back(
+          {.from = time, .to = time, .source = source, .window = windows[cluster]});
+    }
+    windows[cluster] = window;
+    const double end = time + Loop * uniform(rng);
+    epoch.all.emplace_back(time, end);
+    if (isLongStep || window.has_value() || tick == 0 || tick == Ticks) {
+      epoch.sample.push_back({.from = time, .to = end, .source = source, .window = window});
+    }
+    time = end;
+  };
+  for (long tick = 0; tick <= Ticks; ++tick) {
+    for (std::size_t cluster = 0; cluster < rates.size(); ++cluster) {
+      // (the last step ends with the epoch)
+      if (tick > 0 && (tick % rates[cluster] == 0 || tick == Ticks)) {
+        run(cluster, tick);
       }
-      const auto busy = DeviceTimeline::unionLength(all);
-      CAPTURE(loop);
-      CAPTURE(pause);
-      CHECK(sample.size() < all.size() / 10);
-      CHECK(DeviceTimeline::busyTime(sample) == doctest::Approx(busy).epsilon(0.03));
+    }
+    for (std::size_t cluster = 0; cluster < rates.size(); ++cluster) {
+      if (tick < Ticks && tick % rates[cluster] == 0) {
+        run(cluster, tick);
+      }
+    }
+  }
+  return epoch;
+}
+
+TEST_CASE("The estimate of the busy time of the device comes close to that of all work" *
+          doctest::test_suite("monitoring")) {
+  const std::vector<std::vector<long>> processes{
+      {1, 2, 4, 8}, {1, 2, 4, 8, 16, 32}, {4, 8}, {8}, {8, 16, 32}, {1, 3, 9}};
+  // NOLINTNEXTLINE(bugprone-random-generator-seed)
+  std::mt19937 rng(7);
+  for (const auto& rates : processes) {
+    for (const double load : {0.3, 0.6, 0.9}) {
+      for (const bool concurrent : {false, true}) {
+        CAPTURE(rates);
+        CAPTURE(load);
+        CAPTURE(concurrent);
+        const auto epoch = simulateEpoch(rates, load, concurrent, rng);
+        CHECK(epoch.sample.size() < epoch.all.size());
+        const auto busy = DeviceTimeline::unionLength(epoch.all);
+        CHECK(std::abs(DeviceTimeline::busyTime(epoch.sample) - busy) < 0.02 * epoch.span);
+      }
     }
   }
 }

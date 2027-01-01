@@ -25,7 +25,7 @@ TEST_CASE("The loops on a device that do not get timed" * doctest::test_suite("m
 
   // nothing is known about the first loops
   CHECK_FALSE(loops.areShort());
-  for (std::size_t i = 0; i + 1 < SampledLoops::FirstLoops; ++i) {
+  for (std::size_t i = 0; i + 1 < SampledLoops::DecidingLoops; ++i) {
     loops.addTimed(Short, false);
     CHECK_FALSE(loops.areShort());
   }
@@ -54,21 +54,37 @@ TEST_CASE("The loops on a device that do not get timed" * doctest::test_suite("m
   loops.finish(ls, work);
   CHECK(ls.regionTime(work) == doctest::Approx(100 * mean + 2 * Short));
 
-  // those in the windows stand for the others, not the ones from before it was clear that the
-  // loops are short
+  // those in the windows stand for the others, not e.g. the first ones of a run
   loops.addTimed(Long, false);
   loops.addTimed(Short, true);
   loops.addTimed(3 * Short, true);
   loops.addSkipped(50, 0);
   loops.finish(ls, work);
   CHECK(ls.regionTime(work) == doctest::Approx(100 * mean + 4 * Short));
+}
 
-  // loops may get longer, e.g. with other work on the device
-  for (std::size_t i = 0; i < SampledLoops::FirstLoops; ++i) {
-    CHECK(loops.areShort());
-    loops.addTimed(Long, true);
-  }
+TEST_CASE("Whether loops on a device are short" * doctest::test_suite("monitoring")) {
+  constexpr double Short = DeviceTimeline::LongLoop / 10;
+  constexpr double Long = DeviceTimeline::LongLoop * 3;
+  SampledLoops loops;
+  const auto add = [&](double time) {
+    const bool before = loops.areShort();
+    for (std::size_t i = 0; i < SampledLoops::DecidingLoops; ++i) {
+      CHECK(loops.areShort() == before);
+      loops.addTimed(time, i % 2 == 0);
+    }
+  };
+
+  // the first loops build graphs
+  add(Long);
   CHECK_FALSE(loops.areShort());
+  add(Short);
+  CHECK(loops.areShort());
+  // loops may get longer, e.g. with other work on the device
+  add(Long);
+  CHECK_FALSE(loops.areShort());
+  add(Short);
+  CHECK(loops.areShort());
 }
 
 } // namespace seissol::unit_test

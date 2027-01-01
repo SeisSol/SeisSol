@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <numbers>
@@ -42,38 +43,70 @@ namespace {
 device::AbstractAPI& api() { return device::DeviceInstance::instance().api(); }
 #endif
 
-using Ranges = std::vector<std::pair<double, double>>;
+using Range = std::pair<double, double>;
+using Ranges = std::vector<Range>;
 
-/**
- * The part of a window in which all work of its sources is known. Each source is some time behind
- * the host, which decides what gets timed: its window lasts from its first work in it to the end
- * of its last one. The few pieces of work of a source that is slower than the others do not tell
- * where its window begins and ends, and the work that it lacks does not matter much either.
- */
-std::pair<double, double> commonRange(const std::vector<DeviceTimeline::Interval>& intervals) {
+/// The union of the ranges, as ranges in order and apart from each other.
+Ranges merged(Ranges ranges) {
+  std::ranges::sort(ranges);
+  Ranges united;
+  for (const auto& [from, to] : ranges) {
+    if (united.empty() || from > united.back().second) {
+      united.emplace_back(from, to);
+    } else {
+      united.back().second = std::max(united.back().second, to);
+    }
+  }
+  return united;
+}
+
+/// The length of ranges that are apart from each other.
+double lengthOf(const Ranges& ranges) {
+  double length = 0;
+  for (const auto& [from, to] : ranges) {
+    length += to - from;
+  }
+  return length;
+}
+
+/// How long a window lasts, for the source with the most work in it: from its first work there
+/// until it goes on after the window.
+Range periodOf(const std::vector<DeviceTimeline::Interval>& window) {
   struct Source {
-    double from{std::numeric_limits<double>::max()};
-    double to{std::numeric_limits<double>::lowest()};
     std::size_t count{0};
+    Range period{std::numeric_limits<double>::max(), std::numeric_limits<double>::lowest()};
   };
   std::map<const void*, Source> sources;
-  Source all;
-  for (const auto& interval : intervals) {
-    for (auto* source : {&sources[interval.source], &all}) {
-      source->from = std::min(source->from, interval.from);
-      source->to = std::max(source->to, interval.to);
-      ++source->count;
+  for (const auto& interval : window) {
+    auto& [count, period] = sources[interval.source];
+    ++count;
+    period.first = std::min(period.first, interval.from);
+    period.second = std::max(period.second, interval.to);
+  }
+  return std::ranges::max_element(
+             sources, {}, [](const auto& source) { return source.second.count; })
+      ->second.period;
+}
+
+/// The work in a window, within its period. The other sources may be late, and still be at work on
+/// the window after that. At its beginning, they were then still at work on what came before,
+/// which did not get timed. So what lies outside of the period counts at its other end.
+Ranges foldedInto(const Range& period, const std::vector<DeviceTimeline::Interval>& window) {
+  const auto& [begin, end] = period;
+  const double length = end - begin;
+  Ranges folded;
+  for (const auto& interval : window) {
+    const double time = interval.to - interval.from;
+    if (time >= length) {
+      return {period};
+    }
+    const double from = interval.from - std::floor((interval.from - begin) / length) * length;
+    folded.emplace_back(from, std::min(from + time, end));
+    if (from + time > end) {
+      folded.emplace_back(begin, from + time - length);
     }
   }
-  constexpr std::size_t FewPieces = 4;
-  auto common = std::pair{all.from, all.to};
-  for (const auto& [_, source] : sources) {
-    if (source.count >= FewPieces) {
-      common.first = std::max(common.first, source.from);
-      common.second = std::min(common.second, source.to);
-    }
-  }
-  return common.first < common.second ? common : std::pair{all.from, all.to};
+  return folded;
 }
 } // namespace
 
@@ -118,6 +151,12 @@ std::optional<std::size_t> DeviceTimeline::windowAt(long tick, long distance) {
 void DeviceTimeline::setUp(bool available, Timing timing) {
   available_ = available;
   timing_ = timing;
+}
+
+void DeviceTimeline::timeAll() {
+  if (timing_ == Timing::Sample) {
+    timing_ = Timing::All;
+  }
 }
 
 bool DeviceTimeline::sampling() const {
@@ -218,7 +257,7 @@ void DeviceTimeline::add(Kind kind,
   const auto to = sinceBegin(work.end);
   intervals_[static_cast<std::size_t>(kind)].push_back(
       {.from = from, .to = to, .source = work.source, .window = work.window});
-  if (monitoring::Trace::recording()) {
+  if (monitoring::Trace::recording() && work.start != work.end) {
     monitoring::Trace::span(
         traceName, traceTrack, traceBegin_ + from * 1e6, traceBegin_ + to * 1e6);
   }
@@ -269,25 +308,11 @@ void DeviceTimeline::release() {
 }
 
 double DeviceTimeline::unionLength(std::vector<std::pair<double, double>> intervals) {
-  std::ranges::sort(intervals);
-  double length = 0;
-  double coveredUntil = 0;
-  bool first = true;
-  for (const auto& [from, to] : intervals) {
-    if (first || from > coveredUntil) {
-      length += to - from;
-      coveredUntil = to;
-      first = false;
-    } else if (to > coveredUntil) {
-      length += to - coveredUntil;
-      coveredUntil = to;
-    }
-  }
-  return length;
+  return lengthOf(merged(std::move(intervals)));
 }
 
 double DeviceTimeline::busyTime(const std::vector<Interval>& intervals) {
-  Ranges known;
+  Ranges always;
   std::map<std::size_t, std::vector<Interval>> windows;
   double first = std::numeric_limits<double>::max();
   double last = std::numeric_limits<double>::lowest();
@@ -297,10 +322,11 @@ double DeviceTimeline::busyTime(const std::vector<Interval>& intervals) {
     if (interval.window.has_value()) {
       windows[interval.window.value()].push_back(interval);
     } else {
-      known.emplace_back(interval.from, interval.to);
+      always.emplace_back(interval.from, interval.to);
     }
   }
-  const auto knownTime = unionLength(known);
+  const auto known = merged(std::move(always));
+  const auto knownTime = lengthOf(known);
   if (windows.empty()) {
     return knownTime;
   }
@@ -309,27 +335,23 @@ double DeviceTimeline::busyTime(const std::vector<Interval>& intervals) {
   // the other work took
   double left = 0;
   double taken = 0;
-  std::ranges::sort(known);
   for (const auto& [_, sampled] : windows) {
-    const auto [begin, end] = commonRange(sampled);
+    const auto period = periodOf(sampled);
+    const auto [begin, end] = period;
+    if (begin >= end) {
+      continue;
+    }
     Ranges inside;
-    const auto add = [&, begin = begin, end = end](double from, double to) {
-      if (from < end && to > begin) {
-        inside.emplace_back(std::max(from, begin), std::min(to, end));
-      }
-    };
-    for (const auto& [from, to] : known) {
-      if (from >= end) {
-        break;
-      }
-      add(from, to);
+    for (auto range = std::ranges::upper_bound(
+             known, begin, {}, [](const Range& range) { return range.second; });
+         range != known.end() && range->first < end;
+         ++range) {
+      inside.emplace_back(std::max(range->first, begin), std::min(range->second, end));
     }
-    const auto knownInside = unionLength(inside);
-    for (const auto& interval : sampled) {
-      add(interval.from, interval.to);
-    }
+    const auto knownInside = lengthOf(inside);
+    std::ranges::move(foldedInto(period, sampled), std::back_inserter(inside));
     left += end - begin - knownInside;
-    taken += unionLength(inside) - knownInside;
+    taken += unionLength(std::move(inside)) - knownInside;
   }
   const double share = left > 0 ? taken / left : 0;
   return knownTime + share * (last - first - knownTime);

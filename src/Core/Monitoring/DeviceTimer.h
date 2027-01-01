@@ -30,9 +30,10 @@ namespace seissol {
  */
 class SampledLoops {
   public:
-  /// how many timed loops of an epoch tell whether the loops are short; until then, they are as
-  /// long as in the epoch before, and long in the first one
-  static constexpr std::size_t FirstLoops = 16;
+  /// how many timed loops tell whether the loops are short: the last ones, each time that this many
+  /// more got timed. The first loops of a run may take long, as they build the graphs of the
+  /// device; until then, the loops count as long.
+  static constexpr std::size_t DecidingLoops = 16;
 
   /// adds a loop that got timed; in a window, it stands for those outside of the windows
   void addTimed(double time, bool inWindow);
@@ -57,6 +58,9 @@ class SampledLoops {
   };
 
   bool short_{false};
+  // since the last decision
+  Timed latest_;
+  // in the epoch
   Timed all_;
   Timed inWindows_;
   std::size_t skipped_{0};
@@ -120,9 +124,9 @@ class DeviceTimer {
   /**
    * Starts timing a loop of a region, that gets enqueued on `stream` from now on. In a sample, the
    * device only times a part of the short loops in short steps: those in the windows of the epoch,
-   * and the first and the last ones (see DeviceTimeline::Timing). `tick` is where the loop belongs
-   * in the epoch, in steps of the smallest time cluster: a prediction at the start of its step, a
-   * correction at the end.
+   * and the first and the last ones (see DeviceTimeline::Timing). The first loop after a window
+   * tells how long that took. `tick` is where the loop belongs in the epoch, in steps of the
+   * smallest time cluster: a prediction at the start of its step, a correction at the end.
    */
   [[nodiscard]] Interval beginLoop(void* stream, unsigned region, long tick);
 
@@ -180,14 +184,22 @@ class DeviceTimer {
     // where the time goes instead of the loop statistics
     double* total{nullptr};
     std::optional<std::size_t> window{std::nullopt};
+    // no work at all, but where the work goes on after the window: only the second event
+    bool isEndOfWindow{false};
   };
 
   /// whether the device times the work (see DeviceTimeline::available()); without a timeline, the
   /// loops keep the time of the host
   [[nodiscard]] bool available() const;
 
+  /// a pair of events that are free, or new ones
+  [[nodiscard]] std::pair<void*, void*> takeEvents();
+
   /// records the end of the work, which counts as `pending` then
   void push(const Interval& interval, void* stream, Pending pending);
+
+  /// records that the work goes on after a window
+  void endWindow(void* stream, std::size_t window);
 
   /// adds the time of the oldest work
   void add(const Pending& pending);
@@ -210,6 +222,8 @@ class DeviceTimer {
   std::vector<std::pair<void*, void*>> free_;
   // by region
   std::vector<SampledLoops> loops_;
+  // the window of the last short loop, if it was in one
+  std::optional<std::size_t> window_;
 
   // (only with a device)
   [[maybe_unused]] std::function<std::string()> traceTrack_;

@@ -155,7 +155,7 @@ parallel::runtime::StreamPriorities streamPriorities(utils::Env& env, std::size_
   if (!priorities.has_value()) {
     logWarning() << "Ignoring SEISSOL_STREAM_PRIORITIES=" << value
                  << "; expected none, rate, copy, rate,copy, or a list such as 0:1,1:0.5,2-*:0.";
-    priorities = parallel::runtime::streamPrioritiesFromString("none", clusterCount);
+    priorities = parallel::runtime::streamPrioritiesFromString(Default, clusterCount);
   }
   if (priorities.value().mode == parallel::runtime::StreamPriorityMode::None) {
     return priorities.value();
@@ -527,6 +527,7 @@ void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
             << "results than the runs without recordings.";
       }
       if (deviceTimeline_.active()) {
+        deviceTimeline_.timeAll();
         superStepTimer_ = std::make_unique<DeviceTimer>(
             nullptr, &deviceTimeline_, DeviceTimeline::Kind::SuperSteps);
         superStepTimer_->setTrace([] { return std::string("super-timesteps"); }, "super-timestep");
