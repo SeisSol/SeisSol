@@ -12,7 +12,7 @@ Building SeisSol
 Welcome to the instructions for installing and running SeisSol. Therefore, this page serves as a high-level gateway to the individual steps of the build process.
 To the current state, SeisSol has many dependencies due to a large amount of code generators, math libraries, and programming models (yes, all three of them).
 
-Thus, we recommend using the Spack package; it can be found in the official Spack registry under ``seissol``.
+Thus, we recommend using the Spack package ``seissol``; see :ref:`Installation with Spack <spack_installation>`.
 
 Otherwise, if the spack package does not work, you can also install SeisSol on your own.
 
