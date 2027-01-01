@@ -73,10 +73,12 @@ test)
   # to the time of the tests on sve256, the slowest of these targets, whose job is close to its
   # limit without them. The CPU CI and the jobs on aarch64 run them natively.
   cd build
-  # Without the cases that run for hundreds of steps: for the instructions of the target, the tests
-  # of the generated kernels and the short cases count.
-  ctest -j "$(ci_cpus)" -LE "convergence|waves|long|patchwork" --output-on-failure \
-    --output-junit junit.xml
+  # For the instructions of the target, the tests of the generated kernels and the short cases
+  # count: without those that run for hundreds of steps or in all configurations at once, and
+  # without those about files, restarts, several copies of a mesh and the numbering of its cells,
+  # which run the same kernels.
+  without="convergence|waves|long|patchwork|output|restart|checkpoint|copies|relabel|mesh-file"
+  ctest -j "$(ci_cpus)" -LE "${without}" --output-on-failure --output-junit junit.xml
   ;;
 *)
   echo "usage: $0 dependencies|easi|build|test" >&2
