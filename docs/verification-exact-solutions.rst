@@ -42,10 +42,10 @@ each is compared. The cases on ``fault2d-periodic``, which take minutes each,
 run in double precision, in order 6, without fused simulations only, and carry
 the label ``spectral`` as well; ``ctest -LE spectral`` leaves them out.
 
-``fault1d.py self-test`` and ``antiplane.py self-test``
-(``verification.fault1d.self-test`` and ``verification.antiplane.self-test``)
-hold the exact solutions themselves against what is known in closed form or
-computed otherwise, such as finite differences of a single mode.
+``fault1d.py self-test``, ``antiplane.py self-test`` and ``ringfault.py
+self-test`` (``verification.fault1d.self-test`` and so on) hold the exact
+solutions themselves against what is known in closed form or computed
+otherwise, such as finite differences of a single mode.
 
 The spectral solution of a case on ``fault2d-periodic`` is the same in every
 configuration that runs it. Its comparisons keep it at the receivers in
@@ -86,6 +86,20 @@ The meshes
    free surfaces do: the rupture breaks the surface, and the spectral method
    takes the mirrored mesh.
 
+``fault2d-cross``
+   Two faults, :math:`x = 0` and :math:`y = 0`, which cross in the middle of a
+   square of :math:`533.3` m that is periodic in all directions. An antiplane
+   rupture slips along the line the two share. Its field is even about
+   the other fault if it runs out from this line, and so it leaves no shear
+   traction there: if both faults rupture alike, each does so as if it were
+   alone. The spectral method of a single fault holds for both, and in the
+   volume, what the two send out adds up.
+
+``fault3d-strip``
+   A fault of 800 m by 400 m, periodic along :math:`z` and open elsewhere, for
+   a rupture that runs along :math:`y` in a strip of it, and is locked beside
+   it. Its cells of 50 m need no more than order 4.
+
 ``fault1d-dip60``, ``fault1d-dip30``, ``fault1d-flat``
    ``fault1d`` turned in space, for a fault that dips by 60 or 30 degrees and
    a horizontal one, none of which strikes along an axis, and whose lattice
@@ -117,6 +131,14 @@ The meshes
    faces on 11 and on all 14 pairs of the faces of their cells (see
    :doc:`verification-suite`). With a quadrature rule on the faces that is not
    fully symmetric, the points of a face lie elsewhere as well.
+
+``ring432-fault-upright``
+   A closed ring about the axis :math:`z`, of two layers of 20 m, each of
+   another medium, with free surfaces inside and outside, periodic along the
+   axis over 90 m. The layers meet along a cylinder with the radius of 60 m,
+   which is the fault: its strike goes around the ring and its dip along the
+   axis everywhere. Its 72 faces, 12 around the ring, are curved, and so are the
+   cells, which only a build with :doc:`curvilinear-elements` takes.
 
 The exact solutions
 -------------------
@@ -198,6 +220,51 @@ The exact solutions
    mode. The description of ``antiplane.py`` derives all kernels; its self-test
    holds them against finite differences.
 
+``ringfault.SlidingRing``
+   A fault along a ring that is the same all around it and along its axis. So is
+   the slip then, whether it goes around the ring, along the axis or both: the
+   two layers slide past each other without a gap, however far, and the fault
+   keeps its normal stress. The waves depend on the radius :math:`r` alone. With
+   the velocity :math:`v` around the ring and the shear stress :math:`\tau` on the
+   cylinders about the axis, they solve
+
+   .. math::
+
+      \rho\, \partial_t v = \partial_r \tau + \frac{2 \tau}{r}, \qquad
+      \partial_t \tau = \mu \left(\partial_r v - \frac{v}{r}\right),
+
+   and along the axis the same with :math:`\tau / r` and without :math:`v / r`.
+   Right at the fault, these are plane waves, so that the fault solves the
+   problem of ``fault1d``, with the friction laws there; what arrives at it,
+   scattered by the curvature or sent back by the free surfaces, takes the place
+   of what relaxes in an anelastic medium. The integration carries both layers
+   along, at Chebyshev points of the radius, and the mechanisms of an anelastic
+   one at each of them. The self-test holds the waves against the Bessel
+   functions of a layer, the energies against their balance, and a ring of a
+   large radius against the plane fault.
+
+``run_case.Strip``
+   A rupture that runs along a strip of the width :math:`W`, with the next
+   strips at the distance :math:`P` on either side. Where it has passed and
+   come to rest, the slip is that of a row of antiplane cracks,
+
+   .. math::
+
+      u(z) = \frac{2 \Delta\tau P}{\pi \mu}
+             \operatorname{arcosh} \frac{\cos(\pi z / P)}{\cos(\pi W / (2 P))},
+
+   with the stress drop :math:`\Delta\tau` and :math:`z` from the middle of the
+   strip. For each area of the strip that the rupture takes, that releases
+
+   .. math::
+
+      G_0 = \frac{\Delta\tau^2 P^2}{\pi \mu W} \ln \frac{1}{\cos(\pi W / (2 P))},
+
+   and linear slip weakening takes :math:`G_c = (\tau_s - \tau_d) D_c / 2` of it.
+   Whatever is left goes into the waves. A rupture can only run on if
+   :math:`G_0 > G_c`, however far it has come: there is a smallest width for it,
+   which for a single strip is :math:`8 \mu G_c / (\pi \Delta\tau^2)`.
+
 The cases
 ---------
 
@@ -248,7 +315,39 @@ Case                                        FL     What it adds
 ``fault2d-inplane-supershear``              16     its transition to supershear
 ``fault2d-antiplane-relabel``               16     other faces of the cells
 ``fault2d-antiplane-surface``               16     a rupture that breaks a free surface
+``fault2d-antiplane-cross``                 16     two faults that cross
 =========================================== ====== ==========================================
+
+On ``fault3d-strip``, a rupture with linear slip weakening starts all over the
+first 200 m of a strip:
+
+=========================== ====== ================= =====================================
+Case                        FL     :math:`G_0 / G_c` What it has to do
+=========================== ====== ================= =====================================
+``fault3d-strip-wide``      16     1.37              run on to the end of the fault
+``fault3d-strip-narrow``    16     0.72              stop
+=========================== ====== ================= =====================================
+
+These two run in order 4, in double precision and without fused simulations only.
+
+On ``ring432-fault-upright``, the fault slips around the ring and along its axis
+at once, by up to a meter, for the time in which the shear waves cross a layer
+seven times:
+
+====================== ====== ======================================================
+Case                   FL     What it does
+====================== ====== ======================================================
+``ring-slip-imposed``  34     slips as it is told to
+``ring-slip-lsw``      16     weakens with its slip
+``ring-slip-rs-fvw``   103    follows a rate-and-state law with fast weakening
+====================== ====== ======================================================
+
+They run on curved cells, from order 3 on, in the elastic, the anisotropic and the
+viscoelastic equations. Plane faces cannot slip along themselves here (see
+:doc:`curvilinear-elements`). The shape of the curved ones is a polynomial of degree
+two, which leaves a little of what plane faces do to the normal stress: order 6, which
+resolves more of it next to the edges, has a larger error there than order 3. At order 4,
+it falls to a quarter with faces of half the width.
 
 The imposed slip rate FL=35 imposes all of the slip within the sub-step of the
 onset: its slip rate, and the field it sends out, depend on the time step and
@@ -291,6 +390,10 @@ fault faster than shear waves, and sends out a jump of the field, which the
 method resolves only over the time the healing takes through a cell; the volume
 receivers are compared up to the time the fault first heals.
 
+What the volume receivers of ``ring432-fault-upright`` record is relative to the
+largest value that the exact solution takes at any of them: the stress on the cylinders
+about the axis vanishes towards the free surfaces, the errors of the method do not.
+
 The rupture velocity of a fault receiver (``Vr``) is the speed of the front
 over its face, from the gradient of the rupture times of the Gauss points of
 the face, once all of them have ruptured. It is compared with the speed of a
@@ -298,6 +401,14 @@ forced front, and on ``fault2d-periodic`` with the slope of the rupture time of
 the spectral method, but where the front is faster than the fastest wave, as
 where the rupture nucleates: the fault fails there all at once, and the
 gradient of the rupture times is rounding.
+
+On ``fault3d-strip``, the comparison takes from the fault model whether the
+rupture has to run on or to stop, and fails if it does the other. Of a rupture that
+runs on, it compares the slip at the end of the run with :math:`u(z)`, relative to
+:math:`u(0)`, at the receivers that are a width of the strip away from the start and
+from the end of the fault (``slip``). Of one that stops, it takes the largest slip of
+the receivers that are two widths beyond the start, relative to :math:`u(0)` as well
+(``slip-ahead``).
 
 On ``fault1d``, the cases compare the elementwise output as well, on faces
 split in four, under the names of the quantities of the receivers prefixed

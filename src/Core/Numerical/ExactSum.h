@@ -8,8 +8,9 @@
 #ifndef SEISSOL_SRC_CORE_NUMERICAL_EXACTSUM_H_
 #define SEISSOL_SRC_CORE_NUMERICAL_EXACTSUM_H_
 
+#include "Core/Common/BitCast.h"
+
 #include <array>
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -43,7 +44,7 @@ class ExactSum {
 
   /// adds a number
   ExactSum& operator+=(double number) {
-    const auto bits = std::bit_cast<std::uint64_t>(number);
+    const auto bits = common::bitCast<std::uint64_t>(number);
     const auto exponent = (bits >> FractionBits) & ExponentMask;
     const auto fraction = bits & ((std::uint64_t{1} << FractionBits) - 1);
     const bool negative = (bits >> 63U) != 0;

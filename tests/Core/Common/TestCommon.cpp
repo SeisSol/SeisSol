@@ -7,6 +7,7 @@
 
 #include <doctest.h>
 
+#include "BitCast.t.h"
 #include "ConfigDispatch.t.h"
 #include "ConfigRegistry.t.h"
 #include "ConfigValue.t.h"
@@ -15,4 +16,5 @@
 #include "Json.t.h"
 #include "RunId.t.h"
 #include "SegmentMap.t.h"
+#include "TensorTraits.t.h"
 #include "Unit.t.h"

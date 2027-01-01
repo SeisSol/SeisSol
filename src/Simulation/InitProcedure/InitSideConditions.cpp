@@ -21,14 +21,12 @@
 #include "Simulation/Parameters/SeisSolParameters.h"
 #include "Simulation/SeisSol.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
-#include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/InitialField.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Setup/MaterialParameterDB.h"
 #include "WavePropagation/Solver/PlaneWaveOperator.h"
 #include "WavePropagation/Solver/Storage.h"
 
-#include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <memory>
 #include <optional>
@@ -105,19 +103,15 @@ void checkHomogeneousSamples(const LTS::Storage& storage,
                              parameters::InitializationType type) {
   if constexpr (NodalMaterial<Cfg>) {
     if (builtFromCellMaterial(type)) {
-      using MaterialT = model::MaterialOf<Cfg>;
       const auto& samples = storage.lookup<LTS::NodalMaterialData>(Cfg(), position);
-      for (const auto& [name, member] : MaterialT::ParameterMap) {
-        const double reference = samples[0].*member;
-        const double scale = std::max(1.0, std::abs(reference));
-        for (std::size_t node = 1; node < LTS::MaterialNodes<Cfg>; ++node) {
-          if (std::abs(samples[node].*member - reference) > 1.0e-12 * scale) {
-            logError() << "The initial condition" << physics::scenario::name(type).data()
-                       << "is a solution of a homogeneous medium, but the material"
-                       << "varies inside the cell it was built from (" << name.c_str()
-                       << "). Use a material without sub-cell variation for this initial"
-                       << "condition.";
-          }
+      for (std::size_t node = 1; node < LTS::MaterialNodes<Cfg>; ++node) {
+        const auto differing = initializer::differingParameter(samples[0], samples[node]);
+        if (differing.has_value()) {
+          logError() << "The initial condition" << physics::scenario::name(type).data()
+                     << "is a solution of a homogeneous medium, but the material"
+                     << "varies inside the cell it was built from (" << differing->c_str()
+                     << "). Use a material without sub-cell variation for this initial"
+                     << "condition.";
         }
       }
     }

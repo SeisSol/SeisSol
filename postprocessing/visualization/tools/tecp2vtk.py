@@ -44,6 +44,8 @@
 #
 # for tetrahedral meshes only!!!!
 
+"""Converts a tetrahedral mesh with data at its vertices from Tecplot to VTK."""
+
 import sys
 import numpy as np
 

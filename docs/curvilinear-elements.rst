@@ -428,6 +428,10 @@ Where it has to be per point
       out of it, the scale of the lift and the subtraction of the own trace are
       per point, see above, and so are the frames of the initial stress, of an
       imposed slip and of the output, and the weights of the fault energies.
+      A point of the output reads the fault at the nearest quadrature point,
+      whose frame is not quite its own: it gives the initial stress on its own
+      normal, but for a traction along the normal, the strike and the dip in the
+      fault files, which keeps these three components, as the slip does.
       A receiver on the fault takes the curved face nearest to it, on which it
       then lies at the nearest point.
   * - Boundary conditions with a ghost state
@@ -447,9 +451,8 @@ What is not done
 
 - Curved cells from the readers other than the one of PUML, and from a mesh of
   several kinds of cells (which PUMGen writes in the layout of VTKHDF).
-- The fault output on a curved face: its points are on the face and take the
-  frame of the quadrature point they read the fault at, but the triangles the
-  elementwise output writes at order zero are plane between their corners.
+- Curved triangles in the elementwise fault output of order zero: its points are
+  on the curved face, but the triangles are plane between their corners.
 - ``MATERIAL_OPERATOR=factored`` on the host, which would apply the metric every
   time, as on a GPU.
 
@@ -495,8 +498,9 @@ rigid rotation without stress inside free surfaces, stay as they are, in every
 medium and across the curved face between any two of them; a planar wave converges;
 a run on four ranks is the one on one rank; a rupture on a plane fault between
 curved cells is held against its exact solution; and so are the ocean on a sphere that
-oscillates between rigid walls under its surface with gravity, and a ring of two media
-whose waves cross the curved face between them all the time.
+oscillates between rigid walls under its surface with gravity, a ring of two media
+whose waves cross the curved face between them all the time, and the two layers of a ring
+that slide past each other along a closed fault.
 
 The runs of the cubes and of the curved fault below were made with the curved
 cells tested with the basis divided by :math:`\det J` and in the strong form
@@ -542,6 +546,14 @@ boundary; four receivers inside are compared with a straight-sided mesh of
 Both converge at the rate of the order, and the curved cells are as accurate as
 the straight ones. The mesh, the parameters and the hook are with the
 measurement scripts that accompany the series.
+
+The full order is there against an exact solution as well, the layer of
+:doc:`physical-models` whose moduli fall towards its free surfaces, with curved cells
+between the two (``graded-layer-bent`` in the :doc:`verification-suite`): on 3, 6 and 12
+cells over its height, the relative L2 error of the velocity is 8.6e-2, 1.5e-2 and 1.8e-3 at
+order 3, 2.0e-2, 1.3e-3 and 7.2e-5 at order 4, and 2.2e-3, 6.0e-5 and 1.9e-6 at order 5.
+That is at most 1.8 times the error on straight cells; at order 6, it is up to five times
+as large, 1.3e-4 and 2.5e-6 on 3 and 6 cells.
 
 The same cubes written as PUMGen writes cells of a higher order and read by the
 PUML reader give the same differences to the reference (2.2e-2 for
@@ -645,6 +657,54 @@ takes the slip rate of the quadrature point nearest to it. Where the slip is
 done within the run, the potency of the fault is the integral of the slip over
 the bent plane to :math:`2.6 \cdot 10^{-6}`, on every mesh alike -- what is
 left is the time integration of the slip rate.
+
+**A fault that slips along itself.** Two layers of a ring slide past each other along
+the cylinder between them, without a gap, so that the normal stress of this fault
+stays what it was. Plane faces cannot do that: each slips into its neighbor, by the
+slip times the angle between the two, which leaves the stress of a dislocation at the
+edge between them. With a slip :math:`s` along the curvature, of radius :math:`R`, the row
+of these dislocations changes the normal stress of a face of the width :math:`h` by about
+
+.. math::
+
+  \Delta \sigma_n = \frac{G s}{2 (1 - \nu) R} \cot \frac{\pi x}{h}
+
+at the distance :math:`x` from its edge. At a quarter of the width, that is 2 MPa per meter
+of slip for a radius of 10 km and a shear modulus of 30 GPa. (With an imposed slip on the
+ring, the normal stress correlates with this shape to 0.99, and is 1.1 to 1.5 times as
+large, on two meshes alike.) On a finer mesh, the angle is smaller, but the edge is closer
+by as much, and the stress at the same place of a face stays as large. Its mean over the
+face is zero; what holds the slip back is the energy of the strain around the edges, which
+goes down with the width of the faces, but slowly.
+
+On curved faces, the normal stress and the slip both converge. The table gives the
+deviations from the exact solution at order 4 (``ring-slip-lsw``, see
+:doc:`verification-exact-solutions`): the largest one of the normal stress on the fault,
+relative to the normal stress, and that of the mean slip, relative to its final value.
+
+.. list-table::
+  :header-rows: 1
+
+  * - Faces around the ring
+    - Normal stress, plane faces
+    - Normal stress, curved faces
+    - Mean slip, plane faces
+    - Mean slip, curved faces
+  * - 12
+    - 1.0
+    - 7.4e-3
+    - 2.5e-1
+    - 9.5e-4
+  * - 24
+    - 1.2
+    - 1.7e-3
+    - 1.6e-1
+    - 3.2e-4
+  * - 48
+    - 1.2
+    - 3.9e-4
+    - 1.0e-1
+    - 1.7e-4
 
 **The split on curved cells.** The curved box -- the periodic box of
 :math:`3 \times 4 \times 4` cubes of edge 1/3 cut into six tetrahedra each (288

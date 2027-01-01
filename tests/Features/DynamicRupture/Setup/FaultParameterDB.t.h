@@ -49,7 +49,7 @@ class FaultCells : public geometry::MeshReader {
           coords[vertex - 1] += 1.0 + 0.25 * shift;
         }
         element.vertices[vertex] = vertices_.size();
-        vertices_.push_back(Vertex{.coords = coords, .elements = {i}});
+        vertices_.push_back(Vertex{.coords = coords});
       }
       const auto side = static_cast<std::int8_t>(i % Cell::NumFaces);
       element.faultTags[side] = 100 + static_cast<int>(i);

@@ -134,6 +134,9 @@ def run(program, root, output, pages):
 
 
 def main(arguments=None):
+    """Prints the types without a description and the comments that Doxygen cannot make
+    sense of, and returns 1 if there are any; with `--html`, writes the pages instead.
+    Without Doxygen, returns 2."""
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )

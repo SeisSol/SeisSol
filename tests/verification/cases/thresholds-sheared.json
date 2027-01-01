@@ -1,0 +1,252 @@
+{
+  "comment": [
+    "Error thresholds of a solid that is sheared at a constant rate and varies inside its cells",
+    "(see sheared.py), by the case, the equations, the order and the precision, as those of",
+    "thresholds.json. Where nothing relaxes, the solution is one that the cells hold exactly, and",
+    "what is left is rounding: 1e-12 and 1e-5 for the two precisions, in every order. In a solid",
+    "that attenuates, 1.5 times the errors measured with GCC 13 for rome, rounded up, in single",
+    "precision twice as large as measured and 1e-5 at least."
+  ],
+  "entries": {
+    "sheared-gradient/anisotropic/o3/double": {
+      "energy-elastic-kinetic-energy": 1e-12,
+      "energy-elastic-strain-energy": 1e-12,
+      "energy-momentum": 1e-12,
+      "stress": 1e-12,
+      "velocity": 1e-12
+    },
+    "sheared-gradient/anisotropic/o3/single": {
+      "energy-elastic-kinetic-energy": 1e-05,
+      "energy-elastic-strain-energy": 1e-05,
+      "energy-momentum": 1e-05,
+      "stress": 1e-05,
+      "velocity": 1e-05
+    },
+    "sheared-gradient/anisotropic/o4/double": {
+      "energy-elastic-kinetic-energy": 1e-12,
+      "energy-elastic-strain-energy": 1e-12,
+      "energy-momentum": 1e-12,
+      "stress": 1e-12,
+      "velocity": 1e-12
+    },
+    "sheared-gradient/anisotropic/o4/single": {
+      "energy-elastic-kinetic-energy": 1e-05,
+      "energy-elastic-strain-energy": 1e-05,
+      "energy-momentum": 1e-05,
+      "stress": 1e-05,
+      "velocity": 1e-05
+    },
+    "sheared-gradient/anisotropic/o5/double": {
+      "energy-elastic-kinetic-energy": 1e-12,
+      "energy-elastic-strain-energy": 1e-12,
+      "energy-momentum": 1e-12,
+      "stress": 1e-12,
+      "velocity": 1e-12
+    },
+    "sheared-gradient/anisotropic/o5/single": {
+      "energy-elastic-kinetic-energy": 1e-05,
+      "energy-elastic-strain-energy": 1e-05,
+      "energy-momentum": 1e-05,
+      "stress": 1e-05,
+      "velocity": 1e-05
+    },
+    "sheared-gradient/anisotropic/o6/double": {
+      "energy-elastic-kinetic-energy": 1e-12,
+      "energy-elastic-strain-energy": 1e-12,
+      "energy-momentum": 1e-12,
+      "stress": 1e-12,
+      "velocity": 1e-12
+    },
+    "sheared-gradient/anisotropic/o6/single": {
+      "energy-elastic-kinetic-energy": 1e-05,
+      "energy-elastic-strain-energy": 1e-05,
+      "energy-momentum": 1e-05,
+      "stress": 1e-05,
+      "velocity": 1e-05
+    },
+    "sheared-gradient/elastic/o3/double": {
+      "energy-elastic-kinetic-energy": 1e-12,
+      "energy-elastic-strain-energy": 1e-12,
+      "energy-momentum": 1e-12,
+      "stress": 1e-12,
+      "velocity": 1e-12
+    },
+    "sheared-gradient/elastic/o3/single": {
+      "energy-elastic-kinetic-energy": 1e-05,
+      "energy-elastic-strain-energy": 1e-05,
+      "energy-momentum": 1e-05,
+      "stress": 1e-05,
+      "velocity": 1e-05
+    },
+    "sheared-gradient/elastic/o4/double": {
+      "energy-elastic-kinetic-energy": 1e-12,
+      "energy-elastic-strain-energy": 1e-12,
+      "energy-momentum": 1e-12,
+      "stress": 1e-12,
+      "velocity": 1e-12
+    },
+    "sheared-gradient/elastic/o4/single": {
+      "energy-elastic-kinetic-energy": 1e-05,
+      "energy-elastic-strain-energy": 1e-05,
+      "energy-momentum": 1e-05,
+      "stress": 1e-05,
+      "velocity": 1e-05
+    },
+    "sheared-gradient/elastic/o5/double": {
+      "energy-elastic-kinetic-energy": 1e-12,
+      "energy-elastic-strain-energy": 1e-12,
+      "energy-momentum": 1e-12,
+      "stress": 1e-12,
+      "velocity": 1e-12
+    },
+    "sheared-gradient/elastic/o5/single": {
+      "energy-elastic-kinetic-energy": 1e-05,
+      "energy-elastic-strain-energy": 1e-05,
+      "energy-momentum": 1e-05,
+      "stress": 1e-05,
+      "velocity": 1e-05
+    },
+    "sheared-gradient/elastic/o6/double": {
+      "energy-elastic-kinetic-energy": 1e-12,
+      "energy-elastic-strain-energy": 1e-12,
+      "energy-momentum": 1e-12,
+      "stress": 1e-12,
+      "velocity": 1e-12
+    },
+    "sheared-gradient/elastic/o6/single": {
+      "energy-elastic-kinetic-energy": 1e-05,
+      "energy-elastic-strain-energy": 1e-05,
+      "energy-momentum": 1e-05,
+      "stress": 1e-05,
+      "velocity": 1e-05
+    },
+    "sheared-gradient/poroelastic/o3/double": {
+      "energy-momentum": 1e-12,
+      "energy-poroelastic-kinetic-energy": 1e-12,
+      "energy-poroelastic-strain-energy": 1e-12,
+      "stress": 1e-12,
+      "velocity": 1e-12
+    },
+    "sheared-gradient/poroelastic/o3/single": {
+      "energy-momentum": 1e-05,
+      "energy-poroelastic-kinetic-energy": 1e-05,
+      "energy-poroelastic-strain-energy": 1e-05,
+      "stress": 1e-05,
+      "velocity": 1e-05
+    },
+    "sheared-gradient/poroelastic/o4/double": {
+      "energy-momentum": 1e-12,
+      "energy-poroelastic-kinetic-energy": 1e-12,
+      "energy-poroelastic-strain-energy": 1e-12,
+      "stress": 1e-12,
+      "velocity": 1e-12
+    },
+    "sheared-gradient/poroelastic/o4/single": {
+      "energy-momentum": 1e-05,
+      "energy-poroelastic-kinetic-energy": 1e-05,
+      "energy-poroelastic-strain-energy": 1e-05,
+      "stress": 1e-05,
+      "velocity": 1e-05
+    },
+    "sheared-gradient/poroelastic/o5/double": {
+      "energy-momentum": 1e-12,
+      "energy-poroelastic-kinetic-energy": 1e-12,
+      "energy-poroelastic-strain-energy": 1e-12,
+      "stress": 1e-12,
+      "velocity": 1e-12
+    },
+    "sheared-gradient/poroelastic/o5/single": {
+      "energy-momentum": 1e-05,
+      "energy-poroelastic-kinetic-energy": 1e-05,
+      "energy-poroelastic-strain-energy": 1e-05,
+      "stress": 1e-05,
+      "velocity": 1e-05
+    },
+    "sheared-gradient/poroelastic/o6/double": {
+      "energy-momentum": 1e-12,
+      "energy-poroelastic-kinetic-energy": 1e-12,
+      "energy-poroelastic-strain-energy": 1e-12,
+      "stress": 1e-12,
+      "velocity": 1e-12
+    },
+    "sheared-gradient/poroelastic/o6/single": {
+      "energy-momentum": 1e-05,
+      "energy-poroelastic-kinetic-energy": 1e-05,
+      "energy-poroelastic-strain-energy": 1e-05,
+      "stress": 1e-05,
+      "velocity": 1e-05
+    },
+    "sheared-gradient/viscoelastic/o3/double": {
+      "energy-anelastic-strain-energy": 1.8e-06,
+      "energy-elastic-kinetic-energy": 2.1e-07,
+      "energy-elastic-strain-energy": 1.4e-07,
+      "energy-momentum": 1.6e-07,
+      "energy-viscous-dissipation-rate": 2.1e-06,
+      "stress": 1.4e-05,
+      "velocity": 3.1e-06
+    },
+    "sheared-gradient/viscoelastic/o3/single": {
+      "energy-anelastic-strain-energy": 1e-05,
+      "energy-elastic-kinetic-energy": 1e-05,
+      "energy-elastic-strain-energy": 1e-05,
+      "energy-momentum": 1e-05,
+      "energy-viscous-dissipation-rate": 1e-05,
+      "stress": 2.6e-05,
+      "velocity": 1e-05
+    },
+    "sheared-gradient/viscoelastic/o4/double": {
+      "energy-anelastic-strain-energy": 1.4e-07,
+      "energy-elastic-kinetic-energy": 3.5e-08,
+      "energy-elastic-strain-energy": 1.2e-08,
+      "energy-momentum": 2.5e-08,
+      "energy-viscous-dissipation-rate": 1.8e-07,
+      "stress": 2.2e-06,
+      "velocity": 1.4e-07
+    },
+    "sheared-gradient/viscoelastic/o4/single": {
+      "energy-anelastic-strain-energy": 1e-05,
+      "energy-elastic-kinetic-energy": 1e-05,
+      "energy-elastic-strain-energy": 1e-05,
+      "energy-momentum": 1e-05,
+      "energy-viscous-dissipation-rate": 1e-05,
+      "stress": 1.4e-05,
+      "velocity": 1e-05
+    },
+    "sheared-gradient/viscoelastic/o5/double": {
+      "energy-anelastic-strain-energy": 3.9e-10,
+      "energy-elastic-kinetic-energy": 6.9e-09,
+      "energy-elastic-strain-energy": 2.7e-09,
+      "energy-momentum": 1.4e-09,
+      "energy-viscous-dissipation-rate": 1.2e-09,
+      "stress": 1.4e-07,
+      "velocity": 3.8e-08
+    },
+    "sheared-gradient/viscoelastic/o5/single": {
+      "energy-anelastic-strain-energy": 1e-05,
+      "energy-elastic-kinetic-energy": 1e-05,
+      "energy-elastic-strain-energy": 1.1e-05,
+      "energy-momentum": 1e-05,
+      "energy-viscous-dissipation-rate": 1e-05,
+      "stress": 2.1e-05,
+      "velocity": 1.7e-05
+    },
+    "sheared-gradient/viscoelastic/o6/double": {
+      "energy-anelastic-strain-energy": 1.3e-10,
+      "energy-elastic-kinetic-energy": 2.9e-10,
+      "energy-elastic-strain-energy": 5e-11,
+      "energy-momentum": 5.9e-10,
+      "energy-viscous-dissipation-rate": 5.1e-10,
+      "stress": 2.4e-08,
+      "velocity": 4.1e-09
+    },
+    "sheared-gradient/viscoelastic/o6/single": {
+      "energy-anelastic-strain-energy": 1e-05,
+      "energy-elastic-kinetic-energy": 1e-05,
+      "energy-elastic-strain-energy": 4.5e-05,
+      "energy-momentum": 1e-05,
+      "energy-viscous-dissipation-rate": 1e-05,
+      "stress": 9.1e-05,
+      "velocity": 6e-05
+    }
+  }
+}

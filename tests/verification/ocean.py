@@ -164,6 +164,8 @@ class Ocean:
 
 
 def self_test():
+    """Checks the solution against its equations and conditions; returns the failed
+    checks."""
     failures = []
 
     def check(name, value, limit):
@@ -251,6 +253,7 @@ def self_test():
 
 
 def main(argv=None):
+    """The command line; returns 1 if a check fails."""
     import argparse
     import sys
 

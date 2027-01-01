@@ -277,14 +277,6 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
               for (std::size_t i = 0; i < source.size(); ++i) {
                 localIntegration[cell].sourceCoefficients[i][point] = source[i];
               }
-              if constexpr (NodalSourceDeviation<Cfg>) {
-                // what this point asks for beyond the term the cell already carries, which is the
-                // part a solve done once per cell misses
-                const auto mean = seissol::model::getSourceCoefficients<Cfg>(materialLocal);
-                for (std::size_t i = 0; i < source.size(); ++i) {
-                  localIntegration[cell].sourceDeviation[i][point] = source[i] - mean[i];
-                }
-              }
             }
           }
         } else {
@@ -755,6 +747,13 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
 
       seissol::model::initializeSpecificLocalData<Cfg>(
           materialLocal, timeStepWidth, &localIntegration[cell].specific);
+      if constexpr (NodalSourceDeviation<Cfg>) {
+        // a system solved once per cell takes one source term, and the points bring in the rest
+        seissol::model::splitSource<Cfg>(layer.var<LTS::NodalMaterialData>(Cfg())[cell],
+                                         timeStepWidth,
+                                         localIntegration[cell].sourceDeviation,
+                                         &localIntegration[cell].specific);
+      }
 
       seissol::model::initializeSpecificNeighborData<Cfg>(materialLocal,
                                                           &neighboringIntegration[cell].specific);

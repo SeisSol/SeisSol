@@ -56,21 +56,11 @@ class NoTP {
     return 0;
   }
 
-  template <common::RangeType Type>
-  SEISSOL_HOSTDEVICE static void
-      applyShearHeating(FrictionLawContext<Cfg, Type>& /*ctx*/,
-                        const PointValues<Cfg, Type>& /*normalStress*/,
-                        const PointValues<Cfg, Type>& /*slipRateMagnitude*/,
-                        const StepCoefficients<Type>& /*step*/,
-                        const PointArray<std::int32_t, Cfg, Type>* /*frozen*/ = nullptr) {}
-
-  template <common::RangeType Type>
-  SEISSOL_HOSTDEVICE static void
-      finalizeFluidPressure(FrictionLawContext<Cfg, Type>& /*ctx*/,
-                            const PointValues<Cfg, Type>& /*normalStress*/,
-                            const PointValues<Cfg, Type>& /*slipRateMagnitude*/,
-                            std::uint32_t /*timeIndex*/,
-                            const StepCoefficients<Type>& /*step*/) {}
+  template <common::RangeType Type, typename ShearHeatingT>
+  SEISSOL_HOSTDEVICE static void finalizeFluidPressure(FrictionLawContext<Cfg, Type>& /*ctx*/,
+                                                       const ShearHeatingT& /*shearHeating*/,
+                                                       std::uint32_t /*timeIndex*/,
+                                                       const StepCoefficients<Type>& /*step*/) {}
 };
 
 } // namespace seissol::dr::friction_law

@@ -19,8 +19,8 @@
 #include "Core/Memory/Typedefs.h"
 #include "Core/Monitoring/Metric.h"
 #include "Core/Parallel/Runtime/Stream.h"
-#include "Features/Plasticity/Physics/DruckerPrager.h"
 #include "Features/Plasticity/Physics/Plasticity.h"
+#include "GeneratedCode/init.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Datastructures.h"
@@ -70,7 +70,10 @@ PlasticityEstimate estimateOf() {
 /// after those of the other.
 template <typename Cfg>
 constexpr std::size_t offsetOf(std::size_t quantity) {
-  return quantity * (tensor::QStress<Cfg>::size() / model::plasticity::StressComponents);
+  constexpr std::size_t Distance = kernels::LastStride<init::Q<Cfg>>;
+  static_assert(kernels::LastStride<init::QStress<Cfg>> == Distance,
+                "the kernel takes the stress to lie as the unknowns of the cell do");
+  return quantity * Distance;
 }
 
 /// Binds what the correction by the kernel `krnl` needs besides the stress: the pressure in the

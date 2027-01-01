@@ -48,6 +48,7 @@
 #include <cstddef>
 #include <random>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace seissol::unit_test {
@@ -102,6 +103,47 @@ Eigen::MatrixXd sourceOf(const seissol::model::PoroElasticMaterial& material) {
   return denseOf(view, NQ, NQ);
 }
 
+/// The predictor of a cell for the time step `dt`, with the data that the setup prepares.
+template <typename Cfg>
+void predict(const LocalIntegrationData<Cfg>& cell,
+             const Real<Cfg>* dofs,
+             double dt,
+             Real<Cfg>* spaceTime,
+             Real<Cfg>* integrated) {
+  kernel::spaceTimePredictor<Cfg> krnl;
+  krnl.bindGlobals(seissol::Pool<Cfg>::host());
+  kernels::bindStarOperands<Cfg>(krnl, cell);
+  kernels::bindSourceDeviationOperands(krnl, cell);
+  for (std::size_t quantity = 0; quantity < model::PoroElasticMaterial::NumQuantities; ++quantity) {
+    krnl.Zinv(quantity) =
+        cell.specific.Zinv + yateto::computeFamilySize<tensor::Zinv<Cfg>>(1, quantity);
+  }
+  for (std::size_t i = 0; i < model::PoroElasticMaterial::StiffSourceRows.size(); ++i) {
+    krnl.G(i) = cell.specific.G[i] * dt;
+  }
+  krnl.Q = dofs;
+  krnl.I = integrated;
+  krnl.timestep = dt;
+  krnl.spaceTimePredictor = spaceTime;
+  krnl.execute();
+}
+
+/// The matrices that take a field to the sample points and back.
+template <typename Cfg>
+std::pair<Eigen::MatrixXd, Eigen::MatrixXd> samplingMatrices() {
+  using real = Real<Cfg>;
+  constexpr std::size_t Basis = tensor::Q<Cfg>::Shape[multisim::BasisDim<Cfg>];
+  constexpr std::size_t Points = MaterialSampleCount<Cfg>;
+  return {denseOf(init::materialEval<Cfg>::view::create(
+                      const_cast<real*>(init::materialEval<Cfg>::Values)),
+                  Points,
+                  Basis),
+          denseOf(init::materialProject<Cfg>::view::create(
+                      const_cast<real*>(init::materialProject<Cfg>::Values)),
+                  Basis,
+                  Points)};
+}
+
 } // namespace nodalspacetime
 
 TEST_CASE_TEMPLATE_DEFINE("Space time predictor at the material samples" *
@@ -140,8 +182,7 @@ TEST_CASE_TEMPLATE_DEFINE("Space time predictor at the material samples" *
         }
       }
 
-      // the cell's own material, and one per sample point around it
-      const auto cellMaterial = drawMaterial(1.0);
+      // one material per sample point, around the one of the cell
       std::vector<Material> sampled;
       for (std::size_t point = 0; point < Points; ++point) {
         const double offset =
@@ -159,26 +200,15 @@ TEST_CASE_TEMPLATE_DEFINE("Space time predictor at the material samples" *
       // at every point the operator is formed at, where a cell may be curved
       initializer::CurvedCell<Cfg>::setConstantGradients(inverse,
                                                          localIntegration.referenceGradients);
-      const auto meanSource = seissol::model::getSourceCoefficients<Cfg>(cellMaterial);
       for (std::size_t point = 0; point < Points; ++point) {
         const auto coefficients = seissol::model::getStarCoefficients<Cfg>(sampled[point]);
         for (std::size_t i = 0; i < coefficients.size(); ++i) {
           localIntegration.materialCoefficients[i][point] = coefficients[i];
         }
-        const auto source = seissol::model::getSourceCoefficients<Cfg>(sampled[point]);
-        for (std::size_t i = 0; i < source.size(); ++i) {
-          localIntegration.sourceCoefficients[i][point] = source[i];
-          if constexpr (NodalSourceDeviation<Cfg>) {
-            localIntegration.sourceDeviation[i][point] = source[i] - meanSource[i];
-          }
-        }
       }
-
-      // the time system, factorised for the cell
-      alignas(Alignment) std::array<real, tensor::ET<Cfg>::size()> sourceData{};
-      auto sourceView = init::ET<Cfg>::view::create(sourceData.data());
-      seissol::model::getTransposedSourceCoefficientTensor<Cfg>(cellMaterial, sourceView);
-      std::array<std::array<real, tensor::Zinv<Cfg>::size(0)>, NQ> zMatrix{};
+      // the time system, factorised for the cell, and what the points deviate from it
+      seissol::model::splitSource<Cfg>(
+          sampled, Dt, localIntegration.sourceDeviation, &localIntegration.specific);
 
       alignas(PagesizeStack) std::array<real, tensor::spaceTimePredictor<Cfg>::size()> stp{};
       alignas(PagesizeStack) std::array<real, tensor::I<Cfg>::size()> integrated{};
@@ -196,42 +226,20 @@ TEST_CASE_TEMPLATE_DEFINE("Space time predictor at the material samples" *
         }
       }
 
-      kernel::spaceTimePredictor<Cfg> krnl;
-      krnl.bindGlobals(seissol::Pool<Cfg>::host());
-      kernels::bindStarOperands<Cfg>(krnl, localIntegration);
-      kernels::bindSourceDeviationOperands(krnl, localIntegration);
-      for (std::size_t quantity = 0; quantity < NQ; ++quantity) {
-        auto zinv = init::Zinv<Cfg>::template view<0>::create(zMatrix[quantity].data());
-        seissol::model::calcZinv<Cfg>(
-            zinv, sourceView, quantity, seissol::model::isStiffRow<Material>(quantity), Dt);
-        krnl.Zinv(quantity) = zMatrix[quantity].data();
-      }
-      for (std::size_t i = 0; i < Material::StiffSourceRows.size(); ++i) {
-        const auto& row = Material::StiffSourceRows[i];
-        krnl.G(i) = sourceView(row.quantity, row.target) * Dt;
-      }
-      krnl.Q = dofs.data();
-      krnl.I = integrated.data();
-      krnl.timestep = Dt;
-      krnl.spaceTimePredictor = stp.data();
-      krnl.execute();
+      predict<Cfg>(localIntegration, dofs.data(), Dt, stp.data(), integrated.data());
 
       // The residual of the system, with the operator assembled where the build
       // forms it: project a mode onto the samples, apply the star and the
       // deviation of the source there, and project back with the weights of the
       // rule the samples are the points of.
-      const auto evaluate = denseOf(
-          init::materialEval<Cfg>::view::create(const_cast<real*>(init::materialEval<Cfg>::Values)),
-          Points,
-          Basis);
-      const auto project = denseOf(init::materialProject<Cfg>::view::create(
-                                       const_cast<real*>(init::materialProject<Cfg>::Values)),
-                                   Basis,
-                                   Points);
+      const auto matrices = samplingMatrices<Cfg>();
+      const auto& evaluate = matrices.first;
+      const auto& project = matrices.second;
       const auto timeOperator = denseOf(
           init::Z<Cfg>::view::create(const_cast<real*>(init::Z<Cfg>::Values)), Order, Order);
       const auto wHat = init::wHat<Cfg>::Values;
-      const auto cellSource = sourceOf<Cfg>(cellMaterial);
+      const auto cellSource =
+          denseOf(init::ET<Cfg>::view::create(localIntegration.specific.sourceMatrix), NQ, NQ);
 
       auto viewStp = init::spaceTimePredictor<Cfg>::view::create(stp.data());
       for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
@@ -276,15 +284,14 @@ TEST_CASE_TEMPLATE_DEFINE("Space time predictor at the material samples" *
         // every member of a family has a layout of its own
         const auto addDirection = [&](auto tag) {
           constexpr std::size_t Dim = decltype(tag)::value;
-          Eigen::MatrixXd stiffness =
+          const Eigen::MatrixXd stored =
               denseOf(init::kDivMT<Cfg>::template view<Dim>::create(
                           const_cast<real*>(init::kDivMT<Cfg>::Values[Dim])),
                       Basis,
                       Basis);
-          if constexpr (Cfg::NumSimulations > 1) {
-            // the matrices of the reference cell are stored transposed for fused simulations
-            stiffness.transposeInPlace();
-          }
+          // the matrices of the reference cell are stored transposed for fused simulations
+          const Eigen::MatrixXd stiffness =
+              Cfg::NumSimulations > 1 ? Eigen::MatrixXd(stored.transpose()) : stored;
           const Eigen::MatrixXd atPoints = evaluate * stiffness * field;
           Eigen::MatrixXd applied = Eigen::MatrixXd::Zero(Points, NQ * Order);
           for (std::size_t point = 0; point < Points; ++point) {
@@ -368,6 +375,108 @@ TEST_CASE_TEMPLATE_DEFINE("Space time predictor at the material samples" *
   }
 }
 TEST_CASE_TEMPLATE_APPLY(NodalSpaceTimePredictor, ConfigsOfSolver<SolverType::STP>);
+
+// The drag stops the fluid in the pores within a small part of a time step, and it may change by
+// orders of magnitude inside a cell, as the permeability does. Where nothing but the source term
+// acts, the fluid comes to rest at every point then, step by step: the predictor takes one source
+// term for the system in time of the whole cell, but what it leaves of the drag at a point must not
+// come back larger than it was.
+TEST_CASE_TEMPLATE_DEFINE("A pore fluid comes to rest however much its drag varies in the cell" *
+                              doctest::test_suite("kernel"),
+                          Cfg,
+                          VaryingDrag) {
+  using namespace nodalspacetime;
+  using real = Real<Cfg>;
+  using Material = seissol::model::PoroElasticMaterial;
+
+  if constexpr (NodalMaterial<Cfg>) {
+    constexpr std::size_t NQ = Material::NumQuantities;
+    constexpr std::size_t Basis = tensor::Q<Cfg>::Shape[multisim::BasisDim<Cfg>];
+    constexpr std::size_t Points = MaterialSampleCount<Cfg>;
+    // the velocities of the fluid relative to the solid
+    constexpr std::size_t FirstFluid = 10;
+    constexpr std::size_t Steps = 20;
+    // how often the drag stops the fluid within a step at the point where it is the largest
+    constexpr double Stiffness = 100.0;
+
+    // the drag at all points alike, then up to 4 and up to 100 times as large at some as at others
+    for (const double ratio : {1.0, 4.0, 100.0}) {
+      std::vector<Material> sampled;
+      double largest = 0.0;
+      for (std::size_t point = 0; point < Points; ++point) {
+        // (the drag goes with the inverse square of the scale)
+        const double share = static_cast<double>(point) / static_cast<double>(Points - 1);
+        sampled.push_back(drawMaterial(std::pow(ratio, 0.5 * share)));
+        const auto source = sourceOf<Cfg>(sampled.back());
+        largest = std::max(largest, std::abs(source(FirstFluid, FirstFluid)));
+      }
+      const double dt = Stiffness / largest;
+
+      // (without gradients: no waves)
+      LocalIntegrationData<Cfg> cell{};
+      seissol::model::splitSource<Cfg>(sampled, dt, cell.sourceDeviation, &cell.specific);
+
+      // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
+      std::mt19937 rng(20261231);
+      std::uniform_real_distribution<real> unit(-1.0, 1.0);
+      alignas(PagesizeStack) std::array<real, tensor::spaceTimePredictor<Cfg>::size()> stp{};
+      alignas(PagesizeStack) std::array<real, tensor::I<Cfg>::size()> integrated{};
+      alignas(PagesizeStack) std::array<real, tensor::Q<Cfg>::size()> dofs{};
+      auto viewQ = init::Q<Cfg>::view::create(dofs.data());
+      auto viewI = init::I<Cfg>::view::create(integrated.data());
+      for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
+        for (std::size_t quantity = FirstFluid; quantity < NQ; ++quantity) {
+          for (std::size_t mode = 0; mode < Basis; ++mode) {
+            multisim::multisimWrap<Cfg>(viewQ, sim, mode, quantity) = unit(rng);
+          }
+        }
+      }
+
+      const auto matrices = samplingMatrices<Cfg>();
+      const auto fluidAtPoints = [&](auto& view, std::size_t sim) {
+        Eigen::MatrixXd modes(Basis, NQ - FirstFluid);
+        for (std::size_t mode = 0; mode < Basis; ++mode) {
+          for (std::size_t quantity = FirstFluid; quantity < NQ; ++quantity) {
+            modes(mode, quantity - FirstFluid) =
+                multisim::multisimWrap<Cfg>(view, sim, mode, quantity);
+          }
+        }
+        return Eigen::MatrixXd(matrices.first * modes);
+      };
+      std::vector<double> before(Cfg::NumSimulations);
+      for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
+        before[sim] = fluidAtPoints(viewQ, sim).norm();
+      }
+
+      for (std::size_t step = 0; step < Steps; ++step) {
+        predict<Cfg>(cell, dofs.data(), dt, stp.data(), integrated.data());
+        // the source term of every point on the time integral, as the volume term takes it
+        for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
+          Eigen::MatrixXd rate = fluidAtPoints(viewI, sim);
+          for (std::size_t point = 0; point < Points; ++point) {
+            rate.row(point) *= sourceOf<Cfg>(sampled[point])(FirstFluid, FirstFluid);
+          }
+          const Eigen::MatrixXd update = matrices.second * rate;
+          for (std::size_t mode = 0; mode < Basis; ++mode) {
+            for (std::size_t quantity = FirstFluid; quantity < NQ; ++quantity) {
+              multisim::multisimWrap<Cfg>(viewQ, sim, mode, quantity) +=
+                  static_cast<real>(update(mode, quantity - FirstFluid));
+            }
+          }
+        }
+      }
+
+      for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
+        const double left = fluidAtPoints(viewQ, sim).norm() / before[sim];
+        INFO("simulation " << sim << ", ratio " << ratio << ", left of the flow " << left);
+        // The slower the drag of a point against the largest one, the less a step resolves it. What
+        // is left decays all the same; the norm over the points is not quite the one that does.
+        CHECK(left < (ratio < 10.0 ? 1.0e-5 : 2.0));
+      }
+    }
+  }
+}
+TEST_CASE_TEMPLATE_APPLY(VaryingDrag, ConfigsOfSolver<SolverType::STP>);
 
 } // namespace seissol::unit_test
 

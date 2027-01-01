@@ -5,6 +5,9 @@
 #
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
+"""The solver for equations with a stiff source term: an implicit predictor in space and
+time."""
+
 import numpy as np
 from kernels.basis import shared
 from kernels.common import generate_kernel_name_prefix
@@ -17,6 +20,7 @@ from .linearck import LinearCK
 
 
 def choose(n, k):
+    """The binomial coefficient, n choose k."""
     num = np.prod(np.arange(n, n - k, -1))
     denom = np.prod(np.arange(1, k + 1))
     return num // denom
@@ -469,6 +473,12 @@ class STP(LinearCK):
                     # the material varies, what is left after those steps is the
                     # scheme's own truncation error, since each step carries a
                     # factor of the timestep.
+                    #
+                    # A stiff source term is the exception: what a step carries of
+                    # its deviation at the points is the ratio of that to the term
+                    # the system is solved with. The setup chooses this term such
+                    # that the ratio stays below one (splitSource in
+                    # WavePropagation/Solver/STP/Setup.h).
                     for iteration in range(self.order):
                         kernels.append(initialField())
                         if iteration > 0:

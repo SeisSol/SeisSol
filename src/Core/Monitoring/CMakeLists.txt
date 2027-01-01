@@ -7,6 +7,7 @@
 
 add_library(seissol-monitoring OBJECT
     Counters.cpp
+    CrashHint.cpp
     DeviceTimeline.cpp
     DeviceTimer.cpp
     Energy/Discovery.cpp

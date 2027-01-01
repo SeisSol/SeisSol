@@ -260,6 +260,14 @@ TEST_CASE("The sensors of a node" * doctest::test_suite("monitoring") *
     CHECK(sensors[0]->part() == Part::Devices);
     CHECK(sensors[0]->source() == "hwmon");
   }
+
+  SUBCASE("The GPUs of Intel count without a library, where their driver does") {
+    // (instead of the AMD GPU, whose libraries would look at the GPUs of this machine)
+    root.write("sys/bus/pci/devices/0000:c1:00.0/vendor", "0x8086");
+    const auto sensors = monitoring::energy::nodeSensors(root.str());
+    REQUIRE(sensors.size() == 4);
+    CHECK(find(sensors, "hwmon/hwmon2/xe") != nullptr);
+  }
 }
 
 TEST_CASE("The energy meter counts the nodes" * doctest::test_suite("monitoring")) {

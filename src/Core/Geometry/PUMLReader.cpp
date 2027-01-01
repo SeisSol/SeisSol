@@ -1278,14 +1278,9 @@ void PUMLReader::getMesh(const PumlMesh& meshTopology,
 
   // Set vertices
   vertices_.resize(verticesGeometry.size());
-  std::vector<PUML::LocalId> preElements;
   for (std::size_t i = 0; i < verticesGeometry.size(); i++) {
     std::copy_n(
         verticesGeometry[i].coordinate(), vertices_[i].coords.size(), vertices_[i].coords.begin());
-
-    PUML::Upward::cells(meshGeometry, verticesGeometry[i], preElements);
-    vertices_[i].elements.resize(preElements.size());
-    std::ranges::copy(preElements, vertices_[i].elements.begin());
   }
 
   // the neighborSide needs to be _inferred_ here.

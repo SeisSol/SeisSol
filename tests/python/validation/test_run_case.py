@@ -2,8 +2,12 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Tests of what tests/verification/run_case.py takes for a report of a sanitizer."""
+"""
+Tests of tests/verification/run_case.py: what it takes for a report of a sanitizer, and where the
+ranks of a run share memory.
+"""
 
+import os
 import sys
 from pathlib import Path
 
@@ -76,3 +80,38 @@ def test_reports_of_other_sanitizers_count():
     log = "SUMMARY: AddressSanitizer: heap-buffer-overflow /src/a.cpp:12 in f()\n"
     assert run_case.sanitizer_reports(log + race(*RUNTIME)) == [log.strip()]
     assert run_case.sanitizer_reports("no report\n") == []
+
+
+def test_the_ranks_of_each_run_share_memory_in_a_directory_of_their_own(
+    tmp_path, monkeypatch
+):
+    """Runs at the same time do not meet, whatever Open MPI calls their files."""
+    monkeypatch.setattr(run_case, "SHARED_MEMORY", tmp_path)
+    environment = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.startswith("OMPI_MCA_")
+    }
+    script = "import os; print(os.environ.get('OMPI_MCA_btl_sm_backing_directory'))"
+
+    def directory_of_run(ranks):
+        returncode, output = run_case.run_ranks(
+            [sys.executable, "-c", script],
+            tmp_path / "run.log",
+            ranks,
+            cwd=tmp_path,
+            env=environment,
+        )
+        assert returncode == 0
+        return output.decode().strip()
+
+    first, second = directory_of_run(2), directory_of_run(2)
+    assert Path(first).parent == Path(second).parent == tmp_path
+    assert first != second
+    # nothing stays behind
+    assert [path.name for path in tmp_path.iterdir()] == ["run.log"]
+    # a single rank shares its memory with nobody
+    assert directory_of_run(1) == "None"
+    # what the environment says counts
+    environment["OMPI_MCA_btl_sm_backing_directory"] = "/elsewhere"
+    assert directory_of_run(2) == "/elsewhere"

@@ -39,6 +39,8 @@
 # @section DESCRIPTION
 #
 
+"""The window of the receiver viewer."""
+
 from PyQt5.QtGui import *
 from PyQt5.QtWidgets import *
 from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg as FigureCanvas
@@ -60,6 +62,8 @@ import scipy.interpolate
 import scipy.integrate
 
 class View(QWidget):
+  """Draws the waveforms of the selected receivers of one or more folders, after the
+  filters."""
 
   def __init__(self, parent = None):
     super(View, self).__init__(parent)
@@ -142,6 +146,7 @@ class View(QWidget):
     layout.addLayout(filterLayout)
 
   def addNavigation(self, noclose = False):
+    """Adds a list of receivers. `noclose` is for the first one, which stays."""
     navigation = Navigation.Navigation(noclose)
     navigation.activeItemChanged.connect(self.plot)
     navigation.folderChanged.connect(self.navigationFolderChanged)
@@ -151,20 +156,24 @@ class View(QWidget):
     self.navigations.append(navigation)
 
   def navigationFolderChanged(self, oldFolder, newFolder):
+    """Watches the new folder of a list instead of the old one."""
     self.__watchdog.removeFolder(oldFolder)
     self.__watchdog.addFolder(newFolder)
 
   def closeNavigation(self, widget):
+    """Removes a list of receivers."""
     self.navigations.remove(widget)
     self.navigationLayout.removeWidget(widget)
     widget.deleteLater()
     self.plot()
 
   def refreshAll(self):
+    """Reads all folders again."""
     for navigation in self.navigations:
         navigation.refreshFolder()
 
   def plot(self):
+    """Draws the selected waveforms anew."""
     wfc = [wf for nav in self.navigations for wf in nav.getActiveWaveforms()]
     for filt in self.filters:
       if filt.isChecked():
@@ -249,6 +258,7 @@ class View(QWidget):
     self.canvas.draw()
 
   def savePlots(self):
+    """Asks for a pattern of file names and saves one plot per row of the lists."""
     filetypes = self.canvas.get_supported_filetypes_grouped()
     defaultFiletype = self.canvas.get_default_filetype()
     filters = []

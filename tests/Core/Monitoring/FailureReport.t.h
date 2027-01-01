@@ -7,6 +7,7 @@
 
 #include <doctest.h>
 
+#include "Core/Monitoring/CrashHint.h"
 #include "Core/Monitoring/FailureReport.h"
 #include "Core/Monitoring/RunSummary.h"
 #include "Core/Parallel/SystemInfo.h"
@@ -229,6 +230,28 @@ TEST_CASE("A crash marks the run summary as failed" * doctest::test_suite("monit
   summary.finish();
   std::filesystem::remove(path);
   std::filesystem::remove(prefix + "-epochs.csv");
+}
+
+TEST_CASE("The report of a crash ends with the hint of what ran" *
+          doctest::test_suite("monitoring")) {
+  const std::string path = "crash-hint-test.txt";
+  inChild([&path] {
+    if (std::freopen(path.c_str(), "w", stderr) == nullptr) {
+      return;
+    }
+    monitoring::writeCrashHint();
+    {
+      const monitoring::CrashHint outer("the outer one.");
+      {
+        const monitoring::CrashHint inner("the inner one.");
+        monitoring::writeCrashHint();
+      }
+      monitoring::writeCrashHint();
+    }
+    monitoring::writeCrashHint();
+  });
+  CHECK(fileContent(path) == "Hint: the inner one.\nHint: the outer one.\n");
+  std::filesystem::remove(path);
 }
 #endif
 

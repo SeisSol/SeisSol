@@ -46,6 +46,9 @@
 # output:
 # rec.vtp receiver coordinates in vtk format
 
+"""Writes the receivers of a parameter file to rec.vtp. It reads the format of the
+parameters that SeisSol had before the namelists."""
+
 import sys
 
 try:

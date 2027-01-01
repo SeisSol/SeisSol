@@ -11,7 +11,7 @@
 # * E741: TODO; might be adjusted. However, the usage of `self.I` is clear
 # * E731: decreases readability
 # * E203: decreases readability; actually applied by black
-# * D10*: de-facto TODO
+# * D10*: pylint looks for missing docstrings (it knows which methods override another one)
 #
 # reason(s) for directory exclusion:
 # * preprocessing: TODO, to be exluded from the repository
