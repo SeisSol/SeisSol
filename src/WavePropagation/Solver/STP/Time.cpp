@@ -330,12 +330,11 @@ void Spacetime<Cfg>::computeBatchedAder(
       bindSystem(predictor.system);
       const auto atStart =
           init::wHat<Cfg>::view::create(const_cast<real*>(init::wHat<Cfg>::Values));
-      static_assert(Chain::LevelSize == tensor::predictorLevel<Cfg>::size());
       for (std::size_t i = 0; i < Chain::Steps; ++i) {
         for (std::size_t level = 0; level < Chain::Levels; ++level) {
           predictor.levelOperator.timeBasisAtStart = atStart(level);
           SEISSOL_BIND_BATCH(
-              predictor.levelOperator, predictorLevel, predictors, level * Chain::LevelSize);
+              predictor.levelOperator, predictorLevel, predictors, level * Chain::LevelDistance);
           execute(predictor.levelOperator);
         }
         execute(predictor.system);

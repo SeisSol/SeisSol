@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A layer that softens with the square of the height z over its middle: all moduli follow
+# 1 - (z / L)^2 with L = 65.35 m, down to 41 % at its surfaces, z = -50 and 50 (see graded.py).
+# All else is the same everywhere. A porous solid takes the moduli of the grains and of the fluid,
+# which fall alike, on top.
+!Switch
+[mu, lambda, bulk_solid, bulk_fluid]: !AffineMap
+  matrix:
+    height: [0.0, 0.0, 1.0]
+  translation:
+    height: 0.0
+  components: !PolynomialMap
+    map:
+      mu: [-7491963.503012073, 0.0, 32000000000.0]
+      lambda: [-7257839.643542945, 0.0, 31000000000.0]
+      bulk_solid: [-18729908.757530183, 0.0, 80000000000.0]
+      bulk_fluid: [-585309.6486728182, 0.0, 2500000000.0]
+[rho, Qp, Qs, porosity, tortuosity, permeability, viscosity, rho_fluid]: !ConstantMap
+  map:
+    rho: 2700.0
+    Qp: 120.0
+    Qs: 60.0
+    porosity: 0.2
+    tortuosity: 3.0
+    permeability: 6.0e-13
+    viscosity: 1.0e-3
+    rho_fluid: 1040.0

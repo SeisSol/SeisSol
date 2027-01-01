@@ -35,9 +35,11 @@ import json
 import math
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 # The comparisons compute with numpy in one thread each. CTest runs them side by side, with each
@@ -58,6 +60,9 @@ for _variable in (
 
 # the return code CTest is told to read as "skipped"
 SKIP_RETURN_CODE = 77
+
+# where Open MPI has the files through which the ranks of a node share memory, on Linux
+SHARED_MEMORY = Path("/dev/shm")
 
 SECTION = re.compile(r"^\s*&(\w+)")
 ASSIGNMENT = re.compile(r"^(\s*)([A-Za-z_]\w*)(\s*=\s*)(.*)$")
@@ -1638,18 +1643,83 @@ def record(path, payload):
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
+def started_processes(pid):
+    """The process, and all processes that it has started, directly or through others (on Linux)."""
+    children = {}
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            # behind the name of the program, which may hold anything: the state and the parent
+            parent = stat.read_text(errors="replace").rpartition(")")[2].split()[1]
+        except OSError:
+            continue  # over in the meantime
+        children.setdefault(int(parent), []).append(int(stat.parent.name))
+    processes, new = [], [pid]
+    while new:
+        processes.extend(new)
+        new = [child for process in new for child in children.get(process, [])]
+    return processes
+
+
+def write_stacks(pid, log):
+    """Writes the stacks of all threads of a run to its log, as far as the debugger gets at them."""
+    debugger = shlex.split(os.environ.get("SEISSOL_CASE_DEBUGGER", "gdb"))
+    for process in started_processes(pid):
+        log.write(f"\nThe stacks of process {process}:\n".encode())
+        log.flush()
+        command = [*debugger, "-batch", "-ex", "thread apply all backtrace"]
+        try:
+            subprocess.run(
+                [*command, "-p", str(process)],
+                check=False,
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                timeout=300,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            log.write(f"{error}\n".encode())
+            log.flush()
+
+
 def run_logged(command, path, **arguments):
     """
     Runs a command whose output (both streams) goes to a file, from its start on: CTest ends a run
-    that hangs, and then this is all that tells where it was.
+    that hangs, and then this is all that tells where it was. If it takes longer than
+    SEISSOL_CASE_STACKS_AFTER seconds (from the environment), the stacks of its threads go there too.
 
     Returns its exit code and the output.
     """
+    limit = float(os.environ.get("SEISSOL_CASE_STACKS_AFTER") or "inf")
     with open(path, "wb") as log:
-        completed = subprocess.run(
-            command, check=False, stdout=log, stderr=subprocess.STDOUT, **arguments
-        )
-    return completed.returncode, path.read_bytes()
+        with subprocess.Popen(
+            command, stdout=log, stderr=subprocess.STDOUT, **arguments
+        ) as run:
+            try:
+                run.wait(limit if limit < math.inf else None)
+            except subprocess.TimeoutExpired:
+                write_stacks(run.pid, log)
+    return run.returncode, path.read_bytes()
+
+
+def run_ranks(command, path, ranks, cwd, env):
+    """
+    Runs a command that starts `ranks` ranks, as run_logged does; several ranks get a directory of
+    their own for the memory that they share.
+
+    Open MPI names the files of this memory after the node, the user and a number of 16 bits for the
+    run, a hash of the process id of mpiexec. Two runs at the same time that get the same number
+    write into each other's memory: where CTest had started dozens of them side by side, one crashed
+    in an MPI_Allreduce, and another one waited in MPI_Init until its time was up.
+    """
+    if ranks == 1 or not os.access(SHARED_MEMORY, os.W_OK):
+        return run_logged(command, path, cwd=cwd, env=env)
+    with tempfile.TemporaryDirectory(prefix="seissol-", dir=SHARED_MEMORY) as directory:
+        # for the messages of Open MPI 5, for those of Open MPI 4, and for the windows of both
+        own = {
+            f"OMPI_MCA_{part}_backing_directory": directory
+            for part in ("btl_sm", "btl_vader", "osc_sm")
+        }
+        return run_logged(command, path, cwd=cwd, env={**own, **env})
 
 
 def _command_run(args):
@@ -1891,9 +1961,10 @@ def _command_run(args):
     if args.restart is not None:
         before_command = launch + [args.binary, "parameters-before-restart.par"]
         print("running up to the restart:", " ".join(before_command), flush=True)
-        before_returncode, _ = run_logged(
+        before_returncode, _ = run_ranks(
             before_command,
             work / "seissol-before-restart.log",
+            args.ranks,
             cwd=work,
             env=environment,
         )
@@ -1947,8 +2018,8 @@ def _command_run(args):
 
     files_before = files_below(work / Path(prefix).parent)
     print("running:", " ".join(command), flush=True)
-    returncode, output = run_logged(
-        command, work / "seissol.log", cwd=work, env=environment
+    returncode, output = run_ranks(
+        command, work / "seissol.log", args.ranks, cwd=work, env=environment
     )
     # the lines as Python reads text: on Windows, they end in \r\n, which the
     # patterns below, anchored at the end of a line, would not match
@@ -5132,12 +5203,13 @@ def receiver_deviations(work, prefix, fields_at):
     return {kind: value / largest[kind] for kind, value in deviations.items()}
 
 
-def judge_oscillation(args, result, capabilities, deviations):
-    """Judge the deviations of a case from its exact oscillation by the table of
-    thresholds, record them in `result`, and return the return code."""
+def judge_solution(args, result, capabilities, deviations):
+    """Judge the deviations of a case from its exact solution by the table of
+    thresholds, by those of `args.entry` if that names another case, record them
+    in `result`, and return the return code."""
     key = (
-        f"{args.name}/{capabilities['equations']}/o{capabilities['order']}/"
-        f"{capabilities['precision']}"
+        f"{getattr(args, 'entry', None) or args.name}/{capabilities['equations']}/"
+        f"o{capabilities['order']}/{capabilities['precision']}"
     )
     problems = judge_deviations(args.thresholds, key, deviations, args.record)
     result["status"] = "run"
@@ -5176,7 +5248,7 @@ def _command_ring(args):
 
     prefix = parameters.get("Output", "OutputFile")
     deviations = receiver_deviations(work, prefix, fields_at)
-    return judge_oscillation(args, result, capabilities, deviations)
+    return judge_solution(args, result, capabilities, deviations)
 
 
 def _command_ocean(args):
@@ -5240,7 +5312,146 @@ def _command_ocean(args):
     for norm in ("L2_rel", "LInf_rel"):
         deviations[norm] = max(norms[norm].values())
 
-    return judge_oscillation(args, result, capabilities, deviations)
+    return judge_solution(args, result, capabilities, deviations)
+
+
+def _command_sheared(args):
+    """Hold a solid that is sheared at a constant rate in planes across which it
+    varies against its exact relaxation (see sheared.py): the stress and the
+    velocity at the receivers, relative to the largest of either there, and the
+    energies and the momentum, which the energy output sums up over the cells."""
+    import easimodel
+    import fault1d
+    import numpy as np
+    import sheared
+
+    result = {"name": f"exact-{args.name}"}
+    case, returncode = case_to_judge(args, result)
+    if case is None:
+        return returncode
+
+    work = Path(args.work)
+    capabilities = json.loads(Path(args.capabilities).read_text(encoding="utf-8"))
+    parameters = ParameterFile((work / "parameters.par").read_text(encoding="utf-8"))
+    material = easimodel.load(work / parameters.get("equations", "MaterialFileName"))
+    initial = easimodel.load(work / parameters.get("IniCondition", "filename"))
+    rate = easimodel.evaluate_at(initial, (1.0, 0.0, 0.0))["v2"]
+    attenuation = attenuation_of(parameters, int(capabilities.get("mechanisms", 0)))
+    # an anisotropic solid takes the moduli of the isotropic one that the file has
+    porous = capabilities["equations"] == "poroelastic"
+    medium = "poroelastic" if porous else "elastic"
+
+    def medium_at(z):
+        values = easimodel.evaluate_at(material, (0.0, 0.0, z))
+        return fault1d.medium_of({None: values}, None, attenuation, medium)
+
+    solid = sheared.ShearedSolid(medium_at, rate)
+
+    def fields_at(point, times):
+        still = ("v1", "v3", "s_xx", "s_yy", "s_zz", "s_yz", "s_xz")
+        still += ("p", "v1_f", "v2_f", "v3_f")
+        fields = dict.fromkeys(still, np.zeros(times.shape))
+        fields["v2"] = np.full(times.shape, rate * point[0])
+        return fields | {"s_xy": solid.stress(point[2], times)}
+
+    prefix = parameters.get("Output", "OutputFile")
+    deviations = receiver_deviations(work, prefix, fields_at)
+
+    spec = json.loads(Path(args.mesh_manifest).read_text(encoding="utf-8"))["spec"]
+    origin = spec["origin"] or [-0.5 * length for length in spec["size"]]
+    extent = [(start, start + size) for start, size in zip(origin, spec["size"])]
+    energies = read_energies(energy_file(work, prefix))
+    times = np.asarray(energies[("momentumX", 0)][0])
+    simulations = sum(name == "momentumX" for name, _ in energies)
+    exact = {
+        name: (times, *found) for name, found in solid.energies(times, extent).items()
+    }
+    deviations |= _energy_deviations(exact, times, energies, simulations)
+    return judge_solution(args, result, capabilities, deviations)
+
+
+def _command_graded(args):
+    """Hold a layer that softens towards its surfaces, and that starts to move in
+    one of its modes, against its exact swing (see graded.py): the stress and the
+    velocity at the receivers, relative to the largest of either there, the
+    energies, and the momentum, which stays zero. Refuses files that are not
+    those of the solution."""
+    import easimodel
+    import fault1d
+    import graded
+    import numpy as np
+
+    result = {"name": f"exact-{args.name}"}
+    case, returncode = case_to_judge(args, result)
+    if case is None:
+        return returncode
+
+    work = Path(args.work)
+    capabilities = json.loads(Path(args.capabilities).read_text(encoding="utf-8"))
+    equations = capabilities["equations"]
+    parameters = ParameterFile((work / "parameters.par").read_text(encoding="utf-8"))
+    material = easimodel.load(work / parameters.get("equations", "MaterialFileName"))
+    initial = easimodel.load(work / parameters.get("IniCondition", "filename"))
+    spec = json.loads(Path(args.mesh_manifest).read_text(encoding="utf-8"))["spec"]
+    height = 0.5 * spec["size"][2]
+    length = height / graded.surface_of(args.order)
+
+    values = easimodel.evaluate_at(material, (0.0, 0.0, 0.0))
+    attenuation = attenuation_of(parameters, int(capabilities.get("mechanisms", 0)))
+    if equations in ("acoustic", "viscoacoustic"):
+        # a fluid has the modulus lambda alone, and Qp
+        shear, modulus, dispersion = 0.0, values["lambda"], None
+        if attenuation is not None:
+            dispersion = fault1d.Anelasticity(values["Qp"], values["Qp"], *attenuation)
+            modulus *= dispersion.p_factor
+    else:
+        # an anisotropic solid takes the moduli of the isotropic one that the file has
+        porous = equations == "poroelastic"
+        medium = fault1d.medium_of(
+            {None: values}, None, attenuation, "poroelastic" if porous else "elastic"
+        )
+        shear, modulus = medium.stiffness[3, 3], medium.stiffness[0, 1]
+        dispersion = medium.dispersion
+
+    surface = easimodel.evaluate_at(initial, (0.0, 0.0, height))
+    top = np.polynomial.Legendre.basis(args.order)(height / length)
+    layer = graded.GradedLayer(
+        values["rho"],
+        shear,
+        modulus,
+        dispersion,
+        length,
+        args.order,
+        surface["v1"] / top,
+        surface["v3"] / top,
+    )
+    for z in np.linspace(-height, height, 9):
+        softened = easimodel.evaluate_at(material, (0.0, 0.0, z))
+        for name, value in softened.items():
+            falls = name in ("mu", "lambda", "bulk_solid", "bulk_fluid")
+            wanted = values[name] * (layer.modulus(z) if falls else 1.0)
+            if abs(value - wanted) > 1e-10 * abs(values[name]):
+                raise SystemExit(f"{name} is not the one of a graded layer at z = {z}")
+        begun = easimodel.evaluate_at(initial, (0.0, 0.0, z))
+        moving = layer.fields(z, np.zeros(1))
+        for name in ("v1", "v3"):
+            if abs(begun[name] - moving[name][0]) > 1e-10 * abs(surface[name]):
+                raise SystemExit(f"{name} does not start in the mode at z = {z}")
+
+    prefix = parameters.get("Output", "OutputFile")
+    deviations = receiver_deviations(
+        work, prefix, lambda point, times: layer.fields(point[2], times)
+    )
+    energies = read_energies(energy_file(work, prefix))
+    times = np.asarray(energies[("momentumX", 0)][0])
+    simulations = sum(name == "momentumX" for name, _ in energies)
+    area = spec["size"][0] * spec["size"][1]
+    exact = {
+        name: (times, *found)
+        for name, found in layer.energies(times, height, area).items()
+    }
+    deviations |= _energy_deviations(exact, times, energies, simulations)
+    return judge_solution(args, result, capabilities, deviations)
 
 
 # --------------------------------------------------------------------------
@@ -6655,25 +6866,38 @@ def main(argv=None):
     steady.set_defaults(func=_command_steady)
 
     for name, body, command in (
-        ("ocean", "an ocean on a sphere", _command_ocean),
-        ("ring", "a ring of two media", _command_ring),
+        ("ocean", "the oscillation of an ocean on a sphere", _command_ocean),
+        ("ring", "the oscillation of a ring of two media", _command_ring),
+        ("sheared", "the relaxation of a sheared solid", _command_sheared),
+        (
+            "graded",
+            "the swing of a layer that softens towards its ends",
+            _command_graded,
+        ),
     ):
-        oscillation = commands.add_parser(
-            name, help=f"hold {body} against its exact oscillation"
-        )
-        oscillation.add_argument("--name", required=True)
-        oscillation.add_argument("--case-result", required=True)
-        oscillation.add_argument("--work", required=True)
-        oscillation.add_argument("--capabilities", required=True)
-        oscillation.add_argument("--thresholds", required=True)
-        oscillation.add_argument(
+        solution = commands.add_parser(name, help=f"hold {body} against the exact one")
+        solution.add_argument("--name", required=True)
+        solution.add_argument("--case-result", required=True)
+        solution.add_argument("--work", required=True)
+        solution.add_argument("--capabilities", required=True)
+        solution.add_argument("--thresholds", required=True)
+        if name in ("sheared", "graded"):
+            solution.add_argument("--mesh-manifest", required=True)
+        if name == "graded":
+            solution.add_argument(
+                "--order", type=int, default=5, help="of the Legendre polynomial"
+            )
+            solution.add_argument(
+                "--entry", help="the case whose thresholds hold, if it is another one"
+            )
+        solution.add_argument(
             "--record",
             action="store_true",
             default=bool(os.environ.get("SEISSOL_RECORD_THRESHOLDS")),
             help="print the deviations in a form that can be pasted into the table",
         )
-        oscillation.add_argument("--result")
-        oscillation.set_defaults(func=command)
+        solution.add_argument("--result")
+        solution.set_defaults(func=command)
 
     outputs = commands.add_parser(
         "outputs",

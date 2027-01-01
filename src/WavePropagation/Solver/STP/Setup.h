@@ -12,11 +12,13 @@
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/quantities.h"
 #include "WavePropagation/Physics/Common.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/STP/Data.h"
 #include "WavePropagation/Solver/STP/Solver.h"
 
 #include <Eigen/Dense>
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <yateto.h>
 
@@ -85,13 +87,69 @@ struct ZInvInitializer {
 template <typename Cfg, typename MaterialT>
 struct SolverSetup<kernels::solver::stp::Solver<Cfg>, MaterialT>
     : public SolverSetupDefaults<kernels::solver::stp::Solver<Cfg>, MaterialT> {
+  using Defaults = SolverSetupDefaults<kernels::solver::stp::Solver<Cfg>, MaterialT>;
+
   static void initializeSpecificLocalData(const MaterialT& material,
                                           double timeStepWidth,
                                           kernels::solver::stp::STPLocalData<Cfg>* localData) {
     auto sourceMatrix = init::ET<Cfg>::view::create(localData->sourceMatrix);
     sourceMatrix.setZero();
     MaterialSetup<MaterialT>::getTransposedSourceCoefficientTensor(material, sourceMatrix);
+    factorise(timeStepWidth, localData);
+  }
 
+  /// The source term of a cell whose material varies inside it, in two parts: one for the whole
+  /// cell, which the predictor solves its system in time with (`localData`), and what every sample
+  /// point deviates from that (`deviation`, by coefficient and point). `samples` are the materials
+  /// at the points.
+  ///
+  /// The predictor solves the system once in every step of its fixed point, and takes the
+  /// deviations from the step before. Where the source term is stiff, such a step multiplies an
+  /// error by the ratio of the deviation to the part of the cell. That part is the middle between
+  /// the smallest and the largest value at the points: the ratio is (max - min) / (max + min) then,
+  /// which is below one however much the material varies. The source term of the mean material
+  /// would not do: where the permeability changes by more than a factor of three, the drag at a
+  /// point is more than twice as large, the fixed point diverges, and the field with it.
+  template <typename SamplesT, typename DeviationT>
+  static void splitSource(const SamplesT& samples,
+                          double timeStepWidth,
+                          DeviationT& deviation,
+                          kernels::solver::stp::STPLocalData<Cfg>* localData) {
+    constexpr auto Count = Defaults::NumSourceCoefficients;
+    auto smallest = Defaults::getSourceCoefficients(samples[0]);
+    auto largest = smallest;
+    for (std::size_t point = 1; point < MaterialSampleCount<Cfg>; ++point) {
+      const auto source = Defaults::getSourceCoefficients(samples[point]);
+      for (std::size_t i = 0; i < Count; ++i) {
+        smallest[i] = std::min(smallest[i], source[i]);
+        largest[i] = std::max(largest[i], source[i]);
+      }
+    }
+    std::array<double, Count> ofCell{};
+    for (std::size_t i = 0; i < Count; ++i) {
+      ofCell[i] = 0.5 * (smallest[i] + largest[i]);
+    }
+
+    for (std::size_t point = 0; point < MaterialSampleCount<Cfg>; ++point) {
+      const auto source = Defaults::getSourceCoefficients(samples[point]);
+      for (std::size_t i = 0; i < Count; ++i) {
+        deviation[i][point] = source[i] - ofCell[i];
+      }
+    }
+
+    auto sourceMatrix = init::ET<Cfg>::view::create(localData->sourceMatrix);
+    sourceMatrix.setZero();
+    Defaults::forEachSourceCoefficientEntry(
+        [&](std::size_t coefficient, std::size_t row, std::size_t column, double factor) {
+          sourceMatrix(row, column) = factor * ofCell[coefficient];
+        });
+    factorise(timeStepWidth, localData);
+  }
+
+  private:
+  /// What the predictor reads of the source term of the cell, from its matrix in `localData`.
+  static void factorise(double timeStepWidth, kernels::solver::stp::STPLocalData<Cfg>* localData) {
+    const auto sourceMatrix = init::ET<Cfg>::view::create(localData->sourceMatrix);
     ZInvInitializer<Cfg, MaterialT, 0, MaterialT::NumQuantities, decltype(sourceMatrix)>(
         localData->Zinv, sourceMatrix, timeStepWidth);
 

@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A solid whose pores let a fluid pass less easily the higher they lie: along z, which goes from
+# -50 to 50 in walls162, the permeability falls by 29 %, and by up to 12 % within a cell. All else
+# is the same everywhere.
+!Switch
+[permeability]: !AffineMap
+  matrix:
+    permeability: [0.0, 0.0, -2.0e-15]
+  translation:
+    permeability: 6.0e-13
+[rho, mu, lambda, porosity, tortuosity, viscosity, bulk_solid, rho_fluid, bulk_fluid]: !ConstantMap
+  map:
+    rho: 2700.0
+    mu: 1.7e10
+    lambda: 1.6e10
+    porosity: 0.2
+    tortuosity: 3.0
+    viscosity: 1.0e-3
+    bulk_solid: 8.0e10
+    rho_fluid: 1040.0
+    bulk_fluid: 2.5e9

@@ -477,6 +477,12 @@ class STP(LinearCK):
                     # the material varies, what is left after those steps is the
                     # scheme's own truncation error, since each step carries a
                     # factor of the timestep.
+                    #
+                    # A stiff source term is the exception: what a step carries of
+                    # its deviation at the points is the ratio of that to the term
+                    # the system is solved with. The setup chooses this term such
+                    # that the ratio stays below one (splitSource in
+                    # WavePropagation/Solver/STP/Setup.h).
                     for iteration in range(self.order):
                         kernels.append(initialField())
                         if iteration > 0:

@@ -26,6 +26,13 @@ including the binary payload of that backend, is written through MPI-IO. With
 OpenMPI, selecting ROMIO instead of OMPIO (``OMPI_MCA_io=romio341`` or the ROMIO
 version your installation provides) may also avoid the problem.
 
+With ``SEISSOL_ASYNC_MODE=node``, the processes hand their data over in shared
+memory. OpenMPI 5 with UCX, on a computer without a network card that UCX knows
+(e.g. a workstation), may then print ``OSC UCX component priority set inside
+component query failed`` many times. The first output takes seconds longer, and
+in rare cases, the run hangs while it opens a file (so far seen only in builds
+with the sanitizers). ``OMPI_MCA_osc=^ucx`` avoids all of this.
+
 .. _"holes"-in-the-fault-output:
 
 "Holes" in the fault output
@@ -66,3 +73,13 @@ What can be the reason:
 
 With a shorter ``EnergyOutputInterval``, SeisSol looks more often, and finds the cells before there are many.
 On the CPU, ``SEISSOL_FLOATING_POINT_EXCEPTION=1`` stops the run at the very operation (see :ref:`floating-point-exceptions`).
+
+Wrong results on POWER10
+------------------------
+
+The C library glibc 2.39 to 2.41 has functions for POWER10 that overwrite vector registers whose values their callers rely on:
+``memchr`` (`bug 33059 <https://sourceware.org/bugzilla/show_bug.cgi?id=33059>`__), ``strcmp`` (CVE-2025-5702), and ``strncmp`` from 2.40 on (CVE-2025-5745).
+Programs of all kinds call them, SeisSol e.g. for each number that it writes into its log.
+If the compiler has kept a constant in such a register, the constant is wrong from then on, and with it any result.
+Version 2.42 is without these functions; distributions have repaired their older versions in updates.
+With a glibc that is not repaired, ``GLIBC_TUNABLES=glibc.cpu.hwcaps=-arch_3_1`` in the environment of the run makes it take the functions for older CPUs.

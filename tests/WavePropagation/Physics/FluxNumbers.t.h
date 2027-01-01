@@ -20,7 +20,6 @@
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Real.h"
-#include "FaceCorrector.t.h"
 #include "FaceOperators.h"
 #include "FaceTraces.h"
 #include "GeneratedCode/init.h"

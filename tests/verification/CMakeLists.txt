@@ -41,7 +41,8 @@ endif()
 
 set(SEISSOL_MINITEST_TIMEOUT 300 CACHE STRING
     "Timeout in seconds for a single verification case; one of order 7 or 8, and one whose cells \
-hold a material that varies inside them or are curved, gets four times as much")
+hold a material that varies inside them or are curved, gets four times as much, with a \
+poroelastic medium of order 6 or more twenty times as much")
 set(SEISSOL_MINITEST_MPIEXEC_FLAGS "" CACHE STRING
     "Extra launcher flags for the verification cases, e.g. --oversubscribe on a \
 machine with fewer cores than the rank counts the cases ask for")
@@ -197,6 +198,17 @@ seissol_add_minimesh(NAME box48-small PRESET box48
 # the cases give the Dirichlet faces their ghost state in an easi file
 seissol_add_minimesh(NAME box48-dirichlet PRESET box48 ARGS --bc xmin=dirichlet)
 seissol_add_minimesh(NAME mat48-dirichlet PRESET mat48 ARGS --bc all=dirichlet)
+# two walls, without an end along them
+seissol_add_minimesh(NAME walls162 PRESET box48
+                     ARGS --cells 3,3,3 --periodic y --periodic z
+                          --bc xmin=dirichlet,xmax=dirichlet)
+# two free surfaces, without an end along them; and with curved cells between the two planes
+seissol_add_minimesh(NAME plate162 PRESET box48
+                     ARGS --cells 3,3,3 --periodic x --periodic y
+                          --bc zmin=free-surface,zmax=free-surface)
+seissol_add_minimesh(NAME plate162-bent PRESET box48
+                     ARGS --cells 3,3,3 --periodic x --periodic y
+                          --bc zmin=free-surface,zmax=free-surface --bend 0.03 --flat z)
 # the exact solution of the scenario behind every outer face
 seissol_add_minimesh(NAME skew48-analytical PRESET skew48 ARGS --bc all=analytical)
 
@@ -277,6 +289,22 @@ add_test(NAME verification.ring.self-test
          COMMAND ${Python3_EXECUTABLE}
                  ${CMAKE_CURRENT_SOURCE_DIR}/ring.py self-test)
 set_tests_properties(verification.ring.self-test PROPERTIES
+                     LABELS "verification;smoke")
+
+# the exact relaxation of a solid that is sheared at a constant rate, against the inverse transform of
+# its modulus and the work of the walls
+add_test(NAME verification.sheared.self-test
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/sheared.py self-test)
+set_tests_properties(verification.sheared.self-test PROPERTIES
+                     LABELS "verification;smoke")
+
+# the exact swing of a layer that softens towards its surfaces, against the equations of motion and
+# the balance of its energies
+add_test(NAME verification.graded.self-test
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/graded.py self-test)
+set_tests_properties(verification.graded.self-test PROPERTIES
                      LABELS "verification;smoke")
 
 # the exact slip of a fault along a ring on ring432-fault-upright, against the solution by Bessel
@@ -1879,9 +1907,14 @@ foreach (SEISSOL_VERIFICATION_CONFIG IN LISTS verification_configs)
   endforeach()
   set(SEISSOL_CAP_DRQUADRULE ${DR_QUAD_RULE})
   # a run of order 7 or 8 takes several times as long as one of order 6, and so does one that forms
-  # its operator at the points of a cell
+  # its operator at the points of a cell; the space-time predictor of a poroelastic cell does the
+  # latter for all of its functions of time (see "Cost" in docs/weight-adjusted-cells.rst)
   set(SEISSOL_CASE_TIMEOUT ${SEISSOL_MINITEST_TIMEOUT})
-  if (SEISSOL_CAP_ORDERS GREATER_EQUAL 7 OR SEISSOL_VERIFICATION_CONFIG MATCHES "-(nodal|curved)$")
+  if (SEISSOL_CAP_ORDERS GREATER_EQUAL 6
+      AND SEISSOL_VERIFICATION_CONFIG MATCHES "^poroelastic.*-(nodal|curved)$")
+    math(EXPR SEISSOL_CASE_TIMEOUT "20 * ${SEISSOL_MINITEST_TIMEOUT}")
+  elseif (SEISSOL_CAP_ORDERS GREATER_EQUAL 7
+          OR SEISSOL_VERIFICATION_CONFIG MATCHES "-(nodal|curved)$")
     math(EXPR SEISSOL_CASE_TIMEOUT "4 * ${SEISSOL_MINITEST_TIMEOUT}")
   endif()
   set(SEISSOL_BUILD_CONFIGURATION ${SEISSOL_VERIFICATION_CONFIG})
