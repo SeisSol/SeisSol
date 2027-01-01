@@ -20,6 +20,23 @@
 
 namespace seissol::dr {
 
+/// A matrix for the components of a symmetric tensor, in the order of the quantities.
+using Matrix6 = Eigen::Matrix<double, 6, 6>;
+
+/// The matrix of the map from S' to F S' F^T, F = `jacobian`, on the components of a symmetric
+/// tensor.
+Matrix6 symmetricMap(const Eigen::Matrix3d& jacobian);
+
+/// The energy per volume that the fields of a side have in each other in a cell with the map
+/// `jacobian`: of the symmetric parts with the compliance `compliance` of the material, of the
+/// antisymmetric ones W as (W, W) / (2 G) with its shear modulus. `above` is their part of a higher
+/// degree than the cells have: the coefficients of orthonormal functions in all nine components,
+/// those of the symmetric part first, as rows; the fields as columns.
+Eigen::MatrixXd energyOfFields(const Eigen::MatrixXd& above,
+                               const Eigen::Matrix3d& jacobian,
+                               const Matrix6& compliance,
+                               double shearModulus);
+
 /// Sets up the matrices of a cell with the map of the Jacobian `jacobian`, of the material
 /// `material`, whose fields belong to its side `side`, the face `face` of a fault.
 template <typename Cfg>

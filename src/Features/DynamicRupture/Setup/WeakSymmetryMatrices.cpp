@@ -40,8 +40,6 @@ namespace seissol::dr {
 
 namespace {
 
-using Matrix6 = Eigen::Matrix<double, 6, 6>;
-
 /// The components of a symmetric tensor in the order of the quantities.
 constexpr std::array<std::array<Eigen::Index, 2>, 6> Components{
     {{0, 0}, {1, 1}, {2, 2}, {0, 1}, {1, 2}, {0, 2}}};
@@ -51,23 +49,6 @@ constexpr std::array<std::array<Eigen::Index, 2>, 6> Components{
 constexpr std::array<std::size_t, Cell::Dim> TractionQuantities{0, 3, 5};
 /// The first velocity among the quantities.
 constexpr std::size_t VelocityOffset = 6;
-
-/// The matrix of the map from S' to F S' F^T, F = `jacobian`, on the components of a symmetric
-/// tensor.
-Matrix6 symmetricMap(const Eigen::Matrix3d& jacobian) {
-  Matrix6 map;
-  for (Eigen::Index row = 0; row < 6; ++row) {
-    const auto [c, d] = Components[row];
-    for (Eigen::Index column = 0; column < 6; ++column) {
-      const auto [i, j] = Components[column];
-      map(row, column) = jacobian(c, i) * jacobian(d, j);
-      if (i != j) {
-        map(row, column) += jacobian(c, j) * jacobian(d, i);
-      }
-    }
-  }
-  return map;
-}
 
 /// The matrix D C^-1 of the material: S . D C^-1 T is the product of the stress S with the strain
 /// of the stress T, on the components of the symmetric tensors.
@@ -87,38 +68,6 @@ Matrix6 complianceOf(const model::Material& material) {
   Matrix6 compliance = matrix.inverse();
   compliance.bottomRows<3>() *= 2;
   return compliance;
-}
-
-/// The energy per volume that the fields of a side have in each other in a cell with the map
-/// `jacobian`: of the symmetric parts with the compliance `compliance` of the material, of the
-/// antisymmetric ones W as (W, W) / (2 G) with its shear modulus. `above` is their part of a higher
-/// degree than the cells have: the coefficients of orthonormal functions in all nine components,
-/// those of the symmetric part first, as rows; the fields as columns.
-Eigen::MatrixXd energyOf(const Eigen::MatrixXd& above,
-                         const Eigen::Matrix3d& jacobian,
-                         const Matrix6& compliance,
-                         double shearModulus) {
-  const double scale = scaleOfFields(jacobian);
-  const Matrix6 map = symmetricMap(jacobian) / scale;
-  // of the axial vectors of the antisymmetric parts
-  const Eigen::Matrix3d cofactors = jacobian.determinant() / scale * jacobian.inverse().transpose();
-
-  constexpr Eigen::Index ComponentCount = 9;
-  Eigen::Matrix<double, ComponentCount, ComponentCount> ofComponents;
-  ofComponents.setZero();
-  ofComponents.topLeftCorner<6, 6>() = map.transpose() * compliance * map;
-  // (W : W is twice the square of the axial vector)
-  ofComponents.bottomRightCorner<3, 3>() = cofactors.transpose() * cofactors / shearModulus;
-
-  const Eigen::Index functions = above.rows() / ComponentCount;
-  Eigen::MatrixXd applied = Eigen::MatrixXd::Zero(above.rows(), above.cols());
-  for (Eigen::Index row = 0; row < ComponentCount; ++row) {
-    for (Eigen::Index column = 0; column < ComponentCount; ++column) {
-      applied.middleRows(row * functions, functions) +=
-          ofComponents(row, column) * above.middleRows(column * functions, functions);
-    }
-  }
-  return above.transpose() * applied;
 }
 
 /// The faces of the faults of a mesh by the sides of the cells on this rank.
@@ -220,6 +169,48 @@ void setupFaces(const geometry::MeshReader& mesh,
 
 } // namespace
 
+Matrix6 symmetricMap(const Eigen::Matrix3d& jacobian) {
+  Matrix6 map;
+  for (Eigen::Index row = 0; row < 6; ++row) {
+    const auto [c, d] = Components[row];
+    for (Eigen::Index column = 0; column < 6; ++column) {
+      const auto [i, j] = Components[column];
+      map(row, column) = jacobian(c, i) * jacobian(d, j);
+      if (i != j) {
+        map(row, column) += jacobian(c, j) * jacobian(d, i);
+      }
+    }
+  }
+  return map;
+}
+
+Eigen::MatrixXd energyOfFields(const Eigen::MatrixXd& above,
+                               const Eigen::Matrix3d& jacobian,
+                               const Matrix6& compliance,
+                               double shearModulus) {
+  const double scale = scaleOfFields(jacobian);
+  const Matrix6 map = symmetricMap(jacobian) / scale;
+  // of the axial vectors of the antisymmetric parts
+  const Eigen::Matrix3d cofactors = jacobian.determinant() / scale * jacobian.inverse().transpose();
+
+  constexpr Eigen::Index ComponentCount = 9;
+  Eigen::Matrix<double, ComponentCount, ComponentCount> ofComponents;
+  ofComponents.setZero();
+  ofComponents.topLeftCorner<6, 6>() = map.transpose() * compliance * map;
+  // (W : W is twice the square of the axial vector)
+  ofComponents.bottomRightCorner<3, 3>() = cofactors.transpose() * cofactors / shearModulus;
+
+  const Eigen::Index functions = above.rows() / ComponentCount;
+  Eigen::MatrixXd applied = Eigen::MatrixXd::Zero(above.rows(), above.cols());
+  for (Eigen::Index row = 0; row < ComponentCount; ++row) {
+    for (Eigen::Index column = 0; column < ComponentCount; ++column) {
+      applied.middleRows(row * functions, functions) +=
+          ofComponents(row, column) * above.middleRows(column * functions, functions);
+    }
+  }
+  return above.transpose() * applied;
+}
+
 template <typename Cfg>
 void setupWeakSymmetryCell(const Eigen::Matrix3d& jacobian,
                            const model::Material& material,
@@ -266,7 +257,7 @@ void setupWeakSymmetryCell(const Eigen::Matrix3d& jacobian,
 
     static const auto Above = weaksymmetry::tableOfSides<init::above<Cfg>>();
     const Eigen::MatrixXd energy =
-        energyOf(Above.at(side), jacobian, compliance, material.getMuBar());
+        energyOfFields(Above.at(side), jacobian, compliance, material.getMuBar());
     const Eigen::MatrixXd inverse =
         energy.llt().solve(Eigen::MatrixXd::Identity(energy.rows(), energy.cols()));
     auto solve = init::solve<Cfg>::view::create(matrices.solve);

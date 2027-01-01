@@ -219,6 +219,7 @@ seissol_add_test_module(wavepropagation
 seissol_add_test_module(features
     Features/DynamicRupture/TestDynamicRupture.cpp
     Features/DynamicRupture/TestImpedance.cpp
+    Features/DynamicRupture/TestStrengthCorrection.cpp
     Features/DynamicRupture/TestWeakSymmetry.cpp
     Features/InitialConditions/TestInitialConditions.cpp
     Features/Plasticity/TestPlasticity.cpp
@@ -245,6 +246,7 @@ seissol_add_mpi_test_module(core-mpi 4
     Core/Numerical/TestNumericalMPI.cpp
     Core/Parallel/TestParallelMPI.cpp
     Core/TimeStepping/TestTimeSteppingMPI.cpp
+    Features/DynamicRupture/TestDynamicRuptureMPI.cpp
     WavePropagation/Setup/TestSetupMPI.cpp
 )
 

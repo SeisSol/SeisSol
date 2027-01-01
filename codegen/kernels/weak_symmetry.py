@@ -82,6 +82,7 @@ TENSORS = (
     "tractionOfFields",
     "velocityForFields",
     "velocityOfForce",
+    "within",
 )
 KERNELS = (
     "startPrediction",
@@ -641,9 +642,10 @@ def addKernels(generator, aderdg, matricesDir, drQuadRule, targets):
                 target=target,
             )
 
-    # in double precision, for the setup of the cells and for the output: the fields without their
-    # part of degree N (for orthonormal functions; S first, then W), and the tractions of the fields
-    # with that part and without it
+    # In double precision, for the setup of the cells and for the output. For orthonormal functions:
+    # the fields without their part of degree N (S first, then W), and that part without the
+    # symmetric field that has the divergence of tau_i; the two together are a stress at rest. Then
+    # the tractions of the fields with their part of degree N and without it
     def ofSetup(name, values):
         return {
             Tensor(
@@ -667,6 +669,11 @@ def addKernels(generator, aderdg, matricesDir, drQuadRule, targets):
                 [field.symmetric, field.antisymmetric], axis=1
             )[basis:]
             * np.sqrt(field.mass[basis:, None, None]),
+        )
+        | ofSetup(
+            "within",
+            lambda field: (field.held - field.shift)
+            * np.sqrt(field.mass[:basis, None, None]),
         )
         | ofSetup("tractionF64", lambda field: field.traction)
         | ofSetup("tractionAboveF64", lambda field: field.tractionAbove)
