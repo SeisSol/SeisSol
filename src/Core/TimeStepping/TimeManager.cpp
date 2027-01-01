@@ -527,6 +527,7 @@ void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
             << "results than the runs without recordings.";
       }
       if (deviceTimeline_.active()) {
+        deviceTimeline_.timeAll();
         superStepTimer_ = std::make_unique<DeviceTimer>(
             nullptr, &deviceTimeline_, DeviceTimeline::Kind::SuperSteps);
         superStepTimer_->setTrace([] { return std::string("super-timesteps"); }, "super-timestep");

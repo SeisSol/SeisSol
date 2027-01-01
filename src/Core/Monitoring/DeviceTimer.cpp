@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <utility>
 
 #ifdef ACL_DEVICE
 #include "Core/Parallel/Runtime/Stream.h"
@@ -22,6 +23,7 @@
 #include <Device/AbstractAPI.h>
 #include <Device/device.h>
 #include <mutex>
+#include <optional>
 #endif
 
 namespace seissol {
@@ -42,8 +44,10 @@ void SampledLoops::addTimed(double time, bool inWindow) {
   if (inWindow) {
     inWindows_.add(time);
   }
-  if (all_.count == FirstLoops) {
-    short_ = all_.mean() < DeviceTimeline::LongLoop;
+  latest_.add(time);
+  if (latest_.count == DecidingLoops) {
+    short_ = latest_.mean() < DeviceTimeline::LongLoop;
+    latest_ = {};
   }
 }
 
@@ -108,19 +112,26 @@ DeviceTimer::Interval DeviceTimer::begin([[maybe_unused]] void* stream) {
     interval.timed = false;
     return interval;
   }
-  {
-    const std::scoped_lock lock(mutex_);
-    if (!free_.empty()) {
-      interval.events = free_.back();
-      free_.pop_back();
-    }
-  }
-  if (interval.events.first == nullptr) {
-    interval.events = {api().createEvent(true), api().createEvent(true)};
-  }
+  interval.events = takeEvents();
   api().recordEventOnStream(interval.events.first, stream);
 #endif
   return interval;
+}
+
+std::pair<void*, void*> DeviceTimer::takeEvents() {
+#ifdef ACL_DEVICE
+  {
+    const std::scoped_lock lock(mutex_);
+    if (!free_.empty()) {
+      const auto events = free_.back();
+      free_.pop_back();
+      return events;
+    }
+  }
+  return {api().createEvent(true), api().createEvent(true)};
+#else
+  return {nullptr, nullptr};
+#endif
 }
 
 SampledLoops& DeviceTimer::loopsOf(unsigned region) {
@@ -136,12 +147,23 @@ DeviceTimer::Interval DeviceTimer::beginLoop(void* stream,
 #ifdef ACL_DEVICE
   if (available() && timeline_->sampling() && stepTicks_ < DeviceTimeline::WindowTicks &&
       !parallel::runtime::recordingOuterGraph()) {
-    const auto areShort = [&] {
+    const auto window = timeline_->window(tick);
+    bool areShort = false;
+    std::optional<std::size_t> ended;
+    {
       const std::scoped_lock lock(mutex_);
-      return loopsOf(region).areShort();
-    }();
+      areShort = loopsOf(region).areShort();
+      if (window_ != window) {
+        ended = std::exchange(window_, std::nullopt);
+      }
+      if (areShort) {
+        window_ = window;
+      }
+    }
+    if (ended.has_value()) {
+      endWindow(stream, ended.value());
+    }
     if (areShort) {
-      const auto window = timeline_->window(tick);
       if (!window.has_value() && !timeline_->isFirstOrLast(tick)) {
         Interval interval;
         interval.timed = false;
@@ -214,6 +236,14 @@ void DeviceTimer::push([[maybe_unused]] const Interval& interval,
 #endif
 }
 
+void DeviceTimer::endWindow(void* stream, std::size_t window) {
+  Interval interval;
+  interval.events = takeEvents();
+  push(interval,
+       stream,
+       {.events = interval.events, .stream = stream, .window = window, .isEndOfWindow = true});
+}
+
 void DeviceTimer::collect() {
 #ifdef ACL_DEVICE
   if (parallel::runtime::recordingOuterGraph()) {
@@ -239,21 +269,24 @@ void DeviceTimer::collectAll() {
   for (unsigned region = 0; region < loops_.size(); ++region) {
     loops_[region].finish(*statistics_, region);
   }
+  // (some clusters, e.g. those of a fault, have no loop at the end of an epoch)
+  window_.reset();
 #endif
 }
 
 // (with the mutex held)
 void DeviceTimer::add([[maybe_unused]] const Pending& pending) {
 #ifdef ACL_DEVICE
-  const auto& [start, end] = pending.events;
-  const auto time = api().timespanEvents(start, end);
+  auto* const end = pending.events.second;
+  auto* const start = pending.isEndOfWindow ? end : pending.events.first;
   if (pending.total != nullptr) {
-    *pending.total += time;
-  } else {
+    *pending.total += api().timespanEvents(start, end);
+  } else if (!pending.isEndOfWindow) {
+    const auto time = api().timespanEvents(start, end);
     statistics_->addTime(pending.region, pending.numIterations, pending.subRegion, time);
     loopsOf(pending.region).addTimed(time, pending.window.has_value());
   }
-  const bool traced = monitoring::Trace::recording();
+  const bool traced = monitoring::Trace::recording() && !pending.isEndOfWindow;
   timeline_->add(kind_,
                  {.start = start, .end = end, .source = this, .window = pending.window},
                  traced ? traceName(pending) : 0,

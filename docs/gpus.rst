@@ -152,7 +152,8 @@ Where a cluster with few cells and a small time step holds up the others, timing
   fewer in short epochs), and at the start and the end of an epoch. The loops outside of the windows count for the statistics with the
   mean time of those inside, and the activity of the device is estimated from the windows. The run summary says which share of the
   loops got timed.
-* ``all``: the GPU times each loop. It does so as well while a trace gets recorded (see :ref:`trace`).
+* ``all``: the GPU times each loop. It does so as well while a trace gets recorded (see :ref:`trace`), and next to recorded
+  super-timesteps (``SEISSOL_SUPERSTEP_GRAPHS``, see :ref:`gpu-time-stepping`).
 * ``0``: it times nothing, and the work on the GPU is left out of the statistics.
 
 ``SEISSOL_KEEP_DERIVATIVES`` decides which cells write out the time derivatives that the predictor computes. Few of these

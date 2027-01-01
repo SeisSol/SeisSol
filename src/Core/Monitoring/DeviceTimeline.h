@@ -113,7 +113,8 @@ class DeviceTimeline {
     }
   };
 
-  /// Work on the device between two events of the epoch, which have completed.
+  /// Work on the device between two events of the epoch, which have completed; or with the same
+  /// event for both, where a source goes on after a window.
   struct Work {
     void* start{nullptr};
     void* end{nullptr};
@@ -161,9 +162,14 @@ class DeviceTimeline {
   /// for a trace, which takes all of them
   [[nodiscard]] bool sampling() const;
 
-  /// the window of the epoch at this tick, if the sample takes it
+  /// Lets the device time all loops from now on, also in a sample: for few loops that come at no
+  /// regular times, such as those next to the replays of recorded super-timesteps.
+  void timeAll();
+
+  /// the window of the epoch at this tick, if the sample takes it; none at the end of the epoch,
+  /// where all loops get timed, and end the window before
   [[nodiscard]] std::optional<std::size_t> window(long tick) const {
-    return windowAt(tick, windowDistance_);
+    return tick < ticks_ ? windowAt(tick, windowDistance_) : std::nullopt;
   }
 
   /// whether a tick is at the start or at the end of the epoch; a sample takes the loops there as
@@ -208,6 +214,10 @@ class DeviceTimeline {
    * intervals, if all of it got timed. If some sources left out work outside of the windows, the
    * time from the first to the last interval in which nothing else ran gets split as within the
    * windows.
+   *
+   * A window lasts until the work goes on after it. Each source tells when it does, by an interval
+   * without any length at the end of its work in the window. The end of its last work there would
+   * leave out the pause that follows, one of only two if it takes two steps in a window.
    */
   [[nodiscard]] static double busyTime(const std::vector<Interval>& intervals);
 
