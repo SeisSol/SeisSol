@@ -253,6 +253,31 @@ bool Pinning::freeCPUsMaskEmpty(const CpuMask& mask) {
 #endif // __linux__
 }
 
+CpuMask Pinning::teamCpus([[maybe_unused]] const CpuMask& workers,
+                          const CpuMask& freeCpus,
+                          [[maybe_unused]] const CpuMask& mainThread) {
+  auto cpus = freeCpus;
+#ifdef __linux__
+  if (CPU_COUNT(&freeCpus.set) < CPU_COUNT(&workers.set)) {
+    for (int cpu = 0; cpu < CPU_SETSIZE; ++cpu) {
+      if (CPU_ISSET(cpu, &workers.set) != 0 && CPU_ISSET(cpu, &mainThread.set) == 0) {
+        CPU_SET(cpu, &cpus.set);
+      }
+    }
+  }
+#endif // __linux__
+  return cpus;
+}
+
+CpuMask Pinning::getTeamCPUMask() const {
+  CpuMask mainThread{};
+#ifdef __linux__
+  CPU_ZERO(&mainThread.set);
+  sched_getaffinity(0, sizeof(cpu_set_t), &mainThread.set);
+#endif // __linux__
+  return teamCpus(openmpMask_, getFreeCPUsMask(), mainThread);
+}
+
 std::optional<int> Pinning::firstCpu(const CpuMask& mask) {
 #ifdef __linux__
   // the ids in a mask range up to CPU_SETSIZE; CPU_COUNT is how many of them are set

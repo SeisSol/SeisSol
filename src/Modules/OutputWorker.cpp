@@ -65,6 +65,11 @@ void OutputWorker::run(const async::as::CpuMask& cpus, int ompThreads) {
   cpus.setaffinity_np(pthread_self());
 #ifdef _OPENMP
   omp_set_num_threads(std::max(1, ompThreads));
+  // If OpenMP binds its threads (OMP_PLACES, OMP_PROC_BIND), the team of this thread starts at the
+  // first place as well: this thread would share the CPU of the main thread, and its workers those
+  // of the other team. OpenMP binds a thread as it starts, so that they stay where they move here.
+#pragma omp parallel
+  cpus.setaffinity_np(pthread_self());
 #endif
   Mpi::setThreadComm(Mpi::mpi.outputComm());
 
