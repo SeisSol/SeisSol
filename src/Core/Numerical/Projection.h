@@ -295,8 +295,8 @@ class Table {
    * @param subcells One map per subcell (cf. io::instance::geometry::subdivideMaps).
    * @param referenceTargetPoints, targetDegree The target points and their polynomial degree, as
    *        for build().
-   * @param leadingDimension The padded point count of the target tensor; obtain it from the
-   *        generated metadata as tensor::X::size(...) / tensor::X::Shape[...][1] .
+   * @param leadingDimension The padded point count of the target tensor: the stride of its last
+   *        index in the generated code (kernels::LastStride).
    * @param spec As for build(), except for its order, which is not used.
    * @param minOrder, maxOrder Inclusive range of convergence orders to generate.
    */

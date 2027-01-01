@@ -155,6 +155,8 @@ class Spec:
     bend: float = 0.0
     # whether the fault planes bend along; they stay planes otherwise
     bend_faults: bool = False
+    # the axes whose outer planes stay planes in any case, as outflow planes do
+    flat: tuple = (False, False, False)
     # the share of the mesh along x, from its near end to a plane of the lattice,
     # whose cells stay straight: a run then holds both kinds of cells, which share
     # the faces in that plane, and those at the far end of a mesh periodic along x
@@ -841,10 +843,10 @@ def _bend(spec, points):
     each axis by a wave over the other two, of a period of the size of the mesh,
     so that both ends of a periodic mesh move alike. What lies inside the mesh
     bends along, and so do the outer planes, but for outflow planes, which take
-    waves along their normal only; a fault plane stays a plane, unless
-    Spec.bend_faults is set. Where a part of the mesh stays straight
-    (Spec.straight), the displacement rises from zero beyond it, and falls to zero
-    again at the far end."""
+    waves along their normal only, and for those of the axes Spec.flat; a fault
+    plane stays a plane, unless Spec.bend_faults is set. Where a part of the mesh
+    stays straight (Spec.straight), the displacement rises from zero beyond it, and
+    falls to zero again at the far end."""
     size = np.asarray(spec.size, dtype=np.float64)
     position = (points - np.asarray(spec.resolved_origin())) / size
     tags = spec.boundary_tags()
@@ -867,7 +869,9 @@ def _bend(spec, points):
         still = []
         if not spec.bend_faults:
             still += [index / spec.cells[axis] for of, index in faults if of == axis]
-        if not all(tags[f"{name}{end}"] in bending for end in ("min", "max")):
+        if spec.flat[axis] or not all(
+            tags[f"{name}{end}"] in bending for end in ("min", "max")
+        ):
             displacement *= np.sin(np.pi * position[:, axis])
             still += [0.0, 1.0]
         for plane in still:
@@ -1931,6 +1935,8 @@ def _apply_overrides(spec, args):
         changes["seed"] = args.seed
     if args.bend is not None:
         changes["bend"] = args.bend
+    if args.flat:
+        changes["flat"] = _parse_axes(args.flat)
     if args.straight is not None:
         changes["straight"] = args.straight
     if args.order is not None:
@@ -1986,6 +1992,13 @@ def _add_override_arguments(parser):
     parser.add_argument("--seed", type=int)
     parser.add_argument(
         "--bend", type=float, help="curve the cells, by a fraction of the size"
+    )
+    parser.add_argument(
+        "--flat",
+        action="append",
+        default=[],
+        metavar="AXIS",
+        help="axis whose outer planes stay planes in a curved mesh",
     )
     parser.add_argument(
         "--straight",

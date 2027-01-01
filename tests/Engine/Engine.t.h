@@ -91,7 +91,7 @@ class IdleStage : public solver::ClusterStage {
   [[nodiscard]] solver::StagePhase phase() const override {
     return solver::StagePhase::AfterPrediction;
   }
-  /// of a stage of the engine: the loop statistics know no others
+  // (a region that the statistics of the loops know)
   [[nodiscard]] std::string name() const override { return "computePointSources"; }
   [[nodiscard]] std::size_t size() const override { return 0; }
   void run(const solver::StepParams& /*params*/,

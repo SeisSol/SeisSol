@@ -27,7 +27,17 @@ configuration, as ``verification.smoke-box48<elastic-o6-f64>``, with labels by
 what they hold: ``ctest -L verification`` runs all of them, ``ctest -L dr``,
 ``-L exact``, ``-L identity``, ``-L output``, ``-L plasticity`` or ``-L waves`` a
 part of them, and ``ctest -LE spectral`` leaves out the cases that take minutes
-each.
+each. Others run for hundreds of steps, which is only long on a slow machine:
+``-LE "convergence|waves|long"`` leaves them out, as the CI does for the CPUs
+that it emulates.
+
+``SEISSOL_MINITEST_TIMEOUT`` (an option of the build) is the time that CTest gives
+a case. If a run hangs, set ``SEISSOL_CASE_STACKS_AFTER`` in the environment of
+CTest to a number of seconds: a run that takes longer writes the stacks of all
+its threads to its log (``seissol.log`` in the working directory of the case),
+and goes on. This takes ``gdb``, or another command in
+``SEISSOL_CASE_DEBUGGER``, e.g. ``sudo gdb`` where only the system administrator
+may look into running processes.
 
 The suite of an installation
 ----------------------------
@@ -333,15 +343,44 @@ what its configuration does:
    impedances of both sides there: with one half anisotropic, it is the rupture in the
    isotropic solid, and with the halves in two orders, four ranks compute the bits of one.
 
+``sheared-gradient``
+   Two walls shear a solid at a constant rate. Inside its cells, its moduli change by up to
+   28 % and its quality factors by up to a factor of two, and in a porous one the permeability
+   by a factor of up to four. In every plane along the motion, the stress is the one of the
+   material there: it grows with the relaxed modulus, and the mechanisms relax by their share
+   of it.
+   ``run_case.py sheared`` holds the receivers and the energies to that (``sheared.py``), with
+   the thresholds of ``tests/verification/cases/thresholds-sheared.json``: to rounding in the
+   solids that do not attenuate. With one material for each cell, the stress would be off by
+   3 %.
+
+``graded-layer``
+   A layer between two free surfaces swings along and across itself. All of its moduli fall
+   towards the surfaces with the square of the height, to 41 % of those in its middle and by a
+   factor of more than two inside the outer cells, while its density, its quality factors and
+   its permeability stay the same. The motion that a Legendre polynomial of the fifth degree gives
+   keeps its shape then, in a solid, a fluid and a porous solid, with attenuation and without
+   (``graded.py``), and ``run_case.py graded`` holds the receivers and the energies to it, with the
+   thresholds of ``tests/verification/cases/thresholds-graded.json``. The mesh is only three cells
+   high: at order 4, the receivers are off by 2 %, and at order 6 by 0.01 %. With one material for
+   each cell, the stress would be off by 10 % at any order (see :doc:`physical-models`). Every cell
+   is weight-adjusted in ``graded-layer-weighted``, and in ``graded-layer-bent``, the cells between
+   the two surfaces are curved.
+
+``seepage-gradient``
+   A fluid seeps at its steady rate through a porous solid of which only the permeability
+   changes inside the cells (:ref:`drag_in_a_porous_cell`). Nothing changes but by what the
+   predictor leaves of the velocity of the fluid.
+
 Curved cells
 ------------
 
 ``minimesh.py`` bends a mesh where its specification says so (``Spec.bend``, ``--bend``):
 it moves the mesh by a smooth map and writes the cells with the midpoints of their edges as
 cells of order two, as PUMGen does. The surfaces inside the mesh and its free surfaces bend;
-the open ends stay planes, and so does a fault, but in ``matfault48-bent``,
-``periodic216-fault-bent`` and ``periodic324-lts-fault-bent``. The two ends of a period bend
-alike. The meshes are those
+the open ends stay planes, and so do the outer planes of an axis that ``--flat`` names, and a
+fault, but in ``matfault48-bent``, ``periodic216-fault-bent`` and
+``periodic324-lts-fault-bent``. The two ends of a period bend alike. The meshes are those
 with ``-bent`` in their name; on them, a run takes the curved companions by itself.
 
 Polynomials on a straight-sided cell are none on a curved one, so few states are exact
