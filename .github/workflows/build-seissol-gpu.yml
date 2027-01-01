@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  precomputed-hash: f59c071f743f5f2aafb43237340344930f215fb2
+  precomputed-hash: 4f639c59a2214b289e4f6936aa13b93070151ce2
 
 jobs:
   # ---------------------------------------------------------------------------
@@ -269,6 +269,9 @@ jobs:
         run: |
           # the environment MPI runs in on the runners, as in the other jobs
           source seissol-scripts/scripts/ci/common.sh
+          # the MPI of the image does not know the device, and crashes on its memory: the cases with
+          # several ranks exchange their halos through the memory of the host
+          export SEISSOL_TRANSFER_MODE=host
           export PATH=$(pwd)/install/bin:$PATH
           export LD_LIBRARY_PATH=$(pwd)/install/lib:$(pwd)/install/lib64:${LD_LIBRARY_PATH:-}
           chmod +x $(pwd)/install/bin/*
