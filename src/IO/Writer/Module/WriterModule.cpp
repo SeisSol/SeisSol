@@ -21,8 +21,8 @@
 #include <async/Config.h>
 #include <cassert>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <memory>
 #include <mpi.h>
 #include <optional>
@@ -163,8 +163,8 @@ void WriterModule::processSyncPoint(double time) {
     AsyncWriterModule::resizeBuffer(planId_, nullptr, planSize_);
   }
   auto* planBuffer = AsyncWriterModule::managedBuffer<char*>(planId_);
-  std::memcpy(planBuffer, serialized.data(), serialized.size());
-  std::memset(planBuffer + serialized.size(), '\n', planSize_ - serialized.size());
+  auto* planEnd = std::ranges::copy(serialized, planBuffer).out;
+  std::fill(planEnd, planBuffer + planSize_, '\n');
   sendBuffer(planId_, planSize_);
 
   // send the plan data
