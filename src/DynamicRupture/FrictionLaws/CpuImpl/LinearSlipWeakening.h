@@ -440,7 +440,7 @@ class BiMaterialFault {
                         this->prakashLength_;
     const real exp1mterm = -std::expm1(expval);
     // the relaxation towards faultStrength with expm1 alone, which keeps faultStrength as its exact
-    // fixed point in any precision (see FastVelocityWeakeningLaw::updateStateVariable)
+    // fixed point in any precision (see FastVelocityWeakeningLaw::stateVariableChange)
     const real regularizedStrength = this->regularizedStrength_[ltsFace][pointIndex];
     return regularizedStrength + (faultStrength - regularizedStrength) * exp1mterm;
   }

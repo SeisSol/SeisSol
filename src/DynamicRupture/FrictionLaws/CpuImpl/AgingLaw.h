@@ -56,7 +56,7 @@ class AgingLaw : public SlowVelocityWeakeningLaw<Cfg, AgingLaw<Cfg, TPMethod>, T
     // outright, though the state itself is simply the time step there.
     const S weight = rs::relaxationWeight(-preexp1);
     // The relaxation towards L / V with a single exponential, psi0 + (L / V - psi0) (1 - exp(p)),
-    // keeps L / V as its fixed point (see FastVelocityWeakeningLaw::updateStateVariable); with
+    // keeps L / V as its fixed point (see FastVelocityWeakeningLaw::stateVariableChange); with
     // 1 - exp(p) = -p weight, it reads psi0 + weight (t + psi0 p) and leaves L / V out as well.
     // With exp once the step relaxes more than half the way, since mu takes the logarithm of the
     // state and the form with expm1 alone may then round it to zero.

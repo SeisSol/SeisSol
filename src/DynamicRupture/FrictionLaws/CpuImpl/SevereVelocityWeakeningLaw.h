@@ -43,7 +43,7 @@ class SevereVelocityWeakeningLaw
     const double preexp1 = -this->drParameters_.rsSr0 * (timeIncrement / localSl0);
     const double exp1m = -std::expm1(preexp1);
     // the relaxation towards the steady state with expm1 alone, which keeps it as its exact fixed
-    // point (see FastVelocityWeakeningLaw::updateStateVariable)
+    // point (see FastVelocityWeakeningLaw::stateVariableChange)
     const S localStateVariable =
         stateVarReference + (steadyStateStateVariable - stateVarReference) * exp1m;
 

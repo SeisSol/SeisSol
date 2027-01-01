@@ -40,6 +40,9 @@ class FastVelocityWeakeningLaw
     this->srW_ = layerData.var<LTSRateAndStateFastVelocityWeakening::RsSrW>(Cfg());
   }
 
+  /// the state variable of this law is about as large as a friction coefficient at all times
+  static constexpr bool BuffersStateChange = true;
+
   /**
    * Integrates the state variable ODE in time
    * \f[\frac{\partial \Psi}{\partial t} = - \frac{V}{L}\left(\Psi - \Psi_{ss}(V) \right)\f]
@@ -50,12 +53,12 @@ class FastVelocityWeakeningLaw
    * @param stateVarReference \f$ \Psi_0 \f$
    * @param timeIncrement \f$ t \f$
    * @param localSlipRate \f$ V \f$
-   * @return \f$ \Psi(t) \f$
+   * @return \f$ \Psi(t) - \Psi_0 \f$
    */
   /// generic over the scalar the slip rate arrives in, so that the inversion can differentiate
   /// the state variable by the very slip rate it is solving for
   template <typename S>
-  [[nodiscard]] S updateStateVariable(std::uint32_t pointIndex,
+  [[nodiscard]] S stateVariableChange(std::uint32_t pointIndex,
                                       std::size_t faceIndex,
                                       real stateVarReference,
                                       real timeIncrement,
@@ -94,12 +97,23 @@ class FastVelocityWeakeningLaw
     // moves the fixed point by L / (V dt) times as much, a few thousand here.
     const S preexp1 = -localSlipRate * (timeIncrement / localSl0);
     const S exp1m = -expm1(preexp1);
-    const S localStateVariable =
-        stateVarReference + (steadyStateStateVariable - stateVarReference) * exp1m;
-    assert((std::isfinite(valueOf(localStateVariable)) ||
+    const S change = (steadyStateStateVariable - stateVarReference) * exp1m;
+    assert((std::isfinite(valueOf(change)) ||
             pointIndex >= misc::NumBoundaryGaussPoints<Cfg> * Cfg::NumSimulations) &&
            "Inf/NaN detected");
-    return localStateVariable;
+    return change;
+  }
+
+  /// the state variable after the time increment
+  template <typename S>
+  [[nodiscard]] S updateStateVariable(std::uint32_t pointIndex,
+                                      std::size_t faceIndex,
+                                      real stateVarReference,
+                                      real timeIncrement,
+                                      S localSlipRate) const {
+    return stateVarReference +
+           stateVariableChange(
+               pointIndex, faceIndex, stateVarReference, timeIncrement, localSlipRate);
   }
 
   struct MuDetails {
@@ -171,17 +185,13 @@ class FastVelocityWeakeningLaw
   }
 
   /**
-   * Resample the state variable.
+   * Resample the change of the state variable over the step, and add it.
    */
   void resampleStateVar(const std::array<real, misc::NumPaddedPoints<Cfg>>& stateVariableBuffer,
                         std::size_t ltsFace) const {
-    alignas(Alignment) std::array<real, misc::NumPaddedPoints<Cfg>> deltaStateVar = {0};
+    alignas(Alignment) std::array<real, misc::NumPaddedPoints<Cfg>> deltaStateVar =
+        stateVariableBuffer;
     alignas(Alignment) std::array<real, misc::NumPaddedPoints<Cfg>> resampledDeltaStateVar = {0};
-#pragma omp simd
-    for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>; ++pointIndex) {
-      deltaStateVar[pointIndex] =
-          stateVariableBuffer[pointIndex] - this->stateVariable_[ltsFace][pointIndex];
-    }
     auto resampleKrnl = resampleKrnlPrototype_;
     resampleKrnl.originalQ = deltaStateVar.data();
     resampleKrnl.resampledQ = resampledDeltaStateVar.data();
