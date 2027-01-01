@@ -34,6 +34,26 @@ class Pinning {
   [[nodiscard]] async::as::CpuMask getFreeCPUsMask() const;
   static bool freeCPUsMaskEmpty(const async::as::CpuMask& mask);
   /**
+   * The CPUs for a thread that works with an OpenMP team of its own while the kernels run on a
+   * device.
+   *
+   * @param workers The CPUs of the OpenMP workers of this process
+   * @param freeCpus The CPUs without one
+   * @param mainThread The CPUs the main thread may run on
+   *
+   * @return the CPUs without an OpenMP worker; if they are fewer than the workers, also the CPUs of
+   * the workers, which idle most of the time, except those of the main thread
+   */
+  [[nodiscard]] static async::as::CpuMask teamCpus(const async::as::CpuMask& workers,
+                                                   const async::as::CpuMask& freeCpus,
+                                                   const async::as::CpuMask& mainThread);
+  /**
+   * @return The CPUs for the thread of the outputs and its OpenMP team, while the kernels run on a
+   * device (see teamCpus()); none if there are only those of the main thread. To be called by the
+   * main thread. (collective on the processes of the node)
+   */
+  [[nodiscard]] async::as::CpuMask getTeamCPUMask() const;
+  /**
    * @return The lowest CPU in @p mask, or none if the mask is empty.
    */
   [[nodiscard]] static std::optional<int> firstCpu(const async::as::CpuMask& mask);

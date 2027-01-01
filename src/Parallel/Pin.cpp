@@ -31,6 +31,7 @@
 #ifdef __linux__
 #include <sched.h>
 #include <sys/sysinfo.h>
+#include <thread>
 #ifdef USE_NUMA_AWARE_PINNING
 #include "numa.h"
 #endif // USE_NUMA_AWARE_PINNING
@@ -251,6 +252,43 @@ bool Pinning::freeCPUsMaskEmpty(const CpuMask& mask) {
 #else
   return false;
 #endif // __linux__
+}
+
+CpuMask Pinning::teamCpus([[maybe_unused]] const CpuMask& workers,
+                          const CpuMask& freeCpus,
+                          [[maybe_unused]] const CpuMask& mainThread) {
+  auto cpus = freeCpus;
+#ifdef __linux__
+  if (CPU_COUNT(&freeCpus.set) < CPU_COUNT(&workers.set)) {
+    for (int cpu = 0; cpu < CPU_SETSIZE; ++cpu) {
+      if (CPU_ISSET(cpu, &workers.set) != 0 && CPU_ISSET(cpu, &mainThread.set) == 0) {
+        CPU_SET(cpu, &cpus.set);
+      }
+    }
+  }
+#endif // __linux__
+  return cpus;
+}
+
+CpuMask Pinning::getTeamCPUMask() const {
+  auto freeCpus = getFreeCPUsMask();
+  CpuMask mainThread{};
+#ifdef __linux__
+  // without those that the operating system keeps from this process, e.g. as its job did not get
+  // them: of all CPUs, it has those that are left when a thread asks for all of them
+  cpu_set_t allowed = onlineMask_.set;
+  std::thread([&] {
+    if (sched_setaffinity(0, sizeof(cpu_set_t), &onlineMask_.set) != 0 ||
+        sched_getaffinity(0, sizeof(cpu_set_t), &allowed) != 0) {
+      allowed = onlineMask_.set;
+    }
+  }).join();
+  CPU_AND(&freeCpus.set, &freeCpus.set, &allowed);
+
+  CPU_ZERO(&mainThread.set);
+  sched_getaffinity(0, sizeof(cpu_set_t), &mainThread.set);
+#endif // __linux__
+  return teamCpus(openmpMask_, freeCpus, mainThread);
 }
 
 std::optional<int> Pinning::firstCpu(const CpuMask& mask) {
