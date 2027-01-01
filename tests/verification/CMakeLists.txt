@@ -29,8 +29,10 @@ endif()
 
 # The spectral method that the cases on fault2d-periodic are held against needs scipy as well.
 # Without it, there is nothing to compare those runs with, which take minutes each; they are skipped
-# then, as their comparisons are, by the capability scipy of capabilities.json.
-execute_process(COMMAND ${Python3_EXECUTABLE} -c "import scipy"
+# then, as their comparisons are, by the capability scipy of capabilities.json. (The modules, as
+# scipy_loads in antiplane.py: where scipy does not fit to numpy, scipy itself loads all the same.)
+execute_process(COMMAND ${Python3_EXECUTABLE}
+                        -c "from scipy import fft, integrate, sparse, special"
                 RESULT_VARIABLE SEISSOL_SCIPY_MODULE
                 OUTPUT_QUIET ERROR_QUIET)
 if (SEISSOL_SCIPY_MODULE EQUAL 0)
