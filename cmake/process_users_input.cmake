@@ -406,10 +406,19 @@ if (NOT ${DEVICE_BACKEND} STREQUAL "none")
         endif()
 
         # generic device GEMM tool
-        execute_process(COMMAND "${Python3_EXECUTABLE}" -c "import gemmforge; gemmforge.print_cmake_path()"
-                        OUTPUT_VARIABLE GEMMFORGE_PATH ERROR_QUIET)
-        set(CMAKE_PREFIX_PATH "${GEMMFORGE_PATH}" ${CMAKE_PREFIX_PATH})
-        find_package(GemmForge 0.0.207 QUIET)
+        if (DEVICE_BACKEND STREQUAL "acpp")
+            # it does not know this backend, and its CMake file would end the configuration here
+            set(GemmForge_FOUND OFF)
+            if (NOT TensorForge_FOUND)
+                message(FATAL_ERROR "DEVICE_BACKEND=acpp needs TensorForge as the GPU code generator, "
+                                    "but it was not found.")
+            endif()
+        else()
+            execute_process(COMMAND "${Python3_EXECUTABLE}" -c "import gemmforge; gemmforge.print_cmake_path()"
+                            OUTPUT_VARIABLE GEMMFORGE_PATH ERROR_QUIET)
+            set(CMAKE_PREFIX_PATH "${GEMMFORGE_PATH}" ${CMAKE_PREFIX_PATH})
+            find_package(GemmForge 0.0.207 QUIET)
+        endif()
         if (GemmForge_FOUND)
             if ((AUTO_DEVICE_CODEGEN_BACKEND STREQUAL "none") OR (AUTO_DEVICE_CODEGEN_BACKEND STREQUAL "default"))
                 message(STATUS "GPUs are enabled, adding GemmForge (and ChainForge, if available)")
@@ -453,6 +462,24 @@ if (NOT ${DEVICE_BACKEND} STREQUAL "none")
                 message(STATUS "Taking the arch-specific target of the detected GPU: ${DEVICE_ARCH}")
             endif()
         endif()
+    endif()
+
+    if ("tensorforge" IN_LIST AUTO_DEVICE_CODEGEN)
+        # TensorForge knows for which GPUs and backends it generates code. Without this question, it would only
+        # refuse the others (e.g. AMD GPUs with AdaptiveCpp) once the build runs.
+        execute_process(COMMAND "${Python3_EXECUTABLE}" -c
+            "import sys; from tensorforge.common.vm.hw_descr import hw_descr_factory; hw_descr_factory(sys.argv[1], sys.argv[2])"
+            "${DEVICE_ARCH}" "${DEVICE_BACKEND}"
+            RESULT_VARIABLE _TENSORFORGE_PROBE OUTPUT_QUIET ERROR_VARIABLE _TENSORFORGE_ERROR)
+        if (NOT _TENSORFORGE_PROBE EQUAL 0)
+            # the last line of what Python prints names the reason
+            string(REGEX REPLACE "^.*\n([^\n]+)\n*$" "\\1" _TENSORFORGE_ERROR "${_TENSORFORGE_ERROR}")
+            message(FATAL_ERROR "TensorForge does not generate code for DEVICE_ARCH=${DEVICE_ARCH} with "
+                                "DEVICE_BACKEND=${DEVICE_BACKEND}: ${_TENSORFORGE_ERROR}")
+        endif()
+    elseif ((DEVICE_BACKEND STREQUAL "acpp" OR DEVICE_BACKEND STREQUAL "hipsycl") AND DEVICE_VENDOR STREQUAL "amd")
+        message(FATAL_ERROR "DEVICE_CODEGEN=${DEVICE_CODEGEN} does not support AdaptiveCpp on AMD GPUs. "
+                            "Please use DEVICE_BACKEND=hip instead.")
     endif()
 
     set(WITH_GPU ON)

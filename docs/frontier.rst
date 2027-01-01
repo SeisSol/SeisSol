@@ -29,7 +29,7 @@ As device backend, we use HIP.
 Installing Modules (without Spack)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Here, we go for a build using amdclang and AdaptiveCpp. We begin by setting up an environment. Firstly, choose a folder you want to install SeisSol to and navigate to it.
+Here, we go for a build using amdclang and HIP. We begin by setting up an environment. Firstly, choose a folder you want to install SeisSol to and navigate to it.
 Run ``pwd`` and copy the path there. Run the following script there.
 
 .. code-block:: bash
