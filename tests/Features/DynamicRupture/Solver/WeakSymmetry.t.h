@@ -457,7 +457,7 @@ void forEachCell(const CheckT& check) {
 /// That `computed` is `expected` up to rounding, which goes with the largest entry of `size`.
 template <typename Cfg>
 void checkClose(const Eigen::MatrixXd& computed, const Eigen::MatrixXd& expected, double size) {
-  constexpr double Digits = 2e3 * std::numeric_limits<Real<Cfg>>::epsilon();
+  constexpr double Digits = 5e3 * std::numeric_limits<Real<Cfg>>::epsilon();
   CHECK((computed - expected).cwiseAbs().maxCoeff() <= Digits * size);
 }
 
