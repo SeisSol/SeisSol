@@ -41,6 +41,8 @@ struct CounterInfo {
   //! Whether the summary gives it for each stage of the run, which is worth it for what the
   //! initialization takes as well, such as energy, and not for what only the simulation does.
   bool perStage{false};
+  //! How long it takes to read, in seconds, on the slowest rank: a sensor may take milliseconds.
+  double readTime{0};
 };
 
 /**
@@ -89,8 +91,22 @@ class Counters {
     std::vector<std::optional<CounterValue>> values;
   };
 
-  //! @brief Reads all counters on this rank; @p time is the time of the rank, in seconds.
-  [[nodiscard]] Snapshot snapshot(double time) const;
+  /**
+   * @brief Reads the counters on this rank; @p time is the time of the rank, in seconds.
+   *
+   * All of them; but with @p stretch, the seconds since the snapshot before, only those that are
+   * worth it for so short a stretch (see shortestStretch()). The others have no value, and count
+   * neither for the stretch that ends here nor for the one that begins. All ranks have to give the
+   * same @p stretch.
+   */
+  [[nodiscard]] Snapshot snapshot(double time, std::optional<double> stretch = {}) const;
+
+  //! @brief The shortest stretch, in seconds, that a counter is read for: a hundred times as long
+  //! as reading it takes.
+  [[nodiscard]] double shortestStretch(std::size_t counter) const;
+
+  //! @brief Reads the counters that @p snapshot has no value of.
+  void complete(Snapshot& snapshot) const;
 
   //! @brief What the counters counted over a stretch of the run, over all ranks.
   struct Totals {

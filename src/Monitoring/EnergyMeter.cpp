@@ -16,6 +16,7 @@
 #include "Parallel/MPI.h"
 
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <limits>
@@ -44,6 +45,9 @@ constexpr std::array<std::string_view, 7> Sources{
 
 //! two times of sensors closer than this, in seconds, are the same
 constexpr double SameTime = 1e-6;
+
+//! the log names the counters that only epochs of this many seconds or more are given
+constexpr double NotableStretch = 0.1;
 
 /**
  * @brief The number, minimum, maximum, mean and sum of the values of the ranks that have one.
@@ -92,28 +96,40 @@ void EnergyMeter::setup(Counters& counters, bool enabled, const std::string& roo
 
   // every rank registers the counters of the parts that any node measures
   std::array<int, Parts.size()> measured{};
+  // the sensors have been read once: how long they take from now on
+  std::array<double, Parts.size()> readTimes{};
   for (std::size_t i = 0; i < Parts.size(); ++i) {
     for (const auto& sensor : sensors_) {
       if (sensor.sensor->part() == Parts[i]) {
         measured[i] = 1;
       }
     }
+    const auto begin = std::chrono::steady_clock::now();
+    static_cast<void>(read(Parts[i]));
+    readTimes[i] = std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
   }
   seissol::Mpi::mpi.allreduceContainer(measured, MPI_MAX);
+  seissol::Mpi::mpi.allreduceContainer(readTimes, MPI_MAX);
   std::string names;
+  std::string slow;
   for (std::size_t i = 0; i < Parts.size(); ++i) {
     if (measured[i] == 0) {
       continue;
     }
     const auto part = Parts[i];
-    counters.add(CounterInfo{.name = CounterNames[i],
-                             .rateName = RateNames[i],
-                             .unit = &UnitEnergy,
-                             .rateUnit = &UnitPower,
-                             .scope = CounterScope::Node,
-                             .perStage = true},
-                 [this, part] { return read(part); });
+    const auto counter = counters.add(CounterInfo{.name = CounterNames[i],
+                                                  .rateName = RateNames[i],
+                                                  .unit = &UnitEnergy,
+                                                  .rateUnit = &UnitPower,
+                                                  .scope = CounterScope::Node,
+                                                  .perStage = true,
+                                                  .readTime = readTimes[i]},
+                                      [this, part] { return read(part); });
     names += std::string(names.empty() ? "" : ", ") + CounterNames[i];
+    if (const auto shortest = counters.shortestStretch(counter); shortest >= NotableStretch) {
+      slow += std::string(slow.empty() ? "" : ", ") + CounterNames[i] + " " +
+              UnitTime.formatPrefix(shortest);
+    }
   }
 
   if (!enabled) {
@@ -123,6 +139,11 @@ void EnergyMeter::setup(Counters& counters, bool enabled, const std::string& roo
                  "not measured.";
   } else {
     logInfo() << "The energy of the run is measured:" << names;
+    if (!slow.empty()) {
+      logInfo() << "Reading the energy takes time, so that only epochs of this length or more get "
+                   "one of their own:"
+                << slow.c_str();
+    }
     if (seissol::Mpi::mpi.rank() == 0) {
       std::string own;
       for (const auto& sensor : sensors_) {
