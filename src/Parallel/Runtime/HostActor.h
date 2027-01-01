@@ -13,6 +13,7 @@
 #include "Parallel/Runtime/HostRuntime.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <deque>
 #include <functional>
@@ -52,6 +53,7 @@ class StreamRuntime;
  */
 class HostActor {
   public:
+  using Clock = std::chrono::steady_clock;
   using Completed = std::function<bool(const Event&)>;
   using Executor = std::function<void(std::function<void()>)>;
 
@@ -127,6 +129,8 @@ public:
     }
 
 private:
+    friend class HostActor;
+
     struct Item {
       Event after;
       std::function<void()> work;
@@ -134,6 +138,9 @@ private:
 
     // the work that waits for the device
     std::deque<Item> items_;
+    // since when the first piece of it has been waiting, and when to ask for its event again
+    Clock::time_point since_;
+    Clock::time_point nextLook_;
     std::size_t posted_{0};
     // the work done so far, on whatever thread it ran
     std::atomic<std::size_t> done_{0};
@@ -210,8 +217,9 @@ private:
    */
   HostActor();
 
-  /// an actor that asks `completed` instead (e.g. for tests)
-  explicit HostActor(Completed completed);
+  /// an actor that asks `completed` instead (e.g. for tests); with `pauses`, it does so the more
+  /// rarely, the longer the work waits (see progress())
+  explicit HostActor(Completed completed, bool pauses = false);
 
   ~HostActor() = default;
 
@@ -236,6 +244,9 @@ private:
   /**
    * Hands over the ready work of all queues; returns whether there was any. Does nothing while a
    * graph gets recorded.
+   *
+   * Asks the device for an event the more rarely, the longer its work has been waiting: a question
+   * takes time of the thread that launches the work of the device, and a lock of the driver.
    */
   bool progress();
 
@@ -258,6 +269,8 @@ private:
   [[nodiscard]] bool ready(const Event& event) const;
 
   Completed completed_;
+  // whether to pause between the questions for an event
+  bool pauses_;
   Executor executor_;
   std::vector<Queue*> queues_;
   Recording* recording_{nullptr};

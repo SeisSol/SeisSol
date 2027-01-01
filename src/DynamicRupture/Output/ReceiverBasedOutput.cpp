@@ -208,7 +208,7 @@ void ReceiverOutputImpl<Derived>::calcFaultOutput(
       static const auto TraceName = monitoring::Trace::name("fault receivers");
       const parallel::runtime::HostRuntime::LoopName loopName(TraceName);
       for (const auto& handler : handlers) {
-        parallel::runtime::HostRuntime::forEach(outputData->topology.faceCount(), handler);
+        parallel::runtime::HostRuntime::forEachShort(outputData->topology.faceCount(), handler);
       }
       outputData->gathered = nullptr;
     });
