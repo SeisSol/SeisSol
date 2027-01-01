@@ -88,7 +88,9 @@ if (NetCDF_INCLUDE_DIR)
   unset(_netcdf_version_lines)
 endif ()
 
-if (NetCDF_FOUND)
+# NetCDF_FOUND comes from find_package_handle_standard_args below; what the searches above
+# found decides here
+if (NetCDF_INCLUDE_DIR AND NetCDF_LIBRARY)
   set(NetCDF_INCLUDE_DIRS "${NetCDF_INCLUDE_DIR}")
   set(NetCDF_LIBRARIES "${NetCDF_LIBRARY}")
 

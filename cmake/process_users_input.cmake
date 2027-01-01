@@ -10,7 +10,11 @@
 # option(HDF5 "Use HDF5 library for data output" ON)
 set(HDF5 ON)
 
-option(NETCDF "Use netcdf library for mesh input" ON)
+if (DEFINED NETCDF)
+  message(WARNING "NETCDF has no effect any more: SeisSol reads NRF sources with HDF5, and looks for "
+                  "NetCDF by itself if ASAGI needs it.")
+  unset(NETCDF CACHE)
+endif()
 
 set(GRAPH_PARTITIONING_LIBS "parmetis" CACHE STRING "Graph partitioning library for mesh partitioning")
 set(GRAPH_PARTITIONING_LIB_OPTIONS none parmetis parhip ptscotch)

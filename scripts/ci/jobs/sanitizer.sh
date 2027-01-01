@@ -45,7 +45,6 @@ build)
     -DDR_QUAD_RULE="${DR_QUAD_RULE}" \
     -DGEMM_TOOLS_LIST=none \
     -DHOST_ARCH=hsw \
-    -DNETCDF=OFF \
     -DGRAPH_PARTITIONING_LIBS=none \
     -DNUMA_AWARE_PINNING=OFF \
     -DTESTING=ON \

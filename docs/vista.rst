@@ -125,7 +125,7 @@ build of one configuration takes a few minutes.
     cmake -S seissol -B seissol/build -GNinja -DCMAKE_BUILD_TYPE=Release \
       -DDEVICE_BACKEND=cuda -DDEVICE_ARCH=sm_90 -DCMAKE_CUDA_ARCHITECTURES=90 -DHOST_ARCH=sve128 \
       -DCMAKE_C_FLAGS=-mcpu=neoverse-v2 -DCMAKE_CXX_FLAGS=-mcpu=neoverse-v2 \
-      "-DCONFIGS=elastic-o6-f32" -DASAGI=ON -DNETCDF=ON -DGRAPH_PARTITIONING_LIBS=parmetis -DNEW_BINARY_NAMING=ON
+      "-DCONFIGS=elastic-o6-f32" -DASAGI=ON -DGRAPH_PARTITIONING_LIBS=parmetis -DNEW_BINARY_NAMING=ON
     ninja -C seissol/build -j 72
 
 The build directory then holds ``seissol`` and ``seissol-launch``. For a fully coupled model with a water layer, build

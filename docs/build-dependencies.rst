@@ -43,8 +43,7 @@ Additionally, you need the following libraries:
   - ParMETIS (needs METIS and sometimes GKLib to be installed as well)
   - ParHIP
   - PT-SCOTCH
-- (optional, recommended) Netcdf (>= 4.4)
-- (optional, recommended) ASAGI
+- (optional, recommended) ASAGI, which needs NetCDF (>= 4.4, parallel)
 
 All dependencies can be installed automatically with spack or manually.
 For the maximal performance and functionality,
@@ -283,7 +282,7 @@ Other functionalities (optional, recommended)
 netCDF
 """"""
 
-NetCDF is needed for the finite sources in the NRF format (source type 42).
+NetCDF is needed by ASAGI. SeisSol itself does not use it: it reads finite sources in the NRF format (source type 42) with HDF5.
 Once again, if you do not have it installed (sometimes it comes bundled with HDF5), you may do so manually.
 
 .. code-block:: bash

@@ -11,8 +11,16 @@
 
 #include "NRF.h"
 
+#include <string>
+
 namespace seissol::sourceterm {
+
+/// Reads the sources of an NRF file, all of them on every rank that calls it.
 void readNRF(const char* filename, NRF& nrf);
+
+/// Ends the program if the parts of `nrf`, as read from `filename`, do not fit together.
+void checkNRF(const NRF& nrf, const std::string& filename);
+
 } // namespace seissol::sourceterm
 
 #endif // SEISSOL_SRC_SOURCETERM_NRFREADER_H_

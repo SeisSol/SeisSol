@@ -35,7 +35,6 @@ build)
     -DHOST_ARCH="${HOST_ARCH}" \
     -DGEMM_TOOLS_LIST=PSpaMM \
     -DCONFIGS=ci-cpu \
-    -DNETCDF=OFF \
     -DGRAPH_PARTITIONING_LIBS=none \
     -DTESTING=ON \
     -DTESTING_GENERATED=ON \

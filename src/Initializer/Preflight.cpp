@@ -33,6 +33,8 @@
 #include "Monitoring/RunSummary.h"
 #include "ResultWriter/ReceiverWriter.h"
 #include "SourceTerm/FSRMReader.h"
+#include "SourceTerm/NRF.h"
+#include "SourceTerm/NRFReader.h"
 
 #include <Eigen/Core>
 #include <algorithm>
@@ -70,11 +72,6 @@
 
 #ifdef USE_HDF
 #include <hdf5.h>
-#endif
-
-#if defined(USE_NETCDF) && !defined(NETCDF_PASSIVE)
-#include "SourceTerm/NRF.h"
-#include "SourceTerm/NRFReader.h"
 #endif
 
 namespace seissol::initializer {
@@ -952,13 +949,11 @@ void checkMeshContent(const parameters::SeisSolParameters& parameters,
                      " does not parse: " + exception.what());
     }
   }
-#if defined(USE_NETCDF) && !defined(NETCDF_PASSIVE)
   if (withSources && parameters.source.type == parameters::PointSourceType::NrfSource) {
     sourceterm::NRF nrf;
     sourceterm::readNRF(sourceFile.c_str(), nrf);
     sources.points = nrf.centres;
   }
-#endif
 
   report.step("meshScan");
   auto& mesh = report["mesh"];

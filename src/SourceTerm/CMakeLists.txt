@@ -8,12 +8,9 @@
 add_library(seissol-sourceterm OBJECT
     FSRMReader.cpp
     Manager.cpp
+    NRFReader.cpp
     PointSource.cpp
 )
-
-if (NETCDF)
-    target_sources(seissol-sourceterm PRIVATE NRFReader.cpp)
-endif()
 
 target_link_libraries(seissol-sourceterm PUBLIC seissol-common-properties)
 target_link_libraries(seissol-lib PUBLIC seissol-sourceterm)
