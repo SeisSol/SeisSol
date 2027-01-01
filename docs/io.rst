@@ -125,6 +125,8 @@ Should two fields of an output get the same name, or names that differ in upper
 and lower case only, the later one is given a suffix, e.g. ``v1.2``. The
 ``.xdmf`` file tells which data belongs to which field.
 
+.. _run_files:
+
 Files of a run
 ~~~~~~~~~~~~~~
 
@@ -132,6 +134,50 @@ A run owns the files it writes. The first time it writes one, the file is
 created anew, so a run started again into the same output directory replaces
 what the earlier run left there. A run restarted from a checkpoint keeps those
 files under a backup name instead, see :ref:`Checkpointing`.
+
+The run summary (``<prefix>-summary.json``, see :ref:`run-summary`) lists the
+files that the run has written so far, those of the outputs and all others, so
+that a script does not have to know their names:
+
+.. code-block:: json
+
+  "files": [
+    {"path": "tpv-summary.json", "output": "summary", "format": "json"},
+    {"path": "tpv-receiver-00001.dat", "output": "receivers", "format": "text"},
+    {"path": "tpv-volume-data-v1.bin", "output": "volume", "format": "binary", "datasets": ["v1"]},
+    {"path": "tpv-volume.xdmf", "output": "volume", "format": "xdmf"},
+    {"path": "tpv-energy.csv", "output": "energy", "format": "csv"}
+  ]
+
+``path``
+  where the file is, seen from the directory of the summary.
+
+``output``
+  the output it belongs to: the name of its output (``volume``, ``surface``,
+  ``fault``, ``receivers``, ``faultreceivers``, or that of a section of its own,
+  see :ref:`output-blocks`), ``checkpoint``, or, for a file that is the only one
+  of its kind, what it holds (``energy``, ``analysis``, ``summary``, ``epochs``,
+  ``ranks``, ``log``, ``flops``, ``clustering``, ``threadPinning``, ...).
+
+``format``
+  ``xdmf``, ``vtkhdf``, ``pvd``, ``hdf5``, ``binary``, ``csv``, ``text`` (the
+  columns of a receiver), ``json`` or ``jsonl``.
+
+``datasets``
+  what a ``binary`` file holds, which does not tell by itself: the field, by the
+  name it has in the ``.xdmf`` file, or ``connect`` or ``geometry`` for the
+  mesh.
+
+``continued``
+  ``true`` if an earlier run had left the file, and this one appends to it.
+
+``backup``
+  ``true`` if the file is one of an earlier run, which this run has moved to a
+  backup name.
+
+An output has its files in the list as soon as it begins them. Files that an
+earlier run has left and this one does not touch are not in it, nor are the
+failure reports of single ranks (``<prefix>-rank<N>-failure.json``).
 
 .. _output_times:
 
@@ -142,7 +188,8 @@ A mesh output is written at every multiple of its interval, and at the start and
 the end of the run. Each of them can also list further times (in s), separated
 by spaces: ``wavefieldextratimes`` and ``surfaceextratimes`` in the ``output``
 section, and ``extratimes`` in the ``elementwise`` section, e.g.
-``wavefieldextratimes = 0.25 1.3 2.75``. By default, there are none.
+``wavefieldextratimes = 0.25 1.3 2.75``. An output with a section of its own (see
+:ref:`output-blocks`) lists them there, as ``extratimes``. By default, there are none.
 
 The output at the interval stays as it is; a time that coincides with it gives no
 second output. For output at the listed times (and the start and the end of the
@@ -156,11 +203,12 @@ File groupings
 ~~~~~~~~~~~~~~
 
 A mesh output written as VTKHDF (with a ``vtkorder``) puts all of its steps into
-one file by default; one written as Xdmf always does, see :ref:`xdmf_files`. The
-groupings are:
+one file by default; one written as Xdmf always has one ``.xdmf`` file, which lists
+all of its steps, and the data next to it, see :ref:`xdmf_files`. The groupings
+are:
 
 ``snapshot``
-  One file per step, each complete in itself.
+  One file per step, each complete in itself. Needs VTKHDF.
 
 ``incremental``
   The data that does not change -- the points and the connectivity -- is written

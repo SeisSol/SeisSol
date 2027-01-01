@@ -35,6 +35,7 @@ A run writes checkpoints as soon as it gives ``checkpointinterval``; ``checkpoin
 Thus, the checkpoint writer is also influenced by the ASYNC parameters.
 
 The checkpoint writer will, in essence, dump the current simulation data into an Hdf5 file, without altering it.
+Before it does so, SeisSol makes sure that all values of the waves are finite (see :ref:`inf-nan`).
 
 Checkpoint Restart
 ~~~~~~~~~~~~~~~~~~
@@ -55,7 +56,8 @@ the time of the restart before its extension, e.g.
 file refers to are kept the same way, under the same time stamp, and the backup
 of the Xdmf file refers to them. The energy output and the text files of the
 receivers on the fault are kept as well. The text files of the other receivers
-are continued instead.
+are continued instead. The run summary lists the backups and the files that were
+continued, see :ref:`run_files`.
 
 Current Quirks and Limitations
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -70,6 +72,7 @@ The following restart configurations (besides restarting with the same configura
 * viscoelastic to isotropic/anisotropic elastic (_not_ the other way round)
 
 The checkpoint names the configuration that it was written in. SeisSol prints a warning if the restarted run computes in another one.
+A run whose cells compute in several configurations (see :ref:`several_configurations`) restarts in the same ones only, and each cell in the one that it had.
 
 For the friction laws, the following is the case:
 
@@ -85,12 +88,11 @@ Note however, that the following restrictions apply.
 * the number of simulations (``SimCount``) and the number of them that a cell fuses need to match between runs; the checkpoint states both, and SeisSol refuses to restart from one that holds other numbers
 * the array padding needs to match. (i.e. the checkpoints are architecture-dependent; transfer from CPU to GPU is not supported in general; neither is a change of the precision, since the arrays are padded to a number of bytes)
 * the quadrature rule on the fault (``DR_QUAD_RULE``) needs to match; the checkpoint states it, and SeisSol refuses to restart from one of another rule
-* a run whose cells compute in several configurations (see :ref:`several_configurations`) can neither write checkpoints nor restart from them yet
 
 Manually Defining a Checkpoint
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Last date of update: 2026-12-22, for version 1 of the format.
+Last date of update: 2026-12-25, for version 1 of the format.
 
 Note: we do not recommend this procedure, as the format is still subject to change and might be incompatible with future versions of SeisSol. Use with care.
 
@@ -103,6 +105,8 @@ A checkpoint is an Hdf5 file with one group, ``checkpoint``. The group has the f
 * ``__padding``, the size (in bytes) that the arrays are padded to; see below
 * ``__friction_law``, the number of the friction law (``FL``)
 * ``__quadrature_rule``, the quadrature rule on the fault (``DR_QUAD_RULE``): ``dunavant`` or ``stroud``
+
+If the cells of the run compute in several configurations, ``__config`` holds the names of all of them, separated by ``;``, and ``checkpoint`` has one group per configuration, named after it, which holds the subgroups below for the cells and faces of that configuration, e.g. ``checkpoint/elastic-o6-f64/lts`` and ``checkpoint/acoustic-o4-f64/lts``.
 
 Checkpoints of earlier versions of SeisSol have no ``__version``. SeisSol still reads them, but it prints a warning.
 
@@ -117,7 +121,7 @@ A run of more simulations than a cell fuses holds ``copies = ceil(__simulations 
 All data fields are "dumped" into the file, meaning that no post processing w.r.t. padding or similar is performed. The value of a cell or face is therefore an array, including its padding; most fields are in the precision of the run. The best template is a checkpoint that a run with the same parameters has written: ``h5dump -H <FILE>`` shows all its fields with their types. As general guidelines:
 
 * ``dofs`` in ``lts`` holds the basis functions plus padding for each quantity: the fastest-running index runs over the basis functions; the other index runs over the quantities in their usual SeisSol order.
-* almost all ``dynrup`` fields are defined per quadrature point, i.e. the array holds one entry per quadrature point plus padding. The exact number of data fields varies between the friction laws. Look into https://github.com/SeisSol/SeisSol/blob/master/src/Memory/Descriptor/DynamicRupture.h and for the ``registerCheckpointVariables`` functions for more details.
+* almost all ``dynrup`` fields are defined per quadrature point, i.e. the array holds one entry per quadrature point plus padding. The exact number of data fields varies between the friction laws. Look into https://github.com/SeisSol/SeisSol/blob/master/src/Features/DynamicRupture/Solver/DynamicRupture.h and for the ``registerCheckpointVariables`` functions for more details.
 * ``displacementDofs`` in ``surface`` holds the displacements at the nodes of the face plus padding for each of the three directions; they should be mostly relevant for output and/or elastic-acoustic simulations
 * if a cell fuses several simulations, the index over them runs fastest, ahead of the one over the basis functions or points; it is then the one that gets padded.
 

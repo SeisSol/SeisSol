@@ -12,7 +12,8 @@
 # Stage 0: does it run at all, and did it compute anything.
 # ---------------------------------------------------------------------------
 
-set(SEISSOL_WAVE_MATERIALS "equations=elastic|anisotropic|viscoelastic|poroelastic|acoustic")
+set(SEISSOL_WAVE_MATERIALS
+    "equations=elastic|anisotropic|viscoelastic|poroelastic|acoustic|viscoacoustic")
 
 foreach (mesh box48 skew48)
   seissol_add_minitest(
@@ -44,6 +45,39 @@ seissol_add_minitest(
     REQUIRE ${SEISSOL_WAVE_MATERIALS}
     ACTIVITY "v1:1e-12"
     LABELS "smoke;threads")
+
+# With a time step far beyond the largest stable one, the waves grow until they are infinite. That
+# ends the run at the next output of the energies, which have been finite before.
+seissol_add_minitest(
+    NAME unstable-box48-mpi4
+    MESH box48
+    PARAMETERS wave.par
+    STEPS 1000
+    TIMESTEP 0.015625
+    RANKS 4
+    SET "Discretization.CFL=1000"
+        "Output.ReceiverOutput=0"
+        "Output.EnergyOutput=1"
+        "Output.EnergyOutputInterval=0.15625"
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    EXPECT_FAILURE "Detected Inf/NaN .* in the wave field at time [^ ]+ s: in [1-9][0-9]* of 48 cells.* At time [^ ]+ s, all values were finite"
+    LABELS "smoke;mpi")
+
+# The mesh of box48 in other units and at another place, which the displacement and the scaling
+# of the mesh put right, for the time steps of the cells as well.
+seissol_add_minitest(
+    NAME smoke-box48-scaled
+    MESH box48-small
+    PARAMETERS wave.par
+    STEPS 20
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    SET "MeshNml.Displacement=0.5 -0.25 1.0"
+        "MeshNml.ScalingMatrixX=1024 0 0"
+        "MeshNml.ScalingMatrixY=0 1024 0"
+        "MeshNml.ScalingMatrixZ=0 0 1024"
+    ACTIVITY "v1:1e-12"
+    NO_SNAPSHOT
+    LABELS smoke)
 
 # The task graph on the host, through two epochs (the receivers write after 10 of the 20 steps),
 # whose halo exchange runs in detached tasks. With a single thread per rank, each epoch is a
@@ -146,19 +180,16 @@ seissol_add_plastic_wave(NAME plasticity-wave TV 7.8125e-03 LABELS convergence)
 # the time steps four times as short: the 10 steps between become 40, so that
 # the 48 cells take 50 steps. Without the shorter steps, they would take 20, at
 # four times the CFL limit.
-set(SEISSOL_ITM
-    "equations.itmenable=1" "equations.itmstartingtime=3.0517578125e-04"
-    "equations.itmtime=6.103515625e-04" "equations.itmvelocityscalingfactor=4")
 seissol_add_minitest(
     NAME itm-box48
     MESH box48
     PARAMETERS wave.par
     STEPS 20
     REQUIRE equations=elastic
-    SET ${SEISSOL_ITM}
+    SET "equations.itmenable=1" "equations.itmstartingtime=3.0517578125e-04"
+        "equations.itmtime=6.103515625e-04" "equations.itmvelocityscalingfactor=4"
     ACTIVITY "v1:1e-12"
     EXPECT_SUMMARY "simulation.cellUpdates=2400"
-    NO_SNAPSHOT
     LABELS "smoke;itm")
 # on several ranks, the materials beyond the borders between them change as well
 seissol_add_minitest(
@@ -168,7 +199,8 @@ seissol_add_minitest(
     STEPS 20
     RANKS 4
     REQUIRE equations=elastic
-    SET ${SEISSOL_ITM}
+    SET "equations.itmenable=1" "equations.itmstartingtime=3.0517578125e-04"
+        "equations.itmtime=6.103515625e-04" "equations.itmvelocityscalingfactor=4"
     ACTIVITY "v1:1e-12"
     NO_SNAPSHOT
     LABELS "smoke;itm;mpi")
@@ -274,20 +306,68 @@ foreach (mesh box6-fsg box6-fsg2)
       PARAMETERS wave.par
       STEPS 20
       SET ${SEISSOL_ZERO_STATE}
-      REQUIRE equations=acoustic
+      MATERIAL material-ocean-layer.yaml
+      REQUIRE "equations=elastic|viscoelastic|acoustic|viscoacoustic"
       EXPECT_ZERO
       LABELS "null;fsg")
 endforeach()
-
 # with a solid behind its surface, which has to have no shear modulus
 seissol_add_minitest(
     NAME refused-fsg-solid
     MESH box6-fsg
     PARAMETERS wave.par
     STEPS 20
-    REQUIRE equations=elastic
+    REQUIRE "equations=elastic|viscoelastic"
     EXPECT_FAILURE "vanishing shear modulus"
     LABELS "smoke;fsg;refused")
+# and a material that can have such cells at all
+seissol_add_minitest(
+    NAME reject-box6-fsg-material
+    MESH box6-fsg
+    PARAMETERS wave.par
+    STEPS 1
+    REQUIRE "equations=anisotropic|poroelastic"
+    EXPECT_FAILURE "freeSurfaceGravity: not defined for material"
+    LABELS "smoke;fsg")
+
+# The free surface with gravity on a fluid. One that attenuates, with quality factors as good as
+# infinite (material-ocean-layer.yaml), has to move as the one without attenuation: that of the
+# configuration of the same order, in the same precision or, if the build has none, in double
+# precision.
+set(SEISSOL_GRAVITY_BOX
+    MESH box6-fsg
+    PARAMETERS wave.par
+    MATERIAL material-ocean-layer.yaml
+    STEPS 64
+    SET "equations.GravitationalAcceleration=1.0e6"
+        "Output.EnergyOutput=1"
+        "Output.EnergyOutputInterval=9.765625e-04"
+    NO_SNAPSHOT
+    ACTIVITY "v1:1e-12"
+    LABELS "smoke;fsg")
+seissol_add_minitest(
+    NAME gravity-box6
+    ${SEISSOL_GRAVITY_BOX}
+    REQUIRE "equations=elastic|viscoelastic|acoustic|viscoacoustic")
+if (SEISSOL_VERIFICATION_CONFIG MATCHES "^visco(elastic|acoustic)-m[0-9]+-(o[0-9]+)-(f[0-9]+)(.*)$")
+  set(lossless ${CMAKE_MATCH_1}-${CMAKE_MATCH_2}-${CMAKE_MATCH_3}${CMAKE_MATCH_4})
+  if (NOT lossless IN_LIST SEISSOL_CONFIG_NAMES)
+    set(lossless ${CMAKE_MATCH_1}-${CMAKE_MATCH_2}-f64${CMAKE_MATCH_4})
+  endif()
+  seissol_add_minitest(
+      NAME gravity-box6-lossless
+      ${SEISSOL_GRAVITY_BOX}
+      SET "equations.Configuration='${lossless}'"
+      REQUIRE configurations=${lossless})
+  seissol_add_comparison(
+      NAME limit-gravity-box6
+      REFERENCE gravity-box6-lossless
+      CANDIDATE gravity-box6
+      TOLERANCE 1e-9
+      SINGLE_TOLERANCE 1e-5
+      SCALE vector
+      LABELS "identity;fsg")
+endif()
 
 # the initial stress is hydrostatic and below yield, so the plasticity update
 # must leave a zero perturbation untouched
@@ -320,6 +400,13 @@ seissol_add_comparison(
     CANDIDATE smoke-box48-threads4
     TOLERANCE 0
     LABELS "bitwise;threads")
+
+seissol_add_comparison(
+    NAME bitwise-box48-scaled
+    REFERENCE smoke-box48
+    CANDIDATE smoke-box48-scaled
+    TOLERANCE 0
+    LABELS bitwise)
 
 foreach (suffix IN ITEMS "" "-threads2")
   seissol_add_comparison(
@@ -831,7 +918,7 @@ seissol_add_minitest(
     STEPS 20
     SET ${SEISSOL_SOURCES} "SourceType.FileName='source-s{fused}.fsrm'"
     FILES source-s{fused}.fsrm
-    REQUIRE equations=elastic
+    REQUIRE equations=elastic|poroelastic
     ACTIVITY "v1|v2|v3:1e-12"
     LABELS "smoke;source")
 seissol_add_minitest(
@@ -933,16 +1020,17 @@ seissol_add_comparison(
 # the cells before it, so that each face of the plane joins the two. The pairs
 # are those of the set ci-interaction (cmake/confignames.cmake): across their
 # faces, the time integrals of a neighbor change order and precision, within a
-# family (elastic, viscoelastic and anisotropic; acoustic and viscoacoustic) and
-# between the families (a solid, a fluid and a poroelastic solid). A case runs in
-# the configuration of the near half, in a build that holds both; the material
-# file has a medium for each half. Only a
-# pair in double precision keeps a snapshot reference: in another environment,
-# a run that is partly single precision deviates from its reference by more
-# than the snapshot tolerance of double precision allows.
+# medium (two orders of the elastic one) and a family (elastic, viscoelastic and
+# anisotropic; acoustic and viscoacoustic), and between the families (a solid, a
+# fluid and a poroelastic solid). A case runs in the configuration of the near
+# half, in a build that holds both; the material file has a medium for each
+# half. Only a pair in double precision keeps a snapshot reference: in another
+# environment, a run that is partly single precision deviates from its reference
+# by more than the snapshot tolerance of double precision allows.
 # ---------------------------------------------------------------------------
 
 foreach (pair
+    elastic-o6-f64:elastic-o4-f64:solid-solid
     elastic-o6-f64:acoustic-o4-f64:solid-fluid
     elastic-o6-f64:viscoelastic-m3-o5-f32:solid-solid
     elastic-o6-f64:anisotropic-o6-f64:solid-uniform
@@ -981,7 +1069,114 @@ foreach (pair
       SET ${SEISSOL_ZERO_STATE}
       EXPECT_ZERO
       LABELS "null;interaction")
+  # A boundary that mirrors the traction is a free surface, as the outer faces of mat48 are. Where
+  # the two media have different quantities, the file of the condition states the terms of both, and
+  # each cell takes those of its own.
+  set(free "")
+  if (media MATCHES "^(solid-fluid|fluid-solid)$")
+    set(free solid-fluid)
+  elseif (media MATCHES "^(solid-poro|poro-solid)$")
+    set(free solid-poro)
+  elseif (media MATCHES "^(poro-fluid|fluid-poro)$")
+    set(free poro-fluid)
+  endif()
+  if (free)
+    set(tolerance 1e-9)
+    if (snapshot)
+      set(tolerance 1e-4)
+    endif()
+    string(REPLACE "MESH;mat48" "MESH;mat48-dirichlet" mirrored "${interaction}")
+    seissol_add_minitest(
+        NAME interaction-dirichlet-${near}-${far}
+        ${mirrored} "equations.BoundaryFileName='boundary-free-${free}.yaml'"
+        FILES boundary-free-${free}.yaml
+        NO_SNAPSHOT
+        ACTIVITY "v1:1e-12"
+        LABELS "smoke;interaction")
+    seissol_add_comparison(
+        NAME identity-interaction-dirichlet-${near}-${far}
+        REFERENCE interaction-${near}-${far}
+        CANDIDATE interaction-dirichlet-${near}-${far}
+        TOLERANCE ${tolerance}
+        SCALE column
+        LABELS "identity;interaction")
+  endif()
+  # A checkpoint holds the cells of both configurations, here of two ranks; of one rank for a medium
+  # in two orders, whose planar wave takes the material of the first cell on a rank.
+  string(REGEX REPLACE "-.*" "" medium ${near})
+  set(ranks 2)
+  if (far MATCHES "^${medium}-")
+    set(ranks 1)
+  endif()
+  seissol_add_minitest(
+      NAME interaction-restart-${near}-${far}
+      ${interaction}
+      RANKS ${ranks}
+      RESTART 10
+      ACTIVITY "v1:1e-12"
+      LABELS "smoke;interaction;restart")
+  seissol_add_comparison(
+      NAME bitwise-interaction-restart-${near}-${far}
+      REFERENCE interaction-${near}-${far}
+      CANDIDATE interaction-restart-${near}-${far}
+      TOLERANCE 0
+      LABELS "bitwise;interaction;restart")
 endforeach()
+
+# An output of one half has the quantities of its medium alone, whatever the other one has; that of
+# both has those of both, once each.
+seissol_add_minitest(
+    NAME interaction-outputs
+    MESH mat48
+    PARAMETERS wave.par
+    MATERIAL material-interaction-solid-fluid.yaml
+    STEPS 2
+    REQUIRE configuration=elastic-o6-f64 configurations=acoustic-o4-f64
+    SET "equations.ConfigMap='2:acoustic-o4-f64'"
+        "OutputVolume.name='all'" "OutputVolume.interval=1.0"
+        "OutputVolume.mask=1 1 0 0 0 0 1 1 1"
+        "OutputVolume2.name='solid'" "OutputVolume2.interval=1.0" "OutputVolume2.groups=1"
+        "OutputVolume2.mask=1 1 0 0 0 0 1 1 1"
+        "OutputVolume3.name='fluid'" "OutputVolume3.interval=1.0" "OutputVolume3.groups=2"
+        "OutputVolume3.mask=1 1 0 0 0 0 1 1 1"
+    EXPECT_QUANTITIES "all=s_xx s_yy v1 v2 v3 pprime" "solid=s_xx s_yy v1 v2 v3" "fluid=pprime v1"
+    NO_SNAPSHOT
+    LABELS "smoke;interaction")
+
+# a term of a boundary condition that no medium of the run has is an error, here the one of a fluid
+seissol_add_minitest(
+    NAME reject-box48-dirichlet-term
+    MESH box48-dirichlet
+    PARAMETERS wave.par
+    STEPS 1
+    SET "equations.BoundaryFileName='boundary-free-solid-fluid.yaml'"
+    FILES boundary-free-solid-fluid.yaml
+    REQUIRE equations=elastic
+    EXPECT_FAILURE "map_pprime_pprime, but no medium of the run has such a term"
+    LABELS "smoke")
+
+# Such a run restarts in the same configurations only, and each cell in the one that it had: neither
+# in one of the two, nor with the two exchanged.
+set(SEISSOL_INTERACTION_RESTART
+    MESH mat48
+    PARAMETERS wave.par
+    MATERIAL material-interaction-solid-solid.yaml
+    STEPS 20
+    RESTART 10
+    REQUIRE configuration=elastic-o6-f64 configurations=elastic-o4-f64
+    SET "equations.ConfigMap='2:elastic-o4-f64'"
+    LABELS "smoke;interaction;restart")
+seissol_add_minitest(
+    NAME reject-interaction-restart-one
+    ${SEISSOL_INTERACTION_RESTART}
+    RESTART_SET "equations.ConfigMap=''"
+    EXPECT_FAILURE "unless both compute in one only, they need to be the same")
+seissol_add_minitest(
+    NAME reject-interaction-restart-exchanged
+    ${SEISSOL_INTERACTION_RESTART}
+    RESTART_SET "equations.Configuration='elastic-o4-f64'"
+                "equations.ConfigMap='2:elastic-o6-f64'"
+    EXPECT_FAILURE "There is no data for the ID")
 
 # The solid of material-interaction-solid-uniform.yaml is isotropic, also as the stiffness tensor
 # that an anisotropic configuration reads: with the far half anisotropic, the run solves the same
@@ -1090,45 +1285,6 @@ set(SEISSOL_TP
 set(SEISSOL_NO_NUCLEATION "DynamicRupture.s_0=1.0")
 
 seissol_add_rupture(NAME rupture-lsw FL 16 FAULT fault-lsw.yaml)
-# the fault files can also be given for each simulation by itself, without one for all
-seissol_add_rupture(NAME rupture-lsw-file0 FL 16 FAULT fault-lsw.yaml
-                    SET "DynamicRupture.ModelFileName=''"
-                        "DynamicRupture.ModelFileName0='fault-lsw.yaml'"
-                    NO_SNAPSHOT)
-seissol_add_comparison(
-    NAME bitwise-rupture-lsw-file0
-    REFERENCE rupture-lsw
-    CANDIDATE rupture-lsw-file0
-    TOLERANCE 0
-    LABELS "bitwise;dr")
-# The output of a fault without a friction law shows the tractions of the waves
-# that cross it, as that of a fault does whose friction law holds them. (Only the
-# latter has a coefficient of friction, so both leave out the column.)
-foreach (law "lsw;16" "nofault;0")
-  list(GET law 0 name)
-  list(GET law 1 number)
-  seissol_add_minitest(
-      NAME locked-rupture-${name}
-      MESH fault48
-      PARAMETERS rupture.par
-      FILES fault-lsw.yaml faultreceiver.dat
-      STEPS 64
-      REQUIRE equations=elastic
-      SET "DynamicRupture.FL=${number}" "DynamicRupture.ModelFileName='fault-lsw.yaml'"
-          "IniCondition.cICType='Planarwave'" "IniCondition.kVec=0.06283185307179587 0.0 0.0"
-          "Pickpoint.OutputMask=1 1 1 0 1 1 0 0 0 0 0 0" ${SEISSOL_NO_NUCLEATION}
-      ACTIVITY "T_s|T_d:1e-12"
-      NO_SNAPSHOT
-      LABELS "dr")
-endforeach()
-seissol_add_comparison(
-    NAME identity-locked-rupture-nofault
-    REFERENCE locked-rupture-lsw
-    CANDIDATE locked-rupture-nofault
-    TOLERANCE ${SEISSOL_WELDED_ROUNDING}
-    SINGLE_TOLERANCE ${SEISSOL_WELDED_ROUNDING_SINGLE}
-    SCALE column
-    LABELS "identity;dr")
 # the forced rupture time is a separate branch, taken only if the file
 # provides it; without nucleation it is the only thing breaking the fault
 seissol_add_rupture(NAME rupture-lsw-forced FL 16 FAULT fault-lsw-forced.yaml
@@ -1140,6 +1296,18 @@ seissol_add_rupture(NAME rupture-lsw-tpapprox FL 1058 FAULT fault-lsw.yaml)
 # FL=16 is tested directly, so it needs no snapshot of its own
 seissol_add_rupture(NAME rupture-lsw-legacy FL 2 FAULT fault-lsw.yaml NO_SNAPSHOT)
 
+# the fault files can also be given for each simulation by itself, without one for all
+seissol_add_rupture(NAME rupture-lsw-file0 FL 16 FAULT fault-lsw.yaml
+                    SET "DynamicRupture.ModelFileName=''"
+                        "DynamicRupture.ModelFileName0='fault-lsw.yaml'"
+                    NO_SNAPSHOT)
+seissol_add_comparison(
+    NAME bitwise-rupture-lsw-file0
+    REFERENCE rupture-lsw
+    CANDIDATE rupture-lsw-file0
+    TOLERANCE 0
+    LABELS "bitwise;dr")
+
 foreach (law aging:3 slip:4)
   string(REPLACE ":" ";" law ${law})
   list(GET law 0 name)
@@ -1149,8 +1317,6 @@ foreach (law aging:3 slip:4)
   seissol_add_rupture(NAME rupture-rs-${name}-tp FL ${number} FAULT fault-rs-tp.yaml
                       SET ${SEISSOL_RS} ${SEISSOL_TP})
 endforeach()
-# a friction of 0.625 is beyond what this law holds at the initial slip rate in
-# a non-negative state; see its fault files
 # the fault file goes before the parameter file, also with the names that former versions had for
 # its parameters
 seissol_add_rupture(NAME rupture-rs-aging-former-names FL 3 FAULT fault-rs-former-names.yaml
@@ -1162,6 +1328,8 @@ seissol_add_comparison(
     CANDIDATE rupture-rs-aging-former-names
     TOLERANCE 0
     LABELS "bitwise;dr")
+# a friction of 0.625 is beyond what this law holds at the initial slip rate in
+# a non-negative state; see its fault files
 seissol_add_rupture(NAME rupture-rs-svw FL 7 FAULT fault-rs-svw.yaml
                     SET ${SEISSOL_RS})
 seissol_add_rupture(NAME rupture-rs-svw-tp FL 7 FAULT fault-rs-svw-tp.yaml
@@ -1187,6 +1355,11 @@ seissol_add_rupture(NAME rupture-rs-aging-nucleation FL 101 FAULT fault-rs.yaml
                     SET ${SEISSOL_RS}
                     EXPECT_FAILURE "friction law 101 currently disabled")
 
+# the parameters alone tell that a file is missing, long before the output opens it
+seissol_add_rupture(NAME reject-rupture-receivers-file FL 16 FAULT fault-lsw.yaml
+                    SET "Pickpoint.PPFileName=''"
+                    EXPECT_FAILURE "no file of its receivers was given")
+
 # thermal pressurization has no effect on slip weakening, which may not pass unnoticed
 seissol_add_rupture(NAME rupture-lsw-tp FL 16 FAULT fault-lsw.yaml
                     SET ${SEISSOL_TP}
@@ -1197,6 +1370,39 @@ seissol_add_rupture(NAME rupture-lsw-tp FL 16 FAULT fault-lsw.yaml
 seissol_add_rupture(NAME null-faultskew48-lsw FL 16 FAULT fault-lsw.yaml
                     MESH faultskew48 SET ${SEISSOL_NO_NUCLEATION} EXPECT_ZERO
                     LABELS null)
+
+# The output of a fault without a friction law shows the tractions of the waves
+# that cross it, as that of a fault does whose friction law holds them. (Only the
+# latter has a coefficient of friction, so both leave out the column.)
+set(SEISSOL_WAVE_ACROSS_FAULT
+    "IniCondition.cICType='Planarwave'" "IniCondition.kVec=0.06283185307179587 0.0 0.0"
+    "Pickpoint.OutputMask=1 1 1 0 1 1 0 0 0 0 0 0"
+    ${SEISSOL_NO_NUCLEATION})
+seissol_add_rupture(NAME locked-rupture-lsw FL 16 FAULT fault-lsw.yaml
+                    SET ${SEISSOL_WAVE_ACROSS_FAULT}
+                    ACTIVITY "T_s|T_d:1e-12" AT_MOST "SRs:0" "SRd:0" NO_SNAPSHOT)
+seissol_add_rupture(NAME locked-rupture-nofault FL 0 FAULT fault-lsw.yaml
+                    SET ${SEISSOL_WAVE_ACROSS_FAULT}
+                    ACTIVITY "T_s|T_d:1e-12" AT_MOST "SRs:0" "SRd:0" NO_SNAPSHOT)
+seissol_add_comparison(
+    NAME identity-locked-rupture-nofault
+    REFERENCE locked-rupture-lsw
+    CANDIDATE locked-rupture-nofault
+    TOLERANCE ${SEISSOL_WELDED_ROUNDING}
+    SINGLE_TOLERANCE ${SEISSOL_WELDED_ROUNDING_SINGLE}
+    SCALE column
+    LABELS "identity;dr")
+
+# Without its nucleation, a fault with a rate-and-state law goes on creeping at
+# its initial slip rate, 1e-16 m/s, and the receivers have to say so. The
+# tractions could not tell: in single precision, the rounding of 75 MPa is worth
+# 1e-6 m/s.
+seissol_add_rupture(NAME rest-rupture-rs-aging FL 3 FAULT fault-rs.yaml
+                    SET ${SEISSOL_RS} ${SEISSOL_NO_NUCLEATION}
+                    AT_MOST "SRs:2e-16" "SRd:2e-16" NO_SNAPSHOT)
+seissol_add_rupture(NAME rest-rupture-rs-fvw-tp FL 103 FAULT fault-rs-fvw-tp.yaml
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_NO_NUCLEATION}
+                    AT_MOST "SRs:2e-16" "SRd:2e-16" NO_SNAPSHOT)
 
 # rupture across rank boundaries: fault faces end up in the copy layer
 seissol_add_rupture(NAME rupture-lsw-mpi4 FL 16 FAULT fault-lsw.yaml RANKS 4
@@ -1290,23 +1496,25 @@ seissol_add_comparison(
     LABELS "bitwise;mpi;dr;flux")
 
 # The energy output, which sums over the cells and the faces of a rank and then
-# over the ranks, in another order on another number of them or of threads; the
+# over the ranks, in another order on another number of them or of threads: the
+# sums are exact, so that the energies agree bit by bit, as the waves do. The
 # cases of its own keep the parameters of the others, and with them their
-# snapshots. The momentum is reported, but not judged (see
-# run_case.compare_energies).
+# snapshots.
 set(SEISSOL_ENERGY_OUTPUT "Output.EnergyOutput=1" "Output.EnergyOutputInterval=9.765625e-04")
+# the energies in the medium and in the sponge are rounded on their own, and so
+# add up to those of a run without a sponge only up to this
 set(SEISSOL_ENERGY_SUMS 1e-13)
 seissol_add_rupture(NAME rupture-lsw-energy FL 16 FAULT fault-lsw.yaml
                     SET ${SEISSOL_ENERGY_OUTPUT} NO_SNAPSHOT LABELS energy)
 seissol_add_rupture(NAME rupture-lsw-energy-mpi4 FL 16 FAULT fault-lsw.yaml RANKS 4
                     SET ${SEISSOL_ENERGY_OUTPUT} LABELS "energy;mpi")
 seissol_add_comparison(
-    NAME identity-rupture-lsw-energy-mpi4
+    NAME bitwise-rupture-lsw-energy-mpi4
     REFERENCE rupture-lsw-energy
     CANDIDATE rupture-lsw-energy-mpi4
     TOLERANCE 0
-    ENERGIES ${SEISSOL_ENERGY_SUMS}
-    LABELS "identity;mpi;dr;energy")
+    ENERGIES 0
+    LABELS "bitwise;mpi;dr;energy")
 seissol_add_rupture(NAME rupture-rs-fvw-tp-energy FL 103 FAULT fault-rs-fvw-tp.yaml
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_ENERGY_OUTPUT}
                     NO_SNAPSHOT LABELS energy)
@@ -1314,12 +1522,341 @@ seissol_add_rupture(NAME rupture-rs-fvw-tp-energy-threads4 FL 103 FAULT fault-rs
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_ENERGY_OUTPUT} THREADS 4
                     LABELS "energy;threads")
 seissol_add_comparison(
-    NAME identity-rupture-rs-fvw-tp-energy-threads4
+    NAME bitwise-rupture-rs-fvw-tp-energy-threads4
     REFERENCE rupture-rs-fvw-tp-energy
     CANDIDATE rupture-rs-fvw-tp-energy-threads4
     TOLERANCE 0
+    ENERGIES 0
+    LABELS "bitwise;threads;dr;energy")
+
+# The sponge (see docs/sponge.rst), held against the run without one. The steps of a linear medium
+# are linear: with one rate everywhere, its waves are those of the run without times exp(-rate t),
+# apart from rounding, the memory variables of an attenuating medium and the fluid of a porous one
+# included.
+set(SEISSOL_SPONGE_BOX
+    MESH skew48
+    PARAMETERS wave.par
+    STEPS 20
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    NO_SNAPSHOT
+    ACTIVITY "v1:1e-12"
+    LABELS "identity;sponge")
+set(SEISSOL_SPONGE_ENERGIES "Output.EnergyOutput=1" "Output.EnergyOutputInterval=6.103515625e-04")
+seissol_add_minitest(
+    NAME sponge-skew48-none
+    ${SEISSOL_SPONGE_BOX}
+    SET ${SEISSOL_SPONGE_ENERGIES})
+seissol_add_minitest(
+    NAME sponge-skew48-uniform
+    ${SEISSOL_SPONGE_BOX}
+    SET ${SEISSOL_SPONGE_ENERGIES} "equations.SpongeFileName='sponge-uniform.yaml'"
+    FILES sponge-uniform.yaml)
+seissol_add_comparison(
+    NAME identity-sponge-skew48-uniform
+    REFERENCE sponge-skew48-none
+    CANDIDATE sponge-skew48-uniform
+    TOLERANCE 1e-12
+    SINGLE_TOLERANCE 1e-4
+    SCALE vector
+    DECAY 1000
+    LABELS "identity;sponge")
+# In a sponge too weak to change anything, in a part of the cells, they are the same waves; and
+# the energies, which the output gives for the medium and for the sponge apart, add up to theirs.
+seissol_add_minitest(
+    NAME sponge-skew48-idle
+    ${SEISSOL_SPONGE_BOX}
+    SET ${SEISSOL_SPONGE_ENERGIES} "equations.SpongeFileName='sponge-idle.yaml'"
+    FILES sponge-idle.yaml)
+seissol_add_comparison(
+    NAME identity-sponge-skew48-idle
+    REFERENCE sponge-skew48-none
+    CANDIDATE sponge-skew48-idle
+    TOLERANCE 1e-14
+    SINGLE_TOLERANCE 1e-6
+    SCALE column
     ENERGIES ${SEISSOL_ENERGY_SUMS}
-    LABELS "identity;threads;dr;energy")
+    LABELS "identity;sponge;energy")
+# a layer whose rate varies within the cells, up to one that leaves nothing, on one and on four
+# ranks
+foreach (ranks 1 4)
+  seissol_add_minitest(
+      NAME sponge-skew48-layer-mpi${ranks}
+      ${SEISSOL_SPONGE_BOX}
+      RANKS ${ranks}
+      SET "equations.SpongeFileName='sponge-layer.yaml'"
+      FILES sponge-layer.yaml)
+endforeach()
+seissol_add_comparison(
+    NAME bitwise-sponge-skew48-layer
+    REFERENCE sponge-skew48-layer-mpi1
+    CANDIDATE sponge-skew48-layer-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;sponge;mpi")
+# With local time stepping, each cluster damps for the steps that it takes: a strong sponge in the
+# layers of thin cells, whose steps are the shortest, and a weak one in the other cells give the
+# waves of the run in which all cells take the short steps. Within a step, what a cell sends to its
+# neighbors and shows to the receivers is not damped yet, hence a difference of the order of the rate
+# times the step. (The fluid in a porous medium moves so little against the rock that its velocity
+# hangs on the length of the step, with a sponge or without.)
+set(SEISSOL_SPONGE_LTS
+    MESH periodic324-lts
+    PARAMETERS wave.par
+    STEPS 512
+    TIMESTEP 1.52587890625e-05
+    REQUIRE ${SEISSOL_WAVE_MATERIALS} "equations!=poroelastic"
+    NO_SNAPSHOT
+    ACTIVITY "v1:1e-12"
+    FILES sponge-thin.yaml
+    LABELS "identity;sponge;lts;long")
+seissol_add_minitest(
+    NAME sponge-thin-gts
+    ${SEISSOL_SPONGE_LTS}
+    SET "Discretization.CFL=0.25" "equations.SpongeFileName='sponge-thin.yaml'")
+foreach (ranks 1 3)
+  seissol_add_minitest(
+      NAME sponge-thin-lts-mpi${ranks}
+      ${SEISSOL_SPONGE_LTS}
+      LTS
+      RANKS ${ranks}
+      SET "Discretization.CFL=0.1" "equations.SpongeFileName='sponge-thin.yaml'")
+endforeach()
+seissol_add_comparison(
+    NAME identity-sponge-thin-lts
+    REFERENCE sponge-thin-gts
+    CANDIDATE sponge-thin-lts-mpi1
+    TOLERANCE 4e-2
+    SCALE vector
+    LABELS "identity;sponge;lts;long")
+seissol_add_comparison(
+    NAME bitwise-sponge-thin-lts
+    REFERENCE sponge-thin-lts-mpi1
+    CANDIDATE sponge-thin-lts-mpi3
+    TOLERANCE 0
+    LABELS "bitwise;sponge;lts;mpi;long")
+# where the waves would grow, or the file says nothing of a sponge
+seissol_add_minitest(
+    NAME reject-sponge-negative
+    MESH box48
+    PARAMETERS wave.par
+    STEPS 1
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    SET "equations.SpongeFileName='sponge-negative.yaml'"
+    FILES sponge-negative.yaml
+    EXPECT_FAILURE "has to be finite and at least zero"
+    LABELS "smoke;sponge")
+seissol_add_minitest(
+    NAME reject-sponge-parameter
+    MESH box48
+    PARAMETERS wave.par
+    STEPS 1
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    SET "equations.SpongeFileName='plasticity-weak.yaml'"
+    FILES plasticity-weak.yaml
+    EXPECT_FAILURE "does not supply damping"
+    LABELS "smoke;sponge")
+
+# The layer of cells that SeisSol puts in front of the absorbing boundary (see docs/sponge.rst). It
+# has several times the cells of the mesh, hence the few steps: at the outer end of the layer, they
+# take a sixth of the waves. The mesh with it does not depend on the number of ranks, also where the
+# boundary turns inwards.
+set(SEISSOL_LAYER_WAVE
+    PARAMETERS wave.par
+    STEPS 8
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    NO_SNAPSHOT
+    ACTIVITY "v1:1e-12"
+    LABELS "identity;sponge")
+set(SEISSOL_LAYER_ENERGIES "Output.EnergyOutput=1" "Output.EnergyOutputInterval=2.44140625e-04")
+foreach (ranks 1 4)
+  seissol_add_minitest(
+      NAME layer-slot60-mpi${ranks}
+      MESH slot60
+      ${SEISSOL_LAYER_WAVE}
+      TIMESTEP 1.52587890625e-05
+      RANKS ${ranks}
+      SET ${SEISSOL_LAYER_ENERGIES} "AbsorbingLayer.Thickness=20" "AbsorbingLayer.Cells=2"
+      EXPECT_SUMMARY "mesh.cells.sum=468")
+endforeach()
+seissol_add_comparison(
+    NAME bitwise-layer-slot60
+    REFERENCE layer-slot60-mpi1
+    CANDIDATE layer-slot60-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;sponge;mpi")
+# the cells get larger towards the outside of the layer, and take larger steps (the receivers are in
+# the layer: in front of a side, of an edge and of a corner of the mesh)
+set(SEISSOL_LAYER_RECEIVERS "Output.RFileName='receiver-layer.dat'")
+foreach (ranks 1 3)
+  seissol_add_minitest(
+      NAME layer-open96-lts-mpi${ranks}
+      MESH open96
+      ${SEISSOL_LAYER_WAVE}
+      LTS
+      STEPS 20
+      RANKS ${ranks}
+      SET ${SEISSOL_LAYER_RECEIVERS} "AbsorbingLayer.Thickness=700" "AbsorbingLayer.Growth=2"
+      FILES receiver-layer.dat)
+endforeach()
+seissol_add_comparison(
+    NAME bitwise-layer-open96-lts
+    REFERENCE layer-open96-lts-mpi1
+    CANDIDATE layer-open96-lts-mpi3
+    TOLERANCE 0
+    LABELS "bitwise;sponge;lts;mpi")
+# the rate at which the waves decay in the layer, held against the same one from a file
+seissol_add_minitest(
+    NAME layer-open96
+    MESH open96
+    ${SEISSOL_LAYER_WAVE}
+    SET ${SEISSOL_LAYER_RECEIVERS} "AbsorbingLayer.Thickness=100"
+    FILES receiver-layer.dat)
+seissol_add_minitest(
+    NAME layer-open96-file
+    MESH open96
+    ${SEISSOL_LAYER_WAVE}
+    REQUIRE equations=elastic
+    SET ${SEISSOL_LAYER_RECEIVERS} "AbsorbingLayer.Thickness=100" "AbsorbingLayer.Strength=0"
+        "equations.SpongeFileName='sponge-open96.yaml'"
+    FILES receiver-layer.dat sponge-open96.yaml)
+seissol_add_comparison(
+    NAME identity-layer-open96-file
+    REFERENCE layer-open96
+    CANDIDATE layer-open96-file
+    TOLERANCE 1e-11
+    SINGLE_TOLERANCE 1e-5
+    SCALE column
+    LABELS "identity;sponge")
+seissol_add_minitest(
+    NAME layer-open96-restart
+    MESH open96
+    ${SEISSOL_LAYER_WAVE}
+    RESTART 4
+    SET ${SEISSOL_LAYER_RECEIVERS} "AbsorbingLayer.Thickness=100"
+    FILES receiver-layer.dat)
+seissol_add_comparison(
+    NAME bitwise-layer-open96-restart
+    REFERENCE layer-open96
+    CANDIDATE layer-open96-restart
+    TOLERANCE 0
+    LABELS "bitwise;sponge;restart")
+# The face map gives layers of their own to the faces of some tags. Where two of them meet at an
+# edge of the mesh, the cells of both fill it; where they do on a plane, one passes into the other,
+# or ends there.
+set(SEISSOL_LAYER_TAGS "AbsorbingLayer.Thickness=50" "AbsorbingLayer.Strength=1")
+seissol_add_minitest(
+    NAME layer-open96-tags
+    MESH open96-tags
+    ${SEISSOL_LAYER_WAVE}
+    SET ${SEISSOL_LAYER_TAGS} ${SEISSOL_LAYER_RECEIVERS}
+        "MeshNml.facemapfile='facemap-layers.yaml'"
+    FILES facemap-layers.yaml receiver-layer.dat
+    EXPECT_SUMMARY "mesh.cells.sum=288")
+seissol_add_minitest(
+    NAME layer-open96-tags-file
+    MESH open96-tags
+    ${SEISSOL_LAYER_WAVE}
+    REQUIRE equations=elastic
+    SET ${SEISSOL_LAYER_RECEIVERS} "AbsorbingLayer.Thickness=50" "AbsorbingLayer.Strength=0"
+        "MeshNml.facemapfile='facemap-layers-general.yaml'"
+        "equations.SpongeFileName='sponge-open96-tags.yaml'"
+    FILES facemap-layers-general.yaml receiver-layer.dat sponge-open96-tags.yaml)
+seissol_add_comparison(
+    NAME identity-layer-open96-tags-file
+    REFERENCE layer-open96-tags
+    CANDIDATE layer-open96-tags-file
+    TOLERANCE 1e-11
+    SINGLE_TOLERANCE 1e-5
+    SCALE column
+    LABELS "identity;sponge")
+foreach (ranks 1 4)
+  seissol_add_minitest(
+      NAME layer-open96-halves-mpi${ranks}
+      MESH open96-halves
+      ${SEISSOL_LAYER_WAVE}
+      RANKS ${ranks}
+      SET ${SEISSOL_LAYER_TAGS} ${SEISSOL_LAYER_ENERGIES} "AbsorbingLayer.Cells=1"
+          "MeshNml.facemapfile='facemap-layers.yaml'"
+      FILES facemap-layers.yaml
+      EXPECT_SUMMARY "mesh.cells.sum=288")
+endforeach()
+seissol_add_comparison(
+    NAME bitwise-layer-open96-halves
+    REFERENCE layer-open96-halves-mpi1
+    CANDIDATE layer-open96-halves-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;sponge;mpi")
+# A layer in the mesh, at the ends of x: the waves decay in the cells that are close to them, also in
+# those of the layer in front of the other sides, along which the ends of x go on.
+set(SEISSOL_LAYER_INMESH
+    ${SEISSOL_LAYER_ENERGIES} "Output.RFileName='receiver-layer-inmesh.dat'"
+    "MeshNml.facemapfile='facemap-layers-inmesh.yaml'")
+foreach (ranks 1 4)
+  seissol_add_minitest(
+      NAME layer-open96-inmesh-mpi${ranks}
+      MESH open96-tags
+      ${SEISSOL_LAYER_WAVE}
+      RANKS ${ranks}
+      SET ${SEISSOL_LAYER_TAGS} ${SEISSOL_LAYER_INMESH}
+      FILES facemap-layers-inmesh.yaml receiver-layer-inmesh.dat
+      EXPECT_SUMMARY "mesh.cells.sum=240")
+endforeach()
+seissol_add_comparison(
+    NAME bitwise-layer-open96-inmesh
+    REFERENCE layer-open96-inmesh-mpi1
+    CANDIDATE layer-open96-inmesh-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;sponge;mpi")
+seissol_add_minitest(
+    NAME layer-open96-inmesh-file
+    MESH open96-tags
+    ${SEISSOL_LAYER_WAVE}
+    REQUIRE equations=elastic
+    SET ${SEISSOL_LAYER_INMESH} "AbsorbingLayer.Thickness=50" "AbsorbingLayer.Strength=0"
+        "equations.SpongeFileName='sponge-open96-inmesh.yaml'"
+    FILES facemap-layers-inmesh.yaml receiver-layer-inmesh.dat sponge-open96-inmesh.yaml)
+seissol_add_comparison(
+    NAME identity-layer-open96-inmesh-file
+    REFERENCE layer-open96-inmesh-mpi1
+    CANDIDATE layer-open96-inmesh-file
+    TOLERANCE 1e-11
+    SINGLE_TOLERANCE 1e-5
+    SCALE column
+    LABELS "identity;sponge")
+# face maps that say something about a layer that SeisSol does not understand
+foreach (case "misspelled:It knows: thickness, strength, output, extrude"
+              "surface:Only absorbing ones" "thickness:says how thick it is")
+  string(REGEX REPLACE ":.*" "" name ${case})
+  string(REGEX REPLACE "^[a-z]*:" "" message ${case})
+  seissol_add_minitest(
+      NAME reject-layer-${name}
+      MESH open96
+      PARAMETERS wave.par
+      STEPS 1
+      REQUIRE ${SEISSOL_WAVE_MATERIALS}
+      SET "MeshNml.facemapfile='facemap-layer-${name}.yaml'"
+      FILES facemap-layer-${name}.yaml
+      EXPECT_FAILURE "${message}"
+      LABELS "smoke;sponge")
+endforeach()
+# where there is no absorbing boundary, and where the layers of two faces would meet
+seissol_add_minitest(
+    NAME reject-layer-closed
+    MESH box48
+    PARAMETERS wave.par
+    STEPS 1
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    SET "AbsorbingLayer.Thickness=100"
+    EXPECT_FAILURE "no face on its boundary is an absorbing one"
+    LABELS "smoke;sponge")
+seissol_add_minitest(
+    NAME reject-layer-folded
+    MESH slot60
+    PARAMETERS wave.par
+    STEPS 1
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    SET "AbsorbingLayer.Thickness=30"
+    EXPECT_FAILURE "would fold over itself"
+    LABELS "smoke;sponge")
 
 # The clusters take their steps along the time stepping plan (SEISSOL_TIMESTEPPING_PLAN, see
 # TimeManager::followPlan) instead of deciding them as actors: the same run, bit for bit, with the
@@ -1632,6 +2169,12 @@ set(SEISSOL_FAULT1D_ELEMENTWISE_TP_MASK "Elementwise.OutputMask=1 1 1 1 1 1 0 1 
 seissol_add_fault1d(NAME fault1d-lsw FL 16 FAULT fault1d-lsw.yaml
                     SET ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK}
                     LABELS convergence)
+# with a layer in front of the absorbing boundary, in which the waves decay (see docs/sponge.rst):
+# the shear waves of the fault go straight into it, and nothing of them comes back
+seissol_add_fault1d(NAME fault1d-lsw-layer FL 16 FAULT fault1d-lsw.yaml
+                    SET ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK}
+                        "AbsorbingLayer.Thickness=100"
+                    LABELS "convergence;sponge")
 # the forced rupture weakens the fault over t_0
 seissol_add_fault1d(NAME fault1d-lsw-forced FL 16 FAULT fault1d-lsw-forced.yaml
                     SET ${SEISSOL_NO_NUCLEATION} "DynamicRupture.t_0=3.125e-02"
@@ -1883,6 +2426,22 @@ seissol_add_fault1d(NAME fault1d-lsw-across FL 16 FAULT fault1d-lsw.yaml MESH fa
                         ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK}
                     LABELS "convergence;interaction")
 
+# Porous cells away from the fault: its file states no pore pressure, which only
+# a fault in a porous medium needs.
+seissol_add_minitest(
+    NAME fault1d-beside-porous
+    MESH fault1d-beside
+    PARAMETERS rupture1d.par
+    MATERIAL material-interaction-solid-poro.yaml
+    FILES fault1d-lsw.yaml faultreceiver.dat
+    STEPS 512
+    REQUIRE configuration=elastic-o6-f64 configurations=poroelastic-o5-f64
+    SET "DynamicRupture.FL=16" "DynamicRupture.ModelFileName='fault1d-lsw.yaml'"
+        "equations.ConfigMap='2:poroelastic-o5-f64'"
+    NO_SNAPSHOT
+    ACTIVITY "SRs|SRd:1e-3"
+    LABELS "smoke;dr;interaction")
+
 # the outputs of rupture1d.par and the rupture velocity Vr, which the fault
 # receivers take from the gradient of the rupture times of the Gauss points of
 # their face (see docs/fault-output.rst)
@@ -1912,7 +2471,7 @@ seissol_add_fault1d(NAME fault2d-supershear FL 16 FAULT fault2d-supershear.yaml
                     LABELS convergence)
 # with twelve times the cells of fault1d, the case runs for a few minutes;
 # it gets four times the time the others get
-math(EXPR SEISSOL_FAULT2D_TIMEOUT "4 * ${SEISSOL_MINITEST_TIMEOUT}")
+math(EXPR SEISSOL_FAULT2D_TIMEOUT "4 * ${SEISSOL_CASE_TIMEOUT}")
 set_tests_properties(verification.fault2d-supershear${SEISSOL_VERIFICATION_SUFFIX}
                      PROPERTIES TIMEOUT ${SEISSOL_FAULT2D_TIMEOUT})
 
@@ -1941,7 +2500,8 @@ seissol_add_fault1d(NAME fault2d-antiplane FL 16 FAULT fault2d-antiplane.yaml
                     FILES faultreceiver2d-periodic.dat receiver2d-periodic.dat
                     SET ${SEISSOL_ANTIPLANE} ${SEISSOL_RUPTURE_VELOCITY_OUTPUT}
                     LABELS convergence)
-# the comparison takes minutes as well, for the field at the volume receivers
+# the comparison takes a minute or two as well, for the field at the volume
+# receivers
 set_tests_properties(verification.fault2d-antiplane${SEISSOL_VERIFICATION_SUFFIX}
                      verification.exact.fault2d-antiplane${SEISSOL_VERIFICATION_SUFFIX}
                      PROPERTIES TIMEOUT ${SEISSOL_FAULT2D_TIMEOUT})
@@ -2116,6 +2676,20 @@ seissol_add_minitest(
     PARAMETERS wave.par
     STEPS 256
     THRESHOLDS thresholds.json
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    ACTIVITY "v1:1e-12"
+    LABELS convergence)
+
+# The same planar wave on the same box, which SeisSol meshes itself (the cube
+# generator) rather than read periodic162.
+seissol_add_minitest(
+    NAME convergence-cubegenerator
+    MESH periodic162
+    PARAMETERS wave.par
+    STEPS 256
+    THRESHOLDS thresholds.json
+    GENERATE_MESH
+    NO_SNAPSHOT
     REQUIRE ${SEISSOL_WAVE_MATERIALS}
     ACTIVITY "v1:1e-12"
     LABELS convergence)
@@ -2413,9 +2987,9 @@ endif()
 
 # ---------------------------------------------------------------------------
 # The communication thread, which advances the exchange between the ranks while
-# their threads compute; elsewhere, they poll where the machine has no CPU to
-# spare. Here, the thread shares the first two CPUs with them, so that there is
-# one on every machine. The results are the same bits.
+# their threads compute; in the other cases, they poll (see SEVERAL_RANKS in
+# run_case.py). Here, the thread shares the first two CPUs with them, so that
+# there is one on every machine. The results are the same bits.
 # ---------------------------------------------------------------------------
 
 set(SEISSOL_COMMTHREAD_CASE
@@ -2451,6 +3025,19 @@ seissol_add_comparison(
     CANDIDATE lts-rate2-commthread-mpi2
     TOLERANCE 0
     LABELS "bitwise;mpi;lts;waves;commthread")
+seissol_add_rupture(
+    NAME rupture-lsw-commthread-mpi2
+    FL 16
+    FAULT fault-lsw.yaml
+    NO_SNAPSHOT
+    LABELS "mpi;commthread"
+    ${SEISSOL_COMMTHREAD_CASE})
+seissol_add_comparison(
+    NAME bitwise-rupture-lsw-commthread-mpi2
+    REFERENCE rupture-lsw
+    CANDIDATE rupture-lsw-commthread-mpi2
+    TOLERANCE 0
+    LABELS "bitwise;mpi;dr;commthread")
 
 # ---------------------------------------------------------------------------
 # The receivers in HDF5 files instead of a text file each. A table there holds

@@ -69,6 +69,7 @@ class BenchmarkError(Exception):
 
 
 def median(values: list[float]) -> float:
+    """The median."""
     return statistics.median(values)
 
 
@@ -100,6 +101,7 @@ def _read(path: str) -> str | None:
 
 
 def cpu_model() -> str:
+    """The name of the processor."""
     text = _read("/proc/cpuinfo") or ""
     for key in ("model name", "Model", "cpu model", "Hardware"):
         match = re.search(rf"^{key}\s*:\s*(.+)$", text, re.MULTILINE)
@@ -134,6 +136,7 @@ def describe_environment() -> dict[str, Any]:
 
 
 def file_digest(path: Path) -> str:
+    """The SHA-256 of a file, which tells two executables apart."""
     digest = hashlib.sha256()
     with path.open("rb") as handle:
         for block in iter(lambda: handle.read(1 << 20), b""):
@@ -172,9 +175,18 @@ def parse_proxy_output(stdout: str) -> dict[str, Any]:
 
 
 def run_proxy(
-    proxy: list[str], config: str, kernel: str, cells: int, timesteps: int
+    proxy: list[str],
+    config: str,
+    kernel: str,
+    cells: int,
+    timesteps: int,
+    proxy_mode: str = "kernel",
 ) -> dict[str, Any]:
+    """Runs the proxy once and returns what it reports."""
     command = proxy + [str(cells), str(timesteps), kernel, "-f", "json", "-c", config]
+    # (only where it is not the default, which proxies from before the modes take as well)
+    if proxy_mode != "kernel":
+        command += ["--mode", proxy_mode]
     start = time.perf_counter()
     completed = subprocess.run(command, capture_output=True, text=True, check=False)
     elapsed = time.perf_counter() - start
@@ -189,11 +201,16 @@ def run_proxy(
     return document
 
 
-def benchmark_name(config: str, kernel: str) -> str:
-    return f"{config}/{kernel}"
+def benchmark_name(config: str, kernel: str, proxy_mode: str = "kernel") -> str:
+    """The name of a measurement in the reports."""
+    # the kernel mode keeps the names of the measurements from before the modes
+    if proxy_mode == "kernel":
+        return f"{config}/{kernel}"
+    return f"{config}/{kernel}/{proxy_mode}"
 
 
 def mode_run(args: argparse.Namespace) -> int:
+    """The mode `run`: measures the kernels and writes a report."""
     # absolute, as a bare name (also ./proxyseissol as a Path) would be looked up in the PATH
     proxy = shlex.split(args.launcher) + [str(args.proxy.resolve())]
     configs = args.config or built_configs(proxy)
@@ -207,6 +224,7 @@ def mode_run(args: argparse.Namespace) -> int:
             "timesteps": args.timesteps,
             "repetitions": args.repetitions,
             "warmup": args.warmup,
+            "proxy_mode": args.proxy_mode,
         },
         "benchmarks": {},
     }
@@ -214,13 +232,17 @@ def mode_run(args: argparse.Namespace) -> int:
     for config in configs:
         for kernel in kernels:
             for _ in range(args.warmup):
-                run_proxy(proxy, config, kernel, args.cells, args.timesteps)
+                run_proxy(
+                    proxy, config, kernel, args.cells, args.timesteps, args.proxy_mode
+                )
             samples = [
-                run_proxy(proxy, config, kernel, args.cells, args.timesteps)
+                run_proxy(
+                    proxy, config, kernel, args.cells, args.timesteps, args.proxy_mode
+                )
                 for _ in range(args.repetitions)
             ]
             times = [sample["time"] / cell_steps * 1e9 for sample in samples]
-            name = benchmark_name(config, kernel)
+            name = benchmark_name(config, kernel, args.proxy_mode)
             report["benchmarks"][name] = {
                 "config": config,
                 "kernel": kernel,
@@ -280,6 +302,7 @@ def github_benchmark_entries(report: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def load_report(path: Path) -> dict[str, Any]:
+    """Reads a report; raises an error if it is none of this script."""
     report = json.loads(path.read_text(encoding="utf-8"))
     if report.get("schema") != REPORT_SCHEMA:
         raise BenchmarkError(f"{path} is no report of the schema {REPORT_SCHEMA}")
@@ -289,6 +312,8 @@ def load_report(path: Path) -> dict[str, Any]:
 def environment_differences(
     baseline: dict[str, Any], current: dict[str, Any]
 ) -> list[str]:
+    """What differs between the machines and settings of two reports, so that their
+    times cannot be compared."""
     return [
         f"{key}: {baseline['environment'].get(key)} -> {current['environment'].get(key)}"
         for key in COMPARABLE_KEYS
@@ -347,6 +372,7 @@ def compare_reports(
 
 
 def render_comparison(rows: list[dict[str, Any]], differences: list[str]) -> str:
+    """The comparison as Markdown."""
     lines = ["### Kernel performance (proxy)", ""]
     if differences:
         lines += [
@@ -373,6 +399,8 @@ def render_comparison(rows: list[dict[str, Any]], differences: list[str]) -> str
 
 
 def mode_compare(args: argparse.Namespace) -> int:
+    """The mode `compare`: compares two reports; with `--fail-on-regression`, returns 1
+    if a kernel became slower."""
     baseline = load_report(args.baseline)
     current = load_report(args.current)
     differences = environment_differences(baseline, current)
@@ -394,6 +422,7 @@ def mode_compare(args: argparse.Namespace) -> int:
 
 
 def mode_noise(args: argparse.Namespace) -> int:
+    """The mode `noise`: prints how much the times of a report scatter."""
     report = load_report(args.report)
     print(f"{'benchmark':<55} {'median':>10} {'spread':>8} {'min..max':>18}")
     worst = 0.0
@@ -417,6 +446,7 @@ def mode_noise(args: argparse.Namespace) -> int:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Reads the command line."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="mode", required=True)
 
@@ -436,6 +466,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--kernel",
         action="append",
         help=f"kernel to measure (repeatable; default: {', '.join(DEFAULT_KERNELS)})",
+    )
+    run.add_argument(
+        "--proxy-mode",
+        choices=("kernel", "cluster", "engine"),
+        default="kernel",
+        help="run the loops kernel by kernel, as the clusters of a simulation, or as whole "
+        "time steps of a simulation in a box (see the --mode of the proxy)",
     )
     run.add_argument("--cells", type=int, default=50000)
     run.add_argument("--timesteps", type=int, default=20)
@@ -477,6 +514,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Runs a mode; returns its exit code, or 2 if it stopped with an error."""
     args = parse_args(argv)
     try:
         return args.func(args)

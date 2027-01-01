@@ -82,8 +82,7 @@ For acoustic and viscoacoustic materials, we impose a P wave.
 This scenario needs periodic boundary conditions to make sense.
 After the simulation is finished the errors between the analytic solution and the numerical one are plotted in the :math:`L^1`-,  :math:`L^2`- and :math:`L^\infty`-norm.
 
-SeisSol does not generate such meshes itself (the ``cubegenerator`` mesh format is currently disabled).
-Generate a periodic mesh in the PUML format instead; :doc:`puml-mesh-format` describes how to give the periodic connectivity.
+The cube generator of SeisSol generates such a mesh (``meshgenerator = 'cubegenerator'``, see :ref:`cube-generator`); or generate a periodic mesh in the PUML format, as :doc:`puml-mesh-format` describes.
 
 Superimposed planar wave (``SuperimposedPlanarwave``)
 -----------------------------------------------------
@@ -133,18 +132,24 @@ Scholte (``Scholte``)
 
 A Scholte wave to test elastic-acoustic coupling.
 It needs a solid next to a fluid, i.e. the elastic equations with an acoustic (:math:`\mu = 0`) region; other equations reject it.
+The solid lies below the plane :math:`z = 0` and the fluid above it. The wave is a solution for one pair of materials only:
+:math:`\rho = \lambda = \mu = 1` in the solid, and :math:`\rho = \lambda = 1` in the fluid. Its frequency is 1 Hz.
 
 Snell (``Snell``)
 -----------------
 
 Snells law to test elastic-acoustic coupling.
 It needs a solid next to a fluid, i.e. the elastic equations with an acoustic (:math:`\mu = 0`) region; other equations reject it.
+The fluid lies below the plane :math:`z = 0` and the solid above it. The waves are a solution for one pair of materials only:
+:math:`\rho = \lambda = 1` in the fluid, and :math:`\rho = \lambda = 1, \mu = 4` in the solid. Their frequency is 1 Hz.
 
 Ocean (``Ocean_0``, ``Ocean_1``, ``Ocean_2``)
 ---------------------------------------------
 
 An uncoupled ocean test case for acoustic equations, in one of three modes; ``Ocean_0`` is the gravity mode.
 It needs a fluid: the elastic equations with :math:`\mu = 0`, or the acoustic equations.
+The units are km and s: the ocean is 10 km x 10 km wide and 1 km deep, with its surface in the plane :math:`z = 0`; its wave
+speed has to be 1.5 km/s, and ``GravitationalAcceleration`` 9.81e-3 (km/s²).
 
 Pressure injection (``PressureInjection``)
 ------------------------------------------
@@ -179,6 +184,6 @@ The quantities are those of the configuration the cells compute in; e.g. the vel
 ``velocityOffset`` of its ``configLayout``.
 
 Furthermore, you will also need to add the new initial condition to the parameter file parser
-in ``src/Initializer/Parameters/InitializationParameters.cpp``, and register it in
-``src/Physics/Scenario/Registry.cpp``, with the materials it is meaningful for; SeisSol rejects it
+in ``src/Features/InitialConditions/Setup/ReadParameters.cpp``, and register it in
+``src/Features/InitialConditions/Physics/Scenario/Registry.cpp``, with the materials it is meaningful for; SeisSol rejects it
 for all others.

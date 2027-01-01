@@ -58,8 +58,7 @@ For the GPU version, the following packages need to be installed as well:
   - CUDA (>= 12.2; with TensorForge: >= 12.4) for NVIDIA GPUs
   - ROCm with HIP (>= 6.3.0) for AMD GPUs
   - SYCL: either AdaptiveCpp (>= 23.10) or DPC++; for Intel, AMD, NVIDIA, or other GPUs (note: SYCL was mandatory up to including SeisSol 1.3.0)
-- gemmforge (>= 0.0.218, for NVIDIA, AMD and Intel GPUs)
-- chainforge (>= 0.0.3, for NVIDIA and AMD GPUs)
+- A code generator for the GPU kernels: TensorForge, or one of its alternatives (see `Additional requirements for GPUs`_)
 
 .. _spack_installation:
 
@@ -315,7 +314,7 @@ For GPUs, we need to install a GPU code generator, of which there is the choice 
 
 - Tiny Tensor Compiler (recommended for Intel GPUs)
 
-- GemmForge, ChainForge (legacy)
+- GemmForge, ChainForge (legacy; these can only generate the kernels of elastic, acoustic and anisotropic materials, and none for fused simulations)
 
 Once you have at least one of these code generators installed and ready,
 you are set for compiling SeisSol with GPUs.

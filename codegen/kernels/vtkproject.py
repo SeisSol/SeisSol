@@ -5,6 +5,8 @@
 #
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
+"""The kernels that take the unknowns to the nodes of the mesh outputs."""
+
 from kernels.common import cold_kernel_attrs, generate_kernel_name_prefix
 from kernels.multsim import OptionalDimTensor
 from yateto import Scalar, Tensor, simpleParameterSpace
@@ -12,14 +14,17 @@ from yateto.input import parseJSONMatrixFile
 
 
 def volumePointCount(degree):
+    """The number of nodes of a tetrahedron of the output, which grows with its degree."""
     return ((degree + 1) * (degree + 2) * (degree + 3)) // 6
 
 
 def facePointCount(degree):
+    """The number of nodes of a triangle of the output, which grows with its degree."""
     return ((degree + 1) * (degree + 2)) // 2
 
 
 def addKernels(generator, aderdg, PlasticityMethod, matricesDir, targets=["cpu"]):
+    """Adds the kernels of a configuration, for all degrees that the output offers."""
     # The projection matrices are built at run time (cf. seissol::numerical::projection), since
     # they depend on the output refinement. They are therefore declared as dense tensors of the
     # right shape only -- deriving a sparsity pattern from the unrefined case would be wrong.
@@ -116,7 +121,7 @@ def addKernels(generator, aderdg, PlasticityMethod, matricesDir, targets=["cpu"]
 def addIntegration(generator, aderdg, targets):
     """The time integral of the unknowns, for the outputs that show it (int-*) or its derivatives
     (eps*): every time step adds the unknowns it leaves times its width. Only the device takes a
-    kernel for it; the host adds up entry by entry (see CellCluster).
+    kernel for it; the host adds up entry by entry (see IntegrationStage).
 
     The integral is stored as the unknowns are, so its tensor has to have their layout.
     """
@@ -139,6 +144,7 @@ def addIntegration(generator, aderdg, targets):
 
 
 def includeTensors(matricesDir, includeTensors):
+    """Adds the matrices that the C++ code reads although no kernel uses them."""
     vtkbase = parseJSONMatrixFile(f"{matricesDir}/vtkbase.json")
     for x in vtkbase.__dict__:
         if isinstance(vtkbase.__dict__[x], dict):

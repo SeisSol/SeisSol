@@ -32,25 +32,34 @@ from .scheduler import Scheduler
 
 @dataclass
 class Finding:
+    """A remark about a campaign, and how severe it is."""
+
     level: str  # error, warning or note
     text: str
 
 
 @dataclass
 class CheckResult:
+    """The findings of a check; the cells of the mesh and the reports of `seissol
+    --check`, where it ran."""
+
     findings: list[Finding] = field(default_factory=list)
     cells: int | None = None
     reports: dict[str, Any] = field(default_factory=dict)
 
     @property
     def ok(self) -> bool:
+        """Whether there is no error among the findings."""
         return not any(f.level == "error" for f in self.findings)
 
     def add(self, level: str, text: str) -> None:
+        """Adds a finding."""
         self.findings.append(Finding(level, text))
 
 
 def check_layouts(campaign: Campaign, result: CheckResult) -> None:
+    """Compares the ranks, threads and GPUs per node of the variants with what a node of
+    the machine has."""
     machine = campaign.machine
     cpus_per_node = machine.cores_per_node * machine.threads_per_core
     for variant in campaign.variants:
@@ -99,6 +108,7 @@ def check_layouts(campaign: Campaign, result: CheckResult) -> None:
 def check_partitions(
     campaign: Campaign, node_counts: list[int], result: CheckResult
 ) -> None:
+    """Looks for a partition of the scheduler for each number of nodes."""
     for nodes in node_counts:
         try:
             partition_for(campaign.machine.slurm, nodes)
@@ -107,6 +117,8 @@ def check_partitions(
 
 
 def check_tools(scheduler: Scheduler, result: CheckResult, submitting: bool) -> None:
+    """Looks for the commands of the scheduler; that they are missing is an error only
+    when submitting."""
     missing = scheduler.missing_tools()
     if missing:
         result.add(

@@ -27,7 +27,25 @@ configuration, as ``verification.smoke-box48<elastic-o6-f64>``, with labels by
 what they hold: ``ctest -L verification`` runs all of them, ``ctest -L dr``,
 ``-L exact``, ``-L identity``, ``-L output``, ``-L plasticity`` or ``-L waves`` a
 part of them, and ``ctest -LE spectral`` leaves out the cases that take minutes
-each.
+each. Others run for hundreds of steps, which is only long on a slow machine:
+``-LE "convergence|waves|long"`` leaves them out. So does the CI for the CPUs
+that it emulates, together with the cases about files, restarts and the numbering
+of the cells.
+
+A run on several ranks leaves its threads unbound, and its ranks poll for the
+messages. Bound, the runs that CTest starts at the same time would share the
+first cores, and take ten times as long. An environment that sets
+``OMP_PROC_BIND`` or ``SEISSOL_COMMTHREAD``, as job scripts do, decides itself: it
+is best left without them here. The communication thread has cases of its own
+(``ctest -L commthread``).
+
+``SEISSOL_MINITEST_TIMEOUT`` (an option of the build) is the time that CTest gives
+a case. If a run hangs, set ``SEISSOL_CASE_STACKS_AFTER`` in the environment of
+CTest to a number of seconds: a run that takes longer writes the stacks of all
+its threads to its log (``seissol.log`` in the working directory of the case),
+and goes on. This takes ``gdb``, or another command in
+``SEISSOL_CASE_DEBUGGER``, e.g. ``sudo gdb`` where only the system administrator
+may look into running processes.
 
 The suite of an installation
 ----------------------------
@@ -85,9 +103,21 @@ same problem in another form:
    along the strike and across the fault, and the opposite along the dip and
    the normal velocity.
 
-``identity-rupture-*-energy-*``
+``identity-interaction-dirichlet-*``
+   A Dirichlet condition whose state outside has the traction the other way round
+   leaves none at the face: it is a free surface, here of two media with
+   different quantities, whose terms one file states.
+
+``limit-gravity-box6``
+   The free surface with gravity of a fluid that attenuates, with quality factors as good
+   as infinite (``material-ocean-layer.yaml``), moves as the one of a fluid without
+   attenuation: a viscoelastic or a viscoacoustic configuration next to the elastic or
+   the acoustic one of its order.
+
+``bitwise-rupture-*-energy-*``
    The energy output sums over the cells and the faces of a rank and then
-   over the ranks: on another number of ranks or threads, in another order.
+   over the ranks: on another number of ranks or threads, in another order,
+   and yet bit for bit the same, as the sums are exact.
 
 ``bitwise-lts-partition-*``, ``bitwise-*-commthread-*``
    A graph partitioner distributes the mesh, by each kind of weights
@@ -120,19 +150,15 @@ same problem in another form:
    face, also translated by a face map (:doc:`fault-tagging`), and the period by
    the vertices that are the same or by the cells.
 
-``bitwise-*-restart``
+``bitwise-*-restart``, ``bitwise-interaction-restart-*``
    A run continued from a checkpoint is the run without it, bit for bit, with
    a fault and without one; with rate and state and thermal pressurization, the
    checkpoint carries the state of the diffusion across the shear zone as well.
+   So is a run whose cells compute in two configurations, continued on two ranks.
    The on-fault receivers start new files at the checkpoint. Their first sample
    evaluates its wave field, for which the run without a restart has the
    prediction of the step before: these two agree up to the error of the method,
    and all later samples are the same.
-
-``bitwise-rupture-lsw-edges-mpi4``, ``bitwise-rupture-lsw-parallel-mpi4``
-   A receiver on the fault belongs to one face, the closest one, on four ranks as
-   on one: at the vertices and on the edges of the faces, and with two parallel
-   faults, where each receiver lies over or under a face of the other fault.
 
 ``bitwise-skew48-mixed-*``, ``bitwise-*-facemap-mpi4``
    The mixed numerical flux with the parts of another flux is that flux, and a
@@ -140,9 +166,16 @@ same problem in another form:
    their tags and those near it by the groups of their cells, does what the
    parameter file does (:doc:`numerical-flux`).
 
+``bitwise-rupture-lsw-edges-mpi4``, ``bitwise-rupture-lsw-parallel-mpi4``
+   A receiver on the fault belongs to one face, the closest one, on four ranks as
+   on one: at the vertices and on the edges of the faces, and with two parallel
+   faults, where each receiver lies over or under a face of the other fault.
+
 The differences of the receivers are relative to the largest value of their
 column, as a value that passes through zero, as the shear stress of a wave
-does, would magnify a difference by rounding beyond any bound.
+does, would magnify a difference by rounding beyond any bound. Where a column
+holds nothing but rounding, as those of the shear stresses in a fluid, it is
+the largest value of the whole vector or tensor (``SCALE vector``).
 
 The outputs of the wave field and of the free surface
 -----------------------------------------------------
@@ -215,10 +248,11 @@ thresholds of ``tests/verification/cases/thresholds.json``. A viscoelastic
 build takes ``material-viscoelastic.yaml``, with strong attenuation
 (:math:`Q_p = 40`, :math:`Q_s = 20`) and the band of frequencies of its
 mechanisms about those of the waves (``SEISSOL_ANELASTIC_CENTRAL`` and
-``SEISSOL_ANELASTIC_RATIO``); a poroelastic build takes
+``SEISSOL_ANELASTIC_RATIO``), and a viscoacoustic one
+``material-viscoacoustic.yaml`` (:math:`Q_p = 10`); a poroelastic build takes
 ``material-poroelastic.yaml``. The exact solution is made of the eigenmodes of
 the plane-wave operator of the material, which the planar wave takes as well;
-so the unit tests of ``tests/Model/PlaneWaveDispersion.t.h`` hold the
+so the unit tests of ``tests/WavePropagation/Physics/PlaneWaveDispersion.t.h`` hold the
 frequencies of that operator against the theory of the material: the phase
 velocity and the quality factor of the P and the S waves of a viscoelastic
 material, and the roots of Biot's dispersion relation for the fast and the slow

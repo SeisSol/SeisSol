@@ -29,3 +29,15 @@ export LD_LIBRARY_PATH="${SEISSOL_CROSS_PREFIX}/lib:${LD_LIBRARY_PATH:-}"
 # PMIx of the target has no compression library to compress large messages with, which it would
 # point out in every run of mpirun
 export PMIX_MCA_pcompress_base_silence_warning=1
+
+# The glibc 2.39 of the cross compiler for POWER has a memchr for POWER10 that overwrites a vector
+# register whose value its caller relies on (https://sourceware.org/bugzilla/show_bug.cgi?id=33059,
+# repaired in glibc 2.42). Every number that SeisSol writes into the log calls it: a unit test found
+# zeros where the compiler had kept a constant, and any result could be wrong. Without POWER10 among
+# the features of the CPU, glibc takes its function for older ones. (The glibc of the build machine
+# reads the same variable, and ignores the names that it does not know.)
+case "${SEISSOL_CROSS_TRIPLET}" in
+powerpc64le-*)
+  export GLIBC_TUNABLES=glibc.cpu.hwcaps=-arch_3_1
+  ;;
+esac

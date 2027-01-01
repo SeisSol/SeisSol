@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# what SeisSol sets up itself in a layer of 100 m in front of the mesh open96,
+# which ends at x = +-100, y = +-50 and z = +-50, for a P wave speed of 6000 m/s:
+# 3 * 2 * 6000 / 100 per second at its outer end, growing with the square of the
+# depth. The vertices of its two steps of cells, where SeisSol reads the rates, are
+# on the surfaces of the mesh and of the boxes that reach 50 m and 100 m further.
+!Any
+components:
+  - !AxisAlignedCuboidalDomainFilter
+    limits:
+      x: [-125.0, 125.0]
+      y: [-75.0, 75.0]
+      z: [-75.0, 75.0]
+    components: !ConstantMap
+      map:
+        damping: 0.0
+  - !AxisAlignedCuboidalDomainFilter
+    limits:
+      x: [-175.0, 175.0]
+      y: [-125.0, 125.0]
+      z: [-125.0, 125.0]
+    components: !ConstantMap
+      map:
+        damping: 90.0
+  - !ConstantMap
+    map:
+      damping: 360.0

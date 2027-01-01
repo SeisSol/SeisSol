@@ -26,7 +26,7 @@ Checks:
 
   # clang-tidy runs the static analyzer only if it is listed
   - clang-analyzer-*
-  - -clang-analyzer-cplusplus.NewDeleteLeaks                       # noise: reports the aggregates of std::unique_ptr in DynamicRupture/Factory.cpp
+  - -clang-analyzer-cplusplus.NewDeleteLeaks                       # noise: reports the aggregates of std::unique_ptr in Features/DynamicRupture/Setup/Factory.cpp
   - -clang-analyzer-optin.performance.Padding                      # noise: the per-cell data is padded by alignas on purpose
 
   - clang-diagnostic-*
@@ -124,7 +124,7 @@ CheckOptions:
   - key:             cppcoreguidelines-special-member-functions.AllowSoleDefaultDtor
     value:           True
 
-  # the collectives that the Mpi class wraps (src/Parallel/MPI.h) go through it: it takes the MPI
+  # the collectives that the Mpi class wraps (src/Core/Parallel/MPI.h) go through it: it takes the MPI
   # type from the C++ one, the size of the communicator from the communicator, and the communicator
   # of the outputs on their thread; the class itself uses them with NOLINT
   - key:             bugprone-unsafe-functions.CustomFunctions

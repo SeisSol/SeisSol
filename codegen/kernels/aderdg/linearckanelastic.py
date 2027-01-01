@@ -6,6 +6,9 @@
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 # SPDX-FileContributor: Carsten Uphoff
 
+"""The solver for attenuating media that keeps the relaxation mechanisms in a tensor of
+their own."""
+
 import numpy as np
 from kernels.common import cold_kernel_attrs, generate_kernel_name_prefix
 from kernels.multsim import OptionalDimTensor
@@ -20,6 +23,13 @@ from .aderdg import ADERDGBase
 
 
 class LinearCKAnelastic(ADERDGBase):
+    """As LinearCK, but the anelastic quantities have a dimension for the mechanisms.
+
+    The waves only see one set of anelastic quantities. The volume integral and the
+    fluxes compute its change once (Qext), and every mechanism then takes it with its
+    own relaxation frequency. So a mechanism costs little.
+    """
+
     def __init__(
         self,
         order,
@@ -107,6 +117,7 @@ class LinearCKAnelastic(ADERDGBase):
         return layout(self.primaryGroups())
 
     def numAnelasticQuantities(self):
+        """The number of anelastic quantities of one mechanism."""
         return total_extent(layout(self.mechanismGroups()))
 
     def numExtendedQuantities(self):
@@ -177,6 +188,7 @@ class LinearCKAnelastic(ADERDGBase):
             self.num3DQuadraturePoints(),
             self.numQuantities(),
         )
+        widening = self.widening()
         dofsQP = OptionalDimTensor(
             "dofsQP",
             self.Q.optName(),
@@ -184,6 +196,7 @@ class LinearCKAnelastic(ADERDGBase):
             self.Q.optPos(),
             dofsShape,
             alignStride=True,
+            datatype=widening.datatype,
         )
 
         projectIniCondEla = (
@@ -201,7 +214,9 @@ class LinearCKAnelastic(ADERDGBase):
         )
         generator.add(
             "evalAtQP",
-            dofsQP["kp"] <= self.db.evalAtQP[self.t("kl")] * self.Q["lp"],
+            dofsQP["kp"]
+            <= widening.constant(self.db.evalAtQP)[self.t("kl")]
+            * widening.term(self.Q["lp"]),
             attrs=cold_kernel_attrs(),
         )
 
@@ -222,8 +237,14 @@ class LinearCKAnelastic(ADERDGBase):
         couples every pair of mechanisms.
 
         Both are quadratic in an OptionalDimTensor, i.e. they rely on yateto
-        handling the fused-simulation index as a batch index.
+        handling the fused-simulation index as a batch index. They are in double
+        precision, as the moments of the unknowns are.
         """
+        widening = self.widening()
+        M3 = widening.constant(self.db.M3)
+        Q, copyQ = widening.copy(self.Q)
+        Qane, copyQane = widening.copy(self.Qane)
+
         momentQaneQane = OptionalDimTensor(
             "momentQaneQane",
             self.Q.optName(),
@@ -235,11 +256,11 @@ class LinearCKAnelastic(ADERDGBase):
                 self.numMechanisms,
                 self.numMechanisms,
             ),
+            datatype=widening.datatype,
         )
         generator.add(
             "momentQaneQaneCompute",
-            momentQaneQane["IJmn"]
-            <= self.db.M3["ij"] * self.Qane["iIm"] * self.Qane["jJn"],
+            copyQane + [momentQaneQane["IJmn"] <= M3["ij"] * Qane["iIm"] * Qane["jJn"]],
             attrs=cold_kernel_attrs(),
         )
 
@@ -253,10 +274,11 @@ class LinearCKAnelastic(ADERDGBase):
                 self.numAnelasticQuantities(),
                 self.numMechanisms,
             ),
+            datatype=widening.datatype,
         )
         generator.add(
             "momentQQaneCompute",
-            momentQQane["IJm"] <= self.db.M3["ij"] * self.Q["iI"] * self.Qane["jJm"],
+            copyQ + copyQane + [momentQQane["IJm"] <= M3["ij"] * Q["iI"] * Qane["jJm"]],
             attrs=cold_kernel_attrs(),
         )
 

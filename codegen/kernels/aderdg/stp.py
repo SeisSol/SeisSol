@@ -5,6 +5,9 @@
 #
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
+"""The solver for equations with a stiff source term: an implicit predictor in space and
+time."""
+
 import numpy as np
 from kernels.common import generate_kernel_name_prefix
 from kernels.multsim import OptionalDimTensor
@@ -15,6 +18,7 @@ from .linearck import LinearCK
 
 
 def choose(n, k):
+    """The binomial coefficient, n choose k."""
     num = np.prod(np.arange(n, n - k, -1))
     denom = np.prod(np.arange(1, k + 1))
     return num // denom

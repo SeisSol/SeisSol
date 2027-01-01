@@ -61,6 +61,9 @@ FACE_TYPES = {
 # a face carrying one of these has to have a neighbour; every other tag must
 # not have one. SeisSol warns (and then aborts) if that is violated.
 INTERNAL_FACE_TYPES = frozenset({0, 3})
+# the tags that the default face map of SeisSol leaves free: boundaries of a case
+# that brings a face map of its own
+FREE_TAGS = range(8, 65)
 
 # from here on, every tag stands for dynamic rupture as well, and the fault map
 # tells the faces apart by it
@@ -75,6 +78,8 @@ BOUNDARY_FORMATS = {
 
 AXES = ("x", "y", "z")
 PLANES = ("xmin", "xmax", "ymin", "ymax", "zmin", "zmax")
+# the half of a plane that lies further along the next axis (y for x, z for y, x for z)
+HALVES = tuple(f"{plane}-upper" for plane in PLANES)
 
 MASK64 = (1 << 64) - 1
 
@@ -136,14 +141,20 @@ class Spec:
     topology_format: str = "identify-vertex"
     # whether the file names its formats, of the boundary and of the period
     format_attributes: bool = True
+    # cubes, each by its position in the lattice, that are left out; the faces
+    # around them are absorbing
+    holes: tuple = ()
 
     def resolved_origin(self):
+        """The lowest corner of the box; without an entry, the box lies around the point
+        zero."""
         if self.origin is not None:
             return tuple(self.origin)
         return tuple(-0.5 * length for length in self.size)
 
     def boundary_tags(self):
-        """Expand the boundary specification into one tag per outer plane."""
+        """Expand the boundary specification into one tag per outer plane, and
+        one per half of a plane that has a tag of its own."""
         tags = {}
         for key, tag in self.boundary:
             if key == "all":
@@ -161,8 +172,9 @@ class Spec:
         return tags
 
     def cell_count(self):
+        """The number of tetrahedra, six per cube that is no hole."""
         nx, ny, nz = self.cells
-        return 6 * nx * ny * nz
+        return 6 * (nx * ny * nz - len(self.holes))
 
     def rotation_matrix(self):
         """The rotation of the mesh, as a matrix that maps the coordinates of
@@ -178,6 +190,8 @@ class Spec:
         return bool(self.scaling) or any(self.displacement)
 
     def scaling_matrix(self):
+        """The matrix that the vertices are multiplied with; the unit matrix without an
+        entry."""
         return np.reshape(self.scaling or np.eye(3), (3, 3)).astype(np.float64)
 
     def stored(self, coords):
@@ -273,6 +287,16 @@ PRESETS = {
         boundary=(("xmin", 5), ("xmax", 5)),
         faults=(("x", None),),
         group_splits=(("y", 1),),
+        periodic=(False, True, True),
+    ),
+    # fault1d with a group of its own away from the fault, at x > 200/3
+    "fault1d-beside": Spec(
+        name="fault1d-beside",
+        cells=(8, 3, 3),
+        size=(800.0 / 3.0, 100.0, 100.0),
+        boundary=(("xmin", 5), ("xmax", 5)),
+        faults=(("x", None),),
+        group_splits=(("x", 6),),
         periodic=(False, True, True),
     ),
     # fault1d drawn out across the fault, for anelastic and porous media: the
@@ -400,6 +424,15 @@ PRESETS = {
         boundary=(("all", 7),),
         group_splits=(("z", None),),
     ),
+    # a slot across an open box, whose walls face each other at 50 m: a boundary
+    # that turns inwards at the edges at the bottom of the slot
+    "slot60": Spec(
+        name="slot60",
+        cells=(2, 3, 2),
+        size=(100.0, 150.0, 100.0),
+        boundary=(("all", 5),),
+        holes=((0, 1, 0), (1, 1, 0)),
+    ),
 }
 
 # The meshes above number their vertices along the lattice, which puts every
@@ -466,6 +499,16 @@ PRESETS["ocean120-lts"] = replace(
     planes=(("x", (0.0, 0.25, 1.5, 4.5, 7.25, 10.0)),),
 )
 
+# periodic in all directions, with two layers of thin cells in its middle, which take
+# a smaller step than the others: for local time stepping
+PRESETS["periodic324-lts"] = Spec(
+    name="periodic324-lts",
+    cells=(6, 3, 3),
+    size=(176.0, 100.0, 100.0),
+    periodic=(True, True, True),
+    planes=(("x", (-88.0, -48.0, -8.0, 0.0, 8.0, 48.0, 88.0)),),
+)
+
 # fault1d turned in space, for a fault that dips by 60 or 30 degrees and a
 # horizontal one, each of which strikes along no axis. A turn about x first
 # turns the lattice within the fault plane, so that the strike and the dip of
@@ -490,6 +533,8 @@ del _name, _rotation
 
 @dataclass
 class Mesh:
+    """A generated mesh: its vertices, and the cells with their tags and groups."""
+
     spec: Spec
     coords: np.ndarray  # (nv, 3) float64
     lattice: np.ndarray  # (nv, 3) int, the structured index of each vertex
@@ -640,6 +685,8 @@ def _kuhn_cells(spec):
     for i in range(nx):
         for j in range(ny):
             for k in range(nz):
+                if (i, j, k) in spec.holes:
+                    continue
                 base = np.array((i, j, k), dtype=np.int64)
                 for path in permutations(range(3)):
                     corners = [base.copy()]
@@ -710,11 +757,25 @@ def _assign_tags(spec, connect, lattice):
             plane = column[:, 0]
             on_min = flat & (plane == 0)
             on_max = flat & (plane == spec.cells[axis])
-            tags[on_min, slot] = plane_tags[f"{AXES[axis]}min"]
-            tags[on_max, slot] = plane_tags[f"{AXES[axis]}max"]
+            across = (axis + 1) % 3
+            upper = face[:, :, across].mean(axis=1) > spec.cells[across] / 2
+            for side, on_plane in (("min", on_min), ("max", on_max)):
+                name = f"{AXES[axis]}{side}"
+                tags[on_plane, slot] = plane_tags[name]
+                if f"{name}-upper" in plane_tags:
+                    tags[on_plane & upper, slot] = plane_tags[f"{name}-upper"]
             for index in (index for along, index in faults if along == axis):
                 on_fault = flat & (plane == index)
                 tags[on_fault, slot] = FACE_TYPES["dynamic-rupture"]
+    if faults and not np.any(tags == FACE_TYPES["dynamic-rupture"]):
+        raise ValueError(f"{spec.name}: no face of a cell lies on its fault")
+    if spec.holes:
+        if any(spec.periodic):
+            raise ValueError(f"{spec.name}: a periodic mesh cannot have holes")
+        # an inner face with one cell borders on a hole
+        for owner in face_map(connect).values():
+            if len(owner) == 1 and tags[owner[0]] == FACE_TYPES["regular"]:
+                tags[owner[0]] = FACE_TYPES["outflow"]
     return tags
 
 
@@ -901,6 +962,8 @@ def conditions(raw, numbers=()):
 
 
 def encode_boundary(tags, boundary_format):
+    """Packs the four tags of each cell into the format of a PUML file; raises if one
+    does not fit."""
     dtype, bits = BOUNDARY_FORMATS[boundary_format]
     if bits is None:
         return tags.astype(dtype)
@@ -1064,23 +1127,30 @@ def rupture_sides_of(mesh):
 
 
 class Report:
+    """The outcome of checking a mesh: what is wrong, and remarks."""
+
     def __init__(self, label):
         self.label = label
         self.failures = []
         self.notes = []
 
     def require(self, condition, message):
+        """Notes the message as a failure unless the condition holds, and returns the
+        condition."""
         if not condition:
             self.failures.append(message)
         return condition
 
     def note(self, message):
+        """Adds a remark."""
         self.notes.append(message)
 
     def ok(self):
+        """Whether nothing is wrong."""
         return not self.failures
 
     def show(self, stream=sys.stdout):
+        """Prints the outcome with the remarks and failures."""
         status = "ok" if self.ok() else "FAILED"
         print(f"[{status}] {self.label}", file=stream)
         for note in self.notes:
@@ -1162,7 +1232,7 @@ def validate(coords, connect, tags, groups, identify, label, rank_counts=(2, 3, 
         shared = len(owner) == 2
         for cell, slot in owner:
             tag = int(tags[cell, slot])
-            if tag not in FACE_TYPES.values():
+            if tag not in FACE_TYPES.values() and tag not in FREE_TAGS:
                 unknown.add(tag)
             elif tag in INTERNAL_FACE_TYPES and not shared:
                 interior_mismatch += 1
@@ -1401,9 +1471,10 @@ def _parse_boundary(entries):
                     f"expected plane=condition, got {item!r}"
                 )
             plane, tag = item.split("=", 1)
-            if plane not in PLANES and plane != "all":
+            if plane not in PLANES + HALVES and plane != "all":
                 raise argparse.ArgumentTypeError(
-                    f"unknown plane {plane!r}; use all or one of {', '.join(PLANES)}"
+                    f"unknown plane {plane!r}; use all or one of {', '.join(PLANES)}, "
+                    "or such a one with -upper for its upper half along the next axis"
                 )
             parsed.append((plane, _parse_tag(tag)))
     return tuple(parsed)
@@ -1472,7 +1543,8 @@ def _add_override_arguments(parser):
         action="append",
         default=[],
         metavar="PLANE=COND",
-        help="boundary condition per plane, e.g. xmin=free-surface or all=5",
+        help="boundary condition per plane, e.g. xmin=free-surface or all=5; "
+        "xmin-upper=7 for the half of a plane that is further along the next axis",
     )
     parser.add_argument(
         "--fault",
@@ -1727,6 +1799,8 @@ def _command_locate(args):
 
 
 def main(argv=None):
+    """Reads the command line; writes, checks or lists the meshes, or checks where
+    receivers lie."""
     parser = argparse.ArgumentParser(
         description="generate the small PUML meshes used for verification"
     )

@@ -81,6 +81,20 @@ repos:
     -   id: flake8
         files: ^(?!preprocessing|postprocessing)
         name: '[PYTHON] Flake8'
+-   repo: https://github.com/pylint-dev/pylint
+    rev: 'v4.2.1'
+    hooks:
+    # only whether every module, class and public function has a docstring; a method that overrides
+    # another one needs none (the source roots are for finding the classes that it comes from), and in
+    # tests/python, the names of the tests say what they are for
+    -   id: pylint
+        files: ^(?!preprocessing|postprocessing|tests/python)
+        args:
+        - "--disable=all"
+        - "--enable=missing-module-docstring,missing-class-docstring,missing-function-docstring"
+        - "--source-roots=codegen,scripts,tests/verification"
+        - "--score=no"
+        name: '[PYTHON] docstrings'
 
 -   repo: https://github.com/sphinx-contrib/sphinx-lint
     rev: 'v1.0.0'
@@ -101,6 +115,18 @@ repos:
         entry: scripts/ci/header.py --fix src app tests
         pass_filenames: false
         name: '[C++] header check'
+    -   id: check-layering
+        language: system
+        entry: scripts/ci/layering.py
+        pass_filenames: false
+        files: ^(src/|scripts/ci/(layering|restructure|includegraph))
+        name: '[C++] include layering check'
+    -   id: check-documented
+        language: system
+        entry: scripts/ci/documented.py
+        pass_filenames: false
+        files: ^(src/|app/|docs/|cmake/|CMakeLists\.txt|scripts/ci/documented\.py)
+        name: '[DOCS] parameter and option check'
 
 -   repo: https://github.com/pre-commit/mirrors-clang-format
     rev: 'v23.1.0'

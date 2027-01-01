@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# for the mesh periodic324-lts: a strong sponge in the layers of thin cells between
+# -8 and 8, which leaves three fifths of a wave of 6 km/s that crosses them, and a
+# weak one elsewhere
+!Any
+components:
+  - !AxisAlignedCuboidalDomainFilter
+    limits:
+      x: [-8.1, 8.1]
+      y: [-.inf, .inf]
+      z: [-.inf, .inf]
+    components: !ConstantMap
+      map:
+        damping: 200.0
+  - !ConstantMap
+    map:
+      damping: 50.0

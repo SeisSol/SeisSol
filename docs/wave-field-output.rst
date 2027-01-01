@@ -18,6 +18,9 @@ The wavefield can be written in an hdf5 file, in order to visualize it in
 ParaView. To speed up the process, it is recommended to dedicate a few
 nodes to the writing tasks (see :ref:`asynchronous-output`).
 
+A run can have several wave field outputs, e.g. one near the fault more often than one of the whole
+domain, each in a section of its own (see :ref:`output-blocks`).
+
 Refinement
 ----------
 
@@ -77,12 +80,10 @@ and the last one the accumulated plastic strain (eta).
 IntegrationMask
 ---------------
 
-IntegrationMask allows switching on and off the writing of time integrated SeisSol unknowns.
-The 6 first digits control the components of the time integrated stress tensor
-(int_sigma_xx, int_sigma_yy, int_sigma_zz, int_sigma_xy, int_sigma_yz, and int_sigma_xz),
-and the 3 last digits the displacement components (displacement_x, displacement_y, displacement_z).
-Note that this output is associated with the prefix-low.xdmf file, and can only output
-the cell average quantities.
+IntegrationMask allows switching on and off the writing of the unknowns integrated over time, from the
+start of the run on. The digits are those of iOutputMask: the first 6 control the components of the
+integrated stress tensor, and the 3 following ones the integrated velocities, i.e. the displacement.
+They go into the same files as the unknowns, under the name of the unknown with ``int-`` in front.
 
 
 OutputRegionBounds

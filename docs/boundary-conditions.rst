@@ -71,10 +71,11 @@ ODE that is integrated along with the timestep, and its potential energy is repo
 in the :doc:`energy-output`.
 
 The ODE is closed with a single pressure and a scalar acoustic impedance, so the cell
-behind the face must not carry shear. In an elastic run this means the cell needs a
-vanishing shear modulus — which is how an ocean column is modelled, coupled to the
-solid through the same solver. A face of this type on a cell with shear is rejected
-at startup.
+behind the face must not carry shear. The cells of the ``acoustic`` and the
+``viscoacoustic`` configurations never do. In an elastic or a viscoelastic run this means
+the cell needs a vanishing shear modulus — which is how an ocean column is modelled,
+coupled to the solid through the same solver. A face of this type on a cell with shear is
+rejected at startup, and so is one on an anisotropic or a poroelastic cell.
 
 The gravitational acceleration is set in the equations block:
 
@@ -90,7 +91,8 @@ Absorbing
 Only the outgoing characteristics leave the domain and nothing enters. This is exact
 for a wave arriving perpendicular to the face and increasingly approximate the more
 oblique the incidence, so place absorbing boundaries far enough from the region of
-interest.
+interest, or put a :doc:`sponge` in front of them, for which SeisSol can add the cells itself
+(see :ref:`absorbing-layer`).
 
 Dirichlet
 ---------
@@ -132,8 +134,12 @@ elastic material these are
   s_xx  s_yy  s_zz  s_xy  s_yz  s_xz  v1  v2  v3
 
 Entries that are not supplied default to the identity for :math:`A` and to zero for
-:math:`b`, so a file only states what it changes. A term whose name is not a quantity
-of the material is an error, and the message lists the names it could have been.
+:math:`b`, so a file only states what it changes.
+
+If the cells of a run are of several media, e.g. of a solid and of a fluid (see
+:ref:`several_configurations`), the file states the terms of all of them, and each cell takes
+those between the quantities of its own medium. A term that no medium of the run has is an
+error, and the message lists the names it could have been.
 
 The offset :math:`b` prescribes a state over the timestep and is weighted with the
 timestep width accordingly.
@@ -197,6 +203,9 @@ symmetric domain can be meshed:
       map_v1_v1: -1.0
       map_s_xy_s_xy: -1.0
       map_s_xz_s_xz: -1.0
+
+In a run with a solid and a fluid, this file serves both: the fluid has no shear traction and
+takes the first term only.
 
 A prescribed normal traction, stated globally on a boundary whose normal is the x
 axis:

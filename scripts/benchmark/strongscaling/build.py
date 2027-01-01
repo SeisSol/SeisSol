@@ -76,6 +76,7 @@ def fingerprint(paths: list[Path]) -> str:
 
 
 def compile_command(build: Build, directory: Directory) -> list[str]:
+    """The call of compile_variants.py for the build."""
     build_root = directory.builds / build.name
     command = [
         sys.executable,

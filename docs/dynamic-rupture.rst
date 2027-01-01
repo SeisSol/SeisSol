@@ -149,7 +149,8 @@ This implementation lowers the required h-refinement across the fault in compari
 Visualization: SlipRateOutputType (default =1)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-By default, the fault output will be showing regions affected by numerical problems. However, the user may choose to smooth out such artifacts for visualization purposes. Switching ``SlipRateOutputType`` in the ``DynamicRupture`` namelist from the default value to 0, will evaluate the slip-rate from the difference between the velocity on both sides of the fault, rather than evaluating the slip-rate from the fault tractions and the failure criterion directly.
+By default, the fault output will be showing regions affected by numerical problems. However, the user may choose to smooth out such artifacts for visualization purposes. Switching ``SlipRateOutputType`` in the ``DynamicRupture`` namelist from the default value to 0, will evaluate the slip-rate from the difference between the velocity on both sides of the fault, rather than taking the slip-rate of the friction law.
+The latter is the one that a rate-and-state law has found in its last sub time step at the quadrature point next to the receiver, and with linear slip weakening the one that follows from the fault tractions and the failure criterion.
 Note that this fix only applies to the output, but does not suppress numerical problems in the simulation.
 Also note that that ``SlipRateOutputType=0`` is slightly less accurate than the default ``SlipRateOutputType=1`` without numerical problems.
 
@@ -416,6 +417,7 @@ The friction acts on the effective normal stress :math:`\sigma_n + p`, where :ma
 The waves change both of them.
 
 The initial stress and every nucleation have to give their pore pressure next to their stress or traction, as ``p`` and as ``nuc_p``, ``nuc2_p`` and so on.
+Faults away from the porous cells of a run need none.
 The stress or traction is the total one:
 
 .. code-block:: YAML
@@ -448,8 +450,9 @@ Note that the fault is then fully nucleated at the largest onset plus the rise t
 Multiple nucleations
 ^^^^^^^^^^^^^^^^^^^^
 
-SeisSol supports multiple episodes of artificial nucleation by extending the nucleation parameters.
-For each episode, parameters can be specified with numbered suffixes:
+SeisSol supports multiple episodes of artificial nucleation, 16 at most.
+``NucleationCount`` in the ``DynamicRupture`` namelist gives their number; without it, SeisSol only applies the first one.
+The parameters of the further episodes have a number in their names:
 
 - Nucleation start times: ``s_0``, ``s2_0``, ``s3_0``, ...
 - Characteristic nucleation times: ``t_0``, ``t2_0``, ``t3_0``, ...

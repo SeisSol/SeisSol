@@ -82,18 +82,11 @@ set_property(CACHE EQUATIONS PROPERTY STRINGS ${EQUATIONS_OPTIONS})
 # that can be advanced with it; the others, and all with auto, take their first solver below. It
 # holds for all configurations of the executable alike, so a configuration name does not carry it.
 set(SOLVER "auto" CACHE STRING "Scheme that advances the cells in time, where a material offers a choice")
-set(SOLVER_OPTIONS auto linearck linearckanelastic stp)
+set(SOLVER_OPTIONS auto ${SEISSOL_SOLVERS})
 set_property(CACHE SOLVER PROPERTY STRINGS ${SOLVER_OPTIONS})
 mark_as_advanced(SOLVER)
 
-# Which solvers each equation set can be built with, and which one it takes by
-# default. The mapping is fixed, but it lives here rather than in the material.
-set(SOLVERS_acoustic      linearck)
-set(SOLVERS_elastic       linearck)
-set(SOLVERS_anisotropic   linearck)
-set(SOLVERS_poroelastic   stp)
-set(SOLVERS_viscoelastic  linearckanelastic linearck)
-set(SOLVERS_viscoacoustic linearckanelastic linearck)
+# (which solvers a material can be built with: SOLVERS_<material> in cmake/confignames.cmake)
 
 
 set(HOST_ARCH "auto" CACHE STRING "Type of host architecture")
@@ -162,6 +155,8 @@ option(DEVICE_SHARED "Build the device kernel libraries as shared libraries" ON)
 option(PROXY_PYBINDING "Enable pybind11 for proxy (everything will be compiled with -fPIC)" OFF)
 
 option(BUILD_DOCS "Build the SeisSol Documentation" OFF)
+
+option(BUILD_MAN "Build the man pages of SeisSol" OFF)
 
 option(BUILD_DOXYGEN "Build the SeisSol Doxygen docs" OFF)
 

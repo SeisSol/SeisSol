@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The fluid of material-acoustic.yaml with strong attenuation, Qp = 10, so that a
+# wave of the cases loses a percent of its amplitude within their steps:
+# exp(-pi f t / Q) with f = 15 Hz and t = 2 ms. The bulk modulus is that of the
+# wave speed at the central frequency of the band of the build (see
+# SEISSOL_ANELASTIC_CENTRAL). Group 2, the far half of mat48, has half the
+# modulus, as in material-acoustic.yaml. Without a shear modulus, Qs has no effect.
+!Any
+components:
+  - !GroupFilter
+    groups: 1
+    components: !ConstantMap
+      map:
+        rho:    1000.0
+        mu:     0.0
+        lambda: 2.25e9
+        Qp:     10.0
+        Qs:     10.0
+  - !GroupFilter
+    groups: 2
+    components: !ConstantMap
+      map:
+        rho:    1000.0
+        mu:     0.0
+        lambda: 1.125e9
+        Qp:     10.0
+        Qs:     10.0

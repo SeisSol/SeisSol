@@ -38,6 +38,8 @@
 # @section DESCRIPTION
 #
 
+"""Reads the text files of the receivers."""
+
 import Waveform
 import re
 

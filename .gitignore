@@ -71,10 +71,6 @@ config.log
 /cmake-build-release/
 /cmake-build-relwithdebinfo/
 
-# Doxygen
-docs/doxygen/html
-docs/doxygen/latex
-
 # clang-tidy
 .cache/
 

@@ -7,25 +7,24 @@
 // SPDX-FileContributor: Sebastian Rettenberger
 
 #include "BuildInfo.h"
-#include "Common/ConfigRegistry.h"
-#include "Common/Environment.h"
-#include "Common/Filesystem.h"
-#include "Common/Json.h"
-#include "Common/RunId.h"
-#include "Initializer/Clustering/VertexWeights/MeasuredCellCosts.h"
-#include "Initializer/InitProcedure/Init.h"
-#include "Initializer/Parameters/DRParameters.h"
-#include "Initializer/Parameters/OutputParameters.h"
-#include "Initializer/Parameters/ParameterOverrides.h"
-#include "Initializer/Parameters/ParameterReader.h"
-#include "Initializer/Parameters/SeisSolParameters.h"
-#include "Initializer/Preflight.h"
-#include "Monitoring/CrashHint.h"
-#include "Monitoring/FailureReport.h"
-#include "Monitoring/Instrumentation.h"
-#include "Parallel/MPI.h"
-#include "Parallel/SystemInfo.h"
-#include "SeisSol.h"
+#include "Core/Common/ConfigRegistry.h"
+#include "Core/Common/Environment.h"
+#include "Core/Common/Filesystem.h"
+#include "Core/Common/Instrumentation.h"
+#include "Core/Common/Json.h"
+#include "Core/Common/RunId.h"
+#include "Core/Data/ParameterReader.h"
+#include "Core/Monitoring/CrashHint.h"
+#include "Core/Monitoring/FailureReport.h"
+#include "Core/Parallel/MPI.h"
+#include "Core/Parallel/SystemInfo.h"
+#include "Core/TimeStepping/Clustering/VertexWeights/MeasuredCellCosts.h"
+#include "Simulation/InitProcedure/Init.h"
+#include "Simulation/Parameters/OutputParameters.h"
+#include "Simulation/Parameters/ParameterOverrides.h"
+#include "Simulation/Parameters/SeisSolParameters.h"
+#include "Simulation/Preflight.h"
+#include "Simulation/SeisSol.h"
 
 #include <array>
 #include <async/Config.h>
@@ -50,14 +49,15 @@
 #include <yaml-cpp/yaml.h>
 
 #ifdef USE_ASAGI
-#include "Reader/AsagiModule.h"
+#include "Core/IO/Easi/AsagiModule.h"
+#include "Core/IO/Easi/EasiContext.h"
 #endif
 
 #ifdef ACL_DEVICE
 #include "Alignment.h"
-#include "Common/Typedefs.h"
-#include "Parallel/Helper.h"
-#include "Parallel/Runtime/Stream.h"
+#include "Core/Common/Typedefs.h"
+#include "Core/Parallel/Helper.h"
+#include "Core/Parallel/Runtime/Stream.h"
 
 #include <Device/device.h>
 #endif
@@ -113,17 +113,12 @@ void endOnTermination(const utils::LogSignal& signal) {
 seissol::initializer::parameters::SeisSolParameters
     measuringRun(const seissol::initializer::parameters::SeisSolParameters& parameters,
                  unsigned cycle) {
-  using namespace seissol::initializer::parameters;
   auto measuring = parameters;
   auto& output = measuring.output;
   output.outputName += "-cycle" + std::to_string(cycle + 1);
-  output.format = OutputFormat::None;
-  output.waveFieldParameters.enabled = false;
-  output.freeSurfaceParameters.enabled = false;
-  output.receiverParameters.enabled = false;
-  output.energyParameters.enabled = false;
-  output.checkpointParameters.enabled = false;
-  measuring.drParameters.outputPointType = OutputType::None;
+  output.outputs.clear();
+  output.energy.reset();
+  output.checkpoint.reset();
   return measuring;
 }
 
@@ -291,8 +286,9 @@ int checkMain(int argc, char* argv[], const seissol::initializer::CheckOptions& 
             << "without running it.";
   const auto overrides = extractOverrides(argc, argv);
   auto args = commandLine();
-  if (args.parse(argc, argv) != utils::Args::Success) {
-    return 1;
+  const auto parsed = args.parse(argc, argv);
+  if (parsed != utils::Args::Success) {
+    return parsed == utils::Args::Help ? 0 : 1;
   }
   const auto* parameterFile = args.getAdditionalArgument("parameterfile", "parameters.par");
   const auto checkpoint =
@@ -377,10 +373,9 @@ int main(int argc, char* argv[]) {
     utils::Env env("SEISSOL_");
 
 #ifdef USE_ASAGI
-    // Construct an instance of AsagiModule, to initialize it.
-    // Its MPI mode is derived from the environment at construction time, i.e. before MPI
-    // is set up.
-    seissol::asagi::AsagiModule::initInstance(env);
+    // The settings of ASAGI of the process, for all of its runs. Its MPI mode is derived from the
+    // environment at construction time, i.e. before MPI is set up.
+    seissol::asagi::AsagiModule asagiModule(env);
 #endif
 
     seissol::Mpi::mpi.init(argc, argv);
@@ -497,7 +492,8 @@ int main(int argc, char* argv[]) {
     auto args = commandLine();
     switch (args.parse(argc, argv)) {
     case utils::Args::Help: {
-      [[fallthrough]];
+      seissol::Mpi::mpi.finalize();
+      return 0;
     }
     case utils::Args::Error: {
       seissol::Mpi::mpi.finalize();
@@ -557,9 +553,9 @@ int main(int argc, char* argv[]) {
       // Initialize SeisSol
       seissol::SeisSol seissolInstance(runParameters, measuring ? measuringEnv : env, systemInfo);
 #ifdef USE_ASAGI
-      auto& asagiModule = seissol::asagi::AsagiModule::getInstance();
       asagiModule.setPinning(seissolInstance.pinning());
       asagiModule.registerHooks(seissolInstance.modules());
+      seissolInstance.setEasi(seissol::data::EasiContext{.asagi = &asagiModule});
 #endif
       seissolInstance.setRunId(runId);
       seissolInstance.runSummary()["invocation"] = invocation(

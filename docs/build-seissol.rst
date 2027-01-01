@@ -44,7 +44,7 @@ Then, given that you have built or installed all required dependencies, you may 
 Note that you may need to adjust your host architecture, especially if you are on an ARM-based machine: then you will need to add at least ``-DHOST_ARCH=neon``, or one of the other ARM-compatible architectures.
 Sometimes, the ninja build tool can speed up your build process. To use it, add ``-GNinja`` to the cmake command (you might need to delete your cmake folder first to switch from make).
 
-Generally, we recommend using ``PRECISION=single`` for faster simulations. If you experience Inf/NaN errors (cf. also https://github.com/SeisSol/SeisSol/issues/200 ), then setting ``PRECISION=double`` is a good idea.
+Generally, we recommend using ``PRECISION=single`` for faster simulations. If you experience Inf/NaN errors (see :ref:`inf-nan`, cf. also https://github.com/SeisSol/SeisSol/issues/200 ), then setting ``PRECISION=double`` is a good idea.
 The ``ORDER`` equals the convergence order which in turn equals degree of the used polynomials plus one.
 
 A full list of build flags can be found :ref:`here <build_parameters>`.

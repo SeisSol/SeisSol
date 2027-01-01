@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# a sponge at x < 0 that is too weak to change anything
+!Any
+components:
+  - !AxisAlignedCuboidalDomainFilter
+    limits:
+      x: [-.inf, -1.0e-3]
+      y: [-.inf, .inf]
+      z: [-.inf, .inf]
+    components: !ConstantMap
+      map:
+        damping: 1.0e-30
+  - !ConstantMap
+    map:
+      damping: 0.0

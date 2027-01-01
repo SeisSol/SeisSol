@@ -6,6 +6,9 @@
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 # SPDX-FileContributor: Carsten Uphoff
 
+"""The kernels of the plasticity: they take the stress of a cell to the points at which
+it may yield, and back."""
+
 from kernels.common import cold_kernel_attrs, generate_kernel_name_prefix
 from kernels.multsim import OptionalDimTensor
 from yateto import Tensor
@@ -13,6 +16,8 @@ from yateto.input import parseJSONMatrixFile
 
 
 def addKernels(generator, aderdg, matricesDir, PlasticityMethod, targets):
+    """Adds the kernels of a configuration. ``PlasticityMethod`` names the points at
+    which a cell may yield: ``sq``, ``nb`` or ``ip``."""
     # Load matrices
     db = parseJSONMatrixFile(
         f"{matricesDir}/plasticity-{PlasticityMethod}-matrices-{aderdg.order}.json",
@@ -75,6 +80,8 @@ def addKernels(generator, aderdg, matricesDir, PlasticityMethod, targets):
         (numNodes,),
         alignStride=True,
     )
+    # for the plastic moment, in double precision (see Widening)
+    widening = aderdg.widening()
     QEtaNodalProject = OptionalDimTensor(
         "QEtaNodalProject",
         aderdg.Q.optName(),
@@ -82,6 +89,7 @@ def addKernels(generator, aderdg, matricesDir, PlasticityMethod, targets):
         aderdg.Q.optPos(),
         (aderdg.num3DQuadraturePoints(),),
         alignStride=True,
+        datatype=widening.datatype,
     )
 
     selectBulkAverage = Tensor(
@@ -137,14 +145,16 @@ def addKernels(generator, aderdg, matricesDir, PlasticityMethod, targets):
     if QEtaNodal.shape() == QEtaNodalProject.shape():
         generator.add(
             "plProject",
-            QEtaNodalProject["l"] <= QEtaNodal["l"],
+            QEtaNodalProject["l"] <= widening.term(QEtaNodal["l"]),
             attrs=cold_kernel_attrs(),
         )
     else:
         generator.add(
             "plProject",
             QEtaNodalProject["p"]
-            <= aderdg.db.evalAtQP[aderdg.t("pk")] * db.vInv["kl"] * QEtaNodal["l"],
+            <= widening.constant(aderdg.db.evalAtQP)[aderdg.t("pk")]
+            * widening.constant(db.vInv)["kl"]
+            * widening.term(QEtaNodal["l"]),
             attrs=cold_kernel_attrs(),
         )
 
@@ -166,6 +176,7 @@ def addKernels(generator, aderdg, matricesDir, PlasticityMethod, targets):
 
 
 def includeTensors(matricesDir, aderdg, PlasticityMethod, includeTensors):
+    """Adds the tensors that the C++ code reads although no kernel uses them."""
     db = parseJSONMatrixFile(
         f"{matricesDir}/plasticity-{PlasticityMethod}-matrices-{aderdg.order}.json",
         clones=dict(),

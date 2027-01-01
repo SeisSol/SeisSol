@@ -6,6 +6,9 @@
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 # SPDX-FileContributor: Carsten Uphoff
 
+"""The kernels of the dynamic rupture: the states of both sides at the points of a fault
+face, the flux that the fault imposes, and the work of the friction."""
+
 import json
 
 from kernels.common import cold_kernel_attrs, generate_kernel_name_prefix
@@ -54,6 +57,8 @@ def quadratureRuleF64(path):
 
 
 def addKernels(generator, aderdg, matricesDir, drQuadRule, targets, isOldGpuInterface):
+    """Adds the kernels of a configuration. ``drQuadRule`` is the quadrature rule of the
+    fault faces, as in the name of its matrix file."""
 
     clones = dict()
 
@@ -92,24 +97,6 @@ def addKernels(generator, aderdg, matricesDir, drQuadRule, targets, isOldGpuInte
         alignStride=True,
     )
 
-    stressRotationMatrix = Tensor("stressRotationMatrix", (6, 6))
-    initialStress = Tensor("initialStress", (6,))
-    rotatedStress = Tensor("rotatedStress", (6,))
-    rotationKernel = (
-        rotatedStress["i"] <= stressRotationMatrix["ij"] * initialStress["j"]
-    )
-    generator.add("rotateStress", rotationKernel)
-
-    reducedFaceAlignedMatrix = Tensor("reducedFaceAlignedMatrix", (6, 6))
-    generator.add(
-        "rotateInitStress",
-        rotatedStress["k"]
-        <= stressRotationMatrix["ki"]
-        * reducedFaceAlignedMatrix["ij"]
-        * initialStress["j"],
-        attrs=cold_kernel_attrs(),
-    )
-
     originalQ = OptionalDimTensor(
         "originalQ",
         aderdg.Q.optName(),
@@ -136,21 +123,35 @@ def addKernels(generator, aderdg, matricesDir, drQuadRule, targets, isOldGpuInte
         attrs=cold_kernel_attrs(),
     )
 
+    # The fault output, in double precision (see Widening): the slip rate is the
+    # difference of two tractions.
+    widening = aderdg.widening()
     num3DBasisFunctions = aderdg.num3DBasisFunctions()
     numQuantities = aderdg.numQuantities()
-    basisFunctionsAtPoint = Tensor("basisFunctionsAtPoint", (num3DBasisFunctions,))
+    basisFunctionsAtPoint = Tensor(
+        "basisFunctionsAtPoint", (num3DBasisFunctions,), datatype=widening.datatype
+    )
+    rotateToFace = Tensor(
+        "rotateToFace",
+        aderdg.Tinv.shape(),
+        spp=aderdg.transformation_inv_spp(),
+        datatype=widening.datatype,
+    )
     QAtPoint = OptionalDimTensor(
         "QAtPoint",
         aderdg.Q.optName(),
         aderdg.Q.optSize(),
         aderdg.Q.optPos(),
         (numQuantities,),
+        datatype=widening.datatype,
     )
 
     generator.add(
         "evaluateFaceAlignedDOFSAtPoint",
         QAtPoint["q"]
-        <= aderdg.Tinv["qp"] * aderdg.Q["lp"] * basisFunctionsAtPoint["l"],
+        <= rotateToFace["qp"]
+        * widening.term(aderdg.Q["lp"])
+        * basisFunctionsAtPoint["l"],
         attrs=cold_kernel_attrs(),
     )
 
@@ -239,7 +240,8 @@ def addKernels(generator, aderdg, matricesDir, drQuadRule, targets, isOldGpuInte
             target=target,
         )
 
-    # Energy output
+    # Energy output, in double precision (see Widening) from the values at the
+    # quadrature points on
     # Minus and plus refer to the original implementation of Christian Pelties,
     # where the normal points from the plus side to the minus side
     QInterpolatedPlus = OptionalDimTensor(
@@ -274,6 +276,7 @@ def addKernels(generator, aderdg, matricesDir, drQuadRule, targets, isOldGpuInte
         aderdg.Q.optPos(),
         (numPoints, 3),
         alignStride=True,
+        datatype=widening.datatype,
     )
     staticFrictionalWork = OptionalDimTensor(
         "staticFrictionalWork",
@@ -282,13 +285,19 @@ def addKernels(generator, aderdg, matricesDir, drQuadRule, targets, isOldGpuInte
         aderdg.Q.optPos(),
         (1,),
         alignStride=True,
+        datatype=widening.datatype,
     )
-    minusSurfaceArea = Scalar("minusSurfaceArea")
+    minusSurfaceArea = Scalar("minusSurfaceArea", datatype=widening.datatype)
+    quadpointsF64, quadweightsF64 = quadratureRuleF64(matricesFile)
 
+    tractionMinus = widening.term(QInterpolatedMinus["kq"]) * widening.term(
+        aderdg.tractionMinusMatrix["qp"]
+    )
+    tractionPlus = widening.term(QInterpolatedPlus["kq"]) * widening.term(
+        aderdg.tractionPlusMatrix["qp"]
+    )
     computeTractionInterpolated = (
-        tractionInterpolated["kp"]
-        <= QInterpolatedMinus["kq"] * aderdg.tractionMinusMatrix["qp"]
-        + QInterpolatedPlus["kq"] * aderdg.tractionPlusMatrix["qp"]
+        tractionInterpolated["kp"] <= tractionMinus + tractionPlus
     )
     generator.add(
         "computeTractionInterpolated",
@@ -301,8 +310,8 @@ def addKernels(generator, aderdg, matricesDir, drQuadRule, targets, isOldGpuInte
         <= staticFrictionalWork["l"]
         + minusSurfaceArea
         * tractionInterpolated["kp"]
-        * slipInterpolated["kp"]
-        * db.quadweights["k"]
+        * widening.term(slipInterpolated["kp"])
+        * quadweightsF64["k"]
     )
     generator.add(
         "accumulateStaticFrictionalWork",
@@ -413,11 +422,14 @@ def addKernels(generator, aderdg, matricesDir, drQuadRule, targets, isOldGpuInte
         db.resample,
         db.quadpoints,
         db.quadweights,
-        *quadratureRuleF64(matricesFile),
+        quadpointsF64,
+        quadweightsF64,
     }
 
 
 def addKernelsGeneral(generator):
+    """Adds the kernels that do not depend on the configuration: the rotations of the
+    initial stress."""
     stressRotationMatrix = Tensor("stressRotationMatrix", (6, 6))
     initialStress = Tensor("initialStress", (6,))
     rotatedStress = Tensor("rotatedStress", (6,))
@@ -425,3 +437,13 @@ def addKernelsGeneral(generator):
         rotatedStress["i"] <= stressRotationMatrix["ij"] * initialStress["j"]
     )
     generator.add("rotateStress", rotationKernel)
+
+    # for the fault output: from the frame of a face to strike and dip
+    reducedFaceAlignedMatrix = Tensor("reducedFaceAlignedMatrix", (6, 6))
+    generator.add(
+        "rotateInitStress",
+        rotatedStress["k"]
+        <= stressRotationMatrix["ki"]
+        * reducedFaceAlignedMatrix["ij"]
+        * initialStress["j"],
+    )

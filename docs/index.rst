@@ -56,6 +56,7 @@ We gratefully acknowledge the funding of the German Research Foundation (as part
   build-archs
   environment-variables
   build-problems
+  miniapp
 
 .. toctree::
   :maxdepth: 2
@@ -78,10 +79,12 @@ We gratefully acknowledge the funding of the German Research Foundation (as part
   :caption: Setting Up Simulations
 
   configuration
+  command-line
   parameter-file
   initial-condition
   boundary-conditions
   numerical-flux
+  sponge
   local-timestepping
   left-lateral-right-lateral-normal-reverse
   easi
@@ -169,5 +172,7 @@ We gratefully acknowledge the funding of the German Research Foundation (as part
   :caption: Developer Guide
 
   basic-code-structure
+  architecture
+  extending-seissol
   verification-suite
   verification-exact-solutions

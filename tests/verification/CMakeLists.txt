@@ -29,8 +29,10 @@ endif()
 
 # The spectral method that the cases on fault2d-periodic are held against needs scipy as well.
 # Without it, there is nothing to compare those runs with, which take minutes each; they are skipped
-# then, as their comparisons are, by the capability scipy of capabilities.json.
-execute_process(COMMAND ${Python3_EXECUTABLE} -c "import scipy"
+# then, as their comparisons are, by the capability scipy of capabilities.json. (The modules, as
+# scipy_loads in antiplane.py: where scipy does not fit to numpy, scipy itself loads all the same.)
+execute_process(COMMAND ${Python3_EXECUTABLE}
+                        -c "from scipy import fft, integrate, sparse, special"
                 RESULT_VARIABLE SEISSOL_SCIPY_MODULE
                 OUTPUT_QUIET ERROR_QUIET)
 if (SEISSOL_SCIPY_MODULE EQUAL 0)
@@ -40,7 +42,7 @@ else()
 endif()
 
 set(SEISSOL_MINITEST_TIMEOUT 300 CACHE STRING
-    "Timeout in seconds for a single verification case")
+    "Timeout in seconds for a single verification case; one of order 7 or 8 gets four times as much")
 set(SEISSOL_MINITEST_MPIEXEC_FLAGS "" CACHE STRING
     "Extra launcher flags for the verification cases, e.g. --oversubscribe on a \
 machine with fewer cores than the rank counts the cases ask for")
@@ -143,10 +145,10 @@ function(seissol_add_minimesh)
 endfunction()
 
 foreach (preset box6 box48 skew48 fault48 faultskew48 fault1d fault1d-bimaterial fault2d
-                fault2d-periodic mat48 periodicx72 periodic162 open96
+                fault2d-periodic mat48 periodicx72 periodic162 periodic324-lts open96 slot60
                 box48-relabel fault48-relabel fault1d-relabel fault2d-periodic-relabel box48-lts
                 fault1d-dip60 fault1d-dip30 fault1d-flat fault1d-lts fault2d-surface
-                fault1d-long fault1d-long-bimaterial fault1d-across fault2d-cross
+                fault1d-long fault1d-long-bimaterial fault1d-across fault1d-beside fault2d-cross
                 fault3d-strip)
   seissol_add_minimesh(NAME ${preset} PRESET ${preset})
 endforeach()
@@ -168,8 +170,19 @@ seissol_add_minimesh(NAME box6-mixed PRESET box6
 seissol_add_minimesh(NAME box6-fsg PRESET box6 ARGS --bc zmax=free-surface-gravity)
 seissol_add_minimesh(NAME box6-fsg2 PRESET box6
                      ARGS --bc zmax=free-surface-gravity,xmin=free-surface-gravity)
+# absorbing boundaries of several tags, which a face map of the case knows: one tag for each axis
+# and one above; and two tags on one plane
+seissol_add_minimesh(NAME open96-tags PRESET open96
+                     ARGS --bc xmin=11,xmax=11,ymin=10,ymax=10,zmin=10,zmax=12)
+seissol_add_minimesh(NAME open96-halves PRESET open96
+                     ARGS --bc all=10,xmin=12,ymax-upper=11,zmin-upper=12)
+# box48 less (0.5, -0.25, 1) and 1024 times smaller, for the displacement and the scaling of a mesh
+seissol_add_minimesh(NAME box48-small PRESET box48
+                     ARGS --size 0.09765625,0.09765625,0.09765625
+                          --origin=-0.548828125,0.201171875,-1.048828125)
 # the cases give the Dirichlet faces their ghost state in an easi file
 seissol_add_minimesh(NAME box48-dirichlet PRESET box48 ARGS --bc xmin=dirichlet)
+seissol_add_minimesh(NAME mat48-dirichlet PRESET mat48 ARGS --bc all=dirichlet)
 # the exact solution of the scenario behind every outer face
 seissol_add_minimesh(NAME skew48-analytical PRESET skew48 ARGS --bc all=analytical)
 
@@ -233,9 +246,11 @@ set_tests_properties(verification.antiplane.self-test PROPERTIES
 # every receiver strictly inside a cell of every mesh, but of fault2d-surface, whose cases take
 # receivers of their own (below), as it is the half y > 0 of fault2d-periodic, of box48-lts,
 # whose case puts them at points of its outputs, of the meshes of the waves (below), and of the
-# ones that the run moves to where another one is; see minimesh.py locate
+# ones that the run moves to where another one is (box48-small and those of
+# SEISSOL_PLACED_MESHES); see minimesh.py locate
 get_property(meshes GLOBAL PROPERTY SEISSOL_MINIMESHES)
-list(REMOVE_ITEM meshes fault2d-surface box48-lts ${SEISSOL_WAVE_MESHES} ${SEISSOL_PLACED_MESHES})
+list(REMOVE_ITEM meshes fault2d-surface box48-lts box48-small ${SEISSOL_WAVE_MESHES}
+                        ${SEISSOL_PLACED_MESHES})
 set(mesh_files "")
 set(mesh_fixtures "")
 foreach (mesh ${meshes})
@@ -385,22 +400,36 @@ endif()
 #                      [EXPECT_ZERO]
 #                      [EXPECT_FAILURE regex] [NO_SNAPSHOT] [SNAPSHOT_KEY key]
 #                      [SNAPSHOT_EVERYWHERE] [LTS [SPEEDUP s]]
+#                      [GENERATE_MESH]
 #                      [REQUIRE key=value ...] [SET Section.Key=Value ...]
 #                      [ENV NAME=VALUE ...] [FILES name ...]
 #                      [ACTIVITY column:threshold ...]
+#                      [AT_MOST column:bound ...]
 #                      [EXPECT_SUMMARY path=value ...] [EXPECT_LOG regex ...]
+#                      [EXPECT_QUANTITIES output=names ...]
 #                      [RESTART step [RESTART_SET Section.Key=Value ...]]
 #                      [OUTPUT_POINTS degree] [LABELS label ...])
+#
+# ACTIVITY and AT_MOST require the largest size of a column of the receivers, on
+# and off the fault, to exceed a threshold and to stay within a bound.
 #
 # EXPECT_SUMMARY requires values of the run summary, the path through its keys
 # separated by dots: e.g. simulation.cellUpdates, which counts the time steps.
 # EXPECT_LOG requires a match in the log, for what the run summary does not know.
+# EXPECT_QUANTITIES requires the quantities that an Xdmf output holds, separated
+# by blanks: no fewer and no more.
 #
 # REQUIRE is matched against capabilities.json by the runner, not here: a case
 # that this build cannot run has to remain a visible skip. File names and
 # overrides may contain {equations}, {order} or {precision}; MATERIAL defaults
 # to material-{equations}.yaml, and a build whose equation system has no such
 # file yet skips the case, which keeps that gap visible as well.
+#
+# The easi files of a case do without !FunctionMap and !LuaMap, which is checked
+# below: most CI jobs build easi without Lua and ImpalaJIT, which it needs for
+# them (scripts/ci/build-easi.sh). A cosine can be a !PolynomialMap. And an
+# !EvalModel does not go below a filter, such as !GroupFilter: easi before 1.5.2,
+# which the CI images have, then writes behind the end of its values.
 #
 # Every case that computes something gets a snapshot test holding it against
 # a stored reference, one per numerical configuration as SNAPSHOT_KEY names
@@ -423,16 +452,29 @@ endif()
 # file differ in their waves, THRESHOLDS_BY puts the name of the case in front of
 # the key, or that of the mesh, if all cases on it are to have the same error.
 #
+# A case with GENERATE_MESH has SeisSol generate its mesh, a plain box, with
+# the cube generator rather than read it: MESH then only gives the box.
+#
 # A case with OUTPUT_POINTS takes volume receivers at points of the outputs of
 # the wave field and of the free surface instead of those of receiver.dat (see
 # seissol_add_output_check, which sets up such cases).
 # ---------------------------------------------------------------------------
 
+file(GLOB SEISSOL_CASE_MODELS "${CMAKE_CURRENT_SOURCE_DIR}/cases/*.yaml")
+foreach (file ${SEISSOL_CASE_MODELS})
+  file(STRINGS ${file} functions REGEX "^[^#]*!(FunctionMap|LuaMap)" LIMIT_COUNT 1)
+  if (functions)
+    message(FATAL_ERROR "${file} has functions (${functions}). The easi of most CI jobs cannot "
+                        "read them, so that the cases with this file would fail there. Please use "
+                        "e.g. an !AffineMap, a !PolynomialMap or a domain filter instead.")
+  endif()
+endforeach()
+
 function(seissol_add_minitest)
   cmake_parse_arguments(MT
-      "EXPECT_ZERO;NO_SNAPSHOT;SNAPSHOT_EVERYWHERE;LTS"
+      "EXPECT_ZERO;NO_SNAPSHOT;SNAPSHOT_EVERYWHERE;LTS;GENERATE_MESH"
       "NAME;MESH;PARAMETERS;MATERIAL;RANKS;THREADS;STEPS;TIMESTEP;THRESHOLDS;THRESHOLDS_BY;EXPECT_FAILURE;SNAPSHOT_KEY;RESTART;OUTPUT_POINTS;SPEEDUP"
-      "REQUIRE;SET;ENV;FILES;ACTIVITY;EXPECT_SUMMARY;EXPECT_LOG;RESTART_SET;LABELS"
+      "REQUIRE;SET;ENV;FILES;ACTIVITY;AT_MOST;EXPECT_SUMMARY;EXPECT_LOG;EXPECT_QUANTITIES;RESTART_SET;LABELS"
       ${ARGN})
   if (NOT MT_NAME OR NOT MT_MESH OR NOT MT_PARAMETERS)
     message(FATAL_ERROR "seissol_add_minitest needs NAME, MESH and PARAMETERS")
@@ -498,6 +540,9 @@ function(seissol_add_minitest)
   if (MT_LTS)
     list(APPEND arguments --lts)
   endif()
+  if (MT_GENERATE_MESH)
+    list(APPEND arguments --generate-mesh)
+  endif()
   if (MT_SPEEDUP)
     list(APPEND arguments --lts-speedup ${MT_SPEEDUP})
   endif()
@@ -522,11 +567,17 @@ function(seissol_add_minitest)
   foreach (entry ${MT_ACTIVITY})
     list(APPEND arguments --activity ${entry})
   endforeach()
+  foreach (entry ${MT_AT_MOST})
+    list(APPEND arguments --at-most ${entry})
+  endforeach()
   foreach (entry ${MT_EXPECT_SUMMARY})
     list(APPEND arguments --expect-summary ${entry})
   endforeach()
   foreach (entry ${MT_EXPECT_LOG})
     list(APPEND arguments "--expect-log=${entry}")
+  endforeach()
+  foreach (entry ${MT_EXPECT_QUANTITIES})
+    list(APPEND arguments --expect-quantities ${entry})
   endforeach()
   foreach (entry ${MT_REQUIRE})
     list(APPEND arguments --require ${entry})
@@ -568,7 +619,7 @@ function(seissol_add_minitest)
       FIXTURES_SETUP case.${SEISSOL_VERIFICATION_CONFIG}.${MT_NAME}
       FIXTURES_REQUIRED "minimesh.${MT_MESH};verification"
       PROCESSORS ${slots}
-      TIMEOUT ${SEISSOL_MINITEST_TIMEOUT}
+      TIMEOUT ${SEISSOL_CASE_TIMEOUT}
       LABELS "verification;${MT_LABELS}")
 
   string(REPLACE ";" "\", \"" requires_json "${MT_REQUIRE}")
@@ -620,8 +671,8 @@ endfunction()
 #                        [TOLERANCE r] [SINGLE_TOLERANCE r] [PREFIX p]
 #                        [SIMULATIONS r:c ...]
 #                        [RECEIVERS all|volume|fault] [NEGATE column ...]
-#                        [SCALE value|column|vector] [ENERGIES tolerance]
-#                        [UNTIL time] [RESTARTED tolerance] [LABELS label ...])
+#                        [SCALE value|column|vector] [RESTARTED tolerance]
+#                        [DECAY rate] [ENERGIES tolerance] [UNTIL time] [LABELS label ...])
 #
 # Holds two runs against each other. A tolerance of zero demands identical
 # output; SINGLE_TOLERANCE, if given, is the one of a build in single
@@ -636,8 +687,12 @@ endfunction()
 # differ by rounding, which a value that passes through zero would magnify, and
 # SCALE vector to the largest value of all components of the vector or tensor
 # the column belongs to, whose rounding even its smallest component takes.
+# DECAY is for a candidate that a sponge damps everywhere at this rate: it is
+# held against the reference times exp(-rate t).
 # ENERGIES compares the energy output as well, each quantity to this
-# tolerance relative to its largest value. The runner propagates a skip: if
+# tolerance relative to its largest value (0 where the waves of the two runs are
+# the same bit by bit); those of a candidate in the medium
+# and in its sponge add up to those of a reference without one. The runner propagates a skip: if
 # either input was skipped because this build lacks the configuration, so is
 # the comparison. With UNTIL, the candidate ends at this time, and its receivers
 # are held against those of the reference up to then. RESTARTED is for a candidate
@@ -651,7 +706,7 @@ endfunction()
 function(seissol_add_comparison)
   cmake_parse_arguments(CMP
       ""
-      "NAME;REFERENCE;CANDIDATE;TOLERANCE;SINGLE_TOLERANCE;PREFIX;RECEIVERS;SCALE;ENERGIES;UNTIL;RESTARTED"
+      "NAME;REFERENCE;CANDIDATE;TOLERANCE;SINGLE_TOLERANCE;PREFIX;RECEIVERS;SCALE;DECAY;ENERGIES;UNTIL;RESTARTED"
       "SIMULATIONS;NEGATE;LABELS"
       ${ARGN})
   if (NOT CMP_TOLERANCE)
@@ -677,6 +732,9 @@ function(seissol_add_comparison)
   foreach (column ${CMP_NEGATE})
     list(APPEND simulations --negate ${column})
   endforeach()
+  if (DEFINED CMP_DECAY)
+    list(APPEND simulations --decay ${CMP_DECAY})
+  endif()
   if (DEFINED CMP_ENERGIES)
     list(APPEND simulations --energies ${CMP_ENERGIES})
   endif()
@@ -822,11 +880,13 @@ endfunction()
 # ---------------------------------------------------------------------------
 # seissol_add_rupture(NAME <name> FL <law> FAULT <file> [SET ...] [ENV ...] [MESH mesh]
 #                     [RANKS n] [THREADS n] [EXPECT_FAILURE regex] [EXPECT_ZERO]
+#                     [ACTIVITY column:threshold ...] [AT_MOST column:bound ...]
 #                     [EXPECT_LOG regex ...] [EXPECT_SUMMARY path=value ...]
 #                     [FILES name ...] [RESTART step [RESTART_SET ...]]
 #                     [REQUIRE key=value ...])
 #
-# A case of a friction law on fault48 (see the friction laws in Cases.cmake).
+# A case of a friction law on fault48 (see the friction laws in Cases.cmake),
+# whose fault has to slip, unless EXPECT_ZERO, ACTIVITY or AT_MOST says otherwise.
 # REQUIRE adds to the elastic build every such case requires.
 # ---------------------------------------------------------------------------
 
@@ -834,7 +894,7 @@ function(seissol_add_rupture)
   cmake_parse_arguments(RUP
       "EXPECT_ZERO;NO_SNAPSHOT;SNAPSHOT_EVERYWHERE"
       "NAME;FL;FAULT;MESH;RANKS;THREADS;EXPECT_FAILURE;RESTART"
-      "SET;ENV;FILES;RESTART_SET;REQUIRE;EXPECT_LOG;EXPECT_SUMMARY;LABELS"
+      "SET;ENV;FILES;ACTIVITY;AT_MOST;RESTART_SET;REQUIRE;EXPECT_LOG;EXPECT_SUMMARY;LABELS"
       ${ARGN})
   if (NOT RUP_MESH)
     set(RUP_MESH fault48)
@@ -842,6 +902,12 @@ function(seissol_add_rupture)
   set(options "")
   if (RUP_EXPECT_ZERO)
     list(APPEND options EXPECT_ZERO)
+  elseif (RUP_ACTIVITY OR RUP_AT_MOST)
+    foreach (option ACTIVITY AT_MOST)
+      if (RUP_${option})
+        list(APPEND options ${option} ${RUP_${option}})
+      endif()
+    endforeach()
   else()
     list(APPEND options ACTIVITY "SRs|SRd:1e-6")
   endif()
@@ -1245,6 +1311,11 @@ foreach (SEISSOL_VERIFICATION_CONFIG IN LISTS verification_configs)
     list(GET SEISSOL_CONFIG_${property} ${index} SEISSOL_CAP_${property})
   endforeach()
   set(SEISSOL_CAP_DRQUADRULE ${DR_QUAD_RULE})
+  # a run of order 7 or 8 takes several times as long as one of order 6
+  set(SEISSOL_CASE_TIMEOUT ${SEISSOL_MINITEST_TIMEOUT})
+  if (SEISSOL_CAP_ORDERS GREATER_EQUAL 7)
+    math(EXPR SEISSOL_CASE_TIMEOUT "4 * ${SEISSOL_MINITEST_TIMEOUT}")
+  endif()
   set(SEISSOL_BUILD_CONFIGURATION ${SEISSOL_VERIFICATION_CONFIG})
   set(SEISSOL_VERIFICATION_SUFFIX "<${SEISSOL_VERIFICATION_CONFIG}>")
   set(SEISSOL_VERIFICATION_DIR ${CMAKE_CURRENT_BINARY_DIR}/${SEISSOL_VERIFICATION_CONFIG})

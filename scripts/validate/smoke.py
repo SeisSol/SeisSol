@@ -44,6 +44,8 @@ from typing import Any
 PROXY_FIELDS: dict[str, str] = {
     "name": "string",
     "cycle-source": "string",
+    "mode": "string",
+    "friction-law": "string",
     "time": "positive",
     "cycles": "non-negative",
     "gflop-libxsmm": "non-negative",
@@ -82,12 +84,12 @@ PROXY_RELATIONS: list[tuple[str, str, str, str]] = [
 ]
 
 
-# Mirrors CycleSource in src/Proxy/Cycles.h. A value outside this set means the
-# two have drifted apart.
+# Mirrors CycleSource in src/Simulation/Bench/Cycles.h. A value outside this
+# set means the two have drifted apart.
 CYCLE_SOURCES = frozenset({"tsc", "cntvct", "none"})
 
 # The parts of a node that the proxy measures (partName in
-# src/Monitoring/Energy/Sensor.cpp), and those it puts its energy against
+# src/Core/Monitoring/Energy/Sensor.cpp), and those it puts its energy against
 # (basisParts there): the node, else the sum of its CPUs, memory and GPUs
 # that it measures, in this order and the GPUs once (the devices, else the
 # accelerators), such as cpu+devices; none where the node measures no energy,
@@ -131,6 +133,8 @@ def describe_exit(returncode: int) -> str:
 def run_command(
     command: list[str], timeout: float | None
 ) -> subprocess.CompletedProcess[str]:
+    """Runs a command and collects its output; fails if it takes longer than `timeout`
+    seconds."""
     try:
         return subprocess.run(
             command,
@@ -159,6 +163,7 @@ def echo_output(proc: subprocess.CompletedProcess[str]) -> None:
 
 
 def check_termination(returncode: int, expect_failure: bool) -> None:
+    """Fails if the command ended with an error, or with `expect_failure` if it did not."""
     if expect_failure:
         if returncode == 0:
             raise CheckFailed("expected an unsuccessful exit, got a successful one")
@@ -167,11 +172,14 @@ def check_termination(returncode: int, expect_failure: bool) -> None:
 
 
 def check_output_matches(text: str, pattern: str | None) -> None:
+    """Fails if the output does not hold the pattern; without a pattern, it does
+    nothing."""
     if pattern and re.search(pattern, text) is None:
         raise CheckFailed(f"output does not match: {pattern}")
 
 
 def check_no_sanitizer_report(text: str) -> None:
+    """Fails if a sanitizer reported something."""
     reports = SANITIZER_REPORT.findall(text)
     if reports:
         raise CheckFailed(
@@ -180,6 +188,7 @@ def check_no_sanitizer_report(text: str) -> None:
 
 
 def mode_run(args: argparse.Namespace) -> int:
+    """The mode `run`: runs a command and checks how it ended and what it printed."""
     proc = run_command(args.command, args.timeout)
     echo_output(proc)
     check_no_sanitizer_report(proc.stdout + proc.stderr)
@@ -221,6 +230,7 @@ def _reject_constant(token: str) -> Any:
 
 
 def parse_proxy_json(text: str) -> dict[str, Any]:
+    """The JSON that the proxy printed; fails if it is not valid."""
     try:
         document = json.loads(text, parse_constant=_reject_constant)
     except json.JSONDecodeError as error:
@@ -247,7 +257,11 @@ def is_energy(value: Any) -> bool:
     )
 
 
-def check_proxy_fields(document: dict[str, Any], kernel: str) -> None:
+def check_proxy_fields(
+    document: dict[str, Any], kernel: str, expected_mode: str = "kernel"
+) -> None:
+    """Fails if the output of the proxy lacks a field, holds an unknown one, or has
+    values that make no sense for the kernel."""
     missing = sorted(set(PROXY_FIELDS) - set(document))
     unexpected = sorted(set(document) - set(PROXY_FIELDS))
     if missing:
@@ -285,6 +299,10 @@ def check_proxy_fields(document: dict[str, Any], kernel: str) -> None:
 
     if document.get("name") != kernel:
         problems.append(f"name: expected {kernel!r}, got {document.get('name')!r}")
+
+    mode = document.get("mode")
+    if mode != expected_mode:
+        problems.append(f"mode: expected {expected_mode!r}, got {mode!r}")
 
     source = document.get("cycle-source")
     if source not in CYCLE_SOURCES:
@@ -346,14 +364,29 @@ def check_proxy_fields(document: dict[str, Any], kernel: str) -> None:
         raise CheckFailed("\n  ".join(["invalid proxy output:"] + problems))
 
 
+def proxy_mode_of(options: list[str]) -> str:
+    """The mode the proxy runs in with the options `options` (its --mode, the last one given)."""
+    mode = "kernel"
+    for option in options:
+        if option.startswith("--mode="):
+            mode = option[len("--mode=") :]
+    return mode
+
+
 def mode_proxy(args: argparse.Namespace) -> int:
-    command = args.command + [
-        str(args.cells),
-        str(args.timesteps),
-        args.kernel,
-        "-f",
-        "json",
-    ]
+    """The mode `proxy`: runs the proxy and checks its JSON."""
+    command = (
+        args.command
+        + [
+            str(args.cells),
+            str(args.timesteps),
+            args.kernel,
+            "-f",
+            "json",
+        ]
+        + args.option
+    )
+    expected_mode = proxy_mode_of(args.option)
     proc = run_command(command, args.timeout)
     if proc.returncode != 0:
         echo_output(proc)
@@ -364,7 +397,7 @@ def mode_proxy(args: argparse.Namespace) -> int:
     try:
         check_no_sanitizer_report(proc.stdout + proc.stderr)
         document = parse_proxy_json(extract_json_object(proc.stdout))
-        check_proxy_fields(document, args.kernel)
+        check_proxy_fields(document, args.kernel, expected_mode)
     except CheckFailed:
         echo_output(proc)
         raise
@@ -379,6 +412,7 @@ def mode_proxy(args: argparse.Namespace) -> int:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Reads the command line."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = p.add_subparsers(dest="mode", required=True)
 
@@ -403,6 +437,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     proxy.add_argument("--cells", type=int, default=10)
     proxy.add_argument("--timesteps", type=int, default=1)
     proxy.add_argument("--timeout", type=float, default=None, help="seconds")
+    proxy.add_argument(
+        "--option",
+        action="append",
+        default=[],
+        help="an option for the proxy, e.g. --option=--mode=cluster",
+    )
     proxy.add_argument("command", nargs=argparse.REMAINDER)
     proxy.set_defaults(func=mode_proxy)
 
@@ -415,6 +455,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Runs a mode; returns 1 if a check failed."""
     args = parse_args(argv)
     try:
         return args.func(args)

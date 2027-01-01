@@ -29,15 +29,16 @@ into the answer to "was every declared case executed by some build".
 import argparse
 import csv
 import hashlib
-import importlib.util
 import itertools
 import json
 import math
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 # The comparisons compute with numpy in one thread each. CTest runs them side by side, with each
@@ -59,6 +60,24 @@ for _variable in (
 # the return code CTest is told to read as "skipped"
 SKIP_RETURN_CODE = 77
 
+# where Open MPI has the files through which the ranks of a node share memory, on Linux
+SHARED_MEMORY = Path("/dev/shm")
+
+# What a run on several ranks gets, unless the environment says otherwise: its ranks and their
+# threads go where the operating system finds a CPU that idles. Bound, by an MPI library (Open MPI 4
+# and 5, Intel MPI) or by OpenMP, each run would take the first cores of the node, and its ranks even
+# the same one where all of them may run on every core: each message then waits until the operating
+# system turns from one rank to the next, and the run takes ten to twenty times as long.
+# SeisSol starts a communication thread only on a CPU that it knows to be free of OpenMP threads,
+# which takes bound ones; the ranks poll instead, and the cases of this thread name its CPUs.
+SEVERAL_RANKS = {
+    "OMPI_MCA_hwloc_base_binding_policy": "none",
+    "PRTE_MCA_hwloc_default_binding_policy": "none",
+    "I_MPI_PIN": "off",
+    "OMP_PROC_BIND": "false",
+    "SEISSOL_COMMTHREAD": "0",
+}
+
 SECTION = re.compile(r"^\s*&(\w+)")
 ASSIGNMENT = re.compile(r"^(\s*)([A-Za-z_]\w*)(\s*=\s*)(.*)$")
 COMPARISON = re.compile(r"^([\w.-]+)\s*(>=|<=|!=|=)\s*(.*)$")
@@ -67,6 +86,35 @@ COMPARISON = re.compile(r"^([\w.-]+)\s*(>=|<=|!=|=)\s*(.*)$")
 SANITIZER_REPORT = re.compile(
     r"SUMMARY: (?:Address|Leak|Thread|Memory|UndefinedBehavior)Sanitizer\b.*"
 )
+# a race that the thread sanitizer reports, and where the memory of the race comes from; an
+# allocation of the OpenMP runtime of LLVM has the runtime right below the one that allocates
+DATA_RACE = re.compile(
+    r"^WARNING: ThreadSanitizer: data race.*?^(SUMMARY: ThreadSanitizer: .*?)$",
+    re.MULTILINE | re.DOTALL,
+)
+RACE_LOCATION = re.compile(r"^ +Location is .*(?:\n +#\d+ .*)*", re.MULTILINE)
+RUNTIME_MEMORY = re.compile(
+    r" +Location is heap block .*\n +#0 \S*alloc .*\n +#1 .*\(libomp\.so[^)]*\)"
+)
+# what a run that went on after a report of the thread sanitizer ends with
+THREAD_SANITIZER_EXIT_CODE = 66
+
+
+def sanitizer_reports(log):
+    """The summaries of the reports of the sanitizers in a log that a run fails with.
+
+    Races in the memory of the OpenMP runtime itself are none: the runtime keeps the data of its
+    tasks there, with their copies of the variables, and a new task gets the memory of one that has
+    ended. The sanitizer does not see how the runtime synchronizes there, and now and then takes the
+    end of the one and the start of the other for a race.
+    """
+    reports = SANITIZER_REPORT.findall(log)
+    for race in DATA_RACE.finditer(log):
+        # (more than one location: the lines of the reports of several ranks are mixed)
+        locations = RACE_LOCATION.findall(race[0])
+        if len(locations) == 1 and RUNTIME_MEMORY.match(locations[0]):
+            reports.remove(race[1])
+    return reports
 
 
 # --------------------------------------------------------------------------
@@ -103,9 +151,13 @@ class ParameterFile:
 
     @property
     def sections(self):
+        """The sections as pairs of a name and its lines; other text between them is
+        left out."""
         return [item for item in self.items if not isinstance(item, str)]
 
     def set(self, section, key, value):
+        """Sets a parameter: in its line if there is one, which keeps its comment, else
+        in a new line, or in a new section."""
         for name, lines in self.sections:
             if name.lower() != section.lower():
                 continue
@@ -130,6 +182,8 @@ class ParameterFile:
         self.items.append([section, [f"{key} = {value}"]])
 
     def get(self, section, key):
+        """The value of a parameter as text, without quotes and comments; None if the
+        file does not give it."""
         for name, lines in self.sections:
             if name.lower() != section.lower():
                 continue
@@ -161,6 +215,7 @@ class ParameterFile:
         return found
 
     def render(self):
+        """The text of the parameter file."""
         parts = []
         for item in self.items:
             if isinstance(item, str):
@@ -179,6 +234,7 @@ def simulation_count(parameters, capabilities):
 
 
 def apply_overrides(parameters, overrides):
+    """Sets the parameters of the overrides, each as `Section.Key=Value`."""
     for override in overrides:
         target, _, value = override.partition("=")
         if not value:
@@ -233,6 +289,58 @@ def turned_point(values, rotation):
         [float(values.get(name, 0.0)) for name in ("xref", "yref", "zref")]
     )
     return rotation @ point
+
+
+def generate_mesh(parameters, spec):
+    """Has SeisSol mesh the box of the mesh spec `spec` (see minimesh.py) itself, with its cube
+    generator, in place of reading the mesh: the same cubes, of the same extent and around the same
+    center, with the same boundary conditions; a periodic axis has the tag 6 at both ends. Only a
+    plain box can be generated: no faults, no split groups, no skew, no rotation, no planes of
+    their own, and the vertices numbered along the lattice."""
+    plain = {
+        "faults": (),
+        "group_splits": (),
+        "group_base": 1,
+        "skew": 0.0,
+        "relabel": 0,
+        "rotation": (),
+        "planes": (),
+    }
+    for key, value in plain.items():
+        given = spec.get(key, value)
+        # (JSON gives lists for the tuples)
+        if isinstance(value, tuple):
+            given = tuple(given)
+        if given != value:
+            raise SystemExit(
+                f"the cube generator makes no mesh with {key} = {given!r}; "
+                "it meshes plain boxes only"
+            )
+    origin = spec.get("origin") or [-0.5 * length for length in spec["size"]]
+    tags = {}
+    for key, tag in spec.get("boundary", (("all", 1),)):
+        if key == "all":
+            tags.update(
+                {f"{axis}{end}": tag for axis in "xyz" for end in ("min", "max")}
+            )
+        else:
+            tags[key] = tag
+    parameters.set("MeshNml", "meshgenerator", "'cubegenerator'")
+    parameters.set("MeshNml", "MeshFile", "''")
+    for index, axis in enumerate("xyz"):
+        periodic = spec["periodic"][index]
+        parameters.set("CubeGenerator", f"cube{axis}", str(spec["cells"][index]))
+        parameters.set(
+            "CubeGenerator", f"cubes{axis}", repr(float(spec["size"][index]))
+        )
+        parameters.set(
+            "CubeGenerator",
+            f"cubet{axis}",
+            repr(float(origin[index]) + 0.5 * float(spec["size"][index])),
+        )
+        for end in ("min", "max"):
+            tag = 6 if periodic else tags[f"{axis}{end}"]
+            parameters.set("CubeGenerator", f"cube{end}{axis}", str(tag))
 
 
 def turn_case(work, parameters, rotation):
@@ -582,7 +690,13 @@ def receiver_columns(name, simulations):
 
 
 def check_outputs(
-    work, prefix, require_finite, activity, expect_zero=False, simulations=1
+    work,
+    prefix,
+    require_finite,
+    activity,
+    expect_zero=False,
+    simulations=1,
+    bounds=(),
 ):
     """Check that the run produced finite output, and that it did something.
 
@@ -591,8 +705,10 @@ def check_outputs(
     volume receivers record, except the time, has to be exactly zero, as it
     must be for a zero initial state without sources. The on-fault receivers
     are left out of that demand, since friction coefficients and state
-    variables are not zero on a fault at rest. With fused simulations, each
-    of them has to show the activity on its own.
+    variables are not zero on a fault at rest. ``bounds`` demands of single
+    columns that no value exceeds a bound, e.g. of the slip rate of a fault
+    that creeps. With fused simulations, each of them has to show the activity
+    on its own.
     """
     problems = []
     directory = work / Path(prefix).parent
@@ -666,6 +782,16 @@ def check_outputs(
                 problems.append(
                     f"{which}max |{names}| is {max(values):g}, expected more "
                     f"than {threshold:g}"
+                )
+
+    for demand in bounds:
+        name, _, bound = demand.partition(":")
+        for (column,) in receiver_columns(name, simulations):
+            if column not in extrema:
+                problems.append(f"the receivers do not contain {column!r}")
+            elif extrema[column] > float(bound):
+                problems.append(
+                    f"max |{column}| is {extrema[column]:g}, expected at most {bound}"
                 )
     return problems
 
@@ -835,6 +961,7 @@ def compare_receivers(
     scale="value",
     until=None,
     restarted=None,
+    decay=0.0,
 ):
     """Compare two runs' receiver output.
 
@@ -863,6 +990,9 @@ def compare_receivers(
     of the discretization, for which `restarted` is the tolerance. It is relative
     to the largest value at that time in all receivers, of all components of a
     vector: a first sample without the wave field would be off by one.
+
+    With `decay`, everything in the candidate is that of the reference times
+    exp(-decay t) (a sponge with this rate everywhere).
     """
     problems = []
     worst = {}
@@ -892,9 +1022,8 @@ def compare_receivers(
     for name in sorted(set(left) & set(right)):
         kind = "faultreceiver" if "-faultreceiver-" in name else "receiver"
         unknown = without.get(kind, ())
-        if not negate and output_bytes(left[name], unknown) == output_bytes(
-            right[name], unknown
-        ):
+        same = output_bytes(left[name], unknown) == output_bytes(right[name], unknown)
+        if same and not negate and not decay:
             continue
         identical = False
         if tolerance == 0.0:
@@ -916,7 +1045,7 @@ def compare_receivers(
             rows_left = [
                 row for row in rows_left if row[0] < until or (last and row[0] == until)
             ]
-        if restarted is not None and kind == "faultreceiver":
+        if restarted is not None and "-faultreceiver-" in name:
             times = {row[0]: index for index, row in enumerate(rows_left)}
             start = times.get(rows_right[0][0]) if rows_right else None
             if start is None:
@@ -929,6 +1058,11 @@ def compare_receivers(
                 f"{name}: {len(rows_left)} samples against {len(rows_right)}"
             )
             continue
+        if decay:
+            rows_left = [
+                [row[0]] + [value * math.exp(-decay * row[0]) for value in row[1:]]
+                for row in rows_left
+            ]
         signs = [-1.0 if quantity_of(label) in negate else 1.0 for label in names]
         largest = [
             max((abs(row[column]) for row in rows_left), default=0.0)
@@ -1102,15 +1236,39 @@ def energy_file(root, prefix):
     return Path(root) / f"{prefix}-energy.csv"
 
 
+def join_sponge(series):
+    """The energies `series` of a run with a sponge (docs/sponge.rst) for the
+    whole domain: the quantities of the medium and those of the sponge, which
+    have the prefix sponge_, added; and the names of those that either of the
+    two has nothing of."""
+    prefix = "sponge_"
+    joined = {}
+    one_sided = set()
+    for (name, simulation), (times, values) in series.items():
+        if name.startswith(prefix):
+            continue
+        sponge = series.get((prefix + name, simulation))
+        if sponge is not None:
+            if any(values) != any(sponge[1]):
+                one_sided.add(name)
+            values = [a + b for a, b in zip(values, sponge[1])]
+        joined[(name, simulation)] = (times, values)
+    return joined, one_sided
+
+
 def compare_energies(reference, candidate, prefix, tolerance):
     """Compare the energy output of two runs, each quantity relative to its
-    largest value in the reference: the reduction over the ranks sums in
-    another order on another number of them, so that a sum that passes
-    through zero differs by rounding beyond any bound relative to itself.
+    largest value in the reference. SeisSol sums exactly over the cells and the
+    faces: where the waves of the two runs are the same, so are the energies,
+    whatever the number of ranks and threads; hence a tolerance of zero.
 
-    The momentum is such a sum: the two sides of a fault, and the two halves
-    of a wave, carry opposite momenta, and what is left of their sum is its
-    rounding. It is reported, but not judged."""
+    Where the waves differ by rounding, the momentum is reported, but not
+    judged: the two sides of a fault, and the two halves of a wave, carry
+    opposite momenta, and what is left of their sum is the rounding of the
+    waves. So it only counts with a tolerance of zero.
+
+    If only the candidate has a sponge, its energies in the medium and in the
+    sponge have to add up to those of the reference, and be some of each."""
     problems = []
     worst = {}
     left_path = energy_file(reference, prefix)
@@ -1119,6 +1277,12 @@ def compare_energies(reference, candidate, prefix, tolerance):
         if not path.exists():
             return [f"the {role} run wrote no energy output"], worst
     left, right = read_energies(left_path), read_energies(right_path)
+    if len(right) > len(left):
+        right, one_sided = join_sponge(right)
+        if one_sided:
+            problems.append(
+                f"in the medium or in the sponge alone: {', '.join(sorted(one_sided))}"
+            )
     if set(left) != set(right):
         problems.append(
             "the runs output other energies: " f"{sorted(set(left) ^ set(right))}"
@@ -1138,7 +1302,8 @@ def compare_energies(reference, candidate, prefix, tolerance):
     exceeded = {
         name: value
         for name, value in worst.items()
-        if value > tolerance and not name.startswith("energy:momentum")
+        if value > tolerance
+        and (tolerance == 0 or not name.startswith("energy:momentum"))
     }
     if exceeded:
         problems.append(
@@ -1378,35 +1543,79 @@ def check_summary(work, prefix, expectations):
     return problems
 
 
-def available_cpus():
-    """The number of CPUs this process may run on, or of all of them where that is unknown."""
-    try:
-        return len(os.sched_getaffinity(0))
-    except AttributeError:
-        return os.cpu_count() or 1
-
-
-def available_cores():
-    """The number of cores this process may run on: an OpenMP thread at the place of a core takes
-    all of its CPUs (its hardware threads). Where the topology is unknown, the number of CPUs.
+def check_quantities(work, prefix, expectations):
+    """Check which quantities an Xdmf output of the run holds (``OUTPUT=NAME NAME ...``), next to
+    what every output writes about its cells.
     """
-    try:
-        cpus = os.sched_getaffinity(0)
-    except AttributeError:
-        return available_cpus()
-    cores = set()
-    for cpu in cpus:
-        topology = Path(f"/sys/devices/system/cpu/cpu{cpu}/topology")
+    about_cells = {"partition", "clustering", "global-id", "config"}
+    problems = []
+    for expectation in expectations:
+        output, _, names = expectation.partition("=")
+        path = work / f"{prefix}-{output}.xdmf"
         try:
-            package = (topology / "physical_package_id").read_text(encoding="utf-8")
-            core = (topology / "core_id").read_text(encoding="utf-8")
-        except OSError:
-            return len(cpus)
-        cores.add((package.strip(), core.strip()))
-    return len(cores)
+            text = path.read_text(encoding="utf-8")
+        except OSError as error:
+            problems.append(f"cannot read the output {path}: {error}")
+            continue
+        found = set(re.findall(r'<Attribute Name="([^"]+)"', text)) - about_cells
+        if found != set(names.split()):
+            problems.append(
+                f"the output {output} holds {', '.join(sorted(found)) or 'nothing'}, "
+                f"not {', '.join(sorted(names.split()))}"
+            )
+    return problems
+
+
+def files_below(directory):
+    """All files in ``directory`` and below, by their paths relative to it."""
+    return {
+        path.relative_to(directory).as_posix()
+        for path in directory.rglob("*")
+        if path.is_file()
+    }
+
+
+def check_files(work, prefix, before):
+    """Check that the run summary lists the files the run has written next to it, all of them and no
+    others. The short runs before it (VertexWeightCycles) have summaries of their own. ``before``
+    holds the files which were there before the run (see files_below).
+    """
+    directory = work / Path(prefix).parent
+    cycles = directory.glob(f"{Path(prefix).name}-cycle*-summary.json")
+    entries = []
+    for path in [work / f"{prefix}-summary.json", *sorted(cycles)]:
+        try:
+            entries += json.loads(path.read_text(encoding="utf-8"))["files"]
+        except (OSError, ValueError, KeyError) as error:
+            return [
+                f"cannot read the files of the run from its summary {path}: {error!r}"
+            ]
+    present = files_below(directory)
+    listed = [entry["path"] for entry in entries]
+    problems = []
+    twice = sorted({name for name in listed if listed.count(name) > 1})
+    if twice:
+        problems.append(f"the run summary lists files more than once: {twice}")
+    absent = sorted(set(listed) - present)
+    if absent:
+        problems.append(f"the run summary lists files that do not exist: {absent}")
+    unlisted = sorted(present - before - set(listed))
+    if unlisted:
+        problems.append(f"the run summary lacks files that the run wrote: {unlisted}")
+    # a run replaces what an earlier one left, continues it, or keeps it as a backup
+    for entry in entries:
+        name = entry["path"]
+        if entry.get("continued", False) and name not in before:
+            problems.append(f"the run summary has {name} continued, which is new")
+        if entry.get("backup", False) and name in before:
+            problems.append(f"the run summary has {name} as a backup made by this run")
+        if (entry["format"] == "binary") != bool(entry.get("datasets")):
+            problems.append(f"the run summary does not tell what {name} holds: {entry}")
+    return problems
 
 
 def record(path, payload):
+    """Writes what a check measured as JSON to `path`, if there is one."""
     if path is None:
         return
     path = Path(path)
@@ -1414,18 +1623,83 @@ def record(path, payload):
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
+def started_processes(pid):
+    """The process, and all processes that it has started, directly or through others (on Linux)."""
+    children = {}
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            # behind the name of the program, which may hold anything: the state and the parent
+            parent = stat.read_text(errors="replace").rpartition(")")[2].split()[1]
+        except OSError:
+            continue  # over in the meantime
+        children.setdefault(int(parent), []).append(int(stat.parent.name))
+    processes, new = [], [pid]
+    while new:
+        processes.extend(new)
+        new = [child for process in new for child in children.get(process, [])]
+    return processes
+
+
+def write_stacks(pid, log):
+    """Writes the stacks of all threads of a run to its log, as far as the debugger gets at them."""
+    debugger = shlex.split(os.environ.get("SEISSOL_CASE_DEBUGGER", "gdb"))
+    for process in started_processes(pid):
+        log.write(f"\nThe stacks of process {process}:\n".encode())
+        log.flush()
+        command = [*debugger, "-batch", "-ex", "thread apply all backtrace"]
+        try:
+            subprocess.run(
+                [*command, "-p", str(process)],
+                check=False,
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                timeout=300,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            log.write(f"{error}\n".encode())
+            log.flush()
+
+
 def run_logged(command, path, **arguments):
     """
     Runs a command whose output (both streams) goes to a file, from its start on: CTest ends a run
-    that hangs, and then this is all that tells where it was.
+    that hangs, and then this is all that tells where it was. If it takes longer than
+    SEISSOL_CASE_STACKS_AFTER seconds (from the environment), the stacks of its threads go there too.
 
     Returns its exit code and the output.
     """
+    limit = float(os.environ.get("SEISSOL_CASE_STACKS_AFTER") or "inf")
     with open(path, "wb") as log:
-        completed = subprocess.run(
-            command, check=False, stdout=log, stderr=subprocess.STDOUT, **arguments
-        )
-    return completed.returncode, path.read_bytes()
+        with subprocess.Popen(
+            command, stdout=log, stderr=subprocess.STDOUT, **arguments
+        ) as run:
+            try:
+                run.wait(limit if limit < math.inf else None)
+            except subprocess.TimeoutExpired:
+                write_stacks(run.pid, log)
+    return run.returncode, path.read_bytes()
+
+
+def run_ranks(command, path, ranks, cwd, env):
+    """
+    Runs a command that starts `ranks` ranks, as run_logged does; several ranks get a directory of
+    their own for the memory that they share.
+
+    Open MPI names the files of this memory after the node, the user and a number of 16 bits for the
+    run, a hash of the process id of mpiexec. Two runs at the same time that get the same number
+    write into each other's memory: where CTest had started dozens of them side by side, one crashed
+    in an MPI_Allreduce, and another one waited in MPI_Init until its time was up.
+    """
+    if ranks == 1 or not os.access(SHARED_MEMORY, os.W_OK):
+        return run_logged(command, path, cwd=cwd, env=env)
+    with tempfile.TemporaryDirectory(prefix="seissol-", dir=SHARED_MEMORY) as directory:
+        # for the messages of Open MPI 5, for those of Open MPI 4, and for the windows of both
+        own = {
+            f"OMPI_MCA_{part}_backing_directory": directory
+            for part in ("btl_sm", "btl_vader", "osc_sm")
+        }
+        return run_logged(command, path, cwd=cwd, env={**own, **env})
 
 
 def _command_run(args):
@@ -1505,8 +1779,15 @@ def _command_run(args):
         manifest = json.loads(Path(args.mesh_manifest).read_text(encoding="utf-8"))
         result["mesh-id"] = manifest["mesh-id"]
 
-    # an absolute mesh path keeps the working directory free of copies
-    parameters.set("MeshNml", "MeshFile", f"'{Path(args.mesh).resolve()}'")
+    if args.generate_mesh:
+        if not args.mesh_manifest:
+            raise SystemExit(
+                "--generate-mesh needs the manifest of the mesh to generate"
+            )
+        generate_mesh(parameters, manifest["spec"])
+    else:
+        # an absolute mesh path keeps the working directory free of copies
+        parameters.set("MeshNml", "MeshFile", f"'{Path(args.mesh).resolve()}'")
     # the contiguous distribution from the file order is the only decomposition
     # that is reproducible across rank counts and partitioner versions
     parameters.set("MeshNml", "PartitioningLib", "'none'")
@@ -1539,6 +1820,12 @@ def _command_run(args):
             # end time
             parameters.set("Discretization", "ClusteredLTS", "2")
             parameters.set("Discretization", "FixTimeStep", "5000.0")
+            if capabilities["order"] >= 7:
+                # the CFL number of the cases, 0.5, is beyond what these orders
+                # are stable with (0.3 to 0.4, by the mesh), and a wave blows up
+                # within some hundred steps; without LTS, the time step of the
+                # cases lies below that, or they are over before it shows
+                parameters.set("Discretization", "CFL", "0.25")
         else:
             parameters.set("Discretization", "FixTimeStep", repr(args.timestep))
         # one receiver sample per time step, at exactly its times
@@ -1596,33 +1883,8 @@ def _command_run(args):
     else:
         environment.pop("SEISSOL_CONFIGURATION", None)
     environment["OMP_NUM_THREADS"] = str(args.threads)
-    # A run of several ranks advances its communication in a thread of its own, on a CPU that no
-    # OpenMP worker of the node holds, and SeisSol does not start without one: its OpenMP threads are
-    # bound for that. Whether one is left where the ranks and their threads take every CPU there is
-    # depends on how the MPI library and the OpenMP runtime bind them (on the CI's runners of four,
-    # only the build with GCC found one), so there the run polls instead, as the CI's runs of
-    # verify.py do; the environment can say otherwise. With the places of cores, a thread holds all
-    # CPUs of its core: the CI's runners have two cores of two CPUs each, which two ranks of one
-    # thread take completely.
-    # A run of one rank has no communication thread, and its threads stay unbound: bound, every such
-    # run would take the first core, to whose place the OpenMP runtimes bind the initial thread, and
-    # the runs that CTest starts side by side would all share that core, while the others idle.
     if args.ranks > 1:
-        environment.setdefault("OMP_PLACES", "cores")
-        environment.setdefault("OMP_PROC_BIND", "close")
-        if environment["OMP_PLACES"] == "cores":
-            units, unit = available_cores(), "cores"
-        else:
-            units, unit = available_cpus(), "CPUs"
-        if (
-            units <= args.ranks * args.threads
-            and "SEISSOL_COMMTHREAD" not in environment
-        ):
-            environment["SEISSOL_COMMTHREAD"] = "0"
-            print(
-                f"communication by polling: {args.ranks} ranks of {args.threads} threads on "
-                f"{units} {unit} leave none for a communication thread"
-            )
+        environment = {**SEVERAL_RANKS, **environment}
     # Mini SeisSol times the ranks of a run on several, for node weights of the partitioning, which
     # the mini meshes do without (PartitioningLib 'none' keeps the cells where they were read); in
     # a build without optimization, as the one measuring the coverage, it takes minutes
@@ -1636,9 +1898,10 @@ def _command_run(args):
     if args.restart is not None:
         before_command = launch + [args.binary, "parameters-before-restart.par"]
         print("running up to the restart:", " ".join(before_command), flush=True)
-        before_returncode, _ = run_logged(
+        before_returncode, _ = run_ranks(
             before_command,
             work / "seissol-before-restart.log",
+            args.ranks,
             cwd=work,
             env=environment,
         )
@@ -1690,9 +1953,10 @@ def _command_run(args):
                 "the check of the run did not find the cells of the mesh"
             )
 
+    files_before = files_below(work / Path(prefix).parent)
     print("running:", " ".join(command), flush=True)
-    returncode, output = run_logged(
-        command, work / "seissol.log", cwd=work, env=environment
+    returncode, output = run_ranks(
+        command, work / "seissol.log", args.ranks, cwd=work, env=environment
     )
     # the lines as Python reads text: on Windows, they end in \r\n, which the
     # patterns below, anchored at the end of a line, would not match
@@ -1703,7 +1967,15 @@ def _command_run(args):
     result["command"] = command
     result["returncode"] = returncode
     problems = []
-    reports = SANITIZER_REPORT.findall(log)
+    reports = sanitizer_reports(log)
+    if (
+        returncode == THREAD_SANITIZER_EXIT_CODE
+        and SANITIZER_REPORT.search(log)
+        and not reports
+        and "SeisSol done. Goodbye." in log
+    ):
+        # nothing but reports that do not count: the run itself has ended well
+        returncode = 0
     if reports:
         problems.append(
             f"{len(reports)} sanitizer report(s), the first: {reports[0].strip()}"
@@ -1728,6 +2000,8 @@ def _command_run(args):
         problems.append(f"exit code {returncode}")
     else:
         problems += check_log(log, args.timestep, args.lts, args.lts_speedup)
+        # (before the files that this script adds)
+        problems += check_files(work, prefix, files_before)
         problems += write_receivers_from_hdf5(
             work / Path(prefix).parent, Path(prefix).name
         )
@@ -1738,6 +2012,7 @@ def _command_run(args):
             args.activity,
             args.expect_zero,
             simulation_count(parameters, capabilities),
+            args.at_most,
         )
         problems += check_summary(work, prefix, args.expect_summary)
         problems += [
@@ -1745,6 +2020,7 @@ def _command_run(args):
             for pattern in args.expect_log
             if re.search(pattern, log) is None
         ]
+        problems += check_quantities(work, prefix, args.expect_quantities)
 
     if not problems and args.thresholds:
         key = "{}/o{}/{}".format(
@@ -1832,6 +2108,7 @@ def _command_compare(args):
             scale=args.scale,
             until=args.until,
             restarted=args.restarted,
+            decay=args.decay,
         )
     if args.energies is not None:
         energy_problems, energy_worst = compare_energies(
@@ -1897,6 +2174,8 @@ def _fingerprint_analysis(path):
 
 
 def fingerprint(work, prefix):
+    """Numbers that stand for the outputs of a run, per file of receivers and of the
+    analysis, to compare with a snapshot."""
     directory = work / Path(prefix).parent
     name = Path(prefix).name
     outputs = {}
@@ -2099,13 +2378,14 @@ def _command_snapshot(args):
             problems, worst, identical = compare_fingerprints(
                 reference["outputs"], current["outputs"]
             )
-            if not problems and not worst:
+            changed = [
+                field.split("-")[0]
+                for field in ("mesh-id", "inputs-id")
+                if reference.get(field) != current[field]
+            ]
+            if not problems and not worst and not changed:
                 print(f"reference unchanged: {reference_path}")
                 return 0
-            changed = []
-            for field in ("mesh-id", "inputs-id"):
-                if reference.get(field) != current[field]:
-                    changed.append(field.split("-")[0])
             print(f"replacing reference {reference_path}")
             print(f"  it was computed at {reference['environment'].get('commit')}")
             if changed:
@@ -3542,6 +3822,7 @@ def _command_exact(args):
     problem, a forced rupture front on fault2d against the one of the
     problems along it, or a rupture on fault2d-periodic against the antiplane
     rupture of the spectral boundary integral method."""
+    import antiplane
     import easimodel
     import fault1d
 
@@ -3582,9 +3863,9 @@ def _command_exact(args):
     left, right = (
         _uniform_group(materials, groups) for groups in _fault1d_groups(manifest)
     )
-    if manifest["spec"]["periodic"][0] and importlib.util.find_spec("scipy") is None:
+    if manifest["spec"]["periodic"][0] and not antiplane.scipy_loads():
         result["status"] = "skipped"
-        result["reason"] = ["the spectral method needs scipy, which is not installed"]
+        result["reason"] = ["the spectral method needs scipy, which does not load here"]
         record(args.result, result)
         print(result["reason"][0])
         return SKIP_RETURN_CODE
@@ -5078,6 +5359,8 @@ def _command_coverage(args):
 
 
 def main(argv=None):
+    """Reads the command line; runs a case, or holds the outputs of runs against each
+    other, against a snapshot or against an exact solution."""
     parser = argparse.ArgumentParser(description="run a SeisSol verification case")
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -5093,6 +5376,11 @@ def main(argv=None):
     run.add_argument("--work-dir", required=True)
     run.add_argument("--mesh", required=True)
     run.add_argument("--mesh-manifest", help="the generator's manifest of the mesh")
+    run.add_argument(
+        "--generate-mesh",
+        action="store_true",
+        help="let SeisSol generate the mesh of the manifest with its cube generator",
+    )
     run.add_argument("--parameters", required=True)
     run.add_argument(
         "--output-points",
@@ -5147,6 +5435,13 @@ def main(argv=None):
         help="insist that the run actually excited something",
     )
     run.add_argument(
+        "--at-most",
+        action="append",
+        default=[],
+        metavar="COLUMN:BOUND",
+        help="insist that no value of the column exceeds the bound in size",
+    )
+    run.add_argument(
         "--thresholds", help="judge the analytical error against this table"
     )
     run.add_argument(
@@ -5178,6 +5473,13 @@ def main(argv=None):
         default=[],
         metavar="REGEX",
         help="require a match in the log of the run",
+    )
+    run.add_argument(
+        "--expect-quantities",
+        action="append",
+        default=[],
+        metavar="OUTPUT=NAMES",
+        help="require the quantities of an Xdmf output, separated by blanks, e.g. volume=v1 v2",
     )
     run.add_argument(
         "--expect-zero",
@@ -5269,6 +5571,13 @@ def main(argv=None):
         metavar="TOLERANCE",
         help="the candidate went on from a checkpoint, from which on its on-fault "
         "receivers are compared, the first sample to this tolerance",
+    )
+    compare.add_argument(
+        "--decay",
+        type=float,
+        default=0.0,
+        metavar="RATE",
+        help="the candidate is the reference times exp(-RATE t)",
     )
     compare.add_argument(
         "--energies",

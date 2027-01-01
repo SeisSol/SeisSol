@@ -23,6 +23,11 @@ Introduction
    frequencies but observations are ambiguous at higher frequencies.
 -  Common choices are :math:`Q_s \sim 0.5 Q_p` and :math:`Q_s \sim 40-50V_s` (in km/s) (e.g.
    Olsen et al., 2009). :math:`Q_s = 100-200` for shallow sediments.
+-  :math:`Q_p` has a bound: a P wave shears the medium as well, and what the shear loses is given by :math:`Q_s`. The compression
+   loses the rest, which is positive only for :math:`Q_p < \frac{3}{4} (V_p/V_s)^2 Q_s`; :math:`Q_p = 2 Q_s`, for instance, needs
+   :math:`V_p/V_s > 1.63`. Beyond, the medium gains energy when it is compressed; SeisSol warns about that. Since the fit over the
+   frequency band misses the quality factors by a few percent, stay below the bound by some percent as well if a compression
+   shall lose (almost) nothing, e.g. with :math:`Q_p = 0.72 (V_p/V_s)^2 Q_s` for :math:`Q_s \geq 50`.
 -  In damaged fault zones :math:`Q_s` would be expected to be as low as on the
    order of 10 and potentially smear out slip rate on the fault
    without affecting rupture speeds.
@@ -56,8 +61,6 @@ In ccmake, use:
 
     EQUATIONS                        viscoelastic
     NUMBER_OF_MECHANISMS             3
-
-Note that the equations='viscoelastic' is operational but deprecated.
 
 Dispersion
 ----------

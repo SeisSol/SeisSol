@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+"""Writes the coast lines of a region, taken from GMT, to CoastLine.vtk, for example to
+show them with an output of SeisSol in ParaView."""
+
 import argparse
 import subprocess
 import numpy as np

@@ -553,6 +553,10 @@ one line per group -- ``Acoustic mechanical energy`` for
 the share each contribution has in that sum. So a name that stands for a sum never
 also stands for one of its parts.
 
+If the run has a :doc:`sponge`, the energies, the dissipation rates and the momentum of its
+cells are columns of their own, with ``sponge_`` in front of the names above, and those
+without it hold the cells outside of the sponge only.
+
 
 Summary of energy balances
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -630,6 +634,11 @@ Controlled via ``EnergyOutput``.
 | 1 : csv output
 
 For the example configuration, the output is written in the file "output/conv-energy.csv".
+
+The sums over the cells and the faces of the faults are exact, and only rounded once, when they are written.
+So they do not depend on the order in which the threads and the ranks add them up:
+runs whose waves agree bit by bit, e.g. the same simulation on another number of ranks or threads, also agree in all energies.
+The same holds for the errors in the comparison with an analytical solution.
 
 Terminal output
 ~~~~~~~~~~~~~~~

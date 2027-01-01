@@ -1,13 +1,19 @@
+"""Writes the XDMF file of an output anew, for example for fewer time steps, or when it
+got lost. Other scripts use its functions as well."""
+
 import argparse
 import xml.etree.ElementTree
 import os
 
 
 def next_power_of_2(x):
+    """The smallest power of 2 that is not less than x."""
     return 1 if x == 0 else 2 ** ((x - 1).bit_length())
 
 
 def generate_new_prefix(prefix, append2prefix):
+    """The prefix of a new output: `append2prefix` goes in front of the kind of the
+    output ("-fault", "-surface" …)."""
     if append2prefix == "":
         append2prefix = "_resampled"
     prefix = os.path.basename(prefix)
@@ -138,10 +144,12 @@ def ReadDimensions(xdmfFile, path):
 
 
 def ReadNcellsFromXdmf(xdmfFile):
+    """The number of cells."""
     return ReadDimensions(xdmfFile, "Topology/DataItem")[0]
 
 
 def ReadTimesFromXdmf(xdmfFile):
+    """The times of all time steps."""
     root = xml.etree.ElementTree.parse(xdmfFile).getroot()
     return [float(time.attrib["Value"]) for time in root.iterfind("Domain/Grid/Grid/Time")]
 
@@ -153,6 +161,7 @@ def ReadDtFromXdmf(xdmfFile):
 
 
 def ReadNvertexFromXdmf(xdmfFile):
+    """The number of vertices."""
     return ReadDimensions(xdmfFile, "Geometry/DataItem")[0]
 
 

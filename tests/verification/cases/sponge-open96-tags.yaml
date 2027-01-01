@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# the rate that SeisSol sets up itself in the layers of facemap-layers.yaml, for a
+# P wave speed of 6000 m/s: 360 per second at their outer ends, which are 100 m
+# away from the mesh along x (3 * 2 * 6000 / 100), and 50 m along y and downwards
+# (3 * 1 * 6000 / 50). There is one step of cells: SeisSol reads the rates at its
+# vertices, which are on the surface of the mesh and at the outer ends.
+!Any
+components:
+  - !AxisAlignedCuboidalDomainFilter
+    limits:
+      x: [-150.0, 150.0]
+      y: [-75.0, 75.0]
+      z: [-75.0, .inf]
+    components: !ConstantMap
+      map:
+        damping: 0.0
+  - !ConstantMap
+    map:
+      damping: 360.0
