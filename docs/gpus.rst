@@ -166,8 +166,10 @@ local kernels (the predictor, the volume and the local flux) of 32768 cells for 
 writing their derivatives and once with all of them keeping them, and those of 64 cells for the time of a launch; the median
 over the ranks counts. The cells get a launch if they save four times what it takes; and no layer keeps derivatives if the
 kernel that does is not the faster one. The log reports the outcome. The two kernels may round differently. With ``0`` and with
-``off``, a cell takes the same kernel on any number of processes; with other numbers, that depends on the size of its layer,
-so the results may change by rounding with the number of processes.
+``off``, the choice for a cell is the same on any number of processes (unlike that of ``SEISSOL_NEIGHBOR_INTEGRALS`` below); with
+other numbers, it depends on the size of its layer, so the results may change by rounding with the number of processes. A small
+layer in which cells keep their derivatives takes a kernel for each output of its faces, instead of one for all of them (see
+:ref:`face-traces`).
 
 What there is to gain depends on the bandwidth of the memory. In single precision, an earthquake on a vertical fault (TPV104,
 in eight time clusters) took 5 percent less time than with ``off`` on an RTX A5000, 5 percent (order 6) and 8 percent

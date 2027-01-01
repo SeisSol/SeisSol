@@ -280,8 +280,9 @@ class FaceOutputBatches {
 ///
 /// Each of these has a kernel of its own, which runs over the faces that need it. In a layer with
 /// few cells, though, the launch of a kernel takes longer than its work. Where the generator has
-/// one for all of it, such a layer takes that one: it runs over all of its cells, each of which has
-/// a number that says what its faces need (FaceWrites). FaceOutputBatches has the choice.
+/// one for all of it, such a layer takes that one, if all of its cells write out their time
+/// derivatives (see SEISSOL_KEEP_DERIVATIVES): it runs over all of them, and a number of each says
+/// what its faces need (FaceWrites). FaceOutputBatches has the choice.
 template <typename Cfg>
 class FaceOutputs {
   public:

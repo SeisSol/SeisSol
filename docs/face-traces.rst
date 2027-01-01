@@ -183,7 +183,9 @@ surface, which follows from the trace as well (``FaceOutputs``). But with local 
 stepping, most kernels run for layers with few cells, in which the launch of a kernel
 takes longer than its work. Where TensorForge generates the kernels, in a version that takes
 a bit of a number as a condition, a layer of up to 16384 cells therefore writes all of its
-outputs in one kernel (``faceOutputs``), and a number of each cell says which it has. On an
+outputs in one kernel (``faceOutputs``), and a number of each cell says which it has. That
+kernel finds the time derivatives of a cell by its number, so it needs a layer whose cells
+all write theirs out (see ``SEISSOL_KEEP_DERIVATIVES`` in :ref:`gpu-env`). On an
 NVIDIA B200, that takes 4 to 10 µs for a layer of up to 2000 cells, in the place of 13 to
 19 µs (one of ten faces with time derivatives, one of twenty with a copy, one of
 fifty with a displacement; orders 3 to 6, in single precision). For ten times as many
