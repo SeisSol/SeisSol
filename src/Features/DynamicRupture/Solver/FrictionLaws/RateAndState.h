@@ -85,36 +85,11 @@ struct RateAndStateStep {
 };
 
 /**
- * The parameters of a rate-and-state law on a face, taken from the context once, before the loops
- * over the points. Through the context, a loop would read the pointers and the scalars again for
- * every point: the results that it stores might lie in the same memory, as far as the compiler
- * knows. These reads keep GCC from vectorizing the loop as soon as only some of the points need
- * them.
- */
-template <typename Cfg>
-struct RateAndStateParameters {
-  using real = Real<Cfg>;
-
-  /// at the points of the face
-  const real* __restrict a;
-  const real* __restrict b;
-  const real* __restrict f0;
-  const real* __restrict sl0;
-  /// the reference slip rate
-  real sr0;
-
-  template <common::RangeType Type>
-  SEISSOL_HOSTDEVICE explicit RateAndStateParameters(const FrictionLawContext<Cfg, Type>& ctx)
-      : a(ctx.data->a[ctx.ltsFace]), b(ctx.data->b[ctx.ltsFace]), f0(ctx.data->f0[ctx.ltsFace]),
-        sl0(ctx.data->sl0[ctx.ltsFace]), sr0(ctx.data->drParameters.rsSr0) {}
-};
-
-/**
  * General implementation of a rate and state solver, once for the host and the device (see
  * FrictionLawDriver). The law `LawT` supplies, at a point of a face:
  *   StateScalar, FoldsStateVariable, MuDetails<Type>,
- *   Parameters: RateAndStateParameters, or a class derived from it,
  *   copyLawStorageToLocal(data, layerData, place),
+ *   loadParameters(ctx), if the ones it has here do not suffice,
  *   stateVariableAt(parameters, pointIndex, stateVarReference, timeIncrement, slipRate), and, if it
  *   sets BuffersStateChange, stateVariableChange with the same arguments,
  *   updateMuFolded(parameters, pointIndex, slipRate, stateVarReference, timeIncrement),
@@ -158,8 +133,22 @@ class RateAndState {
     TPMethod::copyStorageToLocal(data, layerData, place);
   }
 
+  /// the parameters that all rate-and-state laws read
+  template <common::RangeType Type>
+  SEISSOL_HOSTDEVICE static RateAndStateParameters<Cfg, Type>
+      loadParameters(const FrictionLawContext<Cfg, Type>& ctx) {
+    RateAndStateParameters<Cfg, Type> parameters{};
+    parameters.a = pointParameter(ctx, ctx.data->a);
+    parameters.b = pointParameter(ctx, ctx.data->b);
+    parameters.f0 = pointParameter(ctx, ctx.data->f0);
+    parameters.sl0 = pointParameter(ctx, ctx.data->sl0);
+    parameters.sr0 = ctx.data->drParameters.rsSr0;
+    return parameters;
+  }
+
   template <common::RangeType Type>
   SEISSOL_HOSTDEVICE static void preHook(FrictionLawContext<Cfg, Type>& ctx) {
+    ctx.lawParameters = LawT::loadParameters(ctx);
     // copy state variable from last time step, unless its change is buffered: that is zero yet
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
       if constexpr (LawT::BuffersStateChange) {
@@ -265,11 +254,19 @@ class RateAndState {
       const real absoluteTraction = misc::magnitude(totalTraction1, totalTraction2);
       step.absoluteShearTraction[pointIndex] = absoluteTraction;
 
-      step.etaInv[pointIndex] = common::projectInvEta<Cfg>(
-          impAndEta, impedanceMatrices, totalTraction1, totalTraction2, absoluteTraction);
+      step.etaInv[pointIndex] = common::projectInvEta<Cfg>(impAndEta,
+                                                           impedanceMatrices,
+                                                           pointIndex,
+                                                           totalTraction1,
+                                                           totalTraction2,
+                                                           absoluteTraction);
 
-      step.etaNormal[pointIndex] = common::projectEtaNormal<Cfg>(
-          impAndEta, impedanceMatrices, totalTraction1, totalTraction2, absoluteTraction);
+      step.etaNormal[pointIndex] = common::projectEtaNormal<Cfg>(impAndEta,
+                                                                 impedanceMatrices,
+                                                                 pointIndex,
+                                                                 totalTraction1,
+                                                                 totalTraction2,
+                                                                 absoluteTraction);
 
       // initial slip direction: the trial traction. For isotropy this stays exact.
       const real invAbsolute = misc::inverseMagnitude(absoluteTraction);
@@ -290,8 +287,9 @@ class RateAndState {
   }
 
   /**
-   * Anisotropy: sweeps the slip direction, and with it every direction dependent projection of the
-   * impedance. A no-op for isotropy, where the slip is exactly parallel to the trial traction.
+   * Sweeps the slip direction, and with it every direction dependent projection of the impedance,
+   * where the impedance couples the modes of a face (CoupledImpedance). A no-op elsewhere, where
+   * the slip is exactly parallel to the trial traction.
    *
    * The exact condition is tau0 = (S I + V eta_ss) n with |n| = 1, see common::updateSlipDirection.
    * The strength belonging to the current slip rate is recovered as S = n^T tau0 - V * eta_proj,
@@ -304,7 +302,7 @@ class RateAndState {
       [[maybe_unused]] FrictionLawContext<Cfg, Type>& ctx,
       [[maybe_unused]] RateAndStateStep<Cfg, Type>& step,
       [[maybe_unused]] const PointArray<std::int32_t, Cfg, Type>* frozen = nullptr) {
-    if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
+    if constexpr (CoupledImpedance<Cfg>) {
       const auto ltsFace = ctx.ltsFace;
       FaceValue<Type, ImpedancesAndEta<Cfg>> impAndEta = ctx.data->impAndEta[ltsFace];
       FaceValue<Type, ImpedanceMatrices<Cfg>> impedanceMatrices =
@@ -321,6 +319,7 @@ class RateAndState {
 
         const real etaProj = common::projectEta<Cfg>(impAndEta,
                                                      impedanceMatrices,
+                                                     pointIndex,
                                                      step.slipDirection1[pointIndex],
                                                      step.slipDirection2[pointIndex],
                                                      static_cast<real>(1.0));
@@ -329,6 +328,7 @@ class RateAndState {
 
         const auto [updated1, updated2] = common::updateSlipDirection<Cfg>(impAndEta,
                                                                            impedanceMatrices,
+                                                                           pointIndex,
                                                                            strength,
                                                                            slipRate,
                                                                            totalTraction1,
@@ -343,9 +343,9 @@ class RateAndState {
         step.absoluteShearTraction[pointIndex] = n1 * totalTraction1 + n2 * totalTraction2;
 
         step.etaInv[pointIndex] = common::projectInvEta<Cfg>(
-            impAndEta, impedanceMatrices, n1, n2, static_cast<real>(1.0));
+            impAndEta, impedanceMatrices, pointIndex, n1, n2, static_cast<real>(1.0));
         step.etaNormal[pointIndex] = common::projectEtaNormal<Cfg>(
-            impAndEta, impedanceMatrices, n1, n2, static_cast<real>(1.0));
+            impAndEta, impedanceMatrices, pointIndex, n1, n2, static_cast<real>(1.0));
       });
     }
   }
@@ -386,7 +386,7 @@ class RateAndState {
     // solve takes the one that the shear heating at its trial slip rate leaves.
     TPMethod::prepareFluidPressure(ctx, timeIndex, tpStep);
 
-    const typename LawT::Parameters parameters(ctx);
+    const RateAndStateParameters<Cfg, Type> parameters = ctx.lawParameters;
 
     for (std::uint32_t j = 0; j < ctx.data->drParameters.rsNumberStateVariableUpdates; j++) {
       if constexpr (!LawT::FoldsStateVariable) {
@@ -464,7 +464,7 @@ class RateAndState {
     FaceValue<Type, ImpedancesAndEta<Cfg>> impAndEta = ctx.data->impAndEta[ltsFace];
     FaceValue<Type, ImpedanceMatrices<Cfg>> impedanceMatrices =
         ctx.data->impedanceMatrices[ltsFace];
-    const typename LawT::Parameters parameters(ctx);
+    const RateAndStateParameters<Cfg, Type> parameters = ctx.lawParameters;
 
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
       // SV from mean slip rate in tmp
@@ -491,13 +491,23 @@ class RateAndState {
     // precomputed from a supplied state have no meaning here.
     alignas(pointAlignment<Cfg, Type>()) const auto details = frozenMuDetails(ctx, parameters);
 
+    // With the state variable folded in, the solve has published mu at the slip rate it accepted,
+    // from the same state reference and the same time increment (invertSlipRateIterative), and
+    // every point passes through it at least once: the value is there already.
+    [[maybe_unused]] const bool muPublished =
+        ctx.data->drParameters.rsNumberStateVariableUpdates > 0;
+
     forEachPoint<rs_detail::VectorizeStrict>(ctx, [&](std::uint32_t pointIndex) {
       const real slipRateMagnitude = ctx.data->slipRateMagnitude[ltsFace][pointIndex];
       // update LocMu for next strength determination, only needed for last update
       real mu{};
       if constexpr (LawT::FoldsStateVariable) {
-        mu = LawT::updateMuFolded(
-            parameters, pointIndex, slipRateMagnitude, step.stateVarReference[pointIndex], deltaT);
+        mu = muPublished ? ctx.data->mu[ltsFace][pointIndex]
+                         : LawT::updateMuFolded(parameters,
+                                                pointIndex,
+                                                slipRateMagnitude,
+                                                step.stateVarReference[pointIndex],
+                                                deltaT);
       } else {
         mu = LawT::updateMu(parameters, pointIndex, slipRateMagnitude, details);
       }
@@ -514,6 +524,7 @@ class RateAndState {
 
       const real eta = common::projectEta<Cfg>(impAndEta,
                                                impedanceMatrices,
+                                               pointIndex,
                                                step.slipDirection1[pointIndex],
                                                step.slipDirection2[pointIndex],
                                                static_cast<real>(1.0));
@@ -525,15 +536,28 @@ class RateAndState {
       ctx.data->slipRate2[ltsFace][pointIndex] = slipRate2;
 
       const auto [tU1, tU2] =
-          common::matmulEta<Cfg>(impAndEta, impedanceMatrices, slipRate1, slipRate2);
+          common::matmulEta<Cfg>(impAndEta, impedanceMatrices, pointIndex, slipRate1, slipRate2);
 
       // calculate traction
       // note that the normal stress written here is the *dynamic* normal traction, i.e. in the
       // same space as faultStresses/qInterpolated -- not the effective normal stress used for the
       // friction strength above (which additionally carries the initial stress, the initial
       // pressure, thermal pressurization and the min(., 0) clamp).
-      ctx.tractionResults.normalStress[pointIndex] = ctx.faultStresses.normalStress[pointIndex] -
-                                                     slipRateMagnitude * step.etaNormal[pointIndex];
+      if constexpr (PorousFault<Cfg>) {
+        // the coupling of the step is that of the effective normal stress; here, the total one and
+        // the pore pressure go their own ways
+        ctx.tractionResults.normalStress[pointIndex] =
+            ctx.faultStresses.normalStress[pointIndex] -
+            common::matmulEtaNormal<Cfg>(
+                impAndEta, impedanceMatrices, pointIndex, slipRate1, slipRate2);
+        ctx.tractionResults.fluidPressure[pointIndex] =
+            ctx.faultStresses.fluidPressure[pointIndex] -
+            common::matmulEtaPressure<Cfg>(impedanceMatrices, pointIndex, slipRate1, slipRate2);
+      } else {
+        ctx.tractionResults.normalStress[pointIndex] =
+            ctx.faultStresses.normalStress[pointIndex] -
+            slipRateMagnitude * step.etaNormal[pointIndex];
+      }
       ctx.tractionResults.traction1[pointIndex] = ctx.faultStresses.traction1[pointIndex] - tU1;
       ctx.tractionResults.traction2[pointIndex] = ctx.faultStresses.traction2[pointIndex] - tU2;
       ctx.data->traction1[ltsFace][pointIndex] = ctx.tractionResults.traction1[pointIndex];
@@ -586,7 +610,7 @@ class RateAndState {
                               PointValues<Cfg, Type>& slipRateTest,
                               const PointArray<std::int32_t, Cfg, Type>& frozen) {
     const auto ltsFace = ctx.ltsFace;
-    const typename LawT::Parameters parameters(ctx);
+    const RateAndStateParameters<Cfg, Type> parameters = ctx.lawParameters;
 
     alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> muF{};
     alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> g{};
@@ -791,11 +815,11 @@ class RateAndState {
   }
 
   /// the coefficients of mu precomputed from the state variable of the points; empty for a law that
-  /// folds its state variable into the residual, as there is no frozen one to precompute them from.
-  /// The parameters are those of the law, which is not complete yet where this is declared
-  template <common::RangeType Type, typename ParametersT>
-  SEISSOL_HOSTDEVICE static auto frozenMuDetails(const FrictionLawContext<Cfg, Type>& ctx,
-                                                 const ParametersT& parameters) {
+  /// folds its state variable into the residual, as there is no frozen one to precompute them from
+  template <common::RangeType Type>
+  SEISSOL_HOSTDEVICE static auto
+      frozenMuDetails(const FrictionLawContext<Cfg, Type>& ctx,
+                      const RateAndStateParameters<Cfg, Type>& parameters) {
     if constexpr (!LawT::FoldsStateVariable) {
       return LawT::getMuDetails(ctx, parameters);
     } else {
@@ -804,11 +828,12 @@ class RateAndState {
   }
 
   /**
-   * Effective normal stress, including the anisotropic normal/shear coupling.
+   * Effective normal stress, including the normal/shear coupling of the impedance.
    *
-   * With the 3x3 impedance eta, shear slip changes the fault-normal traction:
-   *   sigma(V) = sigma_stick - V * etaNormal,   etaNormal = (eta * n)_n
-   * For every isotropic material etaNormal is zero and this reduces to the previous formula.
+   * With the matrix eta, shear slip changes the fault-normal traction, and the pore pressure of a
+   * porous medium with it:
+   *   sigma(V) = sigma_stick - V * etaNormal,   etaNormal = (eta * n)_n [+ (eta * n)_p]
+   * Between isotropic solids etaNormal is zero and this reduces to the stick.
    *
    * The slip rate is taken from slipRateMagnitude, i.e. from the previous time step or, after the
    * solve, from this one, and so is the pressure of the pore fluid. normalStressStick keeps the

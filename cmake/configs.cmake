@@ -55,6 +55,42 @@ foreach(_name IN LISTS _further_configs)
   list(APPEND SEISSOL_CONFIG_SIMULATIONS ${_config_SIMULATIONS})
 endforeach()
 
+# The variants of the configurations: where the build lets the material vary inside a cell
+# (MATERIAL_NODAL) or lets a cell be curved (CURVILINEAR), a configuration whose material allows it
+# gets a companion that does, named after it: <name>-nodal, <name>-curved. A run names the
+# configurations of the list (the bases); a cell computes in the base of its mesh group, or in a
+# companion of it where it needs one (see OperatorVariant and initializer::closeVariants).
+# SEISSOL_CONFIG_VARIANTS holds standard, nodal or curved per configuration, SEISSOL_CONFIG_BASES
+# the index of its base.
+set(SEISSOL_CONFIG_VARIANTS)
+set(SEISSOL_CONFIG_BASES)
+list(LENGTH _config_names _base_count)
+math(EXPR _base_last "${_base_count} - 1")
+foreach(_base RANGE ${_base_last})
+  list(APPEND SEISSOL_CONFIG_VARIANTS standard)
+  list(APPEND SEISSOL_CONFIG_BASES ${_base})
+endforeach()
+foreach(_base RANGE ${_base_last})
+  foreach(FIELD MATERIALS MECHANISMS ORDERS PRECISIONS SIMULATIONS)
+    list(GET SEISSOL_CONFIG_${FIELD} ${_base} _base_${FIELD})
+  endforeach()
+  list(GET _config_names ${_base} _base_name)
+  set(_variants)
+  if (MATERIAL_NODAL)
+    list(APPEND _variants nodal)
+  endif()
+  if (CURVILINEAR)
+    list(APPEND _variants curved)
+  endif()
+  foreach(_variant IN LISTS _variants)
+    list(APPEND _config_names "${_base_name}-${_variant}")
+    foreach(FIELD MATERIALS MECHANISMS ORDERS PRECISIONS SIMULATIONS)
+      list(APPEND SEISSOL_CONFIG_${FIELD} ${_base_${FIELD}})
+    endforeach()
+    list(APPEND SEISSOL_CONFIG_VARIANTS ${_variant})
+    list(APPEND SEISSOL_CONFIG_BASES ${_base})
+  endforeach()
+endforeach()
 set(SEISSOL_CONFIG_TYPES)
 foreach(_name IN LISTS _config_names)
   seissol_config_type(_type ${_name})
@@ -63,6 +99,28 @@ endforeach()
 
 list(LENGTH SEISSOL_CONFIG_TYPES SEISSOL_CONFIG_COUNT)
 math(EXPR SEISSOL_CONFIG_LAST "${SEISSOL_CONFIG_COUNT} - 1")
+
+# Whether each configuration factors its star (FACTORED_STAR): auto where the configuration needs it,
+# which a material that varies inside a cell (and so a curved cell) does; SEISSOL_CONFIG_FACTORED_STARS
+# holds TRUE or FALSE per configuration. A solver that does not declare the decomposition keeps its
+# matrices whatever this says (see WavePropagation/Physics/OperatorLayout.h).
+set(SEISSOL_CONFIG_FACTORED_STARS)
+# and the shape a configuration applies the operator at its samples in (MATERIAL_OPERATOR): a
+# curved one assembles it, since its metric is folded into the operator at every point once per
+# kernel, where the factored form would fold it at every application
+set(SEISSOL_CONFIG_MATERIAL_OPERATORS)
+foreach(_variant IN LISTS SEISSOL_CONFIG_VARIANTS)
+  if (NOT _variant STREQUAL "standard" OR SEISSOL_FACTORED_STAR STREQUAL "on")
+    list(APPEND SEISSOL_CONFIG_FACTORED_STARS TRUE)
+  else()
+    list(APPEND SEISSOL_CONFIG_FACTORED_STARS FALSE)
+  endif()
+  if (_variant STREQUAL "curved")
+    list(APPEND SEISSOL_CONFIG_MATERIAL_OPERATORS assembled)
+  else()
+    list(APPEND SEISSOL_CONFIG_MATERIAL_OPERATORS ${MATERIAL_OPERATOR})
+  endif()
+endforeach()
 
 # the solver of each configuration follows from its material, as SOLVER chooses it for the build
 set(SEISSOL_CONFIG_SOLVERS)

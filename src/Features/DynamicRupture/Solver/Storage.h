@@ -23,6 +23,11 @@
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
+#include "WavePropagation/Solver/FaultFluxLayout.h"
+#include "WavePropagation/Solver/SolverSelector.h"
+
+#include <array>
+#include <cstdint>
 
 namespace seissol {
 
@@ -59,8 +64,6 @@ struct DynamicRupture {
   // The data of a fault face are held in the reals and the layout of the configuration of its
   // layer.
   template <typename Cfg>
-  using RealPtr = Real<Cfg>*;
-  template <typename Cfg>
   using PointReals = Real<Cfg>[dr::misc::NumPaddedPoints<Cfg>];
   template <typename Cfg>
   using PointFlags = bool[dr::misc::NumPaddedPoints<Cfg>];
@@ -71,21 +74,29 @@ struct DynamicRupture {
   template <typename Cfg>
   using QInterpolatedTimeArray =
       Real<Cfg>[Cfg::ConvergenceOrder][tensor::QInterpolated<Cfg>::size()];
+  /// the lift of a side (see kernels::FaultFluxLayout)
   template <typename Cfg>
-  using FluxSolverArray = Real<Cfg>[tensor::fluxSolver<Cfg>::size()];
+  using FluxSolverArray = Real<Cfg>[kernels::FaultFluxLayout<Cfg>::Size];
+
+  // What the cells of the two sides hold is in the reals and the layout of their own configurations
+  // (DRFaceInformation::sideConfigs), so the pointers to it carry no type.
 
   /// pointer to the degrees of freedom of the cell on the plus side, on the host
-  struct TimeDofsPlus : public initializer::VariantVariable<RealPtr> {};
+  struct TimeDofsPlus : public initializer::Variable<void*> {};
   /// pointer to the degrees of freedom of the cell on the minus side, on the host
-  struct TimeDofsMinus : public initializer::VariantVariable<RealPtr> {};
-  /// pointer to the time derivatives of the cell on the plus side (LTS::Derivatives), on the host
-  struct TimeDerivativePlus : public initializer::VariantVariable<RealPtr> {};
-  /// pointer to the time derivatives of the cell on the minus side (LTS::Derivatives), on the host
-  struct TimeDerivativeMinus : public initializer::VariantVariable<RealPtr> {};
+  struct TimeDofsMinus : public initializer::Variable<void*> {};
+  /// pointer to the traces of the time derivatives of the cell on the plus side on the face, in the
+  /// parametrisation of that side (LTS::FaceBuffers), on the host
+  struct TimeDerivativePlus : public initializer::Variable<void*> {};
+  /// as TimeDerivativePlus, for the minus side
+  struct TimeDerivativeMinus : public initializer::Variable<void*> {};
   /// as TimeDerivativePlus, to those on the device
-  struct TimeDerivativePlusDevice : public initializer::VariantVariable<RealPtr> {};
+  struct TimeDerivativePlusDevice : public initializer::Variable<void*> {};
   /// as TimeDerivativeMinus, to those on the device
-  struct TimeDerivativeMinusDevice : public initializer::VariantVariable<RealPtr> {};
+  struct TimeDerivativeMinusDevice : public initializer::Variable<void*> {};
+  /// where the plus and the minus side are in the storage of FaultSides: the null position for a
+  /// side in the configuration of the face, and for a ghost cell
+  struct OtherSides : public initializer::Variable<std::array<initializer::StoragePosition, 2>> {};
   /// the state that the friction law imposes on the plus side, per quantity and point, integrated
   /// over the time step, in the coordinates of the face; the cell there takes its flux from it
   struct ImposedStatePlus : public initializer::VariantVariable<QInterpolatedArray> {};
@@ -93,22 +104,23 @@ struct DynamicRupture {
   struct ImposedStateMinus : public initializer::VariantVariable<QInterpolatedArray> {};
   /// matrices for the interpolation to the points and for the energies; see DRGodunovData
   struct GodunovData : public initializer::VariantVariable<DRGodunovData> {};
-  /// the matrix that turns ImposedStatePlus into the flux into the cell on the plus side
+  /// what turns ImposedStatePlus into the flux into the cell on the plus side: the lift of the side
+  /// (see kernels::FaultFluxLayout)
   struct FluxSolverPlus : public initializer::VariantVariable<FluxSolverArray> {};
-  /// the matrix that turns ImposedStateMinus into the flux into the cell on the minus side
+  /// as FluxSolverPlus, for ImposedStateMinus and the minus side
   struct FluxSolverMinus : public initializer::VariantVariable<FluxSolverArray> {};
   /// which face of the mesh this is; see DRFaceInformation
   struct FaceInformation : public initializer::Variable<DRFaceInformation> {};
   /// the density (kg/m^3) and the wave speeds (m/s) of the material on the plus side
-  struct WaveSpeedsPlus : public initializer::Variable<model::IsotropicWaveSpeeds> {};
+  struct WaveSpeedsPlus : public initializer::VariantVariable<seissol::dr::WaveSpeeds> {};
   /// the density (kg/m^3) and the wave speeds (m/s) of the material on the minus side
-  struct WaveSpeedsMinus : public initializer::Variable<model::IsotropicWaveSpeeds> {};
+  struct WaveSpeedsMinus : public initializer::VariantVariable<seissol::dr::WaveSpeeds> {};
   /// what the friction solver sums up for the energies, per point; see DREnergyOutput
   struct DREnergyOutputVar : public initializer::VariantVariable<DREnergyOutput> {};
 
   /// the scalar impedances of both sides; see dr::ImpedancesAndEta
   struct ImpAndEta : public initializer::VariantVariable<seissol::dr::ImpedancesAndEta> {};
-  /// the impedances as full matrices; only set for anisotropic and poroelastic materials
+  /// the matrices of the Riemann problem of the face; see dr::ImpedanceMatricesOf
   struct ImpedanceMatrices : public initializer::VariantVariable<seissol::dr::ImpedanceMatrices> {};
   /// the stress (Pa) of every source of this face, per point, in the coordinates of the face: the
   /// nucleations, then the initial state; see dr::stressSourceCount
@@ -119,6 +131,9 @@ struct DynamicRupture {
   struct StressSourceOnset : public initializer::VariantVariable<PointReals> {};
   /// the rise time (s) of every source of this face, per point; see dr::stressSourceCount
   struct StressSourceRiseTime : public initializer::VariantVariable<PointReals> {};
+  /// whether the fault files give this source as a traction along the normal, the strike and the
+  /// dip, or as a stress of the medium: only the former turns with a curved face
+  struct StressSourceIsTraction : public initializer::Variable<bool> {};
   /// the friction coefficient, per point
   struct Mu : public initializer::VariantVariable<PointReals> {};
   /// the magnitude of the slip rate, integrated over time (m), per point; the slip that linear slip
@@ -155,11 +170,12 @@ struct DynamicRupture {
   /// as QInterpolatedPlus, of the cell on the minus side
   struct QInterpolatedMinus : public initializer::VariantVariable<QInterpolatedTimeArray> {};
 
-  /// scratch memory of the device for the degrees of freedom of the cells on the plus side at a
-  /// time point; only the kernels of some code generators need it
-  struct IdofsPlusOnDevice : public initializer::VariantScratchpad<Real> {};
-  /// as IdofsPlusOnDevice, for the cells on the minus side
-  struct IdofsMinusOnDevice : public initializer::VariantScratchpad<Real> {};
+  /// where the trace of each side at one point in time is formed on the device, by a kernel that
+  /// needs it apart: two per face
+  struct TracesOnDevice : public initializer::VariantScratchpad<Real> {};
+  /// what the sides of the faces in another configuration go through on the device (see
+  /// kernels::FaultConfigBoundary)
+  struct SidesOnDevice : public initializer::Scratchpad<std::uint8_t> {};
 
   using Storage = initializer::Storage;
   using Layer = initializer::Layer;
@@ -171,6 +187,32 @@ struct DynamicRupture {
 
   virtual void registerCheckpointVariables(io::instance::checkpoint::CheckpointManager& manager,
                                            Storage& storage) const;
+};
+
+/**
+ * The sides of the faces of the faults whose cell computes in another configuration than the face
+ * (see dr::faultConfig), in a storage of their own: as faces of these cells (see Faces), each in
+ * the layer and the configuration of its cell, a cell of this rank. A side holds what the cell
+ * applies of the face (LTS::DRMapping) in its own reals and layout: the state the face imposes on
+ * it, which the face converts after every step (see kernels::FaultConfigBoundary), and the lift.
+ */
+struct FaultSides {
+  /// which face of the mesh it is, and which side of it
+  struct SideInformation : public initializer::Variable<FaultSideInformation> {};
+  /// the state that the face imposes on the cell, summed up over the step
+  struct ImposedState : public initializer::VariantVariable<DynamicRupture::QInterpolatedArray> {};
+  /// the lift of the side (see kernels::FaultFluxLayout)
+  struct FluxSolver : public initializer::VariantVariable<DynamicRupture::FluxSolverArray> {};
+  /// the rotation into the coordinates of the fault, at the points of the configuration of the cell
+  struct GodunovData : public initializer::VariantVariable<DRGodunovData> {};
+  /// what the side takes out of the part of its own waves that the face does not read
+  struct Absorption : public initializer::VariantVariable<seissol::dr::FaultAbsorption> {};
+
+  using Storage = initializer::Storage;
+  using Layer = initializer::Layer;
+
+  /// Registers the variables of the sides in `storage`.
+  static void addTo(Storage& storage);
 };
 
 /// The variables of linear slip weakening: the friction coefficient falls linearly from the static

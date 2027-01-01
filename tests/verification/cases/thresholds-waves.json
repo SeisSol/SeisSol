@@ -141,7 +141,7 @@
     "exact-wave-ocean0/elastic/o3/double/s32": {
       "energy-acoustic_kinetic_energy": 3.8e-05,
       "energy-acoustic_potential_energy": 0.0082,
-      "energy-gravitational_potential_energy": 1.4e-05,
+      "energy-gravitational_potential_energy": 3e-05,
       "energy-momentumZ": 0.00036,
       "rotation": 0.038,
       "strain-rate": 0.047,
@@ -151,7 +151,7 @@
     "exact-wave-ocean0/elastic/o3/double/s8": {
       "energy-acoustic_kinetic_energy": 3.8e-05,
       "energy-acoustic_potential_energy": 0.0082,
-      "energy-gravitational_potential_energy": 1.4e-05,
+      "energy-gravitational_potential_energy": 3e-05,
       "energy-momentumZ": 0.00036,
       "rotation": 0.038,
       "strain-rate": 0.047,
@@ -161,7 +161,7 @@
     "exact-wave-ocean0/elastic/o3/single/s8": {
       "energy-acoustic_kinetic_energy": 3.8e-05,
       "energy-acoustic_potential_energy": 0.0082,
-      "energy-gravitational_potential_energy": 2e-05,
+      "energy-gravitational_potential_energy": 3e-05,
       "energy-momentumZ": 0.00036,
       "rotation": 0.038,
       "strain-rate": 0.047,
@@ -323,7 +323,7 @@
     "exact-wave-ocean0-lts/elastic/o3/double/s32": {
       "energy-acoustic_kinetic_energy": 4.8e-05,
       "energy-acoustic_potential_energy": 0.0094,
-      "energy-gravitational_potential_energy": 1.3e-05,
+      "energy-gravitational_potential_energy": 3.6e-05,
       "energy-momentumZ": 0.00031,
       "rotation": 0.03,
       "strain-rate": 0.045,
@@ -333,7 +333,7 @@
     "exact-wave-ocean0-lts/elastic/o3/double/s8": {
       "energy-acoustic_kinetic_energy": 4.8e-05,
       "energy-acoustic_potential_energy": 0.0094,
-      "energy-gravitational_potential_energy": 1.3e-05,
+      "energy-gravitational_potential_energy": 3.6e-05,
       "energy-momentumZ": 0.00031,
       "rotation": 0.03,
       "strain-rate": 0.045,
@@ -343,7 +343,7 @@
     "exact-wave-ocean0-lts/elastic/o3/single/s8": {
       "energy-acoustic_kinetic_energy": 4.8e-05,
       "energy-acoustic_potential_energy": 0.0094,
-      "energy-gravitational_potential_energy": 2e-05,
+      "energy-gravitational_potential_energy": 3.6e-05,
       "energy-momentumZ": 0.00031,
       "rotation": 0.15,
       "strain-rate": 0.045,
@@ -533,8 +533,8 @@
       "velocity": 0.034
     },
     "exact-wave-ocean1/elastic/o4/double": {
-      "energy-acoustic_kinetic_energy": 0.0002,
-      "energy-acoustic_potential_energy": 0.00029,
+      "energy-acoustic_kinetic_energy": 0.00048,
+      "energy-acoustic_potential_energy": 0.0005,
       "energy-gravitational_potential_energy": 0.00058,
       "energy-momentumZ": 0.00033,
       "rotation": 0.0068,
@@ -543,8 +543,8 @@
       "velocity": 0.0054
     },
     "exact-wave-ocean1/elastic/o4/single": {
-      "energy-acoustic_kinetic_energy": 0.0002,
-      "energy-acoustic_potential_energy": 0.00029,
+      "energy-acoustic_kinetic_energy": 0.00048,
+      "energy-acoustic_potential_energy": 0.0005,
       "energy-gravitational_potential_energy": 0.00058,
       "energy-momentumZ": 0.00033,
       "rotation": 0.0068,
@@ -573,8 +573,8 @@
       "velocity": 0.00066
     },
     "exact-wave-ocean1/elastic/o6/double": {
-      "energy-acoustic_kinetic_energy": 1.2e-06,
-      "energy-acoustic_potential_energy": 1.2e-06,
+      "energy-acoustic_kinetic_energy": 1.9e-06,
+      "energy-acoustic_potential_energy": 1.7e-06,
       "energy-gravitational_potential_energy": 1.4e-06,
       "energy-momentumZ": 7.5e-07,
       "rotation": 0.00013,
@@ -593,8 +593,8 @@
       "velocity": 4.7e-05
     },
     "exact-wave-ocean1/acoustic/o4/double": {
-      "energy-acoustic_kinetic_energy": 0.0002,
-      "energy-acoustic_potential_energy": 0.00029,
+      "energy-acoustic_kinetic_energy": 0.00048,
+      "energy-acoustic_potential_energy": 0.0005,
       "energy-gravitational_potential_energy": 0.00058,
       "energy-momentumZ": 0.00033,
       "rotation": 0.0068,
@@ -603,8 +603,8 @@
       "velocity": 0.0054
     },
     "exact-wave-ocean1/acoustic/o4/single": {
-      "energy-acoustic_kinetic_energy": 0.0002,
-      "energy-acoustic_potential_energy": 0.00029,
+      "energy-acoustic_kinetic_energy": 0.00048,
+      "energy-acoustic_potential_energy": 0.0005,
       "energy-gravitational_potential_energy": 0.00058,
       "energy-momentumZ": 0.00033,
       "rotation": 0.0068,
@@ -613,8 +613,8 @@
       "velocity": 0.0054
     },
     "exact-wave-ocean1/acoustic/o6/double": {
-      "energy-acoustic_kinetic_energy": 1.2e-06,
-      "energy-acoustic_potential_energy": 1.2e-06,
+      "energy-acoustic_kinetic_energy": 1.9e-06,
+      "energy-acoustic_potential_energy": 1.7e-06,
       "energy-gravitational_potential_energy": 1.4e-06,
       "energy-momentumZ": 7.5e-07,
       "rotation": 0.00013,

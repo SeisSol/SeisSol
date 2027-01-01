@@ -10,8 +10,9 @@
 #ifndef SEISSOL_SRC_FEATURES_PLASTICITY_SOLVER_PLASTICITY_H_
 #define SEISSOL_SRC_FEATURES_PLASTICITY_SOLVER_PLASTICITY_H_
 
+#include "Core/Common/Executor.h"
 #include "Core/Common/Real.h"
-#include "Core/Memory/Batch/ConditionalTable.h"
+#include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/Monitoring/Metric.h"
 #include "Core/Parallel/Runtime/Stream.h"
@@ -19,9 +20,27 @@
 #include "GeneratedCode/tensor.h"
 
 #include <cmath>
-#include <limits>
+#include <cstdint>
 
 namespace seissol::kernels {
+
+/// What the plastic correction of a cell did.
+struct PlasticityOutcome {
+  /// whether it checked the nodes of the cell, since some of them might yield
+  bool checked{false};
+  /// whether a node yielded; the cell has not changed otherwise
+  bool yielded{false};
+};
+
+/// The work of the plastic correction of a cell.
+struct PlasticityEstimate {
+  /// that of every cell
+  PerformanceEstimate cell;
+  /// that of the check of the nodes, unless every cell has it
+  PerformanceEstimate check;
+  /// that of the relaxation, where a node yields
+  PerformanceEstimate yield;
+};
 
 /// The plastic correction of the cells of the configuration `Cfg`.
 template <typename Cfg>
@@ -35,28 +54,41 @@ class Plasticity {
     return (tV > 0.0) ? -std::expm1(-timestep / tV) : 1.0;
   }
 
-  /** Returns 1 if there was plastic yielding otherwise 0. The step releases the share
-   * `oneMinusIntegratingFactor` of the stress beyond the yield, see computeRelaxTime().
+  /** The plastic correction of a cell. The relaxation of a step of the time tV turns the stress
+   * beyond the yield down by 1 - `oneMinusIntegratingFactor`, see computeRelaxTime. The nodes only
+   * get checked where the stress of the waves exceeds the yield margin of the cell (see
+   * PlasticityData::updateYieldMargin), as none of them yields otherwise. `memory` are the memory
+   * variables of a solver that keeps those of an attenuating material apart (LTS::DofsAne), else
+   * unused.
    */
-  static std::size_t computePlasticity(real oneMinusIntegratingFactor,
-                                       const GlobalData<Cfg>* global,
-                                       const seissol::model::PlasticityData<Cfg>* plasticityData,
-                                       real degreesOfFreedom[tensor::Q<Cfg>::size()],
-                                       real* pstrain);
+  static PlasticityOutcome
+      computePlasticity(real oneMinusIntegratingFactor,
+                        const GlobalData<Cfg>* global,
+                        const seissol::model::PlasticityData<Cfg>* plasticityData,
+                        real degreesOfFreedom[tensor::Q<Cfg>::size()],
+                        real* memory,
+                        real* pstrain);
 
-  /// The same on the device, for the cells of the batch in `table`; enqueued on `runtime`. It adds
-  /// the number of cells that yield to `yieldCounter`, which is in the memory of the device.
-  static void computePlasticityBatched(real timeStepWidth,
-                                       real tV,
+  /** The plastic correction of the cells of `layer` with plasticity on the device, for a step of
+   * the width `timeStepWidth` with the relaxation time `tV`. `steps` counts for every cell of the
+   * layer the corrections that checked its nodes, because some might yield, and behind these counts
+   * those in which a node yielded.
+   *
+   * As the host, the device runs one kernel of the code generator, if that one can write it for the
+   * device (kernels.plasticity.wholeCorrection in codegen). With the other generators, it runs a
+   * chain of three kernels, which checks the nodes of every cell and counts those that yielded
+   * only.
+   */
+  static void computePlasticityBatched(double timeStepWidth,
+                                       double tV,
                                        const GlobalData<Cfg>* global,
-                                       recording::ConditionalTable& table,
-                                       seissol::model::PlasticityData<Cfg>* plasticityData,
-                                       std::size_t* yieldCounter,
-                                       unsigned* isAdjustableVector,
+                                       LTS::Layer& layer,
+                                       std::int32_t* steps,
                                        seissol::parallel::runtime::StreamRuntime& runtime);
 
-  /// The cost of the check of a cell, and what a cell that yields costs on top of it.
-  static std::pair<PerformanceEstimate, PerformanceEstimate> metrics();
+  /// The work of the correction of a cell on `executor`; a chain of kernels on the device checks
+  /// the nodes of every cell.
+  static PlasticityEstimate metrics(Executor executor);
 };
 
 } // namespace seissol::kernels

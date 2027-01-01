@@ -13,6 +13,7 @@
 #include "Core/Geometry/FaceTransform.h"
 #include "Core/Geometry/MeshReader.h"
 #include "DataTypes.h"
+#include "Features/DynamicRupture/Misc.h"
 #include "GeneratedCode/tensor.h"
 
 #include <algorithm>
@@ -108,6 +109,84 @@ template <typename Cfg>
 PlusMinusBasisFunctions getPlusMinusBasisFunctions(const CoordinateT& pointCoords,
                                                    const geometry::CellTransform& plusTransform,
                                                    const geometry::CellTransform& minusTransform);
+
+/// The face basis of the configuration `Cfg` at the point `pointCoords` of the face `side` of the
+/// cell of `transform` (either side of a fault face), in the parametrisation of that cell: the one
+/// the cell writes its traces on the face in.
+template <typename Cfg>
+std::vector<double> getFaceBasisFunctions(const CoordinateT& pointCoords,
+                                          const geometry::CellTransform& transform,
+                                          std::size_t side);
+
+/// The basis functions of the configuration `Cfg` of the two sides at a point, given in the
+/// reference cell of either side
+template <typename Cfg>
+PlusMinusBasisFunctions
+    getPlusMinusBasisFunctions(const geometry::CellTransform::VectorEigenT& plusReference,
+                               const geometry::CellTransform::VectorEigenT& minusReference);
+
+/// The face basis of the configuration `Cfg` at the point `reference` of the reference cell of
+/// either side, on its face `side`, in the parametrisation of that cell (see above).
+template <typename Cfg>
+std::vector<double> getFaceBasisFunctions(const geometry::CellTransform::VectorEigenT& reference,
+                                          std::size_t side);
+
+/**
+ * The point of a face closest to a point in space, as a face coordinate: Gauss-Newton on the
+ * distance between the two, from the face coordinate `start`. On a plane face it is the orthogonal
+ * projection; on a curved face it is the foot of the perpendicular nearest to `start`.
+ */
+geometry::FaceTransform::FaceVectorT
+    closestPointOnFace(const geometry::FaceTransform& face,
+                       const geometry::FaceTransform::VectorT& point,
+                       const geometry::FaceTransform::FaceVectorT& start);
+
+/// What a point of the output on a curved face, where the fault has the directions `own`, reads
+/// off a quadrature point with, where the fault has the directions `there`.
+QuadraturePointFrame quadraturePointFrame(const FaultDirections& there, const FaultDirections& own);
+
+/**
+ * The stress of a point of the output at the given time, summed over the stress sources of its
+ * face: the one at the quadrature point that the point reads the fault at, in the frame of the
+ * face, or, on a curved one, in the frame that the point has itself.
+ *
+ * @param[in] point the point of the output
+ * @param[in] isTraction whether the fault files give each source as a traction (see
+ * DynamicRupture::StressSourceIsTraction)
+ * @param[in] sources the stress of every source; it, the rise times, the onsets, the number of the
+ * sources and the time are as for stressAtTime()
+ * @param[in] riseTimes the rise times of every source
+ * @param[in] onsets the onsets of every source
+ * @param[in] sourceCount the number of the sources
+ * @param[in] pointIndex the quadrature point, an index below NumPaddedPoints
+ * @param[in] time the simulation time (s)
+ */
+template <typename Cfg>
+std::array<double, 6> stressAtOutputPoint(const OutputPoint& point,
+                                          const bool* isTraction,
+                                          const Real<Cfg> (*sources)[6][misc::NumPaddedPoints<Cfg>],
+                                          const Real<Cfg> (*riseTimes)[misc::NumPaddedPoints<Cfg>],
+                                          const Real<Cfg> (*onsets)[misc::NumPaddedPoints<Cfg>],
+                                          std::uint32_t sourceCount,
+                                          std::uint32_t pointIndex,
+                                          Real<Cfg> time) {
+  if (!point.quadraturePointFrame.has_value()) {
+    return toDouble(stressAtTime<Cfg>(sources, riseTimes, onsets, sourceCount, pointIndex, time));
+  }
+  // one by one, since each turns in its own way
+  const auto& frame = point.quadraturePointFrame.value();
+  std::array<double, 6> stress{};
+  for (std::uint32_t source = 0; source < sourceCount; ++source) {
+    const auto ofSource = toDouble(stressAtTime<Cfg>(
+        sources + source, riseTimes + source, onsets + source, 1, pointIndex, time));
+    const auto turned =
+        isTraction[source] ? frame.turnTraction(ofSource) : frame.turnStress(ofSource);
+    for (std::size_t component = 0; component < stress.size(); ++component) {
+      stress[component] += turned[component];
+    }
+  }
+  return stress;
+}
 
 double computeTriangleArea(ExtTriangle& triangle);
 

@@ -18,9 +18,13 @@
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawData.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/RateAndState.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/ThermalPressurization/NoTP.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <type_traits>
 
 namespace seissol::dr::friction_law {
 
@@ -39,7 +43,6 @@ class SlowVelocityWeakeningLaw
 
   public:
   using real = Real<Cfg>;
-  using Parameters = RateAndStateParameters<Cfg>;
 
   static void copyLawStorageToLocal(FrictionLawData<Cfg>* /*data*/,
                                     DynamicRupture::Layer& /*layerData*/,
@@ -54,12 +57,13 @@ class SlowVelocityWeakeningLaw
   /// inside its own iteration instead of relaying it through a fixed point
   static constexpr bool FoldsStateVariable = true;
 
-  template <typename S>
-  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S stateVariableAt(const Parameters& parameters,
-                                                                    std::uint32_t pointIndex,
-                                                                    real stateVarReference,
-                                                                    real timeIncrement,
-                                                                    S localSlipRate) {
+  template <typename S, common::RangeType Type>
+  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S
+      stateVariableAt(const RateAndStateParameters<Cfg, Type>& parameters,
+                      std::uint32_t pointIndex,
+                      real stateVarReference,
+                      real timeIncrement,
+                      S localSlipRate) {
     return Derived::stateVariableAt(
         parameters, pointIndex, stateVarReference, timeIncrement, localSlipRate);
   }
@@ -67,12 +71,13 @@ class SlowVelocityWeakeningLaw
   /// The friction coefficient at a slip rate, with the state variable evaluated at that very slip
   /// rate. Both dependencies travel through the scalar, so a dual number comes back carrying
   /// d(mu)/dV of the composition.
-  template <typename S>
-  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S updateMuFolded(const Parameters& parameters,
-                                                                   std::uint32_t pointIndex,
-                                                                   S slipRate,
-                                                                   real stateVarReference,
-                                                                   real timeIncrement) {
+  template <typename S, common::RangeType Type>
+  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S
+      updateMuFolded(const RateAndStateParameters<Cfg, Type>& parameters,
+                     std::uint32_t pointIndex,
+                     S slipRate,
+                     real stateVarReference,
+                     real timeIncrement) {
     using vmath::log;
     const auto stateVariable = Derived::stateVariableAt(
         parameters, pointIndex, stateVarReference, timeIncrement, dualCast<StateScalar>(slipRate));
@@ -99,8 +104,9 @@ class SlowVelocityWeakeningLaw
   /// the coefficients of mu precomputed from the state variable (ctx.stateVariableBuffer) of
   /// the points of the range
   template <common::RangeType Type>
-  SEISSOL_HOSTDEVICE static MuDetails<Type> getMuDetails(const FrictionLawContext<Cfg, Type>& ctx,
-                                                         const Parameters& parameters) {
+  SEISSOL_HOSTDEVICE static MuDetails<Type>
+      getMuDetails(const FrictionLawContext<Cfg, Type>& ctx,
+                   const RateAndStateParameters<Cfg, Type>& parameters) {
     MuDetails<Type> details{};
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
       const real localStateVariable = ctx.stateVariableBuffer[pointIndex];
@@ -133,13 +139,59 @@ class SlowVelocityWeakeningLaw
    */
   /// generic over the scalar: a dual slip rate carries the derivative out with the value
   template <typename S, common::RangeType Type>
-  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S updateMu(const Parameters& /*parameters*/,
-                                                             std::uint32_t pointIndex,
-                                                             S localSlipRateMagnitude,
-                                                             const MuDetails<Type>& details) {
+  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S
+      updateMu(const RateAndStateParameters<Cfg, Type>& /*parameters*/,
+               std::uint32_t pointIndex,
+               S localSlipRateMagnitude,
+               const MuDetails<Type>& details) {
     const S lx = details.cLin[pointIndex] * localSlipRateMagnitude;
     return details.a[pointIndex] *
            rs::arsinhexp(lx, details.cExpLog[pointIndex], details.cExp[pointIndex]);
+  }
+
+  // --- the interface of the coupled solve of the time points of a step (see
+  // GpuImpl/CoupledTimeSolve.h; FastVelocityWeakeningLaw explains it): the friction coefficient
+  // here, the state variable in the law (Derived::coupledStateStep and the functions next to it)
+
+  static constexpr bool SupportsCoupledTimeSolve = std::is_same_v<TPMethod, NoTP<Cfg>>;
+  static constexpr bool ResamplesStateVariable = false;
+
+  /// the parameters of a point; `cLin` is 1 / (2 V0)
+  struct CoupledParameters {
+    real a{};
+    real b{};
+    real f0{};
+    real sl0{};
+    real sr0{};
+    real cLin{};
+  };
+
+  SEISSOL_HOSTDEVICE static CoupledParameters
+      coupledParameters(const FrictionLawData<Cfg>& data, std::size_t ltsFace, std::uint32_t i) {
+    CoupledParameters parameters{};
+    parameters.a = data.a[ltsFace][i];
+    parameters.b = data.b[ltsFace][i];
+    parameters.f0 = data.f0[ltsFace][i];
+    parameters.sl0 = data.sl0[ltsFace][i];
+    parameters.sr0 = data.drParameters.rsSr0;
+    parameters.cLin = static_cast<real>(0.5) / data.drParameters.rsSr0;
+    return parameters;
+  }
+
+  /// the friction coefficient (updateMuFolded at the given state), V dmu / dV, and dmu / dPsi
+  SEISSOL_HOSTDEVICE static void coupledFriction(const CoupledParameters& p,
+                                                 real slipRate,
+                                                 real stateVariable,
+                                                 real& mu,
+                                                 real& slope,
+                                                 real& stateSlope) {
+    using std::log;
+    const real log1 = log(p.sr0 * stateVariable / p.sl0);
+    const real cExpLog = (p.f0 + p.b * log1) / p.a;
+    real q{};
+    rs::arsinhexpWithSlope(p.a, p.cLin, slipRate, cExpLog, mu, q);
+    slope = p.a * q;
+    stateSlope = q * p.b / stateVariable;
   }
 
   /**

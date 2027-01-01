@@ -15,7 +15,9 @@
 #include "Core/TimeStepping/Compute/CellCluster.h"
 #include "Core/TimeStepping/Compute/ComputeCluster.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
+#include "WavePropagation/Output/SurfaceStorage.h"
 #include "WavePropagation/Physics/InitialField.h"
+#include "WavePropagation/Solver/BoundaryStorage.h"
 #include "WavePropagation/Solver/WaveCluster.h"
 
 #include <memory>
@@ -29,10 +31,12 @@ WaveClusterFactory::WaveClusterFactory(
     GlobalDataStore& globalData,
     std::vector<ConfigId> configs,
     const std::vector<std::vector<std::unique_ptr<physics::InitialField>>>& initialConditions,
-    double gravitationalAcceleration)
+    double gravitationalAcceleration,
+    Boundary::Storages* boundaryStorages,
+    SurfaceLTS::Storage* surfaceStorage)
     : run_(run), globalData_(globalData), configs_(std::move(configs)),
-      initialConditions_(initialConditions), gravitationalAcceleration_(gravitationalAcceleration) {
-}
+      initialConditions_(initialConditions), gravitationalAcceleration_(gravitationalAcceleration),
+      boundaryStorages_(boundaryStorages), surfaceStorage_(surfaceStorage) {}
 
 std::unique_ptr<CellCluster>
     WaveClusterFactory::makeCluster(LTS::Layer& layer,
@@ -48,7 +52,9 @@ std::unique_ptr<CellCluster>
             .globalData = globalData_,
             .configs = configs_,
             .initialConditions = &initialConditions_.at(configIdOf<Cfg>()),
-            .gravitationalAcceleration = gravitationalAcceleration_};
+            .gravitationalAcceleration = gravitationalAcceleration_,
+            .boundaryStorages = boundaryStorages_,
+            .surfaceStorage = surfaceStorage_};
         return std::make_unique<WaveCluster<Cfg>>(clusterId,
                                                   clusterId,
                                                   layer.id(),

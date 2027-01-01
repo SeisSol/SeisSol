@@ -11,10 +11,12 @@
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SETUP_FAULTPARAMETERDB_H_
 
 #include "Core/Data/DataReader.h"
+#include "Core/Geometry/FaceTransform.h"
 #include "Core/Geometry/MeshReader.h"
 #include "Core/Geometry/QueryGenerator.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <set>
@@ -38,6 +40,33 @@ class FaultGPGenerator : public QueryGenerator {
   private:
   const seissol::geometry::MeshReader& meshReader_;
   const std::vector<std::size_t>& faceIDs_;
+};
+
+/// One of the two sides of a fault face of the mesh.
+struct FaultSide {
+  std::size_t meshFace{};
+  //! 0 for the plus side of the face, 1 for the minus side
+  std::uint8_t side{};
+};
+
+/**
+ * Sides of fault faces of the mesh at the points `points` of a face, given in the coordinates of
+ * the plus face (see dr::quadraturePoint()): per side, in the order of `sides`, the points, each
+ * pulled by InwardPull into the cell of that side and asked for with the group of that cell, which
+ * may be a ghost cell.
+ */
+class FaultSidesGenerator : public QueryGenerator {
+  public:
+  FaultSidesGenerator(const seissol::geometry::MeshReader& meshReader,
+                      std::vector<FaultSide> sides,
+                      std::vector<seissol::geometry::FaceTransform::FaceVectorT> points)
+      : meshReader_(meshReader), sides_(std::move(sides)), points_(std::move(points)) {}
+  [[nodiscard]] data::DataTable generate() const override;
+
+  private:
+  const seissol::geometry::MeshReader& meshReader_;
+  std::vector<FaultSide> sides_;
+  std::vector<seissol::geometry::FaceTransform::FaceVectorT> points_;
 };
 
 /// A fault face, and where the arrays that its parameters go to hold it.

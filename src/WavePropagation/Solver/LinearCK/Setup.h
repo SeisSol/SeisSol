@@ -13,6 +13,8 @@
 #include "WavePropagation/Solver/LinearCK/Data.h"
 #include "WavePropagation/Solver/LinearCK/Solver.h"
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 
 namespace seissol::model {
@@ -26,6 +28,65 @@ namespace seissol::model {
 template <typename Cfg, typename MaterialT>
 struct SolverSetup<kernels::solver::linearck::Solver<Cfg>, MaterialT>
     : public SolverSetupDefaults<kernels::solver::linearck::Solver<Cfg>, MaterialT> {
+  /// The material's coefficients, then the weight of the coupling block of every mechanism: its
+  /// relaxation frequency.
+  static constexpr std::size_t NumCoefficients =
+      MaterialSetup<MaterialT>::NumCoefficients + MaterialT::Mechanisms;
+
+  /// The material's are fields; the relaxation frequencies follow the frequency band of the run, so
+  /// they are the same in every cell.
+  static constexpr std::array<CoefficientOrigin, NumCoefficients> CoefficientOrigins = [] {
+    std::array<CoefficientOrigin, NumCoefficients> origins{};
+    origins.fill(CoefficientOrigin::Global);
+    const auto base = materialCoefficientOrigins<MaterialT>();
+    for (std::size_t i = 0; i < base.size(); ++i) {
+      origins[i] = base[i];
+    }
+    return origins;
+  }();
+
+  static std::array<double, NumCoefficients> getCoefficients(const MaterialT& material) {
+    std::array<double, NumCoefficients> coefficients{};
+    std::ranges::copy(MaterialSetup<MaterialT>::getCoefficients(material), coefficients.begin());
+    if constexpr (MaterialT::Mechanisms > 0) {
+      std::copy_n(material.omega,
+                  MaterialT::Mechanisms,
+                  coefficients.begin() + MaterialSetup<MaterialT>::NumCoefficients);
+    }
+    return coefficients;
+  }
+
+  /// The same for the operator without material (see WeightEntry). The coupling blocks enter with
+  /// one: the relaxation frequencies come with the inverse weight, which has them on the diagonal
+  /// of the memory variables (the kernel weightAdjust).
+  static std::array<double, NumCoefficients> getUnweightedCoefficients(const MaterialT& material) {
+    std::array<double, NumCoefficients> coefficients{};
+    coefficients.fill(1.0);
+    std::ranges::copy(MaterialSetup<MaterialT>::getUnweightedCoefficients(material),
+                      coefficients.begin());
+    return coefficients;
+  }
+
+  template <typename F>
+  static void forEachCoefficientEntry(const F& write) {
+    for (const auto& entry : MaterialSetup<MaterialT>::CoefficientEntries) {
+      write(entry.coefficient, entry.dim, entry.row, entry.column, entry.factor);
+    }
+    if constexpr (MaterialT::Mechanisms > 0) {
+      for (std::size_t mech = 0; mech < MaterialT::Mechanisms; ++mech) {
+        const std::size_t offset =
+            MaterialT::NumElasticQuantities + mech * MaterialT::NumberPerMechanism;
+        for (const auto& entry : MaterialSetup<MaterialT>::AnelasticEntries) {
+          write(MaterialSetup<MaterialT>::NumCoefficients + mech,
+                entry.dim,
+                entry.row,
+                offset + entry.columnOffset,
+                entry.factor);
+        }
+      }
+    }
+  }
+
   /// One anelastic block per mechanism, each weighted by its own relaxation
   /// frequency, because the memory variables share the quantity axis.
   template <typename T>
@@ -41,6 +102,56 @@ struct SolverSetup<kernels::solver::linearck::Solver<Cfg>, MaterialT>
 
   /// E^T = [E_1^T ... E_L^T] stacked below the elastic quantities, with the
   /// relaxation on the diagonal.
+  /// The source of every mechanism, each with its own relaxation frequency on
+  /// the diagonal: the material's scalars per block, then that frequency.
+  static constexpr std::size_t SourcePerMechanism =
+      MaterialSetup<MaterialT>::NumSourceCoefficients + 1;
+  static constexpr std::size_t NumSourceCoefficients =
+      MaterialT::Mechanisms > 0 ? SourcePerMechanism * MaterialT::Mechanisms
+                                : MaterialSetup<MaterialT>::NumSourceCoefficients;
+
+  static std::array<double, NumSourceCoefficients>
+      getSourceCoefficients(const MaterialT& material) {
+    std::array<double, NumSourceCoefficients> coefficients{};
+    if constexpr (MaterialT::Mechanisms == 0) {
+      if constexpr (NumSourceCoefficients > 0) {
+        coefficients = MaterialSetup<MaterialT>::getSourceCoefficients(material, 0);
+      }
+    } else {
+      for (std::size_t mech = 0; mech < MaterialT::Mechanisms; ++mech) {
+        const auto block = MaterialSetup<MaterialT>::getSourceCoefficients(material, mech);
+        for (std::size_t i = 0; i < block.size(); ++i) {
+          coefficients[mech * SourcePerMechanism + i] = block[i];
+        }
+        coefficients[mech * SourcePerMechanism + block.size()] = material.omega[mech];
+      }
+    }
+    return coefficients;
+  }
+
+  template <typename F>
+  static void forEachSourceCoefficientEntry(const F& write) {
+    if constexpr (MaterialT::Mechanisms == 0) {
+      SolverSetupDefaults<kernels::solver::linearck::Solver<Cfg>,
+                          MaterialT>::forEachSourceCoefficientEntry(write);
+    } else {
+      constexpr std::size_t PerBlock = MaterialSetup<MaterialT>::NumSourceCoefficients;
+      for (std::size_t mech = 0; mech < MaterialT::Mechanisms; ++mech) {
+        const std::size_t offset =
+            MaterialT::NumElasticQuantities + mech * MaterialT::NumberPerMechanism;
+        for (const auto& entry : MaterialSetup<MaterialT>::SourceEntries) {
+          write(mech * SourcePerMechanism + entry.coefficient,
+                offset + entry.row,
+                entry.column,
+                entry.factor);
+        }
+        for (std::size_t i = 0; i < MaterialT::NumberPerMechanism; ++i) {
+          write(mech * SourcePerMechanism + PerBlock, offset + i, offset + i, -1.0);
+        }
+      }
+    }
+  }
+
   template <typename T>
   static void getTransposedSourceCoefficientTensor(const MaterialT& material, T& sourceMatrix) {
     sourceMatrix.setZero();

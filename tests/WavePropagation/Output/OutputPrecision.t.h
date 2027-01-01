@@ -61,10 +61,11 @@ TEST_CASE_TEMPLATE("The moments of the unknowns are in double precision" *
     const auto momentQQ = multisim::simtensor<Cfg>(quadraticView, sim);
     for (std::size_t i = 0; i < q.shape(1); ++i) {
       CAPTURE(i);
-      // (the first basis function is 1)
       ReferenceSum integral;
       for (std::size_t k = 0; k < mass.Count; ++k) {
-        integral.add(mass(0, k) * q(k, i));
+        for (std::size_t l = 0; l < mass.Count; ++l) {
+          integral.add(basis_function::constantCoefficient(l) * mass(l, k) * q(k, i));
+        }
       }
       CHECK(momentQ(0, i) == integral.approx());
 

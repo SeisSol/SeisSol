@@ -74,8 +74,8 @@ struct ApplyAnalyticalSolution {
 };
 
 /**
- * Evaluates the analytical solution at the face nodes and integrates it over the
- * timestep. The condition is a function of position and time alone; one that also
+ * Evaluates the analytical solution at the nodes of a face (see AnalyticalFace) and integrates it
+ * over the timestep. The condition is a function of position and time alone; one that also
  * depended on the interior state would need the time-integrated DOFs passed in.
  */
 template <typename Cfg>
@@ -87,19 +87,17 @@ class AnalyticalBoundary {
     quadrature::gaussLegendre(quadPoints_.data(), quadWeights_.data(), Cfg::ConvergenceOrder);
   }
 
+  /// The state of the boundary at the nodes `nodes` of a face (in global coordinates, see
+  /// AnalyticalFace), integrated over the step of the width `timeStepWidth` from `startTime`.
   template <typename Func>
-  void evaluate(const CellBoundaryMapping<Cfg>& boundaryMapping,
+  void evaluate(const real* nodes,
                 const Func& evaluateBoundaryCondition,
                 real* dofsFaceBoundaryNodal,
                 double startTime,
                 double timeStepWidth) const {
     auto boundaryDofs = init::INodal<Cfg>::view::create(dofsFaceBoundaryNodal);
 
-    static_assert(nodal::tensor::nodes2D<Cfg>::Shape[multisim::BasisDim<Cfg>] ==
-                      tensor::INodal<Cfg>::Shape[multisim::BasisDim<Cfg>],
-                  "Need evaluation at all nodes!");
-
-    assert(boundaryMapping.nodes != nullptr);
+    assert(nodes != nullptr);
 
     // Compute quad points/weights for interval [t, t+dt]
     double timePoints[Cfg::ConvergenceOrder];
@@ -122,7 +120,7 @@ class AnalyticalBoundary {
 
     for (unsigned i = 0; i < Cfg::ConvergenceOrder; ++i) {
       boundaryDofsTmp.setZero();
-      evaluateBoundaryCondition(boundaryMapping.nodes, timePoints[i], boundaryDofsTmp);
+      evaluateBoundaryCondition(nodes, timePoints[i], boundaryDofsTmp);
 
       updateKernel.factor = timeWeights[i];
       updateKernel.execute();

@@ -140,7 +140,7 @@ struct Entry {
   FieldList (*build)(const Input&);
 };
 
-constexpr std::array<Entry, 12> Registry = {{
+constexpr std::array<Entry, 13> Registry = {{
     {.type = InitializationType::Zero,
      .name = "zero",
      .requirement = MaterialRequirement::None,
@@ -231,6 +231,23 @@ constexpr std::array<Entry, 12> Registry = {{
      .build =
          [](const Input& input) {
            return single<Ocean>(2, input.gravitationalAcceleration, input.config);
+         }},
+    {.type = InitializationType::OceanSphere,
+     .name = "ocean on a sphere, a free oscillation of it under its own gravity surface",
+     .requirement = MaterialRequirement::Fluid,
+     .materialRequirement =
+         "it is formulated for a fluid, i.e. the elastic material with mu = 0 or the acoustic one",
+     .timeDependent = true,
+     .build =
+         [](const Input& input) {
+           return single<SphericalOcean>(
+               input.materialData,
+               SphericalOceanParameters{.center = input.initialization.origin,
+                                        .radius = input.initialization.radius,
+                                        .depth = input.initialization.width,
+                                        .pressure = input.initialization.magnitude},
+               input.gravitationalAcceleration,
+               input.config);
          }},
     {.type = InitializationType::PressureInjection,
      .name = "pressure injection",

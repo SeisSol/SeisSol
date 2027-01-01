@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The waves of compression of inicondition-matched.yaml, and with them shear waves
+# along x that swing along y and along z, in the solids of material-matched-*.yaml,
+# which all have the shear speed c = 2000 m/s and the shear impedance
+# Z = 5e6 Pa s/m: v2 = f + g and s_xy = Z (g - f) for f(x - c t) and g(x + c t),
+# and likewise v3 and s_xz. All of them are cubic in x and t, so that a method of
+# order 4 or above solves for them without an error.
+!Switch
+[v1, v2, v3, s_xx, s_yy, s_zz, s_xy, s_xz, pprime]: !AffineMap
+  matrix:
+    x: [1.0, 0.0, 0.0]
+  translation:
+    x: 0.0
+  components: !PolynomialMap
+    map:
+      v1: [-2.0e-10, 1.1e-7, 1.0e-6, 3.0e-4]
+      v2: [1.5e-10, -0.7e-7, 2.0e-6, -1.0e-4]
+      v3: [0.8e-10, 0.9e-7, -3.0e-6, 2.0e-4]
+      s_xx: [-2.2e-2, -1.0e-1, -70.0, 1000.0]
+      s_yy: [-1.1e-2, -5.0e-2, -35.0, 500.0]
+      s_zz: [-1.1e-2, -5.0e-2, -35.0, 500.0]
+      s_xy: [0.9e-2, 6.0e-2, 30.0, -400.0]
+      s_xz: [-0.6e-2, 8.0e-2, -20.0, 700.0]
+      pprime: [-2.2e-2, -1.0e-1, -70.0, 1000.0]
+[s_yz, p, v1_f, v2_f, v3_f]: !ConstantMap
+  map:
+    s_yz: 0.0
+    p: 0.0
+    v1_f: 0.0
+    v2_f: 0.0
+    v3_f: 0.0

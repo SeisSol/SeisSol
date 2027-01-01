@@ -63,6 +63,8 @@ enum class Kernel {
 struct FrictionLaw {
   std::uint32_t type{0};
   bool thermalPressurization{false};
+  /// a law of rate and state solves the time points of a step at once (rstimesolve = 'coupled')
+  bool coupledTimeSolve{false};
 };
 
 /**

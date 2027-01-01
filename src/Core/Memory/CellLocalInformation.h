@@ -39,6 +39,19 @@ struct CellLocalInformation {
   // plasticity enabled
   bool plasticityEnabled{false};
 
+  // whether the cell lifts its fluxes without material into its flux buffer and applies the inverse
+  // weight of its medium once they are all in (see WeightAdjustable). Set for the cells of this
+  // rank; a ghost cell computes nothing here.
+  bool weightAdjusted{false};
+
+  // a bit for every face whose flux has a part in the trace of the cell alone, on top of the one in
+  // the jump of the two traces (see initializer::splitGodunovStates). Set with the flux matrices.
+  std::uint8_t ownTraceFluxes{0};
+
+  [[nodiscard]] bool hasOwnTraceFlux(std::size_t face) const {
+    return ((static_cast<std::uint32_t>(ownTraceFluxes) >> face) & 1U) != 0;
+  }
+
   // whether the cell belongs to the sponge, in which the waves decay
   bool spongeEnabled{false};
 };

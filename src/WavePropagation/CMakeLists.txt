@@ -31,6 +31,7 @@ add_library(seissol-wavepropagation OBJECT
     Setup/FaceStorages.cpp
     Setup/MaterialParameterDB.cpp
     Setup/Timesteps.cpp
+    Setup/Variants.cpp
     Solver/BoundaryStorage.cpp
     Solver/ConfigBoundary.cpp
     Solver/LocalIntegrationRecorder.cpp

@@ -78,6 +78,13 @@ own, ``src/WavePropagation/Solver/<kind of solver>/``, named after its kind (e.g
    (``WavePropagation/Solver/SolverBatches.h``): what its time and volume integrals, the fluxes into
    its cells and the analytical boundary take besides.
 
+On a device, a kernel takes a batch of cells, and finds the data of a cell through tables of pointers.
+A kernel that runs over all cells of a layer, in the order of the layer, needs none for what a cell
+holds itself: its operands can be stated by the number of the cell (``overLayer`` in
+``codegen/kernels/aderdg/aderdg.py``), which the generator does where the device code generator can
+(TensorForge from version 8 of the interface of yateto on). ``SEISSOL_BIND_BATCH``
+(``Core/Memory/Batch/BatchData.h``) hands a kernel whichever of the two it takes.
+
 Its sources go into ``WavePropagation/CMakeLists.txt``, with a compile definition
 ``SEISSOL_KERNELS_<SOLVER>``, and its generated kernels into ``codegen``; its name and kind go into
 the list of the solvers (``SEISSOL_SOLVERS`` and ``SEISSOL_SOLVER_TYPE_<solver>`` in
@@ -121,6 +128,11 @@ which the boundary tags of the mesh map onto, see :doc:`boundary-conditions`), a
 - what it needs from the setup, as a specialization of ``BoundarySetup``
   (``WavePropagation/Setup/BoundarySetup.h``): whether it enforces the Godunov flux, needs data at
   its faces, builds a state at the nodes of a face during a step, and holds or passes energy;
+- if it needs data at its faces, the struct of that data (``WavePropagation/Solver/CellData.h``) and
+  a storage of its faces in ``Boundary`` (``WavePropagation/Solver/BoundaryStorage.h``): its type
+  among ``Boundary::Types``, its variable, and its pointer in ``BoundaryFacesOfLayer``. A face of
+  the type then has its index there (``LTS::BoundarySlots``), and the setup fills its data
+  (``WavePropagation/Setup/BoundaryMappings.cpp``);
 - if the local integral computes it, its kernels in ``LocalBoundary``
   (``WavePropagation/Solver/LocalBoundary.h``): on the host, on a device (applying its batches), the
   recording of its batches (``recordBatches``), and its FLOPs; a condition that only changes the

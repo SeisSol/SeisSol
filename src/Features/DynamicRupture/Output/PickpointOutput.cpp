@@ -20,7 +20,6 @@
 #include "Core/IO/Writer/Instructions/FileAppend.h"
 #include "Core/IO/Writer/Writer.h"
 #include "Core/IO/WrittenFiles.h"
-#include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Backmap.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Parallel/Helper.h"
@@ -147,13 +146,11 @@ void PickpointOutput::setInputParam(geometry::MeshReader& mesh, const FaultOutpu
   builder_->setTimestep(pickdt > 0 ? pickdt : setup.minimumTimestep, setup.endTime);
 }
 
-void PickpointOutput::setLtsData(LTS::Storage& wpStorage,
-                                 LTS::Backmap& wpBackmap,
-                                 DynamicRupture::Storage& drStorage,
+void PickpointOutput::setLtsData(DynamicRupture::Storage& drStorage,
                                  initializer::StorageBackmap<1>* faceToLtsMap) {
   drStorage_ = &drStorage;
   faceToLtsMap_ = faceToLtsMap;
-  builder_->setLtsData(wpStorage, wpBackmap, drStorage);
+  builder_->setLtsData(drStorage);
   builder_->setVariableList(impl_.getOutputVariables());
   builder_->setFaceToLtsMap(faceToLtsMap);
 }
@@ -167,7 +164,8 @@ std::array<double, 6> PickpointOutput::initialStress(const ReceiverOutputData& o
   const auto& receiverOffset = outputData.topology.receiverOffset;
   const auto point = static_cast<std::size_t>(std::ranges::upper_bound(receiverOffset, index) -
                                               receiverOffset.begin() - 1);
-  const auto& face = outputData.topology.faces[outputData.topology.points[point].faceId];
+  // the frame of the point, which is the one of its face unless the face may be curved
+  const auto& frame = outputData.topology.frameOf(point);
   const auto position = faceToLtsMap_->get(receiver.faultFaceIndex.value(), receiver.copy);
   const auto sourceCount = dr::stressSourceCount(drParameters_);
   auto& drLayer = drStorage_->layer(position.color);
@@ -178,15 +176,18 @@ std::array<double, 6> PickpointOutput::initialStress(const ReceiverOutputData& o
     const auto* stresses = drLayer.var<DynamicRupture::StressSourceInFaultCS>(cfg);
     const auto* onsets = drLayer.var<DynamicRupture::StressSourceOnset>(cfg);
     const auto* riseTimes = drLayer.var<DynamicRupture::StressSourceRiseTime>(cfg);
+    const auto* isTraction = drLayer.var<DynamicRupture::StressSourceIsTraction>();
     const auto unrotatedInitialStress =
-        toDouble(dr::stressAtTime<Cfg>(&stresses[position.cell * sourceCount],
-                                       &riseTimes[position.cell * sourceCount],
-                                       &onsets[position.cell * sourceCount],
-                                       sourceCount,
-                                       static_cast<std::uint32_t>(receiver.gpIndex),
-                                       static_cast<Real<Cfg>>(0.0)));
+        stressAtOutputPoint<Cfg>(outputData.topology.points[point],
+                                 &isTraction[position.cell * sourceCount],
+                                 &stresses[position.cell * sourceCount],
+                                 &riseTimes[position.cell * sourceCount],
+                                 &onsets[position.cell * sourceCount],
+                                 sourceCount,
+                                 static_cast<std::uint32_t>(receiver.gpIndex),
+                                 static_cast<Real<Cfg>>(0.0));
 
-    const auto& transform = std::get<FaceTransform<Cfg>>(face.transform);
+    const auto& transform = std::get<FaceTransform<Cfg>>(frame.transform);
     seissol::general::dynamicRupture::kernel::rotateInitStress alignAlongDipAndStrikeKernel;
     alignAlongDipAndStrikeKernel.stressRotationMatrix =
         transform.stressGlbToDipStrikeAligned.data();

@@ -44,7 +44,8 @@ struct ExtrudedMesh {
  * layer, it goes on along the layer with its tag; so do the two sides of a periodic mesh, whose
  * layers match as the sides do. The new cells have the group of the cell they stand on, and are
  * filed after those of the mesh, with ids that do not depend on the number of ranks. Where each
- * comes from is in PumlCellArrays::extruded.
+ * comes from is in PumlCellArrays::extruded. Above a curved face, the cells are as curved as the
+ * face is.
  *
  * @param geometry the mesh of the geometry; generated, and not partitioned yet
  * @param topology the mesh of the topology, with the same cells; `geometry` itself if they agree

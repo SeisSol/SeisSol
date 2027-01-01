@@ -10,6 +10,7 @@
 #include "Alignment.h"
 #include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/ConfigValue.h"
+#include "Core/Common/Typedefs.h"
 #include "Core/IO/Datatype/Datatype.h"
 #include "Core/IO/Datatype/Inference.h"
 #include "Core/IO/Datatype/MPIType.h"
@@ -58,11 +59,18 @@ std::string configNames(const std::vector<ConfigValue>& configs) {
   return names;
 }
 
-std::vector<ConfigValue> configValues(const std::vector<ConfigId>& configs) {
+/// The configuration in whose group a checkpoint has the cells of the given one: a companion holds
+/// them as its base does.
+ConfigValue storedConfig(ConfigValue config) {
+  config.variant = OperatorVariant::Standard;
+  return config;
+}
+
+/// The configurations by which a checkpoint of a run in the given ones tells its cells apart.
+std::vector<ConfigValue> storedConfigs(const std::vector<ConfigId>& configs) {
   std::vector<ConfigValue> values;
-  values.reserve(configs.size());
-  for (const auto config : configs) {
-    values.push_back(configValue(config));
+  for (const auto& group : groupedByBase(configs)) {
+    values.push_back(storedConfig(configValue(group.front())));
   }
   return values;
 }
@@ -71,9 +79,38 @@ std::vector<ConfigValue> configValues(const std::vector<ConfigId>& configs) {
 /// of each are in a group named after it.
 std::vector<std::string> groupsOf(const CheckpointStorage& storage, bool severalConfigs) {
   if (severalConfigs) {
-    return {configName(configValue(storage.config)), storage.name};
+    return {configName(storedConfig(configValue(storage.config))), storage.name};
   }
   return {storage.name};
+}
+
+/// The values of a variable in all cells of a storage.
+std::shared_ptr<writer::DataSource> valuesOf(const CheckpointStorage& storage,
+                                             const CheckpointVariable& variable) {
+  if (storage.parts.size() == 1) {
+    return std::make_shared<writer::WriteBuffer>(
+        variable.data.front(), storage.ids.size(), variable.datatype, std::vector<std::size_t>());
+  }
+  // The parts do not follow each other in the memory. (They are put together where a rank has cells
+  // in one of them only as well: the plans of all ranks have to be alike.)
+  const auto size = variable.datatype->size();
+  return std::make_shared<writer::GeneratedBuffer>(
+      storage.ids.size(),
+      1,
+      [parts = storage.parts, data = variable.data, size](void* target) {
+        auto* values = static_cast<char*>(target);
+        for (std::size_t i = 0; i < parts.size(); ++i) {
+          const auto* source = static_cast<const char*>(data[i]);
+          const auto cells = parts[i].cells;
+#pragma omp parallel for schedule(static)
+          for (std::size_t cell = 0; cell < cells; ++cell) {
+            std::memcpy(values + cell * size, source + cell * size, size);
+          }
+          values += cells * size;
+        }
+      },
+      variable.datatype,
+      std::vector<std::size_t>());
 }
 } // namespace
 
@@ -81,21 +118,34 @@ void CheckpointManager::registerStorage(const std::string& name,
                                         initializer::Storage& storage,
                                         const std::vector<std::size_t>& ids) {
   assert(ids.size() == storage.size(Ghost));
+  const auto first = storages_.size();
   auto id = ids.begin();
   std::optional<ConfigId> previous;
+  auto group = first;
   for (auto& layer : storage.leaves(Ghost)) {
     const auto config = layer.getIdentifier().config;
     if (previous != config) {
-      storages_.push_back({.storage = &storage,
-                           .firstLayer = &layer,
-                           .name = name,
-                           .config = config,
-                           .ids = {},
-                           .variables = {}});
+      // the companions of a configuration need not follow it
+      const auto base = baseConfig(config);
+      group = first;
+      while (group < storages_.size() && storages_[group].config != base) {
+        ++group;
+      }
+      if (group == storages_.size()) {
+        storages_.push_back({.storage = &storage,
+                             .name = name,
+                             .config = base,
+                             .parts = {},
+                             .ids = {},
+                             .variables = {}});
+      }
+      storages_[group].parts.push_back({.firstLayer = &layer, .cells = 0});
       previous = config;
     }
+    auto& ckpStorage = storages_[group];
     const auto end = std::next(id, static_cast<std::ptrdiff_t>(layer.size()));
-    storages_.back().ids.insert(storages_.back().ids.end(), id, end);
+    ckpStorage.parts.back().cells += layer.size();
+    ckpStorage.ids.insert(ckpStorage.ids.end(), id, end);
     id = end;
   }
 }
@@ -136,8 +186,24 @@ void CheckpointManager::checkFormat(reader::file::Hdf5Reader& reader) const {
   }
 }
 
+void CheckpointManager::checkBasis(reader::file::Hdf5Reader& reader) {
+  // The checkpoints of before the format versions state the number of their basis, if anything;
+  // one that states none was written in the Dubiner basis.
+  std::string basis(basisName(BasisType::Dubiner));
+  if (reader.hasAttribute("__basis")) {
+    basis = reader.hasAttribute("__version") ? reader.readAttributeString("__basis")
+                                             : std::string(basisName(static_cast<BasisType>(
+                                                   reader.readAttributeScalar<int>("__basis"))));
+  }
+  if (basis != basisName(builtBasis())) {
+    logError() << "The checkpoint holds the coefficients of the basis" << basis
+               << ", but this build computes in the basis" << basisName(builtBasis())
+               << "; a checkpoint is read by a build of the basis it was written in.";
+  }
+}
+
 void CheckpointManager::checkConfigs(reader::file::Hdf5Reader& reader) const {
-  const auto configs = configValues(configs_);
+  const auto configs = storedConfigs(configs_);
   std::vector<ConfigValue> configsRead;
   if (reader.hasAttribute("__config")) {
     const auto names = reader.readAttributeString("__config");
@@ -147,7 +213,7 @@ void CheckpointManager::checkConfigs(reader::file::Hdf5Reader& reader) const {
         logError() << "The checkpoint was written in the configuration" << name
                    << ", which this version of SeisSol does not know.";
       }
-      configsRead.push_back(value.value());
+      configsRead.push_back(storedConfig(value.value()));
     }
   } else {
     // a checkpoint of before the format versions states no more of its configuration than this
@@ -212,8 +278,9 @@ std::shared_ptr<datatype::Datatype>
 std::function<writer::Writer(const std::string&, std::size_t, double)>
     CheckpointManager::makeWriter() {
   const auto storages = storages_;
-  const bool severalConfigs = configs_.size() > 1;
-  const std::string configs = configNames(configValues(configs_));
+  const auto configsStored = storedConfigs(configs_);
+  const bool severalConfigs = configsStored.size() > 1;
+  const std::string configs = configNames(configsStored);
   const std::size_t simulationCount = simulationCount_;
   const std::size_t frictionLaw = frictionLaw_;
   return [=](const std::string& prefix, std::size_t counter, double time) -> writer::Writer {
@@ -230,13 +297,7 @@ std::function<writer::Writer(const std::string&, std::size_t, double)>
           datatype::inferDatatype<std::size_t>()));
       for (const auto& variable : ckpStorage.variables) {
         writer.addInstruction(std::make_shared<writer::instructions::Hdf5DataWrite>(
-            location,
-            variable.name,
-            std::make_shared<writer::WriteBuffer>(variable.data,
-                                                  ckpStorage.ids.size(),
-                                                  variable.datatype,
-                                                  std::vector<std::size_t>()),
-            variable.datatype));
+            location, variable.name, valuesOf(ckpStorage, variable), variable.datatype));
       }
     }
 
@@ -254,6 +315,8 @@ std::function<writer::Writer(const std::string&, std::size_t, double)>
     addAttribute("__friction_law", writer::WriteInline::create(frictionLaw));
     addAttribute("__quadrature_rule",
                  writer::WriteInline::createString(std::string(drQuadRuleName(builtDRQuadRule()))));
+    addAttribute("__basis",
+                 writer::WriteInline::createString(std::string(basisName(builtBasis()))));
     return writer;
   };
 }
@@ -269,6 +332,7 @@ double CheckpointManager::loadCheckpoint(const std::string& file) {
   reader.openFile(file);
   reader.openGroup("checkpoint");
   checkFormat(reader);
+  checkBasis(reader);
   checkConfigs(reader);
 
   // The distributions, which complete at the end, point to the distributors: those have to stay
@@ -276,11 +340,12 @@ double CheckpointManager::loadCheckpoint(const std::string& file) {
   std::list<reader::Distributor> distributors;
   std::vector<reader::Distributor::DistributionInstance> distributions;
 
+  const bool severalConfigs = storedConfigs(configs_).size() > 1;
   for (const auto& ckpStorage : storages_) {
     std::string name;
     std::size_t openGroups = 0;
     bool found = true;
-    for (const auto& group : groupsOf(ckpStorage, configs_.size() > 1)) {
+    for (const auto& group : groupsOf(ckpStorage, severalConfigs)) {
       name += (name.empty() ? "" : "/") + group;
       found = found && reader.hasEntry(group);
       if (found) {
@@ -302,8 +367,16 @@ double CheckpointManager::loadCheckpoint(const std::string& file) {
 
     logInfo() << "Reading group IDs for" << name;
     const auto groupIds = reader.readData<std::size_t>("__ids");
-    auto& distributor = distributors.emplace_back(seissol::Mpi::mpi.comm());
-    distributor.setup(groupIds, ckpStorage.ids);
+    // the cells of each part find their data among those of the group
+    std::vector<reader::Distributor*> distributorsOfParts;
+    auto partIds = ckpStorage.ids.begin();
+    for (const auto& part : ckpStorage.parts) {
+      const auto end = std::next(partIds, static_cast<std::ptrdiff_t>(part.cells));
+      auto& distributor = distributors.emplace_back(seissol::Mpi::mpi.comm());
+      distributor.setup(groupIds, std::vector<std::size_t>(partIds, end));
+      distributorsOfParts.push_back(&distributor);
+      partIds = end;
+    }
 
     for (const auto& variable : ckpStorage.variables) {
       if (!reader.hasEntry(variable.name)) {
@@ -338,9 +411,10 @@ double CheckpointManager::loadCheckpoint(const std::string& file) {
       }
       reader.readDataRaw(datastore, variable.name, count, variable.datatype);
       MPI_Datatype mpiType = datatype::convertToMPI(variable.datatype);
-      const auto distribution =
-          distributor.distributeRaw(variable.data, datastore, mpiType, mpiType, {});
-      distributions.push_back(distribution);
+      for (std::size_t i = 0; i < ckpStorage.parts.size(); ++i) {
+        distributions.push_back(distributorsOfParts[i]->distributeRaw(
+            variable.data[i], datastore, mpiType, mpiType, {}));
+      }
     }
 
     closeGroups();

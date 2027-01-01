@@ -11,7 +11,14 @@ other configurations (kernels.configboundary.plans)."""
 from types import SimpleNamespace
 
 import kernels  # noqa: F401 — establish sys.path via conftest
-from kernels.configboundary import Plan, plans
+from kernels.configboundary import (
+    RIEMANN_MATERIAL,
+    Plan,
+    fault_exchange,
+    fault_families,
+    plans,
+)
+from yateto.type import Datatype
 
 
 def config(equations, order, simulations=1, precision="d"):
@@ -28,10 +35,12 @@ def test_a_configuration_alone_converts_nothing():
 
 
 def test_anisotropic_is_of_the_family_of_the_isotropic_solids():
-    result = plans(
+    # and the isotropic ones know that their cells can be next to an anisotropic one
+    elastic, viscoelastic, anisotropic = plans(
         [config("elastic", 6), config("viscoelastic", 5), config("anisotropic", 4)]
     )
-    assert result == [Plan(6, True, True, {})] * 3
+    assert elastic == viscoelastic == Plan(6, True, True, {}, anisotropic=True)
+    assert anisotropic == Plan(6, True, True, {})
 
 
 def test_the_solids_couple_to_a_fluid():
@@ -39,7 +48,7 @@ def test_the_solids_couple_to_a_fluid():
         [config("elastic", 5), config("anisotropic", 6), config("acoustic", 4)]
     )
     # the canonical form of the solids has the order of the anisotropic one, which the fluid reads
-    assert elastic == Plan(6, True, True, {"acoustic": 4})
+    assert elastic == Plan(6, True, True, {"acoustic": 4}, anisotropic=True)
     assert anisotropic == Plan(6, True, True, {"acoustic": 4})
     assert acoustic == Plan(4, True, False, {"elastic": 6})
 
@@ -60,6 +69,60 @@ def test_a_poroelastic_solid_couples_to_solids_and_fluids():
     assert poroelastic == Plan(4, True, False, {"elastic": 6, "acoustic": 3})
     assert elastic == Plan(6, True, False, {"acoustic": 3, "poroelastic": 4})
     assert acoustic == Plan(3, True, False, {"elastic": 6, "poroelastic": 4})
+
+
+def test_a_fault_lies_between_solids():
+    # a side of the own family converts with the kernels of any other face of it, one of the
+    # other family with a kernel of the fault; a fluid takes no part
+    poroelastic, elastic, anisotropic, acoustic = plans(
+        [
+            config("poroelastic", 4),
+            config("elastic", 6),
+            config("anisotropic", 5),
+            config("acoustic", 3),
+        ]
+    )
+    assert fault_families(poroelastic, "poroelastic") == ["elastic"]
+    assert fault_families(elastic, "elastic") == ["poroelastic"]
+    assert fault_families(anisotropic, "elastic") == ["poroelastic"]
+    assert fault_families(acoustic, "acoustic") == []
+
+
+def test_a_fault_hands_its_state_on_where_another_configuration_can_lie_behind_it():
+    targets = ["cpu", "gpu"]
+
+    def exchanges(*configs):
+        return [
+            fault_exchange(
+                plan,
+                RIEMANN_MATERIAL[config.equations],
+                "double" if config.precision == "d" else "single",
+                targets,
+            )
+            for config, plan in zip(configs, plans(configs))
+        ]
+
+    # a configuration alone, and a solid next to nothing but a fluid: both sides of a fault are
+    # always in the same configuration; a fluid has no friction law
+    assert exchanges(config("elastic", 6)) == [None]
+    assert exchanges(config("elastic", 6), config("acoustic", 4)) == [None, None]
+    assert exchanges(config("acoustic", 6), config("acoustic", 4)) == [None, None]
+
+    # two solids of one family, and of two
+    for first, second in (("elastic", "elastic"), ("viscoelastic", "poroelastic")):
+        for exchange in exchanges(config(first, 6), config(second, 4)):
+            assert exchange.real == exchange.wide == Datatype.F64
+            assert exchange.targets == ("cpu", "gpu")
+
+
+def test_a_fault_hands_its_state_on_in_the_wider_precision():
+    solids = [config("elastic", 6), config("elastic", 4, precision="s")]
+    double, single = (
+        fault_exchange(plan, "elastic", precision, ["cpu"])
+        for plan, precision in zip(plans(solids), ("double", "single"))
+    )
+    assert (double.real, double.wide) == (Datatype.F64, Datatype.F64)
+    assert (single.real, single.wide) == (Datatype.F32, Datatype.F64)
 
 
 def test_families_are_apart_by_their_fused_simulations():

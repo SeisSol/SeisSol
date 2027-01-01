@@ -90,6 +90,24 @@ InterfaceImpedance faceImpedance(const MaterialT& material) {
   return impedance;
 }
 
+/// The neighbor `neighbor` at a face as a material of the medium of `own`, for a flux that takes
+/// one medium on both sides (initializer::fluxScalarsOfNode). Both are isotropic solids or both
+/// fluids, of which the state at a face reads the density and the moduli alone (faceImpedance); the
+/// other parameters are those of `own`.
+template <typename MaterialT, typename NeighborT>
+MaterialT asMediumOf(const MaterialT& own, const NeighborT& neighbor) {
+  static_assert(std::is_same_v<RiemannMaterialOf<MaterialT>, RiemannMaterialOf<NeighborT>> &&
+                    !std::is_same_v<RiemannMaterialOf<MaterialT>, AnisotropicMaterial>,
+                "both are isotropic solids, or both fluids");
+  MaterialT material = own;
+  material.rho = neighbor.rho;
+  material.lambda = neighbor.lambda;
+  if constexpr (std::is_same_v<RiemannQuantitiesOf<MaterialT>, ElasticMaterial>) {
+    material.mu = neighbor.mu;
+  }
+  return material;
+}
+
 /// The hydraulic conductance of one side of a face of a cell of the material `material`: zero for
 /// a solid without pores, unbounded for a fluid; for a poroelastic solid, its interface conductance
 /// if the face bounds its region of the mesh (`regionBoundary`), and unbounded within its region.
@@ -180,6 +198,24 @@ struct InterfaceGodunov {
   InterfaceMap neighbor;
 };
 
+/// The conductance of a face without a skin.
+inline constexpr double Unsealed = std::numeric_limits<double>::infinity();
+
+/// The inverse of the impedance `impedance` of the traction and the velocity at a face, or of a sum
+/// of two, on the directions it has an impedance in, and zero on the others: a medium without shear
+/// stiffness carries no shear traction, so that the velocity along the face that comes with none
+/// stays free, and stays zero here.
+inline Eigen::Matrix3d impedanceInverse(const Eigen::Matrix3d& impedance) {
+  constexpr double Vanishing = 1e-12;
+  const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> solver(impedance);
+  Eigen::Vector3d inverse = solver.eigenvalues();
+  const double largest = inverse.maxCoeff();
+  for (int i = 0; i < 3; ++i) {
+    inverse(i) = inverse(i) > Vanishing * largest ? 1 / inverse(i) : 0.0;
+  }
+  return solver.eigenvectors() * inverse.asDiagonal() * solver.eigenvectors().transpose();
+}
+
 /// The state at a face between half spaces of the impedances `zLocal` (the cell) and `zNeighbor`,
 /// with a skin of the conductance `conductance` between them (see the top of this file).
 inline InterfaceGodunov interfaceGodunov(const InterfaceImpedance& zLocal,
@@ -189,7 +225,7 @@ inline InterfaceGodunov interfaceGodunov(const InterfaceImpedance& zLocal,
   InterfaceImpedance w = InterfaceImpedance::Zero();
   if (conductance == 0) {
     // sealed: no filtration, and the pore pressures of both sides apart
-    w.topLeftCorner<3, 3>() = sum.topLeftCorner<3, 3>().inverse();
+    w.topLeftCorner<3, 3>() = impedanceInverse(sum.topLeftCorner<3, 3>());
   } else if (std::isinf(conductance)) {
     w = sum.inverse();
   } else {

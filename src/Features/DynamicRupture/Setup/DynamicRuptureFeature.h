@@ -8,6 +8,7 @@
 #ifndef SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SETUP_DYNAMICRUPTUREFEATURE_H_
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SETUP_DYNAMICRUPTUREFEATURE_H_
 
+#include "Core/Data/DataReader.h"
 #include "Core/Geometry/MeshReader.h"
 #include "Core/IO/Instance/Checkpoint/CheckpointManager.h"
 #include "Core/Kernels/GlobalDataStore.h"
@@ -25,6 +26,7 @@
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "WavePropagation/Output/DofSync.h"
 #include "WavePropagation/Output/Energies.h"
+#include "WavePropagation/Setup/MaterialPoints.h"
 
 #include <cstddef>
 #include <memory>
@@ -64,14 +66,17 @@ class DynamicRuptureFeature : public solver::Feature, public writer::EnergyContr
                         writer::DofSync& dofSync,
                         std::size_t copyCount,
                         GlobalDataStore& globalData,
-                        double endTime);
+                        double endTime,
+                        seissol::initializer::MaterialSource materialSource);
 
   [[nodiscard]] const char* name() const override { return "dynamic rupture"; }
 
   /// the faces of the faults: of the plus side, in the layer of the copy cells where one of their
   /// sides is a ghost cell (see layoutDR()), in the order of the faults and of the copies; or all
   /// faces of a time cluster in its interior layer (see combineCopyInteriorDR()), by default where
-  /// its cells are in one layer as well
+  /// its cells are in one layer as well. A face computes in the configuration of one of its two
+  /// cells (see faultConfig()); the sides of the cells of this rank that compute in another one lie
+  /// in a storage of their own (FaultSides)
   void layoutFaces(const solver::FaceLayout& layout) override;
 
   [[nodiscard]] solver::FaceClusterFactory* faceClusters() override { return &clusters_.value(); }
@@ -134,6 +139,7 @@ class DynamicRuptureFeature : public solver::Feature, public writer::EnergyContr
   private:
   std::shared_ptr<seissol::initializer::parameters::DRParameters> parameters_;
   DynamicRupture::Storage storage_;
+  FaultSides::Storage sides_;
   output::FaultEnergies energies_;
   DynamicRupture::Backmap backmap_;
   std::unique_ptr<DynamicRupture> descriptor_;
@@ -144,6 +150,9 @@ class DynamicRuptureFeature : public solver::Feature, public writer::EnergyContr
   //! SEISSOL_ICCOMBINE_DR: below how many faces the two layers of a time cluster get combined;
   //! unless it is set, the faces follow the cells
   std::optional<std::size_t> combineThreshold_;
+  // where the material at the points of the faces comes from, where it varies inside a cell
+  seissol::initializer::MaterialSource materialSource_;
+  data::ModelLoader loader_;
   // (made once the friction law and the outputs exist, which it keeps references to)
   std::optional<DynamicRuptureClusterFactory> clusters_;
 };

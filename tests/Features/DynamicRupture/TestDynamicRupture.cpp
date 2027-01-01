@@ -9,6 +9,7 @@
 
 #include "Misc.t.h"
 #include "Output/DataTypes.t.h"
+#include "Output/FaultFaces.t.h"
 #include "Output/Geometry.t.h"
 #include "Output/GeometryPrimitives.t.h"
 #include "Output/OutputAux.t.h"
@@ -20,9 +21,5 @@
 #include "Physics/TPCommon.t.h"           // IWYU pragma: keep
 #include "Setup/FaultParameterDB.t.h"     // IWYU pragma: keep
 #include "Setup/ReadParameters.t.h"
-#include "Solver/AnisotropicSlipRate.t.h" // IWYU pragma: keep
-#include "Solver/FrictionSolverCommon.t.h"
-#include "Solver/RateAndState.t.h"     // IWYU pragma: keep
-#include "Solver/RateAndStateLaws.t.h" // IWYU pragma: keep
 #include "StressSources.t.h"
 #include "Typedefs.t.h"

@@ -24,11 +24,14 @@ namespace seissol::kernels::solver::linearckanelastic {
 template <typename Cfg>
 struct AnelasticLocalData {
   // named like the tensors they hold, among which W and w are two
-  // NOLINTNEXTLINE(readability-identifier-naming)
-  Real<Cfg> E[zeroGuard(kernels::size<tensor::E<Cfg>>())]{};
-  Real<Cfg> w[zeroGuard(kernels::size<tensor::w<Cfg>>())]{};
-  // NOLINTNEXTLINE(readability-identifier-naming)
-  Real<Cfg> W[zeroGuard(kernels::size<tensor::W<Cfg>>())]{};
+  // NOLINTBEGIN(readability-identifier-naming)
+  alignas(kernels::operandAlignment<Real<Cfg>>(
+      kernels::size<tensor::E<Cfg>>())) Real<Cfg> E[zeroGuard(kernels::size<tensor::E<Cfg>>())]{};
+  alignas(kernels::operandAlignment<Real<Cfg>>(
+      kernels::size<tensor::w<Cfg>>())) Real<Cfg> w[zeroGuard(kernels::size<tensor::w<Cfg>>())]{};
+  alignas(kernels::operandAlignment<Real<Cfg>>(
+      kernels::size<tensor::W<Cfg>>())) Real<Cfg> W[zeroGuard(kernels::size<tensor::W<Cfg>>())]{};
+  // NOLINTEND(readability-identifier-naming)
 };
 
 /// The relaxation frequencies of the cell itself, not of its neighbors, for its neighbor

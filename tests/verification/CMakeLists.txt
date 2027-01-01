@@ -42,7 +42,9 @@ else()
 endif()
 
 set(SEISSOL_MINITEST_TIMEOUT 300 CACHE STRING
-    "Timeout in seconds for a single verification case; one of order 7 or 8 gets four times as much")
+    "Timeout in seconds for a single verification case; one of order 7 or 8, and one whose cells \
+hold a material that varies inside them or are curved, gets four times as much, with a \
+poroelastic medium of order 6 or more twenty times as much")
 set(SEISSOL_MINITEST_MPIEXEC_FLAGS "" CACHE STRING
     "Extra launcher flags for the verification cases, e.g. --oversubscribe on a \
 machine with fewer cores than the rank counts the cases ask for")
@@ -70,10 +72,12 @@ set(SEISSOL_SNAPSHOT_TOLERANCE_DOUBLE 0 CACHE STRING
 set(SEISSOL_SNAPSHOT_TOLERANCE_SINGLE 0 CACHE STRING
     "Largest relative deviation from the snapshot references, single precision")
 
-# 2^-14 s. It lies below the CFL limit of every mini mesh up to order 8 for
-# the materials in cases/, with a margin of at least 1.26, so the cap in
-# FixTimeStep is what sets the step. Being a power of two, it also keeps
-# N * dt and the accumulated time exact; the runner insists on both.
+# 2^-14 s. It lies below the CFL limit of every mini mesh of straight cells up
+# to order 8 for the materials in cases/, with a margin of at least 1.26, so the
+# cap in FixTimeStep is what sets the step; on one of curved cells, the cases of
+# the orders 7 and 8 take half of it (see seissol_add_minitest). Being a power
+# of two, it also keeps N * dt and the accumulated time exact; the runner
+# insists on both.
 set(SEISSOL_MINITEST_TIMESTEP 6.103515625e-05)
 
 # The band of frequencies over which an anelastic build fits the quality
@@ -93,13 +97,19 @@ set(SEISSOL_ANELASTIC_RATIO 100.0)
 # parameters, so one build covers most of the matrix.
 # ---------------------------------------------------------------------------
 
-foreach (flag MPI OPENMP)
+foreach (flag MPI OPENMP MATERIAL_NODAL)
   if (${flag})
     set(SEISSOL_CAP_${flag} "true")
   else()
     set(SEISSOL_CAP_${flag} "false")
   endif()
 endforeach()
+# A curved cell samples its material as a cell of MATERIAL_NODAL does, and SeisSol treats a build
+# with either alike (AnyNodalMaterial): what a case asks of a build without a material that varies
+# inside a cell, a build with curved cells lacks as well.
+if (CURVILINEAR)
+  set(SEISSOL_CAP_MATERIAL_NODAL "true")
+endif()
 if (DEVICE_BACKEND)
   set(SEISSOL_CAP_DEVICE "${DEVICE_BACKEND}")
 else()
@@ -145,11 +155,18 @@ function(seissol_add_minimesh)
 endfunction()
 
 foreach (preset box6 box48 skew48 fault48 faultskew48 fault1d fault1d-bimaterial fault2d
-                fault2d-periodic mat48 periodicx72 periodic162 periodic324-lts open96 slot60
+                fault2d-periodic mat48 mat324-lts periodicx72 periodic162 open96 slot60
                 box48-relabel fault48-relabel fault1d-relabel fault2d-periodic-relabel box48-lts
                 fault1d-dip60 fault1d-dip30 fault1d-flat fault1d-lts fault2d-surface
                 fault1d-long fault1d-long-bimaterial fault1d-across fault1d-beside fault2d-cross
-                fault3d-strip)
+                fault3d-strip
+                periodic216-halves matfault48 fault324-lts
+                mat48-bent periodic162-bent periodic216-halves-bent fault1d-bent
+                fault1d-bimaterial-bent fault1d-long-bimaterial-bent matfault48-bent
+                periodic216-fault-bent surface96-bent layer192 layer192-sphere ring432 ring432-fault
+                ring432-fault-upright
+                periodic324-lts periodic324-lts-bent periodic324-lts-fault-bent box324-lts
+                box324-lts-bent)
   seissol_add_minimesh(NAME ${preset} PRESET ${preset})
 endforeach()
 # those of the waves with an exact solution (seissol_add_wave), with receivers of their own
@@ -158,12 +175,12 @@ foreach (preset ${SEISSOL_WAVE_MESHES})
   seissol_add_minimesh(NAME ${preset} PRESET ${preset})
 endforeach()
 
-# Analytical has a mesh of its own (skew48-analytical, below), for a scenario
-# with an exact solution. Free surface with gravity is meant for
-# acoustic media only. fsg2 is there for cells with two such faces,
-# a case still to be looked at in the implementation. A Kuhn tetrahedron
-# touches exactly one lower and one upper cube plane, on different axes, so
-# two upper planes never share a cell; zmax with xmin gives one such cell.
+# Analytical has meshes of its own (skew48-analytical and box162-analytical,
+# below), for scenarios with an exact solution. Free surface with gravity is
+# meant for acoustic media only. fsg2 is there for cells with two such faces, a
+# case still to be looked at in the implementation. A Kuhn tetrahedron touches
+# exactly one lower and one upper cube plane, on different axes, so two upper
+# planes never share a cell; zmax with xmin gives one such cell.
 seissol_add_minimesh(NAME box6-outflow PRESET box6 ARGS --bc all=outflow)
 seissol_add_minimesh(NAME box6-mixed PRESET box6
                      ARGS --bc xmin=free-surface,xmax=outflow,ymin=outflow,ymax=free-surface,zmin=free-surface,zmax=outflow)
@@ -183,17 +200,30 @@ seissol_add_minimesh(NAME box48-small PRESET box48
 # the cases give the Dirichlet faces their ghost state in an easi file
 seissol_add_minimesh(NAME box48-dirichlet PRESET box48 ARGS --bc xmin=dirichlet)
 seissol_add_minimesh(NAME mat48-dirichlet PRESET mat48 ARGS --bc all=dirichlet)
+# two walls, without an end along them
+seissol_add_minimesh(NAME walls162 PRESET box48
+                     ARGS --cells 3,3,3 --periodic y --periodic z
+                          --bc xmin=dirichlet,xmax=dirichlet)
+# two free surfaces, without an end along them; and with curved cells between the two planes
+seissol_add_minimesh(NAME plate162 PRESET box48
+                     ARGS --cells 3,3,3 --periodic x --periodic y
+                          --bc zmin=free-surface,zmax=free-surface)
+seissol_add_minimesh(NAME plate162-bent PRESET box48
+                     ARGS --cells 3,3,3 --periodic x --periodic y
+                          --bc zmin=free-surface,zmax=free-surface --bend 0.03 --flat z)
 # the exact solution of the scenario behind every outer face
 seissol_add_minimesh(NAME skew48-analytical PRESET skew48 ARGS --bc all=analytical)
 
 # meshes elsewhere and in other units, which the run moves back by &MeshNml: by a matrix that turns,
 # shears and stretches; by one that swaps x and y, which mirrors the cells; and by one that
 # stretches the axes by powers of two, which is exact
-set(SEISSOL_PLACED_MESHES skew48-placed skew48-mirrored lts120-placed)
+set(SEISSOL_PLACED_MESHES skew48-placed skew48-mirrored mat48-bent-mirrored lts120-placed)
 seissol_add_minimesh(NAME skew48-placed PRESET skew48
                      ARGS --displacement=12.5,-40,7.3
                           --scaling=1.5,-0.4,0.3,0.6,0.8,-0.2,-0.1,0.5,1.2)
 seissol_add_minimesh(NAME skew48-mirrored PRESET skew48 ARGS --scaling=0,2,0,0.5,0,0,0,0,1)
+seissol_add_minimesh(NAME mat48-bent-mirrored PRESET mat48-bent
+                     ARGS --scaling=0,2,0,0.5,0,0,0,0,1)
 seissol_add_minimesh(NAME lts120-placed PRESET lts120 ARGS --scaling=0.25,0,0,0,1,0,0,0,2)
 
 # two parallel faults, a hundred metres apart: each lies over and under the other one
@@ -220,6 +250,11 @@ seissol_add_minimesh(NAME box72-identify PRESET box48 ARGS --cells 3,2,2 --ident
 # no boundary condition on one side, and one that no version of SeisSol knows
 seissol_add_minimesh(NAME box48-open PRESET box48 ARGS --bc xmin=regular --no-check)
 seissol_add_minimesh(NAME box48-unknown PRESET box48 ARGS --bc xmin=42 --no-check)
+seissol_add_minimesh(NAME mat48-dirichlet-bent PRESET mat48-bent ARGS --bc all=dirichlet)
+# the cells of periodic162 and of periodic162-bent, whose outer faces take the solution itself
+seissol_add_minimesh(NAME box162-analytical PRESET box48 ARGS --cells 3,3,3 --bc all=analytical)
+seissol_add_minimesh(NAME box162-analytical-bent PRESET box48
+                     ARGS --cells 3,3,3 --bend 0.03 --bc all=analytical)
 
 add_test(NAME verification.minimesh.self-test
          COMMAND ${Python3_EXECUTABLE}
@@ -243,14 +278,53 @@ set_tests_properties(verification.antiplane.self-test PROPERTIES
                      SKIP_RETURN_CODE 77
                      LABELS "verification;smoke;dr")
 
+# the exact oscillation of the ocean of layer192-sphere, against the equations it solves
+add_test(NAME verification.ocean.self-test
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/ocean.py self-test)
+set_tests_properties(verification.ocean.self-test PROPERTIES
+                     LABELS "verification;smoke")
+
+# the exact oscillation of a ring of two media on ring432, against the equations it solves, and the
+# polynomials that its initial state is written as
+add_test(NAME verification.ring.self-test
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/ring.py self-test)
+set_tests_properties(verification.ring.self-test PROPERTIES
+                     LABELS "verification;smoke")
+
+# the exact relaxation of a solid that is sheared at a constant rate, against the inverse transform of
+# its modulus and the work of the walls
+add_test(NAME verification.sheared.self-test
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/sheared.py self-test)
+set_tests_properties(verification.sheared.self-test PROPERTIES
+                     LABELS "verification;smoke")
+
+# the exact swing of a layer that softens towards its surfaces, against the equations of motion and
+# the balance of its energies
+add_test(NAME verification.graded.self-test
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/graded.py self-test)
+set_tests_properties(verification.graded.self-test PROPERTIES
+                     LABELS "verification;smoke")
+
+# the exact slip of a fault along a ring on ring432-fault-upright, against the solution by Bessel
+# functions, that of a plane fault and the balance of its energies
+add_test(NAME verification.ringfault.self-test
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/ringfault.py self-test)
+set_tests_properties(verification.ringfault.self-test PROPERTIES
+                     LABELS "verification;dr;smoke")
+
 # every receiver strictly inside a cell of every mesh, but of fault2d-surface, whose cases take
-# receivers of their own (below), as it is the half y > 0 of fault2d-periodic, of box48-lts,
-# whose case puts them at points of its outputs, of the meshes of the waves (below), and of the
-# ones that the run moves to where another one is (box48-small and those of
+# receivers of their own (below), as it is the half y > 0 of fault2d-periodic, and those of the
+# layers and the rings do, of box48-lts, whose case puts them at points of its outputs, of the meshes of the
+# waves (below), and of the ones that the run moves to where another one is (box48-small and those of
 # SEISSOL_PLACED_MESHES); see minimesh.py locate
 get_property(meshes GLOBAL PROPERTY SEISSOL_MINIMESHES)
-list(REMOVE_ITEM meshes fault2d-surface box48-lts box48-small ${SEISSOL_WAVE_MESHES}
-                        ${SEISSOL_PLACED_MESHES})
+list(REMOVE_ITEM meshes fault2d-surface box48-lts box48-small layer192 layer192-sphere ring432 ring432-fault
+     ring432-fault-upright ${SEISSOL_WAVE_MESHES} ${SEISSOL_PLACED_MESHES})
 set(mesh_files "")
 set(mesh_fixtures "")
 foreach (mesh ${meshes})
@@ -275,11 +349,52 @@ add_test(NAME verification.faultreceivers
                  ${SEISSOL_MINIMESH_DIR}/fault1d-bimaterial.puml.h5
                  ${SEISSOL_MINIMESH_DIR}/fault1d-long.puml.h5
                  ${SEISSOL_MINIMESH_DIR}/fault1d-long-bimaterial.puml.h5
-                 ${SEISSOL_MINIMESH_DIR}/fault1d-across.puml.h5)
+                 ${SEISSOL_MINIMESH_DIR}/fault1d-across.puml.h5
+                 ${SEISSOL_MINIMESH_DIR}/matfault48.puml.h5
+                 ${SEISSOL_MINIMESH_DIR}/fault1d-bent.puml.h5
+                 ${SEISSOL_MINIMESH_DIR}/fault1d-bimaterial-bent.puml.h5
+                 ${SEISSOL_MINIMESH_DIR}/fault1d-long-bimaterial-bent.puml.h5)
 set_tests_properties(verification.faultreceivers PROPERTIES
                      FIXTURES_REQUIRED
-                     "minimesh.fault48;minimesh.faultskew48;minimesh.fault1d;minimesh.fault1d-bimaterial;minimesh.fault1d-long;minimesh.fault1d-long-bimaterial;minimesh.fault1d-across"
+                     "minimesh.fault48;minimesh.faultskew48;minimesh.fault1d;minimesh.fault1d-bimaterial;minimesh.fault1d-long;minimesh.fault1d-long-bimaterial;minimesh.fault1d-across;minimesh.matfault48;minimesh.fault1d-bent;minimesh.fault1d-bimaterial-bent;minimesh.fault1d-long-bimaterial-bent"
                      LABELS "verification;smoke;dr")
+
+# the receivers of the layers, near their surface as well as near their bottom
+add_test(NAME verification.receivers-ocean-layer
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/minimesh.py locate
+                 ${CMAKE_CURRENT_SOURCE_DIR}/cases/receiver-ocean-layer.dat
+                 ${SEISSOL_MINIMESH_DIR}/layer192.puml.h5
+                 ${SEISSOL_MINIMESH_DIR}/layer192-sphere.puml.h5)
+set_tests_properties(verification.receivers-ocean-layer PROPERTIES
+                     FIXTURES_REQUIRED "minimesh.layer192;minimesh.layer192-sphere"
+                     LABELS "verification;smoke")
+
+# the receivers of the patchworks, on the presets their meshes are made of
+set(patchwork_files "")
+set(patchwork_fixtures "")
+foreach (mesh mat324-lts fault324-lts periodic324-lts periodic324-lts-bent
+              periodic324-lts-fault-bent box324-lts-bent)
+  list(APPEND patchwork_files ${SEISSOL_MINIMESH_DIR}/${mesh}.puml.h5)
+  list(APPEND patchwork_fixtures minimesh.${mesh})
+endforeach()
+add_test(NAME verification.receivers-patchwork
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/minimesh.py locate
+                 ${CMAKE_CURRENT_SOURCE_DIR}/cases/receiver-patchwork.dat ${patchwork_files})
+set_tests_properties(verification.receivers-patchwork PROPERTIES
+                     FIXTURES_REQUIRED "${patchwork_fixtures}"
+                     LABELS "verification;smoke")
+
+# the receivers of the rings, in both of their layers
+add_test(NAME verification.receivers-ring
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/minimesh.py locate
+                 ${CMAKE_CURRENT_SOURCE_DIR}/cases/receiver-ring.dat
+                 ${SEISSOL_MINIMESH_DIR}/ring432.puml.h5)
+set_tests_properties(verification.receivers-ring PROPERTIES
+                     FIXTURES_REQUIRED "minimesh.ring432"
+                     LABELS "verification;smoke")
 
 # the receivers of the rupture front along y, spread out along it
 add_test(NAME verification.receivers2d
@@ -403,15 +518,19 @@ endif()
 #                      [GENERATE_MESH]
 #                      [REQUIRE key=value ...] [SET Section.Key=Value ...]
 #                      [ENV NAME=VALUE ...] [FILES name ...]
+#                      [CONFIG_MAP group,...:configuration ...]
 #                      [ACTIVITY column:threshold ...]
 #                      [AT_MOST column:bound ...]
 #                      [EXPECT_SUMMARY path=value ...] [EXPECT_LOG regex ...]
 #                      [EXPECT_QUANTITIES output=names ...]
 #                      [RESTART step [RESTART_SET Section.Key=Value ...]]
-#                      [OUTPUT_POINTS degree] [LABELS label ...])
+#                      [OUTPUT_POINTS degree] [SOURCES digits] [LABELS label ...])
 #
 # ACTIVITY and AT_MOST require the largest size of a column of the receivers, on
 # and off the fault, to exceed a threshold and to stay within a bound.
+#
+# CONFIG_MAP gives the entries of equations.ConfigMap, the configurations of the
+# cells by their groups, where there are several (its separator is CMake's).
 #
 # EXPECT_SUMMARY requires values of the run summary, the path through its keys
 # separated by dots: e.g. simulation.cellUpdates, which counts the time steps.
@@ -441,6 +560,9 @@ endif()
 # on top of SET; EXPECT_FAILURE then concerns the restart. Its identity with
 # the case run without a restart is tested directly, so it gets no snapshot.
 #
+# Without a TIMESTEP, a case takes SEISSOL_MINITEST_TIMESTEP, and one on a mesh of
+# curved cells in the order 7 or 8 half of it and twice as many STEPS.
+#
 # A case with LTS steps locally, at the rate 2, as its cells' CFL limits let
 # them: TIMESTEP then samples the volume receivers and, with STEPS, sets the
 # end time, and the run has to put the cells in more than one cluster. SPEEDUP
@@ -458,6 +580,10 @@ endif()
 # A case with OUTPUT_POINTS takes volume receivers at points of the outputs of
 # the wave field and of the free surface instead of those of receiver.dat (see
 # seissol_add_output_check, which sets up such cases).
+#
+# A case with SOURCES has a point source, a force and a moment, in every cell of
+# the media whose digits these are, the last ones of the groups of its mesh; the
+# check `balance` then holds the momentum against the impulse of the forces.
 # ---------------------------------------------------------------------------
 
 file(GLOB SEISSOL_CASE_MODELS "${CMAKE_CURRENT_SOURCE_DIR}/cases/*.yaml")
@@ -472,9 +598,9 @@ endforeach()
 
 function(seissol_add_minitest)
   cmake_parse_arguments(MT
-      "EXPECT_ZERO;NO_SNAPSHOT;SNAPSHOT_EVERYWHERE;LTS;GENERATE_MESH"
-      "NAME;MESH;PARAMETERS;MATERIAL;RANKS;THREADS;STEPS;TIMESTEP;THRESHOLDS;THRESHOLDS_BY;EXPECT_FAILURE;SNAPSHOT_KEY;RESTART;OUTPUT_POINTS;SPEEDUP"
-      "REQUIRE;SET;ENV;FILES;ACTIVITY;AT_MOST;EXPECT_SUMMARY;EXPECT_LOG;EXPECT_QUANTITIES;RESTART_SET;LABELS"
+      "EXPECT_ZERO;NO_SNAPSHOT;SNAPSHOT_EVERYWHERE;LTS;GENERATE_MESH;RING"
+      "NAME;MESH;PARAMETERS;MATERIAL;RANKS;THREADS;STEPS;TIMESTEP;THRESHOLDS;THRESHOLDS_BY;EXPECT_FAILURE;SNAPSHOT_KEY;RESTART;OUTPUT_POINTS;SPEEDUP;SOURCES"
+      "REQUIRE;SET;ENV;FILES;CONFIG_MAP;ACTIVITY;AT_MOST;EXPECT_SUMMARY;EXPECT_LOG;EXPECT_QUANTITIES;RESTART_SET;LABELS"
       ${ARGN})
   if (NOT MT_NAME OR NOT MT_MESH OR NOT MT_PARAMETERS)
     message(FATAL_ERROR "seissol_add_minitest needs NAME, MESH and PARAMETERS")
@@ -491,6 +617,14 @@ function(seissol_add_minitest)
   endif()
   if (NOT MT_TIMESTEP)
     set(MT_TIMESTEP ${SEISSOL_MINITEST_TIMESTEP})
+    if (MT_MESH MATCHES "-bent$" AND "${SEISSOL_VERIFICATION_CONFIG};${MT_SET}" MATCHES "-o[78]-")
+      set(MT_TIMESTEP 3.0517578125e-05)
+      foreach (count MT_STEPS MT_RESTART)
+        if (${count})
+          math(EXPR ${count} "2 * ${${count}}")
+        endif()
+      endforeach()
+    endif()
   endif()
   if (NOT MT_MATERIAL)
     set(MT_MATERIAL "material-{equations}.yaml")
@@ -546,8 +680,14 @@ function(seissol_add_minitest)
   if (MT_SPEEDUP)
     list(APPEND arguments --lts-speedup ${MT_SPEEDUP})
   endif()
+  if (MT_RING)
+    list(APPEND arguments --ring)
+  endif()
   if (MT_OUTPUT_POINTS)
     list(APPEND arguments --output-points ${MT_OUTPUT_POINTS})
+  endif()
+  if (MT_SOURCES)
+    list(APPEND arguments --sources ${MT_SOURCES})
   endif()
   # the band of frequencies an anelastic build fits its mechanisms to
   list(APPEND arguments --set-anelastic "equations.FreqCentral=${SEISSOL_ANELASTIC_CENTRAL}"
@@ -557,6 +697,9 @@ function(seissol_add_minitest)
   endif()
   foreach (entry ${MT_SET})
     list(APPEND arguments --set ${entry})
+  endforeach()
+  foreach (entry ${MT_CONFIG_MAP})
+    list(APPEND arguments --config-map ${entry})
   endforeach()
   foreach (entry ${MT_ENV})
     list(APPEND arguments --env ${entry})
@@ -611,6 +754,14 @@ function(seissol_add_minitest)
            COMMAND ${Python3_EXECUTABLE}
                    ${CMAKE_CURRENT_SOURCE_DIR}/run_case.py ${arguments})
 
+  # on a mesh of curved cells, those of any configuration form their operator at their points, and
+  # some of the configurations of a patchwork do
+  set(timeout ${SEISSOL_CASE_TIMEOUT})
+  if (MT_MESH MATCHES "^(ring|patchwork)|-(bent|sphere)$"
+      AND timeout EQUAL SEISSOL_MINITEST_TIMEOUT)
+    math(EXPR timeout "4 * ${SEISSOL_MINITEST_TIMEOUT}")
+  endif()
+
   math(EXPR slots "${MT_RANKS} * ${MT_THREADS}")
   set_tests_properties(verification.${MT_NAME}${SEISSOL_VERIFICATION_SUFFIX} PROPERTIES
       # the runner reports a configuration this build lacks as skipped, so that
@@ -619,7 +770,7 @@ function(seissol_add_minitest)
       FIXTURES_SETUP case.${SEISSOL_VERIFICATION_CONFIG}.${MT_NAME}
       FIXTURES_REQUIRED "minimesh.${MT_MESH};verification"
       PROCESSORS ${slots}
-      TIMEOUT ${SEISSOL_CASE_TIMEOUT}
+      TIMEOUT ${timeout}
       LABELS "verification;${MT_LABELS}")
 
   string(REPLACE ";" "\", \"" requires_json "${MT_REQUIRE}")
@@ -780,101 +931,530 @@ endfunction()
 #                          [RESTART step] TOLERANCE r SINGLE_TOLERANCE r
 #                          [REQUIRE key=value ...] [SET ...] [ENV ...]
 #                          [EXPECT_LOG regex ...] [LABELS ...])
+# seissol_add_output_check(NAME <name> CONFIGS <configuration> ... MESHES <name>
+#                          PRESET <preset> MATERIAL <file> STATE <file> ...)
 #
 # A wave whose outputs of the wave field and of the free surface are held
 # against volume receivers at points of both, with every field they know: the
 # unknowns, their time integrals, the rotation, the integrated strain rate and
-# the displacements. It runs twice, as a run writes one output of each: with
-# values per cell, evaluated at the centers of four subcells, and, as
-# NAME-vtkhdf, with nodal values of the degree 8, projected onto the output
-# points in L2, which is exact for an order of convergence up to 9. The
-# receivers sample every time step eight times, from which run_case.py outputs
-# integrates exactly what the outputs integrate, for time steps that are the
-# same everywhere. With LTS, the time integrals only agree to the first order
-# in the time step of a cell, in which the outputs add them up. The case then
-# runs longer, sampled once per TIMESTEP, with time steps a quarter of what
-# they would be, and the tolerances have to leave room for the rest.
+# the displacements. Each of the two is written twice, as nodal values of the
+# degree 8, projected onto the output points in L2, which is exact for an order
+# of convergence up to 9, and as values per cell, evaluated at the centers of
+# four subcells. The receivers sample every time step eight times, from which
+# run_case.py outputs integrates exactly what the outputs integrate, for time
+# steps that are the same everywhere. With LTS, the time integrals only agree
+# to the first order in the time step of a cell, in which the outputs add them
+# up. The case then runs longer, sampled once per TIMESTEP, with time steps a
+# quarter of what they would be, and the tolerances have to leave room for the
+# rest.
+#
+# With CONFIGS, the case is a run in all of these configurations at once, on a
+# mesh of a patchwork (see seissol_add_patchwork): every cell writes what its
+# material has, in its order and its precision. On a mesh of curved cells, the
+# outputs of values per cell are left out, as they do not tell where the values
+# are (see output_points in run_case.py).
 # ---------------------------------------------------------------------------
 
 function(seissol_add_output_check)
-  cmake_parse_arguments(OC "LTS" "NAME;MESH;RANKS;THREADS;RESTART;TOLERANCE;SINGLE_TOLERANCE"
-                        "REQUIRE;SET;ENV;EXPECT_LOG;LABELS" ${ARGN})
+  cmake_parse_arguments(OC "LTS"
+      "NAME;MESH;MESHES;PRESET;MATERIAL;STATE;RANKS;THREADS;RESTART;TOLERANCE;SINGLE_TOLERANCE"
+      "CONFIGS;REQUIRE;SET;ENV;EXPECT_LOG;LABELS" ${ARGN})
   set(options "")
-  foreach (option RANKS THREADS RESTART ENV EXPECT_LOG)
+  foreach (option RANKS THREADS RESTART MATERIAL ENV EXPECT_LOG)
     if (OC_${option})
       list(APPEND options ${option} ${OC_${option}})
     endif()
   endforeach()
+  set(step ${SEISSOL_MINITEST_TIMESTEP})
   if (OC_LTS)
     list(APPEND options LTS)
     list(APPEND OC_SET "Discretization.CFL=0.125")
     set(steps 128)
     set(interval 3.90625e-03)
     set(sampling 6.103515625e-05)
+  elseif (OC_CONFIGS)
+    # the step of SEISSOL_PATCHWORK_STEP
+    set(step 1.52587890625e-05)
+    set(steps 24)
+    set(interval 1.220703125e-04)
+    set(sampling 1.9073486328125e-06)
+  elseif (OC_MESH MATCHES "-bent$")
+    # the step that the orders 7 and 8 take there (see seissol_add_minitest)
+    set(step 3.0517578125e-05)
+    set(steps 48)
+    set(interval 4.8828125e-04)
+    set(sampling 3.814697265625e-06)
   else()
     set(steps 24)
     set(interval 4.8828125e-04)
     set(sampling 7.62939453125e-06)
   endif()
+  if ("${OC_MESH}${OC_PRESET}" MATCHES "-bent$")
+    list(APPEND OC_SET "Output.WaveFieldOutput=0" "Output.SurfaceOutput=0")
+  endif()
   # as many as the material with the most quantities has
   set(all "'1 1 1 1 1 1 1 1 1 1 1 1 1'")
   set(degree 8)
-  foreach (form cells vtkhdf)
-    if (form STREQUAL "cells")
-      set(name ${OC_NAME})
-      set(outputs "Output.Refinement=1"
-                  "Output.SurfaceOutputRefinement=1"
-                  "Output.SurfaceProjection='pointwise'")
-    else()
-      set(name ${OC_NAME}-vtkhdf)
-      set(outputs "Output.WaveFieldVtkOrder=${degree}"
-                  "Output.WaveFieldProjection='l2'"
-                  "Output.SurfaceVtkOrder=${degree}")
+  if (OC_CONFIGS)
+    set(mesh ${OC_PRESET})
+    set(case seissol_add_patchwork)
+    list(APPEND options CONFIGS ${OC_CONFIGS} MESHES ${OC_MESHES} PRESET ${OC_PRESET}
+                        STATE ${OC_STATE})
+    list(APPEND OC_SET "Output.RFileName='receiver.dat'")
+    if (NOT OC_CONFIGS MATCHES "-o[78]-")
+      # enough for the orders up to 6, in a third of the size
+      set(degree 5)
+    endif()
+  else()
+    set(mesh ${OC_MESH})
+    set(case seissol_add_minitest)
+    list(APPEND options MESH ${OC_MESH} PARAMETERS wave.par ACTIVITY "v1:1e-12" NO_SNAPSHOT)
+    list(APPEND OC_SET "IniCondition.kVec=0.04 0.05 -0.03")
+  endif()
+  cmake_language(CALL ${case}
+      NAME ${OC_NAME}
+      TIMESTEP ${step}
+      STEPS ${steps}
+      OUTPUT_POINTS ${degree}
+      REQUIRE ${OC_REQUIRE}
+      SET "Output.pickdt=${sampling}"
+          "Output.ReceiverComputeRotation=1"
+          "Output.ReceiverComputeStrainRate=1"
+          "Output.WaveFieldOutput=1"
+          "Output.iOutputMask=${all}"
+          "Output.IntegrationMask=${all}"
+          "Output.WaveFieldComputeRotation=1"
+          "Output.WaveFieldComputeStrain=1"
+          "Output.TimeInterval=${interval}"
+          "Output.Refinement=1"
+          "Output.SurfaceOutput=1"
+          "Output.SurfaceOutputMask=${all}"
+          "Output.SurfaceOutputInterval=${interval}"
+          "Output.SurfaceOutputRefinement=1"
+          "Output.SurfaceProjection='pointwise'"
+          "OutputVolume1.Mask=${all}"
+          "OutputVolume1.IntegrationMask=${all}"
+          "OutputVolume1.ComputeRotation=1"
+          "OutputVolume1.ComputeStrain=1"
+          "OutputVolume1.Interval=${interval}"
+          "OutputVolume1.VtkOrder=${degree}"
+          "OutputVolume1.Projection='l2'"
+          "OutputSurface1.Mask=${all}"
+          "OutputSurface1.Interval=${interval}"
+          "OutputSurface1.VtkOrder=${degree}"
+          ${OC_SET}
+      LABELS "output;${OC_LABELS}"
+      ${options})
+  add_test(NAME verification.outputs.${OC_NAME}${SEISSOL_VERIFICATION_SUFFIX}
+           COMMAND ${Python3_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/run_case.py outputs
+                   --name ${OC_NAME}
+                   --case-result ${SEISSOL_VERIFICATION_DIR}/results/${OC_NAME}.json
+                   --work ${SEISSOL_VERIFICATION_DIR}/work/${OC_NAME}
+                   --timestep ${step}
+                   --tolerance-double ${OC_TOLERANCE}
+                   --tolerance-single ${OC_SINGLE_TOLERANCE}
+                   --result ${SEISSOL_VERIFICATION_DIR}/results/outputs-${OC_NAME}.json)
+  set_tests_properties(verification.outputs.${OC_NAME}${SEISSOL_VERIFICATION_SUFFIX} PROPERTIES
+      SKIP_RETURN_CODE 77
+      FIXTURES_REQUIRED "case.${SEISSOL_VERIFICATION_CONFIG}.${OC_NAME};verification"
+      TIMEOUT ${SEISSOL_MINITEST_TIMEOUT}
+      LABELS "verification;output;${OC_LABELS}")
+  set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
+      "    {\"name\": \"outputs-${OC_NAME}\", \"mesh\": \"${mesh}\", \"requires\": []},\n")
+endfunction()
+
+# ---------------------------------------------------------------------------
+# seissol_add_case_check(NAME <case> MESH <mesh> KIND <kind> CHECK <command>
+#                        [ARGS <argument>...] LABELS <label>...)
+#
+# verification.<kind>.<case>: a command of run_case.py that holds the output of a case against what
+# is known of it, such as its exact solution (kind exact), skipped where the case is.
+# ---------------------------------------------------------------------------
+function(seissol_add_case_check)
+  cmake_parse_arguments(CC "" "NAME;MESH;KIND;CHECK" "ARGS;LABELS" ${ARGN})
+  set(test verification.${CC_KIND}.${CC_NAME}${SEISSOL_VERIFICATION_SUFFIX})
+  add_test(NAME ${test}
+           COMMAND ${Python3_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/run_case.py ${CC_CHECK}
+                   --name ${CC_NAME}
+                   --case-result ${SEISSOL_VERIFICATION_DIR}/results/${CC_NAME}.json
+                   --work ${SEISSOL_VERIFICATION_DIR}/work/${CC_NAME}
+                   ${CC_ARGS}
+                   --result ${SEISSOL_VERIFICATION_DIR}/results/${CC_KIND}-${CC_NAME}.json)
+  set_tests_properties(${test} PROPERTIES
+      SKIP_RETURN_CODE 77
+      FIXTURES_REQUIRED "case.${SEISSOL_VERIFICATION_CONFIG}.${CC_NAME};verification"
+      TIMEOUT ${SEISSOL_MINITEST_TIMEOUT}
+      LABELS "verification;${CC_LABELS}")
+  set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
+      "    {\"name\": \"${CC_KIND}-${CC_NAME}\", \"mesh\": \"${CC_MESH}\", \"requires\": []},\n")
+endfunction()
+
+# ---------------------------------------------------------------------------
+# seissol_add_matched_waves(NEAR <configuration> FAR <configuration> MEDIA <media>
+#                           [VARIANT nodal|curved] [FAULT])
+#
+# Two waves along x that cross the plane between cells of the configuration NEAR and those of FAR,
+# in the media of cases/material-matched-<media>.yaml. These match, so that the waves cross the
+# plane as if it was none, and they are polynomials that each of the configurations holds (see
+# cases/inicondition-matched.yaml): a run follows the exact solution up to the rounding, to which
+# run_case.py two-waves holds its receivers. matched-gts-<near>-<far> takes global time stepping,
+# matched-lts-<near>-<far> a local one that has a cluster on each side of the plane (see mat324-lts
+# in minimesh.py): there, the faster cells evaluate the predictor of a neighbor over their part of
+# its step, in the time basis of its configuration, before they convert it, and the slower ones read
+# what the faster ones have added up over several steps. With VARIANT, both halves compute in their
+# companions of that name, <configuration>-nodal or <configuration>-curved, which hold the waves as
+# well: the media are uniform and the cells are straight (matched-<stepping>-<variant>-...).
+#
+# With FAULT (matched-fault-...), the plane is a fault, which the waves cross as if it was none
+# either, for it has no friction law (see cases/fault-welded.yaml); and the two media, solids, carry
+# shear waves as well (see cases/inicondition-matched-shear.yaml), whose tractions lie in the plane.
+# The cells on both sides of a fault step together, so that with local time stepping, the clusters
+# meet one layer of cells beyond the fault.
+# ---------------------------------------------------------------------------
+function(seissol_add_matched_waves)
+  cmake_parse_arguments(MW "FAULT" "NEAR;FAR;MEDIA;VARIANT" "" ${ARGN})
+  if ("${MW_NEAR}-:${MW_FAR}-" MATCHES "-o[23]-")
+    # the waves are cubic, so that a method below order 4 does not hold them
+    return()
+  endif()
+  set(companions "")
+  set(far ${MW_FAR})
+  set(variant "")
+  if (MW_VARIANT)
+    set(far ${MW_FAR}-${MW_VARIANT})
+    set(variant ${MW_VARIANT}-)
+    set(companions REQUIRE configurations=${MW_NEAR}-${MW_VARIANT} configurations=${far}
+                   SET "equations.Configuration='${MW_NEAR}-${MW_VARIANT}'")
+  endif()
+  set(tolerance 1e-10)
+  if ("${MW_NEAR}:${MW_FAR}" MATCHES "f32")
+    set(tolerance 1e-5)
+  endif()
+  set(matched matched)
+  set(mesh mat324-lts)
+  set(state inicondition-matched.yaml)
+  set(shear "")
+  set(fault "")
+  set(labels "exact;interaction")
+  if (MW_FAULT)
+    set(matched matched-fault)
+    set(mesh fault324-lts)
+    set(state inicondition-matched-shear.yaml)
+    set(shear --shear-speed 2000 --shear-impedance 5e6)
+    set(fault SET "DynamicRupture.FL=0" "DynamicRupture.ModelFileName='fault-welded.yaml'"
+              FILES fault-welded.yaml)
+    list(APPEND labels dr)
+  endif()
+  foreach (stepping gts lts)
+    set(name ${matched}-${stepping}-${variant}${MW_NEAR}-${MW_FAR})
+    set(options "")
+    set(synchronization "")
+    if (stepping STREQUAL "lts")
+      set(options LTS)
+      # Halfway, all cells synchronize (three of the six steps below): the last step before that is
+      # cut off, and what a cell takes from a neighbor in it shows at the receivers afterwards. The
+      # CFL number is the one of wave.par in orders 7 and 8 as well, for which run_case.py lowers
+      # it: nothing grows in so few steps, while in more of them, what happens at the outer ends of
+      # the mesh reaches the receivers.
+      set(synchronization "Output.ReceiverOutputInterval=9.1552734375e-05" "Discretization.CFL=0.5")
     endif()
     seissol_add_minitest(
         NAME ${name}
-        MESH ${OC_MESH}
+        MESH ${mesh}
         PARAMETERS wave.par
-        STEPS ${steps}
-        OUTPUT_POINTS ${degree}
-        REQUIRE ${OC_REQUIRE}
-        SET "IniCondition.kVec=0.04 0.05 -0.03"
-            "Output.pickdt=${sampling}"
-            "Output.ReceiverComputeRotation=1"
-            "Output.ReceiverComputeStrainRate=1"
-            "Output.WaveFieldOutput=1"
-            "Output.iOutputMask=${all}"
-            "Output.IntegrationMask=${all}"
-            "Output.WaveFieldComputeRotation=1"
-            "Output.WaveFieldComputeStrain=1"
-            "Output.TimeInterval=${interval}"
-            "Output.SurfaceOutput=1"
-            "Output.SurfaceOutputMask=${all}"
-            "Output.SurfaceOutputInterval=${interval}"
-            ${outputs}
-            ${OC_SET}
-        ACTIVITY "v1:1e-12"
+        MATERIAL material-matched-${MW_MEDIA}.yaml
+        FILES ${state}
+        TIMESTEP 3.0517578125e-05
+        STEPS 6
+        ${options}
+        ${companions}
+        ${fault}
+        REQUIRE configuration=${MW_NEAR} configurations=${MW_FAR}
+        # the relaxation frequencies are read where a configuration of the run is anelastic
+        SET "equations.ConfigMap='2:${far}'" "equations.FreqCentral=60.0" "equations.FreqRatio=100.0"
+            "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+            "IniCondition.filename='${state}'"
+            ${synchronization}
         NO_SNAPSHOT
-        LABELS "output;${OC_LABELS}"
-        ${options})
-    add_test(NAME verification.outputs.${name}${SEISSOL_VERIFICATION_SUFFIX}
-             COMMAND ${Python3_EXECUTABLE}
-                     ${CMAKE_CURRENT_SOURCE_DIR}/run_case.py outputs
-                     --name ${name}
-                     --case-result ${SEISSOL_VERIFICATION_DIR}/results/${name}.json
-                     --work ${SEISSOL_VERIFICATION_DIR}/work/${name}
-                     --timestep ${SEISSOL_MINITEST_TIMESTEP}
-                     --tolerance-double ${OC_TOLERANCE}
-                     --tolerance-single ${OC_SINGLE_TOLERANCE}
-                     --result ${SEISSOL_VERIFICATION_DIR}/results/outputs-${name}.json)
-    set_tests_properties(verification.outputs.${name}${SEISSOL_VERIFICATION_SUFFIX} PROPERTIES
-        SKIP_RETURN_CODE 77
-        FIXTURES_REQUIRED "case.${SEISSOL_VERIFICATION_CONFIG}.${name};verification"
-        TIMEOUT ${SEISSOL_MINITEST_TIMEOUT}
-        LABELS "verification;output;${OC_LABELS}")
-    set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
-        "    {\"name\": \"outputs-${name}\", \"mesh\": \"${OC_MESH}\", \"requires\": []},\n")
+        ACTIVITY "v1:1e-12"
+        LABELS "${labels};${stepping}")
+    seissol_add_case_check(
+        NAME ${name}
+        MESH ${mesh}
+        KIND exact
+        CHECK two-waves
+        ARGS --speed 4000 --impedance 1e7 ${shear} --tolerance ${tolerance}
+        LABELS ${labels} ${stepping})
   endforeach()
+endfunction()
+
+# ---------------------------------------------------------------------------
+# seissol_add_steady(NAME <name> MEDIA <media> [FAR <configuration>] [FAULT|DIRICHLET]
+#                    [REQUIRE key=value ...])
+#
+# Two steady states of curved cells, of the two media of cases/material-interaction-<media>.yaml,
+# which meet along a curved surface: moving-<name>, a body under a pressure that moves along a
+# straight line (on periodic216-halves-bent), and turning-<name>, one without any stress that turns
+# (on mat48-bent, whose outer surfaces are free and curved as well). Nothing changes in either of
+# them, whatever the media are. A curved cell holds both states as they are, the velocity of the
+# second one from order 3 on, since it is linear in space and thus a polynomial of the coordinates
+# of the reference cell. So the receivers may change by rounding only, to which run_case.py steady
+# holds them; a wrong normal or scale of a face, or a point of a face that is another one in the cell
+# beyond it, changes them by about the size of the state itself. The far half computes in FAR where
+# that is given. The configurations are the bases, whose cells find that they are curved and take
+# the companion that holds such cells (<configuration>-curved), or this one itself. With FAULT
+# (moving-fault-<name> and turning-fault-<name>), the surface between the media is a fault without a
+# friction law, curved as well (on periodic216-fault-bent and matfault48-bent). With DIRICHLET
+# (moving-dirichlet-<name>), the moving body ends at outer surfaces that are curved as well and
+# move along with it, as a condition of Dirichlet type demands there (on mat48-dirichlet-bent).
+# ---------------------------------------------------------------------------
+function(seissol_add_steady)
+  cmake_parse_arguments(ST "FAULT;DIRICHLET" "NAME;MEDIA;FAR" "REQUIRE" ${ARGN})
+  set(tolerance 1e-10)
+  if ("${SEISSOL_VERIFICATION_CONFIG}:${ST_FAR}" MATCHES "f32")
+    set(tolerance 1e-4)
+  endif()
+  set(far "")
+  if (ST_FAR)
+    set(far "equations.ConfigMap='2:${ST_FAR}'")
+  endif()
+  set(moving_mesh periodic216-halves-bent)
+  set(turning_mesh mat48-bent)
+  set(kind "")
+  set(condition "")
+  set(states moving turning)
+  if ("${SEISSOL_VERIFICATION_CONFIG}:${ST_FAR}" MATCHES "-o2-")
+    set(states moving)
+  endif()
+  set(labels "exact;curved")
+  if (ST_FAULT)
+    set(kind fault-)
+    set(moving_mesh periodic216-fault-bent)
+    set(turning_mesh matfault48-bent)
+    set(condition SET "DynamicRupture.FL=0" "DynamicRupture.ModelFileName='fault-welded.yaml'"
+                  FILES fault-welded.yaml)
+    list(APPEND labels dr)
+  elseif (ST_DIRICHLET)
+    set(kind dirichlet-)
+    set(states moving)
+    set(moving_mesh mat48-dirichlet-bent)
+    set(condition SET "equations.BoundaryFileName='boundary-moving.yaml'"
+                  FILES boundary-moving.yaml)
+  endif()
+  foreach (state ${states})
+    set(name ${state}-${kind}${ST_NAME})
+    set(mesh ${${state}_mesh})
+    seissol_add_minitest(
+        NAME ${name}
+        MESH ${mesh}
+        PARAMETERS wave.par
+        MATERIAL material-interaction-${ST_MEDIA}.yaml
+        FILES inicondition-${state}.yaml
+        STEPS 20
+        ${condition}
+        REQUIRE ${ST_REQUIRE}
+        # the relaxation frequencies are read where a configuration of the run is anelastic
+        SET ${far} "equations.FreqCentral=60.0" "equations.FreqRatio=100.0"
+            "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+            "IniCondition.filename='inicondition-${state}.yaml'"
+        NO_SNAPSHOT
+        ACTIVITY "v1:1e-2"
+        LABELS "${labels}")
+    seissol_add_case_check(
+        NAME ${name}
+        MESH ${mesh}
+        KIND exact
+        CHECK steady
+        ARGS --impedance 1e7 --tolerance ${tolerance}
+        LABELS ${labels})
+  endforeach()
+endfunction()
+
+# ---------------------------------------------------------------------------
+# seissol_add_oscillation_check(<body> <name> <mesh> <labels>)
+#
+# Holds the case <name> on the mesh <mesh>, the oscillation of an ocean on a sphere (the body ocean,
+# see ocean.py) or of a ring of two media (ring, see ring.py), against its exact solution, to the
+# table cases/thresholds-<body>.json (run_case.py ocean and ring).
+# ---------------------------------------------------------------------------
+function(seissol_add_oscillation_check body name mesh labels)
+  seissol_add_case_check(
+      NAME ${name}
+      MESH ${mesh}
+      KIND exact
+      CHECK ${body}
+      ARGS --capabilities ${SEISSOL_VERIFICATION_DIR}/capabilities.json
+           --thresholds ${CMAKE_CURRENT_SOURCE_DIR}/cases/thresholds-${body}.json
+      LABELS ${labels})
+endfunction()
+
+# ---------------------------------------------------------------------------
+# seissol_add_ring(NAME <name> MEDIA <media> [FAR <configuration>] [FAULT] [REQUIRE key=value ...])
+#
+# The free oscillation of a ring of the two media of cases/material-ring-<media>.yaml, which meet
+# along a cylinder (ring432): ring-<name>, held against its exact solution (see ring.py). Its waves
+# cross the curved face between the media all the time. The outer half computes in FAR where that is
+# given. The configurations are the bases, whose cells find that they are curved and take the
+# companion that holds such cells, or this one itself. With FAULT (ring-fault-<name>), the face is a
+# fault without a friction law, curved as well, which is no fault at all.
+# ---------------------------------------------------------------------------
+function(seissol_add_ring)
+  cmake_parse_arguments(RG "FAULT" "NAME;MEDIA;FAR" "REQUIRE" ${ARGN})
+  set(far "")
+  if (RG_FAR)
+    set(far "equations.ConfigMap='2:${RG_FAR}'")
+  endif()
+  set(name ring-${RG_NAME})
+  set(mesh ring432)
+  set(labels "exact;curved;interaction")
+  set(fault "")
+  if (RG_FAULT)
+    set(name ring-fault-${RG_NAME})
+    set(mesh ring432-fault)
+    list(APPEND labels dr)
+    # the reference point on the axis lies on the inner side of every face of the fault
+    set(fault SET "DynamicRupture.FL=0" "DynamicRupture.ModelFileName='fault-welded.yaml'"
+                  "DynamicRupture.XRef=0.0" "DynamicRupture.YRef=0.0" "DynamicRupture.ZRef=0.0"
+              FILES fault-welded.yaml)
+  endif()
+  seissol_add_minitest(
+      NAME ${name}
+      MESH ${mesh}
+      PARAMETERS wave.par
+      MATERIAL material-ring-${RG_MEDIA}.yaml
+      RING
+      # about a sixth of a period; the smallest cells need half the usual step
+      STEPS 256
+      TIMESTEP 3.0517578125e-05
+      ${fault}
+      REQUIRE ${RG_REQUIRE}
+      # the relaxation frequencies are read where a configuration of the run is anelastic
+      SET ${far} "equations.FreqCentral=60.0" "equations.FreqRatio=100.0"
+          "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+          "IniCondition.filename='inicondition-ring.yaml'"
+          "Output.RFileName='receiver-ring.dat'"
+      FILES receiver-ring.dat
+      NO_SNAPSHOT
+      ACTIVITY "v1:1e-2"
+      LABELS "${labels}")
+  seissol_add_oscillation_check(ring ${name} ${mesh} "${labels}")
+endfunction()
+
+# ---------------------------------------------------------------------------
+# seissol_add_with_companions(NAME <name> [APPROXIMATE <variant>]
+#                             <arguments of seissol_add_minitest>...)
+#
+# A case on straight cells, each of one material, and the same one in the companions of the
+# configuration it runs in, <name>-nodal and <name>-curved, where the build has them. A companion
+# computes there what its configuration does, but at the points of its cells and faces: compared
+# with it, its receivers differ by rounding, against the largest value of the vector or tensor a
+# quantity belongs to. The companion APPROXIMATE names takes something of the case at other points
+# than the configuration: its result differs by the error of the scheme and is not held against that
+# of the configuration.
+# ---------------------------------------------------------------------------
+function(seissol_add_with_companions)
+  cmake_parse_arguments(WC "" "NAME;APPROXIMATE" "" ${ARGN})
+  seissol_add_minitest(NAME ${WC_NAME} ${WC_UNPARSED_ARGUMENTS})
+  if (SEISSOL_VERIFICATION_CONFIG MATCHES "-(nodal|curved)$")
+    return()
+  endif()
+  set(tolerance 1e-9)
+  if (SEISSOL_VERIFICATION_CONFIG MATCHES "-f32")
+    set(tolerance 1e-4)
+  endif()
+  # The comparisons take the labels of the case as well: ctest runs what a test requires even where
+  # a selection leaves it out, so that one without the label would bring back the cases that
+  # ctest -LE convergence is to leave out.
+  get_property(labels TEST verification.${WC_NAME}${SEISSOL_VERIFICATION_SUFFIX} PROPERTY LABELS)
+  list(REMOVE_ITEM labels verification)
+  foreach (variant nodal curved)
+    set(companion ${SEISSOL_VERIFICATION_CONFIG}-${variant})
+    seissol_add_minitest(
+        NAME ${WC_NAME}-${variant}
+        ${WC_UNPARSED_ARGUMENTS}
+        NO_SNAPSHOT
+        REQUIRE configurations=${companion}
+        SET "equations.Configuration='${companion}'")
+    if (NOT variant STREQUAL "${WC_APPROXIMATE}")
+      seissol_add_comparison(
+          NAME identity-${WC_NAME}-${variant}
+          REFERENCE ${WC_NAME}
+          CANDIDATE ${WC_NAME}-${variant}
+          TOLERANCE ${tolerance}
+          SCALE vector
+          LABELS identity ${labels})
+    endif()
+  endforeach()
+endfunction()
+
+# ---------------------------------------------------------------------------
+# seissol_add_patchwork(NAME <name> CONFIGS <configuration>... MESHES <name> PRESET <preset>
+#                       STATE <file> [ALL_IN <configuration>]
+#                       <arguments of seissol_add_minitest>...)
+#
+# A run in all of CONFIGS at once, from the initial state STATE. Each of them has two groups of
+# cells, of two media, and every cell of PRESET is in one of these groups on its own (--patches of
+# minimesh.py). So any two of them may share a face, and the neighbors of a cell are of several, as
+# the cells around an edge are; the cases of two configurations have one plane between two halves.
+# The number of a group is ten times the place of its configuration in the list, counted from zero,
+# plus the number of its medium in cases/material-patchwork*.yaml: 1 and 2 are the solids, 3 and 4
+# the porous ones, 5 and 6 the fluids. With ALL_IN, every cell computes in that configuration, in
+# the medium that it has anyway. MESHES names the meshes, which the cases with the same CONFIGS
+# share.
+# ---------------------------------------------------------------------------
+function(seissol_add_patchwork)
+  cmake_parse_arguments(PW "" "NAME;MESHES;PRESET;STATE;ALL_IN" "CONFIGS" ${ARGN})
+  set(groups "")
+  set(map "")
+  set(place 0)
+  foreach (config IN LISTS PW_CONFIGS)
+    set(media 1 2)
+    if (config MATCHES "^poroelastic")
+      set(media 3 4)
+    elseif (config MATCHES "acoustic")
+      set(media 5 6)
+    endif()
+    list(TRANSFORM media PREPEND ${place})
+    # a group of the first configuration has no digit in front of the one of its medium
+    list(TRANSFORM media REPLACE "^0" "")
+    list(APPEND groups ${media})
+    string(JOIN "," media ${media})
+    if (PW_ALL_IN)
+      set(config ${PW_ALL_IN})
+    endif()
+    list(APPEND map "${media}:${config}")
+    math(EXPR place "${place} + 1")
+  endforeach()
+  set(mesh patchwork-${SEISSOL_VERIFICATION_CONFIG}-${PW_MESHES}-${PW_PRESET})
+  string(JOIN "," groups ${groups})
+  get_property(meshes GLOBAL PROPERTY SEISSOL_MINIMESHES)
+  if (NOT mesh IN_LIST meshes)
+    seissol_add_minimesh(NAME ${mesh} PRESET ${PW_PRESET} ARGS --patches=${groups})
+    set_property(GLOBAL PROPERTY SEISSOL_PATCHES_${mesh} "${groups}")
+  endif()
+  get_property(patches GLOBAL PROPERTY SEISSOL_PATCHES_${mesh})
+  if (NOT patches STREQUAL groups)
+    message(FATAL_ERROR
+      "The mesh ${mesh} has the groups ${patches}, but ${PW_NAME} needs ${groups}: MESHES names "
+      "the meshes of other CONFIGS already.")
+  endif()
+  seissol_add_minitest(
+      NAME ${PW_NAME}
+      MESH ${mesh}
+      PARAMETERS wave.par
+      FILES ${PW_STATE} receiver-patchwork.dat
+      CONFIG_MAP ${map}
+      # the relaxation frequencies are read where a configuration of the run is anelastic
+      SET "equations.FreqCentral=60.0" "equations.FreqRatio=100.0"
+          "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+          "IniCondition.filename='${PW_STATE}'"
+          "Output.RFileName='receiver-patchwork.dat'"
+      NO_SNAPSHOT
+      ACTIVITY "v1:1e-12"
+      LABELS interaction patchwork
+      ${PW_UNPARSED_ARGUMENTS})
 endfunction()
 
 # ---------------------------------------------------------------------------
@@ -949,33 +1529,46 @@ function(seissol_add_rupture)
 endfunction()
 
 # ---------------------------------------------------------------------------
-# seissol_add_plastic_relaxation(NAME <name> [STEPS n] [SET ...] [LABELS ...])
+# seissol_add_plastic_relaxation(NAME <name> [STEPS n] [MATERIAL file]
+#                                [REQUIRE ...] [SET ...] [FILES ...] [LABELS ...])
 #
 # A uniform initial stress beyond the yield of its Drucker-Prager material
 # (cases/plasticity-overstress.yaml) on periodic162, which has no boundary to
-# send out a wave from: the stress relaxes towards the yield uniformly, as
-# run_case.py plastic computes it in closed form, which holds the volume
-# receivers, the plastic strain of the wave field output, and the plastic
-# moment and the strain energy of the energy output, to rounding.
+# send out a wave from, in any solid: the stress relaxes towards the yield
+# uniformly, as run_case.py plastic computes it step by step, which holds the
+# volume receivers, the plastic strain of the wave field output, as values per
+# cell and as nodal values, and the plastic moment and the strain energy of the
+# energy output, to rounding.
 # ---------------------------------------------------------------------------
 
 function(seissol_add_plastic_relaxation)
-  cmake_parse_arguments(PR "" "NAME;STEPS" "SET;LABELS" ${ARGN})
+  cmake_parse_arguments(PR "" "NAME;STEPS;MATERIAL" "REQUIRE;SET;FILES;LABELS" ${ARGN})
   if (NOT PR_STEPS)
     set(PR_STEPS 64)
+  endif()
+  if (NOT PR_REQUIRE)
+    set(PR_REQUIRE equations=elastic|anisotropic|viscoelastic|poroelastic)
+  endif()
+  set(options)
+  if (PR_MATERIAL)
+    list(APPEND options MATERIAL ${PR_MATERIAL})
   endif()
   seissol_add_minitest(
       NAME ${PR_NAME}
       MESH periodic162
       PARAMETERS wave.par
       STEPS ${PR_STEPS}
-      REQUIRE equations=elastic
+      REQUIRE ${PR_REQUIRE}
+      ${options}
       SET "IniCondition.cICType='Zero'" "equations.Plasticity=1"
           "equations.PlasticityFileName='plasticity-overstress.yaml'"
           "Output.EnergyOutput=1" "Output.EnergyOutputInterval=1.220703125e-04"
           "Output.WaveFieldOutput=1" "Output.TimeInterval=2.44140625e-04"
-          "Output.iPlasticityMask='1 1 1 1 1 1 1'" ${PR_SET}
-      FILES plasticity-overstress.yaml
+          "Output.iPlasticityMask='1 1 1 1 1 1 1'"
+          "OutputVolume1.Interval=2.44140625e-04" "OutputVolume1.VtkOrder=3"
+          "OutputVolume1.Mask='0 0 0 0 0 0 0 0 0'"
+          "OutputVolume1.PlasticityMask='1 1 1 1 1 1 1'" ${PR_SET}
+      FILES plasticity-overstress.yaml ${PR_FILES}
       ACTIVITY "s_xy:1e5"
       NO_SNAPSHOT
       LABELS "plasticity;exact;${PR_LABELS}")
@@ -1127,15 +1720,16 @@ endfunction()
 
 # ---------------------------------------------------------------------------
 # seissol_add_fault1d(NAME <name> FL <law> FAULT <file> [MESH mesh] [STEPS n]
-#                     [MATERIAL file] [REQUIRE capability ...] [LTS]
+#                     [TIMESTEP dt] [MATERIAL file] [REQUIRE capability ...] [LTS]
 #                     [FILES file ...] [SET ...] [LABELS label ...])
 #
 # A friction law on a fault1d mesh, held against the exact solution of the
 # ordinary differential equation that every point of a uniform fault solves
 # there (see fault1d.py), on fault2d, against the one of a forced rupture
-# front (see fault1d.Front), or on fault2d-periodic, fault2d-surface and
+# front (see fault1d.Front), on fault2d-periodic, fault2d-surface and
 # fault2d-cross, against the antiplane rupture of a spectral boundary integral
-# method (see antiplane.py), which needs scipy. The run is a case of its own, without a snapshot,
+# method (see antiplane.py), which needs scipy, or on ring432-fault-upright, against the slip
+# of a closed fault along a ring (see ringfault.py). The run is a case of its own, without a snapshot,
 # since the exact solution is the better reference; the comparison is a test of
 # its own, so that it can be repeated, and its thresholds recorded, without
 # running SeisSol again. Without MATERIAL, the case takes the material of its
@@ -1163,8 +1757,8 @@ endfunction()
 set(SEISSOL_SPECTRAL_DIR ${CMAKE_CURRENT_BINARY_DIR}/solutions)
 
 function(seissol_add_fault1d)
-  cmake_parse_arguments(F1D "LTS" "NAME;FL;FAULT;MESH;STEPS;MATERIAL" "SET;LABELS;REQUIRE;FILES"
-                        ${ARGN})
+  cmake_parse_arguments(F1D "LTS" "NAME;FL;FAULT;MESH;STEPS;TIMESTEP;MATERIAL"
+                        "SET;LABELS;REQUIRE;FILES" ${ARGN})
   if (NOT F1D_MESH)
     set(F1D_MESH fault1d)
   endif()
@@ -1187,6 +1781,9 @@ function(seissol_add_fault1d)
   set(F1D_OPTIONS "")
   if (F1D_LTS)
     set(F1D_OPTIONS LTS)
+  endif()
+  if (F1D_TIMESTEP)
+    list(APPEND F1D_OPTIONS TIMESTEP ${F1D_TIMESTEP})
   endif()
   seissol_add_minitest(
       NAME ${F1D_NAME}
@@ -1307,13 +1904,19 @@ foreach (SEISSOL_VERIFICATION_CONFIG IN LISTS verification_configs)
   endif()
   # what the configuration is, for capabilities.json and the snapshot keys; the quadrature rule of
   # the dynamic rupture faces is the one of the executable
-  foreach (property MATERIALS SOLVERS MECHANISMS ORDERS PRECISIONS SIMULATIONS)
+  foreach (property VARIANTS MATERIALS SOLVERS MECHANISMS ORDERS PRECISIONS SIMULATIONS)
     list(GET SEISSOL_CONFIG_${property} ${index} SEISSOL_CAP_${property})
   endforeach()
   set(SEISSOL_CAP_DRQUADRULE ${DR_QUAD_RULE})
-  # a run of order 7 or 8 takes several times as long as one of order 6
+  # a run of order 7 or 8 takes several times as long as one of order 6, and so does one that forms
+  # its operator at the points of a cell; the space-time predictor of a poroelastic cell does the
+  # latter for all of its functions of time (see "Cost" in docs/weight-adjusted-cells.rst)
   set(SEISSOL_CASE_TIMEOUT ${SEISSOL_MINITEST_TIMEOUT})
-  if (SEISSOL_CAP_ORDERS GREATER_EQUAL 7)
+  if (SEISSOL_CAP_ORDERS GREATER_EQUAL 6
+      AND SEISSOL_VERIFICATION_CONFIG MATCHES "^poroelastic.*-(nodal|curved)$")
+    math(EXPR SEISSOL_CASE_TIMEOUT "20 * ${SEISSOL_MINITEST_TIMEOUT}")
+  elseif (SEISSOL_CAP_ORDERS GREATER_EQUAL 7
+          OR SEISSOL_VERIFICATION_CONFIG MATCHES "-(nodal|curved)$")
     math(EXPR SEISSOL_CASE_TIMEOUT "4 * ${SEISSOL_MINITEST_TIMEOUT}")
   endif()
   set(SEISSOL_BUILD_CONFIGURATION ${SEISSOL_VERIFICATION_CONFIG})

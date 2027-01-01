@@ -15,26 +15,28 @@
 #include "Core/Common/Iterator.h"
 #include "Core/Common/Real.h"
 #include "Core/Common/Typedefs.h"
+#include "Core/Geometry/CellGeometry.h"
 #include "Core/Geometry/CellTransform.h"
 #include "Core/Geometry/FaceTransform.h"
 #include "Core/Geometry/MeshDefinition.h"
 #include "Core/Geometry/MeshReader.h"
 #include "Core/Geometry/MeshTools.h"
 #include "Core/Memory/DataCollector.h"
-#include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Backmap.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Numerical/Transformation.h"
 #include "Core/Parallel/Helper.h"
+#include "Features/DynamicRupture/FaultGeometry.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Output/DataTypes.h"
+#include "Features/DynamicRupture/Output/Geometry.h"
 #include "Features/DynamicRupture/Output/OutputAux.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "GeneratedCode/init.h"
 #include "WavePropagation/Physics/Datastructures.h" // IWYU pragma: keep
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
 #include "WavePropagation/Solver/SolverSelector.h"
-#include "WavePropagation/Solver/Storage.h"
 
 #include <Eigen/Core>
 #include <algorithm>
@@ -42,14 +44,12 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <tuple>
 #include <unordered_map>
 #include <utility>
-#include <utils/logger.h>
 #include <vector>
 #include <yateto.h>
 
@@ -59,11 +59,7 @@ void ReceiverBasedOutputBuilder::setMeshReader(const seissol::geometry::MeshRead
   localRank_ = Mpi::mpi.rank();
 }
 
-void ReceiverBasedOutputBuilder::setLtsData(LTS::Storage& userWpStorage,
-                                            LTS::Backmap& userWpBackmap,
-                                            DynamicRupture::Storage& userDrStorage) {
-  wpStorage_ = &userWpStorage;
-  wpBackmap_ = &userWpBackmap;
+void ReceiverBasedOutputBuilder::setLtsData(DynamicRupture::Storage& userDrStorage) {
   drStorage_ = &userDrStorage;
 }
 
@@ -83,24 +79,70 @@ ConfigId ReceiverBasedOutputBuilder::configOfFace(std::size_t faultFaceIndex) co
 }
 
 namespace {
-struct GhostElement {
-  std::pair<std::size_t, int> data;
-  std::size_t copy{};
-  std::size_t index{};
-};
+void setDirections(FaultDirections& directions,
+                   const double* normal,
+                   const double* tangent1,
+                   const double* tangent2) {
+  std::copy_n(normal, Cell::Dim, directions.faceNormal.begin());
+  std::copy_n(tangent1, Cell::Dim, directions.tangent1.begin());
+  std::copy_n(tangent2, Cell::Dim, directions.tangent2.begin());
+  misc::computeStrikeAndDipVectors(directions.faceNormal, directions.strike, directions.dip);
+}
 
-template <typename T1, typename T2>
-struct HashPair {
-  std::size_t operator()(const std::pair<T1, T2>& data) const {
-    // Taken from: https://stackoverflow.com/questions/2590677/how-do-i-combine-hash-values-in-c0x
-    // (probably any other lcg-like hash function would work as well)
-    const std::hash<T1> hasher1;
-    const std::hash<T2> hasher2;
-    std::size_t seed = hasher1(data.first);
-    seed ^= hasher2(data.second) + 0x9e3779b9 + (seed << 6U) + (seed >> 2U);
-    return seed;
+/// the rotations of the frame `frame`, in the configuration `Cfg` of its face
+template <typename Cfg>
+void setRotations(OutputFrame& frame) {
+  using namespace seissol::transformations;
+  using RotationMatrixViewT = yateto::DenseTensorView<2, double, unsigned>;
+
+  const auto& faultDirections = frame.faultDirections;
+  const auto& faceNormal = faultDirections.faceNormal;
+  const auto& strike = faultDirections.strike;
+  const auto& dip = faultDirections.dip;
+  const auto& tangent1 = faultDirections.tangent1;
+  const auto& tangent2 = faultDirections.tangent2;
+  auto& transform = frame.transform.emplace<FaceTransform<Cfg>>();
+
+  {
+    auto* memorySpace = transform.stressGlbToDipStrikeAligned.data();
+    RotationMatrixViewT rotationMatrixView(memorySpace, {6, 6});
+    inverseSymmetricTensor2RotationMatrix(faceNormal, strike, dip, rotationMatrixView, 0, 0);
   }
-};
+  {
+    auto* memorySpace = transform.stressFaceAlignedToGlb.data();
+    RotationMatrixViewT rotationMatrixView(memorySpace, {6, 6});
+    symmetricTensor2RotationMatrix(faceNormal, tangent1, tangent2, rotationMatrixView, 0, 0);
+  }
+  {
+    auto glbToFaceAligned =
+        init::rotateToFace<Cfg>::view::create(transform.glbToFaceAlignedData.data());
+    seissol::model::getInverseFaceRotationMatrix<Cfg>(
+        faceNormal, tangent1, tangent2, glbToFaceAligned);
+  }
+}
+
+/// the map from the coordinates of the reference face to the ones along the two tangents, inverted
+Eigen::Matrix2d jacobian2d(const geometry::FaceTransform::JacobianT& faceJacobian,
+                           const double* tangent1,
+                           const double* tangent2) {
+  CoordinateT xab{};
+  CoordinateT xac{};
+  CoordinateT t1{};
+  CoordinateT t2{};
+  for (std::size_t d = 0; d < Cell::Dim; ++d) {
+    xab[d] = faceJacobian(d, 0);
+    xac[d] = faceJacobian(d, 1);
+    t1[d] = tangent1[d];
+    t2[d] = tangent2[d];
+  }
+
+  Eigen::Matrix2d matrix;
+  matrix(0, 0) = MeshTools::dot(t1, xab);
+  matrix(0, 1) = MeshTools::dot(t2, xab);
+  matrix(1, 0) = MeshTools::dot(t1, xac);
+  matrix(1, 1) = MeshTools::dot(t2, xac);
+  return matrix.inverse();
+}
 } // namespace
 
 void ReceiverBasedOutputBuilder::initTopology() {
@@ -222,6 +264,32 @@ void ReceiverBasedOutputBuilder::initBasisFunctions() {
     const auto& element = elementsInfo[elementIndex];
     const auto neighborElementIndex = faultInfo[face.faultFaceIndex].neighborElement;
 
+    if (curvedFaces()) {
+      // A curved cell has no affine map to invert. The point is on the face, though: its
+      // coordinates in the minus cell follow from the ones in the plus cell through the reference
+      // face, at the orientation the kernels of the fault evaluate the minus side at (face
+      // relation 1, which the canonical vertex numbering makes the zero orientation).
+      const geometry::ReferenceFaceMap plusFace(faultInfo[face.faultFaceIndex].side);
+      const geometry::ReferenceFaceMap minusFace(faultInfo[face.faultFaceIndex].neighborSide,
+                                                 geometry::FaceOrientation::Rotate0);
+      dispatchConfig(configOfFace(face.faultFaceIndex), [&](auto cfg) {
+        using Cfg = decltype(cfg);
+        for (const auto pointId : topology.pointsOf(faceId)) {
+          const auto& receiver = outputData_->receivers[topology.representative(pointId)];
+          const geometry::CellTransform::VectorEigenT plusReference(receiver.reference.data());
+          const geometry::CellTransform::VectorEigenT minusReference =
+              minusFace.faceToCell(plusFace.cellToFace(plusReference));
+          auto basisFunctions = getPlusMinusBasisFunctions<Cfg>(plusReference, minusReference);
+          basisFunctions.faceBasisPlus =
+              getFaceBasisFunctions<Cfg>(plusReference, faultInfo[face.faultFaceIndex].side);
+          basisFunctions.faceBasisMinus = getFaceBasisFunctions<Cfg>(
+              minusReference, faultInfo[face.faultFaceIndex].neighborSide);
+          topology.points[pointId].basisFunctions = std::move(basisFunctions);
+        }
+      });
+      continue;
+    }
+
     const auto transform = geometry::AffineTransform::fromMeshCell(elementIndex, *meshReader_);
 
     std::array<CoordinateT, Cell::NumVertices> neighborElemCoords{};
@@ -249,78 +317,19 @@ void ReceiverBasedOutputBuilder::initBasisFunctions() {
       using Cfg = decltype(cfg);
       for (const auto pointId : topology.pointsOf(faceId)) {
         const auto& receiver = outputData_->receivers[topology.representative(pointId)];
-        topology.points[pointId].basisFunctions =
+        auto basisFunctions =
             getPlusMinusBasisFunctions<Cfg>(receiver.global, transform, neighborTransform);
+        basisFunctions.faceBasisPlus = getFaceBasisFunctions<Cfg>(
+            receiver.global, transform, faultInfo[face.faultFaceIndex].side);
+        basisFunctions.faceBasisMinus = getFaceBasisFunctions<Cfg>(
+            receiver.global, neighborTransform, faultInfo[face.faultFaceIndex].neighborSide);
+        topology.points[pointId].basisFunctions = std::move(basisFunctions);
       }
     });
   }
 }
 
-void ReceiverBasedOutputBuilder::initDeviceCollectors(bool elementwise) {
-  const auto& faultInfo = meshReader_->getFault();
-  const auto& elementsInfo = meshReader_->getElements();
-
-  auto& topology = outputData_->topology;
-
-  // the copies of an element are gathered separately; hence, the keys carry the copy, too
-  const auto copyCount = wpBackmap_->copyCount();
-
-  std::unordered_map<std::size_t, std::size_t> elementIndices;
-  std::unordered_map<std::pair<int, std::size_t>, GhostElement, HashPair<int, std::size_t>>
-      elementIndicesGhost;
-
-  // The gather arrays are built per face: a face needs the derivatives of its own element and of
-  // its neighbour, no matter how many output points sit on it.
-  for (auto& face : topology.faces) {
-    assert(faultInfo[face.faultFaceIndex].element.hasValue());
-    const auto elementIndex = faultInfo[face.faultFaceIndex].element.value();
-    const auto& element = elementsInfo[elementIndex];
-
-    const auto elementKey = elementIndex * copyCount + face.copy;
-    if (!elementIndices.contains(elementKey)) {
-      elementIndices[elementKey] = elementIndices.size();
-    }
-    face.deviceDataPlus = elementIndices.at(elementKey);
-
-    const auto neighborElementIndex = faultInfo[face.faultFaceIndex].neighborElement;
-    if (neighborElementIndex.hasValue()) {
-      const auto neighborKey = neighborElementIndex.value() * copyCount + face.copy;
-      if (!elementIndices.contains(neighborKey)) {
-        elementIndices[neighborKey] = elementIndices.size();
-      }
-    } else {
-      const auto faultSide = faultInfo[face.faultFaceIndex].side;
-      const auto ghostIndex = std::pair<int, std::size_t>(
-          element.neighborRanks[faultSide], element.mpiIndices[faultSide] * copyCount + face.copy);
-      if (!elementIndicesGhost.contains(ghostIndex)) {
-        const auto index = elementIndicesGhost.size();
-        elementIndicesGhost[ghostIndex] =
-            GhostElement{.data = std::pair<std::size_t, int>(elementIndex, faultSide),
-                         .copy = face.copy,
-                         .index = index};
-      }
-    }
-  }
-
-  // the ghost entries are appended behind the local ones, so their offset is only known once all
-  // local elements have been seen
-  for (auto& face : topology.faces) {
-    const auto neighborElementIndex = faultInfo[face.faultFaceIndex].neighborElement;
-    if (neighborElementIndex.hasValue()) {
-      face.deviceDataMinus =
-          elementIndices.at(neighborElementIndex.value() * copyCount + face.copy);
-    } else {
-      const auto elementIndex = faultInfo[face.faultFaceIndex].element.value();
-      const auto& element = elementsInfo[elementIndex];
-      const auto faultSide = faultInfo[face.faultFaceIndex].side;
-      const auto ghostIndex = std::pair<int, std::size_t>(
-          element.neighborRanks[faultSide], element.mpiIndices[faultSide] * copyCount + face.copy);
-      face.deviceDataMinus = elementIndices.size() + elementIndicesGhost.at(ghostIndex).index;
-    }
-  }
-
-  outputData_->cellCount = elementIndices.size() + elementIndicesGhost.size();
-
+void ReceiverBasedOutputBuilder::initDeviceCollectors([[maybe_unused]] bool elementwise) {
   if constexpr (isDeviceOn()) {
     if (elementwise) {
       // rely on the data that is copied anyways, whatever the configurations of the faces
@@ -328,52 +337,44 @@ void ReceiverBasedOutputBuilder::initDeviceCollectors(bool elementwise) {
       outputData_->deviceDataCollector =
           std::make_unique<seissol::parallel::DataCollectorUntyped>(std::vector<void*>{}, 0, true);
     } else {
-      // setup (sparse) index arrays (for receivers)
+      auto& topology = outputData_->topology;
 
-      // the derivatives are gathered with one element size, which is the one of the configuration
-      // of the faces: an output holds the receivers of one layer
-      std::optional<ConfigId> facesConfig;
-      for (const auto& face : topology.faces) {
-        const auto config = configOfFace(face.faultFaceIndex);
-        if (facesConfig.has_value() && facesConfig.value() != config) {
-          logError() << "The on-fault receiver output of a GPU build requires all fault faces with "
-                        "receivers to compute in the same configuration.";
+      // The traces of the time derivatives that the cells of both sides write on a face, no matter
+      // how many output points sit on it: a set per configuration of the cells, as they are laid
+      // out in it.
+      std::vector<std::vector<void*>> traces;
+      std::vector<std::size_t> traceBytes;
+      std::map<ConfigId, std::size_t> setOfConfig;
+      for (auto& face : topology.faces) {
+        const auto& position = face.position;
+        auto& layer = drStorage_->layer(position.color);
+        const auto& sideConfigs =
+            layer.var<DynamicRupture::FaceInformation>()[position.cell].sideConfigs;
+        const std::array ofSides{
+            layer.var<DynamicRupture::TimeDerivativePlusDevice>()[position.cell],
+            layer.var<DynamicRupture::TimeDerivativeMinusDevice>()[position.cell]};
+        for (std::size_t side = 0; side < ofSides.size(); ++side) {
+          assert(ofSides[side] != nullptr);
+          const auto set = setOfConfig.try_emplace(sideConfigs[side], traces.size()).first->second;
+          if (set == traces.size()) {
+            traces.emplace_back();
+            traceBytes.push_back(dispatchConfig(sideConfigs[side], [](auto cfg) -> std::size_t {
+              using Cfg = decltype(cfg);
+              return seissol::kernels::SolverOf<Cfg>::FaceDerivativesSize * sizeof(Real<Cfg>);
+            }));
+          }
+          face.deviceData[side] = {.set = set, .index = traces[set].size()};
+          traces[set].push_back(ofSides[side]);
         }
-        facesConfig = config;
-      }
-      const auto derivativesBytes =
-          dispatchConfig(facesConfig.value_or(0), [](auto cfg) -> std::size_t {
-            using Cfg = decltype(cfg);
-            return seissol::kernels::SolverOf<Cfg>::DerivativesSize * sizeof(Real<Cfg>);
-          });
-
-      std::vector<void*> indexPtrs(outputData_->cellCount);
-
-      for (const auto& [elementKey, arrayIndex] : elementIndices) {
-        const auto position = wpBackmap_->get(elementKey / copyCount, elementKey % copyCount);
-        const auto config = wpStorage_->layer(position.color).getIdentifier().config;
-        indexPtrs[arrayIndex] = dispatchConfig(config, [&](auto cfg) -> void* {
-          return wpStorage_->lookup<LTS::DerivativesDevice>(cfg, position);
-        });
-        assert(indexPtrs[arrayIndex] != nullptr);
-      }
-      for (const auto& [_, ghost] : elementIndicesGhost) {
-        const auto neighbor = ghost.data;
-        const auto arrayIndex = ghost.index + elementIndices.size();
-
-        const auto position = wpBackmap_->get(neighbor.first, ghost.copy);
-        indexPtrs[arrayIndex] =
-            wpStorage_->lookup<LTS::FaceNeighborsDevice>(position)[neighbor.second];
-        assert(indexPtrs[arrayIndex] != nullptr);
       }
 
-      // The derivatives are in the host-accessible memory of the MPI buffers with
-      // SEISSOL_USM_MPI=1. But the samples get taken on a stream of their own, while the clusters
-      // go on and overwrite the derivatives: then only a copy gathered in the order of the stream
-      // of the cluster holds the data of the step.
+      // The traces are in the host-accessible memory of the MPI buffers with SEISSOL_USM_MPI=1.
+      // But the samples get taken on a stream of their own, while the clusters go on and overwrite
+      // the traces: then only a copy gathered in the order of the stream of the cluster holds the
+      // data of the step.
       const bool hostAccessible = useMPIUSM() && !outputData_->extraRuntime.has_value();
       outputData_->deviceDataCollector = std::make_unique<seissol::parallel::DataCollectorUntyped>(
-          indexPtrs, derivativesBytes, hostAccessible);
+          traces, traceBytes, hostAccessible);
 
       std::vector<std::vector<void*>> variablePointers;
       std::vector<std::size_t> variableSizes;
@@ -405,51 +406,63 @@ void ReceiverBasedOutputBuilder::initDeviceCollectors(bool elementwise) {
 
 void ReceiverBasedOutputBuilder::initFaultDirections() {
   const auto& faultInfo = meshReader_->getFault();
+  auto& topology = outputData_->topology;
 
-  for (auto& face : outputData_->topology.faces) {
-    auto& faultDirections = face.faultDirections;
-    const auto globalIndex = face.faultFaceIndex;
+  for (std::size_t faceId = 0; faceId < topology.faceCount(); ++faceId) {
+    auto& face = topology.faces[faceId];
+    const auto& fault = faultInfo[face.faultFaceIndex];
+    setDirections(face.frame.faultDirections,
+                  fault.normal.data(),
+                  fault.tangent1.data(),
+                  fault.tangent2.data());
 
-    std::copy_n(faultInfo[globalIndex].normal.data(), 3, faultDirections.faceNormal.begin());
-    std::copy_n(faultInfo[globalIndex].tangent1.data(), 3, faultDirections.tangent1.begin());
-    std::copy_n(faultInfo[globalIndex].tangent2.data(), 3, faultDirections.tangent2.begin());
+    if (curvedFaces()) {
+      // A point gives what it evaluates there in the frame it has itself, and turns what it reads
+      // off the quadrature point nearest to it out of the frame there -- the one the friction law
+      // has, from the same transform of the face, so to the bit.
+      const auto transform = geometry::faultFaceTransformOf(face.faultFaceIndex, *meshReader_);
+      const geometry::ReferenceFaceMap plusFace(fault.side);
+      dispatchConfig(configOfFace(face.faultFaceIndex), [&](auto cfg) {
+        using Cfg = decltype(cfg);
+        for (const auto pointId : topology.pointsOf(faceId)) {
+          auto& point = topology.points[pointId];
+          const auto& receiver = outputData_->receivers[topology.representative(pointId)];
+          const auto own =
+              geometry::faultFrameAt(*transform,
+                                     fault,
+                                     plusFace.cellToFace(geometry::CellTransform::VectorEigenT(
+                                         receiver.reference.data())));
+          setDirections(point.frame.emplace().faultDirections,
+                        own.normal.data(),
+                        own.tangent1.data(),
+                        own.tangent2.data());
 
-    misc::computeStrikeAndDipVectors(
-        faultDirections.faceNormal, faultDirections.strike, faultDirections.dip);
+          const auto atQuadraturePoint =
+              geometry::faultFrameAt(*transform, fault, quadraturePoint<Cfg>(point.nearestGpIndex));
+          FaultDirections there{};
+          setDirections(there,
+                        atQuadraturePoint.normal.data(),
+                        atQuadraturePoint.tangent1.data(),
+                        atQuadraturePoint.tangent2.data());
+          point.quadraturePointFrame = quadraturePointFrame(there, point.frame->faultDirections);
+        }
+      });
+    }
   }
 }
 
 void ReceiverBasedOutputBuilder::initRotationMatrices() {
-  using namespace seissol::transformations;
-
-  for (auto& face : outputData_->topology.faces) {
-    const auto& faultDirections = face.faultDirections;
-    const auto& faceNormal = faultDirections.faceNormal;
-    const auto& strike = faultDirections.strike;
-    const auto& dip = faultDirections.dip;
-    const auto& tangent1 = faultDirections.tangent1;
-    const auto& tangent2 = faultDirections.tangent2;
-
+  auto& topology = outputData_->topology;
+  for (std::size_t faceId = 0; faceId < topology.faceCount(); ++faceId) {
+    auto& face = topology.faces[faceId];
     dispatchConfig(configOfFace(face.faultFaceIndex), [&](auto cfg) {
       using Cfg = decltype(cfg);
-      using RotationMatrixViewT = yateto::DenseTensorView<2, double, unsigned>;
-      auto& transform = face.transform.emplace<FaceTransform<Cfg>>();
-
-      {
-        auto* memorySpace = transform.stressGlbToDipStrikeAligned.data();
-        RotationMatrixViewT rotationMatrixView(memorySpace, {6, 6});
-        inverseSymmetricTensor2RotationMatrix(faceNormal, strike, dip, rotationMatrixView, 0, 0);
-      }
-      {
-        auto* memorySpace = transform.stressFaceAlignedToGlb.data();
-        RotationMatrixViewT rotationMatrixView(memorySpace, {6, 6});
-        symmetricTensor2RotationMatrix(faceNormal, tangent1, tangent2, rotationMatrixView, 0, 0);
-      }
-      {
-        auto glbToFaceAligned =
-            init::rotateToFace<Cfg>::view::create(transform.glbToFaceAlignedData.data());
-        seissol::model::getInverseFaceRotationMatrix<Cfg>(
-            faceNormal, tangent1, tangent2, glbToFaceAligned);
+      setRotations<Cfg>(face.frame);
+      for (const auto pointId : topology.pointsOf(faceId)) {
+        auto& point = topology.points[pointId];
+        if (point.frame.has_value()) {
+          setRotations<Cfg>(point.frame.value());
+        }
       }
     });
   }
@@ -471,31 +484,33 @@ void ReceiverBasedOutputBuilder::initOutputVariables(
 
 void ReceiverBasedOutputBuilder::initJacobian2dMatrices() {
   const auto& faultInfo = meshReader_->getFault();
+  auto& topology = outputData_->topology;
 
-  for (auto& outputFace : outputData_->topology.faces) {
+  for (std::size_t faceId = 0; faceId < topology.faceCount(); ++faceId) {
+    auto& face = topology.faces[faceId];
     // the two edge vectors spanning the face are the columns of its Jacobian
     const auto faceJacobian = geometry::AffineFaceTransform::fromMeshCell(
-                                  outputFace.elementIndex, outputFace.localFaceSideId, *meshReader_)
+                                  face.elementIndex, face.localFaceSideId, *meshReader_)
                                   .refToSpaceJacobian(geometry::FaceTransform::FaceVectorT::Zero());
+    const auto& fault = faultInfo[face.faultFaceIndex];
 
-    CoordinateT xab{};
-    CoordinateT xac{};
-    for (std::size_t d = 0; d < Cell::Dim; ++d) {
-      xab[d] = faceJacobian(d, 0);
-      xac[d] = faceJacobian(d, 1);
-    }
-
-    const auto& tangent1 = faultInfo[outputFace.faultFaceIndex].tangent1;
-    const auto& tangent2 = faultInfo[outputFace.faultFaceIndex].tangent2;
-
-    dispatchConfig(configOfFace(outputFace.faultFaceIndex), [&](auto cfg) {
+    dispatchConfig(configOfFace(face.faultFaceIndex), [&](auto cfg) {
       using Cfg = decltype(cfg);
-      Eigen::Matrix2d matrix;
-      matrix(0, 0) = MeshTools::dot(tangent1, xab);
-      matrix(0, 1) = MeshTools::dot(tangent2, xab);
-      matrix(1, 0) = MeshTools::dot(tangent1, xac);
-      matrix(1, 1) = MeshTools::dot(tangent2, xac);
-      std::get<FaceTransform<Cfg>>(outputFace.transform).jacobianT2d = matrix.inverse();
+      std::get<FaceTransform<Cfg>>(face.frame.transform).jacobianT2d =
+          jacobian2d(faceJacobian, fault.tangent1.data(), fault.tangent2.data());
+
+      if (curvedFaces()) {
+        // the rupture velocity is taken at the internal quadrature point nearest to the output
+        // point, so it is the Jacobian there, against the frame there
+        const auto transform = geometry::faultFaceTransformOf(face.faultFaceIndex, *meshReader_);
+        for (const auto pointId : topology.pointsOf(faceId)) {
+          auto& point = topology.points[pointId];
+          const auto at = quadraturePoint<Cfg>(point.nearestInternalGpIndex);
+          const auto frame = geometry::faultFrameAt(*transform, fault, at);
+          std::get<FaceTransform<Cfg>>(point.frame.value().transform).jacobianT2d = jacobian2d(
+              transform->refToSpaceJacobian(at), frame.tangent1.data(), frame.tangent2.data());
+        }
+      }
     });
   }
 }
@@ -552,6 +567,42 @@ void ReceiverBasedOutputBuilder::assignFusedIndices() {
 void ReceiverBasedOutputBuilder::assignCopies() {
   for (auto& geoPoint : outputData_->receivers) {
     geoPoint.copy = static_cast<std::size_t>(geoPoint.simIndex) / fusedSimulations_;
+  }
+}
+
+bool ReceiverBasedOutputBuilder::curvedFaces() const {
+  return AnyCurvilinear && meshReader_->geometryOrder() > 1;
+}
+
+void ReceiverBasedOutputBuilder::placeOnCurvedFaces(Receivers& receivers) const {
+  if (!curvedFaces()) {
+    return;
+  }
+  // the receivers come cell by cell, so the maps of a cell are set up once for all of its receivers
+  std::optional<std::size_t> cell;
+  std::unique_ptr<geometry::CellTransform> curved;
+  std::unique_ptr<geometry::CellTransform> straight;
+  for (auto& receiver : receivers) {
+    if (!receiver.isInside) {
+      continue;
+    }
+    if (cell != receiver.elementIndex.value()) {
+      cell = receiver.elementIndex.value();
+      curved = geometry::cellTransformOf(cell.value(), *meshReader_);
+      straight = std::make_unique<geometry::AffineTransform>(
+          geometry::AffineTransform::fromMeshCell(cell.value(), *meshReader_));
+    }
+    const auto onFace = [&](const geometry::CellTransform::VectorEigenT& reference) {
+      const auto point = curved->refToSpace(reference);
+      return CoordinateT{point(0), point(1), point(2)};
+    };
+    receiver.global = onFace(geometry::CellTransform::VectorEigenT(receiver.reference.data()));
+    // the corners of the triangle are on the plane through the vertices of the face, where the
+    // straight map gives their reference coordinates
+    for (std::size_t vertex = 0; vertex < Face::NumVertices; ++vertex) {
+      auto& corner = receiver.globalTriangle.point(vertex);
+      corner = onFace(straight->spaceToRef(geometry::CellTransform::VectorEigenT(corner.data())));
+    }
   }
 }
 

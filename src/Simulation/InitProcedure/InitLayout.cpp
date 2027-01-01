@@ -28,6 +28,7 @@
 #include "Simulation/InitProcedure/Features.h"
 #include "Simulation/Parameters/OutputParameters.h"
 #include "Simulation/SeisSol.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Setup/Engine.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 
@@ -78,10 +79,10 @@ json::Value ltsSection(const ClusterLayout& layout) {
  * otherwise overlap: apart, the interior cells compute while the copy cells wait for the halo; in
  * one layer, all of them wait. What a layer costs comes from the proxy, for each configuration of
  * the run (see solver::measureLayerCost); how long the halo takes, from the links to the neighbor
- * ranks (see measureNeighborLinks) and the size of an integral of a ghost cell. A saving
- * counts only beyond the noise of the measurements, a few percent of the time of the combined
- * layer. The choice is the rank's own: combining leaves the halo as it is. Records the measurements
- * in `summary`. Collective.
+ * ranks (see measureNeighborLinks) and the size of the trace of an integral of a ghost cell. A
+ * saving counts only beyond the noise of the measurements, a few percent of the time of the
+ * combined layer. The choice is the rank's own: combining leaves the halo as it is. Records the
+ * measurements in `summary`. Collective.
  */
 CombinedLayers combineByMeasurement(MeshLayout& layout,
                                     const LTSColorMap& colorMap,
@@ -115,12 +116,12 @@ CombinedLayers combineByMeasurement(MeshLayout& layout,
   }
 
   const auto links = measureNeighborLinks(layout);
-  // a ghost cell sends an integral at least, of each copy of the cells
+  // a ghost cell sends the trace of its integral on a face at least, of each copy of the cells
   std::vector<std::size_t> bytesPerCell(colorMap.size(), 0);
   for (std::size_t color = 0; color < colorMap.size(); ++color) {
     bytesPerCell[color] = dispatchConfig(colorMap.argument(color).config, [&](auto cfg) {
       using Cfg = decltype(cfg);
-      return kernels::SolverOf<Cfg>::IntegralsSize * sizeof(Real<Cfg>) * copyCount;
+      return kernels::SolverOf<Cfg>::FaceTraceSize * sizeof(Real<Cfg>) * copyCount;
     });
   }
   const auto halo = haloTimes(layout, colorMap, links, bytesPerCell);
@@ -246,9 +247,17 @@ bool needsIntegrals(const parameters::OutputParameters& output) {
 SimulationSettings simulationSettings(seissol::SeisSol& seissolInstance) {
   const auto& seissolParams = seissolInstance.parameters();
   const auto& runConfigs = seissolParams.runConfigs;
-  const auto settings = SimulationSettings(needsIntegrals(seissolParams.output),
-                                           runConfigs.simulationCount,
-                                           configValue(runConfigs.config).numSimulations);
+  auto settings = SimulationSettings(needsIntegrals(seissolParams.output),
+                                     runConfigs.simulationCount,
+                                     configValue(runConfigs.config).numSimulations);
+  // the samples of the material inside the cells, where the run takes them
+  settings.materialNodal = seissolParams.wavePropagation.materialNodal;
+  // a flux buffer for every cell where one of this rank is weight-adjusted: the cells that are and
+  // the ones that are not then share their clusters (see WeightAdjustable)
+  settings.weightAdjusted =
+      AnyWeightAdjustable &&
+      std::ranges::any_of(seissolInstance.meshReader().getElements(),
+                          [](const auto& element) { return element.weightAdjusted; });
 
   // if we need more simulations than the cells fuse, use copies of the cells for the others
   const auto copyCount = settings.copyCount();

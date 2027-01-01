@@ -26,6 +26,7 @@ void DynamicRupture::addTo(Storage& storage) {
   storage.add<TimeDerivativeMinus>(mask, Alignment, AllocationMode::HostOnly, true);
   storage.add<TimeDerivativePlusDevice>(mask, Alignment, AllocationMode::HostOnly, true);
   storage.add<TimeDerivativeMinusDevice>(mask, Alignment, AllocationMode::HostOnly, true);
+  storage.add<OtherSides>(mask, Alignment, AllocationMode::HostOnly, true);
   storage.add<ImposedStatePlus>(mask, PagesizeHeap, allocationModeDR());
   storage.add<ImposedStateMinus>(mask, PagesizeHeap, allocationModeDR());
   storage.add<GodunovData>(mask, Alignment, allocationModeDR());
@@ -44,6 +45,8 @@ void DynamicRupture::addTo(Storage& storage) {
   storage.add<StressSourcePressure>(mask, Alignment, allocationModeDR(), true, stressSourceCount);
   storage.add<StressSourceOnset>(mask, Alignment, allocationModeDR(), true, stressSourceCount);
   storage.add<StressSourceRiseTime>(mask, Alignment, allocationModeDR(), true, stressSourceCount);
+  storage.add<StressSourceIsTraction>(
+      mask, Alignment, AllocationMode::HostOnly, true, stressSourceCount);
 
   storage.add<RuptureTimePending>(mask, Alignment, allocationModeDR());
   storage.add<DynStressTime>(mask, Alignment, allocationModeDR());
@@ -62,8 +65,8 @@ void DynamicRupture::addTo(Storage& storage) {
   storage.add<QInterpolatedMinus>(mask, Alignment, allocationModeDR());
 
   if constexpr (isDeviceOn()) {
-    storage.add<IdofsPlusOnDevice>(LayerMask(), Alignment, AllocationMode::DeviceOnly);
-    storage.add<IdofsMinusOnDevice>(LayerMask(), Alignment, AllocationMode::DeviceOnly);
+    storage.add<TracesOnDevice>(LayerMask(), Alignment, AllocationMode::DeviceOnly);
+    storage.add<SidesOnDevice>(LayerMask(), Alignment, AllocationMode::DeviceOnly);
   }
 }
 
@@ -193,6 +196,17 @@ void LTSImposedSlipRatesGaussian::addTo(Storage& storage) {
   LTSImposedSlipRates::addTo(storage);
   const auto mask = initializer::LayerMask(Ghost);
   storage.add<RiseTime>(mask, Alignment, allocationModeDR(), true);
+}
+
+void FaultSides::addTo(Storage& storage) {
+  using namespace seissol::initializer;
+  const auto mask = LayerMask(Ghost);
+  Faces::addTo(storage);
+  storage.add<SideInformation>(mask, Alignment, AllocationMode::HostOnly, true);
+  storage.add<ImposedState>(mask, PagesizeHeap, allocationModeDR());
+  storage.add<FluxSolver>(mask, Alignment, allocationModeDR());
+  storage.add<GodunovData>(mask, Alignment, allocationModeDR());
+  storage.add<Absorption>(mask, Alignment, allocationModeDR());
 }
 
 } // namespace seissol

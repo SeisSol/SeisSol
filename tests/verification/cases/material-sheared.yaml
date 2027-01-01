@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A solid that changes along z, which goes from -50 to 50 in walls162: its shear modulus almost
+# doubles, and its quality factors quadruple, from 20 to 80 for the shear waves. In the lowest
+# cells, a third as high, the modulus grows by 28 % and the quality factors double. A poroelastic
+# solid has pores as well, whose permeability falls to an eleventh, and by more than a factor of
+# four within the uppermost cells. The drag on the fluid grows by as much there: it stops the
+# fluid within 17 us at the bottom and within 1.5 us at the top.
+!Switch
+[rho, mu, lambda, Qp, Qs, permeability]: !AffineMap
+  matrix:
+    rho: [0.0, 0.0, 4.0]
+    mu: [0.0, 0.0, 1.0e8]
+    lambda: [0.0, 0.0, 0.8e8]
+    Qp: [0.0, 0.0, 1.2]
+    Qs: [0.0, 0.0, 0.6]
+    permeability: [0.0, 0.0, -1.0e-14]
+  translation:
+    rho: 2700.0
+    mu: 1.7e10
+    lambda: 1.6e10
+    Qp: 100.0
+    Qs: 50.0
+    permeability: 6.0e-13
+[porosity, tortuosity, viscosity, bulk_solid, rho_fluid, bulk_fluid]: !ConstantMap
+  map:
+    porosity: 0.2
+    tortuosity: 3.0
+    viscosity: 1.0e-3
+    bulk_solid: 8.0e10
+    rho_fluid: 1040.0
+    bulk_fluid: 2.5e9

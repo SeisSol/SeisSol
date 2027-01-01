@@ -132,6 +132,7 @@ We gratefully acknowledge the funding of the German Research Foundation (as part
   performance-measurement
   strong-scaling
   attenuation
+  off-fault-plasticity
   physical-models
   scaling
   known-issues
@@ -172,6 +173,10 @@ We gratefully acknowledge the funding of the German Research Foundation (as part
   :caption: Developer Guide
 
   basic-code-structure
+  curvilinear-elements
+  weight-adjusted-cells
+  interface-flux
+  face-traces
   architecture
   extending-seissol
   verification-suite

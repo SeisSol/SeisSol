@@ -16,7 +16,9 @@
 #include "Core/TimeStepping/Compute/CellClusterFactory.h"
 #include "Core/TimeStepping/Compute/ComputeCluster.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
+#include "WavePropagation/Output/SurfaceStorage.h"
 #include "WavePropagation/Physics/InitialField.h"
+#include "WavePropagation/Solver/BoundaryStorage.h"
 
 #include <memory>
 #include <vector>
@@ -27,14 +29,18 @@ namespace seissol::solver {
 class WaveClusterFactory : public CellClusterFactory {
   public:
   /// With the global data `globalData` of the configurations `configs`, the initial conditions of
-  /// the cells of each configuration (by its id), and the gravitational acceleration of the free
-  /// surface.
+  /// the cells of each configuration (by its id), the gravitational acceleration of the free
+  /// surface, and the data of the faces of the boundary conditions (`boundaryStorages`) and the
+  /// displacements of the faces of the surface (`surfaceStorage`), which cells without such faces
+  /// may leave out.
   WaveClusterFactory(
       RunContext& run,
       GlobalDataStore& globalData,
       std::vector<ConfigId> configs,
       const std::vector<std::vector<std::unique_ptr<physics::InitialField>>>& initialConditions,
-      double gravitationalAcceleration);
+      double gravitationalAcceleration,
+      Boundary::Storages* boundaryStorages,
+      SurfaceLTS::Storage* surfaceStorage);
 
   std::unique_ptr<CellCluster> makeCluster(LTS::Layer& layer,
                                            const initializer::ClusterLayout& clusterLayout,
@@ -47,6 +53,8 @@ class WaveClusterFactory : public CellClusterFactory {
   std::vector<ConfigId> configs_;
   const std::vector<std::vector<std::unique_ptr<physics::InitialField>>>& initialConditions_;
   double gravitationalAcceleration_;
+  Boundary::Storages* boundaryStorages_;
+  SurfaceLTS::Storage* surfaceStorage_;
 };
 
 } // namespace seissol::solver

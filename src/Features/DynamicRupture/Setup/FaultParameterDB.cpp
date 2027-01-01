@@ -14,16 +14,21 @@
 #include "Core/Common/Real.h"
 #include "Core/Data/DataReader.h"
 #include "Core/Data/DataTable.h"
+#include "Core/Geometry/CellGeometry.h"
 #include "Core/Geometry/CellToVertexArray.h"
 #include "Core/Geometry/CellTransform.h"
 #include "Core/Geometry/FaceTransform.h"
 #include "Core/Geometry/MeshDefinition.h"
 #include "Core/Geometry/MeshReader.h"
+#include "Core/Geometry/PointGenerators.h"
 #include "Core/Geometry/QueryGenerator.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/tensor.h"
 
+#include <Eigen/Core>
+#include <algorithm>
+#include <array>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -49,10 +54,10 @@ data::DataTable FaultGPGenerator<Cfg>::generate() const {
   struct FaultFace {
     std::size_t element{0};
     std::int8_t side{0};
-    seissol::geometry::AffineFaceTransform transform;
+    // through the map of the face, which is curved where the cell is
+    std::shared_ptr<const seissol::geometry::FaceTransform> transform;
   };
   const std::vector<Fault>& fault = meshReader_.getFault();
-  const auto cellToVertex = CellToVertexArray::fromMeshReader(meshReader_);
   const auto faces = std::make_shared<std::vector<FaultFace>>();
   faces->reserve(faceIDs_.size());
   for (const auto& faultId : faceIDs_) {
@@ -71,12 +76,10 @@ data::DataTable FaultGPGenerator<Cfg>::generate() const {
       // the canonical vertex numbering pins the face orientation index to zero
       sideOrientation = seissol::geometry::FaceOrientation::Rotate0;
     }
-    faces->push_back(
-        FaultFace{.element = element,
-                  .side = side,
-                  .transform = seissol::geometry::AffineFaceTransform(
-                      seissol::geometry::AffineTransform(cellToVertex.elementCoordinates(element)),
-                      seissol::geometry::ReferenceFaceMap(side, sideOrientation))});
+    faces->push_back(FaultFace{.element = element,
+                               .side = side,
+                               .transform = seissol::geometry::faceTransformOf(
+                                   element, side, meshReader_, sideOrientation)});
   }
 
   data::DataTable table(NumPoints * faceIDs_.size());
@@ -94,7 +97,7 @@ data::DataTable FaultGPGenerator<Cfg>::generate() const {
                   ? seissol::geometry::FaceTransform::FaceVectorT(pointsView(n, 0),
                                                                   pointsView(n, 1))
                   : seissol::geometry::FaceTransform::FaceVectorT(Face::ReferenceBarycenter.data());
-          const auto point = (*faces)[q / NumPoints].transform.refToSpace(localPoints);
+          const auto point = (*faces)[q / NumPoints].transform->refToSpace(localPoints);
           for (std::size_t dim = 0; dim < Cell::Dim; ++dim) {
             xyz[i * Cell::Dim + dim] = point(dim);
           }
@@ -106,6 +109,95 @@ data::DataTable FaultGPGenerator<Cfg>::generate() const {
           const auto& face = (*faces)[(first + i) / NumPoints];
           out[i] = elements[face.element].faultTags[face.side];
         }
+      });
+  return table;
+}
+
+data::DataTable FaultSidesGenerator::generate() const {
+  const std::vector<Fault>& fault = meshReader_.getFault();
+  const std::vector<Element>& elements = meshReader_.getElements();
+  const auto cellToVertex = CellToVertexArray::fromMeshReader(meshReader_);
+
+  // the barycentre and the group of the cell on one side of a fault face, given by the element
+  // on this rank that has the face and the side of it; the cell across is a ghost cell where the
+  // element has no neighbor on this rank there
+  struct SideCell {
+    Eigen::Vector3d barycenter{Eigen::Vector3d::Zero()};
+    int group{0};
+  };
+  const auto ownCell = [&](std::size_t element) {
+    SideCell cell{.barycenter = Eigen::Vector3d::Zero(), .group = elements[element].group};
+    for (const auto& vertex : cellToVertex.elementCoordinates(element)) {
+      cell.barycenter += vertex / Cell::NumVertices;
+    }
+    return cell;
+  };
+  const auto cellAcross = [&](std::size_t element, std::int8_t side) {
+    const auto& own = elements[element];
+    if (own.neighbors[side].hasValue()) {
+      return ownCell(own.neighbors[side].value());
+    }
+    const auto linear =
+        meshReader_.toLinearGhostlayer().at({own.neighborRanks[side], own.mpiIndices[side]});
+    const auto& ghost = meshReader_.linearGhostlayer()[linear];
+    const auto& metadata =
+        meshReader_.getGhostlayerMetadata().at(ghost.rank)[ghost.inRankIndices[0]];
+    SideCell cell{.barycenter = Eigen::Vector3d::Zero(), .group = metadata.group};
+    for (const auto& vertex : metadata.vertices) {
+      for (std::size_t d = 0; d < Cell::Dim; ++d) {
+        cell.barycenter(d) += vertex[d] / Cell::NumVertices;
+      }
+    }
+    return cell;
+  };
+
+  // every point, with the group of its cell; few enough to be set up at once
+  const auto points = std::make_shared<std::vector<Eigen::Vector3d>>();
+  const auto groups = std::make_shared<std::vector<std::int32_t>>();
+  points->reserve(sides_.size() * points_.size());
+  groups->reserve(sides_.size() * points_.size());
+  for (const auto& faultSide : sides_) {
+    const Fault& f = fault.at(faultSide.meshFace);
+    // the points as the fault places them (see FaultGPGenerator): through the face of the plus
+    // side where that side is on this rank, otherwise through the face of the minus side, whose
+    // orientation the canonical vertex numbering pins to zero
+    std::size_t element = 0;
+    std::int8_t side = 0;
+    auto sideOrientation = seissol::geometry::FaceOrientation::Local;
+    if (f.element.hasValue()) {
+      element = f.element.value();
+      side = f.side;
+    } else {
+      assert(f.neighborElement.hasValue());
+      element = f.neighborElement.value();
+      side = f.neighborSide;
+      sideOrientation = seissol::geometry::FaceOrientation::Rotate0;
+    }
+    const bool onSideOfElement = (faultSide.side == 0) == f.element.hasValue();
+    const auto cell = onSideOfElement ? ownCell(element) : cellAcross(element, side);
+    // through the map of the face, which is curved where the cell is
+    const auto face =
+        seissol::geometry::faceTransformOf(element, side, meshReader_, sideOrientation);
+
+    for (const auto& point : points_) {
+      points->emplace_back((1 - InwardPull) * face->refToSpace(point) +
+                           InwardPull * cell.barycenter);
+      groups->push_back(cell.group);
+    }
+  }
+
+  data::DataTable table(points->size());
+  bindPointSet(
+      table,
+      [points](std::size_t first, std::size_t count, double* xyz) {
+        for (std::size_t i = 0; i < count; ++i) {
+          for (std::size_t dim = 0; dim < Cell::Dim; ++dim) {
+            xyz[i * Cell::Dim + dim] = (*points)[first + i](dim);
+          }
+        }
+      },
+      [groups](std::size_t first, std::size_t count, std::int32_t* out) {
+        std::copy_n(groups->begin() + first, count, out);
       });
   return table;
 }

@@ -84,6 +84,10 @@ FaultImpedance<MaterialT> computeFaultImpedance(const MaterialT& plusLocal,
  * poroelastic, where the stored fourth traction component is +p while its energy conjugate partner
  * is -p. That part costs an eigendecomposition per call, everything before it a few matrix
  * products -- hence the switch, so that the cheap half can run in release builds as well.
+ *
+ * An admittance may be zero for a component of the traction, up to rounding: a solid without a
+ * fluid next to a poroelastic one lets no fluid through (see faultMedium()). Then that of the other
+ * side is not, as eta tells.
  */
 template <typename MaterialT>
 std::optional<std::string> checkFaultImpedance(const FaultImpedance<MaterialT>& impedance,
@@ -100,11 +104,12 @@ std::optional<std::string> checkFaultImpedance(const FaultImpedance<MaterialT>& 
     const double scale = adjusted.cwiseAbs().maxCoeff();
     return (scale == 0.0) ? 0.0 : (adjusted - adjusted.transpose()).cwiseAbs().maxCoeff() / scale;
   };
-  const auto smallestEigenvalue = [&signature](const Matrix& matrix) {
+  // the smallest eigenvalue, relative to the largest one
+  const auto definiteness = [&signature](const Matrix& matrix) {
     const Matrix adjusted = matrix * signature;
     const Matrix symmetric = 0.5 * (adjusted + adjusted.transpose());
     const Eigen::SelfAdjointEigenSolver<Matrix> solver(symmetric, Eigen::EigenvaluesOnly);
-    return solver.eigenvalues().minCoeff();
+    return solver.eigenvalues().minCoeff() / solver.eigenvalues().cwiseAbs().maxCoeff();
   };
 
   std::ostringstream message;
@@ -140,9 +145,9 @@ std::optional<std::string> checkFaultImpedance(const FaultImpedance<MaterialT>& 
               << symmetryError;
       return message.str();
     }
-    if (smallestEigenvalue(impedance.admittancePlus) <= 0.0 ||
-        smallestEigenvalue(impedance.admittanceMinus) <= 0.0 ||
-        smallestEigenvalue(impedance.eta) <= 0.0) {
+    if (definiteness(impedance.admittancePlus) < -tolerance ||
+        definiteness(impedance.admittanceMinus) < -tolerance ||
+        definiteness(impedance.eta) <= 0.0) {
       message << "fault impedance is not positive definite";
       return message.str();
     }

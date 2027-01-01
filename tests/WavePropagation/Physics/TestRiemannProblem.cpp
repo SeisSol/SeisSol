@@ -7,5 +7,5 @@
 
 #include <doctest.h>
 
-#include "FaceCoupling.t.h"
+#include "FaceCoupling.t.h" // IWYU pragma: keep
 #include "GodunovState.t.h"

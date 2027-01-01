@@ -15,6 +15,7 @@
 #include "ImpedanceLayout.t.h" // IWYU pragma: keep
 #include "MaterialConfig.t.h"
 #include "MaterialInvariants.t.h"
+#include "MaterialSampling.t.h"    // IWYU pragma: keep
 #include "PlaneWaveDispersion.t.h" // IWYU pragma: keep
 #include "Quantities.t.h"
 #include "ViscoAcousticMaterial.t.h"

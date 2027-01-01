@@ -167,6 +167,21 @@ rate-and-state laws and the initial strength of the Prakash-Clifton regularizati
 leave it out as well, so that the rupture changes with these laws where the initial state or a
 nucleation in effect at the start has a pore pressure. In media without pores, the results stay.
 
+The plasticity of porous and of anisotropic solids
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the plasticity takes the pressure in the pores and the compliance of the solid)
+
+A poroelastic solid yields by its effective stress, to which the pressure of the waves in the pores
+belongs. It used to yield by the total stress, so that a rising pressure in the pores did not weaken
+it.
+
+The plastic strain of an anisotropic solid follows from the released stress by the compliance of the
+solid. It used to be the released stress over twice the mean shear modulus, as in an isotropic one;
+for the rock of the example in :ref:`anisotropic`, that was off by some 80 per cent. The accumulated
+plastic strain and the plastic moment change with it, the stress and the wave field do not.
+
+See :ref:`off-fault-plasticity`.
+
 The Prakash-Clifton regularization in anisotropic media
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 (since the regularized strength follows the normal stress that the slip changes)
@@ -694,3 +709,19 @@ Tetrahedra with the wrong orientation are now reoriented, instead of stopping Se
 
 Custom memory layout files (see ``MEMORY_LAYOUT`` in :ref:`build_parameters`) describe the neighbor flux
 matrices as ``fPrT(0)`` to ``fPrT(3)``. Entries for ``rT`` and ``fP`` are still accepted, but no longer have an effect.
+
+Face Traces
+~~~~~~~~~~~
+
+(since after 1.3.2, October 2026)
+
+After its predictor, every cell writes the trace of its time integral on each of its faces, and the corrector
+of a face works from the two traces of that face alone, instead of reading the time integrals of the cell and of
+its neighbors. The build options ``PREMULTIPLY_FLUX``, ``DEVICE_COMBINE_LOCAL_FLUX`` and
+``DEVICE_EXPERIMENTAL_EXPLICIT_KERNELS`` are gone, as are the options ``--enable_premultiply_flux`` and
+``--disable_premultiply_flux`` of the code generator.
+
+Custom memory layout files (see ``MEMORY_LAYOUT`` in :ref:`build_parameters`) may still contain entries for
+``rDivM``, ``fMrT``, ``fPrT``, ``rT`` and ``fP``, but no kernel reads these matrices any more.
+
+Results differ from those of earlier versions by round-off.

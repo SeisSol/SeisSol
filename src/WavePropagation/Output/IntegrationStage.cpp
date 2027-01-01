@@ -12,6 +12,7 @@
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Parallel/Runtime/Stream.h"
 #include "Core/TimeStepping/Actor/StepParams.h"
+#include "Core/TimeStepping/Compute/CellStage.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Solver/Storage.h"
 
@@ -32,7 +33,8 @@ void IntegrationStage<Cfg>::beginCorrection(const seissol::solver::StepParams& p
 }
 
 template <typename Cfg>
-std::size_t IntegrationStage<Cfg>::correctCell(std::size_t /*cell*/, LTS::Ref<Cfg>& data) {
+seissol::solver::CellCounts IntegrationStage<Cfg>::correctCell(std::size_t /*cell*/,
+                                                               LTS::Ref<Cfg>& data) {
   auto* __restrict integral = data.template get<LTS::Integrals>();
   const auto* __restrict dofs = data.template get<LTS::Dofs>();
   const auto timestep = timestep_;
@@ -42,7 +44,7 @@ std::size_t IntegrationStage<Cfg>::correctCell(std::size_t /*cell*/, LTS::Ref<Cf
   for (std::size_t dof = 0; dof < tensor::Q<Cfg>::size(); ++dof) {
     integral[dof] += timestep * dofs[dof];
   }
-  return 0;
+  return {};
 }
 
 template <typename Cfg>

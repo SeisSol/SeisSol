@@ -28,7 +28,6 @@ template <typename Cfg, typename TPMethod>
 class AgingLaw : public SlowVelocityWeakeningLaw<Cfg, AgingLaw<Cfg, TPMethod>, TPMethod> {
   public:
   using real = Real<Cfg>;
-  using Parameters = RateAndStateParameters<Cfg>;
 
   /**
    * Integrates the state variable ODE in time
@@ -43,15 +42,17 @@ class AgingLaw : public SlowVelocityWeakeningLaw<Cfg, AgingLaw<Cfg, TPMethod>, T
    * @param localSlipRate \f$ V \f$
    * @return \f$ \Psi(t) \f$
    */
-  /// generic over the scalar the slip rate arrives in; see SlowVelocityWeakeningLaw::StateScalar
-  template <typename S>
-  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S stateVariableAt(const Parameters& parameters,
-                                                                    std::uint32_t pointIndex,
-                                                                    real stateVarReference,
-                                                                    real timeIncrement,
-                                                                    S localSlipRate) {
+  /// generic over the scalar the slip rate arrives in, which takes in the constants as well; see
+  /// SlowVelocityWeakeningLaw::StateScalar
+  template <typename S, common::RangeType Type>
+  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S
+      stateVariableAt(const RateAndStateParameters<Cfg, Type>& parameters,
+                      std::uint32_t pointIndex,
+                      decltype(valueOf(S{})) stateVarReference,
+                      decltype(valueOf(S{})) timeIncrement,
+                      S localSlipRate) {
     using vmath::exp;
-    const real localSl0 = parameters.sl0[pointIndex];
+    const decltype(valueOf(S{})) localSl0 = parameters.sl0[pointIndex];
     const S preexp1 = -localSlipRate * (timeIncrement / localSl0);
     // (L / V) (1 - exp(-V t / L)) is t times the mean of the relaxation over the step. Stated that
     // way, neither L / V nor its derivative -L / V^2 appears: at the slip-rate floor the quotient
@@ -67,6 +68,54 @@ class AgingLaw : public SlowVelocityWeakeningLaw<Cfg, AgingLaw<Cfg, TPMethod>, T
       return stateVarReference + weight * (timeIncrement + stateVarReference * preexp1);
     }
     return stateVarReference * exp(preexp1) + timeIncrement * weight;
+  }
+  /// what the state of a time point takes from its slip rate (see stateVariableAt and
+  /// SlowVelocityWeakeningLaw::coupledFriction)
+  struct CoupledStateStep {
+    real timeIncrement{};
+    /// -V dt / L, exp of it, and the relaxation weight (1 - exp(-V dt / L)) / (V dt / L)
+    real preexp1{};
+    real decay{};
+    real weight{};
+    bool series{};
+  };
+
+  template <typename ParametersT>
+  SEISSOL_HOSTDEVICE static CoupledStateStep
+      coupledStateStep(const ParametersT& p, real slipRate, real timeIncrement) {
+    using std::exp;
+    CoupledStateStep step{};
+    step.timeIncrement = timeIncrement;
+    step.preexp1 = -slipRate * (timeIncrement / p.sl0);
+    step.weight = rs::relaxationWeight(-step.preexp1);
+    step.series = -step.preexp1 * step.weight < static_cast<real>(0.5);
+    step.decay = exp(step.preexp1);
+    return step;
+  }
+
+  SEISSOL_HOSTDEVICE static real coupledState(const CoupledStateStep& step,
+                                              real stateVarReference) {
+    if (step.series) {
+      return stateVarReference +
+             step.weight * (step.timeIncrement + stateVarReference * step.preexp1);
+    }
+    return stateVarReference * step.decay + step.timeIncrement * step.weight;
+  }
+
+  SEISSOL_HOSTDEVICE static void coupledStateDerivatives(const CoupledStateStep& step,
+                                                         real stateVarReference,
+                                                         real /*stateVariable*/,
+                                                         real& slope,
+                                                         real& decay) {
+    // V dPsi / dV = -D Psi_before e^{-D} + dt (e^{-D} - (1 - e^{-D}) / D), D = V dt / L; the
+    // difference in the bracket by its series where it cancels
+    const real d = -step.preexp1;
+    const real bracket = d < static_cast<real>(1e-2)
+                             ? d * (static_cast<real>(-0.5) + d * (static_cast<real>(1.0 / 3.0) -
+                                                                   d * static_cast<real>(0.125)))
+                             : step.decay - step.weight;
+    decay = step.decay;
+    slope = -d * stateVarReference * step.decay + step.timeIncrement * bracket;
   }
 };
 

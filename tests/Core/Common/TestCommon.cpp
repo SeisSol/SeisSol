@@ -16,4 +16,5 @@
 #include "Json.t.h"
 #include "RunId.t.h"
 #include "SegmentMap.t.h"
+#include "TensorTraits.t.h"
 #include "Unit.t.h"

@@ -136,6 +136,14 @@ imposes a condition there:
   damping would, for instance, let an outflow boundary reflect;
 * faces between an elastic and an acoustic cell, where the state keeps the shear traction
   zero;
+* the faces of weight-adjusted cells, which a build with ``MATERIAL_NODAL`` or ``CURVILINEAR`` can
+  have (see :doc:`weight-adjusted-cells`), in place of a flux with the damping of the Rusanov flux
+  (``'rusanov'``, ``'godunov-shearcentered'``, ``'mixed'`` with ``fluxrpart``): that damping would
+  have to be weighed with the material at the face, which such a cell applies only after the lift.
+  The other fluxes, with their shares, these faces take as all others do;
+* the faces of the cells that state their flux in what both sides share at the face (see
+  :doc:`interface-flux`): the curved ones, and those of an anisotropic or poroelastic material that
+  varies inside them;
 * faces between materials of different families (a solid, a fluid, a poroelastic solid) in a run
   of several configurations (see :ref:`several_configurations`), and between poroelastic cells
   with a hydraulic skin between them (see :ref:`poroelastic`), whose states couple the two sides

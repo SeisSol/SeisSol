@@ -164,7 +164,8 @@ height that it has at the edge of the mesh, and a periodic mesh stays periodic.
 
 A new cell has the group of the cell that it stands on, and with it the order and the precision,
 and it has the material that the model gives at the place on the old boundary right below it. So
-the model need not reach any farther than the mesh does.
+the model need not reach any farther than the mesh does. Above a curved face (see
+:doc:`curvilinear-elements`), the new cells are as curved as it is.
 
 The waves decay in the layer as described above: the rate grows with the square of the depth, up
 to :math:`\sigma_{max}` for the P wave speed of each cell. If there is a ``SpongeFileName`` as

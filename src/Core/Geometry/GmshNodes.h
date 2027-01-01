@@ -9,9 +9,11 @@
 #define SEISSOL_SRC_CORE_GEOMETRY_GMSHNODES_H_
 
 #include "Core/Common/Constants.h"
+#include "Core/Geometry/CellTransform.h"
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace seissol::geometry {
@@ -34,6 +36,33 @@ auto gmshTetrahedronLattice(std::size_t order) -> std::vector<LatticePoint>;
 constexpr auto lagrangeNodeCount(std::size_t order) -> std::size_t {
   return (order + 1) * (order + 2) * (order + 3) / 6;
 }
+
+/**
+ * Where each node of IsoparametricTransform::latticeNodes(order) stands in the node list of gmsh,
+ * for a cell whose local vertex k is the vertex vertexOrder[k] of the cell as the file gives it
+ * (the convention of geometry::VertexOrder). The nodes of the file are positioned relative to the
+ * vertices of the file, so a cell whose vertices the reader puts into another order needs its
+ * other nodes put into the corresponding order as well.
+ */
+auto gmshToLattice(std::size_t order,
+                   const std::array<std::uint8_t, Cell::NumVertices>& vertexOrder)
+    -> std::vector<std::size_t>;
+
+/**
+ * The nodes of a cell on the lattice of `targetOrder`, in the order of
+ * IsoparametricTransform::latticeNodes(targetOrder), from what a mesh file gives for it: its
+ * vertices in the vertex order of the file, and its other `order` nodes in the order of gmsh, as
+ * three coordinates each. A cell of an order below the target order is the same map written with
+ * more nodes, which is how the cells of a mesh whose cells differ in order get one order. Its local
+ * vertex k is the vertex vertexOrder[k] of the file.
+ */
+auto latticeNodesFromGmsh(
+    std::size_t order,
+    std::size_t targetOrder,
+    const std::array<CellTransform::VectorEigenT, Cell::NumVertices>& vertices,
+    const double* otherNodes,
+    const std::array<std::uint8_t, Cell::NumVertices>& vertexOrder)
+    -> std::vector<CellTransform::VectorEigenT>;
 
 } // namespace seissol::geometry
 

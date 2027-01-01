@@ -9,14 +9,17 @@
 
 #include "BoundaryMappings.h"
 
+#include "Alignment.h"
 #include "Config.h"
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
+#include "Core/Geometry/CellGeometry.h"
 #include "Core/Geometry/FaceTransform.h"
 #include "Core/Geometry/MeshReader.h"
+#include "Core/Memory/Descriptor/Faces.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
@@ -24,17 +27,19 @@
 #include "GeneratedCode/runtime.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Datastructures.h" // IWYU pragma: keep
-#include "WavePropagation/Setup/BoundarySetup.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Setup/CurvedCell.h"
 #include "WavePropagation/Setup/DirichletCondition.h"
+#include "WavePropagation/Setup/ExteriorFace.h"
+#include "WavePropagation/Solver/BoundaryStorage.h"
+#include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
-#include "WavePropagation/Solver/Storage.h"
 
 #include <Eigen/Core>
 #include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstddef>
-#include <limits>
 #include <optional>
 #include <utils/logger.h>
 #include <vector>
@@ -99,128 +104,171 @@ std::vector<std::vector<FusedCondition>>
   return conditions;
 }
 
-/// The face data of the boundary faces of a layer of the configuration `Cfg`.
+/// The rotation of the quantities of a cell of the configuration `Cfg` into the coordinates of the
+/// face `transform`, a plane one (`matTinv`), and back (`matT`).
 template <typename Cfg>
-void initializeBoundaryMappingsOfLayer(
-    LTS::Layer& layer,
+void setRotation(const seissol::geometry::FaceTransform& transform,
+                 Real<Cfg>* matTData,
+                 Real<Cfg>* matTinvData) {
+  auto matT = init::T<Cfg>::view::create(matTData);
+  auto matTinv = init::Tinv<Cfg>::view::create(matTinvData);
+  const auto basis = transform.faceAlignedBasis();
+  seissol::model::getFaceRotationMatrix<Cfg>(
+      basis[0].normalized(), basis[1].normalized(), basis[2].normalized(), matT, matTinv);
+}
+
+/// The free surface with gravity `transform`.
+template <typename Cfg>
+void setGravityFace(const seissol::geometry::FaceTransform& transform,
+                    GravitationalFreeSurfaceFace<Cfg>& data) {
+  if constexpr (Curvilinear<Cfg>) {
+    ExteriorFace<Cfg>::setSurface(transform, data);
+    ExteriorFace<Cfg>::set(transform, ExteriorFace<Cfg>::gravity(), data.exterior);
+  } else {
+    setRotation<Cfg>(transform, data.dataT, data.dataTinv);
+  }
+}
+
+/// The face `transform` of the analytical boundary.
+template <typename Cfg>
+void setAnalyticalFace(const seissol::geometry::FaceTransform& transform,
+                       AnalyticalFace<Cfg>& data) {
+  std::size_t offset = 0;
+  for (std::size_t i = 0; i < AnalyticalFace<Cfg>::NodeCount; ++i) {
+    seissol::geometry::FaceTransform::FaceVectorT reference;
+    if constexpr (Curvilinear<Cfg>) {
+      reference = CurvedCell<Cfg>::facePoint(i);
+    } else {
+      const auto node = referenceFaceNode<Cfg>(i);
+      reference = {node[0], node[1]};
+    }
+    const auto xyz = transform.refToSpace(reference);
+    for (std::size_t d = 0; d < Cell::Dim; ++d) {
+      data.nodes[offset++] = xyz(d);
+    }
+  }
+}
+
+/// The Dirichlet face `transform`. The fused simulations of its cell take the conditions
+/// `conditions` of `dirichletConditions`.
+template <typename Cfg>
+void setDirichletFace(const seissol::geometry::FaceTransform& transform,
+                      const std::vector<FusedCondition>& conditions,
+                      const std::vector<std::optional<DirichletCondition>>& dirichletConditions,
+                      DirichletFace<Cfg>& data) {
+  using real = Real<Cfg>;
+  constexpr auto Variant = configIdOf<Cfg>();
+  const auto faceBarycenter = transform.center();
+
+  // Every fused simulation takes the constant terms of its own condition. The map of the face is
+  // one for all of them, and so is the frame it is stated in, which their conditions therefore have
+  // to agree on.
+  real globalMapData[tensor::dirichletMapGlobal<Cfg>::size()]{};
+  real globalConstantData[tensor::dirichletOffsetGlobal<Cfg>::size()]{};
+  BoundaryFrame frame{};
+  for (std::size_t i = 0; i < conditions.size(); ++i) {
+    const auto& dirichletCondition = dirichletConditions[conditions[i].condition];
+    if (!dirichletCondition.has_value()) {
+      logError() << "Dirichlet face found, but no boundary condition definition given for "
+                    "the simulation"
+                 << conditions[i].simulation;
+    }
+    real mapData[tensor::dirichletMapGlobal<Cfg>::size()]{};
+    const auto conditionFrame = dirichletCondition->template query<Cfg>(
+        faceBarycenter.data(), mapData, globalConstantData, conditions[i].fused);
+    if (i == 0) {
+      frame = conditionFrame;
+      std::copy_n(mapData, tensor::dirichletMapGlobal<Cfg>::size(), globalMapData);
+    } else if (conditionFrame != frame ||
+               !std::equal(
+                   mapData, mapData + tensor::dirichletMapGlobal<Cfg>::size(), globalMapData)) {
+      logError() << "The simulations" << conditions[0].simulation << "and"
+                 << conditions[i].simulation
+                 << "are fused into the same cell, whose Dirichlet faces have one map and "
+                    "frame for all of them: their boundary conditions can differ in their "
+                    "constant terms only, but differ otherwise at the face around"
+                 << faceBarycenter[0] << faceBarycenter[1] << faceBarycenter[2];
+    }
+  }
+
+  if constexpr (Curvilinear<Cfg>) {
+    const auto map = init::dirichletMapGlobal<Cfg>::view::create(globalMapData);
+    const auto constant = init::dirichletOffsetGlobal<Cfg>::view::create(globalConstantData);
+    typename ExteriorFace<Cfg>::Condition condition{.frame = frame};
+    for (Eigen::Index i = 0; i < condition.map.rows(); ++i) {
+      for (Eigen::Index j = 0; j < condition.map.cols(); ++j) {
+        condition.map(i, j) = map(i, j);
+      }
+      for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
+        condition.offset(i, static_cast<Eigen::Index>(sim)) =
+            multisim::multisimWrap<Cfg>(constant, sim, i);
+      }
+    }
+    ExteriorFace<Cfg>::set(transform, condition, data.exterior);
+  } else if (frame == BoundaryFrame::FaceAligned) {
+    std::copy_n(globalMapData, tensor::dirichletMap<Cfg>::size(), data.dirichletMap);
+    std::copy_n(globalConstantData, tensor::dirichletOffset<Cfg>::size(), data.dirichletOffset);
+  } else {
+    alignas(Alignment) real matTData[tensor::T<Cfg>::size()]{};
+    alignas(Alignment) real matTinvData[tensor::Tinv<Cfg>::size()]{};
+    setRotation<Cfg>(transform, matTData, matTinvData);
+    runtime::kernel::rotateBoundaryCondition rotateKrnl;
+    rotateKrnl.dirichletMapGlobal = runtime::init::dirichletMapGlobal::view(Variant, globalMapData);
+    rotateKrnl.dirichletOffsetGlobal =
+        runtime::init::dirichletOffsetGlobal::view(Variant, globalConstantData);
+    rotateKrnl.dirichletMap = runtime::init::dirichletMap::view(Variant, data.dirichletMap);
+    rotateKrnl.dirichletOffset =
+        runtime::init::dirichletOffset::view(Variant, data.dirichletOffset);
+    rotateKrnl.T = runtime::init::T::view(Variant, matTData);
+    rotateKrnl.Tinv = runtime::init::Tinv::view(Variant, matTinvData);
+    rotateKrnl.execute(Variant);
+  }
+}
+
+/// The data of the faces of the boundary conditions of the face type `type` in the layer `faces` of
+/// their storage, whose cells compute in the configuration `Cfg` (see Boundary).
+template <typename Cfg>
+void initializeBoundaryFacesOfLayer(
+    FaceType type,
+    Boundary::Layer& faces,
+    LTS::Storage& ltsStorage,
     const seissol::geometry::MeshReader& meshReader,
     const std::vector<std::optional<DirichletCondition>>& dirichletConditions,
     const std::vector<std::size_t>& conditionOfSimulation) {
-  using real = Real<Cfg>;
-  constexpr auto Variant = configIdOf<Cfg>();
-
-  auto* cellInformation = layer.var<LTS::CellInformation>();
-  auto* boundary = layer.var<LTS::BoundaryMapping>(Cfg());
-  const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
+  const auto* cellPosition = faces.var<Faces::CellPosition>();
+  const auto* faceSide = faces.var<Faces::Side>();
+  // the cells of the faces, in the layer of the same color
+  const auto& cells = ltsStorage.layer(faces.id());
+  const auto* secondaryInformation = cells.var<LTS::SecondaryInformation>();
 
   // A Dirichlet face samples each condition of its copy once, for all fused simulations that take
   // it.
   const auto conditionsOfCopy = fusedConditions(conditionOfSimulation, Cfg::NumSimulations);
 
 #pragma omp for schedule(static)
-  for (std::size_t cell = 0; cell < layer.size(); ++cell) {
-    const auto meshId = secondaryInformation[cell].meshId;
-    for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
-      if (!boundaryProperties(cellInformation[cell].faceTypes[side]).requiresFaceData) {
-        continue;
-      }
+  for (std::size_t face = 0; face < faces.size(); ++face) {
+    const auto& cell = secondaryInformation[cellPosition[face].cell];
+    const auto transform =
+        seissol::geometry::faceTransformOf(cell.meshId, faceSide[face], meshReader);
 
-      const auto face =
-          seissol::geometry::AffineFaceTransform::fromMeshCell(meshId, side, meshReader);
-
-      // Compute nodal points in global coordinates for each side.
-      auto* nodes = boundary[cell][side].nodes;
-      assert(nodes != nullptr);
-      auto offset = 0;
-      for (std::size_t i = 0; i < nodal::tensor::nodes2D<Cfg>::Shape[multisim::BasisDim<Cfg>];
-           ++i) {
-        // Compute the global coordinates for the nodal points.
-        const auto nodeReference = referenceFaceNode<Cfg>(i);
-        const auto xyz = face.refToSpace(
-            seissol::geometry::FaceTransform::FaceVectorT(nodeReference[0], nodeReference[1]));
-        for (std::size_t d = 0; d < Cell::Dim; ++d) {
-          nodes[offset++] = xyz(d);
-        }
-      }
-
-      // Compute map that rotates to normal aligned coordinate system.
-      real* matTData = boundary[cell][side].dataT;
-      real* matTinvData = boundary[cell][side].dataTinv;
-      assert(matTData != nullptr);
-      assert(matTinvData != nullptr);
-      auto matT = init::T<Cfg>::view::create(matTData);
-      auto matTinv = init::Tinv<Cfg>::view::create(matTinvData);
-
-      const auto basis = face.faceAlignedBasis();
-      seissol::model::getFaceRotationMatrix<Cfg>(
-          basis[0].normalized(), basis[1].normalized(), basis[2].normalized(), matT, matTinv);
-
-      // Evaluate easi boundary condition matrices if needed
-      real* dirichletMap = boundary[cell][side].dirichletMap;
-      real* dirichletOffset = boundary[cell][side].dirichletOffset;
-      assert(dirichletMap != nullptr);
-      assert(dirichletOffset != nullptr);
-      if (cellInformation[cell].faceTypes[side] == FaceType::Dirichlet) {
-        const auto faceBarycenter = face.center();
-
-        // Every fused simulation takes the constant terms of its own condition. The map of the
-        // face is one for all of them, and so is the frame it is stated in, which their conditions
-        // therefore have to agree on.
-        const auto& conditions = conditionsOfCopy[secondaryInformation[cell].copyId];
-        real globalMapData[tensor::dirichletMapGlobal<Cfg>::size()]{};
-        real globalConstantData[tensor::dirichletOffsetGlobal<Cfg>::size()]{};
-        BoundaryFrame frame{};
-        for (std::size_t i = 0; i < conditions.size(); ++i) {
-          const auto& dirichletCondition = dirichletConditions[conditions[i].condition];
-          if (!dirichletCondition.has_value()) {
-            logError() << "Dirichlet face found, but no boundary condition definition given for "
-                          "the simulation"
-                       << conditions[i].simulation;
-          }
-          real mapData[tensor::dirichletMapGlobal<Cfg>::size()]{};
-          const auto conditionFrame = dirichletCondition->template query<Cfg>(
-              faceBarycenter.data(), mapData, globalConstantData, conditions[i].fused);
-          if (i == 0) {
-            frame = conditionFrame;
-            std::copy_n(mapData, tensor::dirichletMapGlobal<Cfg>::size(), globalMapData);
-          } else if (conditionFrame != frame ||
-                     !std::equal(mapData,
-                                 mapData + tensor::dirichletMapGlobal<Cfg>::size(),
-                                 globalMapData)) {
-            logError() << "The simulations" << conditions[0].simulation << "and"
-                       << conditions[i].simulation
-                       << "are fused into the same cell, whose Dirichlet faces have one map and "
-                          "frame for all of them: their boundary conditions can differ in their "
-                          "constant terms only, but differ otherwise at the face around"
-                       << faceBarycenter[0] << faceBarycenter[1] << faceBarycenter[2];
-          }
-        }
-
-        if (frame == BoundaryFrame::FaceAligned) {
-          std::copy_n(globalMapData, tensor::dirichletMap<Cfg>::size(), dirichletMap);
-          std::copy_n(globalConstantData, tensor::dirichletOffset<Cfg>::size(), dirichletOffset);
-        } else {
-          runtime::kernel::rotateBoundaryCondition rotateKrnl;
-          rotateKrnl.dirichletMapGlobal =
-              runtime::init::dirichletMapGlobal::view(Variant, globalMapData);
-          rotateKrnl.dirichletOffsetGlobal =
-              runtime::init::dirichletOffsetGlobal::view(Variant, globalConstantData);
-          rotateKrnl.dirichletMap = runtime::init::dirichletMap::view(Variant, dirichletMap);
-          rotateKrnl.dirichletOffset =
-              runtime::init::dirichletOffset::view(Variant, dirichletOffset);
-          rotateKrnl.T = runtime::init::T::view(Variant, matTData);
-          rotateKrnl.Tinv = runtime::init::Tinv::view(Variant, matTinvData);
-          rotateKrnl.execute(Variant);
-        }
-      } else {
-        // Boundary should not be evaluated
-        std::fill_n(dirichletMap,
-                    seissol::tensor::dirichletMap<Cfg>::size(),
-                    std::numeric_limits<real>::signaling_NaN());
-        std::fill_n(dirichletOffset,
-                    seissol::tensor::dirichletOffset<Cfg>::size(),
-                    std::numeric_limits<real>::signaling_NaN());
-      }
+    switch (type) {
+    case FaceType::FreeSurfaceGravity: {
+      setGravityFace<Cfg>(*transform, faces.var<Boundary::GravityFaces>(Cfg())[face]);
+      break;
+    }
+    case FaceType::Analytical: {
+      setAnalyticalFace<Cfg>(*transform, faces.var<Boundary::AnalyticalFaces>(Cfg())[face]);
+      break;
+    }
+    case FaceType::Dirichlet: {
+      setDirichletFace<Cfg>(*transform,
+                            conditionsOfCopy[cell.copyId],
+                            dirichletConditions,
+                            faces.var<Boundary::DirichletFaces>(Cfg())[face]);
+      break;
+    }
+    default:
+      break;
     }
   }
 }
@@ -231,12 +279,15 @@ void initializeBoundaryMappings(
     const seissol::geometry::MeshReader& meshReader,
     const std::vector<std::optional<DirichletCondition>>& dirichletConditions,
     const std::vector<std::size_t>& conditionOfSimulation,
-    LTS::Storage& ltsStorage) {
-  for (auto& layer : ltsStorage.leaves(Ghost)) {
-    dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
-      initializeBoundaryMappingsOfLayer<decltype(cfg)>(
-          layer, meshReader, dirichletConditions, conditionOfSimulation);
-    });
+    LTS::Storage& ltsStorage,
+    Boundary::Storages& boundaryStorages) {
+  for (const auto type : Boundary::Types) {
+    for (auto& faces : boundaryStorages.of(type).leaves(Ghost)) {
+      dispatchConfig(faces.getIdentifier().config, [&](auto cfg) {
+        initializeBoundaryFacesOfLayer<decltype(cfg)>(
+            type, faces, ltsStorage, meshReader, dirichletConditions, conditionOfSimulation);
+      });
+    }
   }
 }
 

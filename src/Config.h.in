@@ -24,6 +24,15 @@ namespace seissol {
 /// executable (DR_QUAD_RULE).
 inline constexpr DRQuadRuleType DRQuadRule = DRQuadRuleType::@SEISSOL_DR_QUAD_RULE@;
 
+/// The basis and the shape of the operators of the executable (BASIS, FACTORED_STAR, MATERIAL_NODAL,
+/// CURVILINEAR): the basis of all configurations, whether some configuration factors its star (each
+/// says it itself, ConfigOf::FactoredStar), and whether the configurations have companions whose
+/// material varies inside a cell or whose cells may be curved (see cmake/configs.cmake).
+inline constexpr BasisType BuildBasis = BasisType::@PARAMETER_BASIS@;
+inline constexpr bool BuildFactoredStar = @PARAMETER_FACTORED_STAR@;
+inline constexpr bool BuildMaterialNodal = @PARAMETER_MATERIAL_NODAL@;
+inline constexpr bool BuildCurvilinear = @PARAMETER_CURVILINEAR@;
+
 // contains everything that modifies the kernels in a numerical sense
 // (i.e. for which the user might re-build)
 // (the concept ConfigC in WavePropagation/Solver/Concepts.h describes a configuration; Simulation/BuiltConfigs.cpp
@@ -36,14 +45,16 @@ template <std::size_t OrderP,
           model::MaterialType MaterialTypeP,
           RealType PrecisionP,
           std::size_t SimulationsP,
-          SolverType SolverP>
+          SolverType SolverP,
+          OperatorVariant VariantP = OperatorVariant::Standard>
 struct ConfigOf {
     // the configuration as a runtime value; all constants below but the solver are taken from it
     static constexpr ConfigValue Value{.convergenceOrder = OrderP,
                                        .relaxationMechanisms = MechanismsP,
                                        .materialType = MaterialTypeP,
                                        .precision = PrecisionP,
-                                       .numSimulations = SimulationsP};
+                                       .numSimulations = SimulationsP,
+                                       .variant = VariantP};
 
     static constexpr std::size_t ConvergenceOrder = Value.convergenceOrder;
     static constexpr std::size_t RelaxationMechanisms = Value.relaxationMechanisms;
@@ -51,6 +62,15 @@ struct ConfigOf {
     static constexpr RealType Precision = Value.precision;
     static constexpr std::size_t NumSimulations = Value.numSimulations;
     static constexpr SolverType Solver = SolverP;
+    static constexpr OperatorVariant Variant = Value.variant;
+    // the basis and the shape of the operators: the basis is the one of the build; a companion
+    // lets the material vary inside a cell, and the curved one lets a cell be curved; whether a
+    // configuration factors its star, it decides for itself, where it says so (see
+    // cmake/configs.cmake: a companion always does)
+    static constexpr BasisType Basis = BuildBasis;
+    static constexpr bool FactoredStar = false;
+    static constexpr bool MaterialNodal = Variant != OperatorVariant::Standard;
+    static constexpr bool Curvilinear = Variant == OperatorVariant::Curved;
 };
 
 // The configurations built into the executable, in the order of their ids; a type each, named after

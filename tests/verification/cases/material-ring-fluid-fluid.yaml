@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The media of a ring (see ring.py): two fluids. No wave loses energy to speak of
+# in either, as the exact solution has it.
+
+!Any
+components:
+  # a fluid with the speed of sound 1500 m/s
+  - !GroupFilter
+    groups: 1
+    components: !ConstantMap
+      map:
+        rho:    1000.0
+        mu:     0
+        lambda: 2.25e9
+        Qp:     1.0e9
+  # a denser one with 2000 m/s
+  - !GroupFilter
+    groups: 2
+    components: !ConstantMap
+      map:
+        rho:    1200.0
+        mu:     0
+        lambda: 4.8e9
+        Qp:     1.0e9

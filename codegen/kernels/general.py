@@ -7,6 +7,7 @@
 
 """Kernels and matrices that do not depend on the configuration."""
 
+from kernels.basis import shared
 from yateto import Tensor
 from yateto.input import parseJSONMatrixFile
 
@@ -26,5 +27,5 @@ def addStiffnessTensor(generator):
 
 def includeMatrices(matricesDir):
     """The matrices that the C++ code reads although no kernel uses them."""
-    matrices = parseJSONMatrixFile("{}/sampling_directions.json".format(matricesDir))
+    matrices = parseJSONMatrixFile(shared(matricesDir, "sampling_directions.json"))
     return set([matrices.samplingDirections])

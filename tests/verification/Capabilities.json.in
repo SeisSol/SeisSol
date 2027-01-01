@@ -1,6 +1,7 @@
 {
   "configuration": "@SEISSOL_VERIFICATION_CONFIG@",
   "configurations": [@SEISSOL_CAP_CONFIGURATIONS@],
+  "variant": "@SEISSOL_CAP_VARIANTS@",
   "equations": "@SEISSOL_CAP_MATERIALS@",
   "solver": "@SEISSOL_CAP_SOLVERS@",
   "order": @SEISSOL_CAP_ORDERS@,
@@ -10,6 +11,7 @@
   "dr-quad-rule": "@SEISSOL_CAP_DRQUADRULE@",
   "mpi": @SEISSOL_CAP_MPI@,
   "openmp": @SEISSOL_CAP_OPENMP@,
+  "material-nodal": @SEISSOL_CAP_MATERIAL_NODAL@,
   "device-backend": "@SEISSOL_CAP_DEVICE@",
   "scipy": @SEISSOL_CAP_SCIPY@
 }

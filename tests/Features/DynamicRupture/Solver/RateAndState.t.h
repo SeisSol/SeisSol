@@ -11,7 +11,6 @@
 #include <doctest.h>
 
 #include "Alignment.h"
-#include "Core/Common/MaterialType.h"
 #include "Core/Common/Real.h"
 #include "Features/DynamicRupture/DRParameters.h"
 #include "Features/DynamicRupture/Misc.h"
@@ -23,7 +22,6 @@
 #include "Features/DynamicRupture/Solver/FrictionLaws/ThermalPressurization/ThermalPressurization.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "TestConfigs.h"
-#include "WavePropagation/Physics/Datastructures.h"
 
 #include <algorithm>
 #include <cmath>
@@ -116,8 +114,8 @@ struct Face {
     fill(stateVariable,
          A * std::log(2 * ReferenceSlipRate / InitialSlipRate *
                       std::sinh(-InitialTraction / NormalStress / A)));
-    impAndEta.etaS = static_cast<real>(EtaS);
-    impAndEta.invEtaS = static_cast<real>(1 / EtaS);
+    impAndEta.etaS.fill(static_cast<real>(EtaS));
+    impAndEta.invEtaS.fill(static_cast<real>(1 / EtaS));
 
     initializer::parameters::DRParameters parameters{};
     parameters.rsSr0 = ReferenceSlipRate;
@@ -194,7 +192,7 @@ double strengthTolerance() {
 
 /// whether the solve at the points of `Cfg` needs the impedances of Face only
 template <typename Cfg>
-constexpr bool IsIsotropic = model::MaterialOf<Cfg>::Type != model::MaterialType::Anisotropic;
+constexpr bool IsIsotropic = !dr::CoupledImpedance<Cfg>;
 
 } // namespace rateandstate
 

@@ -116,11 +116,11 @@ jobs:
   #
   # On QEMU, the tests of one configuration take a quarter of an hour at best (rvv128), and up to
   # five times as long on a slow runner, most of it in the verification cases: the job runs these in
-  # the first configuration only, none that takes hundreds of steps, and none about files, restarts
-  # and the numbering of the cells, which run the same kernels as the others; but the kernel tests
-  # in all configurations. QEMU also orders the memory accesses as x86 does, more strictly than
-  # these targets: a data race that only the weaker ordering lets show stays hidden here, unlike in
-  # the aarch64 job on hardware.
+  # the first configuration only, none that takes hundreds of steps, no run in all configurations
+  # at once (the patchworks), and none about files, restarts and the numbering of the cells, which
+  # run the same kernels as the others; but the kernel tests in all configurations. QEMU also orders
+  # the memory accesses as x86 does, more strictly than these targets: a data race that only the
+  # weaker ordering lets show stays hidden here, unlike in the aarch64 job on hardware.
   #
   # The libraries of the target come from scripts/ci/emulated/dependencies.sh, which the cache
   # keeps from one run to the next.

@@ -9,26 +9,39 @@
 #define SEISSOL_TESTS_GEOMETRY_EXTRUSION_T_H_
 
 #include "BoxMesh.t.h"
+#include "Config.h"
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Constants.h"
 #include "Core/Geometry/AbsorbingLayer.h"
 #include "Core/Geometry/BoxMesh.h"
+#include "Core/Geometry/CellGeometry.h"
 #include "Core/Geometry/CellToVertexArray.h"
+#include "Core/Geometry/CellTransform.h"
 #include "Core/Geometry/Extrusion.h"
 #include "Core/Geometry/FaceMap.h"
+#include "Core/Geometry/FaceTransform.h"
+#include "Core/Geometry/GmshNodes.h"
 #include "Core/Geometry/MeshDefinition.h"
 #include "Core/Geometry/MeshParameters.h"
 #include "Core/Geometry/MeshReader.h"
 #include "Core/Geometry/MeshTools.h"
+#include "Core/Geometry/PUMLReader.h"
+#include "Core/Numerical/Quadrature.h"
 #include "Core/Parallel/MPI.h"
 
 #include <Eigen/Dense>
+#include <PUML/Downward.h>
+#include <PUML/Types.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <mpi.h>
+#include <optional>
+#include <utility>
 #include <vector>
 #include <yaml-cpp/yaml.h>
 
@@ -252,6 +265,166 @@ TEST_CASE("The layer of a periodic mesh is periodic" * doctest::test_suite("geom
   CHECK(sums.freeSurface == doctest::Approx(4 * 3));
   CHECK(sums.outflow == doctest::Approx(4 * 3));
   CHECK(sums.others == doctest::Approx(0));
+}
+
+namespace extrusiontest {
+
+/// The box of `spec` with cells of the order `order`, whose nodes are where `map` puts them, and
+/// the layer of `layers`.
+inline std::unique_ptr<geometry::PUMLReader>
+    curvedBox(const geometry::BoxMeshSpec& spec,
+              const FaceMap& faceMap,
+              std::size_t order,
+              const std::function<Eigen::Vector3d(const Eigen::Vector3d&)>& map,
+              const AbsorbingLayerParameters& layers) {
+  const auto straight = geometry::readBoxMesh(spec, faceMap);
+  const auto& cells = straight->geometryMesh().cells();
+  const auto& vertices = straight->geometryMesh().vertices();
+  auto mesh = straight->geometryMesh().clone();
+  auto arrays = straight->geometryArrays().rebasedTo(mesh);
+
+  const auto lattice = geometry::gmshTetrahedronLattice(order);
+  arrays.highOrder.order =
+      mesh.allocateData<std::uint8_t>(geometry::pumldata::Order, PUML::DataType::Cell, {});
+  arrays.highOrder.nodes = mesh.allocateRaggedData<double>(
+      geometry::pumldata::HighOrderNodes,
+      std::vector<PUML::Size>(cells.size(), Cell::Dim * (lattice.size() - Cell::NumVertices)));
+  const auto orders = mesh.data(arrays.highOrder.order);
+  const auto nodes = mesh.raggedData(arrays.highOrder.nodes);
+  for (std::size_t cell = 0; cell < cells.size(); ++cell) {
+    orders[cell] = static_cast<std::uint8_t>(order);
+    std::array<PUML::LocalId, Cell::NumVertices> ids{};
+    PUML::Downward::vertices(straight->geometryMesh(), cells[cell], ids.data());
+    std::array<CoordinateT, Cell::NumVertices> corners{};
+    for (std::size_t k = 0; k < Cell::NumVertices; ++k) {
+      std::copy_n(vertices[ids[k]].coordinate(), Cell::Dim, corners[k].begin());
+    }
+    const geometry::AffineTransform transform(corners);
+    for (std::size_t i = Cell::NumVertices; i < lattice.size(); ++i) {
+      const Eigen::Vector3d reference = Eigen::Vector3d(static_cast<double>(lattice[i][0]),
+                                                        static_cast<double>(lattice[i][1]),
+                                                        static_cast<double>(lattice[i][2])) /
+                                        static_cast<double>(order);
+      const Eigen::Vector3d position = map(transform.refToSpace(reference));
+      std::copy_n(
+          position.data(), Cell::Dim, nodes.begin(cell) + (i - Cell::NumVertices) * Cell::Dim);
+    }
+  }
+  const auto positions = mesh.data(mesh.geometry());
+  for (std::size_t i = 0; i < positions.entities(); ++i) {
+    const Eigen::Vector3d position = map(Eigen::Vector3d(positions.entity(i)));
+    std::copy_n(position.data(), Cell::Dim, positions.entity(i));
+  }
+
+  auto reader = std::make_unique<geometry::PUMLReader>(
+      std::move(mesh), arrays, faceMap, std::nullopt, MeshTransform{}, layers);
+  boxmeshtest::partitionAsItLies(*reader);
+  return reader;
+}
+
+} // namespace extrusiontest
+
+TEST_CASE("The layer in front of a curved boundary is curved" * doctest::test_suite("geometry")) {
+  using namespace extrusiontest;
+  if constexpr (!BuildCurvilinear) {
+    return;
+  }
+  const auto faceMap = defaultFaceMap();
+  // the free surface is at the upper end of y, and the lower end of x is plane
+  const geometry::BoxMeshSpec spec{.cubes = {3, 2, 2},
+                                   .origin = {0, 0, 0},
+                                   .extent = {3, 2, 2},
+                                   .periodic = {false, false, false},
+                                   .boundaryTags = {{{5, 5}, {5, 1}, {5, 5}}},
+                                   .group = {}};
+  const auto bend = [](const Eigen::Vector3d& x) -> Eigen::Vector3d {
+    const double amount = 0.08 * x(0);
+    return x + amount * Eigen::Vector3d(std::sin(1.3 * x(1)) + 0.5 * std::cos(1.1 * x(2)),
+                                        std::sin(0.9 * x(0) + x(2)),
+                                        std::cos(1.2 * x(0)) - 0.4 * std::sin(1.7 * x(1)));
+  };
+  const AbsorbingLayerParameters layers{
+      .general = {.thickness = 0.8}, .ofTags = {}, .cells = 2, .growth = 1.5};
+  for (const std::size_t order : {2, 3}) {
+    CAPTURE(order);
+    const auto reader = curvedBox(spec, faceMap, order, bend, layers);
+    reader->verifyMeshOrientation();
+    CHECK(reader->geometryOrder() == order);
+
+    const auto sums = sumsOf(*reader);
+    const double faces = 2 * (2 * 2 * 2 + 2 * 3 * 2 + 3 * 2);
+    CHECK(sums.cells == doctest::Approx(6 * 12 + 3 * 2 * faces));
+    CHECK(sums.extruded == doctest::Approx(3 * 2 * faces));
+    CHECK(sums.others == doctest::Approx(0));
+
+    // The cells on the two sides of a face agree where it is, also where one of them is on another
+    // rank: then the cells fill what the boundary encloses. And they agree where the model is asked
+    // there (up to how far inside of the mesh a cell of the layer asks it). It gets asked where it
+    // is in the cells of the box, so that this takes every point of the layer down to where the
+    // box ended.
+    const auto cells = initializer::CellToVertexArray::fromMeshReader(*reader);
+    const auto rule = quadrature::simplexRule<Cell::Dim>(2 * order);
+    const auto faceRule = quadrature::simplexRule<Face::Dim>(2 * order);
+    std::array<double, 2> volumes{};
+    std::array<double, 2> curved{};
+    double offset = 0;
+    double modelOffset = 0;
+    const auto& elements = reader->getElements();
+    for (std::size_t cell = 0; cell < elements.size(); ++cell) {
+      const auto& element = elements[cell];
+      const auto transform = geometry::cellTransformOf(cell, *reader);
+      const auto model = cells.modelTransformOf(cell);
+      for (std::size_t q = 0; q < rule.first.size(); ++q) {
+        const Eigen::Vector3d point(rule.first[q].data());
+        volumes[0] += rule.second[q] * transform->refToSpaceJacobian(point).determinant();
+      }
+      if (geometry::isCurved(*transform, cells.elementCoordinates(cell))) {
+        curved[element.extruded.hasValue() ? 1 : 0] += 1;
+      }
+      if (!element.extruded.hasValue()) {
+        const Eigen::Vector3d center(0.25, 0.25, 0.25);
+        CHECK((model->refToSpace(center) - transform->refToSpace(center)).norm() == 0);
+      }
+
+      for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
+        const auto face = geometry::faceTransformOf(cell, side, *reader);
+        if (element.boundaries[side] != FaceType::Regular) {
+          for (std::size_t q = 0; q < faceRule.first.size(); ++q) {
+            const Eigen::Vector2d point(faceRule.first[q].data());
+            volumes[1] +=
+                faceRule.second[q] * face->normal(point).dot(face->refToSpace(point)) / Cell::Dim;
+          }
+        }
+        if (!element.neighbors[side].hasValue()) {
+          continue;
+        }
+        const auto neighbor = element.neighbors[side].value();
+        const auto behind = geometry::faceTransformOf(
+            neighbor,
+            static_cast<std::uint8_t>(element.neighborSides[side]),
+            *reader,
+            static_cast<geometry::FaceOrientation>(element.sideOrientations[side]));
+        const auto modelBehind = cells.modelTransformOf(neighbor);
+        for (const auto& given : faceRule.first) {
+          const Eigen::Vector2d point(given.data());
+          offset = std::max(offset, (face->refToSpace(point) - behind->refToSpace(point)).norm());
+          modelOffset = std::max(modelOffset,
+                                 (model->refToSpace(face->refToCell(point)) -
+                                  modelBehind->refToSpace(behind->refToCell(point)))
+                                     .norm());
+        }
+      }
+    }
+    CHECK(offset < 1e-13);
+    CHECK(modelOffset < 1e-5);
+    Mpi::mpi.allreduceContainer(volumes, MPI_SUM);
+    CHECK(volumes[0] == doctest::Approx(volumes[1]).epsilon(1e-11));
+    // the cells above the plane end of the box are straight-sided: three on each of its eight
+    // faces, twice
+    Mpi::mpi.allreduceContainer(curved, MPI_SUM);
+    CHECK(curved[0] > 0);
+    CHECK(curved[1] == doctest::Approx(3 * 2 * (faces - 8)));
+  }
 }
 
 TEST_CASE("The steps of the layer in front of the absorbing boundary" *

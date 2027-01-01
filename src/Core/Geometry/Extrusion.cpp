@@ -7,10 +7,14 @@
 
 #include "Extrusion.h"
 
+#include "Config.h"
 #include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/CompactOptional.h"
 #include "Core/Common/Constants.h"
 #include "Core/Geometry/AbsorbingLayer.h"
 #include "Core/Geometry/FaceMap.h"
+#include "Core/Geometry/GmshNodes.h"
+#include "Core/Geometry/IsoparametricTransform.h"
 #include "Core/Geometry/MeshParameters.h"
 #include "Core/Geometry/PUMLReader.h"
 #include "Core/Geometry/Post.h"
@@ -122,6 +126,8 @@ struct BoundaryFace {
   std::array<GlobalId, Face::NumVertices> topology{};
   std::array<GlobalId, Face::NumVertices> geometry{};
   std::array<Eigen::Vector3d, Face::NumVertices> positions;
+  /// which vertices of the cell they are
+  std::array<std::size_t, Face::NumVertices> slots{};
   /// of length one, outwards
   Eigen::Vector3d normal;
   /// the barycenter of the cell
@@ -170,7 +176,7 @@ std::vector<BoundaryFace> boundaryFacesOf(const PumlMesh& geometry,
         face.thickness = layer.extruded() ? layer.thickness : 0;
       }
 
-      std::array<std::size_t, Face::NumVertices> slots{};
+      auto& slots = face.slots;
       std::size_t count = 0;
       for (std::size_t k = 0; k < Cell::NumVertices; ++k) {
         if (k != PumlFaceMissingVertex[j]) {
@@ -455,6 +461,107 @@ double orientedInsphere(const std::array<CoordinateT, Cell::NumVertices>& vertic
   return surface > 0 ? 3 * volume / surface : 0;
 }
 
+/// A node of a cell of the order `order` by its weights: how much of it, in parts of the order,
+/// each vertex of the cell has.
+std::array<std::size_t, Cell::NumVertices> weightsOf(const LatticePoint& node, std::size_t order) {
+  return {order - node[0] - node[1] - node[2], node[0], node[1], node[2]};
+}
+
+/**
+ * The nodes of a face of a cell with nodes of a higher order, for the cells above it: each of their
+ * nodes is above the point of the face that the vertices below them have the same weights at, and
+ * as far from it as they are from these vertices, by the same weights. So the layer is as curved as
+ * the face is, and two prisms agree at the side between them, below which the faces have an edge in
+ * common.
+ */
+class CurvedFace {
+  public:
+  /// `nodes`: those of the cell below the face but its vertices, `order` its order (see
+  /// HighOrderArrays)
+  CurvedFace(const BoundaryFace& face, std::size_t order, const double* nodes)
+      : order_(order), lattice_(gmshTetrahedronLattice(order)), nodes_((order + 1) * (order + 1)) {
+    double size = 0;
+    for (const auto& edge : FaceEdges) {
+      size = std::max(size, (face.positions[edge[1]] - face.positions[edge[0]]).norm());
+    }
+    double offset = 0;
+    for (std::size_t i = 0; i < lattice_.size(); ++i) {
+      const auto weights = weightsOf(lattice_[i], order);
+      std::array<std::size_t, Face::NumVertices> onFace{};
+      for (std::size_t k = 0; k < Face::NumVertices; ++k) {
+        onFace[k] = weights[face.slots[k]];
+      }
+      if (onFace[0] + onFace[1] + onFace[2] != order) {
+        continue;
+      }
+      const Eigen::Vector3d straight = (static_cast<double>(onFace[0]) * face.positions[0] +
+                                        static_cast<double>(onFace[1]) * face.positions[1] +
+                                        static_cast<double>(onFace[2]) * face.positions[2]) /
+                                       static_cast<double>(order);
+      const auto* node =
+          i < Cell::NumVertices ? nullptr : nodes + (i - Cell::NumVertices) * Cell::Dim;
+      const Eigen::Vector3d position =
+          node == nullptr ? straight : Eigen::Vector3d(node[0], node[1], node[2]);
+      nodes_[placeOf(onFace)] = position;
+      offset = std::max(offset, (position - straight).norm());
+    }
+    curved_ = offset > PUMLReader::StraightTolerance * size;
+  }
+
+  /// whether the face is curved; else, the cells above it are straight-sided
+  [[nodiscard]] bool curved() const { return curved_; }
+
+  /**
+   * Writes the nodes of a cell of the layer but its vertices to `nodes`, in the order of
+   * HighOrderArrays. Its vertex v is above the vertex `corners[v]` of the face, by `moves[v]`.
+   */
+  void nodesAbove(const std::array<std::size_t, Cell::NumVertices>& corners,
+                  const std::array<Eigen::Vector3d, Cell::NumVertices>& moves,
+                  double* nodes) const {
+    for (std::size_t i = Cell::NumVertices; i < lattice_.size(); ++i) {
+      const auto weights = weightsOf(lattice_[i], order_);
+      std::array<std::size_t, Face::NumVertices> onFace{};
+      Eigen::Vector3d move = Eigen::Vector3d::Zero();
+      for (std::size_t v = 0; v < Cell::NumVertices; ++v) {
+        onFace[corners[v]] += weights[v];
+        move += static_cast<double>(weights[v]) * moves[v];
+      }
+      const Eigen::Vector3d position = nodes_[placeOf(onFace)] + move / static_cast<double>(order_);
+      std::copy_n(position.data(), Cell::Dim, nodes + (i - Cell::NumVertices) * Cell::Dim);
+    }
+  }
+
+  private:
+  [[nodiscard]] std::size_t
+      placeOf(const std::array<std::size_t, Face::NumVertices>& weights) const {
+    return weights[0] * (order_ + 1) + weights[1];
+  }
+
+  std::size_t order_;
+  std::vector<LatticePoint> lattice_;
+  /// by the weights of the vertices of the face
+  std::vector<Eigen::Vector3d> nodes_;
+  bool curved_{false};
+};
+
+/// Whether the cell of the order `order` through the given nodes is the image of the reference cell
+/// everywhere in it, without folding; one whose vertices are left-handed, if not `positive`.
+bool isProper(const std::array<CoordinateT, Cell::NumVertices>& vertices,
+              const double* nodes,
+              std::size_t order,
+              bool positive) {
+  std::array<Eigen::Vector3d, Cell::NumVertices> x;
+  std::ranges::transform(vertices, x.begin(), vectorOf);
+  const IsoparametricTransform transform(
+      order, latticeNodesFromGmsh(order, order, x, nodes, {0, 1, 2, 3}));
+  // where MeshReader::setCurvedGeometry() looks, too
+  return std::ranges::all_of(
+      IsoparametricTransform::latticeNodes(2 * order), [&](const Eigen::Vector3d& point) {
+        const auto determinant = transform.refToSpaceJacobian(point).determinant();
+        return positive ? determinant > 0 : determinant < 0;
+      });
+}
+
 } // namespace
 
 std::vector<double> extrusionSteps(const AbsorbingLayerParameters& parameters, double aspect) {
@@ -638,6 +745,47 @@ std::optional<ExtrudedMesh> extrude(const PumlMesh& geometry,
             ExtrudedCellValues);
   newArrays.extruded = mesh.allocateRaggedData<double>(pumldata::Extruded, extrudedCounts);
 
+  // the nodes of a higher order, where the build has curved cells: the cells above a curved face
+  // get as many as the one below it
+  std::vector<CurvedFace> curvedFaces;
+  // by the faces
+  std::vector<OptionalSize> curvedFaceOf(faces.size());
+  if (BuildCurvilinear && arrays.highOrder.order.valid()) {
+    const auto oldOrders = geometry.data(arrays.highOrder.order);
+    const auto oldNodes = geometry.raggedData(arrays.highOrder.nodes);
+    std::vector<PUML::Size> nodeCounts(oldCells + newCells, 0);
+    for (std::size_t i = 0; i < oldCells; ++i) {
+      nodeCounts[i] = oldNodes.count(i);
+    }
+    newArrays.highOrder.order =
+        mesh.allocateData<std::uint8_t>(pumldata::Order, PUML::DataType::Cell, {});
+    const auto orders = mesh.data(newArrays.highOrder.order);
+    std::copy_n(oldOrders.data(), oldCells, orders.data());
+    std::fill_n(orders.data() + oldCells, newCells, std::uint8_t{1});
+    for (std::size_t i = 0; i < faces.size(); ++i) {
+      const auto cell = faces[i].cell;
+      if (oldOrders[cell] <= 1) {
+        continue;
+      }
+      CurvedFace curvedFace(faces[i], oldOrders[cell], oldNodes.begin(cell));
+      if (curvedFace.curved()) {
+        curvedFaceOf[i] = curvedFaces.size();
+        curvedFaces.emplace_back(std::move(curvedFace));
+        for (std::size_t j = 0; j < cellsPerFace; ++j) {
+          const auto newCell = oldCells + i * cellsPerFace + j;
+          orders[newCell] = oldOrders[cell];
+          nodeCounts[newCell] = oldNodes.count(cell);
+        }
+      }
+    }
+    newArrays.highOrder.nodes =
+        mesh.allocateRaggedData<double>(pumldata::HighOrderNodes, nodeCounts);
+    const auto nodes = mesh.raggedData(newArrays.highOrder.nodes);
+    for (std::size_t i = 0; i < oldCells; ++i) {
+      std::copy_n(oldNodes.begin(i), oldNodes.count(i), nodes.begin(i));
+    }
+  }
+
   const auto copyOld = [&](const auto& from, const auto& to) {
     std::copy_n(from.data(), oldCells * from.elemCount(), to.data());
   };
@@ -688,10 +836,14 @@ std::optional<ExtrudedMesh> extrude(const PumlMesh& geometry,
       cellIds[cell] = oldCellTotal + (firstFace + i) * cellsPerFace + j;
 
       std::array<CoordinateT, Cell::NumVertices> vertices{};
+      std::array<std::size_t, Cell::NumVertices> corners{};
+      std::array<Eigen::Vector3d, Cell::NumVertices> moves;
       for (std::size_t v = 0; v < Cell::NumVertices; ++v) {
         const auto corner = PrismCuts[cut][v];
         const auto level = step + corner / Face::NumVertices;
         const auto k = corner % Face::NumVertices;
+        corners[v] = k;
+        moves[v] = depthOf(level) * vectorOf(column[k].step);
         connectivity.entity(cell)[v] = vertexAbove(face.geometry[k], geometryPlace[k], level);
         if (separateTopology) {
           mesh.data(result.topology.value()).entity(cell)[v] =
@@ -717,9 +869,17 @@ std::optional<ExtrudedMesh> extrude(const PumlMesh& geometry,
       }
 
       // the second cell of a prism has the other orientation
-      const auto insphere = orientedInsphere(vertices) * (positive == (cut != 1) ? 1 : -1);
+      const bool cellPositive = positive == (cut != 1);
+      const auto insphere = orientedInsphere(vertices) * (cellPositive ? 1 : -1);
       smallest = std::min(smallest, insphere);
-      if (insphere <= 0) {
+      bool proper = insphere > 0;
+      if (curvedFaceOf[i].hasValue()) {
+        auto* nodes = mesh.raggedData(newArrays.highOrder.nodes).begin(cell);
+        curvedFaces[curvedFaceOf[i].value()].nodesAbove(corners, moves, nodes);
+        const auto order = mesh.data(newArrays.highOrder.order)[cell];
+        proper = proper && isProper(vertices, nodes, order, cellPositive);
+      }
+      if (!proper) {
         foldedAt = face.positions[0];
         ++folded;
       }

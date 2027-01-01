@@ -9,6 +9,7 @@ add_library(seissol-dynamicrupture OBJECT
     Misc.cpp
     Output/Builders/ReceiverBasedOutputBuilder.cpp
     Output/FaultEnergies.cpp
+    Output/FaultFaces.cpp
     Output/FaultRefiner/FaultRefiners.cpp
     Output/OutputAux.cpp
     Output/OutputManager.cpp
@@ -27,6 +28,7 @@ add_library(seissol-dynamicrupture OBJECT
     Solver/DynamicRuptureCluster.cpp
     Solver/DynamicRuptureClusterFactory.cpp
     Solver/DynamicRuptureRecorder.cpp
+    Solver/FaultConfigBoundary.cpp
     Solver/FrictionLaws/FrictionSolver.cpp
     Solver/Storage.cpp
 )

@@ -151,6 +151,35 @@ It needs a fluid: the elastic equations with :math:`\mu = 0`, or the acoustic eq
 The units are km and s: the ocean is 10 km x 10 km wide and 1 km deep, with its surface in the plane :math:`z = 0`; its wave
 speed has to be 1.5 km/s, and ``GravitationalAcceleration`` 9.81e-3 (km/s²).
 
+Ocean on a sphere (``Ocean_sphere``)
+------------------------------------
+
+The free oscillation of a compressible ocean of constant depth on a sphere, under its surface with gravity (see :doc:`boundary-conditions`), above a rigid bottom.
+It is a solution to hold the cells of a curved surface against (see :doc:`curvilinear-elements`); like the other oceans, it needs a fluid.
+It is configured in the ``IniCondition`` section:
+
+.. code-block:: Fortran
+
+  &IniCondition
+  cICType = 'Ocean_sphere'
+  origin = 0 0 -6371e3  ! center of the sphere
+  radius = 6371e3       ! radius of the surface
+  width = 4e3           ! depth of the ocean
+  magnitude = 1e4       ! largest pressure at the surface
+  /
+
+The gravitational acceleration :math:`g` is the one of the ``equations`` section, the density :math:`\rho` and the velocity of sound :math:`c` are those of the material.
+The pressure is :math:`p = P(r) S \sin(\omega t)`, the velocity :math:`v = \cos(\omega t) \nabla (P S) / (\rho \omega)`, with
+
+.. math::
+
+  P'' + \frac{2}{r} P' + \left(\frac{\omega^2}{c^2} - \frac{20}{r^2}\right) P = 0 ,
+  \qquad P' = 0 \text{ at the bottom}, \qquad \omega^2 P = g P' \text{ at the surface},
+
+:math:`\omega` being the lowest frequency, the one of the gravity wave, and :math:`S \propto y (3 z^2 x - x^3) / r^4` a spherical harmonic of degree 4 about the axis :math:`y`, in coordinates from the center of the sphere.
+Through the planes :math:`x = \pm z \tan 30^\circ` and the cones at :math:`\pm 30^\circ` from the plane :math:`y = 0`, nothing flows, so the ocean need not cover the sphere:
+the mesh may be the sector between them, around the axis :math:`z`, with rigid walls (see :doc:`boundary-conditions`) there and at the bottom.
+
 Pressure injection (``PressureInjection``)
 ------------------------------------------
 

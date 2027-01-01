@@ -11,7 +11,6 @@
 #include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/InputAux.h"
 #include "Core/Geometry/MeshReader.h"
-#include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Backmap.h"
 #include "Core/Numerical/Transformation.h"
 #include "Core/Parallel/MPI.h"
@@ -33,9 +32,7 @@ class ReceiverBasedOutputBuilder {
   virtual ~ReceiverBasedOutputBuilder() = default;
 
   void setMeshReader(const seissol::geometry::MeshReader* reader);
-  void setLtsData(LTS::Storage& userWpStorage,
-                  LTS::Backmap& userWpBackmap,
-                  DynamicRupture::Storage& userDrStorage);
+  void setLtsData(DynamicRupture::Storage& userDrStorage);
 
   void setVariableList(const std::vector<std::size_t>& variables);
   void setFaceToLtsMap(::seissol::initializer::StorageBackmap<1>* faceToLtsMap);
@@ -67,9 +64,17 @@ class ReceiverBasedOutputBuilder {
   /// The copy of the fault faces which holds the simulation of a receiver.
   void assignCopies();
 
+  /// whether the faces of the mesh may be curved, which the output then follows
+  [[nodiscard]] bool curvedFaces() const;
+
+  /**
+   * Moves receivers, given by their coordinates in the reference cell of their plus side, onto the
+   * faces of the mesh, together with the triangles they are written on, where the faces may be
+   * curved. Where the faces are plane, they are on them already.
+   */
+  void placeOnCurvedFaces(Receivers& receivers) const;
+
   const seissol::geometry::MeshReader* meshReader_{nullptr};
-  LTS::Storage* wpStorage_{nullptr};
-  LTS::Backmap* wpBackmap_{nullptr};
   DynamicRupture::Storage* drStorage_{nullptr};
   std::shared_ptr<ReceiverOutputData> outputData_;
   std::vector<std::size_t> variables_;

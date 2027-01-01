@@ -16,47 +16,50 @@
 #include "Core/Memory/Typedefs.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Solver/Solver.h"
+#include "WavePropagation/Solver/SolverSelector.h"
 
 namespace seissol::kernels {
-/// The time integration of the neighbors of a cell of the configuration `Cfg`.
+/// The traces of the neighbors of a cell of the configuration `Cfg` over its time step.
 template <typename Cfg>
 struct TimeCommon {
   using real = Real<Cfg>;
 
   /**
-   * Provides the time integrals of the neighbors at the regular faces of a cell, over the time step
-   * of the cell: the one that the neighbor holds, if it provides one (see
-   * LtsSetup::neighborBuffer()), or else that of its derivatives. Faces whose neighbor computes in
-   * another configuration are left to ConfigBoundary.
+   * The trace of each neighbor on its face over the time step of the cell, which the corrector of
+   * the face reads: what the neighbor wrote there where that is a trace over the time step already
+   * (LtsSetup::neighborBuffer is StepIntegrals or AccumulatedIntegrals), or the traces of its time
+   * derivatives evaluated over the interval of the cell (Derivatives), which a neighbor writes that
+   * takes a larger time step; the zero trace of the layer on a face without neighbor, whose
+   * corrector applies the cell's own trace alone.
    *
-   * @param time the kernel that integrates the derivatives
-   * @param cellInformation the face types, the configurations of the face neighbors and the LTS
-   * setup of the cell
-   * @param timeCoeffs time integration basis coefficients for the neighbors with the same time step
-   * @param subtimeCoeffs time integration basis coefficients for the neighbors with a larger time
-   * step: for the part of it that the step of the cell covers
-   * @param timeDofs pointers to the time integrals or the time derivatives of the four neighboring
-   * cells (see LTS::FaceNeighbors)
-   * @param integrationBuffer memory for the integrals of the derivatives: a buffer per face, which
-   * no other thread may use at the same time
-   * @param timeIntegrated output: pointers to the time integrals of the four neighboring cells, in
-   * `timeDofs` or in `integrationBuffer`; the entries of the other faces are left as they are
+   * @param time the evaluation of time derivatives
+   * @param cellInformation the information of the cell: its LTS setup, the types of its faces, and
+   * the configurations of its neighbors (a neighbor of another configuration is converted by
+   * ConfigBoundary, which sets the trace of that face).
+   * @param subtimeCoeffs the time integration coefficients of the interval of the cell within the
+   * time step of a neighbor that takes a larger one
+   * @param faceNeighbors what the four neighbors wrote on the faces (LTS::FaceNeighbors).
+   * @param zeroTrace a trace of zeros (LTS::ZeroFaceTrace).
+   * @param traceBuffers memory where an evaluated trace goes. Ensure thread safety!
+   * @param neighborTraces the four traces over the time step of the cell (either in faceNeighbors,
+   * in traceBuffers, or zeroTrace).
    **/
-  static void computeIntegrals(Time<Cfg>& time,
-                               const CellLocalInformation& cellInformation,
-                               const real* timeCoeffs,
-                               const real* subtimeCoeffs,
-                               const std::array<void*, Cell::NumFaces>& timeDofs,
-                               const std::array<real*, Cell::NumFaces>& integrationBuffer,
-                               std::array<real*, Cell::NumFaces>& timeIntegrated);
+  static void computeNeighborTraces(Time<Cfg>& time,
+                                    const CellLocalInformation& cellInformation,
+                                    const TimeCoefficients<Cfg>& subtimeCoeffs,
+                                    const std::array<void*, Cell::NumFaces>& faceNeighbors,
+                                    const real* zeroTrace,
+                                    const std::array<real*, Cell::NumFaces>& traceBuffers,
+                                    std::array<const real*, Cell::NumFaces>& neighborTraces);
 
-  /// The integrals that computeIntegrals() computes, on the device: those of the derivatives of the
-  /// neighbors in the batches of `table` (see recording::NeighIntegrationRecorder).
-  static void computeBatchedIntegrals(Time<Cfg>& time,
-                                      const real* timeCoeffs,
-                                      const real* subtimeCoeffs,
-                                      recording::ConditionalTable& table,
-                                      seissol::parallel::runtime::StreamRuntime& runtime);
+  /**
+   * The traces computeNeighborTraces evaluates, for the batches the recorder noted (see
+   * recording::NeighIntegrationRecorder); the others the corrector reads where they are.
+   **/
+  static void computeBatchedNeighborTraces(Time<Cfg>& time,
+                                           const TimeCoefficients<Cfg>& subtimeCoeffs,
+                                           recording::ConditionalTable& table,
+                                           seissol::parallel::runtime::StreamRuntime& runtime);
 
   TimeCommon() = delete;
 };

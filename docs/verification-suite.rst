@@ -15,9 +15,9 @@ that ``SEISSOL_VERIFICATION_CONFIGS`` names (see :doc:`build-parameters`), and
 holds the runs against exact solutions, against each other and against stored
 references. This page describes how to run the suite, with the build and
 without it, which runs it holds against each other, how it checks the outputs
-of the wave field and of the free surface, and its cases of waves, of materials
-and plasticity, and of runs that end early; :doc:`verification-exact-solutions`
-describes those of dynamic rupture.
+of the wave field and of the free surface, and its cases of waves, of several
+configurations, of materials and plasticity, and of runs that end early;
+:doc:`verification-exact-solutions` describes those of dynamic rupture.
 
 Running the suite
 -----------------
@@ -139,7 +139,7 @@ same problem in another form:
    Patches of a fault that slip or open radiate the same from an NRF file as from
    an FSRM file with a point source for each of them (``sources.py``).
 
-``identity-skew48-placed``, ``identity-skew48-mirrored``, ``bitwise-lts-placed``
+``identity-skew48-placed``, ``identity-skew48-mirrored``, ``bitwise-lts-placed``, ``bitwise-mat48-bent-mirrored``
    A mesh file in other units, elsewhere or mirrored, which ``displacement`` and
    ``scalingmatrixx``, ``y`` and ``z`` of ``&MeshNml`` put where another mesh is:
    the time steps, the clusters and the results are those of that mesh.
@@ -154,7 +154,9 @@ same problem in another form:
    A run continued from a checkpoint is the run without it, bit for bit, with
    a fault and without one; with rate and state and thermal pressurization, the
    checkpoint carries the state of the diffusion across the shear zone as well.
-   So is a run whose cells compute in two configurations, continued on two ranks.
+   So is a run whose cells compute in two configurations, continued on two ranks,
+   also with a fault between the two, and one with a fault that computes partly in
+   a companion of its configuration.
    The on-fault receivers start new files at the checkpoint. Their first sample
    evaluates its wave field, for which the run without a restart has the
    prediction of the step before: these two agree up to the error of the method,
@@ -177,19 +179,19 @@ does, would magnify a difference by rounding beyond any bound. Where a column
 holds nothing but rounding, as those of the shear stresses in a fluid, it is
 the largest value of the whole vector or tensor (``SCALE vector``).
 
-The outputs of the wave field and of the free surface
------------------------------------------------------
+The outputs of the wave field, of the free surface and of the fault
+-------------------------------------------------------------------
 
 The cases ``output-box48``, ``output-box48-mpi2``, ``output-box48-restart``,
 ``output-box48-lts`` and ``output-box48-async-*`` (written off the path of the
-computation) write both outputs as values per cell, and those with
-``-vtkhdf`` at the end of the name as nodal values of the degree 8
-(``WaveFieldVtkOrder``, ``SurfaceVtkOrder``), with everything the material has
-for them: the unknowns, their time integrals (``int-*``), the integrated strain
-rate (``eps*``), the rotation (``rot*``) and, on the surface, the displacements;
-the integrals and the displacements continue from a checkpoint. Volume receivers
-record the same quantities at points of these outputs, one inside every cell and
-one inside every face of the free surface, eight times in each time step, and
+computation) write each of the two outputs twice, as values per cell of the
+legacy output and as nodal values of the degree 8 (``OutputVolume1``,
+``OutputSurface1``), with everything the material has for them: the unknowns,
+their time integrals (``int-*``), the integrated strain rate (``eps*``), the
+rotation (``rot*``) and, on the surface, the displacements; the integrals and
+the displacements continue from a checkpoint. Volume receivers record the same
+quantities at points of these outputs, one inside every cell and one inside
+every face of the free surface, eight times in each time step, and
 ``run_case.py outputs`` holds one against the other. The unknowns and the
 rotation are read off directly. The time integrals add up the values at the end
 of every time step times its width, and so does the comparison; the
@@ -200,6 +202,24 @@ the start of a time step only weakly, and the receivers sample the predictor.
 With local time stepping, a cell adds up its own, wider time steps, so the time
 integrals agree to the first order in the time step only. A quantity that the
 receivers record and no output holds is an error as well.
+
+``output-mat48-bent`` does the same on curved cells between curved free surfaces, for the
+nodal values: the receivers are at the points that the map of a cell gives the nodes. So
+the case holds the search for the cell of a receiver, the place of the points of the
+outputs and the values there against each other. ``patchwork-outputs-*`` do it in runs in
+several configurations (see :ref:`patchworks`): a cell writes what its material has, and
+NaN for the quantities of the others.
+
+``output-matfault48``, ``output-matfault48-restart`` and ``output-matfault48-bent-mpi3`` hold the
+output of the whole fault (``Elementwise``), as nodal values of the degree 8, against on-fault
+receivers at all nodes inside the faces of the fault while it ruptures (``run_case.py
+fault-outputs``); the last one on a curved fault, for whose receivers three ranks look for the
+face. What the friction law keeps agrees to rounding. As to what takes the wave field, as the
+tractions do, the output evaluates the unknowns at the end of a time step, and a receiver the
+prediction of the step that ends there: these agree up to the error of the method, and to rounding
+at the start of the run and at the checkpoint that it went on from, where the receivers evaluate
+the unknowns too (but for poroelastic cells, whose predictor meets them only weakly).
+``patchwork-fault-outputs-*`` do it for a fault between several configurations.
 
 Waves
 -----
@@ -239,6 +259,272 @@ The thresholds, in ``tests/verification/cases/thresholds-waves.json``, are 1.5
 times the largest error measured, rounded up to two digits, and wider in single
 precision, where rounding sets the error.
 
+Several configurations in one run
+---------------------------------
+
+A build that holds several configurations whose cells can be face neighbors, as
+those of the set ``ci-interaction`` (see :ref:`several_configurations`), runs the
+cases ``interaction-*``: the two halves of a mesh are in different
+configurations, so that the material, the order and the precision change across
+the plane between them.
+
+``matched-gts-*`` and ``matched-lts-*`` hold the receivers of such a run against an
+exact solution (``run_case.py two-waves``). The two halves have the same velocity of
+the P waves and the same impedance, so that a P wave crosses the plane as if it
+was none. The initial state splits into two such waves, one in either direction,
+which are cubic polynomials in space and time: every configuration of the order
+4 or above holds them and advances them without an error (a pair with a lower order
+has no such case). What is left is the rounding, for which the cases allow :math:`10^{-10}`, or :math:`10^{-5}` with one
+of the halves in single precision. The cells of the near half are thin, which
+puts the two halves into different clusters under the local time stepping of
+``matched-lts-*``. These cases synchronize halfway as well, which cuts off the
+last step of the slower clusters there; what a cell takes from a neighbor in such
+a step shows at the receivers only in the steps after it. The ends of the mesh are
+open, and the solution does not hold there; but a step carries what happens at an
+end across one cell only, which keeps it away from the receivers for the six steps
+of the cases.
+
+The pairs that meet are those of ``SEISSOL_INTERACTION_PAIRS``, a list of
+``<near>:<far>:<media>``, each in the suite of its near configuration; ``media`` names
+the two materials (``material-interaction-<media>.yaml``). The list holds the pairs of
+the sets ``ci-interaction`` and ``ci-companions``, in either of which each medium meets
+every other one, and in the latter a solid a fluid with fused simulations as well;
+another list, for other configurations, is an option of cmake.
+
+Between two solids, the plane is a fault in further cases
+(:ref:`fault_between_configurations`):
+
+``interaction-fault-*``
+   A fault without a friction law is none, so the receivers are those of the run without
+   it, up to rounding (``identity-interaction-fault-*``).
+
+``matched-fault-gts-*`` and ``matched-fault-lts-*``
+   The waves of ``matched-*`` through such a fault, and shear waves of both polarizations
+   with them.
+
+``fault1d-lsw-between-*``
+   A rupture against its exact solution, with the radiation damping of the medium of
+   either side (:doc:`verification-exact-solutions`).
+
+``rupture-lsw-between-*``
+   A rupture on four ranks has the bits of the one on one; with the plus and the minus
+   side exchanged, it is the same up to rounding.
+
+``reject-fault-*``
+   A run with a fault that no friction law holds for ends with a message.
+
+Companions
+----------
+
+Where the build has the companions of its configurations (``MATERIAL_NODAL``,
+``CURVILINEAR``), as that of the set ``ci-companions`` in the CI (the preset of this name in
+``scripts/compile/compile-variants.yaml``), every pair runs in them as well, although its
+material is constant in
+every cell and its cells are straight (:doc:`interface-flux`). A companion then computes
+what its configuration does:
+
+``interaction-<near>-<variant>-<far>`` and ``interaction-<near>-<variant>-<far>-<variant>``
+   One half or both of them in the companion ``nodal`` or ``curved``. The receivers are
+   those of the pair of the configurations, up to rounding
+   (``identity-interaction-*``).
+
+``matched-gts-<variant>-*`` and ``matched-lts-<variant>-*``
+   The waves of the previous section between the two companions, against their exact
+   solution.
+
+``interaction-gradient-*``
+   An isotropic solid that stiffens along the plane between the halves, so that its
+   material varies in the cells and along the faces. The same solid is a stiffness tensor
+   to an anisotropic configuration: with one half or both of them anisotropic, the runs
+   are the one without (``identity-interaction-gradient-*``). On four ranks, the run
+   has the bits of the one on one.
+
+``rupture-gradient-*``
+   A rupture along the plane between the halves of that solid, whose points each take the
+   impedances of both sides there: with one half anisotropic, it is the rupture in the
+   isotropic solid, and with the halves in two orders, four ranks compute the bits of one.
+
+``sheared-gradient``
+   Two walls shear a solid at a constant rate. Inside its cells, its moduli change by up to
+   28 % and its quality factors by up to a factor of two, and in a porous one the permeability
+   by a factor of up to four. In every plane along the motion, the stress is the one of the
+   material there: it grows with the relaxed modulus, and the mechanisms relax by their share
+   of it.
+   ``run_case.py sheared`` holds the receivers and the energies to that (``sheared.py``), with
+   the thresholds of ``tests/verification/cases/thresholds-sheared.json``: to rounding in the
+   solids that do not attenuate. With one material for each cell, the stress would be off by
+   3 %.
+
+``graded-layer``
+   A layer between two free surfaces swings along and across itself. All of its moduli fall
+   towards the surfaces with the square of the height, to 41 % of those in its middle and by a
+   factor of more than two inside the outer cells, while its density, its quality factors and
+   its permeability stay the same. The motion that a Legendre polynomial of the fifth degree gives
+   keeps its shape then, in a solid, a fluid and a porous solid, with attenuation and without
+   (``graded.py``), and ``run_case.py graded`` holds the receivers and the energies to it, with the
+   thresholds of ``tests/verification/cases/thresholds-graded.json``. The mesh is only three cells
+   high: at order 4, the receivers are off by 2 %, and at order 6 by 0.01 %. With one material for
+   each cell, the stress would be off by 10 % at any order (see :doc:`physical-models`). Every cell
+   is weight-adjusted in ``graded-layer-weighted``, and in ``graded-layer-bent``, the cells between
+   the two surfaces are curved.
+
+``seepage-gradient``
+   A fluid seeps at its steady rate through a porous solid of which only the permeability
+   changes inside the cells (:ref:`drag_in_a_porous_cell`). Nothing changes but by what the
+   predictor leaves of the velocity of the fluid.
+
+Curved cells
+------------
+
+``minimesh.py`` bends a mesh where its specification says so (``Spec.bend``, ``--bend``):
+it moves the mesh by a smooth map and writes the cells with the midpoints of their edges as
+cells of order two, as PUMGen does. The surfaces inside the mesh and its free surfaces bend;
+the open ends stay planes, and so do the outer planes of an axis that ``--flat`` names, and a
+fault, but in ``matfault48-bent``, ``periodic216-fault-bent`` and
+``periodic324-lts-fault-bent``. The two ends of a period bend alike. The meshes are those
+with ``-bent`` in their name; on them, a run takes the curved companions by itself.
+
+Polynomials on a straight-sided cell are none on a curved one, so few states are exact
+there. Two are steady in any medium, and in two of them that meet along a curved face,
+fluids and porous solids among them:
+
+``moving-*``
+   A uniform pressure in a body that moves as a whole, on a periodic mesh.
+
+``turning-*``
+   A rigid rotation without stress inside free surfaces, from order 3 on: its velocity is
+   linear in space.
+
+The receivers may change by :math:`10^{-10}` of the largest stress or velocity
+(``run_case.py steady``); :math:`10^{-14}` is what they do. An error in the normal, in
+the Jacobian determinant of a point or in what one medium makes of the other gives a
+wave at the first step. ``moving-fault-*`` and ``turning-fault-*`` have a curved fault
+without a friction law between two solids. In ``moving-dirichlet-*``, the body ends at
+curved surfaces, which a Dirichlet condition moves along with it.
+
+Waves that cross such a face have an exact solution in a ring:
+
+``ring-*``
+   The free oscillation of a closed ring of two layers, each a solid or a fluid without
+   pores, which meet along a cylinder (``ring432``). It moves in the plane of the ring and,
+   where it is solid, along its axis, and starts unstrained, with a velocity alone. ``ring.py``
+   computes it from the eigenfunctions of the equations along the radius, apart from
+   SeisSol, and ``run_case.py ring`` holds the receivers against it over an eighth to a
+   third of a period, to the thresholds of ``thresholds-ring.json``. In ``ring-fault-*``,
+   the face between two solids is a fault without a friction law. With one, the layers of
+   the ring slide past each other in ``ring-slip-*``, which have an exact solution as well
+   (:doc:`verification-exact-solutions`).
+
+With cells of half the width, the errors of these cases fall to between a seventh and a
+thirtieth. That is the order of the scheme, 8 times for order 3 and 16 times for order 4; at
+order 6, what is left is the error of the faces, whose shape is a polynomial of degree two.
+
+``convergence-periodic162-bent`` starts the planar wave on a bent periodic mesh and holds
+it to the thresholds of ``thresholds-bent.json``; ``interaction-bent-gradient-mpi4`` holds
+the bits of a run on four ranks, with curved faces between them, against one on one rank;
+``fault1d-lsw-bent`` is a rupture on a plane fault between curved cells, against its exact
+solution (:doc:`verification-exact-solutions`).
+
+.. _patchworks:
+
+Patchworks
+----------
+
+The cases above have two configurations in a run, and one surface between them. A
+*patchwork* has all configurations of the build at once that fuse the same number of
+simulations. Each of them has two groups of cells, of two media
+(``material-patchwork.yaml``), and every cell of the mesh is in one of these groups on its
+own (``minimesh.py --patches``): the neighbors of a cell compute in several
+configurations, and so do the cells around an edge or a vertex. The cases are in the suite
+of the first of these configurations. Those with ``-double`` in their name take the ones in
+double precision alone, which leave less room for an error than all of them (``-all``) do.
+
+``patchwork-waves-solids-*``, ``patchwork-waves-fluids-*`` and ``patchwork-waves-fault-*``
+   The waves of ``matched-*``, in media that match, through all solids and through all
+   fluids of an order that holds them, and through a fault without a friction law between
+   two layers of solids; with global and with local time stepping.
+
+``patchwork-moving-*`` and ``patchwork-turning-*``
+   The bodies of ``moving-*`` and ``turning-*``, of media that do not match. Where the build
+   has curved cells, a part of the mesh is bent (``Spec.straight``), so that curved cells,
+   which compute in the curved companions, have straight ones next to them, which compute in
+   whatever their groups name. Where it has nodal companions, there is each of these cases
+   once more (``-varying-``) in media that change along an oblique direction in a part of the
+   mesh (``material-patchwork-varying.yaml``), inside the cells and from one to the next,
+   and are uniform in the other: a body that moves or turns as a whole stays as it is in
+   these as well.
+
+``patchwork-balance-*``
+   A state without any symmetry moves on in a periodic mesh, for which there is no exact
+   solution. But whatever it does, it keeps its momentum, since the two cells of a face hand
+   each other what they get, and the energy that the media store never grows
+   (``run_case.py balance``, which reads the energy output). On three ranks, a run has the
+   bits of the one on one. On curved faces between two orders and in cells whose material
+   varies inside them, the momentum is kept up to an error of the method, which is larger
+   than that of rounding.
+
+``patchwork-sources-*``
+   The same with a point source in every cell but the porous ones (``run_case.py run
+   --sources``), each a force and a moment of a size of its own, anywhere in its cell: the
+   momentum grows by the impulse of the forces, and by nothing else, whether the cell is
+   curved and however its material varies inside it.
+
+``patchwork-outputs-*``
+   The outputs of the wave field and of the free surface of that state between free
+   surfaces, against receivers at their points, as in ``output-box48``: from one run,
+   continued from a checkpoint (``-restart``), and on curved cells and three ranks
+   (``-bent-mpi3``).
+
+``patchwork-fault-outputs-*``
+   A fault between solids of all configurations that ruptures in that state: its output as a
+   whole against on-fault receivers, as in ``output-matfault48``, from one run, continued from a
+   checkpoint (``-restart``), and on three ranks with curved cells (``-bent-mpi3``) and with
+   media that vary inside the cells (``-varying-mpi3``).
+
+``patchwork-alone`` and ``patchwork-companions``
+   The same state in every configuration by itself, held to the same balances, which so hold
+   at the faces between its two media, those of the porous solids with a skin among them; and
+   in a configuration and its companions, which compute what it does where the cells are
+   straight and each has one material: that run is the one of the configuration by itself, up
+   to rounding.
+
+Boundary conditions
+-------------------
+
+The conditions that give a state outside of the cells (:doc:`boundary-conditions`) have
+cases of their own:
+
+``dirichlet-box48``
+   A wave in a box with a Dirichlet condition in the global coordinates: the velocity
+   along the first axis turns around at the outer faces, plus a constant one.
+
+``gravity-layer192``
+   A layer of a fluid under its surface with gravity, between rigid walls, which are a
+   Dirichlet condition in the coordinates of the faces. Gravity is so strong that the
+   surface moves as fast as sound crosses the depth of the layer.
+
+``ocean-sphere``
+   That layer bent into a sector of a spherical shell, with a surface that is a part of a
+   sphere, and the free oscillation of an ocean there as the initial condition
+   (``Ocean_sphere``, see :doc:`initial-condition`). ``run_case.py ocean`` holds the
+   receivers and the energies, that of the displaced surface among them, against the
+   exact solution over two fifths of a period; ``ocean.py`` computes it, as the
+   eigenfunction of the equations along the radius, apart from SeisSol. The error of the
+   whole field at the end is held to a threshold as well
+   (``tests/verification/cases/thresholds-ocean.json``). On four ranks, the run has the bits
+   of the one on one.
+
+``convergence-box162-analytical`` and ``convergence-box162-analytical-bent``
+   The planar wave of ``convergence-periodic162`` and of ``convergence-periodic162-bent``
+   in the same cells, whose outer faces take the solution itself, not that of the opposite
+   side.
+
+Where the build has the companions, ``dirichlet-box48``, ``gravity-layer192`` and
+``convergence-box162-analytical`` run in them too (``*-nodal``, ``*-curved``), and are the
+runs of the configurations up to rounding (``identity-*``). Only the solution at the outer
+faces enters cells that may be curved at other points than straight ones, so that the last
+of these cases has the threshold of the error alone there.
+
 Materials and plasticity
 ------------------------
 
@@ -260,14 +546,23 @@ P wave and the S wave of a poroelastic one, below and above Biot's frequency.
 
 ``plasticity-relaxation`` starts from a uniform stress beyond the yield of a
 Drucker-Prager material (``plasticity-overstress.yaml``) on a periodic mesh,
-where nothing sends out a wave: the stress relaxes towards the yield, by
-:math:`\exp(-\Delta t / T_v)` in each step, as ``run_case.py plastic``
-computes in closed form, to rounding; ``plasticity-relaxation-instant``
-relaxes within a step. The stress the relaxation releases, over :math:`2\mu`,
-is the plastic strain, whose accumulated measure :math:`\eta` the plastic
-moment of the energy output integrates; it, the strain energy, and the plastic
-strain that the wave field output writes (``ep_*`` and ``eta``) hold to rounding
-as well.
+in every kind of solid, where nothing sends out a wave: the stress relaxes
+towards the yield, by :math:`\exp(-\Delta t / T_v)` in each step, as
+``run_case.py plastic`` computes it, to rounding;
+``plasticity-relaxation-instant`` relaxes within a step. The stress the
+relaxation releases turns into plastic strain, whose accumulated measure
+:math:`\eta` the plastic moment of the energy output integrates; it, the
+strain energy, and the plastic strain that the wave field output writes
+(``ep_*`` and ``eta``) hold to rounding as well. Three more cases do so where
+the solid matters (see :ref:`off-fault-plasticity`):
+
+- ``plasticity-relaxation-anisotropic`` in a solid without any symmetry, in
+  which the released shear stress turns into plastic strain of all components;
+- ``plasticity-relaxation-pressurized`` with a pressure of 4 MPa in the pores of
+  a poroelastic solid, which lowers the yield;
+- ``plasticity-relaxation-attenuated`` with ``AttenuationStrain = 'elastic'``
+  in a viscoelastic solid, whose mechanisms then follow the strain that is not
+  plastic, and give back a part of the stress.
 
 ``plasticity-wave`` sends the planar wave through Drucker-Prager parameters
 without cohesion, friction and initial stress (``plasticity-maxwell.yaml``):

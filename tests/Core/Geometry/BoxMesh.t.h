@@ -31,27 +31,38 @@ namespace seissol::unit_test {
 
 namespace boxmeshtest {
 
-/// The box of `spec`, partitioned as it lies (every rank a slab along x), with all cells in one
-/// time cluster.
+/// Leaves the cells of a mesh on the ranks that have read them, with all of them in one time
+/// cluster, and those of the mesh group 2 weight-adjusted.
+inline void partitionAsItLies(geometry::PUMLReader& reader) {
+  const auto cells = reader.geometryMesh().numOriginalCells();
+  const std::vector<std::uint64_t> weights(cells, 1);
+  const std::vector<std::size_t> clusterIds(cells, 0);
+  const std::vector<double> timesteps(cells, 1.0);
+  const auto groups = reader.geometryMesh().data(reader.geometryArrays().group);
+  std::vector<std::uint8_t> weightAdjusted(cells);
+  for (std::size_t cell = 0; cell < cells; ++cell) {
+    weightAdjusted[cell] = groups[cell] == 2 ? 1 : 0;
+  }
+  reader.partition(geometry::PUMLReader::Partitioning{.vertexWeights = weights.data(),
+                                                      .weightsPerVertex = 1,
+                                                      .imbalance = 0.05,
+                                                      .clusterIds = clusterIds.data(),
+                                                      .timesteps = timesteps.data(),
+                                                      .weightAdjusted = weightAdjusted.data()},
+                   "None",
+                   1.0);
+  reader.exchangeGhostlayerMetadata();
+  reader.linearizeGhostlayer();
+}
+
+/// The box of `spec`, partitioned as it lies (every rank a slab along x, see partitionAsItLies()).
 inline std::unique_ptr<geometry::PUMLReader>
     partitionedBox(const geometry::BoxMeshSpec& spec,
                    const FaceMap& faceMap,
                    const initializer::parameters::MeshTransform& transform = {},
                    const initializer::parameters::AbsorbingLayerParameters& layers = {}) {
   auto reader = geometry::readBoxMesh(spec, faceMap, transform, layers);
-  const auto cells = reader->geometryMesh().numOriginalCells();
-  const std::vector<std::uint64_t> weights(cells, 1);
-  const std::vector<std::size_t> clusterIds(cells, 0);
-  const std::vector<double> timesteps(cells, 1.0);
-  reader->partition(geometry::PUMLReader::Partitioning{.vertexWeights = weights.data(),
-                                                       .weightsPerVertex = 1,
-                                                       .imbalance = 0.05,
-                                                       .clusterIds = clusterIds.data(),
-                                                       .timesteps = timesteps.data()},
-                    "None",
-                    1.0);
-  reader->exchangeGhostlayerMetadata();
-  reader->linearizeGhostlayer();
+  partitionAsItLies(*reader);
   return reader;
 }
 
@@ -115,6 +126,35 @@ TEST_CASE("A box mesh consists of the tetrahedra of its cubes" * doctest::test_s
     CHECK(groupTwoSum == doctest::Approx(cellSum / 2));
     reader->verifyMeshOrientation();
   }
+}
+
+TEST_CASE("The cells of a box mesh and their ghosts know which of them are weight-adjusted" *
+          doctest::test_suite("geometry")) {
+  const auto faceMap = defaultFaceMap();
+  const geometry::BoxMeshSpec spec{
+      .cubes = {4, 3, 3},
+      .origin = {0, 0, 0},
+      .extent = {4, 3, 3},
+      .periodic = {true, true, true},
+      .boundaryTags = {},
+      .group = [](const CoordinateT& center) { return center[1] < 1.0 ? 1 : 2; }};
+  const auto reader = boxmeshtest::partitionedBox(spec, faceMap);
+
+  std::size_t adjusted = 0;
+  for (const auto& element : reader->getElements()) {
+    CHECK(element.weightAdjusted == (element.group == 2));
+    adjusted += element.weightAdjusted ? 1 : 0;
+  }
+  CHECK(Mpi::mpi.allreduce(adjusted, MPI_SUM) == 6 * 4 * 2 * 3);
+
+  std::size_t ghosts = 0;
+  for (const auto& [_, cells] : reader->getGhostlayerMetadata()) {
+    for (const auto& ghost : cells) {
+      CHECK(ghost.weightAdjusted == (ghost.group == 2 ? 1 : 0));
+      ++ghosts;
+    }
+  }
+  CHECK((ghosts > 0) == (Mpi::mpi.size() > 1));
 }
 
 TEST_CASE("A box mesh has the boundary tags of the ends of its axes" *

@@ -17,6 +17,7 @@
 #include <array>
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -83,6 +84,11 @@ class MaterialParameterDB {
  */
 template <class T>
 std::vector<std::string> missingMaterialParameters(const std::set<std::string>& supplied);
+
+/// The name of a parameter in which the materials @p first and @p second of a material file differ
+/// by more than rounding, or nothing if they are the same.
+template <class T>
+std::optional<std::string> differingParameter(const T& first, const T& second);
 
 } // namespace seissol::initializer
 

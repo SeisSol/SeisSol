@@ -175,6 +175,14 @@ def test_ci_presets():
     (cpu,) = cv.build_variants(config, "ci-cpu")
     assert cpu.binary_name == "seissol"
     assert "-DCONFIGS=ci-cpu" in defines(cpu)
+    (companions,) = cv.build_variants(config, "ci-companions")
+    assert companions.binary_name == "seissol"
+    assert {
+        "-DCONFIGS=ci-companions",
+        "-DMATERIAL_NODAL=ON",
+        "-DCURVILINEAR=ON",
+    } <= set(defines(companions))
+    assert companions.testing["exclude_labels"] == ["convergence"]
     (options,) = cv.build_variants(config, "ci-options")
     assert options.binary_name == "seissol"
     assert {
@@ -182,6 +190,10 @@ def test_ci_presets():
         "-DSOLVER=linearck",
         "-DPLASTICITY_METHOD=ip",
         "-DDR_QUAD_RULE=stroud",
+        "-DBASIS=bernstein",
+        "-DMATERIAL_POINTS=ip",
+        "-DMATERIAL_OPERATOR=assembled",
     } <= set(defines(options))
+    assert options.testing["exclude_labels"] == ["convergence"]
     gpu = cv.build_variants(config, "ci-gpu")
     assert [v.binary_name for v in gpu] == ["seissol", "seissol-gemmforge"]

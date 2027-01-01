@@ -154,6 +154,41 @@ The latter is the one that a rate-and-state law has found in its last sub time s
 Note that this fix only applies to the output, but does not suppress numerical problems in the simulation.
 Also note that that ``SlipRateOutputType=0`` is slightly less accurate than the default ``SlipRateOutputType=1`` without numerical problems.
 
+.. _fault_between_configurations:
+
+Faults between two configurations
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The two sides of a fault can compute in different configurations of the executable (see
+:ref:`several_configurations`): in another order or precision, and in another medium, as long as
+both are solids. A fault next to a fluid has no friction law. On GPUs, such faces need TensorForge
+as the device code generator (``DEVICE_CODEGEN=tensorforge``). A run with a face that cannot be
+computed ends at its start, with a message that names the two configurations.
+
+Such a face solves its friction law in the configuration of one of its two sides: of the
+poroelastic one, else of the anisotropic one, else of the one of the higher order, else of the one
+in double precision. The points of the fault, the unknowns of the friction law, what it reads of the
+fault file, and the fault output are those of that configuration. So a face with one poroelastic
+side needs the pore pressure with its initial stress (:code:`p`); a face without one has no pore
+pressure. Both sides take the same time step.
+
+The other side enters by its trace on the face, in time and space: the face evaluates it at the
+points in time of the friction law and converts it as any face between two configurations does. A
+solid without pores is sealed to a poroelastic one: no fluid passes the fault, and the pore pressure
+acts on the poroelastic side alone. What the friction law imposes, the traction and the velocity of
+that side, returns point by point where both sides have the same order. Between two orders, what the
+friction law changed of the state of the side returns as a trace: the L2 projection onto the
+polynomials of the face, which the side adds to its own state and lifts with its own fault rule. So
+both sides take the same traction, and what the fault does to the waves next to it balances what it
+dissipates, as between two cells of one configuration. On a curved face between two orders, the
+projection leaves out how the normal and the area vary over the face, and the balance holds up to
+the error the projection makes of the change; what the friction law leaves alone stays as it is.
+
+Next to a poroelastic or an anisotropic solid of a lower order, the face does not hold all of the
+trace of the other side. The rest never meets the friction law; it leaves that side as through an
+outflow boundary, with one impedance for the whole face, which takes energy out of it and never adds
+any.
+
 Friction laws
 ~~~~~~~~~~~~~
 
@@ -368,6 +403,24 @@ Note that from the merge of pull request `#306 <https://github.com/SeisSol/SeisS
 This enforcement aimed at avoiding the state variable getting negative because of Gibbs effects when projecting the state increment onto the modal basis functions (resampling matrix).
 Since then, we realized that the state variable can get negative due to other factors, and, therefore, reverted this change.
 
+Time points of a step on GPUs
+-----------------------------
+A rate-and-state law evaluates the friction at the time points of each step of a fault face (the Gauss points of the step), one after the other: the state variable of a time point follows from the one before it and from the slip rate over the interval before it.
+On a GPU, this sequential solve is one long chain of dependent operations per point, which sets the duration of the friction kernel of a small layer.
+With
+
+.. code-block:: Fortran
+
+  &DynamicRupture
+  rstimesolve = 'coupled'
+
+a GPU build solves the time points of a step together: every time point gets a lane of its point, and one Newton iteration updates all of them, keeping the bracket of the sequential solve on each time point.
+The discretization stays the same, so the results agree with those of the sequential solve within its tolerance (:code:`rsslipratetolerance`).
+The friction kernel of a small layer gets several times faster; on layers that fill the GPU, the coupled solve can be faster or slower than the sequential one, depending on the order, the precision and the law.
+The default is :code:`'sequential'`.
+The coupled solve covers the laws FL=3, 4, 7 and 103 without thermal pressurization, in elastic and viscoelastic materials, without fused simulations, up to order 8.
+Other cases, and CPU builds, keep the sequential solve.
+
 .. _thermal-pressurization:
 
 Thermal Pressurization
@@ -415,6 +468,7 @@ Faults in porous media
 In a :ref:`poroelastic medium<poroelastic>`, the pore fluid on the fault carries a part of the normal stress.
 The friction acts on the effective normal stress :math:`\sigma_n + p`, where :math:`\sigma_n` is the total normal stress, negative in compression, and :math:`p` the pore pressure of the medium on the fault, positive where the fluid is compressed.
 The waves change both of them.
+So does the slip itself where the solid on the other side is anisotropic and has no pores (see :ref:`fault_between_configurations`): the friction laws then solve for the slip, the normal stress and the pore pressure at once.
 
 The initial stress and every nucleation have to give their pore pressure next to their stress or traction, as ``p`` and as ``nuc_p``, ``nuc2_p`` and so on.
 Faults away from the porous cells of a run need none.

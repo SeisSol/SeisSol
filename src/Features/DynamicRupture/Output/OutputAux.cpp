@@ -14,6 +14,7 @@
 #include "Core/Geometry/FaceTransform.h"
 #include "Core/Geometry/MeshTools.h"
 #include "Core/Numerical/BasisFunction.h"
+#include "Core/Numerical/Transformation.h"
 #include "Features/DynamicRupture/Output/DataTypes.h"
 #include "Features/DynamicRupture/Output/Geometry.h"
 #include "GeneratedCode/init.h"
@@ -25,17 +26,45 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <string>
 #include <tuple>
 #include <utility>
 #include <vector>
+#include <yateto.h>
 
 namespace {
 double distance(const double v1[2], const double v2[2]) {
   const Eigen::Vector2d vector1(v1[0], v1[1]);
   const Eigen::Vector2d vector2(v2[0], v2[1]);
   return (vector1 - vector2).norm();
+}
+
+/// turns the six components of a stress in the frame `from`, i.e. along its normal and tangents,
+/// into the ones in the frame `to`; column-major
+std::array<double, 36> stressBetweenFrames(const seissol::dr::FaultDirections& from,
+                                           const seissol::dr::FaultDirections& to) {
+  using RotationMatrixViewT = yateto::DenseTensorView<2, double, unsigned>;
+  std::array<double, 36> toGlobal{};
+  std::array<double, 36> fromGlobal{};
+  RotationMatrixViewT toGlobalView(toGlobal.data(), {6, 6});
+  RotationMatrixViewT fromGlobalView(fromGlobal.data(), {6, 6});
+  seissol::transformations::symmetricTensor2RotationMatrix(
+      from.faceNormal, from.tangent1, from.tangent2, toGlobalView, 0, 0);
+  seissol::transformations::inverseSymmetricTensor2RotationMatrix(
+      to.faceNormal, to.tangent1, to.tangent2, fromGlobalView, 0, 0);
+  std::array<double, 36> composed{};
+  for (std::size_t column = 0; column < 6; ++column) {
+    for (std::size_t row = 0; row < 6; ++row) {
+      double entry = 0;
+      for (std::size_t k = 0; k < 6; ++k) {
+        entry += fromGlobalView(row, k) * toGlobalView(k, column);
+      }
+      composed[row + 6 * column] = entry;
+    }
+  }
+  return composed;
 }
 } // namespace
 
@@ -284,6 +313,84 @@ PlusMinusBasisFunctions getPlusMinusBasisFunctions(const CoordinateT& pointCoord
   return basisFunctions;
 }
 
+template <typename Cfg>
+std::vector<double> getFaceBasisFunctions(const CoordinateT& pointCoords,
+                                          const geometry::CellTransform& transform,
+                                          std::size_t side) {
+  const Eigen::Vector3d point(pointCoords[0], pointCoords[1], pointCoords[2]);
+  return getFaceBasisFunctions<Cfg>(transform.spaceToRef(point), side);
+}
+
+template <typename Cfg>
+PlusMinusBasisFunctions
+    getPlusMinusBasisFunctions(const geometry::CellTransform::VectorEigenT& plusReference,
+                               const geometry::CellTransform::VectorEigenT& minusReference) {
+  const auto getBasisFunctions = [](const geometry::CellTransform::VectorEigenT& referenceCoords) {
+    const basis_function::SampledBasisFunctions<double> sampler(
+        Cfg::ConvergenceOrder, referenceCoords[0], referenceCoords[1], referenceCoords[2]);
+    return sampler.data();
+  };
+
+  PlusMinusBasisFunctions basisFunctions{};
+  basisFunctions.plusSide = getBasisFunctions(plusReference);
+  basisFunctions.minusSide = getBasisFunctions(minusReference);
+  return basisFunctions;
+}
+
+template <typename Cfg>
+std::vector<double> getFaceBasisFunctions(const geometry::CellTransform::VectorEigenT& reference,
+                                          std::size_t side) {
+  // the cell's own enumeration of the face (FaceOrientation::Local)
+  const geometry::ReferenceFaceMap face(side);
+  const auto onFace = face.cellToFace(reference);
+  std::vector<double> values(tensor::faceTrace<Cfg>::Shape[multisim::BasisDim<Cfg>]);
+  basis_function::face::evaluatePolynomials(
+      values.data(), onFace(0), onFace(1), static_cast<std::int32_t>(Cfg::ConvergenceOrder) - 1);
+  return values;
+}
+
+geometry::FaceTransform::FaceVectorT
+    closestPointOnFace(const geometry::FaceTransform& face,
+                       const geometry::FaceTransform::VectorT& point,
+                       const geometry::FaceTransform::FaceVectorT& start) {
+  // converges quadratically where the point is on the face, and linearly, at a rate of its
+  // distance over the radius of curvature, where it is off it
+  constexpr int MaxIterations = 50;
+  constexpr double Tolerance = 1e-14;
+  geometry::FaceTransform::FaceVectorT chi = start;
+  for (int iteration = 0; iteration < MaxIterations; ++iteration) {
+    const auto jacobian = face.refToSpaceJacobian(chi);
+    const geometry::FaceTransform::VectorT residual = point - face.refToSpace(chi);
+    const geometry::FaceTransform::FaceVectorT step =
+        (jacobian.transpose() * jacobian).ldlt().solve(jacobian.transpose() * residual);
+    chi += step;
+    if (step.norm() < Tolerance) {
+      break;
+    }
+  }
+  return chi;
+}
+
+QuadraturePointFrame quadraturePointFrame(const FaultDirections& there,
+                                          const FaultDirections& own) {
+  // the tangents of a frame in the normal, the strike and the dip, which stand in for the axes of
+  // the medium to what turns with the fault
+  const auto alongFault = [](const FaultDirections& directions) {
+    const auto components = [&](const CoordinateT& vector) {
+      return CoordinateT{MeshTools::dot(vector, directions.faceNormal),
+                         MeshTools::dot(vector, directions.strike),
+                         MeshTools::dot(vector, directions.dip)};
+    };
+    return FaultDirections{.faceNormal = components(directions.faceNormal),
+                           .tangent1 = components(directions.tangent1),
+                           .tangent2 = components(directions.tangent2)};
+  };
+  return QuadraturePointFrame{.stressToPoint = stressBetweenFrames(there, own),
+                              .tractionToPoint =
+                                  stressBetweenFrames(alongFault(there), alongFault(own)),
+                              .directions = there};
+}
+
 double computeTriangleArea(ExtTriangle& triangle) {
   const auto p0 = Eigen::Vector3d(triangle.point(0).data());
   const auto p1 = Eigen::Vector3d(triangle.point(1).data());
@@ -323,7 +430,14 @@ std::size_t globalFaceIdOfCell(const Receivers& receivers,
   template PlusMinusBasisFunctions getPlusMinusBasisFunctions<Cfg>(                                \
       const CoordinateT& pointCoords,                                                              \
       const geometry::CellTransform& plusTransform,                                                \
-      const geometry::CellTransform& minusTransform);
+      const geometry::CellTransform& minusTransform);                                              \
+  template std::vector<double> getFaceBasisFunctions<Cfg>(                                         \
+      const CoordinateT& pointCoords, const geometry::CellTransform& transform, std::size_t side); \
+  template PlusMinusBasisFunctions getPlusMinusBasisFunctions<Cfg>(                                \
+      const geometry::CellTransform::VectorEigenT& plusReference,                                  \
+      const geometry::CellTransform::VectorEigenT& minusReference);                                \
+  template std::vector<double> getFaceBasisFunctions<Cfg>(                                         \
+      const geometry::CellTransform::VectorEigenT& reference, std::size_t side);
 SEISSOL_FOR_EACH_CONFIG(SEISSOL_INSTANTIATE)
 #undef SEISSOL_INSTANTIATE
 

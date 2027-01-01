@@ -9,6 +9,7 @@
 """The kernels for the displacement of a face: the output of a free surface, and gravity
 acting on it."""
 
+import numpy as np
 from kernels.common import cold_kernel_attrs, generate_kernel_name_prefix
 from kernels.multsim import OptionalDimTensor
 from yateto import Scalar, Tensor, simpleParameterSpace
@@ -180,19 +181,24 @@ def addKernels(generator, aderdg, include_tensors, targets):
     if "gpu" in targets:
         name_prefix = generate_kernel_name_prefix(target="gpu")
 
-        integratedVelocities = OptionalDimTensor(
-            "integratedVelocities",
-            aderdg.I.optName(),
-            aderdg.I.optSize(),
-            aderdg.I.optPos(),
-            (num3DBasisFunctions, 3),
-            alignStride=True,
-        )
+        # The three velocities are consecutive columns of I. A device kernel reads them as a slice
+        # of I, where the CPU one above multiplies with selectVelocity: the slice tells the
+        # generated code where they start and how that start is aligned, which a pointer into I
+        # handed over in their place would not.
+        selection = aderdg.mapToVelocities()[:, :3]
+        velocityRows = np.nonzero(selection.any(axis=1))[0]
+        velocityOffset = int(velocityRows[0])
+        # the slice is what selectVelocity picks: three consecutive quantities, in order
+        assert list(velocityRows) == list(
+            range(velocityOffset, velocityOffset + 3)
+        ) and (
+            np.array_equal(selection[velocityOffset : velocityOffset + 3], np.eye(3))
+        ), "the velocities are three consecutive quantities, in order"
 
-        addVelocity = (
-            lambda f: faceDisplacement["kp"]
-            <= faceDisplacement["kp"]
-            + aderdg.db.V3mTo2nFace[f][aderdg.t("kl")] * integratedVelocities["lp"]
+        addVelocity = lambda f: faceDisplacement["kp"] <= faceDisplacement[
+            "kp"
+        ] + aderdg.db.V3mTo2nFace[f][aderdg.t("kl")] * aderdg.I["lp"].subslice(
+            "p", velocityOffset, velocityOffset + 3
         )
 
         generator.addFamily(
@@ -270,6 +276,100 @@ def addKernels(generator, aderdg, include_tensors, targets):
 
     vidx = aderdg.velocityOffset()
 
+    # The series reads the normal stress row and the velocity rows of Tinv,
+    # and the displacement block of T. The face rotation may be stored by its
+    # pattern (CSC), which yateto can neither slice at a row offset nor check
+    # against a read that leaves out its first row. So each kernel gathers the
+    # first row and the velocity rows of both matrices into dense temporaries,
+    # through constant selection matrices, and slices those instead; the first
+    # row of T is gathered only to keep that check satisfied. The temporaries
+    # keep the pattern of the rows they hold, so that the products reading
+    # them skip the zeros the rotation has there.
+    def gatherRows(rotation, name):
+        values = np.zeros((4, rotation.shape()[0]))
+        values[0, 0] = 1.0
+        for j in range(3):
+            values[1 + j, vidx + j] = 1.0
+        select = Tensor(f"fsgSelect{name}", values.shape, values)
+        pattern = (values != 0).astype(int) @ rotation.spp().as_ndarray().astype(int)
+        rows = Tensor(f"fsg{name}", pattern.shape, spp=pattern != 0, temporary=True)
+        return rows, lambda: rows["qm"] <= select["qp"] * rotation["pm"]
+
+    TinvRows, gatherTinvRows = gatherRows(aderdg.Tinv, "TinvRows")
+    TRows, gatherTRows = gatherRows(aderdg.T, "TRows")
+
+    # The normal of a curved face turns along it, so the face holds it at its
+    # nodes, together with the weights that make the normal stress there of the
+    # components of the stress.
+    perNode = {
+        "optName": aderdg.Q.optName(),
+        "optSize": aderdg.Q.optSize(),
+        "optPos": aderdg.Q.optPos(),
+    }
+    surfaceNormal = Tensor("surfaceNormal", (num2DBasisFunctions, 3))
+    surfaceStress = Tensor("surfaceStress", (num2DBasisFunctions, vidx))
+    surfaceIntegral = OptionalDimTensor(
+        "Iint", shape=(num2DBasisFunctions,), alignStride=True, **perNode
+    )
+    surfaceValues = OptionalDimTensor(
+        "surfaceValues",
+        shape=(num2DBasisFunctions, aderdg.numQuantities()),
+        temporary=True,
+        **perNode,
+    )
+    surfaceRate = OptionalDimTensor(
+        "surfaceRate", shape=(num2DBasisFunctions,), temporary=True, **perNode
+    )
+    surfaceExcess = OptionalDimTensor(
+        "surfaceExcess", shape=(num2DBasisFunctions,), temporary=True, **perNode
+    )
+    surfaceStep = OptionalDimTensor(
+        "surfaceStep", shape=(num2DBasisFunctions,), temporary=True, **perNode
+    )
+
+    def kernelPerCurvedFace(f):
+        """The same series on a face that may be curved: node by node, along the
+        normal there."""
+        rate = aderdg.definedOnce(surfaceRate)
+        kernel = [
+            rate["n"] <= faceDisplacement["np"] * surfaceNormal["np"],
+            surfaceIntegral["n"] <= powers[0] * rate["n"],
+        ]
+        step = None
+        for i in range(1, aderdg.order + 1):
+            values = aderdg.definedOnce(surfaceValues)
+            velocity = values["np"].subslice("p", vidx, vidx + 3)
+            stress = values["np"].subslice("p", 0, vidx)
+            excess = aderdg.definedOnce(surfaceExcess)
+            before, rate = rate, aderdg.definedOnce(surfaceRate)
+            kernel += [
+                values["np"]
+                <= aderdg.db.V3mTo2nFace[f][aderdg.t("nl")]
+                * aderdg.derivativeInCellBasis(i - 1, "lp", "o"),
+                # what the surface moves on top of the medium inside
+                excess["n"]
+                <= -1.0
+                * invImp[""]
+                * (rhoG[""] * before["n"] + stress * surfaceStress["np"]),
+                rate["n"] <= velocity * surfaceNormal["np"] + excess["n"],
+                surfaceIntegral["n"] <= surfaceIntegral["n"] + powers[i] * rate["n"],
+            ]
+            # how far the surface moves along the normal; a displacement of
+            # three components takes the motion of the medium as it is
+            along = coeffs[i] * rate["n"]
+            if numDisplacementComponents == 3:
+                kernel += [
+                    faceDisplacement["np"]
+                    <= faceDisplacement["np"] + coeffs[i] * velocity
+                ]
+                along = coeffs[i] * excess["n"]
+            soFar, step = step, aderdg.definedOnce(surfaceStep)
+            kernel += [step["n"] <= (along if soFar is None else soFar["n"] + along)]
+        return kernel + [
+            faceDisplacement["np"]
+            <= faceDisplacement["np"] + step["n"] * surfaceNormal["np"]
+        ]
+
     for target in targets:
         name_prefix = generate_kernel_name_prefix(target)
 
@@ -292,23 +392,25 @@ def addKernels(generator, aderdg, include_tensors, targets):
             # the latter is assembled in modal space and evaluated at the nodes
             # once, after the series is complete.
             kernel = [
+                gatherTinvRows(),
+                gatherTRows(),
                 faceDisplacementTmp["mp"]
                 <= faceDisplacement["mn"]
-                * aderdg.Tinv["pn"]
-                .subslice("p", vidx, vidx + 3)
-                .subslice("n", vidx, vidx + 3),
+                * TinvRows["pn"].subslice("p", 1, 4).subslice("n", vidx, vidx + 3),
                 Iprev["mp"] <= faceDisplacementTmp["mp"].subslice("p", 0, 1),
                 averageNormalDisplacement["mp"]
                 <= powers[0] * faceDisplacementTmp["mp"].subslice("p", 0, 1),
             ]
 
+            def rotated(k, rows):
+                # rows of the rotated derivative k, in the basis of the cell,
+                # where the recursion adds the derivatives up
+                derivative = aderdg.derivativeInCellBasis(k, "lm", "o")
+                return derivative * TinvRows["pm"].subslice("p", *rows)
+
             for i in range(1, aderdg.order + 1):
-                velocitiesU = aderdg.dQs[i - 1]["lm"] * aderdg.Tinv["pm"].subslice(
-                    "p", vidx, vidx + 1
-                )
-                pressure = aderdg.dQs[i - 1]["lm"] * aderdg.Tinv["pm"].subslice(
-                    "p", 0, 1
-                )
+                velocitiesU = rotated(i - 1, (1, 2))
+                pressure = rotated(i - 1, (0, 1))
 
                 if i == 1:
                     kernel += [MPrev["lp"] <= velocitiesU - invImp[""] * pressure]
@@ -344,9 +446,7 @@ def addKernels(generator, aderdg, include_tensors, targets):
                 ]
 
                 if aderdg.velocityOffset() > 1:
-                    velocitiesVW = aderdg.dQs[i - 1]["lm"] * aderdg.Tinv["pm"].subslice(
-                        "p", vidx + 1, vidx + 3
-                    )
+                    velocitiesVW = rotated(i - 1, (2, 4))
                     if i == 1:
                         kernel += [
                             MDisp["lp"].subslice("p", 1, 3) <= coeffs[i] * velocitiesVW
@@ -376,16 +476,18 @@ def addKernels(generator, aderdg, include_tensors, targets):
             kernel += [
                 faceDisplacement["mp"]
                 <= faceDisplacementTmp["mn"]
-                * aderdg.T["pn"]
-                .subslice("p", vidx, vidx + 3)
-                .subslice("n", vidx, vidx + 3),
+                * TRows["pn"].subslice("p", 1, 4).subslice("n", vidx, vidx + 3),
             ]
 
             return kernel
 
-        generator.addFamily(
-            f"{name_prefix}fsgKernel",
-            simpleParameterSpace(4),
-            kernelPerFace,
-            target=target,
-        )
+        # a device kernel writes each temporary once, see singleDefinitions
+        with aderdg.singleDefinitions(target == "gpu"):
+            generator.addFamily(
+                f"{name_prefix}fsgKernel",
+                simpleParameterSpace(4),
+                kernelPerCurvedFace if aderdg.curvilinear else kernelPerFace,
+                target=target,
+            )
+
+    return faceDisplacement

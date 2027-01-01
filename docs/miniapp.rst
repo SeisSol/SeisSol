@@ -91,6 +91,7 @@ Kernel          Description
 
 Kernels can be chained with commas: ``local,neigh,neigh_dr`` runs ``local``, then ``neigh``, then ``neigh_dr`` in each repetition.
 ``plast`` and ``plast_yield`` need different cells, and cannot be chained with each other.
+The cells of ``plast`` are far from yielding, like most cells of a simulation: on the host, and on a GPU with one kernel for the correction (see ``DEVICE_CODEGEN`` in :ref:`build_parameters`), their correction ends with a bound of their stress, before the yield criterion at their nodes.
 
 Modes
 ~~~~~
@@ -108,10 +109,12 @@ The proxy runs the kernels in one of three modes (``--mode``):
 The kernel and the cluster mode count the same FLOPs for the same kernels; the friction law counts none.
 Mini SeisSol runs in the cluster mode.
 
+.. _proxy-friction-laws:
+
 Friction laws
 ~~~~~~~~~~~~~
 
-The fault faces have the friction law of ``--friction-law``, by its number in the parameter file, with ``tp`` after it for thermal pressurization: one of ``0`` (no friction, the default), ``3``, ``4``, ``6``, ``7``, ``16``, ``33``, ``34``, ``35``, ``103``, ``1058``, and ``3tp``, ``4tp``, ``7tp``, ``103tp``.
+The fault faces have the friction law of ``--friction-law``, by its number in the parameter file, with ``tp`` after it for thermal pressurization: one of ``0`` (no friction, the default), ``3``, ``4``, ``6``, ``7``, ``16``, ``33``, ``34``, ``35``, ``103``, ``1058``, and ``3tp``, ``4tp``, ``7tp``, ``103tp``. ``c`` at the end has a law of rate and state solve the time points of a step at once on a GPU, as :code:`rstimesolve = 'coupled'` does (``3c``, ``4c``, ``7c`` and ``103c``).
 All faces have the same parameters, those of a benchmark of the law, under a normal stress of 120 MPa (the parameters of the friction law of the parameter file, and those that the fault files give per point; from these, the initializer of the law derives its initial state, as in a simulation):
 
 =============================== ====================================================================================

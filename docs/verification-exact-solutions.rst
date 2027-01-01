@@ -42,10 +42,10 @@ each is compared. The cases on ``fault2d-periodic``, which take minutes each,
 run in double precision, in order 6, without fused simulations only, and carry
 the label ``spectral`` as well; ``ctest -LE spectral`` leaves them out.
 
-``fault1d.py self-test`` and ``antiplane.py self-test``
-(``verification.fault1d.self-test`` and ``verification.antiplane.self-test``)
-hold the exact solutions themselves against what is known in closed form or
-computed otherwise, such as finite differences of a single mode.
+``fault1d.py self-test``, ``antiplane.py self-test`` and ``ringfault.py
+self-test`` (``verification.fault1d.self-test`` and so on) hold the exact
+solutions themselves against what is known in closed form or computed
+otherwise, such as finite differences of a single mode.
 
 The spectral solution of a case on ``fault2d-periodic`` is the same in every
 configuration that runs it. Its comparisons keep it at the receivers in
@@ -132,6 +132,14 @@ The meshes
    :doc:`verification-suite`). With a quadrature rule on the faces that is not
    fully symmetric, the points of a face lie elsewhere as well.
 
+``ring432-fault-upright``
+   A closed ring about the axis :math:`z`, of two layers of 20 m, each of
+   another medium, with free surfaces inside and outside, periodic along the
+   axis over 90 m. The layers meet along a cylinder with the radius of 60 m,
+   which is the fault: its strike goes around the ring and its dip along the
+   axis everywhere. Its 72 faces, 12 around the ring, are curved, and so are the
+   cells, which only a build with :doc:`curvilinear-elements` takes.
+
 The exact solutions
 -------------------
 
@@ -171,6 +179,14 @@ The exact solutions
    which the same quadrature and inversion take. The integration takes steps
    that resolve the frequency of Biot.
 
+   Next to an anisotropic solid, the slip changes the normal stress and sends
+   P waves into the porous medium. They do not disperse where the pore fluid
+   has no viscosity, which the solution takes for granted there: Biot's
+   equations are then those of a chain with two masses, with a fast and a slow
+   wave. The solid has no pores, so no fluid leaves the porous medium at the
+   fault, and the pore pressure there rises by a fixed share of what the slip
+   takes off the normal stress. The friction acts on what is left.
+
    Under plasticity whose Drucker-Prager parameters have no cohesion, friction
    or initial stress, the yield is zero, and every deviatoric stress relaxes
    towards zero with the time :math:`T_v` (Wollherr et al., 2018), as in a
@@ -203,6 +219,29 @@ The exact solutions
    The field off the fault follows from the propagators of the waves of each
    mode. The description of ``antiplane.py`` derives all kernels; its self-test
    holds them against finite differences.
+
+``ringfault.SlidingRing``
+   A fault along a ring that is the same all around it and along its axis. So is
+   the slip then, whether it goes around the ring, along the axis or both: the
+   two layers slide past each other without a gap, however far, and the fault
+   keeps its normal stress. The waves depend on the radius :math:`r` alone. With
+   the velocity :math:`v` around the ring and the shear stress :math:`\tau` on the
+   cylinders about the axis, they solve
+
+   .. math::
+
+      \rho\, \partial_t v = \partial_r \tau + \frac{2 \tau}{r}, \qquad
+      \partial_t \tau = \mu \left(\partial_r v - \frac{v}{r}\right),
+
+   and along the axis the same with :math:`\tau / r` and without :math:`v / r`.
+   Right at the fault, these are plane waves, so that the fault solves the
+   problem of ``fault1d``, with the friction laws there; what arrives at it,
+   scattered by the curvature or sent back by the free surfaces, takes the place
+   of what relaxes in an anelastic medium. The integration carries both layers
+   along, at Chebyshev points of the radius, and the mechanisms of an anelastic
+   one at each of them. The self-test holds the waves against the Bessel
+   functions of a layer, the energies against their balance, and a ring of a
+   large radius against the plane fault.
 
 ``run_case.Strip``
    A rupture that runs along a strip of the width :math:`W`, with the next
@@ -252,6 +291,9 @@ Case                                                   What it adds
                                                        frequency of Biot within the band of the rupture and a
                                                        pore pressure on the fault, and slip weakening with
                                                        that frequency at 17 kHz (``-stiff``)
+``fault1d-lsw-tilted-porous``, ``-bent``               an anisotropic solid with tilted axes next to a porous
+                                                       one, each in a configuration of its own: the slip
+                                                       changes the normal stress and the pore pressure
 ``fault1d-plastic-*``                                  plasticity without a yield (``fault1d-long``), with
                                                        :math:`T_v` = 1/16 s: slip weakening and rate and state
 ====================================================== =========================================================
@@ -287,6 +329,25 @@ Case                        FL     :math:`G_0 / G_c` What it has to do
 =========================== ====== ================= =====================================
 
 These two run in order 4, in double precision and without fused simulations only.
+
+On ``ring432-fault-upright``, the fault slips around the ring and along its axis
+at once, by up to a meter, for the time in which the shear waves cross a layer
+seven times:
+
+====================== ====== ======================================================
+Case                   FL     What it does
+====================== ====== ======================================================
+``ring-slip-imposed``  34     slips as it is told to
+``ring-slip-lsw``      16     weakens with its slip
+``ring-slip-rs-fvw``   103    follows a rate-and-state law with fast weakening
+====================== ====== ======================================================
+
+They run on curved cells, from order 3 on, in the elastic, the anisotropic and the
+viscoelastic equations. Plane faces cannot slip along themselves here (see
+:doc:`curvilinear-elements`). The shape of the curved ones is a polynomial of degree
+two, which leaves a little of what plane faces do to the normal stress: order 6, which
+resolves more of it next to the edges, has a larger error there than order 3. At order 4,
+it falls to a quarter with faces of half the width.
 
 The imposed slip rate FL=35 imposes all of the slip within the sub-step of the
 onset: its slip rate, and the field it sends out, depend on the time step and
@@ -328,6 +389,10 @@ and the jumps themselves are left out. The jump of the slip rate runs along the
 fault faster than shear waves, and sends out a jump of the field, which the
 method resolves only over the time the healing takes through a cell; the volume
 receivers are compared up to the time the fault first heals.
+
+What the volume receivers of ``ring432-fault-upright`` record is relative to the
+largest value that the exact solution takes at any of them: the stress on the cylinders
+about the axis vanishes towards the free surfaces, the errors of the method do not.
 
 The rupture velocity of a fault receiver (``Vr``) is the speed of the front
 over its face, from the gradient of the rupture times of the Gauss points of

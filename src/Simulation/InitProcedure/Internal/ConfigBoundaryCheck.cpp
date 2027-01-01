@@ -8,18 +8,22 @@
 
 #include "Alignment.h"
 #include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/ConfigValue.h"
 #include "Core/Common/Constants.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Parallel/MPI.h"
+#include "Features/DynamicRupture/Solver/FaultConfigBoundary.h"
+#include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <mpi.h>
 #include <sstream>
+#include <string>
 #include <utils/logger.h>
 #include <vector>
 
@@ -44,12 +48,17 @@ std::vector<std::uint32_t> collectConfigBoundaries(LTS::Storage& storage) {
       for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
         // without a neighbor, the face has no configuration on the other side
         const auto neighborConfig = cellInformation[cell].neighborConfigIds[face];
-        if (neighborConfig != config && neighborConfig < configCount) {
-          auto& boundary = boundaries[config * configCount + neighborConfig];
+        if (neighborConfig == config || neighborConfig >= configCount) {
+          continue;
+        }
+        auto& boundary = boundaries[config * configCount + neighborConfig];
+        // the variants of a configuration are different ones to a fault
+        if (cellInformation[cell].faceTypes[face] == FaceType::DynamicRupture) {
+          boundary |= DynamicRuptureFace;
+        }
+        // a variant of the configuration reads the cell as it is (kernels::traceCompatible)
+        if (!kernels::traceCompatible(config, neighborConfig)) {
           boundary |= AnyFace;
-          if (cellInformation[cell].faceTypes[face] == FaceType::DynamicRupture) {
-            boundary |= DynamicRuptureFace;
-          }
         }
       }
     }
@@ -57,6 +66,27 @@ std::vector<std::uint32_t> collectConfigBoundaries(LTS::Storage& storage) {
 
   Mpi::mpi.allreduceContainer(boundaries, MPI_BOR);
   return boundaries;
+}
+
+/// Why no fault can lie between cells of the configurations `first` and `second`, which are
+/// different; empty if one can.
+std::string obstacleToFault(ConfigId first, ConfigId second) {
+  for (const auto config : {first, second}) {
+    const bool supported = dispatchConfig(
+        config, [](auto cfg) { return model::MaterialOf<decltype(cfg)>::SupportsDR; });
+    if (!supported) {
+      return "a fault needs a solid on both sides";
+    }
+  }
+  if (dr::faultConvertible(first, second)) {
+    return isDeviceOn() && !dr::deviceFaultConvertible(first, second)
+               ? "their conversion is generated for GPUs with TensorForge only"
+               : "";
+  }
+  if (configValue(first).numSimulations != configValue(second).numSimulations) {
+    return "they fuse a different number of simulations";
+  }
+  return "the conversion of their traces is not generated";
 }
 
 } // namespace
@@ -71,7 +101,7 @@ void checkConfigBoundaries(LTS::Storage& storage) {
     for (ConfigId second = first + 1; second < configCount; ++second) {
       const auto boundary =
           boundaries[first * configCount + second] | boundaries[second * configCount + first];
-      if ((boundary & AnyFace) == 0) {
+      if (boundary == 0) {
         continue;
       }
 
@@ -80,15 +110,25 @@ void checkConfigBoundaries(LTS::Storage& storage) {
       const auto pair = "between " + configName(firstValue) + " and " + configName(secondValue);
       // the cells of any two materials can be face neighbors (see model::coupledGodunov)
       const bool sameSimulations = firstValue.numSimulations == secondValue.numSimulations;
-      if (!sameSimulations) {
+      if ((boundary & AnyFace) != 0 && baseConfig(first) == baseConfig(second)) {
+        // the companions of a configuration read its traces as they are, which needs the same
+        // traces of the time derivatives (MATERIAL_NARROW_DERIVATIVES=ON)
+        ++problemCount;
+        problems << "\n  faces " << pair
+                 << ": the traces of their time derivatives differ (MATERIAL_NARROW_DERIVATIVES)";
+      }
+      if ((boundary & AnyFace) != 0 && !sameSimulations) {
         ++problemCount;
         problems << "\n  faces " << pair << ": they fuse a different number of simulations";
       }
       if ((boundary & DynamicRuptureFace) != 0) {
-        ++problemCount;
-        problems << "\n  dynamic rupture faces " << pair << ": not supported";
+        const auto obstacle = obstacleToFault(first, second);
+        if (!obstacle.empty()) {
+          ++problemCount;
+          problems << "\n  dynamic rupture faces " << pair << ": " << obstacle;
+        }
       }
-      if (isDeviceOn() && sameSimulations &&
+      if ((boundary & AnyFace) != 0 && isDeviceOn() && sameSimulations &&
           !(kernels::deviceConvertible(first, second) &&
             kernels::deviceConvertible(second, first))) {
         ++problemCount;

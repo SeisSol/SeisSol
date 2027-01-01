@@ -11,7 +11,9 @@
 #include "Core/Common/ConfigValue.h"
 #include "Core/Common/Typedefs.h"
 
+#include <algorithm>
 #include <cstddef>
+#include <iterator>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -42,11 +44,62 @@ const std::vector<BuiltConfig>& builtConfigs() {
 
 DRQuadRuleType builtDRQuadRule() { return DRQuadRule; }
 
+BasisType builtBasis() { return BuildBasis; }
+
 std::size_t builtConfigCount() { return builtConfigs().size(); }
 
 const ConfigValue& configValue(ConfigId id) { return builtConfigs().at(id).config; }
 
 SolverType configSolver(ConfigId id) { return builtConfigs().at(id).solver; }
+
+std::optional<ConfigId> findCompanion(ConfigId id, OperatorVariant variant) {
+  auto value = configValue(id);
+  value.variant = variant;
+  return findConfig(value);
+}
+
+ConfigId baseConfig(ConfigId id) {
+  const auto base = findCompanion(id, OperatorVariant::Standard);
+  return base.has_value() ? base.value() : id;
+}
+
+ConfigId variantConfig(ConfigId base, OperatorVariant variant) {
+  if (variant == OperatorVariant::Standard) {
+    return base;
+  }
+  if (variant == OperatorVariant::Nodal) {
+    if (const auto nodal = findCompanion(base, OperatorVariant::Nodal); nodal.has_value()) {
+      return nodal.value();
+    }
+  }
+  // a curved companion forms the operator at the samples as well, so it serves a cell whose
+  // material varies where the build has no nodal one
+  if (const auto curved = findCompanion(base, OperatorVariant::Curved); curved.has_value()) {
+    return curved.value();
+  }
+  if (variant == OperatorVariant::Curved) {
+    if (const auto nodal = findCompanion(base, OperatorVariant::Nodal); nodal.has_value()) {
+      return nodal.value();
+    }
+  }
+  return base;
+}
+
+std::vector<std::vector<ConfigId>> groupedByBase(const std::vector<ConfigId>& configs) {
+  std::vector<std::vector<ConfigId>> groups;
+  std::vector<ConfigId> bases;
+  for (const auto config : configs) {
+    const auto base = baseConfig(config);
+    const auto found = std::ranges::find(bases, base);
+    if (found == bases.end()) {
+      bases.push_back(base);
+      groups.push_back({config});
+    } else {
+      groups[static_cast<std::size_t>(std::distance(bases.begin(), found))].push_back(config);
+    }
+  }
+  return groups;
+}
 
 std::optional<ConfigId> findConfig(const ConfigValue& value) {
   const auto& configs = builtConfigs();
@@ -106,6 +159,7 @@ std::string describeBuiltConfigs() {
   }
   stream << "Dynamic rupture quadrature rule (all configurations): "
          << drQuadRuleName(builtDRQuadRule()) << "\n";
+  stream << "Basis (all configurations): " << basisName(builtBasis()) << "\n";
   return stream.str();
 }
 

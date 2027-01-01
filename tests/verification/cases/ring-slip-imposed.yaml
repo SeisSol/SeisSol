@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# An imposed slip along a ring, by a metre around it and half a metre along its axis. The shear waves
+# cross a layer of the ring in 6 to 7 ms, so that they come back to the fault while it slips.
+!ConstantMap
+map:
+  strike_slip:       1.0
+  dip_slip:          0.5
+  rupture_onset:     0.0
+  rupture_rise_time: 5.0e-2

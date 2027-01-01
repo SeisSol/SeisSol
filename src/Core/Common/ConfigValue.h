@@ -29,8 +29,9 @@ namespace seissol {
  *
  * What the choices imply for the generated tensors (their sizes, the number of points on a face,
  * ...) is not part of the value: that depends on the target as well. Neither are the choices an
- * executable makes for all of its configurations alike, the solver of a material and the quadrature
- * rule of the dynamic rupture faces (see `configSolver` and `builtDRQuadRule`).
+ * executable makes for all of its configurations alike, the solver of a material, the quadrature
+ * rule of the dynamic rupture faces and the basis (see `configSolver`, `builtDRQuadRule` and
+ * `builtBasis`).
  *
  * A value-initialized `ConfigValue` names no configuration.
  */
@@ -40,13 +41,15 @@ struct ConfigValue {
   model::MaterialType materialType{};
   RealType precision{};
   std::size_t numSimulations{};
+  /// a base configuration, or one of its companions (see OperatorVariant)
+  OperatorVariant variant{OperatorVariant::Standard};
 };
 
 constexpr bool operator==(const ConfigValue& lhs, const ConfigValue& rhs) {
   return lhs.convergenceOrder == rhs.convergenceOrder &&
          lhs.relaxationMechanisms == rhs.relaxationMechanisms &&
          lhs.materialType == rhs.materialType && lhs.precision == rhs.precision &&
-         lhs.numSimulations == rhs.numSimulations;
+         lhs.numSimulations == rhs.numSimulations && lhs.variant == rhs.variant;
 }
 
 constexpr bool operator!=(const ConfigValue& lhs, const ConfigValue& rhs) { return !(lhs == rhs); }
@@ -60,12 +63,20 @@ std::string_view solverTypeName(SolverType type);
 /// The name of a quadrature rule for dynamic rupture faces, e.g. `stroud`.
 std::string_view drQuadRuleName(DRQuadRuleType rule);
 
+/// The name of a basis of the polynomials of a cell, as the option BASIS takes it, e.g.
+/// `bernstein`.
+std::string_view basisName(BasisType basis);
+
+/// The name of a variant of a configuration, as its configuration name ends with it: empty for a
+/// base, "nodal" or "curved" for a companion.
+std::string_view variantName(OperatorVariant variant);
+
 /**
  * @brief The canonical name of a configuration.
  *
  * It lists every field of the value in a fixed order, as
  *
- *     <material>[-m<mechanisms>]-o<order>-<precision>[-s<simulations>]
+ *     <material>[-m<mechanisms>]-o<order>-<precision>[-s<simulations>][-<variant>]
  *
  * e.g. `elastic-o6-f64` or `viscoelastic-m3-o4-f32-s8`. Every part after the material starts with a
  * letter that says what it is. The mechanisms are left out when there are none, the simulations

@@ -143,6 +143,14 @@ seissol_add_output_check(
     SINGLE_TOLERANCE 0.1
     REQUIRE ${SEISSOL_WAVE_MATERIALS}
     LABELS "smoke;lts")
+# on curved cells, inside and at a free surface that is curved
+seissol_add_output_check(
+    NAME output-mat48-bent
+    MESH mat48-bent
+    TOLERANCE 1e-10
+    SINGLE_TOLERANCE 1e-4
+    REQUIRE ${SEISSOL_WAVE_MATERIALS} variant=curved
+    LABELS "smoke;curved")
 
 # plasticity is a runtime switch, so it needs no separate build. Under the
 # parameters of material-plastic.yaml, the wave of the case stays elastic: it
@@ -163,11 +171,29 @@ seissol_add_minitest(
     LABELS "smoke;plasticity")
 
 # A uniform stress beyond the yield relaxes towards it by exp(-dt / Tv) in every
-# step, which plasticity-relaxation holds to rounding, over eight relaxation
-# times and in a single step each
+# step, which plasticity-relaxation holds to rounding in every solid, over eight
+# relaxation times and in a single step each. In the anisotropic solid without any
+# symmetry, the shear stress it loses turns into plastic strain of all six components;
+# and where the mechanisms of an attenuating solid take up the strain that is not
+# plastic, a part of the stress comes back.
 seissol_add_plastic_relaxation(NAME plasticity-relaxation SET "equations.Tv=4.8828125e-04")
 seissol_add_plastic_relaxation(NAME plasticity-relaxation-instant STEPS 8
                                SET "equations.Tv=7.62939453125e-06")
+seissol_add_plastic_relaxation(NAME plasticity-relaxation-anisotropic
+                               MATERIAL material-fault1d-anisotropic.yaml
+                               REQUIRE equations=anisotropic
+                               SET "equations.Tv=4.8828125e-04")
+seissol_add_plastic_relaxation(NAME plasticity-relaxation-attenuated
+                               REQUIRE equations=viscoelastic
+                               SET "equations.Tv=4.8828125e-04"
+                                   "equations.AttenuationStrain='elastic'")
+# the pressure in the pores takes from the mean stress, on which the yield depends
+seissol_add_plastic_relaxation(NAME plasticity-relaxation-pressurized
+                               REQUIRE equations=poroelastic
+                               SET "equations.Tv=4.8828125e-04" "IniCondition.cICType='easi'"
+                                   "IniCondition.hasTime=0"
+                                   "IniCondition.filename='inicondition-pressurized.yaml'"
+                               FILES inicondition-pressurized.yaml)
 # A planar wave through Drucker-Prager parameters without a yield relaxes as in
 # a Maxwell body, with Tv a quarter of the period of its S wave; its stresses
 # fall to a seventh over the 512 steps, and the split of the steps leaves them
@@ -176,16 +202,47 @@ seissol_add_plastic_relaxation(NAME plasticity-relaxation-instant STEPS 8
 # which they leave out; the CPU CI runs them.
 seissol_add_plastic_wave(NAME plasticity-wave TV 7.8125e-03 LABELS convergence)
 
+# A solid that is softer beyond a plane which cuts the cells of one half of the mesh, with the
+# Rusanov flux. A build with MATERIAL_NODAL weight-adjusts the cells the plane cuts. Their faces take
+# the Godunov flux, from both of their cells: also a cell behind them on another rank, which has to
+# know them as weight-adjusted, so that the run on four ranks has the bits of the one on one. The
+# state is one from easi, as a planar wave is set up from the material of one cell per rank. The
+# weight-adjusted cells of order 6 do not allow the time step of the other cases, so it is halved.
+set(SEISSOL_SLAB
+    MESH box48
+    PARAMETERS wave.par
+    MATERIAL material-slab.yaml
+    TIMESTEP 3.0517578125e-05
+    STEPS 40
+    SET "equations.NumFlux='rusanov'" "equations.WeightAdjustedJumpRatio=1"
+        "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+        "IniCondition.filename='inicondition-x.yaml'"
+    FILES inicondition-x.yaml
+    REQUIRE equations=elastic
+    ACTIVITY "v1:1e-12"
+    NO_SNAPSHOT)
+seissol_add_minitest(NAME smoke-box48-slab ${SEISSOL_SLAB} LABELS smoke)
+seissol_add_minitest(NAME smoke-box48-slab-mpi4 ${SEISSOL_SLAB} RANKS 4 LABELS "smoke;mpi")
+seissol_add_comparison(
+    NAME bitwise-box48-slab-mpi4
+    REFERENCE smoke-box48-slab
+    CANDIDATE smoke-box48-slab-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi")
+
 # the time mirror makes the waves four times as fast from step 5 to step 15, and
 # the time steps four times as short: the 10 steps between become 40, so that
 # the 48 cells take 50 steps. Without the shorter steps, they would take 20, at
-# four times the CFL limit.
+# four times the CFL limit. It rescales the material of a cell, not the samples
+# of a material that varies inside the cell, which a build with MATERIAL_NODAL
+# forms its operator from, as one with CURVILINEAR does for its curved cells,
+# and such a build stops a run that asks for it.
 seissol_add_minitest(
     NAME itm-box48
     MESH box48
     PARAMETERS wave.par
     STEPS 20
-    REQUIRE equations=elastic
+    REQUIRE equations=elastic material-nodal=false
     SET "equations.itmenable=1" "equations.itmstartingtime=3.0517578125e-04"
         "equations.itmtime=6.103515625e-04" "equations.itmvelocityscalingfactor=4"
     ACTIVITY "v1:1e-12"
@@ -198,7 +255,7 @@ seissol_add_minitest(
     PARAMETERS wave.par
     STEPS 20
     RANKS 4
-    REQUIRE equations=elastic
+    REQUIRE equations=elastic material-nodal=false
     SET "equations.itmenable=1" "equations.itmstartingtime=3.0517578125e-04"
         "equations.itmtime=6.103515625e-04" "equations.itmvelocityscalingfactor=4"
     ACTIVITY "v1:1e-12"
@@ -1013,23 +1070,39 @@ seissol_add_comparison(
     SIMULATIONS ${SEISSOL_COPIES_SECOND}
     LABELS "bitwise;source;copies")
 
+# a source of every cell, in each material and in the companions of its configurations
+seissol_add_with_companions(
+    NAME source-periodic162
+    MESH periodic162
+    PARAMETERS wave.par
+    STEPS 20
+    SET ${SEISSOL_ZERO_STATE}
+    SOURCES 0123456789
+    NO_SNAPSHOT
+    ACTIVITY "v1|v2|v3:1e-12"
+    LABELS "smoke;source")
+
 
 # ---------------------------------------------------------------------------
 # Several configurations in one run. ConfigMap puts the cells beyond the split
-# plane of mat48 (group 2) into another configuration of the executable than
-# the cells before it, so that each face of the plane joins the two. The pairs
-# are those of the set ci-interaction (cmake/confignames.cmake): across their
-# faces, the time integrals of a neighbor change order and precision, within a
-# medium (two orders of the elastic one) and a family (elastic, viscoelastic and
+# plane of mat48 (group 2) into another configuration of the executable than the
+# cells before it, so that each face of the plane joins the two. The pairs are
+# those of the set ci-interaction (cmake/confignames.cmake) and, below them,
+# those of ci-companions: across their faces,
+# the time integrals of a neighbor change order and precision, within a medium
+# (two orders of the elastic one) and a family (elastic, viscoelastic and
 # anisotropic; acoustic and viscoacoustic), and between the families (a solid, a
-# fluid and a poroelastic solid). A case runs in the configuration of the near
-# half, in a build that holds both; the material file has a medium for each
-# half. Only a pair in double precision keeps a snapshot reference: in another
-# environment, a run that is partly single precision deviates from its reference
-# by more than the snapshot tolerance of double precision allows.
+# fluid and a poroelastic solid): each of the media meets every other one, in
+# either set, and a solid meets a fluid with fused simulations in the latter. A
+# case runs in the configuration of the near half, in a build that holds both,
+# and only the suite of that configuration has it; the material file has a
+# medium for each half. Only a pair in double precision keeps a snapshot
+# reference: in another environment, a run that is partly single precision
+# deviates from its reference by more than the snapshot tolerance of double
+# precision allows.
 # ---------------------------------------------------------------------------
 
-foreach (pair
+set(SEISSOL_INTERACTION_PAIRS
     elastic-o6-f64:elastic-o4-f64:solid-solid
     elastic-o6-f64:acoustic-o4-f64:solid-fluid
     elastic-o6-f64:viscoelastic-m3-o5-f32:solid-solid
@@ -1038,13 +1111,62 @@ foreach (pair
     acoustic-o4-f64:elastic-o6-f64:fluid-solid
     acoustic-o4-f64:anisotropic-o6-f64:fluid-solid
     elastic-o6-f64:poroelastic-o5-f64:solid-poro
+    anisotropic-o6-f64:poroelastic-o5-f64:solid-poro
     poroelastic-o5-f64:acoustic-o4-f64:poro-fluid
     viscoelastic-m3-o5-f32:viscoacoustic-m3-o4-f32:solid-fluid
-    acoustic-o4-f64:viscoacoustic-m3-o4-f32:fluid-fluid)
+    acoustic-o4-f64:viscoacoustic-m3-o4-f32:fluid-fluid
+    elastic-o6-f64:viscoacoustic-m3-o4-f32:solid-fluid
+    anisotropic-o6-f64:viscoacoustic-m3-o4-f32:solid-fluid
+    viscoelastic-m3-o5-f32:acoustic-o4-f64:solid-fluid
+    viscoelastic-m3-o5-f32:poroelastic-o5-f64:solid-poro
+    poroelastic-o5-f64:viscoacoustic-m3-o4-f32:poro-fluid
+
+    elastic-o4-f64:acoustic-o4-f64:solid-fluid
+    elastic-o4-f64:viscoelastic-m3-o4-f32:solid-solid
+    elastic-o4-f64:anisotropic-o3-f64:solid-uniform
+    anisotropic-o3-f64:viscoelastic-m3-o4-f32:solid-solid
+    acoustic-o4-f64:elastic-o4-f64:fluid-solid
+    acoustic-o4-f64:anisotropic-o3-f64:fluid-solid
+    elastic-o4-f64:poroelastic-o3-f64:solid-poro
+    anisotropic-o3-f64:poroelastic-o3-f64:solid-poro
+    poroelastic-o3-f64:acoustic-o4-f64:poro-fluid
+    viscoelastic-m3-o4-f32:viscoacoustic-m3-o4-f32:solid-fluid
+    elastic-o4-f64:viscoacoustic-m3-o4-f32:solid-fluid
+    anisotropic-o3-f64:viscoacoustic-m3-o4-f32:solid-fluid
+    viscoelastic-m3-o4-f32:acoustic-o4-f64:solid-fluid
+    viscoelastic-m3-o4-f32:poroelastic-o3-f64:solid-poro
+    poroelastic-o3-f64:viscoacoustic-m3-o4-f32:poro-fluid
+    elastic-o4-f64-s4:acoustic-o4-f64-s4:solid-fluid
+    CACHE STRING "The pairs of configurations that meet in the interaction cases, each \
+<near>:<far>:<media>, the media those of cases/material-interaction-<media>.yaml")
+
+# Whether a fault between two configurations sees all that its sides carry: whether it computes in
+# the one of the higher order (see dr::faultConfig), into the variable `result`.
+function(seissol_fault_sees_all near far result)
+  string(REGEX REPLACE ".*-o([0-9]+)-.*" "\\1" near_order ${near})
+  string(REGEX REPLACE ".*-o([0-9]+)-.*" "\\1" far_order ${far})
+  set(sees_all TRUE)
+  foreach (medium "^poroelastic" "^anisotropic" "^(visco)?elastic")
+    if (near MATCHES "${medium}" AND NOT far MATCHES "${medium}" AND near_order LESS far_order)
+      set(sees_all FALSE)
+    elseif (far MATCHES "${medium}" AND NOT near MATCHES "${medium}" AND far_order LESS near_order)
+      set(sees_all FALSE)
+    endif()
+    if (near MATCHES "${medium}" OR far MATCHES "${medium}")
+      break()
+    endif()
+  endforeach()
+  set(${result} ${sees_all} PARENT_SCOPE)
+endfunction()
+
+foreach (pair ${SEISSOL_INTERACTION_PAIRS})
   string(REPLACE ":" ";" pair ${pair})
   list(GET pair 0 near)
   list(GET pair 1 far)
   list(GET pair 2 media)
+  if (NOT near STREQUAL SEISSOL_VERIFICATION_CONFIG)
+    continue()
+  endif()
   set(snapshot "")
   if (near MATCHES "-f32" OR far MATCHES "-f32")
     set(snapshot NO_SNAPSHOT)
@@ -1121,6 +1243,142 @@ foreach (pair
       CANDIDATE interaction-restart-${near}-${far}
       TOLERANCE 0
       LABELS "bitwise;interaction;restart")
+
+  # The same pair in two media that match, so that waves cross the plane as if it was none, held
+  # against their exact solution, with global and with local time stepping.
+  string(REPLACE "solid-uniform" "solid-solid" matched ${media})
+  seissol_add_matched_waves(NEAR ${near} FAR ${far} MEDIA ${matched})
+
+  # The same plane as a fault without a friction law, which is no fault at all (see
+  # identity-fault48-nofault), between two solids. The points and the quantities of its faces are
+  # those of one of the two sides (dr::faultConfig). Where these are of the lower order, as between
+  # an elastic and a poroelastic solid here, what the other side has beyond that order leaves through
+  # the fault as through an outflow, and not as through the face of the other run. In a uniform
+  # medium, that is the same; else there is a difference of the size of the discretization error,
+  # for which there is the exact solution of the matched waves only.
+  if (media MATCHES "^solid-(solid|uniform|poro)$")
+    seissol_add_minitest(
+        NAME interaction-fault-${near}-${far}
+        ${interaction}
+        MESH matfault48
+        SET ${SEISSOL_WELDED}
+        FILES fault-welded.yaml
+        NO_SNAPSHOT
+        ACTIVITY "v1:1e-12"
+        LABELS "smoke;interaction;dr")
+    seissol_fault_sees_all(${near} ${far} sees_all)
+    if (sees_all OR media STREQUAL "solid-uniform")
+      set(tolerance ${SEISSOL_WELDED_ROUNDING})
+      if (near MATCHES "-f32" OR far MATCHES "-f32")
+        set(tolerance ${SEISSOL_WELDED_ROUNDING_SINGLE})
+      endif()
+      seissol_add_comparison(
+          NAME identity-interaction-fault-${near}-${far}
+          REFERENCE interaction-${near}-${far}
+          CANDIDATE interaction-fault-${near}-${far}
+          TOLERANCE ${tolerance}
+          SCALE column
+          LABELS "identity;interaction;dr")
+    endif()
+    seissol_add_matched_waves(NEAR ${near} FAR ${far} MEDIA ${matched} FAULT)
+  endif()
+endforeach()
+
+# The near half in a companion of its configuration, where the build has one (MATERIAL_NODAL,
+# CURVILINEAR), named by the parameter file, which takes precedence over the configuration the case
+# runs in: its material is constant in each of its cells, and these are straight, so the companion
+# computes what its configuration does, its faces towards the far half of another configuration
+# included. Towards a medium of another kind, a companion takes the state at the face at its points,
+# from the impedances of both halves there and from the trace of the far half in the quantities of
+# that medium (kernels::CoupledCorrector), and lifts it without the material, which its cells apply
+# at the end; within a kind of media, it takes the far half as another cell of its own medium. With
+# the far half in a companion as well, each half gives its material at the points of the other, which
+# are others where the orders differ (FaceSamples::ofNeighbor). Compared with the run of the
+# configurations, the receivers differ by rounding, of the single precision where a half computes in
+# it (against the largest value of a quantity, as one that passes through zero rounds in single
+# precision far above its value there); an error at the faces gives a difference of order one, and
+# one in the filtration of a poroelastic half one of the order of its share in the traction.
+#
+# The matched waves cross the plane between two companions as they do between the configurations. And
+# where the build has curved cells, the two halves meet along a curved surface as well: in a body
+# that moves and in one that turns (seissol_add_steady), and in a ring of two layers, whose waves
+# cross it all the time (seissol_add_ring).
+foreach (pair ${SEISSOL_INTERACTION_PAIRS})
+  string(REPLACE ":" ";" pair ${pair})
+  list(GET pair 0 near)
+  list(GET pair 1 far)
+  list(GET pair 2 media)
+  if (NOT near STREQUAL SEISSOL_VERIFICATION_CONFIG)
+    continue()
+  endif()
+  string(REPLACE "solid-uniform" "solid-solid" matched ${media})
+  set(curved_pair NAME ${near}-${far} MEDIA ${media} FAR ${far}
+                  REQUIRE configuration=${near} configurations=${far}
+                          configurations=${near}-curved configurations=${far}-curved)
+  seissol_add_steady(${curved_pair})
+  if (media MATCHES "^solid-(solid|uniform|poro)$")
+    seissol_add_steady(${curved_pair} FAULT)
+  endif()
+  # the exact solution of the ring is one of media without pores
+  if (NOT media MATCHES "poro")
+    set(curved_pair NAME ${near}-${far} MEDIA ${matched} FAR ${far}
+                    REQUIRE configuration=${near} configurations=${far}
+                            configurations=${near}-curved configurations=${far}-curved)
+    seissol_add_ring(${curved_pair})
+    if (matched STREQUAL "solid-solid")
+      seissol_add_ring(${curved_pair} FAULT)
+    endif()
+  endif()
+  set(tolerance 1e-9)
+  if (near MATCHES "-f32" OR far MATCHES "-f32")
+    set(tolerance 1e-4)
+  endif()
+  foreach (variant nodal curved)
+    seissol_add_minitest(
+        NAME interaction-${near}-${variant}-${far}
+        MESH mat48
+        PARAMETERS wave.par
+        MATERIAL material-interaction-${media}.yaml
+        STEPS 20
+        REQUIRE configuration=${near} configurations=${far} configurations=${near}-${variant}
+        SET "equations.Configuration='${near}-${variant}'" "equations.ConfigMap='2:${far}'"
+            "equations.FreqCentral=60.0" "equations.FreqRatio=100.0"
+        NO_SNAPSHOT
+        ACTIVITY "v1:1e-12"
+        LABELS "smoke;interaction")
+    seissol_add_comparison(
+        NAME identity-interaction-${near}-${variant}-${far}
+        REFERENCE interaction-${near}-${far}
+        CANDIDATE interaction-${near}-${variant}-${far}
+        TOLERANCE ${tolerance}
+        SCALE column
+        LABELS "identity;interaction")
+    seissol_add_minitest(
+        NAME interaction-${near}-${variant}-${far}-${variant}
+        MESH mat48
+        PARAMETERS wave.par
+        MATERIAL material-interaction-${media}.yaml
+        STEPS 20
+        REQUIRE configuration=${near} configurations=${far} configurations=${near}-${variant}
+                configurations=${far}-${variant}
+        SET "equations.Configuration='${near}-${variant}'"
+            "equations.ConfigMap='2:${far}-${variant}'"
+            "equations.FreqCentral=60.0" "equations.FreqRatio=100.0"
+        NO_SNAPSHOT
+        ACTIVITY "v1:1e-12"
+        LABELS "smoke;interaction")
+    seissol_add_comparison(
+        NAME identity-interaction-${near}-${variant}-${far}-${variant}
+        REFERENCE interaction-${near}-${far}
+        CANDIDATE interaction-${near}-${variant}-${far}-${variant}
+        TOLERANCE ${tolerance}
+        SCALE column
+        LABELS "identity;interaction")
+    seissol_add_matched_waves(NEAR ${near} FAR ${far} MEDIA ${matched} VARIANT ${variant})
+    if (media MATCHES "^solid-(solid|uniform|poro)$")
+      seissol_add_matched_waves(NEAR ${near} FAR ${far} MEDIA ${matched} VARIANT ${variant} FAULT)
+    endif()
+  endforeach()
 endforeach()
 
 # An output of one half has the quantities of its medium alone, whatever the other one has; that of
@@ -1155,8 +1413,8 @@ seissol_add_minitest(
     EXPECT_FAILURE "map_pprime_pprime, but no medium of the run has such a term"
     LABELS "smoke")
 
-# Such a run restarts in the same configurations only, and each cell in the one that it had: neither
-# in one of the two, nor with the two exchanged.
+# A run in several configurations restarts in the same ones only, and each cell in the one that it
+# had: neither in one of the two, nor with the two exchanged.
 set(SEISSOL_INTERACTION_RESTART
     MESH mat48
     PARAMETERS wave.par
@@ -1177,6 +1435,756 @@ seissol_add_minitest(
     RESTART_SET "equations.Configuration='elastic-o4-f64'"
                 "equations.ConfigMap='2:elastic-o6-f64'"
     EXPECT_FAILURE "There is no data for the ID")
+
+# A fault between a solid and a fluid has no friction law: the run ends at its start with a message
+# that names the two.
+seissol_add_minitest(
+    NAME reject-fault-elastic-o6-f64-acoustic-o4-f64
+    MESH matfault48
+    PARAMETERS wave.par
+    MATERIAL material-matched-solid-fluid.yaml
+    STEPS 2
+    REQUIRE configuration=elastic-o6-f64 configurations=acoustic-o4-f64
+    SET "equations.ConfigMap='2:acoustic-o4-f64'" ${SEISSOL_WELDED}
+    FILES fault-welded.yaml
+    EXPECT_FAILURE "a fault needs a solid on both sides"
+    LABELS "smoke;interaction;dr")
+
+# A solid that stiffens along the plane between its two orders. A build with MATERIAL_NODAL samples
+# it inside the cells and at the points of the faces, where each side takes the material of the
+# other one at its own points; also that of a cell on another rank, so that the run on four ranks
+# has the bits of the one on one. (The state is one from easi, as a planar wave is set up from the
+# material of one cell per rank.)
+set(SEISSOL_GRADIENT
+    MESH mat48
+    PARAMETERS wave.par
+    MATERIAL material-gradient.yaml
+    STEPS 20
+    SET "equations.ConfigMap='2:elastic-o4-f64'"
+        "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+        "IniCondition.filename='inicondition-x.yaml'"
+    FILES inicondition-x.yaml
+    REQUIRE configuration=elastic-o6-f64 configurations=elastic-o4-f64
+    ACTIVITY "v1:1e-12"
+    NO_SNAPSHOT)
+seissol_add_minitest(NAME interaction-gradient ${SEISSOL_GRADIENT} LABELS "smoke;interaction")
+seissol_add_minitest(NAME interaction-gradient-mpi4 ${SEISSOL_GRADIENT} RANKS 4
+                     LABELS "smoke;interaction;mpi")
+seissol_add_comparison(
+    NAME bitwise-interaction-gradient-mpi4
+    REFERENCE interaction-gradient
+    CANDIDATE interaction-gradient-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;interaction;mpi")
+
+# The same solid is isotropic also as the stiffness tensor that an anisotropic configuration reads.
+# A companion of an isotropic configuration states the flux of its faces by scalars at their points,
+# in the frame of the face, one of an anisotropic configuration by the state at the face in the
+# traction and the velocity there (InterfaceFlux), and so does the isotropic one towards it. With
+# every cell weight-adjusted, as an anisotropic companion is anyway, the runs with one or both
+# halves in the anisotropic configuration solve the same discrete problem as the one without, apart
+# from rounding.
+set(SEISSOL_GRADIENT_ANISOTROPIC
+    PARAMETERS wave.par
+    MATERIAL material-gradient.yaml
+    STEPS 20
+    SET "equations.weightadjustedratio=0.5" "equations.weightadjustedjumpratio=1"
+        "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+        "IniCondition.filename='inicondition-x.yaml'"
+    FILES inicondition-x.yaml
+    ACTIVITY "v1:1e-12"
+    NO_SNAPSHOT
+    LABELS "smoke;interaction")
+foreach (variant nodal curved)
+  # curved cells on a mesh of such
+  set(mesh mat48)
+  if (variant STREQUAL "curved")
+    set(mesh mat48-bent)
+  endif()
+  set(solid MESH ${mesh} ${SEISSOL_GRADIENT_ANISOTROPIC}
+            REQUIRE configuration=elastic-o6-f64 configurations=elastic-o6-f64-${variant}
+                    configurations=anisotropic-o6-f64-${variant})
+  seissol_add_minitest(NAME interaction-gradient-${variant} ${solid})
+  seissol_add_minitest(NAME interaction-gradient-${variant}-anisotropic ${solid}
+                       SET "equations.ConfigMap='2:anisotropic-o6-f64'")
+  seissol_add_minitest(NAME interaction-gradient-${variant}-both-anisotropic ${solid}
+                       SET "equations.Configuration='anisotropic-o6-f64'")
+  foreach (half anisotropic both-anisotropic)
+    seissol_add_comparison(
+        NAME identity-interaction-gradient-${variant}-${half}
+        REFERENCE interaction-gradient-${variant}
+        CANDIDATE interaction-gradient-${variant}-${half}
+        TOLERANCE 1e-9
+        SCALE column
+        LABELS "identity;interaction")
+  endforeach()
+endforeach()
+
+# A solid whose moduli and quality factors change inside its cells, across the planes in which two
+# walls shear it at a constant rate (see sheared.py): in each of these planes, the stress relaxes by
+# the material there, and by none of the others.
+seissol_add_minitest(
+    NAME sheared-gradient
+    MESH walls162
+    PARAMETERS wave.par
+    MATERIAL material-sheared.yaml
+    # over the relaxation times of all three mechanisms, of which the longest one is 32 ms
+    STEPS 512
+    REQUIRE material-nodal=true "equations=elastic|anisotropic|viscoelastic|poroelastic"
+    SET "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+        "IniCondition.filename='inicondition-sheared.yaml'"
+        "equations.BoundaryFileName='boundary-sheared.yaml'"
+        "Output.EnergyOutput=1" "Output.EnergyOutputInterval=1.953125e-03"
+    FILES inicondition-sheared.yaml boundary-sheared.yaml
+    ACTIVITY "s_xy:1e5"
+    NO_SNAPSHOT
+    LABELS "exact;interaction")
+seissol_add_case_check(
+    NAME sheared-gradient
+    MESH walls162
+    KIND exact
+    CHECK sheared
+    ARGS --capabilities ${SEISSOL_VERIFICATION_DIR}/capabilities.json
+         --mesh-manifest ${SEISSOL_MINIMESH_DIR}/walls162.json
+         --thresholds ${CMAKE_CURRENT_SOURCE_DIR}/cases/thresholds-sheared.json
+    LABELS "exact;interaction")
+
+# A layer between two free surfaces whose moduli fall to 41 % towards them, inside its cells and with
+# the square of the height, and that swings along and across itself in one of the modes it has for
+# that (see graded.py); the same with every cell weight-adjusted, and with curved cells between the
+# two surfaces.
+foreach (cells plain weighted curved)
+  set(name graded-layer)
+  set(mesh plate162)
+  set(entry graded-layer)
+  set(requirements ${SEISSOL_WAVE_MATERIALS} material-nodal=true)
+  set(weights "")
+  if (cells STREQUAL "weighted")
+    set(name graded-layer-weighted)
+    set(weights "equations.WeightAdjustedRatio=0.5" "equations.WeightAdjustedJumpRatio=1")
+  elseif (cells STREQUAL "curved")
+    if (NOT CURVILINEAR)
+      continue()
+    endif()
+    set(name graded-layer-bent)
+    set(mesh plate162-bent)
+    set(entry graded-layer-bent)
+    set(requirements ${SEISSOL_WAVE_MATERIALS} variant=curved)
+  endif()
+  seissol_add_minitest(
+      NAME ${name}
+      MESH ${mesh}
+      PARAMETERS wave.par
+      MATERIAL material-graded.yaml
+      # a third of the period of the motion along the layer, and two thirds of that across it
+      STEPS 256
+      # below the CFL limit of the curved cells of a porous solid in every order
+      TIMESTEP 3.0517578125e-05
+      REQUIRE ${requirements}
+      SET "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+          "IniCondition.filename='inicondition-graded.yaml'"
+          "Output.EnergyOutput=1" "Output.EnergyOutputInterval=9.765625e-04"
+          ${weights}
+      FILES inicondition-graded.yaml
+      ACTIVITY "v1:1e-2"
+      NO_SNAPSHOT
+      LABELS "exact;interaction")
+  seissol_add_case_check(
+      NAME ${name}
+      MESH ${mesh}
+      KIND exact
+      CHECK graded
+      ARGS --capabilities ${SEISSOL_VERIFICATION_DIR}/capabilities.json
+           --mesh-manifest ${SEISSOL_MINIMESH_DIR}/${mesh}.json
+           --thresholds ${CMAKE_CURRENT_SOURCE_DIR}/cases/thresholds-graded.json
+           --entry ${entry}
+      LABELS "exact;interaction")
+endforeach()
+
+# A fluid that seeps from one of these walls to the other, through a solid of which nothing but the
+# permeability changes inside the cells. The pressure falls at the same rate everywhere, and the
+# fluid is as fast at a point as the permeability there lets it be: a steady state that is linear in
+# space, where the drag of every point holds the gradient of the pressure. The predictor solves its
+# system in time with one drag per cell and gets what the points deviate from that in the steps of
+# its fixed point, of which it does as many as the order: the velocity changes by what they leave,
+# less with every order. With one permeability per cell, it would change by almost 2 %.
+set(seepage_tolerance 4e-3)
+if (SEISSOL_VERIFICATION_CONFIG MATCHES "-o[4-8]-")
+  set(seepage_tolerance 3e-4)
+endif()
+seissol_add_minitest(
+    NAME seepage-gradient
+    MESH walls162
+    PARAMETERS wave.par
+    MATERIAL material-seepage.yaml
+    STEPS 128
+    REQUIRE material-nodal=true equations=poroelastic
+    SET "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+        "IniCondition.filename='inicondition-seepage.yaml'"
+        "equations.BoundaryFileName='boundary-seepage.yaml'"
+    FILES inicondition-seepage.yaml boundary-seepage.yaml
+    ACTIVITY "v1_f:1e-6"
+    NO_SNAPSHOT
+    LABELS "exact;interaction")
+seissol_add_case_check(
+    NAME seepage-gradient
+    MESH walls162
+    KIND exact
+    CHECK steady
+    ARGS --impedance 1e7 --tolerance ${seepage_tolerance}
+    LABELS "exact;interaction")
+
+# ---------------------------------------------------------------------------
+# Curved cells (CURVILINEAR), on meshes that minimesh.py bends (see Spec.bend). The two steady
+# states of a body in one configuration, whose two media meet along a curved surface, and the
+# oscillation of a ring of two media in one, an elastic one of which holds a fluid as well; and the
+# solid that stiffens along the plane between its two orders, the plane curved, on one rank and on
+# four: what a cell takes of a curved face of a cell on another rank has the bits of one on its own.
+# ---------------------------------------------------------------------------
+
+set(media solid-solid)
+if (SEISSOL_CAP_MATERIALS MATCHES "acoustic")
+  set(media fluid-fluid)
+elseif (SEISSOL_CAP_MATERIALS STREQUAL "poroelastic")
+  set(media poro-open)
+endif()
+seissol_add_steady(NAME ${media} MEDIA ${media} REQUIRE variant=curved)
+seissol_add_steady(NAME ${media} MEDIA ${media} DIRICHLET REQUIRE variant=curved)
+if (NOT media STREQUAL "poro-open")
+  seissol_add_ring(NAME ${media} MEDIA ${media} REQUIRE variant=curved "order>=3")
+endif()
+if (SEISSOL_CAP_MATERIALS STREQUAL "elastic")
+  seissol_add_ring(NAME solid-fluid MEDIA solid-fluid REQUIRE variant=curved "order>=3")
+endif()
+
+# ---------------------------------------------------------------------------
+# Patchworks (seissol_add_patchwork): runs in all configurations of the build that fuse as many
+# simulations as this one, in the suite of the first of them: in both precisions, and those in double
+# precision again, which leave less room for an error.
+#
+# The waves are those of the pairs (see seissol_add_matched_waves), in media that match, as there:
+# the ones of compression and of shear through all solids of an order that holds them, also with a
+# fault without a friction law between two layers, and the ones of compression through the fluids.
+# A body that moves and one that turns, in media that do not match, stay as they are (see
+# seissol_add_steady). Where the build has curved cells, a part of their meshes has such, next to
+# straight ones: the curved cells compute in the curved companions, the straight ones in the
+# configurations that their groups name. Both hold in media that vary inside the cells as well
+# (material-patchwork-varying.yaml), which the nodal companions sample, next to cells of one
+# material. And a state without any symmetry moves on in a periodic mesh: what the cells do with
+# each other keeps its momentum and adds no energy (run_case.py balance), and has the same bits on
+# several ranks.
+#
+# On a curved face between two orders, each side integrates its flux at points of its own, so that
+# the momentum is kept up to the error of these rules only, of which the case takes a multiple. So
+# is that of a cell whose material varies inside it, since such a cell applies the inverse of its
+# mass matrix up to a weight.
+# ---------------------------------------------------------------------------
+
+set(double "")
+set(all "")
+set(host "")
+foreach (name simulations IN ZIP_LISTS SEISSOL_CONFIG_NAMES SEISSOL_CONFIG_SIMULATIONS)
+  if (simulations EQUAL SEISSOL_CAP_SIMULATIONS)
+    list(APPEND all ${name})
+    if (name MATCHES "-f64")
+      list(APPEND double ${name})
+    endif()
+    if (NOT host AND name IN_LIST verification_configs)
+      set(host ${name})
+    endif()
+  endif()
+endforeach()
+if (NOT host STREQUAL SEISSOL_VERIFICATION_CONFIG)
+  set(all "")
+  set(double "")
+elseif (all STREQUAL double)
+  set(all "")
+endif()
+
+# far below the CFL limit of the thin cells of these meshes in every order
+set(SEISSOL_PATCHWORK_STEP TIMESTEP 1.52587890625e-05)
+set(SEISSOL_PATCHWORK_LTS LTS)
+if ("${all};${double}" MATCHES "-o[678]-")
+  # With the CFL number of the cases, 0.5, the waves can grow in the thin cells of
+  # order 6, depending on their neighbors; and it is beyond the orders 7 and 8 anyway,
+  # which run_case.py sees to where the configuration of the suite has such an order.
+  list(APPEND SEISSOL_PATCHWORK_LTS SET "Discretization.CFL=0.25")
+endif()
+set(SEISSOL_PATCHWORK_ENERGIES
+    STEPS 128 SET "Output.EnergyOutput=1" "Output.EnergyOutputInterval=2.44140625e-04")
+set(bent "")
+if (CURVILINEAR)
+  set(bent -bent)
+endif()
+
+foreach (members all double)
+  list(LENGTH ${members} length)
+  if (length LESS 2)
+    continue()
+  endif()
+  # forty is what the files of the media have groups for
+  list(SUBLIST ${members} 0 40 configs)
+  set(tolerance 1e-10)
+  set(steady_tolerance 1e-10)
+  if (members STREQUAL "all")
+    set(tolerance 1e-5)
+    set(steady_tolerance 1e-4)
+  endif()
+
+  # the waves are cubic, so that a method below order 4 does not hold them
+  set(solids ${configs})
+  list(FILTER solids EXCLUDE REGEX "acoustic|-o[23]-")
+  set(fluids ${configs})
+  list(FILTER fluids INCLUDE REGEX "acoustic.*-o[4-8]-")
+  set(fault ${solids})
+  foreach (media solids fluids fault)
+    list(LENGTH ${media} length)
+    if (length LESS 2)
+      continue()
+    endif()
+    set(preset mat324-lts)
+    set(state inicondition-matched-shear.yaml)
+    set(shear --shear-speed 2000 --shear-impedance 5e6)
+    set(condition "")
+    if (media STREQUAL "fluids")
+      set(state inicondition-matched.yaml)
+      set(shear "")
+    elseif (media STREQUAL "fault")
+      set(preset fault324-lts)
+      set(condition SET ${SEISSOL_WELDED} FILES fault-welded.yaml)
+    endif()
+    foreach (stepping gts lts)
+      set(options "")
+      if (stepping STREQUAL "lts")
+        # as in seissol_add_matched_waves
+        set(options LTS SET "Output.ReceiverOutputInterval=9.1552734375e-05"
+                            "Discretization.CFL=0.5")
+      endif()
+      set(name patchwork-waves-${media}-${stepping}-${members})
+      seissol_add_patchwork(
+          NAME ${name}
+          CONFIGS ${${media}}
+          MESHES ${members}-waves-${media}
+          PRESET ${preset}
+          MATERIAL material-patchwork-matched.yaml
+          STATE ${state}
+          TIMESTEP 3.0517578125e-05
+          STEPS 6
+          ${condition}
+          ${options}
+          LABELS exact ${stepping})
+      seissol_add_case_check(
+          NAME ${name}
+          MESH ${preset}
+          KIND exact
+          CHECK two-waves
+          ARGS --speed 4000 --impedance 1e7 ${shear} --tolerance ${tolerance}
+          LABELS exact interaction patchwork ${stepping})
+    endforeach()
+  endforeach()
+
+  # what turns has a velocity that is linear in space, which takes the order 3 in a curved cell
+  set(turning ${configs})
+  list(FILTER turning EXCLUDE REGEX "-o2-")
+  set(fault ${configs})
+  list(FILTER fault EXCLUDE REGEX "acoustic")
+  foreach (case moving-gts moving-lts moving-fault turning)
+    set(state moving)
+    set(preset periodic324-lts${bent})
+    set(condition "")
+    set(meshes ${members})
+    set(together ${configs})
+    if (case STREQUAL "moving-lts")
+      set(condition ${SEISSOL_PATCHWORK_LTS})
+    elseif (case STREQUAL "moving-fault")
+      set(preset periodic324-lts-fault-bent)
+      set(condition SET ${SEISSOL_WELDED} FILES fault-welded.yaml)
+      set(meshes ${members}-fault)
+      set(together ${fault})
+    elseif (case STREQUAL "turning")
+      set(state turning)
+      set(preset box324-lts-bent)
+      set(meshes ${members}-turning)
+      set(together ${turning})
+    endif()
+    list(LENGTH together length)
+    if (length LESS 2 OR (preset MATCHES "-bent$" AND NOT CURVILINEAR))
+      continue()
+    endif()
+    foreach (media uniform varying)
+      set(varying "")
+      if (media STREQUAL "varying")
+        if (NOT SEISSOL_CAP_MATERIAL_NODAL)
+          continue()
+        endif()
+        set(varying -varying)
+      endif()
+      set(name patchwork-${case}${varying}-${members})
+      seissol_add_patchwork(
+          NAME ${name}
+          CONFIGS ${together}
+          MESHES ${meshes}
+          PRESET ${preset}
+          MATERIAL material-patchwork${varying}.yaml
+          STATE inicondition-${state}.yaml
+          ${SEISSOL_PATCHWORK_STEP}
+          STEPS 40
+          ${condition}
+          LABELS exact)
+      seissol_add_case_check(
+          NAME ${name}
+          MESH ${preset}
+          KIND exact
+          CHECK steady
+          ARGS --impedance 1e7 --tolerance ${steady_tolerance}
+          LABELS exact interaction patchwork)
+    endforeach()
+  endforeach()
+
+  foreach (case gts lts bent varying lts-mpi3 bent-mpi3 varying-mpi3)
+    set(preset periodic324-lts)
+    set(options ${SEISSOL_PATCHWORK_LTS})
+    set(varying "")
+    set(bound ${tolerance})
+    if (case STREQUAL "gts")
+      set(options "")
+    elseif (case MATCHES "^bent")
+      if (NOT CURVILINEAR)
+        continue()
+      endif()
+      set(preset periodic324-lts-bent)
+      set(bound 1e-4)
+    elseif (case MATCHES "^varying")
+      if (NOT SEISSOL_CAP_MATERIAL_NODAL)
+        continue()
+      endif()
+      set(preset periodic324-lts${bent})
+      set(varying -varying)
+      set(bound 1e-4)
+    endif()
+    if (case MATCHES "mpi3$")
+      list(APPEND options RANKS 3)
+    endif()
+    seissol_add_patchwork(
+        NAME patchwork-balance-${case}-${members}
+        CONFIGS ${configs}
+        MESHES ${members}
+        PRESET ${preset}
+        MATERIAL material-patchwork${varying}.yaml
+        STATE inicondition-patchwork.yaml
+        ${SEISSOL_PATCHWORK_STEP}
+        ${SEISSOL_PATCHWORK_ENERGIES}
+        ${options})
+    if (case MATCHES "(.*)-mpi3$")
+      seissol_add_comparison(
+          NAME bitwise-patchwork-balance-${case}-${members}
+          REFERENCE patchwork-balance-${CMAKE_MATCH_1}-${members}
+          CANDIDATE patchwork-balance-${case}-${members}
+          TOLERANCE 0
+          LABELS bitwise interaction patchwork mpi)
+    else()
+      seissol_add_case_check(
+          NAME patchwork-balance-${case}-${members}
+          MESH ${preset}
+          KIND balance
+          CHECK balance
+          ARGS --tolerance ${bound}
+          LABELS interaction patchwork)
+    endif()
+  endforeach()
+
+  # The same with a point source in every cell but the porous ones, where a force acts on the
+  # velocity rather than the momentum: what the media get is the impulse of the forces, wherever in
+  # a cell they act, whether it is curved, and however its material varies inside it.
+  foreach (case lts bent varying lts-mpi3 varying-mpi3)
+    set(preset periodic324-lts)
+    set(options "")
+    set(varying "")
+    set(bound ${tolerance})
+    if (case MATCHES "^bent")
+      if (NOT CURVILINEAR)
+        continue()
+      endif()
+      set(preset periodic324-lts-bent)
+      set(bound 1e-4)
+    elseif (case MATCHES "^varying")
+      if (NOT SEISSOL_CAP_MATERIAL_NODAL)
+        continue()
+      endif()
+      set(preset periodic324-lts${bent})
+      set(varying -varying)
+      set(bound 1e-4)
+    endif()
+    if (case MATCHES "mpi3$")
+      list(APPEND options RANKS 3)
+    endif()
+    seissol_add_patchwork(
+        NAME patchwork-sources-${case}-${members}
+        CONFIGS ${configs}
+        MESHES ${members}
+        PRESET ${preset}
+        MATERIAL material-patchwork${varying}.yaml
+        STATE inicondition-patchwork.yaml
+        ${SEISSOL_PATCHWORK_STEP}
+        ${SEISSOL_PATCHWORK_ENERGIES}
+        ${SEISSOL_PATCHWORK_LTS}
+        SOURCES 1256
+        ${options}
+        LABELS source)
+    if (case MATCHES "(.*)-mpi3$")
+      seissol_add_comparison(
+          NAME bitwise-patchwork-sources-${case}-${members}
+          REFERENCE patchwork-sources-${CMAKE_MATCH_1}-${members}
+          CANDIDATE patchwork-sources-${case}-${members}
+          TOLERANCE 0
+          LABELS bitwise interaction patchwork source mpi)
+    else()
+      seissol_add_case_check(
+          NAME patchwork-sources-${case}-${members}
+          MESH ${preset}
+          KIND balance
+          CHECK balance
+          ARGS --tolerance ${bound}
+          LABELS interaction patchwork source)
+    endif()
+  endforeach()
+
+  # what the outputs hold in cells of every material, order and precision
+  foreach (case outputs outputs-restart outputs-bent-mpi3)
+    set(preset box324-lts)
+    set(options "")
+    if (case MATCHES "bent")
+      if (NOT CURVILINEAR)
+        continue()
+      endif()
+      set(preset box324-lts-bent)
+    endif()
+    if (case MATCHES "restart$")
+      list(APPEND options RESTART 8)
+    elseif (case MATCHES "mpi3$")
+      list(APPEND options RANKS 3)
+    endif()
+    set(bound 1e-10)
+    if (members STREQUAL "all")
+      set(bound 1e-4)
+    endif()
+    seissol_add_output_check(
+        NAME patchwork-${case}-${members}
+        CONFIGS ${configs}
+        MESHES ${members}-outputs
+        PRESET ${preset}
+        MATERIAL material-patchwork.yaml
+        STATE inicondition-patchwork.yaml
+        TOLERANCE ${bound}
+        SINGLE_TOLERANCE ${bound}
+        ${options}
+        LABELS "interaction;patchwork")
+  endforeach()
+
+  # and what the output of a fault between them holds, all of which ruptures (see output-matfault48)
+  set(porous "")
+  if (fault MATCHES "poroelastic")
+    set(porous "-porous")
+  endif()
+  # enough for the orders up to 6
+  set(degree 5)
+  if (fault MATCHES "-o[78]-")
+    set(degree 8)
+  endif()
+  set(bound 1e-10)
+  if (members STREQUAL "all")
+    set(bound 1e-4)
+  endif()
+  list(LENGTH fault length)
+  foreach (case "" -restart -bent-mpi3 -varying-mpi3)
+    if (length LESS 2)
+      break()
+    endif()
+    set(preset fault324-lts)
+    set(options "")
+    set(varying "")
+    if (case STREQUAL "-varying-mpi3")
+      if (NOT SEISSOL_CAP_MATERIAL_NODAL)
+        continue()
+      endif()
+      set(varying -varying)
+    endif()
+    if (case MATCHES "mpi3$")
+      list(APPEND options RANKS 3)
+      if (CURVILINEAR)
+        set(preset periodic324-lts-fault-bent)
+      elseif (case MATCHES "bent")
+        continue()
+      endif()
+    elseif (case MATCHES "restart$")
+      list(APPEND options RESTART 16)
+    endif()
+    set(name patchwork-fault-outputs${case}-${members})
+    seissol_add_patchwork(
+        NAME ${name}
+        CONFIGS ${fault}
+        MESHES ${members}-fault
+        PRESET ${preset}
+        MATERIAL material-patchwork${varying}.yaml
+        STATE inicondition-patchwork.yaml
+        ${SEISSOL_PATCHWORK_STEP}
+        STEPS 32
+        ${options}
+        PARAMETERS rupture.par
+        FILES fault-lsw${porous}.yaml
+        OUTPUT_POINTS ${degree}
+        SET "Output.RFileName='receiver.dat'"
+            "DynamicRupture.ModelFileName='fault-lsw${porous}.yaml'"
+            "DynamicRupture.t_0=2.44140625e-04"
+            "DynamicRupture.OutputPointType=5"
+            "Elementwise.vtkorder=${degree}"
+            "Elementwise.printtimeinterval_sec=1.220703125e-04"
+            "Elementwise.OutputMask='1 1 1 1 1 1 1 1 1 1 1 0'"
+            "Pickpoint.OutputMask='1 1 1 1 1 1 1 1 1 1 1 0'"
+        ACTIVITY "SRs|SRd:1e-3"
+        LABELS dr)
+    seissol_add_case_check(
+        NAME ${name}
+        MESH ${preset}
+        KIND outputs
+        CHECK fault-outputs
+        ARGS --tolerance-double ${bound} --tolerance-single ${bound} --tolerance-method 0.1
+             --tolerance-weak-start 0.02
+        LABELS interaction patchwork dr)
+  endforeach()
+endforeach()
+
+# Every configuration by itself, in its two media: the balances hold whatever the faces between them
+# are, among them those of the porous solids with a skin. And a configuration and its companions in
+# one run: on straight cells, each of one material, the companions compute what the configuration
+# does. So the run is the one in which all cells are in the configuration itself, up to rounding.
+set(family ${SEISSOL_VERIFICATION_CONFIG})
+foreach (variant nodal curved)
+  if (${SEISSOL_VERIFICATION_CONFIG}-${variant} IN_LIST SEISSOL_CONFIG_NAMES)
+    list(APPEND family ${SEISSOL_VERIFICATION_CONFIG}-${variant})
+  endif()
+endforeach()
+set(tolerance 1e-9)
+set(balance_tolerance 1e-10)
+if (SEISSOL_VERIFICATION_CONFIG MATCHES "-f32")
+  set(tolerance 1e-4)
+  set(balance_tolerance 1e-5)
+endif()
+set(runs alone)
+list(LENGTH family length)
+if (length GREATER 1)
+  list(APPEND runs companions)
+endif()
+foreach (cells IN LISTS runs)
+  set(options "")
+  if (cells STREQUAL "alone")
+    set(options ALL_IN ${SEISSOL_VERIFICATION_CONFIG})
+  endif()
+  seissol_add_patchwork(
+      NAME patchwork-${cells}
+      CONFIGS ${family}
+      MESHES companions
+      PRESET periodic324-lts
+      MATERIAL material-patchwork.yaml
+      STATE inicondition-patchwork.yaml
+      ${SEISSOL_PATCHWORK_STEP}
+      ${SEISSOL_PATCHWORK_ENERGIES}
+      ${options})
+  seissol_add_case_check(
+      NAME patchwork-${cells}
+      MESH periodic324-lts
+      KIND balance
+      CHECK balance
+      ARGS --tolerance ${balance_tolerance}
+      LABELS interaction patchwork)
+endforeach()
+if (length GREATER 1)
+  seissol_add_comparison(
+      NAME identity-patchwork-companions
+      REFERENCE patchwork-alone
+      CANDIDATE patchwork-companions
+      TOLERANCE ${tolerance}
+      SCALE vector
+      LABELS identity interaction patchwork)
+endif()
+
+# ---------------------------------------------------------------------------
+# The outer faces that take a state from outside, in the companions as in the configurations: one
+# that is an affine function of the state inside (Dirichlet), and the surface of a fluid with
+# gravity, whose other faces are rigid walls. The one of an ocean on a sphere is curved, and gravity
+# acts along its normal, to the center: the ocean oscillates freely between its walls, and SeisSol
+# has the exact solution to hold the cells against at the end of the run (Ocean_sphere), as
+# run_case.py ocean does for the receivers and the energies all along. The conditions concern the
+# cells of a rank alone, so that the run on four ranks has the bits of the one on one.
+# ---------------------------------------------------------------------------
+
+seissol_add_with_companions(
+    NAME dirichlet-box48
+    MESH box48-dirichlet
+    PARAMETERS wave.par
+    STEPS 20
+    SET "equations.BoundaryFileName='boundary-mirror.yaml'"
+    FILES boundary-mirror.yaml
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    NO_SNAPSHOT
+    ACTIVITY "v1:1e-12"
+    LABELS smoke)
+
+set(SEISSOL_GRAVITY
+    PARAMETERS wave.par
+    MATERIAL material-ocean-layer.yaml
+    # so strong that the surface moves as fast as sound crosses the depth of the fluid
+    SET "equations.GravitationalAcceleration=1.0e6"
+        "equations.BoundaryFileName='boundary-rigid.yaml'"
+        "Output.RFileName='receiver-ocean-layer.dat'"
+    FILES boundary-rigid.yaml receiver-ocean-layer.dat
+    NO_SNAPSHOT
+    ACTIVITY "v1:1e-12")
+seissol_add_with_companions(
+    NAME gravity-layer192
+    MESH layer192
+    ${SEISSOL_GRAVITY}
+    STEPS 64
+    REQUIRE "equations=elastic|viscoelastic|acoustic|viscoacoustic"
+    LABELS "smoke;fsg")
+
+set(SEISSOL_OCEAN
+    MESH layer192-sphere
+    ${SEISSOL_GRAVITY}
+    # two fifths of a period; the smallest cells need half the usual step
+    STEPS 512
+    TIMESTEP 3.0517578125e-05
+    REQUIRE variant=curved "equations=elastic|acoustic"
+    SET "IniCondition.cICType='Ocean_sphere'"
+        "IniCondition.origin=0.0 0.0 -95.49296585513721"
+        "IniCondition.radius=95.49296585513721"
+        "IniCondition.width=40.0"
+        "IniCondition.magnitude=1.0e6"
+        "Output.EnergyOutput=1"
+        "Output.EnergyOutputInterval=1.953125e-03")
+seissol_add_minitest(NAME ocean-sphere ${SEISSOL_OCEAN} LABELS "exact;curved;fsg")
+seissol_add_oscillation_check(ocean ocean-sphere layer192-sphere "exact;curved;fsg")
+seissol_add_minitest(NAME ocean-sphere-mpi4 ${SEISSOL_OCEAN} RANKS 4 LABELS "curved;fsg;mpi")
+seissol_add_comparison(
+    NAME bitwise-ocean-sphere-mpi4
+    REFERENCE ocean-sphere
+    CANDIDATE ocean-sphere-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;curved;mpi")
+
+set(SEISSOL_GRADIENT_BENT ${SEISSOL_GRADIENT}
+    MESH mat48-bent
+    REQUIRE configurations=elastic-o6-f64-curved configurations=elastic-o4-f64-curved)
+seissol_add_minitest(NAME interaction-bent-gradient ${SEISSOL_GRADIENT_BENT}
+                     LABELS "smoke;interaction;curved")
+seissol_add_minitest(NAME interaction-bent-gradient-mpi4 ${SEISSOL_GRADIENT_BENT} RANKS 4
+                     LABELS "smoke;interaction;curved;mpi")
+seissol_add_comparison(
+    NAME bitwise-interaction-bent-gradient-mpi4
+    REFERENCE interaction-bent-gradient
+    CANDIDATE interaction-bent-gradient-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;interaction;curved;mpi")
 
 # The solid of material-interaction-solid-uniform.yaml is isotropic, also as the stiffness tensor
 # that an anisotropic configuration reads: with the far half anisotropic, the run solves the same
@@ -1339,6 +2347,35 @@ seissol_add_rupture(NAME rupture-rs-fvw FL 103 FAULT fault-rs-fvw.yaml
 seissol_add_rupture(NAME rupture-rs-fvw-tp FL 103 FAULT fault-rs-fvw-tp.yaml
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_TP})
 
+# On a GPU, these laws may solve the time points of a step at once, instead of one after the other:
+# the same equations, to the tolerance of the solve: by up to 1.2e-8 in double precision, 8e-5 in
+# single, at the orders 4 to 8. The host always takes the latter. The slip along the dip stays four
+# orders of magnitude below the one along the strike, whose rounding it takes, hence the scale.
+foreach (law aging:3 slip:4 svw:7 fvw:103)
+  string(REPLACE ":" ";" law ${law})
+  list(GET law 0 name)
+  list(GET law 1 number)
+  set(fault fault-rs.yaml)
+  set(parameters ${SEISSOL_RS})
+  if (name STREQUAL "svw")
+    set(fault fault-rs-svw.yaml)
+  elseif (name STREQUAL "fvw")
+    set(fault fault-rs-fvw.yaml)
+    set(parameters ${SEISSOL_RS_FVW})
+  endif()
+  seissol_add_rupture(NAME rupture-rs-${name}-coupled FL ${number} FAULT ${fault}
+                      SET ${parameters} "DynamicRupture.rstimesolve='coupled'"
+                      NO_SNAPSHOT REQUIRE device-backend!=none)
+  seissol_add_comparison(
+      NAME identity-rupture-rs-${name}-coupled
+      REFERENCE rupture-rs-${name}
+      CANDIDATE rupture-rs-${name}-coupled
+      TOLERANCE 1e-6
+      SINGLE_TOLERANCE 1e-3
+      SCALE vector
+      LABELS "identity;dr")
+endforeach()
+
 foreach (law yoffe:33 gaussian:34)
   string(REPLACE ":" ";" law ${law})
   list(GET law 0 name)
@@ -1436,6 +2473,56 @@ foreach (receivers edges parallel)
       CANDIDATE rupture-lsw-${receivers}-mpi4
       TOLERANCE 0
       LABELS "bitwise;mpi;dr")
+endforeach()
+
+# The output of the whole fault, as nodal values, against on-fault receivers at all inner nodes of
+# it: what both record while a fault ruptures under a state without any symmetry. From one run, from
+# one that went on from a checkpoint, and on curved cells and three ranks.
+set(porous "")
+if (SEISSOL_VERIFICATION_CONFIG MATCHES "^poroelastic")
+  set(porous "-porous")
+endif()
+foreach (run "" -restart -bent-mpi3)
+  set(name output-matfault48${run})
+  set(mesh matfault48)
+  set(options STEPS 32)
+  if (run STREQUAL "-restart")
+    list(APPEND options RESTART 16)
+  elseif (run STREQUAL "-bent-mpi3")
+    if (NOT CURVILINEAR)
+      continue()
+    endif()
+    set(mesh matfault48-bent)
+    # (the step that the orders 7 and 8 take there)
+    set(options STEPS 64 TIMESTEP 3.0517578125e-05 RANKS 3)
+  endif()
+  seissol_add_minitest(
+      NAME ${name}
+      MESH ${mesh}
+      ${options}
+      PARAMETERS rupture.par
+      FILES fault-lsw${porous}.yaml inicondition-patchwork.yaml
+      OUTPUT_POINTS 8
+      REQUIRE "equations=elastic|anisotropic|viscoelastic|poroelastic"
+      SET "DynamicRupture.ModelFileName='fault-lsw${porous}.yaml'"
+          "DynamicRupture.OutputPointType=5"
+          "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+          "IniCondition.filename='inicondition-patchwork.yaml'"
+          "Elementwise.vtkorder=8"
+          "Elementwise.printtimeinterval_sec=4.8828125e-04"
+          "Elementwise.OutputMask='1 1 1 1 1 1 1 1 1 1 1 0'"
+          "Pickpoint.OutputMask='1 1 1 1 1 1 1 1 1 1 1 0'"
+      NO_SNAPSHOT
+      ACTIVITY "SRs|SRd:1e-3"
+      LABELS "smoke;output;dr")
+  seissol_add_case_check(
+      NAME ${name}
+      MESH ${mesh}
+      KIND outputs
+      CHECK fault-outputs
+      ARGS --tolerance-double 1e-11 --tolerance-single 1e-4 --tolerance-method 0.1
+           --tolerance-weak-start 0.03
+      LABELS "output;dr")
 endforeach()
 
 # The cells next to the fault take a numerical flux of their own (numfluxnearfault, the Godunov
@@ -1739,6 +2826,51 @@ seissol_add_comparison(
     CANDIDATE layer-open96-restart
     TOLERANCE 0
     LABELS "bitwise;sponge;restart")
+# Above a curved boundary, the cells of the layer are as curved as its faces are. A body that turns
+# without any stress (see seissol_add_steady) stays as it is there, until something of the outer end
+# of the layer gets to it: that comes one cell farther with each step.
+set(steady_tolerance 1e-10)
+if (SEISSOL_VERIFICATION_CONFIG MATCHES "f32")
+  set(steady_tolerance 1e-4)
+endif()
+seissol_add_minitest(
+    NAME turning-layer
+    MESH surface96-bent
+    PARAMETERS wave.par
+    FILES inicondition-turning.yaml
+    STEPS 8
+    TIMESTEP 3.814697265625e-06
+    REQUIRE variant=curved "order>=3" ${SEISSOL_WAVE_MATERIALS}
+    SET "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+        "IniCondition.filename='inicondition-turning.yaml'"
+        "AbsorbingLayer.Thickness=40" "AbsorbingLayer.Cells=10" "AbsorbingLayer.Strength=0"
+    NO_SNAPSHOT
+    ACTIVITY "v1:1e-2"
+    EXPECT_SUMMARY "mesh.cells.sum=2016"
+    LABELS "exact;curved;sponge")
+seissol_add_case_check(
+    NAME turning-layer
+    MESH surface96-bent
+    KIND exact
+    CHECK steady
+    ARGS --impedance 1e7 --tolerance ${steady_tolerance}
+    LABELS exact curved sponge)
+foreach (ranks 1 4)
+  seissol_add_minitest(
+      NAME layer-bent-mpi${ranks}
+      MESH surface96-bent
+      ${SEISSOL_LAYER_WAVE}
+      REQUIRE variant=curved ${SEISSOL_WAVE_MATERIALS}
+      TIMESTEP 1.52587890625e-05
+      RANKS ${ranks}
+      SET "AbsorbingLayer.Thickness=50")
+endforeach()
+seissol_add_comparison(
+    NAME bitwise-layer-bent
+    REFERENCE layer-bent-mpi1
+    CANDIDATE layer-bent-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;curved;sponge;mpi")
 # The face map gives layers of their own to the faces of some tags. Where two of them meet at an
 # edge of the mesh, the cells of both fill it; where they do on a plane, one passes into the other,
 # or ends there.
@@ -1957,6 +3089,27 @@ seissol_add_comparison(
     TOLERANCE 0
     RESTARTED 0.5
     LABELS "bitwise;restart;dr")
+
+# A companion of a configuration (MATERIAL_NODAL, CURVILINEAR) holds its cells
+# and faces as the configuration does, and a checkpoint has them among those of
+# that one: here of a fault that crosses from the one to the other (see
+# minimesh.py, fault1d-across), continued on two ranks.
+foreach (variant nodal curved)
+  set(name rupture-rs-fvw-tp-across-${variant})
+  set(across FL 103 FAULT fault-rs-fvw-tp.yaml MESH fault1d-across NO_SNAPSHOT
+      REQUIRE configurations=${SEISSOL_VERIFICATION_CONFIG}-${variant}
+      SET ${SEISSOL_RS_FVW} ${SEISSOL_TP}
+          "equations.ConfigMap='2:${SEISSOL_VERIFICATION_CONFIG}-${variant}'")
+  seissol_add_rupture(NAME ${name} ${across} LABELS restart)
+  seissol_add_rupture(NAME ${name}-restart ${across} RANKS 2 RESTART 32 LABELS restart)
+  seissol_add_comparison(
+      NAME bitwise-${name}-restart
+      REFERENCE ${name}
+      CANDIDATE ${name}-restart
+      TOLERANCE 0
+      RESTARTED 0.5
+      LABELS "bitwise;restart;dr")
+endforeach()
 
 # A checkpoint tells the copies of the cells and of the fault faces apart, so
 # the restart of a run of copies goes on as that run does. It restarts only the
@@ -2400,6 +3553,45 @@ foreach (turn dip60 flat)
                       LABELS "convergence;turned")
 endforeach()
 
+# The cells about the fault curved, which stays a plane (see minimesh.py, fault1d-bent): its faces
+# are curved within the plane only, so that the exact solution holds, which curved cells hold less
+# well than straight ones.
+seissol_add_fault1d(NAME fault1d-lsw-bent FL 16 FAULT fault1d-lsw.yaml MESH fault1d-bent
+                    REQUIRE variant=curved "equations=elastic|anisotropic"
+                    SET ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK}
+                    LABELS "convergence;curved")
+
+# A closed fault along the face between the layers of ring432, which slips along itself (see
+# ringfault.py): around the ring and along its axis at once, as it is told to, as it weakens with
+# its slip, and under rate and state. Such a slip leaves the normal stress of the fault alone, for
+# which the points of a curved face have frames of their own: on plane faces, each slips into its
+# neighbor. The waves cross the layers seven times, and the reference point lies on the axis, on the
+# inner side of every face. The slip rate of the imposed slip is the one the law has: what comes out
+# of the tractions has their errors.
+foreach (law imposed:34 lsw:16 rs-fvw:103)
+  string(REPLACE ":" ";" law ${law})
+  list(GET law 0 name)
+  list(GET law 1 number)
+  if (number EQUAL 34)
+    set(parameters "DynamicRupture.SlipRateOutputType=0")
+  elseif (number EQUAL 16)
+    set(parameters "DynamicRupture.t_0=2.0e-02")
+  else()
+    set(parameters ${SEISSOL_RS_FVW} "DynamicRupture.t_0=2.4e-02")
+  endif()
+  seissol_add_fault1d(NAME ring-slip-${name} FL ${number} FAULT ring-slip-${name}.yaml
+                      MESH ring432-fault-upright MATERIAL material-ring-slip.yaml
+                      STEPS 768 TIMESTEP 6.103515625e-05
+                      REQUIRE variant=curved "order>=3"
+                              "equations=elastic|anisotropic|viscoelastic"
+                      FILES faultreceiver-ring.dat receiver-ring.dat
+                      SET ${parameters} "DynamicRupture.XRef=0.0"
+                          ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK}
+                          "Pickpoint.PPFileName='faultreceiver-ring.dat'"
+                          "Output.RFileName='receiver-ring.dat'"
+                      LABELS curved)
+endforeach()
+
 # Local time stepping, on fault1d with thin cells along the fault (see
 # minimesh.py, fault1d-lts): the rupture steps in their cluster, at its CFL
 # limit, and its waves cross into the next cluster, of the volume receivers.
@@ -2441,6 +3633,181 @@ seissol_add_minitest(
     NO_SNAPSHOT
     ACTIVITY "SRs|SRd:1e-3"
     LABELS "smoke;dr;interaction")
+
+# A fault along the boundary of two configurations, for the solids of the pairs of the interaction
+# cases: its faces compute in one of the two (dr::faultConfig), into which and out of which they
+# convert the side in the other one. The exact solution takes the radiation damping of either
+# medium, elastic, anelastic or porous, and both sides are compared with it: the receivers of the
+# volume lie in both halves, and the fault receivers and the energies hold values of both. With
+# curved cells, the fault stays a plane, as the exact solution asks for.
+#
+# On the eight faces of matfault48, a rupture on four ranks has the bits of the one on one, although
+# a rank has the material and the traces of the side of another one from there, and so has one that
+# goes on from a checkpoint, on two ranks (see rupture-lsw-restart); and one whose plus sides are
+# those of the far half is the same but for the frame its outputs are in.
+foreach (pair ${SEISSOL_INTERACTION_PAIRS})
+  string(REPLACE ":" ";" pair ${pair})
+  list(GET pair 0 near)
+  list(GET pair 1 far)
+  list(GET pair 2 media)
+  if (NOT near STREQUAL SEISSOL_VERIFICATION_CONFIG
+      OR NOT media MATCHES "^solid-(solid|uniform|poro)$")
+    continue()
+  endif()
+  set(material material-interaction-solid-solid.yaml)
+  set(porous "")
+  if (media STREQUAL "solid-poro")
+    set(material material-fault1d-solid-porous.yaml)
+    set(porous -porous)
+  endif()
+  # the outflow planes reflect part of what a medium sends out that relaxes
+  set(mesh fault1d-bimaterial)
+  if ("${near}:${far}" MATCHES "viscoelastic|poroelastic")
+    set(mesh fault1d-long-bimaterial)
+  endif()
+  set(between FL 16 FAULT fault1d-lsw${porous}.yaml MATERIAL ${material}
+      REQUIRE configuration=${near} configurations=${far}
+      SET "equations.ConfigMap='2:${far}'"
+          "equations.FreqCentral=60.0" "equations.FreqRatio=100.0"
+          ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK})
+  seissol_add_fault1d(NAME fault1d-lsw-between-${near}-${far} ${between} MESH ${mesh}
+                      LABELS "convergence;interaction")
+  # In orders 7 and 8, the cells of the bent meshes demand half the time step. On the long one, such a
+  # run takes the better part of an hour.
+  set(steps "")
+  if ("${near}-:${far}-" MATCHES "-o[78]-")
+    set(steps TIMESTEP 3.0517578125e-05 STEPS 3072)
+  endif()
+  if (NOT steps OR NOT mesh MATCHES "long")
+    seissol_add_fault1d(NAME fault1d-lsw-between-${near}-${far}-bent ${between} MESH ${mesh}-bent
+                        ${steps}
+                        REQUIRE configurations=${near}-curved configurations=${far}-curved
+                        LABELS "convergence;interaction;curved")
+  endif()
+
+  set(between
+      MESH matfault48
+      PARAMETERS rupture.par
+      MATERIAL ${material}
+      FILES fault1d-lsw${porous}.yaml faultreceiver.dat
+      STEPS 64
+      REQUIRE configuration=${near} configurations=${far}
+      SET "DynamicRupture.FL=16" "DynamicRupture.ModelFileName='fault1d-lsw${porous}.yaml'"
+          "equations.ConfigMap='2:${far}'" "equations.FreqCentral=60.0" "equations.FreqRatio=100.0"
+      NO_SNAPSHOT
+      ACTIVITY "SRs|SRd:1e-6")
+  set(name rupture-lsw-between-${near}-${far})
+  seissol_add_minitest(NAME ${name} ${between} LABELS "dr;interaction")
+  seissol_add_minitest(NAME ${name}-mpi4 ${between} RANKS 4 LABELS "dr;interaction;mpi")
+  seissol_add_comparison(
+      NAME bitwise-${name}-mpi4
+      REFERENCE ${name}
+      CANDIDATE ${name}-mpi4
+      TOLERANCE 0
+      LABELS "bitwise;mpi;dr;interaction")
+  seissol_add_minitest(NAME ${name}-restart ${between} RANKS 2 RESTART 32
+                       LABELS "dr;interaction;restart")
+  seissol_add_comparison(
+      NAME bitwise-${name}-restart
+      REFERENCE ${name}
+      CANDIDATE ${name}-restart
+      TOLERANCE 0
+      RESTARTED 0.5
+      LABELS "bitwise;restart;dr;interaction")
+  # (the points of Stroud's rule move with the numbering of a face, see fault48-relabel)
+  seissol_add_minitest(NAME ${name}-mirror ${between} SET ${SEISSOL_MIRRORED}
+                       REQUIRE dr-quad-rule=dunavant
+                       LABELS "dr;interaction;mirror")
+  set(tolerance ${SEISSOL_RUPTURE_ROUNDING_lsw})
+  if (near MATCHES "-f32" OR far MATCHES "-f32")
+    set(tolerance ${SEISSOL_RUPTURE_ROUNDING_SINGLE_lsw})
+  endif()
+  seissol_add_comparison(
+      NAME identity-${name}-mirror
+      REFERENCE ${name}
+      CANDIDATE ${name}-mirror
+      TOLERANCE ${tolerance}
+      SCALE column
+      NEGATE ${SEISSOL_TURNED_COLUMNS}
+      LABELS "identity;dr;interaction;mirror")
+endforeach()
+
+# An anisotropic solid with tilted axes on one side of the fault and a porous one on the other. The
+# slip changes the normal stress there, and the pore pressure along with it, which takes up more than
+# a sixth of the change; the friction acts on the sum of the two. Two P waves and two shear waves
+# leave the fault into the porous solid, all without dispersion, as the pore fluid has no viscosity
+# here.
+set(tilted FL 16 FAULT fault1d-lsw-oblique-porous.yaml MATERIAL material-fault1d-tilted-porous.yaml
+    REQUIRE configuration=anisotropic-o6-f64 configurations=poroelastic-o5-f64
+    SET "equations.ConfigMap='2:poroelastic-o5-f64'"
+        ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK})
+seissol_add_fault1d(NAME fault1d-lsw-tilted-porous ${tilted} MESH fault1d-bimaterial
+                    LABELS "convergence;interaction")
+seissol_add_fault1d(NAME fault1d-lsw-tilted-porous-bent ${tilted} MESH fault1d-bimaterial-bent
+                    REQUIRE configurations=anisotropic-o6-f64-curved
+                            configurations=poroelastic-o5-f64-curved
+                    LABELS "convergence;interaction;curved")
+
+# A rupture along the plane between the halves of a solid that stiffens along it (see
+# material-gradient.yaml), in cells that sample their material (MATERIAL_NODAL) and in curved ones
+# (CURVILINEAR), along a curved fault there: every point of the fault takes the impedances of both
+# solids at that point. As the stiffness tensor that an anisotropic configuration reads, the solid is
+# the same one, so that a fault between an elastic and an anisotropic half breaks as one within the
+# elastic solid, apart from rounding (with every cell weight-adjusted, see interaction-gradient-*).
+# With the far half in another order, a plane fault has the same bits on four ranks as on one. A bent
+# one only agrees up to rounding: its points and normals come from the cell in front of the fault or,
+# on a rank without that cell, from the one behind it.
+foreach (variant nodal curved)
+  set(mesh matfault48)
+  if (variant STREQUAL "curved")
+    set(mesh matfault48-bent)
+  endif()
+  set(gradient
+      MESH ${mesh}
+      PARAMETERS rupture.par
+      MATERIAL material-gradient.yaml
+      FILES fault-lsw.yaml faultreceiver.dat
+      STEPS 64
+      REQUIRE configuration=elastic-o6-f64 configurations=elastic-o6-f64-${variant}
+      SET "DynamicRupture.FL=16" "DynamicRupture.ModelFileName='fault-lsw.yaml'"
+          "equations.weightadjustedratio=0.5" "equations.weightadjustedjumpratio=1"
+      NO_SNAPSHOT
+      ACTIVITY "SRs|SRd:1e-6")
+  set(name rupture-gradient-${variant})
+  seissol_add_minitest(NAME ${name} ${gradient} LABELS "dr;interaction")
+  seissol_add_minitest(NAME ${name}-anisotropic ${gradient}
+                       REQUIRE configurations=anisotropic-o6-f64-${variant}
+                       SET "equations.ConfigMap='2:anisotropic-o6-f64'"
+                       LABELS "dr;interaction")
+  seissol_add_comparison(
+      NAME identity-${name}-anisotropic
+      REFERENCE ${name}
+      CANDIDATE ${name}-anisotropic
+      TOLERANCE 1e-9
+      SCALE column
+      LABELS "identity;dr;interaction")
+  set(orders REQUIRE configurations=elastic-o4-f64-${variant}
+             SET "equations.ConfigMap='2:elastic-o4-f64'")
+  seissol_add_minitest(NAME ${name}-orders ${gradient} ${orders} LABELS "dr;interaction")
+  seissol_add_minitest(NAME ${name}-orders-mpi4 ${gradient} ${orders} RANKS 4
+                       LABELS "dr;interaction;mpi")
+  if (variant STREQUAL "curved")
+    seissol_add_comparison(
+        NAME identity-${name}-orders-mpi4
+        REFERENCE ${name}-orders
+        CANDIDATE ${name}-orders-mpi4
+        TOLERANCE 1e-9
+        SCALE column
+        LABELS "identity;mpi;dr;interaction")
+  else()
+    seissol_add_comparison(
+        NAME bitwise-${name}-orders-mpi4
+        REFERENCE ${name}-orders
+        CANDIDATE ${name}-orders-mpi4
+        TOLERANCE 0
+        LABELS "bitwise;mpi;dr;interaction")
+  endif()
+endforeach()
 
 # the outputs of rupture1d.par and the rupture velocity Vr, which the fault
 # receivers take from the gradient of the rupture times of the Gauss points of
@@ -2693,6 +4060,46 @@ seissol_add_minitest(
     REQUIRE ${SEISSOL_WAVE_MATERIALS}
     ACTIVITY "v1:1e-12"
     LABELS convergence)
+
+# The same planar wave in the same cells, but without another one behind the outer faces: they take
+# the solution itself there, at the points of the face and over the step (the analytical boundary
+# condition). A straight face takes its interpolant at the nodes of the face, which is coarser than
+# the trace of a periodic neighbor: thresholds of its own.
+seissol_add_with_companions(
+    NAME convergence-box162-analytical
+    APPROXIMATE curved
+    MESH box162-analytical
+    PARAMETERS wave.par
+    STEPS 256
+    THRESHOLDS thresholds-analytical.json
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    NO_SNAPSHOT
+    ACTIVITY "v1:1e-12"
+    LABELS convergence)
+
+# The same planar wave on curved cells (see Spec.bend in minimesh.py), which hold it less well than
+# straight ones of their size do: thresholds of its own.
+seissol_add_minitest(
+    NAME convergence-periodic162-bent
+    MESH periodic162-bent
+    PARAMETERS wave.par
+    STEPS 256
+    THRESHOLDS thresholds-bent.json
+    REQUIRE variant=curved ${SEISSOL_WAVE_MATERIALS}
+    NO_SNAPSHOT
+    ACTIVITY "v1:1e-12"
+    LABELS "convergence;curved")
+
+seissol_add_minitest(
+    NAME convergence-box162-analytical-bent
+    MESH box162-analytical-bent
+    PARAMETERS wave.par
+    STEPS 256
+    THRESHOLDS thresholds-bent.json
+    REQUIRE variant=curved ${SEISSOL_WAVE_MATERIALS}
+    NO_SNAPSHOT
+    ACTIVITY "v1:1e-12"
+    LABELS "convergence;curved")
 
 seissol_add_minitest(
     NAME convergence-periodicx72

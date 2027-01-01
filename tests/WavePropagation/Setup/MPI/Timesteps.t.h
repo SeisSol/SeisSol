@@ -60,7 +60,11 @@ inline std::vector<ConfigId> configsOfModel() {
     using MaterialT = model::MaterialOf<decltype(cfg)>;
     if constexpr (std::is_same_v<MaterialT, model::ElasticMaterial> ||
                   std::is_same_v<MaterialT, model::AcousticMaterial>) {
-      configs.push_back(configIdOf<decltype(cfg)>());
+      // (a mesh group chooses a configuration, and its cells the companions of that one)
+      const auto id = configIdOf<decltype(cfg)>();
+      if (baseConfig(id) == id) {
+        configs.push_back(id);
+      }
     }
   });
   return configs;
@@ -102,6 +106,7 @@ TEST_CASE("All ranks open the models of a configuration that only some of them c
                                     runConfigs,
                                     initializer::parameters::WavePropagationParameters{},
                                     initializer::parameters::TimeSteppingParameters{},
+                                    false,
                                     {"uniform"},
                                     models);
 

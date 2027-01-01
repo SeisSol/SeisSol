@@ -12,6 +12,7 @@
 #include "Core/Geometry/MeshReader.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
+#include "WavePropagation/Solver/BoundaryStorage.h"
 
 #include <array>
 #include <cstddef>
@@ -26,14 +27,16 @@ template <typename Cfg>
 std::array<double, 2> referenceFaceNode(std::size_t node);
 
 class DirichletCondition;
-/// Sets up the faces of the cells of `ltsStorage` that need face data. A Dirichlet face takes the
+/// Sets up the data of the faces of the boundary conditions that keep data of their own, in
+/// `boundaryStorages` (see Boundary), of the cells of `ltsStorage`. A Dirichlet face takes the
 /// conditions `dirichletConditions`, of which `conditionOfSimulation` names the one of every
 /// simulation of the run; the simulations without one have none.
 void initializeBoundaryMappings(
     const seissol::geometry::MeshReader& meshReader,
     const std::vector<std::optional<DirichletCondition>>& dirichletConditions,
     const std::vector<std::size_t>& conditionOfSimulation,
-    LTS::Storage& ltsStorage);
+    LTS::Storage& ltsStorage,
+    Boundary::Storages& boundaryStorages);
 
 } // namespace seissol::initializer
 

@@ -108,7 +108,7 @@ class LinearSlipWeakening {
                                                prakashLength,
                                                pointIndex);
 
-      if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
+      if constexpr (CoupledImpedance<Cfg>) {
         // d(strength) / d(-sigma_eff). Zero while the normal stress is clamped -- note that the
         // clamp is evaluated at the uncorrected normal stress, which is second order in the
         // coupling and only matters right at the opening threshold.
@@ -149,10 +149,11 @@ class LinearSlipWeakening {
       real dirTraction2{};
       real divisor{};
 
-      if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
+      if constexpr (CoupledImpedance<Cfg>) {
         common::SlipRateSolution<Cfg> solution{};
         common::solveSlipRate<Cfg>(impAndEta,
                                    impedanceMatrices,
+                                   pointIndex,
                                    totalTraction1,
                                    totalTraction2,
                                    absoluteTraction,
@@ -165,10 +166,18 @@ class LinearSlipWeakening {
         divisor = strength + solution.etaEff * slipRateMagnitude;
         ctx.strengthBuffer[pointIndex] = solution.strength;
       } else {
-        const real eta = common::projectEta<Cfg>(
-            impAndEta, impedanceMatrices, totalTraction1, totalTraction2, absoluteTraction);
-        const real invEta = common::projectInvEta<Cfg>(
-            impAndEta, impedanceMatrices, totalTraction1, totalTraction2, absoluteTraction);
+        const real eta = common::projectEta<Cfg>(impAndEta,
+                                                 impedanceMatrices,
+                                                 pointIndex,
+                                                 totalTraction1,
+                                                 totalTraction2,
+                                                 absoluteTraction);
+        const real invEta = common::projectInvEta<Cfg>(impAndEta,
+                                                       impedanceMatrices,
+                                                       pointIndex,
+                                                       totalTraction1,
+                                                       totalTraction2,
+                                                       absoluteTraction);
         slipRateMagnitude =
             std::max(static_cast<real>(0.0), (absoluteTraction - strength) * invEta);
         dirTraction1 = totalTraction1;
@@ -185,11 +194,13 @@ class LinearSlipWeakening {
 
       const auto [tU1, tU2] = common::matmulEta<Cfg>(impAndEta,
                                                      impedanceMatrices,
+                                                     pointIndex,
                                                      ctx.data->slipRate1[ltsFace][pointIndex],
                                                      ctx.data->slipRate2[ltsFace][pointIndex]);
 
       const auto tUN = common::matmulEtaNormal<Cfg>(impAndEta,
                                                     impedanceMatrices,
+                                                    pointIndex,
                                                     ctx.data->slipRate1[ltsFace][pointIndex],
                                                     ctx.data->slipRate2[ltsFace][pointIndex]);
 
@@ -199,6 +210,14 @@ class LinearSlipWeakening {
       // it carries neither the initial stress nor the min(., 0) clamp.
       ctx.tractionResults.normalStress[pointIndex] =
           ctx.faultStresses.normalStress[pointIndex] - tUN;
+      if constexpr (PorousFault<Cfg>) {
+        ctx.tractionResults.fluidPressure[pointIndex] =
+            ctx.faultStresses.fluidPressure[pointIndex] -
+            common::matmulEtaPressure<Cfg>(impedanceMatrices,
+                                           pointIndex,
+                                           ctx.data->slipRate1[ltsFace][pointIndex],
+                                           ctx.data->slipRate2[ltsFace][pointIndex]);
+      }
       ctx.tractionResults.traction1[pointIndex] = ctx.faultStresses.traction1[pointIndex] - tU1;
       ctx.tractionResults.traction2[pointIndex] = ctx.faultStresses.traction2[pointIndex] - tU2;
       ctx.data->traction1[ltsFace][pointIndex] = ctx.tractionResults.traction1[pointIndex];

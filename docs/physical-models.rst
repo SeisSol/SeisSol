@@ -13,17 +13,59 @@ Overview
 --------
 
 SeisSol includes various physical models to simulate realistic earthquake scenarios.
-SeisSol assumes constant material values per element.
-By default, the elastic and viscoelastic materials are sampled by averaging over the whole element (c.f. https://mediatum.ub.tum.de/node?id=1664043).
-You can turn this feature off, by setting :code:`UseCellHomogenizedMaterial = 0` in the :ref:`parameter-file` to fall back to sampling at the element barycenter.
-Anisotropic and poroelastic materials are never averaged and always sampled at the element barycenter.
+By default, SeisSol takes one material per cell.
+For that, it averages the elastic, the acoustic and the attenuating materials over the whole cell (c.f. https://mediatum.ub.tum.de/node?id=1664043).
+You can turn this feature off, by setting :code:`UseCellHomogenizedMaterial = 0` in the :ref:`parameter-file` to fall back to sampling at the barycenter of the cell.
+Anisotropic and poroelastic materials are never averaged and always sampled at the barycenter.
+
+With the build parameter ``MATERIAL_NODAL`` (see :ref:`build_parameters`), the material may vary inside a cell.
+Where the points of a cell do not all have the same material, SeisSol then takes the one at each point.
+
+With one material for each cell, a higher order helps little where the material changes from cell to cell.
+What the one material leaves out falls with the size of the cells only, and with the same rate in every order.
+With the material at the points, the error falls with the order.
+An example is a layer that swings between two free surfaces, while its moduli fall smoothly from its middle to 41 % of that at the surfaces (``graded-layer`` in the :doc:`verification-suite`).
+The table gives the error of the velocity along the layer over all cells (L2), relative to the velocity:
+
+.. list-table::
+  :header-rows: 1
+  :widths: 46 18 18 18
+
+  * - cells over the height
+    - 3
+    - 6
+    - 12
+  * - order 3, one material for each cell
+    - 9.1e-2
+    - 3.7e-2
+    - 7.5e-3
+  * - order 4, one material for each cell
+    - 6.3e-2
+    - 3.6e-2
+    - 7.4e-3
+  * - order 6, one material for each cell
+    - 6.7e-2
+    - 3.7e-2
+    - 7.7e-3
+  * - order 3, the material at the points
+    - 8.5e-2
+    - 1.4e-2
+    - 1.7e-3
+  * - order 4, the material at the points
+    - 1.8e-2
+    - 1.1e-3
+    - 6.5e-5
+  * - order 6, the material at the points
+    - 4.4e-5
+    - 5.1e-7
+    - 7.2e-9
 
 Elastic
 ^^^^^^^
 
 This is the standard model in SeisSol and it implements isotropic elastic materials.
 The constitutive behaviour is :math:`\sigma_{ij} =  \lambda \delta_{ij} \epsilon_{kk} + 2\mu \epsilon_{ij}` with stress :math:`\sigma` and strain :math:`\epsilon`.
-Elastic materials can be extended to elastoplastic materials (see :ref:`tpv-13`).
+Like all solids, elastic materials can yield (see :ref:`off-fault-plasticity`).
 
 .. _anisotropic:
 
@@ -69,8 +111,8 @@ https://link.springer.com/chapter/10.1007/978-3-030-50420-5_3.
       c56:  5.43430940874735e9
       c66:  2.03125000000000e10
 
-Anisotropy together with plasticity and dynamic rupture is not tested yet.
-You can define a dynamic rupture fault embedded in an isotropic material and have anisotropic regions elsewhere in the domain.
+Dynamic rupture in anisotropic materials is tested on planar faults that slip uniformly (see :doc:`verification-exact-solutions`), and plasticity on a uniform stress that relaxes; its yield criterion is the one of an isotropic solid (see :ref:`off-fault-plasticity`).
+You can also define a dynamic rupture fault embedded in an isotropic material and have anisotropic regions elsewhere in the domain.
 
 .. _poroelastic:
 
@@ -113,9 +155,12 @@ A material without pores (elastic, viscoelastic, anisotropic) seals a face to a 
 Towards a fluid (acoustic, viscoacoustic), the skin of the poroelastic side alone decides: without one, the fluid takes the pore pressure as its pressure and moves with the solid plus the relative fluid velocity normal to the face.
 Cells of different materials are face neighbors through several configurations in one run (see :ref:`several_configurations`).
 
+With the build parameter ``MATERIAL_NODAL``, the permeability may vary inside a cell like the other parameters, by any factor.
+At a boundary between rocks whose permeabilities differ by more than a few times, the faces of the mesh should follow the boundary all the same: in a cell that contains both rocks, the velocity of the fluid relative to the solid is inaccurate at an instant (see :ref:`drag_in_a_porous_cell`).
+
 The implementation of poroelasticity is tested for point sources, material interfaces and free-surfaces.
 Dynamic rupture is tested on planar faults that slip uniformly (see :doc:`verification-exact-solutions`); its friction acts on the effective normal stress, and the fault file has to give the pore pressure on the fault (see :ref:`faults-in-porous-media`).
-Plasticity together with poroelasticity is not tested.
+Plasticity acts on the effective stress (see :ref:`off-fault-plasticity`); it is tested on a uniform stress that relaxes under a pressure in the pores.
 
 
 

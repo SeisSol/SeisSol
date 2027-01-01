@@ -1,0 +1,747 @@
+{
+  "comment": [
+    "Error thresholds of a layer that softens towards its surfaces and swings (see graded.py), by the",
+    "case, the equations, the order and the precision, as those of thresholds.json: 1.5 times the errors",
+    "measured with GCC 13 for rome, rounded up. The entry graded-layer is that of the plain and of the",
+    "weight-adjusted cells, the larger of both. In single precision, the errors are those of the method",
+    "as well, but where these fall below the rounding: 1e-5 at least."
+  ],
+  "entries": {
+    "graded-layer-bent/acoustic/o3/double": {
+      "energy-acoustic-kinetic-energy": 0.013,
+      "energy-acoustic-potential-energy": 0.042,
+      "energy-momentum": 7.5e-08,
+      "stress": 0.058,
+      "velocity": 0.16
+    },
+    "graded-layer-bent/acoustic/o3/single": {
+      "energy-acoustic-kinetic-energy": 0.013,
+      "energy-acoustic-potential-energy": 0.042,
+      "energy-momentum": 1e-05,
+      "stress": 0.058,
+      "velocity": 0.16
+    },
+    "graded-layer-bent/acoustic/o4/double": {
+      "energy-acoustic-kinetic-energy": 0.00086,
+      "energy-acoustic-potential-energy": 0.0049,
+      "energy-momentum": 1e-12,
+      "stress": 0.027,
+      "velocity": 0.034
+    },
+    "graded-layer-bent/acoustic/o4/single": {
+      "energy-acoustic-kinetic-energy": 0.00086,
+      "energy-acoustic-potential-energy": 0.0049,
+      "energy-momentum": 1e-05,
+      "stress": 0.027,
+      "velocity": 0.034
+    },
+    "graded-layer-bent/acoustic/o5/double": {
+      "energy-acoustic-kinetic-energy": 2.3e-05,
+      "energy-acoustic-potential-energy": 0.00013,
+      "energy-momentum": 1e-12,
+      "stress": 0.0015,
+      "velocity": 0.0078
+    },
+    "graded-layer-bent/acoustic/o5/single": {
+      "energy-acoustic-kinetic-energy": 2.3e-05,
+      "energy-acoustic-potential-energy": 0.00013,
+      "energy-momentum": 1e-05,
+      "stress": 0.0015,
+      "velocity": 0.0078
+    },
+    "graded-layer-bent/acoustic/o6/double": {
+      "energy-acoustic-kinetic-energy": 4.8e-07,
+      "energy-acoustic-potential-energy": 2.6e-06,
+      "energy-momentum": 1e-12,
+      "stress": 0.00037,
+      "velocity": 0.00045
+    },
+    "graded-layer-bent/acoustic/o6/single": {
+      "energy-acoustic-kinetic-energy": 1e-05,
+      "energy-acoustic-potential-energy": 1e-05,
+      "energy-momentum": 1e-05,
+      "stress": 0.00037,
+      "velocity": 0.00045
+    },
+    "graded-layer-bent/anisotropic/o3/double": {
+      "energy-elastic-kinetic-energy": 0.029,
+      "energy-elastic-strain-energy": 0.06,
+      "energy-momentum": 1e-07,
+      "stress": 0.091,
+      "velocity": 0.16
+    },
+    "graded-layer-bent/anisotropic/o3/single": {
+      "energy-elastic-kinetic-energy": 0.029,
+      "energy-elastic-strain-energy": 0.06,
+      "energy-momentum": 1e-05,
+      "stress": 0.091,
+      "velocity": 0.16
+    },
+    "graded-layer-bent/anisotropic/o4/double": {
+      "energy-elastic-kinetic-energy": 0.0026,
+      "energy-elastic-strain-energy": 0.004,
+      "energy-momentum": 1e-12,
+      "stress": 0.054,
+      "velocity": 0.04
+    },
+    "graded-layer-bent/anisotropic/o4/single": {
+      "energy-elastic-kinetic-energy": 0.0026,
+      "energy-elastic-strain-energy": 0.004,
+      "energy-momentum": 1e-05,
+      "stress": 0.054,
+      "velocity": 0.04
+    },
+    "graded-layer-bent/anisotropic/o5/double": {
+      "energy-elastic-kinetic-energy": 4.2e-05,
+      "energy-elastic-strain-energy": 4.4e-05,
+      "energy-momentum": 1e-12,
+      "stress": 0.012,
+      "velocity": 0.0035
+    },
+    "graded-layer-bent/anisotropic/o5/single": {
+      "energy-elastic-kinetic-energy": 4.2e-05,
+      "energy-elastic-strain-energy": 4.4e-05,
+      "energy-momentum": 1e-05,
+      "stress": 0.012,
+      "velocity": 0.0035
+    },
+    "graded-layer-bent/anisotropic/o6/double": {
+      "energy-elastic-kinetic-energy": 1.4e-06,
+      "energy-elastic-strain-energy": 1.6e-06,
+      "energy-momentum": 1e-12,
+      "stress": 0.00082,
+      "velocity": 0.00015
+    },
+    "graded-layer-bent/anisotropic/o6/single": {
+      "energy-elastic-kinetic-energy": 1e-05,
+      "energy-elastic-strain-energy": 1e-05,
+      "energy-momentum": 1e-05,
+      "stress": 0.00082,
+      "velocity": 0.00015
+    },
+    "graded-layer-bent/elastic/o3/double": {
+      "energy-elastic-kinetic-energy": 0.029,
+      "energy-elastic-strain-energy": 0.06,
+      "energy-momentum": 1e-07,
+      "stress": 0.091,
+      "velocity": 0.16
+    },
+    "graded-layer-bent/elastic/o3/single": {
+      "energy-elastic-kinetic-energy": 0.029,
+      "energy-elastic-strain-energy": 0.06,
+      "energy-momentum": 1e-05,
+      "stress": 0.091,
+      "velocity": 0.16
+    },
+    "graded-layer-bent/elastic/o4/double": {
+      "energy-elastic-kinetic-energy": 0.0026,
+      "energy-elastic-strain-energy": 0.004,
+      "energy-momentum": 1e-12,
+      "stress": 0.054,
+      "velocity": 0.04
+    },
+    "graded-layer-bent/elastic/o4/single": {
+      "energy-elastic-kinetic-energy": 0.0026,
+      "energy-elastic-strain-energy": 0.004,
+      "energy-momentum": 1e-05,
+      "stress": 0.054,
+      "velocity": 0.04
+    },
+    "graded-layer-bent/elastic/o5/double": {
+      "energy-elastic-kinetic-energy": 4.2e-05,
+      "energy-elastic-strain-energy": 4.4e-05,
+      "energy-momentum": 1e-12,
+      "stress": 0.012,
+      "velocity": 0.0035
+    },
+    "graded-layer-bent/elastic/o5/single": {
+      "energy-elastic-kinetic-energy": 4.2e-05,
+      "energy-elastic-strain-energy": 4.4e-05,
+      "energy-momentum": 1e-05,
+      "stress": 0.012,
+      "velocity": 0.0035
+    },
+    "graded-layer-bent/elastic/o6/double": {
+      "energy-elastic-kinetic-energy": 1.4e-06,
+      "energy-elastic-strain-energy": 1.6e-06,
+      "energy-momentum": 1e-12,
+      "stress": 0.00082,
+      "velocity": 0.00015
+    },
+    "graded-layer-bent/elastic/o6/single": {
+      "energy-elastic-kinetic-energy": 1e-05,
+      "energy-elastic-strain-energy": 1e-05,
+      "energy-momentum": 1e-05,
+      "stress": 0.00082,
+      "velocity": 0.00015
+    },
+    "graded-layer-bent/poroelastic/o3/double": {
+      "energy-momentum": 1.1e-07,
+      "energy-poroelastic-kinetic-energy": 0.029,
+      "energy-poroelastic-strain-energy": 0.067,
+      "stress": 0.091,
+      "velocity": 0.16
+    },
+    "graded-layer-bent/poroelastic/o3/single": {
+      "energy-momentum": 1e-05,
+      "energy-poroelastic-kinetic-energy": 0.029,
+      "energy-poroelastic-strain-energy": 0.067,
+      "stress": 0.091,
+      "velocity": 0.16
+    },
+    "graded-layer-bent/poroelastic/o4/double": {
+      "energy-momentum": 1e-12,
+      "energy-poroelastic-kinetic-energy": 0.0026,
+      "energy-poroelastic-strain-energy": 0.0047,
+      "stress": 0.053,
+      "velocity": 0.04
+    },
+    "graded-layer-bent/poroelastic/o4/single": {
+      "energy-momentum": 1e-05,
+      "energy-poroelastic-kinetic-energy": 0.0026,
+      "energy-poroelastic-strain-energy": 0.0047,
+      "stress": 0.053,
+      "velocity": 0.04
+    },
+    "graded-layer-bent/poroelastic/o5/double": {
+      "energy-momentum": 1e-12,
+      "energy-poroelastic-kinetic-energy": 4.1e-05,
+      "energy-poroelastic-strain-energy": 5.4e-05,
+      "stress": 0.011,
+      "velocity": 0.0036
+    },
+    "graded-layer-bent/poroelastic/o5/single": {
+      "energy-momentum": 1e-05,
+      "energy-poroelastic-kinetic-energy": 4.1e-05,
+      "energy-poroelastic-strain-energy": 5.4e-05,
+      "stress": 0.011,
+      "velocity": 0.0036
+    },
+    "graded-layer-bent/poroelastic/o6/double": {
+      "energy-momentum": 1e-12,
+      "energy-poroelastic-kinetic-energy": 1.4e-06,
+      "energy-poroelastic-strain-energy": 2.1e-06,
+      "stress": 0.0008,
+      "velocity": 0.00015
+    },
+    "graded-layer-bent/poroelastic/o6/single": {
+      "energy-momentum": 1e-05,
+      "energy-poroelastic-kinetic-energy": 1e-05,
+      "energy-poroelastic-strain-energy": 1e-05,
+      "stress": 0.00081,
+      "velocity": 0.00015
+    },
+    "graded-layer-bent/viscoacoustic/o3/double": {
+      "energy-acoustic-kinetic-energy": 0.013,
+      "energy-acoustic-potential-energy": 0.042,
+      "energy-anelastic-potential-energy": 0.042,
+      "energy-momentum": 7.5e-08,
+      "energy-viscous-dissipation-rate": 0.035,
+      "stress": 0.058,
+      "velocity": 0.16
+    },
+    "graded-layer-bent/viscoacoustic/o3/single": {
+      "energy-acoustic-kinetic-energy": 0.013,
+      "energy-acoustic-potential-energy": 0.042,
+      "energy-anelastic-potential-energy": 0.042,
+      "energy-momentum": 1e-05,
+      "energy-viscous-dissipation-rate": 0.035,
+      "stress": 0.058,
+      "velocity": 0.16
+    },
+    "graded-layer-bent/viscoacoustic/o4/double": {
+      "energy-acoustic-kinetic-energy": 0.00085,
+      "energy-acoustic-potential-energy": 0.0048,
+      "energy-anelastic-potential-energy": 0.0049,
+      "energy-momentum": 1e-12,
+      "energy-viscous-dissipation-rate": 0.0042,
+      "stress": 0.027,
+      "velocity": 0.034
+    },
+    "graded-layer-bent/viscoacoustic/o4/single": {
+      "energy-acoustic-kinetic-energy": 0.00085,
+      "energy-acoustic-potential-energy": 0.0048,
+      "energy-anelastic-potential-energy": 0.0049,
+      "energy-momentum": 1e-05,
+      "energy-viscous-dissipation-rate": 0.0042,
+      "stress": 0.027,
+      "velocity": 0.034
+    },
+    "graded-layer-bent/viscoacoustic/o5/double": {
+      "energy-acoustic-kinetic-energy": 2.3e-05,
+      "energy-acoustic-potential-energy": 0.00013,
+      "energy-anelastic-potential-energy": 0.00012,
+      "energy-momentum": 1e-12,
+      "energy-viscous-dissipation-rate": 9.6e-05,
+      "stress": 0.0015,
+      "velocity": 0.0077
+    },
+    "graded-layer-bent/viscoacoustic/o5/single": {
+      "energy-acoustic-kinetic-energy": 2.3e-05,
+      "energy-acoustic-potential-energy": 0.00013,
+      "energy-anelastic-potential-energy": 0.00012,
+      "energy-momentum": 1e-05,
+      "energy-viscous-dissipation-rate": 9.6e-05,
+      "stress": 0.0015,
+      "velocity": 0.0077
+    },
+    "graded-layer-bent/viscoacoustic/o6/double": {
+      "energy-acoustic-kinetic-energy": 4.8e-07,
+      "energy-acoustic-potential-energy": 2.6e-06,
+      "energy-anelastic-potential-energy": 2.5e-06,
+      "energy-momentum": 1e-12,
+      "energy-viscous-dissipation-rate": 2.5e-06,
+      "stress": 0.00037,
+      "velocity": 0.00045
+    },
+    "graded-layer-bent/viscoacoustic/o6/single": {
+      "energy-acoustic-kinetic-energy": 1e-05,
+      "energy-acoustic-potential-energy": 1e-05,
+      "energy-anelastic-potential-energy": 1e-05,
+      "energy-momentum": 1e-05,
+      "energy-viscous-dissipation-rate": 1e-05,
+      "stress": 0.00037,
+      "velocity": 0.00045
+    },
+    "graded-layer-bent/viscoelastic/o3/double": {
+      "energy-anelastic-strain-energy": 0.058,
+      "energy-elastic-kinetic-energy": 0.029,
+      "energy-elastic-strain-energy": 0.061,
+      "energy-momentum": 1e-07,
+      "energy-viscous-dissipation-rate": 0.043,
+      "stress": 0.091,
+      "velocity": 0.16
+    },
+    "graded-layer-bent/viscoelastic/o3/single": {
+      "energy-anelastic-strain-energy": 0.058,
+      "energy-elastic-kinetic-energy": 0.029,
+      "energy-elastic-strain-energy": 0.061,
+      "energy-momentum": 1e-05,
+      "energy-viscous-dissipation-rate": 0.043,
+      "stress": 0.091,
+      "velocity": 0.16
+    },
+    "graded-layer-bent/viscoelastic/o4/double": {
+      "energy-anelastic-strain-energy": 0.0039,
+      "energy-elastic-kinetic-energy": 0.0025,
+      "energy-elastic-strain-energy": 0.004,
+      "energy-momentum": 1e-12,
+      "energy-viscous-dissipation-rate": 0.0037,
+      "stress": 0.053,
+      "velocity": 0.04
+    },
+    "graded-layer-bent/viscoelastic/o4/single": {
+      "energy-anelastic-strain-energy": 0.0039,
+      "energy-elastic-kinetic-energy": 0.0025,
+      "energy-elastic-strain-energy": 0.004,
+      "energy-momentum": 1e-05,
+      "energy-viscous-dissipation-rate": 0.0037,
+      "stress": 0.053,
+      "velocity": 0.04
+    },
+    "graded-layer-bent/viscoelastic/o5/double": {
+      "energy-anelastic-strain-energy": 4.6e-05,
+      "energy-elastic-kinetic-energy": 4e-05,
+      "energy-elastic-strain-energy": 4.4e-05,
+      "energy-momentum": 1e-12,
+      "energy-viscous-dissipation-rate": 4.5e-05,
+      "stress": 0.011,
+      "velocity": 0.0035
+    },
+    "graded-layer-bent/viscoelastic/o5/single": {
+      "energy-anelastic-strain-energy": 4.6e-05,
+      "energy-elastic-kinetic-energy": 4e-05,
+      "energy-elastic-strain-energy": 4.4e-05,
+      "energy-momentum": 1e-05,
+      "energy-viscous-dissipation-rate": 4.5e-05,
+      "stress": 0.011,
+      "velocity": 0.0035
+    },
+    "graded-layer-bent/viscoelastic/o6/double": {
+      "energy-anelastic-strain-energy": 1.6e-06,
+      "energy-elastic-kinetic-energy": 1.4e-06,
+      "energy-elastic-strain-energy": 1.6e-06,
+      "energy-momentum": 1e-12,
+      "energy-viscous-dissipation-rate": 2.4e-06,
+      "stress": 0.00079,
+      "velocity": 0.00015
+    },
+    "graded-layer-bent/viscoelastic/o6/single": {
+      "energy-anelastic-strain-energy": 1e-05,
+      "energy-elastic-kinetic-energy": 1e-05,
+      "energy-elastic-strain-energy": 1e-05,
+      "energy-momentum": 1e-05,
+      "energy-viscous-dissipation-rate": 1e-05,
+      "stress": 0.00079,
+      "velocity": 0.00015
+    },
+    "graded-layer/acoustic/o3/double": {
+      "energy-acoustic-kinetic-energy": 0.013,
+      "energy-acoustic-potential-energy": 0.044,
+      "energy-momentum": 1e-12,
+      "stress": 0.068,
+      "velocity": 0.14
+    },
+    "graded-layer/acoustic/o3/single": {
+      "energy-acoustic-kinetic-energy": 0.013,
+      "energy-acoustic-potential-energy": 0.044,
+      "energy-momentum": 1e-05,
+      "stress": 0.068,
+      "velocity": 0.14
+    },
+    "graded-layer/acoustic/o4/double": {
+      "energy-acoustic-kinetic-energy": 0.00081,
+      "energy-acoustic-potential-energy": 0.0047,
+      "energy-momentum": 1e-12,
+      "stress": 0.027,
+      "velocity": 0.03
+    },
+    "graded-layer/acoustic/o4/single": {
+      "energy-acoustic-kinetic-energy": 0.00081,
+      "energy-acoustic-potential-energy": 0.0047,
+      "energy-momentum": 1e-05,
+      "stress": 0.027,
+      "velocity": 0.03
+    },
+    "graded-layer/acoustic/o5/double": {
+      "energy-acoustic-kinetic-energy": 1.9e-05,
+      "energy-acoustic-potential-energy": 9.5e-05,
+      "energy-momentum": 1e-12,
+      "stress": 0.0015,
+      "velocity": 0.0054
+    },
+    "graded-layer/acoustic/o5/single": {
+      "energy-acoustic-kinetic-energy": 1.9e-05,
+      "energy-acoustic-potential-energy": 9.5e-05,
+      "energy-momentum": 1e-05,
+      "stress": 0.0015,
+      "velocity": 0.0054
+    },
+    "graded-layer/acoustic/o6/double": {
+      "energy-acoustic-kinetic-energy": 2e-07,
+      "energy-acoustic-potential-energy": 1.6e-06,
+      "energy-momentum": 1e-12,
+      "stress": 0.00017,
+      "velocity": 6.9e-05
+    },
+    "graded-layer/acoustic/o6/single": {
+      "energy-acoustic-kinetic-energy": 1e-05,
+      "energy-acoustic-potential-energy": 1e-05,
+      "energy-momentum": 1e-05,
+      "stress": 0.00017,
+      "velocity": 6.9e-05
+    },
+    "graded-layer/anisotropic/o3/double": {
+      "energy-elastic-kinetic-energy": 0.029,
+      "energy-elastic-strain-energy": 0.059,
+      "energy-momentum": 1e-12,
+      "stress": 0.087,
+      "velocity": 0.15
+    },
+    "graded-layer/anisotropic/o3/single": {
+      "energy-elastic-kinetic-energy": 0.029,
+      "energy-elastic-strain-energy": 0.059,
+      "energy-momentum": 1e-05,
+      "stress": 0.087,
+      "velocity": 0.15
+    },
+    "graded-layer/anisotropic/o4/double": {
+      "energy-elastic-kinetic-energy": 0.0025,
+      "energy-elastic-strain-energy": 0.0037,
+      "energy-momentum": 1e-12,
+      "stress": 0.03,
+      "velocity": 0.025
+    },
+    "graded-layer/anisotropic/o4/single": {
+      "energy-elastic-kinetic-energy": 0.0025,
+      "energy-elastic-strain-energy": 0.0037,
+      "energy-momentum": 1e-05,
+      "stress": 0.03,
+      "velocity": 0.025
+    },
+    "graded-layer/anisotropic/o5/double": {
+      "energy-elastic-kinetic-energy": 3.3e-05,
+      "energy-elastic-strain-energy": 2.8e-05,
+      "energy-momentum": 1e-12,
+      "stress": 0.0035,
+      "velocity": 0.0016
+    },
+    "graded-layer/anisotropic/o5/single": {
+      "energy-elastic-kinetic-energy": 3.3e-05,
+      "energy-elastic-strain-energy": 2.8e-05,
+      "energy-momentum": 1e-05,
+      "stress": 0.0035,
+      "velocity": 0.0016
+    },
+    "graded-layer/anisotropic/o6/double": {
+      "energy-elastic-kinetic-energy": 9.9e-07,
+      "energy-elastic-strain-energy": 1.1e-06,
+      "energy-momentum": 1e-12,
+      "stress": 0.00018,
+      "velocity": 4.3e-05
+    },
+    "graded-layer/anisotropic/o6/single": {
+      "energy-elastic-kinetic-energy": 1e-05,
+      "energy-elastic-strain-energy": 1e-05,
+      "energy-momentum": 1e-05,
+      "stress": 0.00018,
+      "velocity": 4.3e-05
+    },
+    "graded-layer/elastic/o3/double": {
+      "energy-elastic-kinetic-energy": 0.033,
+      "energy-elastic-strain-energy": 0.07,
+      "energy-momentum": 1e-12,
+      "stress": 0.087,
+      "velocity": 0.15
+    },
+    "graded-layer/elastic/o3/single": {
+      "energy-elastic-kinetic-energy": 0.033,
+      "energy-elastic-strain-energy": 0.07,
+      "energy-momentum": 1e-05,
+      "stress": 0.087,
+      "velocity": 0.15
+    },
+    "graded-layer/elastic/o4/double": {
+      "energy-elastic-kinetic-energy": 0.0025,
+      "energy-elastic-strain-energy": 0.0037,
+      "energy-momentum": 1e-12,
+      "stress": 0.032,
+      "velocity": 0.025
+    },
+    "graded-layer/elastic/o4/single": {
+      "energy-elastic-kinetic-energy": 0.0025,
+      "energy-elastic-strain-energy": 0.0037,
+      "energy-momentum": 1e-05,
+      "stress": 0.032,
+      "velocity": 0.025
+    },
+    "graded-layer/elastic/o5/double": {
+      "energy-elastic-kinetic-energy": 3.3e-05,
+      "energy-elastic-strain-energy": 2.8e-05,
+      "energy-momentum": 1e-12,
+      "stress": 0.0035,
+      "velocity": 0.0017
+    },
+    "graded-layer/elastic/o5/single": {
+      "energy-elastic-kinetic-energy": 3.3e-05,
+      "energy-elastic-strain-energy": 2.8e-05,
+      "energy-momentum": 1e-05,
+      "stress": 0.0035,
+      "velocity": 0.0017
+    },
+    "graded-layer/elastic/o6/double": {
+      "energy-elastic-kinetic-energy": 9.9e-07,
+      "energy-elastic-strain-energy": 1.1e-06,
+      "energy-momentum": 1e-12,
+      "stress": 0.00018,
+      "velocity": 4.3e-05
+    },
+    "graded-layer/elastic/o6/single": {
+      "energy-elastic-kinetic-energy": 1e-05,
+      "energy-elastic-strain-energy": 1e-05,
+      "energy-momentum": 1e-05,
+      "stress": 0.00018,
+      "velocity": 4.3e-05
+    },
+    "graded-layer/poroelastic/o3/double": {
+      "energy-momentum": 1e-12,
+      "energy-poroelastic-kinetic-energy": 0.029,
+      "energy-poroelastic-strain-energy": 0.066,
+      "stress": 0.086,
+      "velocity": 0.15
+    },
+    "graded-layer/poroelastic/o3/single": {
+      "energy-momentum": 1e-05,
+      "energy-poroelastic-kinetic-energy": 0.029,
+      "energy-poroelastic-strain-energy": 0.066,
+      "stress": 0.086,
+      "velocity": 0.15
+    },
+    "graded-layer/poroelastic/o4/double": {
+      "energy-momentum": 1e-12,
+      "energy-poroelastic-kinetic-energy": 0.0025,
+      "energy-poroelastic-strain-energy": 0.0044,
+      "stress": 0.03,
+      "velocity": 0.025
+    },
+    "graded-layer/poroelastic/o4/single": {
+      "energy-momentum": 1e-05,
+      "energy-poroelastic-kinetic-energy": 0.0025,
+      "energy-poroelastic-strain-energy": 0.0044,
+      "stress": 0.03,
+      "velocity": 0.025
+    },
+    "graded-layer/poroelastic/o5/double": {
+      "energy-momentum": 1e-12,
+      "energy-poroelastic-kinetic-energy": 3.3e-05,
+      "energy-poroelastic-strain-energy": 3.5e-05,
+      "stress": 0.0035,
+      "velocity": 0.0016
+    },
+    "graded-layer/poroelastic/o5/single": {
+      "energy-momentum": 1e-05,
+      "energy-poroelastic-kinetic-energy": 3.3e-05,
+      "energy-poroelastic-strain-energy": 3.5e-05,
+      "stress": 0.0035,
+      "velocity": 0.0016
+    },
+    "graded-layer/poroelastic/o6/double": {
+      "energy-momentum": 1e-12,
+      "energy-poroelastic-kinetic-energy": 1.1e-06,
+      "energy-poroelastic-strain-energy": 1.4e-06,
+      "stress": 0.00018,
+      "velocity": 4.4e-05
+    },
+    "graded-layer/poroelastic/o6/single": {
+      "energy-momentum": 1e-05,
+      "energy-poroelastic-kinetic-energy": 1e-05,
+      "energy-poroelastic-strain-energy": 1e-05,
+      "stress": 0.00018,
+      "velocity": 4.5e-05
+    },
+    "graded-layer/viscoacoustic/o3/double": {
+      "energy-acoustic-kinetic-energy": 0.013,
+      "energy-acoustic-potential-energy": 0.044,
+      "energy-anelastic-potential-energy": 0.039,
+      "energy-momentum": 1e-12,
+      "energy-viscous-dissipation-rate": 0.033,
+      "stress": 0.068,
+      "velocity": 0.14
+    },
+    "graded-layer/viscoacoustic/o3/single": {
+      "energy-acoustic-kinetic-energy": 0.013,
+      "energy-acoustic-potential-energy": 0.044,
+      "energy-anelastic-potential-energy": 0.039,
+      "energy-momentum": 1e-05,
+      "energy-viscous-dissipation-rate": 0.033,
+      "stress": 0.068,
+      "velocity": 0.14
+    },
+    "graded-layer/viscoacoustic/o4/double": {
+      "energy-acoustic-kinetic-energy": 0.00081,
+      "energy-acoustic-potential-energy": 0.0046,
+      "energy-anelastic-potential-energy": 0.005,
+      "energy-momentum": 1e-12,
+      "energy-viscous-dissipation-rate": 0.0042,
+      "stress": 0.028,
+      "velocity": 0.029
+    },
+    "graded-layer/viscoacoustic/o4/single": {
+      "energy-acoustic-kinetic-energy": 0.00081,
+      "energy-acoustic-potential-energy": 0.0046,
+      "energy-anelastic-potential-energy": 0.005,
+      "energy-momentum": 1e-05,
+      "energy-viscous-dissipation-rate": 0.0042,
+      "stress": 0.028,
+      "velocity": 0.029
+    },
+    "graded-layer/viscoacoustic/o5/double": {
+      "energy-acoustic-kinetic-energy": 1.9e-05,
+      "energy-acoustic-potential-energy": 9.4e-05,
+      "energy-anelastic-potential-energy": 9.5e-05,
+      "energy-momentum": 1e-12,
+      "energy-viscous-dissipation-rate": 7.5e-05,
+      "stress": 0.0015,
+      "velocity": 0.0054
+    },
+    "graded-layer/viscoacoustic/o5/single": {
+      "energy-acoustic-kinetic-energy": 1.9e-05,
+      "energy-acoustic-potential-energy": 9.4e-05,
+      "energy-anelastic-potential-energy": 9.5e-05,
+      "energy-momentum": 1e-05,
+      "energy-viscous-dissipation-rate": 7.5e-05,
+      "stress": 0.0015,
+      "velocity": 0.0054
+    },
+    "graded-layer/viscoacoustic/o6/double": {
+      "energy-acoustic-kinetic-energy": 2e-07,
+      "energy-acoustic-potential-energy": 1.6e-06,
+      "energy-anelastic-potential-energy": 1.6e-06,
+      "energy-momentum": 1e-12,
+      "energy-viscous-dissipation-rate": 2e-06,
+      "stress": 0.00017,
+      "velocity": 7.2e-05
+    },
+    "graded-layer/viscoacoustic/o6/single": {
+      "energy-acoustic-kinetic-energy": 1e-05,
+      "energy-acoustic-potential-energy": 1e-05,
+      "energy-anelastic-potential-energy": 1e-05,
+      "energy-momentum": 1e-05,
+      "energy-viscous-dissipation-rate": 1e-05,
+      "stress": 0.00017,
+      "velocity": 7.2e-05
+    },
+    "graded-layer/viscoelastic/o3/double": {
+      "energy-anelastic-strain-energy": 0.057,
+      "energy-elastic-kinetic-energy": 0.032,
+      "energy-elastic-strain-energy": 0.071,
+      "energy-momentum": 1e-12,
+      "energy-viscous-dissipation-rate": 0.042,
+      "stress": 0.087,
+      "velocity": 0.15
+    },
+    "graded-layer/viscoelastic/o3/single": {
+      "energy-anelastic-strain-energy": 0.057,
+      "energy-elastic-kinetic-energy": 0.032,
+      "energy-elastic-strain-energy": 0.071,
+      "energy-momentum": 1e-05,
+      "energy-viscous-dissipation-rate": 0.042,
+      "stress": 0.087,
+      "velocity": 0.15
+    },
+    "graded-layer/viscoelastic/o4/double": {
+      "energy-anelastic-strain-energy": 0.0036,
+      "energy-elastic-kinetic-energy": 0.0024,
+      "energy-elastic-strain-energy": 0.0037,
+      "energy-momentum": 1e-12,
+      "energy-viscous-dissipation-rate": 0.0036,
+      "stress": 0.032,
+      "velocity": 0.025
+    },
+    "graded-layer/viscoelastic/o4/single": {
+      "energy-anelastic-strain-energy": 0.0036,
+      "energy-elastic-kinetic-energy": 0.0024,
+      "energy-elastic-strain-energy": 0.0037,
+      "energy-momentum": 1e-05,
+      "energy-viscous-dissipation-rate": 0.0036,
+      "stress": 0.032,
+      "velocity": 0.025
+    },
+    "graded-layer/viscoelastic/o5/double": {
+      "energy-anelastic-strain-energy": 3.9e-05,
+      "energy-elastic-kinetic-energy": 3.2e-05,
+      "energy-elastic-strain-energy": 2.8e-05,
+      "energy-momentum": 1e-12,
+      "energy-viscous-dissipation-rate": 3.3e-05,
+      "stress": 0.0034,
+      "velocity": 0.0017
+    },
+    "graded-layer/viscoelastic/o5/single": {
+      "energy-anelastic-strain-energy": 3.9e-05,
+      "energy-elastic-kinetic-energy": 3.3e-05,
+      "energy-elastic-strain-energy": 2.9e-05,
+      "energy-momentum": 1e-05,
+      "energy-viscous-dissipation-rate": 3.4e-05,
+      "stress": 0.0034,
+      "velocity": 0.0017
+    },
+    "graded-layer/viscoelastic/o6/double": {
+      "energy-anelastic-strain-energy": 1.1e-06,
+      "energy-elastic-kinetic-energy": 9.7e-07,
+      "energy-elastic-strain-energy": 1.1e-06,
+      "energy-momentum": 1e-12,
+      "energy-viscous-dissipation-rate": 1.8e-06,
+      "stress": 0.00018,
+      "velocity": 4.2e-05
+    },
+    "graded-layer/viscoelastic/o6/single": {
+      "energy-anelastic-strain-energy": 1e-05,
+      "energy-elastic-kinetic-energy": 1e-05,
+      "energy-elastic-strain-energy": 1e-05,
+      "energy-momentum": 1e-05,
+      "energy-viscous-dissipation-rate": 1e-05,
+      "stress": 0.00018,
+      "velocity": 4.2e-05
+    }
+  }
+}

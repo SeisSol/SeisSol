@@ -12,40 +12,187 @@
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_CELLDATA_H_
 
 #include "Alignment.h"
+#include "Core/Common/Constants.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
 #include "GeneratedCode/tensor.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/Data.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 
+#include <cstddef>
 #include <cstdint>
 
 // The data of the cells of the wave propagation, and of their faces, in the storages of the cells
 // and of the boundary faces (see WavePropagation/Solver/Storage.h, BoundaryStorage.h).
 namespace seissol {
 
-/// What the predictor and the local integration of a cell read besides its unknowns, as
-/// initializer::initializeCellLocalMatrices() sets it up. The kernels of the device find the
-/// members by their offsets from the address of the struct.
+namespace cell_data {
+/// The entries of a row of the inverse Jacobian a cell keeps (LocalIntegrationData::
+/// referenceGradients): one per dimension, at every point of the operator for a curved cell, none
+/// where the cell carries its star matrices assembled.
+template <typename Cfg>
+constexpr std::size_t referenceGradientCount() {
+  if constexpr (!FactoredStar<Cfg>) {
+    return 0;
+  } else if constexpr (Curvilinear<Cfg>) {
+    return Cell::Dim * OperatorPointCount<Cfg>;
+  } else {
+    return Cell::Dim;
+  }
+}
+
+/// The entries of the matrices a cell keeps at the points of a face where that carries its flux in
+/// its interface variables (LocalIntegrationData::interfaceFlux), and of what a skin on the face
+/// adds in a porous medium (LocalIntegrationData::interfaceSkin).
+template <typename Cfg>
+constexpr std::size_t interfaceFluxSize() {
+  return InterfaceFlux<Cfg>
+             ? FluxFaceNodes<Cfg> * InterfaceVariableCount<Cfg> * InterfaceVariableCount<Cfg>
+             : 0;
+}
+template <typename Cfg>
+constexpr std::size_t interfaceSkinSize() {
+  return InterfaceSkin<Cfg> ? FluxFaceNodes<Cfg> * InterfaceVariableCount<Cfg> : 0;
+}
+/// The entries of what the condition of a boundary face that may be curved keeps at the points of
+/// the face (ExteriorState), and of the normal at the nodes of a displaced surface and the weights
+/// of the stress in its normal component there (GravitationalFreeSurfaceFace); none in a
+/// configuration without curved cells.
+template <typename Cfg>
+constexpr std::size_t exteriorMapSize() {
+  if constexpr (Curvilinear<Cfg>) {
+    return seissol::tensor::exteriorMap<Cfg>::size();
+  } else {
+    return 0;
+  }
+}
+template <typename Cfg>
+constexpr std::size_t exteriorOffsetSize() {
+  if constexpr (Curvilinear<Cfg>) {
+    return seissol::tensor::exteriorOffset<Cfg>::size();
+  } else {
+    return 0;
+  }
+}
+template <typename Cfg>
+constexpr std::size_t surfaceNormalSize() {
+  if constexpr (Curvilinear<Cfg>) {
+    return seissol::tensor::surfaceNormal<Cfg>::size();
+  } else {
+    return 0;
+  }
+}
+template <typename Cfg>
+constexpr std::size_t surfaceStressSize() {
+  if constexpr (Curvilinear<Cfg>) {
+    return seissol::tensor::surfaceStress<Cfg>::size();
+  } else {
+    return 0;
+  }
+}
+/// The alignment of what a cell carries at points, its own ones or those of its faces, where its
+/// material varies: where these are a whole number of vectors, the generated kernels take each such
+/// array to start aligned, on a device those that copy it in blocks of 16 bytes.
+template <typename Cfg>
+constexpr std::size_t pointwiseAlignment() {
+  return NodalMaterial<Cfg> ? Alignment : alignof(Real<Cfg>);
+}
+/// The alignment of what a face carries in its interface variables, where it does.
+template <typename Cfg>
+constexpr std::size_t interfaceAlignment() {
+  return InterfaceFlux<Cfg> ? Alignment : alignof(Real<Cfg>);
+}
+} // namespace cell_data
+
+/// What the predictor, the local integration and the correctors of the faces of a cell read besides
+/// its unknowns and its traces, as initializer::initializeCellLocalMatrices() sets it up. The
+/// kernels of the device find the members by their offsets from the address of the struct.
 template <typename Cfg>
 struct alignas(Alignment) LocalIntegrationData {
-  // star matrices
-  Real<Cfg> starMatrices[3][seissol::tensor::star<Cfg>::size(0)]{};
+  // star matrices, where the cell carries them assembled
+  Real<Cfg> starMatrices[3]
+                        [zeroGuard(FactoredStar<Cfg> ? 0 : seissol::tensor::star<Cfg>::size(0))]{};
 
-  // flux solver for element local contribution
-  Real<Cfg> nApNm1[4][seissol::tensor::AplusT<Cfg>::size()]{};
+  // the rows of the inverse Jacobian and the coefficients of the material, where it does not
+  // (FactoredStar): the kernels scale the fixed structures of the operator by them. A curved cell
+  // has the rows at every point the operator is formed at.
+  alignas(cell_data::pointwiseAlignment<Cfg>())
+      Real<Cfg> referenceGradients[3][zeroGuard(cell_data::referenceGradientCount<Cfg>())]{};
+  // one per coefficient, and where the material varies inside the cell one per sample point of it.
+  // The sample index is the faster one, so that a coefficient's samples lie together the way the
+  // kernel reads them.
+  alignas(cell_data::pointwiseAlignment<Cfg>())
+      Real<Cfg> materialCoefficients[zeroGuard(FactoredStar<Cfg> ? StarCoefficientCount<Cfg> : 0)]
+                                    [zeroGuard(FactoredStar<Cfg> ? MaterialSampleCount<Cfg> : 0)]{};
+
+  // The scalars the source term is linear in, at the sample points, where a cell forms it from the
+  // material it carries rather than from one matrix.
+  alignas(cell_data::pointwiseAlignment<Cfg>())
+      Real<Cfg> sourceCoefficients[zeroGuard(NodalSource<Cfg> ? SourceCoefficientCount<Cfg> : 0)]
+                                  [zeroGuard(NodalSource<Cfg> ? MaterialSampleCount<Cfg> : 0)]{};
+  // What a sample point deviates from the source term the cell carries for itself, for a solver
+  // that factorises that term into a solve of its own.
+  alignas(cell_data::pointwiseAlignment<Cfg>()) Real<
+      Cfg> sourceDeviation[zeroGuard(NodalSourceDeviation<Cfg> ? SourceDeviationCount<Cfg> : 0)]
+                          [zeroGuard(NodalSourceDeviation<Cfg> ? MaterialSampleCount<Cfg> : 0)]{};
+
+  // the operator the corrector of a face applies to the cell's own trace of it, with the rotation
+  // folded in. Where the flux reads the material at the points of a face, the corrector reads what
+  // the face carries there instead (see below), on the host and on the device alike; there, a face
+  // whose boundary condition folds its map into this operator keeps that part alone, which the
+  // local integral applies (appliesFoldApart), and no kernel reads it on the other faces. Where a
+  // column is a whole number of vectors (the four quantities of an acoustic medium), the kernels
+  // that fold a boundary map into it store it aligned; every face of it starts aligned then, as the
+  // whole does.
+  alignas(Alignment) Real<Cfg> nApNm1[4][seissol::tensor::AplusT<Cfg>::size()]{};
+
+  // Where the material varies along a face, the flux operator does too, and a face carries the
+  // scalars it is built from at the points of that face its flux is integrated at, rather than the
+  // matrix they fold into: one set, which the corrector applies to the jump of the two traces of
+  // the face (see initializer::correctorScalars). The rotation into the face coordinates those
+  // scalars are stated in is kept apart; the inverse follows from it inside the kernel.
+  alignas(cell_data::pointwiseAlignment<Cfg>())
+      Real<Cfg> fluxCoefficients[zeroGuard(NodalFlux<Cfg> ? Cell::NumFaces : 0)]
+                                [zeroGuard(NodalFlux<Cfg> ? FluxCoefficientCount<Cfg> : 0)]
+                                [zeroGuard(NodalFlux<Cfg> ? FluxFaceNodes<Cfg> : 0)]{};
+  alignas(cell_data::pointwiseAlignment<Cfg>())
+      Real<Cfg> faceRotation[zeroGuard(NodalFlux<Cfg> ? Cell::NumFaces : 0)]
+                            [zeroGuard(NodalFlux<Cfg> ? seissol::tensor::T<Cfg>::size() : 0)]{};
+
+  // Where the flux is more than such scalars, or the face may be curved (InterfaceFlux), a face
+  // carries it in its interface variables instead: at every point the scaled outward normal, by its
+  // components, and the matrix that makes the state at the face, less the one of the cell, of the
+  // jump of the variables of the two sides; in a porous medium also what a skin on the face makes
+  // of the filtration of the cell itself (see initializer::InterfaceFace).
+  alignas(cell_data::interfaceAlignment<Cfg>())
+      Real<Cfg> faceNormal[zeroGuard(InterfaceFlux<Cfg> ? Cell::NumFaces : 0)]
+                          [zeroGuard(InterfaceFlux<Cfg> ? Cell::Dim : 0)]
+                          [zeroGuard(InterfaceFlux<Cfg> ? FluxFaceNodes<Cfg> : 0)]{};
+  alignas(cell_data::interfaceAlignment<Cfg>()) Real<Cfg> interfaceFlux[zeroGuard(
+      InterfaceFlux<Cfg> ? Cell::NumFaces : 0)][zeroGuard(cell_data::interfaceFluxSize<Cfg>())]{};
+  alignas(cell_data::interfaceAlignment<Cfg>()) Real<Cfg> interfaceSkin[zeroGuard(
+      InterfaceSkin<Cfg> ? Cell::NumFaces : 0)][zeroGuard(cell_data::interfaceSkinSize<Cfg>())]{};
+
+  // Where a cell may be curved, 1 / J at the points the operator is formed at, which the inverse
+  // weight of the cell carries on top of the one of its medium, and J there, which its volume term
+  // carries (see initializer::CurvedCell, kernels::CurvedSplit).
+  alignas(cell_data::pointwiseAlignment<Cfg>())
+      Real<Cfg> weightScale[zeroGuard(Curvilinear<Cfg> ? OperatorPointCount<Cfg> : 0)]{};
+  alignas(cell_data::pointwiseAlignment<Cfg>())
+      Real<Cfg> jacobian[zeroGuard(Curvilinear<Cfg> ? OperatorPointCount<Cfg> : 0)]{};
 
   // solver-specific data
   seissol::kernels::SolverOf<Cfg>::LocalData specific;
 };
 
-/// What the neighbor integration of a cell reads besides the time integrals of its neighbors, set
-/// up and read as LocalIntegrationData. At the faces of the boundary conditions of
-/// kernels::LocalBoundary, the local integration takes the flux solvers, for the state behind the
-/// face.
+/// What the correctors of the faces of a cell apply to the traces of its neighbors, set up and read
+/// as LocalIntegrationData. At the faces of the boundary conditions of kernels::LocalBoundary, the
+/// local integration takes the flux solvers, for the state behind the face.
 template <typename Cfg>
 struct alignas(Alignment) NeighboringIntegrationData {
-  // flux solver for the contribution of the neighboring elements
+  // flux solver for the contribution of the neighboring elements; on a face whose flux has a part
+  // in the trace of the cell alone, the one for that part (CellLocalInformation::ownTraceFluxes)
   Real<Cfg> nAmNm1[4][seissol::tensor::AminusT<Cfg>::size()]{};
 
   // solver-specific data
@@ -64,42 +211,76 @@ struct CellDRMapping {
   Real<Cfg>* fluxSolver{nullptr};
 };
 
-/// What a face keeps for its boundary condition, if that needs data of its own (see
-/// BoundarySetup::requiresFaceData()): its nodes, the rotation from its face-aligned coordinates
-/// into the global ones (`dataT`) and back (`dataTinv`), the terms of a Dirichlet condition in the
-/// face-aligned coordinates, and the constants of a free surface with gravity.
-// The tensors start aligned, as the generated kernels may read them: dirichletOffset, for one, with
-// the fused simulations first, which a kernel of libxsmm loads aligned.
+// The data of the faces of the boundary conditions that keep data of their own (see
+// BoundarySetup::requiresFaceData), each in the storage of its face type (see BoundaryStorage.h):
+// what the condition reads while the run steps, and what the setup of the cell reads of it. The
+// tensors start aligned, as the generated kernels may read them: dirichletOffset, for one, with the
+// fused simulations first, which a kernel of libxsmm loads aligned.
+
+/// The state outside of a face that may be curved (Curvilinear), where its condition states it as
+/// an affine map of the state of the cell. The coordinates of the face turn along it, so the face
+/// keeps at every point its flux is integrated at what that state has in the interface variables
+/// there, in the global coordinates: per quantity of the cell, and its constant part
+/// (addExteriorFlux in the generator, see LocalBoundary::applyToCurvedFace).
 template <typename Cfg>
-struct BoundaryFaceInformation {
-  // nodes is an array of 3d-points in global coordinates.
-  alignas(Alignment)
-      Real<Cfg> nodes[seissol::nodal::tensor::nodes2D<Cfg>::Shape[multisim::BasisDim<Cfg>] * 3]{};
-  alignas(Alignment) Real<Cfg> dataT[seissol::tensor::T<Cfg>::size()]{};
-  alignas(Alignment) Real<Cfg> dataTinv[seissol::tensor::Tinv<Cfg>::size()]{};
-  alignas(Alignment) Real<Cfg> dirichletOffset[seissol::tensor::dirichletOffset<Cfg>::size()]{};
-  alignas(Alignment) Real<Cfg> dirichletMap[seissol::tensor::dirichletMap<Cfg>::size()]{};
-  // of a free surface with gravity, for the kernels of the device: 1 / sqrt(rho * lambda), rho * g,
-  // and rho
-  Real<Cfg> fsgData[3]{};
+struct ExteriorState {
+  alignas(cell_data::interfaceAlignment<Cfg>())
+      Real<Cfg> map[zeroGuard(cell_data::exteriorMapSize<Cfg>())]{};
+  alignas(cell_data::interfaceAlignment<Cfg>())
+      Real<Cfg> offset[zeroGuard(cell_data::exteriorOffsetSize<Cfg>())]{};
 };
 
-/// Where a face finds the members of its BoundaryFaceInformation, on the host or on the device;
-/// null if its boundary condition keeps none.
+/// A face of the free surface with gravity: the rotation into the coordinates of the face and back,
+/// which the displacement of the face is kept in, and the constants of its condition (the inverse
+/// of the impedance, the density times the gravitational acceleration, and the density; see
+/// LocalBoundary::recordFreeSurfaceGravity). Where it may be curved, it keeps in place of the
+/// rotation its unit normal at the nodes the displacement is kept at, the weights that make the
+/// normal stress there of the components of the stress, and the state outside.
 template <typename Cfg>
-struct CellBoundaryMapping {
-  Real<Cfg>* nodes{nullptr};
-  Real<Cfg>* dataT{nullptr};
-  Real<Cfg>* dataTinv{nullptr};
-  Real<Cfg>* dirichletOffset{nullptr};
-  Real<Cfg>* dirichletMap{nullptr};
-  Real<Cfg>* fsgData{nullptr};
+struct GravitationalFreeSurfaceFace {
+  alignas(Alignment) Real<Cfg> dataT[seissol::tensor::T<Cfg>::size()]{};
+  alignas(Alignment) Real<Cfg> dataTinv[seissol::tensor::Tinv<Cfg>::size()]{};
+  Real<Cfg> fsgData[3]{};
+  alignas(cell_data::interfaceAlignment<Cfg>())
+      Real<Cfg> surfaceNormal[zeroGuard(cell_data::surfaceNormalSize<Cfg>())]{};
+  alignas(cell_data::interfaceAlignment<Cfg>())
+      Real<Cfg> surfaceStress[zeroGuard(cell_data::surfaceStressSize<Cfg>())]{};
+  ExteriorState<Cfg> exterior;
+};
 
-  CellBoundaryMapping() = default;
-  explicit CellBoundaryMapping(BoundaryFaceInformation<Cfg>& faceInfo)
-      : nodes(faceInfo.nodes), dataT(faceInfo.dataT), dataTinv(faceInfo.dataTinv),
-        dirichletOffset(faceInfo.dirichletOffset), dirichletMap(faceInfo.dirichletMap),
-        fsgData(faceInfo.fsgData) {}
+/// A face of a Dirichlet condition: the condition as an affine map of the state in the coordinates
+/// of the face, whose map the setup folds into the flux solvers of the cell (see
+/// initializer::initializeCellLocalMatrices) and whose offset the local integral applies; or, where
+/// the face may be curved, as the state outside at its points.
+template <typename Cfg>
+struct DirichletFace {
+  alignas(Alignment) Real<Cfg> dirichletOffset[seissol::tensor::dirichletOffset<Cfg>::size()]{};
+  alignas(Alignment) Real<Cfg> dirichletMap[seissol::tensor::dirichletMap<Cfg>::size()]{};
+  ExteriorState<Cfg> exterior;
+};
+
+/// A face of the analytical boundary: the nodes of the face in global coordinates, at which the
+/// local integral evaluates the state of the boundary at every step. Where the face may be curved,
+/// they are the points its flux is integrated at.
+template <typename Cfg>
+struct AnalyticalFace {
+  static constexpr std::size_t NodeCount =
+      seissol::tensor::INodal<Cfg>::Shape[multisim::BasisDim<Cfg>];
+  alignas(Alignment) Real<Cfg> nodes[NodeCount * 3]{};
+};
+
+/// The faces of the boundary conditions of a layer of the cells, by the face types that keep data
+/// of their own: where those of each type start in the storage of its faces, in the layer of the
+/// same color, on the host or on the device. A face of a cell is the one at the index the cell
+/// keeps for it (LTS::BoundarySlots). And where the displacements of the faces that keep one start
+/// in the storage of the surface (SurfaceLTS, at the indices LTS::SurfaceSlots), which is laid out
+/// only once the materials are known (see WaveCluster::start()).
+template <typename Cfg>
+struct BoundaryFacesOfLayer {
+  GravitationalFreeSurfaceFace<Cfg>* gravity{nullptr};
+  DirichletFace<Cfg>* dirichlet{nullptr};
+  AnalyticalFace<Cfg>* analytical{nullptr};
+  Real<Cfg> (*displacements)[seissol::tensor::faceDisplacement<Cfg>::size()]{nullptr};
 };
 
 } // namespace seissol

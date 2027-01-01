@@ -7,6 +7,7 @@
 
 #include "Alignment.h"
 #include "Core/Common/ConfigDispatch.h"
+#include "Core/Common/Executor.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Monitoring/DeviceTimeline.h"
 #include "Core/Monitoring/DeviceTimer.h"
@@ -81,6 +82,8 @@ class ClusterBench : public LoopBench {
   void marked(const char* name, F&& work);
 
   SyntheticData<Cfg> data_;
+  //! no face has a side in another configuration
+  FaultSides::Storage faultSides_;
   monitoring::FlopCounter flopCounter_;
   LoopStatistics loopStatistics_;
   //! times the loops on the device, as in a run; before the clusters, whose timers add to it
@@ -125,11 +128,12 @@ ClusterBench<Cfg>::ClusterBench(const BenchSetup& setup) : data_(setup) {
   if (data_.plasticity() != CellPlasticity::None) {
     waveCluster_->addCellStage(std::make_unique<kernels::PlasticityStage<Cfg>>(
         flopCounter_, RelaxationTime, data_.globalData().template get<Cfg>(), layer));
-    // every cell is checked, and yields with the data that make it yield
-    const auto [check, yield] = kernels::Plasticity<Cfg>::metrics();
-    plasticityEstimate_ = check * layer.size();
+    // with the data that make the cells yield, every cell does
+    const auto estimate =
+        kernels::Plasticity<Cfg>::metrics(isDeviceOn() ? Executor::Device : Executor::Host);
+    plasticityEstimate_ = estimate.cell * layer.size();
     if (data_.plasticity() == CellPlasticity::Yield) {
-      plasticityEstimate_ += yield * layer.size();
+      plasticityEstimate_ += (estimate.check + estimate.yield) * layer.size();
     }
   }
 
@@ -140,8 +144,9 @@ ClusterBench<Cfg>::ClusterBench(const BenchSetup& setup) : data_(setup) {
         /*timeStepRate=*/1,
         faces.id(),
         std::vector<solver::PickpointPlan>{},
-        data_.globalData().template get<Cfg>(),
+        data_.globalData(),
         &faces,
+        faultSides_,
         isDeviceOn() ? data_.frictionLawDevice() : data_.frictionLaw(),
         flopCounter_,
         context);

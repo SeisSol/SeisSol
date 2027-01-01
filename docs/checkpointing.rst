@@ -73,6 +73,7 @@ The following restart configurations (besides restarting with the same configura
 
 The checkpoint names the configuration that it was written in. SeisSol prints a warning if the restarted run computes in another one.
 A run whose cells compute in several configurations (see :ref:`several_configurations`) restarts in the same ones only, and each cell in the one that it had.
+The companions of a configuration (``MATERIAL_NODAL``, ``CURVILINEAR``) do not count as others here: they hold their cells as the configuration does, and so a cell may restart in another one of them.
 
 For the friction laws, the following is the case:
 
@@ -86,7 +87,8 @@ Note however, that the following restrictions apply.
 
 * the convergence order of the new simulation needs to be identical (this may be subject to change)
 * the number of simulations (``SimCount``) and the number of them that a cell fuses need to match between runs; the checkpoint states both, and SeisSol refuses to restart from one that holds other numbers
-* the array padding needs to match. (i.e. the checkpoints are architecture-dependent; transfer from CPU to GPU is not supported in general; neither is a change of the precision, since the arrays are padded to a number of bytes)
+* the array padding needs to match. (i.e. the checkpoints are architecture-dependent; transfer from CPU to GPU is not supported in general; neither is a change of the precision, since the arrays are padded to a number of bytes, nor the transfer between builds with and without ``DEVICE_LAYOUT_RULE``)
+* the basis of the polynomials (``BASIS``) needs to match; the checkpoint states it, and SeisSol refuses to restart from one of another basis
 * the quadrature rule on the fault (``DR_QUAD_RULE``) needs to match; the checkpoint states it, and SeisSol refuses to restart from one of another rule
 
 Manually Defining a Checkpoint
@@ -100,11 +102,12 @@ A checkpoint is an Hdf5 file with one group, ``checkpoint``. The group has the f
 
 * ``__version``, the version of the checkpoint format (currently 1)
 * ``__time``, the simulation time (in s) that the checkpoint was recorded at
-* ``__config``, the name of the configuration that the run computes in, ``<material>[-m<mechanisms>]-o<order>-<f32|f64>[-s<fused simulations>]``: e.g. ``elastic-o6-f64``, or ``viscoelastic-m3-o4-f32-s8`` for the viscoelastic material with 3 relaxation mechanisms at the convergence order 4 (i.e. polynomials of degree 3) in single precision, with 8 simulations fused in a cell. The mechanisms are left out if there are none, the fused simulations if there is only one
+* ``__config``, the name of the configuration that the run computes in, ``<material>[-m<mechanisms>]-o<order>-<f32|f64>[-s<fused simulations>]``: e.g. ``elastic-o6-f64``, or ``viscoelastic-m3-o4-f32-s8`` for the viscoelastic material with 3 relaxation mechanisms at the convergence order 4 (i.e. polynomials of degree 3) in single precision, with 8 simulations fused in a cell. The mechanisms are left out if there are none, the fused simulations if there is only one. The companions ``-nodal`` and ``-curved`` that ``MATERIAL_NODAL`` and ``CURVILINEAR`` build are not named: a checkpoint has their cells among those of the configuration that they belong to.
 * ``__simulations``, the number of simulations of the run (``SimCount``)
 * ``__padding``, the size (in bytes) that the arrays are padded to; see below
 * ``__friction_law``, the number of the friction law (``FL``)
 * ``__quadrature_rule``, the quadrature rule on the fault (``DR_QUAD_RULE``): ``dunavant`` or ``stroud``
+* ``__basis``, the basis of the polynomials (``BASIS``): ``dubiner``, ``dubiner-normalized`` or ``bernstein``
 
 If the cells of the run compute in several configurations, ``__config`` holds the names of all of them, separated by ``;``, and ``checkpoint`` has one group per configuration, named after it, which holds the subgroups below for the cells and faces of that configuration, e.g. ``checkpoint/elastic-o6-f64/lts`` and ``checkpoint/acoustic-o4-f64/lts``.
 
@@ -120,12 +123,12 @@ A run of more simulations than a cell fuses holds ``copies = ceil(__simulations 
 
 All data fields are "dumped" into the file, meaning that no post processing w.r.t. padding or similar is performed. The value of a cell or face is therefore an array, including its padding; most fields are in the precision of the run. The best template is a checkpoint that a run with the same parameters has written: ``h5dump -H <FILE>`` shows all its fields with their types. As general guidelines:
 
-* ``dofs`` in ``lts`` holds the basis functions plus padding for each quantity: the fastest-running index runs over the basis functions; the other index runs over the quantities in their usual SeisSol order.
+* ``dofs`` in ``lts`` holds the coefficients of the basis functions (see ``__basis``) plus padding for each quantity: the fastest-running index runs over the basis functions; the other index runs over the quantities in their usual SeisSol order.
 * almost all ``dynrup`` fields are defined per quadrature point, i.e. the array holds one entry per quadrature point plus padding. The exact number of data fields varies between the friction laws. Look into https://github.com/SeisSol/SeisSol/blob/master/src/Features/DynamicRupture/Solver/DynamicRupture.h and for the ``registerCheckpointVariables`` functions for more details.
 * ``displacementDofs`` in ``surface`` holds the displacements at the nodes of the face plus padding for each of the three directions; they should be mostly relevant for output and/or elastic-acoustic simulations
 * if a cell fuses several simulations, the index over them runs fastest, ahead of the one over the basis functions or points; it is then the one that gets padded.
 
-The padding is specific to your machine: the number of entries along the padded index is rounded up to a multiple of ``__padding`` bytes. Without the padding, there are, for the orders 2 to 8:
+The padding is specific to your machine: the number of entries along the padded index is rounded up to a multiple of ``__padding`` bytes (or, in a build with ``DEVICE_LAYOUT_RULE``, as the code generator of the GPU asks for it). Without the padding, there are, for the orders 2 to 8:
 
 * basis functions: 4, 10, 20, 35, 56, 84, 120
 * quadrature points on the fault: 6, 12, 16, 25, 33, 42, 61 for ``dunavant`` (the default); 9, 16, 25, 36, 49, 64, 81 for ``stroud``

@@ -8,15 +8,15 @@
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_LINEARCKANELASTIC_SOLVER_H_
 
 #include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/Real.h"
+#include "Core/Common/TensorTraits.h"
+#include "Core/Numerical/TimeBasis.h"
 #include "GeneratedCode/tensor.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Solver/TimeCoefficients.h"
 
 #include <cstddef>
 #include <yateto/InitTools.h>
-
-namespace seissol::numerical {
-template <typename>
-class MonomialBasis;
-} // namespace seissol::numerical
 
 namespace seissol::kernels::solver::linearckanelastic {
 
@@ -42,9 +42,14 @@ struct Solver {
   using LocalKernelT = Local<Cfg>;
   using NeighborKernelT = Neighbor<Cfg>;
 
-  template <typename RealT>
-  using TimeBasis = seissol::numerical::MonomialBasis<RealT>;
+  /// The time basis the cells expand their state in (the monomial basis of the Cauchy-Kovalevskaya
+  /// kernels), and the coefficients its operations take (see StateTimeBasis).
+  using TimeBasis = StateTimeBasis<seissol::numerical::MonomialBasis<Real<Cfg>>,
+                                   Real<Cfg>,
+                                   Cfg::ConvergenceOrder>;
 
+  /// Every face type. Where the flux reads the material at the points of a face, the map a
+  /// condition folds into the flux matrix of the face is applied apart (appliesFoldApart).
   static constexpr FaceTypeSupport implementsFaceType(FaceType /*faceType*/) {
     return faceTypeSupported();
   }
@@ -55,6 +60,11 @@ struct Solver {
 
   static constexpr std::size_t IntegralsSize = tensor::I<Cfg>::size();
   static constexpr std::size_t DerivativesSize = yateto::computeFamilySize<tensor::dQ<Cfg>>();
+  /// What a cell writes on a face: the trace of its time integral, and the traces of its time
+  /// derivatives (see kernels::writeFaceTraces).
+  static constexpr std::size_t FaceTraceSize = kernels::size<tensor::faceTrace<Cfg>>();
+  static constexpr std::size_t FaceDerivativesSize =
+      yateto::computeFamilySize<tensor::faceDerivatives<Cfg>>();
 
   using LocalData = AnelasticLocalData<Cfg>;
   using NeighborData = AnelasticNeighborData<Cfg>;

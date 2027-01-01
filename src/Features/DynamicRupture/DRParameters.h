@@ -28,6 +28,13 @@ enum class SlipRateOutputType : int {
   TractionsAndFailure = 1,
 };
 
+/// how a rate-and-state law solves the time points of a step on the device: one after the other,
+/// or all at once (see GpuImpl/CoupledTimeSolve.h)
+enum class RsTimeSolve : int {
+  Sequential = 0,
+  Coupled = 1,
+};
+
 /// The parameters of the faults of a run, as readDRParameters() takes them from the parameter file,
 /// most from its section `dynamicrupture`; in SI units. The initial pressure is that of thermal
 /// pressurization, negative like a compression. The friction solvers take what they need from
@@ -69,6 +76,7 @@ struct DRParameters {
   std::uint32_t rsNumberStateVariableUpdates{10};
   double rsSlipRateTolerance{1e-8};
   double rsStateTolerance{1e-8};
+  RsTimeSolve rsTimeSolve{RsTimeSolve::Sequential};
   /// points on the logarithmic wavenumber grid the thermal pressurization is integrated on
   std::uint32_t tpGridPoints{seissol::dr::misc::DefaultTpGridPoints};
 };

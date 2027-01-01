@@ -12,6 +12,7 @@
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Instrumentation.h"
 #include "Core/Common/Marker.h"
+#include "Core/Kernels/GlobalDataStore.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/Monitoring/FlopCounter.h"
@@ -28,15 +29,17 @@
 #include "Core/TimeStepping/Compute/FaceCluster.h"
 #include "Features/DynamicRupture/Output/PickpointSampling.h"
 #include "Features/DynamicRupture/Solver/DynamicRupture.h"
+#include "Features/DynamicRupture/Solver/FaultConfigBoundary.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolver.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "Features/DynamicRupture/Typedefs.h"
-#include "WavePropagation/Solver/Solver.h"
+#include "WavePropagation/Solver/SolverSelector.h"
 
 #include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -74,8 +77,9 @@ DynamicRuptureCluster<Cfg>::DynamicRuptureCluster(
     long timeStepRate,
     unsigned int profilingId,
     const std::vector<PickpointPlan>& pickpoints,
-    CompoundGlobalData<Cfg> globalData,
+    GlobalDataStore& globalData,
     DynamicRupture::Layer* layerData,
+    FaultSides::Storage& sidesOfOtherConfigs,
     const dr::friction_law::FrictionSolverFactory& frictionSolverFactory,
     monitoring::FlopCounter& flopCounter,
     const ClusterContext& context)
@@ -86,7 +90,8 @@ DynamicRuptureCluster<Cfg>::DynamicRuptureCluster(
                   /*faces=*/true,
                   profilingId,
                   context),
-      flopCounter_(flopCounter), globalData_(globalData), layerData_(layerData),
+      flopCounter_(flopCounter), globalData_(globalData.get<Cfg>()), layerData_(layerData),
+      configBoundary_(*layerData, sidesOfOtherConfigs),
       frictionSolver_(dr::friction_law::makeFrictionSolver<Cfg>(frictionSolverFactory)) {
   assert(layerData_ != nullptr);
   pickpoints_.reserve(pickpoints.size());
@@ -106,7 +111,8 @@ DynamicRuptureCluster<Cfg>::DynamicRuptureCluster(
     assert(globalData_.onDevice != nullptr);
   }
 
-  dynamicRuptureKernel_.setGlobalData(globalData);
+  dynamicRuptureKernel_.setGlobalData(globalData_);
+  configBoundary_.setDeviceGlobalData(globalData);
 
   frictionSolver_->allocateAuxiliaryMemory(frictionOnDevice() ? globalData_.onDevice
                                                               : globalData_.onHost);
@@ -135,10 +141,9 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRupture(const StepParams& params)
 
   const auto loopBegin = LoopStatistics::begin();
 
-  const DRFaceInformation* faceInformation = layerData.var<DynamicRupture::FaceInformation>();
   const DRGodunovData<Cfg>* godunovData = layerData.var<DynamicRupture::GodunovData>(Cfg());
-  real* const* timeDerivativePlus = layerData.var<DynamicRupture::TimeDerivativePlus>(Cfg());
-  real* const* timeDerivativeMinus = layerData.var<DynamicRupture::TimeDerivativeMinus>(Cfg());
+  void* const* timeDerivativePlus = layerData.var<DynamicRupture::TimeDerivativePlus>();
+  void* const* timeDerivativeMinus = layerData.var<DynamicRupture::TimeDerivativeMinus>();
   auto* qInterpolatedPlus = layerData.var<DynamicRupture::QInterpolatedPlus>(Cfg());
   auto* qInterpolatedMinus = layerData.var<DynamicRupture::QInterpolatedMinus>(Cfg());
 
@@ -150,6 +155,7 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRupture(const StepParams& params)
   const auto pointsCollocate = seissol::kernels::timeBasis<Cfg>().collocate(timePoints, timestep);
   const auto frictionTime =
       seissol::dr::friction_law::FrictionSolver::computeDeltaT<Cfg>(timePoints);
+  configBoundary_.setStep(timePoints, timeWeights, timestep);
 
   // the markers of LIKWID count per thread; without LIKWID, the regions would cost a fork and a
   // join each, for nothing
@@ -164,17 +170,17 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRupture(const StepParams& params)
   parallel::runtime::HostRuntime::forRange(
       layerData.size(), [&](std::size_t begin, std::size_t end) {
         for (std::size_t face = begin; face < end; ++face) {
-          // the next face of the range comes next on this thread
-          const std::size_t prefetchFace = (face + 1 < end) ? face + 1 : face;
-          dynamicRuptureKernel_.spaceTimeInterpolation(faceInformation[face],
-                                                       &godunovData[face],
-                                                       timeDerivativePlus[face],
-                                                       timeDerivativeMinus[face],
-                                                       qInterpolatedPlus[face],
-                                                       qInterpolatedMinus[face],
-                                                       timeDerivativePlus[prefetchFace],
-                                                       timeDerivativeMinus[prefetchFace],
-                                                       pointsCollocate.data());
+          if (configBoundary_.contains(face)) {
+            configBoundary_.interpolate(face);
+            continue;
+          }
+          dynamicRuptureKernel_.spaceTimeInterpolation(
+              &godunovData[face],
+              static_cast<const real*>(timeDerivativePlus[face]),
+              static_cast<const real*>(timeDerivativeMinus[face]),
+              qInterpolatedPlus[face],
+              qInterpolatedMinus[face],
+              pointsCollocate);
         }
       });
   SCOREP_USER_REGION_END(myRegionHandle)
@@ -189,6 +195,12 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRupture(const StepParams& params)
   SCOREP_USER_REGION_BEGIN(
       myRegionHandle, "computeDynamicRuptureFrictionLaw", SCOREP_USER_REGION_TYPE_COMMON)
   frictionSolver_->evaluate(params.time, frictionTime, timeWeights.data(), streamRuntime_);
+  const auto& facesBetweenConfigs = configBoundary_.faces();
+  if (!facesBetweenConfigs.empty()) {
+    parallel::runtime::HostRuntime::forEach(facesBetweenConfigs.size(), [&](std::size_t i) {
+      configBoundary_.impose(facesBetweenConfigs[i]);
+    });
+  }
   SCOREP_USER_REGION_END(myRegionHandle)
 #ifdef LIKWID_PERFMON
 #pragma omp parallel
@@ -228,6 +240,7 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRuptureDevice(
     const auto pointsCollocate = seissol::kernels::timeBasis<Cfg>().collocate(timePoints, timestep);
     const auto frictionTime =
         seissol::dr::friction_law::FrictionSolver::computeDeltaT<Cfg>(timePoints);
+    configBoundary_.setStep(timePoints, timeWeights, timestep);
 
     // a friction law on the device takes the time of its step from the clock of the cluster, and
     // otherwise only what the step size determines; so it goes into the graph of the interpolation
@@ -240,9 +253,11 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRuptureDevice(
         layerData,
         [&](seissol::parallel::runtime::StreamRuntime& /*streamRuntime*/) {
           dynamicRuptureKernel_.batchedSpaceTimeInterpolation(
-              table, pointsCollocate.data(), streamRuntime_);
+              table, pointsCollocate, streamRuntime_);
+          configBoundary_.interpolateBatched(table, streamRuntime_);
           if (onDevice) {
             frictionSolver_->evaluate(params.time, frictionTime, frictionWeights, streamRuntime_);
+            configBoundary_.imposeBatched(table, streamRuntime_);
           }
         },
         isRecurringTimestep(timestep));
@@ -264,6 +279,7 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRuptureDevice(
           initializer::AllocationPlace::Device, streamRuntime_.stream());
       layerData.varSynchronizeTo<DynamicRupture::ImposedStatePlus>(
           initializer::AllocationPlace::Device, streamRuntime_.stream());
+      configBoundary_.imposeBatched(table, streamRuntime_);
       device_.api().popLastProfilingMark();
     }
   }
@@ -276,16 +292,10 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRuptureDevice(
 
 template <typename Cfg>
 PerformanceEstimate DynamicRuptureCluster<Cfg>::computeFlops() {
-  const auto& layerData = *layerData_;
-  const DRFaceInformation* faceInformation = layerData.var<DynamicRupture::FaceInformation>();
-
-  PerformanceEstimate estimate{};
-
-  for (std::size_t face = 0; face < layerData.size(); ++face) {
-    estimate += dynamicRuptureKernel_.metrics(faceInformation[face]);
-  }
-
-  return estimate;
+  // every face takes the same, but those between two configurations
+  const auto faces = layerData_->size() - configBoundary_.faces().size();
+  return dynamicRuptureKernel_.metrics() * static_cast<std::uint64_t>(faces) +
+         configBoundary_.metrics();
 }
 
 template <typename Cfg>

@@ -155,7 +155,8 @@ which tells you the following:
 -  The STF of the source starts acting after 10.617000000043 seconds.
 -  The distance between samples in the STF is 0.001 seconds.
 -  The shear modulus is 0 Pa, which means that SeisSol will take the
-   shear modulus from the element in which the point source resides.
+   shear modulus from the element in which the point source resides, at
+   the place of the source if the material varies inside the element.
 -  The subfault has an area of 250000 square meters. (Be careful, in the
    SRF you have to give it in square centimetres.)
 -  u_1 = {-0.866025403784439, 0.5, -0}, u_2 = {3.06161699786838e-17,

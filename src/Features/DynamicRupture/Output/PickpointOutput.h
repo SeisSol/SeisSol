@@ -78,11 +78,8 @@ class PickpointOutput {
   /// Prepares the output for the faults of `mesh` in the run `setup`; init() reads the receivers.
   void setInputParam(geometry::MeshReader& mesh, const FaultOutputSetup& setup);
 
-  /// The storages the receivers lie in, and the map from fault faces to their faces in them.
-  void setLtsData(LTS::Storage& wpStorage,
-                  LTS::Backmap& wpBackmap,
-                  DynamicRupture::Storage& drStorage,
-                  initializer::StorageBackmap<1>* faceToLtsMap);
+  /// The storage of the faces the receivers lie in, and the map from fault faces to them.
+  void setLtsData(DynamicRupture::Storage& drStorage, initializer::StorageBackmap<1>* faceToLtsMap);
 
   /// Reads the receivers and places them on the faults, and prepares their files (with backups
   /// stamped `backupTimeStamp`) or their table. Collective.

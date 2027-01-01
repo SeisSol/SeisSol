@@ -15,7 +15,8 @@ drift in the numerics is visible in a handful of numbers.
 
 The meshes are generated rather than checked in: the specification is text, the
 HDF5 file is a build artifact. A generated mesh can be parameterised (skew,
-fault plane, periodicity, cell ordering), which a checked-in binary cannot.
+fault plane, periodicity, cell ordering, curved cells), which a checked-in binary
+cannot.
 
 Cell ordering matters: PUML's ``none`` partitioner keeps the contiguous
 distribution implied by the file order, so the order chosen here fully
@@ -106,6 +107,11 @@ class Spec:
     periodic: tuple = (False, False, False)
     group_splits: tuple = ()
     group_base: int = 1
+    # the groups of a patchwork, in place of those of the splits: every cell takes
+    # one of them on its own, by a hash of its place, and each of them has as many
+    # cells as any other. So the cells around an edge or a vertex are of several
+    # groups, where those of a split are of two.
+    patches: tuple = ()
     skew: float = 0.0
     seed: int = 0
     order: str = "lexicographic"
@@ -141,6 +147,27 @@ class Spec:
     topology_format: str = "identify-vertex"
     # whether the file names its formats, of the boundary and of the period
     format_attributes: bool = True
+    # the amplitude of a smooth displacement of the whole mesh, as a fraction of
+    # its size along each axis, which curves the edges and the faces of the
+    # cells (see _bend). The file then gives every cell as a tetrahedron of the
+    # second order, by the midpoints of its edges on top of its vertices; 0
+    # leaves the cells straight.
+    bend: float = 0.0
+    # whether the fault planes bend along; they stay planes otherwise
+    bend_faults: bool = False
+    # the axes whose outer planes stay planes in any case, as outflow planes do
+    flat: tuple = (False, False, False)
+    # the share of the mesh along x, from its near end to a plane of the lattice,
+    # whose cells stay straight: a run then holds both kinds of cells, which share
+    # the faces in that plane, and those at the far end of a mesh periodic along x
+    straight: float = 0.0
+    # the radius of a sphere that the mesh, a flat layer, is wrapped onto, which
+    # curves its cells as well (see _wrap); 0 leaves it flat
+    sphere: float = 0.0
+    # the radius of a cylinder that the mesh, a flat layer, is wound around in the
+    # same way (see _wind), once if it is as long along x and periodic there: then
+    # its ends meet, and it is a closed ring; 0 leaves it flat
+    cylinder: float = 0.0
     # cubes, each by its position in the lattice, that are left out; the faces
     # around them are absorbing
     holes: tuple = ()
@@ -184,6 +211,10 @@ class Spec:
     def identified(self):
         """Whether the file states a period, for each axis."""
         return tuple(a or b for a, b in zip(self.periodic, self.identify))
+
+    def curved(self):
+        """Whether the cells of the mesh are curved."""
+        return bool(self.bend or self.sphere or self.cylinder)
 
     def placed(self):
         """Whether the run moves the vertices of the file."""
@@ -251,6 +282,15 @@ PRESETS = {
     # condition to satisfy. Three cells per axis is the minimum, hence the size.
     "periodic162": Spec(
         name="periodic162", cells=(3, 3, 3), periodic=(True, True, True)
+    ),
+    # the same with another medium in the half x > 0 (group 2), for what two
+    # media in contact do without any outer boundary
+    "periodic216-halves": Spec(
+        name="periodic216-halves",
+        cells=(4, 3, 3),
+        size=(400.0 / 3.0, 100.0, 100.0),
+        group_splits=(("x", None),),
+        periodic=(True, True, True),
     ),
     # a fault plane across a column that is periodic along the fault and open
     # across it. A fault that starts out uniform stays uniform there: each side
@@ -459,6 +499,45 @@ del _name, _seed
 # cluster of their own, with the rupture, and the cells beyond, with the volume
 # receivers, in the next. The fault radiates as on fault1d, and its waves cross
 # from one cluster to the other.
+# a layer below z = 0 in cells of 25 m by 25 m by 20 m, under a surface with
+# gravity, between rigid walls and on a rigid bottom, if the case makes the
+# Dirichlet faces such; and wrapped onto a sphere, of which it covers 60 degrees
+# in longitude and in latitude (see ocean.py)
+PRESETS["layer192"] = Spec(
+    name="layer192",
+    cells=(4, 4, 2),
+    size=(100.0, 100.0, 40.0),
+    origin=(-50.0, -50.0, -40.0),
+    boundary=(
+        ("all", FACE_TYPES["dirichlet"]),
+        ("zmax", FACE_TYPES["free-surface-gravity"]),
+    ),
+)
+PRESETS["layer192-sphere"] = replace(
+    PRESETS["layer192"], name="layer192-sphere", sphere=300.0 / np.pi
+)
+# a ring around the axis y, closed in itself and periodic along it, of two layers
+# of 20 m, the outer one of which is group 2: they meet along a cylinder with the
+# radius of 60 m (see ring.py). And the same with a fault along this cylinder.
+PRESETS["ring432"] = Spec(
+    name="ring432",
+    cells=(12, 3, 2),
+    size=(120.0 * np.pi, 90.0, 40.0),
+    origin=(0.0, -45.0, -20.0),
+    group_splits=(("z", None),),
+    periodic=(True, True, False),
+    cylinder=60.0,
+)
+PRESETS["ring432-fault"] = replace(
+    PRESETS["ring432"], name="ring432-fault", faults=(("z", None),)
+)
+# and this one upright, around the axis z: with normals that are all horizontal, the
+# strike of its fault goes around the ring and the dip along the axis everywhere (see
+# ringfault.py)
+PRESETS["ring432-fault-upright"] = replace(
+    PRESETS["ring432-fault"], name="ring432-fault-upright", rotation=(("x", 90.0),)
+)
+
 PRESETS["fault1d-lts"] = replace(
     PRESETS["fault1d"],
     name="fault1d-lts",
@@ -470,6 +549,23 @@ PRESETS["fault1d-lts"] = replace(
 # cluster of their own, as those of fault1d-lts.
 PRESETS["box48-lts"] = replace(
     PRESETS["box48-relabel"], name="box48-lts", planes=(("x", (-50.0, -42.0, 50.0)),)
+)
+
+# two material groups separated by a plane, the cells of the near one so thin that
+# the plane also separates two clusters of local time stepping, whichever side is
+# of the higher order. A step carries what happens at the outer ends of the mesh
+# across one cell: three layers of cubes to each side of the plane keep it from
+# the receivers next to the plane for six steps. One of the receivers of the
+# cases lies in the near half, the others in the far one.
+PRESETS["mat324-lts"] = Spec(
+    name="mat324-lts",
+    cells=(6, 3, 3),
+    size=(186.0, 100.0, 100.0),
+    origin=(-52.0, -50.0, -50.0),
+    boundary=(("xmin", 5), ("xmax", 5)),
+    group_splits=(("x", None),),
+    periodic=(False, True, True),
+    planes=(("x", (-52.0, -47.0, -42.0, -37.0, 20.0, 77.0, 134.0)),),
 )
 
 # The exact solution at all sides of a box, whose cells about the middle are
@@ -500,7 +596,8 @@ PRESETS["ocean120-lts"] = replace(
 )
 
 # periodic in all directions, with two layers of thin cells in its middle, which take
-# a smaller step than the others: for local time stepping
+# a smaller step than the others: for local time stepping, and for the patchworks
+# of many configurations (Spec.patches)
 PRESETS["periodic324-lts"] = Spec(
     name="periodic324-lts",
     cells=(6, 3, 3),
@@ -508,6 +605,20 @@ PRESETS["periodic324-lts"] = Spec(
     periodic=(True, True, True),
     planes=(("x", (-88.0, -48.0, -8.0, 0.0, 8.0, 48.0, 88.0)),),
 )
+# and between free surfaces instead
+PRESETS["box324-lts"] = replace(
+    PRESETS["periodic324-lts"], name="box324-lts", periodic=(False, False, False)
+)
+
+# a fault along the plane between the two groups, for the faults whose sides
+# compute in different configurations
+for _name, _base in (
+    ("matfault48", "mat48"),
+    ("periodic216-fault", "periodic216-halves"),
+    ("fault324-lts", "mat324-lts"),
+):
+    PRESETS[_name] = replace(PRESETS[_base], name=_name, faults=(("x", None),))
+del _name, _base
 
 # fault1d turned in space, for a fault that dips by 60 or 30 degrees and a
 # horizontal one, each of which strikes along no axis. A turn about x first
@@ -526,6 +637,57 @@ for _name, _rotation in TURNED.items():
 del _name, _rotation
 
 
+# meshes of curved cells, for the configurations that hold them (CURVILINEAR):
+# the surfaces between the groups and the free surfaces of mat48 are curved as
+# well. The fault between two groups bends along; those of the column of fault1d
+# and the outflow planes about it stay planes, for which the exact solution holds.
+BENT = {
+    "mat48": False,
+    "periodic162": False,
+    "periodic216-halves": False,
+    "fault1d": False,
+    "fault1d-bimaterial": False,
+    "fault1d-long-bimaterial": False,
+    "matfault48": True,
+    "periodic216-fault": True,
+}
+for _name, _faults in BENT.items():
+    PRESETS[f"{_name}-bent"] = replace(
+        PRESETS[_name], name=f"{_name}-bent", bend=0.03, bend_faults=_faults
+    )
+del _name, _faults
+
+# an open box under a free surface, all of them curved: for the layer that SeisSol
+# puts in front of the absorbing boundary
+PRESETS["surface96-bent"] = replace(
+    PRESETS["open96"],
+    name="surface96-bent",
+    boundary=(("all", 5), ("zmax", 1)),
+    bend=0.03,
+)
+
+# periodic324-lts with straight cells up to its thin layers, and with curved ones
+# from there on; the same with a fault along the curved surface between the thin
+# layers and the cells behind them; and between free surfaces instead of periodic
+PRESETS["periodic324-lts-bent"] = replace(
+    PRESETS["periodic324-lts"],
+    name="periodic324-lts-bent",
+    bend=0.03,
+    bend_faults=True,
+    straight=80.0 / 176.0,
+)
+PRESETS["periodic324-lts-fault-bent"] = replace(
+    PRESETS["periodic324-lts-bent"],
+    name="periodic324-lts-fault-bent",
+    faults=(("x", 4),),
+)
+PRESETS["box324-lts-bent"] = replace(
+    PRESETS["periodic324-lts-bent"],
+    name="box324-lts-bent",
+    periodic=(False, False, False),
+)
+
+
 # --------------------------------------------------------------------------
 # construction
 # --------------------------------------------------------------------------
@@ -542,10 +704,17 @@ class Mesh:
     tags: np.ndarray  # (nc, 4) int, in PUML face order
     groups: np.ndarray  # (nc,) int
     identify: np.ndarray = None  # (nv,) int, only for periodic meshes
+    # (nc, 6, 3) float64, the midpoints of the edges in the order of gmsh, only
+    # for meshes with curved cells
+    midpoints: np.ndarray = None
 
     def stored(self):
         """The coordinates of the vertices in the file."""
         return self.spec.stored(self.coords)
+
+    def stored_midpoints(self):
+        """The coordinates of the midpoints of the edges in the file, in one row."""
+        return self.spec.stored(self.midpoints.reshape(-1, 3)).reshape(-1)
 
     def stored_tags(self):
         """The tags in the file."""
@@ -658,6 +827,99 @@ def _vertices(spec):
                 coords[vertex, axis] += spec.skew * spacing[axis] * offset
 
     return coords, lattice
+
+
+# The pairs of vertices whose edges the midpoints of a tetrahedron of the second
+# order lie on, in the order of gmsh, in which a mesh file gives them.
+GMSH_EDGES = ((0, 1), (1, 2), (2, 0), (3, 0), (3, 2), (3, 1))
+
+# The phases of the displacement along each axis (rows) with the position along
+# the other two, so that it is zero at none of the vertices.
+BEND_PHASES = ((0.0, 0.4, 1.7), (2.3, 0.0, 0.9), (1.2, 2.9, 0.0))
+
+
+def _bend(spec, points):
+    """The points of a mesh moved by its smooth displacement (Spec.bend): along
+    each axis by a wave over the other two, of a period of the size of the mesh,
+    so that both ends of a periodic mesh move alike. What lies inside the mesh
+    bends along, and so do the outer planes, but for outflow planes, which take
+    waves along their normal only, and for those of the axes Spec.flat; a fault
+    plane stays a plane, unless Spec.bend_faults is set. Where a part of the mesh
+    stays straight (Spec.straight), the displacement rises from zero beyond it, and
+    falls to zero again at the far end."""
+    size = np.asarray(spec.size, dtype=np.float64)
+    position = (points - np.asarray(spec.resolved_origin())) / size
+    tags = spec.boundary_tags()
+    faults = _normalise_planes(spec, spec.faults)
+    bending = [tag for name, tag in FACE_TYPES.items() if name != "outflow"]
+    share = np.ones(points.shape[0])
+    if spec.straight:
+        beyond = (position[:, 0] - spec.straight) / (1.0 - spec.straight)
+        share = np.sin(np.pi * beyond) ** 2
+        # exactly, for the cells there to be straight
+        share[(beyond < 1e-12) | (beyond > 1.0 - 1e-12)] = 0.0
+    moved = np.array(points, dtype=np.float64)
+    for axis, name in enumerate(AXES):
+        displacement = spec.bend * size[axis] * share
+        for other in range(3):
+            if other != axis:
+                displacement *= np.sin(
+                    2.0 * np.pi * position[:, other] + BEND_PHASES[axis][other]
+                )
+        still = []
+        if not spec.bend_faults:
+            still += [index / spec.cells[axis] for of, index in faults if of == axis]
+        if spec.flat[axis] or not all(
+            tags[f"{name}{end}"] in bending for end in ("min", "max")
+        ):
+            displacement *= np.sin(np.pi * position[:, axis])
+            still += [0.0, 1.0]
+        for plane in still:
+            if 0.0 < plane < 1.0:
+                displacement *= np.sin(2.0 * np.pi * (position[:, axis] - plane))
+            # exactly, where the sine rounds
+            displacement[np.abs(position[:, axis] - plane) < 1e-12] = 0.0
+        moved[:, axis] += displacement
+    return moved
+
+
+def _wrap(spec, points):
+    """The points of a flat layer wrapped onto a sphere of the radius
+    Spec.sphere: x and y become the lengths of the arcs along the equator and
+    along a meridian on the sphere itself, which the plane z = 0 becomes, and z
+    the height above it. The axis of the sphere is y, and its center lies below
+    the origin, which stays where it is."""
+    longitude, latitude = points[:, 0] / spec.sphere, points[:, 1] / spec.sphere
+    distance = spec.sphere + points[:, 2]
+    return np.column_stack(
+        (
+            distance * np.cos(latitude) * np.sin(longitude),
+            distance * np.sin(latitude),
+            distance * np.cos(latitude) * np.cos(longitude) - spec.sphere,
+        )
+    )
+
+
+def _wind(spec, points):
+    """The points of a flat layer wound around a cylinder of the radius
+    Spec.cylinder: x becomes the length of the arc on the cylinder itself, which
+    the plane z = 0 becomes, and z the height above it. The axis of the cylinder is
+    y, and the angle grows from the direction z towards x."""
+    angle, distance = points[:, 0] / spec.cylinder, spec.cylinder + points[:, 2]
+    return np.column_stack(
+        (distance * np.sin(angle), points[:, 1], distance * np.cos(angle))
+    )
+
+
+def _curve(spec, points):
+    """The points of a mesh where its curved cells have them."""
+    if spec.bend:
+        points = _bend(spec, points)
+    if spec.sphere:
+        points = _wrap(spec, points)
+    if spec.cylinder:
+        points = _wind(spec, points)
+    return points
 
 
 def _vertex_ids(spec):
@@ -779,7 +1041,15 @@ def _assign_tags(spec, connect, lattice):
     return tags
 
 
-def _assign_groups(spec, cubes):
+def _assign_groups(spec, cubes, places):
+    """The groups of the cells, given by their cubes and their places in those."""
+    if spec.patches:
+        draws = [
+            _jitter(cube, 4 + place, spec.seed) for cube, place in zip(cubes, places)
+        ]
+        groups = np.empty(len(cubes), dtype=np.int64)
+        groups[np.argsort(draws)] = np.resize(spec.patches, len(cubes))
+        return groups
     splits = _normalise_planes(spec, spec.group_splits)
     groups = np.full(len(cubes), spec.group_base, dtype=np.int64)
     for offset, (axis, index) in enumerate(splits):
@@ -854,6 +1124,8 @@ def build(spec):
     cells = _kuhn_cells(spec)
     permutation = _sort_cells(cells, spec.order)
     cubes = [cells[n][0] for n in permutation]
+    # _kuhn_cells lists the cells of a cube one after the other
+    places = [n % 6 for n in permutation]
     connect = np.array([cells[n][1] for n in permutation], dtype=np.int64)
     connect = _fix_orientation(coords, connect)
     classes = None
@@ -862,6 +1134,9 @@ def build(spec):
     identify = _assign_identify(spec, lattice)
     if classes is not None:
         identify = classes[identify]
+    straight = coords
+    if spec.curved():
+        coords = _curve(spec, coords)
     if spec.rotation:
         # a rotation keeps the orientation of the cells, and the lattice, from
         # which the tags and the periodicity follow
@@ -869,14 +1144,27 @@ def build(spec):
     if spec.placed():
         # the cells of the file are right-handed, also if the run mirrors them
         connect = _fix_orientation(spec.stored(coords), connect)
+    midpoints = None
+    if spec.curved():
+        ends = np.array(GMSH_EDGES)
+        # both cells of an edge take the same midpoint, in whichever direction
+        # each of them has it
+        middle = 0.5 * (
+            straight[connect[:, ends[:, 0]]] + straight[connect[:, ends[:, 1]]]
+        )
+        midpoints = _curve(spec, middle.reshape(-1, 3))
+        if spec.rotation:
+            midpoints = midpoints @ spec.rotation_matrix().T
+        midpoints = midpoints.reshape(middle.shape)
     return Mesh(
         spec=spec,
         coords=coords,
         lattice=lattice,
         connect=connect,
         tags=_assign_tags(spec, connect, lattice),
-        groups=_assign_groups(spec, cubes),
+        groups=_assign_groups(spec, cubes, places),
         identify=identify,
+        midpoints=midpoints,
     )
 
 
@@ -1022,6 +1310,20 @@ def write(mesh, path):
                 ("topology-format", topology_format),
             ):
                 handle.attrs.create(name, value, dtype=ascii_str)
+        if mesh.midpoints is not None:
+            # the order of every cell and its nodes beyond the vertices, one cell
+            # after the other, each from where the offsets say (see
+            # docs/curvilinear-elements.rst)
+            cells, values = mesh.midpoints.shape[0], mesh.midpoints[0].size
+            handle.create_dataset("order", data=np.full(cells, 2, dtype=np.uint8))
+            nodes = handle.create_dataset(
+                "geometry_ho", data=mesh.stored_midpoints().astype(np.float64)
+            )
+            nodes.attrs.create("node-ordering", "gmsh", dtype=ascii_str)
+            handle.create_dataset(
+                "geometry_ho_offsets",
+                data=(np.arange(cells + 1) * values).astype(np.uint64),
+            )
     return path
 
 
@@ -1063,12 +1365,15 @@ def manifest(mesh, mesh_path):
     numerics.
     """
     digests = {}
-    for name, array in (
+    datasets = [
         ("connect", mesh.connect.astype(np.uint64)),
         ("geometry", mesh.stored().astype(np.float64)),
         ("group", mesh.groups.astype(np.int32)),
         ("boundary", encode_boundary(mesh.stored_tags(), mesh.spec.boundary_format)),
-    ):
+    ]
+    if mesh.midpoints is not None:
+        datasets.append(("geometry_ho", mesh.stored_midpoints().astype(np.float64)))
+    for name, array in datasets:
         digests[name] = hashlib.sha256(
             np.ascontiguousarray(array).tobytes()
         ).hexdigest()
@@ -1180,7 +1485,82 @@ def block_distribution(entities, ranks):
     return [per_rank + 1] * missing + [per_rank] * (ranks - missing)
 
 
-def validate(coords, connect, tags, groups, identify, label, rank_counts=(2, 3, 4)):
+def shape_functions(points):
+    """The shape functions of a tetrahedron of the second order at points given
+    by their coordinates 1 to 3 of the four barycentric ones, points by nodes,
+    and their derivatives along these three, points by nodes by directions: the
+    vertices first, then the midpoints of GMSH_EDGES."""
+    points = np.atleast_2d(points)
+    barycentric = np.column_stack([1.0 - points.sum(axis=1), points])
+    slopes = np.vstack([[-1.0, -1.0, -1.0], np.eye(3)])
+    values = [barycentric[:, k] * (2.0 * barycentric[:, k] - 1.0) for k in range(4)]
+    derivatives = [
+        (4.0 * barycentric[:, k] - 1.0)[:, None] * slopes[k] for k in range(4)
+    ]
+    for a, b in GMSH_EDGES:
+        values.append(4.0 * barycentric[:, a] * barycentric[:, b])
+        derivatives.append(
+            4.0 * barycentric[:, a, None] * slopes[b]
+            + 4.0 * barycentric[:, b, None] * slopes[a]
+        )
+    return np.stack(values, axis=1), np.stack(derivatives, axis=1)
+
+
+def validate_midpoints(report, coords, connect, midpoints, topology):
+    """Check the cells of a mesh of the second order: that the map of each has a
+    positive Jacobian determinant, and that all cells of an edge bend it alike,
+    so that their faces fit."""
+    nodes = np.concatenate([coords[connect], midpoints], axis=1)
+    samples = np.array(
+        [(i, j, k) for i in range(5) for j in range(5 - i) for k in range(5 - i - j)]
+    )
+    _, derivatives = shape_functions(samples / 4.0)
+    determinants = np.linalg.det(np.einsum("cni,pnj->cpij", nodes, derivatives))
+    report.require(
+        bool(np.all(determinants > 0.0)),
+        f"{int(np.sum(np.any(determinants <= 0.0, axis=1)))} curved cells fold over",
+    )
+
+    offsets = {}
+    largest = 0.0
+    apart = 0
+    for cell in range(connect.shape[0]):
+        for index, (a, b) in enumerate(GMSH_EDGES):
+            ends = coords[connect[cell, [a, b]]]
+            offset = midpoints[cell, index] - ends.mean(axis=0)
+            length = np.linalg.norm(ends[1] - ends[0])
+            largest = max(largest, np.linalg.norm(offset) / length)
+            # an edge of a periodic mesh is told from another between the same
+            # vertices by its direction
+            key = tuple(sorted((int(topology[cell, a]), int(topology[cell, b]))))
+            alike = [
+                known
+                for direction, known in offsets.setdefault(key, [])
+                if np.allclose(np.abs(direction), np.abs(ends[1] - ends[0]), atol=1e-6)
+            ]
+            if alike and not np.allclose(
+                alike[0], offset, rtol=0.0, atol=1e-9 * length
+            ):
+                apart += 1
+            offsets[key].append((ends[1] - ends[0], offset))
+    report.require(apart == 0, f"{apart} edges bend differently in two of their cells")
+    report.note(
+        "curved cells: edges off the straight line by up to "
+        f"{largest:.3f} of their length, smallest Jacobian determinant "
+        f"{(determinants.min(axis=1) / determinants.mean(axis=1)).min():.3f} of the mean"
+    )
+
+
+def validate(
+    coords,
+    connect,
+    tags,
+    groups,
+    identify,
+    label,
+    rank_counts=(2, 3, 4),
+    midpoints=None,
+):
     """Check everything SeisSol will later assume about the mesh."""
     report = Report(label)
     cells, vertices = connect.shape[0], coords.shape[0]
@@ -1286,6 +1666,9 @@ def validate(coords, connect, tags, groups, identify, label, rank_counts=(2, 3, 
         )
         report.note(f"{ranks} ranks: {sizes} cells, {cut} faces cut")
 
+    if midpoints is not None and np.all(volume > 0.0):
+        validate_midpoints(report, coords, connect, midpoints, topology)
+
     if cells > 200:
         report.note(f"{cells} cells is beyond what this tooling is meant for")
     return report
@@ -1293,6 +1676,19 @@ def validate(coords, connect, tags, groups, identify, label, rank_counts=(2, 3, 
 
 # the datasets that state the period of a mesh, and the format each belongs to
 PERIOD_DATASETS = {"topology": "identify-face", "identify": "identify-vertex"}
+
+
+def read_midpoints(handle):
+    """The midpoints of the edges of all cells of a mesh file of the second
+    order, cells by GMSH_EDGES by directions; None for one of straight cells."""
+    if "geometry_ho" not in handle:
+        return None
+    cells = handle["connect"].shape[0]
+    order = handle["order"][:]
+    offsets = handle["geometry_ho_offsets"][:]
+    if np.any(order != 2) or not np.array_equal(offsets, 18 * np.arange(cells + 1)):
+        raise ValueError("only meshes whose cells are all of the second order are read")
+    return handle["geometry_ho"][:].reshape(cells, 6, 3)
 
 
 def infer_formats(handle, boundary_format=None):
@@ -1373,6 +1769,7 @@ def validate_file(path, label=None, boundary_format=None, numbers=()):
             for name, topology_format in PERIOD_DATASETS.items()
             if name in handle
         }
+        midpoints = read_midpoints(handle)
 
     identify = periods.get("identify-vertex")
     if identify is None and "identify-face" in periods:
@@ -1385,7 +1782,15 @@ def validate_file(path, label=None, boundary_format=None, numbers=()):
         )
 
     tags = conditions(decode_boundary(raw, resolved), numbers)
-    inner = validate(coords, connect, tags, groups, identify, label or str(path))
+    inner = validate(
+        coords,
+        connect,
+        tags,
+        groups,
+        identify,
+        label or str(path),
+        midpoints=midpoints,
+    )
     inner.notes.insert(0, f"boundary format {resolved}")
     for warning in warnings:
         inner.notes.append(f"warning: {warning}")
@@ -1493,6 +1898,15 @@ def _parse_plane(entries):
     return tuple(parsed)
 
 
+def _parse_groups(text):
+    try:
+        return tuple(int(group) for group in text.split(","))
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(
+            f"expected the numbers of groups, got {text!r}"
+        ) from error
+
+
 def _apply_overrides(spec, args):
     changes = {}
     if args.cells is not None:
@@ -1509,6 +1923,8 @@ def _apply_overrides(spec, args):
         changes["group_splits"] = _parse_plane(args.group_split)
     if args.group_base is not None:
         changes["group_base"] = args.group_base
+    if args.patches is not None:
+        changes["patches"] = args.patches
     if args.periodic:
         changes["periodic"] = _parse_axes(args.periodic)
     if args.identify:
@@ -1517,6 +1933,12 @@ def _apply_overrides(spec, args):
         changes["skew"] = args.skew
     if args.seed is not None:
         changes["seed"] = args.seed
+    if args.bend is not None:
+        changes["bend"] = args.bend
+    if args.flat:
+        changes["flat"] = _parse_axes(args.flat)
+    if args.straight is not None:
+        changes["straight"] = args.straight
     if args.order is not None:
         changes["order"] = args.order
     if args.boundary_format is not None:
@@ -1558,10 +1980,31 @@ def _add_override_arguments(parser):
     )
     parser.add_argument("--group-base", type=int)
     parser.add_argument(
+        "--patches",
+        type=_parse_groups,
+        metavar="GROUP,...",
+        help="the groups of a patchwork, which every cell takes one of on its own",
+    )
+    parser.add_argument(
         "--periodic", action="append", default=[], metavar="AXIS", help="identify axis"
     )
     parser.add_argument("--skew", type=float, help="displacement as a fraction of h")
     parser.add_argument("--seed", type=int)
+    parser.add_argument(
+        "--bend", type=float, help="curve the cells, by a fraction of the size"
+    )
+    parser.add_argument(
+        "--flat",
+        action="append",
+        default=[],
+        metavar="AXIS",
+        help="axis whose outer planes stay planes in a curved mesh",
+    )
+    parser.add_argument(
+        "--straight",
+        type=float,
+        help="keep the cells straight in this share of the mesh along x",
+    )
     parser.add_argument(
         "--order",
         choices=("lexicographic", "morton", "slab-x", "slab-y", "slab-z"),
@@ -1610,11 +2053,22 @@ def _command_list(args):
         details = [f"{spec.cell_count()} cells"]
         if spec.skew:
             details.append(f"skew {spec.skew}")
+        if spec.bend:
+            where = f" beyond {spec.straight:.3g} of x" if spec.straight else ""
+            details.append(f"curved cells (bend {spec.bend}{where})")
+        if spec.sphere:
+            details.append(f"curved cells (on a sphere of radius {spec.sphere:g})")
+        if spec.cylinder:
+            details.append(
+                f"curved cells (around a cylinder of radius {spec.cylinder:g})"
+            )
         if spec.faults:
             details.append("fault")
         if any(spec.periodic):
             details.append("periodic")
-        if spec.group_splits:
+        if spec.patches:
+            details.append(f"a patchwork of {len(spec.patches)} groups")
+        elif spec.group_splits:
             details.append("groups")
         if spec.relabel:
             details.append(f"vertex ids at random (seed {spec.relabel})")
@@ -1715,20 +2169,42 @@ def _command_self_test(args):
     return 1 if failed else 0
 
 
-def locate(coords, connect, point):
+def locate(coords, connect, point, midpoints=None):
     """Return the smallest barycentric coordinate of a point in its cell.
 
     The value is negative if no cell contains the point, zero if it lies on a
-    face, an edge or a vertex, and positive if it is strictly interior.
+    face, an edge or a vertex, and positive if it is strictly interior. In a
+    curved cell (`midpoints`), the coordinates are those of the reference cell
+    that its map takes to the point.
     """
     best = -np.inf
-    for cell in connect:
+    for index, cell in enumerate(connect):
         x = coords[cell]
         frame = np.column_stack([x[1] - x[0], x[2] - x[0], x[3] - x[0]])
         local = np.linalg.solve(frame, np.asarray(point) - x[0])
+        # the cells whose edges bend by a few percent of their length hold
+        # nothing that lies far outside of the straight ones
+        if midpoints is not None and min(1.0 - local.sum(), *local) > -0.5:
+            local = _invert(np.vstack([x, midpoints[index]]), point, local)
         smallest = min(1.0 - local.sum(), *local)
         best = max(best, smallest)
     return best
+
+
+def _invert(nodes, point, start):
+    """The coordinates of the reference cell that the map of a tetrahedron of the
+    second order takes to a point, by Newton's method."""
+    local = np.array(start)
+    for _ in range(50):
+        values, derivatives = shape_functions(local)
+        step = np.linalg.solve(
+            nodes.T @ derivatives[0], np.asarray(point) - nodes.T @ values[0]
+        )
+        local += step
+        if np.abs(step).max() < 1e-13:
+            return local
+    # a point that the cell does not hold
+    return np.full(3, -np.inf)
 
 
 def locate_on_fault(coords, connect, tags, point, tolerance=1e-9):
@@ -1778,6 +2254,7 @@ def _command_locate(args):
         with h5py.File(path, "r") as handle:
             coords = handle["geometry"][:]
             connect = handle["connect"][:].astype(np.int64)
+            midpoints = read_midpoints(handle)
             if args.fault:
                 boundary_format, _, _ = infer_formats(handle)
                 tags = conditions(
@@ -1786,7 +2263,7 @@ def _command_locate(args):
         if args.fault:
             margins = [locate_on_fault(coords, connect, tags, p) for p in points]
         else:
-            margins = [locate(coords, connect, point) for point in points]
+            margins = [locate(coords, connect, point, midpoints) for point in points]
         worst = min(margins)
         ok = worst >= args.margin
         failed |= not ok

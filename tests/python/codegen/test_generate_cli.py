@@ -58,6 +58,7 @@ class TestGenerateArgparse:
         for flag in [
             "--equations",
             "--matricesDir",
+            "--basis",
             "--outputDir",
             "--host_arch",
             "--device_backend",
@@ -73,8 +74,6 @@ class TestGenerateArgparse:
             "--gemm_tools",
             "--device_codegen",
             "--drQuadRule",
-            "--enable_premultiply_flux",
-            "--disable_premultiply_flux",
             "--executable_libxsmm",
             "--executable_pspamm",
         ]:
@@ -103,15 +102,6 @@ class TestGenerateArgparse:
     def test_non_integer_vectorsize_rejected(self):
         result = run_generate("--vectorsize", "quarter")
         assert result.returncode == 2
-
-    def test_mutually_inverse_flux_flags(self):
-        # --enable_premultiply_flux and --disable_premultiply_flux are paired
-        # via store_true/store_false on the same dest. The LAST one wins.
-        # We test just that neither crashes the parser.
-        r1 = run_generate("--enable_premultiply_flux", "--help")
-        r2 = run_generate("--disable_premultiply_flux", "--help")
-        assert r1.returncode == 0
-        assert r2.returncode == 0
 
 
 # =============================================================================
@@ -225,6 +215,47 @@ class TestPlatformDerivation:
 # =============================================================================
 
 
+def collect_for_a_device(tmp_path, device_codegen, *more, device_backend="cuda"):
+    """Run the step of CMake (--mode collect) for a device; `more` overrides arguments."""
+    return run_generate(
+        "--equations",
+        "elastic",
+        "--matricesDir",
+        str(SEISSOL_ROOT / "codegen" / "matrices"),
+        "--outputDir",
+        str(tmp_path / "out"),
+        "--host_arch",
+        "hsw",
+        "--order",
+        "3",
+        "--precision",
+        "s",
+        "--numMechanisms",
+        "0",
+        "--memLayout",
+        "auto",
+        "--multipleSimulations",
+        "1",
+        "--PlasticityMethod",
+        "ip",
+        "--gemm_tools",
+        "none",
+        "--drQuadRule",
+        "dunavant",
+        "--device_backend",
+        device_backend,
+        "--device_arch",
+        "sm_90",
+        "--device_vendor",
+        "nvidia",
+        "--device_codegen",
+        device_codegen,
+        "--mode",
+        "collect",
+        *more,
+    )
+
+
 class TestConfigurationsOfOneExecutable:
     """Configurations that cannot share an executable stop generate.py at once.
 
@@ -254,44 +285,7 @@ class TestConfigurationsOfOneExecutable:
         ]
         path = tmp_path / "configs.json"
         path.write_text(json.dumps(configs), encoding="utf-8")
-        return run_generate(
-            "--equations",
-            "elastic",
-            "--matricesDir",
-            str(SEISSOL_ROOT / "codegen" / "matrices"),
-            "--outputDir",
-            str(tmp_path / "out"),
-            "--host_arch",
-            "hsw",
-            "--order",
-            "3",
-            "--precision",
-            "s",
-            "--numMechanisms",
-            "0",
-            "--memLayout",
-            "auto",
-            "--multipleSimulations",
-            "1",
-            "--PlasticityMethod",
-            "ip",
-            "--gemm_tools",
-            "none",
-            "--drQuadRule",
-            "dunavant",
-            "--device_backend",
-            "cuda",
-            "--device_arch",
-            "sm_90",
-            "--device_vendor",
-            "nvidia",
-            "--device_codegen",
-            device_codegen,
-            "--configs",
-            str(path),
-            "--mode",
-            "collect",
-        )
+        return collect_for_a_device(tmp_path, device_codegen, "--configs", str(path))
 
     def test_chainforge_takes_one_precision_per_executable(self, tmp_path):
         result = self.collect(
@@ -312,3 +306,37 @@ class TestConfigurationsOfOneExecutable:
             tmp_path, ["elastic-o3-f32", "elastic-o3-f64"], "tensorforge"
         )
         assert self.MIXED_PRECISIONS not in result.stderr
+
+
+# =============================================================================
+# The layout rule of the device code generator
+# =============================================================================
+
+
+class TestDeviceLayoutRule:
+    """--device_layout_rule (DEVICE_LAYOUT_RULE) without what it needs stops generate.py at once,
+    rather than leave the tensors as they are."""
+
+    @pytest.mark.parametrize(
+        "device_backend,device_codegen",
+        [("none", "tensorforge"), ("cuda", "gemmforge-chainforge")],
+    )
+    def test_it_is_the_one_of_tensorforge(
+        self, tmp_path, device_backend, device_codegen
+    ):
+        result = collect_for_a_device(
+            tmp_path,
+            device_codegen,
+            "--device_layout_rule",
+            device_backend=device_backend,
+        )
+        assert result.returncode != 0
+        assert "it needs a GPU build with TensorForge" in result.stderr
+
+    @pytest.mark.parametrize("override", ["--vectorsize", "--alignment"])
+    def test_it_excludes_other_paddings(self, tmp_path, override):
+        result = collect_for_a_device(
+            tmp_path, "tensorforge", "--device_layout_rule", override, "128"
+        )
+        assert result.returncode != 0
+        assert "cannot be combined with OVERRIDE_VECTORSIZE" in result.stderr

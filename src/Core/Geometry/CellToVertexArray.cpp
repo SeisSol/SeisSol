@@ -9,8 +9,11 @@
 
 #include "CellToVertexArray.h"
 
+#include "Config.h"
 #include "Core/Common/Constants.h"
+#include "Core/Geometry/CellGeometry.h"
 #include "Core/Geometry/CellTransform.h"
+#include "Core/Geometry/IsoparametricTransform.h"
 #include "Core/Geometry/MeshDefinition.h"
 #include "Core/Geometry/MeshReader.h"
 #include "Core/Geometry/PUMLReader.h"
@@ -20,7 +23,6 @@
 #include <cassert>
 #include <cstddef>
 #include <memory>
-#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -51,10 +53,37 @@ std::array<Eigen::Vector3d, Cell::NumVertices>
 CellToVertexArray::CellToVertexArray(size_t size,
                                      CellToVertexFunction elementCoordinates,
                                      CellToGroupFunction elementGroups,
+                                     CellToTransformFunction elementTransform,
                                      CellToVertexFunction modelCoordinates)
     : size(size), elementCoordinates(std::move(elementCoordinates)),
-      elementGroups(std::move(elementGroups)),
+      elementGroups(std::move(elementGroups)), elementTransform(std::move(elementTransform)),
       modelCoordinates(modelCoordinates ? std::move(modelCoordinates) : this->elementCoordinates) {}
+
+std::unique_ptr<seissol::geometry::CellTransform>
+    CellToVertexArray::transformOf(size_t index) const {
+  if (elementTransform) {
+    return elementTransform(index);
+  }
+  return std::make_unique<seissol::geometry::AffineTransform>(elementCoordinates(index));
+}
+
+std::unique_ptr<seissol::geometry::CellTransform>
+    CellToVertexArray::modelTransformOf(size_t index) const {
+  const auto places = modelCoordinates(index);
+  if (!elementTransform) {
+    return std::make_unique<seissol::geometry::AffineTransform>(places);
+  }
+  auto transform = elementTransform(index);
+  const auto vertices = elementCoordinates(index);
+  if (places == vertices) {
+    return transform;
+  }
+  std::array<Eigen::Vector3d, Cell::NumVertices> moves;
+  for (std::size_t i = 0; i < Cell::NumVertices; ++i) {
+    moves[i] = places[i] - vertices[i];
+  }
+  return std::make_unique<seissol::geometry::MovedTransform>(std::move(transform), moves);
+}
 
 CellToVertexArray
     CellToVertexArray::fromMeshReader(const seissol::geometry::MeshReader& meshReader) {
@@ -73,6 +102,10 @@ CellToVertexArray
         return verts;
       },
       [&](size_t index) { return elements[index].group; },
+      meshReader.geometryOrder() > 1 ? CellToTransformFunction([&meshReader](size_t index) {
+        return seissol::geometry::cellTransformOf(index, meshReader);
+      })
+                                     : CellToTransformFunction{},
       [&](size_t index) { return vectorsOf(meshReader.modelVertices(elements[index])); });
 }
 
@@ -98,12 +131,21 @@ CellToVertexArray
     return x;
   };
   const auto groupOf = [groups](size_t cell) { return groups[cell]; };
+  // the nodes of a higher order travel with the cells only where the build has curved ones
+  const auto transformOf = BuildCurvilinear && arrays.highOrder.order.valid()
+                               ? CellToTransformFunction(seissol::geometry::cellTransformsOf(
+                                     mesh, arrays.highOrder, vertexOrders))
+                               : CellToTransformFunction{};
   if (!arrays.extruded.valid()) {
-    return CellToVertexArray(elements.size(), coordinates, groupOf);
+    return CellToVertexArray(elements.size(), coordinates, groupOf, transformOf);
   }
   const auto extruded = mesh.raggedData(arrays.extruded);
   return CellToVertexArray(
-      elements.size(), coordinates, groupOf, [coordinates, extruded, &vertexOrders](size_t cell) {
+      elements.size(),
+      coordinates,
+      groupOf,
+      transformOf,
+      [coordinates, extruded, &vertexOrders](size_t cell) {
         return extruded.count(cell) == 0
                    ? coordinates(cell)
                    : vectorsOf(geometry::extrudedCellOf(extruded.begin(cell), vertexOrders[cell])
@@ -129,6 +171,31 @@ CellToVertexArray CellToVertexArray::fromVectors(
       [&](size_t i) { return groups[i]; });
 }
 
+CellToVertexArray CellToVertexArray::fromVectors(
+    const std::vector<std::array<std::array<double, Cell::Dim>, Cell::NumVertices>>& vertices,
+    const std::vector<int>& groups,
+    std::size_t order,
+    const std::vector<std::vector<CoordinateT>>& nodes,
+    const std::vector<std::array<std::array<double, Cell::Dim>, Cell::NumVertices>>&
+        modelVertices) {
+  auto array = fromVectors(vertices, groups);
+  assert(modelVertices.size() == vertices.size());
+  array.modelCoordinates = [&modelVertices](size_t idx) { return vectorsOf(modelVertices[idx]); };
+  if (order > 1) {
+    assert(nodes.size() == vertices.size());
+    array.elementTransform = [order, &nodes](size_t idx) {
+      std::vector<seissol::geometry::CellTransform::VectorEigenT> cellNodes;
+      cellNodes.reserve(nodes[idx].size());
+      for (const auto& node : nodes[idx]) {
+        cellNodes.emplace_back(node[0], node[1], node[2]);
+      }
+      return std::unique_ptr<seissol::geometry::CellTransform>(
+          std::make_unique<seissol::geometry::IsoparametricTransform>(order, cellNodes));
+    };
+  }
+  return array;
+}
+
 CellToVertexArray CellToVertexArray::join(std::vector<CellToVertexArray> arrays) {
   std::size_t totalSize = 0;
   std::vector<std::size_t> sizes(arrays.size());
@@ -137,6 +204,11 @@ CellToVertexArray CellToVertexArray::join(std::vector<CellToVertexArray> arrays)
     offsets[i] = totalSize;
     totalSize += arrays[i].size;
     sizes[i] = totalSize;
+  }
+  // a map per cell only where one of the arrays has curved cells
+  bool curved = false;
+  for (const auto& array : arrays) {
+    curved = curved || static_cast<bool>(array.elementTransform);
   }
   return CellToVertexArray(
       totalSize,
@@ -156,6 +228,15 @@ CellToVertexArray CellToVertexArray::join(std::vector<CellToVertexArray> arrays)
         }
         throw std::out_of_range(std::to_string(idx) + " vs " + std::to_string(totalSize));
       },
+      curved ? CellToTransformFunction([=](size_t idx) {
+        for (std::size_t i = 0; i < sizes.size(); ++i) {
+          if (idx < sizes[i]) {
+            return arrays[i].transformOf(idx - offsets[i]);
+          }
+        }
+        throw std::out_of_range(std::to_string(idx) + " vs " + std::to_string(totalSize));
+      })
+             : CellToTransformFunction{},
       [=](size_t idx) {
         for (std::size_t i = 0; i < sizes.size(); ++i) {
           if (idx < sizes[i]) {
@@ -173,6 +254,10 @@ CellToVertexArray CellToVertexArray::subset(const CellToVertexArray& array,
       shared->size(),
       [array, shared](size_t idx) { return array.elementCoordinates((*shared)[idx]); },
       [array, shared](size_t idx) { return array.elementGroups((*shared)[idx]); },
+      array.elementTransform ? CellToTransformFunction([array, shared](size_t idx) {
+        return array.elementTransform((*shared)[idx]);
+      })
+                             : CellToTransformFunction{},
       [array, shared](size_t idx) { return array.modelCoordinates((*shared)[idx]); });
 }
 
@@ -182,13 +267,13 @@ void cellPointCoordinates(const CellToVertexArray& cells,
                           std::size_t count,
                           double* xyz) {
   const auto pointsPerCell = referencePoints.size();
-  std::optional<seissol::geometry::AffineTransform> transform;
+  std::unique_ptr<seissol::geometry::CellTransform> transform;
   std::size_t transformCell = 0;
   for (std::size_t i = 0; i < count; ++i) {
     const auto point = first + i;
     const auto cell = point / pointsPerCell;
-    if (!transform.has_value() || transformCell != cell) {
-      transform.emplace(cells.modelCoordinates(cell));
+    if (transform == nullptr || transformCell != cell) {
+      transform = cells.modelTransformOf(cell);
       transformCell = cell;
     }
     const auto transformed = transform->refToSpace(referencePoints[point % pointsPerCell]);

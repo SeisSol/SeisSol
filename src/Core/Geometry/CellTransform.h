@@ -14,6 +14,7 @@
 #include <Eigen/LU>
 #include <array>
 #include <cstddef>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -53,8 +54,17 @@ class CellTransform {
   [[nodiscard]] virtual auto refToSpaceJacobian(const VectorEigenT& input) const
       -> MatrixEigenT = 0;
 
-  /// maps a space coordinate back to a reference coordinate
-  [[nodiscard]] virtual auto spaceToRef(const VectorEigenT& input) const -> VectorEigenT;
+  /// maps a space coordinate back to a reference coordinate, which there has to be (see findRef)
+  [[nodiscard]] auto spaceToRef(const VectorEigenT& input) const -> VectorEigenT;
+
+  /**
+   * The reference coordinate that the cell maps to a space coordinate. Far from a curved cell, its
+   * map may not reach a point, or be hard to invert: then there is none. And it may reach a point
+   * more than once, of which at most one is in the reference cell: if there is that one, it is
+   * what the function gives.
+   */
+  [[nodiscard]] virtual auto findRef(const VectorEigenT& input) const
+      -> std::optional<VectorEigenT>;
 
   [[nodiscard]] auto refToSpace(const VectorT& input) const -> VectorT;
 
@@ -85,7 +95,7 @@ class CellTransform {
  * A cell transform which is affine, i.e. its Jacobian does not depend on the evaluation point. This
  * is the transform of a straight-sided tetrahedron.
  *
- * The factorization needed by spaceToRef is computed on first use. Hence an instance must not be
+ * The factorization needed by findRef is computed on first use. Hence an instance must not be
  * shared between threads; construct one per thread instead (they are cheap to copy).
  */
 class AffineTransform : public CellTransform {
@@ -101,7 +111,8 @@ class AffineTransform : public CellTransform {
   [[nodiscard]] auto refToSpaceJacobian(const VectorEigenT& /*input*/) const
       -> MatrixEigenT override;
 
-  [[nodiscard]] auto spaceToRef(const VectorEigenT& input) const -> VectorEigenT override;
+  [[nodiscard]] auto findRef(const VectorEigenT& input) const
+      -> std::optional<VectorEigenT> override;
 
   using CellTransform::refToSpace;
 
@@ -120,6 +131,28 @@ class AffineTransform : public CellTransform {
   VectorEigenT offset_;
   double determinant_{};
   mutable std::optional<Eigen::PartialPivLU<MatrixEigenT>> factorization_;
+};
+
+/**
+ * A cell whose vertices are elsewhere than another transform has them: everything between them
+ * moves along, so that a curved cell stays as curved as it is.
+ */
+class MovedTransform : public CellTransform {
+  public:
+  /// `moves`: where the vertices of `cell` go, relative to where they are
+  MovedTransform(std::unique_ptr<CellTransform> cell,
+                 const std::array<VectorEigenT, Cell::NumVertices>& moves);
+
+  [[nodiscard]] auto refToSpace(const VectorEigenT& input) const -> VectorEigenT override;
+
+  [[nodiscard]] auto refToSpaceJacobian(const VectorEigenT& input) const -> MatrixEigenT override;
+
+  using CellTransform::refToSpace;
+
+  private:
+  std::unique_ptr<CellTransform> cell_;
+  /// from the place in the reference cell to how far it goes
+  AffineTransform moves_;
 };
 } // namespace seissol::geometry
 #endif // SEISSOL_SRC_CORE_GEOMETRY_CELLTRANSFORM_H_

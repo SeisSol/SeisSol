@@ -17,9 +17,10 @@
 
 namespace seissol::initializer {
 
-/// Lays out the faces of the boundary conditions that keep data of their own in `boundaryStorage`,
-/// in the layers of their cells, and points the faces of the cells of `storage` to that data.
-void initBoundaryStorage(Boundary::Storage& boundaryStorage, LTS::Storage& storage);
+/// Lays out the faces of the boundary conditions that keep data of their own in `storages`, a
+/// storage per face type (see Boundary) in the layers of their cells, and points every face of the
+/// cells of `storage` to its face there (LTS::BoundarySlots).
+void initBoundaryStorages(Boundary::Storages& storages, LTS::Storage& storage);
 
 /// Lays out the faces that keep a displacement in `surfaceStorage`, with `freeSurfaceIntegrator`,
 /// which points the faces of the cells of `storage` to it; `isWritten` as for

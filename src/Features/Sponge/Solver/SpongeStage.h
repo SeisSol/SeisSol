@@ -50,7 +50,7 @@ class SpongeStage : public seissol::solver::CellStage<Cfg> {
               LTS::Layer& layer);
 
   void beginCorrection(const seissol::solver::StepParams& params) override;
-  std::size_t correctCell(std::size_t cell, LTS::Ref<Cfg>& data) override;
+  seissol::solver::CellCounts correctCell(std::size_t cell, LTS::Ref<Cfg>& data) override;
   void correctDevice(const seissol::solver::StepParams& params,
                      bool recurring,
                      parallel::runtime::StreamRuntime& runtime) override;

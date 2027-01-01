@@ -11,6 +11,7 @@
 #include "Core/Common/ConfigRegistry.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <unordered_map>
 #include <vector>
 
@@ -28,6 +29,14 @@ struct RunConfigs {
 
   /// The configuration the cells of a mesh group compute in.
   [[nodiscard]] ConfigId configOfGroup(int group) const;
+  /// The configuration a cell of the mesh group `group` computes in whose operator needs the
+  /// variant `variant` (an OperatorVariant as a number, Element::variant): the companion of that
+  /// variant of the configuration of the group (see variantConfig), at least the companion the
+  /// group names, if it names one.
+  [[nodiscard]] ConfigId configOfCell(int group, std::uint8_t variant) const;
+  /// Every configuration the cells of the run may compute in: those of configs(), then the
+  /// companions of them (see OperatorVariant) their cells may need, each once.
+  [[nodiscard]] std::vector<ConfigId> configsWithCompanions() const;
   /// Every configuration cells of the run may compute in: `config` first, then those of the mesh
   /// groups in the order of their ids, each once.
   [[nodiscard]] std::vector<ConfigId> configs() const;

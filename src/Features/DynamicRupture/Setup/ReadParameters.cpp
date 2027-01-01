@@ -7,6 +7,7 @@
 
 #include "ReadParameters.h"
 
+#include "Alignment.h"
 #include "Core/Common/RunConfigs.h"
 #include "Core/Data/ParameterReader.h"
 #include "Core/Geometry/FaultOrientation.h"
@@ -211,6 +212,18 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
       reader->readWithDefault("rsslipratetolerance", defaults.rsSlipRateTolerance);
   const auto rsStateTolerance =
       reader->readWithDefault("rsstatetolerance", defaults.rsStateTolerance);
+  const auto rsTimeSolve =
+      reader->readWithDefaultStringEnum<RsTimeSolve>("rstimesolve",
+                                                     defaults.rsTimeSolve,
+                                                     {
+                                                         {"sequential", RsTimeSolve::Sequential},
+                                                         {"coupled", RsTimeSolve::Coupled},
+                                                     });
+  if (rsTimeSolve == RsTimeSolve::Coupled && !seissol::isDeviceOn()) {
+    logInfo()
+        << "rstimesolve = 'coupled' applies to device builds; the host solves the time points "
+           "of a step one after the other.";
+  }
 
   // The grid spans a fixed wavenumber per point, so the count decides how far into the diffusive
   // tail the integration reaches: the smallest resolved wavenumber is
@@ -262,6 +275,7 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
                       .rsNumberStateVariableUpdates = rsNumberStateVariableUpdates,
                       .rsSlipRateTolerance = rsSlipRateTolerance,
                       .rsStateTolerance = rsStateTolerance,
+                      .rsTimeSolve = rsTimeSolve,
                       .tpGridPoints = tpGridPoints};
 }
 } // namespace seissol::initializer::parameters

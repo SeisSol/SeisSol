@@ -7,6 +7,7 @@
 #include "MeshLayout.h"
 
 #include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Iterator.h"
 #include "Core/Geometry/MeshReader.h"
@@ -296,10 +297,12 @@ std::size_t combineCopyInteriorDR(std::vector<std::vector<std::size_t>>& map,
   return moved;
 }
 
-std::vector<std::vector<std::size_t>> layoutDR(const std::vector<std::size_t>& color,
-                                               const std::vector<std::size_t>& ghostColor,
-                                               const LTSColorMap& colormap,
-                                               const geometry::MeshReader& meshReader) {
+std::vector<std::vector<std::size_t>>
+    layoutDR(const std::vector<std::size_t>& color,
+             const std::vector<std::size_t>& ghostColor,
+             const LTSColorMap& colormap,
+             const geometry::MeshReader& meshReader,
+             const std::function<ConfigId(ConfigId, ConfigId)>& configOfFace) {
   std::vector<std::vector<std::size_t>> clusters(colormap.size());
 
   const auto getColor = [&](const auto& id, const auto& idOther, std::size_t sideOther) {
@@ -314,38 +317,23 @@ std::vector<std::vector<std::size_t>> layoutDR(const std::vector<std::size_t>& c
     }
   };
 
-  const auto colorAdjust = [&](std::size_t color, HaloType halo) {
-    auto id = colormap.argument(color);
-    id.halo = halo;
-    return colormap.colorId(id);
-  };
-
-  const auto colorCompare = [&](std::size_t a, std::size_t b) {
-    return colorAdjust(a, HaloType::Interior) == colorAdjust(b, HaloType::Interior);
-  };
-
-  const auto determineColor = [&](std::size_t a, std::size_t b) {
-    const auto idA = colormap.argument(a);
-    const auto idB = colormap.argument(b);
-
-    if (idA.halo == HaloType::Ghost || idB.halo == HaloType::Ghost) {
-      return colorAdjust(a, HaloType::Copy);
-    } else {
-      return colorAdjust(a, HaloType::Interior);
-    }
-  };
-
   for (const auto [i, fault] : common::enumerate(meshReader.getFault())) {
-    const auto plusColor = getColor(fault.element, fault.neighborElement, fault.neighborSide);
-    const auto minusColor = getColor(fault.neighborElement, fault.element, fault.side);
+    const auto plus =
+        colormap.argument(getColor(fault.element, fault.neighborElement, fault.neighborSide));
+    const auto minus =
+        colormap.argument(getColor(fault.neighborElement, fault.element, fault.side));
 
-    if (!colorCompare(plusColor, minusColor)) {
+    if (plus.lts != minus.lts) {
       logError()
-          << "The element setup differs around a fault face (currently, SeisSol requires both "
-             "sides of a fault face to use the same configuration and LTS cluster). Aborting.";
+          << "The two sides of a fault face lie in different time clusters, but the friction "
+             "law of the face needs the same time step on both. Aborting.";
     }
 
-    clusters[determineColor(plusColor, minusColor)].emplace_back(i);
+    const bool ghostSide = plus.halo == HaloType::Ghost || minus.halo == HaloType::Ghost;
+    const LayerIdentifier layer(ghostSide ? HaloType::Copy : HaloType::Interior,
+                                configOfFace(plus.config, minus.config),
+                                plus.lts);
+    clusters[colormap.colorId(layer)].emplace_back(i);
   }
 
   return clusters;

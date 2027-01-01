@@ -28,6 +28,7 @@ enum class InitializationType : int {
   Ocean0,
   Ocean1,
   Ocean2,
+  OceanSphere,
   PressureInjection,
   Easi
 };
@@ -47,6 +48,7 @@ struct InitializationParameters {
   /// the pressure injection: magnitude * exp(-width * r^2), at the distance r from `origin`
   double magnitude{0.0};
   double width{std::numeric_limits<double>::infinity()};
+  double radius{0.0};
   /// the wave number of the acoustic travelling wave with ITM [rad/m]
   double k{0.0};
   /// the easi file of every simulation of the run, the one of the first if not given

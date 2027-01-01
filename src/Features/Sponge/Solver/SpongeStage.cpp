@@ -16,6 +16,7 @@
 #include "Core/Monitoring/Metric.h"
 #include "Core/Parallel/Runtime/Stream.h"
 #include "Core/TimeStepping/Actor/StepParams.h"
+#include "Core/TimeStepping/Compute/CellStage.h"
 #include "Features/Sponge/Solver/Storage.h"
 #include "GeneratedCode/kernel.h"
 #include "WavePropagation/Solver/Storage.h"
@@ -46,9 +47,9 @@ void SpongeStage<Cfg>::beginCorrection(const seissol::solver::StepParams& params
 }
 
 template <typename Cfg>
-std::size_t SpongeStage<Cfg>::correctCell(std::size_t cell, LTS::Ref<Cfg>& data) {
+seissol::solver::CellCounts SpongeStage<Cfg>::correctCell(std::size_t cell, LTS::Ref<Cfg>& data) {
   if (!data.template get<LTS::CellInformation>().spongeEnabled) {
-    return 0;
+    return {};
   }
   kernel::sponge<Cfg> krnl;
   krnl.bindGlobals(*globalData_.onHost);
@@ -60,7 +61,7 @@ std::size_t SpongeStage<Cfg>::correctCell(std::size_t cell, LTS::Ref<Cfg>& data)
   krnl.spongeRate = rate_[cell];
   krnl.spongeTimestep = timestep_;
   krnl.execute();
-  return 1;
+  return {};
 }
 
 template <typename Cfg>

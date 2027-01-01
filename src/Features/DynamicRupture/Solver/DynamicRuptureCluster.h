@@ -22,6 +22,7 @@
 #include "Features/DynamicRupture/Output/PickpointOutput.h"
 #include "Features/DynamicRupture/Output/PickpointSampling.h"
 #include "Features/DynamicRupture/Solver/DynamicRupture.h"
+#include "Features/DynamicRupture/Solver/FaultConfigBoundary.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolver.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 
@@ -45,7 +46,8 @@ struct PickpointPlan {
 
 /**
  * The dynamic rupture faces of one layer, all of the configuration `Cfg`: the space-time
- * interpolation of the adjacent cells, the friction law, and the on-fault receiver output.
+ * interpolation of the adjacent cells, the friction law, and the on-fault receiver output. One of
+ * the cells of a face may compute in another configuration (see kernels::FaultConfigBoundary).
  */
 template <typename Cfg>
 class DynamicRuptureCluster : public FaceCluster {
@@ -56,8 +58,9 @@ class DynamicRuptureCluster : public FaceCluster {
                         long timeStepRate,
                         unsigned int profilingId,
                         const std::vector<PickpointPlan>& pickpoints,
-                        CompoundGlobalData<Cfg> globalData,
+                        GlobalDataStore& globalData,
                         DynamicRupture::Layer* layerData,
+                        FaultSides::Storage& sidesOfOtherConfigs,
                         const dr::friction_law::FrictionSolverFactory& frictionSolverFactory,
                         monitoring::FlopCounter& flopCounter,
                         const ClusterContext& context);
@@ -128,6 +131,8 @@ class DynamicRuptureCluster : public FaceCluster {
   CompoundGlobalData<Cfg> globalData_;
 
   DynamicRupture::Layer* layerData_;
+  //! the faces of the layer with a side in another configuration
+  kernels::FaultConfigBoundary<Cfg> configBoundary_;
   std::unique_ptr<dr::friction_law::FrictionSolverImpl<Cfg>> frictionSolver_;
 
   PerformanceEstimate estimate_{};

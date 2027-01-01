@@ -18,13 +18,13 @@
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Datastructures.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/CellData.h"
 
 #include <utility>
 
 #ifdef ACL_DEVICE
 #include "Core/Memory/Batch/ConditionalTable.h"
-#include "WavePropagation/Solver/LinearCK/DeviceAux/KernelsAux.h"
 
 #include <Device/device.h>
 #include <tuple>
@@ -53,7 +53,7 @@ class GravitationalFreeSurfaceBc {
   template <typename MappingKrnl>
   void evaluate(int8_t faceIdx,
                 MappingKrnl&& fsgKernelBase,
-                const CellBoundaryMapping<Cfg>& boundaryMapping,
+                const GravitationalFreeSurfaceFace<Cfg>& boundaryFace,
                 real* displacementNodalData,
                 real* integratedDisplacementNodalData,
                 const real* derivatives,
@@ -64,11 +64,16 @@ class GravitationalFreeSurfaceBc {
     // share the cell they run in.
     kernel::fsgKernel<Cfg> kernel = std::forward<MappingKrnl>(fsgKernelBase);
 
-    assert(boundaryMapping.dataTinv != nullptr);
-    assert(boundaryMapping.dataT != nullptr);
-
-    kernel.T = boundaryMapping.dataT;
-    kernel.Tinv = boundaryMapping.dataTinv;
+    if constexpr (Curvilinear<Cfg>) {
+      // the normal turns along a face that may be curved
+      kernel.surfaceNormal = boundaryFace.surfaceNormal;
+      kernel.surfaceStress = boundaryFace.surfaceStress;
+    } else {
+      // the kernel reads the rotation in the layout it was generated for, so it
+      // takes the stored values rather than anything a view hands out
+      kernel.T = boundaryFace.dataT;
+      kernel.Tinv = boundaryFace.dataTinv;
+    }
     kernel.faceDisplacement = displacementNodalData;
     kernel.Iint = integratedDisplacementNodalData;
 
@@ -119,8 +124,6 @@ class GravitationalFreeSurfaceBc {
       auto** constantData =
           dataTable[key].get<real*>(inner_keys::Wp::Id::FSGData)->getDeviceDataPtr();
 
-      auto** tinvDataPtrs = dataTable[key].get<real*>(inner_keys::Wp::Id::Tinv)->getDeviceDataPtr();
-      auto** tDataPtrs = dataTable[key].get<real*>(inner_keys::Wp::Id::T)->getDeviceDataPtr();
       auto** derivativesPtrs =
           dataTable[key].get<real*>(inner_keys::Wp::Id::Derivatives)->getDeviceDataPtr();
 
@@ -140,8 +143,17 @@ class GravitationalFreeSurfaceBc {
         kernel.dQ(i) = const_cast<const real**>(derivativesPtrs);
         kernel.extraOffset_dQ(i) = yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
       }
-      kernel.Tinv = const_cast<const real**>(tinvDataPtrs);
-      kernel.T = const_cast<const real**>(tDataPtrs);
+      const auto perFace = [&](auto id) {
+        return const_cast<const real**>(dataTable[key].template get<real*>(id)->getDeviceDataPtr());
+      };
+      if constexpr (Curvilinear<Cfg>) {
+        // the normal turns along a face that may be curved
+        kernel.surfaceNormal = perFace(inner_keys::Wp::Id::SurfaceNormal);
+        kernel.surfaceStress = perFace(inner_keys::Wp::Id::SurfaceStress);
+      } else {
+        kernel.Tinv = perFace(inner_keys::Wp::Id::Tinv);
+        kernel.T = perFace(inner_keys::Wp::Id::T);
+      }
       kernel.faceDisplacement = displacementsPtrs;
       kernel.Iint = integratedDisplacementNodalPtrs;
 

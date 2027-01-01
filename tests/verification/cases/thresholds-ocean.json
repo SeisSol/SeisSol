@@ -1,0 +1,36 @@
+{
+  "comment": [
+    "Error thresholds of the ocean on a sphere (see ocean.py), by the case, the",
+    "equations, the order and the precision, as those of thresholds.json: 1.5",
+    "times the errors measured with GCC 13 for rome, rounded up."
+  ],
+  "entries": {
+    "ocean-sphere/acoustic/o4/double": {
+      "L2_rel": 0.006,
+      "LInf_rel": 0.016,
+      "energy-gravitational": 0.00013,
+      "energy-kinetic": 0.00016,
+      "energy-potential": 7.6e-05,
+      "stress": 0.00088,
+      "velocity": 0.0013
+    },
+    "ocean-sphere/elastic/o4/double": {
+      "L2_rel": 0.006,
+      "LInf_rel": 0.016,
+      "energy-gravitational": 0.00013,
+      "energy-kinetic": 0.00016,
+      "energy-potential": 7.6e-05,
+      "stress": 0.00088,
+      "velocity": 0.0013
+    },
+    "ocean-sphere/elastic/o6/double": {
+      "L2_rel": 0.0034,
+      "LInf_rel": 0.018,
+      "energy-gravitational": 9.9e-05,
+      "energy-kinetic": 0.00015,
+      "energy-potential": 6.7e-05,
+      "stress": 0.0012,
+      "velocity": 0.0014
+    }
+  }
+}

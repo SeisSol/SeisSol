@@ -13,6 +13,7 @@
 #include "Core/Common/Marker.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
+#include "Core/Common/TensorTraits.h"
 #include "Core/Geometry/MeshDefinition.h"
 #include "Core/Numerical/GaussianNucleationFunction.h"
 #include "Core/Numerical/VectorMath.h"
@@ -20,6 +21,7 @@
 
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <string_view>
@@ -77,6 +79,51 @@ inline constexpr uint32_t NumQuantities =
 
 template <typename Cfg>
 inline constexpr uint32_t TimeSteps = Cfg::ConvergenceOrder;
+
+/**
+ * The columns of a tensor of the points of a fault face, `TensorT` (a tensor of init:: whose first
+ * index -- with the fused simulations -- runs over the padded points and whose last runs over the
+ * columns, as QInterpolated and slipInterpolated), as the generated code lays them out: column
+ * after column, the stride of the last index apart. Indexed as columns[c][i], as a two-dimensional
+ * array would be, without taking the shape of one.
+ */
+template <typename TensorT, typename RealT>
+class PointColumns {
+  public:
+  static constexpr std::size_t ColumnStride = kernels::LastStride<TensorT>;
+
+  SEISSOL_HOSTDEVICE explicit PointColumns(RealT* data) : data_(data) {}
+
+  /// the column `column`, whose entries are the padded points
+  SEISSOL_HOSTDEVICE RealT* operator[](std::size_t column) const {
+    return data_ + column * ColumnStride;
+  }
+
+  private:
+  RealT* data_;
+};
+
+/**
+ * A block of PointColumns of `TensorT` per time point of a step, as a side reads it at the points
+ * of a fault face (QInterpolated): the blocks are the size of the tensor apart, which a layout may
+ * round up past its columns so that every block starts aligned -- so they are not the rows of a
+ * three-dimensional array of the columns and the points. Indexed as blocks[o][c][i].
+ */
+template <typename TensorT, typename RealT>
+class PointColumnBlocks {
+  public:
+  static constexpr std::size_t BlockStride = TensorT::Size;
+
+  SEISSOL_HOSTDEVICE explicit PointColumnBlocks(RealT* data) : data_(data) {}
+
+  /// the block of the time point `block`
+  SEISSOL_HOSTDEVICE PointColumns<TensorT, RealT> operator[](std::size_t block) const {
+    return PointColumns<TensorT, RealT>(data_ + block * BlockStride);
+  }
+
+  private:
+  RealT* data_;
+};
 
 /**
  * Face relations of a dynamic rupture face: 0 addresses the plus side, 1 the minus side. The
@@ -244,6 +291,16 @@ enum QuantityIndices : uint32_t {
   FW = 12,
 };
 } // namespace quantity_indices
+
+/**
+ * Whether a quantity on the fault is a velocity, of the solid or of the fluid, which the rows of
+ * the stresses of the flux of the fault normal read; the momentum rows read the others.
+ */
+constexpr bool isVelocity(uint32_t quantity) {
+  using namespace quantity_indices;
+  return quantity == U || quantity == V || quantity == W || quantity == FU || quantity == FV ||
+         quantity == FW;
+}
 } // namespace seissol::dr::misc
 
 namespace seissol::initializer::parameters {
@@ -325,6 +382,8 @@ struct FrictionLawParameters {
   std::uint32_t rsNumberStateVariableUpdates{10};
   RealT rsSlipRateTolerance{1e-8};
   RealT rsStateTolerance{1e-8};
+  /// whether a rate-and-state law solves the time points of a step at once on the device
+  bool rsCoupledTimeSolve{false};
   bool isFrictionEnergyRequired{false};
   bool isCheckAbortCriteraEnabled{false};
   bool energiesFromAcrossFaultVelocities{false};

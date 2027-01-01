@@ -9,8 +9,6 @@
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_RECEIVERBASEDOUTPUT_H_
 
 #include "Core/Common/Real.h"
-#include "Core/Geometry/MeshReader.h"
-#include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Backmap.h"
 #include "Core/Parallel/Runtime/Stream.h"
 #include "Features/DynamicRupture/DRParameters.h"
@@ -38,13 +36,8 @@ class ReceiverOutput {
   public:
   virtual ~ReceiverOutput() = default;
 
-  void setLtsData(LTS::Storage& userWpStorage,
-                  LTS::Backmap& userWpBackmap,
-                  DynamicRupture::Storage& userDrStorage);
+  void setLtsData(DynamicRupture::Storage& userDrStorage);
 
-  void setMeshReader(seissol::geometry::MeshReader* userMeshReader) {
-    meshReader_ = userMeshReader;
-  }
   void setFaceToLtsMap(::seissol::initializer::StorageBackmap<1>* map) { faceToLtsMap_ = map; }
   void setDrParameters(const seissol::initializer::parameters::DRParameters* userDrParameters) {
     drParameters_ = userDrParameters;
@@ -125,10 +118,7 @@ class ReceiverOutput {
   [[nodiscard]] virtual std::vector<std::size_t> getOutputVariables() const;
 
   protected:
-  LTS::Storage* wpStorage_{nullptr};
-  LTS::Backmap* wpBackmap_{nullptr};
   DynamicRupture::Storage* drStorage_{nullptr};
-  seissol::geometry::MeshReader* meshReader_{nullptr};
   const seissol::initializer::parameters::DRParameters* drParameters_{nullptr};
   ::seissol::initializer::StorageBackmap<1>* faceToLtsMap_{nullptr};
 
@@ -225,8 +215,8 @@ class ReceiverOutputImpl : public ReceiverOutput {
     double faceAlignedValuesPlus[tensor::QAtPoint<Cfg>::Shape[seissol::multisim::BasisDim<Cfg>]]{};
     double faceAlignedValuesMinus[tensor::QAtPoint<Cfg>::Shape[seissol::multisim::BasisDim<Cfg>]]{};
 
-    model::IsotropicWaveSpeeds* waveSpeedsPlus{};
-    model::IsotropicWaveSpeeds* waveSpeedsMinus{};
+    WaveSpeeds<Cfg>* waveSpeedsPlus{};
+    WaveSpeeds<Cfg>* waveSpeedsMinus{};
 
     ReceiverOutputData* state{};
   };
@@ -328,13 +318,6 @@ class ReceiverOutputImpl : public ReceiverOutput {
   void handleNonConvergence(LocalInfo<Cfg>& local) {}
 
   protected:
-  template <typename Cfg>
-  void getDofs(const Real<Cfg>*(&derivatives), std::size_t meshId, std::size_t copy);
-  template <typename Cfg>
-  void getNeighborDofs(const Real<Cfg>*(&derivatives),
-                       std::size_t meshId,
-                       std::size_t copy,
-                       std::size_t side);
   template <typename Cfg>
   void computeLocalStresses(LocalInfo<Cfg>& local);
   /// The tractions after the friction solve and the slip rate along (tangent1, tangent2), from the

@@ -7,12 +7,12 @@
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
 #include "Alignment.h"
-#include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Executor.h"
 #include "Core/Common/Instrumentation.h"
 #include "Core/Common/Real.h"
+#include "Core/Kernels/Common.h"
 #include "Core/Memory/CellLocalInformation.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/MemoryAllocator.h"
@@ -38,10 +38,12 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <stdexcept>
 
 #ifdef ACL_DEVICE
+#include "Core/Common/BasicTypedefs.h"
 #include "Core/Memory/Batch/DeviceGraph.h"
 #endif
 
@@ -104,8 +106,9 @@ class KernelBench : public LoopBench {
   kernels::DynamicRupture<Cfg> dynRupKernel_;
 
   parallel::runtime::StreamRuntime runtime_;
-  //! the cells that yielded (on the device)
-  memory::MemkindArray<std::size_t> yielded_;
+  //! for each cell, the steps in which the device checked its nodes for yielding, and behind them,
+  //! those in which it yielded
+  memory::MemkindArray<std::int32_t> plasticSteps_;
   //! the friction law on the host and on the device, which reads the time from the clock there
   std::unique_ptr<dr::friction_law::FrictionSolverImpl<Cfg>> frictionSolver_;
   std::unique_ptr<dr::friction_law::FrictionSolverImpl<Cfg>> frictionSolverDevice_;
@@ -121,7 +124,9 @@ class KernelBench : public LoopBench {
 template <typename Cfg>
 KernelBench<Cfg>::KernelBench(const BenchSetup& setup)
     : onDevice_(setup.executor == Executor::Device), data_(setup),
-      yielded_(1, isDeviceOn() ? memory::Memkind::DeviceGlobalMemory : memory::Memkind::Standard) {
+      plasticSteps_(2 * setup.cells,
+                    isDeviceOn() ? memory::Memkind::DeviceGlobalMemory
+                                 : memory::Memkind::Standard) {
   const auto globalData = data_.globalData().template get<Cfg>();
   spacetimeKernel_.setGlobalData(globalData);
   timeKernel_.setGlobalData(globalData);
@@ -153,24 +158,25 @@ void KernelBench<Cfg>::computeEstimates() {
   for (std::size_t cell = 0; cell < layer.size(); ++cell) {
     aderEstimate_ += spacetimeKernel_.metrics();
     localWOAderEstimate_ += localKernel_.metrics(cellInformation[cell].faceTypes);
-    const auto [cellRegular, cellDR] = neighborKernel_.metrics(
-        cellInformation[cell].faceTypes, cellInformation[cell].faceRelations, drMapping[cell]);
+    const auto [cellRegular, cellDR] =
+        neighborKernel_.metrics(cellInformation[cell], drMapping[cell]);
     neighborEstimate_ += cellRegular + cellDR;
+    if (cellInformation[cell].weightAdjusted) {
+      neighborEstimate_ += neighborKernel_.weightAdjustMetrics();
+    }
   }
 
   if (data_.hasFaces()) {
     const DynamicRupture::Layer& faces = data_.faces();
-    const auto* faceInformation = faces.var<DynamicRupture::FaceInformation>();
-    for (std::size_t face = 0; face < faces.size(); ++face) {
-      godunovEstimate_ += dynRupKernel_.metrics(faceInformation[face]);
-    }
+    godunovEstimate_ += dynRupKernel_.metrics() * static_cast<std::uint64_t>(faces.size());
   }
 
   if (data_.plasticity() != CellPlasticity::None) {
-    const auto [check, yield] = kernels::Plasticity<Cfg>::metrics();
-    plasticityEstimate_ = check * layer.size();
+    const auto estimate =
+        kernels::Plasticity<Cfg>::metrics(onDevice_ ? Executor::Device : Executor::Host);
+    plasticityEstimate_ = estimate.cell * layer.size();
     if (data_.plasticity() == CellPlasticity::Yield) {
-      plasticityEstimate_ += yield * layer.size();
+      plasticityEstimate_ += (estimate.check + estimate.yield) * layer.size();
     }
   }
 }
@@ -250,25 +256,25 @@ auto KernelBench<Cfg>::estimate(Kernel kernel) const -> PerformanceEstimate {
 template <typename Cfg>
 void KernelBench<Cfg>::runAder() {
   LTS::Layer& layer = data_.cells();
-  real* const* stepIntegrals = layer.var<LTS::StepIntegrals>(Cfg());
-  real* const* derivatives = layer.var<LTS::Derivatives>(Cfg());
 
-  const auto integrationCoeffs = kernels::timeBasis<Cfg>().integrate(0, Timestep, Timestep);
+  const auto integrationCoeffs = kernels::timeBasis<Cfg>().step(Timestep);
 
 #pragma omp parallel
   {
     LIKWID_MARKER_START("ader");
     kernels::LocalTmp<Cfg> tmp(GravitationalAcceleration);
+    // the time integral of a cell, which the solver keeps for the cell at hand only
+    alignas(Alignment) real integrationBuffer[kernels::SolverOf<Cfg>::IntegralsSize];
 
 #pragma omp for schedule(static)
     for (std::size_t cell = 0; cell < layer.size(); cell++) {
       auto local = layer.cellRef<Cfg>(cell);
-      spacetimeKernel_.computeAder(integrationCoeffs.data(),
+      spacetimeKernel_.computeAder(integrationCoeffs,
                                    Timestep,
                                    local,
                                    tmp,
-                                   stepIntegrals[cell],
-                                   derivatives[cell],
+                                   integrationBuffer,
+                                   nullptr,
                                    /*updateDisplacement=*/false);
     }
     LIKWID_MARKER_STOP("ader");
@@ -278,17 +284,18 @@ void KernelBench<Cfg>::runAder() {
 template <typename Cfg>
 void KernelBench<Cfg>::runLocalWOAder() {
   LTS::Layer& layer = data_.cells();
-  real* const* stepIntegrals = layer.var<LTS::StepIntegrals>(Cfg());
 
 #pragma omp parallel
   {
     LIKWID_MARKER_START("localwoader");
     kernels::LocalTmp<Cfg> tmp(GravitationalAcceleration);
+    // a time integral of a cell, as the predictor leaves it for the cell at hand
+    alignas(Alignment) real integrationBuffer[kernels::SolverOf<Cfg>::IntegralsSize]{};
 
 #pragma omp for schedule(static)
     for (std::size_t cell = 0; cell < layer.size(); cell++) {
       auto local = layer.cellRef<Cfg>(cell);
-      localKernel_.computeIntegral(stepIntegrals[cell], local, tmp, 0, 0);
+      localKernel_.computeIntegral(integrationBuffer, local, tmp, 0, 0);
     }
     LIKWID_MARKER_STOP("localwoader");
   }
@@ -297,27 +304,27 @@ void KernelBench<Cfg>::runLocalWOAder() {
 template <typename Cfg>
 void KernelBench<Cfg>::runLocal() {
   LTS::Layer& layer = data_.cells();
-  real* const* stepIntegrals = layer.var<LTS::StepIntegrals>(Cfg());
-  real* const* derivatives = layer.var<LTS::Derivatives>(Cfg());
 
-  const auto integrationCoeffs = kernels::timeBasis<Cfg>().integrate(0, Timestep, Timestep);
+  const auto integrationCoeffs = kernels::timeBasis<Cfg>().step(Timestep);
 
 #pragma omp parallel
   {
     LIKWID_MARKER_START("local");
     kernels::LocalTmp<Cfg> tmp(GravitationalAcceleration);
+    // the time integral of a cell, which the solver keeps for the cell at hand only
+    alignas(Alignment) real integrationBuffer[kernels::SolverOf<Cfg>::IntegralsSize];
 
 #pragma omp for schedule(static)
     for (std::size_t cell = 0; cell < layer.size(); cell++) {
       auto local = layer.cellRef<Cfg>(cell);
-      spacetimeKernel_.computeAder(integrationCoeffs.data(),
+      spacetimeKernel_.computeAder(integrationCoeffs,
                                    Timestep,
                                    local,
                                    tmp,
-                                   stepIntegrals[cell],
-                                   derivatives[cell],
+                                   integrationBuffer,
+                                   nullptr,
                                    /*updateDisplacement=*/false);
-      localKernel_.computeIntegral(stepIntegrals[cell], local, tmp, 0, 0);
+      localKernel_.computeIntegral(integrationBuffer, local, tmp, 0, 0);
     }
     LIKWID_MARKER_STOP("local");
   }
@@ -327,8 +334,8 @@ template <typename Cfg>
 void KernelBench<Cfg>::runNeighbor() {
   LTS::Layer& layer = data_.cells();
   const auto* faceNeighbors = layer.var<LTS::FaceNeighbors>();
-  const auto* drMapping = layer.var<LTS::DRMapping>(Cfg());
   const auto* cellInformation = layer.var<LTS::CellInformation>();
+  const real* zeroTrace = layer.var<LTS::ZeroFaceTrace>(Cfg());
 
   const auto timeCoeffs = kernels::timeBasis<Cfg>().integrate(0, Timestep, Timestep);
 
@@ -336,46 +343,31 @@ void KernelBench<Cfg>::runNeighbor() {
 #pragma omp parallel
   {
     LIKWID_MARKER_START("neighboring");
-    std::array<real*, Cell::NumFaces> timeIntegrated{};
-    std::array<real*, Cell::NumFaces> faceNeighborsPrefetch{};
+    std::array<const real*, Cell::NumFaces> neighborTraces{};
+
+    // scratch for the neighbors whose traces are evaluated here, written before it is read; each
+    // trace starts on a vector
+    constexpr auto TraceStride =
+        kernels::getNumberOfAlignedReals<real>(kernels::SolverOf<Cfg>::FaceTraceSize);
+    alignas(Alignment) real traceBuffer[Cell::NumFaces][TraceStride];
+    std::array<real*, Cell::NumFaces> traceBuffers{};
+    for (std::size_t i = 0; i < Cell::NumFaces; ++i) {
+      traceBuffers[i] = traceBuffer[i];
+    }
 
 #pragma omp for schedule(static)
     for (std::size_t cell = 0; cell < layer.size(); cell++) {
       auto local = layer.cellRef<Cfg>(cell);
 
-      // scratch for the neighbors integrated here, written before it is read
-      alignas(Alignment)
-          real integrationBuffer[Cell::NumFaces][kernels::SolverOf<Cfg>::IntegralsSize];
-      std::array<real*, Cell::NumFaces> integrationBuffers{};
-      for (std::size_t i = 0; i < Cell::NumFaces; ++i) {
-        integrationBuffers[i] = integrationBuffer[i];
-      }
+      kernels::TimeCommon<Cfg>::computeNeighborTraces(timeKernel_,
+                                                      cellInformation[cell],
+                                                      timeCoeffs,
+                                                      faceNeighbors[cell],
+                                                      zeroTrace,
+                                                      traceBuffers,
+                                                      neighborTraces);
 
-      kernels::TimeCommon<Cfg>::computeIntegrals(timeKernel_,
-                                                 cellInformation[cell],
-                                                 timeCoeffs.data(),
-                                                 timeCoeffs.data(),
-                                                 faceNeighbors[cell],
-                                                 integrationBuffers,
-                                                 timeIntegrated);
-
-      for (std::size_t face = 0; face + 1 < Cell::NumFaces; ++face) {
-        faceNeighborsPrefetch[face] =
-            (cellInformation[cell].faceTypes[face + 1] != FaceType::DynamicRupture)
-                ? static_cast<real*>(faceNeighbors[cell][face + 1])
-                : drMapping[cell][face + 1].godunov;
-      }
-      // the fourth face prefetches the first face of the next cell
-      if (cell + 1 < layer.size()) {
-        faceNeighborsPrefetch[3] =
-            (cellInformation[cell + 1].faceTypes[0] != FaceType::DynamicRupture)
-                ? static_cast<real*>(faceNeighbors[cell + 1][0])
-                : drMapping[cell + 1][0].godunov;
-      } else {
-        faceNeighborsPrefetch[3] = static_cast<real*>(faceNeighbors[cell][3]);
-      }
-
-      neighborKernel_.computeNeighborsIntegral(local, timeIntegrated, faceNeighborsPrefetch);
+      neighborKernel_.computeNeighborsIntegral(local, neighborTraces, nullptr);
     }
     LIKWID_MARKER_STOP("neighboring");
   }
@@ -384,10 +376,9 @@ void KernelBench<Cfg>::runNeighbor() {
 template <typename Cfg>
 void KernelBench<Cfg>::runGodunovDR() {
   DynamicRupture::Layer& faces = data_.faces();
-  const auto* faceInformation = faces.var<DynamicRupture::FaceInformation>();
   const auto* godunovData = faces.var<DynamicRupture::GodunovData>(Cfg());
-  real* const* timeDerivativePlus = faces.var<DynamicRupture::TimeDerivativePlus>(Cfg());
-  real* const* timeDerivativeMinus = faces.var<DynamicRupture::TimeDerivativeMinus>(Cfg());
+  void* const* timeDerivativePlus = faces.var<DynamicRupture::TimeDerivativePlus>();
+  void* const* timeDerivativeMinus = faces.var<DynamicRupture::TimeDerivativeMinus>();
   const auto [timePoints, timeWeights] =
       quadrature::shiftedGaussLegendre(Cfg::ConvergenceOrder, 0, Timestep);
   const auto coeffsCollocate = kernels::timeBasis<Cfg>().collocate(timePoints, Timestep);
@@ -402,16 +393,12 @@ void KernelBench<Cfg>::runGodunovDR() {
 
 #pragma omp for schedule(static)
     for (std::size_t face = 0; face < faces.size(); ++face) {
-      const std::size_t prefetchFace = (face + 1 < faces.size()) ? face + 1 : face;
-      dynRupKernel_.spaceTimeInterpolation(faceInformation[face],
-                                           &godunovData[face],
-                                           timeDerivativePlus[face],
-                                           timeDerivativeMinus[face],
+      dynRupKernel_.spaceTimeInterpolation(&godunovData[face],
+                                           static_cast<const real*>(timeDerivativePlus[face]),
+                                           static_cast<const real*>(timeDerivativeMinus[face]),
                                            qInterpolatedPlus,
                                            qInterpolatedMinus,
-                                           timeDerivativePlus[prefetchFace],
-                                           timeDerivativeMinus[prefetchFace],
-                                           coeffsCollocate.data());
+                                           coeffsCollocate);
     }
   }
 }
@@ -422,6 +409,7 @@ void KernelBench<Cfg>::runPlasticity() {
   const auto* plasticity = layer.var<LTSPlasticity::Plasticity>(Cfg());
   auto* pstrain = layer.var<LTSPlasticity::PStrain>(Cfg());
   real(*dofs)[tensor::Q<Cfg>::size()] = layer.var<LTS::Dofs>(Cfg());
+  auto* memory = layer.var<LTS::DofsAne>(Cfg());
   const auto* global = &data_.globalData().template onHost<Cfg>();
   const auto oneMinusIntegratingFactor =
       static_cast<real>(kernels::Plasticity<Cfg>::computeRelaxTime(RelaxationTime, Timestep));
@@ -431,8 +419,12 @@ void KernelBench<Cfg>::runPlasticity() {
     LIKWID_MARKER_START("plasticity");
 #pragma omp for schedule(static)
     for (std::size_t cell = 0; cell < layer.size(); ++cell) {
-      kernels::Plasticity<Cfg>::computePlasticity(
-          oneMinusIntegratingFactor, global, &plasticity[cell], dofs[cell], pstrain[cell]);
+      kernels::Plasticity<Cfg>::computePlasticity(oneMinusIntegratingFactor,
+                                                  global,
+                                                  &plasticity[cell],
+                                                  dofs[cell],
+                                                  memory == nullptr ? nullptr : memory[cell],
+                                                  pstrain[cell]);
     }
     LIKWID_MARKER_STOP("plasticity");
   }
@@ -456,12 +448,12 @@ void KernelBench<Cfg>::runAderDevice() {
   LTS::Layer& layer = data_.cells();
   auto& dataTable = layer.getConditionalTable();
   kernels::LocalTmp<Cfg> tmp(GravitationalAcceleration);
-  const auto integrationCoeffs = kernels::timeBasis<Cfg>().integrate(0, Timestep, Timestep);
+  const auto integrationCoeffs = kernels::timeBasis<Cfg>().step(Timestep);
 
   const auto key = initializer::GraphKey(ComputeGraphType::AccumulatedVelocities, Timestep, false);
   runtime_.runGraph(key, layer, [&](auto& runtime) {
     spacetimeKernel_.computeBatchedAder(
-        integrationCoeffs.data(), Timestep, layer, tmp, dataTable, false, runtime);
+        integrationCoeffs, Timestep, layer, tmp, dataTable, false, runtime);
   });
 #endif
 }
@@ -485,12 +477,12 @@ void KernelBench<Cfg>::runLocalDevice() {
   LTS::Layer& layer = data_.cells();
   auto& dataTable = layer.getConditionalTable();
   kernels::LocalTmp<Cfg> tmp(GravitationalAcceleration);
-  const auto integrationCoeffs = kernels::timeBasis<Cfg>().integrate(0, Timestep, Timestep);
+  const auto integrationCoeffs = kernels::timeBasis<Cfg>().step(Timestep);
 
   const auto key = initializer::GraphKey(ComputeGraphType::AccumulatedVelocities, Timestep, true);
   runtime_.runGraph(key, layer, [&](auto& runtime) {
     spacetimeKernel_.computeBatchedAder(
-        integrationCoeffs.data(), Timestep, layer, tmp, dataTable, false, runtime);
+        integrationCoeffs, Timestep, layer, tmp, dataTable, false, runtime);
     localKernel_.computeBatchedIntegral(dataTable, Timestep, runtime);
   });
 #endif
@@ -503,8 +495,8 @@ void KernelBench<Cfg>::runNeighborDevice() {
   auto& dataTable = layer.getConditionalTable();
   const auto timeCoeffs = kernels::timeBasis<Cfg>().integrate(0, Timestep, Timestep);
 
-  kernels::TimeCommon<Cfg>::computeBatchedIntegrals(
-      timeKernel_, timeCoeffs.data(), timeCoeffs.data(), dataTable, runtime_);
+  kernels::TimeCommon<Cfg>::computeBatchedNeighborTraces(
+      timeKernel_, timeCoeffs, dataTable, runtime_);
 
   const auto key = initializer::GraphKey(ComputeGraphType::NeighborIntegral);
   runtime_.runGraph(key, layer, [&](auto& runtime) {
@@ -524,7 +516,7 @@ void KernelBench<Cfg>::runGodunovDRDevice() {
 
   const auto key = initializer::GraphKey(ComputeGraphType::DynamicRuptureInterface, 0.0);
   runtime_.runGraph(key, faces, [&](auto& runtime) {
-    dynRupKernel_.batchedSpaceTimeInterpolation(dataTable, coeffsCollocate.data(), runtime);
+    dynRupKernel_.batchedSpaceTimeInterpolation(dataTable, coeffsCollocate, runtime);
   });
 #endif
 }
@@ -533,23 +525,12 @@ template <typename Cfg>
 void KernelBench<Cfg>::runPlasticityDevice() {
 #ifdef ACL_DEVICE
   LTS::Layer& layer = data_.cells();
-  auto& dataTable = layer.getConditionalTable();
-  auto* plasticity =
-      layer.var<LTSPlasticity::Plasticity>(Cfg(), initializer::AllocationPlace::Device);
-  auto* isAdjustableVector =
-      layer.var<LTSPlasticity::FlagScratch>(initializer::AllocationPlace::Device);
   const auto* global = &data_.globalData().template onDevice<Cfg>();
 
   const auto key = initializer::GraphKey(ComputeGraphType::Plasticity, Timestep);
   runtime_.runGraph(key, layer, [&](auto& runtime) {
-    kernels::Plasticity<Cfg>::computePlasticityBatched(Timestep,
-                                                       RelaxationTime,
-                                                       global,
-                                                       dataTable,
-                                                       plasticity,
-                                                       yielded_.data(),
-                                                       isAdjustableVector,
-                                                       runtime);
+    kernels::Plasticity<Cfg>::computePlasticityBatched(
+        Timestep, RelaxationTime, global, layer, plasticSteps_.data(), runtime);
   });
 #endif
 }

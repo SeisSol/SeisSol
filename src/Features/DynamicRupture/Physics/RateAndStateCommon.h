@@ -83,15 +83,25 @@ SEISSOL_HOSTDEVICE constexpr T maxExp() {
 }
 
 /**
+  Whether exp(c) and its product with a number up to `factor` are representable, with c = cExpLog
+  and cExp = exp(c) precomputed by computeCExp. The test for the product compares `factor` with a
+  quotient, which stays in range for any argument: it never admits a product that overflows. A
+  quotient and not the exponent of `factor` from frexp, as the call of a library function would keep
+  the loops of the inversion from being vectorized.
+ */
+template <typename Scalar>
+SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE constexpr bool
+    productInRange(Scalar cExpLog, Scalar cExp, Scalar factor) {
+  return cExpLog < logMaxExp<Scalar>() && factor < maxExp<Scalar>() / std::max(cExp, Scalar(1));
+}
+
+/**
   Computes asinh(x * exp(c)), with c = cExpLog and cExp = exp(c) precomputed by computeCExp. The
   point is that exp(c) alone overflows long before asinh(x * exp(c)) does -- c reaches a few
   hundred for a locked point, while the result stays of the order of c itself.
 
-  Where exp(c) is representable, the test for the product cExp * x compares |x| with a quotient,
-  which stays in range for any argument: the test never admits a product that overflows, and
-  wherever the product is representable the plain formula is what runs. A quotient and not the
-  exponent of x from frexp, as the call of a library function would keep the loops of the inversion
-  from being vectorized.
+  Wherever the product cExp * x is representable (see productInRange), the plain formula is what
+  runs.
 
   Where it is not, x * exp(c) lies far beyond 1 / sqrt(eps), and there asinh(z) = log(2z) holds to
   machine precision -- the asymptotic branch therefore needs neither exp nor asinh. It is odd in x,
@@ -131,8 +141,7 @@ SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE constexpr T arsinhexp(T x, C cExpLog, C
   const Scalar factor = std::max(std::abs(valueOf(x)), std::abs(derivativeOf(x)));
 
   // the branch selects a formula; the selected formula is what carries the derivative
-  if (valueOf(cExpLog) < logMaxExp<Scalar>() &&
-      factor < maxExp<Scalar>() / std::max(valueOf(cExp), Scalar(1))) {
+  if (productInRange(valueOf(cExpLog), valueOf(cExp), factor)) {
     return asinh(cExp * x);
   }
   if (valueOf(x) == 0) {
@@ -140,6 +149,34 @@ SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE constexpr T arsinhexp(T x, C cExpLog, C
   }
   const Scalar xs = valueOf(x) >= 0 ? Scalar(1) : Scalar(-1);
   return xs * (Log2 + cExpLog + log(abs(x)));
+}
+
+/**
+  a * arsinhexp(cLin * slipRate, cExpLog, exp(cExpLog)) with the friction coefficient's slope q,
+  for a slip rate in a plain scalar: V times the derivative by V of the result is a * q, and its
+  derivative by cExpLog is a * q as well, since the argument of the inverse hyperbolic sine is
+  x * exp(c). The branch is taken as the inversion takes it, with the derivative cLin of the
+  argument in its bound (see arsinhexp), so that the value is the one of its residual. The
+  coupled solve of the time points of a step (GpuImpl/CoupledTimeSolve.h) takes its slopes from
+  here.
+ */
+template <typename T>
+SEISSOL_HOSTDEVICE void arsinhexpWithSlope(T a, T cLin, T slipRate, T cExpLog, T& value, T& slope) {
+  using std::asinh;
+  using std::hypot;
+  using std::log;
+  constexpr T Log2 = std::numbers::ln2_v<T>;
+  const T x = cLin * slipRate;
+  const T cExp = computeCExp(cExpLog);
+  if (productInRange(cExpLog, cExp, std::max(std::abs(x), std::abs(cLin)))) {
+    const T z = cExp * x;
+    value = a * asinh(z);
+    slope = z / hypot(T(1), z);
+  } else {
+    // x > 0: the slip rates of the friction laws are clamped from below by almostZero()
+    value = a * (Log2 + cExpLog + log(x));
+    slope = T(1);
+  }
 }
 
 /**

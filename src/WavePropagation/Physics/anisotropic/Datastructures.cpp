@@ -19,6 +19,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <optional>
 #include <utils/logger.h>
 #include <vector>
 
@@ -186,6 +188,43 @@ double AnisotropicMaterial::getPWaveSpeed() const {
 double AnisotropicMaterial::getSWaveSpeed() const {
   const double muBar = (c44 + c55 + c66) / 3.0;
   return std::sqrt(muBar / rho);
+}
+
+std::optional<std::array<std::array<double, 6>, 6>> AnisotropicMaterial::getCompliance() const {
+  // The c_IJ follow the standard Voigt numbering (1=xx, 2=yy, 3=zz, 4=yz, 5=xz, 6=xy), as can be
+  // read off getTransposedCoefficientMatrix in anisotropic/Setup.h, and the quantities the order
+  // xx, yy, zz, xy, yz, xz.
+  constexpr std::array<std::size_t, 6> ToVoigt{0, 1, 2, 5, 3, 4};
+  const std::array<std::array<double, 6>, 6> voigt{{
+      {c11, c12, c13, c14, c15, c16},
+      {c12, c22, c23, c24, c25, c26},
+      {c13, c23, c33, c34, c35, c36},
+      {c14, c24, c34, c44, c45, c46},
+      {c15, c25, c35, c45, c55, c56},
+      {c16, c26, c36, c46, c56, c66},
+  }};
+  Eigen::Matrix<double, 6, 6> stiffness{};
+  for (std::size_t i = 0; i < 6; ++i) {
+    for (std::size_t j = 0; j < 6; ++j) {
+      stiffness(i, j) = voigt[ToVoigt[i]][ToVoigt[j]];
+    }
+  }
+
+  const Eigen::SelfAdjointEigenSolver<Eigen::Matrix<double, 6, 6>> solver(stiffness);
+  const auto smallest = solver.eigenvalues().minCoeff();
+  const auto largest = solver.eigenvalues().maxCoeff();
+  if (!(smallest > 0) || smallest < 1e-12 * largest) {
+    return std::nullopt;
+  }
+
+  const Eigen::Matrix<double, 6, 6> inverse = stiffness.inverse();
+  std::array<std::array<double, 6>, 6> compliance{};
+  for (std::size_t i = 0; i < 6; ++i) {
+    for (std::size_t j = 0; j < 6; ++j) {
+      compliance[i][j] = inverse(i, j);
+    }
+  }
+  return compliance;
 }
 
 MaterialType AnisotropicMaterial::getMaterialType() const { return MaterialType::Anisotropic; }

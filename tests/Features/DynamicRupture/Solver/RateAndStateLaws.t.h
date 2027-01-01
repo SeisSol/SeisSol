@@ -100,8 +100,8 @@ std::vector<Found> step(const std::vector<Point>& points,
   using real = Real<Cfg>;
   static_assert(Face<Cfg>::ReferenceSlipRate == SlipRate0);
   const auto face = std::make_unique<Face<Cfg>>();
-  face->impAndEta.etaS = static_cast<real>(eta * Pressing<Cfg>);
-  face->impAndEta.invEtaS = static_cast<real>(1 / (eta * Pressing<Cfg>));
+  face->impAndEta.etaS.fill(static_cast<real>(eta * Pressing<Cfg>));
+  face->impAndEta.invEtaS.fill(static_cast<real>(1 / (eta * Pressing<Cfg>)));
   std::fill(
       std::begin(face->args.deltaT), std::end(face->args.deltaT), static_cast<real>(timestep));
   dr::friction_law::forEachPoint(face->ctx, [&](std::uint32_t i) {

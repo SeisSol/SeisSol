@@ -176,10 +176,13 @@ namespace seissol::dr {
 // the slip rate is the difference of two tractions, which are large against it.
 
 /// The basis functions at an output point on both sides of the fault, in the order of the
-/// configuration of its face.
+/// configuration of its face; and the face basis at the point in the parametrisation of either
+/// side, which the side writes its traces on the fault face in (see getFaceBasisFunctions).
 struct PlusMinusBasisFunctions {
   std::vector<double> plusSide;
   std::vector<double> minusSide;
+  std::vector<double> faceBasisPlus;
+  std::vector<double> faceBasisMinus;
 };
 
 /// The transformations of a fault face of the configuration `Cfg` that the output applies.
@@ -191,6 +194,59 @@ struct FaceTransform {
       stressFaceAlignedToGlb{};
   std::array<double, seissol::tensor::rotateToFace<Cfg>::size()> glbToFaceAlignedData{};
   Eigen::Matrix2d jacobianT2d{Eigen::Matrix2d::Zero()};
+};
+
+/**
+  The frame of the fault which the output is given in: its directions, the rotations into them, and
+  the map from the coordinates of the reference face to the tangential ones of the frame.
+ */
+struct OutputFrame {
+  FaultDirections faultDirections{};
+  /// in the configuration of the face
+  ConfigVariantOf<FaceTransform> transform;
+};
+
+/**
+  What a point on a curved face reads off the quadrature point it reads the fault at -- the stress
+  the fault starts out under, and the slip -- is given in the frame of the fault there. This turns
+  it into the frame of the point (see quadraturePointFrame()).
+
+  A stress of the medium is the same at both of them, but acts on a plane of another direction at
+  either. The slip turns with the fault instead, i.e. it has the same components along the strike
+  and the dip at both of them, and so does a traction that the fault files give along the normal,
+  the strike and the dip.
+ */
+struct QuadraturePointFrame {
+  /// turns the six components of a stress of the medium in the frame of the quadrature point into
+  /// the ones in the frame of the point; column-major
+  std::array<double, 36> stressToPoint{};
+  /// the same for a traction that the fault files give
+  std::array<double, 36> tractionToPoint{};
+  /// the directions of the fault at the quadrature point; its slip is given along the tangents
+  FaultDirections directions{};
+
+  /// a stress of the medium in the frame of the quadrature point, in the one of the point
+  [[nodiscard]] std::array<double, 6> turnStress(const std::array<double, 6>& stress) const {
+    return turn(stressToPoint, stress);
+  }
+
+  /// a traction that the fault files give in the frame of the quadrature point, in the one of the
+  /// point
+  [[nodiscard]] std::array<double, 6> turnTraction(const std::array<double, 6>& stress) const {
+    return turn(tractionToPoint, stress);
+  }
+
+  private:
+  static std::array<double, 6> turn(const std::array<double, 36>& toPoint,
+                                    const std::array<double, 6>& stress) {
+    std::array<double, 6> turned{};
+    for (std::size_t column = 0; column < stress.size(); ++column) {
+      for (std::size_t row = 0; row < stress.size(); ++row) {
+        turned[row] += toPoint[row + 6 * column] * stress[column];
+      }
+    }
+    return turned;
+  }
 };
 
 /**
@@ -208,13 +264,16 @@ struct OutputFace {
   std::size_t elementIndex{};
   std::size_t localFaceSideId{};
 
-  FaultDirections faultDirections{};
-  /// in the configuration of the face
-  ConfigVariantOf<FaceTransform> transform;
+  /// the frame of the face, which the output at all of its points is given in where it is plane
+  OutputFrame frame;
 
-  // gather indices into ReceiverOutputData::deviceDataCollector
-  std::size_t deviceDataPlus{};
-  std::size_t deviceDataMinus{};
+  /// a block in ReceiverOutputData::deviceDataCollector
+  struct GatheredBlock {
+    std::size_t set{};
+    std::size_t index{};
+  };
+  /// what the cells of the plus and of the minus side wrote on the face
+  std::array<GatheredBlock, 2> deviceData{};
 };
 
 /**
@@ -226,6 +285,11 @@ struct OutputPoint {
   PlusMinusBasisFunctions basisFunctions;
   std::size_t nearestGpIndex{};
   std::size_t nearestInternalGpIndex{};
+  /// On a curved face the frame of the fault turns along the face. A point then gives what it
+  /// evaluates itself -- the state there -- in the frame it has itself, which replaces the one of
+  /// the face, and turns what it reads off the quadrature point nearest to it into that frame.
+  std::optional<OutputFrame> frame;
+  std::optional<QuadraturePointFrame> quadraturePointFrame;
 };
 
 /**
@@ -264,6 +328,12 @@ struct OutputTopology {
     return receiverOffset[point];
   }
 
+  /// the frame the output at a point is given in: its own where it has one, else its face's
+  [[nodiscard]] const OutputFrame& frameOf(std::size_t point) const {
+    const auto& frame = points[point].frame;
+    return frame.has_value() ? frame.value() : faces[points[point].faceId].frame;
+  }
+
   void addFace(const OutputFace& face) {
     faces.push_back(face);
     pointOffset.push_back(points.size());
@@ -292,10 +362,9 @@ struct ReceiverOutputData {
   size_t currentCacheLevel{0};
   size_t maxCacheLevel{50};
 
-  /// the derivatives of the cells next to the faces; one element size, so all faces of one
-  /// configuration
+  /// the traces of the time derivatives that the cells next to the faces write on them: a set per
+  /// configuration of the cells, by its id
   std::unique_ptr<parallel::DataCollectorUntyped> deviceDataCollector;
-  std::size_t cellCount{0};
 
   /// the variables of the faces, all gathered by one kernel; null without any
   std::unique_ptr<parallel::DataCollectorUntyped> deviceVariables;
@@ -312,13 +381,13 @@ struct ReceiverOutputData {
   /// the buffer that the work of the host actor reads at the moment; null for the collectors
   const void* gathered{nullptr};
 
-  /// block `index` of the gathered derivatives
-  [[nodiscard]] const void* gatheredData(std::size_t index) const {
+  /// the block `block` of the gathered derivatives
+  [[nodiscard]] const void* gatheredData(const OutputFace::GatheredBlock& block) const {
     if (gathered != nullptr) {
       return deviceDataCollector->get(
-          0, index, static_cast<const std::uint8_t*>(gathered) + dataOffset);
+          block.set, block.index, static_cast<const std::uint8_t*>(gathered) + dataOffset);
     }
-    return deviceDataCollector->get(index);
+    return deviceDataCollector->get(block.set, block.index);
   }
 
   /// the gathered variable of set `set` of face `face`

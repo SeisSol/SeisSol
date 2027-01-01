@@ -9,6 +9,7 @@
 
 #include "Config.h"
 #include "Core/Common/Constants.h"
+#include "Core/Geometry/CellGeometry.h"
 #include "Core/Geometry/CellTransform.h"
 #include "Core/Geometry/MeshReader.h"
 #include "Core/IO/Easi/EasiContext.h"
@@ -107,9 +108,9 @@ std::vector<double> projectEasiFields(const std::vector<std::string>& iniFields,
     easi::Query query(elements.size() * NumQuadPoints, dimensions);
 #pragma omp parallel for schedule(static)
     for (std::size_t elem = 0; elem < elements.size(); ++elem) {
-      const auto transform = seissol::geometry::AffineTransform::fromMeshCell(elem, meshReader);
+      const auto transform = seissol::geometry::cellTransformOf(elem, meshReader);
       for (size_t i = 0; i < NumQuadPoints; ++i) {
-        const auto transformed = transform.refToSpace(quadraturePoints[i]);
+        const auto transformed = transform->refToSpace(quadraturePoints[i]);
         for (std::size_t d = 0; d < Cell::Dim; ++d) {
           query.x(elem * NumQuadPoints + i, spaceStart + d) = transformed[d];
         }

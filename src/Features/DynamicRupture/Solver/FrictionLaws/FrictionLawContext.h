@@ -67,10 +67,40 @@ constexpr std::size_t pointAlignment() {
  * What a loop over the points reads of the face as a whole, e.g. its impedances: on the host a
  * copy, and on the device the original. The loop writes to arrays that the original might be a part
  * of, for all that the compiler knows; it would then read it again for every point, which may keep
- * the loop from being vectorized.
+ * the loop from being vectorized. Where every point has its own (T::Count), there is nothing to
+ * read again, and the original serves the host as well.
  */
 template <common::RangeType Type, typename T>
-using FaceValue = std::conditional_t<Type == common::RangeType::CPU, const T, const T&>;
+using FaceValue =
+    std::conditional_t<Type == common::RangeType::CPU && T::Count == 1, const T, const T&>;
+
+/**
+ * The parameters of a rate-and-state law at the points of the range, indexed with the index of the
+ * point in the face: on the host the ones of the face in the storage of the layer, on the device
+ * the values of the point of the thread. A law loads them once for the step into the context, and
+ * its loops over the points read them from a copy of their own. Through the context, a loop would
+ * read them again for every point, as the results that it stores might lie in the same memory, for
+ * all that the compiler knows. On the host, these reads of the pointers keep GCC from vectorizing
+ * the loop as soon as only some of the points need them; on the device, each one is a load from
+ * global memory.
+ */
+template <typename Cfg, common::RangeType Type>
+struct RateAndStateParameters {
+  using real = Real<Cfg>;
+  using PointParameter = std::
+      conditional_t<Type == common::RangeType::CPU, const real* __restrict, ThreadPointValue<real>>;
+
+  PointParameter a{};
+  PointParameter b{};
+  PointParameter f0{};
+  PointParameter sl0{};
+  /// the weakened friction coefficient and the slip rate where the fault weakens; only the fast
+  /// velocity weakening law loads them
+  PointParameter muW{};
+  PointParameter srW{};
+  /// the reference slip rate
+  real sr0{};
+};
 
 /// What a friction law reads of a time step, besides the faces of the layer.
 template <typename Cfg>
@@ -122,6 +152,8 @@ struct FrictionLawContext {
   alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> strengthBuffer{};
   /// d(strength)/d(-sigma_eff); only used for the anisotropic normal/shear coupling
   alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> strengthSlopeBuffer{};
+  /// the parameters of a rate-and-state law, once for the step (see RateAndState::preHook)
+  RateAndStateParameters<Cfg, Type> lawParameters{};
 };
 
 /// The first point of the range of `ctx`: the point of the thread on the device; on the host, where
@@ -133,6 +165,20 @@ SEISSOL_HOSTDEVICE constexpr std::uint32_t firstPoint(const FrictionLawContext<C
     return 0;
   } else {
     return ctx.pointIndex;
+  }
+}
+
+/// a parameter of a rate-and-state law at the points of the range (see RateAndStateParameters),
+/// from its values in the storage of the layer
+template <typename Cfg, common::RangeType Type>
+SEISSOL_HOSTDEVICE auto
+    pointParameter(const FrictionLawContext<Cfg, Type>& ctx,
+                   const Real<Cfg> (*__restrict values)[misc::NumPaddedPoints<Cfg>]) {
+  using PointParameter = RateAndStateParameters<Cfg, Type>::PointParameter;
+  if constexpr (Type == common::RangeType::CPU) {
+    return PointParameter{values[ctx.ltsFace]};
+  } else {
+    return PointParameter{values[ctx.ltsFace][firstPoint(ctx)]};
   }
 }
 
@@ -270,7 +316,11 @@ SEISSOL_DEVICE inline Real<Cfg>
   constexpr uint32_t DataPointStride =
       multisim::MultisimHelperWrapper<Cfg>::MultisimEnabled ? 1U : Dim0;
 
+  // In full: ptxas (every version tried, 12.9 to 13.5) unrolls a loop that comes to it unrolled in
+  // part again, and may then read one wrong value of the shared memory, of the next face or behind
+  // the last one, as it did with 61 points in double precision (order 8).
   Real<Cfg> result{0};
+#pragma unroll
   for (uint32_t i = 0; i < Dim1; ++i) {
     result += ctx.args->resampleMatrix[simPointIndex * SimPointStride + i * DataPointStride] *
               ctx.sharedMemory[i * Cfg::NumSimulations + simId];

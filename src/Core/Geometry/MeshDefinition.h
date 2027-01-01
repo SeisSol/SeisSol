@@ -44,6 +44,16 @@ struct Element {
   std::size_t clusterId{};
   /// the largest time step the cell allows, in s
   double timestep{};
+  /** Whether the cell is weight-adjusted, decided where its time step is (see WeightAdjustable) */
+  bool weightAdjusted{false};
+  /** Whether the cell is curved, decided where its time step is (see initializer::CurvedCell) */
+  bool curved{false};
+  /** The variant of the configuration of its mesh group the cell computes in (OperatorVariant as a
+   * number): what it needs itself where its time step is decided, and what its neighbours need of
+   * it once the mesh is partitioned (see initializer::closeVariants) */
+  std::uint8_t variant{0};
+  /** Whether the material varies inside the cell, decided where its time step is */
+  bool materialVaries{false};
   /// the place in MeshReader::getExtrudedCells(), for a cell that SeisSol has put in front of the
   /// absorbing boundary of the mesh
   OptionalSize extruded;

@@ -8,6 +8,7 @@
 
 #include "PUMLReader.h"
 
+#include "Config.h"
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/CompactOptional.h"
 #include "Core/Common/Constants.h"
@@ -18,6 +19,7 @@
 #include "Core/Geometry/Extrusion.h"
 #include "Core/Geometry/FaceMap.h"
 #include "Core/Geometry/GmshNodes.h"
+#include "Core/Geometry/IsoparametricTransform.h"
 #include "Core/Geometry/MeshDefinition.h"
 #include "Core/Geometry/MeshParameters.h"
 #include "Core/Parallel/MPI.h"
@@ -44,7 +46,9 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <hdf5.h>
+#include <memory>
 #include <mpi.h>
 #include <numeric>
 #include <optional>
@@ -317,6 +321,9 @@ std::string stringAttribute(const std::string& file, const char* dataset, const 
         const hid_t fileType = H5Aget_type(attribute);
         if (H5Tget_class(fileType) == H5T_STRING) {
           const hid_t memType = H5Tcopy(H5T_C_S1);
+          // in the character set of the file: h5py writes a string in UTF-8 unless told otherwise,
+          // PUMgen in ASCII, and HDF5 converts between the two only where the strings say so
+          H5Tset_cset(memType, H5Tget_cset(fileType));
           if (H5Tis_variable_str(fileType) > 0) {
             H5Tset_size(memType, H5T_VARIABLE);
             char* text = nullptr;
@@ -583,6 +590,7 @@ auto PumlCellArrays::rebasedTo(const PumlMesh& clone) const -> PumlCellArrays {
   rebased.boundary = clone.rebase(boundary);
   rebased.cellIdsAsInFile = clone.rebase(cellIdsAsInFile);
   // a clone does not have the arrays with a number of values of their own per cell
+  rebased.highOrder = {};
   rebased.extruded = {};
   return rebased;
 }
@@ -607,6 +615,35 @@ auto summarizeHighOrderGeometry(const PumlMesh& meshGeometry, const HighOrderArr
   summary.order = Mpi::mpi.allreduce(summary.order, MPI_MAX);
   summary.curvature = Mpi::mpi.allreduce(summary.curvature, MPI_MAX);
   return summary;
+}
+
+auto geometryOrderOf(const PumlMesh& meshGeometry, const HighOrderArrays& arrays) -> std::size_t {
+  std::size_t order = 1;
+  if constexpr (BuildCurvilinear) {
+    const HighOrderGeometry geometry(meshGeometry, arrays);
+    for (std::size_t cell = 0; cell < meshGeometry.cells().size(); ++cell) {
+      order = std::max(order, geometry.order(cell));
+    }
+  }
+  return Mpi::mpi.allreduce(order, MPI_MAX);
+}
+
+auto cellTransformsOf(const PumlMesh& meshGeometry,
+                      const HighOrderArrays& arrays,
+                      const std::vector<VertexOrder>& vertexOrders)
+    -> std::function<std::unique_ptr<CellTransform>(std::size_t)> {
+  return [&meshGeometry, &vertexOrders, geometry = HighOrderGeometry(meshGeometry, arrays)](
+             std::size_t cell) -> std::unique_ptr<CellTransform> {
+    const auto order = BuildCurvilinear ? geometry.order(cell) : 1;
+    auto vertices = fileVertices(meshGeometry, cell);
+    if (order <= 1) {
+      applyVertexOrder(vertices, vertexOrders[cell]);
+      return std::make_unique<AffineTransform>(vertices);
+    }
+    return std::make_unique<IsoparametricTransform>(
+        order,
+        latticeNodesFromGmsh(order, order, vertices, geometry.nodes(cell), vertexOrders[cell]));
+  };
 }
 
 std::vector<VertexOrder> canonicalVertexOrders(const PumlMesh& meshTopology,
@@ -652,14 +689,14 @@ PUMLReader::PUMLReader(const std::string& meshFile,
 
   logInfo() << "Read (geometric) connectivity data.";
   cellArrays_ = read(meshGeometry_, meshFile, boundaryFormat);
-  const auto highOrderArrays = readHighOrderGeometry(meshGeometry_, meshFile);
-  transformPositions(meshGeometry_, highOrderArrays, transform);
+  cellArrays_.highOrder = readHighOrderGeometry(meshGeometry_, meshFile);
+  transformPositions(meshGeometry_, cellArrays_.highOrder, transform);
 
   // Note: we need to call generatePUML in order to create the dual graph of the mesh
   // Note 2: we also need it for vertex identification
   logInfo() << "Generate (geometric) mesh.";
   meshGeometry_.generateMesh();
-  acceptHighOrderGeometry(meshGeometry_, highOrderArrays);
+  acceptHighOrderGeometry(meshGeometry_, cellArrays_.highOrder);
 
   // the arrays of the cells in the topology mesh, if it is one of its own (see topologyArrays())
   if (topologyFormat != initializer::parameters::TopologyFormat::Geometric) {
@@ -714,7 +751,7 @@ PUMLReader::PUMLReader(PumlMesh meshGeometry,
     : meshGeometry_(std::move(meshGeometry)), cellArrays_(cellArrays), faceMap_(&faceMap),
       separateTopology_(topology.has_value()) {
   meshTopologyExtra_.setComm(seissol::Mpi::mpi.comm());
-  transformPositions(meshGeometry_, {}, transform);
+  transformPositions(meshGeometry_, cellArrays_.highOrder, transform);
   generateFromCells(topology);
   finishReading(layers);
 }
@@ -873,10 +910,14 @@ void PUMLReader::acceptHighOrderGeometry(PumlMesh& meshGeometry, const HighOrder
             << summary.highOrderCells << "cells, of which" << summary.curvedCells
             << "are curved, their nodes off the straight-sided cell by up to" << summary.curvature
             << "of its longest edge.";
+  if constexpr (BuildCurvilinear) {
+    // the nodes travel with their cells, which take them after the partitioning (see getMesh)
+    return;
+  }
   if (summary.curvedCells > 0) {
     logError() << "The mesh has" << summary.curvedCells
-               << "curved cells, which SeisSol cannot compute on yet. Mesh it with cells of the "
-                  "first order, or with straight-sided cells.";
+               << "curved cells, which need a build with CURVILINEAR=ON. Mesh it with cells of "
+                  "the first order, or with straight-sided cells, for this one.";
   }
   // the cells are straight-sided, and their nodes need not travel with them
   meshGeometry.allocateRaggedData<double>(
@@ -926,6 +967,31 @@ auto PUMLReader::partitionMeshes(PumlMesh& meshTopology,
       pumldata::ClusterIds, partitioning.clusterIds, PUML::DataType::Cell, {});
   arrays.timesteps = meshGeometry.addDataArray(
       pumldata::Timesteps, partitioning.timesteps, PUML::DataType::Cell, {});
+  // no cell is weight-adjusted where the partitioning does not say
+  const std::vector<std::uint8_t> noneWeightAdjusted(
+      partitioning.weightAdjusted == nullptr ? meshGeometry.cells().size() : 0, 0);
+  arrays.weightAdjusted =
+      meshGeometry.addDataArray(pumldata::WeightAdjusted,
+                                partitioning.weightAdjusted != nullptr ? partitioning.weightAdjusted
+                                                                       : noneWeightAdjusted.data(),
+                                PUML::DataType::Cell,
+                                {});
+  // nor curved
+  const std::vector<std::uint8_t> noneCurved(
+      partitioning.curved == nullptr ? meshGeometry.cells().size() : 0, 0);
+  arrays.curved = meshGeometry.addDataArray(pumldata::Curved,
+                                            partitioning.curved != nullptr ? partitioning.curved
+                                                                           : noneCurved.data(),
+                                            PUML::DataType::Cell,
+                                            {});
+  // and every cell computes in the base of its configuration
+  const std::vector<std::uint8_t> noneVariants(
+      partitioning.variants == nullptr ? meshGeometry.cells().size() : 0, 0);
+  arrays.variants = meshGeometry.addDataArray(
+      pumldata::Variants,
+      partitioning.variants != nullptr ? partitioning.variants : noneVariants.data(),
+      PUML::DataType::Cell,
+      {});
 
   // the vertex order the clustering has used
   static_assert(sizeof(VertexOrder) == Cell::NumVertices * sizeof(std::uint8_t));
@@ -974,6 +1040,9 @@ void PUMLReader::getMesh(const PumlMesh& meshTopology,
   const auto cellIdsAsInFile = meshGeometry.data(cellArrays.cellIdsAsInFile);
   const auto clusterIds = meshGeometry.data(partitionArrays.clusterIds);
   const auto timestep = meshGeometry.data(partitionArrays.timesteps);
+  const auto weightAdjusted = meshGeometry.data(partitionArrays.weightAdjusted);
+  const auto curved = meshGeometry.data(partitionArrays.curved);
+  const auto variants = meshGeometry.data(partitionArrays.variants);
   const auto vertexOrders = meshGeometry.data(partitionArrays.vertexOrders);
 
   // where the cells in front of the absorbing boundary come from, if SeisSol has put some there
@@ -1005,6 +1074,11 @@ void PUMLReader::getMesh(const PumlMesh& meshTopology,
     elements_[i].localId = i;
     elements_[i].clusterId = clusterIds[i];
     elements_[i].timestep = timestep[i];
+    elements_[i].weightAdjusted = weightAdjusted[i] != 0;
+    elements_[i].curved = curved[i] != 0;
+    // what the cell needs itself (GlobalTimestep::variants); its neighbours may ask for more
+    elements_[i].variant = variants[i] & 3U;
+    elements_[i].materialVaries = (variants[i] & 4U) != 0;
 
     const auto& pumlToSeisSol = pumlFaceMaps[i];
     const auto vertexOrder = vertexOrderFromFaceMap(pumlToSeisSol);
@@ -1213,6 +1287,30 @@ void PUMLReader::getMesh(const PumlMesh& meshTopology,
   for (auto& [_, neighbor] : mpiNeighbors_) {
     for (auto& element : neighbor.elements) {
       element.neighborSide = elements_[element.localElement].neighborSides[element.localSide];
+    }
+  }
+
+  // the curved cells: their nodes, in the vertex order of the cells, on the lattice of the highest
+  // order of the mesh -- a cell of a lower order is the same map written with more nodes
+  if constexpr (BuildCurvilinear) {
+    const auto order = geometryOrderOf(meshGeometry, cellArrays.highOrder);
+    if (order > 1) {
+      const HighOrderGeometry geometry(meshGeometry, cellArrays.highOrder);
+      const auto perCell = lagrangeNodeCount(order);
+      std::vector<CoordinateT> nodes(perCell * cells.size());
+#pragma omp parallel for schedule(static)
+      for (std::size_t cell = 0; cell < cells.size(); ++cell) {
+        const auto cellNodes = latticeNodesFromGmsh(geometry.order(cell),
+                                                    order,
+                                                    fileVertices(meshGeometry, cell),
+                                                    geometry.nodes(cell),
+                                                    vertexOrderFromFaceMap(pumlFaceMaps[cell]));
+        for (std::size_t i = 0; i < perCell; ++i) {
+          nodes[cell * perCell + i] = {cellNodes[i](0), cellNodes[i](1), cellNodes[i](2)};
+        }
+      }
+      logInfo() << "The cells are curved, as cells of order" << order;
+      setCurvedGeometry(order, nodes);
     }
   }
 }

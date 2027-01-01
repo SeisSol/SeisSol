@@ -7,8 +7,6 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_SOLVER_SOLVER_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_SOLVER_H_
 
-#include "Core/Common/Real.h"
-#include "Core/Numerical/TimeBasis.h"
 #include "WavePropagation/Solver/Data.h"
 #include "WavePropagation/Solver/LinearCK/Solver.h"
 #include "WavePropagation/Solver/LinearCKAnelastic/Solver.h"
@@ -48,15 +46,6 @@ template <typename Cfg>
 using Local = SolverOf<Cfg>::LocalKernelT;
 template <typename Cfg>
 using Neighbor = SolverOf<Cfg>::NeighborKernelT;
-
-/// The time basis the solver of the configuration `Cfg` expands in.
-template <typename Cfg>
-using TimeBasis = SolverOf<Cfg>::template TimeBasis<Real<Cfg>>;
-
-template <typename Cfg>
-TimeBasis<Cfg> timeBasis() {
-  return TimeBasis<Cfg>(Cfg::ConvergenceOrder);
-}
 
 } // namespace seissol::kernels
 #endif // SEISSOL_SRC_WAVEPROPAGATION_SOLVER_SOLVER_H_

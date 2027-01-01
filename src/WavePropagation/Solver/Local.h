@@ -16,6 +16,7 @@
 #include "Core/Monitoring/Metric.h"
 #include "Core/Parallel/Runtime/Stream.h"
 #include "WavePropagation/Physics/InitialField.h"
+#include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/Interface.h"
 
 #include <cassert>
@@ -23,9 +24,9 @@
 namespace seissol::kernels {
 
 /// The local integration of the cells of the configuration `Cfg`, the first part of the corrector:
-/// their volume integral, the fluxes that depend on the cell itself, and the boundary conditions of
-/// the faces without a neighbor. Each solver implements it; the threads of a cluster call the same
-/// object at once.
+/// their volume integral, the traces of their time integrals on the faces, and the boundary
+/// conditions that only need the cell itself. Each solver implements it; the threads of a cluster
+/// call the same object at once.
 template <typename Cfg>
 class LocalKernel : public Kernel<Cfg> {
   public:
@@ -34,11 +35,16 @@ class LocalKernel : public Kernel<Cfg> {
   protected:
   double gravitationalAcceleration_{9.81};
   const std::vector<std::unique_ptr<physics::InitialField>>* initConds_{nullptr};
+  // the data of the faces of the boundary conditions of the layer the kernel computes, on the host
+  BoundaryFacesOfLayer<Cfg> boundaryFaces_{};
 
   public:
   ~LocalKernel() override = default;
   void setGravitationalAcceleration(double g) { gravitationalAcceleration_ = g; }
   void setInitConds(decltype(initConds_) initConds) { this->initConds_ = initConds; }
+  /// The data of the faces of the boundary conditions of the layer the kernel computes (see
+  /// Boundary), on the host.
+  void setBoundaryFaces(const BoundaryFacesOfLayer<Cfg>& faces) { boundaryFaces_ = faces; }
 
   physics::InitialField* getInitCond(size_t index) {
     const auto& condition = this->initConds_->at(index);
@@ -46,13 +52,15 @@ class LocalKernel : public Kernel<Cfg> {
   }
 
   /**
-   * @brief Compute the volume integral over the ADER space-time evolution, as well as local
-   * boundary conditions as fluxes.
+   * @brief Compute the volume integral over the ADER space-time evolution, write the trace of the
+   * time integral on every face, and compute the boundary conditions that only need the cell
+   * itself.
    *
    * This step equals the first part of the ADER-DG "corrector"; that is, we compute the local
-   * space-time volume integral, and add the flux contributions that depend on the local element.
-   * Also, we compute some boundary conditions that can be computed by only using the local cell
-   * data. The dynamic rupture faces are usually ignored in this step.
+   * space-time volume integral, and write what the corrector of every face reads of the cell: the
+   * trace of the time integral on the face (LTS::FaceTraces). The corrector itself runs in the
+   * neighbor step, where the trace of the neighbor is there as well. Also, we compute some boundary
+   * conditions that can be computed by only using the local cell data.
    *
    * @param timeIntegratedDoFs The time integral over the space-time predictor, as computed by the
    * SpacetimeKernel or the TimeKernel.
@@ -70,10 +78,9 @@ class LocalKernel : public Kernel<Cfg> {
                                double timeStepWidth) = 0;
 
   /**
-   * @brief As computeIntegral(), on the device, for the cells of the batches in `dataTable` (see
-   * recording::LocalIntegrationRecorder).
-   *
-   * Only the analytical boundary is missing, which evaluateBatchedTimeDependentBc() adds.
+   * @brief computeIntegral for the batches the recorders noted, without the volume integral: on the
+   * device, SpacetimeKernel::computeBatchedAder has applied that already. The analytical boundary
+   * is missing, too, which evaluateBatchedTimeDependentBc() adds.
    */
   virtual void computeBatchedIntegral(recording::ConditionalTable& dataTable,
                                       double timeStepWidth,

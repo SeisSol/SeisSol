@@ -21,6 +21,7 @@
 #include "Core/Memory/SimulationSettings.h"
 #include "Core/Memory/Tree/LTSTree.h"
 #include "Core/Memory/Tree/Layer.h"
+#include "Core/Numerical/BasisFunction.h"
 #include "Core/Parallel/MPI.h"
 #include "Core/Run/Context.h"
 #include "Core/TimeStepping/Clustering/Clustering.h"
@@ -33,7 +34,11 @@
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Datastructures.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Setup/Engine.h"
+#include "WavePropagation/Setup/FaceSamples.h"
+#include "WavePropagation/Setup/Variants.h"
+#include "WavePropagation/Solver/ConfigBoundary.h"
 #include "WavePropagation/Solver/Storage.h"
 #include "WavePropagation/WavePropagationParameters.h"
 
@@ -162,16 +167,59 @@ void setMaterials(LTS::Storage& storage,
   }
 }
 
-/// The unknowns of a cell of the configuration `Cfg` in the constant state `state`.
+/// The material of the cells of the configuration `Cfg` at their points, where the run samples it
+/// inside the cells and the faces carry their flux at their points (NodalMaterial): the box has one
+/// material per cell, so it is the same at every point.
+template <typename Cfg>
+initializer::FaceSamples samplesOf(LTS::Storage& storage) {
+  initializer::FaceSamples faceSamples;
+  const auto layerCount = storage.getColorMap().size();
+  faceSamples.cellOf.resize(layerCount);
+  faceSamples.fileOf.resize(layerCount);
+  if constexpr (NodalMaterial<Cfg>) {
+    for (auto& layer : storage.leaves()) {
+      const auto* materialData = layer.var<LTS::MaterialData>(Cfg());
+      auto* nodalMaterial = layer.var<LTS::NodalMaterialData>(Cfg());
+      for (std::size_t cell = 0; cell < layer.size(); ++cell) {
+        for (auto& sample : nodalMaterial[cell]) {
+          initializer::initAssign(sample, materialData[cell]);
+        }
+      }
+    }
+    auto& flux = faceSamples.of<Cfg>().flux.emplace_back();
+    for (auto& layer : storage.leaves()) {
+      const auto* materialData = layer.var<LTS::MaterialData>(Cfg());
+      auto& cellOf = faceSamples.cellOf.at(layer.id());
+      cellOf.resize(layer.size());
+      faceSamples.fileOf.at(layer.id()).assign(layer.size(), 0);
+      for (std::size_t cell = 0; cell < layer.size(); ++cell) {
+        cellOf[cell] = flux.size() / (Cell::NumFaces * FluxFaceNodes<Cfg>);
+        flux.insert(flux.end(), Cell::NumFaces * FluxFaceNodes<Cfg>, materialData[cell]);
+      }
+    }
+  }
+  return faceSamples;
+}
+
+/// The unknowns of a cell of the configuration `Cfg` in the constant state `state`, in the basis of
+/// the build: the coefficient of every function times the one of the function one.
 template <typename Cfg>
 std::vector<Real<Cfg>> constantState(const std::vector<double>& state) {
   std::vector<Real<Cfg>> dofs(tensor::Q<Cfg>::size(), 0);
   auto view = init::Q<Cfg>::view::create(dofs.data());
   const auto quantities =
       std::min<std::size_t>(state.size(), model::MaterialOf<Cfg>::NumQuantities);
+  constexpr std::size_t Functions = tensor::Q<Cfg>::Shape[multisim::BasisDim<Cfg>];
   for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
-    for (std::size_t quantity = 0; quantity < quantities; ++quantity) {
-      multisim::multisimWrap<Cfg>(view, sim, 0, quantity) = static_cast<Real<Cfg>>(state[quantity]);
+    for (std::size_t function = 0; function < Functions; ++function) {
+      const double coefficient = basis_function::constantCoefficient(function);
+      if (coefficient == 0.0) {
+        continue;
+      }
+      for (std::size_t quantity = 0; quantity < quantities; ++quantity) {
+        multisim::multisimWrap<Cfg>(view, sim, function, quantity) =
+            static_cast<Real<Cfg>>(coefficient * state[quantity]);
+      }
     }
   }
   return dofs;
@@ -215,6 +263,8 @@ BoxSimulation::BoxSimulation(RunContext& run, ConfigId config, const BoxSimulati
                                           .vertexWeightFreeSurfaceWithGravity = 100,
                                           .faceMap = &faceMap_,
                                           .configCostFactors = {},
+                                          .ruptureFaceCostFactors = {},
+                                          .weightAdjustedCostShares = {},
                                           .ltsUnsupportedMaterial = {}};
   const auto order = dispatchConfig(
       config, [](auto cfg) { return static_cast<std::size_t>(decltype(cfg)::ConvergenceOrder); });
@@ -240,6 +290,7 @@ BoxSimulation::BoxSimulation(RunContext& run, ConfigId config, const BoxSimulati
   ExponentialWeights weightModel;
   clusterAndPartition(*reader, clustering, weightModel, "None", 1.0);
   reader->exchangeGhostlayerMetadata();
+  closeVariants(*reader, runConfigs);
   reader->linearizeGhostlayer();
   reader->disableDR();
   reader->verifyMeshOrientation();
@@ -248,8 +299,13 @@ BoxSimulation::BoxSimulation(RunContext& run, ConfigId config, const BoxSimulati
   mesh_ = std::move(reader);
 
   // the cells in their layers, and their clusters
-  const auto settings = dispatchConfig(
+  auto settings = dispatchConfig(
       config, [](auto cfg) { return SimulationSettings(false, 1, decltype(cfg)::NumSimulations); });
+  // the material at the points of the cells, where the build forms the operator there
+  settings.materialNodal =
+      dispatchConfig(config, [](auto cfg) { return NodalMaterial<decltype(cfg)>; });
+  // and the flux buffers, where the cells lift their fluxes without their material
+  settings.weightAdjusted = kernels::alwaysWeightAdjusted(config);
   engine_.layOut(EngineLayout{.mesh = *mesh_,
                               .configs = runConfigs,
                               .clusters = clusterLayout,
@@ -257,10 +313,13 @@ BoxSimulation::BoxSimulation(RunContext& run, ConfigId config, const BoxSimulati
                               .wavePropagation = wavePropagation});
 
   // the materials and the matrices of the cells; the box has no boundary, and nothing else to set
+  EngineModel model;
   dispatchConfig(config, [&](auto cfg) {
-    setMaterials<decltype(cfg)>(engine_.ltsStorage(), spec, wavePropagation);
+    using Cfg = decltype(cfg);
+    setMaterials<Cfg>(engine_.ltsStorage(), spec, wavePropagation);
+    model.faceSamples = samplesOf<Cfg>(engine_.ltsStorage());
   });
-  engine_.initModel(EngineModel{});
+  engine_.initModel(model);
   engine_.synchronizeTo(AllocationPlace::Device);
 }
 

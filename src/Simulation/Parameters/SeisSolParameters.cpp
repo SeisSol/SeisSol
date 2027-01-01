@@ -29,6 +29,7 @@
 #include "Simulation/Parameters/MeshParameters.h"
 #include "Simulation/Parameters/ModelParameters.h"
 #include "Simulation/Parameters/OutputParameters.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/WavePropagationParameters.h"
 
 #include <cmath>
@@ -64,6 +65,13 @@ SeisSolParameters readSeisSolParameters(ParameterReader* parameterReader) {
       readSpongeParameters(parameterReader, meshParameters.absorbingLayers);
   const TimeSteppingParameters timeSteppingParameters =
       readTimeSteppingParameters(parameterReader, runConfigs.configs());
+
+  // the time mirror rescales the material of a cell, not the samples of it inside the cell
+  if (AnyNodalMaterial && timeMirrorParameters.itmEnabled) {
+    logError() << "The instantaneous time mirror rescales the material of a cell, not its samples, "
+                  "so it cannot be combined with a material that varies inside a cell "
+                  "(MATERIAL_NODAL=ON).";
+  }
 
   // (see physics::Ocean)
   const bool ocean = initializationParameters.type == InitializationType::Ocean0 ||

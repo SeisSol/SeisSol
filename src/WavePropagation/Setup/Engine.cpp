@@ -84,7 +84,8 @@ void Engine::layOut(const EngineLayout& layout) {
   const auto& clusters = clusterLayout_.emplace(layout.clusters);
   const auto& settings = simulationSettings_.emplace(layout.simulations);
   wavePropagation_ = layout.wavePropagation;
-  const auto configs = layout.configs.configs();
+  // those of the mesh groups, and their companions, for the cells that need one
+  const auto configs = layout.configs.configsWithCompanions();
 
   // the global data of the configurations, on a device there as well
   for (const auto config : configs) {
@@ -99,7 +100,8 @@ void Engine::layOut(const EngineLayout& layout) {
     });
   }
 
-  // every cell computes in the configuration of its mesh group, ghost cells included
+  // every cell computes in the configuration of its mesh group or in a companion of it, ghost
+  // cells included
   logInfo() << "Determining cell colors...";
   const auto colorMap = initializer::cellColorMap(clusters.globalClusterCount, configs);
   const auto colors = initializer::colorCells(layout.mesh, colorMap, layout.configs);
@@ -143,6 +145,10 @@ void Engine::layOut(const EngineLayout& layout) {
                                     .combined = combinedLayers});
   }
 
+  // the faces of the boundary conditions that keep data of their own, before the clusters, which
+  // compute with them
+  initializer::initBoundaryStorages(boundaryStorages_, ltsStorage_);
+
   logInfo() << "Setting up data exchange and face displacements (buckets)...";
   const auto halo = initializer::bucketsAndCommunication(ltsStorage_, cellLayout);
 
@@ -155,8 +161,13 @@ void Engine::layOut(const EngineLayout& layout) {
     }
   }
   // the clusters of the cells, with the numerics of the wave propagation
-  WaveClusterFactory cellClusters(
-      run_, globalData_, configs, initialConditions_, wavePropagation_.gravitationalAcceleration);
+  WaveClusterFactory cellClusters(run_,
+                                  globalData_,
+                                  configs,
+                                  initialConditions_,
+                                  wavePropagation_.gravitationalAcceleration,
+                                  &boundaryStorages_,
+                                  &surfaceStorage_);
   timeManager_.addClusters(clusters, halo, ltsStorage_, cellClusters, faceClusters);
 
   // the work of the features on the clusters of the cells
@@ -177,19 +188,25 @@ void Engine::initModel(const EngineModel& model) {
     ltsStorage_.allocateScratchPads(scratchpadSharing(run_.env()));
   }
 
-  // the faces that keep data of their own: those of the boundary conditions, and those with a
-  // displacement, which the materials of their cells tell
+  // the faces with a displacement, which the materials of their cells tell (those of the boundary
+  // conditions are laid out with the cells)
   logInfo() << "Setting up the faces of the boundary conditions and of the surface...";
-  initializer::initBoundaryStorage(boundaryStorage_, ltsStorage_);
   initializer::initSurfaceStorage(
       surfaceStorage_, ltsStorage_, freeSurfaceIntegrator_, model.isWritten);
   // (with the maps of the Dirichlet faces, which the flux solvers absorb)
-  initializer::initializeBoundaryMappings(
-      *mesh_, model.dirichletConditions, model.conditionOfSimulation, ltsStorage_);
+  initializer::initializeBoundaryMappings(*mesh_,
+                                          model.dirichletConditions,
+                                          model.conditionOfSimulation,
+                                          ltsStorage_,
+                                          boundaryStorages_);
 
   logInfo() << "Setting up the matrices of the cells...";
-  initializer::initializeCellLocalMatrices(
-      *mesh_, ltsStorage_, clusterLayout_.value(), wavePropagation_);
+  initializer::initializeCellLocalMatrices(*mesh_,
+                                           ltsStorage_,
+                                           &boundaryStorages_,
+                                           clusterLayout_.value(),
+                                           wavePropagation_,
+                                           model.faceSamples);
 
   // what the features take from the model, e.g. the matrices of the faces of the faults
   for (const auto& feature : features_) {
@@ -198,7 +215,10 @@ void Engine::initModel(const EngineModel& model) {
 
   if constexpr (isDeviceOn()) {
     // the batches of the wave propagation, and those of the features
-    initializer::recordWavePropagation(ltsStorage_, wavePropagation_.gravitationalAcceleration);
+    initializer::recordWavePropagation(ltsStorage_,
+                                       wavePropagation_.gravitationalAcceleration,
+                                       &boundaryStorages_,
+                                       &surfaceStorage_);
     for (const auto& feature : features_) {
       feature->recordBatches(ltsStorage_);
     }
@@ -216,7 +236,7 @@ void Engine::synchronizeTo(initializer::AllocationPlace place) {
     stream = device.api().getDefaultStream();
 #endif
     ltsStorage_.synchronizeTo(place, stream);
-    boundaryStorage_.synchronizeTo(place, stream);
+    boundaryStorages_.synchronizeTo(place, stream);
     surfaceStorage_.synchronizeTo(place, stream);
     for (const auto& feature : features_) {
       feature->synchronizeTo(place, stream);

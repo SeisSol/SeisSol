@@ -22,18 +22,19 @@ constexpr std::size_t MaxSymmetricTetrahedronDegree = 14;
 //! MaxSymmetricTetrahedronDegree.
 constexpr std::size_t symmetricTetrahedronRuleSize(std::size_t degree) {
   // (degree of exactness, number of points) of the tabulated rules
-  constexpr std::array<std::array<std::size_t, 2>, 12> Sizes{{{1, 1},
+  constexpr std::array<std::array<std::size_t, 2>, 13> Sizes{{{1, 1},
                                                               {2, 4},
                                                               {3, 8},
                                                               {5, 14},
                                                               {6, 24},
                                                               {7, 35},
                                                               {8, 46},
+                                                              {9, 59},
                                                               {10, 79},
-                                                              {11, 110},
-                                                              {12, 128},
+                                                              {11, 100},
+                                                              {12, 124},
                                                               {13, 145},
-                                                              {14, 188}}};
+                                                              {14, 181}}};
   for (const auto& [ruleDegree, size] : Sizes) {
     if (ruleDegree >= degree) {
       return size;

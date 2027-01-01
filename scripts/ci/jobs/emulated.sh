@@ -69,11 +69,15 @@ build)
   cmake --build build --parallel "$(ci_cpus)"
   ;;
 test)
+  # without the patchworks, which run in all configurations at once: they would add about a third
+  # to the time of the tests on sve256, the slowest of these targets, whose job is close to its
+  # limit without them. The CPU CI and the jobs on aarch64 run them natively.
   cd build
   # For the instructions of the target, the tests of the generated kernels and the short cases
-  # count: without those that run for hundreds of steps, and without those about files, restarts,
-  # several copies of a mesh and the numbering of its cells, which run the same kernels.
-  without="convergence|waves|long|output|restart|checkpoint|copies|relabel|mesh-file"
+  # count: without those that run for hundreds of steps or in all configurations at once, and
+  # without those about files, restarts, several copies of a mesh and the numbering of its cells,
+  # which run the same kernels.
+  without="convergence|waves|long|patchwork|output|restart|checkpoint|copies|relabel|mesh-file"
   ctest -j "$(ci_cpus)" -LE "${without}" --output-on-failure --output-junit junit.xml
   ;;
 *)

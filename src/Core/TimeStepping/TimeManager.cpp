@@ -95,56 +95,51 @@ TimeManager::~TimeManager() = default;
 
 namespace {
 
+/// by the colors of two layers of cells
+using LayerPairs = std::vector<std::vector<bool>>;
+
 /**
- * Compares the connections between the clusters with the dependencies that the face neighbors of
- * the cells impose: each cell layer is connected to every local layer of a time cluster differing
- * by at most one, and a copy layer additionally to one ghost cluster per ghost layer it exchanges
- * data with. Dependencies without a connection are an error; connections without a dependency
- * only cost synchronization.
+ * By the colors of a layer of this rank and of any layer, whether a cell of the first one has a
+ * face neighbor in the second one. The cells read only what their face neighbors write, so only the
+ * clusters of such layers have to wait for each other.
  */
-void reportClusterDependencies(LTS::Storage& ltsStorage, const HaloCommunication& haloStructure) {
-  const auto& colorMap = ltsStorage.getColorMap();
-
-  std::size_t connections = 0;
-  std::size_t dependencies = 0;
-  std::size_t missing = 0;
+LayerPairs layersOfFaceNeighbors(LTS::Storage& ltsStorage) {
+  const auto colors = ltsStorage.getColorMap().size();
+  LayerPairs neighbors(colors, std::vector<bool>(colors, false));
   for (auto& layer : ltsStorage.leaves(Ghost)) {
-    std::vector<bool> connected(colorMap.size(), false);
-    for (const auto& other : ltsStorage.leaves(Ghost)) {
-      const auto lts1 = static_cast<int64_t>(layer.getIdentifier().lts);
-      const auto lts2 = static_cast<int64_t>(other.getIdentifier().lts);
-      connected[other.id()] = other.id() != layer.id() && std::abs(lts1 - lts2) <= 1;
-    }
-    if (layer.getIdentifier().halo == HaloType::Copy) {
-      for (const auto [color, halo] : common::enumerate(haloStructure.at(layer.id()))) {
-        connected[color] = connected[color] || !halo.copy.empty() || !halo.ghost.empty();
-      }
-    }
-
-    std::vector<bool> needed(colorMap.size(), false);
+    auto& neighborsOfLayer = neighbors[layer.id()];
     const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
     for (std::size_t cell = 0; cell < layer.size(); ++cell) {
       for (const auto& neighbor : secondaryInformation[cell].faceNeighbors) {
-        if (neighbor.color < colorMap.size() && neighbor.color != layer.id()) {
-          needed[neighbor.color] = true;
+        if (neighbor.color < colors && neighbor.color != layer.id()) {
+          neighborsOfLayer[neighbor.color] = true;
         }
       }
     }
+  }
+  return neighbors;
+}
 
-    for (std::size_t color = 0; color < colorMap.size(); ++color) {
-      connections += connected[color] ? 1 : 0;
-      dependencies += needed[color] ? 1 : 0;
-      missing += (needed[color] && !connected[color]) ? 1 : 0;
+/**
+ * Counts the connections between the clusters of the cells. All dependencies that the face
+ * neighbors of the cells impose need one.
+ */
+void reportClusterConnections(const LTS::Storage& ltsStorage,
+                              const LayerPairs& connected,
+                              const LayerPairs& needed) {
+  std::array<std::size_t, 2> counts{};
+  for (const auto& layer : ltsStorage.leaves(Ghost)) {
+    for (std::size_t color = 0; color < ltsStorage.getColorMap().size(); ++color) {
+      const bool connection = connected[layer.id()][color];
+      counts[0] += connection ? 1 : 0;
+      counts[1] += (needed[layer.id()][color] && !connection) ? 1 : 0;
     }
   }
-
-  std::array<std::size_t, 3> counts{connections, dependencies, missing};
   Mpi::mpi.allreduceContainer(counts, MPI_SUM);
 
-  logInfo() << "Cell cluster connections:" << counts[0]
-            << "; needed by face neighbors:" << counts[1] << "(summed over all ranks)";
-  if (counts[2] > 0) {
-    logError() << counts[2] << "dependencies between cell layers have no connection.";
+  logInfo() << "Cell cluster connections:" << counts[0] << "(summed over all ranks)";
+  if (counts[1] > 0) {
+    logError() << counts[1] << "dependencies between cell layers have no connection.";
   }
 }
 
@@ -214,13 +209,19 @@ void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
     return count;
   };
 
+  // by the color of their layer; none for a layer without cells
   std::vector<AbstractTimeCluster*> cellClusterBackmap(ltsStorage.getColorMap().size());
 
-  const auto haloId = [&](const auto& id, HaloType halo) {
-    auto cloned = id;
-    cloned.halo = halo;
-    return ltsStorage.getColorMap().colorId(cloned);
-  };
+  // The progress goes to the log with the steps of one cluster per rank: that of an interior layer
+  // with the largest time step there. It need not be the largest cluster globally!
+  std::optional<std::size_t> progressLayer;
+  for (const auto& layer : ltsStorage.leaves(Ghost | Copy)) {
+    if (layer.size() > 0 &&
+        (!progressLayer.has_value() ||
+         layer.getIdentifier().lts > ltsStorage.layer(progressLayer.value()).getIdentifier().lts)) {
+      progressLayer = layer.id();
+    }
+  }
 
   // iterate over local time clusters
   for (auto& layer : ltsStorage.leaves(Ghost)) {
@@ -229,19 +230,30 @@ void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
     // chop off at synchronization time
     const auto timeStepSize = clusterLayout.timestepRate(clusterId);
     const auto timeStepRate = clusterLayout.clusterRate(clusterId);
-
-    // We print progress only if it is the cluster with the largest time step on each rank.
-    // This does not mean that it is the largest cluster globally!
-    const bool printProgress = (clusterId == clusterLayout.globalClusterCount - 1) &&
-                               (layer.getIdentifier().halo == HaloType::Interior);
     const auto profilingId = layer.id();
-
-    // the cluster computes in the configuration of its layer, with the numerics of the factory
-    auto& cluster = cellClusters_.emplace_back(cellClusterFactory.makeCluster(
-        layer, clusterLayout, printProgress, clusterContext(profilingId)));
 
     const auto clusterSize = layer.size();
     const auto dynRupSize = faceCount(layer.id());
+    // Add writer to output
+    clusteringWriter.addCluster(profilingId,
+                                clusterId,
+                                layer.getIdentifier().halo,
+                                clusterSize,
+                                dynRupSize,
+                                timeStepSize,
+                                static_cast<long>(timeStepRate));
+
+    if (clusterSize == 0) {
+      // e.g. of a configuration without cells in this time cluster on this rank: there is nothing
+      // to compute, and nobody to wait for
+      layersWithoutCells_.push_back(layer.id());
+      continue;
+    }
+
+    // the cluster computes in the configuration of its layer, with the numerics of the factory
+    auto& cluster = cellClusters_.emplace_back(cellClusterFactory.makeCluster(
+        layer, clusterLayout, progressLayer == layer.id(), clusterContext(profilingId)));
+
     // a copy cell is stored once per neighbor it sends to, and every copy is computed
     const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
     std::size_t duplicateCells = 0;
@@ -256,14 +268,6 @@ void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
                                         .cells = clusterSize - duplicateCells,
                                         .duplicateCells = duplicateCells,
                                         .dynamicRuptureFaces = 0});
-    // Add writer to output
-    clusteringWriter.addCluster(profilingId,
-                                clusterId,
-                                layer.getIdentifier().halo,
-                                clusterSize,
-                                dynRupSize,
-                                timeStepSize,
-                                static_cast<long>(timeStepRate));
 
     if (layer.getIdentifier().halo == HaloType::Copy) {
       cluster->setPriority(ActorPriority::High);
@@ -274,34 +278,31 @@ void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
     cellClusterBackmap[layer.id()] = cluster.get();
   }
 
-  const auto connectIfBothExist = [](auto& a, auto& b) {
-    if (a != nullptr && b != nullptr) {
-      a->connect(*b);
-    }
-  };
-
+  // The clusters of two layers wait for each other where cells of them share a face, whatever their
+  // configurations. (More connections would only cost synchronization: clusters that share no data
+  // would wait for each other, also through those between them.)
+  const auto neighborLayers = layersOfFaceNeighbors(ltsStorage);
+  LayerPairs connected(neighborLayers.size(), std::vector<bool>(neighborLayers.size(), false));
   for (const auto& layer : ltsStorage.leaves(Ghost)) {
     for (const auto& otherLayer : ltsStorage.leaves(Ghost)) {
       // only traverse half of all combinations
-      if (layer.id() < otherLayer.id()) {
-        const int64_t lts1 = layer.getIdentifier().lts;
-        const int64_t lts2 = otherLayer.getIdentifier().lts;
-        if (std::abs(lts1 - lts2) <= 1) {
-          connectIfBothExist(cellClusterBackmap[layer.id()], cellClusterBackmap[otherLayer.id()]);
-        }
+      if (layer.id() < otherLayer.id() && (neighborLayers[layer.id()][otherLayer.id()] ||
+                                           neighborLayers[otherLayer.id()][layer.id()])) {
+        assert(std::abs(static_cast<int64_t>(layer.getIdentifier().lts) -
+                        static_cast<int64_t>(otherLayer.getIdentifier().lts)) <= 1);
+        cellClusterBackmap[layer.id()]->connect(*cellClusterBackmap[otherLayer.id()]);
+        connected[layer.id()][otherLayer.id()] = true;
+        connected[otherLayer.id()][layer.id()] = true;
       }
     }
   }
 
-  // The faces of the features are laid out along the same colors as the cells; the faces of an
-  // interior layer lie between interior or copy cells, those of a copy layer between copy and ghost
-  // cells. E.g. both sides of a dynamic rupture face lie in the same time cluster.
-  // By the color of the copy layer of a time cluster, the clusters of its faces that read ghost
-  // cells: those of the copy layer, and those of the interior layer where it took the faces of the
-  // copy layer (see FaceClusterFactory::readsGhostCells()).
+  // The faces of the features are laid out along the same colors as the cells, each in the time
+  // cluster of the cells it lies at (see FaceClusterFactory).
+  // By the color of a copy layer of cells: the clusters of the faces that read ghost cells across
+  // from cells of the layer.
   std::vector<std::vector<FaceCluster*>> ghostReaders(ltsStorage.getColorMap().size());
   for (const auto& layer : ltsStorage.leaves(Ghost)) {
-    const auto* cellCluster = cellClusterBackmap[layer.id()];
     for (auto* factory : faceClusterFactories) {
       const auto faces = factory->faceCount(layer.id());
       if (faces == 0) {
@@ -313,23 +314,24 @@ void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
       auto& cluster = faceClusters_.emplace_back(
           factory->makeCluster(layer.id(), clusterLayout, clusterContext(profilingId)));
 
-      cluster->setPriority(cellCluster->getPriority());
+      cluster->setPriority(layer.getIdentifier().halo == HaloType::Copy ? ActorPriority::High
+                                                                        : ActorPriority::Low);
       clusterSizes_.push_back(ClusterSize{.cluster = cluster.get(),
                                           .globalClusterId = clusterId,
                                           .cells = 0,
                                           .duplicateCells = 0,
                                           .dynamicRuptureFaces = faces});
 
-      const auto copyId = haloId(layer.getIdentifier(), HaloType::Copy);
-      cluster->connect(*cellClusterBackmap[copyId]);
-      if (layer.getIdentifier().halo == HaloType::Interior) {
-        cluster->connect(*cellClusterBackmap[haloId(layer.getIdentifier(), HaloType::Interior)]);
-      }
-
-      if (factory->readsGhostCells(layer.id())) {
-        // (the faces of an interior layer then wait for the halo as those of a copy layer do)
-        cluster->setPriority(ActorPriority::High);
-        ghostReaders[copyId].push_back(cluster.get());
+      const auto adjacentCells = factory->adjacentCells(layer.id());
+      assert(!adjacentCells.empty());
+      for (const auto& cells : adjacentCells) {
+        assert(cellClusterBackmap[cells.layerId] != nullptr);
+        cluster->connect(*cellClusterBackmap[cells.layerId]);
+        if (cells.acrossGhost) {
+          // (the faces of an interior layer then wait for the halo as those of a copy layer do)
+          cluster->setPriority(ActorPriority::High);
+          ghostReaders[cells.layerId].push_back(cluster.get());
+        }
       }
     }
   }
@@ -382,6 +384,7 @@ void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
 
         // Connect with previous copy layer.
         ghostClusters.back()->connect(*cellClusterBackmap[layer.id()]);
+        connected[layer.id()][i] = true;
 
         // the faces that read ghost cells read those of their own time cluster
         if (other.lts == layer.getIdentifier().lts) {
@@ -393,7 +396,7 @@ void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
     }
   }
 
-  reportClusterDependencies(ltsStorage, haloStructure);
+  reportClusterConnections(ltsStorage, connected, neighborLayers);
 
   // Sort clusters by time step size in increasing order
   const auto rateSorter = [](const auto& a, const auto& b) {
@@ -1133,24 +1136,28 @@ double TimeManager::getTimeTolerance() const {
   return ClusterTimes::TickTolerance * clusterLayout_.value().minimumTimestep;
 }
 
-void TimeManager::addStage(std::size_t layerId, std::unique_ptr<ClusterStage> stage) {
-  for (auto& cluster : cellClusters_) {
+CellCluster* TimeManager::cellClusterOf(std::size_t layerId) const {
+  for (const auto& cluster : cellClusters_) {
     if (cluster->layerId() == layerId) {
-      cluster->addStage(std::move(stage));
-      return;
+      return cluster.get();
     }
   }
-  logError() << "There is no cell cluster of the layer" << layerId << "to add a stage to.";
+  if (std::ranges::find(layersWithoutCells_, layerId) == layersWithoutCells_.end()) {
+    logError() << "There is no cell cluster of the layer" << layerId << "to add a stage to.";
+  }
+  return nullptr;
+}
+
+void TimeManager::addStage(std::size_t layerId, std::unique_ptr<ClusterStage> stage) {
+  if (auto* cluster = cellClusterOf(layerId); cluster != nullptr) {
+    cluster->addStage(std::move(stage));
+  }
 }
 
 void TimeManager::addCellStage(std::size_t layerId, std::unique_ptr<CellStageBase> stage) {
-  for (auto& cluster : cellClusters_) {
-    if (cluster->layerId() == layerId) {
-      cluster->addCellStage(std::move(stage));
-      return;
-    }
+  if (auto* cluster = cellClusterOf(layerId); cluster != nullptr) {
+    cluster->addCellStage(std::move(stage));
   }
-  logError() << "There is no cell cluster of the layer" << layerId << "to add a cell stage to.";
 }
 
 std::vector<CellCluster*> TimeManager::cellClusters() const {

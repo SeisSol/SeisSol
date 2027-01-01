@@ -12,10 +12,10 @@
 #include "Core/Common/Constants.h"
 #include "Core/Common/MaterialType.h"
 #include "Core/Common/Real.h"
-#include "Core/Geometry/MeshDefinition.h"
 #include "Core/Geometry/MeshReader.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Numerical/Transformation.h"
+#include "Features/DynamicRupture/FaultGeometry.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Setup/FaultParameterDB.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
@@ -107,18 +107,21 @@ void rotateTractionToCartesianStress(DynamicRupture::Layer& layer,
   for (std::size_t ltsFace = 0; ltsFace < layer.size(); ++ltsFace) {
     const auto& drFaceInformation = layer.var<DynamicRupture::FaceInformation>();
     const auto meshFace = drFaceInformation[ltsFace].meshFace;
-    const Fault& fault = mesh.getFault().at(meshFace);
-
-    // if we read the traction in strike, dip and normal direction, we first transform it to stress
-    // in cartesian coordinates
-    CoordinateT strike{};
-    CoordinateT dip{};
-    misc::computeStrikeAndDipVectors(fault.normal, strike, dip);
-    seissol::transformations::symmetricTensor2RotationMatrix(
-        fault.normal, strike, dip, faultTractionToCartesianMatrixView, 0, 0);
+    // the frame of the fault at each of its points, which turns along a curved face
+    const auto frames = faultFramesAtPoints<Cfg>(meshFace, mesh);
 
     using namespace dr::misc::quantity_indices;
     for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>; ++pointIndex) {
+      // if we read the traction in strike, dip and normal direction, we first transform it to
+      // stress in cartesian coordinates
+      const auto& normalAtPoint = frames[quadraturePointOf<Cfg>(pointIndex).value_or(0)].normal;
+      const CoordinateT normal{normalAtPoint(0), normalAtPoint(1), normalAtPoint(2)};
+      CoordinateT strike{};
+      CoordinateT dip{};
+      misc::computeStrikeAndDipVectors(normal, strike, dip);
+      seissol::transformations::symmetricTensor2RotationMatrix(
+          normal, strike, dip, faultTractionToCartesianMatrixView, 0, 0);
+
       const std::array<double, seissol::general::init::initialStress::size()> initialTraction{
           stress.xx[ltsFace][pointIndex],
           stress.yy[ltsFace][pointIndex],
@@ -172,13 +175,22 @@ void rotateStressToFaultCS(DynamicRupture::Layer& layer,
     constexpr auto NumStressComponents = model::MaterialOf<Cfg>::TractionComponents;
     const auto& drFaceInformation = layer.var<DynamicRupture::FaceInformation>();
     const auto meshFace = drFaceInformation[ltsFace].meshFace;
-    const Fault& fault = mesh.getFault().at(meshFace);
-
-    // now rotate the stress in cartesian coordinates to the element aligned coordinate system.
-    seissol::transformations::inverseSymmetricTensor2RotationMatrix(
-        fault.normal, fault.tangent1, fault.tangent2, cartesianToFaultCSMatrixView, 0, 0);
+    // the frame of the fault at each of its points, which turns along a curved face
+    const auto frames = faultFramesAtPoints<Cfg>(meshFace, mesh);
 
     for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>; ++pointIndex) {
+      // now rotate the stress in cartesian coordinates to the element aligned coordinate system
+      const auto& frame = frames[quadraturePointOf<Cfg>(pointIndex).value_or(0)];
+      const auto toCoordinate = [](const auto& vector) {
+        return CoordinateT{vector(0), vector(1), vector(2)};
+      };
+      seissol::transformations::inverseSymmetricTensor2RotationMatrix(toCoordinate(frame.normal),
+                                                                      toCoordinate(frame.tangent1),
+                                                                      toCoordinate(frame.tangent2),
+                                                                      cartesianToFaultCSMatrixView,
+                                                                      0,
+                                                                      0);
+
       const std::array<double, seissol::general::init::initialStress::size()> initialStress{
           stress.xx[ltsFace][pointIndex],
           stress.yy[ltsFace][pointIndex],
@@ -346,6 +358,7 @@ void BaseDRInitializer::readFault(DynamicRupture::Storage& drStorage) {
         auto* pressure = layer.var<DynamicRupture::StressSourcePressure>(Cfg());
         auto* stressSourceOnset = layer.var<DynamicRupture::StressSourceOnset>(Cfg());
         auto* stressSourceRiseTime = layer.var<DynamicRupture::StressSourceRiseTime>(Cfg());
+        auto* stressSourceIsTraction = layer.var<DynamicRupture::StressSourceIsTraction>();
         for (std::size_t ltsFace = 0; ltsFace < layer.size(); ++ltsFace) {
           for (std::uint32_t source = 0; source < sourceCount; ++source) {
             const auto& ofSource = values->at(source);
@@ -356,6 +369,7 @@ void BaseDRInitializer::readFault(DynamicRupture::Storage& drStorage) {
             const auto commonRiseTime =
                 static_cast<real>(isNucleation ? drParameters_->t0[source] : 0.0);
             const auto index = ltsFace * sourceCount + source;
+            stressSourceIsTraction[index] = parameterizedByTraction[source];
             for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>;
                  ++pointIndex) {
               stressSourceOnset[index][pointIndex] =

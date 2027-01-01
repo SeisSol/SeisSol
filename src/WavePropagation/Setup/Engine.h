@@ -28,6 +28,7 @@
 #include "WavePropagation/Output/SurfaceStorage.h"
 #include "WavePropagation/Physics/InitialField.h"
 #include "WavePropagation/Setup/DirichletCondition.h"
+#include "WavePropagation/Setup/FaceSamples.h"
 #include "WavePropagation/Solver/BoundaryStorage.h"
 #include "WavePropagation/WavePropagationParameters.h"
 
@@ -47,7 +48,7 @@ struct EngineLayout {
   //! the cells of this rank, with their time clusters, and the ghost cells; has to outlive the
   //! engine
   const geometry::MeshReader& mesh;
-  //! the configurations that the cells of the mesh groups compute in
+  //! the configurations that the cells of the mesh groups compute in, or in companions of
   const initializer::parameters::RunConfigs& configs;
   //! the time clusters, which the mesh is partitioned by
   const initializer::ClusterLayout& clusters;
@@ -72,6 +73,8 @@ struct EngineModel {
   //! initializer::initializeBoundaryMappings())
   std::vector<std::optional<initializer::DirichletCondition>> dirichletConditions;
   std::vector<std::size_t> conditionOfSimulation;
+  //! the material at the points of the faces of the cells, for those that carry their flux there
+  initializer::FaceSamples faceSamples;
   //! the cells of the mesh whose faces the output of the surface writes (see
   //! FreeSurfaceIntegrator::initialize()); by default, all of them
   std::function<bool(std::size_t)> isWritten{[](std::size_t /*cell*/) { return true; }};
@@ -90,7 +93,8 @@ struct EngineModel {
  * 1. addFeature() adds the features, in the order that their hooks run in;
  * 2. layOut() lays the cells out in their layers, with the faces of the features, and makes the
  *    clusters;
- * 3. the composition sets the materials of the cells (LTS::MaterialData and LTS::Material);
+ * 3. the composition sets the materials of the cells (LTS::MaterialData and LTS::Material, and
+ *    LTS::NodalMaterialData where the run takes the material at the points of the cells);
  * 4. initModel() sets up what the kernels take from the materials, e.g. the matrices of the cells;
  * 5. the composition sets the unknowns of the cells, and the initial conditions if there are any;
  * 6. synchronizeTo() brings all of it to the device, if there is one.
@@ -115,13 +119,14 @@ class Engine {
   void addFeature(std::unique_ptr<Feature> feature);
 
   /// Sets up the global data of the kernels, lays out the cells of the mesh in their storage and
-  /// the faces of the features in theirs, sets up the halo exchange, and makes the clusters of the
-  /// time manager, with the work that the features add to them. Collective.
+  /// the faces of the features and of the boundary conditions in theirs, sets up the halo exchange,
+  /// and makes the clusters of the time manager, with the work that the features add to them.
+  /// Collective.
   void layOut(const EngineLayout& layout);
 
-  /// Sets up what the kernels take from the model, once the cells have their materials: the faces
-  /// of the boundary conditions and of the surface, the matrices of the cells, what the features
-  /// take from the model, and on a device, the scratchpads and the batches. Collective.
+  /// Sets up what the kernels take from the model, once the cells have their materials: the maps
+  /// of the boundary conditions, the faces of the surface, the matrices of the cells, what the
+  /// features take from the model, and on a device, the scratchpads and the batches. Collective.
   void initModel(const EngineModel& model);
 
   /// Copies the data of all storages, those of the features included, to `place` (the device, or
@@ -147,8 +152,9 @@ class Engine {
   /// Where the cells of the mesh lie in their storage.
   [[nodiscard]] LTS::Backmap& backmap() { return backmap_; }
 
-  /// The storage of the faces of the boundary conditions that keep data of their own.
-  [[nodiscard]] Boundary::Storage& boundaryStorage() { return boundaryStorage_; }
+  /// The storages of the faces of the boundary conditions that keep data of their own, one per
+  /// face type.
+  [[nodiscard]] Boundary::Storages& boundaryStorages() { return boundaryStorages_; }
 
   /// The storage of the faces that keep a displacement.
   [[nodiscard]] SurfaceLTS::Storage& surfaceStorage() { return surfaceStorage_; }
@@ -203,7 +209,7 @@ class Engine {
   GlobalDataStore globalData_;
   LTS::Storage ltsStorage_;
   LTS::Backmap backmap_;
-  Boundary::Storage boundaryStorage_;
+  Boundary::Storages boundaryStorages_;
   SurfaceLTS::Storage surfaceStorage_;
   FreeSurfaceIntegrator freeSurfaceIntegrator_;
   std::vector<std::vector<std::unique_ptr<physics::InitialField>>> initialConditions_;
