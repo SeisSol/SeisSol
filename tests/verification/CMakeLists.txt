@@ -41,7 +41,8 @@ endif()
 
 set(SEISSOL_MINITEST_TIMEOUT 300 CACHE STRING
     "Timeout in seconds for a single verification case; one of order 7 or 8, and one whose cells \
-hold a material that varies inside them or are curved, gets four times as much")
+hold a material that varies inside them or are curved, gets four times as much, with a \
+poroelastic medium of order 6 or more twenty times as much")
 set(SEISSOL_MINITEST_MPIEXEC_FLAGS "" CACHE STRING
     "Extra launcher flags for the verification cases, e.g. --oversubscribe on a \
 machine with fewer cores than the rank counts the cases ask for")
@@ -1906,9 +1907,14 @@ foreach (SEISSOL_VERIFICATION_CONFIG IN LISTS verification_configs)
   endforeach()
   set(SEISSOL_CAP_DRQUADRULE ${DR_QUAD_RULE})
   # a run of order 7 or 8 takes several times as long as one of order 6, and so does one that forms
-  # its operator at the points of a cell
+  # its operator at the points of a cell; the space-time predictor of a poroelastic cell does the
+  # latter for all of its functions of time (see "Cost" in docs/weight-adjusted-cells.rst)
   set(SEISSOL_CASE_TIMEOUT ${SEISSOL_MINITEST_TIMEOUT})
-  if (SEISSOL_CAP_ORDERS GREATER_EQUAL 7 OR SEISSOL_VERIFICATION_CONFIG MATCHES "-(nodal|curved)$")
+  if (SEISSOL_CAP_ORDERS GREATER_EQUAL 6
+      AND SEISSOL_VERIFICATION_CONFIG MATCHES "^poroelastic.*-(nodal|curved)$")
+    math(EXPR SEISSOL_CASE_TIMEOUT "20 * ${SEISSOL_MINITEST_TIMEOUT}")
+  elseif (SEISSOL_CAP_ORDERS GREATER_EQUAL 7
+          OR SEISSOL_VERIFICATION_CONFIG MATCHES "-(nodal|curved)$")
     math(EXPR SEISSOL_CASE_TIMEOUT "4 * ${SEISSOL_MINITEST_TIMEOUT}")
   endif()
   set(SEISSOL_BUILD_CONFIGURATION ${SEISSOL_VERIFICATION_CONFIG})
