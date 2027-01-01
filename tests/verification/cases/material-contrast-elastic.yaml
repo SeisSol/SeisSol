@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# Two elastic solids in contact at x = 0, for inicondition-contrast-elastic.yaml:
+# group 1 is the solid of material-elastic.yaml, group 2 is softer and lighter.
+!Any
+components:
+  - !GroupFilter
+    groups: 1
+    components: !ConstantMap
+      map:
+        rho: 2700.0
+        mu: 3.24e10
+        lambda: 3.24e10
+  - !GroupFilter
+    groups: 2
+    components: !ConstantMap
+      map:
+        rho: 2000.0
+        mu: 1.62e10
+        lambda: 1.62e10

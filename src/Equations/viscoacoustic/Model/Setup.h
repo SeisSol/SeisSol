@@ -87,6 +87,18 @@ struct MaterialSetup<ViscoAcousticMaterial<N>>
       break;
     }
   }
+
+  /// The anelastic block of a correction of the flux, `qCorr` (transposed, cf.
+  /// getTransposedAnelasticCoefficientMatrix): what the correction does to the pressure, it does to
+  /// the volumetric strain as well, which the memory variable follows.
+  template <typename T>
+  static void
+      addAnelasticCorrection(const MaterialT& material, double omega, std::size_t mech, T& qCorr) {
+    const auto col = MaterialT::NumElasticQuantities + mech * MaterialT::NumberPerMechanism;
+    for (std::size_t row = 0; row < MaterialT::NumElasticQuantities; ++row) {
+      qCorr(row, col) = omega / material.lambda * qCorr(row, 0);
+    }
+  }
 };
 
 #ifdef SEISSOL_KERNELS_LINEARCKANELASTIC

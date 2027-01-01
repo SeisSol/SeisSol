@@ -148,12 +148,16 @@ constexpr std::size_t dampingSlot(FaceComponent component, bool extra, bool trac
  * the state and b of the quantity, so that it stays positive semi-definite where components of
  * other directions or pairs couple (anisotropic or poroelastic solids). What the state takes from
  * the same kind of quantity, the (impedance-weighted) averages, is kept. The scaled entries
- * cancel in qGodLocal + qGodNeighbor, which therefore stays the identity.
+ * cancel in qGodLocal + qGodNeighbor, which therefore stays the identity. A flux that contains the
+ * damping twice, once with the shares and once without them, scales it by
+ * `factor` sqrt(s_a s_b) + `rest`.
  */
 template <typename MaterialT, typename LocalViewT, typename NeighborViewT>
 void scaleRiemannDamping(LocalViewT& qGodLocal,
                          NeighborViewT& qGodNeighbor,
-                         const DampingShares& shares) {
+                         const DampingShares& shares,
+                         double factor = 1.0,
+                         double rest = 0.0) {
   constexpr auto Groups = MaterialT::PrimaryGroups;
   constexpr std::size_t Count = totalExtent(Groups);
   const auto share = [&](std::size_t index, bool tractionJumps) {
@@ -164,21 +168,22 @@ void scaleRiemannDamping(LocalViewT& qGodLocal,
     const auto quantity = faceComponentOf(Groups, from);
     for (std::size_t to = 0; to < Count; ++to) {
       const auto state = faceComponentOf(Groups, to);
-      double factor = 1.0;
+      double scale = 1.0;
       if (isTraction(state) && isVelocity(quantity)) {
-        factor = std::sqrt(share(to, false) * share(from, false));
+        scale = std::sqrt(share(to, false) * share(from, false));
       } else if (isVelocity(state) && isTraction(quantity)) {
-        factor = std::sqrt(share(to, true) * share(from, true));
+        scale = std::sqrt(share(to, true) * share(from, true));
       } else {
         continue;
       }
+      scale = factor * scale + rest;
       if (qGodLocal.isInRange(from, to)) {
         using RealT = std::decay_t<decltype(qGodLocal(from, to))>;
-        qGodLocal(from, to) = static_cast<RealT>(qGodLocal(from, to) * factor);
+        qGodLocal(from, to) = static_cast<RealT>(qGodLocal(from, to) * scale);
       }
       if (qGodNeighbor.isInRange(from, to)) {
         using RealT = std::decay_t<decltype(qGodNeighbor(from, to))>;
-        qGodNeighbor(from, to) = static_cast<RealT>(qGodNeighbor(from, to) * factor);
+        qGodNeighbor(from, to) = static_cast<RealT>(qGodNeighbor(from, to) * scale);
       }
     }
   }

@@ -39,6 +39,17 @@ struct SolverSetup<kernels::solver::linearck::Solver<Cfg>, MaterialT>
     }
   }
 
+  /// The anelastic blocks of a correction of the flux, with the same weights.
+  template <typename T>
+  static void addAnelasticCorrections(const MaterialT& material, T& qCorr) {
+    if constexpr (MaterialT::Mechanisms > 0) {
+      for (std::size_t mech = 0; mech < MaterialT::Mechanisms; ++mech) {
+        MaterialSetup<MaterialT>::addAnelasticCorrection(
+            material, material.omega[mech], mech, qCorr);
+      }
+    }
+  }
+
   /// E^T = [E_1^T ... E_L^T] stacked below the elastic quantities, with the
   /// relaxation on the diagonal.
   template <typename T>

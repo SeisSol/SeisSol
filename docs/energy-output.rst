@@ -498,7 +498,8 @@ with :math:`\mu` the shear modulus and :math:`\eta_p` a scalar measure of accumu
 for every material, and :math:`\int_{\Omega} (\rho\, v_i^s + \rho_f\, w_i) \,\mathrm{d}\mathbf{x}`
 (the momentum of the mixture) for a poroelastic one. It is reported as ``momentumX``,
 ``momentumY`` and ``momentumZ``. Without sources, and as long as no wave has left the domain, it
-is conserved.
+is conserved, except with the Rusanov flux between fluids of different density (see
+:ref:`numerical_flux`).
 
 
 Names in the output

@@ -11,3 +11,4 @@
 #include "AttenuationFit.t.h"
 #include "PlaneWaveDispersion.t.h" // IWYU pragma: keep
 #include "Quantities.t.h"
+#include "RusanovDamping.t.h"

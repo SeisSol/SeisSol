@@ -41,6 +41,14 @@ struct SolverSetup<kernels::solver::linearckanelastic::Solver<Cfg>, MaterialT>
     }
   }
 
+  /// The single anelastic block of a correction of the flux, with unit weight as well.
+  template <typename T>
+  static void addAnelasticCorrections(const MaterialT& material, T& qCorr) {
+    if constexpr (MaterialT::Mechanisms > 0) {
+      MaterialSetup<MaterialT>::addAnelasticCorrection(material, 1.0, 0, qCorr);
+    }
+  }
+
   /// E(i, mech, j): the prototype in its own tensor dimension, with the
   /// relaxation held separately in w.
   template <typename T>
