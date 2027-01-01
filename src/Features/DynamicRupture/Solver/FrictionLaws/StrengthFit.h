@@ -85,6 +85,7 @@ constexpr std::optional<std::uint32_t> strengthFitDegree(misc::StrengthNormalStr
   }
   switch (choice) {
   case misc::StrengthNormalStress::Point:
+  case misc::StrengthNormalStress::Corrected:
     return std::nullopt;
   case misc::StrengthNormalStress::Average:
     return 0;

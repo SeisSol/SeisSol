@@ -90,6 +90,26 @@ void addTractions(const std::vector<double>& tractions,
   }
 }
 
+/// What the strength leaves out of the normal stress at a point with the coefficients
+/// `strengthCorrection` (see OutputPoint), given the amplitudes of the cells on the plus and on the
+/// minus side, in the fused simulation `simulation`. A cell may have none: null.
+template <typename Cfg>
+double correctionOf(const std::vector<double>& strengthCorrection,
+                    const Real<Cfg>* amplitudesPlus,
+                    const Real<Cfg>* amplitudesMinus,
+                    std::size_t simulation) {
+  const auto fieldCount = strengthCorrection.size() / 2;
+  const auto ofCell = [&](const Real<Cfg>* amplitudes, std::size_t offset) {
+    double sum = 0;
+    for (std::size_t field = 0; amplitudes != nullptr && field < fieldCount; ++field) {
+      sum +=
+          strengthCorrection[offset + field] * amplitudes[field * Cfg::NumSimulations + simulation];
+    }
+    return sum;
+  };
+  return ofCell(amplitudesPlus, 0) + ofCell(amplitudesMinus, fieldCount);
+}
+
 } // namespace
 
 void ReceiverOutput::setLtsData(LTS::Storage& userWpStorage,
@@ -501,6 +521,9 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
           local.fitOfWaves = std::inner_product(
               atCorners.begin(), atCorners.end(), outPoint.cornerWeights.begin(), 0.0);
         }
+
+        local.strengthCorrection = correctionOf<Cfg>(
+            outPoint.strengthCorrection, amplitudesPlus, amplitudesMinus, local.fusedIndex);
 
         assert(outputData->receivers[i].isInside == true &&
                "a receiver is not within any tetrahedron adjacent to a fault");

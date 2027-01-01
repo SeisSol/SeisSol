@@ -45,6 +45,7 @@ struct FrictionLawDriver {
       alignas(pointAlignment<Cfg, Type>()) ImposedState<Cfg, FrictionLawContext<Cfg, Type>::Exec>
           imposedState{};
 
+      computeStrengthCorrection(ctx);
       LawT::preHook(ctx);
 
       real updateTime = ctx.fullUpdateTime;

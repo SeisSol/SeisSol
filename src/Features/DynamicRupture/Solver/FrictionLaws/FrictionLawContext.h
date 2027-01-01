@@ -138,6 +138,8 @@ struct FrictionLawContext {
   /// the normal stress that the strength is computed from, that of the waves and of the stress
   /// sources with the pressure of the pore fluid; see computeStrengthNormalStress
   alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> strengthNormalStress{};
+  /// what the strength leaves out of the normal stress in this step; see computeStrengthCorrection
+  alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> strengthCorrection{};
   alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> stateVariableBuffer{};
   /// the effective normal stress that the strength of slip weakening faults takes, before the
   /// friction solve of a sub-step
@@ -353,10 +355,37 @@ SEISSOL_HOSTDEVICE inline void resample(FrictionLawContext<Cfg, Type>& ctx,
 }
 
 /**
+ * Sets what the strength leaves out of the normal stress (ctx.strengthCorrection) at the points of
+ * the range: what the amplitudes of the stress fields of both cells tell (see
+ * dr::StrengthCorrection), which are the same during the whole step. Zero in a run without it.
+ */
+template <typename Cfg, common::RangeType Type>
+SEISSOL_HOSTDEVICE inline void computeStrengthCorrection(FrictionLawContext<Cfg, Type>& ctx) {
+  if (ctx.data->strengthCorrection == nullptr) {
+    return;
+  }
+
+  constexpr std::uint32_t NumSimulations = Cfg::NumSimulations;
+  constexpr std::size_t Fields = DynamicRupture::fieldCount<Cfg>();
+  const auto& matrix = ctx.data->strengthCorrection[ctx.ltsFace];
+  const auto* const plus = ctx.data->stepAmplitudesPlus[ctx.ltsFace];
+  const auto* const minus = ctx.data->stepAmplitudesMinus[ctx.ltsFace];
+  for (std::size_t field = 0; field < Fields; ++field) {
+    forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+      const std::uint32_t point = pointIndex / NumSimulations;
+      const std::size_t amplitude = field * NumSimulations + pointIndex % NumSimulations;
+      ctx.strengthCorrection[pointIndex] +=
+          matrix[field][point] * plus[amplitude] + matrix[Fields + field][point] * minus[amplitude];
+    });
+  }
+}
+
+/**
  * Sets the normal stress from which the strength is computed (ctx.strengthNormalStress) at the
- * points of the range: that of the waves at the point, or its fit over the face (see StrengthFit),
- * and that of the stress sources, both with the pressure of the pore fluid. For a fit, all points
- * of the face take part: on the device, the threads of a face meet in its shared memory.
+ * points of the range: that of the waves at the point without what the strength leaves out
+ * (ctx.strengthCorrection), or its fit over the face (see StrengthFit), and that of the stress
+ * sources, both with the pressure of the pore fluid. For a fit, all points of the face take part:
+ * on the device, the threads of a face meet in its shared memory.
  */
 template <typename Cfg, common::RangeType Type>
 SEISSOL_HOSTDEVICE inline void computeStrengthNormalStress(FrictionLawContext<Cfg, Type>& ctx) {
@@ -367,7 +396,8 @@ SEISSOL_HOSTDEVICE inline void computeStrengthNormalStress(FrictionLawContext<Cf
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
       ctx.strengthNormalStress[pointIndex] =
           ctx.initialStress.normalStress[pointIndex] + ctx.faultStresses.normalStress[pointIndex] +
-          ctx.initialStress.fluidPressure[pointIndex] + ctx.faultStresses.fluidPressure[pointIndex];
+          ctx.initialStress.fluidPressure[pointIndex] +
+          ctx.faultStresses.fluidPressure[pointIndex] - ctx.strengthCorrection[pointIndex];
     });
     return;
   }

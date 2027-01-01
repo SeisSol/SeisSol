@@ -14,6 +14,7 @@
 #include "Core/Geometry/MeshReader.h"
 #include "DataTypes.h"
 #include "Features/DynamicRupture/Misc.h"
+#include "Features/DynamicRupture/Solver/Storage.h"
 #include "Features/DynamicRupture/Solver/WeakSymmetryFields.h"
 #include "GeneratedCode/tensor.h"
 
@@ -132,6 +133,15 @@ template <typename Cfg>
 void addTractionsOfFields(const FieldsAtFace& fields,
                           const Eigen::Vector2d& onFace,
                           PlusMinusBasisFunctions& functions);
+
+/// What the strength leaves out of the normal stress (see StrengthCorrection) at the point `onFace`
+/// of the reference face of the plus side, for the amplitude one of each stress field of the cell
+/// on the plus side, and then of each of that on the minus side: the values there of the
+/// polynomials of which the friction law takes the values `atPoints` at the quadrature points.
+template <typename Cfg>
+std::vector<double>
+    strengthCorrectionAt(const DynamicRupture::StrengthCorrectionArray<Cfg>& atPoints,
+                         const Eigen::Vector2d& onFace);
 
 /**
  * @brief The values that the fit of the normal stress has at the corners of a face, as functions of

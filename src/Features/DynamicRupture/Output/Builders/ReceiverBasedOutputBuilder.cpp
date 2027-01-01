@@ -290,6 +290,8 @@ void ReceiverBasedOutputBuilder::initBasisFunctions(bool elementwise) {
                                             transform,
                                             neighborTransform,
                                             elementwise ? FieldPart::BesideDofs : FieldPart::Whole);
+      const auto* strengthCorrections = drStorage_->layer(face.position.color)
+                                            .var<DynamicRupture::StrengthCorrectionMatrix>(Cfg());
       for (const auto pointId : topology.pointsOf(faceId)) {
         const auto& receiver = outputData_->receivers[topology.representative(pointId)];
         auto& point = topology.points[pointId];
@@ -299,6 +301,10 @@ void ReceiverBasedOutputBuilder::initBasisFunctions(bool elementwise) {
             faceMap.cellToFace(geometry::ReferenceFaceMap::CellVectorT(receiver.reference.data()));
         point.cornerWeights = {1 - onFace(0) - onFace(1), onFace(0), onFace(1)};
         addTractionsOfFields<Cfg>(fields, onFace, point.basisFunctions);
+        if (strengthCorrections != nullptr) {
+          point.strengthCorrection =
+              strengthCorrectionAt<Cfg>(strengthCorrections[face.position.cell], onFace);
+        }
       }
       face.strengthFit = getStrengthFitFunctions<Cfg>(strengthNormalStress_,
                                                       strengthNormalStressWeightExponent_,

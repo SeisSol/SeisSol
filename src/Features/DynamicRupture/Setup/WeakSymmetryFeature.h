@@ -58,7 +58,8 @@ class WeakSymmetryFeature : public solver::Feature, public solver::PredictionShi
 
   void addStages(solver::TimeManager& timeManager, LTS::Storage& cells) override;
 
-  /// the matrices of these cells and of the faces next to them, and what the outputs take from them
+  /// the matrices of these cells and of the faces next to them, also those for the strength if it
+  /// corrects the normal stress, and what the outputs take from these cells
   void initModel(const geometry::MeshReader& mesh,
                  LTS::Storage& cells,
                  const LTS::Backmap& backmap) override;
@@ -85,6 +86,7 @@ class WeakSymmetryFeature : public solver::Feature, public solver::PredictionShi
   private:
   RunContext& run_;
   bool enabled_;
+  bool correctsStrength_;
   DynamicRupture::Storage& faces_;
   writer::DofSync& dofSync_;
   std::size_t copyCount_;

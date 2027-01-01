@@ -23,6 +23,9 @@
 #include "Core/Run/Context.h"
 #include "Core/TimeStepping/TimeManager.h"
 #include "Features/DynamicRupture/DRParameters.h"
+#include "Features/DynamicRupture/Misc.h"
+#include "Features/DynamicRupture/Setup/StrengthCorrection.h"
+#include "Features/DynamicRupture/Setup/StrengthCorrectionMatrices.h"
 #include "Features/DynamicRupture/Setup/WeakSymmetryMatrices.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "Features/DynamicRupture/Solver/WeakSymmetryRecorder.h"
@@ -57,6 +60,8 @@ WeakSymmetryFeature::WeakSymmetryFeature(
     : run_(run), enabled_(parameters.isDynamicRuptureEnabled &&
                           parameters.faultStressSymmetry ==
                               seissol::initializer::parameters::FaultStressSymmetry::Weak),
+      correctsStrength_(enabled_ &&
+                        parameters.strengthNormalStress == misc::StrengthNormalStress::Corrected),
       faces_(faces), dofSync_(dofSync), copyCount_(copyCount), globalData_(globalData) {}
 
 void WeakSymmetryFeature::addStorage(LTS::Storage& cells) {
@@ -83,6 +88,9 @@ void WeakSymmetryFeature::layoutCells(LTS::Storage& cells) {
     const auto config = layer.getIdentifier().config;
     const bool available =
         dispatchConfig(config, [](auto cfg) { return LTSWeakSymmetry::Available<decltype(cfg)>; });
+    const bool correctable = dispatchConfig(config, [](auto cfg) {
+      return decltype(cfg)::ConvergenceOrder >= StrengthCorrection::MinOrder;
+    });
     const auto* information = layer.var<LTS::CellInformation>();
     for (std::size_t cell = 0; cell < layer.size(); ++cell) {
       const auto faces = faultFaceCount(information[cell]);
@@ -94,6 +102,13 @@ void WeakSymmetryFeature::layoutCells(LTS::Storage& cells) {
                       "(faultStressSymmetry = 'weak') only in a solid without pores, and on a "
                       "device only if TensorForge has generated the kernels; not in the "
                       "configuration"
+                   << configName(configValue(config)) << "of this build, in which a fault lies.";
+      }
+      if (correctsStrength_ && !correctable) {
+        logError() << "The strength can leave out the normal stress that the cells at the faults "
+                      "make up (strengthNormalStress = 'corrected') only from order"
+                   << StrengthCorrection::MinOrder
+                   << "on, since these cells tell too little of it below; not in the configuration"
                    << configName(configValue(config)) << "of this build, in which a fault lies.";
       }
       const bool hasFields = LTSWeakSymmetry::sideOf(information[cell]).has_value();
@@ -141,6 +156,9 @@ void WeakSymmetryFeature::initModel(const geometry::MeshReader& mesh,
                                     const LTS::Backmap& /*backmap*/) {
   if (enabled_) {
     initializeWeakSymmetryMatrices(mesh, cells, fields_, faces_);
+    if (correctsStrength_) {
+      initializeStrengthCorrectionMatrices(mesh, faces_);
+    }
     dofSync_.add<LTSWeakSymmetry::Amplitudes, LTSWeakSymmetry::AmplitudesHalo>(
         LTSWeakSymmetry::exchangedCells(dofSync_.layout(), cells), fields_);
   }

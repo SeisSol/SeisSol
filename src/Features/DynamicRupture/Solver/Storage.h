@@ -26,7 +26,9 @@
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 
+#include <cstddef>
 #include <cstdint>
+#include <type_traits>
 
 namespace seissol {
 
@@ -57,10 +59,14 @@ struct DynamicRupture {
   std::size_t stressSourceCount{1};
   /// whether the cells next to the faces have further stress fields; see LTSWeakSymmetry
   bool weakSymmetry{false};
+  /// whether these fields correct the normal stress of the strength; see dr::StrengthCorrection
+  bool strengthCorrection{false};
   explicit DynamicRupture(const initializer::parameters::DRParameters* parameters)
       : stressSourceCount(dr::stressSourceCount(*parameters)),
         weakSymmetry(parameters->faultStressSymmetry ==
-                     initializer::parameters::FaultStressSymmetry::Weak) {}
+                     initializer::parameters::FaultStressSymmetry::Weak),
+        strengthCorrection(weakSymmetry && parameters->strengthNormalStress ==
+                                               dr::misc::StrengthNormalStress::Corrected) {}
 
   virtual ~DynamicRupture() = default;
 
@@ -87,6 +93,18 @@ struct DynamicRupture {
   template <typename Cfg>
   using TractionOfFieldsArray =
       Real<Cfg>[zeroGuard(kernels::size<weakSymmetryFields::tensor::tractionOfFields<Cfg>>())];
+  /// How many of these fields a cell has; one in a configuration without them.
+  template <typename Cfg>
+  static constexpr std::size_t fieldCount() {
+    if constexpr (std::is_void_v<weakSymmetryFields::tensor::solve<Cfg>>) {
+      return 1;
+    } else {
+      return weakSymmetryFields::tensor::solve<Cfg>::Shape[0];
+    }
+  }
+  template <typename Cfg>
+  using StrengthCorrectionArray =
+      Real<Cfg>[2 * fieldCount<Cfg>()][dr::misc::NumPaddedPointsSingleSim<Cfg>];
 
   /// pointer to the degrees of freedom of the cell on the plus side, on the host
   struct TimeDofsPlus : public initializer::VariantVariable<RealPtr> {};
@@ -179,6 +197,17 @@ struct DynamicRupture {
   struct AmplitudesPlus : public initializer::VariantVariable<RealPtr> {};
   /// as AmplitudesPlus, for the cell on the minus side
   struct AmplitudesMinus : public initializer::VariantVariable<RealPtr> {};
+  /// what the strength leaves out of the normal stress at the quadrature points of the face, the
+  /// same in all fused simulations, for the amplitude one of each field of the cell on the plus
+  /// side, and then of each of that on the minus side; zero for a cell whose fields belong to
+  /// another face. Only for runs with such a correction, see dr::StrengthCorrection
+  struct StrengthCorrectionMatrix : public initializer::VariantVariable<StrengthCorrectionArray> {};
+  /// pointer to the amplitudes of the cell on the plus side at the start of the step, where the
+  /// friction law runs: those behind its time derivatives (see
+  /// LTSWeakSymmetry::amplitudesBehind()). For the same runs
+  struct StepAmplitudesPlus : public initializer::VariantVariable<RealPtr> {};
+  /// as StepAmplitudesPlus, for the cell on the minus side
+  struct StepAmplitudesMinus : public initializer::VariantVariable<RealPtr> {};
 
   /// scratch memory of the device for the degrees of freedom of the cells on the plus side at a
   /// time point; only the kernels of some code generators need it

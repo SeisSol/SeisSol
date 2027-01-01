@@ -9,6 +9,7 @@
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SOLVER_WEAKSYMMETRYSTORAGE_H_
 
 #include "Alignment.h"
+#include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Real.h"
 #include "Core/Common/TensorTraits.h"
@@ -22,6 +23,7 @@
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Solver/Solver.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -101,6 +103,8 @@ struct LTSWeakSymmetry {
   /// the displacement of that surface takes the stresses of the predictor before the fields leave
   /// them.
   static std::optional<std::uint8_t> sideOf(const CellLocalInformation& cell);
+  /// The same from the types of the faces of the cell.
+  static std::optional<std::uint8_t> sideOf(const std::array<FaceType, Cell::NumFaces>& faceTypes);
 
   /// How many amplitudes a cell of the configuration `Cfg` has.
   template <typename Cfg>

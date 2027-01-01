@@ -7,5 +7,6 @@
 
 #include <doctest.h>
 
-#include "Setup/FacePatch.t.h"          // IWYU pragma: keep
-#include "Setup/StrengthCorrection.t.h" // IWYU pragma: keep
+#include "Setup/FacePatch.t.h"           // IWYU pragma: keep
+#include "Setup/StrengthCorrection.t.h"  // IWYU pragma: keep
+#include "Solver/StrengthCorrection.t.h" // IWYU pragma: keep

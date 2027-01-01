@@ -18,6 +18,7 @@
 #include "Features/DynamicRupture/Output/DataTypes.h"
 #include "Features/DynamicRupture/Output/Geometry.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/StrengthFit.h"
+#include "Features/DynamicRupture/Solver/Storage.h"
 #include "Features/DynamicRupture/Solver/WeakSymmetryFields.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/tensor.h"
@@ -29,6 +30,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <string>
@@ -310,6 +312,52 @@ void addTractionsOfFields(const FieldsAtFace& fields,
 }
 
 template <typename Cfg>
+std::vector<double>
+    strengthCorrectionAt(const DynamicRupture::StrengthCorrectionArray<Cfg>& atPoints,
+                         const Eigen::Vector2d& onFace) {
+  constexpr std::size_t Degree = Cfg::ConvergenceOrder - 1;
+  constexpr std::size_t Functions = (Degree + 1) * (Degree + 2) / 2;
+  constexpr std::size_t Points = TriangleQuadratureData<Cfg>::Size;
+  const auto functionsAt = [](double xi, double eta) {
+    std::array<double, Functions> values{};
+    basis_function::tri_dubiner::evaluatePolynomials(values.data(), xi, eta, Degree);
+    return values;
+  };
+
+  // the coefficients of the functions, which are orthogonal to each other, by the quadrature
+  static const auto Projection = [&] {
+    const auto rule = generateTriangleQuadrature<Cfg>();
+    std::array<std::array<double, Points>, Functions> projection{};
+    std::array<double, Functions> squares{};
+    for (std::size_t point = 0; point < Points; ++point) {
+      const auto values = functionsAt(rule.points[2 * point], rule.points[2 * point + 1]);
+      for (std::size_t function = 0; function < Functions; ++function) {
+        projection[function][point] = rule.weights[point] * values[function];
+        squares[function] += projection[function][point] * values[function];
+      }
+    }
+    for (std::size_t function = 0; function < Functions; ++function) {
+      for (auto& entry : projection[function]) {
+        entry /= squares[function];
+      }
+    }
+    return projection;
+  }();
+
+  const auto values = functionsAt(onFace(0), onFace(1));
+  std::vector<double> ofFields(std::size(atPoints));
+  for (std::size_t function = 0; function < Functions; ++function) {
+    for (std::size_t point = 0; point < Points; ++point) {
+      const double weight = values[function] * Projection[function][point];
+      for (std::size_t field = 0; field < ofFields.size(); ++field) {
+        ofFields[field] += weight * atPoints[field][point];
+      }
+    }
+  }
+  return ofFields;
+}
+
+template <typename Cfg>
 std::vector<PlusMinusBasisFunctions>
     getStrengthFitFunctions(misc::StrengthNormalStress choice,
                             std::uint32_t weightExponent,
@@ -394,6 +442,9 @@ std::size_t globalFaceIdOfCell(const Receivers& receivers,
   template void addTractionsOfFields<Cfg>(const FieldsAtFace& fields,                              \
                                           const Eigen::Vector2d& onFace,                           \
                                           PlusMinusBasisFunctions& functions);                     \
+  template std::vector<double> strengthCorrectionAt<Cfg>(                                          \
+      const DynamicRupture::StrengthCorrectionArray<Cfg>& atPoints,                                \
+      const Eigen::Vector2d& onFace);                                                              \
   template std::vector<PlusMinusBasisFunctions> getStrengthFitFunctions<Cfg>(                      \
       misc::StrengthNormalStress choice,                                                           \
       std::uint32_t weightExponent,                                                                \

@@ -238,6 +238,10 @@ struct OutputPoint {
   /// the barycentric coordinates of the point, by which a linear function over the face takes its
   /// values at the corners
   std::array<double, Face::NumVertices> cornerWeights{};
+  /// what the strength leaves out of the normal stress at the point, for the amplitude one of each
+  /// stress field of the cell on the plus side, and then of each of that on the minus side; empty
+  /// if it leaves out nothing (see StrengthCorrection)
+  std::vector<double> strengthCorrection;
   std::size_t nearestGpIndex{};
   std::size_t nearestInternalGpIndex{};
 };

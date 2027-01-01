@@ -460,6 +460,7 @@ TEST_CASE("readDRParameters takes the normal stress of the strength with every l
       {"'point'", Choice::Point},
       {"'average'", Choice::Average},
       {"'linear'", Choice::Linear},
+      {"'corrected'", Choice::Corrected},
   };
   for (const int law : {16, 2, 6, 1058, 3, 4, 7, 103}) {
     CAPTURE(law);
@@ -484,6 +485,10 @@ TEST_CASE("readDRParameters takes the normal stress of the strength with every l
         node["dynamicrupture"]["strengthnormalstress"] = YAML::Load(text);
         node["dynamicrupture"]["strengthnormalstressweightexponent"] = 2;
       }
+      if (choice.second == Choice::Corrected) {
+        // the only symmetry with which there is something to correct
+        node["dynamicrupture"]["faultstresssymmetry"] = "weak";
+      }
       ParameterReader reader(node, "", false);
       const auto params = readDRParameters(
           &reader, RunConfigs{.config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1});
@@ -497,18 +502,21 @@ TEST_CASE("readDRParameters takes the normal stress of the strength with every l
 
 TEST_CASE("readDRParameters needs no normal stress of the strength without a fault" *
           doctest::test_suite("initializer")) {
-  // a law without a strength, which is an error with a fit if there is a fault
-  const YAML::Node node = YAML::Load(R"(
-    dynamicrupture:
-      fl: 0
-      strengthnormalstress: linear
-  )");
-  ParameterReader reader(node, "", false);
-  const auto params = readDRParameters(
-      &reader, RunConfigs{.config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1});
+  for (const std::string choice : {"linear", "corrected"}) {
+    CAPTURE(choice);
+    // a law without a strength, and the strong symmetry, which are errors if there is a fault
+    YAML::Node node = YAML::Load(R"(
+      dynamicrupture:
+        fl: 0
+    )");
+    node["dynamicrupture"]["strengthnormalstress"] = choice;
+    ParameterReader reader(node, "", false);
+    const auto params = readDRParameters(
+        &reader, RunConfigs{.config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1});
 
-  CHECK_FALSE(params.isDynamicRuptureEnabled);
-  CHECK(params.strengthNormalStress == dr::misc::StrengthNormalStress::Point);
+    CHECK_FALSE(params.isDynamicRuptureEnabled);
+    CHECK(params.strengthNormalStress == dr::misc::StrengthNormalStress::Point);
+  }
 }
 
 // ---------------------------------------------------------------------------

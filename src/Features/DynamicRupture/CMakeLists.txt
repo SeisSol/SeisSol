@@ -33,6 +33,7 @@ add_library(seissol-dynamicrupture OBJECT
     Setup/ReadParameters.cpp
     Setup/SlipWeakeningFactory.cpp
     Setup/StrengthCorrection.cpp
+    Setup/StrengthCorrectionMatrices.cpp
     Setup/WeakSymmetryFeature.cpp
     Setup/WeakSymmetryMatrices.cpp
     Solver/DynamicRupture.cpp

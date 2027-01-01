@@ -18,6 +18,7 @@
 #include "Core/TimeStepping/Layout/Halo.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -26,12 +27,17 @@
 namespace seissol {
 
 std::optional<std::uint8_t> LTSWeakSymmetry::sideOf(const CellLocalInformation& cell) {
+  return sideOf(cell.faceTypes);
+}
+
+std::optional<std::uint8_t>
+    LTSWeakSymmetry::sideOf(const std::array<FaceType, Cell::NumFaces>& faceTypes) {
   std::optional<std::uint8_t> onFault;
   for (std::uint8_t side = 0; side < Cell::NumFaces; ++side) {
-    if (cell.faceTypes[side] == FaceType::FreeSurfaceGravity) {
+    if (faceTypes[side] == FaceType::FreeSurfaceGravity) {
       return std::nullopt;
     }
-    if (cell.faceTypes[side] == FaceType::DynamicRupture && !onFault.has_value()) {
+    if (faceTypes[side] == FaceType::DynamicRupture && !onFault.has_value()) {
       onFault = side;
     }
   }
