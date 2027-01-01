@@ -1285,6 +1285,8 @@ set(SEISSOL_DAMPING "DynamicRupture.nonlinearRadiationDamping=1")
 set(SEISSOL_NORMAL_AVERAGE "DynamicRupture.strengthNormalStress='average'")
 set(SEISSOL_NORMAL_LINEAR "DynamicRupture.strengthNormalStress='linear'")
 set(SEISSOL_WEAK_SYMMETRY "DynamicRupture.faultStressSymmetry='weak'")
+set(SEISSOL_NORMAL_CORRECTED ${SEISSOL_WEAK_SYMMETRY}
+    "DynamicRupture.strengthNormalStress='corrected'")
 set(SEISSOL_COLLOCATION "DynamicRupture.frictionTimeRule='collocation'")
 # delays the nucleation stress past the end of the run
 set(SEISSOL_NO_NUCLEATION "DynamicRupture.s_0=1.0")
@@ -1456,13 +1458,21 @@ seissol_add_rupture(NAME rupture-rs-fvw-damping FL 103 FAULT fault-rs-fvw.yaml
                     EXPECT_FAILURE "needs a linear slip weakening friction law")
 seissol_add_rupture(NAME rupture-imposed-yoffe-normal-average FL 33 FAULT fault-imposed.yaml
                     SET "DynamicRupture.SlipRateOutputType=0" ${SEISSOL_NORMAL_AVERAGE}
-                    EXPECT_FAILURE "only with a friction law that has a strength")
+                    EXPECT_FAILURE "only to a friction law that has a strength")
 seissol_add_rupture(NAME rupture-imposed-yoffe-regularized FL 33 FAULT fault-imposed.yaml
                     SET "DynamicRupture.SlipRateOutputType=0" ${SEISSOL_REGULARIZED}
                     EXPECT_FAILURE "needs a friction law that has a strength")
 seissol_add_rupture(NAME rupture-lsw-bimaterial-switched-off FL 6 FAULT fault-lsw.yaml
                     SET "DynamicRupture.prakashClifton=0"
                     EXPECT_FAILURE "Choose FL = 16 to have the law without it")
+# what the cells at the fault make up of the normal stress is known from the stress fields that they
+# have with the weak symmetry only
+seissol_add_rupture(NAME rupture-lsw-normal-corrected-strong FL 16 FAULT fault-lsw.yaml
+                    SET "DynamicRupture.strengthNormalStress='corrected'"
+                    EXPECT_FAILURE "Set faultStressSymmetry = 'weak' as well")
+seissol_add_rupture(NAME rupture-lsw-normal-corrected-order2 FL 16 FAULT fault-lsw.yaml
+                    REQUIRE "order<=2" SET ${SEISSOL_NORMAL_CORRECTED}
+                    EXPECT_FAILURE "only from order 3 on")
 # only a strength that depends on the slip alone can take the slip rate as a polynomial in time
 foreach (case bimaterial:6:fault-lsw.yaml tp:16:fault-lsw-tp.yaml rs-fvw:103:fault-rs-fvw.yaml)
   string(REPLACE ":" ";" case ${case})
@@ -1667,6 +1677,46 @@ seissol_add_comparison(
     TOLERANCE 0
     ENERGIES 0
     LABELS "bitwise;mpi;dr;energy")
+# The strength without the normal stress that these cells make up (strengthNormalStress =
+# 'corrected'). It takes a matrix for each face of the fault, from the cells around the face, which
+# may lie on several ranks. The unit tests hold the matrices, and slide-normal-corrected and
+# fault2d-inplane-normal-corrected what comes of them.
+seissol_add_rupture(NAME rupture-lsw-normal-corrected FL 16 FAULT fault-lsw.yaml MESH fault12
+                    NO_SNAPSHOT REQUIRE "order>=3"
+                    SET ${SEISSOL_NORMAL_CORRECTED} ${SEISSOL_ENERGY_OUTPUT} LABELS energy
+                    EXPECT_LOG "that the cells at the faults make up, at 2 faces")
+seissol_add_rupture(NAME rupture-lsw-normal-corrected-mpi4 FL 16 FAULT fault-lsw.yaml MESH fault12
+                    RANKS 4 NO_SNAPSHOT REQUIRE "order>=3"
+                    SET ${SEISSOL_NORMAL_CORRECTED} ${SEISSOL_ENERGY_OUTPUT} LABELS "energy;mpi"
+                    EXPECT_LOG "that the cells at the faults make up, at 2 faces")
+seissol_add_comparison(
+    NAME bitwise-rupture-lsw-normal-corrected-mpi4
+    REFERENCE rupture-lsw-normal-corrected
+    CANDIDATE rupture-lsw-normal-corrected-mpi4
+    TOLERANCE 0
+    ENERGIES 0
+    LABELS "bitwise;mpi;dr;energy")
+seissol_add_rupture(NAME rupture-rs-fvw-tp-normal-corrected FL 103 FAULT fault-rs-fvw-tp.yaml
+                    MESH fault12 NO_SNAPSHOT REQUIRE "order>=3"
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_NORMAL_CORRECTED})
+# A fault that slides with a friction coefficient of 3, across the diagonals of its squares. Exactly,
+# the normal stress does not change. Here, it does by 0.1 to 0.2 MPa when the fault starts to slide, and
+# nothing of it grows. With the weak symmetry alone, it has grown to 0.6 MPa at order 3 at the end,
+# and to 8 MPa and more at the orders above. It runs for long, as the cases fault1d-*, and carries
+# their label convergence, which the jobs of the CI without optimization leave out.
+seissol_add_minitest(
+    NAME slide-normal-corrected
+    MESH fault1d
+    PARAMETERS rupture1d.par
+    FILES fault1d-slide.yaml faultreceiver.dat
+    STEPS 6144
+    REQUIRE equations=elastic "order>=3"
+    SET "DynamicRupture.FL=16" "DynamicRupture.ModelFileName='fault1d-slide.yaml'"
+        ${SEISSOL_NORMAL_CORRECTED}
+    NO_SNAPSHOT
+    ACTIVITY "SRs|SRd:0.7"
+    AT_MOST "P_n:4e5"
+    LABELS "dr;convergence")
 seissol_add_rupture(NAME rupture-rs-fvw-tp-energy FL 103 FAULT fault-rs-fvw-tp.yaml
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_ENERGY_OUTPUT}
                     NO_SNAPSHOT LABELS energy)
@@ -2796,6 +2846,20 @@ seissol_add_fault1d(NAME fault1d-plastic-lsw-weak-symmetry FL 16 FAULT fault1d-l
 seissol_add_fault1d(NAME fault1d-lsw-weak-symmetry-lts FL 16 FAULT fault1d-lsw.yaml
                     MESH fault1d-lts LTS SET ${SEISSOL_WEAK_SYMMETRY} ${SEISSOL_ENERGY_AT_END}
                     LABELS "convergence;lts")
+# The strength takes what these fields tell off the normal stress (strengthNormalStress =
+# 'corrected'): nothing, if the whole fault slips alike. What the slip really changes of the normal
+# stress, between two anisotropic materials, stays.
+seissol_add_fault1d(NAME fault1d-anisotropic-lsw-bimaterial-normal-corrected FL 16
+                    FAULT fault1d-lsw-oblique.yaml MESH fault1d-bimaterial
+                    MATERIAL material-fault1d-anisotropic.yaml
+                    REQUIRE equations=anisotropic "order>=3"
+                    SET ${SEISSOL_NORMAL_CORRECTED}
+                    LABELS convergence)
+seissol_add_fault1d(NAME fault1d-viscoelastic-lsw-normal-corrected FL 16 FAULT fault1d-lsw.yaml
+                    MESH fault1d-long REQUIRE equations=viscoelastic "order>=3"
+                    SET ${SEISSOL_NORMAL_CORRECTED}
+                        ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK}
+                    LABELS convergence)
 # and a material whose cells cannot have them
 seissol_add_minitest(
     NAME reject-fault1d-poroelastic-weak-symmetry
@@ -3087,12 +3151,19 @@ seissol_add_fault1d(NAME fault2d-inplane-weak-symmetry FL 16 FAULT fault2d-inpla
                     FILES faultreceiver2d-periodic.dat receiver2d-periodic.dat
                     SET ${SEISSOL_ANTIPLANE} ${SEISSOL_WEAK_SYMMETRY}
                     LABELS convergence)
-foreach (choice normal-average normal-linear weak-symmetry)
+# which tell the strength, of the friction law and of the output, what of the normal stress is none
+seissol_add_fault1d(NAME fault2d-inplane-normal-corrected FL 16 FAULT fault2d-inplane.yaml
+                    MESH fault2d-periodic STEPS 2560 REQUIRE "equations=elastic"
+                    FILES faultreceiver2d-periodic.dat receiver2d-periodic.dat
+                    SET ${SEISSOL_ANTIPLANE} ${SEISSOL_NORMAL_CORRECTED}
+                        "DynamicRupture.SlipRateOutputType=1"
+                    LABELS convergence)
+foreach (choice normal-average normal-linear weak-symmetry normal-corrected)
   set_tests_properties(verification.exact.fault2d-inplane-${choice}${SEISSOL_VERIFICATION_SUFFIX}
                        PROPERTIES RESOURCE_LOCK verification.spectral.fault2d-inplane)
 endforeach()
 foreach (name inplane inplane-supershear inplane-normal-average inplane-normal-linear
-              inplane-weak-symmetry)
+              inplane-weak-symmetry inplane-normal-corrected)
   set_tests_properties(verification.fault2d-${name}${SEISSOL_VERIFICATION_SUFFIX}
                        verification.exact.fault2d-${name}${SEISSOL_VERIFICATION_SUFFIX}
                        PROPERTIES TIMEOUT ${SEISSOL_FAULT2D_TIMEOUT})

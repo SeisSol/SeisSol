@@ -197,6 +197,9 @@ seissol_add_minimesh(NAME lts120-placed PRESET lts120 ARGS --scaling=0.25,0,0,0,
 # two parallel faults, a hundred metres apart: each lies over and under the other one
 seissol_add_minimesh(NAME fault96-parallel PRESET fault48
                      ARGS --cells 4,2,2 --size 200,100,100 --fault x=1,x=3)
+# the smallest mesh with a fault, a cube on each side: for what takes long for each of its faces
+# where the code is not optimized
+seissol_add_minimesh(NAME fault12 PRESET fault48 ARGS --cells 2,1,1)
 
 # the formats of a mesh file: tags of more than 8 and of more than 16 bits, and by a face map of
 # their own; the period by the cells instead of by the vertices; and files that do not say which
