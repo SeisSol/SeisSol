@@ -235,6 +235,18 @@ seissol_add_test_module(simulation
     Simulation/TestSimulation.cpp
 )
 
+# the thread of the outputs once more, with OpenMP binding its threads as it does in runs on GPUs
+if (NOT TESTING_BUILD_ONLY)
+    separate_arguments(_CMD_LIST NATIVE_COMMAND ${TESTING_COMMAND})
+    add_test(NAME "core/OutputWorker with bound OpenMP threads"
+        COMMAND ${_CMD_LIST} $<TARGET_FILE:seissol-test-core> "--test-case=*OutputWorker*"
+    )
+    set_tests_properties("core/OutputWorker with bound OpenMP threads" PROPERTIES
+        ENVIRONMENT "OMP_NUM_THREADS=2;OMP_PROC_BIND=close"
+        LABELS "modules"
+    )
+endif()
+
 # =============================================================================
 # Multi-rank MPI test targets
 # =============================================================================
